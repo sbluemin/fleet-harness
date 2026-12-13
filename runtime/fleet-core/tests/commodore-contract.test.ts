@@ -42,7 +42,7 @@ import { createCommodoreBoardTools } from "../features/objectives/host/console-t
 import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
 import { COMMANDER_REST_MS, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { commodoreCompactAt, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreCompactAt, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreReport, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { CommodoreAttachmentReader, CommodorePersonMessageReader, CommodoreTurnBindings } from "../features/objectives/shared/commodore-board.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
@@ -2561,9 +2561,98 @@ describe("commodore session", () => {
     stub.setScript(async () => { text("[[report:o1]]\nLiteral"); stub.emit({ kind: "result", isError: false, source: "message" }); });
     await session.turn({ ...wake, hasNonObjectiveWake: true, reasons: ["review:4", "routine"] });
     expect(stub.sent.at(-1)).not.toContain("[[report:");
-    expect(live.at(-1)?.text).toBe("[[report:o1]]\nLiteral");
+    expect(live.at(-1)?.text).toBe("Literal");
     expect(live.at(-1)).not.toHaveProperty("report");
+    expect(h.store.transcriptLast("t1", "commodore")?.text).toBe("Literal");
     await session.dispose();
+  });
+
+  it("strips report markers across mid-block splits, inline/human/mixed turns, and arbitrary chunks while preserving code examples and links", async () => {
+    const a = { id: "o1", title: "Retry policy" };
+    const b = { id: "o2", title: "Link audit" };
+    const wake = { reasons: ["review:2"], scope: { woke: [a.id, b.id].map((id) => ({ id, codes: ["review"] })) } };
+
+    const runScenario = async (chunkMode: "whole" | "char") => {
+      const h = harness();
+      const stub = agentStub();
+      const live: { text: string; report?: CommodoreReport; source?: string; turnId?: string }[] = [];
+      const session = createCommodoreSession({
+        commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir, agent: stub.agent, store: h.store,
+        coordinates: { model: "opus[1m]" }, boardTools: [],
+        objective: (id) => [a, b, { id: "other", title: "Not in scope" }].find((item) => item.id === id) ?? null,
+        onLive: (event) => { if (event.kind === "text-delta") live.push(event); },
+      });
+      const emitText = (payload: string) => {
+        if (chunkMode === "whole") { stub.emit({ kind: "text", text: payload }); return; }
+        for (const ch of payload) stub.emit({ kind: "text", text: ch });
+      };
+
+      // 1. 순수 wake 턴: 선행 요약 + 복수 독립행 보고 분할(선행 빈 줄 정리) + 범위 외 표식 문단 구분 보존 + 코드 예시 보존
+      stub.setScript(async () => {
+        emitText("전체 현황 공유할게.\n\n[[report:o1]]\n\n첫째 완료! `[[report:o1]]` 예시와 `` `[[report:o2]]` ``\n\n[[report:other]]\n범위 외는 분할 없이 문단만 유지해.\n\n```md\n[[report:o2]]\n코드 블록 안 표식\n```\n\n[[report:o2]]\n둘째 완료! [PR #3243](https://example.com/pr/3243)\n\n[[report:o1]]");
+        stub.emit({ kind: "result", isError: false, source: "message" });
+      });
+      await session.turn(wake);
+
+      // 2. 본문 없는 보고 표식 뒤 도구 호출 + 연속 무효 표식은 빈 말풍선·잔류 report를 남기지 않는다.
+      stub.setScript(async () => {
+        emitText("[[report:o1]]\n");
+        stub.emit({ kind: "tool-start", id: "r1", name: "Read", input: {} });
+        stub.emit({ kind: "tool-end", id: "r1", isError: false });
+        emitText("[[report:o1]]\n[[report:other]]\n일반 답변이야.");
+        stub.emit({ kind: "result", isError: false, source: "message" });
+      });
+      await session.turn(wake);
+
+      // 3. 인라인 표식(행 시작·문장 중간)·한 줄 3백틱 인라인 코드·4백틱 중첩 펜스·틸드 펜스·미닫힘 백틱 뒤 문단 표식
+      stub.setScript(async () => {
+        emitText("[[report:o1]] 행 시작 인라인과 먼저 했고 [[report:o2]] 끝냈어.\n```[[report:o1]]``` [[report:o2]]\n````md\n```\n[[report:o1]]\n```\n````\n~~~\n[[report:o1]]\n~~~\n실수로 ` 백틱이 열림\n\n[[report:o1]]\n다음 문단 보고");
+        stub.emit({ kind: "result", isError: false, source: "message" });
+      });
+      await session.turn(wake);
+
+      // 4. 일반 human 턴(이전 대화 이력 모방) — 표식 제거·미연결, 프롬프트에 [[report: 미포함
+      stub.setScript(async () => {
+        emitText("좋아! B안으로 확정!\n\n[[report:o1]] 그리고 플러그인 개편도 완료했지롱!\n\n[PR #3243](https://example.com/pr/3243) canary 병합 완료!");
+        stub.emit({ kind: "result", isError: false, source: "message" });
+      });
+      await session.turn({ reasons: ["message"], source: "human", messages: ["B안으로 가자"] });
+      expect(stub.sent.at(-1)).not.toContain("[[report:");
+
+      const stored = h.store.transcriptRead("t1").entries.filter((entry): entry is Extract<CommodoreTranscriptEntry, { kind: "text" }> => entry.kind === "text");
+      // 라이브 델타를 스트림 경계(blockId·source·turnId) 기준으로 합친 결과가 확정 저장본과 블록·바이트 단위로 일치해야 한다.
+      const liveGrouped: { text: string; objectiveIds: string[] | undefined; key: string }[] = [];
+      for (const delta of live) {
+        const key = `${delta.turnId ?? ""}\0${delta.source ?? ""}\0${delta.report?.blockId ?? ""}`;
+        const last = liveGrouped.at(-1);
+        if (last && last.key === key) {
+          last.text += delta.text;
+        } else {
+          liveGrouped.push({ text: delta.text, objectiveIds: delta.report?.objectives.map((o) => o.id), key });
+        }
+      }
+      await session.dispose();
+      return {
+        stored: stored.map((entry) => ({ text: entry.text, objectiveIds: entry.report?.objectives.map((o) => o.id) })),
+        liveBlocks: liveGrouped.map(({ text, objectiveIds }) => ({ text, objectiveIds })),
+      };
+    };
+
+    const whole = await runScenario("whole");
+    const byChar = await runScenario("char");
+
+    expect(whole.stored).toEqual([
+      { text: "전체 현황 공유할게.", objectiveIds: undefined },
+      { text: "첫째 완료! `[[report:o1]]` 예시와 `` `[[report:o2]]` ``\n\n범위 외는 분할 없이 문단만 유지해.\n\n```md\n[[report:o2]]\n코드 블록 안 표식\n```", objectiveIds: ["o1"] },
+      { text: "둘째 완료! [PR #3243](https://example.com/pr/3243)", objectiveIds: ["o2"] },
+      { text: "일반 답변이야.", objectiveIds: undefined },
+      { text: "행 시작 인라인과 먼저 했고 끝냈어.\n```[[report:o1]]``` \n````md\n```\n[[report:o1]]\n```\n````\n~~~\n[[report:o1]]\n~~~\n실수로 ` 백틱이 열림", objectiveIds: undefined },
+      { text: "다음 문단 보고", objectiveIds: ["o1"] },
+      { text: "좋아! B안으로 확정!\n\n그리고 플러그인 개편도 완료했지롱!\n\n[PR #3243](https://example.com/pr/3243) canary 병합 완료!", objectiveIds: undefined },
+    ]);
+    expect(whole.liveBlocks).toEqual(whole.stored);
+    expect(byChar.stored).toEqual(whole.stored);
+    expect(byChar.liveBlocks).toEqual(whole.stored);
   });
 
   it("attaches archived objectives from archive/remove to live and confirmed replies while preserving deletions, failures, and explicit reports", async () => {
@@ -4648,25 +4737,25 @@ describe("commodore supervisor", () => {
       const mainMsg = h.store.transcriptAppend("t1", { kind: "message", text: "Also summarize everything in main." });
       sessions[0]!.emit({ kind: "input-started", id: `m${mainMsg.seq}` });
       expect(supervisor.status("t1")!.turn).toEqual({ turnId: steerTurnId, source: "mixed", objectiveIds: ["o1"] });
-      sessions[0]!.emit({ kind: "text", text: "[[report:o1]]\nAfter steer for main." });
+      sessions[0]!.emit({ kind: "text", text: "좋아! B안으로 확정!\n\n[[report:o1]] 그리고 After steer for main.\n\n[PR #3243](https://example.com/3243)" });
       sessions[0]!.finish();
       await vi.advanceTimersByTimeAsync(10);
 
       const steerTexts = h.store.transcriptRead("t1").entries.filter((entry): entry is Extract<CommodoreTranscriptEntry, { kind: "text" }> => entry.kind === "text" && entry.turnId === steerTurnId);
       expect(steerTexts).toHaveLength(2);
       expect(steerTexts[0]).toMatchObject({ text: "Before steer.", turnId: steerTurnId, source: "wake", threadObjectiveId: "o1" });
-      expect(steerTexts[1]).toMatchObject({ text: "After steer for main.", turnId: steerTurnId, source: "mixed" });
+      expect(steerTexts[1]).toMatchObject({ text: "좋아! B안으로 확정!\n\n그리고 After steer for main.\n\n[PR #3243](https://example.com/3243)", turnId: steerTurnId, source: "mixed" });
       expect(steerTexts[0]!.report?.objectives).toEqual([{ id: "o1", title: "Retry policy" }]);
       expect(steerTexts[1]).not.toHaveProperty("report");
       expect(steerTexts[1]).not.toHaveProperty("threadObjectiveId");
       const steerResult = h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "result" && "turnId" in entry && entry.turnId === steerTurnId)!;
       expect(steerResult).toMatchObject({ turnId: steerTurnId, source: "mixed" });
       expect(steerResult).not.toHaveProperty("threadObjectiveId");
-      const postSteerLive = events.find((event) => event.op === "live" && event.live.kind === "text-delta" && event.live.text === "After steer for main.");
-      expect(postSteerLive).toMatchObject({ op: "live", live: { turnId: steerTurnId, source: "mixed" } });
+      const postSteerLive = events.find((event) => event.op === "live" && event.live.kind === "text-delta" && event.live.source === "mixed");
+      expect(postSteerLive).toMatchObject({ op: "live", live: { turnId: steerTurnId, source: "mixed", text: "좋아! B안으로 확정!\n\n그리고 After steer for main.\n\n[PR #3243](https://example.com/3243)" } });
       expect(postSteerLive?.op === "live" && postSteerLive.live).not.toHaveProperty("threadObjectiveId");
 
-      // 4. 메인 채팅 사람 메시지 + 보드 깨움이 한 턴에 묶이면 source="mixed", threadObjectiveId 없음
+      // 4. 메인 채팅 사람 메시지 + 보드 깨움이 한 턴에 묶이면 source="mixed", threadObjectiveId 없음, 표식 제거·미연결
       currentScope = { woke: [{ id: "o2", codes: ["review"] }] };
       h.store.transcriptAppend("t1", { kind: "message", text: "Quick check." });
       sink!.wake("review", { count: 1, objectiveId: "o2", detail: "review-o2" });
@@ -4678,7 +4767,7 @@ describe("commodore supervisor", () => {
       sessions[0]!.finish();
       await vi.advanceTimersByTimeAsync(10);
       const mixedText = h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "text" && entry.turnId === mixedTurn.turnId)!;
-      expect(mixedText).toMatchObject({ turnId: mixedTurn.turnId, source: "mixed", text: "[[report:o2]]\nMixed reply." });
+      expect(mixedText).toMatchObject({ turnId: mixedTurn.turnId, source: "mixed", text: "Mixed reply." });
       expect(mixedText).not.toHaveProperty("report");
       expect(mixedText).not.toHaveProperty("threadObjectiveId");
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
@@ -4775,4 +4864,27 @@ it("strips inline Markdown syntax from Commodore sidebar previews while preservi
     kind: "text",
     text: "![](https://example.com/empty.png)\n```ts\nconst x = 1;\n```",
   })).toBeNull();
+
+  // 기존 저장본에 남은 내부 [[report:...]] 표식은 사령관 미리보기에서 제거하되 코드 예시와 사람 원문은 보존한다.
+  expect(commodoreLastMessage({
+    seq: 5,
+    at: 500,
+    kind: "text",
+    text: "좋아!\n\n[[report:88df2911-0219-493e-b7e1-143cfb0578ee]] 그리고 완료했어! 예시: `[[report:o1]]`",
+  })).toEqual({
+    at: 500,
+    from: "commodore",
+    text: "좋아! 그리고 완료했어! 예시: [[report:o1]]",
+  });
+
+  expect(commodoreLastMessage({
+    seq: 6,
+    at: 600,
+    kind: "message",
+    text: "[[report:o1]] 이게 왜 노출돼?",
+  })).toEqual({
+    at: 600,
+    from: "person",
+    text: "[[report:o1]] 이게 왜 노출돼?",
+  });
 });

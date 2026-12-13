@@ -56,21 +56,55 @@ interface TheaterCommodore {
   readonly clearedAt: number | null;
   /** 마지막 확정 줄 뒤의 라이브 사건(글자 흐름·진행 중 도구) — 저장되지 않고, 확정 줄이 오면 그 몫을 걷는다. */
   readonly live: readonly CommodoreLiveEvent[];
-  /** 마지막 보고 글의 첫 수신 시각만 기억한다. 저장 이력에는 새 시각을 찍지 않는다. */
-  readonly reportStart?: { readonly blockId: string; readonly receivedAt: number };
+  /** 턴 중 보고 글(`blockId`)별 첫 수신 시각 — 복수 보고가 이어져도 앞 블록의 진입 시각을 덮어쓰지 않는다. 저장 이력에는 새 시각을 찍지 않는다. */
+  readonly reportStarts?: Readonly<Record<string, number>> | undefined;
 }
 
 const EMPTY: TheaterCommodore = { view: null, entries: [], hasMore: false, transcriptLoaded: false, transcriptError: null, clearedThrough: 0, clearedAt: null, live: [] };
 /** 라이브 글자는 한 덩어리로 잇는다 — 확정 줄이 늦어도 사건 배열이 델타 수만큼 자라지 않게. */
 const MAX_LIVE_TEXT = 60_000;
+const MAX_TRACKED_REPORT_STARTS = 32;
 
-/** 확정 줄이 도착하면 그 줄이 대신하는 라이브 몫을 걷는다 — 글은 글자 흐름을, 도구는 같은 이름의 첫 진행 줄을, 그 밖의 줄은 전부. */
+function rememberReportStart(
+  current: Readonly<Record<string, number>> | undefined,
+  blockId: string,
+  receivedAt: number,
+): Readonly<Record<string, number>> {
+  if (current && current[blockId] !== undefined) return current;
+  const entries = current ? Object.entries(current) : [];
+  const trimmed = entries.length >= MAX_TRACKED_REPORT_STARTS
+    ? entries.slice(entries.length - MAX_TRACKED_REPORT_STARTS + 1)
+    : entries;
+  return Object.fromEntries([...trimmed, [blockId, receivedAt]]);
+}
+
+function forgetReportStart(
+  current: Readonly<Record<string, number>> | undefined,
+  blockId: string,
+): Readonly<Record<string, number>> | undefined {
+  if (!current || current[blockId] === undefined) return current;
+  const { [blockId]: _dropped, ...rest } = current;
+  return Object.keys(rest).length > 0 ? rest : undefined;
+}
+
+/** 확정 줄이 도착하면 그 줄이 대신하는 라이브 몫을 걷는다 — 글은 같은 스트림 키의 글자 흐름을, 도구는 같은 이름의 첫 진행 줄을, 그 밖의 줄은 전부. */
 function settleLive(live: readonly CommodoreLiveEvent[], entry: CommodoreTranscriptEntry): readonly CommodoreLiveEvent[] {
   if (live.length === 0) return live;
-  if (entry.kind === "text" || entry.kind === "thinking") {
-    const blockId = entry.kind === "text" ? entry.report?.blockId : undefined;
-    return live.filter((event) => event.kind !== "text-delta" || event.report?.blockId !== blockId);
+  if (entry.kind === "text") {
+    const blockId = entry.report?.blockId;
+    if (blockId !== undefined) {
+      return live.filter((event) => event.kind !== "text-delta" || event.report?.blockId !== blockId);
+    }
+    const key = textStreamKey(entry);
+    const hasMeta = entry.turnId !== undefined || entry.source !== undefined || entry.threadObjectiveId !== undefined;
+    return live.filter((event) => {
+      if (event.kind !== "text-delta") return true;
+      if (event.report?.blockId !== undefined) return true;
+      if (!hasMeta) return false;
+      return textStreamKey(event) !== key;
+    });
   }
+  if (entry.kind === "thinking") return live;
   if (entry.kind === "tool") {
     const index = live.findIndex((event) => event.kind === "tool-start" && event.name === entry.name);
     return index < 0 ? live : [...live.slice(0, index), ...live.slice(index + 1)];
@@ -82,8 +116,8 @@ function settleLive(live: readonly CommodoreLiveEvent[], entry: CommodoreTranscr
 
 type TextDelta = Extract<CommodoreLiveEvent, { kind: "text-delta" }>;
 
-/** 화면 프레임 합치기와 라이브 누적에 같은 글 경계를 쓴다. */
-function textStreamKey(delta: TextDelta): string {
+/** 화면 프레임 합치기·라이브 누적·정산에 같은 글 경계를 쓴다. */
+function textStreamKey(delta: Pick<TextDelta, "turnId" | "source" | "threadObjectiveId" | "report">): string {
   return [delta.turnId, delta.source, delta.threadObjectiveId, delta.report?.blockId].join("\0");
 }
 
@@ -281,7 +315,7 @@ function touchCommodoreTranscript(bucket: CommodoreStateBucket, commodoreId: str
     const current = bucket.theaters.get(oldest);
     if (!current || (!current.transcriptLoaded && current.entries.length === 0 && current.live.length === 0)) continue;
     // 사이드바 배지·알림·질문이 읽는 `view`·`clearedThrough`·`clearedAt`는 그대로 두고 무거운 기록 본문만 회수한다.
-    bucket.theaters.set(oldest, { ...current, entries: [], live: [], hasMore: false, transcriptLoaded: false, transcriptError: null });
+    bucket.theaters.set(oldest, { ...current, entries: [], live: [], reportStarts: undefined, hasMore: false, transcriptLoaded: false, transcriptError: null });
   }
 }
 
@@ -347,7 +381,7 @@ function setTheaterInBucket(
   const clearedAt = maxTimestamp(current.clearedAt, maxTimestamp(patch.clearedAt, patch.view?.state.transcriptClearedAt));
   const cleared = clearedThrough > current.clearedThrough;
   const next = { ...current, ...patch, clearedThrough, clearedAt };
-  if (cleared) { next.entries = []; next.live = []; next.hasMore = false; }
+  if (cleared) { next.entries = []; next.live = []; next.reportStarts = undefined; next.hasMore = false; }
   if (patch.entries || cleared) next.entries = (patch.entries ?? next.entries).filter((entry) => entry.seq > clearedThrough);
   bucket.theaters.set(theaterId, next);
   if (announce) emitBucket(bucket, server);
@@ -461,10 +495,16 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       if (current.entries.some((entry) => entry.seq === event.entry.seq)) return;
       const { entry } = event;
       if (entry.kind === "message") noteSentBubbleEcho(event.clientSendId, `c${entry.seq}`);
-      const confirmed = entry.kind === "text" && entry.report && current.reportStart?.blockId === entry.report.blockId
-        ? { ...entry, report: { ...entry.report, ...current.reportStart } }
+      const receivedAt = entry.kind === "text" && entry.report ? current.reportStarts?.[entry.report.blockId] : undefined;
+      const confirmed = entry.kind === "text" && entry.report && receivedAt !== undefined
+        ? { ...entry, report: { ...entry.report, receivedAt } }
         : entry;
-      setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, confirmed].slice(-MAX_HELD_ENTRIES), live: settleLive(current.live, entry) }, false);
+      const nextReportStarts = entry.kind === "text" && entry.report
+        ? forgetReportStart(current.reportStarts, entry.report.blockId)
+        : entry.kind === "result" || entry.kind === "session" || entry.kind === "error"
+          ? undefined
+          : current.reportStarts;
+      setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, confirmed].slice(-MAX_HELD_ENTRIES), live: settleLive(current.live, entry), reportStarts: nextReportStarts }, false);
       return;
     }
     if (event.op === "live") {
@@ -472,9 +512,10 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       const { live } = event;
       if (live.kind === "text-delta" && live.report) {
         const { blockId } = live.report;
-        const reportStart = current.reportStart?.blockId === blockId ? current.reportStart : { blockId, receivedAt: Date.now() };
-        const delta = { ...live, report: { ...live.report, ...reportStart } };
-        setTheaterInBucket(bucket, server, commodoreId, { reportStart, live: appendLive(current.live, delta) }, false);
+        const receivedAt = current.reportStarts?.[blockId] ?? Date.now();
+        const reportStarts = rememberReportStart(current.reportStarts, blockId, receivedAt);
+        const delta = { ...live, report: { ...live.report, receivedAt } };
+        setTheaterInBucket(bucket, server, commodoreId, { reportStarts, live: appendLive(current.live, delta) }, false);
         return;
       }
       setTheaterInBucket(bucket, server, commodoreId, { live: appendLive(current.live, live) }, false);

@@ -7,6 +7,7 @@ import type { Translate } from "@fleet-console/i18n";
 import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { BOARD_TOOL_NAMES, COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
+import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/commodore/shared/report-markers";
 import type { CommodoreAsk, CommodoreLiveEvent, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { readCommodore } from "./commodore-state.js";
@@ -80,10 +81,12 @@ export function commodoreChatEntries(t: T, theaterId: string, entries: readonly 
         if (turnAt !== null) heldMessages.push({ event, at: entry.at }); else push(event, entry.at);
         break;
       }
-      case "text":
+      case "text": {
         resume(entry.at);
-        if (entry.text.trim()) push({ kind: "text", text: entry.text }, entry.at);
+        const text = stripCommodoreReportMarkers(entry.text);
+        if (text.trim()) push({ kind: "text", text }, entry.at);
         break;
+      }
       case "sent": {
         resume(entry.at);
         const id = `c${entry.seq}`;
@@ -154,8 +157,12 @@ export function commodoreChatEntries(t: T, theaterId: string, entries: readonly 
   }
   if (turnAt !== null) {
     live.forEach((event, index) => {
-      if (event.kind === "text-delta") push({ kind: "text-delta", text: event.text });
-      else push({ kind: "tool-start", id: `live${index}`, name: event.name });
+      if (event.kind === "text-delta") {
+        const text = stripCommodoreReportMarkers(event.text);
+        if (text) push({ kind: "text-delta", text });
+      } else {
+        push({ kind: "tool-start", id: `live${index}`, name: event.name });
+      }
     });
   }
   return out;
@@ -284,16 +291,18 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
           ...(attachments ? { attachments } : {}) });
         break;
       }
-      case "text":
-        if (entry.text.trim()) {
+      case "text": {
+        const text = stripCommodoreReportMarkers(entry.text);
+        if (text.trim()) {
           const report = pendingArchiveTools.length > 0
             ? mergeArchiveReport(entry.report, pendingArchiveTools, `archive:c${entry.seq}`)
             : entry.report;
           pendingArchiveTools = [];
-          out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text: entry.text, format: "markdown", streaming: false,
+          out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text, format: "markdown", streaming: false,
             ...(report ? { report } : {}) });
         }
         break;
+      }
       case "tool": {
         if (isPureArchivedTool(entry)) {
           pendingArchiveTools.push(entry);
@@ -459,23 +468,29 @@ function withConsultations(t: T, out: readonly AgentConversationEntry[], commodo
   return merged;
 }
 
-/** 확정 투영은 그대로 두고 같은 보고 글의 델타만 이어 붙인다. 목표가 없는 글로 보고 대상을 넘기지 않는다. */
+/** 확정 투영은 그대로 두고 같은 스트림 경계의 델타만 이어 붙인다. 목표가 없는 글로 보고 대상을 넘기지 않는다. */
 export function commodoreConversationLiveEntries(t: T, entries: readonly CommodoreTranscriptEntry[], live: readonly CommodoreLiveEvent[], confirmed: readonly AgentConversationEntry[], name = t("commodore.name"), commodoreId?: string): readonly AgentConversationEntry[] {
   if (!live.length) return confirmed;
   const boundary = entries.findLast((entry) => entry.kind === "wake" || entry.kind === "result" || entry.kind === "session" || entry.kind === "error");
   if (boundary?.kind !== "wake") return confirmed;
   const speaker: ConversationSpeaker = { kind: "commodore", name, ...(commodoreId ? { commodoreId } : {}) };
-  const messages: Extract<AgentConversationEntry, { kind: "message" }>[] = [];
+  const groups: { key: string; report: CommodoreReport | undefined; text: string }[] = [];
   for (const event of live) {
     if (event.kind !== "text-delta" || !event.text) continue;
-    const { report, text } = event;
-    const last = messages.at(-1);
-    if (last && last.report?.blockId === report?.blockId) {
-      messages[messages.length - 1] = { ...last, text: last.text + text };
+    const key = [event.turnId, event.source, event.threadObjectiveId, event.report?.blockId].join("\0");
+    const last = groups.at(-1);
+    if (last && last.key === key) {
+      last.text += event.text;
     } else {
-      const id = report ? `live:${report.blockId}` : messages.length ? `live:${messages.length}` : "live";
-      messages.push({ kind: "message", id, at: null, objectiveId: "", speaker, text, format: "markdown", streaming: true, ...(report ? { report } : {}) });
+      groups.push({ key, report: event.report, text: event.text });
     }
+  }
+  const messages: Extract<AgentConversationEntry, { kind: "message" }>[] = [];
+  for (const group of groups) {
+    const text = stripCommodoreReportMarkers(group.text);
+    if (!text) continue;
+    const id = group.report ? `live:${group.report.blockId}` : messages.length ? `live:${messages.length}` : "live";
+    messages.push({ kind: "message", id, at: null, objectiveId: "", speaker, text, format: "markdown", streaming: true, ...(group.report ? { report: group.report } : {}) });
   }
   return messages.length ? [...confirmed, ...messages] : confirmed;
 }
