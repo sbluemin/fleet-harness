@@ -3362,7 +3362,7 @@
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--m-text-muted, var(--text-secondary));
+  color: var(--m-text-nav, var(--text-secondary));
   font-family: var(--font-ui);
   font-size: var(--m-fs-micro, var(--t-2xs));
   font-weight: var(--weight-medium);
@@ -3370,7 +3370,6 @@
   flex: none;
   cursor: pointer;
   transition:
-    opacity var(--duration-fast) ease,
     transform var(--duration-base) var(--cb-mobile-ease),
     color var(--duration-fast) ease;
 }
@@ -3379,17 +3378,7 @@
   transform: scale(0.94);
 }
 
-.command-board-mobile[data-filtered="true"] .command-board-pill:not(.is-active) {
-  opacity: 0.48;
-  transform: scale(0.95);
-}
-
-.command-board-mobile[data-filtered="false"] .command-board-pill:not(.is-all) {
-  opacity: 0.9;
-}
-
 .command-board-mobile .command-board-pill.is-active {
-  opacity: 1;
   background: transparent;
   border-color: transparent;
   color: var(--m-text, var(--text-primary));
@@ -3403,14 +3392,20 @@
   border-radius: 50%;
   background: transparent;
   transition:
+    opacity var(--duration-fast) ease,
     transform var(--duration-base) var(--cb-mobile-ease),
     background-color var(--duration-fast) ease,
     box-shadow var(--duration-fast) ease;
 }
 
+.command-board-mobile[data-filtered="true"] .command-board-pill:not(.is-active):not(.is-all) .command-board-mobile-avatar-ring {
+  opacity: 0.78;
+  transform: scale(0.96);
+}
+
 .command-board-mobile-avatar-ring.is-all {
   background: var(--m-chip, var(--control-rest));
-  color: var(--m-text-muted, var(--text-secondary));
+  color: var(--m-text-nav, var(--text-secondary));
 }
 
 .command-board-mobile .command-board-pill.is-all.is-active .command-board-mobile-avatar-ring.is-all {
@@ -3908,7 +3903,7 @@
   }
 
   .command-board-mobile .command-board-pill:active,
-  .command-board-mobile[data-filtered="true"] .command-board-pill:not(.is-active),
+  .command-board-mobile[data-filtered="true"] .command-board-pill:not(.is-active):not(.is-all) .command-board-mobile-avatar-ring,
   .command-board-mobile .command-board-pill.is-all.is-active .command-board-mobile-avatar-ring.is-all,
   .command-board-mobile .command-board-pill:not(.is-all).is-active .command-board-mobile-avatar-ring {
     transform: none !important;
@@ -3924,7 +3919,7 @@
 }
 
 :root[data-reduce-motion="on"] .command-board-mobile .command-board-pill:active,
-:root[data-reduce-motion="on"] .command-board-mobile[data-filtered="true"] .command-board-pill:not(.is-active),
+:root[data-reduce-motion="on"] .command-board-mobile[data-filtered="true"] .command-board-pill:not(.is-active):not(.is-all) .command-board-mobile-avatar-ring,
 :root[data-reduce-motion="on"] .command-board-mobile .command-board-pill.is-all.is-active .command-board-mobile-avatar-ring.is-all,
 :root[data-reduce-motion="on"] .command-board-mobile .command-board-pill:not(.is-all).is-active .command-board-mobile-avatar-ring {
   transform: none !important;
