@@ -2491,6 +2491,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [activeStandupChatCommodoreId, standupEntries, visibleStandupEntries]);
   const compactStandupEntriesRef = useRef(compactStandupEntries);
   compactStandupEntriesRef.current = compactStandupEntries;
+  const standupEntriesByActorIdRef = useRef(standupEntriesByActorId);
+  standupEntriesByActorIdRef.current = standupEntriesByActorId;
 
   const toStandupPresentationState = useCallback(
     (
@@ -2650,14 +2652,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setRoutineBoardOpen(false);
     setRoutineBoardCommodoreId(null);
     openStandup(firstId);
-    // 광장 북쪽 열린 석판 아치형 점호 대형(3~4+명·요약 카드)이 점호 도크 위 상단 영역에 정면으로 들어오도록 포물선 착지·정렬
+    // 광장 북쪽 열린 석판 아치형 점호 대형(3~4+명·요약 카드)이 점호 도크 위 상단 영역에 정면으로 들어오도록 포물선 착지·정렬.
+    // 대규모 다열 점호(9명+)는 부감 각도(camPitch)를 높여 뒷줄 몽글이 몸과 앞줄 모자 사이 깊이 간격을 충분히 확보한다.
+    const isLargeStandup = entries.length > 8;
     const startedDive = runtimeRef.current?.teleport(-0.15, 4.1, {
       lookAtX: -0.15,
-      lookAtZ: -2.6,
+      lookAtZ: isLargeStandup ? -2.3 : -2.6,
       exactLanding: true,
       camYawOffset: 0,
-      camPitch: 0.34,
-      camDist: 10.6,
+      camPitch: isLargeStandup ? 0.64 : 0.34,
+      camDist: isLargeStandup ? 12.0 : 10.6,
     });
     if (startedDive) {
       playWarp();
@@ -2894,6 +2898,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       });
     },
     [deps, pushToast, syncStandupCommodoreTarget],
+  );
+
+  const handleSelectStandupActorById = useCallback(
+    (actorId: string): boolean => {
+      const standupEntry = standupEntriesByActorIdRef.current.get(actorId);
+      if (!standupEntry) return false;
+      handleSelectStandupCommodore(standupEntry.commodoreId);
+      return true;
+    },
+    [handleSelectStandupCommodore],
   );
 
   const handleChangeStandupFilter = useCallback(
@@ -3578,6 +3592,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
 
+    // 아침 점호 중 캔버스 클릭: 기존 runtime.pickActorAt 폴백을 단일 actorId 접점으로 연결 (방사형 메뉴·배경 소품 오동작 차단)
+    if (snap.standupOpen) {
+      const hitActorId = runtimeRef.current?.pickActorAt(e.clientX, e.clientY) ?? null;
+      if (hitActorId) {
+        handleSelectStandupActorById(hitActorId);
+      }
+      return;
+    }
+
     // 클릭 우선순위: 1. 캐릭터 → 2. 3D 퀘스트 게시판 → 3. 3D 함대 우체통 → 4. 모닥불 벤치 → 5. 길드 회관(상황실) → 6. Theater 구역 → 7. 빈 땅 해제
     const hitActorId = runtimeRef.current?.pickActorAt(e.clientX, e.clientY) ?? null;
     if (hitActorId) {
@@ -3648,7 +3671,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       closeActorInteraction();
       return;
     }
-  }, [deps, handleOpenMailbox, handleOpenRoundtable, handleOpenWindmillRoutineBoard, handleReelFishing, handleTogglePondView, pushToast]);
+  }, [deps, handleOpenMailbox, handleOpenRoundtable, handleOpenWindmillRoutineBoard, handleReelFishing, handleSelectStandupActorById, handleTogglePondView, pushToast]);
 
   // 모달 & HUD & 미니맵 콜백 (React.memo 안정성 유지)
   const handleCloseQuestBoard = useCallback(() => {
@@ -3666,8 +3689,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleInteractActorFromLabel = useCallback((actorId: string) => {
+    if (getWorldStoreSnapshot().standupOpen && handleSelectStandupActorById(actorId)) {
+      return;
+    }
     openActorRadialMenu(actorId);
-  }, []);
+  }, [handleSelectStandupActorById]);
 
   const handleVisitQuestCommodore = useCallback((actorId: string, objectiveId?: string | null) => {
     closeQuestBoard();

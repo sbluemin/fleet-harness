@@ -1857,6 +1857,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let currentWeather: WorldWeatherMode = "clear";
   let rainbowLookTimer = 0;
   let landingPreviewActive = false;
+  let standupActive = false;
   let prevPlayerX = playerCtrl.player.x;
   let prevPlayerZ = playerCtrl.player.z;
   let prevNow = performance.now();
@@ -3974,7 +3975,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
 
     // 0-GC 2D 레이블 충돌 회피(Greedy De-overlap): 우선순위(선택·근접·말풍선·근거리) 순 정렬 후 수직 분리
-    if (visibleCount > 1) {
+    // 아침 점호 중에는 WorldLabelsOverlay의 점호 전용 다중 레인 배치가 담당하므로 일반 수직 밀기·숨김 중복을 건너뛴다.
+    if (!standupActive && visibleCount > 1) {
       for (let i = 1; i < visibleCount; i += 1) {
         const keyIdx = visibleActorIdx[i]!;
         const keyPrio = actorPriorityFlags[keyIdx]!;
@@ -5113,6 +5115,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
     },
     syncStandupParticipants(participants, active) {
+      standupActive = active;
       director.syncStandupParticipants(participants, active);
     },
     rallyForStandup(viewerX, viewerZ) {
