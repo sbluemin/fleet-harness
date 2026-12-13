@@ -1,5 +1,6 @@
 import type { CommodoreLastMessage } from "./contracts/theaters.js";
 import type { CommodoreTranscriptEntry } from "./contracts/types.js";
+import { stripCommodoreReportMarkers } from "./report-markers.js";
 import { splitQuotedPrompt } from "../../execution/client/composer-primitives/quotes.js";
 
 /** 미리보기 한 줄의 상한 — 행이 말줄임으로 자르므로 넉넉하면 된다. */
@@ -105,7 +106,7 @@ function personPreviewWords(text: string): string {
  */
 export function commodoreLastMessage(entry: CommodoreTranscriptEntry): CommodoreLastMessage | null {
   if (entry.kind !== "message" && entry.kind !== "text") return null;
-  const text = previewPlainText(entry.kind === "message" ? personPreviewWords(entry.text) : entry.text);
+  const text = previewPlainText(entry.kind === "message" ? personPreviewWords(entry.text) : stripCommodoreReportMarkers(entry.text));
   if (!text) return null;
   return { at: entry.at, text, from: entry.kind === "message" ? "person" : "commodore" };
 }

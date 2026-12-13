@@ -99,6 +99,11 @@
       "import": "./release/*.ts",
       "default": "./release/*.ts"
     },
+    "./features/commodore/shared/report-markers": {
+      "types": "./features/commodore/shared/report-markers.ts",
+      "import": "./features/commodore/shared/report-markers.ts",
+      "default": "./features/commodore/shared/report-markers.ts"
+    },
     "./features/*": {
       "types": "./features/*.ts",
       "import": "./features/*.ts",

@@ -18,6 +18,7 @@ import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-consol
 import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreReport, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { createReportMarkerParser, type ReportMarkerEvent, type ReportMarkerParser } from "@fleet-console/protocol/features/commodore/shared/report-markers";
 
 /** 사령관 세션 — Console 내부 상주 자식을 매번 새 대화로 연다. 제품 기록·기억만 다음 세션으로 이어진다. */
 
@@ -173,7 +174,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   // 텍스트·사고는 델타로 온다 — 블록 단위로 모아 도구 호출·결과 경계에서 기록 한 줄로 내린다.
   // TF로만 깬 턴(quietText)은 자유 텍스트를 1:1 기록에 남기지 않는다. 도구 호출은 그대로 남는다.
   let textBuffer = "";
-  let reportLine: ReportLine | undefined;
+  let reportFilter: ReportLine | undefined;
+  let pendingExplicitReport: CommodoreReport | undefined;
   let activeTextReport: CommodoreReport | undefined;
   const pendingArchivedObjectives: { readonly id: string; readonly title: string }[] = [];
   let quietText = false;
@@ -219,19 +221,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       log(kind, logged);
     } catch { /* 진단 기록 실패가 턴 결과를 바꾸지 않는다 */ }
   };
-  const appendText = (text: string) => {
-    if (!text) return;
-    textBuffer += text;
-    if (!activeTextReport && !quietText) {
-      activeTextReport = resolveTextReport(reportLine?.report, pendingArchivedObjectives);
-    }
-    const report = activeTextReport;
-    options.onLive?.({ kind: "text-delta", ...turnMeta(), text, ...(report ? { report } : {}) });
-    stepReporter?.observe({ kind: "text-delta", text });
-  };
-  const flushText = (steering = false) => {
-    const meta = turnMeta();
-    if (reportLine) appendText(reportLine.finish(steering));
+  const commitTextBlock = (meta: CommodoreTranscriptTurnMeta) => {
     const report = activeTextReport;
     if (textBuffer.trim()) {
       turnTextBlocks.push(textBuffer);
@@ -242,6 +232,34 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     }
     textBuffer = "";
     activeTextReport = undefined;
+    pendingExplicitReport = undefined;
+  };
+  const appendText = (text: string) => {
+    if (!text) return;
+    textBuffer += text;
+    if (!activeTextReport && !quietText) {
+      activeTextReport = resolveTextReport(pendingExplicitReport, pendingArchivedObjectives);
+    }
+    const report = activeTextReport;
+    options.onLive?.({ kind: "text-delta", ...turnMeta(), text, ...(report ? { report } : {}) });
+    stepReporter?.observe({ kind: "text-delta", text });
+  };
+  const consumeReportEvents = (events: readonly ReportMarkerEvent<CommodoreReport>[]) => {
+    for (const part of events) {
+      if (part.kind === "report") {
+        // 선행 본문이 있으면 먼저 확정해 스트리밍·저장·재진입의 블록 경계를 일치시킨다.
+        if (textBuffer.trim()) commitTextBlock(turnMeta());
+        else { textBuffer = ""; activeTextReport = undefined; }
+        pendingExplicitReport = part.report;
+      } else {
+        appendText(part.text);
+      }
+    }
+  };
+  const flushText = (steering = false) => {
+    const meta = turnMeta();
+    if (reportFilter) consumeReportEvents(reportFilter.finish(steering));
+    commitTextBlock(meta);
     if (thinkingBuffer.trim() && !quietText) record({ kind: "thinking", ...meta, text: clip(thinkingBuffer, MAX_TRANSCRIPT_TEXT) });
     thinkingBuffer = "";
   };
@@ -365,7 +383,10 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     if (disposed) return;
     switch (event.kind) {
       case "text":
-        if (turnActive && !turnResult) appendText(reportLine ? reportLine.push(event.text) : event.text);
+        if (turnActive && !turnResult) {
+          if (reportFilter) consumeReportEvents(reportFilter.push(event.text));
+          else appendText(event.text);
+        }
         return;
       case "thinking": thinkingBuffer += event.text; return;
       case "tool-start":
@@ -536,12 +557,14 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!session) await this.start();
       if (!session) throw new Error("session_disposed");
       // 결말은 턴마다 하나 — 전 턴의 잔재가 이번 결말이 되지 않게 비운다.
-      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; activeTextReport = undefined; pendingArchivedObjectives.length = 0; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; pendingTools.clear(); toolErrors.clear(); toolResultObjectives.clear(); createdCommodores.length = 0; steeredMeta.clear();
+      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingArchivedObjectives.length = 0; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; pendingTools.clear(); toolErrors.clear(); toolResultObjectives.clear(); createdCommodores.length = 0; steeredMeta.clear();
       const turnId = input.turnId ?? `t_${randomUUID()}`;
       const inferredSource: CommodoreTurnSource = input.source ?? inferTurnSource(input);
-      reportLine = inferredSource === "wake" && !input.hasNonObjectiveWake && !quietText && input.scope?.woke.length
-        ? new ReportLine(new Set(input.scope.woke.map((item) => item.id)), options.objective)
-        : undefined;
+      const canLinkReport = inferredSource === "wake" && !input.hasNonObjectiveWake && !quietText && !!input.scope?.woke.length;
+      reportFilter = new ReportLine(
+        canLinkReport ? new Set(input.scope!.woke.map((item) => item.id)) : new Set(),
+        options.objective,
+      );
       const initialThreadObjectiveId = input.threadObjectiveId ?? (
         input.source === undefined && inferredSource === "wake" && input.scope && input.scope.woke.length === 1 && input.scope.woke.length <= MAX_SCOPE_ITEMS
           ? input.scope.woke[0]!.id
@@ -572,7 +595,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         wakeNote(new Date(now()), input.sentences ?? input.reasons),
         ...(input.openUIFeedback ? [input.openUIFeedback] : []),
         ...(input.board ? [input.board] : []),
-        ...(reportLine ? ["This turn only: start each report with a line [[report:id1,id2]] naming only reported objectives."] : []),
+        ...(canLinkReport ? ["This turn only: start each report with a line [[report:id1,id2]] naming only reported objectives."] : []),
         memoryNote(input.quietText ? "" : readMemoryIndex(), { omit: !!input.quietText }),
         `Current added Theaters: ${JSON.stringify(options.theaters?.().map(({ theaterId, label, root }) => ({ theaterId, label, ...(root ? { root } : { available: false }) })) ?? [])}`,
         aliasNote(options.store.read(options.commodoreId)?.alias),
@@ -612,8 +635,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         if (!turnResult) { turnResult = { outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}), actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) }); }
       } finally {
         turnActive = false;
-        if (!turnResult && reportLine) flushText();
-        reportLine = undefined;
+        if (!turnResult && reportFilter) flushText();
+        reportFilter = undefined;
         stepReporter?.turnClosed();
       }
       const baseResult: CommodoreTurnOutcome = turnResult ?? { outcome: "error", error: "no_result", actions: turnActions };
@@ -639,75 +662,32 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   };
 }
 
-const REPORT_PREFIX = "[[report:";
-// id(최대 128자)와 구분자, 양쪽 표식을 합친 첫 줄만 보류한다.
-const MAX_REPORT_LINE = REPORT_PREFIX.length + MAX_SCOPE_ITEMS * 130 + 2;
-
-/** 목표로만 깬 턴의 각 글 맨 앞에서만 예약행을 읽는다. 일반 본문은 첫 불일치부터 그대로 흘린다. */
+/** 모든 턴의 응답에서 코드 밖 `[[report:...]]` 표식을 제거하고, 허용된 깨움 범위의 독립행만 보고 대상으로 해석한다. */
 class ReportLine {
-  report?: CommodoreReport;
-  private phase: "prefix" | "discard" | "body" = "prefix";
-  private pending = "";
-  private interrupted = "";
   private scope: ReadonlySet<string>;
   private readonly objective: CommodoreSessionOptions["objective"];
+  private readonly parser: ReportMarkerParser<CommodoreReport>;
 
   constructor(scope: ReadonlySet<string>, objective: CommodoreSessionOptions["objective"]) {
     this.scope = scope;
     this.objective = objective;
+    this.parser = createReportMarkerParser<CommodoreReport>({
+      resolveReport: (payload) => this.resolve(payload),
+    });
   }
 
-  push(delta: string): string {
-    if (this.phase === "body" || !delta) return delta;
-    if (this.phase === "discard") {
-      const end = delta.indexOf("\n");
-      if (end < 0) return "";
-      this.phase = "body";
-      return delta.slice(end + 1);
-    }
-    return this.readLine(this.pending + delta, false);
+  push(delta: string): readonly ReportMarkerEvent<CommodoreReport>[] {
+    return this.parser.push(delta);
   }
 
-  private readLine(text: string, final: boolean): string {
-    const start = text.trimStart();
-    // 중도 입력이 예약행을 갈랐다면 닫힘이 확인된 잔여부만 가린다. 새 일반 글은 버리지 않는다.
-    const continued = this.interrupted && !start.startsWith("[[") ? this.interrupted + start : start;
-    const reserved = continued.startsWith(REPORT_PREFIX);
-    if (!reserved && !REPORT_PREFIX.startsWith(continued)) {
-      this.phase = "body";
-      return text;
-    }
-    const end = continued.indexOf("\n");
-    if (end < 0 && !final) {
-      if (text.length <= MAX_REPORT_LINE) this.pending = text;
-      else this.phase = reserved ? "discard" : "body";
-      return this.phase === "body" ? text : "";
-    }
-    this.phase = "body";
-    const line = end < 0 ? continued : continued.slice(0, end);
-    const rest = end < 0 ? "" : continued.slice(end + 1);
-    const close = line.indexOf("]]", REPORT_PREFIX.length);
-    if (close < 0) return continued !== start ? text : rest;
-    // 표식과 본문이 같은 줄이면 본문은 살리되 대상을 연결하지 않는다.
-    if (line.slice(close + 2).trim()) return continued.slice(close + 2);
-    if (end >= 0 && end <= MAX_REPORT_LINE && this.scope.size) {
-      this.report = this.resolve(line.slice(REPORT_PREFIX.length, close));
-    }
-    return rest;
-  }
-
-  finish(steering: boolean): string {
-    const pending = this.phase === "prefix" ? this.pending : "";
-    const remaining = pending ? this.readLine(pending, true) : "";
-    this.interrupted = steering && !pending.includes("]]") ? pending.trimStart() : "";
+  finish(steering: boolean): readonly ReportMarkerEvent<CommodoreReport>[] {
+    const events = this.parser.finish(steering);
     if (steering) this.scope = new Set();
-    this.pending = "";
-    this.phase = "prefix";
-    this.report = undefined;
-    return remaining;
+    return events;
   }
 
   private resolve(list: string): CommodoreReport | undefined {
+    if (!this.scope.size) return;
     const ids = new Set(list.split(",").map((id) => id.trim()));
     if (ids.size > MAX_SCOPE_ITEMS) return;
     const objectives: { id: string; title: string }[] = [];

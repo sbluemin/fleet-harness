@@ -1,7 +1,7 @@
 import fs from "node:fs";
 
-import type { CommodoreState, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { describe, expect, it } from "vitest";
+import type { CommodoreEvent, CommodoreState, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   commodoreChatEntries,
@@ -10,6 +10,12 @@ import {
   commodoreConversationEntries,
   failureWord,
 } from "../client/commodore-chat.js";
+import {
+  COMMODORE_CHANNEL,
+  installCommodoreState,
+  loadTranscript,
+  readCommodore,
+} from "../client/commodore-state.js";
 import {
   hasObjectiveUnread,
   projectCommodoreObjectiveSplit,
@@ -1004,5 +1010,134 @@ describe("commodore archive report projection contract", () => {
       { seq: 21, at: 5_100, kind: "tool", name: "objective_manage", action: "remove", ok: true, objectiveId: "obj-a", title: "agy 구성원 기동 방식", archived: [{ id: "obj-a", title: "agy 구성원 기동 방식" }] },
     ];
     expect(commodoreConversationEntries(t, "c1", inFlight, [], liveObjectives, undefined, [], "보리")).toEqual([]);
+  });
+});
+
+describe("commodore report marker re-entry and live settlement contract", () => {
+  it("strips leaked markers on legacy stored re-entry without fabricating report links while preserving code examples and links", () => {
+    const t = getT("ko");
+    const legacyTranscript: CommodoreTranscriptEntry[] = [
+      { seq: 1, at: 1_000, kind: "wake", reasons: ["message", "review:1"], source: "mixed" },
+      {
+        seq: 2,
+        at: 1_100,
+        kind: "text",
+        source: "mixed",
+        text: "좋아! 모델 화면은 B안으로 확정!\n\n[[report:88df2911-0219-493e-b7e1-143cfb0578ee]] 그리고 플러그인 개편도 완료했지롱!\n\n[PR #3243](https://example.com/pr/3243) canary 병합 완료!\n\n예시: `[[report:o1]]`\n```md\n[[report:o2]]\n```",
+      },
+      { seq: 3, at: 1_200, kind: "result", outcome: "ok", source: "mixed" },
+    ];
+
+    const expectedText = "좋아! 모델 화면은 B안으로 확정!\n\n그리고 플러그인 개편도 완료했지롱!\n\n[PR #3243](https://example.com/pr/3243) canary 병합 완료!\n\n예시: `[[report:o1]]`\n```md\n[[report:o2]]\n```";
+    const main = commodoreConversationEntries(t, "c1", legacyTranscript, [], [], undefined, [], "보리");
+    expect(main).toHaveLength(1);
+    expect(main[0]).toMatchObject({ kind: "message", text: expectedText });
+    expect(main[0]).not.toHaveProperty("report");
+
+    const ledger = commodoreChatEntries(t, "c1", legacyTranscript, []);
+    const ledgerText = ledger.find((entry) => entry.event.kind === "text");
+    expect(ledgerText?.event).toEqual({ kind: "text", text: expectedText });
+  });
+
+  it("keeps live-to-confirmed continuity, independent report receivedAt timestamps, and ghost-free settlement across multi-report and steered turns", async () => {
+    vi.useFakeTimers();
+    const listeners = new Map<string, Set<(payload: unknown) => void>>();
+    const emit = (event: CommodoreEvent) => {
+      for (const listener of listeners.get(COMMODORE_CHANNEL) ?? []) listener(event);
+    };
+    const cleanup = installCommodoreState({
+      api: {
+        fetch: async () => new Response(JSON.stringify({
+          entries: [{ seq: 1, at: 1_000, kind: "wake", turnId: "t1", source: "wake", reasons: ["review:2"] }],
+          hasMore: false,
+          clearedThrough: 0,
+        }), { status: 200, headers: { "content-type": "application/json" } }),
+      },
+      consoleEvents: {
+        subscribe: (channel: string, listener: (payload: unknown) => void) => {
+          let set = listeners.get(channel);
+          if (!set) { set = new Set(); listeners.set(channel, set); }
+          set.add(listener);
+          return () => { set?.delete(listener); };
+        },
+      },
+      experiments: { read: () => ({ commodore: true }), subscribe: () => () => undefined },
+      consoleState: {},
+      chat: {},
+      rail: { open: () => undefined },
+    } as never);
+    try {
+      vi.setSystemTime(10_000);
+      await loadTranscript("c1");
+      const t = getT("ko");
+
+      // 1. 비보고 블록 -> 보고 블록 1(b1) -> 보고 블록 2(b2) 연속 스트리밍·확정
+      emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "wake", text: "먼저 전체 요약." } });
+      vi.advanceTimersByTime(120);
+      const r1 = { blockId: "b1", objectives: [{ id: "o1", title: "목표 1" }] };
+      const r2 = { blockId: "b2", objectives: [{ id: "o2", title: "목표 2" }] };
+      const receivedAtOf = (report: unknown): number | undefined =>
+        report && typeof report === "object" && "receivedAt" in report ? (report as { readonly receivedAt?: number }).receivedAt : undefined;
+
+      vi.setSystemTime(11_000);
+      emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "wake", text: "첫 보고.", report: r1 } });
+      vi.advanceTimersByTime(120);
+      const b1LiveAt = readCommodore("c1").live.find((item) => item.kind === "text-delta" && item.report?.blockId === "b1");
+      const b1ReceivedAt = b1LiveAt?.kind === "text-delta" ? receivedAtOf(b1LiveAt.report) : undefined;
+      expect(b1ReceivedAt).toBe(11_100);
+
+      vi.setSystemTime(12_000);
+      emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "wake", text: "둘째 보고.", report: r2 } });
+      vi.advanceTimersByTime(120);
+      const b2LiveAt = readCommodore("c1").live.find((item) => item.kind === "text-delta" && item.report?.blockId === "b2");
+      const b2ReceivedAt = b2LiveAt?.kind === "text-delta" ? receivedAtOf(b2LiveAt.report) : undefined;
+      expect(b2ReceivedAt).toBe(12_100);
+
+      // 선행 비보고 확정 -> b1·b2 라이브는 유지되고 비보고만 정산된다.
+      emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 2, at: 10_500, kind: "text", turnId: "t1", source: "wake", text: "먼저 전체 요약." } });
+      expect(readCommodore("c1").live.map((item) => item.kind === "text-delta" ? item.report?.blockId : item.kind)).toEqual(["b1", "b2"]);
+
+      // b1 확정 -> b2의 receivedAt(12_100)에 덮어쓰이지 않고 b1 고유 시각(11_100)을 보존하며 b2 라이브만 남긴다.
+      emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 3, at: 11_500, kind: "text", turnId: "t1", source: "wake", text: "첫 보고.", report: r1 } });
+      expect(readCommodore("c1").live.map((item) => item.kind === "text-delta" ? item.report?.blockId : item.kind)).toEqual(["b2"]);
+      const confirmedB1 = readCommodore("c1").entries.find((entry) => entry.seq === 3);
+      expect(confirmedB1?.kind === "text" ? receivedAtOf(confirmedB1.report) : undefined).toBe(b1ReceivedAt);
+
+      // 2. b2 확정 후 중도 steer -> mixed 비보고 블록 스트리밍·확정 (스트림 키 분리 및 고스트 버블 없음)
+      emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 4, at: 12_500, kind: "text", turnId: "t1", source: "wake", text: "둘째 보고.", report: r2 } });
+      const confirmedB2 = readCommodore("c1").entries.find((entry) => entry.seq === 4);
+      expect(confirmedB2?.kind === "text" ? receivedAtOf(confirmedB2.report) : undefined).toBe(b2ReceivedAt);
+      expect(readCommodore("c1").live).toEqual([]);
+
+      emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "wake", text: "steer 직전." } });
+      emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "mixed", text: "steer 이후." } });
+      vi.advanceTimersByTime(120);
+      const midView = commodoreConversationEntries(t, "c1", readCommodore("c1").entries, readCommodore("c1").live, [], undefined, [], "보리");
+      expect(midView.slice(-2).map((entry) => entry.kind === "message" ? entry.text : "")).toEqual(["steer 직전.", "steer 이후."]);
+
+      // wake 비보고 확정 시 mixed 라이브 델타를 지우지 않는다.
+      emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 5, at: 13_000, kind: "text", turnId: "t1", source: "wake", text: "steer 직전." } });
+      expect(readCommodore("c1").live).toMatchObject([{ kind: "text-delta", source: "mixed", text: "steer 이후." }]);
+
+      emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 6, at: 13_500, kind: "text", turnId: "t1", source: "mixed", text: "steer 이후." } });
+      emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 7, at: 14_000, kind: "result", turnId: "t1", source: "mixed", outcome: "ok" } });
+      expect(readCommodore("c1").live).toEqual([]);
+
+      // 3. 확정 후 화면과 재진입(entries만 투영) 결과 완전 일치
+      const finalEntries = readCommodore("c1").entries;
+      const liveProjection = commodoreConversationEntries(t, "c1", finalEntries, readCommodore("c1").live, [], undefined, [], "보리");
+      const reentryProjection = commodoreConversationEntries(t, "c1", finalEntries, [], [], undefined, [], "보리");
+      expect(liveProjection).toEqual(reentryProjection);
+      expect(reentryProjection.map((entry) => entry.kind === "message" ? { text: entry.text, ids: entry.report?.objectives.map((o) => o.id) } : null)).toEqual([
+        { text: "먼저 전체 요약.", ids: undefined },
+        { text: "첫 보고.", ids: ["o1"] },
+        { text: "둘째 보고.", ids: ["o2"] },
+        { text: "steer 직전.", ids: undefined },
+        { text: "steer 이후.", ids: undefined },
+      ]);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 });
