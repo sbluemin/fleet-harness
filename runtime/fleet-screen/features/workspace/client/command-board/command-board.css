@@ -3460,7 +3460,7 @@
   overflow-y: hidden;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
-  padding: 0 calc(10px + var(--m-safe-right, 0px)) 0 calc(10px + var(--m-safe-left, 0px));
+  padding: 0 calc(8px + var(--m-safe-right, 0px)) 0 calc(8px + var(--m-safe-left, 0px));
   border-bottom: 1px solid var(--m-hairline, var(--hairline-column));
 }
 
@@ -3475,7 +3475,7 @@
   align-items: center;
   justify-content: center;
   min-height: 44px;
-  padding: 0 6px;
+  padding: 0 4px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -3503,8 +3503,8 @@
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
-  gap: 4px;
-  padding: 0 2px;
+  gap: 3px;
+  padding: 0 1px;
 }
 
 .command-board-mobile-tab-label {

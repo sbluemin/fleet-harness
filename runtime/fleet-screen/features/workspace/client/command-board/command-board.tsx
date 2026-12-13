@@ -2501,14 +2501,22 @@ export function MobileCommandBoard({
     }
   }, [activeTab, tabCountsKey, language, syncIndicator]);
 
+  const syncIndicatorRef = useRef(syncIndicator);
+  syncIndicatorRef.current = syncIndicator;
+
   useEffect(() => {
     const tabsEl = tabsRef.current;
     if (!tabsEl || typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => { syncIndicator(false); });
+    let lastWidth = tabsEl.getBoundingClientRect().width;
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = entries[0]?.contentRect.width ?? tabsEl.getBoundingClientRect().width;
+      if (Math.abs(nextWidth - lastWidth) < 0.5) return;
+      lastWidth = nextWidth;
+      syncIndicatorRef.current(false);
+    });
     observer.observe(tabsEl);
-    for (const inner of tabInnerRefs.current.values()) observer.observe(inner);
     return () => observer.disconnect();
-  }, [syncIndicator]);
+  }, []);
 
   useLayoutEffect(() => {
     const trackEl = trackRef.current;
