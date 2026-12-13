@@ -186,20 +186,24 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
   const tabInnerRefs = useRef(new Map<string, HTMLSpanElement>());
   const indicatorRef = useRef<HTMLSpanElement | null>(null);
   const indicatorReadyRef = useRef(false);
+  const activeTabRef = useRef({ id: tab.id, index: tabIndex, count: tabs.length });
+  activeTabRef.current = { id: tab.id, index: tabIndex, count: tabs.length };
+  const hasSegmented = tabs.length > 1;
   const tabIdsKey = tabs.map((item) => `${item.id}:${item.title}`).join("|");
   const syncIndicator = useCallback((animate: boolean) => {
     const navEl = segmentsRef.current;
     const indicatorEl = indicatorRef.current;
     if (!navEl || !indicatorEl) return;
-    const innerEl = tabInnerRefs.current.get(tab.id) ?? tabButtonRefs.current.get(tab.id);
+    const { id: activeId, index: activeIndex, count: tabCount } = activeTabRef.current;
+    const innerEl = tabInnerRefs.current.get(activeId) ?? tabButtonRefs.current.get(activeId);
     if (!innerEl) return;
     const navRect = navEl.getBoundingClientRect();
     const innerRect = innerEl.getBoundingClientRect();
     const instant = !animate || isMobileReducedMotion();
     indicatorEl.style.transition = instant ? "none" : "";
     if (navRect.width <= 0 || innerRect.width <= 0) {
-      indicatorEl.style.width = `${100 / Math.max(1, tabs.length)}%`;
-      indicatorEl.style.transform = `translate3d(${tabIndex * 100}%, 0, 0)`;
+      indicatorEl.style.width = `${100 / Math.max(1, tabCount)}%`;
+      indicatorEl.style.transform = `translate3d(${activeIndex * 100}%, 0, 0)`;
     } else {
       const left = innerRect.left - navRect.left + navEl.scrollLeft;
       indicatorEl.style.width = `${Math.round(innerRect.width * 100) / 100}px`;
@@ -210,30 +214,36 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
       void indicatorEl.offsetWidth;
       indicatorEl.style.transition = "";
     }
-  }, [tab.id, tabIndex, tabs.length]);
+  }, []);
 
   useLayoutEffect(() => {
-    if (tabs.length <= 1) {
+    if (!hasSegmented) {
       indicatorReadyRef.current = false;
       return;
     }
     const animate = indicatorReadyRef.current;
     syncIndicator(animate);
     indicatorReadyRef.current = true;
-  }, [syncIndicator, tabIdsKey, tabs.length]);
+  }, [hasSegmented, syncIndicator, tab.id, tabIdsKey]);
 
   useEffect(() => {
     const navEl = segmentsRef.current;
-    if (!navEl || tabs.length <= 1) return;
-    const resync = () => syncIndicator(false);
+    if (!navEl || !hasSegmented) return;
+    let lastWidth = Math.round(navEl.getBoundingClientRect().width);
+    const resyncIfResized = () => {
+      const nextWidth = Math.round(navEl.getBoundingClientRect().width);
+      if (nextWidth === lastWidth) return;
+      lastWidth = nextWidth;
+      syncIndicator(false);
+    };
     if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", resync);
-      return () => window.removeEventListener("resize", resync);
+      window.addEventListener("resize", resyncIfResized);
+      return () => window.removeEventListener("resize", resyncIfResized);
     }
-    const observer = new ResizeObserver(resync);
+    const observer = new ResizeObserver(resyncIfResized);
     observer.observe(navEl);
     return () => observer.disconnect();
-  }, [syncIndicator, tabs.length]);
+  }, [hasSegmented, syncIndicator]);
 
   const panelContext: RailPanelContext = {
     theaterId: objectiveRecord.theaterId,
