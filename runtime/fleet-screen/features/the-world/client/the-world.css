@@ -14810,21 +14810,66 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   100% { transform: scale(1); }
 }
 
+.the-world-standup-body-hit {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  will-change: transform;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.the-world-standup-body-hit:focus {
+  outline: none;
+}
+
 .the-world-standup-anchor {
   pointer-events: auto;
-  z-index: 6;
+  z-index: 50;
 }
 
 .the-world-standup-anchor.is-full-card {
-  z-index: 9;
+  z-index: 56;
 }
 
 .the-world-standup-anchor.is-compact-pill {
-  z-index: 6;
+  z-index: 50;
 }
 
 .the-world-standup-anchor.is-focused {
-  z-index: 12;
+  z-index: 64;
+}
+
+.the-world-standup-anchor:hover,
+.the-world-standup-anchor[data-body-hovered="true"] {
+  z-index: 72;
+}
+
+.the-world-standup-anchor[data-standup-band="above"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1px;
+  height: var(--standup-tether-h, 0px);
+  transform: translateX(-50%);
+  background: linear-gradient(to bottom, oklch(100% 0 none / 34%), transparent);
+  pointer-events: none;
+}
+
+.the-world-standup-anchor.is-focused[data-standup-band="above"]::after,
+.the-world-standup-anchor[data-body-hovered="true"][data-standup-band="above"]::after {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--world-ink-amber) 76%, oklch(100% 0 none / 24%)),
+    transparent
+  );
 }
 
 .the-world-standup-pill {
@@ -14849,12 +14894,25 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   transition:
     transform var(--duration-fast) var(--ease-soft),
     border-color var(--duration-fast) var(--ease-soft),
-    background var(--duration-fast) var(--ease-soft);
+    background var(--duration-fast) var(--ease-soft),
+    box-shadow var(--duration-fast) var(--ease-soft);
 }
 
-.the-world-standup-pill:hover {
+.the-world-standup-pill:hover,
+.the-world-standup-anchor[data-body-hovered="true"] .the-world-standup-pill {
   transform: translateY(-1px);
-  border-color: oklch(100% 0 none / 36%);
+  border-color: oklch(100% 0 none / 42%);
+  background: color-mix(in oklab, var(--world-hud-glass-hover) 92%, oklch(0% 0 none / 28%));
+}
+
+.the-world-standup-pill.is-focused {
+  border-color: color-mix(in oklab, var(--world-ink-amber) 78%, oklch(100% 0 none / 24%));
+  background: color-mix(in oklab, var(--world-ink-amber) 18%, var(--world-read-glass-strong));
+  color: var(--world-hud-ink-strong);
+  font-weight: var(--weight-bold);
+  box-shadow:
+    0 10px 22px -8px oklch(0% 0 none / 68%),
+    0 0 0 1px color-mix(in oklab, var(--world-ink-amber) 34%, transparent);
 }
 
 .the-world-standup-pill.is-attention {

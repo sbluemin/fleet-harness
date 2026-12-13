@@ -1,6 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import {
+  Fragment,
   forwardRef,
   memo,
   useCallback,
@@ -127,10 +128,12 @@ const STANDUP_PILL_MAX_WIDTH_PX = 104;
 const STANDUP_CARD_MAX_SHIFT_PX = 108;
 /** 5명 이상 다열 점호에서는 뒷줄 사령관 얼굴 가림을 막기 위해 상단 풀 요약 카드를 접고 콤팩트 필로 통일한다. */
 const STANDUP_FULL_CARD_MAX_PARTICIPANTS = 4;
-/** 다열 점호 콤팩트 이름표가 대열 실제 정수리 기준 처마·2층 높이까지 뜨지 않도록 상단 2줄 띠로 제한한다. */
-const STANDUP_PILL_MAX_ABOVE_HEADS_PX = 50;
-/** 개별 사령관 이름표가 본인 머리 상단에서 과이탈해 짝지음이 끊어지지 않도록 수직 이동 상한을 고정한다. */
-const STANDUP_PILL_MAX_ACTOR_DRIFT_UP_PX = 54;
+/** 다열 점호 콤팩트 이름표 레인 수직 간격(22px 필 + 4px 여백). */
+const STANDUP_PILL_LANE_STEP_Y = 26;
+/** 다열 점호 콤팩트 이름표가 대열 실제 정수리 위 최대 4레인 띠 안에서 겹침 없이 펼쳐지도록 허용한다. */
+const STANDUP_PILL_MAX_ABOVE_HEADS_PX = 112;
+/** 개별 사령관 이름표가 본인 머리 상단에서 과이탈하지 않으면서 18명 3열 겹침을 해소할 수 있는 수직 이동 상한. */
+const STANDUP_PILL_MAX_ACTOR_DRIFT_UP_PX = 128;
 const STANDUP_DOCK_CLEARANCE_H_PX = 312;
 /** 점호 도크 상단 테두리·크레스트와 3D 이름표 하단 사이 최소 안전 여백(px). */
 const STANDUP_DOCK_TOP_BUFFER_PX = 24;
@@ -151,61 +154,22 @@ const STANDUP_FULL_OFFSETS: readonly (readonly [number, number])[] = [
   [-84, -84],
   [84, -84],
 ];
-const STANDUP_PILL_ABOVE_OFFSETS: readonly (readonly [number, number])[] = [
-  [0, -2],
-  [-14, -2],
-  [14, -2],
-  [-28, -2],
-  [28, -2],
-  [0, -14],
-  [-14, -14],
-  [14, -14],
-  [-28, -14],
-  [28, -14],
-  [0, -26],
-  [-14, -26],
-  [14, -26],
-  [-28, -26],
-  [28, -26],
-  [-40, -26],
-  [40, -26],
-  [0, -38],
-  [-14, -38],
-  [14, -38],
-  [-28, -38],
-  [28, -38],
-  [-40, -38],
-  [40, -38],
-  [0, -50],
-  [-14, -50],
-  [14, -50],
-  [-28, -50],
-  [28, -50],
-  [-40, -50],
-  [40, -50],
+const STANDUP_PILL_X_OFFSETS: readonly number[] = [
+  0, -18, 18, -36, 36, -56, 56, -78, 78, -102, 102, -128, 128, -156, 156,
 ];
-const STANDUP_PILL_BELOW_OFFSETS: readonly (readonly [number, number])[] = [
-  [0, 0],
-  [-14, 0],
-  [14, 0],
-  [-26, 0],
-  [26, 0],
-  [0, 12],
-  [-14, 12],
-  [14, 12],
-  [-26, 12],
-  [26, 12],
-  [0, -8],
-  [-16, -8],
-  [16, -8],
+const STANDUP_PILL_ABOVE_Y_OFFSETS: readonly number[] = [
+  -4, -30, -56, -82, -108,
+];
+const STANDUP_PILL_BELOW_Y_OFFSETS: readonly number[] = [
+  0, 26,
 ];
 
 function estimateStandupPillWidthPx(name: string, hasBadge: boolean): number {
   let units = 0;
   for (let i = 0; i < name.length; i += 1) {
-    units += name.charCodeAt(i) > 0x7f ? 1 : 0.62;
+    units += name.charCodeAt(i) > 0x7f ? 1.05 : 0.65;
   }
-  const estimated = Math.ceil(24 + units * 11 + (hasBadge ? 18 : 0));
+  const estimated = Math.ceil(26 + units * 11 + (hasBadge ? 18 : 0));
   return Math.max(STANDUP_PILL_MIN_WIDTH_PX, Math.min(STANDUP_PILL_MAX_WIDTH_PX, estimated));
 }
 
@@ -822,6 +786,11 @@ export const WorldLabelsOverlay = memo(
     const totalUrgentCountRef = useRef(totalUrgentCount);
     totalUrgentCountRef.current = totalUrgentCount;
     const actorAnchorRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+    const standupBodyHitRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+    const standupBodyHitRefCallbacks = useRef<Map<string, (el: HTMLButtonElement | null) => void>>(new Map());
+    const standupBodyHitCacheRef = useRef<
+      Map<string, { x: number; y: number; w: number; h: number; z: number; visible: boolean }>
+    >(new Map());
     const villageAnchorRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const playerAnchorRef = useRef<HTMLDivElement | null>(null);
     const districtTooltipRef = useRef<HTMLDivElement | null>(null);
@@ -951,6 +920,113 @@ export const WorldLabelsOverlay = memo(
       }
       return cb;
     }, []);
+
+    const getStandupBodyHitRef = useCallback((actorId: string) => {
+      let cb = standupBodyHitRefCallbacks.current.get(actorId);
+      if (!cb) {
+        cb = (el: HTMLButtonElement | null) => {
+          if (el) {
+            if (standupBodyHitRefs.current.get(actorId) !== el) {
+              el.style.visibility = "hidden";
+              el.dataset.anchorHidden = "true";
+              standupBodyHitRefs.current.set(actorId, el);
+              standupBodyHitCacheRef.current.delete(actorId);
+            }
+          } else {
+            standupBodyHitRefs.current.delete(actorId);
+            standupBodyHitCacheRef.current.delete(actorId);
+            standupBodyHitRefCallbacks.current.delete(actorId);
+          }
+        };
+        standupBodyHitRefCallbacks.current.set(actorId, cb);
+      }
+      return cb;
+    }, []);
+
+    const syncStandupBodyHover = useCallback(
+      (actorId: string, hovered: boolean) => {
+        const anchorEl = actorAnchorRefs.current.get(actorId);
+        if (anchorEl) {
+          if (hovered) {
+            anchorEl.dataset.bodyHovered = "true";
+          } else {
+            delete anchorEl.dataset.bodyHovered;
+          }
+        }
+        if (hovered) {
+          hoveredActorIdRef.current = actorId;
+          onHoverActor?.(actorId);
+        } else if (hoveredActorIdRef.current === actorId) {
+          hoveredActorIdRef.current = null;
+          onHoverActor?.(null);
+        }
+      },
+      [onHoverActor],
+    );
+
+    const applyStandupBodyHit = useCallback(
+      (
+        actorId: string,
+        el: HTMLButtonElement | null | undefined,
+        cx: number,
+        cy: number,
+        w: number,
+        h: number,
+        zIndex: number,
+        visible: boolean,
+      ) => {
+        if (!el) return;
+        const cache = standupBodyHitCacheRef.current;
+        let prev = cache.get(actorId);
+        if (!visible) {
+          if (!prev) {
+            el.style.visibility = "hidden";
+            el.dataset.anchorHidden = "true";
+            el.style.transform = "";
+            cache.set(actorId, { x: Number.NaN, y: Number.NaN, w: 0, h: 0, z: 0, visible: false });
+          } else if (prev.visible) {
+            el.style.visibility = "hidden";
+            el.dataset.anchorHidden = "true";
+            el.style.transform = "";
+            prev.x = Number.NaN;
+            prev.y = Number.NaN;
+            prev.visible = false;
+          }
+          return;
+        }
+        if (!prev) {
+          prev = { x: Number.NaN, y: Number.NaN, w: 0, h: 0, z: 0, visible: false };
+          cache.set(actorId, prev);
+        }
+        if (!prev.visible) {
+          el.style.visibility = "visible";
+          delete el.dataset.anchorHidden;
+          prev.visible = true;
+        }
+        if (
+          Number.isNaN(prev.x)
+          || Math.abs(cx - prev.x) >= POS_DEADZONE_PX
+          || Math.abs(cy - prev.y) >= POS_DEADZONE_PX
+        ) {
+          el.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+          prev.x = cx;
+          prev.y = cy;
+        }
+        if (prev.w !== w) {
+          el.style.width = `${w}px`;
+          prev.w = w;
+        }
+        if (prev.h !== h) {
+          el.style.height = `${h}px`;
+          prev.h = h;
+        }
+        if (prev.z !== zIndex) {
+          el.style.zIndex = String(zIndex);
+          prev.z = zIndex;
+        }
+      },
+      [],
+    );
 
     const getVillageAnchorRef = useCallback((villageId: string) => {
       let cb = villageRefCallbacks.current.get(villageId);
@@ -1305,6 +1381,7 @@ export const WorldLabelsOverlay = memo(
         };
 
         const actorMap = actorAnchorRefs.current;
+        const bodyHitMap = standupBodyHitRefs.current;
         const isFlying = overviewModeRef.current;
         const isStandup = standupOpenRef.current;
         const standupMap = standupEntriesByActorIdRef.current;
@@ -1349,13 +1426,16 @@ export const WorldLabelsOverlay = memo(
           seenActorIds.add(p.actorId);
           distMap.set(p.actorId, p.distance);
           const el = actorMap.get(p.actorId);
+          const bodyHitEl = bodyHitMap.get(p.actorId);
           if (!p.visible || !el) {
             applyAnchorPosition(`actor:${p.actorId}`, el, p.x, p.y, false);
+            applyStandupBodyHit(p.actorId, bodyHitEl, 0, 0, 0, 0, 0, false);
             continue;
           }
           if (isStandup) {
             const standupEntry = standupMap?.get(p.actorId);
             if (!standupEntry) {
+              applyStandupBodyHit(p.actorId, bodyHitEl, 0, 0, 0, 0, 0, false);
               // 점호 중에도 작업 중인 멤버/사령관의 실시간 작업 표시는 숨기지 않는다.
               if (!tickerActors.has(p.actorId)) {
                 applyAnchorPosition(`actor:${p.actorId}`, el, p.x, p.y, false);
@@ -1394,17 +1474,32 @@ export const WorldLabelsOverlay = memo(
                 bottom: faceBottom,
                 feetY: trueFeetY,
               });
-              // 점호 도크가 열려 있는 동안 도크 뒤 경계에 걸리는 3D 네임태그는 포커스 1명 외 숨기되,
-              // 작업 중(running/queued/inProgressCount > 0) 사령관은 누가 일하는 중인지 알 수 있도록 반드시 남긴다.
-              if (!isFocusedStandup && !isWorkingStandup) {
-                if (el.dataset.standupBand !== "hidden") el.dataset.standupBand = "hidden";
-                applyAnchorPosition(actorKey, el, p.x, p.y, false);
-                continue;
-              }
+              // 뒷줄까지 몸 직접 클릭이 가능하도록 투영 실루엣에 맞춘 깊이순 몸통 히트 영역을 갱신한다.
+              const bodyHitW = Math.round(Math.max(24, Math.min(48, meterPx * 0.62)));
+              const bodyHitH = Math.round(Math.max(34, Math.min(72, meterPx * 0.94)));
+              const bodyHitCenterY = bodyCenterY - meterPx * 0.04;
+              const bodyHitZ = Math.max(1, 36 - Math.min(34, Math.round(p.distance * 1.4))) + (isFocusedStandup ? 2 : 0);
+              applyStandupBodyHit(
+                p.actorId,
+                bodyHitEl,
+                faceCenterX,
+                bodyHitCenterY,
+                bodyHitW,
+                bodyHitH,
+                bodyHitZ,
+                true,
+              );
               const pillW = isFullStandupCard
                 ? STANDUP_CARD_BOX_WIDTH_PX
                 : estimateStandupPillWidthPx(standupEntry.name, hasPillBadge);
               const pillH = isFullStandupCard ? STANDUP_CARD_BOX_HEIGHT_PX : STANDUP_PILL_BOX_HEIGHT_PX;
+              const standupPrio = isFocusedStandup
+                ? 0
+                : standupEntry.attentionCount > 0 && !isClearedStandup
+                  ? 1
+                  : isWorkingStandup
+                    ? 2
+                    : 3;
               pushSlot(
                 actorKey,
                 el,
@@ -1413,7 +1508,7 @@ export const WorldLabelsOverlay = memo(
                 pillW,
                 pillH,
                 STANDUP_CARD_MAX_SHIFT_PX,
-                isFocusedStandup ? 0 : isWorkingStandup ? 1 : 2,
+                standupPrio,
                 p.distance,
                 false,
                 true,
@@ -1426,9 +1521,12 @@ export const WorldLabelsOverlay = memo(
                 bodyCenterY,
                 trueHeadY,
                 trueFeetY,
+                0,
               );
               continue;
             }
+          } else if (bodyHitEl) {
+            applyStandupBodyHit(p.actorId, bodyHitEl, 0, 0, 0, 0, 0, false);
           }
           const isPriority = priorityActors.has(p.actorId);
           const hasSpeech = speechActors.has(p.actorId);
@@ -1588,6 +1686,11 @@ export const WorldLabelsOverlay = memo(
         for (const [id, el] of actorMap) {
           if (!seenActorIds.has(id)) {
             applyAnchorPosition(`actor:${id}`, el, 0, 0, false);
+          }
+        }
+        for (const [id, hitEl] of bodyHitMap) {
+          if (!isStandup || !seenActorIds.has(id)) {
+            applyStandupBodyHit(id, hitEl, 0, 0, 0, 0, 0, false);
           }
         }
 
@@ -1759,11 +1862,10 @@ export const WorldLabelsOverlay = memo(
         }
 
         if (isStandup && slotCount > 0) {
-          // 점호 3D 요약 카드(소규모 4명 이하) + 다열 콤팩트 이름표(5명+) 2D 비겹침 배치:
-          // 1) 점호 사령관 슬롯(`actor:*`)만 대상으로 실제 정수리 최상단(`crowdHeadTopY`)을 계산해
-          //    랜드마크·마을 푯말의 혼입을 막고, 대열 바로 위 2줄 띠(`STANDUP_PILL_MAX_ABOVE_HEADS_PX`) 안으로 제한한다.
-          // 2) 다열 밀집에서 앞줄 사령관은 뒷줄 얼굴 위로 뛰어넘지 않고, 바로 위가 막힌 경우 본인 발밑 여백(도크 위)에
-          //    우선 밀착시켜 처마·2층 과이탈을 없애고 사람 눈으로 사령관과 1:1 짝지을 수 있게 한다.
+          // 점호 3D 요약 카드(소규모 4명 이하) + 다열 콤팩트 이름표(5명+, 예: 18명) 비겹침 배치:
+          // 1) 모든 점호 사령관 이름표를 숨김 없이 유지해 18명 전원을 식별·클릭 가능하게 한다.
+          // 2) 앞줄 사령관은 도크 위 발밑 띠를 우선 사용하고, 중간·뒷줄은 실제 정수리 위 다중 레인에서
+          //    필 간 겹침 0을 최우선, 얼굴 비가림을 차선으로 배치한다.
           let minStandupDist = Number.POSITIVE_INFINITY;
           let standupActorCount = 0;
           for (let i = 0; i < slotCount; i += 1) {
@@ -1778,7 +1880,7 @@ export const WorldLabelsOverlay = memo(
           for (let i = 0; i < slotCount; i += 1) {
             const s = pool[i]!;
             if (!s.key.startsWith("actor:")) continue;
-            if (!Number.isFinite(minStandupDist) || s.distance <= minStandupDist + 6.5) {
+            if (!Number.isFinite(minStandupDist) || s.distance <= minStandupDist + 8.5) {
               if (s.headY < crowdHeadTopY) crowdHeadTopY = s.headY;
             }
           }
@@ -1811,21 +1913,25 @@ export const WorldLabelsOverlay = memo(
             s.isFrontEdge = !blockedInFront;
           }
 
-          // 앞줄(발밑 띠 우선) → 우선순위(포커스·안건·유휴) → 뒷줄부터(대열 바로 위 하단 레인 선점) → 좌→우 순 정렬
+          // 포커스 1명 우선 → 앞줄(발밑 띠 선점, 좌→우) → 뒷줄부터 중간줄 순(대열 바로 위 하단 레인부터 선점, 좌→우)
           for (let i = 1; i < slotCount; i += 1) {
             const current = pool[i]!;
+            const currentFocused = current.priority === 0;
             const currentDepthBand = Math.floor(current.distance / 1.4);
             let j = i - 1;
             while (j >= 0) {
               const prev = pool[j]!;
+              const prevFocused = prev.priority === 0;
               const prevDepthBand = Math.floor(prev.distance / 1.4);
               const shouldSwap =
-                (prev.isFrontEdge !== current.isFrontEdge && current.isFrontEdge)
-                || (prev.isFrontEdge === current.isFrontEdge
-                  && (prev.priority > current.priority
-                    || (prev.priority === current.priority
-                      && (prevDepthBand < currentDepthBand
-                        || (prevDepthBand === currentDepthBand && prev.x > current.x)))));
+                (prevFocused !== currentFocused && currentFocused)
+                || (prevFocused === currentFocused
+                  && ((prev.isFrontEdge !== current.isFrontEdge && current.isFrontEdge)
+                    || (prev.isFrontEdge === current.isFrontEdge
+                      && (current.isFrontEdge
+                        ? prev.x > current.x
+                        : prevDepthBand < currentDepthBand
+                          || (prevDepthBand === currentDepthBand && prev.x > current.x)))));
               if (!shouldSwap) break;
               pool[j + 1] = prev;
               j -= 1;
@@ -1848,16 +1954,15 @@ export const WorldLabelsOverlay = memo(
           };
 
           const placed: DeclutterSlot[] = [];
-          const overlapsPlaced = (
+          const computePillOverlap = (
             cx: number,
             cy: number,
             boxW: number,
             boxH: number,
             isFull: boolean,
           ): number => {
-            const padX = isFull ? 8 : 3;
-            const padY = isFull ? 6 : 2;
-            const facePad = isFull ? 4 : 1;
+            const padX = isFull ? 8 : 4;
+            const padY = isFull ? 6 : 3;
             const halfW = boxW * 0.5;
             const top = cy - boxH;
             let overlapArea = 0;
@@ -1871,14 +1976,26 @@ export const WorldLabelsOverlay = memo(
               if (oy <= 0) continue;
               overlapArea += ox * oy;
             }
+            return overlapArea;
+          };
+          const computeFaceOverlap = (
+            cx: number,
+            cy: number,
+            boxW: number,
+            boxH: number,
+            isFull: boolean,
+          ): number => {
+            const facePad = isFull ? 4 : 1;
+            const halfW = boxW * 0.5;
+            const top = cy - boxH;
+            let overlapArea = 0;
             for (let fi = 0; fi < standupFaceBoxes.length; fi += 1) {
               const face = standupFaceBoxes[fi]!;
               const ox = Math.min(cx + halfW + facePad, face.right) - Math.max(cx - halfW - facePad, face.left);
               if (ox <= 0) continue;
               const oy = Math.min(cy + facePad, face.bottom) - Math.max(top - facePad, face.top);
               if (oy <= 0) continue;
-              // 얼굴 가림에는 높은 가중치를 부여해 라벨이 아바타 얼굴을 덮지 않도록 유도한다.
-              overlapArea += ox * oy * 4;
+              overlapArea += ox * oy;
             }
             return overlapArea;
           };
@@ -1886,7 +2003,6 @@ export const WorldLabelsOverlay = memo(
           for (let i = 0; i < slotCount; i += 1) {
             const slot = pool[i]!;
             const isFull = slot.boxHeight >= STANDUP_CARD_BOX_HEIGHT_PX;
-            const mustShow = isFull || slot.priority <= 2;
             const halfW = slot.boxWidth * 0.5;
             const minSafeX = sidebarInsetRef.current + EDGE_SAFE_PADDING_PX + halfW;
             const maxSafeX = Math.max(minSafeX, vw - EDGE_SAFE_PADDING_PX - halfW);
@@ -1909,25 +2025,32 @@ export const WorldLabelsOverlay = memo(
             let chosenX = anchorX;
             let chosenY = anchorY;
             let chosenBand: "above" | "below" = "above";
-            let foundClean = false;
-            let bestOverlap = Infinity;
+            let bestTier = 3; // 0: pill=0 & face=0, 1: pill=0 & face>0, 2: pill>0
+            let bestScore = Infinity;
 
-            const tryCandidate = (candX: number, candY: number, band: "above" | "below"): boolean => {
-              const overlap = overlapsPlaced(candX, candY, slot.boxWidth, slot.boxHeight, isFull);
-              if (overlap === 0) {
+            const tryCandidate = (
+              candX: number,
+              candY: number,
+              band: "above" | "below",
+              idealY: number,
+            ): boolean => {
+              const pillOv = computePillOverlap(candX, candY, slot.boxWidth, slot.boxHeight, isFull);
+              const faceOv = computeFaceOverlap(candX, candY, slot.boxWidth, slot.boxHeight, isFull);
+              const drift = Math.abs(candX - anchorX) * 1.15 + Math.abs(candY - idealY);
+              const tier = pillOv === 0 ? (faceOv === 0 ? 0 : 1) : 2;
+              const score = tier === 0
+                ? drift
+                : tier === 1
+                  ? faceOv * 8 + drift
+                  : pillOv * 32 + faceOv * 4 + drift;
+              if (tier < bestTier || (tier === bestTier && score < bestScore)) {
+                bestTier = tier;
+                bestScore = score;
                 chosenX = candX;
                 chosenY = candY;
                 chosenBand = band;
-                foundClean = true;
-                return true;
               }
-              if (overlap < bestOverlap) {
-                bestOverlap = overlap;
-                chosenX = candX;
-                chosenY = candY;
-                chosenBand = band;
-              }
-              return false;
+              return tier === 0 && drift <= 24;
             };
 
             if (isFull) {
@@ -1938,90 +2061,117 @@ export const WorldLabelsOverlay = memo(
                 const candHudMinY = candCeiling + slot.boxHeight + 4;
                 const candMaxY = Math.max(candHudMinY, dockMaxY);
                 const candY = Math.max(candHudMinY, Math.min(candMaxY, anchorY + oy));
-                if (tryCandidate(candX, candY, "above")) break;
+                if (tryCandidate(candX, candY, "above", anchorY)) break;
               }
             } else {
-              // 1) 앞줄 사령관: 바로 머리 위([0,-2])가 뒷줄 얼굴에 가리면 뒷줄 위로 뛰어넘지 않고 본인 발밑(도크 위)에 먼저 배치한다.
-              if (slot.isFrontEdge) {
-                const directAboveY = Math.max(actorUpperMinY, Math.min(baseMaxY, slot.headY - 2));
-                const directAboveOk = tryCandidate(anchorX, directAboveY, "above");
-                if (!directAboveOk) {
-                  const baseBelowY = Math.max(
-                    actorUpperMinY,
-                    Math.min(baseMaxY, slot.feetY + slot.boxHeight + 2),
-                  );
-                  for (let oi = 0; oi < STANDUP_PILL_BELOW_OFFSETS.length; oi += 1) {
-                    const [ox, oy] = STANDUP_PILL_BELOW_OFFSETS[oi]!;
-                    const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + ox));
-                    const candY = Math.max(actorUpperMinY, Math.min(baseMaxY, baseBelowY + oy));
-                    if (tryCandidate(candX, candY, "below")) break;
+              // 1) 앞줄 사령관: 도크 위 발밑 여유 공간이 있으면 발밑 띠에 먼저 배치해 뒷줄 얼굴과 상단 레인을 비워 둔다.
+              const hasBelowRoom = slot.feetY + slot.boxHeight + 2 <= baseMaxY;
+              if (slot.isFrontEdge && hasBelowRoom) {
+                const baseBelowY = Math.min(baseMaxY, slot.feetY + slot.boxHeight + 4);
+                let frontSettled = false;
+                for (let yi = 0; yi < STANDUP_PILL_BELOW_Y_OFFSETS.length && !frontSettled; yi += 1) {
+                  const rawY = baseBelowY + STANDUP_PILL_BELOW_Y_OFFSETS[yi]!;
+                  if (rawY > baseMaxY + 2) continue;
+                  const candY = Math.max(baseHudMinY, Math.min(baseMaxY, rawY));
+                  for (let xi = 0; xi < STANDUP_PILL_X_OFFSETS.length; xi += 1) {
+                    const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + STANDUP_PILL_X_OFFSETS[xi]!));
+                    if (tryCandidate(candX, candY, "below", baseBelowY)) {
+                      frontSettled = true;
+                      break;
+                    }
                   }
                 }
               }
-              // 2) 뒷줄·중간줄 사령관(또는 발밑 자리가 찼을 때): 실제 정수리 위 2줄 띠([actorUpperMinY, baseMaxY]) 내에서만 탐색.
-              if (!foundClean) {
-                for (let oi = 0; oi < STANDUP_PILL_ABOVE_OFFSETS.length; oi += 1) {
-                  const [ox, oy] = STANDUP_PILL_ABOVE_OFFSETS[oi]!;
-                  const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + ox));
-                  const candCeiling = computeStandupHudCeiling(candX, halfW);
-                  const candHudMinY = candCeiling + slot.boxHeight + 4;
-                  const candMaxY = Math.max(candHudMinY, dockMaxY);
-                  const candMinY = Math.max(
-                    candHudMinY,
-                    Math.min(
-                      Math.max(formationMinY, slot.headY - STANDUP_PILL_MAX_ACTOR_DRIFT_UP_PX),
-                      candMaxY,
-                    ),
-                  );
-                  if (slot.headY + oy < candMinY - 8) {
-                    continue;
+              // 2) 뒷줄·중간줄(또는 발밑 자리가 부족한 앞줄): 본인 머리 위 + 대열 최상단 위 다중 레인 탐색
+              if (bestTier > 0 || bestScore > 24) {
+                const idealAboveY = Math.max(actorUpperMinY, Math.min(baseMaxY, slot.headY - 4));
+                let aboveSettled = false;
+                for (let yi = 0; yi < STANDUP_PILL_ABOVE_Y_OFFSETS.length && !aboveSettled; yi += 1) {
+                  const oy = STANDUP_PILL_ABOVE_Y_OFFSETS[yi]!;
+                  for (let xi = 0; xi < STANDUP_PILL_X_OFFSETS.length; xi += 1) {
+                    const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + STANDUP_PILL_X_OFFSETS[xi]!));
+                    const candCeiling = computeStandupHudCeiling(candX, halfW);
+                    const candHudMinY = candCeiling + slot.boxHeight + 4;
+                    const candMaxY = Math.max(candHudMinY, dockMaxY);
+                    const candMinY = Math.max(
+                      candHudMinY,
+                      Math.min(
+                        Math.max(formationMinY, slot.headY - STANDUP_PILL_MAX_ACTOR_DRIFT_UP_PX),
+                        candMaxY,
+                      ),
+                    );
+                    const rawY = slot.headY + oy;
+                    if (rawY < candMinY - 12) continue;
+                    const candY = Math.max(candMinY, Math.min(candMaxY, rawY));
+                    if (tryCandidate(candX, candY, "above", idealAboveY)) {
+                      aboveSettled = true;
+                      break;
+                    }
                   }
-                  const candY = Math.max(candMinY, Math.min(candMaxY, slot.headY + oy));
-                  if (tryCandidate(candX, candY, "above")) break;
+                }
+              }
+              // 3) 필 간 겹침 0 보장 폴백: 국소 오프셋에서 겹침 0 자리를 못 찾았으면 상단/하단 레인 전체를 수평 스윕한다.
+              if (bestTier >= 2) {
+                const sweepLaneYs: number[] = [];
+                for (let lane = 0; lane < 5; lane += 1) {
+                  const ly = crowdHeadTopY - 4 - lane * STANDUP_PILL_LANE_STEP_Y;
+                  if (ly >= baseHudMinY) sweepLaneYs.push(ly);
+                }
+                if (sweepLaneYs.length === 0) {
+                  sweepLaneYs.push(baseHudMinY);
+                }
+                for (let li = 0; li < sweepLaneYs.length; li += 1) {
+                  const ly = sweepLaneYs[li]!;
+                  for (let cx = minSafeX; cx <= maxSafeX; cx += 14) {
+                    const candCeiling = computeStandupHudCeiling(cx, halfW);
+                    const candHudMinY = candCeiling + slot.boxHeight + 4;
+                    if (ly < candHudMinY) continue;
+                    tryCandidate(cx, Math.min(baseMaxY, ly), "above", crowdHeadTopY - 4);
+                  }
+                }
+                if (bestTier >= 2 && hasBelowRoom) {
+                  const belowY = Math.min(baseMaxY, slot.feetY + slot.boxHeight + 4);
+                  for (let cx = minSafeX; cx <= maxSafeX; cx += 14) {
+                    tryCandidate(cx, belowY, "below", belowY);
+                  }
                 }
               }
             }
 
-            if (foundClean || mustShow) {
-              slot.x = chosenX;
-              slot.y = chosenY;
-              placed.push(slot);
-              if (slot.el && slot.key.startsWith("actor:")) {
-                const actorXStr = String(Math.round(slot.baseX));
-                const actorYStr = String(Math.round(slot.bodyY));
-                const anchorYStr = String(Math.round(slot.headY));
-                const driftYStr = String(Math.round(slot.bodyY - (chosenY - slot.boxHeight * 0.5)));
-                if (slot.el.dataset.actorX !== actorXStr) slot.el.dataset.actorX = actorXStr;
-                if (slot.el.dataset.actorY !== actorYStr) slot.el.dataset.actorY = actorYStr;
-                if (slot.el.dataset.anchorY !== anchorYStr) slot.el.dataset.anchorY = anchorYStr;
-                if (slot.el.dataset.labelDriftY !== driftYStr) slot.el.dataset.labelDriftY = driftYStr;
-                if (slot.el.dataset.standupBand !== chosenBand) slot.el.dataset.standupBand = chosenBand;
+            slot.x = chosenX;
+            slot.y = chosenY;
+            placed.push(slot);
+            if (slot.el && slot.key.startsWith("actor:")) {
+              const actorXStr = String(Math.round(slot.baseX));
+              const actorYStr = String(Math.round(slot.bodyY));
+              const anchorYStr = String(Math.round(slot.headY));
+              const driftYStr = String(Math.round(slot.bodyY - (chosenY - slot.boxHeight * 0.5)));
+              if (slot.el.dataset.actorX !== actorXStr) slot.el.dataset.actorX = actorXStr;
+              if (slot.el.dataset.actorY !== actorYStr) slot.el.dataset.actorY = actorYStr;
+              if (slot.el.dataset.anchorY !== anchorYStr) slot.el.dataset.anchorY = anchorYStr;
+              if (slot.el.dataset.labelDriftY !== driftYStr) slot.el.dataset.labelDriftY = driftYStr;
+              if (slot.el.dataset.standupBand !== chosenBand) slot.el.dataset.standupBand = chosenBand;
+              const tetherGap = chosenBand === "above" && Math.abs(chosenX - slot.baseX) <= 22
+                ? Math.min(44, Math.max(0, Math.round(slot.headY - chosenY)))
+                : 0;
+              const tetherVal = tetherGap >= 10 ? `${tetherGap}px` : "0px";
+              if (slot.el.style.getPropertyValue("--standup-tether-h") !== tetherVal) {
+                slot.el.style.setProperty("--standup-tether-h", tetherVal);
               }
-              applyAnchorPosition(
-                slot.key,
-                slot.el,
-                slot.x,
-                slot.y,
-                true,
-                false,
-                slot.opacity,
-                1,
-                0,
-                true,
-              );
-            } else {
-              // 대열 근처 띠 안에 얼굴·라벨 비겹침 자리가 없는 유휴 이름표는 처마로 띄우지 않고 조용히 숨긴다.
-              if (slot.el && slot.key.startsWith("actor:")) {
-                const actorXStr = String(Math.round(slot.baseX));
-                const actorYStr = String(Math.round(slot.bodyY));
-                const anchorYStr = String(Math.round(slot.headY));
-                if (slot.el.dataset.actorX !== actorXStr) slot.el.dataset.actorX = actorXStr;
-                if (slot.el.dataset.actorY !== actorYStr) slot.el.dataset.actorY = actorYStr;
-                if (slot.el.dataset.anchorY !== anchorYStr) slot.el.dataset.anchorY = anchorYStr;
-                if (slot.el.dataset.standupBand !== "hidden") slot.el.dataset.standupBand = "hidden";
-              }
-              applyAnchorPosition(slot.key, slot.el, anchorX, anchorY, false);
             }
+            applyAnchorPosition(
+              slot.key,
+              slot.el,
+              slot.x,
+              slot.y,
+              true,
+              false,
+              slot.opacity,
+              1,
+              0,
+              true,
+              slot.zIndex,
+            );
           }
           clearUnusedDeclutterSlots(pool, slotCount);
           return;
@@ -2493,7 +2643,7 @@ export const WorldLabelsOverlay = memo(
       getLastPlayerScreenPoint() {
         return lastPlayerScreenRef.current;
       },
-    }), [applyAnchorPosition]);
+    }), [applyAnchorPosition, applyStandupBodyHit]);
 
     const showWorldSigns =
       lifecycle === "open"
@@ -2786,77 +2936,99 @@ export const WorldLabelsOverlay = memo(
                 || standupEntry.inProgressCount > 0;
               const isFullCard = standupFullCardIds.has(standupEntry.commodoreId);
               return (
-                <div
-                  key={lbl.actorId}
-                  ref={getActorAnchorRef(lbl.actorId)}
-                  className={`the-world-actor-anchor the-world-standup-anchor${isFocused ? " is-focused" : ""}${isFullCard ? " is-full-card" : " is-compact-pill"}`}
-                >
-                  {isFullCard ? (
-                    <button
-                      type="button"
-                      className={`the-world-standup-card${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
-                      aria-pressed={isFocused}
-                      aria-label={t("theWorld.standup.overheadCardAria", {
-                        name: standupEntry.name,
-                        done: standupEntry.doneCount,
-                        inProgress: standupEntry.inProgressCount,
-                        attention: standupEntry.attentionCount,
-                      })}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={() => onSelectStandupCommodore?.(standupEntry.commodoreId)}
-                    >
-                      <div className="the-world-standup-card-head">
-                        <span className="the-world-tone-dot" data-tone={standupEntry.tone} />
-                        <span className="the-world-standup-card-name">{standupEntry.name}</span>
-                        <span
-                          className={`the-world-standup-status-pill is-${standupEntry.status}${isCleared ? " is-cleared" : ""}`}
-                        >
-                          {isCleared ? t("theWorld.standup.clearedBadge") : standupEntry.statusLabel}
-                        </span>
-                      </div>
-                      <div className="the-world-standup-card-metrics">
-                        <span className="the-world-standup-metric is-done">
-                          <span className="the-world-standup-metric-label">{t("theWorld.standup.metricDone")}</span>
-                          <strong className="the-world-standup-metric-val">{standupEntry.doneCount}</strong>
-                        </span>
-                        <span className="the-world-standup-metric is-progress">
-                          <span className="the-world-standup-metric-label">{t("theWorld.standup.metricInProgress")}</span>
-                          <strong className="the-world-standup-metric-val">{standupEntry.inProgressCount}</strong>
-                        </span>
-                        <span className={`the-world-standup-metric is-attention${standupEntry.attentionCount > 0 ? " has-count" : ""}`}>
-                          <span className="the-world-standup-metric-label">{t("theWorld.standup.metricAttention")}</span>
-                          <strong className="the-world-standup-metric-val">{standupEntry.attentionCount}</strong>
-                        </span>
-                      </div>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={`the-world-standup-pill${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isWorking ? " is-working" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
-                      aria-pressed={isFocused}
-                      aria-label={t("theWorld.standup.overheadCardAria", {
-                        name: standupEntry.name,
-                        done: standupEntry.doneCount,
-                        inProgress: standupEntry.inProgressCount,
-                        attention: standupEntry.attentionCount,
-                      })}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={() => onSelectStandupCommodore?.(standupEntry.commodoreId)}
-                    >
-                      {isWorking ? (
-                        <span className="the-world-working-dot" aria-hidden="true" />
-                      ) : (
-                        <span className="the-world-tone-dot" data-tone={standupEntry.tone} />
-                      )}
-                      <span className="the-world-standup-pill-name">{standupEntry.name}</span>
-                      {isCleared ? (
-                        <span className="the-world-standup-pill-check" aria-hidden="true">✓</span>
-                      ) : standupEntry.attentionCount > 0 ? (
-                        <span className="the-world-standup-pill-count">{standupEntry.attentionCount}</span>
-                      ) : null}
-                    </button>
-                  )}
-                </div>
+                <Fragment key={lbl.actorId}>
+                  <button
+                    type="button"
+                    ref={getStandupBodyHitRef(lbl.actorId)}
+                    className={`the-world-standup-body-hit${isFocused ? " is-focused" : ""}`}
+                    tabIndex={-1}
+                    data-standup-body-hit="true"
+                    data-standup-actor-id={lbl.actorId}
+                    data-standup-commodore-id={standupEntry.commodoreId}
+                    aria-label={standupEntry.name}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onSelectStandupCommodore?.(standupEntry.commodoreId)}
+                    onPointerEnter={() => syncStandupBodyHover(lbl.actorId, true)}
+                    onPointerLeave={() => syncStandupBodyHover(lbl.actorId, false)}
+                  />
+                  <div
+                    ref={getActorAnchorRef(lbl.actorId)}
+                    className={`the-world-actor-anchor the-world-standup-anchor${isFocused ? " is-focused" : ""}${isFullCard ? " is-full-card" : " is-compact-pill"}`}
+                    data-standup-actor-id={lbl.actorId}
+                    data-standup-commodore-id={standupEntry.commodoreId}
+                    data-standup-focused={isFocused ? "true" : "false"}
+                  >
+                    {isFullCard ? (
+                      <button
+                        type="button"
+                        className={`the-world-standup-card${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
+                        aria-pressed={isFocused}
+                        aria-label={t("theWorld.standup.overheadCardAria", {
+                          name: standupEntry.name,
+                          done: standupEntry.doneCount,
+                          inProgress: standupEntry.inProgressCount,
+                          attention: standupEntry.attentionCount,
+                        })}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => onSelectStandupCommodore?.(standupEntry.commodoreId)}
+                        onPointerEnter={() => syncStandupBodyHover(lbl.actorId, true)}
+                        onPointerLeave={() => syncStandupBodyHover(lbl.actorId, false)}
+                      >
+                        <div className="the-world-standup-card-head">
+                          <span className="the-world-tone-dot" data-tone={standupEntry.tone} />
+                          <span className="the-world-standup-card-name">{standupEntry.name}</span>
+                          <span
+                            className={`the-world-standup-status-pill is-${standupEntry.status}${isCleared ? " is-cleared" : ""}`}
+                          >
+                            {isCleared ? t("theWorld.standup.clearedBadge") : standupEntry.statusLabel}
+                          </span>
+                        </div>
+                        <div className="the-world-standup-card-metrics">
+                          <span className="the-world-standup-metric is-done">
+                            <span className="the-world-standup-metric-label">{t("theWorld.standup.metricDone")}</span>
+                            <strong className="the-world-standup-metric-val">{standupEntry.doneCount}</strong>
+                          </span>
+                          <span className="the-world-standup-metric is-progress">
+                            <span className="the-world-standup-metric-label">{t("theWorld.standup.metricInProgress")}</span>
+                            <strong className="the-world-standup-metric-val">{standupEntry.inProgressCount}</strong>
+                          </span>
+                          <span className={`the-world-standup-metric is-attention${standupEntry.attentionCount > 0 ? " has-count" : ""}`}>
+                            <span className="the-world-standup-metric-label">{t("theWorld.standup.metricAttention")}</span>
+                            <strong className="the-world-standup-metric-val">{standupEntry.attentionCount}</strong>
+                          </span>
+                        </div>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`the-world-standup-pill${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isWorking ? " is-working" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
+                        aria-pressed={isFocused}
+                        aria-label={t("theWorld.standup.overheadCardAria", {
+                          name: standupEntry.name,
+                          done: standupEntry.doneCount,
+                          inProgress: standupEntry.inProgressCount,
+                          attention: standupEntry.attentionCount,
+                        })}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => onSelectStandupCommodore?.(standupEntry.commodoreId)}
+                        onPointerEnter={() => syncStandupBodyHover(lbl.actorId, true)}
+                        onPointerLeave={() => syncStandupBodyHover(lbl.actorId, false)}
+                      >
+                        {isWorking ? (
+                          <span className="the-world-working-dot" aria-hidden="true" />
+                        ) : (
+                          <span className="the-world-tone-dot" data-tone={standupEntry.tone} />
+                        )}
+                        <span className="the-world-standup-pill-name">{standupEntry.name}</span>
+                        {isCleared ? (
+                          <span className="the-world-standup-pill-check" aria-hidden="true">✓</span>
+                        ) : standupEntry.attentionCount > 0 ? (
+                          <span className="the-world-standup-pill-count">{standupEntry.attentionCount}</span>
+                        ) : null}
+                      </button>
+                    )}
+                  </div>
+                </Fragment>
               );
             }
           }
