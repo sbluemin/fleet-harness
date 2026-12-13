@@ -112,7 +112,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/i18n/index.ts", category: "device", owner: "skeleton", note: "기기 언어(storage.device)" },
   { path: "features/objectives/client/commodore-host.ts", category: "device", owner: "feature-a", note: "화면이 설치한 사령관 호스트 어댑터와 구독" },
   { path: "features/objectives/client/unified-detail-nav.ts", category: "device", owner: "feature-a", note: "사령관 공용 목표 상세 패널 열기 브리지 핸들러 등록" },
-  { path: "features/objectives/client/objective-popup-state.ts", category: "device", owner: "feature-a", note: "현재 창의 일시적 목표 팝업 요청(기능 해제 시 닫음)" },
   { path: "features/settings/client/device-fonts.ts", category: "device", owner: "feature-b", note: "기기 설치 글꼴 캐시" },
   { path: "features/settings/client/settings-door.ts", category: "device", owner: "feature-b", note: "일시적 설정 모달 열림 상태(전환 시 닫음)" },
   { path: "features/settings/client/taskforce-highlight.ts", category: "device", owner: "feature-b", note: "일시적 설정 행 강조 신호" },

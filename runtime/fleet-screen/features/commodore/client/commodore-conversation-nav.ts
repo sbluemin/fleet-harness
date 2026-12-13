@@ -5,7 +5,8 @@ import type { ClientTheaterInboxCapability } from "../../workspace/shared/theate
 
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
-import { isCurrentObjectivePanelDrawerLayout, setObjectivePanelOpen } from "./commodore-objective-panel-store.js";
+import { registerObjectiveDetailOpener } from "../../objectives/client/unified-detail-nav.js";
+import { isCurrentObjectivePanelDrawerLayout, setExpandedObjective, setObjectivePanelOpen } from "./commodore-objective-panel-store.js";
 import { setCommodoreMapMode, setCommodoreMapSelection } from "./commodore-map/map-mode.js";
 import { loadCommodore, loadTranscript, transcriptNeeded } from "./commodore-state.js";
 import { getConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
@@ -94,13 +95,13 @@ export interface CommodoreReveal {
   readonly entryId?: string;
   readonly nonce: number;
   /** 전송 알림은 같은 시각의 다른 행위가 아니라 접수된 사람 메시지만 가리킨다. */
-  readonly match?: "turn" | "message";
+  readonly match?: "turn" | "message" | "mention";
 }
 
 let reveal: (CommodoreReveal & { readonly commodoreId: string }) | null = null;
 const revealListeners = new Set<() => void>();
 
-export function revealCommodoreTurn(commodoreId: string, at: number, entryId?: string, match: "turn" | "message" = "turn"): void {
+export function revealCommodoreTurn(commodoreId: string, at: number, entryId?: string, match: "turn" | "message" | "mention" = "turn"): void {
   reveal = { commodoreId, at, ...(entryId ? { entryId } : {}), match, nonce: (reveal?.nonce ?? 0) + 1 };
   for (const listener of revealListeners) listener();
 }
@@ -142,7 +143,14 @@ registerConnectionSwitchReset("commodore:conversation-nav", () => {
 export function connectCommodoreConversation(next: ClientConversationCapability | undefined, nextInbox?: ClientTheaterInboxCapability): () => void {
   port = next ?? null;
   inbox = nextInbox ?? null;
+  const unregisterDetail = registerObjectiveDetailOpener(({ commodoreId, objectiveId, ...focus }) => {
+    if (!commodoreId || !openCommodoreConversation(commodoreId)) return;
+    setCommodoreMapMode(commodoreId, "chat");
+    setExpandedObjective(commodoreId, objectiveId, focus);
+    setObjectivePanelOpen(commodoreId, true, isCurrentObjectivePanelDrawerLayout());
+  });
   return () => {
+    unregisterDetail();
     if (port === next) port = null;
     if (inbox === nextInbox) inbox = null;
   };

@@ -15,7 +15,7 @@ import { LinkText } from "./link-text.js";
 import { MissionDockGraph } from "./mission-dock-graph.js";
 import { MissionDockSplit } from "../../execution/client/agent/chat/group/mission-dock.js";
 import { memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
-import { openObjectivePopup } from "./objective-popup-state.js";
+import { openObjectiveDetail } from "./unified-detail-nav.js";
 import { FRESH_SURFACE_ID } from "./surface-ids.js";
 import { loadObjective, findAnyObjective, findFinishedObjective, subscribeFinishedObjectivesStore, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
@@ -367,7 +367,7 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
         avatarKey: objectiveRecordAvatarKey(member.id),
         role: "member" as const,
         state: memberMongleState(objective, member.id, "closed"),
-        onPress: () => { openObjectivePopup(objectiveId, "crew"); },
+        onPress: () => { openObjectiveDetail({ objectiveId, commodoreId: objective.commodoreId, section: "members" }); },
       }];
     });
     return {
@@ -406,7 +406,7 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
         <button
           type="button"
           className="conversation-profile-link"
-          onClick={() => { close(); openObjectivePopup(objectiveId, "goal"); }}
+          onClick={() => { close(); openObjectiveDetail({ objectiveId, commodoreId: objective.commodoreId }); }}
         >
           {t("objectives.tabs.goal")} · {t("objectives.tabs.crew")}
         </button>

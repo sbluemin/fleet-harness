@@ -211,7 +211,6 @@ const EXTERNAL_CONSOLE_SURFACE_SELECTOR = [
   ".directory-browser-overlay:not([hidden])",
   ".fc-confirm-scrim:not([hidden])",
   ".objectives-cal:not([hidden])",
-  ".objectives-zoom-backdrop:not([hidden])",
   ".theater-menu:not([hidden])",
   ".group-context-menu-overlay:not([hidden])",
   ".conversation-profile-popover:not([hidden])",

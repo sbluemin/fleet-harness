@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type ReactNode } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
@@ -19,15 +19,20 @@ import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
-import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
-import { CommodoreComposer, fillCommodoreComposerDraft, hasCommodoreComposerDraft } from "../../../commodore/client/commodore-inbox-section.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { useAvatarAccent } from "../avatar-accent.js";
+import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation-nav.js";
+import { useCommodore, loadCommodore, loadTranscript, transcriptNeeded } from "../../../commodore/client/commodore-state.js";
+import { commodoreConsultationCutoff } from "../../../commodore/client/commodore-chat.js";
+import { projectCommodoreObjectiveSplit, type ObjectivePanelTimeline } from "../../../commodore/client/commodore-objective-timeline.js";
+import { useCommodoreObjectiveIndex } from "../../../commodore/client/commodore-reference-input.js";
+import { DispatchFlowBlock } from "../../../execution/client/agent/chat/group/dispatch-flow.js";
+import { buildDispatchTimeline } from "../../../execution/client/agent/chat/group/dispatch-flow-model.js";
+import { ConversationCommodoreContext } from "../../../execution/client/agent/chat/group/speaker-mark.js";
+import { openObjectiveDetail, type OpenObjectiveDetailRequest } from "../../../objectives/client/unified-detail-nav.js";
 import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
-import { MAX_COMMODORE_REFERENCES } from "../../../commodore/client/commodore-reference-input.js";
-import { messageCommodore } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { prefersReducedMotion } from "../../../commodore/client/motion.js";
-import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
 import { NoteAttachments } from "../../../objectives/client/attachments.js";
 import { bandReason } from "../../../objectives/client/board-action-reasons.js";
@@ -37,11 +42,11 @@ import { resultFileUrl, sharedFileUrl } from "../../../objectives/client/file-ur
 import { FollowupBatchResults, FollowupCandidateList, FollowupDiscardedTrace } from "../../../objectives/client/followups-view.js";
 import { discardedFollowups, openFollowups, readBatches, readHistory, readOrigin } from "../../../objectives/client/followups.js";
 import { goToObjective } from "../../../objectives/client/fresh-conversation.js";
-import { graphMissionStates } from "../../../objectives/client/graph.js";
+import { graphMissionStates } from "../../../objectives/client/mission-states.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
 import { getT, type ObjectiveMessageKey } from "../../../objectives/client/i18n/index.js";
-import { launchedWords, launchWords, ProviderGlyph, useLaunchRows } from "../../../objectives/client/launch-control.js";
+import { MemberRoster } from "../../../objectives/client/member-roster.js";
 import { LinkText, useObjectiveBriefOpenLink } from "../../../objectives/client/link-text.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "../../../objectives/client/objective-avatar.js";
 import {
@@ -64,15 +69,14 @@ import {
   sharedFolderPreviewable,
   useNow,
 } from "../../../objectives/client/result-content.js";
-import { openResultWindow, openSharedFolderWindow } from "../../../objectives/client/result-window.js";
+import { openResultViewer, openSharedFolderViewer, type EvidenceViewerCallbacks } from "../../../objectives/client/evidence-viewer.js";
 import { Retrospective } from "../../../objectives/client/retrospective.js";
 import { useSharedFolder } from "../../../objectives/client/shared-folder-count.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import {
-  COMMAND_BOARD_COLUMNS,
-  commandBoardPresets,
+  classifyObjectiveColumn,
+  dispatchObjectivePrompt,
   decisionLabelKey,
-  formatRelativeTime,
   formatShortDueDate,
   type CommandBoardCardItem,
   type CommandBoardCommodore,
@@ -137,24 +141,13 @@ const RetroGlyph = () => (
   </svg>
 );
 
-const ActivityGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 3.5h10a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.5L3.2 14v-2.3H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
-    <path d="M5.2 6.8h5.6M5.2 9.2h3.6" />
+const SendGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8 12.5V3.5M4.2 7.2 8 3.4l3.8 3.8" />
   </svg>
 );
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
-
-const FOCUSABLE_SELECTOR = [
-  "button:not(:disabled)",
-  "a[href]",
-  "input:not(:disabled)",
-  "select:not(:disabled)",
-  "textarea:not(:disabled)",
-  "[contenteditable='true']",
-  "[tabindex]:not([tabindex='-1'])",
-].join(", ");
 
 type InlinePreview =
   | { readonly kind: "result"; readonly id: string }
@@ -162,20 +155,6 @@ type InlinePreview =
 
 function shownActivity(activity: string): string {
   return activity === "background" ? "running" : activity;
-}
-
-function memberStateWord(
-  ot: ReturnType<typeof getT>,
-  state: string,
-  outcome?: string,
-): { readonly label: string; readonly tone: "running" | "awaiting" | "failed" | "idle" } {
-  const isWorkingOrAwaiting = state === "running" || state === "awaiting";
-  if (outcome === "failed" && !isWorkingOrAwaiting) return { label: ot("objectives.members.failed"), tone: "failed" };
-  if (state === "archived") return { label: ot("objectives.members.archived"), tone: "idle" };
-  if (state === "ended" || state === "closed") return { label: ot("objectives.members.dormant"), tone: "idle" };
-  if (state === "running") return { label: ot("objectives.members.working"), tone: "running" };
-  if (state === "awaiting") return { label: ot("objectives.awaiting.word"), tone: "awaiting" };
-  return { label: ot("objectives.members.idle"), tone: "idle" };
 }
 
 function formatRecordStamp(at: number, language: "en" | "ko"): string {
@@ -202,57 +181,6 @@ function fileExtBadge(name: string): string {
   return ext ? ext.toUpperCase().slice(0, 5) : "FILE";
 }
 
-function collectFocusable(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
-    if (el.hasAttribute("hidden") || el.closest("[aria-hidden='true']")) return false;
-    return el.getClientRects().length > 0 || el.offsetParent !== null;
-  });
-}
-
-/**
- * 카드 모달 컴포저 본문의 인라인 U+FFFC 표식과 참조 배열을 서버 계약(routes.ts: 표식 수 === 참조 수, 중복·상한 금지)에 맞게 맞춘다.
- * 이미 현재 목표가 멘션돼 있으면 표식·참조를 그대로 유지하고, 아니면 현재 목표 표식을 맨 앞에 붙이면서 상한을 넘는 추가 표식·참조를 함께 잘라낸다.
- */
-export function buildCardDispatchPayload(
-  objectiveId: string,
-  rawText: string,
-  references: readonly (string | { readonly kind: "commodore"; readonly id: string })[],
-): {
-  readonly body: string;
-  readonly references: readonly (string | { readonly kind: "commodore"; readonly id: string })[];
-} {
-  const trimmed = rawText.trim();
-  const segments = trimmed.split(CONVERSATION_REFERENCE_MARK);
-  const inlineCount = Math.min(segments.length - 1, references.length);
-  const hasSelf = references.slice(0, inlineCount).some((entry) => entry === objectiveId);
-
-  if (hasSelf) {
-    const keptCount = Math.min(inlineCount, MAX_COMMODORE_REFERENCES);
-    let body = segments[0] ?? "";
-    for (let i = 0; i < segments.length - 1; i += 1) {
-      if (i < keptCount) body += CONVERSATION_REFERENCE_MARK;
-      body += segments[i + 1] ?? "";
-    }
-    return {
-      body: body.trim(),
-      references: references.slice(0, keptCount),
-    };
-  }
-
-  const maxExtra = Math.max(0, MAX_COMMODORE_REFERENCES - 1);
-  const keptExtra = Math.min(inlineCount, maxExtra);
-  let rest = segments[0] ?? "";
-  for (let i = 0; i < segments.length - 1; i += 1) {
-    if (i < keptExtra) rest += CONVERSATION_REFERENCE_MARK;
-    rest += segments[i + 1] ?? "";
-  }
-  const cleanRest = rest.trim();
-  return {
-    body: cleanRest ? `${CONVERSATION_REFERENCE_MARK} ${cleanRest}` : CONVERSATION_REFERENCE_MARK,
-    references: [objectiveId, ...references.slice(0, keptExtra)],
-  };
-}
-
 export interface PresentedCardSheet {
   readonly card: CommandBoardCardItem;
   readonly commodore: CommandBoardCommodore;
@@ -269,8 +197,8 @@ function hasRunningExitAnimation(el: HTMLElement | null): boolean {
 }
 
 /**
- * 카드 모달 닫힘 애니메이션 종료 뒤 언마운트를 보장하는 표시 상태 훅.
- * 실제 브라우저에서는 CSS exit 애니메이션이 끝날 때까지 모달을 유지하고,
+ * 상세 패널 닫힘 애니메이션 종료 뒤 언마운트를 보장하는 표시 상태 훅.
+ * 실제 브라우저에서는 CSS exit 애니메이션이 끝날 때까지 패널을 유지하고,
  * prefers-reduced-motion·JSDOM·즉시 해제(dismissAllLayers)에서는 지연 없이 언마운트한다.
  */
 export function useCardSheetPresentation(
@@ -351,63 +279,103 @@ export function useCardSheetPresentation(
 }
 
 export interface CommandBoardCardSheetProps {
-  readonly item: CommandBoardCardItem;
-  readonly commodore: CommandBoardCommodore;
-  readonly tone: string;
+  readonly objectiveId: string;
+  readonly item?: CommandBoardCardItem;
   readonly language: "en" | "ko";
   readonly phone?: boolean;
   readonly autoFocusClose?: boolean;
   readonly decisionTarget?: PersonHoldTarget;
-  readonly topSlot?: ReactNode;
+  readonly focusMissionId?: string;
+  readonly section?: OpenObjectiveDetailRequest["section"];
+  readonly timeline?: ObjectivePanelTimeline;
   readonly headerAction?: ReactNode;
   readonly onClose: () => void;
   readonly onOpenObjective?: () => void;
   readonly onOpenCommodore?: () => void;
   readonly onSelectObjective?: (objectiveId: string) => boolean;
-  readonly onDispatch: (text: string) => Promise<void>;
+  readonly onDispatch?: (text: string) => Promise<void>;
 }
 
-/**
- * 트렐로형 가운데 카드 모달(카드 뒷면) — 왼쪽 본문(제목·구성원·브리핑·달성 기준·임무·증거/공유 폴더·후속/회고)과
- * 오른쪽 '활동' 칸(상단 사령관 입력창 재사용 + 상담·결정 흐름) 2단 구성으로 7그룹 정보를 손실 없이 정돈한다.
- * 기준 제안 승인·검토 완료·후속 채택/폐기·결정 패킷 연동을 제자리에서 유지한다.
- */
-export function CommandBoardCardSheet({
-  item,
-  commodore,
-  tone,
-  language,
-  phone = false,
-  autoFocusClose = false,
-  decisionTarget,
-  topSlot,
-  headerAction,
-  onClose,
-  onOpenObjective,
-  onOpenCommodore,
-  onSelectObjective,
-  onDispatch,
-}: CommandBoardCardSheetProps) {
+/** 목록 필터·완료 구간·보드의 표시 여부와 무관하게 같은 목표를 실시간으로 읽는다. */
+export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
+  const { objectiveId, item, language, onClose } = props;
+  const t = useT();
+  const readLive = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
+  const live = useSyncExternalStore(subscribeObjectiveOrFinished, readLive, readLive);
+  const objective = live ?? item?.objective;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!objectivesApi()) return;
+    let active = true;
+    void loadObjective(objectiveId).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [objectiveId]);
+  if (!objective || objective.removed) {
+    return <div className="command-board-sheet-topbar">
+      <button type="button" className="command-board-icon-btn" onClick={onClose} aria-label={t("commandBoard.sheet.back")}><ChevronGlyph direction="left" /></button>
+      <span role="status">{failed || objective?.removed ? t("commandBoard.sheet.unavailable") : getT(language)("objectives.results.loading")}</span>
+    </div>;
+  }
+  return <ObjectiveDetailBody {...props} objective={objective} />;
+}
+
+/** 플로우에서는 사령관 대화가 마운트되지 않으므로 여기서 기록을 읽는다. */
+function BoardConversation({ commodoreId, language, objectiveId, onOpenCommodore, onOpenObjective }: {
+  commodoreId: string; language: "en" | "ko"; objectiveId: string;
+  onOpenCommodore: () => void; onOpenObjective: () => void;
+}) {
+  const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
+  const index = useCommodoreObjectiveIndex(commodoreId);
+  useEffect(() => {
+    void loadCommodore(commodoreId);
+    if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
+  }, [commodoreId]);
+  const cutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
+  const timeline = useMemo(() => projectCommodoreObjectiveSplit({
+    t: getCommodoreT(language), commodoreId, entries, live, objectives: index.live, finished: index.finished,
+    asks: view?.state.asks, clearedAt: cutoff,
+  }).byObjective.get(objectiveId), [language, commodoreId, entries, live, index, view?.state.asks, cutoff, objectiveId]);
+  return <ObjectiveConversation {...{ timeline, commodoreId, language, onOpenCommodore, onOpenObjective }} />;
+}
+
+function ObjectiveConversation({ timeline, commodoreId, language, onOpenCommodore, onOpenObjective }: {
+  timeline: ObjectivePanelTimeline | undefined; commodoreId: string; language: "en" | "ko";
+  onOpenCommodore?: () => void; onOpenObjective: () => void;
+}) {
+  const ct = getCommodoreT(language);
+  const groups = useMemo(() => buildDispatchTimeline(timeline?.boardActions ?? [], language, false)
+    .flatMap((entry) => entry.kind === "dispatch-group" ? [entry.group] : []), [timeline, language]);
+  return <ConversationCommodoreContext.Provider value={commodoreId}>
+    {timeline?.items.map((item) => item.kind === "main-ref" ? (
+      <div key={item.id} className="command-board-sheet-mainref" data-objective-main-ref={item.seq}>
+        <span>{ct("commodore.panel.mainMention", { excerpt: item.excerpt })}</span>
+        <button type="button" className="command-board-sheet-mainref-btn" onClick={() => {
+          onOpenCommodore?.();
+          revealCommodoreTurn(commodoreId, item.at, `c${item.seq}`, "mention");
+        }}>{ct("commodore.panel.viewInMain")}</button>
+      </div>
+    ) : null)}
+    {groups.map((group) => <DispatchFlowBlock key={group.id} group={group} language={language}
+      onOpenRecord={onOpenObjective} openLabel={ct("commodore.trail.open")} />)}
+  </ConversationCommodoreContext.Provider>;
+}
+
+function ObjectiveDetailBody({
+  objective, item, language, phone = false, autoFocusClose = false, decisionTarget, focusMissionId,
+  section, timeline, headerAction, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
+}: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language, phone), [language, phone]);
   const ct = useMemo(() => getCommodoreT(language), [language]);
   const openBriefLink = useObjectiveBriefOpenLink();
   const activeServer = useOptionalActiveServerStore();
-  const launchRows = useLaunchRows();
   const objectiveSummaries = useObjectiveSummaries();
   const now = useNow();
 
-  // 카드가 열린 동안 실시간 구독 + 전체 목표 데이터 수화(결정·결과·회고·후속·상담 누락 방지)
-  const readLiveObjective = useCallback(() => findAnyObjective(item.id), [item.id]);
-  const liveObjective = useSyncExternalStore(subscribeObjectiveOrFinished, readLiveObjective, readLiveObjective);
-  const objective = liveObjective ?? item.objective;
+  const commodoreId = item?.commodoreId ?? objective.commodoreId;
+  const accent = useAvatarAccent(commodoreAvatarKey(commodoreId));
+  const column = item?.column ?? classifyObjectiveColumn(objective, null, false);
 
-  useEffect(() => {
-    if (!objectivesApi()) return;
-    void loadObjective(item.id).catch(() => undefined);
-  }, [item.id]);
-
-  // 공유 폴더 실시간 로드(모달이 열려 있는 동안)
   const sharedFolder = useSharedFolder(objective, true);
   const sharedEntries = sharedFolder.list?.entries ?? [];
   const sharedGroups = useMemo(() => groupSharedFolderEntries(sharedEntries), [sharedEntries]);
@@ -421,34 +389,28 @@ export function CommandBoardCardSheet({
   const [criteriaError, setCriteriaError] = useState<string | null>(null);
   const [annotatingProposalId, setAnnotatingProposalId] = useState<string | null>(null);
 
-  const [pickedPresetId, setPickedPresetId] = useState<string | null>(null);
   const [composerError, setComposerError] = useState<string | null>(null);
 
-  const rootRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const wideScrollRef = useRef<HTMLDivElement | null>(null);
+  const detailScroll = () => {
+    const wide = wideScrollRef.current;
+    return wide && wide.scrollHeight > wide.clientHeight ? wide : mainScrollRef.current;
+  };
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
-  const draftKey = cardDraftKey(commodore.id, objective.id);
-  const draftServer = activeServer ?? getActiveServer();
-  useLayoutEffect(() => {
-    // 입력기가 선 뒤 빈 상세로만 한 번 옮긴다. 전송 중이거나 상세에 글·참조·첨부가 있으면 둘 다 둔다.
-    if (draftServer !== getActiveServer() || hasCommodoreComposerDraft(draftKey, draftServer)) return;
-    const quick = getQuickDraft(draftKey, draftServer);
-    const source = quick.read();
-    if (source.sending || !source.text.trim()) return;
-    fillCommodoreComposerDraft(draftKey, source.text);
-    if (quick.read() === source && hasCommodoreComposerDraft(draftKey, draftServer)) quick.edit("");
-  }, [draftKey, draftServer]);
-
-  useEffect(() => {
-    setExpandedMissionRecords(new Set());
-    setInlinePreview(null);
-    setFollowupOpenId(null);
-    setCriteriaError(null);
-    setAnnotatingProposalId(null);
-    setPickedPresetId(null);
+  // 빠른 지시와 상세는 같은 서버·목표 초안을 공유한다. 늦은 응답은 다른 목표의 초안을 지우지 않는다.
+  const draft = getQuickDraft(cardDraftKey(commodoreId, objective.id), activeServer ?? getActiveServer());
+  const { text, sending } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const send = async () => {
+    if (!text.trim() || sending) return;
     setComposerError(null);
-  }, [item.id]);
+    try {
+      await draft.send(onDispatch ?? (async (body) => { await dispatchObjectivePrompt(commodoreId, objective.id, body); }));
+    } catch (error) {
+      setComposerError(t("commandBoard.error.sendFailed", { code: error instanceof Error ? error.message : "failed" }));
+    }
+  };
 
   const summaryMap = useMemo(
     () => new Map(objectiveSummaries.map((entry) => [entry.id, entry])),
@@ -475,7 +437,7 @@ export function CommandBoardCardSheet({
   const decisions = objective.decisions ?? [];
   const results = objective.results ?? [];
   const attachments = objective.attachments ?? [];
-  const noteText = (typeof objective.note === "string" ? objective.note : item.note ?? "").trim();
+  const noteText = (typeof objective.note === "string" ? objective.note : item?.note ?? "").trim();
 
   const criteriaHold = !objective.removed ? livePersonHold(objective, "criteria") : null;
   const reviewHold = !objective.removed ? livePersonHold(objective, "review") : null;
@@ -523,17 +485,24 @@ export function CommandBoardCardSheet({
   const missionsPct = missions.length > 0 ? Math.round((doneMissionsCount / missions.length) * 100) : 0;
   const evidenceTotalCount = results.length + sharedEntries.length;
 
-  const colMeta = COMMAND_BOARD_COLUMNS.find((c) => c.id === item.column);
-  const presets = commandBoardPresets({ ...item, personHolds: activeHolds });
-  const launchLabels = useMemo(
-    () => ({ auto: ot("objectives.commander.effortAuto"), fallback: ot("objectives.launch.default") }),
-    [ot],
-  );
-
-  const toneStyle = {
-    "--cb-tone-ink": `var(--id-${tone})`,
-    "--cb-tone-body": `var(--mongle-${tone})`,
-  } as CSSProperties;
+  const statusLabel = ct(column === "done" ? "commodore.panel.statusDone" : column === "review" ? "commodore.panel.statusReview"
+    : column === "fresh" ? "commodore.panel.statusFresh" : "commodore.panel.statusRunning");
+  const missionRef = useRef<HTMLLIElement | null>(null);
+  const missionReady = !!focusMissionId && missionById.has(focusMissionId);
+  useLayoutEffect(() => {
+    if (!focusMissionId && !section) return;
+    const target = missionRef.current ?? mainScrollRef.current?.querySelector<HTMLElement>(`[data-sheet-section="${section}"]`);
+    if (!target) return;
+    const frame = requestAnimationFrame(() => {
+      const scroll = detailScroll();
+      if (!scroll) return;
+      scroll.scrollTo?.({
+        top: scroll.scrollTop + target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12,
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [section, focusMissionId, missionReady]);
 
   // 실제 live personHold DOM이 있을 때만 해당 기존 결정 위치로 스크롤하고 비파괴 포커스를 옮긴다.
   const focusDecisionTarget = useCallback((target: PersonHoldTarget): boolean => {
@@ -550,23 +519,19 @@ export function CommandBoardCardSheet({
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       if (decisionTarget && focusDecisionTarget(decisionTarget)) return;
-      if (autoFocusClose) closeRef.current?.focus();
+      if (autoFocusClose) closeRef.current?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(raf);
   }, [autoFocusClose, decisionTarget, focusDecisionTarget]);
 
   const handleOpenChat = useCallback(() => {
     if (onOpenObjective) onOpenObjective();
-    else openCommanderConversation(item.commodoreId, item.id);
-  }, [item.commodoreId, item.id, onOpenObjective]);
-
-  const handleOpenCommodore = useCallback(() => {
-    if (onOpenCommodore) onOpenCommodore();
-    else openCommodoreConversation(commodore.id);
-  }, [commodore.id, onOpenCommodore]);
+    else openCommanderConversation(commodoreId, objective.id);
+  }, [commodoreId, objective.id, onOpenObjective]);
 
   const handleOpenRelatedObjective = useCallback((targetId: string) => {
     if (onSelectObjective?.(targetId)) return;
+    if (!item) { openObjectiveDetail({ objectiveId: targetId }); return; }
     const navigateTo = (target: Objective | null) => {
       if (!target || target.removed) return;
       onClose();
@@ -578,7 +543,7 @@ export function CommandBoardCardSheet({
       return;
     }
     void loadObjective(targetId).then(navigateTo).catch(() => undefined);
-  }, [onClose, onSelectObjective]);
+  }, [item, onClose, onSelectObjective]);
 
   // personHold가 없더라도 대기 중인 기준 제안 제자리 처리 (/criterion/* 계약 재사용)
   const runCriterionAction = useCallback(async (path: string, body: Record<string, unknown>) => {
@@ -633,62 +598,27 @@ export function CommandBoardCardSheet({
     });
   }, []);
 
-  // 모달 내부 포커스 트랩 — Tab / Shift+Tab이 뒤 보드로 빠져나가지 않도록 순환한다.
-  const handleSheetKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") return;
-    const root = rootRef.current;
-    if (!root) return;
-    const focusables = collectFocusable(root);
-    if (focusables.length === 0) return;
-    const first = focusables[0]!;
-    const last = focusables[focusables.length - 1]!;
-    const active = document.activeElement as HTMLElement | null;
-    if (event.shiftKey) {
-      if (!active || active === first || !root.contains(active)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (!active || active === last || !root.contains(active)) {
-      event.preventDefault();
-      first.focus();
-    }
-  }, []);
+  const [memberError, setMemberError] = useState<string | null>(null);
+  const requestMemberChange = async (path: string, body: Record<string, unknown>) => {
+    const api = objectivesApi();
+    if (!api) return null;
+    setMemberError(null);
+    const response = await post<{ objective?: Objective }>(api, path, { ...body, language });
+    if (response.objective) applyObjectiveResponse(response.objective);
+    return response;
+  };
 
-  // 사령관 공용 입력창(CommodoreComposer)의 전송을 카드 대상(@목표 참조) 지시 경로로 연결한다.
-  const handleComposerSend = useCallback(async ({
-    text,
-    attachmentIds,
-    references,
-  }: {
-    readonly text: string;
-    readonly attachmentIds: readonly string[];
-    readonly references: readonly (string | { readonly kind: "commodore"; readonly id: string })[];
-  }) => {
-    setComposerError(null);
-    if (attachmentIds.length === 0 && references.length === 0) {
-      await onDispatch(text);
-      setPickedPresetId(null);
-      return;
-    }
-    const payload = buildCardDispatchPayload(objective.id, text, references);
-    await messageCommodore(
-      commodore.id,
-      payload.body,
-      attachmentIds.length > 0 ? attachmentIds : undefined,
-      payload.references,
-    );
-    setPickedPresetId(null);
-    onClose();
-  }, [commodore.id, objective.id, onClose, onDispatch]);
-
-  const handleComposerFail = useCallback((caught: unknown) => {
-    const code = caught instanceof Error && caught.message ? caught.message : "failed";
-    setComposerError(t("commandBoard.error.sendFailed", { code }));
-  }, [t]);
-
-  const handleComposerClear = useCallback(() => {
-    setComposerError(null);
-  }, []);
+  const viewerCallbacks = (): EvidenceViewerCallbacks => {
+    const scroll = detailScroll();
+    const top = scroll?.scrollTop ?? 0;
+    return {
+      onSelectResult: (id) => setInlinePreview({ kind: "result", id }),
+      onSelectShared: (path) => setInlinePreview({ kind: "shared", path }),
+      onClose: () => requestAnimationFrame(() => {
+        if (scroll?.isConnected) scroll.scrollTop = top;
+      }),
+    };
+  };
 
   // 현재 선택된 인라인 증거/공유 폴더 미리보기 대상 해소
   const previewResult = inlinePreview?.kind === "result"
@@ -698,21 +628,6 @@ export function CommandBoardCardSheet({
     ? sharedEntries.find((entry) => entry.path === inlinePreview.path) ?? null
     : null;
 
-  const commanderState = memberStateWord(
-    ot,
-    objectiveRecordOwnState(objective.id),
-    objective.commander?.outcome,
-  );
-  const commanderHasSession = Boolean(objective.commander?.started || objective.hasSession);
-  const commanderModelInfo = commanderHasSession
-    ? launchedWords(launchRows, objective.commander?.model, objective.commander?.effort, launchLabels)
-    : (() => {
-        const words = launchWords(launchRows, objective.commander?.model, objective.commander?.effort, launchLabels.auto);
-        return { model: objective.commander?.model ?? null, words, title: `${words.model} · ${words.effort}` };
-      })();
-  const commanderMissionCount = missions.filter((mission) => mission.member === null).length;
-
-  const titleText = objective.title || item.title;
 
   const renderProposalRow = (proposal: ObjectiveCriterionProposal) => {
     const targetIndex = proposal.target ? criteria.findIndex((criterion) => criterion.id === proposal.target) : -1;
@@ -816,7 +731,8 @@ export function CommandBoardCardSheet({
     const prereqs = mission.prerequisites ?? [];
 
     return (
-      <li key={mission.id} className={`command-board-sheet-mission${mission.done ? " is-done" : ""}`}>
+      <li key={mission.id} ref={mission.id === focusMissionId ? missionRef : undefined} data-mission-id={mission.id}
+        className={`command-board-sheet-mission${mission.done ? " is-done" : ""}`}>
         <div className="command-board-sheet-mission-top">
           <span className={`command-board-sheet-mission-check${mission.done ? " is-done" : ""}`} aria-hidden="true">
             {mission.done ? <CheckMarkGlyph /> : <span>{index + 1}</span>}
@@ -922,6 +838,20 @@ export function CommandBoardCardSheet({
   };
 
   const renderInlinePreview = () => {
+    if (previewResult && previewResult.kind !== "evidence") {
+      const url = previewResult.kind === "artifact" ? safeExternalResultUrl(previewResult.url) : null;
+      const title = resultDisplayName(previewResult, ot("objectives.results.artifact.untitled"));
+      return <div className="command-board-sheet-preview">
+        <div className="command-board-sheet-preview-head">
+          <span className="command-board-sheet-preview-name">{title}</span>
+          <button type="button" className="command-board-icon-btn is-compact" aria-label={t("commandBoard.sheet.previewClose")} onClick={() => setInlinePreview(null)}>
+            <CloseGlyph />
+          </button>
+        </div>
+        {url && <a href={url} target="_blank" rel="noopener noreferrer" className="command-board-link-btn">{ot("objectives.results.artifact.newTab")}<ExternalGlyph /></a>}
+        {previewResult.kind === "pr" && <PrRow result={previewResult} t={ot} language={language} now={now} missionTag="" />}
+      </div>;
+    }
     if (previewResult && previewResult.kind === "evidence") {
       const title = resultDisplayName(previewResult, ot("objectives.results.artifact.untitled"));
       const src = resultFileUrl(objective.id, previewResult);
@@ -940,7 +870,7 @@ export function CommandBoardCardSheet({
               <button
                 type="button"
                 className="command-board-link-btn"
-                onClick={(event) => openResultWindow(objective.id, previewResult.id, event.currentTarget)}
+                onClick={(event) => openResultViewer(objective.id, previewResult.id, event.currentTarget, viewerCallbacks())}
               >
                 <span>{t("commandBoard.sheet.openViewer")}</span>
                 <ExternalGlyph />
@@ -1004,7 +934,7 @@ export function CommandBoardCardSheet({
               <button
                 type="button"
                 className="command-board-link-btn"
-                onClick={(event) => openSharedFolderWindow(objective.id, sharedEntries, previewShared.path, event.currentTarget)}
+                onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, previewShared.path, event.currentTarget, viewerCallbacks())}
               >
                 <span>{t("commandBoard.sheet.openViewer")}</span>
                 <ExternalGlyph />
@@ -1056,6 +986,7 @@ export function CommandBoardCardSheet({
         <button
           type="button"
           className="command-board-sheet-file-main"
+          data-shared-path={entry.path}
           aria-pressed={isSelected}
           onClick={() => setInlinePreview(isSelected ? null : { kind: "shared", path: entry.path })}
         >
@@ -1089,78 +1020,109 @@ export function CommandBoardCardSheet({
   };
 
   return (
-    <div
-      ref={rootRef}
-      className="command-board-sheet"
-      data-command-board-sheet={objective.id}
-      style={toneStyle}
-      onKeyDown={handleSheetKeyDown}
-    >
-      {/* 상단 얇은 바: 상태 열·사령관·기한 + 결정 패킷/상태 이동·대화 링크·닫기 */}
+    <div className="command-board-sheet" data-command-board-sheet={objective.id} data-detail-host={item ? "flow" : "commodore"} style={accent}>
       <header className="command-board-sheet-topbar">
-        <div className="command-board-sheet-topbar-meta">
-          {colMeta ? (
-            <span className="command-board-sheet-col-badge">
-              <span className={`command-board-col-dot is-${colMeta.id}`} aria-hidden="true" />
-              <span>{t(colMeta.labelKey)}</span>
+        <button type="button" ref={closeRef} data-detail-back="" className="command-board-icon-btn" onClick={onClose}
+          aria-label={t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}>
+          <ChevronGlyph direction="left" />
+        </button>
+        <h2 className="command-board-sheet-title" title={objective.title}>{objective.title}</h2>
+        {headerAction}
+        {item ? <button type="button" className="command-board-icon-btn" aria-label={t("commandBoard.inspector.closeAria")} onClick={onClose}><CloseGlyph /></button> : null}
+      </header>
+      <div className="command-board-sheet-body">
+      <div ref={mainScrollRef} className="command-board-sheet-columns" data-detail-scroll="">
+        <aside className="command-board-sheet-context">
+          <div className="command-board-sheet-summary">
+          <div className="command-board-sheet-context-head">
+            <span className="command-board-sheet-context-meta">
+              {statusLabel}{missions.length ? ` · ${ct("commodore.panel.missionsCount", { done: doneMissionsCount, total: missions.length })}` : ""}
             </span>
-          ) : null}
-          <span className="command-board-sheet-comm">
-            <CommodoreAvatar
-              commodoreId={commodore.id}
-              state={commodore.running ? "running" : "idle"}
-              size={16}
-              label=""
-              decorative
-            />
-            <span>{commodore.name}</span>
-          </span>
-          {item.due ? (
-            <span className={`command-board-due${item.due.overdue ? " is-overdue" : ""}`}>
-              {item.due.overdue
-                ? t("commandBoard.card.overdue", { date: formatShortDueDate(item.due.date) })
-                : formatShortDueDate(item.due.date)}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="command-board-sheet-head-actions">
-          {headerAction}
-          {!phone || onOpenCommodore ? (
-            <button type="button" className="command-board-link-btn" onClick={handleOpenCommodore}>
-              <span>{t("commandBoard.card.openCommodoreChat")}</span>
+            <button type="button" className="command-board-sheet-open-link" onClick={handleOpenChat}>
+              {column === "review" ? ct("commodore.panel.openReview") : t(column === "fresh" ? "commandBoard.card.openStart" : "commandBoard.card.openChat")}
               <ExternalGlyph />
             </button>
-          ) : null}
-          <button type="button" className="command-board-link-btn" onClick={handleOpenChat}>
-            <span>{item.column === "fresh" ? t("commandBoard.card.openStart") : t("commandBoard.card.openChat")}</span>
-            <ExternalGlyph />
-          </button>
-          <button
-            ref={closeRef}
-            type="button"
-            className="command-board-icon-btn is-compact"
-            aria-label={t("commandBoard.inspector.closeAria")}
-            onClick={onClose}
-          >
-            <CloseGlyph />
-          </button>
-        </div>
-      </header>
-
-      {/* 트렐로 2단 본문: 왼쪽 카드 상세(6그룹) + 오른쪽 활동 칸(사령관 입력창 + 상담·결정) */}
-      <div className="command-board-sheet-columns">
-        <div ref={mainScrollRef} className="command-board-sheet-main">
-          {topSlot}
-
-          {/* 목표 제목 */}
-          <div className="command-board-sheet-hero">
-            <span className={`command-board-sheet-status-ring is-${item.column}`} aria-hidden="true">
-              {item.column === "done" ? <CheckMarkGlyph /> : null}
-            </span>
-            <h2 className="command-board-sheet-title">{titleText}</h2>
           </div>
+          {item?.due ? <span className={`command-board-due${item.due.overdue ? " is-overdue" : ""}`}>
+            {item.due.overdue ? t("commandBoard.card.overdue", { date: formatShortDueDate(item.due.date) }) : formatShortDueDate(item.due.date)}
+          </span> : null}
+          {item && onOpenCommodore ? (
+            <BoardConversation commodoreId={commodoreId} objectiveId={objective.id} language={language} onOpenCommodore={onOpenCommodore} onOpenObjective={handleOpenChat} />
+          ) : (
+            <ObjectiveConversation {...{ timeline, commodoreId, language, onOpenCommodore }} onOpenObjective={handleOpenChat} />
+          )}
+          </div>
+          <section className="command-board-sheet-sec" data-sheet-section="consultations-decisions">
+            <div className="command-board-sheet-sec-head">
+              <h4 className="command-board-sheet-sec-title">{t("commandBoard.sheet.consultDecisions")}</h4>
+              <div className="command-board-sheet-sec-tools">
+                {openConsultations.length > 0 ? (
+                  <span className="command-board-sheet-badge is-warn">
+                    {ot("objectives.consultations.unanswered")} {openConsultations.length}
+                  </span>
+                ) : null}
+                {decisions.length > 0 ? (
+                  <span className="command-board-sheet-sec-meta">
+                    {ot("objectives.decisions.title")} {decisions.length}
+                  </span>
+                ) : null}
+              </div>
+            </div>
 
+            {orderedConsultations.length > 0 ? (
+              <div className="command-board-sheet-subblock">
+                <div className="command-board-sheet-subhead">{ot("objectives.consultations.title")}</div>
+                <ul className="command-board-sheet-consult-list">
+                  {orderedConsultations.map((consult) => {
+                    const missionNum = consult.missionId ? missionIndexById.get(consult.missionId) ?? 0 : 0;
+                    const unanswered = !consult.reply;
+                    return (
+                      <li key={consult.id} className={`command-board-sheet-consult${unanswered ? " is-open" : ""}`}>
+                        <div className="command-board-sheet-consult-meta">
+                          <span className={`command-board-sheet-badge${unanswered ? " is-warn" : ""}`}>
+                            {unanswered
+                              ? ot("objectives.consultations.unanswered")
+                              : consult.reply?.kind === "no-additional-advice"
+                                ? ot("objectives.consultations.none")
+                                : ot("objectives.consultations.title")}
+                          </span>
+                          {missionNum > 0 ? (
+                            <span className="command-board-sheet-sub">{ot("objectives.decisions.mission", { n: missionNum })}</span>
+                          ) : null}
+                          <span className="command-board-sheet-sub">{formatRecordStamp(consult.at, language)}</span>
+                        </div>
+                        <p className="command-board-sheet-consult-q"><LinkText text={consult.question} /></p>
+                        {consult.reply?.kind === "advice" ? (
+                          <p className="command-board-sheet-consult-a"><LinkText text={consult.reply.text} /></p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+
+            {decisions.length > 0 ? (
+              <div className="command-board-sheet-subblock">
+                <div className="command-board-sheet-subhead">
+                  {ot("objectives.decisions.title")} {decisions.length}
+                </div>
+                <DecisionList
+                  objective={objective}
+                  t={ot}
+                  language={language}
+                  flash={null}
+                  memberMark={memberMarkOf}
+                />
+              </div>
+            ) : null}
+
+            {consultations.length === 0 && decisions.length === 0 ? (
+              <p className="command-board-sheet-empty">{t("commandBoard.sheet.consultDecisionsEmpty")}</p>
+            ) : null}
+          </section>
+        </aside>
+        <div className="command-board-sheet-main" ref={wideScrollRef}>
           {/* 사람 차례 요약 띠 + review personHold 제자리 처리 */}
           {activeHolds.length > 0 ? (
             <div className={`command-board-sheet-hold-banner${reviewHold ? " is-review" : ""}`} role="region" aria-label={t("commandBoard.sheet.personTurn")}>
@@ -1191,7 +1153,7 @@ export function CommandBoardCardSheet({
                 </div>
               ) : null}
             </div>
-          ) : item.column === "review" && item.reviewNote ? (
+          ) : item?.column === "review" && item.reviewNote ? (
             <div className="command-board-review-pill">
               <span className="command-board-review-dot" aria-hidden="true" />
               <span className="command-board-review-text">{item.reviewNote}</span>
@@ -1263,89 +1225,12 @@ export function CommandBoardCardSheet({
             </div>
 
             <div className="command-board-sheet-sec-body">
-              <ul className="command-board-sheet-member-strip">
-                {/* 지휘관 */}
-                <li className="command-board-sheet-member-chip">
-                  <ObjectiveAvatar
-                    objectiveId={objective.id}
-                    role="commander"
-                    state={commanderMongleState(objective, objectiveRecordState(objective.id))}
-                    size={24}
-                  />
-                  <div className="command-board-sheet-member-main">
-                    <div className="command-board-sheet-member-top">
-                      <span className="command-board-sheet-member-role">{ot("objectives.commander.title")}</span>
-                      <span className={`command-board-sheet-member-state is-${commanderState.tone}`}>
-                        <span className="command-board-sheet-member-dot" aria-hidden="true" />
-                        <span>{commanderState.label}</span>
-                      </span>
-                    </div>
-                    <div className="command-board-sheet-member-meta">
-                      <span className="command-board-sheet-model" title={commanderModelInfo.title}>
-                        <ProviderGlyph model={commanderModelInfo.model ?? undefined} />
-                        <span>{commanderModelInfo.words.model} · {commanderModelInfo.words.effort}</span>
-                      </span>
-                      {commanderMissionCount > 0 ? (
-                        <span>{ot("objectives.members.missions", { count: commanderMissionCount })}</span>
-                      ) : null}
-                    </div>
-                  </div>
-                </li>
-
-                {/* 편성된 구성원 */}
-                {members.map((member) => {
-                  const rawActivity = member.sessionName !== null ? objectiveRecordOwnState(member.id) : "closed";
-                  const stateInfo = memberStateWord(ot, rawActivity, member.outcome);
-                  const assignedCount = missions.filter((mission) => mission.member === member.id).length;
-                  const modelSummary = member.model
-                    ? launchedWords(launchRows, member.model, member.effort, launchLabels)
-                    : member.launch?.model
-                      ? (() => {
-                          const words = launchWords(launchRows, member.launch.model, member.launch.effort, launchLabels.auto);
-                          return { model: member.launch.model, words, title: `${words.model} · ${words.effort}` };
-                        })()
-                      : null;
-                  return (
-                    <li key={member.id} className="command-board-sheet-member-chip" title={member.brief || undefined}>
-                      <ObjectiveAvatar
-                        objectiveId={member.id}
-                        role="member"
-                        state={memberMongleState(objective, member.id, member.sessionName !== null ? objectiveRecordState(member.id) : "closed")}
-                        size={24}
-                      />
-                      <div className="command-board-sheet-member-main">
-                        <div className="command-board-sheet-member-top">
-                          <span className="command-board-sheet-member-role">{member.role}</span>
-                          <span className={`command-board-sheet-member-state is-${stateInfo.tone}`}>
-                            <span className="command-board-sheet-member-dot" aria-hidden="true" />
-                            <span>{stateInfo.label}</span>
-                          </span>
-                        </div>
-                        {member.brief ? (
-                          <p className="command-board-sheet-sub">{member.brief}</p>
-                        ) : null}
-                        <div className="command-board-sheet-member-meta">
-                          {modelSummary ? (
-                            <span className="command-board-sheet-model" title={modelSummary.title}>
-                              <ProviderGlyph model={modelSummary.model ?? undefined} />
-                              <span>{modelSummary.words.model} · {modelSummary.words.effort}</span>
-                            </span>
-                          ) : (
-                            <span>{ot("objectives.members.assigned")}</span>
-                          )}
-                          {assignedCount > 0 ? (
-                            <span>{ot("objectives.members.missions", { count: assignedCount })}</span>
-                          ) : null}
-                        </div>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-
-              {members.length === 0 ? (
-                <p className="command-board-sheet-empty">{ot("objectives.members.empty")}</p>
-              ) : null}
+              {objective.commander && <MemberRoster objective={objective} t={ot} touchable={!objective.done && !objective.archived}
+                objectiveRecordState={objectiveRecordState} objectiveRecordOwnState={objectiveRecordOwnState}
+                request={requestMemberChange} call={(path, body) => requestMemberChange(path, body).catch((error) => {
+                  setMemberError(ot("objectives.band.failedAction", { reason: bandReason(ot, error) }));
+                })} />}
+              {memberError && <p role="alert" className="command-board-error">{memberError}</p>}
             </div>
           </section>
 
@@ -1486,7 +1371,7 @@ export function CommandBoardCardSheet({
           </section>
 
           {/* ⑥ 증거 · 공유 폴더 (트렐로 첨부 목록 + 1층 인라인 미리보기) */}
-          <section className="command-board-sheet-sec" data-sheet-section="evidence-shared">
+          <section className="command-board-sheet-sec" data-sheet-section="evidence">
             <div className="command-board-sheet-sec-head">
               <div className="command-board-sheet-sec-heading">
                 <span className="command-board-sheet-sec-icon"><AttachmentGlyph /></span>
@@ -1500,7 +1385,7 @@ export function CommandBoardCardSheet({
                   <button
                     type="button"
                     className="command-board-link-btn"
-                    onClick={(event) => openResultWindow(objective.id, results[0]!.id, event.currentTarget)}
+                    onClick={(event) => openResultViewer(objective.id, previewResult?.id ?? results[0]!.id, event.currentTarget, viewerCallbacks())}
                   >
                     <span>{t("commandBoard.sheet.openViewer")}</span>
                     <ExternalGlyph />
@@ -1571,6 +1456,7 @@ export function CommandBoardCardSheet({
                           <button
                             type="button"
                             className="command-board-sheet-file-main"
+                            data-result-id={result.id}
                             aria-pressed={isSelected}
                             onClick={() => setInlinePreview(isSelected ? null : { kind: "result", id: result.id })}
                           >
@@ -1632,7 +1518,7 @@ export function CommandBoardCardSheet({
           </section>
 
           {/* ⑦ 후속 · 회고 */}
-          <section className="command-board-sheet-sec" data-sheet-section="followup-retro">
+          <section className="command-board-sheet-sec" data-sheet-section="followup">
             <div className="command-board-sheet-sec-head">
               <div className="command-board-sheet-sec-heading">
                 <span className="command-board-sheet-sec-icon"><RetroGlyph /></span>
@@ -1708,169 +1594,20 @@ export function CommandBoardCardSheet({
             </div>
           </section>
         </div>
-
-        {/* 오른쪽 '활동' 칸: 맨 위 사령관 입력창(재사용, 팝오버 없음) + ⑤ 상담·결정 흐름 */}
-        <aside className="command-board-sheet-activity" aria-label={t("commandBoard.sheet.activity")}>
-          <div className="command-board-sheet-activity-head">
-            <div className="command-board-sheet-sec-heading">
-              <span className="command-board-sheet-sec-icon"><ActivityGlyph /></span>
-              <h4 className="command-board-sheet-sec-title">{t("commandBoard.sheet.activity")}</h4>
-            </div>
-            <span className="command-board-sheet-sec-meta">{formatRelativeTime(item.updatedAt, language)}</span>
-          </div>
-
-          {/* 트렐로 'Write a comment…' 자리: 추가 클릭·팝오버 없이 바로 사령관에게 지시 */}
-          <div className="command-board-sheet-composer-slot">
-            <div className="command-board-sheet-composer-target">
-              <span className="command-board-sheet-composer-who">
-                <CommodoreAvatar
-                  commodoreId={commodore.id}
-                  state={commodore.running ? "running" : "idle"}
-                  size={16}
-                  label=""
-                  decorative
-                />
-                <span>{t("commandBoard.card.instructHeading", { name: commodore.name })}</span>
-              </span>
-              <span className="command-board-sheet-composer-ref" data-command-board-ref-chip={objective.id}>
-                <MentionChip
-                  label={titleText}
-                  title={`@${titleText}`}
-                  tone={tone}
-                  mark={
-                    <ObjectiveAvatar
-                      objectiveId={objective.id}
-                      role="commander"
-                      state={commanderMongleState(objective, objectiveRecordState(objective.id))}
-                      size={16}
-                    />
-                  }
-                />
-              </span>
-            </div>
-
-            <div className="command-board-sheet-composer-host">
-              <CommodoreComposer
-                t={ct}
-                theaterId={commodore.id}
-                draftKey={draftKey}
-                active
-                placeholder={t("commandBoard.card.promptPlaceholder")}
-                ariaLabel={t("commandBoard.card.promptAria", { name: commodore.name })}
-                onFail={handleComposerFail}
-                onClear={handleComposerClear}
-                sender={handleComposerSend}
-              />
-              {composerError ? <p className="command-board-error" role="alert">{composerError}</p> : null}
-            </div>
-
-            <div className="command-board-presets" role="group" aria-label={t("commandBoard.card.presetsAria")}>
-              {presets.map((preset) => {
-                if ("target" in preset) {
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className="command-board-preset-chip is-decision"
-                      data-command-board-decision-preset={preset.target}
-                      onClick={() => {
-                        focusDecisionTarget(preset.target);
-                      }}
-                    >
-                      {t("commandBoard.decision.open", { label: t(preset.labelKey) })}
-                    </button>
-                  );
-                }
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`command-board-preset-chip${pickedPresetId === preset.id ? " is-picked" : ""}`}
-                    onClick={() => {
-                      const text = t(preset.promptKey);
-                      setPickedPresetId(preset.id);
-                      setComposerError(null);
-                      fillCommodoreComposerDraft(draftKey, text);
-                    }}
-                  >
-                    {t(preset.labelKey)}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* ⑤ 상담 · 결정 흐름 */}
-          <section className="command-board-sheet-activity-feed" data-sheet-section="consultations-decisions">
-            <div className="command-board-sheet-sec-head">
-              <h4 className="command-board-sheet-subhead">{t("commandBoard.sheet.consultDecisions")}</h4>
-              <div className="command-board-sheet-sec-tools">
-                {openConsultations.length > 0 ? (
-                  <span className="command-board-sheet-badge is-warn">
-                    {ot("objectives.consultations.unanswered")} {openConsultations.length}
-                  </span>
-                ) : null}
-                {decisions.length > 0 ? (
-                  <span className="command-board-sheet-sec-meta">
-                    {ot("objectives.decisions.title")} {decisions.length}
-                  </span>
-                ) : null}
-              </div>
-            </div>
-
-            {orderedConsultations.length > 0 ? (
-              <div className="command-board-sheet-subblock">
-                <div className="command-board-sheet-subhead">{ot("objectives.consultations.title")}</div>
-                <ul className="command-board-sheet-consult-list">
-                  {orderedConsultations.map((consult) => {
-                    const missionNum = consult.missionId ? missionIndexById.get(consult.missionId) ?? 0 : 0;
-                    const unanswered = !consult.reply;
-                    return (
-                      <li key={consult.id} className={`command-board-sheet-consult${unanswered ? " is-open" : ""}`}>
-                        <div className="command-board-sheet-consult-meta">
-                          <span className={`command-board-sheet-badge${unanswered ? " is-warn" : ""}`}>
-                            {unanswered
-                              ? ot("objectives.consultations.unanswered")
-                              : consult.reply?.kind === "no-additional-advice"
-                                ? ot("objectives.consultations.none")
-                                : ot("objectives.consultations.title")}
-                          </span>
-                          {missionNum > 0 ? (
-                            <span className="command-board-sheet-sub">{ot("objectives.decisions.mission", { n: missionNum })}</span>
-                          ) : null}
-                          <span className="command-board-sheet-sub">{formatRecordStamp(consult.at, language)}</span>
-                        </div>
-                        <p className="command-board-sheet-consult-q"><LinkText text={consult.question} /></p>
-                        {consult.reply?.kind === "advice" ? (
-                          <p className="command-board-sheet-consult-a"><LinkText text={consult.reply.text} /></p>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ) : null}
-
-            {decisions.length > 0 ? (
-              <div className="command-board-sheet-subblock">
-                <div className="command-board-sheet-subhead">
-                  {ot("objectives.decisions.title")} {decisions.length}
-                </div>
-                <DecisionList
-                  objective={objective}
-                  t={ot}
-                  language={language}
-                  flash={null}
-                  memberMark={memberMarkOf}
-                />
-              </div>
-            ) : null}
-
-            {consultations.length === 0 && decisions.length === 0 ? (
-              <p className="command-board-sheet-empty">{t("commandBoard.sheet.consultDecisionsEmpty")}</p>
-            ) : null}
-          </section>
-        </aside>
+      </div>
+      <footer className="command-board-sheet-footer">
+      {composerError ? <p className="command-board-error" role="alert">{composerError}</p> : null}
+      <form className="command-board-sheet-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+        <input type="text" className="command-board-sheet-input" value={text}
+          placeholder={ct("commodore.panel.composerPlaceholder")} aria-label={ct("commodore.panel.composerPlaceholder")}
+          onChange={(event) => draft.edit(event.target.value.split(CONVERSATION_REFERENCE_MARK).join(""))}
+          onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }}
+          autoComplete="off" />
+        <button type="submit" className="command-board-sheet-send" aria-label={ct("commodore.panel.composerSend")} disabled={sending || !text.trim()}>
+          <SendGlyph />
+        </button>
+      </form>
+      </footer>
       </div>
     </div>
   );

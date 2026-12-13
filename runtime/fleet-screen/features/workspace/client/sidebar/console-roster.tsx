@@ -5,22 +5,17 @@ import { fallbackMongleBase, objectiveRecordAvatarKey, type MongleState } from "
 import { isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { MongleAvatar } from "../components/mongle-avatar.js";
 import { ClusterRowProgress } from "./side-bar-cluster-row.js";
-import { CommanderRowGlyphButtons, CommanderRowGlyphs, type CommanderRowGlyphTab } from "../commander-tab/commander-row-glyphs.js";
 
 function rosterMongleState(run: ConsoleRosterRun): MongleState {
   return run === "working" ? "running" : run === "waiting" ? "awaiting" : "idle";
 }
 
 /** 원격 콘솔의 진행 중 지휘관 — 로컬 진행 행과 같은 아바타·제목·게이지. 조용함 문구는 적지 않고 얼굴만 idle이다. 통합 사이드바의 행에서도 그대로 쓴다. */
-export function CommanderRosterRow({ commodoreId, commander, blocked, onOpen, avatar, onGlyph, localGlyphs = false }: {
-  readonly commodoreId: string;
+export function CommanderRosterRow({ commander, blocked, onOpen, avatar }: {
   readonly commander: ConsoleRosterCommander;
   readonly blocked: boolean;
   readonly onOpen: (row: HTMLElement) => void;
   readonly avatar?: ReactNode;
-  readonly onGlyph?: (tab: CommanderRowGlyphTab, opener: HTMLElement) => void;
-  /** 지금 문서의 목표만 지역 보드·공유 폴더 표시를 읽는다. 원격 행은 표현만 쓴다. */
-  readonly localGlyphs?: boolean;
 }) {
   const t = useT();
   const run = commander.run === "working" ? t("chrome.consoles.run.working") : commander.run === "waiting" ? t("chrome.consoles.run.waiting") : null;
@@ -29,7 +24,9 @@ export function CommanderRosterRow({ commodoreId, commander, blocked, onOpen, av
   const base = look?.base ?? fallbackMongleBase(objectiveRecordAvatarKey(commander.id));
   const tone = look?.tone !== undefined && look.tone !== null && isIdentityTone(look.tone) ? look.tone : null;
   return (
-    <li className="side-bar-cluster-row side-bar-cluster-row--conversation">
+    <li className="side-bar-cluster-row side-bar-cluster-row--conversation" onClick={(event) => {
+      if (!blocked && !(event.target as Element).closest("button")) onOpen(event.currentTarget);
+    }}>
       <span className="side-bar-cluster-row-glyph" aria-hidden="true">
         {avatar ?? <MongleAvatar base={base} tone={tone} role="commander" state={rosterMongleState(commander.run)} size={30} label={commander.title} decorative />}
       </span>
@@ -52,13 +49,6 @@ export function CommanderRosterRow({ commodoreId, commander, blocked, onOpen, av
           </span>
         ) : null}
       </div>
-      {onGlyph && !blocked ? (
-        <span className="side-bar-cluster-row-aside">
-          {localGlyphs
-            ? <CommanderRowGlyphs commodoreId={commodoreId} objectiveId={commander.id} title={commander.title} onGlyphTab={(_id, tab, opener) => onGlyph(tab, opener)} />
-            : <CommanderRowGlyphButtons title={commander.title} onGlyph={onGlyph} />}
-        </span>
-      ) : null}
     </li>
   );
 }

@@ -71,7 +71,6 @@ import {
   takeFollowupFocus,
   toggleFollowupSelection,
 } from "../features/objectives/client/followups.js";
-import { setGraphOrientation, useGraphOrientation } from "../features/objectives/client/graph.js";
 import {
   findAnyObjective,
   installObjectiveState,
@@ -860,7 +859,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(isCommanderLedgerChosen("obj-shared")).toBe(true);
   });
 
-  it("retains objectives-state and followups per server even with identical commodore/objective IDs, stays silent on closed servers, and stores graph orientation in storage.device (Batch 3c)", async () => {
+  it("retains objectives-state and followups per server even with identical commodore/objective IDs, stays silent on closed servers (Batch 3c)", async () => {
     const cleanups: Array<() => void> = [];
     const container = document.createElement("div");
     document.body.append(container);
@@ -988,21 +987,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       await Promise.resolve();
       expect(apiRequests).toEqual([]);
       expect(closedRequests).toEqual([]);
-
-      // 6. Graph orientation uses ScreenStorage.device (no direct window.localStorage dependency)
-      const orientations: string[] = [];
-      function OrientationProbe() {
-        const value = useGraphOrientation();
-        orientations.push(value);
-        return <div data-orientation={value} />;
-      }
-      act(() => { root.render(<OrientationProbe />); });
-      expect(orientations.at(-1)).toBe("horizontal");
-      act(() => { setGraphOrientation("vertical"); });
-      expect(orientations.at(-1)).toBe("vertical");
-      expect(testStorage!.storage.device.get("fleet.objectives.graph.orientation")).toBe("vertical");
-      act(() => { setGraphOrientation("horizontal"); });
-      expect(testStorage!.storage.device.get("fleet.objectives.graph.orientation")).toBe("horizontal");
 
       // 7. Media URL helper accepts explicit ServerStore and terminal locale reads storage.device without HTTP
       const prefixedConn = { ...createFakeServerConnection({ id: "srv-media", kind: "remote", status: "open" }), mediaUrl: (p: string) => `/s/srv-media${p}` };

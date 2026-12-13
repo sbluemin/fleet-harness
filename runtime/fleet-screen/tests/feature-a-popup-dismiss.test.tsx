@@ -515,23 +515,23 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     // 2) Card inspector modal (selectedCardId): single Escape closes; stacked modal obeys 2-Escape LIFO; dismissAllLayers closes
     const cardBtn = host.mountNode.querySelector<HTMLElement>(".command-board-card")!;
     act(() => { cardBtn.click(); });
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).not.toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
     pressEscape();
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).toBeNull();
 
     act(() => { cardBtn.click(); });
     act(() => { setModalOpenRef?.(true); });
     expect(host.popupHost.querySelector("[data-test-ext-modal]")).not.toBeNull();
     pressEscape();
     expect(host.popupHost.querySelector("[data-test-ext-modal]")).toBeNull();
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).not.toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
     pressEscape();
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).toBeNull();
 
     act(() => { cardBtn.click(); });
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).not.toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
     act(() => { host.getController().dismissAllLayers(); });
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).toBeNull();
 
     // 3) QuickAdd + commodore picker: 1st Escape closes picker only, 2nd closes QuickAdd
     const quickAddTrigger = host.mountNode.querySelector<HTMLButtonElement>(".command-board-quick-add-btn")!;
@@ -553,13 +553,13 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     host.render(<MobileCommandBoard />);
     const mobileCard = host.mountNode.querySelector<HTMLElement>(".command-board-card")!;
     act(() => { mobileCard.click(); });
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).not.toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
     pressEscape();
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).toBeNull();
 
     act(() => { mobileCard.click(); });
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).not.toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
     act(() => { host.getController().dismissAllLayers(); });
-    expect(host.mountNode.querySelector(".command-board-inspector-modal")).toBeNull();
+    expect(host.mountNode.querySelector("[data-command-board-sheet]")).toBeNull();
   });
 });

@@ -8,7 +8,7 @@ import type { ModelRoster } from "@fleet-console/protocol/features/ai-gateway/sh
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { installLaunchRoster } from "./launch-control.js";
 import { getT } from "./i18n/index.js";
-import { ObjectiveDetail } from "./objectives-panel.js";
+import { MemberRoster } from "./member-roster.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,7 +32,7 @@ function objectiveWith(commander: Objective["commander"]): Objective {
   } as unknown as Objective;
 }
 
-describe("Commander model switch in the mission popup", () => {
+describe("Commander model switch in objective details", () => {
   let host: HTMLDivElement;
   let root: Root;
   let uninstallRoster: () => void;
@@ -58,11 +58,9 @@ describe("Commander model switch in the mission popup", () => {
     const request = vi.fn(async () => null);
     const render = (commander: Objective["commander"]) => act(() => {
       const objective = objectiveWith(commander);
-      root.render(createElement(ObjectiveDetail, {
-        objective, t: getT("en"), language: "en", call, toast: () => {}, modeLabel: () => "Direct", stateLabel: (s) => s,
-        objectiveRecordTitle: () => objective.title, objectiveRecordState: () => "running", objectiveRecordOwnState: () => "running",
-        busy: true, request, tab: "crew", onTab: () => {}, sectionOpen: () => false, onToggleSection: () => {},
-        highlightMission: null, detailRef: { current: null }, onToggleEdge: async () => {}, onOpenObjective: () => {}, embedded: true, compact: true,
+      root.render(createElement(MemberRoster, {
+        objective, t: getT("en"), call, request, touchable: true,
+        objectiveRecordState: () => "running", objectiveRecordOwnState: () => "running",
       }));
     });
     const row = () => host.querySelector<HTMLElement>(".objectives-member.is-commander")!;
