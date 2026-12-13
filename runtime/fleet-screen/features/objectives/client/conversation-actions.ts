@@ -1,4 +1,5 @@
 import type { GroupConversationActions, GroupWriteResult } from "../../execution/shared/conversation/types.js";
+import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { objectiveBoardActions } from "./board-actions.js";
 import { commodoreLanguage } from "./board-commodore.js";
@@ -21,15 +22,26 @@ export function objectiveConversationActions(objective: Objective): GroupConvers
         // 그 목표를 소유한 사령관에게 보낸다 — 사령관 라우트(`/commodore/message`)이고 목표 라우트 밑이 아니다. Theater 에서 주인을 찾지 않는다.
         const api = objectivesApi();
         if (!api) throw new Error("objectives_unavailable");
+        const wireRefs = contextReferences?.length
+          ? contextReferences.map((reference) => (
+            reference.kind === "plugin"
+              ? { kind: "plugin" as const, id: reference.id }
+              : { kind: "file" as const, path: reference.path }
+          ))
+          : [];
+        const cleanBody = text.split(CONVERSATION_REFERENCE_MARK).join("").trim();
+        const markedText = wireRefs.length
+          ? `${cleanBody ? `${cleanBody}\n` : ""}${wireRefs.map(() => CONVERSATION_REFERENCE_MARK).join(" ")}`
+          : cleanBody;
         const response = await api.fetch("/commodore/message", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             commodoreId: objective.commodoreId,
             objectiveId: objective.id,
-            text,
+            text: markedText,
             ...(attachmentIds?.length ? { attachmentIds } : {}),
-            ...refsPayload,
+            ...(wireRefs.length ? { references: wireRefs } : {}),
             language: commodoreLanguage() ?? "en",
           }),
         });

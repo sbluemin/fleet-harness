@@ -440,11 +440,12 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
           return { kind: "plugin" as const, id: ref.id, title };
         }
         if (!hooks.paths) throw new CommodoreStoreError("invalid_ref");
-        const validated = validateChatFileReference(
-          hooks.paths,
-          { commodoreId, ...(ref.theaterId !== undefined ? { theaterId: ref.theaterId } : {}) },
-          ref.path,
-        );
+        const fileScope = ref.theaterId !== undefined
+          ? { commodoreId, theaterId: ref.theaterId }
+          : (objectiveId || threadObjectiveId)
+            ? { objectiveId: objectiveId ?? threadObjectiveId }
+            : { commodoreId };
+        const validated = validateChatFileReference(hooks.paths, fileScope, ref.path);
         if (!validated.ok) throw new CommodoreStoreError("invalid_ref");
         return { kind: "file" as const, id: validated.path, title: validated.name.slice(0, 200), path: validated.path };
       });

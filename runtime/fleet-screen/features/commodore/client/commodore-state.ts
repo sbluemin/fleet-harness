@@ -1249,6 +1249,14 @@ export async function messageCommodore(
   const client = api();
   const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
+  const wireReferences = references?.length
+    ? references.map((reference) => {
+      if (typeof reference === "string") return reference;
+      if (reference.kind === "commodore") return { kind: "commodore" as const, id: reference.id };
+      if (reference.kind === "plugin") return { kind: "plugin" as const, id: reference.id };
+      return { kind: "file" as const, path: reference.path };
+    })
+    : undefined;
   const result = await post<{ readonly commodoreId?: string; readonly entry?: CommodoreTranscriptEntry }>(
     client,
     "/commodore/message",
@@ -1256,7 +1264,7 @@ export async function messageCommodore(
       commodoreId,
       text,
       ...(attachmentIds?.length ? { attachmentIds } : {}),
-      ...(references?.length ? { references } : {}),
+      ...(wireReferences?.length ? { references: wireReferences } : {}),
       ...(options?.threadObjectiveId ? { threadObjectiveId: options.threadObjectiveId } : {}),
     }),
     undefined, options?.clientSendId,
