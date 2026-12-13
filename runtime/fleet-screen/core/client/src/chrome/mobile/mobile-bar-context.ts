@@ -59,6 +59,7 @@ export function useMobilePluginBar(fallback: { readonly title: string }): Client
         ...(spec.subtitle ? { subtitle: spec.subtitle } : {}),
         leading: (spec.portrait || spec.pill) && spec.depth === 0 && !spec.pill?.takeover ? "menu" : "back",
         ...(spec.round ? { round: true } : {}),
+        ...(spec.surface ? { surface: spec.surface } : {}),
         ...(spec.pill?.takeover ? { onBack: () => { if (!closeTopBackLayer()) window.history.back(); } } : spec.depth > 0 ? { onBack: () => window.history.back() } : {}),
         ...(spec.actions && spec.actions.length > 0 ? { actions: spec.actions } : {}),
         ...(spec.menu && spec.menu.items.length > 0 ? { menu: { label: spec.menu.label ?? spec.title, ...(spec.menu.caption ? { caption: spec.menu.caption } : {}), items: spec.menu.items } } : {}),

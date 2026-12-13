@@ -24,12 +24,12 @@
 .objectives-m-hero { display: flex; flex-direction: column; align-items: center; padding: 8px 0 20px; text-align: center; }
 .objectives-m-hero-name { margin: 14px 0 0; max-width: 100%; color: var(--m-text); font-size: var(--m-fs-heading); font-weight: var(--weight-bold); line-height: 1.3; overflow-wrap: anywhere; }
 .objectives-m-hero-status { margin: 4px 0 0; color: var(--m-text-muted); font-size: var(--m-fs-caption); line-height: 18px; }
-.objectives-m .objectives-m-edit { margin-top: 14px; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--m-chip); color: var(--m-text); font-size: var(--m-fs-secondary); font-weight: var(--weight-medium); --pr-r: 20px; }
+.objectives-m .objectives-m-edit { position: relative; margin-top: 14px; min-height: 44px; padding: 0 18px; border-radius: 22px; background: var(--m-chip); color: var(--m-text); font-size: var(--m-fs-secondary); font-weight: var(--weight-medium); --pr-r: 22px; }
 .objectives-m-nav-groups { display: flex; flex-direction: column; gap: 14px; }
-.objectives-m-rows { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--m-hairline-strong); border-radius: 22px; background: var(--m-surface); }
-.objectives-m .objectives-m-prow { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 0 14px 0 18px; color: var(--m-text); font-size: var(--m-fs-list); --pr-r: 0px; }
+.objectives-m-rows { display: flex; flex-direction: column; border-top: 1px solid var(--m-hairline); border-bottom: 1px solid var(--m-hairline); background: transparent; }
+.objectives-m .objectives-m-prow { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 0 4px; color: var(--m-text); font-size: var(--m-fs-list); --pr-r: 12px; }
 .objectives-m .objectives-m-prow:active { background: var(--m-selected); }
-.objectives-m-prow + .objectives-m-prow::before { content: ""; position: absolute; top: 0; right: 0; left: 54px; border-top: 1px solid var(--m-hairline); }
+.objectives-m-prow + .objectives-m-prow::before { content: ""; position: absolute; top: 0; right: 0; left: 36px; border-top: 1px solid var(--m-hairline); }
 :root[data-mobile-scheme="dark"] .objectives-m-prow + .objectives-m-prow::before { border-top-color: var(--m-hairline-strong); }
 .objectives-m-prow-ic { display: grid; flex: none; place-items: center; width: 22px; color: var(--m-text-nav); }
 .objectives-m-prow-lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -61,19 +61,30 @@
 /* 누름 문법(data-press)이 붙은 조작부의 포커스 고리는 코어 누름 층이 모양대로 그린다(S-52 PR-1). */
 .objectives-m :focus-visible:not([data-press]) { border-radius: 8px; box-shadow: var(--focus-face); }
 
-/* 묶음 구역·머리(달성 기준·임무·증거·공유 폴더·결정 기록). */
-.objectives-m-section { display: flex; flex-direction: column; gap: 8px; }
-.objectives-m-glab { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 4px 6px 0; font-size: var(--m-fs-caption); font-weight: var(--weight-bold); line-height: 1.4; color: var(--m-text-muted); }
+/* 묶음 구역·머리(달성 기준·임무·증거·공유 폴더·결정 기록) — 외곽 카드 없이 배경과 이어지는 심리스 구획. */
+.objectives-m-pad > :is(.objectives-m-card, .objectives-m-section, .objectives-m-ucard, .objectives-m-followup-results, .fc-settings-card) + :is(.objectives-m-card, .objectives-m-section, .objectives-m-ucard, .objectives-m-followup-results, .fc-settings-card) {
+  padding-top: 16px;
+  border-top: 1px solid var(--m-hairline);
+}
+.objectives-m-section { display: flex; flex-direction: column; gap: 6px; }
+.objectives-m-glab { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 0 2px 2px; font-size: var(--m-fs-caption); font-weight: var(--weight-bold); line-height: 1.4; color: var(--m-text-muted); }
 .objectives-m-glab-count { flex: none; color: var(--m-text-faint); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
 
-/* 첨부 3 묶음 카드 — 하나의 둥근 표면(22px) 안에 행을 잇고 얇은 내부 선으로 가른다. */
-.objectives-m-grp { display: flex; flex-direction: column; gap: 0; overflow: hidden; border: 1px solid var(--m-hairline-strong); border-radius: 22px; background: var(--m-surface); }
-.objectives-m .objectives-m-row { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 12px 16px; border-radius: 0; background: transparent; font-size: var(--m-fs-list); --pr-r: 0px; }
-.objectives-m .objectives-m-row + .objectives-m-row::before { content: ""; position: absolute; top: 0; right: 0; left: 54px; border-top: 1px solid var(--m-hairline); pointer-events: none; }
+/* 심리스 행 목록 — 외곽 카드 테두리·배경 채움 없이 얇은 내부 인셋 구분선으로 가른다. */
+.objectives-m-grp { display: flex; flex-direction: column; gap: 0; background: transparent; }
+.objectives-m .objectives-m-row { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 12px 2px; border-radius: 0; background: transparent; font-size: var(--m-fs-list); --pr-r: 12px; }
+.objectives-m .objectives-m-row + .objectives-m-row::before { content: ""; position: absolute; top: 0; right: 0; left: 38px; border-top: 1px solid var(--m-hairline); pointer-events: none; }
 :root[data-mobile-scheme="dark"] .objectives-m .objectives-m-row + .objectives-m-row::before { border-top-color: var(--m-hairline-strong); }
 .objectives-m .objectives-m-row.is-nav:active { background: var(--m-selected); }
 .objectives-m .objectives-m-row.is-mission,
-.objectives-m .objectives-m-row.is-criterion { align-items: flex-start; min-height: 54px; cursor: default; }
+.objectives-m .objectives-m-row.is-criterion { align-items: flex-start; min-height: 52px; cursor: default; }
+.objectives-m .objectives-m-row.is-artifact { min-height: 62px; padding: 10px 2px; }
+.objectives-m .objectives-m-row.is-artifact + .objectives-m-row.is-artifact::before { left: 72px; }
+.objectives-m .objectives-m-row.is-artifact .objectives-m-row-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
+.objectives-m .objectives-m-row.is-artifact .objectives-m-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.objectives-m-art-thumb { flex: none; width: 56px; height: 42px; overflow: hidden; border: 1px solid var(--m-hairline); border-radius: 10px; background: var(--m-chip); box-sizing: border-box; }
+.objectives-m-art-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.objectives-m-art-tile { display: grid; place-items: center; flex: none; width: 56px; height: 42px; border-radius: 10px; background: var(--m-chip); color: var(--m-text-nav); }
 .objectives-m-row.is-mission .objectives-m-tx,
 .objectives-m-row.is-criterion .objectives-m-tx { font-size: var(--m-fs-list); }
 .objectives-m-tx { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -89,7 +100,8 @@
 .objectives-m-mission-head { display: flex; align-items: baseline; gap: 6px; font-weight: var(--weight-medium); color: var(--m-text); }
 .objectives-m-mission-n { flex: none; color: var(--m-text-faint); font-size: var(--m-fs-caption); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
 .objectives-m-mission-record { display: block; margin-top: 4px; font-size: var(--m-fs-caption); line-height: 18px; color: var(--m-text-faint); }
-.objectives-m .objectives-m-mission-ev { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 8px; min-height: 32px; padding: 0 12px; border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); background: var(--m-chip); color: var(--m-text); font-size: var(--m-fs-caption); font-weight: var(--weight-medium); --pr-r: var(--radius-pill); }
+.objectives-m .objectives-m-mission-ev { position: relative; display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 8px; min-height: 32px; padding: 0 12px; border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); background: var(--m-chip); color: var(--m-text); font-size: var(--m-fs-caption); font-weight: var(--weight-medium); --pr-r: var(--radius-pill); }
+.objectives-m .objectives-m-mission-ev::before { content: ""; position: absolute; inset: -6px 0; }
 .objectives-m .objectives-m-mission-ev:active { background: var(--m-selected); }
 /* 행 머리의 몽글 아바타 — 임무 줄은 맡은 사람. 끝난 임무는 줄 끝 체크가 말하고 글이 물러선다. */
 .objectives-m .objectives-m-row > .objectives-avatar { width: 28px; height: 28px; }
@@ -98,10 +110,10 @@
 .objectives-m-row.is-done .objectives-m-mission-head { color: var(--m-text-muted); }
 .objectives-m-mission-done { display: grid; flex: none; place-items: center; margin-top: 2px; color: var(--m-idle); }
 
-/* 구성원 SettingsCard도 첨부 3 묶음 카드 문법(단일 둥근 표면 + 내부 구분선)으로 맞춘다. */
-:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body { gap: 0; overflow: hidden; border: 1px solid var(--m-hairline-strong); border-radius: 22px; background: var(--m-surface); }
-:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile { position: relative; border-radius: 0; background: transparent; }
-:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile + .fc-settings-row.is-mobile::before { content: ""; position: absolute; top: 0; right: 0; left: 54px; border-top: 1px solid var(--m-hairline); pointer-events: none; }
+/* 구성원 SettingsCard — 외곽 카드 테두리·채움을 걷어내고 배경과 이어지는 심리스 행 + 인셋 구분선으로 맞춘다. */
+:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body { gap: 0; overflow: visible; border: 0; border-radius: 0; background: transparent; }
+:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile { position: relative; padding-inline: 2px; border-radius: 0; background: transparent; }
+:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile + .fc-settings-row.is-mobile::before { content: ""; position: absolute; top: 0; right: 0; left: 42px; border-top: 1px solid var(--m-hairline); pointer-events: none; }
 :root[data-mobile-scheme="dark"] .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile + .fc-settings-row.is-mobile::before { border-top-color: var(--m-hairline-strong); }
 :root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile:active { background: var(--m-selected); }
 
@@ -120,9 +132,9 @@
 .objectives-m-badge.is-failed { color: var(--m-danger); }
 /* 누를 조작부가 없는 행(끝난 목표의 세션 없는 구성원)은 눌리는 모양을 내지 않는다. */
 :root .objectives-m .fc-settings-row.is-mobile:has(.objectives-m-val):not(:has(button)) { cursor: default; }
-:root .objectives-m .fc-settings-row.is-mobile:has(.objectives-m-val):not(:has(button)):active { background: var(--m-surface); }
+:root .objectives-m .fc-settings-row.is-mobile:has(.objectives-m-val):not(:has(button)):active { background: transparent; }
 /* 칩을 누르는 동안 행 전체의 누름 면이 번지지 않게 — 칩만 눌린다. */
-:root .objectives-m .fc-settings-row.is-mobile:has(.fc-coord-trigger:active) { background: var(--m-surface); }
+:root .objectives-m .fc-settings-row.is-mobile:has(.fc-coord-trigger:active) { background: transparent; }
 /* 값 칩 — 보이는 높이 32, 누름 칸 44(위아래 6씩 넓힘), 오른쪽 ⌄. */
 :root .objectives-m .objectives-m-val button.fc-select--mobile { position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 32px; padding: 0 12px 0 14px; color: var(--m-text); background: var(--m-chip); border-radius: 16px; white-space: nowrap; }
 .objectives-m .objectives-m-val button.fc-select--mobile .fc-select__value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -141,28 +153,34 @@
 .objectives-m .fc-select--mobile .objectives-launch-dot { margin: 0 .3em; }
 .objectives-m .fc-select--mobile .objectives-launch-provider { margin-right: 6px; vertical-align: -2px; }
 
-/* 브리핑 카드 */
-.objectives-m-card { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border: 1px solid var(--m-hairline-strong); border-radius: 22px; background: var(--m-surface); }
+/* 브리핑·개시·제안·회고 — 외곽 카드 테두리·채움 없이 배경과 하나로 흐르는 심리스 섹션. */
+.objectives-m-card { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 0; border: 0; border-radius: 0; background: transparent; }
 .objectives-m-card-label { margin: 0; font-size: var(--m-fs-caption); font-weight: var(--weight-bold); color: var(--m-text-muted); }
+.objectives-m-brief-wrap { overflow: hidden; transition: height 240ms cubic-bezier(0.22, 1, 0.36, 1); }
 .objectives-m-brief { margin: 0; font-size: var(--m-fs-secondary); line-height: 22px; overflow-wrap: anywhere; }
 .objectives-m-brief.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.objectives-m .objectives-m-more { font-size: var(--m-fs-caption); color: var(--m-text-muted); }
-/* 브리핑 첨부 — 데스크톱 띠를 4:3 썸네일 한 줄로 그린다. 넘치면 카드 가장자리까지 가로로 흐르고, × 는 작게 그리되 누름 칸은 넓다. */
-.objectives-m-card .objectives-att { padding: 0; margin: 0 -16px 4px; }
-.objectives-m-card .objectives-att-strip { flex-wrap: nowrap; gap: 10px; overflow-x: auto; padding: 6px 16px 2px; scrollbar-width: none; overscroll-behavior-x: contain; }
-.objectives-m-card .objectives-att-strip::-webkit-scrollbar { display: none; }
-.objectives-m-card .objectives-att-thumb { flex: none; }
-.objectives-m-card .objectives-att-open { width: 80px; height: 60px; border: 1px solid var(--m-hairline-strong); border-radius: 10px; background: var(--m-chip); cursor: pointer; }
-.objectives-m-card .objectives-att-n { border-radius: 5px; background: rgb(0 0 0 / 0.55); color: #fff; font-family: var(--m-sans); font-weight: var(--weight-medium); }
-.objectives-m-card .objectives-att-x { opacity: 1; border: 1px solid var(--m-hairline-strong); background: var(--m-surface); color: var(--m-text-muted); }
-.objectives-m-card .objectives-att-x::before { content: ""; position: absolute; inset: -9px; }
-/* 「더 보기」 누름 칸 44 — 글자(18)는 제자리에 두고 상자만 넓힌다. 위는 본문과의 틈(6)까지만 넓혀 본문 링크를 덮지 않고,
-   나머지(20)는 아래(누를 것 없는 기준 줄·카드 여백)로 넓힌다. 바깥 여백을 같은 만큼 빼 카드 높이는 그대로다.
-   누름 면은 글자 둘레에 그대로 선다(아래 --pr-inset). */
-.objectives-m .objectives-m-more { z-index: 1; display: flex; align-items: flex-start; min-height: 44px; margin: -6px 0 -20px; padding-top: 6px; box-sizing: border-box; }
-.objectives-m-criteria { margin: 4px 0 0; font-size: var(--m-fs-caption); color: var(--m-text-muted); }
-.objectives-m-meter { height: 6px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: var(--m-chip); }
-.objectives-m-meter i { display: block; height: 100%; background: var(--m-text-nav); }
+.objectives-m-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease; }
+.objectives-m-collapse.is-open { grid-template-rows: 1fr; opacity: 1; }
+.objectives-m-collapse-inner { min-height: 0; overflow: hidden; }
+.objectives-m .objectives-m-more { font-size: var(--m-fs-caption); font-weight: var(--weight-medium); color: var(--m-text-muted); }
+.objectives-m-more-ic { display: inline-grid; place-items: center; transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.objectives-m .objectives-m-more.is-open .objectives-m-more-ic { transform: rotate(180deg); }
+/* 브리핑 첨부 — 4:3 비율의 더 크고 시원한 썸네일(132×96)이 화면 좌우 끝까지 자연스럽게 가로 스크롤된다. */
+.objectives-m .objectives-att { padding: 0; margin: 0 -18px 2px; }
+.objectives-m .objectives-att-strip { flex-wrap: nowrap; gap: 10px; overflow-x: auto; padding: 6px 18px 2px; scrollbar-width: none; overscroll-behavior-x: contain; }
+.objectives-m .objectives-att-strip::-webkit-scrollbar { display: none; }
+.objectives-m .objectives-att-thumb { flex: none; }
+.objectives-m .objectives-att-open { width: 132px; height: 96px; border: 1px solid var(--m-hairline); border-radius: 14px; background: var(--m-chip); cursor: pointer; }
+.objectives-m .objectives-att-n { border-radius: 6px; background: rgb(0 0 0 / 0.58); color: #fff; font-family: var(--m-sans); font-weight: var(--weight-medium); }
+.objectives-m .objectives-att-x { opacity: 1; border: 1px solid var(--m-hairline-strong); background: var(--m-surface); color: var(--m-text-muted); }
+.objectives-m .objectives-att-x::before { content: ""; position: absolute; inset: -11px; }
+/* 「더 보기」 누름 칸 44 — 글자·화살표는 자연스럽게 정렬하고 터치 영역은 최소 44px을 확보한다. */
+.objectives-m .objectives-m-more { z-index: 1; display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; min-height: 44px; margin: -6px 0 -10px; padding: 0; box-sizing: border-box; }
+.objectives-m-meter-block { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+.objectives-m-criteria { margin: 0; font-size: var(--m-fs-caption); color: var(--m-text-muted); font-variant-numeric: tabular-nums; }
+.objectives-m-meter { height: 2px; overflow: hidden; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-hairline-strong) 82%, transparent); }
+.objectives-m-meter i { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--aurora); will-change: width; transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease; }
+.objectives-m-meter i.is-done { background: var(--positive); }
 
 /* 달성 기준 제안 카드 — 줄마다 종류·문구, 오른쪽 아래 거절·승인 알약(누름 칸 44). 2건 이상이면 맨 아래 「모두 승인」. */
 .objectives-m-prop { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--m-hairline); }
@@ -178,8 +196,9 @@
 .objectives-m .objectives-m-pbtn:disabled { opacity: .4; cursor: default; }
 .objectives-m .objectives-m-approve-all { width: 100%; margin-top: 6px; }
 
-/* 결정 기록·넘김 카드 — 묶음 카드와 같은 22px 반경·여백. */
-.objectives-m-ucard { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border: 1px solid var(--m-hairline-strong); border-radius: 22px; background: var(--m-surface); }
+/* 결정 기록 — 외곽 카드 없이 얇은 구분선과 타이포그래피로 정돈한다. */
+.objectives-m-ucard { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 0; border: 0; border-radius: 0; background: transparent; }
+.objectives-m-ucard > .objectives-m-ucard-p + .objectives-m-ucard-p { padding-top: 10px; border-top: 1px solid var(--m-hairline); }
 .objectives-m-ucard-hd { display: flex; align-items: center; gap: 10px; font-size: var(--m-fs-list); font-weight: var(--weight-bold); }
 .objectives-m-ucard-hd > .objectives-avatar { width: 22px; height: 22px; }
 .objectives-m-fine { margin: 0; color: var(--m-text-faint); font-size: var(--m-fs-small); line-height: 18px; }
@@ -223,7 +242,7 @@
 /* 누름 모양(S-52 PR-2): 시트 ×는 원, 선택지 줄은 좌우 −8, 「더 보기」 글자 단추는 알약. */
 .objectives-m-sheet-layer .objectives-m-sheet-x { --pr-r: 50%; }
 .objectives-m :is(.objectives-m-opt-row, .objectives-m-opt[data-press]) { --pr-inset: 0 -8px; }
-.objectives-m .objectives-m-more { --pr-inset: 0 -6px 14px; --pr-r: 16px; }
+.objectives-m .objectives-m-more { --pr-inset: 6px -8px; --pr-r: 14px; }
 .objectives-m-sheet-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 0 16px; overflow-y: auto; scrollbar-width: none; }
 .objectives-m-sheet-body::-webkit-scrollbar { display: none; }
 .objectives-m-sheet-layer .objectives-m-field { height: 104px; }
@@ -308,10 +327,15 @@ html[data-mobile-scheme="light"] .objectives-m-toast { border: 1px solid var(--m
 @keyframes objectives-m-fade { from { opacity: 0; } }
 @keyframes objectives-m-sheet-in { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) {
-  .objectives-m-sheet, .objectives-m-scrim, .objectives-m-toast, .objectives-m-field.is-unfold { animation: none; transition: none; }
+  .objectives-m-sheet, .objectives-m-scrim, .objectives-m-toast, .objectives-m-field.is-unfold,
+  .objectives-m-brief-wrap, .objectives-m-collapse, .objectives-m-more-ic, .objectives-m-meter i { animation: none; transition: none; }
 }
 :root[data-reduce-motion="on"] .objectives-m-sheet,
 :root[data-reduce-motion="on"] .objectives-m-scrim,
 :root[data-reduce-motion="on"] .objectives-m-toast,
-:root[data-reduce-motion="on"] .objectives-m-field.is-unfold { animation: none; transition: none; }
+:root[data-reduce-motion="on"] .objectives-m-field.is-unfold,
+:root[data-reduce-motion="on"] .objectives-m-brief-wrap,
+:root[data-reduce-motion="on"] .objectives-m-collapse,
+:root[data-reduce-motion="on"] .objectives-m-more-ic,
+:root[data-reduce-motion="on"] .objectives-m-meter i { animation: none; transition: none; }
 

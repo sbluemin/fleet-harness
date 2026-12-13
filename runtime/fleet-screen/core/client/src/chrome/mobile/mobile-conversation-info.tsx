@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
@@ -17,6 +17,7 @@ import { useObjectiveMobileRowValues } from "../../../../../features/objectives/
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { ConversationAvatar, conversationStateWord, useMobileConversationOf } from "./mobile-conversation-row.js";
 import { MobileIcon } from "./mobile-icons.js";
+import { isMobileReducedMotion } from "./mobile-motion.js";
 import { objectiveRecordHarnessLabel } from "./mobile-objective-label.js";
 import { mobileObjectiveMenuItems } from "./mobile-objective-menu.js";
 import { conversationTabId, pushMobileSheet, setMobileDestination, useMobileDestination, useMobileObjectiveMenu } from "./mobile-store.js";
@@ -156,6 +157,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     ...(statusWord ? { subtitle: statusWord } : {}),
     leading: "back",
     round: true,
+    surface: "glass",
     onBack: () => setMobileDestination({ kind: "home" }),
     menu: {
       label: t("mobile.bar.objectiveRecordMenu"),
@@ -163,6 +165,75 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
       items: mobileObjectiveMenuItems({ objectiveRecord, bodyItems, t, onArchive }),
     },
   });
+
+  const screenRef = useRef<HTMLElement | null>(null);
+  const [scrolled, setScrolled] = useState(false);
+  const handleScroll = useCallback(() => {
+    const next = (screenRef.current?.scrollTop ?? 0) > 4;
+    setScrolled((prev) => (prev === next ? prev : next));
+  }, []);
+  const mountedTabRef = useRef(tab.id);
+  useLayoutEffect(() => {
+    if (mountedTabRef.current === tab.id) return;
+    mountedTabRef.current = tab.id;
+    const screen = screenRef.current;
+    if (screen && screen.scrollTop > 0) screen.scrollTop = 0;
+    setScrolled(false);
+  }, [tab.id]);
+
+  const segmentsRef = useRef<HTMLElement | null>(null);
+  const tabButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const tabInnerRefs = useRef(new Map<string, HTMLSpanElement>());
+  const indicatorRef = useRef<HTMLSpanElement | null>(null);
+  const indicatorReadyRef = useRef(false);
+  const tabIdsKey = tabs.map((item) => `${item.id}:${item.title}`).join("|");
+  const syncIndicator = useCallback((animate: boolean) => {
+    const navEl = segmentsRef.current;
+    const indicatorEl = indicatorRef.current;
+    if (!navEl || !indicatorEl) return;
+    const innerEl = tabInnerRefs.current.get(tab.id) ?? tabButtonRefs.current.get(tab.id);
+    if (!innerEl) return;
+    const navRect = navEl.getBoundingClientRect();
+    const innerRect = innerEl.getBoundingClientRect();
+    const instant = !animate || isMobileReducedMotion();
+    indicatorEl.style.transition = instant ? "none" : "";
+    if (navRect.width <= 0 || innerRect.width <= 0) {
+      indicatorEl.style.width = `${100 / Math.max(1, tabs.length)}%`;
+      indicatorEl.style.transform = `translate3d(${tabIndex * 100}%, 0, 0)`;
+    } else {
+      const left = innerRect.left - navRect.left + navEl.scrollLeft;
+      indicatorEl.style.width = `${Math.round(innerRect.width * 100) / 100}px`;
+      indicatorEl.style.transform = `translate3d(${Math.round(left * 100) / 100}px, 0, 0)`;
+    }
+    indicatorEl.dataset.ready = "true";
+    if (instant) {
+      void indicatorEl.offsetWidth;
+      indicatorEl.style.transition = "";
+    }
+  }, [tab.id, tabIndex, tabs.length]);
+
+  useLayoutEffect(() => {
+    if (tabs.length <= 1) {
+      indicatorReadyRef.current = false;
+      return;
+    }
+    const animate = indicatorReadyRef.current;
+    syncIndicator(animate);
+    indicatorReadyRef.current = true;
+  }, [syncIndicator, tabIdsKey, tabs.length]);
+
+  useEffect(() => {
+    const navEl = segmentsRef.current;
+    if (!navEl || tabs.length <= 1) return;
+    const resync = () => syncIndicator(false);
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", resync);
+      return () => window.removeEventListener("resize", resync);
+    }
+    const observer = new ResizeObserver(resync);
+    observer.observe(navEl);
+    return () => observer.disconnect();
+  }, [syncIndicator, tabs.length]);
 
   const panelContext: RailPanelContext = {
     theaterId: objectiveRecord.theaterId,
@@ -224,15 +295,21 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     </div>
   );
   return (
-    <section className={`mobile-info-screen${tabs.length > 1 ? " is-segmented" : ""}`}>
+    <section
+      ref={screenRef}
+      className={`mobile-info-screen${tabs.length > 1 ? " is-segmented" : ""}`}
+      data-scrolled={scrolled ? "true" : undefined}
+      onScroll={handleScroll}
+    >
       {tabs.length > 1 ? (
-        <nav className="mobile-info-segments" role="tablist" aria-label={t("mobile.info.tabsAria")}>
+        <nav ref={segmentsRef} className="mobile-info-segments" role="tablist" aria-label={t("mobile.info.tabsAria")}>
           {tabs.map((item) => {
             const active = item.id === tab.id;
             const hasAlert = item.kind === "pane" && item.id.endsWith(":crew") && rowValues.crew?.tone === "awaiting";
             return (
               <button
                 key={item.id}
+                ref={(node) => { if (node) tabButtonRefs.current.set(item.id, node); else tabButtonRefs.current.delete(item.id); }}
                 type="button"
                 role="tab"
                 aria-selected={active}
@@ -244,11 +321,17 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
                   setTabId(item.id);
                 }}
               >
-                <span>{item.title}</span>
-                {hasAlert ? <span className="mobile-info-seg-dot" aria-hidden="true" /> : null}
+                <span
+                  className="mobile-info-seg-inner"
+                  ref={(node) => { if (node) tabInnerRefs.current.set(item.id, node); else tabInnerRefs.current.delete(item.id); }}
+                >
+                  <span>{item.title}</span>
+                  {hasAlert ? <span className="mobile-info-seg-dot" aria-hidden="true" /> : null}
+                </span>
               </button>
             );
           })}
+          <span ref={indicatorRef} className="mobile-info-seg-indicator" aria-hidden="true" />
         </nav>
       ) : (
         <div className="mobile-info-hero">

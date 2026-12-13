@@ -36,15 +36,35 @@
 }
 
 .mobile-info-screen .mobile-info-segments {
-  top: 4px;
-  margin: 4px 16px 10px;
-  padding: 4px;
-  border-radius: 18px;
+  position: sticky;
+  top: var(--m-chrome-top, 0px);
+  z-index: 3;
+  margin: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--m-hairline) 70%, transparent);
+  border-radius: 0;
+  padding: 0 calc(12px + var(--m-safe-right, 0px)) 0 calc(12px + var(--m-safe-left, 0px));
+  background: color-mix(in srgb, var(--m-bg) 86%, transparent);
+  backdrop-filter: blur(20px) saturate(1.35);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  transition: border-color 180ms ease;
+}
+
+.mobile-info-screen[data-scrolled="true"] .mobile-info-segments {
+  border-bottom-color: var(--m-hairline-strong);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mobile-info-screen .mobile-info-segments {
+    background: color-mix(in srgb, var(--m-bg) 96%, transparent);
+  }
 }
 
 .mobile-info-screen .mobile-info-seg {
-  min-height: 38px;
-  border-radius: 14px;
+  min-height: 44px;
+  border-radius: 0;
 }
 
 .mobile-info-screen .mobile-info-hero {
@@ -67,11 +87,62 @@
 }
 
 .mobile-info-screen.is-segmented .mobile-info-body {
-  padding-top: 4px;
+  padding-top: 10px;
 }
 
 .mobile-info-screen .mobile-info-panel {
   padding: 0 16px 24px;
+}
+
+/* 정보 탭 심리스 목록 — .mobile-info-screen 내부로만 한정해 설정·보관함·확인 필요의 .mobile-group에 영향을 주지 않는다. */
+.mobile-info-screen .mobile-group {
+  gap: 0;
+  padding: 4px 0 10px;
+}
+
+.mobile-info-screen .mobile-group + .mobile-group {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--m-hairline);
+}
+
+.mobile-info-screen .mobile-group-row {
+  position: relative;
+  min-height: 54px;
+  padding: 12px calc(16px + var(--m-safe-right, 0px)) 12px calc(16px + var(--m-safe-left, 0px));
+  background: transparent;
+  border-radius: 0;
+}
+
+.mobile-info-screen .mobile-group > .mobile-group-row:first-child,
+.mobile-info-screen .mobile-group > .mobile-group-row:last-child {
+  border-radius: 0;
+}
+
+.mobile-info-screen .mobile-group-row + .mobile-group-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: calc(16px + var(--m-safe-right, 0px));
+  left: calc(52px + var(--m-safe-left, 0px));
+  border-top: 1px solid var(--m-hairline);
+  pointer-events: none;
+}
+
+:root[data-mobile-scheme="dark"] .mobile-info-screen .mobile-group-row + .mobile-group-row::before {
+  border-top-color: var(--m-hairline-strong);
+}
+
+.mobile-info-screen div.mobile-group-row:active {
+  background: transparent;
+}
+
+.mobile-info-screen button.mobile-group-row:active {
+  background: var(--m-selected);
+}
+
+.mobile-info-screen .mobile-group-row-icon {
+  color: var(--m-text-nav);
 }
 
 /* 가로 화면(844x390 등)에서는 상단 여백을 줄여 본문과 그룹 행이 바로 보이게 한다. */
@@ -81,7 +152,23 @@
     padding: 4px 16px 10px;
   }
 
-  .mobile-info-screen .mobile-info-segments {
-    margin-bottom: 6px;
+  .mobile-info-screen .mobile-info-seg {
+    min-height: 40px;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-info-screen .mobile-info-segments,
+  .mobile-info-screen .mobile-info-seg,
+  .mobile-info-screen .mobile-info-seg-indicator,
+  .mobile-frame-head[data-bar-surface="glass"]::before {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .mobile-info-screen .mobile-info-segments,
+:root[data-reduce-motion="on"] .mobile-info-screen .mobile-info-seg,
+:root[data-reduce-motion="on"] .mobile-info-screen .mobile-info-seg-indicator,
+:root[data-reduce-motion="on"] .mobile-frame-head[data-bar-surface="glass"]::before {
+  transition: none;
 }
