@@ -181,7 +181,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     setScrolled(false);
   }, [tab.id]);
 
-  const segmentsRef = useRef<HTMLElement | null>(null);
+  const segmentsRef = useRef<HTMLDivElement | null>(null);
   const tabButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const tabInnerRefs = useRef(new Map<string, HTMLSpanElement>());
   const indicatorRef = useRef<HTMLSpanElement | null>(null);
@@ -302,36 +302,38 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
       onScroll={handleScroll}
     >
       {tabs.length > 1 ? (
-        <nav ref={segmentsRef} className="mobile-info-segments" role="tablist" aria-label={t("mobile.info.tabsAria")}>
-          {tabs.map((item) => {
-            const active = item.id === tab.id;
-            const hasAlert = item.kind === "pane" && item.id.endsWith(":crew") && rowValues.crew?.tone === "awaiting";
-            return (
-              <button
-                key={item.id}
-                ref={(node) => { if (node) tabButtonRefs.current.set(item.id, node); else tabButtonRefs.current.delete(item.id); }}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-press="r1"
-                className={`mobile-info-seg${active ? " is-on" : ""}`}
-                onClick={() => {
-                  if (item.kind === "pane" && item.external) { item.select?.(); return; }
-                  if (item.kind === "pane") item.select?.();
-                  setTabId(item.id);
-                }}
-              >
-                <span
-                  className="mobile-info-seg-inner"
-                  ref={(node) => { if (node) tabInnerRefs.current.set(item.id, node); else tabInnerRefs.current.delete(item.id); }}
+        <nav className="mobile-info-segments" aria-label={t("mobile.info.tabsAria")}>
+          <div ref={segmentsRef} className="mobile-info-segments-row" role="tablist" aria-label={t("mobile.info.tabsAria")}>
+            {tabs.map((item) => {
+              const active = item.id === tab.id;
+              const hasAlert = item.kind === "pane" && item.id.endsWith(":crew") && rowValues.crew?.tone === "awaiting";
+              return (
+                <button
+                  key={item.id}
+                  ref={(node) => { if (node) tabButtonRefs.current.set(item.id, node); else tabButtonRefs.current.delete(item.id); }}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-press="r1"
+                  className={`mobile-info-seg${active ? " is-on" : ""}`}
+                  onClick={() => {
+                    if (item.kind === "pane" && item.external) { item.select?.(); return; }
+                    if (item.kind === "pane") item.select?.();
+                    setTabId(item.id);
+                  }}
                 >
-                  <span>{item.title}</span>
-                  {hasAlert ? <span className="mobile-info-seg-dot" aria-hidden="true" /> : null}
-                </span>
-              </button>
-            );
-          })}
-          <span ref={indicatorRef} className="mobile-info-seg-indicator" aria-hidden="true" />
+                  <span
+                    className="mobile-info-seg-inner"
+                    ref={(node) => { if (node) tabInnerRefs.current.set(item.id, node); else tabInnerRefs.current.delete(item.id); }}
+                  >
+                    <span>{item.title}</span>
+                    {hasAlert ? <span className="mobile-info-seg-dot" aria-hidden="true" /> : null}
+                  </span>
+                </button>
+              );
+            })}
+            <span ref={indicatorRef} className="mobile-info-seg-indicator" aria-hidden="true" />
+          </div>
         </nav>
       ) : (
         <div className="mobile-info-hero">

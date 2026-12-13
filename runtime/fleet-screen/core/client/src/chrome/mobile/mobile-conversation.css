@@ -35,29 +35,40 @@
   display: none;
 }
 
-.mobile-info-screen .mobile-info-segments {
+.mobile-info-screen.is-segmented {
+  padding-top: 0;
+}
+
+.mobile-info-screen.is-segmented .mobile-info-segments {
   position: sticky;
-  top: var(--m-chrome-top, 0px);
+  top: 0;
   z-index: 3;
+  display: block;
   margin: 0;
   width: 100%;
   box-sizing: border-box;
   border: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--m-hairline) 70%, transparent);
   border-radius: 0;
-  padding: 0 calc(12px + var(--m-safe-right, 0px)) 0 calc(12px + var(--m-safe-left, 0px));
+  padding: var(--m-chrome-top, 0px) calc(12px + var(--m-safe-right, 0px)) 0 calc(12px + var(--m-safe-left, 0px));
   background: color-mix(in srgb, var(--m-bg) 86%, transparent);
   backdrop-filter: blur(20px) saturate(1.35);
   -webkit-backdrop-filter: blur(20px) saturate(1.35);
   transition: border-color 180ms ease;
 }
 
-.mobile-info-screen[data-scrolled="true"] .mobile-info-segments {
+.mobile-info-screen.is-segmented .mobile-info-segments-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+}
+
+.mobile-info-screen.is-segmented[data-scrolled="true"] .mobile-info-segments {
   border-bottom-color: var(--m-hairline-strong);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .mobile-info-screen .mobile-info-segments {
+  .mobile-info-screen.is-segmented .mobile-info-segments {
     background: color-mix(in srgb, var(--m-bg) 96%, transparent);
   }
 }

@@ -1198,6 +1198,11 @@
   -webkit-backdrop-filter: blur(20px) saturate(1.35);
   transition: border-color 180ms ease;
 }
+.mobile-frame:has(.mobile-info-screen.is-segmented) .mobile-frame-head[data-bar-surface="glass"]::before {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 .mobile-frame:has(.mobile-info-screen:not(.is-segmented)[data-scrolled="true"]) .mobile-frame-head[data-bar-surface="glass"]::before {
   border-bottom: 1px solid var(--m-hairline);
 }
@@ -1951,22 +1956,27 @@ html[data-view-mode="mobile"] .app-toast-action {
 }
 .mobile-home-chip-caret { flex: none; color: var(--m-text-faint); }
 
+.mobile-info-screen.is-segmented { padding-top: 0; }
 .mobile-info-segments {
   position: sticky;
-  top: var(--m-chrome-top);
+  top: 0;
   z-index: 3;
-  display: flex;
-  gap: 0;
+  display: block;
   width: 100%;
   box-sizing: border-box;
   margin: 0;
-  padding: 0 calc(12px + var(--m-safe-right, 0px)) 0 calc(12px + var(--m-safe-left, 0px));
+  padding: var(--m-chrome-top) calc(12px + var(--m-safe-right, 0px)) 0 calc(12px + var(--m-safe-left, 0px));
   background: color-mix(in srgb, var(--m-bg) 86%, transparent);
   backdrop-filter: blur(20px) saturate(1.35);
   -webkit-backdrop-filter: blur(20px) saturate(1.35);
   border: 0;
   border-bottom: 1px solid var(--m-hairline);
   border-radius: 0;
+}
+.mobile-info-segments-row {
+  position: relative;
+  display: flex;
+  width: 100%;
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .mobile-info-segments {
