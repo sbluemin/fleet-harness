@@ -436,7 +436,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         }
         if (ref.kind === "plugin") {
           if (!globalInstalled?.has(ref.id)) throw new CommodoreStoreError("plugin_not_found");
-          const title = (hooks.plugins?.resolve?.([ref.id])?.[0]?.name || splitPluginId(ref.id).plugin).slice(0, 200);
+          const title = (hooks.plugins?.displayName?.(ref.id) || hooks.plugins?.resolve?.([ref.id])?.[0]?.name || splitPluginId(ref.id).plugin).slice(0, 200);
           return { kind: "plugin" as const, id: ref.id, title };
         }
         if (!hooks.paths) throw new CommodoreStoreError("invalid_ref");

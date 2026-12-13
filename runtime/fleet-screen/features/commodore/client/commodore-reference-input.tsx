@@ -664,7 +664,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
             icon: <ComposerRefIcon name="terminal" />,
             onSelect: () => {
               if (!trigger) return;
-              dismissedKeyRef.current = null;
+              dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
               editorRef.current?.replaceRange(trigger.start, trigger.end, "/clear");
               setTrigger(null);
               onPickSlashClear?.();

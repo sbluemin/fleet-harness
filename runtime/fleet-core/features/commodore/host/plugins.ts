@@ -1567,6 +1567,14 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
      * 마켓플레이스를 꺼도 이미 설치한 것은 실린다(끄기는 새 설치만 막는다).
      */
     resolve,
+    /** 설치된 플러그인의 사람용 표시 이름(카탈로그·설치본 plugin.json `displayName` 우선, 없으면 name). */
+    displayName(id: string): string | undefined {
+      const entry = catalog().plugins.find((plugin) => plugin.id === id);
+      if (entry?.displayName?.trim()) return entry.displayName.trim();
+      const dir = loadDirOf(id, installedRaw()[id]?.[0]);
+      const manifestName = dir ? text(manifestOf(dir).displayName, 120) : undefined;
+      return manifestName ?? entry?.name?.trim() ?? undefined;
+    },
     /** 고른 플러그인의 서버 중 사람의 인증이 필요할 수 있는 것 — OAuth 원격 서버와 `${VAR}` 키를 받는 서버. */
     authServers(ids: readonly string[]): readonly PluginAuthServer[] {
       const stored = readKeys();

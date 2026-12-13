@@ -955,7 +955,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         disabled: compactDisabled,
         onSelect: () => {
           if (!trigger) return;
-          dismissedKeyRef.current = null;
+          dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
           editorRef.current?.replaceRange(trigger.start, trigger.end, "/compact");
           setTrigger(null);
           void pressCompact(true);

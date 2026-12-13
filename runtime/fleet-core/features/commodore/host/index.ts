@@ -157,7 +157,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     isKnownCommodore: (id) => entities.ids().includes(id),
     resolveGlobalPlugin: (pluginId) => {
       if (!plugins.listGlobal().includes(pluginId)) return null;
-      return { id: pluginId, label: plugins.resolve([pluginId])[0]?.name || splitPluginId(pluginId).plugin };
+      return { id: pluginId, label: plugins.displayName(pluginId) || plugins.resolve([pluginId])[0]?.name || splitPluginId(pluginId).plugin };
     },
     onDeleted: forgetTaskforceRow,
   });

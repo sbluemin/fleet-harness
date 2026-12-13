@@ -9493,7 +9493,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   position: absolute;
   left: -1px;
   right: -1px;
-  bottom: calc(100% + 5px);
+  bottom: calc(100% + 6px);
   width: calc(100% + 2px);
   max-height: min(384px, 46vh);
   border-radius: var(--radius-xl);
