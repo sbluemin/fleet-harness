@@ -2428,8 +2428,11 @@ html[data-window-drag="true"][data-view-mode="desktop"] {
   :is(.conversation-band, .conversation-nav-band) { transition: none; }
 }
 
-html[data-viewport-resizing="true"] .conversation-stage,
-html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-band) {
+html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]) .conversation-stage,
+html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]) :is(.conversation-band, .conversation-nav-band),
+html[data-browser-panel-settling="true"] .console-body.is-conversation .objective-records-side-bar,
+.console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) .conversation-stage,
+.console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) :is(.conversation-band, .conversation-nav-band) {
   transition: none;
 }
 

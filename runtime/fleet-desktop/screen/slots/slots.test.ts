@@ -1447,10 +1447,35 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
       stepFrame(400);
       expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeDrag + 1);
 
+      // Horizontal dock slide alignment: during data-browser-panel-motion="true", ResizeObserver queues
+      // frame N's bounds for the next rAF so the native WebContentsView moves after frame N paints, not ahead of it.
+      const countBeforeSlide = fake.calls.filter((c) => c.action === "pages.setBounds").length;
+      document.documentElement.dataset.browserPanelMotion = "true";
+      hostLeft = 520;
+      for (const cb of resizeCallbacks) cb();
+      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeSlide);
+      stepFrame(416.67);
+      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeSlide + 1);
+      expect(fake.calls.filter((c) => c.action === "pages.setBounds").at(-1)?.args).toEqual({
+        connectionId: "home",
+        surfaceId: "css-transition",
+        bounds: { x: 520, y: 52, width: 610, height: 748 },
+        sliding: true,
+      });
+      delete document.documentElement.dataset.browserPanelMotion;
+      stepFrame(433.34);
+      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeSlide + 2);
+      expect(fake.calls.filter((c) => c.action === "pages.setBounds").at(-1)?.args).toEqual({
+        connectionId: "home",
+        surfaceId: "css-transition",
+        bounds: { x: 520, y: 52, width: 610, height: 748 },
+      });
+
       // Detach stops the rAF loop immediately.
       detach();
       expect(rafPending.size).toBe(0);
     } finally {
+      delete document.documentElement.dataset.browserPanelMotion;
       baselineMo.disconnect();
       Object.defineProperty(document, "hidden", { configurable: true, value: false });
       detach();

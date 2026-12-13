@@ -40,8 +40,27 @@ export const CONVERSATION_SIDE_PANEL_DRAWER_PX = 900;
 export const CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX = 320;
 /** 우측 인-패널 도킹 분할 크롬 폭: 분할선(4px) + 분할선↔패널 틈(12px) + 패널 우측 여백(12px). */
 export const CONVERSATION_SIDE_PANEL_SPLIT_CHROME_PX = COLUMN_SPLIT_DIVIDER_PX + 24;
+/** 우측 인-패널(목표 패널) 기본 최대 폭 상한(CSS px). */
+export const CONVERSATION_SIDE_PANEL_MAX_WIDTH_PX = 1200;
+/** 중간 뷰포트 구간에서 기본 패널 폭을 탄력 축소하기 시작하는 대화 스테이지 폭(CSS px). */
+export const CONVERSATION_SIDE_PANEL_RESPONSIVE_STAGE_PX = 1120;
 
 /** 우측 인-패널(도킹)이 최소 폭을 유지할 수 있는 최소 스테이지 폭(채팅+레일 최소 폭 + 분할 크롬 + 패널 최소 폭). */
 export function conversationSidePanelDockMinStagePx(panelMinWidthPx: number): number {
   return CONVERSATION_MIN_WIDTH + CONVERSATION_SIDE_PANEL_SPLIT_CHROME_PX + panelMinWidthPx;
+}
+
+/** 수동 리사이즈 저장값이 없을 때 대화 스테이지 폭에 맞춰 우측 인-패널 기본 폭을 정한다. */
+export function responsiveConversationSidePanelDefaultWidth(
+  stageWidth: number,
+  defaultWidthPx: number,
+  minWidthPx = CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX,
+): number {
+  if (!Number.isFinite(stageWidth) || stageWidth <= 0 || stageWidth >= CONVERSATION_SIDE_PANEL_RESPONSIVE_STAGE_PX) {
+    return defaultWidthPx;
+  }
+  return Math.max(
+    minWidthPx,
+    Math.min(defaultWidthPx, Math.round(stageWidth * 0.31)),
+  );
 }

@@ -28,8 +28,11 @@ let boundElement: HTMLElement | null = null;
 let sharedObserver: ResizeObserver | null = null;
 let observedWindow: Window | null = null;
 let cachedRect: ConsoleAreaRect = EMPTY_RECT;
+let resizeSuspended = false;
+let motionTargetWidth: number | null = null;
 
 const resizeListeners = new Set<ConsoleAreaResizeListener>();
+const motionTargetWidthListeners = new Set<() => void>();
 
 let boundPopupRoot: HTMLElement | null = null;
 const popupRootListeners = new Set<() => void>();
@@ -131,6 +134,9 @@ function notifyResizeListeners(next: ConsoleAreaRect): void {
 }
 
 function updateMeasurement(entry?: ResizeObserverEntry, forceNotify = false): ConsoleAreaRect {
+  if (resizeSuspended && !forceNotify) {
+    return cachedRect;
+  }
   const next = boundElement && boundElement.isConnected
     ? readBorderBoxRect(boundElement, entry)
     : windowFallbackRect(resolveWindow());
@@ -188,6 +194,9 @@ export function getConsoleAreaElement(): HTMLElement | null {
  */
 export function getConsoleAreaRect(fallbackWindow?: Window | null): ConsoleAreaRect {
   if (boundElement && boundElement.isConnected) {
+    if (resizeSuspended && cachedRect.width > 0) {
+      return cachedRect;
+    }
     const measured = readBorderBoxRect(boundElement);
     writeConsoleVw(boundElement, measured.width);
     if (!rectEquals(cachedRect, measured)) {
@@ -201,6 +210,50 @@ export function getConsoleAreaRect(fallbackWindow?: Window | null): ConsoleAreaR
     cachedRect = next;
   }
   return cachedRect;
+}
+
+/**
+ * 브라우저 분할 칸 스프링 전환 중 `.console-area` ResizeObserver의 프레임당 리렌더 폭주를 억제한다.
+ * 해제 시 현재 테두리 상자 크기를 1회 재측정해 모든 구독자를 최종 폭으로 동기화한다.
+ */
+export function setConsoleAreaResizeSuspended(suspended: boolean): void {
+  if (resizeSuspended === suspended) return;
+  resizeSuspended = suspended;
+  if (!suspended) {
+    updateMeasurement(undefined, false);
+  }
+}
+
+/**
+ * 브라우저 칸이 닫히며 Console 영역이 확장될 때, 정착 목표 폭을 1회 예고한다.
+ * 좁은 폭(드로어 모드)에서 넓은 폭(도킹 모드)으로 복귀하는 패널이 첫 프레임부터 같은 스프링에 동조할 수 있게 한다.
+ */
+export function setConsoleAreaMotionTargetWidth(width: number | null): void {
+  const next = width !== null && Number.isFinite(width) && width > 0 ? width : null;
+  if (motionTargetWidth === next) return;
+  motionTargetWidth = next;
+  for (const listener of [...motionTargetWidthListeners]) {
+    listener();
+  }
+}
+
+export function getConsoleAreaMotionTargetWidth(): number | null {
+  return motionTargetWidth;
+}
+
+export function subscribeConsoleAreaMotionTargetWidth(listener: () => void): () => void {
+  motionTargetWidthListeners.add(listener);
+  return () => {
+    motionTargetWidthListeners.delete(listener);
+  };
+}
+
+export function useConsoleAreaMotionTargetWidth(): number | null {
+  return React.useSyncExternalStore(
+    subscribeConsoleAreaMotionTargetWidth,
+    getConsoleAreaMotionTargetWidth,
+    () => null,
+  );
 }
 
 /** Console 영역의 현재 테두리 상자 폭(CSS px)을 돌려준다. */
@@ -292,6 +345,8 @@ export function bindConsoleAreaElement(element: HTMLElement | null): () => void 
     if (boundElement !== element) return;
     disconnectObserver();
     boundElement = null;
+    resizeSuspended = false;
+    motionTargetWidth = null;
     element.style.removeProperty(CONSOLE_AREA_VW_PROPERTY);
     syncWindowResizeSubscription();
   };

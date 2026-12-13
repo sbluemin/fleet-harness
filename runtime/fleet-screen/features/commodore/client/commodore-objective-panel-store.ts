@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { getConsoleAreaWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { getConsoleAreaWidth, useConsoleAreaMotionTargetWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import type { CommodoreBoardObjective } from "../../objectives/shared/commodore-board-client.js";
 import type { ColumnSplitWidthSpec } from "../../../core/client/src/chrome/pane/column-split-width.js";
 import {
@@ -24,10 +24,13 @@ import {
 import {
   CONVERSATION_MIN_WIDTH,
   CONVERSATION_SIDE_PANEL_DRAWER_PX,
+  CONVERSATION_SIDE_PANEL_MAX_WIDTH_PX,
   CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX,
+  CONVERSATION_SIDE_PANEL_RESPONSIVE_STAGE_PX,
   CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX,
   CONVERSATION_SIDE_PANEL_SPLIT_CHROME_PX,
   conversationSidePanelDockMinStagePx,
+  responsiveConversationSidePanelDefaultWidth,
 } from "../../workspace/client/conversation/conversation-layout.js";
 import {
   getSideBarMotionWidth,
@@ -53,7 +56,7 @@ export const OBJECTIVE_PANEL_DRAWER_PX = CONVERSATION_SIDE_PANEL_DRAWER_PX;
 /** 목표 패널 최소 폭(CSS px). */
 export const OBJECTIVE_PANEL_MIN_WIDTH_PX = CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX;
 /** 목표 패널 최대 폭(CSS px). 넓은 데스크톱 창에서는 컨테이너 허용 상한(`stageWidth - 480 - 28`)까지 확장할 수 있게 하면서 실측 전 비정상 저장값 상한 보호를 유지한다. */
-export const OBJECTIVE_PANEL_MAX_WIDTH_PX = 1200;
+export const OBJECTIVE_PANEL_MAX_WIDTH_PX = CONVERSATION_SIDE_PANEL_MAX_WIDTH_PX;
 /** 왼쪽 사령관 채팅+카드레일 열 최소 폭(CSS px, 3열 공용 계약 `CONVERSATION_MIN_WIDTH`에서 파생). */
 export const OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX = CONVERSATION_MIN_WIDTH;
 /** 분할선(4px) + 분할선↔패널 틈(12px) + 패널 우측 여백(12px). */
@@ -63,7 +66,7 @@ export const OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX =
   conversationSidePanelDockMinStagePx(OBJECTIVE_PANEL_MIN_WIDTH_PX);
 
 /** 중간 뷰포트 구간에서 기본 패널 폭을 탄력 축소하기 시작하는 대화 스테이지 폭(CSS px). */
-export const OBJECTIVE_PANEL_RESPONSIVE_STAGE_PX = 1120;
+export const OBJECTIVE_PANEL_RESPONSIVE_STAGE_PX = CONVERSATION_SIDE_PANEL_RESPONSIVE_STAGE_PX;
 
 export const OBJECTIVE_PANEL_WIDTH_SPEC: ColumnSplitWidthSpec = {
   storageKey: OBJECTIVE_PANEL_WIDTH_KEY,
@@ -80,12 +83,10 @@ export const OBJECTIVE_PANEL_WIDTH_SPEC: ColumnSplitWidthSpec = {
  * 스테이지의 31%(최소 320px)로 탄력 축소해 메인 채팅 열의 호흡을 지킨다.
  */
 export function responsiveObjectivePanelDefaultWidth(stageWidth: number): number {
-  if (!Number.isFinite(stageWidth) || stageWidth <= 0 || stageWidth >= OBJECTIVE_PANEL_RESPONSIVE_STAGE_PX) {
-    return DEFAULT_OBJECTIVE_PANEL_WIDTH_PX;
-  }
-  return Math.max(
+  return responsiveConversationSidePanelDefaultWidth(
+    stageWidth,
+    DEFAULT_OBJECTIVE_PANEL_WIDTH_PX,
     OBJECTIVE_PANEL_MIN_WIDTH_PX,
-    Math.min(DEFAULT_OBJECTIVE_PANEL_WIDTH_PX, Math.round(stageWidth * 0.31)),
   );
 }
 
@@ -138,10 +139,26 @@ export function useObjectivePanelDrawerMode(): {
   readonly dockStageWidth: number;
   readonly areaWidth: number;
 } {
-  const areaWidth = useConsoleAreaRect().width;
-  const { width: stageWidth, left: stageLeft } = useConversationStageGeometry();
+  const rectAreaWidth = useConsoleAreaRect().width;
+  const motionTargetAreaWidth = useConsoleAreaMotionTargetWidth();
+  const { width: measuredStageWidth, left: stageLeft } = useConversationStageGeometry();
   const sideBar = useSideBarState();
-  const reclaimPx = sidebarCompactReclaimPx(areaWidth, sideBar, stageLeft);
+  const areaWidth = motionTargetAreaWidth ?? rectAreaWidth;
+  // 브라우저 닫힘 복귀 목표 폭이 예고된 경우 BrowserColumn의 자동 사이드바 축소(< 1140px)와 동일한 목표 폭으로
+  // 스테이지를 계산해 1024px 구간에서 이미 축소된 사이드바 때문에 드로어 모드에 갇히지 않게 한다.
+  const targetSidebarWidth = motionTargetAreaWidth !== null
+    ? (
+      motionTargetAreaWidth < OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX || sideBar.manualCompact
+        ? sideBar.compactWidth
+        : sideBar.width
+    )
+    : 0;
+  const stageWidth = motionTargetAreaWidth !== null
+    ? Math.max(0, motionTargetAreaWidth - targetSidebarWidth)
+    : measuredStageWidth;
+  const reclaimPx = motionTargetAreaWidth !== null
+    ? 0
+    : sidebarCompactReclaimPx(areaWidth, sideBar, stageLeft);
   return {
     isDrawer: isObjectivePanelDrawerLayout(areaWidth, stageWidth, reclaimPx),
     stageWidth,

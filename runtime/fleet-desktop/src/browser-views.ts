@@ -1062,6 +1062,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       || entry.lastBounds.y !== nextBounds.y
       || entry.lastBounds.width !== nextBounds.width
       || entry.lastBounds.height !== nextBounds.height;
+    const sizeChanged = entry.lastBounds === null
+      || entry.lastBounds.width !== nextBounds.width
+      || entry.lastBounds.height !== nextBounds.height;
     const viewportChanged = entry.lastReportedSize === null
       || entry.lastReportedSize.width !== reportedTarget.width
       || entry.lastReportedSize.height !== reportedTarget.height;
@@ -1069,12 +1072,12 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       entry.view.setBounds(nextBounds);
       entry.lastBounds = { ...nextBounds };
     }
-    // x/y-only parking moves or emulation centering must not bump Fleet.viewResized / geometry_version.
+    // x/y-only parking moves, horizontal dock slides, or emulation centering must not bump Fleet.viewResized / geometry_version.
     if (viewportChanged || entry.lastScale !== host.scale()) {
       entry.lastReportedSize = { width: reportedTarget.width, height: reportedTarget.height };
       reportSize(entry.spec.id, reportedTarget);
     }
-    if (boundsChanged || viewportChanged) {
+    if (sizeChanged || viewportChanged) {
       deps.onViewViewportChanged?.(entry.spec.id, viewStreamMetrics(entry));
     }
     if (presented) wake(entry);

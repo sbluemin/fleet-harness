@@ -205,23 +205,36 @@ export function createPageSlot(
       let currentPageArea: HTMLElement | null = null;
       let pendingRafId: number | null = null;
       let lastSentBounds: BridgePageBounds | null = null;
+      let lastSentSliding = false;
+      let pendingSlidingBounds: BridgePageBounds | null = null;
+      const splitContainer = host.closest<HTMLElement>(".browser-column-split");
 
-      const emitBoundsIfChanged = (target: HTMLElement): void => {
+      const sendBounds = (next: BridgePageBounds, sliding: boolean): void => {
         if (detached) return;
-        const next = measureElementBounds(target);
-        if (boundsEqual(lastSentBounds, next)) return;
+        if (boundsEqual(lastSentBounds, next) && lastSentSliding === sliding) return;
         lastSentBounds = next;
+        lastSentSliding = sliding;
         void bridge.pages.setBounds({
           connectionId: surface.connectionId,
           surfaceId: surface.surfaceId,
           bounds: next,
+          ...(sliding ? { sliding: true } : {}),
         }).catch(() => {
           // 예산 거절 등으로 전송이 실패하면 다음 프레임에 최신 경계를 다시 보낸다.
-          if (!detached && boundsEqual(lastSentBounds, next)) {
+          if (!detached && boundsEqual(lastSentBounds, next) && lastSentSliding === sliding) {
             lastSentBounds = null;
+            lastSentSliding = false;
             scheduleBoundsFrame();
           }
         });
+      };
+
+      const emitBoundsIfChanged = (target: HTMLElement): void => {
+        if (detached) return;
+        if (splitContainer?.dataset.preparing === "true") return;
+        const sliding = doc.documentElement.dataset.browserPanelMotion === "true";
+        pendingSlidingBounds = null;
+        sendBounds(measureElementBounds(target), sliding);
       };
 
       const stopBoundsLoop = (): void => {
@@ -232,10 +245,10 @@ export function createPageSlot(
       };
 
       // While an attached surface is visible, read `getBoundingClientRect()` once per animation
-      // frame and emit `pages.setBounds` ONLY when rounded CSS-px bounds differ. This catches
-      // position-only shifts during sibling CSS transitions/animations (zero DOM mutations, zero
-      // host ResizeObserver callbacks) with 0-frame lag while costing 0 IPCs at rest and 0 frames
-      // while hidden or detached.
+      // frame and emit `pages.setBounds` ONLY when rounded CSS-px bounds differ. During a horizontal
+      // dock slide (`data-browser-panel-motion="true"`), ResizeObserver captures frame N's layout
+      // bounds without sending pre-paint IPC, and the next rAF flushes frame N's bounds right as
+      // frame N presents so the native WebContentsView does not lead the DOM chrome by 1 frame.
       const scheduleBoundsFrame = (): void => {
         if (detached || !attachedSent || !currentPageArea || doc.hidden || pendingRafId !== null) return;
         let inRafCall = true;
@@ -244,7 +257,20 @@ export function createPageSlot(
           ranSync = true;
           pendingRafId = null;
           if (detached || !currentPageArea || doc.hidden) return;
-          emitBoundsIfChanged(currentPageArea);
+          if (splitContainer?.dataset.preparing === "true") {
+            pendingSlidingBounds = null;
+          } else if (doc.documentElement.dataset.browserPanelMotion === "true") {
+            const queued = pendingSlidingBounds;
+            pendingSlidingBounds = null;
+            if (queued !== null) {
+              sendBounds(queued, true);
+            } else if (resizeObserver === null) {
+              sendBounds(measureElementBounds(currentPageArea), true);
+            }
+          } else {
+            pendingSlidingBounds = null;
+            sendBounds(measureElementBounds(currentPageArea), false);
+          }
           if (inRafCall || detached || !currentPageArea || doc.hidden) return;
           scheduleBoundsFrame();
         });
@@ -271,13 +297,25 @@ export function createPageSlot(
         emitBoundsIfChanged(currentPageArea);
       };
 
-      // Same-frame ResizeObserver preserves a 0px divider-drag and split-spring gap even if layout
-      // updates after our rAF callback within the same frame; `boundsEqual` guarantees zero duplicate IPCs.
+      const onResizeObserved = (): void => {
+        if (detached || !attachedSent || !currentPageArea) return;
+        if (splitContainer?.dataset.preparing === "true") return;
+        if (doc.documentElement.dataset.browserPanelMotion === "true") {
+          pendingSlidingBounds = measureElementBounds(currentPageArea);
+          scheduleBoundsFrame();
+          return;
+        }
+        pendingSlidingBounds = null;
+        sendBounds(measureElementBounds(currentPageArea), false);
+      };
+
+      // Same-frame ResizeObserver preserves a 0px divider-drag gap even if layout updates after
+      // our rAF callback; during horizontal dock slide it queues bounds for the next rAF so native
+      // view movement aligns with the painted Console frame.
       const resizeObserver = typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => syncImmediately())
+        ? new ResizeObserver(() => onResizeObserved())
         : null;
       resizeObserver?.observe(host);
-      const splitContainer = host.closest<HTMLElement>(".browser-column-split");
       if (splitContainer && splitContainer !== host) {
         resizeObserver?.observe(splitContainer);
       }
