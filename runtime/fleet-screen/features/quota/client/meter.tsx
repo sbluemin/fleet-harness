@@ -19,6 +19,15 @@ interface UsageMeterProps {
   readonly captionTitle?: string;
 }
 
+export function isFinitePercent(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value);
+}
+
+/** 표시 전용. 판정과 막대·링의 길이는 반올림 전 수치를 쓴다. */
+export function displayPercent(value: number): number {
+  return Math.max(0, Math.round(value));
+}
+
 export function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value));
 }
@@ -32,7 +41,8 @@ export function localPercentSeverity(percent: number): MeterSeverity {
 export function UsageMeter({
   t, label, labelTitle, percent, severity, note, projection, projectionTitle, elapsedMark, elapsedTitle, caption, captionTitle,
 }: UsageMeterProps) {
-  const used = percent === undefined ? undefined : Math.round(percent);
+  const measured = isFinitePercent(percent);
+  const used = measured ? displayPercent(percent) : undefined;
   const usedText = used === undefined ? t("quota.meter.usedUnknown") : t("quota.meter.usage", { pct: used });
   return (
     <div className={`quota-meter quota-meter--${severity}`}>
@@ -43,15 +53,15 @@ export function UsageMeter({
           {used !== undefined && <span>{t("quota.meter.remaining", { pct: clampPercent(100 - used) })}</span>}
         </span>
       </div>
-      {(percent !== undefined || caption) && <div className="quota-meter__foot">
-        {percent !== undefined && (
+      {(measured || caption) && <div className="quota-meter__foot">
+        {measured && (
           <div
             className="quota-meter__bar"
             role="progressbar"
             aria-label={label}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={clampPercent(percent)}
+            aria-valuenow={displayPercent(clampPercent(percent))}
             aria-valuetext={note ? `${usedText} · ${note}` : usedText}
           >
             {projection != null && (

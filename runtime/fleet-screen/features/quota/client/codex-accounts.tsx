@@ -6,7 +6,7 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 import type { getT, QuotaMessageKey } from "./i18n/index.js";
 import { startLogin } from "./provider-login.js";
 import { getAntigravityRevision, publishQuotaSummary, quotaServerGeneration, reconcileSummaryWithAntigravity, refreshAccountSummary } from "./summary-store.js";
-import { clampPercent, localPercentSeverity } from "./meter.js";
+import { clampPercent, displayPercent, isFinitePercent, localPercentSeverity } from "./meter.js";
 import "./codex-accounts.css";
 
 type T = ReturnType<typeof getT>;
@@ -88,8 +88,8 @@ function ChoiceTip({ anchor, text, id }: { anchor: HTMLButtonElement; text: stri
 export function AccountUsagePreview({ windows, t }: { readonly windows: readonly QuotaWindow[]; readonly t: T }) {
   if (windows.length === 0) return <span className="quota-account-preview" aria-hidden="true" />;
   return <span className="quota-account-preview">{windows.map((window, index) => {
-    const value = typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent) ? window.usedPercent : undefined;
-    const pct = value === undefined ? undefined : clampPercent(value);
+    const value = window.usedPercent;
+    const pct = isFinitePercent(value) ? clampPercent(value) : undefined;
     const label = window.label ?? t(window.id === "session" ? "quota.meter.session" : window.id === "cycle" ? "quota.meter.cycle" : "quota.meter.weekly");
     const severity = pct === undefined ? undefined
       : window.risk?.pressure === "critical" ? "critical"
@@ -98,7 +98,7 @@ export function AccountUsagePreview({ windows, t }: { readonly windows: readonly
       : localPercentSeverity(pct);
     return <span key={`${window.id}-${window.scope ?? window.label ?? index}`} data-severity={severity}>
       <span className="quota-account-preview-label" title={label}>{label}</span>
-      <b>{pct === undefined ? "–" : `${Math.round(pct)}%`}</b>
+      <b>{pct === undefined ? "–" : `${displayPercent(pct)}%`}</b>
       <span className="quota-account-track" aria-hidden="true">{pct !== undefined && <span style={{ width: `${pct}%` }} />}</span>
     </span>;
   })}</span>;
@@ -107,10 +107,10 @@ export function AccountUsagePreview({ windows, t }: { readonly windows: readonly
 function UsagePreview({ row, t, compact = false }: { readonly row: Row; readonly t: T; readonly compact?: boolean }) {
   return <span className="quota-account-preview">{(["session", "weekly"] as const).map((id) => {
     const value = row.quota.windows?.find((w) => w.id === id && !w.scope)?.usedPercent;
-    const pct = value === undefined ? undefined : clampPercent(value);
+    const pct = isFinitePercent(value) ? clampPercent(value) : undefined;
     return <span key={id} data-severity={pct === undefined ? undefined : localPercentSeverity(pct)}>
       {t(id === "session" ? (compact ? "quota.meter.sessionShort" : "quota.meter.session") : "quota.meter.weekly")}
-      <b>{pct === undefined ? "–" : compact ? t("quota.meter.usage", { pct: Math.round(pct) }) : `${Math.round(pct)}%`}</b>
+      <b>{pct === undefined ? "–" : compact ? t("quota.meter.usage", { pct: displayPercent(pct) }) : `${displayPercent(pct)}%`}</b>
       {!compact && <span className="quota-account-track" aria-hidden="true">{pct !== undefined && <span style={{ width: `${pct}%` }} />}</span>}
     </span>;
   })}</span>;

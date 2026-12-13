@@ -20,7 +20,7 @@ import { isLoginProvider, isHostQuotaProvider, PROVIDER_ORDER_DEFAULT, type Logi
 import { AccountIdentity, AccountUsagePreview, CodexAccounts, CurrentAccount } from "./codex-accounts.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
-import { clampPercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
+import { clampPercent, displayPercent, isFinitePercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
 import {
   cancelLogin,
@@ -325,7 +325,7 @@ export function meterSeverity(window: QuotaWindow): MeterSeverity {
 export type MeasuredQuotaWindow = QuotaWindow & { readonly usedPercent: number };
 
 export function isMeasuredWindow(window: QuotaWindow): window is MeasuredQuotaWindow {
-  return typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent);
+  return isFinitePercent(window.usedPercent);
 }
 
 /**
@@ -375,7 +375,7 @@ export function projectedSpan(window: QuotaWindow, now: number): { readonly left
 /** Where the window's clock stands, which is what makes the fill's position mean anything. */
 export function elapsedMarkPercent(window: QuotaWindow): number | null {
   const elapsed = window.risk?.elapsedFraction;
-  return elapsed === undefined ? null : clampPercent(Math.round(elapsed * 100));
+  return isFinitePercent(elapsed) ? clampPercent(displayPercent(elapsed * 100)) : null;
 }
 
 export function formatPace(paceRatio: number): string {
