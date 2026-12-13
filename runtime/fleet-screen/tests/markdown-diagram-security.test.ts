@@ -7,6 +7,7 @@ import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import { bindMarkdownLinkActivation } from "@fleet-console/markdown/link-activation";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { bindChatLinkTooltip } from "../features/execution/client/agent/chat-link-tooltip.js";
 import { ChatFileDialog } from "../features/execution/client/agent/chat-file-dialog.js";
 import { createChatFileLinkPorts } from "../features/execution/client/agent/chat-file-links.js";
 
@@ -216,6 +217,28 @@ describe("diagram hydrator security", () => {
     expect(src).toMatch(/useMaxWidth:\s*false/);
     expect(src).toMatch(/themeCSS:\s*buildThemeCss\(\)/);
   });
+});
+
+it("keeps the focused link description through automatic scrolling and releases it on stream replacement", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  root.innerHTML = renderMarkdown("[project](https://example.com/project)", { siteLinks: true }).html;
+  const link = root.querySelector("a")!;
+  const dispose = bindChatLinkTooltip(root);
+  try {
+    link.focus();
+    root.dispatchEvent(new Event("scroll"));
+    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    const tip = document.getElementById(link.getAttribute("aria-describedby") ?? "");
+    expect(tip?.textContent).toBe("https://example.com/project");
+    root.replaceChildren();
+    await Promise.resolve();
+    expect(tip?.isConnected).toBe(false);
+    expect(link.hasAttribute("aria-describedby")).toBe(false);
+  } finally {
+    dispose();
+    root.remove();
+  }
 });
 
 it("offers the original path for copying when the local app is unavailable", async () => {

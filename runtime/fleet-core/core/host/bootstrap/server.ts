@@ -1237,6 +1237,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       return objectiveRecord && ownership?.entities.dirOf(objectiveRecord.commodoreId) ? objectiveRecord.commodoreId : null;
     },
   });
+  const objectiveContext = (id: string) => {
+    const node = objectiveRecords.get(id) ?? objectiveRecordArchive.describe(id)?.objectiveRecord
+      ?? archiveStorage.board.owners().flatMap((owner) => archiveStorage.board.list(owner.commodoreId)).find((board) => board.id === id);
+    return node?.commodoreId && node.theaterId ? { commodoreId: node.commodoreId, theaterId: node.theaterId } : null;
+  };
   const workspacePaths: WorkspacePaths = {
     fleetDataDir,
     consoleDataDir: durablePaths.dir,
@@ -1251,6 +1256,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const owner = node?.commodoreId ?? archiveStorage.board.owners().find((owner) => archiveStorage.board.list(owner.commodoreId).some((row) => row.id === objectiveId))?.commodoreId;
       return owner && ownership?.entities.dirOf(owner) && !ownership.isDeleting(owner) ? owner : null;
     },
+    resolveObjectiveTheaterId: (objectiveId) => objectiveContext(objectiveId)?.theaterId ?? null,
     resolveObjectivePath: (objectiveId) => {
       try {
         const node = objectiveRecords.get(objectiveId) ?? objectiveRecordArchive.describe(objectiveId)?.objectiveRecord;
@@ -1297,10 +1303,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
     objectiveRecords: {
       describe: objectiveRecordArchive.describe,
-      context: (id) => {
-        const node = objectiveRecords.get(id) ?? objectiveRecordArchive.describe(id)?.objectiveRecord ?? archiveStorage.board.owners().flatMap((owner) => archiveStorage.board.list(owner.commodoreId)).find((board) => board.id === id);
-        return node?.commodoreId && node.theaterId ? { commodoreId: node.commodoreId, theaterId: node.theaterId } : null;
-      },
+      context: objectiveContext,
       listArchived: objectiveRecordArchive.listArchived,
       archive: objectiveRecordArchive.archive,
       access: objectiveRecordArchive.access,

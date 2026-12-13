@@ -9,7 +9,7 @@ export function bindChatLinkTooltip(root: HTMLElement): () => void {
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[data-md-destination]") : null;
     if (!link || !root.contains(link) || (event.relatedTarget instanceof Node && link.contains(event.relatedTarget))) return;
     if (event.type === "focusin" && !link.matches(":focus-visible")) return;
-    if ("pointerType" in event && event.pointerType === "touch") return;
+    if ("pointerType" in event && (event.pointerType === "touch" || (link === doc.activeElement && link.hasAttribute("aria-describedby")))) return;
     active.get(doc)?.();
     const tip = doc.createElement("div");
     tip.id = "md-chat-link-tooltip";
@@ -18,16 +18,27 @@ export function bindChatLinkTooltip(root: HTMLElement): () => void {
     tip.textContent = link.dataset.mdDestination!;
     doc.body.append(tip);
     link.setAttribute("aria-describedby", tip.id);
-    const rects = Array.from(link.getClientRects());
-    const rect = ("clientY" in event && rects.find(r => event.clientY >= r.top && event.clientY <= r.bottom)) || rects[0] || link.getBoundingClientRect();
-    const { width, height } = tip.getBoundingClientRect();
+    const keyboard = event.type === "focusin";
+    const pointerY = "clientY" in event ? event.clientY : null;
     const clamp = (value: number, max: number) => Math.max(8, Math.min(value, max - 8));
-    const above = rect.top - height - 8;
-    tip.style.left = `${clamp(rect.left + (rect.width - width) / 2, doc.documentElement.clientWidth - width)}px`;
-    tip.style.top = `${clamp(above >= 8 ? above : rect.bottom + 8, doc.documentElement.clientHeight - height)}px`;
+    let frame: number | undefined;
+    const position = () => {
+      frame = undefined;
+      const { clientWidth, clientHeight } = doc.documentElement;
+      const rects = Array.from(link.getClientRects());
+      const rect = rects.find(r => pointerY === null ? r.bottom > 0 && r.top < clientHeight : pointerY >= r.top && pointerY <= r.bottom)
+        ?? rects[0] ?? link.getBoundingClientRect();
+      const { width, height } = tip.getBoundingClientRect();
+      const above = rect.top - height - 8;
+      tip.style.left = `${clamp(rect.left + (rect.width - width) / 2, clientWidth - width)}px`;
+      tip.style.top = `${clamp(above >= 8 ? above : rect.bottom + 8, clientHeight - height)}px`;
+    };
+    const reposition = () => { frame ??= view.requestAnimationFrame(position); };
+    position();
 
     const listeners = new AbortController();
     const hide = () => {
+      if (frame !== undefined) view.cancelAnimationFrame(frame);
       listeners.abort();
       observer.disconnect();
       link.removeAttribute("aria-describedby");
@@ -48,9 +59,11 @@ export function bindChatLinkTooltip(root: HTMLElement): () => void {
       e.stopPropagation();
       hide();
     }, options);
-    view.addEventListener("resize", hide, options);
-    view.addEventListener("scroll", hide, options);
-    link.addEventListener("pointerleave", hide, options);
+    // Tab으로 포커스가 들어온 뒤 브라우저가 자동 스크롤해도 설명을 걷지 않는다.
+    view.addEventListener("resize", keyboard ? reposition : hide, options);
+    view.addEventListener("scroll", keyboard ? reposition : hide, options);
+    if (keyboard) reposition();
+    else link.addEventListener("pointerleave", hide, options);
     link.addEventListener("blur", hide, options);
     link.addEventListener("click", hide, options);
   }

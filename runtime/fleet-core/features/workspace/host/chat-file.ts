@@ -17,12 +17,29 @@ function within(root: string, candidate: string): boolean {
   return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
 }
 
-// 목표는 그 목표의 고정 작업 폴더를 쓴다. 사령관의 상대 경로는 화면에서 누른 뒤 목록이
-// 바뀌었어도 모호해지면 열지 않는다. 절대 경로는 소유한 루트 중 실제로 품는 곳만 후보이다.
+function canonicalDirectory(root: string): boolean {
+  try { return path.isAbsolute(root) && fs.realpathSync.native(root) === root && fs.statSync(root).isDirectory(); }
+  catch { return false; }
+}
+
+// 지휘관의 cwd는 목표 기록 폴더일 수 있다. 프로젝트는 요청값이 아니라 서버에 저장한 소속으로만 정한다.
+// 사령관의 상대 경로는 화면에서 누른 뒤 목록이 바뀌었어도 모호해지면 열지 않는다.
 export function resolveChatRoot(paths: WorkspacePaths, source: SurfaceSelectorSource, input: string): string | null {
   if (source?.objectiveId !== undefined) {
-    const selection = resolveSurfaceRoot(paths, source);
-    return selection.ok ? selection.root : null;
+    const id = source.objectiveId;
+    if (typeof id !== "string" || !id || source.theaterId !== undefined) return null;
+    const owner = paths.resolveObjectiveOwner(id);
+    if (!owner || (source.commodoreId !== undefined && owner !== source.commodoreId)) return null;
+    const theaterId = paths.resolveObjectiveTheaterId?.(id);
+    const theater = theaterId ? paths.resolveCommodoreTheaterPath(owner, theaterId) : null;
+    const cwd = paths.resolveObjectivePath?.(id) ?? null;
+    if (!path.isAbsolute(input)) return theater ?? cwd;
+    if (theater && within(theater, input)) return theater;
+    if (cwd && within(cwd, input)) return cwd;
+    // 세션에 따로 허가된 디렉터리는 절대 경로에만 쓴다. 사라진 범위는 권한이 아니다.
+    try {
+      return paths.resolveObjectiveAdditionalDirectories?.(id)?.find(root => within(root, input) && canonicalDirectory(root)) ?? null;
+    } catch { return null; }
   }
   const owner = source?.commodoreId;
   if (typeof owner !== "string" || !owner) return null;

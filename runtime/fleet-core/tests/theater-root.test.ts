@@ -66,3 +66,33 @@ it("previews only bounded regular files inside the real Theater, without sending
   fs.truncateSync(path.join(root, "script.sh"), 1024 * 1024 + 1);
   expect(inspect("script.sh")).toMatchObject({ reason: "too_large" });
 });
+
+it("resolves Commander project links from the owned Theater, not the Objective metadata directory", () => {
+  const home = fs.realpathSync.native(makeRoot());
+  const cwd = path.join(home, "commodore", "owner", "objectives");
+  const project = path.join(home, "Alpha");
+  const extra = path.join(home, "Granted");
+  const unrelated = path.join(home, "Beta");
+  for (const dir of [cwd, project, extra, unrelated]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(project, "view.tsx"), "project");
+  fs.writeFileSync(path.join(cwd, "view.tsx"), "metadata");
+  const paths = {
+    resolveObjectiveOwner: (id: string) => id === "obj" ? "owner" : null,
+    resolveObjectivePath: () => cwd,
+    resolveObjectiveTheaterId: () => "alpha",
+    resolveCommodoreTheaterPath: (owner: string, id: string) => owner === "owner" && id === "alpha" ? project : null,
+    resolveObjectiveAdditionalDirectories: () => [extra],
+  } as unknown as Parameters<typeof resolveChatRoot>[0];
+  const source = { objectiveId: "obj" };
+  const resolve = (file: string) => resolveChatRoot(paths, source, file);
+  for (const file of ["view.tsx", path.join(project, "view.tsx")]) {
+    expect(inspectChatFile(resolve(file)!, file, false)).toEqual({ kind: "text", text: "project" });
+  }
+  expect(resolve(path.join(cwd, "view.tsx"))).toBe(cwd);
+  expect(resolve(path.join(extra, "view.tsx"))).toBe(extra);
+  expect(resolve(path.join(unrelated, "view.tsx"))).toBeNull();
+  expect(resolve(path.join(home, "private.txt"))).toBeNull();
+  expect(resolveChatRoot(paths, { ...source, commodoreId: "other" }, "view.tsx")).toBeNull();
+  expect(resolveChatRoot(paths, { ...source, theaterId: "beta" }, "view.tsx")).toBeNull();
+  expect(resolveChatRoot({ ...paths, resolveObjectiveTheaterId: () => null }, source, "view.tsx")).toBe(cwd);
+});
