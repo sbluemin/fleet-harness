@@ -1245,8 +1245,8 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     try {
       const tab = await service.createTab(OBJECTIVE, null, "agent", { caller });
       desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", url: "https://example.com" } } });
-      const page = await service.readPage(OBJECTIVE, { tabId: tab.id });
-      const ref = page.text.match(/ref_\w+/)![0];
+      const observeRef = async () => (await service.readPage(OBJECTIVE, { tabId: tab.id })).text.match(/ref_\w+/)![0];
+      const ref = await observeRef();
       const handoff = createBrowserToolSpecs({ service, screenshots: {} as never }).find(s => s.id === "handoff")!;
       const request = (extra: Record<string, unknown> = { ref }) =>
         handoff.execute({ action: "request", reason: "선택해 주세요", timeout_ms: 0, ...extra }, { ...caller, signal, sessionLabel: OBJECTIVE } as never);
@@ -1260,10 +1260,11 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(await wait()).toMatchObject({ returned: true, outcome: "completed", targetChange: "changed" });
       expect(await wait()).not.toHaveProperty("targetChange");
 
-      // C3/B4: duplicate or missing label (label: null) still tracks change without prefixing an ambiguous label.
+      // C3/B4: duplicate or missing label (label: null) still tracks change without prefixing an ambiguous label (fresh ref after return).
       resolvedLabel = null;
       comparisonResult = "unchanged";
-      await request();
+      const freshRef1 = await observeRef();
+      await request({ ref: freshRef1 });
       expect(service.state(OBJECTIVE).spaces.find(s => s.id === caller.spaceId)?.attention?.reason).toBe("선택해 주세요");
       service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
       expect(await wait()).toMatchObject({ returned: true, outcome: "completed", targetChange: "unchanged" });
@@ -1284,13 +1285,13 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
       expect(await wait()).not.toHaveProperty("targetChange");
 
-      await request();
+      await request({ ref: await observeRef() });
       service.setControl(OBJECTIVE, caller.spaceId, "stop");
       expect(await wait()).not.toHaveProperty("targetChange");
 
       // 반환 직후 렌더러가 응답하지 않아도 참가자 중단은 비교 결과를 기다리지 않는다.
       stallComparison = true;
-      await request();
+      await request({ ref: await observeRef() });
       service.setControl(OBJECTIVE, caller.spaceId, "return");
       const pending = service.agentCall(OBJECTIVE, signal, inner => service.handoff(OBJECTIVE, caller, { action: "wait" }, inner), caller);
       expect(service.interrupt(OBJECTIVE, caller.participantId)).toBe(1);
