@@ -13,6 +13,10 @@ The installed Desktop renderer normally exposes neither CDP nor a DevTools menu.
 
 Before comparing runs, check `agent-browser session list` for leftover browsers competing for CPU or GPU. [Close only your own stale sessions](../console-e2e/references/agent-browser.md#cleanup); defer a contaminated comparison rather than stopping someone else's work. These probes need direct CDP, so use the [agent-browser fallback](../console-e2e/references/agent-browser.md#open-with-instrumentation), not the shared Fleet Browser profile.
 
+For steady-state 3D comparisons, wait for the scene to finish loading and check that geometry counts (e.g. The World’s `getRenderStats().geometries`) have settled across successive frames at a fixed viewpoint before sampling. In [#3275](https://github.com/sbluemin/fleet-harness/pull/3275), an 8-second warmup that worked for 8 villages let loading spill into the 24-village samples. Restart a contaminated series after stabilization, not on a fixed timer.
+
+For each 3D baseline/target pair, record both runs’ camera view and projection matrices and full rig counts at matched points. The same camera preset can hide a different workload.
+
 ## Find the cost per event
 
 1. [Measure one interaction](references/measurement.md) against a control. A pooled composer can be present but inert; a dormant panel may have no composer. Check where the keystrokes landed.
