@@ -129,6 +129,10 @@ function rectCircleDist(rect: LabelRect, cx: number, cy: number): number {
   return Math.hypot(dx, dy);
 }
 
+function rectsOverlap(a: LabelRect, b: LabelRect): boolean {
+  return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+}
+
 function rectOverlapArea(a: LabelRect, b: LabelRect): number {
   const ow = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
   if (ow <= 0) return 0;
@@ -499,7 +503,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
           // 레티클 중심선 1.76배에 획과 안티앨리어싱 폭을 포함한 외곽선.
           if (rectCircleDist(rect, ring.x, ring.y) < ring.r * 1.90) return true;
         }
-        return shown.some((spot) => rect.x0 < spot.x1 && spot.x0 < rect.x1 && rect.y0 < spot.y1 && spot.y0 < rect.y1);
+        return shown.some((spot) => rectsOverlap(rect, spot));
       };
       const hitsHubOrb = (id: string, rect: LabelRect, strict = false): boolean => {
         for (const hub of hubOrbs) {
@@ -515,10 +519,41 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         }
         return false;
       };
+      // 비초점 검색 일치 노드의 자연 수평 라벨 슬롯(허브 본체에 막히지 않는 좌/우 후보)을 미리 계산한다.
+      const naturalHorizontalSlots = (
+        siblingId: string,
+        siblingNode: MapNode,
+        siblingPoint: { x: number; y: number; r: number },
+      ): LabelRect[] => {
+        const siblingW = estimateLabelWidth(siblingNode.label, isHubKind(siblingNode.kind));
+        const siblingLift = labelLift(siblingNode, siblingPoint.r, false);
+        const sRightX = siblingPoint.x + siblingLift;
+        const sLeftX = siblingPoint.x - siblingLift - siblingW;
+        const sCandidates: number[] = [];
+        if (sRightX + siblingW <= rightLimit) sCandidates.push(sRightX);
+        if (sLeftX >= minX) sCandidates.push(sLeftX);
+        if (sCandidates.length === 0) {
+          sCandidates.push(Math.max(minX, Math.min(sRightX, Math.max(minX, rightLimit - siblingW))));
+        }
+        const slots: LabelRect[] = [];
+        for (const cx of sCandidates) {
+          const rect = rectOf(cx, siblingPoint.y, siblingW, 2);
+          if (!hitsHubOrb(siblingId, rect, false)) slots.push(rect);
+        }
+        return slots;
+      };
       const place = (
         id: string,
         node: MapNode,
-        opts: { always: boolean; isFocus?: boolean; pad?: number; checkHubOrbs?: boolean; clipTopBottom?: boolean; allowVertical?: boolean },
+        opts: {
+          always: boolean;
+          isFocus?: boolean;
+          pad?: number;
+          checkHubOrbs?: boolean;
+          clipTopBottom?: boolean;
+          allowVertical?: boolean;
+          avoidSlots?: readonly (readonly LabelRect[])[];
+        },
       ): boolean => {
         if (placed.has(id)) return false;
         const element = tagRefs.current.get(id);
@@ -530,6 +565,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         }
         const hub = isHubKind(node.kind);
         const allowVertical = opts.allowVertical === true;
+        const avoidSlots = opts.avoidSlots ?? [];
         const constrainMaxW = allowVertical && stageW > 0 && availW < 220;
         const estW = estimateLabelWidth(node.label, hub);
         const w = constrainMaxW ? Math.min(estW, availW) : estW;
@@ -541,6 +577,37 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         const canRight = rightX + w <= rightLimit && (!allowVertical || rightX >= minX);
         const canLeft = leftX >= minX && (!allowVertical || leftX + w <= rightLimit);
         const horizInY = !allowVertical || (point.y >= minY && point.y <= maxY);
+
+        const siblingImpact = (rect: LabelRect): { hidden: number; displaced: number; area: number } => {
+          let hidden = 0;
+          let displaced = 0;
+          let area = 0;
+          for (const slots of avoidSlots) {
+            let blockedCount = 0;
+            let primaryBlocked = false;
+            for (let i = 0; i < slots.length; i += 1) {
+              const overlap = rectOverlapArea(rect, slots[i]!);
+              if (overlap > 0) {
+                blockedCount += 1;
+                area += overlap;
+                if (i === 0) primaryBlocked = true;
+              }
+            }
+            if (blockedCount === slots.length) hidden += 1;
+            else if (primaryBlocked) displaced += 1;
+          }
+          return { hidden, displaced, area };
+        };
+        const isBetterCandidate = (
+          next: { hidden: number; displaced: number; area: number; dist: number },
+          best: { hidden: number; displaced: number; area: number; dist: number } | null,
+        ): boolean => {
+          if (best === null) return true;
+          if (next.hidden !== best.hidden) return next.hidden < best.hidden;
+          if (next.displaced !== best.displaced) return next.displaced < best.displaced;
+          if (next.area !== best.area) return next.area < best.area;
+          return next.dist < best.dist;
+        };
 
         const candidates: { x: number; y: number }[] = [];
         if (horizInY) {
@@ -554,18 +621,44 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         let chosenX: number | null = null;
         let chosenY: number | null = null;
         let chosenRect: LabelRect | null = null;
-        for (const candidate of candidates) {
+        let bestUnblocked: {
+          x: number;
+          y: number;
+          rect: LabelRect;
+          hidden: number;
+          displaced: number;
+          area: number;
+          dist: number;
+        } | null = null;
+        for (let i = 0; i < candidates.length; i += 1) {
+          const candidate = candidates[i]!;
           const rect = rectOf(candidate.x, candidate.y, w, pad);
           const blocked = near(id, rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect, strictOrbs));
-          if (!blocked) {
+          if (blocked) continue;
+          if (avoidSlots.length === 0) {
             chosenX = candidate.x;
             chosenY = candidate.y;
             chosenRect = rect;
             break;
           }
+          const impact = siblingImpact(rect);
+          if (impact.hidden === 0 && impact.displaced === 0) {
+            chosenX = candidate.x;
+            chosenY = candidate.y;
+            chosenRect = rect;
+            break;
+          }
+          const scored = { x: candidate.x, y: candidate.y, rect, ...impact, dist: i };
+          if (isBetterCandidate(scored, bestUnblocked)) bestUnblocked = scored;
+        }
+        // 수평 후보가 어떤 형제 검색 라벨도 숨기지 않으면 그대로 채택한다.
+        if (chosenX === null && bestUnblocked !== null && bestUnblocked.hidden === 0) {
+          chosenX = bestUnblocked.x;
+          chosenY = bestUnblocked.y;
+          chosenRect = bestUnblocked.rect;
         }
 
-        // 좁은 폭 검색 초점 라벨은 좌우 후보가 경계·라벨·핵/허브 본체에 막히면 위·아래 빈 공간을 탐색한다.
+        // 좁은 폭 검색 초점 라벨은 좌우 후보가 경계·라벨·핵/허브 본체에 막히거나 형제 일치 라벨을 가리면 위·아래 빈 공간을 탐색한다.
         if (chosenX === null && allowVertical) {
           const maxX = Math.max(minX, rightLimit - w);
           const clampX = (x: number): number => Math.max(minX, Math.min(maxX, x));
@@ -603,6 +696,12 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
             pushY(Math.floor(h.y - clear));
             pushY(Math.ceil(h.y + clear));
           }
+          for (const slots of avoidSlots) {
+            for (const slot of slots) {
+              pushY(Math.floor(slot.y0 - TAG_HALF_H - pad * 0.5 - 2));
+              pushY(Math.ceil(slot.y1 + TAG_HALF_H + pad * 0.5 + 2));
+            }
+          }
 
           const coreOrb = hubOrbs.find((h) => h.kind === "core" && h.id !== id);
           // 핵에서 멀어지는 쪽(핵 위 점은 위, 아래 점은 아래)에 약한 우선순위를 둔다.
@@ -616,7 +715,12 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
             const sideBias = isBelow === preferBelow ? 0 : 6;
             const dy = Math.abs(y - point.y);
             for (const x of xs) {
-              verticalCandidates.push({ x, y, dist: dy + Math.abs(x - centerX) * 0.35 + sideBias });
+              const horizGap = Math.max(x - point.x, point.x - (x + w), 0);
+              verticalCandidates.push({
+                x,
+                y,
+                dist: dy + Math.abs(x - centerX) * 0.35 + horizGap * 2.5 + sideBias,
+              });
             }
           }
           verticalCandidates.sort((a, b) => a.dist - b.dist);
@@ -624,12 +728,28 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
           for (const candidate of verticalCandidates) {
             const rect = rectOf(candidate.x, candidate.y, w, pad);
             const blocked = near(id, rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect, strictOrbs));
-            if (!blocked) {
+            if (blocked) continue;
+            if (avoidSlots.length === 0) {
               chosenX = candidate.x;
               chosenY = candidate.y;
               chosenRect = rect;
               break;
             }
+            const impact = siblingImpact(rect);
+            if (impact.hidden === 0 && impact.displaced === 0) {
+              chosenX = candidate.x;
+              chosenY = candidate.y;
+              chosenRect = rect;
+              break;
+            }
+            const scored = { x: candidate.x, y: candidate.y, rect, ...impact, dist: candidate.dist };
+            if (isBetterCandidate(scored, bestUnblocked)) bestUnblocked = scored;
+          }
+
+          if (chosenX === null && bestUnblocked !== null) {
+            chosenX = bestUnblocked.x;
+            chosenY = bestUnblocked.y;
+            chosenRect = bestUnblocked.rect;
           }
 
           if (chosenX === null && opts.always) {
@@ -680,6 +800,10 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                 score += 2_000;
                 for (const spot of shown) score += rectOverlapArea(rect, spot);
               }
+              if (avoidSlots.length > 0) {
+                const impact = siblingImpact(rect);
+                score += impact.hidden * 800 + impact.displaced * 200 + impact.area * 0.1;
+              }
               if (score < bestScore) {
                 bestScore = score;
                 best = { x: c.x, y: c.y, rect };
@@ -727,7 +851,24 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         // 검색 중: 1) 현재 강조 검색 결과 → 2) 허브 → 3) 일치 노드 → 4) 줌 LOD 주제.
         if (searchFocusId !== null && visibleRef.current.has(searchFocusId)) {
           const node = modelRef.current.graph.byId.get(searchFocusId);
-          if (node) place(searchFocusId, node, { always: true, isFocus: true, checkHubOrbs: true, allowVertical: true });
+          if (node) {
+            const siblingHitSlots: LabelRect[][] = [];
+            for (const siblingId of hitLabelsRef.current) {
+              if (siblingId === searchFocusId || !visibleRef.current.has(siblingId)) continue;
+              const siblingNode = modelRef.current.graph.byId.get(siblingId);
+              const siblingPoint = spots.get(siblingId);
+              if (!siblingNode || !siblingPoint || isHubKind(siblingNode.kind)) continue;
+              const slots = naturalHorizontalSlots(siblingId, siblingNode, siblingPoint);
+              if (slots.length > 0) siblingHitSlots.push(slots);
+            }
+            place(searchFocusId, node, {
+              always: true,
+              isFocus: true,
+              checkHubOrbs: true,
+              allowVertical: true,
+              avoidSlots: siblingHitSlots,
+            });
+          }
         }
         for (const id of visibleRef.current) {
           const node = modelRef.current.graph.byId.get(id);
