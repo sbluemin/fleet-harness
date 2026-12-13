@@ -2163,6 +2163,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     viewerX: number,
     viewerZ: number,
   ): boolean {
+    // 좌측 사이드바·우물/가로등 뒤(x < -4.6) 및 우측 외곽(x > 8.5) 화면 이탈·가림 방지
+    if (x < -4.6 || x > 8.5) return false;
     const camZ = viewerZ + 10.0;
     if (Math.hypot(x - PLAZA_LAYOUT.campfire.x, z - PLAZA_LAYOUT.campfire.z) < 2.40) return false;
     // 석조 우물 기단·지붕 충돌 반경 및 점호 카메라 시선 뒤쪽 음영 구역 회피
@@ -2630,7 +2632,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       { zBase: -0.25, curve: 0.022, stagger: 0.5, xStepScale: 1.04, maxHalfX: 6.4 },
       { zBase: -2.65, curve: 0.018, stagger: 0, xStepScale: 1.08, maxHalfX: 7.4 },
       { zBase: -5.00, curve: 0.012, stagger: 0.35, xStepScale: 1.16, maxHalfX: 8.0 },
-      { zBase: -6.85, curve: 0.008, stagger: 0.65, xStepScale: 1.18, maxHalfX: 8.2, minAbsX: 2.0 },
+      { zBase: -6.85, curve: 0.008, stagger: 0.65, xStepScale: 1.14, maxHalfX: 8.2, minAbsX: 0.9 },
       { zBase: 0.95, curve: 0.018, stagger: 0.5, xStepScale: 1.05, maxHalfX: 7.6, minAbsX: 3.4 },
     ];
 
@@ -2690,9 +2692,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     };
 
-    if (picked.length < count) fillAmphitheaterPass(2, 1.88, 2.02, 0);
-    if (picked.length < count) fillAmphitheaterPass(1, 1.72, 1.84, 0.8);
-    if (picked.length < count) fillAmphitheaterPass(1, 1.56, 1.68, 2.2);
+    if (picked.length < count) fillAmphitheaterPass(2, 1.72, 1.84, 0);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.58, 1.68, 0.8);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.46, 1.56, 2.0);
 
     // 최후 폴백: navGrid.snapToOpen 결과를 반드시 기존 슬롯 최소 간격과 대조해 중복 배치 차단
     let fallbackIdx = 0;
