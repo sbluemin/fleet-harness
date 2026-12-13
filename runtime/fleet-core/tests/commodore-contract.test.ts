@@ -2566,6 +2566,149 @@ describe("commodore session", () => {
     await session.dispose();
   });
 
+  it("attaches archived objectives from archive/remove to live and confirmed replies while preserving deletions, failures, and explicit reports", async () => {
+    const h = harness();
+    const stub = agentStub();
+    const live: { text: string; report?: unknown }[] = [];
+    const objectives = new Map<string, { readonly id: string; readonly title: string }>([
+      ["o1", { id: "o1", title: "agy 구성원 기동 방식" }],
+      ["o2", { id: "o2", title: "플로우 이름과 글리프" }],
+      ["o3", { id: "o3", title: "삭제 전용 목표" }],
+      ["o4", { id: "o4", title: "보고 대상 목표" }],
+    ]);
+    let nextResult: Record<string, unknown> = {};
+    let nextIsError = false;
+    const manageTool = {
+      ...defineConsoleTool({
+        name: "console_objective_manage",
+        description: "manage",
+        actions: {
+          archive: { kind: "write", input: z.object({ objectiveIds: z.array(z.string()), reason: z.string().optional() }) },
+          remove: { kind: "write", input: z.object({ objectiveIds: z.array(z.string()), reason: z.string().optional() }) },
+        },
+      }).plugin({
+        execute: async (args) => {
+          const deleted = Array.isArray(nextResult.deleted) ? nextResult.deleted as string[] : [];
+          for (const id of deleted) objectives.delete(id);
+          return {
+            content: [{ type: "text", text: JSON.stringify(nextResult) }],
+            structuredContent: nextResult,
+            ...(nextIsError ? { isError: true } : {}),
+            ...(args ? {} : {}),
+          };
+        },
+      }),
+      name: "objective_manage",
+    };
+    const session = createCommodoreSession({
+      commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir, agent: stub.agent, store: h.store,
+      coordinates: { model: "opus[1m]" }, boardTools: [manageTool],
+      objective: (id) => objectives.get(id) ?? null,
+      onLive: (event) => { if (event.kind === "text-delta") live.push(event); },
+    });
+    const runManage = async (callId: string, input: { action: "archive" | "remove"; objectiveIds: string[]; reason?: string }, result: Record<string, unknown>, isError = false) => {
+      nextResult = result;
+      nextIsError = isError;
+      const tool = stub.created[0]!.tools!.custom![0]!.tools.find((item) => item.name === "objective_manage")!;
+      await tool.execute(input, { cwd: h.objectivesDir, toolCallId: callId });
+      stub.emit({ kind: "tool-start", id: callId, name: "mcp__fleet-commodore__objective_manage", input });
+      stub.emit({ kind: "tool-end", id: callId, isError });
+    };
+
+    // 1. 단건 remove(실제 보관) + 복수 호출 보관 누적 -> live와 확정 text가 같은 report blockId·목록을 공유하고 소비 후 초기화한다.
+    stub.setScript(async () => {
+      await runManage("c1", { action: "remove", objectiveIds: ["o1"] }, { ok: true, removed: ["o1"], archived: ["o1"], deleted: [] });
+      await runManage("c2", { action: "archive", objectiveIds: ["o2", "o1"] }, { ok: true, removed: ["o2", "o1"], archived: ["o2", "o1"], deleted: [] });
+      stub.emit({ kind: "text", text: "폐기했어! " });
+      stub.emit({ kind: "text", text: "두 목표 모두 보관해뒀어." });
+      stub.emit({ kind: "tool-start", id: "r1", name: "Read", input: {} });
+      stub.emit({ kind: "tool-end", id: "r1", isError: false });
+      stub.emit({ kind: "text", text: "추가 확인 완료." });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"], messages: ["정리해줘"] });
+    const turn1 = h.store.transcriptRead("t1").entries;
+    const t1Tools = turn1.filter((entry) => entry.kind === "tool" && entry.name === "objective_manage");
+    const t1Texts = turn1.filter((entry) => entry.kind === "text");
+    expect(t1Tools[0]).toMatchObject({ action: "remove", ok: true, objectiveId: "o1", title: "agy 구성원 기동 방식", archived: [{ id: "o1", title: "agy 구성원 기동 방식" }] });
+    expect(t1Tools[0]).not.toHaveProperty("deletedCount");
+    expect(t1Tools[1]).toMatchObject({ action: "archive", ok: true, archived: [{ id: "o2", title: "플로우 이름과 글리프" }, { id: "o1", title: "agy 구성원 기동 방식" }] });
+    expect(t1Texts[0]!.report).toEqual({
+      blockId: expect.any(String),
+      objectives: [{ id: "o1", title: "agy 구성원 기동 방식" }, { id: "o2", title: "플로우 이름과 글리프" }],
+    });
+    expect(live.slice(0, 2).map((event) => event.report)).toEqual([t1Texts[0]!.report, t1Texts[0]!.report]);
+    // 소비 뒤 같은 턴의 다음 텍스트에는 중복 부착하지 않는다.
+    expect(t1Texts[1]!.report).toBeUndefined();
+
+    // 2. 혼합 remove(일부 보관 + 일부 삭제) & 실패 호출 -> 보관 건만 report에 연결, 삭제 건은 deletedCount·제목 보존, 실패는 무시.
+    const liveBefore2 = live.length;
+    stub.setScript(async () => {
+      await runManage("c3", { action: "remove", objectiveIds: ["o1", "o3"] }, { ok: true, removed: ["o1", "o3"], archived: ["o1"], deleted: ["o3"] });
+      await runManage("c4", { action: "archive", objectiveIds: ["o2"] }, { error: "tidy_refused" }, true);
+      stub.emit({ kind: "text", text: "일부 보관하고 일부 삭제했어." });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"], messages: ["혼합 정리"] });
+    const after2 = h.store.transcriptRead("t1").entries.slice(turn1.length);
+    const mixedTool = after2.find((entry) => entry.kind === "tool" && entry.action === "remove");
+    const failedTool = after2.find((entry) => entry.kind === "tool" && entry.ok === false);
+    const mixedText = after2.find((entry) => entry.kind === "text");
+    expect(mixedTool).toMatchObject({ objectiveId: "o3", title: "삭제 전용 목표", archived: [{ id: "o1", title: "agy 구성원 기동 방식" }], deletedCount: 1 });
+    expect(failedTool).toMatchObject({ action: "archive", ok: false, error: "tidy_refused" });
+    expect(failedTool).not.toHaveProperty("archived");
+    expect(mixedText!.report?.objectives).toEqual([{ id: "o1", title: "agy 구성원 기동 방식" }]);
+    expect(live[liveBefore2]!.report).toEqual(mixedText!.report);
+
+    // 3. 실제 삭제만 된 건 -> report를 붙이지 않는다.
+    objectives.set("o5", { id: "o5", title: "순수 삭제 목표" });
+    const countBefore3 = h.store.transcriptRead("t1").entries.length;
+    stub.setScript(async () => {
+      await runManage("c5", { action: "remove", objectiveIds: ["o5"] }, { ok: true, removed: ["o5"], archived: [], deleted: ["o5"] });
+      stub.emit({ kind: "text", text: "삭제 완료." });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"], messages: ["삭제"] });
+    const after3 = h.store.transcriptRead("t1").entries.slice(countBefore3);
+    expect(after3.find((entry) => entry.kind === "tool")).toMatchObject({ action: "remove", objectiveId: "o5", title: "순수 삭제 목표", deletedCount: 1 });
+    expect(after3.find((entry) => entry.kind === "tool")).not.toHaveProperty("archived");
+    expect(after3.find((entry) => entry.kind === "text")?.report).toBeUndefined();
+
+    // 4. [[report:...]]가 있는 깨움 턴과 결합 -> 기존 보고 대상과 보관 대상을 중복 없이 한 blockId로 합친다.
+    const countBefore4 = h.store.transcriptRead("t1").entries.length;
+    const liveBefore4 = live.length;
+    stub.setScript(async () => {
+      await runManage("c6", { action: "archive", objectiveIds: ["o4", "o1"] }, { ok: true, removed: ["o4", "o1"], archived: ["o4", "o1"], deleted: [] });
+      stub.emit({ kind: "text", text: "[[report:o4]]\n보고하고 보관까지 마쳤어." });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["review:1"], scope: { woke: [{ id: "o4", codes: ["review"] }] } });
+    const after4 = h.store.transcriptRead("t1").entries.slice(countBefore4);
+    const combinedText = after4.find((entry) => entry.kind === "text");
+    expect(combinedText?.text).toBe("보고하고 보관까지 마쳤어.");
+    expect(combinedText?.report?.objectives).toEqual([
+      { id: "o4", title: "보고 대상 목표" },
+      { id: "o1", title: "agy 구성원 기동 방식" },
+    ]);
+    expect(live[liveBefore4]!.report).toEqual(combinedText!.report);
+
+    // 5. 보관 직후 텍스트 없이 끝난 턴 -> 다음 턴의 응답으로 pending 보관 대상이 새지 않는다.
+    const countBefore5 = h.store.transcriptRead("t1").entries.length;
+    stub.setScript(async () => {
+      await runManage("c7", { action: "archive", objectiveIds: ["o2"] }, { ok: true, removed: ["o2"], archived: ["o2"], deleted: [] });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"], messages: ["조용히 보관"] });
+    stub.setScript(async () => {
+      stub.emit({ kind: "text", text: "다음 턴 일반 응답." });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"], messages: ["안녕"] });
+    const after5 = h.store.transcriptRead("t1").entries.slice(countBefore5);
+    expect(after5.find((entry) => entry.kind === "text")?.report).toBeUndefined();
+    await session.dispose();
+  });
+
   it("classifies a turn failure, masks the cause in the local error log, and records one safe detail line", async () => {
     const h = harness();
     const stub = agentStub();

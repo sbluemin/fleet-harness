@@ -926,3 +926,83 @@ describe("commodore objective panel visibility split (main chat vs objective pan
     }
   });
 });
+
+describe("commodore archive report projection contract", () => {
+  it("integrates successful archive/remove into reply report goals while preserving deletions, other board actions, failures, and no-text fallbacks", () => {
+    const t = getT("ko");
+    const liveObjectives = [
+      { id: "obj-new", title: "새 후속 목표", createdAt: 1_000, done: null, removed: null, commenced: false, planning: false, stopped: false, running: false, awaitingReview: false, awaitingHandoff: false, decisions: [], actions: [] },
+    ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+
+    const transcript: CommodoreTranscriptEntry[] = [
+      // 턴 1: 실제 보관된 remove + 같은 턴의 다른 보드 작업(add) + 사령관 응답
+      { seq: 1, at: 1_000, kind: "wake", reasons: ["message"] },
+      { seq: 2, at: 1_100, kind: "tool", name: "objective_manage", action: "remove", ok: true, objectiveId: "obj-a", title: "agy 구성원 기동 방식", archived: [{ id: "obj-a", title: "agy 구성원 기동 방식" }] },
+      { seq: 3, at: 1_150, kind: "tool", name: "objective_run", action: "add", ok: true, objectiveId: "obj-new", title: "새 후속 목표" },
+      { seq: 4, at: 1_200, kind: "text", text: "폐기했어! 새 목표도 올려뒀어.", report: { blockId: "b-1", objectives: [{ id: "obj-a", title: "agy 구성원 기동 방식" }] } },
+      { seq: 5, at: 1_250, kind: "result", outcome: "ok" },
+
+      // 턴 2: 1회 복수 archive + 혼합 remove(보관+삭제) + 순수 삭제 + 실패한 archive
+      { seq: 6, at: 2_000, kind: "wake", reasons: ["message"] },
+      { seq: 7, at: 2_100, kind: "tool", name: "objective_manage", action: "archive", ok: true, archived: [{ id: "obj-b", title: "플로우 이름과 글리프" }, { id: "obj-c", title: "사이드바 정리" }] },
+      { seq: 8, at: 2_150, kind: "tool", name: "objective_manage", action: "remove", ok: true, objectiveId: "obj-del-mix", title: "혼합 삭제 대상", archived: [{ id: "obj-d", title: "혼합 보관 대상" }], deletedCount: 1 },
+      { seq: 9, at: 2_200, kind: "tool", name: "objective_manage", action: "remove", ok: true, objectiveId: "obj-del-only", title: "순수 삭제 대상", deletedCount: 1 },
+      { seq: 10, at: 2_250, kind: "tool", name: "objective_manage", action: "archive", ok: false, error: "tidy_refused" },
+      { seq: 11, at: 2_300, kind: "text", text: "정리 완료했어!", report: { blockId: "b-2", objectives: [{ id: "obj-b", title: "플로우 이름과 글리프" }, { id: "obj-c", title: "사이드바 정리" }, { id: "obj-d", title: "혼합 보관 대상" }] } },
+      { seq: 12, at: 2_350, kind: "result", outcome: "ok" },
+
+      // 턴 3: 보관 직후 텍스트 없이 턴 실패로 종료 -> 폴백 카드 + 턴 실패 경고 모두 보존
+      { seq: 13, at: 3_000, kind: "wake", reasons: ["message"] },
+      { seq: 14, at: 3_100, kind: "tool", name: "objective_manage", action: "archive", ok: true, objectiveId: "obj-silent", title: "무응답 보관 목표", archived: [{ id: "obj-silent", title: "무응답 보관 목표" }] },
+      { seq: 15, at: 3_200, kind: "result", outcome: "error", error: "upstream_error" },
+
+      // 턴 4: 구버전 기록(archived 메타 없음) -> 기존 보드 행위 카드 유지
+      { seq: 16, at: 4_000, kind: "wake", reasons: ["message"] },
+      { seq: 17, at: 4_100, kind: "tool", name: "objective_manage", action: "remove", ok: true },
+      { seq: 18, at: 4_200, kind: "text", text: "예전 방식으로 정리했어." },
+      { seq: 19, at: 4_250, kind: "result", outcome: "ok" },
+    ];
+
+    const main = commodoreConversationEntries(t, "c1", transcript, [], liveObjectives, undefined, [], "보리");
+    const boardActions = main.filter((entry) => entry.kind === "board-action");
+
+    // 순수 보관 성공(c2, c7)은 별도 목표 정리/보관 카드로 나오지 않고, 다른 작업(c3)·혼합 삭제(c8)·순수 삭제(c9)·무응답 폴백(c14)·구버전(c17)은 보존된다.
+    expect(boardActions.map((entry) => entry.id)).toEqual(["c3", "c8", "c9", "c14", "c17"]);
+    expect(boardActions.find((entry) => entry.id === "c8")?.target).toEqual({ label: "혼합 삭제 대상" });
+    expect(boardActions.find((entry) => entry.id === "c9")?.target).toEqual({ label: "순수 삭제 대상" });
+    expect(boardActions.find((entry) => entry.id === "c14")).toMatchObject({ objectiveId: "obj-silent", target: { id: "obj-silent", label: "무응답 보관 목표" } });
+
+    // 사령관 응답 말풍선 상단 report에 보관된 목표들이 정확히 실린다.
+    const c4 = main.find((entry) => entry.id === "c4");
+    const c11 = main.find((entry) => entry.id === "c11");
+    expect(c4?.kind === "message" ? c4.report?.objectives : []).toEqual([{ id: "obj-a", title: "agy 구성원 기동 방식" }]);
+    expect(c11?.kind === "message" ? c11.report?.objectives : []).toEqual([
+      { id: "obj-b", title: "플로우 이름과 글리프" },
+      { id: "obj-c", title: "사이드바 정리" },
+      { id: "obj-d", title: "혼합 보관 대상" },
+    ]);
+    // 턴 실패 경고는 숨기지 않는다.
+    expect(main.some((entry) => entry.kind === "note" && entry.id === "c15")).toBe(true);
+
+    // 데스크톱 분리 투영에서도 순수 삭제·혼합 삭제·무응답 폴백이 오른쪽 패널로 사라지지 않고 메인 대화에 유지된다.
+    const split = projectCommodoreObjectiveSplit({ t, commodoreId: "c1", entries: transcript, live: [], objectives: liveObjectives, finished: [], name: "보리" });
+    expect(split.mainEntries.filter((entry) => entry.kind === "board-action").map((entry) => entry.id)).toEqual(["c8", "c9", "c14", "c17"]);
+    expect(split.byObjective.get("obj-new")?.boardActions.map((entry) => entry.id)).toEqual(["c3"]);
+
+    // 펼친 턴 로그(원장)는 보관 목표 참조와 실패 도구(c10)를 모두 유지한다.
+    const ledger = commodoreChatEntries(t, "c1", transcript, [], undefined, { live: liveObjectives, finished: [] });
+    const multiTool = ledger.find((entry) => entry.event.kind === "tool" && entry.event.id === "c7");
+    expect(multiTool?.event.kind === "tool" ? multiTool.event.references : []).toEqual([
+      { id: "obj-b", label: "플로우 이름과 글리프" },
+      { id: "obj-c", label: "사이드바 정리" },
+    ]);
+    expect(ledger.some((entry) => entry.event.kind === "tool-result" && entry.event.id === "c10" && entry.event.ok === false)).toBe(true);
+
+    // 진행 중 턴에서 순수 보관 도구 직후 아직 응답이 오기 전에는 별도 '목표 정리' 카드가 깜빡이지 않는다.
+    const inFlight: CommodoreTranscriptEntry[] = [
+      { seq: 20, at: 5_000, kind: "wake", reasons: ["message"] },
+      { seq: 21, at: 5_100, kind: "tool", name: "objective_manage", action: "remove", ok: true, objectiveId: "obj-a", title: "agy 구성원 기동 방식", archived: [{ id: "obj-a", title: "agy 구성원 기동 방식" }] },
+    ];
+    expect(commodoreConversationEntries(t, "c1", inFlight, [], liveObjectives, undefined, [], "보리")).toEqual([]);
+  });
+});

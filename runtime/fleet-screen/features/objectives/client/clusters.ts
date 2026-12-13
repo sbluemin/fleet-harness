@@ -16,7 +16,7 @@ import { freshConversationObjectiveId, openFreshConversation, subscribeFreshConv
 import { commodoreAliasOf, commodoreBoardOf, commodoreRevision, livePersonHolds, personTurnAt, subscribeCommodore } from "./board-commodore.js";
 import { openFollowups } from "./followups.js";
 import { getT } from "./i18n/index.js";
-import { viewedCommodoreId, findFinishedObjective, finishedObjectivesRevision, focusObjective, listedObjectiveSummaries, objectivesApi, openObjectiveFromCluster, objectiveRecordSummaries, post, readAllTheaters, runtimeHydration, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveView, upsertObjectiveLocally } from "./objectives-state.js";
+import { viewedCommodoreId, findAnyObjective, finishedObjectivesRevision, focusObjective, listedObjectiveSummaries, objectivesApi, openObjectiveFromCluster, objectiveRecordSummaries, post, readAllTheaters, runtimeHydration, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveView, upsertObjectiveLocally } from "./objectives-state.js";
 
 /**
  * 목표 → 호스트 묶음 서술자.
@@ -381,8 +381,8 @@ export const objectivesClusterSource: ObjectiveClusterSource = {
     const observations = new Map(listedObjectiveSummaries().map((summary) => [summary.id, observationOf(summary)]));
     const showing = freshConversationObjectiveId();
     const live = theaterStates.flatMap((state) => state.objectives);
-    // 보관된 완료 목표는 살아 있는 목록에 없다 — 완료 화면이 보는 동안만 읽어 둔 끝난 목표로 그 입력창의 대화(지휘관과의 메시지·범위 넓히기)를 세운다.
-    const archivedShown = showing && !live.some((objective) => objective.id === showing) ? findFinishedObjective(showing) : null;
+    // 보관된 완료 목표는 살아 있는 목록에 없다 — 완료 화면이 보는 동안만 읽어 둔 보관·끝난 목표로 그 입력창의 대화(지휘관과의 메시지·범위 넓히기)를 세운다.
+    const archivedShown = showing && !live.some((objective) => objective.id === showing) ? findAnyObjective(showing) : null;
     const next = [
       ...clustersOf(live, activity, (objective) => objective.commodoreId === commodoreId && selected === objective.id, commodoreBoardOf, runtimeReady ? (objectiveId) => observations.get(objectiveId) ?? null : () => null, now),
       ...(archivedShown?.done ? [doneStandInCluster(archivedShown)] : []),

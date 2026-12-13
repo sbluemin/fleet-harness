@@ -201,12 +201,14 @@ export function projectCommodoreObjectiveSplit(input: {
     }
 
     // 목표 대상 보드 쓰기 도구는 해당 목표의 DispatchFlowBlock으로 모으고,
-    // consult_answer 및 목표 무관 보드 행위(새 사령관 생성 등)는 중복 생성 없이 메인 규칙에 맡긴다.
+    // consult_answer·archive·remove 및 목표 무관 보드 행위(새 사령관 생성 등)는 중복 생성 없이 메인 규칙에 맡긴다.
     if (entry.kind === "tool") {
       if (
         entry.action
         && entry.ok !== false
         && entry.action !== "consult_answer"
+        && entry.action !== "archive"
+        && entry.action !== "remove"
         && entry.objectiveId
         && !isCreatedCommodoreTool(entry)
         && !entry.objectiveId.startsWith("commodore:")

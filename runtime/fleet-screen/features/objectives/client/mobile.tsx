@@ -334,6 +334,9 @@ interface ObjectiveActions {
  */
 function objectiveActions(objective: Objective, objectiveRecords: ObjectiveIndex, t: T, launchAvailable: boolean): ObjectiveActions {
   const done = !!objective.done;
+  if (objective.archived && !done) {
+    return { recipients: [], message: false, extend: false, complete: false, handOff: false, stop: false, commence: null, finish: null };
+  }
   const working = !done && (WORKING.has(ownActivityOf(objectiveRecords, objective.id)) || objective.members.some((member) => member.sessionName !== null && WORKING.has(activityOf(objectiveRecords, member.id))));
   const commanderAwaiting = !done && ownActivityOf(objectiveRecords, objective.id) === "awaiting";
   const awaitingMember = done ? undefined : objective.members.find((member) => member.sessionName !== null && activityOf(objectiveRecords, member.id) === "awaiting");
@@ -510,13 +513,14 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     if (current.stop) items.push({ id: "stop", label: t("objectives.stop"), icon: <StopIcon />, run: () => act("/commander/stop") });
     return items;
   }, [act, t]);
-  // 시작 전 목표는 홈 행의 「시작 전」에서 이어지고, 보관된 끝난 목표는 읽기 전용임을 말한다. 그 밖에는 지휘관 자신의 활동 낱말.
-  const fresh = !!objective && !objective.done && !objective.awaitingReview && !objective.commander.started && !objectiveRecords.has(objective.id);
+  // 시작 전 목표는 홈 행의 「시작 전」에서 이어지고, 보관된 목표는 읽기 전용임을 말한다. 그 밖에는 지휘관 자신의 활동 낱말.
+  const archived = !!objective?.archived;
+  const fresh = !!objective && !archived && !objective.done && !objective.awaitingReview && !objective.commander.started && !objectiveRecords.has(objective.id);
   // 시작 전 목표(Objective 없음)의 이름 변경·보관 — 폰에는 목록이 없으니 이 화면의 ⋮ 가 받는다. 보관은 복원할 수 있다(사이드바 줄의 「보관」과 같은 경로).
   const settingsHost = useMobileSettingsHost();
-  const tidy = !embedded && !!objective && !objective.hasSession && !objective.done;
-  // 완료한 목표는 보관하지 않으므로 사람이 따로 보관할 길을 ⋮ 에 둔다 — 이름 변경은 서버가 완료 목표에 거절하므로 「보관」만. 이미 보관된(「보관한 완료 N」에서 연) 목표는 뺀다.
-  const archivable = tidy || (!embedded && !!objective?.done && !objective.archived);
+  const tidy = !embedded && !!objective && !archived && !objective.hasSession && !objective.done;
+  // 완료한 목표는 보관하지 않으므로 사람이 따로 보관할 길을 ⋮ 에 둔다 — 이름 변경은 서버가 완료 목표에 거절하므로 「보관」만. 이미 보관된 목표는 뺀다.
+  const archivable = tidy || (!embedded && !!objective?.done && !archived);
   const rename = useCallback(() => {
     const current = findObjective(latest.current.objectiveId);
     if (!current || !settingsHost?.openInput) return;
@@ -577,7 +581,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const rowActions = embeddedActions.some((item) => !item.disabled) ? embeddedActions : [];
   const rows = readObjectiveMobileRowValues(objective.id, locale);
   const commodoreName = objective.commodoreId ? (commodoreAliasOf(objective.commodoreId) || t("objectives.actor.commodore")) : null;
-  const heroStatus = fresh ? t("objectives.state.fresh") : objective.done ? t("objectives.mobile.state.done") : memberActivityWord(ownActivityOf(objectiveRecords, objective.id), t);
+  const heroStatus = objective.done ? t("objectives.mobile.state.done") : archived ? t("objectives.members.archived") : fresh ? t("objectives.state.fresh") : memberActivityWord(ownActivityOf(objectiveRecords, objective.id), t);
   const heroSubtitle = [commodoreName, heroStatus].filter(Boolean).join(" · ");
   const sharedCountText = sharedEntries.length > 0 ? t("objectives.results.count", { count: sharedEntries.length }) : null;
   const firstSharedPath = sharedOrdered[0]?.path ?? "";
