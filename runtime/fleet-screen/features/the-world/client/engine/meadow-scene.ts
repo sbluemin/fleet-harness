@@ -566,10 +566,7 @@ export function createMeadowScene(
 
   const textures = createMeadowTexturePack();
   const sightFadeUniforms = createSightFadeUniforms();
-  const assetRegistry = createWorldAssetRegistry({
-    ...options,
-    sightFadeUniforms,
-  });
+  const assetRegistry = createWorldAssetRegistry(options);
   assetRegistry.prewarmSlots(["trophy-statue", "streetlamp"]);
   const customBladePivots: Object3D[] = [];
 

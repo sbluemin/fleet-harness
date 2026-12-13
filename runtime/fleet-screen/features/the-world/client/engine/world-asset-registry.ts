@@ -25,13 +25,6 @@ import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.j
 
 import { disposeObjectTree as disposeNonSharedTree, markSharedGeometry, markSharedMaterial } from "./instanced-buckets.js";
 import {
-  SIGHT_FADE_FRAGMENT_DECL_GLSL,
-  SIGHT_FADE_FRAGMENT_DITHER_GLSL,
-  SIGHT_FADE_VERTEX_DECL_GLSL,
-  makeSightFadeVertexComputeGlsl,
-  type SightFadeUniforms,
-} from "./meadow-shaders.js";
-import {
   applyPainterlyClothShader,
   buildMarketAwningGeometry,
   buildSmoothFernClusterGeometry,
@@ -427,25 +420,18 @@ interface GlbWeatherUniforms {
  * 회화풍 자연물 소품(이끼 바위·전경 들꽃) 전용 무광 수채화 셰이더.
  * 높은 거칠기(`roughness = 0.93`)로 번들거림을 차단하고, `aSway` 속성으로 들꽃만 잔잔하게 흔들며
  * 야간(`uNight`)에는 들꽃 꽃잎·잎을 달빛 파스텔 톤으로 은은하게 감광한다.
- * 이끼 바위(`aSway = 0`, `the-world-glb-organic-prop-v4`)와
- * 시야 페이드 식생(`wildflower-cluster`·`fern-cluster`·`reeds`, `the-world-glb-organic-foliage-v1`)이 같은 본체를 공유한다.
+ * 이끼 바위(`aSway = 0`)와 단일 WebGL 프로그램(`the-world-glb-organic-prop-v2`)을 공유한다.
  */
 function applyOrganicPropShader(
   mat: MeshStandardMaterial,
   timeUniform: { value: number },
   weather: GlbWeatherUniforms,
-  sightFade?: SightFadeUniforms,
 ): void {
-  mat.customProgramCacheKey = () => (sightFade ? "the-world-glb-organic-foliage-v1" : "the-world-glb-organic-prop-v4");
+  mat.customProgramCacheKey = () => "the-world-glb-organic-prop-v4";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uOrganicTime"] = timeUniform;
     shader.uniforms["uNight"] = weather.uNight;
     shader.uniforms["uSnow"] = weather.uSnow;
-    if (sightFade) {
-      shader.uniforms["uSightCam"] = sightFade.uSightCam;
-      shader.uniforms["uSightTargetA"] = sightFade.uSightTargetA;
-      shader.uniforms["uSightTargetB"] = sightFade.uSightTargetB;
-    }
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -456,7 +442,6 @@ function applyOrganicPropShader(
         varying vec3 vWorldPosDetail;
         varying vec3 vWorldNormDetail;
         varying float vOrganicSway;
-        ${sightFade ? SIGHT_FADE_VERTEX_DECL_GLSL : ""}
         mat3 twOrgNormalMat3(mat3 m) {
           mat3 cof = mat3(
             cross(m[1], m[2]),
@@ -472,7 +457,6 @@ function applyOrganicPropShader(
         /* glsl */ `
         #include <begin_vertex>
         vOrganicSway = aSway;
-        ${sightFade ? makeSightFadeVertexComputeGlsl(0.38, 0) : ""}
         if (aSway > 0.001) {
           vec3 propOrigin = vec3(modelMatrix[3][0], modelMatrix[3][1], modelMatrix[3][2]);
           #ifdef USE_INSTANCING
@@ -499,12 +483,11 @@ function applyOrganicPropShader(
         `,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nuniform float uNight;\nuniform float uSnow;\nvarying float vOrganicSway;\n${sightFade ? SIGHT_FADE_FRAGMENT_DECL_GLSL : ""}\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace("#include <common>", `#include <common>\nuniform float uNight;\nuniform float uSnow;\nvarying float vOrganicSway;\n${GLB_WORLD_NOISE_GLSL}`)
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
-        ${sightFade ? SIGHT_FADE_FRAGMENT_DITHER_GLSL : ""}
         {
           vec3 wn = normalize(vWorldNormDetail);
           float nCoarse = twValueNoise3D(vWorldPosDetail * 2.6);
@@ -986,10 +969,7 @@ const TMP_NORM_MAT = new Matrix4();
 const TMP_TRANS_MAT = new Matrix4();
 
 export function createWorldAssetRegistry(
-  options?: {
-    readonly onAssetMounted?: (object: Object3D) => void;
-    readonly sightFadeUniforms?: SightFadeUniforms | undefined;
-  },
+  options?: { readonly onAssetMounted?: (object: Object3D) => void },
 ): WorldAssetRegistry {
   const loader = new GLTFLoader();
   const cache = new Map<WorldModelSlot, Promise<LoadedTemplate | null>>();
@@ -1015,21 +995,6 @@ export function createWorldAssetRegistry(
   });
   applyOrganicPropShader(mergedOrganicPropMaterial, clothTimeUniform, glbWeatherUniforms);
   markSharedMaterial(mergedOrganicPropMaterial);
-  const mergedOrganicFoliageMaterial = new MeshStandardMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.93,
-    metalness: 0.0,
-    envMapIntensity: 0.46,
-    side: DoubleSide,
-  });
-  applyOrganicPropShader(
-    mergedOrganicFoliageMaterial,
-    clothTimeUniform,
-    glbWeatherUniforms,
-    options?.sightFadeUniforms,
-  );
-  markSharedMaterial(mergedOrganicFoliageMaterial);
   const mergedMatteMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -1399,9 +1364,7 @@ export function createWorldAssetRegistry(
             : slot === "fern-cluster"
               ? buildSmoothFernClusterGeometry()
               : buildSmoothReedsGeometry();
-      const smoothMat =
-        slot === "mossy-boulder" ? mergedOrganicPropMaterial : mergedOrganicFoliageMaterial;
-      const smoothMesh = new Mesh(smoothGeo, smoothMat);
+      const smoothMesh = new Mesh(smoothGeo, mergedOrganicPropMaterial);
       smoothMesh.name = `${slot}_painterly`;
       root.add(smoothMesh);
       return;
@@ -1607,7 +1570,7 @@ export function createWorldAssetRegistry(
       for (const mat of mats) {
         if (!mat) continue;
         markSharedMaterial(mat);
-        if (mat === mergedOrganicPropMaterial || mat === mergedOrganicFoliageMaterial) continue;
+        if (mat === mergedOrganicPropMaterial) continue;
         if (mat instanceof MeshStandardMaterial) {
           if (isWindowGlowMaterial(mat)) {
             mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
@@ -2233,7 +2196,6 @@ export function createWorldAssetRegistry(
       }
       mergedGeometries.length = 0;
       mergedOrganicPropMaterial.dispose();
-      mergedOrganicFoliageMaterial.dispose();
       mergedMatteMaterial.dispose();
       mergedDeckMatteMaterial.dispose();
       mergedAquaticFloraMaterial.dispose();
