@@ -15,7 +15,7 @@ import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtim
 import { MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
 import { useCommandBoardEnabled, useCommandBoardSettingKnown } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
 import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
-import { MobileBarActiveContext, useClaimMobileBar } from "./mobile-bar-context.js";
+import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MOBILE_MOTION_MS, isMobileReducedMotion, spawnFrozenExitGhost } from "./mobile-motion.js";
 import { MobilePluginScreen } from "./mobile-plugin-screen.js";

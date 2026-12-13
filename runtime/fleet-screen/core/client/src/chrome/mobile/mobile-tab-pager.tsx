@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { MobileBarActiveContext } from "./mobile-bar-context.js";
 import {
@@ -357,6 +357,8 @@ export function MobileTabPager({
     };
   }, [armClickSuppress, scheduleClearNeighbor]);
 
+  const ancestorBarActive = useContext(MobileBarActiveContext);
+
   return (
     <div
       ref={viewportRef}
@@ -378,7 +380,7 @@ export function MobileTabPager({
               aria-hidden={!isActive || undefined}
               inert={!isActive ? true : undefined}
             >
-              <MobileBarActiveContext.Provider value={isActive}>
+              <MobileBarActiveContext.Provider value={ancestorBarActive && isActive}>
                 {panes[index]}
               </MobileBarActiveContext.Provider>
             </div>
