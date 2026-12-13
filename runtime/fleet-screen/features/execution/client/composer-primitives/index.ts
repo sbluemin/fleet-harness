@@ -80,5 +80,3 @@ export type {
 } from "./unified-deck.js";
 export { RichInlineEditor } from "./rich-inline-editor.js";
 export type { RichInlineEditorHandle, RichInlineEditorProps } from "./rich-inline-editor.js";
-export { useChatFileSuggestions } from "./chat-file-suggest.js";
-export type { ChatFileSuggestState, ChatFileSuggestTarget } from "./chat-file-suggest.js";

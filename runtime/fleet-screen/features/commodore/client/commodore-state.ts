@@ -1235,10 +1235,9 @@ export interface CommodoreMessageReceipt {
 export type CommodoreOutgoingReference =
   | string
   | { readonly kind: "commodore"; readonly id: string }
-  | { readonly kind: "plugin"; readonly id: string; readonly label?: string }
-  | { readonly kind: "file"; readonly path: string; readonly label?: string; readonly theaterId?: string };
+  | { readonly kind: "plugin"; readonly id: string; readonly label?: string };
 
-/** `references` — 본문 속 인라인 참조(목표·동료 사령관·설치 플러그인·작전 구역 파일, 본문의 표식 글자 순서). `options.threadObjectiveId` — 목표 패널 입력의 귀속 목표 id. 서버가 짝·Theater·실재를 검증한다. */
+/** `references` — 본문 속 인라인 참조(목표·동료 사령관·설치 플러그인, 본문의 표식 글자 순서). `options.threadObjectiveId` — 목표 패널 입력의 귀속 목표 id. 서버가 짝·실재를 검증한다. */
 export async function messageCommodore(
   commodoreId: string,
   text: string,
@@ -1253,8 +1252,7 @@ export async function messageCommodore(
     ? references.map((reference) => {
       if (typeof reference === "string") return reference;
       if (reference.kind === "commodore") return { kind: "commodore" as const, id: reference.id };
-      if (reference.kind === "plugin") return { kind: "plugin" as const, id: reference.id };
-      return { kind: "file" as const, path: reference.path, ...(reference.theaterId ? { theaterId: reference.theaterId } : {}) };
+      return { kind: "plugin" as const, id: reference.id };
     })
     : undefined;
   const result = await post<{ readonly commodoreId?: string; readonly entry?: CommodoreTranscriptEntry }>(

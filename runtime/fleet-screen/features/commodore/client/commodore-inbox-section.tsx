@@ -1130,7 +1130,6 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const outgoingReferences: readonly CommodoreOutgoingReference[] = sent.references.map((reference) => {
       if (reference.kind === "commodore") return { kind: "commodore" as const, id: reference.id };
       if (reference.kind === "plugin") return { kind: "plugin" as const, id: reference.id, label: reference.title };
-      if (reference.kind === "file") return { kind: "file" as const, path: reference.path ?? reference.id, label: reference.title, ...(reference.theaterId ? { theaterId: reference.theaterId } : {}) };
       return reference.id;
     });
     // 실패하면 쓴 말과 이미지는 남는다 — 입력창 위 안내 줄이 이유를 말한다. 만료만 칩을 걷는다.

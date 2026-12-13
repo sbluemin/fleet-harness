@@ -126,7 +126,6 @@ function createInlineRefSpan(ref: ComposerInlineRef): HTMLSpanElement {
   span.dataset.refLabel = ref.label;
   span.dataset.refTone = tone;
   if (ref.detail) span.dataset.refDetail = ref.detail;
-  if (ref.scopeId) span.dataset.refScopeId = ref.scopeId;
   if (ref.iconKey) span.dataset.refIcon = ref.iconKey;
   if (ref.iconUrl) span.dataset.refIconUrl = ref.iconUrl;
   span.setAttribute("aria-label", ref.label);
@@ -152,7 +151,6 @@ function readInlineRefFromEl(el: HTMLElement): ComposerInlineRef {
     kind: (el.dataset.refKind as ConversationReferenceKind | undefined) ?? "plugin",
     ...(el.dataset.refTone ? { tone: el.dataset.refTone as ComposerRefTone } : {}),
     ...(el.dataset.refDetail ? { detail: el.dataset.refDetail } : {}),
-    ...(el.dataset.refScopeId ? { scopeId: el.dataset.refScopeId } : {}),
     ...(el.dataset.refIcon ? { iconKey: el.dataset.refIcon as ComposerRefIconKey } : {}),
     ...(el.dataset.refIconUrl ? { iconUrl: el.dataset.refIconUrl } : {}),
   };

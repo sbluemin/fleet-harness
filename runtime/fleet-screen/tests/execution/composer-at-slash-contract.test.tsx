@@ -82,10 +82,13 @@ describe("unified @ and / composer contracts", () => {
       .map((node) => `${node.ref.kind}:${node.ref.id}`);
     expect(mentionIds).toEqual(["plugin:git-tools", "member:obj-b"]);
 
-    // Clipboard round-trip preserves tokens and newlines
+    // Clipboard round-trip preserves valid tokens/newlines and rejects unsupported file mentions
     const withNewline: readonly ComposerEditorNode[] = [...step3.nodes, { type: "br" }, { type: "text", text: "line 2" }];
     const parsed = parseClipboardComposerNodes(JSON.stringify(withNewline));
     expect(parsed).toEqual(withNewline);
+    expect(parseClipboardComposerNodes(JSON.stringify([
+      { type: "mention", ref: { id: "src/app.ts", label: "app.ts", kind: "file" } },
+    ]))).toBeNull();
 
     // U+FFFC conversion round-trips references cleanly
     const encoded = nodesToReferenceValue(withNewline);
@@ -152,6 +155,10 @@ describe("unified @ and / composer contracts", () => {
       selection?.addRange(range);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    const addRows = [...host.querySelectorAll<HTMLButtonElement>(".fc-unified-deck-section:first-child .fc-unified-deck-row")]
+      .map((row) => row.querySelector(".fc-unified-deck-name")?.textContent);
+    expect(addRows).toEqual(["Attach image"]);
+
     const workerARow = [...host.querySelectorAll<HTMLButtonElement>(".fc-unified-deck-row")]
       .find((row) => row.textContent?.includes("Worker A"));
     expect(workerARow).toBeDefined();
@@ -207,14 +214,11 @@ describe("unified @ and / composer contracts", () => {
     expect(sendSpy.mock.calls[0]?.[1]).toBe("check build");
   });
 
-  it("isolates Taskforce composer from Commodore /clear confirmation and workspace file suggestions", async () => {
+  it("isolates Taskforce composer from Commodore /clear confirmation and omits file items from @ deck", async () => {
     const { slots } = createFakeScreenSlots({ layout: "wide", storageInitial: { "fleet-console.locale": "en" } });
     const storage = createScreenStorage({ backend: slots.shell.storage });
     const unbindStorage = bindScreenStorageForTest(storage);
     cleanups.push(() => { unbindStorage(); storage.dispose(); });
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    cleanups.push(() => fetchSpy.mockRestore());
 
     const sendSpy = vi.fn(async () => undefined);
     const host = mount(
@@ -233,7 +237,7 @@ describe("unified @ and / composer contracts", () => {
     const field = host.querySelector<HTMLElement>(".objectives-commodore-composer-input")!;
     act(() => { field.focus(); });
 
-    // Opening @ in Taskforce must never invoke /api/v1/theaters/chat-file-suggest
+    // Opening @ in Taskforce exposes only Attach image in Add section (no file/folder items)
     act(() => {
       field.textContent = "@";
       const range = document.createRange();
@@ -244,7 +248,9 @@ describe("unified @ and / composer contracts", () => {
       selection?.addRange(range);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("chat-file-suggest"))).toBe(false);
+    const tfAddRows = [...host.querySelectorAll<HTMLButtonElement>(".fc-unified-deck-section:first-child .fc-unified-deck-row")]
+      .map((row) => row.querySelector(".fc-unified-deck-name")?.textContent);
+    expect(tfAddRows).toEqual(["Attach image"]);
 
     // Typing /clear + Enter in Taskforce must not arm Commodore /clear confirmation; it sends directly
     act(() => {

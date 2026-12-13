@@ -23,11 +23,7 @@ export function objectiveConversationActions(objective: Objective): GroupConvers
         const api = objectivesApi();
         if (!api) throw new Error("objectives_unavailable");
         const wireRefs = contextReferences?.length
-          ? contextReferences.map((reference) => (
-            reference.kind === "plugin"
-              ? { kind: "plugin" as const, id: reference.id }
-              : { kind: "file" as const, path: reference.path }
-          ))
+          ? contextReferences.map((reference) => ({ kind: "plugin" as const, id: reference.id }))
           : [];
         const cleanBody = text.split(CONVERSATION_REFERENCE_MARK).join("").trim();
         const markedText = wireRefs.length

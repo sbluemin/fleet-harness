@@ -26,7 +26,6 @@ import {
   nodesToPlainText,
   normalizeEditorNodes,
   refToneFromIdentityTone,
-  useChatFileSuggestions,
   useUnifiedDeckController,
   type ComposerDeckTrigger,
   type ComposerEditorNode,
@@ -69,7 +68,7 @@ import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/works
  * 그룹 대화(지휘관) 입력창 — 공용 리치 인라인 에디터와 통합 `@`·`/` 덱.
  *
  * 수신자 정책:
- * - 플러그인·목표 파일·에이전트 등 비수신 참조는 문장 내 복수 삽입을 허용한다.
+ * - 플러그인·에이전트 등 비수신 참조는 문장 내 복수 삽입을 허용한다.
  * - 수신자(구성원·`@모두`·사령관)는 단일 수신자/명시적 `@모두` 계약을 유지한다.
  *   이미 수신자가 있을 때 팝업의 다른 수신자 행에는 선택 전 「수신자 교체」 안내를 명시하고,
  *   선택 시 기존 수신자 토큰을 새 수신자로 교체한다(몰래 무시하거나 자동 브로드캐스트하지 않는다).
@@ -98,7 +97,6 @@ export interface GroupComposerProps {
 
 /** 두 번 눌러 보내는 칩·압축 행 — 첫 누름 뒤 이 안에 다시 눌러야 보낸다. */
 const ARM_MS = 4000;
-const SKIP_FILTER_SECTIONS = new Set<string>(["add-files"]);
 const SETTING_MANAGED_SLASH = new Set(["model", "effort", "context"]);
 
 const glyphPath = (d: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
@@ -198,18 +196,12 @@ function extractContextReferences(nodes: readonly ComposerEditorNode[]): readonl
       if (seen.has(key) || out.length >= MAX_COMPOSER_CONTEXT_REFERENCES) continue;
       seen.add(key);
       out.push({ kind: "plugin", id: node.ref.id, label: node.ref.label });
-    } else if (node.ref.kind === "file") {
-      const path = node.ref.detail ?? node.ref.id;
-      const key = `file:${path}`;
-      if (seen.has(key) || out.length >= MAX_COMPOSER_CONTEXT_REFERENCES) continue;
-      seen.add(key);
-      out.push({ kind: "file", path, label: node.ref.label });
     }
   }
   return out;
 }
 
-/** 보낼 본문 조립 — 수신자 토큰은 라우팅(`GroupMessageTarget`)으로 빠지고, 에이전트는 `@name`, 플러그인/파일은 이름으로 남긴다. */
+/** 보낼 본문 조립 — 수신자 토큰은 라우팅(`GroupMessageTarget`)으로 빠지고, 에이전트는 `@name`, 플러그인은 이름으로 남긴다. */
 function serializeGroupMessageText(nodes: readonly ComposerEditorNode[]): string {
   let out = "";
   for (let i = 0; i < nodes.length; i += 1) {
@@ -230,8 +222,6 @@ function serializeGroupMessageText(nodes: readonly ComposerEditorNode[]): string
       }
     } else if (node.ref.kind === "agent") {
       out += `@${node.ref.label}`;
-    } else if (node.ref.kind === "file") {
-      out += node.ref.detail ?? node.ref.label;
     } else {
       out += node.ref.label;
     }
@@ -570,7 +560,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     if (armed === key && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) arm(null);
   };
 
-  // ── 통합 `@` · `/` 덱 데이터 (설치 플러그인 · 목표 파일 · chat-catalog · 설정) ──
+  // ── 통합 `@` · `/` 덱 데이터 (설치 플러그인 · chat-catalog · 설정) ──
   const handleTriggerChange = React.useCallback((next: ComposerDeckTrigger | null) => {
     if (!next) {
       dismissedKeyRef.current = null;
@@ -592,15 +582,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const query = trigger?.query ?? "";
 
   const installedPlugins = useInstalledComposerPlugins("objective", atOpen);
-  const fileSuggestTarget = React.useMemo(
-    () => (rootObjectiveId ? { objectiveId: rootObjectiveId } : null),
-    [rootObjectiveId],
-  );
-  const fileSuggest = useChatFileSuggestions({
-    enabled: atOpen,
-    target: fileSuggestTarget,
-    query: atOpen ? query : "",
-  });
 
   // chat-catalog (명령 · 스킬 · 에이전트) 지연 로드
   const [catalog, setCatalog] = React.useState<AgentChatCatalog | null>(null);
@@ -633,7 +614,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const takenContextKeys = React.useMemo(() => {
     const set = new Set<string>();
     for (const ref of contextReferences) {
-      set.add(ref.kind === "plugin" ? `plugin:${ref.id}` : `file:${ref.path}`);
+      set.add(`plugin:${ref.id}`);
     }
     return set;
   }, [contextReferences]);
@@ -790,52 +771,23 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const atSections = React.useMemo((): readonly UnifiedDeckSection[] => {
     if (!atOpen) return [];
     const sections: UnifiedDeckSection[] = [];
-    const q = query.trim().toLowerCase();
 
-    // 1. 추가(이미지 첨부 + 목표 파일)
-    const addItems: UnifiedDeckItem[] = [];
-    const imgLabel = ct("composer.attach.image");
-    const imgDesc = ct("composer.deck.addImageDesc");
-    if (!q || `${imgLabel} ${imgDesc} image photo`.toLowerCase().includes(q)) {
-      addItems.push({
+    // 1. 추가(이미지 첨부)
+    const addItems: UnifiedDeckItem[] = [
+      {
         id: "add:image",
-        label: imgLabel,
-        desc: imgDesc,
+        label: ct("composer.attach.image"),
+        desc: ct("composer.deck.addImageDesc"),
+        searchText: "image photo",
         tone: "emerald",
         icon: <ComposerRefIcon name="image" />,
         onSelect: () => {
           clearTriggerRange();
           pickImages();
         },
-      });
-    }
-    if (fileSuggest.available && fileSuggest.files.length > 0) {
-      for (const file of fileSuggest.files) {
-        const key = `file:${file.path}`;
-        const isTaken = takenContextKeys.has(key);
-        addItems.push({
-          id: key,
-          label: file.name,
-          desc: file.path,
-          searchText: `${file.path} ${file.dir}`,
-          tone: "emerald",
-          icon: <ComposerRefIcon name="folder" />,
-          disabled: isTaken || contextFull,
-          checked: isTaken,
-          onSelect: () => pickNonRecipientRef({
-            id: file.path,
-            label: file.name,
-            kind: "file",
-            tone: "emerald",
-            detail: file.path,
-            iconKey: "folder",
-          }),
-        });
-      }
-    }
-    if (addItems.length > 0) {
-      sections.push({ id: "add-files", title: ct("composer.deck.section.add"), items: addItems });
-    }
+      },
+    ];
+    sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
 
     // 2. 플러그인(objectiveSessionPlugins)
     if (installedPlugins.length > 0) {
@@ -968,11 +920,8 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     return sections;
   }, [
     atOpen,
-    query,
     ct,
     t,
-    fileSuggest.available,
-    fileSuggest.files,
     installedPlugins,
     catalog,
     commanderOnly,
@@ -1206,7 +1155,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     triggerKey: trigger ? `${trigger.mode}:${trigger.start}` : "",
     sections: rawDeckSections,
     chooseSectionTitle: ct("composer.deck.section.choose"),
-    skipFilterSectionIds: trigger?.mode === "at" ? SKIP_FILTER_SECTIONS : undefined,
   });
 
   const handleDeckKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>): boolean => {

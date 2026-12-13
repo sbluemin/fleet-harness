@@ -11,7 +11,6 @@ import {
   nodesFromReferenceValue,
   nodesToReferenceValue,
   pluginRefTone,
-  useChatFileSuggestions,
   useUnifiedDeckController,
   type ComposerDeckTrigger,
   type ComposerEditorNode,
@@ -63,16 +62,11 @@ type T = Translate<CommodoreMessageKey>;
 export { MAX_COMMODORE_REFERENCES, MAX_COMMODORE_ENTITY_REFERENCES };
 
 const MAX_OBJECTIVE_ROWS = 40;
-const SKIP_FILTER_SECTIONS = new Set<string>(["add-files"]);
 
 export interface CommodoreReference {
   readonly id: string;
   readonly title: string;
-  readonly kind?: "commodore" | "plugin" | "file";
-  /** `kind === "file"` 일 때 작전 구역 기준 상대 경로(호스트 절대 경로 미포함). */
-  readonly path?: string;
-  /** `kind === "file"` 일 때 다중 Theater 사령관에서 파일 제안을 받은 Theater ID. */
-  readonly theaterId?: string;
+  readonly kind?: "commodore" | "plugin";
   /** 클라이언트 렌더링용 설치 플러그인 아이콘 URL(직렬화·전송 대상 아님). */
   readonly iconUrl?: string;
 }
@@ -80,7 +74,6 @@ export interface CommodoreReference {
 const referenceKey = (ref: CommodoreReference): string => {
   if (ref.kind === "commodore") return `commodore:${ref.id}`;
   if (ref.kind === "plugin") return `plugin:${ref.id}`;
-  if (ref.kind === "file") return `file:${ref.path ?? ref.id}`;
   return `objective:${ref.id}`;
 };
 
@@ -111,7 +104,7 @@ export interface CommodoreReferenceInputProps {
   readonly ariaDescribedBy?: string;
   /** 폰 화면 — 목록 행이 엄지 높이(44px)가 된다. */
   readonly phone?: boolean;
-  /** 표면 구분 — 태스크포스는 파일 제안·인용·사령관 /clear·모델·패널 제어를 제외한다. */
+  /** 표면 구분 — 태스크포스는 인용·사령관 /clear·모델·패널 제어를 제외한다. */
   readonly surface?: "commodore" | "taskforce";
   /** 목록이 열려 있지 않을 때의 키 — 보내기·/clear 확인. 처리했으면 preventDefault 한다. */
   readonly onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -160,18 +153,6 @@ function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
       ...(ref.iconUrl ? { iconUrl: ref.iconUrl } : {}),
     };
   }
-  if (ref.kind === "file") {
-    const filePath = ref.path ?? ref.id;
-    return {
-      id: filePath,
-      label: ref.title,
-      kind: "file",
-      tone: "emerald",
-      detail: filePath,
-      ...(ref.theaterId ? { scopeId: ref.theaterId } : {}),
-      iconKey: "folder",
-    };
-  }
   return { id: ref.id, label: ref.title, kind: "objective", tone: "amber", iconKey: "target" };
 }
 
@@ -179,16 +160,6 @@ function fromInlineRef(ref: ComposerInlineRef): CommodoreReference {
   if (ref.kind === "commodore") return { id: ref.id, title: ref.label, kind: "commodore" };
   if (ref.kind === "plugin") {
     return { id: ref.id, title: ref.label, kind: "plugin", ...(ref.iconUrl ? { iconUrl: ref.iconUrl } : {}) };
-  }
-  if (ref.kind === "file") {
-    const filePath = ref.detail ?? ref.id;
-    return {
-      id: filePath,
-      title: ref.label,
-      kind: "file",
-      path: filePath,
-      ...(ref.scopeId ? { theaterId: ref.scopeId } : {}),
-    };
   }
   return { id: ref.id, title: ref.label };
 }
@@ -372,17 +343,6 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   const panelState = useObjectivePanelState(isTaskforce ? null : theaterId);
   const { isDrawer: panelIsDrawer } = useObjectivePanelDrawerMode();
 
-  const defaultTheaterId = commodoreView?.theaterIds?.[0];
-  const fileSuggestTarget = useMemo(
-    () => (isTaskforce || !theaterId ? null : { commodoreId: theaterId, ...(defaultTheaterId ? { theaterId: defaultTheaterId } : {}) }),
-    [isTaskforce, theaterId, defaultTheaterId],
-  );
-  const fileSuggest = useChatFileSuggestions({
-    enabled: atOpen && !isTaskforce,
-    target: fileSuggestTarget,
-    query: atOpen ? query : "",
-  });
-
   useEffect(() => {
     if (atOpen && !isTaskforce) loadFinishedObjectives(theaterId);
   }, [atOpen, isTaskforce, theaterId]);
@@ -439,73 +399,38 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     if (!atOpen) return [];
     const sections: UnifiedDeckSection[] = [];
 
-    // 1. 추가(이미지 첨부 · 인용[사령관만] · 작전 구역 파일[사령관만, available===true])
+    // 1. 추가(이미지 첨부 · 인용[사령관만])
     const addItems: UnifiedDeckItem[] = [];
-    const q = query.trim().toLowerCase();
-    const matchesAdd = (label: string, desc: string, extra = "") =>
-      !q || `${label} ${desc} ${extra}`.toLowerCase().includes(q);
-
     if (onAttachImage) {
-      const label = ct("composer.attach.image");
-      const desc = ct("composer.deck.addImageDesc");
-      if (matchesAdd(label, desc, "image photo")) {
-        addItems.push({
-          id: "add:image",
-          label,
-          desc,
-          tone: "emerald",
-          icon: <ComposerRefIcon name="image" />,
-          onSelect: () => {
-            clearTriggerRange();
-            onAttachImage();
-          },
-        });
-      }
+      addItems.push({
+        id: "add:image",
+        label: ct("composer.attach.image"),
+        desc: ct("composer.deck.addImageDesc"),
+        searchText: "image photo",
+        tone: "emerald",
+        icon: <ComposerRefIcon name="image" />,
+        onSelect: () => {
+          clearTriggerRange();
+          onAttachImage();
+        },
+      });
     }
     if (!isTaskforce && onAttachQuote) {
-      const label = ct("composer.deck.addQuote");
-      const desc = ct("composer.deck.addQuoteDesc");
-      if (matchesAdd(label, desc, "quote excerpt")) {
-        addItems.push({
-          id: "add:quote",
-          label,
-          desc,
-          tone: "teal",
-          icon: <ComposerRefIcon name="quote" />,
-          onSelect: () => {
-            clearTriggerRange();
-            onAttachQuote();
-          },
-        });
-      }
-    }
-    if (!isTaskforce && fileSuggest.available && fileSuggest.files.length > 0) {
-      for (const file of fileSuggest.files) {
-        const key = `file:${file.path}`;
-        const isTaken = takenKeys.has(key);
-        addItems.push({
-          id: key,
-          label: file.name,
-          desc: file.path,
-          searchText: `${file.path} ${file.dir}`,
-          tone: "emerald",
-          icon: <ComposerRefIcon name="folder" />,
-          disabled: isTaken || totalFull,
-          meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
-          onSelect: () => pickInlineRef({
-            id: file.path,
-            label: file.name,
-            kind: "file",
-            tone: "emerald",
-            detail: file.path,
-            ...(defaultTheaterId ? { scopeId: defaultTheaterId } : {}),
-            iconKey: "folder",
-          }),
-        });
-      }
+      addItems.push({
+        id: "add:quote",
+        label: ct("composer.deck.addQuote"),
+        desc: ct("composer.deck.addQuoteDesc"),
+        searchText: "quote excerpt",
+        tone: "teal",
+        icon: <ComposerRefIcon name="quote" />,
+        onSelect: () => {
+          clearTriggerRange();
+          onAttachQuote();
+        },
+      });
     }
     if (addItems.length > 0) {
-      sections.push({ id: "add-files", title: ct("composer.deck.section.add"), items: addItems });
+      sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
     }
 
     // 2. 플러그인(실제 전역 설치 플러그인만)
@@ -630,12 +555,9 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     return sections;
   }, [
     atOpen,
-    query,
     onAttachImage,
     onAttachQuote,
     isTaskforce,
-    fileSuggest.available,
-    fileSuggest.files,
     installedPlugins,
     allowedCommodoreIds,
     commodores,
@@ -890,7 +812,6 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     triggerKey: trigger ? `${trigger.mode}:${trigger.start}` : "",
     sections: rawDeckSections,
     chooseSectionTitle: ct("composer.deck.section.choose"),
-    skipFilterSectionIds: trigger?.mode === "at" ? SKIP_FILTER_SECTIONS : undefined,
   });
 
   const handleDeckKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>): boolean => {

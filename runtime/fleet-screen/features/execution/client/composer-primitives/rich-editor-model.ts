@@ -29,10 +29,8 @@ export interface ComposerInlineRef {
   readonly label: string;
   readonly kind: ConversationReferenceKind;
   readonly tone?: ComposerRefTone;
-  /** 파일 참조의 상대 경로 등 보조 메타(호스트 절대 경로 미포함). */
+  /** 보조 설명 등 메타 정보. */
   readonly detail?: string;
-  /** 다중 Theater 사령관 파일 참조의 선택된 Theater ID 등 범위 식별자. */
-  readonly scopeId?: string;
   readonly iconKey?: ComposerRefIconKey;
   readonly iconUrl?: string;
 }
@@ -52,7 +50,7 @@ export interface ComposerDeckTrigger {
 export const FLEET_COMPOSER_CLIPBOARD_MIME = "application/x-fleet-composer";
 
 const VALID_TONES = new Set<string>(["blue", "red", "emerald", "violet", "amber", "teal", "rose", "indigo"]);
-const VALID_KINDS = new Set<string>(["objective", "commodore", "plugin", "file", "member", "broadcast", "agent"]);
+const VALID_KINDS = new Set<string>(["objective", "commodore", "plugin", "member", "broadcast", "agent"]);
 const VALID_ICONS = new Set<string>(["plugin", "file", "folder", "image", "quote", "person", "users", "target", "spark", "terminal", "sliders", "desktop"]);
 
 export function stripReferenceMarks(text: string): string {
@@ -171,7 +169,6 @@ export function sameEditorNodes(a: readonly ComposerEditorNode[], b: readonly Co
         || left.ref.kind !== right.ref.kind
         || left.ref.label !== right.ref.label
         || left.ref.detail !== right.ref.detail
-        || left.ref.scopeId !== right.ref.scopeId
         || left.ref.tone !== right.ref.tone
         || left.ref.iconKey !== right.ref.iconKey
         || left.ref.iconUrl !== right.ref.iconUrl
@@ -392,9 +389,8 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
       } else if (rec.type === "mention" && rec.ref && typeof rec.ref === "object") {
         const ref = rec.ref as Record<string, unknown>;
         if (typeof ref.id !== "string" || !ref.id || typeof ref.label !== "string" || !ref.label) continue;
-        const kind = typeof ref.kind === "string" && VALID_KINDS.has(ref.kind)
-          ? ref.kind as ConversationReferenceKind
-          : "plugin";
+        if (typeof ref.kind !== "string" || !VALID_KINDS.has(ref.kind)) continue;
+        const kind = ref.kind as ConversationReferenceKind;
         const tone = typeof ref.tone === "string" && VALID_TONES.has(ref.tone)
           ? ref.tone as ComposerRefTone
           : undefined;
@@ -402,7 +398,6 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
           ? ref.iconKey as ComposerRefIconKey
           : undefined;
         const detail = typeof ref.detail === "string" && ref.detail ? ref.detail : undefined;
-        const scopeId = typeof ref.scopeId === "string" && ref.scopeId ? ref.scopeId : undefined;
         const iconUrl = typeof ref.iconUrl === "string" && ref.iconUrl ? ref.iconUrl : undefined;
         out.push({
           type: "mention",
@@ -412,7 +407,6 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
             kind,
             ...(tone ? { tone } : {}),
             ...(detail ? { detail } : {}),
-            ...(scopeId ? { scopeId } : {}),
             ...(iconKey ? { iconKey } : {}),
             ...(iconUrl ? { iconUrl } : {}),
           },
