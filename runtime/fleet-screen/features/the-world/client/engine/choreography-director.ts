@@ -2177,6 +2177,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     // 소집 종루(PARADE_BELL_POS) 정면 시야 뒤쪽 음영 구역 회피
     if (x < PARADE_BELL_POS.x + 1.0 && z > PARADE_BELL_POS.z - 2.65 && z < PARADE_BELL_POS.z + 0.7) return false;
     if (Math.hypot(x - WORLD_NOTICE_BOARD_POS.x, z - WORLD_NOTICE_BOARD_POS.z) < 2.05) return false;
+    // 계절 광장 메인 트리(christmas-decorations.ts: (4.7, -4.6)) 기단 및 점호 카메라 시선 뒤쪽(z ≈ -7) 가림 구역 회피
+    const heroTreeX = 4.7;
+    const heroTreeZ = -4.6;
+    if (Math.hypot(x - heroTreeX, z - heroTreeZ) < 1.85) return false;
+    if (z < heroTreeZ + 0.35 && z > -7.6) {
+      const t = (z - camZ) / (heroTreeZ - camZ);
+      const treeRayX = viewerX + t * (heroTreeX - viewerX);
+      if (Math.abs(x - treeRayX) < 2.05) return false;
+    }
     if (Math.hypot(x - PLAZA_LAYOUT.guildHall.x, z - (PLAZA_LAYOUT.guildHall.z + 0.15)) < 3.58) return false;
     if (Math.hypot(x - PLAZA_LAYOUT.windmill.x, z - PLAZA_LAYOUT.windmill.z) < 2.25) return false;
     if (Math.hypot(x - viewerX, z - viewerZ) < 2.15) return false;

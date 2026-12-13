@@ -1475,10 +1475,16 @@ export const WorldLabelsOverlay = memo(
                 feetY: trueFeetY,
               });
               // 뒷줄까지 몸 직접 클릭이 가능하도록 투영 실루엣에 맞춘 깊이순 몸통 히트 영역을 갱신한다.
-              const bodyHitW = Math.round(Math.max(24, Math.min(48, meterPx * 0.62)));
-              const bodyHitH = Math.round(Math.max(34, Math.min(72, meterPx * 0.94)));
-              const bodyHitCenterY = bodyCenterY - meterPx * 0.04;
-              const bodyHitZ = Math.max(1, 36 - Math.min(34, Math.round(p.distance * 1.4))) + (isFocusedStandup ? 2 : 0);
+              // 다열 밀집(5명+)에서는 앞줄 가장자리가 뒷줄 중심을 가로채지 않도록 코어 실루엣 크기로 조인다.
+              const isDenseStandup = (standupMap?.size ?? 0) > STANDUP_FULL_CARD_MAX_PARTICIPANTS;
+              const bodyHitW = isDenseStandup
+                ? Math.round(Math.max(22, Math.min(36, meterPx * 0.44)))
+                : Math.round(Math.max(24, Math.min(48, meterPx * 0.62)));
+              const bodyHitH = isDenseStandup
+                ? Math.round(Math.max(28, Math.min(46, meterPx * 0.60)))
+                : Math.round(Math.max(34, Math.min(72, meterPx * 0.94)));
+              const bodyHitCenterY = isDenseStandup ? bodyCenterY : bodyCenterY - meterPx * 0.04;
+              const bodyHitZ = Math.max(1, 36 - Math.min(34, Math.round(p.distance * 1.4))) + (isFocusedStandup ? 4 : 0);
               applyStandupBodyHit(
                 p.actorId,
                 bodyHitEl,
