@@ -727,7 +727,8 @@
 .command-board-lane-toggle:focus-visible,
 .command-board-modal-btn:focus-visible,
 .command-board-comm-choice:focus-visible,
-.command-board-pill:focus-visible {
+.command-board-pill:focus-visible,
+.command-board-mobile-tab:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
@@ -3315,102 +3316,406 @@
   }
 }
 
-/* ── 모바일 지휘판(390px) ── */
+/* ── 모바일 플로우 (심리스 미니멀리즘 + 방향성·상태 모션, 모바일 전용) ── */
 .command-board-mobile {
+  --cb-mobile-tab-ms: 250ms;
+  --cb-mobile-ease: cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--canvas-abyss);
-  color: var(--text-primary);
+  background: var(--m-bg, var(--canvas-abyss));
+  color: var(--m-text, var(--text-primary));
 }
 
-.command-board-roster {
+/* 아바타 중심 사령관 필터 — 테두리 칩·하단 구분선 없이 배경과 이어지는 수평 아바타 레일 */
+.command-board-mobile .command-board-roster {
   display: flex;
   flex: none;
-  align-items: center;
-  gap: var(--space-1);
+  align-items: flex-start;
+  gap: 8px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--hairline-column);
+  overscroll-behavior-x: contain;
+  padding: 6px calc(16px + var(--m-safe-right, 0px)) 8px calc(16px + var(--m-safe-left, 0px));
+  border-bottom: 0;
 }
 
-.command-board-roster::-webkit-scrollbar {
+.command-board-mobile .command-board-roster::-webkit-scrollbar {
   display: none;
 }
 
-.command-board-pill {
+.command-board-mobile .command-board-pill {
+  position: relative;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
-  height: 28px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
-  color: var(--text-secondary);
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 54px;
+  max-width: 66px;
+  min-height: 44px;
+  height: auto;
+  padding: 4px 2px 2px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--m-text-muted, var(--text-secondary));
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
+  font-size: var(--m-fs-micro, var(--t-2xs));
   font-weight: var(--weight-medium);
   white-space: nowrap;
   flex: none;
   cursor: pointer;
+  transition:
+    opacity var(--duration-fast) ease,
+    transform var(--duration-base) var(--cb-mobile-ease),
+    color var(--duration-fast) ease;
 }
 
-.command-board-pill.is-active {
-  background: var(--wash-selected);
-  border-color: var(--hairline-strong);
-  color: var(--text-primary);
+.command-board-mobile .command-board-pill:active {
+  transform: scale(0.94);
 }
 
-.command-board-pill-count {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
+.command-board-mobile[data-filtered="true"] .command-board-pill:not(.is-active) {
+  opacity: 0.48;
+  transform: scale(0.95);
+}
+
+.command-board-mobile[data-filtered="false"] .command-board-pill:not(.is-all) {
+  opacity: 0.9;
+}
+
+.command-board-mobile .command-board-pill.is-active {
+  opacity: 1;
+  background: transparent;
+  border-color: transparent;
+  color: var(--m-text, var(--text-primary));
+}
+
+.command-board-mobile-avatar-ring {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: transparent;
+  transition:
+    transform var(--duration-base) var(--cb-mobile-ease),
+    background-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease;
+}
+
+.command-board-mobile-avatar-ring.is-all {
+  background: var(--m-chip, var(--control-rest));
+  color: var(--m-text-muted, var(--text-secondary));
+}
+
+.command-board-mobile .command-board-pill.is-all.is-active .command-board-mobile-avatar-ring.is-all {
+  background: var(--m-inverse, var(--brass));
+  color: var(--m-on-inverse, var(--text-on-brass));
+  transform: scale(1.04);
+}
+
+.command-board-mobile .command-board-pill:not(.is-all).is-active .command-board-mobile-avatar-ring {
+  background: var(--m-selected, var(--wash-selected));
+  box-shadow: inset 0 0 0 1.5px var(--m-text, var(--text-primary));
+  transform: scale(1.05);
+}
+
+.command-board-mobile .command-board-pill-count {
+  font-size: var(--m-fs-meta, var(--t-sm));
+  font-weight: var(--weight-bold);
+  color: inherit;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
+.command-board-mobile-pill-label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--m-fs-micro, var(--t-2xs));
+  line-height: 1.25;
+  color: inherit;
+  transition: color var(--duration-fast) ease;
+}
+
+.command-board-mobile .command-board-pill.is-active .command-board-mobile-pill-label {
+  font-weight: var(--weight-bold);
+  color: var(--m-text, var(--text-primary));
+}
+
+/* 움직이는 밑줄 상태 탭 — 박스 테두리 제거, 텍스트+카운트 폭에 맞춰 슬라이드하는 하단 밑줄 */
 .command-board-mobile-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--hairline-column);
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  padding: 0 calc(10px + var(--m-safe-right, 0px)) 0 calc(10px + var(--m-safe-left, 0px));
+  border-bottom: 1px solid var(--m-hairline, var(--hairline-column));
+}
+
+.command-board-mobile-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .command-board-mobile-tab {
+  position: relative;
+  flex: 1 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-1);
-  height: 34px;
-  border: 1px solid var(--hairline-column);
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
   border-radius: var(--radius-xs);
-  background: var(--control-rest);
-  color: var(--text-secondary);
+  background: transparent;
+  color: var(--m-text-muted, var(--text-secondary));
   font-family: var(--font-ui);
-  font-size: var(--t-xs);
+  font-size: var(--m-fs-caption, var(--t-sm));
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
+  transition: color var(--duration-fast) ease;
+}
+
+.command-board-mobile-tab:active {
+  background: var(--m-selected, var(--wash-hover));
 }
 
 .command-board-mobile-tab.is-active {
-  border-color: var(--hairline-strong);
-  background: var(--wash-selected);
-  color: var(--text-primary);
+  border-color: transparent;
+  background: transparent;
+  color: var(--m-text, var(--text-primary));
   font-weight: var(--weight-bold);
 }
 
-.command-board-mobile-cards {
+.command-board-mobile-tab-inner {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.command-board-mobile-tab-label {
+  line-height: 1.3;
+}
+
+.command-board-mobile-tab-count {
+  font-size: var(--m-fs-small, var(--t-xs));
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.65;
+  transition: opacity var(--duration-fast) ease;
+}
+
+.command-board-mobile-tab.is-active .command-board-mobile-tab-count {
+  opacity: 0.92;
+  font-weight: var(--weight-bold);
+}
+
+.command-board-mobile-tab-indicator {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--m-text, var(--text-primary));
+  pointer-events: none;
+  will-change: transform, width;
+  transition:
+    transform var(--cb-mobile-tab-ms) var(--cb-mobile-ease),
+    width var(--cb-mobile-tab-ms) var(--cb-mobile-ease);
+}
+
+/* 4열 수평 트랙 — 탭 밑줄과 동일한 시간·곡선으로 목록 전체가 좌우 슬라이드 */
+.command-board-mobile-viewport {
+  position: relative;
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.command-board-mobile-track {
+  display: flex;
+  width: 400%;
+  height: 100%;
+  min-height: 0;
+  will-change: transform;
+  transition: transform var(--cb-mobile-tab-ms) var(--cb-mobile-ease);
+}
+
+.command-board-mobile-cards {
+  flex: 0 0 25%;
+  width: 25%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
-  padding: var(--space-3);
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  padding: 4px 0 calc(24px + var(--m-safe-bottom, 0px));
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 0;
+}
+
+.command-board-mobile-cards::-webkit-scrollbar {
+  display: none;
+}
+
+.command-board-mobile-cards .command-board-col-empty {
+  padding: 36px calc(20px + var(--m-safe-right, 0px)) 24px calc(20px + var(--m-safe-left, 0px));
+  text-align: center;
+  color: var(--m-text-faint, var(--text-tertiary));
+  font-size: var(--m-fs-secondary, var(--t-md));
+}
+
+/* 테두리 카드 대신 배경과 이어지는 심리스 목표 목록 행 (모바일 전용, 데스크톱 비영향) */
+:root .command-board-mobile .command-board-card {
+  position: relative;
+  padding: 15px calc(18px + var(--m-safe-right, 0px)) 14px calc(18px + var(--m-safe-left, 0px));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: background-color var(--duration-fast) ease, opacity var(--duration-fast) ease;
+}
+
+:root .command-board-mobile .command-board-card + .command-board-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: calc(18px + var(--m-safe-right, 0px));
+  left: calc(18px + var(--m-safe-left, 0px));
+  border-top: 1px solid var(--m-hairline, var(--hairline));
+  pointer-events: none;
+}
+
+:root .command-board-mobile .command-board-card:hover:not(.is-dragging),
+:root .command-board-mobile .command-board-card.is-selected {
+  border-color: transparent;
+  background: var(--m-selected, var(--wash-selected));
+}
+
+:root .command-board-mobile .command-board-card:active:not(.is-dragging) {
+  background: var(--m-selected, var(--wash-selected));
+}
+
+:root .command-board-mobile .command-board-card.is-move-pending {
+  border-color: transparent;
+}
+
+:root .command-board-mobile .command-board-card-title {
+  font-size: var(--m-fs-secondary, var(--t-md));
+  font-weight: var(--weight-bold);
+  line-height: 1.4;
+  color: var(--m-text, var(--text-primary));
+}
+
+:root .command-board-mobile .command-board-card.is-done .command-board-card-title {
+  color: var(--m-text-muted, var(--text-secondary));
+}
+
+:root .command-board-mobile .command-board-card-recent {
+  margin-top: 4px;
+  font-size: var(--m-fs-caption, var(--t-sm));
+  color: var(--m-text-muted, var(--text-tertiary));
+}
+
+:root .command-board-mobile .command-board-card-badges {
+  margin-top: 6px;
+  gap: 6px;
+  font-size: var(--m-fs-small, var(--t-xs));
+  color: var(--m-text-muted, var(--text-tertiary));
+}
+
+:root .command-board-mobile .command-board-meta-item {
+  font-variant-numeric: tabular-nums;
+}
+
+:root .command-board-mobile .command-board-card-foot {
+  margin-top: 8px;
+}
+
+:root .command-board-mobile .command-board-card-foot.is-actions-only {
+  display: none;
+}
+
+/* 얇은 진행률 막대 + 부드러운 진행률 갱신 모션 */
+:root .command-board-mobile .command-board-progress {
+  margin-top: 10px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--m-hairline-strong, var(--hairline)) 82%, transparent);
+  overflow: hidden;
+}
+
+:root .command-board-mobile .command-board-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--aurora);
+  will-change: width;
+  transition:
+    width 360ms var(--cb-mobile-ease),
+    background-color 240ms ease;
+}
+
+:root .command-board-mobile .command-board-progress-fill.is-done {
+  background: var(--positive);
+}
+
+/* 가로(landscape) 짧은 뷰포트 대응 — 아바타·탭 높이를 절제해 목록 가시 영역 확보 */
+@media (orientation: landscape) and (max-height: 520px) {
+  .command-board-mobile .command-board-roster {
+    gap: 6px;
+    padding: 4px calc(16px + var(--m-safe-right, 0px)) 4px calc(16px + var(--m-safe-left, 0px));
+  }
+
+  .command-board-mobile .command-board-pill {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-width: auto;
+    max-width: 132px;
+    min-height: 36px;
+    padding: 2px 6px;
+  }
+
+  .command-board-mobile-avatar-ring {
+    width: 30px;
+    height: 30px;
+  }
+
+  .command-board-mobile-avatar-ring > svg,
+  .command-board-mobile-avatar-ring > * {
+    transform: scale(0.84);
+  }
+
+  .command-board-mobile-avatar-ring.is-all > * {
+    transform: none;
+  }
+
+  .command-board-mobile-tab {
+    min-height: 38px;
+  }
+
+  :root .command-board-mobile .command-board-card {
+    padding-top: 12px;
+    padding-bottom: 11px;
+  }
 }
 
 @keyframes command-board-pop-in {
@@ -3593,6 +3898,36 @@
   .command-board-dock-btn {
     transition: opacity var(--duration-fast) ease !important;
   }
+
+  .command-board-mobile-track,
+  .command-board-mobile-tab-indicator,
+  .command-board-mobile .command-board-pill,
+  .command-board-mobile-avatar-ring,
+  :root .command-board-mobile .command-board-progress-fill {
+    transition: none !important;
+  }
+
+  .command-board-mobile .command-board-pill:active,
+  .command-board-mobile[data-filtered="true"] .command-board-pill:not(.is-active),
+  .command-board-mobile .command-board-pill.is-all.is-active .command-board-mobile-avatar-ring.is-all,
+  .command-board-mobile .command-board-pill:not(.is-all).is-active .command-board-mobile-avatar-ring {
+    transform: none !important;
+  }
+}
+
+:root[data-reduce-motion="on"] .command-board-mobile-track,
+:root[data-reduce-motion="on"] .command-board-mobile-tab-indicator,
+:root[data-reduce-motion="on"] .command-board-mobile .command-board-pill,
+:root[data-reduce-motion="on"] .command-board-mobile-avatar-ring,
+:root[data-reduce-motion="on"] .command-board-mobile .command-board-progress-fill {
+  transition: none !important;
+}
+
+:root[data-reduce-motion="on"] .command-board-mobile .command-board-pill:active,
+:root[data-reduce-motion="on"] .command-board-mobile[data-filtered="true"] .command-board-pill:not(.is-active),
+:root[data-reduce-motion="on"] .command-board-mobile .command-board-pill.is-all.is-active .command-board-mobile-avatar-ring.is-all,
+:root[data-reduce-motion="on"] .command-board-mobile .command-board-pill:not(.is-all).is-active .command-board-mobile-avatar-ring {
+  transform: none !important;
 }
 
 @media (forced-colors: active) {
@@ -3621,7 +3956,8 @@
   .command-board-lane-toggle:focus-visible,
   .command-board-modal-btn:focus-visible,
   .command-board-comm-choice:focus-visible,
-  .command-board-pill:focus-visible {
+  .command-board-pill:focus-visible,
+  .command-board-mobile-tab:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
