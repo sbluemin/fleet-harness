@@ -167,6 +167,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   if (computerUseMcp) ctx.host.lifecycle.registerCleanup(() => computerUseMcp.dispose());
   const browserMcp = ctx.host.browserMcp?.connect();
   if (browserMcp) ctx.host.lifecycle.registerCleanup(() => browserMcp.dispose());
+  const recordMcp = browserMcp && ctx.host.recordMcp?.connect(browserMcp, computerUseMcp, (id) => chatRegistry.get(id)?.currentTurnSignal);
+  if (recordMcp) ctx.host.lifecycle.registerCleanup(() => recordMcp.dispose());
   // 세션 레코드 삭제 — 자식 세션은 부모 레코드 안에서 지운다(롤백·정리). 최상위 Objective 은 평소 삭제 경로다.
   const deleteSessionRecord = (id: string): boolean => ctx.host.objectiveRecords.get(id)?.parentObjectiveId ? (ctx.host.objectiveRecords.deleteChild?.(id) ?? false) : ctx.host.objectiveRecords.delete(id);
   /**
@@ -187,7 +189,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     return stored || null;
   };
   const runtime = await createFleetGatewayAgentRuntimeLifecycle({
-    additionalMcpSessions: [ctx.host.admiralMcp.connect(), ...(computerUseMcp ? [computerUseMcp] : []), ...(browserMcp ? [browserMcp] : [])],
+    additionalMcpSessions: [ctx.host.admiralMcp.connect(), ...(computerUseMcp ? [computerUseMcp] : []), ...(browserMcp ? [browserMcp] : []), ...(recordMcp ? [recordMcp] : [])],
     onFailure: ctx.recordFailure,
   });
   const observability = createConsoleObservabilityStore({

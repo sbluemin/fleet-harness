@@ -27,6 +27,8 @@ import type {
 } from "./browser-surface.js";
 export * from "./browser-surface.js";
 export * from "./computer-use-relay.js";
+export * from "./record.js";
+export * from "./browser-record.js";
 
 export const DESKTOP_COMPUTER_CAPTURE_PATH = "/api/v1/desktop/computer-capture";
 export interface DesktopComputerCaptureTarget {

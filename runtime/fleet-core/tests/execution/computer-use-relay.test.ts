@@ -84,6 +84,7 @@ function fakeHelperDesktop(send: (events: DesktopComputerUseEvent[]) => Promise<
   const enqueue = (events: DesktopComputerUseEvent[]) => { queue = queue.then(async () => { await send(events); }); };
   const b64 = (text: string) => Buffer.from(text).toString("base64");
   return (command: DesktopComputerUseCommand) => {
+    if (command.op === "record") return;
     if (command.op === "spawn") { inputs.set(command.process, ""); enqueue([{ op: "spawned", process: command.process }]); return; }
     if (command.op === "kill" || command.op === "ready") { if (command.op === "kill") enqueue([{ op: "exit", process: command.process, code: null }]); return; }
     const id = command.process;
@@ -172,6 +173,53 @@ describe("Computer Use Desktop relay", () => {
     expect(client.live).toBe(false);
     expect(await platform.readPermissions()).toBeNull();
     expect((await desktop.hello(hello("darwin"))).status).toBe(409);
+  });
+
+  it("pins a recording to the caller's selected window, and discards a pending result when access ends", async () => {
+    const relay = createComputerUseRelayHub({ managed: true, expectedPlatform: "darwin" });
+    cleanups.push(() => relay.dispose());
+    const service = new ComputerUseService({ relay, enabled: () => true, platform: createFleetComputerUsePlatform(relay) });
+    cleanups.push(() => service.stop());
+    const console = await startConsole(relay);
+    let handle: (command: DesktopComputerUseCommand) => void = () => undefined;
+    const desktop = await console.open("record", (command) => handle(command));
+    const address = { pid: 5, windowId: 10, processStartedAt: 100 };
+    const fixture = { ...address, title: "Private", app: "Test", bundleId: "org.test", frame: { x: 1, y: 2, w: 80, h: 50 }, onCurrentSpace: true };
+    const windows = [fixture, { ...fixture, windowId: 11 }];
+    const helper = fakeHelperDesktop(desktop.events, (method, params) => {
+      if (method === "windows") return { windows };
+      if (method === "snapshot") return { window: windows.find((w) => w.windowId === params.windowId), elements: [], omitted: 0, complete: true };
+      return helperAnswers(method, params);
+    });
+    const records: Extract<DesktopComputerUseCommand, { op: "record" }>[] = [];
+    const clip = { status: "stopped", webpBase64: "UklGRhIAAABXRUJQ", width: 80, height: 50, frames: 2, durationMs: 200 } as const;
+    handle = (message) => {
+      if (message.op !== "record") return helper(message);
+      records.push(message);
+      const { request, command } = message;
+      if (command.action !== "stop") void desktop.events([{ op: "record", request, reply: { status: command.action === "start" ? "started" : "cancelled" } }]);
+      else if (command.id === "one") void desktop.events([{ op: "record", request, reply: clip }]);
+    };
+    await desktop.hello({ ...hello("darwin"), recording: true });
+    const start = { action: "start", id: "one" } as const;
+    const observe = (window: string) => service.execute("computer_state", { window }, "shared", undefined, { actor: "mine" });
+    await service.execute("computer_apps", {}, "shared", undefined, { actor: "mine" });
+    await expect(service.record("shared", "mine", start)).rejects.toThrow("record_no_target");
+    await observe("w1");
+    await expect(service.record("shared", "other", start)).rejects.toThrow("record_no_target");
+    await expect(service.record("shared", "mine", start)).resolves.toEqual({ status: "started" });
+    await observe("w1");
+    expect(records.map(({ target }) => target)).toEqual([address]);
+    await expect(service.record("shared", "mine", { action: "stop", id: "one" })).resolves.toEqual(clip);
+    await service.record("shared", "mine", { action: "start", id: "switch" });
+    await observe("w2");
+    await vi.waitFor(() => expect(records.at(-1)?.command).toEqual({ action: "cancel", id: "switch" }));
+    await service.record("shared", "mine", { action: "start", id: "two" });
+    const stopped = service.record("shared", "mine", { action: "stop", id: "two" });
+    await vi.waitFor(() => expect(records.at(-1)?.command.action).toBe("stop"));
+    service.release("shared");
+    await expect(stopped).rejects.toThrow("record_cancelled");
+    await vi.waitFor(() => expect(records.at(-1)?.command).toEqual({ action: "cancel", id: "two" }));
   });
 
   it("replaces a live channel with a new one and recovers after reconnecting", async () => {

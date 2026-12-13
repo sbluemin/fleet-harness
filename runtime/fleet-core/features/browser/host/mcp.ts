@@ -160,6 +160,7 @@ export interface BrowserPluginOptions {
 }
 
 export interface BrowserPluginConnection {
+  recordCaller(): (BrowserCaller & { readonly browserId: string }) | null;
   readonly embeddedServer: ClaudeGatewayMcpServer;
   /** `embeddedServer`와 같은 도구·같은 핸들러를 정의 목록으로 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP 로 내줄 때 쓴다. */
   readonly tools: readonly ConsoleMcpTool[];
@@ -170,6 +171,7 @@ export interface BrowserPluginConnection {
 }
 
 export interface BrowserMcpConnection extends AdmiralMcpSession {
+  recordCaller(label: string): (BrowserCaller & { readonly browserId: string }) | null;
   cancelSession(label: string): void;
   dispose(): Promise<void>;
 }
@@ -216,6 +218,11 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
       let closed = false;
       let closing: Promise<void> | null = null;
       const connection: BrowserMcpConnection = {
+        recordCaller: (label) => {
+          if (closed) return null;
+          const { denied, place } = deny(deps, label);
+          return denied ? null : place;
+        },
         getEndpoint: async () => { if (closed) throw new Error("Browser MCP disposed"); return manager.getEndpoint(); },
         issueSessionToken: (request) => { if (closed) throw new Error("Browser MCP disposed"); return manager.issueSessionToken(request); },
         // 이 세션(참가자)의 턴이 끝났다 — 그 참가자의 호출만 끊는다. 같은 브라우저를 쓰는 다른 참가자의 호출은 그대로 간다.
@@ -298,6 +305,8 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
         return { spec, schema, run };
       });
       const connection: BrowserPluginConnection = {
+        recordCaller: () => !closed && options.enabled() && commodore && commodoreScope(options.pluginId, options.scopeId) === commodore && deps.service.availability().available
+          ? { browserId: BROWSER_GLOBAL_ID, participantId, spaceId, ownerId: owner } : null,
         embeddedServer: createEmbeddedMcpServer({ name: FLEET_BROWSER_MCP_SERVER, tools: handlers.map(({ spec, schema, run }) => defineTool(spec.id, spec.description, schema.shape, (args) => run(args))), instructions: BROWSER_MCP_INSTRUCTIONS }),
         tools: handlers.map(({ spec, run }): ConsoleMcpTool => ({ name: spec.id, description: spec.description, inputSchema: spec.parameters as Readonly<Record<string, unknown>>, execute: (args, context) => run(args, context) })),
         toolNames: specs.map((spec) => spec.id),

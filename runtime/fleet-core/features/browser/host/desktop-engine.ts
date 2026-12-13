@@ -95,6 +95,8 @@ export class DesktopEngine implements CdpClient {
   private readonly attachWaiters = new Map<string, { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private readonly listeners = new Set<CdpListener>();
   private readonly subscribers = new Map<string, number>();
+  private readonly recordSubscribers = new Map<string, number>();
+  private hostRecordCapDuringGrace = false;
   private readonly identities = new Map<string, DesktopBrowserHello>();
   private readonly frames = new Map<string, BrowserViewerFrame>();
   private readonly frameWaiters = new Map<string, Set<FrameWaiter>>();
@@ -168,6 +170,12 @@ export class DesktopEngine implements CdpClient {
   /** 호스트 셸이 스냅샷을 구독 중인가 — 그래야 뷰를 띄울 창이 있다. */
   get connected(): boolean { return this.host !== null && ((this.subscribers.get(this.host) ?? 0) > 0 || this.graceTimer !== null); }
 
+  /** 현재 호스트 셸이 `Fleet.browserRecord` 를 지원하는가. 재연결 유예 동안은 직전 호스트의 능력을 유지한다. */
+  get supportsRecord(): boolean {
+    if (this.host === null) return false;
+    return (this.recordSubscribers.get(this.host) ?? 0) > 0 || (this.graceTimer !== null && this.hostRecordCapDuringGrace);
+  }
+
   /** 지금 뷰를 그리는 셸. 서버는 관리 Desktop 하나만 `"manager"` 로 넣는다. */
   get currentHost(): string | null { return this.host; }
 
@@ -190,6 +198,7 @@ export class DesktopEngine implements CdpClient {
     if (this.host !== null && next !== null) return false;
     const previous = this.host;
     if (this.graceTimer) { clearTimeout(this.graceTimer); this.graceTimer = null; }
+    this.hostRecordCapDuringGrace = false;
     this.host = next;
     this.deps.log(`browser view host ${previous ?? "none"} → ${next ?? "none"}`);
     // 옛 호스트의 세션은 끝난다 — 뷰·명령이 없어도 서비스의 엔진 바인딩은 옛 셸을 가리키고 있으므로 닫아 다시 집게 한다.
@@ -200,18 +209,25 @@ export class DesktopEngine implements CdpClient {
   }
 
   /** 셸의 SSE 구독 하나가 열리고 닫힐 때. 호스트의 마지막 구독이 닫히면 유예 뒤 엔진도 닫힌다. */
-  subscriberOpened(owner: string): void {
+  subscriberOpened(owner: string, capabilities?: { readonly record?: boolean }): void {
     this.subscribers.set(owner, (this.subscribers.get(owner) ?? 0) + 1);
+    if (capabilities?.record) this.recordSubscribers.set(owner, (this.recordSubscribers.get(owner) ?? 0) + 1);
     if (owner !== this.host) return;
-    if (this.graceTimer) { clearTimeout(this.graceTimer); this.graceTimer = null; }
+    if (this.graceTimer) { clearTimeout(this.graceTimer); this.graceTimer = null; this.hostRecordCapDuringGrace = false; }
     if (this.closedResolve === null) this.closedPromise = new Promise((resolve) => { this.closedResolve = resolve; });
   }
-  subscriberClosed(owner: string): void {
+  subscriberClosed(owner: string, capabilities?: { readonly record?: boolean }): void {
+    const hadRecord = (this.recordSubscribers.get(owner) ?? 0) > 0;
     const remaining = Math.max(0, (this.subscribers.get(owner) ?? 0) - 1);
     if (remaining === 0) this.subscribers.delete(owner); else this.subscribers.set(owner, remaining);
+    if (capabilities?.record) {
+      const remainingRecord = Math.max(0, (this.recordSubscribers.get(owner) ?? 0) - 1);
+      if (remainingRecord === 0) this.recordSubscribers.delete(owner); else this.recordSubscribers.set(owner, remainingRecord);
+    }
     if (owner !== this.host || remaining > 0 || this.graceTimer) return;
     // 셸의 스트림은 끊기면 1초 뒤 다시 붙는다 — 그 사이를 닫힘으로 읽으면 열린 페이지가 전부 사라진다.
-    this.graceTimer = setTimeout(() => { this.graceTimer = null; if (!this.hasSubscriber(owner) && this.host === owner) void this.close(); }, RECONNECT_GRACE_MS);
+    this.hostRecordCapDuringGrace = hadRecord;
+    this.graceTimer = setTimeout(() => { this.graceTimer = null; this.hostRecordCapDuringGrace = false; if (!this.hasSubscriber(owner) && this.host === owner) void this.close(); }, RECONNECT_GRACE_MS);
   }
 
   snapshot(): DesktopBrowserSnapshot {
@@ -418,6 +434,7 @@ export class DesktopEngine implements CdpClient {
   async close(): Promise<void> {
     if (this.surface) this.closeSurface(this.surface.id);
     if (this.graceTimer) { clearTimeout(this.graceTimer); this.graceTimer = null; }
+    this.hostRecordCapDuringGrace = false;
     for (const viewId of [...this.frameWaiters.keys()]) this.failFrameWaiters(viewId, new ViewerFrameDisconnectedError());
     for (const viewId of [...this.streamListeners.keys()]) this.closeStream(viewId);
     this.frames.clear();

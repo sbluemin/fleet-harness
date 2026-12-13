@@ -83,6 +83,7 @@ import { BrowserService, GLOBAL_BROWSER_OWNER_ID, type BrowserAvailability } fro
 import { COMPUTER_USE_STOP_OPERATOR_PATH, type ComputerUseOperator } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { ComputerUseService } from "../../../features/computer-use/host/computer-use.js";
 import { createComputerUseMcpHost } from "../../../features/computer-use/host/mcp.js";
+import { createRecordMcpHost } from "../../../features/record/host/mcp.js";
 import { createFeedbackStore } from "../../../features/feedback/store.js";
 import { createUseRequestBroker, type ComputerUseLedger } from "../../../features/computer-use/host/use-requests.js";
 import { bindComputerUseApprovals } from "../../../features/computer-use/host/approval.js";
@@ -999,6 +1000,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   featureCleanupCallbacks.add(() => computerUseRelay.dispose());
   const computerUsePlatform = createFleetComputerUsePlatform(computerUseRelay);
   const computerUse = new ComputerUseService({
+    relay: computerUseRelay,
     onCaptureTargets: (targets) => {
       const next = new Map<string, ComputerCaptureEntry>();
       for (const target of targets) {
@@ -1202,6 +1204,20 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     language: () => { const value = consoleSettingsStore.load().general?.language; return value === "en" || value === "ko" ? value : null; },
     commodoreExists: (commodoreId) => !ownership?.isDeleting(commodoreId) && ownership?.entities.dirOf(commodoreId) != null,
   });
+  // WSL에서는 Core가 아니라 실제로 이 Console을 관리하는 Desktop의 플랫폼을 따른다.
+  const recordMcp = desktop?.owner.kind === "desktop" ? createRecordMcpHost({
+    transport: mcpHttp.transport,
+    onFailure: recordFailure,
+    browser: browserService,
+    computerUse,
+    dataDir: durablePaths.dir,
+    evidenceDirectory: (id) => objectives?.evidenceDirectory(id) ?? null,
+    isParticipant: (id) => objectives?.isParticipantSession(id) === true,
+    available: () => {
+      const { connected, platform } = readExecutionHost();
+      return connected && (platform === "darwin" || platform === "win32") && (browserService.canRecord() || computerUseRelay.hello()?.recording === true);
+    },
+  }) : undefined;
   const CONSOLE_REVEAL_EVENT_CHANNEL = "objective:reveal";
   pluginSseChannels.add(CONSOLE_REVEAL_EVENT_CHANNEL);
   // 에이전트가 닫으면 사람 화면에도 되돌리기 배너가 서야 한다 — 저자와 함께.
@@ -2671,7 +2687,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     executionCleanupCallbacks.clear();
     consoleControl.dispose();
     useRequests.dispose();
-    try { await Promise.all([computerUseMcp.dispose(), browserMcp.dispose(), pluginMcp.dispose()]); } finally { await mcpHttp.dispose(); }
+    try { await Promise.all([recordMcp?.dispose(), computerUseMcp.dispose(), browserMcp.dispose(), pluginMcp.dispose()]); } finally { await mcpHttp.dispose(); }
     featureCleanupCallbacks.clear();
     pluginEventListeners.clear();
     currentLock?.release();
@@ -3404,10 +3420,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     computerCaptureTargets.clear();
     watchComputerCapture();
     // 입력 제어는 HTTP·플러그인 정리에 막히기 전에 회수하고 신규 호출도 닫는다.
+    const stoppingRecord = recordMcp?.dispose();
     const stoppingComputerUse = computerUseMcp.dispose();
     const stoppingBrowser = browserMcp.dispose();
     try {
       await Promise.all([
+        stoppingRecord,
         stoppingComputerUse,
         stoppingBrowser,
         closeHttpServer(current),
@@ -3483,7 +3501,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           if (!objectives) throw new Error("objectives_unavailable");
           return objectives.isCommanderSession(sessionId);
         },
-        host: { ...consoleFeaturePorts, computerUseMcp, browserMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
+        host: { ...consoleFeaturePorts, computerUseMcp, browserMcp, recordMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
         dataDir: durablePaths.dir,
         recordFailure,
         agentOptions,
@@ -3666,6 +3684,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agent: {
           baseUrl: () => { const origin = consoleFeaturePorts.server.origin(); return origin ? `${origin}/api/v1/ai-gateway` : null; },
           computerUseMcp,
+          recordMcp,
           browserMcp: { connectPlugin: (options) => browserMcp.connectPlugin({ ...options, pluginId: "commodore" }) },
           spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
           resolveExecutablePath: async () => {

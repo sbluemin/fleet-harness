@@ -297,7 +297,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     tool("evidence_dir", "The objective's shared evidence directory, and the only place result_seal reads from. Its path is returned only through MCP, not to the browser. Theater, scratchpad and Bash temp dirs are not this root.", z.object({}).strict(), (_args, caller) => {
       const objective = participated(caller);
       if (!objective) return refuse("not_participant");
-      return text({ root: store.sharedDir(objective.commodoreId, objective.id), note: "Only files under root can be sealed." });
+      return text({ root: store.sharedDir(objective.commodoreId, objective.id), note: "Only files under root can be sealed. For UI evidence, use one representative image for a static change. For motion, use a short recording when available, not just the end state. Otherwise show distinct states without near-duplicate frames." });
     }),
     tool("seal_evidence_from_path", `Copy a file from this objective's evidence directory into its evidence store. Relative paths resolve under evidence_dir, not the Theater or working directory. Images (PNG, JPEG, WebP, GIF) are limited to ${RESULT_LIMITS.imageBytes / 1024 / 1024} MiB; text (UTF-8 MD, TXT, LOG, JSON) to ${RESULT_LIMITS.textBytes / 1024 / 1024} MiB. Outside paths, links and files changed during reading are refused. The evidenceId is an immutable copy, not an attached result — only the Commander attaches it via mission_complete or result_update. Unattached copies expire after ${RESULT_LIMITS.pendingEvidenceTtlMs / 3_600_000} hours.`, z.object({ path: z.string().min(1).max(RESULT_LIMITS.sourcePath) }).strict(), async ({ path: source }, caller, context) => {
       const objective = participated(caller);

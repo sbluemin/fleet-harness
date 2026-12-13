@@ -1,5 +1,5 @@
 import type * as http from "node:http";
-import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, hasDesktopBrowserCapability, isDesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RECORD_CAPABILITY, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, hasDesktopBrowserCapability, isDesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
 import type { DesktopEngine, DesktopEngineDeps } from "./desktop-engine.js";
 import type { BrowserService } from "./service.js";
 
@@ -107,16 +107,20 @@ export function createBrowserDesktopRouter(deps: BrowserDesktopRouteDeps) {
     if (pathname === DESKTOP_BROWSER_PATH) { writeJson(res, 200, snapshotFor()); return true; }
     res.writeHead(200, withSecurityHeaders({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache" }));
     res.write(":connected\n\n");
-    desktopEngine.subscriberOpened(MANAGER_OWNER);
-    browserService.reconcile();
     const commandDelta = hasDesktopBrowserCapability(
       req.headers[DESKTOP_BROWSER_CAPABILITIES_HEADER],
       DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY,
     );
+    const record = hasDesktopBrowserCapability(
+      req.headers[DESKTOP_BROWSER_CAPABILITIES_HEADER],
+      DESKTOP_BROWSER_RECORD_CAPABILITY,
+    );
+    desktopEngine.subscriberOpened(MANAGER_OWNER, { record });
+    browserService.reconcile();
     desktopBrowserSseSubscribers.set(res, { owner: MANAGER_OWNER, commandDelta });
     res.write(encodeSseData(DESKTOP_BROWSER_EVENT, snapshotFor()));
     const keepalive = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(":keepalive\n\n"); }, 25_000);
-    res.on("close", () => { clearInterval(keepalive); desktopBrowserSseSubscribers.delete(res); desktopEngine.subscriberClosed(MANAGER_OWNER); browserService.reconcile(); });
+    res.on("close", () => { clearInterval(keepalive); desktopBrowserSseSubscribers.delete(res); desktopEngine.subscriberClosed(MANAGER_OWNER, { record }); browserService.reconcile(); });
     return true;
   };
 

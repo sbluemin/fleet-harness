@@ -7,14 +7,21 @@ import {
   DESKTOP_BROWSER_EVENT,
   DESKTOP_BROWSER_EVENTS_PATH,
   DESKTOP_BROWSER_PATH,
+  DESKTOP_BROWSER_RECORD,
+  DESKTOP_BROWSER_RECORD_CAPABILITY,
   DESKTOP_BROWSER_RELAY_PATH,
+  DESKTOP_BROWSER_SHELL_VIEW,
+  commodoreBrowserSpaceId,
   type DesktopBrowserCommandsDelta,
+  type DesktopBrowserRecordParams,
   type DesktopBrowserSnapshot,
+  type DesktopRecordReply,
 } from "@fleet-console/protocol/desktop";
 
 import { encodeSseData, withSecurityHeaders } from "../core/host/transport/http-infra.js";
 import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
 import { createBrowserDesktopRouter, createDesktopBrowserSsePublisher, type DesktopBrowserSseSubscriber } from "../features/browser/host/desktop-routes.js";
+import { BrowserService, GLOBAL_BROWSER_OWNER_ID } from "../features/browser/host/service.js";
 
 /**
  * 네이티브 뷰 엔진의 수명 계약 — 호스트 셸이 붙어 있는 동안 탭 생성이 뷰 생성·부착으로 풀리고, 세션 명령이 스냅샷으로
@@ -335,5 +342,112 @@ describe("desktop native browser engine", () => {
       for (const [res] of subscribers) res.end();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("enforces browser recording capability, tab ownership, user control takeover, tab close, and turn end", async () => {
+    const recordCommands: Array<{ readonly id: number; readonly params: DesktopBrowserRecordParams }> = [];
+    let engine!: DesktopEngine;
+    const validReply: DesktopRecordReply = {
+      status: "stopped",
+      webpBase64: Buffer.from("RIFF0000WEBPVP8Xanimated-webp").toString("base64"),
+      width: 320,
+      height: 200,
+      frames: 4,
+      durationMs: 400,
+    };
+    const handlePublished = (snapshot: DesktopBrowserSnapshot) => {
+      for (const view of snapshot.views) {
+        if (!engine.viewSize(view.id)) {
+          queueMicrotask(() => engine.relay("manager", {
+            attached: [view.id],
+            sizes: [{ viewId: view.id, width: 1280, height: 800, scale: 2 }],
+          }));
+        }
+      }
+      for (const command of snapshot.commands) {
+        if (command.viewId === DESKTOP_BROWSER_SHELL_VIEW && command.method === DESKTOP_BROWSER_RECORD) {
+          if (recordCommands.some((entry) => entry.id === command.id)) continue;
+          const params = command.params as unknown as DesktopBrowserRecordParams;
+          recordCommands.push({ id: command.id, params });
+          const reply: DesktopRecordReply = params.command.action === "start"
+            ? { status: "started" }
+            : params.command.action === "stop"
+              ? validReply
+              : { status: "cancelled" };
+          queueMicrotask(() => engine.relay("manager", { results: [{ id: command.id, result: reply }] }));
+          continue;
+        }
+        queueMicrotask(() => engine.relay("manager", { results: [{ id: command.id, result: {} }] }));
+      }
+    };
+    engine = new DesktopEngine({ publish: handlePublished, log: () => {} });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: engine.connected, reason: engine.connected ? null : "desktop_required", host: "manager" }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+
+    // Without browser-record capability, canRecord is false and start fails closed.
+    engine.setHost("manager");
+    engine.subscriberOpened("manager");
+    expect(service.canRecord()).toBe(false);
+
+    const spaceA = commodoreBrowserSpaceId("cmd-a");
+    const spaceB = commodoreBrowserSpaceId("cmd-b");
+    const callerA = { participantId: "member-a", spaceId: spaceA, ownerId: "obj-a" };
+    const siblingA = { participantId: "member-a2", spaceId: spaceA, ownerId: "obj-a" };
+    const callerB = { participantId: "member-b", spaceId: spaceB, ownerId: "obj-b" };
+
+    const tabA = await service.createTab(GLOBAL_BROWSER_OWNER_ID, null, "agent", { caller: callerA });
+    const tabB = await service.createTab(GLOBAL_BROWSER_OWNER_ID, null, "agent", { caller: callerB });
+    await expect(service.record(callerA, { command: { action: "start", id: "rec-nocap" }, tabId: tabA.id })).rejects.toMatchObject({ code: "record_unavailable" });
+
+    // Upgrade subscriber with browser-record capability.
+    engine.subscriberOpened("manager", { record: true });
+    engine.subscriberClosed("manager");
+    expect(service.canRecord()).toBe(true);
+    expect(DESKTOP_BROWSER_RECORD_CAPABILITY).toBe("browser-record");
+
+    // Foreign space tab is rejected.
+    await expect(service.record(callerA, { command: { action: "start", id: "rec-foreign" }, tabId: tabB.id })).rejects.toMatchObject({ code: "browser_space_read_only" });
+
+    // Start + stop happy path on caller-writable tab; sibling cannot stop/cancel caller's recording.
+    const started = await service.record(callerA, {
+      command: { action: "start", id: "rec-1", region: { x: 10, y: 20, width: 320, height: 200 } },
+      tabId: tabA.id,
+    });
+    expect(started).toEqual({ status: "started", tabId: tabA.id });
+    expect(recordCommands.at(-1)?.params).toEqual({
+      viewId: service.viewIdOfTab(GLOBAL_BROWSER_OWNER_ID, tabA.id),
+      command: { action: "start", id: "rec-1", region: { x: 10, y: 20, width: 320, height: 200 } },
+    });
+    await expect(service.record(siblingA, { command: { action: "stop", id: "rec-1" } })).rejects.toMatchObject({ code: "browser_space_foreign" });
+    await expect(service.record(siblingA, { command: { action: "cancel", id: "rec-1" } })).rejects.toMatchObject({ code: "browser_space_foreign" });
+    const stopped = await service.record(callerA, { command: { action: "stop", id: "rec-1" } });
+    expect(stopped).toEqual({ ...validReply, tabId: tabA.id });
+
+    // User control takeover cancels active recording immediately and rejects subsequent start/stop.
+    await service.record(callerA, { command: { action: "start", id: "rec-take" }, tabId: tabA.id });
+    service.setControl(GLOBAL_BROWSER_OWNER_ID, spaceA, "take");
+    await vi.waitFor(() => expect(recordCommands.some((c) => c.params.command.action === "cancel" && c.params.command.id === "rec-take")).toBe(true));
+    await expect(service.record(callerA, { command: { action: "stop", id: "rec-take" } })).rejects.toMatchObject({ code: "browser_user_in_control" });
+    await expect(service.record(callerA, { command: { action: "start", id: "rec-while-user" }, tabId: tabA.id })).rejects.toMatchObject({ code: "browser_user_in_control" });
+    service.setControl(GLOBAL_BROWSER_OWNER_ID, spaceA, "return");
+
+    // Turn end cancels active recording immediately.
+    await service.record(callerA, { command: { action: "start", id: "rec-turn" }, tabId: tabA.id });
+    service.endParticipant(callerA.participantId, "turn");
+    await vi.waitFor(() => expect(recordCommands.some((c) => c.params.command.action === "cancel" && c.params.command.id === "rec-turn")).toBe(true));
+    await expect(service.record(callerA, { command: { action: "stop", id: "rec-turn" } })).rejects.toMatchObject({ code: "record_not_found" });
+
+    // Closing the recorded tab cancels active recording immediately.
+    await service.record(callerA, { command: { action: "start", id: "rec-close" }, tabId: tabA.id });
+    await service.closeTab(GLOBAL_BROWSER_OWNER_ID, tabA.id);
+    await vi.waitFor(() => expect(recordCommands.some((c) => c.params.command.action === "cancel" && c.params.command.id === "rec-close")).toBe(true));
+    await expect(service.record(callerA, { command: { action: "stop", id: "rec-close" } })).rejects.toMatchObject({ code: "record_not_found" });
+
+    await service.dispose();
   });
 });

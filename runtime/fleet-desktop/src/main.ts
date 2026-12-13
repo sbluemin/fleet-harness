@@ -60,6 +60,7 @@ import { computerUseHelperConfiguration, createComputerUseHost } from "./compute
 import { createBrowserPasswordPageAgent, type PasswordPrompt } from "./browser-password-page.js";
 import { createDesktopBrowserViews, type BrowserSurfaceHost } from "./browser-views.js";
 import { createManagedBrowserHost } from "./browser-host.js";
+import { createRecorder } from "./recorder.js";
 import { createBrowserRemoteShell } from "./browser-remote-shell.js";
 import { browserJsonHeaders, managedBrowserHeaders, shellPublishHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
 import { chromeImportSources, readChromeCookies, toElectronCookie } from "./chrome-cookies.js";
@@ -673,6 +674,7 @@ async function boot(): Promise<void> {
     ...(browserPlatform ? { platform: browserPlatform } : {}),
     accessPath: connection.accessPath,
     captureViewerFrame,
+    createRecorder,
     fetch: consoleFetch,
     log: (message) => logger.info(message),
     // 영속·임시 세션을 가리지 않고 모든 뷰에 붙는다 — 스페이스 공유 금고 하나로 자동완성·저장 판정을 한다.

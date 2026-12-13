@@ -1,0 +1,144 @@
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import {
+  DESKTOP_RECORD_MAX_BYTES, DESKTOP_RECORD_MAX_MS, isDesktopRecordReply,
+  type DesktopRecordCommand, type DesktopRecordReply,
+} from "@fleet-console/protocol/desktop";
+import type { BrowserCaller, BrowserService } from "../../browser/host/service.js";
+import type { ComputerUseService } from "../../computer-use/host/computer-use.js";
+
+export interface RecordToolDeps {
+  readonly browser: Pick<BrowserService, "record">;
+  readonly computerUse: Pick<ComputerUseService, "record">;
+  readonly evidenceDirectory: (sessionId: string) => string | null;
+  readonly dataDir: string;
+}
+export interface RecordToolCtx {
+  readonly objectiveId: string | null;
+  readonly browser: BrowserCaller & { readonly browserId: string };
+  readonly computer: () => { readonly owner: string; readonly actor: string } | null;
+  readonly session: AbortSignal;
+  readonly lifetime: AbortSignal;
+  readonly signal: AbortSignal;
+}
+
+const start = z.object({
+  target: z.enum(["browser", "computer"]).describe("Fleet Browser tab or the current authorized Computer Use window."),
+  tabId: z.string().min(1).max(256).optional().describe("Browser only. Defaults to your current tab."),
+  region: z.object({
+    x: z.number().int().min(0).max(65535), y: z.number().int().min(0).max(65535),
+    width: z.number().int().min(1).max(65535), height: z.number().int().min(1).max(65535),
+  }).strict().optional().describe("Crop within the target, from top left (viewport CSS pixels for browser, capture pixels for computer)."),
+}).strict();
+
+type Send = (command: DesktopRecordCommand, signal?: AbortSignal) => Promise<DesktopRecordReply>;
+function resolveTarget(deps: RecordToolDeps, ctx: RecordToolCtx, args: z.infer<typeof start>): Send {
+  if (args.target === "browser") return (command, signal) => deps.browser.record(ctx.browser, { command, tabId: args.tabId }, signal);
+  if (args.tabId !== undefined) throw new Error("record_unexpected_tab");
+  const identity = ctx.computer();
+  if (!identity) throw new Error("record_computer_access_required");
+  return async (command, signal) => {
+    const allowed = () => {
+      const now = ctx.computer();
+      return now?.owner === identity.owner && now.actor === identity.actor;
+    };
+    if (command.action !== "cancel" && !allowed()) throw new Error("record_computer_access_required");
+    const result = await deps.computerUse.record(identity.owner, identity.actor, command, signal);
+    if (command.action !== "cancel" && !allowed()) throw new Error("record_computer_access_required");
+    return result;
+  };
+}
+
+function save(deps: RecordToolDeps, ctx: RecordToolCtx, result: DesktopRecordReply): Record<string, unknown> {
+  if (!isDesktopRecordReply(result) || result.status !== "stopped") throw new Error("record_invalid_result");
+  const { webpBase64, width, height, frames, durationMs } = result;
+  const data = Buffer.from(webpBase64, "base64");
+  if (data.length > DESKTOP_RECORD_MAX_BYTES || data.length < 30 || data.toString("latin1", 0, 4) !== "RIFF"
+    || data.readUInt32LE(4) + 8 !== data.length || data.toString("latin1", 8, 12) !== "WEBP") throw new Error("record_invalid_result");
+  const name = `clip-${randomUUID()}.webp`;
+  // An objective owns its unsealed file. A standalone Commodore has no evidence store.
+  try {
+    const root = ctx.objectiveId === null ? mkdtempSync(path.join(realpathSync(deps.dataDir), "clip-")) : deps.evidenceDirectory(ctx.objectiveId);
+    if (!root) throw new Error("record_no_directory");
+    if (ctx.objectiveId === null) ctx.session.addEventListener("abort", () => {
+      try { rmSync(root, { recursive: true, force: true }); } catch { /* best effort on shutdown */ }
+    }, { once: true });
+    const file = path.join(root, name);
+    writeFileSync(file, data, { flag: "wx", mode: 0o600 });
+    return {
+      path: file, bytes: data.length, width, height, frames, durationMs,
+      ...(frames === 1 ? { warning: "No motion captured. Check the target and timing." } : {}),
+      ...(ctx.objectiveId === null ? { temporary: "Available until this session ends." } : { evidencePath: name, sealed: false }),
+    };
+  } catch { throw new Error("record_save_failed"); }
+}
+
+export function createRecordToolSpecs(deps: RecordToolDeps) {
+  // Neither the target nor the opaque Desktop id can be supplied to stop by another caller.
+  const sessions = new WeakMap<AbortSignal, { stop: (signal: AbortSignal) => Promise<DesktopRecordReply>; cancel: () => Promise<void> }>();
+  async function begin(input: unknown, ctx: RecordToolCtx): Promise<Record<string, unknown>> {
+    const args = start.parse(input);
+    const send = resolveTarget(deps, ctx, args);
+    const { session, lifetime, signal } = ctx;
+    if (sessions.has(session)) throw new Error("record_already_started");
+    const id = randomUUID();
+    const ended = AbortSignal.any([session, lifetime]);
+    const clear = () => {
+      ended.removeEventListener("abort", abort);
+      if (sessions.get(session) === job) sessions.delete(session);
+    };
+    const abort = () => { void job.cancel().catch(() => {}); };
+    let ready = false;
+    const job = {
+      async cancel() {
+        clear();
+        await send({ action: "cancel", id });
+      },
+      async stop(call: AbortSignal) {
+        if (!ready) throw new Error("record_not_ready");
+        ready = false;
+        try {
+          const result = await send({ action: "stop", id }, call);
+          if (call.aborted || ended.aborted || sessions.get(session) !== job) throw new Error("record_cancelled");
+          clear();
+          return result;
+        } catch (error) { abort(); throw error; }
+      },
+    };
+    if (ended.aborted || signal.aborted) throw new Error("record_cancelled");
+    sessions.set(session, job);
+    ended.addEventListener("abort", abort, { once: true });
+    try {
+      const result = await send({ action: "start", id, region: args.region }, signal);
+      if (result.status !== "started" || ended.aborted || signal.aborted || sessions.get(session) !== job) throw new Error("record_cancelled");
+      ready = true;
+      return { status: "started", maxDurationMs: DESKTOP_RECORD_MAX_MS, next: "Perform the interaction now, then call stop." };
+    } catch (error) { abort(); throw error; }
+  }
+  return [
+    {
+      id: "start", parameters: start, execute: begin,
+      description: `Record a short UI interaction on Fleet Desktop. Start just before acting, use the usual Browser or Computer Use tools, then stop to save a WebP. Captures up to ${DESKTOP_RECORD_MAX_MS / 1000} seconds of one permitted target, without audio. Avoid sensitive content.`,
+    },
+    {
+      id: "stop", parameters: z.object({}).strict(),
+      description: "Finish this session's recording and return the WebP file, even after automatic stop. In an objective, pass evidencePath to result_seal to keep it as evidence.",
+      async execute(_input: unknown, ctx: RecordToolCtx): Promise<Record<string, unknown>> {
+        const job = sessions.get(ctx.session);
+        if (!job) throw new Error("record_not_started");
+        const result = await job.stop(ctx.signal);
+        if (ctx.session.aborted || ctx.lifetime.aborted || ctx.signal.aborted) throw new Error("record_cancelled");
+        return save(deps, ctx, result);
+      },
+    },
+    {
+      id: "cancel", parameters: z.object({}).strict(), description: "Discard this session's recording without saving it.",
+      async execute(_input: unknown, ctx: RecordToolCtx): Promise<Record<string, unknown>> {
+        await sessions.get(ctx.session)?.cancel();
+        return { status: "cancelled" };
+      },
+    },
+  ] as const;
+}

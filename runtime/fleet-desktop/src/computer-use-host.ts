@@ -9,12 +9,13 @@ import {
   DESKTOP_COMPUTER_USE_MAX_PROCESSES, DESKTOP_COMPUTER_USE_RELAY_MAX_BYTES, DESKTOP_COMPUTER_USE_RELAY_PATH,
   DESKTOP_COMPUTER_USE_RELAY_VERSION, isDesktopComputerUseCommand,
   type DesktopComputerUseCommand, type DesktopComputerUseEvent, type DesktopComputerUseHello, type DesktopComputerUseMode,
-  type DesktopComputerUseRelayBody,
+  type DesktopComputerUseRelayBody, type DesktopComputerRecordTarget,
 } from "@fleet-console/protocol/desktop";
 import { browserJsonHeaders, managedBrowserHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
 import { isLoopbackConsoleOrigin } from "./console-links.js";
 import { consumeDesktopSse, parseDesktopSseFrame } from "./desktop-event-stream.js";
 import { sanitizeComputerUseHelperEnvironment } from "./environment.js";
+import { createRecorder } from "./recorder.js";
 
 const MODE_ARGS: Record<DesktopComputerUseMode, readonly string[]> = {
   session: [], platform: ["--platform"], "paste-lease": ["--paste-lease"],
@@ -147,6 +148,52 @@ function forceKill(child: HelperChild): void {
   try { child.kill("SIGKILL"); } catch { /* Already gone. */ }
 }
 
+/** One dedicated native pipe for the clip. The input helper stays free to operate the same window. */
+function windowFrames(child: HelperChild, { pid, windowId, processStartedAt }: DesktopComputerRecordTarget) {
+  const body = Buffer.from(JSON.stringify({ version: 1, method: "recordWindow", params: { pid, windowId, processStartedAt } }));
+  const request = Buffer.concat([Buffer.from(String(body.length).padStart(8, "0")), body]);
+  let closed = false;
+  let pending: { resolve: (frame: Buffer) => void; reject: (error: Error) => void; timer: NodeJS.Timeout } | undefined;
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(pending?.timer);
+    pending?.reject(new Error("record_capture_failed"));
+    pending = undefined;
+    chunks.length = 0;
+    forceKill(child);
+  };
+  child.once("close", close);
+  child.once("error", close);
+  child.stdin.on("error", close);
+  child.stdout.on("error", close);
+  child.stdout.on("data", (chunk: Buffer) => {
+    bytes += chunk.length;
+    if (!pending || bytes > DESKTOP_COMPUTER_USE_RELAY_MAX_BYTES) return close();
+    chunks.push(chunk);
+    const end = chunk.indexOf(10);
+    if (end === -1) return;
+    if (end !== chunk.length - 1) return close();
+    try {
+      const reply = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
+      if (reply?.version !== 1 || reply.ok !== true || reply.result?.mime !== "image/png" || typeof reply.result.data !== "string") return close();
+      const image = Buffer.from(reply.result.data, "base64");
+      chunks.length = bytes = 0;
+      clearTimeout(pending.timer);
+      pending.resolve(image);
+      pending = undefined;
+    } catch { close(); }
+  });
+  const capture = () => new Promise<Buffer>((resolve, reject) => {
+    if (closed || pending) throw new Error("record_capture_failed");
+    pending = { resolve, reject, timer: setTimeout(close, 5_000) };
+    child.stdin.write(request);
+  });
+  return { capture, close };
+}
+
 interface RunningHelper {
   readonly child: HelperChild;
   readonly mode: DesktopComputerUseMode;
@@ -165,6 +212,10 @@ async function runChannel(
   const fetchFor = options.fetch ?? globalThis.fetch;
   const spawnHelper: SpawnHelper = options.spawn ?? ((file, args, spawnOptions) => spawn(file, args, { ...spawnOptions, windowsHide: true }));
   const children = new Map<string, RunningHelper>();
+  const canRecord = (options.platform === "darwin" || options.platform === "win32") && options.helper.platformVersion === 1 && !!options.helper.executable;
+  const recorder = createRecorder();
+  let frames: ReturnType<typeof windowFrames> | undefined;
+  const atCapacity = () => children.size + Number(!!frames) >= DESKTOP_COMPUTER_USE_MAX_PROCESSES;
   const beforeHello: Exclude<DesktopComputerUseCommand, { op: "ready" }>[] = [];
   let beforeHelloChars = 0;
   const outgoing: { json: string; sent?: () => void }[] = [];
@@ -185,6 +236,8 @@ async function runChannel(
     clearTimeout(watchdog);
     beforeHello.length = 0;
     outgoing.length = 0;
+    recorder.dispose();
+    frames?.close();
     for (const { child, mode } of children.values()) {
       if (mode === "paste-lease") releasePasteLease(child);
       else forceKill(child);
@@ -241,7 +294,7 @@ async function runChannel(
 
   const startHelper = (id: string, mode: DesktopComputerUseMode) => {
     if (children.has(id)) return;
-    if (children.size >= DESKTOP_COMPUTER_USE_MAX_PROCESSES) return enqueue({ op: "error", process: id, reason: "too_many_processes" });
+    if (atCapacity()) return enqueue({ op: "error", process: id, reason: "too_many_processes" });
     if (!options.helper.executable) return enqueue({ op: "error", process: id, reason: "helper_missing" });
     let child: HelperChild;
     try {
@@ -279,7 +332,26 @@ async function runChannel(
     child.once("close", (code) => finish({ op: "exit", process: id, code }));
   };
 
+  const record = async ({ command, request, target }: Extract<DesktopComputerUseCommand, { op: "record" }>) => {
+    try {
+      if (!canRecord) throw new Error("record_unavailable");
+      // The recorder admits a single active job. Spawn lazily, only after admission.
+      const reply = await recorder.run(command, async () => {
+        if (signal.aborted || !target || !options.helper.executable) throw new Error("record_no_target");
+        if (!frames) {
+          if (atCapacity()) throw new Error("record_busy");
+          const child = spawnHelper(options.helper.executable, MODE_ARGS.platform, { env: options.helper.env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+          frames = windowFrames(child, target);
+        }
+        return frames.capture();
+      }, () => { frames?.close(); frames = undefined; });
+      enqueue({ op: "record", request, reply });
+    } catch (error) {
+      enqueue({ op: "record", request, error: error instanceof Error && /^record_[a-z_]{1,80}$/u.test(error.message) ? error.message : "record_capture_failed" });
+    }
+  };
   const handleCommand = (command: Exclude<DesktopComputerUseCommand, { op: "ready" }>) => {
+    if (command.op === "record") return void record(command);
     if (command.op === "spawn") return startHelper(command.process, command.mode);
     const running = children.get(command.process);
     if (!running) return;
@@ -299,6 +371,7 @@ async function runChannel(
       ready = true;
       void flush({
         relayVersion: DESKTOP_COMPUTER_USE_RELAY_VERSION, platform: options.platform, osRelease: release(),
+        ...(canRecord ? { recording: true } : {}),
         hostLabel: options.hostLabel() || null, accessPath: connection.accessPath,
         helper: { available: options.helper.executable !== undefined, platformVersion: options.helper.platformVersion },
       });

@@ -15,6 +15,7 @@ import type { RouteHandler, UpgradeHandler } from "@fleet-console/infra/http/rou
 
 export type ConsoleRuntimeHost = { readonly mcpTransport?: McpTransport; readonly events: EventPort; readonly server: ServerOriginPort; readonly http: HttpPort; readonly security: HttpSecurityPort; readonly lifecycle: CleanupPort; readonly experiments?: ExperimentsHost; } & {
   readonly admiralMcp: Pick<AdmiralMcpHost, "connect">;
+  readonly recordMcp?: Pick<import("../../record/host/mcp.js").RecordMcpHost, "connect">;
   readonly computerUseMcp?: { connect(): import("../../computer-use/host/mcp.js").ComputerUseMcpConnection; revokeObjective(objectiveId: string): void; endParticipant(objectiveId: string): void };
   readonly browserMcp?: {
     connect(): import("../../browser/host/mcp.js").BrowserMcpConnection;
