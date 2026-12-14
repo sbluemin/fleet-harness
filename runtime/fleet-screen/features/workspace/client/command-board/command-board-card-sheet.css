@@ -37,14 +37,15 @@
   from { transform: translateX(18px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
 }
+/* 일회성 등장·닫힘 모션은 포커스·탭 전환마다 바뀌는 data-state-motion 대신 동작 줄이기 설정(data-reduce-motion)만 따른다. */
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .command-board-mobile-sheet .command-board-sheet-panel {
+  :root:not([data-reduce-motion="on"]) .command-board-mobile-sheet .command-board-sheet-panel {
     animation: cb-sheet-mobile-in var(--duration-base) var(--ease-spring);
   }
-  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .command-board-mobile-sheet.is-closing .command-board-sheet-panel {
+  :root:not([data-reduce-motion="on"]) .command-board-mobile-sheet.is-closing .command-board-sheet-panel {
     animation: cb-sheet-mobile-out var(--duration-fast) var(--ease-glide) both;
   }
-  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .command-board-sheet {
+  :root:not([data-reduce-motion="on"]) .command-board-sheet {
     animation: cb-detail-switch 260ms cubic-bezier(.22, 1, .36, 1);
   }
 }

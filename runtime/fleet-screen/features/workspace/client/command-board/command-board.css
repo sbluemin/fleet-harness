@@ -50,14 +50,15 @@
   from { transform: translateX(0); }
   to { transform: translateX(12px); opacity: 0; }
 }
+/* 일회성 도크 진입·닫힘 모션은 포커스·탭 전환마다 바뀌는 data-state-motion 대신 동작 줄이기 설정(data-reduce-motion)만 따른다. */
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .command-board-detail-dock {
+  :root:not([data-reduce-motion="on"]) .command-board-detail-dock {
     animation: board-dock-enter 320ms cubic-bezier(.22, 1, .36, 1);
   }
-  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .command-board-detail-dock.is-closing {
+  :root:not([data-reduce-motion="on"]) .command-board-detail-dock.is-closing {
     animation: board-dock-collapse 220ms var(--ease-glide) both;
   }
-  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .command-board-detail-dock.is-closing .command-board-dock-track {
+  :root:not([data-reduce-motion="on"]) .command-board-detail-dock.is-closing .command-board-dock-track {
     animation: board-dock-exit 220ms var(--ease-glide) both;
   }
 }
