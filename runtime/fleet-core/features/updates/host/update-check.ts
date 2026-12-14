@@ -1,22 +1,13 @@
-import { hasDesktopGithubReleaseConsoleSource } from "@fleet-console/protocol/desktop";
+import type { ConsoleUpdateStatus } from "@fleet-console/protocol/features/updates/shared/contract";
+export type { ConsoleUpdateStatus } from "@fleet-console/protocol/features/updates/shared/contract";
 import type { ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 import { fetchConsoleRelease, isVersionGreater, type ConsoleReleaseLookup } from "@fleet-console/updates";
 
 import { readFleetConsoleRelease, type FleetConsoleRelease } from "../../../core/host/bootstrap/release.js";
-import { isManagedRuntimePackageRoot } from "./update-apply.js";
-
-export interface ConsoleUpdateStatus {
-  readonly updateAvailable: boolean;
-  readonly latestVersion?: string;
-  /**
-   * The update exists but this Desktop shell can only install from npm, so Console must not install it
-   * in place. The shell update carries it instead; this is a standing rule, not a one-release bridge.
-   */
-  readonly shellUpdateRequired?: true;
-}
 
 export interface ConsoleUpdateCheckService {
   getStatus(): ConsoleUpdateStatus;
+  unavailable?(): boolean;
   refresh(options?: ConsoleUpdateRefreshOptions): Promise<ConsoleUpdateStatus>;
   /** 지금 Release를 다시 묻는다. refresh와 달리 조회 실패를 "업데이트 없음"으로 뭉개지 않고 거부한다. */
   check?(): Promise<ConsoleUpdateStatus>;
@@ -31,7 +22,6 @@ export interface ConsoleUpdateCheckDeps {
   readonly readRelease?: () => FleetConsoleRelease;
   readonly fetchRelease?: () => Promise<ConsoleReleaseLookup>;
   readonly env?: NodeJS.ProcessEnv;
-  readonly isManagedRuntime?: (packageRoot: string) => boolean;
   /**
    * Hears why a lookup failed. Callers show every failure as "could not check", so this is where
    * a missing manifest, a bad release tag, and a network failure stay distinguishable. It fires when
@@ -73,7 +63,6 @@ export function createConsoleUpdateCheckService(deps: ConsoleUpdateCheckDeps = {
   const readRelease = deps.readRelease ?? readFleetConsoleRelease;
   const env = deps.env ?? process.env;
   const fetchRelease = deps.fetchRelease ?? (() => fetchConsoleRelease({ env }));
-  const isManagedRuntime = deps.isManagedRuntime ?? isManagedRuntimePackageRoot;
   const isGreater = deps.isGreater ?? isVersionGreater;
   const now = deps.now ?? Date.now;
   const ttlMs = deps.ttlMs ?? UPDATE_CHECK_TTL_MS;
@@ -102,10 +91,12 @@ export function createConsoleUpdateCheckService(deps: ConsoleUpdateCheckDeps = {
     if (inFlight) return inFlight;
     inFlight = resolveUpdateStatus()
       .then(({ status, manifest }) => {
+        const recovered = lastFailureMessage !== null;
+        const previous = cached?.manifest?.tarball;
         lastFailureMessage = null;
         const previousStatus = cached?.status ?? NO_UPDATE_STATUS;
         cached = { status, manifest, checkedAt: now(), ttlMs };
-        notifyIfChanged(previousStatus, status);
+        notifyIfChanged(previousStatus, status, recovered || previous?.sha256 !== manifest?.tarball.sha256 || previous?.size !== manifest?.tarball.size);
         return status;
       })
       .catch((error: unknown) => {
@@ -114,7 +105,9 @@ export function createConsoleUpdateCheckService(deps: ConsoleUpdateCheckDeps = {
         cached = { status: cached?.status ?? NO_UPDATE_STATUS, manifest: cached?.manifest ?? null, checkedAt: now(), ttlMs: errorTtlMs };
         const failure = error instanceof Error ? error : new Error(String(error));
         if (failure.message !== lastFailureMessage) {
+          const firstFailure = lastFailureMessage === null;
           lastFailureMessage = failure.message;
+          if (firstFailure) notifyIfChanged(cached.status, cached.status, true);
           try {
             deps.onLookupFailure?.(failure);
           } catch {
@@ -155,11 +148,8 @@ export function createConsoleUpdateCheckService(deps: ConsoleUpdateCheckDeps = {
     if (!isGreater(manifest.version, release.version)) {
       return { status: NO_UPDATE_STATUS, manifest: null };
     }
-    // An old Desktop shell reinstalls its managed runtime from npm, so an in-place Release install
-    // there would be undone or fight the shell. It needs the shell update first.
-    const shellUpdateRequired = isManagedRuntime(release.packageRoot) && !hasDesktopGithubReleaseConsoleSource(env);
     return {
-      status: { updateAvailable: true, latestVersion: manifest.version, ...(shellUpdateRequired ? { shellUpdateRequired: true as const } : {}) },
+      status: { updateAvailable: true, latestVersion: manifest.version },
       manifest,
     };
   };
@@ -183,11 +173,10 @@ export function createConsoleUpdateCheckService(deps: ConsoleUpdateCheckDeps = {
     return () => changeListeners.delete(listener);
   };
 
-  function notifyIfChanged(previous: ConsoleUpdateStatus, next: ConsoleUpdateStatus): void {
+  function notifyIfChanged(previous: ConsoleUpdateStatus, next: ConsoleUpdateStatus, changed: boolean): void {
     const updateBecameAvailable = !previous.updateAvailable && next.updateAvailable;
     const latestVersionChanged = previous.latestVersion !== next.latestVersion;
-    const shellGateChanged = previous.shellUpdateRequired !== next.shellUpdateRequired;
-    if (!updateBecameAvailable && !latestVersionChanged && !shellGateChanged) return;
+    if (!changed && !updateBecameAvailable && !latestVersionChanged) return;
     for (const listener of changeListeners) {
       try {
         listener(next);
@@ -197,5 +186,5 @@ export function createConsoleUpdateCheckService(deps: ConsoleUpdateCheckDeps = {
     }
   }
 
-  return { getStatus, refresh, check, latestRelease, start, stop, onChange };
+  return { getStatus, unavailable: () => lastFailureMessage !== null, refresh, check, latestRelease, start, stop, onChange };
 }

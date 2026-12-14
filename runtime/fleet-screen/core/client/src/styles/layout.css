@@ -164,8 +164,6 @@
   );
 }
 
-/* 카드는 두지 않는다 — 스크림 위의 한 줄과 칸 넷이 전부다. 재료는 Desktop 업데이트 말풍선과
-   같다: mono 글씨, 2px 막대, warn-ink 한 색. 가리는 화면이지 알리는 화면이 아니므로 더 말하지 않는다. */
 .update-curtain-plate {
   display: flex;
   flex-direction: column;
@@ -175,54 +173,12 @@
   animation: update-curtain-rise var(--duration-base) var(--ease-spring) both;
 }
 
-.update-curtain-now {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
 .update-curtain-step {
   flex: 1;
   min-width: 0;
   color: var(--text-primary);
   font-size: var(--t-sm);
   font-weight: var(--weight-bold);
-}
-
-.update-curtain-count {
-  flex: none;
-  color: var(--text-tertiary);
-  font-size: var(--t-2xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.update-curtain-track {
-  display: flex;
-  gap: 3px;
-  height: 2px;
-  margin-top: 2px;
-}
-
-.update-curtain-track > i {
-  position: relative;
-  flex: 1;
-  border-radius: var(--radius-pill);
-  background: var(--surface-rim);
-  overflow: hidden;
-}
-
-.update-curtain-track > i.is-done { background: var(--warn-ink); }
-/* 흐름이 칸 끝에 닿아 있는 순간에도 지금 칸이 남은 칸과 구별되도록 옅게 칠해 둔다. */
-.update-curtain-track > i.is-now { background: color-mix(in oklab, var(--warn-ink) 35%, var(--surface-rim)); }
-
-/* 지금 칸만 흐른다. 서버가 닿지 않는 동안에도 화면이 멈춘 것이 아니라는 유일한 증거다. */
-.update-curtain-track > i.is-now::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, var(--warn-ink), transparent);
-  transform: translateX(-100%);
-  animation: update-curtain-sweep 1.6s ease-in-out infinite; animation-name: var(--state-motion, update-curtain-sweep);
 }
 
 .update-curtain-sub {
@@ -239,173 +195,20 @@
   to { opacity: 1; transform: none; }
 }
 
-@keyframes update-curtain-sweep {
-  to { transform: translateX(100%); }
-}
-
-/* 업데이트 실패 알림. 링크 배너와 같은 자리에 서되 색 띠를 두르지 않는다 — 신호는 점 하나가 맡고,
-   문장의 색은 제목 한 줄만 싣는다. 끝난 일을 알리는 자리이지 경보가 아니다. 성공과 수락 전 대기는 이 줄을 쓰지 않는다. */
-.update-outcome {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: none;
-  min-height: 30px;
-  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--surface-rim);
-  background: var(--surface-panel-raised);
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  animation: update-outcome-drop var(--duration-base) var(--ease-spring) both;
-}
-
-.update-outcome-signal {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: var(--coral);
-}
-
-/* 실패는 줄을 늘린다 — 제목, 계약이 말하는 무슨 일이 있었나·옛 Console의 결말, 지금 버전. 색은 제목 한 줄만 싣는다. */
-.update-outcome--failed { align-items: flex-start; padding-top: var(--space-2); padding-bottom: var(--space-2); }
-.update-outcome--failed .update-outcome-signal { margin-top: 6px; }
-.update-outcome-headline { color: var(--coral-ink); font-weight: var(--weight-bold); }
-.update-outcome-facts { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); margin-top: 2px; color: var(--text-tertiary); }
-
-/* 계약의 공유 문구(영어)는 화면의 말과 구별되도록 터미널 글꼴로, 본문 그대로 보인다. */
-.update-outcome-contract,
-.update-recovery-contract {
-  margin: 2px 0 0;
-  color: var(--text-secondary);
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-
-.update-outcome-text {
-  flex: 1;
-  min-width: 0;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
-
-.update-outcome-dismiss {
-  flex: none;
-  padding: 0 4px;
+.update-recovery-actions { display: flex; justify-content: flex-end; }
+.update-recovery-leave {
+  padding: var(--space-2);
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-primary);
   font-size: var(--t-sm);
-  line-height: 1.4;
   cursor: pointer;
 }
-
-.update-outcome-dismiss:hover { color: var(--text-primary); }
-
-/* 창 오른쪽 위 네이티브 캡션 버튼 예약 폭(`titleBar.cutouts.trailing`).
-   플릿 브라우저 칸이 붙어 있으면 `.console-area`에서 `--titlebar-trailing-width: 0px`로 덮어 자동으로 접힌다. */
-html[data-titlebar-trailing="true"] .update-outcome {
-  padding-right: calc(var(--space-2) + var(--titlebar-trailing-width, 0px));
-}
-
-.update-outcome-dismiss:focus-visible {
-  color: var(--text-primary);
-  box-shadow: var(--focus-face);
-}
-
-/* 계약의 복귀 시한을 넘긴 침묵: 판정이 아니라 대기의 연장이므로 신호는 warn 한 색이다. 커튼은 그대로 두고,
-   판 아래에 사람이 직접 할 수 있는 일(시작 명령)과 그 공유 설명을 덧댄다. */
-.update-curtain-plate.is-silent { width: min(460px, 100%); }
-
-.update-recovery {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--surface-rim);
-  text-align: left;
-}
-
-.update-recovery-title {
-  color: var(--warn-ink);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-bold);
-}
-
-.update-recovery-command {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-xs);
-  background: var(--surface-panel);
-}
-
-.update-recovery-command > code {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-primary);
-  font-family: var(--font-code);
-  font-size: var(--t-xs);
-  user-select: all;
-}
-
-.update-recovery-command > button,
-.update-recovery-leave {
-  flex: none;
-  padding: 2px var(--space-2);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  cursor: pointer;
-}
-
-.update-recovery-command > button:hover,
-.update-recovery-leave:hover { color: var(--text-primary); border-color: var(--brass); }
-
-.update-recovery-command > button:focus-visible,
-.update-recovery-leave:focus-visible {
-  color: var(--text-primary);
-  box-shadow: var(--focus-face);
-}
-
-.update-recovery-details { color: var(--text-tertiary); font-size: var(--t-2xs); }
-.update-recovery-details > summary { cursor: pointer; width: fit-content; }
-.update-recovery-details > summary:focus-visible { box-shadow: var(--focus-face); }
-
-/* 계약의 공유 문구는 터미널이 출력하는 것과 같은 글이다 — 같은 글꼴로, 줄바꿈 그대로 보인다. */
-.update-recovery-details > pre {
-  margin: var(--space-1) 0 0;
-  max-height: 180px;
-  overflow: auto;
-  color: var(--text-secondary);
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.update-recovery-actions { display: flex; justify-content: flex-end; }
-
-@keyframes update-outcome-drop {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: none; }
-}
-
+.update-recovery-leave:hover { background: var(--wash-hover); }
+.update-recovery-leave:focus-visible { box-shadow: var(--focus-face); }
 @media (prefers-reduced-motion: reduce) {
-  .update-curtain-plate,
-  .update-outcome { animation: none; }
-  .update-curtain-track > i.is-now::after { animation: none; display: none; }
+  .update-curtain-plate { animation: none; }
 }
 
 .console-body {

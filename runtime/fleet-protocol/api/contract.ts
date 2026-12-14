@@ -4,10 +4,12 @@
 /**
  * Version 2.0 requires the chat-only WebSocket.
  * Version 2.1 adds the unified console events WebSocket (`/api/v1/events/ticket`, `/api/v1/events/ws`).
+ * Version 2.2 adds target-owned updates (`console-update-v1`).
  * Discovery stays at the same URL across majors.
  */
 export const API_CONTRACT_MAJOR = 2;
-export const API_CONTRACT_MINOR = 1;
+export const API_CONTRACT_MINOR = 2;
+export const CONSOLE_UPDATE_CAPABILITY = "console-update-v1" as const;
 
 /** Path of the endpoint that answers `ApiContractInfo`. */
 export const API_CONTRACT_PATH = "/api/v1/contract";

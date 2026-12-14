@@ -1,5 +1,9 @@
 import { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
+import { UPDATE_MANAGER_ENV, UPDATE_MANAGER_LEASE_HEADER, UPDATE_MANAGER_PATH, type UpdateManagerLease } from "@fleet-console/protocol/features/updates/shared/manager";
+import { parseConsoleUpdateApplyResponse, parseConsoleUpdateProgress, type ConsoleUpdatePolicy } from "@fleet-console/protocol/features/updates/shared/contract";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -285,9 +289,11 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
   it("admits GET/HEAD /api/v1/contract through normal remote session admission including monitoring", async () => {
     const fixture = await startFixture({ remote: true });
     const expected = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), fixture.loopbackEndpoint))).json();
+    const privatePath = "/api/v1/desktop/update-manager/lease";
+    expect((await remoteRequest(fixture, "POST", privatePath, "{}")).status).toBe(401);
     expect(expected).toMatchObject({
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
-      capabilities: [],
+      capabilities: ["console-update-v1"],
     });
 
     await expect(remoteRequest(fixture, "GET", API_CONTRACT_PATH)).resolves.toMatchObject({ status: 401 });
@@ -304,6 +310,16 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(JSON.parse(monitorPost.body)).toEqual({ error: "monitoring_read_only" });
 
     const full = await joinAs(fixture, "full", "contract-full");
+    const exact = { origin: `https://${BIND_HOST}:${fixture.remotePort}` };
+    expect((await remoteRequest(fixture, "POST", privatePath, "{}", full, exact)).status).toBe(404);
+    expect((await remoteRequest(fixture, "POST", "/api/v1/lifecycle/stop", "{}", full)).status).toBe(404);
+    expect((await remoteRequest(fixture, "GET", "/api/v1/desktop/update-manager/events", undefined, monitoring)).status).toBe(404);
+    expect((await remoteRequest(fixture, "POST", privatePath, "{}", monitoring)).status).toBe(403);
+    expect((await remoteRequest(fixture, "POST", "/api/v1/updates/check", "{}", monitoring, exact)).status).toBe(403);
+    expect((await remoteRequest(fixture, "POST", "/api/v1/updates/apply", "{}", full)).status).toBe(401);
+    const status = await remoteRequest(fixture, "GET", "/api/v1/status", undefined, full);
+    expect(JSON.parse(status.body).updatePolicy).toMatchObject({ requiresHostRestartAck: true });
+    expect(status.body).not.toMatch(/leaseId|claimId|managedKey|token|ownerId|tarball/);
     const fullGet = await remoteRequest(fixture, "GET", API_CONTRACT_PATH, undefined, full);
     expect(fullGet.status).toBe(200);
     expect(JSON.parse(fullGet.body)).toEqual(expected);
@@ -316,10 +332,116 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const held = (await readRemoteStatus(fixture)).devices.find((device) => device.device === "contract-full")!;
     expect(await revoke(fixture, `access-sessions/${held.sessionHandle}`)).toBe(204);
     const pairedOnly = full.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
+    expect((await remoteRequest(fixture, "POST", privatePath, "{}", pairedOnly)).status).toBe(401);
     const afterRevoke = await remoteRequest(fixture, "GET", API_CONTRACT_PATH, undefined, pairedOnly);
     expect(afterRevoke.status).toBe(401);
     expect(JSON.parse(afterRevoke.body)).toEqual({ error: "unauthorized", reason: "reclaimed" });
   });
+
+  it("projects a legacy worker failure without its private diagnostics even for remote monitoring", async () => {
+    const fixture = await startFixture({ remote: true });
+    const monitoring = await joinAs(fixture, "monitoring", "legacy-progress");
+    const file = path.join(fixture.dir, "fleet-home", "console", "update-progress.json");
+    const read = () => remoteRequest(fixture, "GET", "/api/v1/updates/progress", undefined, monitoring);
+    const now = new Date().toISOString();
+    const record = { phase: "failed", startedAt: now, updatedAt: now, fromVersion: "1.2.2", targetVersion: "1.2.3",
+      error: "lifecycle_runtime_mismatch: /private/fixture-only/DO_NOT_EXPOSE", description: "DO_NOT_EXPOSE" };
+    fs.writeFileSync(file, JSON.stringify(record));
+    const response = await read();
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({ state: "failed", phase: "failed", startedAt: now, fromVersion: "1.2.2", targetVersion: "1.2.3",
+      reason: "lifecycle-runtime-mismatch", description: expect.any(String) });
+    expect(response.body).not.toMatch(/fixture-only|DO_NOT_EXPOSE/);
+    for (const invalid of [{ fromVersion: "1.2.2/DO_NOT_EXPOSE" }, { startedAt: "DO_NOT_EXPOSE 2026-01-01" }]) {
+      fs.writeFileSync(file, JSON.stringify({ ...record, ...invalid }));
+      expect(JSON.parse((await read()).body)).toEqual({ state: "idle" });
+    }
+  });
+
+  it("binds a remote full apply to one authenticated local WSL manager and verifies the result after restart", async () => {
+    const owner = "manager-test";
+    const packageRoot = fileURLToPath(new URL("../../fleet-console", import.meta.url));
+    vi.stubEnv(DESKTOP_DEVELOPMENT_ENV, "1");
+    vi.stubEnv(DESKTOP_PROTOCOL_VERSION_ENV, String(DESKTOP_PROTOCOL_VERSION));
+    vi.stubEnv(DESKTOP_OWNER_KIND_ENV, "desktop");
+    vi.stubEnv(DESKTOP_OWNER_ID_ENV, owner);
+    vi.stubEnv(DESKTOP_RESOURCE_ROOT_ENV, packageRoot);
+    vi.stubEnv(UPDATE_MANAGER_ENV, "wsl-v1");
+    const streams: AbortController[] = [];
+    const status = { updateAvailable: true, latestVersion: "1.2.3" };
+    const updateCheck = { getStatus: () => status, refresh: async () => status, check: async () => status,
+      latestRelease: () => ({ schema: 1, package: "@dotobokuri/fleet-console", version: "1.2.3", tag: "v1.2.3", tarball: { name: "fleet-console-1.2.3.tgz", size: 5, sha256: "a".repeat(64) } } as const) };
+    const start = vi.fn(async () => { throw new Error("must not run the worker"); });
+    const updateApply = { start };
+    const instanceId = crypto.randomUUID();
+    const attach = async (fixture: Fixture) => {
+      const root = `${new URL(fixture.loopbackEndpoint).origin}${UPDATE_MANAGER_PATH}`;
+      const headers = { Authorization: `Bearer ${fixture.lockToken}`, [DESKTOP_BROWSER_OWNER_HEADER]: owner };
+      const post = (name: string, data: object) => fetch(`${root}/${name}`, { method: "POST", headers, body: JSON.stringify(data) });
+      const leaseResponse = await post("lease", { v: 1, instanceId, role: "wsl" });
+      expect(leaseResponse.status).toBe(200);
+      const lease = await leaseResponse.json() as UpdateManagerLease;
+      const controller = new AbortController(); streams.push(controller);
+      const events = await fetch(`${root}/events`, { headers: { ...headers, [UPDATE_MANAGER_LEASE_HEADER]: lease.leaseId }, signal: controller.signal });
+      expect(events.status).toBe(200);
+      const reader = events.body!.getReader();
+      await reader.read();
+      return { lease, reader, post };
+    };
+    try {
+      const fixture = await startFixture({ remote: true, release: { channel: "stable", version: "1.2.2", packageRoot }, updateCheck, updateApply });
+      const full = await joinAs(fixture, "full", "full-update");
+      const path = `${UPDATE_MANAGER_PATH}/lease`;
+      const headers = { Authorization: `Bearer ${fixture.lockToken}`, [DESKTOP_BROWSER_OWNER_HEADER]: owner };
+      const local = new URL(fixture.loopbackEndpoint).origin;
+      expect((await remoteRequest(fixture, "POST", path, "{}", full, headers)).status).toBe(404);
+      expect((await fetch(local + path, { method: "POST" })).status).toBe(401);
+      expect((await fetch(local + path, { method: "POST", headers: { ...headers, Origin: local } })).status).toBe(403);
+      const api = (name: string, data?: object) => remoteRequest(fixture, data ? "POST" : "GET", `/api/v1/${name}`, data ? JSON.stringify(data) : undefined, full, { origin: `https://${BIND_HOST}:${fixture.remotePort}` });
+      const policy = async () => JSON.parse((await api("status")).body).updatePolicy as ConsoleUpdatePolicy;
+      expect(await policy()).toMatchObject({ installation: "desktop-wsl", manager: "unavailable", block: "manager_unavailable" });
+      expect((await api("updates/apply", { acknowledgeHostRestart: true })).status).toBe(503);
+      const stale = await policy();
+      const { lease, reader, post } = await attach(fixture);
+      const staleApply = await api("updates/apply", { acknowledgeHostRestart: true, requestId: crypto.randomUUID(), offerId: stale.offerId });
+      expect(JSON.parse(staleApply.body)).toMatchObject({ error: "target_changed" });
+      const { offerId } = await policy();
+      expect(JSON.parse((await api("updates/check", {})).body).updatePolicy).toMatchObject({ manager: "ready", offerId, requiresHostRestartAck: true });
+      const requestId = crypto.randomUUID();
+      const body = { offerId, requestId };
+      expect((await api("updates/apply", { ...body, managedKey: "injected" })).status).toBe(400);
+      expect(JSON.parse((await api("updates/apply", body)).body)).toEqual({ error: "host_restart_confirmation_required" });
+      expect((await policy()).operationId).toBeNull();
+      const apply = api("updates/apply", { ...body, acknowledgeHostRestart: true });
+      const frame = new TextDecoder().decode((await reader.read()).value);
+      const { operationId, generation } = JSON.parse(/^data: (.*)$/mu.exec(frame)![1]!);
+      const binding = { operationId, generation, leaseId: lease.leaseId, claimId: crypto.randomUUID() };
+      const legacy = await api("desktop/update");
+      expect(JSON.parse(legacy.body)).toEqual({ requestId: null, requestedVersion: null });
+      const claim = await post("claim", binding);
+      expect(await claim.json()).toMatchObject({ decision: "commit", generation, operationId });
+      const accepted = await apply;
+      expect(accepted.status).toBe(202);
+      expect(parseConsoleUpdateApplyResponse(JSON.parse(accepted.body))).toMatchObject({ status: "delegated", operation: { operationId, generation } });
+      expect((await post("progress", { ...binding, seq: 1, step: "downloading" })).status).toBe(200);
+      expect((await post("progress", { ...binding, seq: 2, step: "stopping" })).status).toBe(200);
+      streams[0]!.abort();
+      await stopFixture(fixture);
+      const root = `${fixture.dir}/fleet-home`;
+      const next = await bootFixture(fixture.dir, root, `${root}/console`, true, undefined, { release: { channel: "stable", version: "1.2.3", packageRoot }, updateCheck, updateApply });
+      const fresh = await attach(next);
+      expect((await fresh.post("result", { ...binding, step: "completed" })).status).toBe(409);
+      expect((await fresh.post("result", { ...binding, leaseId: fresh.lease.leaseId, step: "completed" })).status).toBe(200);
+      const missed = await fetch(`${next.loopbackEndpoint}api/v1/updates/progress?operationId=${crypto.randomUUID()}`);
+      expect(await missed.json()).toEqual({ state: "idle" });
+      const progress = await fetch(`${next.loopbackEndpoint}api/v1/updates/progress?requestId=${requestId}`);
+      expect(progress.headers.get("cache-control")).toBe("no-store");
+      const text = await progress.text();
+      expect(text).not.toMatch(/leaseId|claimId|managedKey|token|ownerId|tarball/);
+      expect(parseConsoleUpdateProgress(JSON.parse(text))).toMatchObject({ state: "completed", operation: { operationId, generation, observedGeneration: fresh.lease.generation, observedVersion: "1.2.3" } });
+      expect(start).not.toHaveBeenCalled();
+    } finally { streams.forEach((s) => s.abort()); vi.unstubAllEnvs(); }
+  }, 30_000);
 
   it("reads only the minimized roster with a live pairing without opening or changing a session", async () => {
     // 실제 레지스트리를 관찰한다 — 인증·세션 판정은 대역으로 바꾸지 않는다.
@@ -1410,7 +1532,7 @@ function bootFixtureFrom(fixture: Fixture): Promise<Fixture> {
 async function bootFixture(dir: string, dataRoot: string, consoleDataDir: string, remote: boolean, remoteRandomInt?: (min: number, maxExclusive: number) => number, updateDeps: Pick<ConsoleServerDeps, "release" | "updateCheck" | "updateApply"> = {}): Promise<Fixture> {
   const server = createConsoleServer({
     port: 0,
-    version: "test",
+    version: updateDeps.release?.version ?? "test",
     agentRuntime: createFakeConsoleRuntime() as never,
     dataDir: dataRoot,
     systemFonts: { getFonts: async () => [] },

@@ -44,6 +44,9 @@ export interface InstallConsoleOptions {
   /** 부재 = 현재 프로세스의 아키텍처. platform과 같이 주입 가능해야 호스트 아키텍처와 무관하게 검증된다. */
   readonly architecture?: string;
   readonly dependencies?: ConsoleInstallerDependencies;
+  /** Staging is verified, but the live tree is still untouched. */
+  readonly beforePromote?: () => Promise<void>;
+  readonly canPromote?: () => boolean;
 }
 
 export interface InstalledConsole {
@@ -83,7 +86,8 @@ export async function installConsole(options: InstallConsoleOptions): Promise<In
     }
     await normalizePrefixInstallation(staging, options.packageName, dependencies.fileSystem);
     await verifyInstallation(staging, version, options.nodeRuntimeVersion, dependencies.fileSystem);
-    await replaceLatest(options.paths.latest, staging, dependencies.fileSystem);
+    await options.beforePromote?.();
+    await replaceLatest(options.paths.latest, staging, dependencies.fileSystem, options.canPromote);
     return { root: options.paths.latest, version };
   } catch (error) {
     await dependencies.fileSystem.rm(staging);
@@ -160,7 +164,7 @@ export async function reconcileConsoleInstallations(paths: RuntimePaths, fileSys
   }
 }
 
-export async function replaceLatest(latest: string, staging: string, fileSystem: ConsoleInstallerFileSystem): Promise<void> {
+export async function replaceLatest(latest: string, staging: string, fileSystem: ConsoleInstallerFileSystem, canPromote: () => boolean = () => true): Promise<void> {
   const backup = `${latest}.rollback`;
   let movedLatest = false;
   try {
@@ -169,9 +173,11 @@ export async function replaceLatest(latest: string, staging: string, fileSystem:
     if (!hasLatest && hasBackup) await fileSystem.rename(backup, latest);
     else if (hasLatest && hasBackup) await fileSystem.rm(backup);
     if (await pathExists(latest, fileSystem)) {
+      if (!canPromote()) throw new Error("handoff_aborted");
       await fileSystem.rename(latest, backup);
       movedLatest = true;
     }
+    if (!canPromote()) throw new Error("handoff_aborted");
     await fileSystem.rename(staging, latest);
   } catch (error) {
     if (movedLatest && !await pathExists(latest, fileSystem)) {

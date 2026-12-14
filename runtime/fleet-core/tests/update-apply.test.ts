@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { readConsoleUpdateProgress } from "../features/updates/host/update-progress.js";
+import { readConsoleUpdateProgress, writeConsoleUpdateProgress } from "../features/updates/host/update-progress.js";
 import { UPDATE_WORKER_COMMIT_MS, UPDATE_WORKER_PREFLIGHT_MS } from "@fleet-console/protocol/lifecycle";
 import fs from "node:fs";
 import net from "node:net";
@@ -10,13 +10,13 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import type * as http from "node:http";
 
 import { createConsoleUpdateApplyService } from "../features/updates/host/update-apply.js";
 import { createUpdatesRoutes } from "../features/updates/host/routes.js";
-import { DESKTOP_CONSOLE_SOURCE_ENV, DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE, DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
+import { DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
 import type { ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 import { downloadVerifiedConsoleTarball } from "@fleet-console/updates";
 
@@ -46,7 +46,7 @@ describe("console update apply worker", () => {
       currentEndpoint: "http://127.0.0.1:4000/",
       currentLockToken: "token",
       currentLockStartedAt: Date.now(),
-      currentPackageRoot: "/not-a-global-install",
+      currentPackageRoot: root,
       currentPid: 111,
       dataDir: root,
       fromVersion: "1.2.2",
@@ -57,10 +57,10 @@ describe("console update apply worker", () => {
     expect(writes).toEqual([]);
   });
 
-  it("refuses a marked managed console/latest layout before it can stop or mutate a live runtime", async () => {
+  it.each(["", "node_modules/@dotobokuri/fleet-console"])("protects the managed console/latest/%s tree before global detection", async (suffix) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-update-managed-"));
     TEMP_DIRS.push(root);
-    const latest = path.join(root, "console", "latest");
+    const latest = path.join(root, "console", "latest", suffix);
     fs.mkdirSync(latest, { recursive: true });
     fs.writeFileSync(path.join(latest, DESKTOP_RESOURCE_ROOT_MARKER), formatDesktopResourceRootMarker());
     const preflightInstall = vi.fn(() => createPackageManagerSpec());
@@ -94,7 +94,7 @@ describe("console update apply worker", () => {
       spawnWorker,
     });
 
-    await expect(service.start({ currentEndpoint: "http://127.0.0.1:4000/", currentLockToken: "token", currentLockStartedAt: Date.now(), currentPackageRoot: "/global/root/@dotobokuri/fleet-console", currentPid: 111, dataDir: fleetDataDir, fromVersion: "1.2.2", lockFile: path.join(fleetDataDir, "console.lock"), release })).rejects.toThrow("checksum_mismatch");
+    await expect(service.start({ currentEndpoint: "http://127.0.0.1:4000/", currentLockToken: "token", currentLockStartedAt: Date.now(), currentPackageRoot: fleetDataDir, currentPid: 111, dataDir: fleetDataDir, fromVersion: "1.2.2", lockFile: path.join(fleetDataDir, "console.lock"), release })).rejects.toThrow("checksum_mismatch");
 
     expect(requested).toEqual(["https://github.com/sbluemin/fleet-harness/releases/download/v1.2.3/fleet-console-1.2.3.tgz"]);
     // 검증에 실패한 바이트는 설치 후보로 남지 않고, Console을 멈출 worker도 만들어지지 않는다.
@@ -140,8 +140,9 @@ describe("console update apply worker", () => {
         workerRuntimePath: fileURLToPath(new URL("../dist/lifecycle-worker-runtime.mjs", import.meta.url)),
       });
 
+      const identity = { serverId: randomUUID(), operationId: randomUUID(), generation: randomUUID() };
       const prepared = await service.start({
-        currentEndpoint: `http://127.0.0.1:${await closedLoopbackPort()}/`,
+        identity, currentEndpoint: `http://127.0.0.1:${await closedLoopbackPort()}/`,
         currentLockToken: "the-exited-console",
         // The exited Console wrote its lock well before the unrelated program took its pid.
         currentLockStartedAt: Date.now() - 60_000,
@@ -156,7 +157,7 @@ describe("console update apply worker", () => {
       await prepared.commit();
       const progressFile = path.join(dataDir, "update-progress.json");
       await vi.waitFor(() => {
-        expect(JSON.parse(fs.readFileSync(progressFile, "utf8")).phase).toBe("completed");
+        expect(JSON.parse(fs.readFileSync(progressFile, "utf8"))).toMatchObject({ ...identity, phase: "completed" });
       }, { timeout: 20_000, interval: 100 });
       expect(unrelated.exitCode).toBeNull();
       expect(unrelated.signalCode).toBeNull();
@@ -273,55 +274,150 @@ else process.exitCode = 1;
     expect(fs.readFileSync(fixture.calls, "utf8").trim().split("\n")).toEqual(["root", "root", "prefix"]);
   });
 
-  it("hands one Desktop relaunch per update and answers a second apply as already in progress", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-update-delegated-"));
-    TEMP_DIRS.push(root);
-    const latest = path.join(root, "console", "latest");
-    fs.mkdirSync(latest, { recursive: true });
-    fs.writeFileSync(path.join(latest, DESKTOP_RESOURCE_ROOT_MARKER), formatDesktopResourceRootMarker());
-    let clock = 1_000_000;
-    let releaseRefresh: () => void = () => undefined;
-    const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
-    const published: { readonly requestedVersion: string; readonly requestId: string }[] = [];
-    const routes = createUpdatesRoutes({
-      releaseNotes: {} as never,
-      updateCheck: { refresh: async () => { await refreshGate; return { updateAvailable: true, latestVersion: "1.2.3" }; } } as never,
-      updateApply: { start: async () => { throw new Error("a managed runtime must not update in place"); } },
-      durablePaths: { dir: root },
-      release: { packageRoot: latest },
-      version: "1.2.2",
-      channel: "stable",
-      isExactConsoleOrigin: () => true,
-      isLoopbackListener: () => true,
-      readJsonBody: async <T,>() => ({}) as T,
-      writeJson: (res, status, body) => { (res as unknown as { result: unknown }).result = { status, body }; },
-      readUrl: () => new URL("http://127.0.0.1/"),
-      currentRuntime: () => ({ lockHandle: null, activeEndpoint: null, activeLockFile: null }),
-      publishDesktopUpdateRequest: (request) => { published.push(request); },
-      env: { [DESKTOP_CONSOLE_SOURCE_ENV]: DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE },
-      now: () => clock,
-      stopAfterAcceptedUpdateApply: async () => undefined,
+  it("requires a live claim and preserves one stop permit through duplicates and a new boot", async () => {
+    const fixture = workerFixture("ready");
+    const stop = vi.fn(async () => undefined);
+    let clock = 0;
+    const serverId = randomUUID();
+    const runtime = (version: string) => applyRoutes(fixture, stop, false, { version, serverId: () => serverId,
+      now: () => clock, installation: { protected: true, verified: true, role: "wsl", homeSource: false } });
+    const unsupported = applyRoutes(fixture, stop, false, { serverId: () => serverId,
+      installation: { protected: true, verified: true, role: "home", homeSource: false } });
+    const old = unsupported.getCoordinator();
+    expect(old.policy({ updateAvailable: true }, false)).toMatchObject({ shellUpdateRequired: true, updatePolicy: { block: "shell_update_required" } });
+    expect(old.register("wsl", randomUUID())).toBeNull();
+    expect(old.reserve({})).toEqual({ error: "shell_update_required" });
+    unsupported.dispose();
+    const routes = runtime("1.2.2");
+    const target = routes.getCoordinator();
+    const request = { method: "POST", headers: {} } as http.IncomingMessage;
+    const response = () => new EventEmitter() as http.ServerResponse & { result: { status: number; body: any } };
+    const apply = async (res = response()) => { await routes.handleUpdateApply(request, res); return res.result; };
+    expect(await apply()).toMatchObject({ status: 503, body: { error: "manager_unavailable" } });
+    const instance = randomUUID();
+    const lease = target.register("wsl", instance)!;
+    const { generation, leaseId } = lease;
+    let operationId = "";
+    target.subscribe(leaseId, { send: (_, event) => { if (event) operationId = event.operationId; }, close: () => {} });
+    const pending = apply();
+    await vi.waitFor(() => expect(operationId).not.toBe(""));
+    const expired = { operationId, generation, leaseId, claimId: randomUUID() };
+    clock += 15_001;
+    expect(target.claim(expired)).toBeNull();
+    expect(await pending).toMatchObject({ status: 503, body: { error: "manager_timeout" } });
+    const abandoned = response();
+    const interrupted = apply(abandoned);
+    await vi.waitFor(() => expect(operationId).not.toBe(expired.operationId));
+    const aborted = operationId;
+    abandoned.emit("close");
+    await interrupted;
+    expect(target.claim({ ...expired, operationId: aborted })).toBeNull();
+    expect(target.progress(aborted)).toMatchObject({ state: "failed", operation: { stop: "not-requested" } });
+    const res = response();
+    const first = apply(res);
+    await vi.waitFor(() => expect(operationId).not.toBe(aborted));
+    expect(res.result).toBeUndefined();
+    expect(await apply()).toMatchObject({ status: 409, body: { error: "update_already_in_progress", operation: { operationId } } });
+    const binding = { generation, leaseId, operationId, claimId: randomUUID() };
+    const claim = target.claim(binding);
+    expect(target.claim(binding)).toBeNull();
+    expect(await first).toMatchObject({ status: 202, body: { status: "delegated", operation: { operationId } } });
+    expect(await claim).toBe(true);
+    expect(target.advance({ ...binding, step: "downloading", seq: 1 })).toBe(true);
+    for (let i = 0; i < 7; i++) { clock += 10_000; expect(target.register("wsl", instance, leaseId)).toMatchObject({ leaseId }); }
+    expect(await apply()).toMatchObject({ status: 409, body: { operation: { operationId } } });
+    expect(target.advance({ ...binding, step: "stopping", seq: 2 })).toBe(true);
+    expect(target.advance({ ...binding, step: "stopping", seq: 3 })).toBe(false);
+    const ledger = path.join(fixture.root, "update-operation.json");
+    expect(fs.readFileSync(ledger, "utf8")).not.toContain(binding.claimId);
+    if (process.platform !== "win32") expect(fs.statSync(ledger).mode & 0o777).toBe(0o600);
+    routes.dispose();
+    const next = runtime("1.2.3").getCoordinator();
+    const renewed = next.register("wsl", instance)!;
+    next.subscribe(renewed.leaseId, { send: () => {}, close: () => {} });
+    expect(next.progress(operationId)).toMatchObject({ state: "idle", operation: { step: "unconfirmed" } });
+    const result = { ...binding, leaseId: renewed.leaseId, step: "completed" as const };
+    expect(next.result({ ...result, claimId: randomUUID() })).toBe(false);
+    expect(next.result(result)).toBe(true);
+    expect(next.result({ ...result, step: "failed", reason: "install_failed" })).toBe(false);
+    expect(next.progress(operationId)).toMatchObject({ state: "completed", operation: { observedGeneration: renewed.generation, serverId, generation } });
+    expect(next.progress(expired.operationId)).toMatchObject({ state: "failed" });
+    expect(stop).not.toHaveBeenCalled();
+    next.disconnect();
+  });
+
+  it("reconciles an active restarted standalone worker entry even after its progress file outcome TTL expires", () => {
+    const fixture = workerFixture("ready");
+    const serverId = randomUUID();
+    const oldGeneration = randomUUID();
+    const operationId = randomUUID();
+    const startedAt = new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString();
+    const expiredAt = new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString();
+    const runningAt = new Date().toISOString();
+
+    fs.writeFileSync(path.join(fixture.root, "update-operation.json"), JSON.stringify({
+      v: 1,
+      serverId,
+      records: [{
+        operation: {
+          operationId,
+          serverId,
+          executor: "worker",
+          generation: oldGeneration,
+          fromVersion: "1.2.2",
+          targetVersion: "1.2.3",
+          startedAt,
+          step: "starting",
+          revision: 3,
+          stop: "confirmed",
+        },
+        offer: null,
+        requests: [],
+        seq: 0,
+      }],
+    }), { mode: 0o600 });
+
+    // Console restarts while worker is still running (kept active at startup).
+    writeConsoleUpdateProgress(fixture.root, {
+      operationId,
+      serverId,
+      generation: oldGeneration,
+      phase: "starting-daemon",
+      startedAt,
+      updatedAt: runningAt,
+      fromVersion: "1.2.2",
+      targetVersion: "1.2.3",
+      workerPid: process.pid,
     });
-    const apply = async () => {
-      const res = {} as { result?: { readonly status: number; readonly body: unknown } };
-      await routes.handleUpdateApply({ method: "POST", headers: {} } as http.IncomingMessage, res as unknown as http.ServerResponse);
-      return res.result;
-    };
+    const nextRoutes = applyRoutes(fixture, async () => {}, false, {
+      serverId: () => serverId,
+      version: "1.2.3",
+      updateCheck: { refresh: async () => ({ updateAvailable: true, latestVersion: "1.2.4" }), latestRelease: () => createRelease("1.2.4", Buffer.from("v124")) } as never,
+    });
+    const coordinator = nextRoutes.getCoordinator();
+    expect(coordinator.policy({ updateAvailable: true, latestVersion: "1.2.4" }, false).updatePolicy?.block).toBe("update_already_in_progress");
 
-    // 두 탭이 거의 동시에 누른다 — 첫 요청이 Release를 다시 묻는 사이 두 번째가 들어온다.
-    const first = apply();
-    const second = apply();
-    releaseRefresh();
-    expect(await first).toEqual({ status: 202, body: { status: "delegated" } });
-    expect(await second).toEqual({ status: 409, body: { error: "update_already_in_progress" } });
-    // 셸이 재시작을 시작하기 전에 다시 눌러도 새 요청표는 나가지 않는다.
-    expect(await apply()).toEqual({ status: 409, body: { error: "update_already_in_progress" } });
-    expect(published).toHaveLength(1);
+    // Worker finishes, then >6 hours pass before the next status/progress read.
+    writeConsoleUpdateProgress(fixture.root, {
+      operationId,
+      serverId,
+      generation: oldGeneration,
+      phase: "completed",
+      startedAt,
+      updatedAt: expiredAt,
+      fromVersion: "1.2.2",
+      targetVersion: "1.2.3",
+    });
 
-    // 셸이 끝내 재시작하지 않으면 이 Console이 그대로 서 있다. 화면이 포기하는 만큼 기다린 뒤에는 다시 시도할 수 있다.
-    clock += 60_001;
-    expect(await apply()).toEqual({ status: 202, body: { status: "delegated" } });
-    expect(published).toHaveLength(2);
+    const settledPolicy = coordinator.policy({ updateAvailable: true, latestVersion: "1.2.4" }, false).updatePolicy;
+    expect(settledPolicy?.block).toBeNull();
+    expect(settledPolicy?.operationId).toBeNull();
+    expect(coordinator.progress(operationId)).toMatchObject({
+      state: "completed",
+      operation: { operationId, step: "completed", observedVersion: "1.2.3", stop: "confirmed" },
+    });
+    expect(coordinator.reserve({})).toMatchObject({ operation: { targetVersion: "1.2.4", executor: "worker" } });
+    nextRoutes.dispose();
   });
 
 });
@@ -375,7 +471,7 @@ if (arg === "root") {
   return { root, calls, serveMarker, service, request };
 }
 
-function applyRoutes(fixture: ReturnType<typeof workerFixture>, stop: () => Promise<void>, closeBeforeFinish = false) {
+function applyRoutes(fixture: ReturnType<typeof workerFixture>, stop: () => Promise<void>, closeBeforeFinish = false, overrides: Partial<Parameters<typeof createUpdatesRoutes>[0]> = {}) {
   return createUpdatesRoutes({
     releaseNotes: {} as never,
     updateCheck: { refresh: async () => ({ updateAvailable: true, latestVersion: "1.2.3" }), latestRelease: () => fixture.request.release } as never,
@@ -389,7 +485,8 @@ function applyRoutes(fixture: ReturnType<typeof workerFixture>, stop: () => Prom
     },
     readUrl: () => new URL("http://127.0.0.1/"),
     currentRuntime: () => ({ lockHandle: { payload: { token: "fixture", startedAt: fixture.request.currentLockStartedAt } }, activeEndpoint: fixture.request.currentEndpoint, activeLockFile: fixture.request.lockFile }),
-    publishDesktopUpdateRequest: () => {}, stopAfterAcceptedUpdateApply: stop,
+    serverId: randomUUID, installation: { protected: false, verified: true, role: null, homeSource: false },
+    live: () => true, invalidate: () => {}, stopAfterAcceptedUpdateApply: stop, ...overrides,
   });
 }
 

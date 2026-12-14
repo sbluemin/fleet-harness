@@ -16,13 +16,11 @@ import { tRuntimeUi, type RuntimeUiMessageKey } from "./messages.js";
 import type {
   BridgeManagedConsoleDetails,
   BridgeManagedFailure,
-  BridgeManagedPath,
-  BridgeManagedRelation,
   BridgeOsPermissionStatus,
   RuntimeUiLocale,
 } from "./types.js";
 
-type ConfirmableAction = "restart" | "stop" | "takeover" | "update" | "unmanage";
+type ConfirmableAction = "takeover" | "update" | "unmanage";
 
 const DISPLAY_STATE_KEYS: Record<ConsoleManagedDisplayState, RuntimeUiMessageKey> = {
   running: "managed.lifecycle.running",
@@ -33,21 +31,6 @@ const DISPLAY_STATE_KEYS: Record<ConsoleManagedDisplayState, RuntimeUiMessageKey
   failed: "managed.lifecycle.failed",
   installing: "managed.lifecycle.installing",
   updating: "managed.lifecycle.updating",
-};
-
-const MANAGEMENT_KEYS: Record<
-  BridgeManagedRelation,
-  readonly [RuntimeUiMessageKey, RuntimeUiMessageKey | null]
-> = {
-  "this-desktop": ["managed.management.this-desktop", null],
-  "other-desktop": ["managed.management.other-desktop", "managed.management.other-desktop.note"],
-  cli: ["managed.management.cli", null],
-  unknown: ["managed.management.unknown", null],
-};
-
-const PATH_KEYS: Record<BridgeManagedPath, RuntimeUiMessageKey> = {
-  loopback: "managed.path.loopback",
-  wsl: "managed.path.wsl",
 };
 
 const FAILURE_KEYS: Record<BridgeManagedFailure, RuntimeUiMessageKey> = {
@@ -97,9 +80,8 @@ function isActionAllowed(
 ): boolean {
   if (!details) return false;
   if (action === "takeover") return details.takeover;
-  if (action === "update") return details.update !== null;
-  if (action === "unmanage") return details.unmanage === "allowed";
-  return details.actions.includes(action);
+  if (action === "update") return details.maintenance !== null;
+  return details.unmanage === "allowed";
 }
 
 export interface ManagedDetailsDialogProps {
@@ -246,20 +228,6 @@ export function ManagedDetailsDialog({
     };
   }, [isBusy, phaseStartedAt, unmanagedLabel]);
 
-  const runDirectStart = async (): Promise<void> => {
-    if (!details || busyAction) return;
-    setBusyAction("start");
-    setActionError(null);
-    try {
-      const res = await bridge.shell.managedRun({ target: details.target, action: "start" });
-      if (!res.ok && !latestHasFailureRef.current) setActionError(t("managed.actionFailed"));
-    } catch {
-      if (!latestHasFailureRef.current) setActionError(t("managed.actionFailed"));
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
   const handleRecheck = async (): Promise<void> => {
     if (!details || busyAction || !bridge.shell.managedCheckTools) return;
     setBusyAction("recheck");
@@ -280,17 +248,14 @@ export function ManagedDetailsDialog({
     setActionError(null);
     try {
       let ok = false;
-      if (action === "restart" || action === "stop") {
-        const res = await bridge.shell.managedRun({ target: details.target, action });
-        ok = res.ok;
-      } else if (action === "takeover") {
+      if (action === "takeover") {
         const res = bridge.shell.managedTakeOver
           ? await bridge.shell.managedTakeOver({ target: details.target })
           : { ok: false };
         ok = res.ok;
       } else if (action === "update") {
-        const res = bridge.shell.managedUpdate
-          ? await bridge.shell.managedUpdate({ target: details.target })
+        const res = details.maintenance
+          ? await bridge.shell.managedMaintenance({ target: details.target, kind: details.maintenance.kind })
           : { ok: false };
         ok = res.ok;
       } else if (action === "unmanage") {
@@ -337,7 +302,6 @@ export function ManagedDetailsDialog({
     }
   };
 
-  const management = details ? MANAGEMENT_KEYS[details.management] : null;
   const showPermissions =
     details?.permissions !== undefined
     && (details.permissions.screenRecording !== "not-applicable"
@@ -361,16 +325,12 @@ export function ManagedDetailsDialog({
   const hasFailureCard = isFailed || (!isBusy && details?.failure !== null && details?.failure !== undefined);
 
   const confirmQuestionKey: Record<ConfirmableAction, RuntimeUiMessageKey> = {
-    restart: "managed.restartConfirm",
-    stop: "managed.stopConfirm",
     takeover: "managed.takeoverConfirm",
     update: "managed.updateConfirm",
     unmanage: "managed.unmanageConfirm",
   };
 
   const confirmLabelKey: Record<ConfirmableAction, RuntimeUiMessageKey> = {
-    restart: "managed.restart",
-    stop: "managed.stop",
     takeover: "managed.takeover",
     update: "managed.update",
     unmanage: "managed.unmanage",
@@ -510,16 +470,14 @@ export function ManagedDetailsDialog({
       );
     }
 
-    if (details.update) {
+    if (details.maintenance) {
       return (
         <div className="rtui-callout rtui-callout--info" data-testid="rtui-managed-update-section">
           <span className="rtui-callout-title">{t("managed.updateTitle")}</span>
           <p>{t("managed.updateLede")}</p>
           <dl className="rtui-meta">
-            <dt>{t("managed.updateNode")}</dt>
-            <dd>{t("managed.updateArrow", details.update.node)}</dd>
-            <dt>{t("managed.updateConsole")}</dt>
-            <dd>{t("managed.updateArrow", details.update.console)}</dd>
+            <dt>{t(details.maintenance.kind === "node-only" ? "managed.updateNode" : "managed.migrateLegacy")}</dt>
+            <dd>{t("managed.updateArrow", { installed: details.maintenance.installed, target: details.maintenance.target })}</dd>
           </dl>
         </div>
       );
@@ -541,7 +499,7 @@ export function ManagedDetailsDialog({
     if (!details) return null;
 
     if (confirming) {
-      const isDanger = confirming === "stop" || confirming === "unmanage";
+      const isDanger = confirming === "unmanage";
       return (
         <div
           className="rtui-inline-confirm"
@@ -592,18 +550,8 @@ export function ManagedDetailsDialog({
           {busyAction === "recheck" ? <span className="rtui-spin" aria-hidden="true" /> : null}
           {t("managed.recheck")}
         </button>,
-        <button
-          key="start-blocked"
-          type="button"
-          className="rtui-btn"
-          disabled
-          title={t("managed.startNeedsBuildTools")}
-          data-testid="rtui-action-start"
-        >
-          {t("managed.start")}
-        </button>,
       );
-    } else if (details.update) {
+    } else if (details.maintenance) {
       buttons.push(
         <button
           key="update"
@@ -629,50 +577,6 @@ export function ManagedDetailsDialog({
           {t("managed.takeover")}
         </button>,
       );
-    } else if ((displayState === "stopped" || displayState === "failed") && details.actions.includes("start")) {
-      buttons.push(
-        <button
-          key="start"
-          type="button"
-          className="rtui-btn rtui-btn--primary"
-          disabled={busyAction !== null}
-          onClick={() => { void runDirectStart(); }}
-          data-testid="rtui-action-start"
-        >
-          {t(displayState === "failed" ? "managed.retryStart" : "managed.start")}
-        </button>,
-      );
-    }
-
-    if (displayState === "running" && !details.takeover) {
-      if (details.actions.includes("restart")) {
-        buttons.push(
-          <button
-            key="restart"
-            type="button"
-            className="rtui-btn"
-            disabled={busyAction !== null}
-            onClick={() => { setActionError(null); setConfirming("restart"); }}
-            data-testid="rtui-action-restart"
-          >
-            {t("managed.restart")}
-          </button>,
-        );
-      }
-      if (details.actions.includes("stop")) {
-        buttons.push(
-          <button
-            key="stop"
-            type="button"
-            className="rtui-btn"
-            disabled={busyAction !== null}
-            onClick={() => { setActionError(null); setConfirming("stop"); }}
-            data-testid="rtui-action-stop"
-          >
-            {t("managed.stop")}
-          </button>,
-        );
-      }
     }
 
     if (buttons.length === 0) return null;
@@ -724,7 +628,7 @@ export function ManagedDetailsDialog({
                 </svg>
               </button>
             </div>
-            {unmanagedLabel === null && details && (displayState || details.version) ? (
+            {unmanagedLabel === null && details && displayState ? (
               <div className="rtui-big-state" data-testid="rtui-managed-subtitle">
                 {displayState ? (
                   <span className={`rtui-state${stateToneClass(displayState)}`} data-testid="rtui-managed-lifecycle">
@@ -735,9 +639,6 @@ export function ManagedDetailsDialog({
                     )}
                     {t(DISPLAY_STATE_KEYS[displayState])}
                   </span>
-                ) : null}
-                {details.version ? (
-                  <span className="rtui-ver" data-testid="rtui-managed-version">v{details.version}</span>
                 ) : null}
               </div>
             ) : null}
@@ -768,20 +669,6 @@ export function ManagedDetailsDialog({
             ) : (
               <>
                 {renderCard()}
-
-                <dl className="rtui-meta" data-testid="rtui-managed-relations">
-                  <dt>{t("managed.relation.management")}</dt>
-                  <dd>
-                    {management ? (
-                      <>
-                        {t(management[0])}
-                        {management[1] ? <small>{t(management[1])}</small> : null}
-                      </>
-                    ) : null}
-                  </dd>
-                  <dt>{t("managed.relation.path")}</dt>
-                  <dd>{t(PATH_KEYS[details.path])}</dd>
-                </dl>
 
                 {showPermissions && details.permissions ? (
                   <div className="rtui-section" data-testid="rtui-managed-permissions">

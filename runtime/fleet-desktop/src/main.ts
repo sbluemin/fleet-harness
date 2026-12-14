@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { CONSOLE_UPDATE_CAPABILITY } from "@fleet-console/protocol/api/contract";
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
@@ -41,7 +43,7 @@ import { releaseFetchBody } from "./remote-access.js";
 import { browserDocumentUserAgent, installRequestGuard, setRequestGuardStripShellUserAgent } from "./request-guard.js";
 import { createShellNetwork } from "./shell-network.js";
 import { createDesktopLogger, describeError, type DesktopLogger } from "./logging.js";
-import { createDesktopUpdateSynchronizer, createSupervisedConsoleUpdateSubscription } from "./desktop-update-sync.js";
+import { createManagedUpdateSubscriptions, readManagedContract, type DelegatedUpdate } from "./desktop-update-sync.js";
 import { installApplicationMenu } from "./menu.js";
 import { resolveDesktopResourcePaths } from "./resource-paths.js";
 import { createConsoleInstallerDependencies, installConsole, reconcileConsoleInstallations } from "./runtime/console-installer.js";
@@ -52,7 +54,7 @@ import { HOME_CONNECTION_KEY, SidecarSupervisor, type SidecarRuntime } from "./s
 import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupResult } from "./managed-connections.js";
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
 import { createWindowsFullScreenDetector } from "./windows-fullscreen.js";
-import { createConsoleRelaunchController, createDisabledNativeUpdateActions, createNoopConsoleRelaunchController, type NativeUpdateActions } from "./update-controller.js";
+import { createDisabledNativeUpdateActions, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
 import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher, type DesktopTitleBarOverlay } from "./title-bar-overlay-refresh.js";
 import { createOwnScreenComputerCapture, openScreenRecordingSettings, requestAccessibilityPermission } from "./computer-capture.js";
@@ -362,9 +364,10 @@ async function boot(): Promise<void> {
   const browserPlatform: DesktopBrowserPlatform | undefined = process.platform === "darwin" || process.platform === "win32" ? process.platform : undefined;
   const browserHostLabel = (): string => os.hostname().replace(/\.local$/iu, "").replace(/[\u0000-\u001f\u007f]/gu, "").trim().slice(0, 200);
   const computerUseHelper = computerUseHelperConfiguration(environment.serviceEnv, !isPackaged);
-  const computerUseHost = browserPlatform ? createComputerUseHost({
+  const startComputerUseHost = () => browserPlatform ? createComputerUseHost({
     platform: browserPlatform, hostLabel: browserHostLabel, helper: computerUseHelper, log: (message) => logger.info(message),
   }) : null;
+  let computerUseHost = startComputerUseHost();
   let overlayRefresher: TitleBarOverlayRefresher | null = null;
   /**
    * 줌·모니터가 바뀌면 네이티브 크롬의 기하를 다시 맞춘다. Windows는 캡션 버튼 스트립의
@@ -407,16 +410,18 @@ async function boot(): Promise<void> {
   const rememberedTheme = themeMemory.load();
   chromeBand = rememberedTheme?.chrome?.band;
   let entryPalette: EntryPalette | undefined = rememberedTheme?.entry;
-  /**
-   * 이 구독은 **이 셸이 감독하는 설치본**에 대한 것이다. 콘솔이 스스로 갈아 끼울 수 없는
-   * 설치 레이아웃은 어느 OS에서나 셸이 수행한다.
-   */
-  let applyDelegatedUpdate: ((version: string) => void) | null = null;
-  const supervisedConsoleUpdates = createSupervisedConsoleUpdateSubscription(createDesktopUpdateSynchronizer({
-    fetch: consoleFetch,
-    applyUpdate: (version) => applyDelegatedUpdate?.(version),
-  }));
-  const followSupervisedConsoleUpdates = (): Promise<void> => supervisedConsoleUpdates.follow(localConsoleOrigin);
+  // 집 Console만의 전환 잠금. 사용자 재시작과 관리자 업데이트는 서로를 대기열에 넣지 않는다.
+  let quitting = false;
+  let homeTransition: Promise<unknown> | null = null;
+  let homeUpdateFailed = false;
+  let homeUpdating = false;
+  async function exclusiveHome<T>(run: () => Promise<T>): Promise<T> {
+    if (quitting || homeTransition) throw new Error("manager_busy");
+    const work = run();
+    homeTransition = work;
+    ownScreenHomeDetailsHook?.();
+    try { return await work; } finally { homeTransition = null; ownScreenHomeDetailsHook?.(); }
+  }
   let shellUpdater: ShellUpdater | null = null;
   /**
    * Objective 브라우저의 네이티브 뷰. 창이 어느 콘솔에 있든 그 콘솔의 탭을 이 창에 그린다 — 원격 콘솔로 건너가면
@@ -786,6 +791,7 @@ async function boot(): Promise<void> {
   let ownScreenStreamPublisher: RemoteStreamPublisher | null = null;
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
   const syncManagedBrowsers = async (shownOrigin: string | null): Promise<void> => {
+    if (quitting) return;
     const generation = ++managedSyncGeneration;
     const open = (): boolean => generation === appliedManagedSyncGeneration && window !== null && !window.isDestroyed();
     const homeLookup = await lookupManaged((key) => key === HOME_CONNECTION_KEY, () => supervisor.managedBrowserLookup());
@@ -794,8 +800,11 @@ async function boot(): Promise<void> {
       ? await lookupManaged(isWslConnectionKey, () => wslConsoles.managedBrowserLookup())
       : null;
     if (wslLookup) results.push(wslLookup);
-    if (generation < appliedManagedSyncGeneration) return;
+    if (quitting || generation < appliedManagedSyncGeneration) return;
     appliedManagedSyncGeneration = generation;
+    // 브라우저의 마지막 증명 유예를 업데이트에 사용하지 않는다.
+    managedUpdates.sync(results.flatMap((lookup) => lookup.entries === "failed" ? [] :
+      lookup.entries.flatMap((entry) => entry.kind === "proven" && (entry.connection.key !== HOME_CONNECTION_KEY || isPackaged) ? [entry.connection] : [])));
     const { connections: next, kept } = managedConnections.settle(results);
     if (kept.length > 0) logger.info(`managed connections kept on their last proof: ${kept.join(", ")}`);
     if (ownScreenHomeObserveHook && homeLookup.entries !== "failed") {
@@ -817,6 +826,7 @@ async function boot(): Promise<void> {
       );
       await ownScreenWslObserveHook(provenWsl, unverifiedWslKeys);
     }
+    if (quitting || generation !== appliedManagedSyncGeneration) return;
     computerUseHost?.sync(next);
     if (!open()) return;
     await browserHost.sync(next, shownOrigin, open);
@@ -895,21 +905,29 @@ async function boot(): Promise<void> {
    */
   const wslHost = createWslHost();
   const wslCache = path.join(app.getPath("userData"), "wsl-runtime-cache");
+  const readTarball = async (file: string) => {
+    // Windows에서 메타데이터만 읽는다. 확인만으로 패키지 코드를 실행하지 않는다.
+    const { stdout } = await promisify(execFile)(path.win32.join(process.env.SystemRoot ?? process.env.WINDIR ?? "C:\\Windows", "System32", "tar.exe"), ["-xOf", file, "package/package.json"], { windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 });
+    const metadata = JSON.parse(stdout) as { name?: unknown; version?: unknown; fleetConsoleCapabilities?: unknown };
+    if (metadata.name !== PACKAGE_NAME || typeof metadata.version !== "string" || !/^\d+\.\d+\.\d+(?:-exp\.\d+)?$/u.test(metadata.version)) throw new Error("wsl_console_tarball_invalid");
+    return { version: metadata.version, capable: Array.isArray(metadata.fleetConsoleCapabilities) && metadata.fleetConsoleCapabilities.includes(CONSOLE_UPDATE_CAPABILITY) };
+  };
   const wslConsoleTarget = async () => {
     if (!isPackaged) {
       const local = process.env.FLEET_DESKTOP_WSL_CONSOLE_TARBALL;
       if (!local || !path.isAbsolute(local)) throw new Error("wsl_console_tarball_unset");
-      // Read metadata only on Windows; no package code runs and no distribution wakes for a version check.
-      const { stdout } = await promisify(execFile)(path.win32.join(process.env.SystemRoot ?? process.env.WINDIR ?? "C:\\Windows", "System32", "tar.exe"), ["-xOf", local, "package/package.json"], { windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 });
-      const metadata = JSON.parse(stdout) as { name?: unknown; version?: unknown };
-      if (metadata.name !== PACKAGE_NAME || typeof metadata.version !== "string" || !/^\d+\.\d+\.\d+(?:-exp\.\d+)?$/u.test(metadata.version)) throw new Error("wsl_console_tarball_invalid");
-      return { version: metadata.version, tarball: async () => local };
+      const { version } = await readTarball(local);
+      return { version, tarball: async (directory?: string) => {
+        if (!directory) return local;
+        const file = path.join(directory, "console.tgz");
+        await fs.promises.copyFile(local, file);
+        return file;
+      } };
     }
-    const found = await releases.check("");
-    const decision = selectPackagedConsoleProcurement(found, null);
+    const decision = selectPackagedConsoleProcurement(await releases.check(""), null);
     if (decision.action !== "install") throw new Error("console_release_unavailable");
     const release = decision.release;
-    return { version: release.version, tarball: () => downloadVerifiedConsoleTarball(release, { directory: wslCache }) };
+    return { version: release.version, tarball: (directory = wslCache) => downloadVerifiedConsoleTarball(release, { directory }) };
   };
   let ownScreenWslSyncHook: (() => void) | null = null;
   let ownScreenHomeDetailsHook: (() => void) | null = null;
@@ -928,15 +946,91 @@ async function boot(): Promise<void> {
     systemCa: process.env.FLEET_CONSOLE_NO_SYSTEM_CA !== "1",
     nodeManifest: () => JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest,
     consoleTarget: wslConsoleTarget,
+    verifyCandidate: async (file, version, artifact) => {
+      if (artifact) {
+        const hash = createHash("sha256");
+        for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+        if ((await fs.promises.stat(file)).size !== artifact.size || hash.digest("hex") !== artifact.sha256) throw new Error("checksum_mismatch");
+      }
+      const metadata = await readTarball(file);
+      if (metadata.version !== version || !metadata.capable) throw new Error("target_changed");
+    },
+    confirmMaintenance: async (label, offer) => {
+      const ko = entryLanguage === "ko";
+      const name = offer.kind === "node-only" ? "Node.js" : "Fleet Console";
+      const result = await dialog.showMessageBox({ type: "warning", defaultId: 0, cancelId: 0,
+        buttons: ko ? ["취소", "업데이트"] : ["Cancel", "Update"], message: `${label} · ${name} ${offer.installed} → ${offer.target}`,
+        detail: ko ? "이 WSL Console의 세션을 종료하고 다시 시작합니다." : "Sessions on this WSL Console will end and the Console will restart." });
+      return result.response === 1;
+    },
     consoleTarball: async () => (await wslConsoleTarget()).tarball(),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_WSL_CONSOLE_ENV) }),
     log: logger,
     onChange: () => { void syncManagedBrowsers(currentShownConsoleOrigin()); ownScreenWslSyncHook?.(); },
   });
+  let recoverUpdate: ((key: string, origin: string) => Promise<void>) | undefined;
+  async function replaceHome(intent: DelegatedUpdate) {
+    if (!isPackaged) throw new Error("shell_update_required");
+    const expected = await supervisor.proveUpdate(intent.connection, intent.fromVersion);
+    const node = JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest;
+    if (readInstalledVersion(runtimePaths.latest) !== intent.fromVersion || !await isManagedNodeRuntimeValid(runtimePaths.node, node, process.platform)) throw new Error("shell_update_required");
+    if (quitting) throw new Error("handoff_aborted");
+    await intent.claim();
+    const { release } = await releases.check(intent.fromVersion);
+    if (!release || release.version !== intent.targetVersion || intent.artifact && (release.tarball.size !== intent.artifact.size || release.tarball.sha256 !== intent.artifact.sha256)) throw new Error("target_changed");
+    await installConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: PACKAGE_NAME, release,
+      allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: node.version, platform: process.platform,
+      canPromote: () => !quitting,
+      beforePromote: async () => {
+        if (quitting || readInstalledVersion(runtimePaths.latest) !== intent.fromVersion) throw new Error("target_changed");
+        await supervisor.stopForUpdate(intent.connection, expected, intent.permit, () => quitting);
+        if (quitting) throw new Error("handoff_aborted");
+      },
+    });
+    if (quitting || readInstalledVersion(runtimePaths.latest) !== intent.targetVersion) throw new Error("version_mismatch");
+    const next = await supervisor.startOrAdopt(undefined, {
+      nodePath: path.join(runtimePaths.node, process.platform === "win32" ? "node.exe" : "bin/node"), cliPath: path.join(runtimePaths.latest, "dist", "cli.mjs"),
+      serviceRoot: runtimePaths.latest, serviceVersion: intent.targetVersion,
+    }, () => !quitting);
+    const origin = new URL(next).origin;
+    const proof = await supervisor.managedBrowser();
+    if (!proof || proof.origin !== origin || proof.token === expected.token) throw new Error("target_changed");
+    await supervisor.proveUpdate(proof, intent.targetVersion);
+    localConsoleOrigin = origin;
+    return origin;
+  }
+  const managedUpdates = createManagedUpdateSubscriptions({
+    async run(intent) {
+      const { key } = intent.connection;
+      if (quitting) throw new Error("handoff_aborted");
+      let origin: string;
+      if (key === HOME_CONNECTION_KEY) {
+        origin = await exclusiveHome(async () => {
+          homeUpdateFailed = false;
+          homeUpdating = true;
+          try { return await replaceHome(intent); }
+          catch (error) { homeUpdateFailed = true; throw error; }
+          finally { homeUpdating = false; }
+        });
+      } else {
+        if (!wslConsoles || !isWslConnectionKey(key)) throw new Error("target_changed");
+        origin = await wslConsoles.update(key.slice("wsl:".length), intent);
+      }
+      const info = await readManagedContract(origin);
+      if (info.server.id !== intent.serverId || info.server.version !== intent.targetVersion || !info.capabilities.includes(CONSOLE_UPDATE_CAPABILITY)) throw new Error("version_mismatch");
+      await recoverUpdate?.(key, origin);
+      await syncManagedBrowsers(currentShownConsoleOrigin());
+    },
+    onFailure: (_key, reason) => logger.error(`managed Console update failed: ${reason}`),
+  });
   homeConsoleExited = () => { ownScreenHomeDetailsHook?.(); void syncManagedBrowsers(currentShownConsoleOrigin()); };
-  browserSyncTimer = setInterval(() => { void syncManagedBrowsers(currentShownConsoleOrigin()); }, 15_000);
-  browserSyncTimer.unref?.();
-  wslConsoles?.watch(15_000);
+  const startManagedObservation = () => {
+    if (browserSyncTimer) return;
+    browserSyncTimer = setInterval(() => { void syncManagedBrowsers(currentShownConsoleOrigin()); }, 15_000);
+    browserSyncTimer.unref?.();
+    wslConsoles?.watch(15_000);
+  };
+  startManagedObservation();
   /** Console을 보여 주고 있는 창만 인사한다 — 진입 화면에서 떠날 때는 이미 그 화면이 떠 있다. */
   let consoleShown = false;
   let ownScreenDisposeHook: (() => void) | null = null;
@@ -1183,18 +1277,19 @@ async function boot(): Promise<void> {
       registry: ownScreenRegistry,
       managedHome: {
         state: () => supervisor.managedState(),
-        run: async (action) => {
+        updateStatus: () => ({ updating: homeUpdating, failed: homeUpdateFailed }),
+        run: (action) => exclusiveHome(async () => {
+          homeUpdateFailed = false;
           const url = action === "restart"
             ? await supervisor.restart().catch((error: unknown) => retryAfterLockRecover(error, () => supervisor.startOrAdopt()))
             : await startHomeConsole();
           const origin = new URL(url).origin;
           localConsoleOrigin = origin;
           ownScreenRemoteShellPublisher.onHomeOriginChanged(origin);
-          await followSupervisedConsoleUpdates();
           await syncManagedBrowsers(currentShownConsoleOrigin() ?? origin);
           void publishShellHome(origin);
           return origin;
-        },
+        }),
         version: () => readInstalledVersion(isPackaged ? runtimePaths.latest : desktopResources.serviceRoot),
         permissions: () => readMacOsPermissions(),
       },
@@ -1244,6 +1339,18 @@ async function boot(): Promise<void> {
       log: (message) => logger.info(message),
     });
     ownScreenWslSyncHook = () => { void ownScreenManagedLifecycle.syncManagedWsl(); };
+    recoverUpdate = async (key, origin) => {
+      if (key === HOME_CONNECTION_KEY) {
+        ownScreenRelay.cancelConnection(HOME_CONNECTION_ID);
+        ownScreenRemoteShellPublisher.onHomeOriginChanged(origin);
+        ownScreenManagedLifecycle.notifyHomeRecovered(origin, "update");
+        void publishShellHome(origin);
+      } else {
+        const id = ownScreenRegistry.findByManagedKey(key.slice("wsl:".length))?.id;
+        if (id) ownScreenRelay.cancelConnection(id);
+        await ownScreenManagedLifecycle.syncManagedWsl();
+      }
+    };
     ownScreenHomeDetailsHook = () => { void ownScreenManagedLifecycle.refreshHomeDetails(); };
     void ownScreenManagedLifecycle.syncManagedWsl();
     ownScreenHomeRepublisher = createHomeShellRepublisher({
@@ -1261,9 +1368,6 @@ async function boot(): Promise<void> {
         localConsoleOrigin = origin;
         ownScreenRemoteShellPublisher.onHomeOriginChanged(origin);
         ownScreenManagedLifecycle.notifyHomeRecovered(origin, "self-recovery");
-        await followSupervisedConsoleUpdates().catch((error: unknown) => {
-          logger.error(`own-screen supervised console updates follow failed: ${describeError(error)}`);
-        });
       },
       reconcileManagedHome: () => syncManagedBrowsers(currentShownConsoleOrigin()),
       log: (message) => logger.info(message),
@@ -2185,6 +2289,7 @@ async function boot(): Promise<void> {
     let unbindOwnScreenWindow: (() => void) | null = null;
     ownScreenDisposeHook = (): void => {
       onStartupEntryDismissed = null;
+      recoverUpdate = undefined;
       ownScreenWslSyncHook = null;
       ownScreenHomeDetailsHook = null;
       ownScreenUpdateEmitHook = null;
@@ -2316,7 +2421,6 @@ async function boot(): Promise<void> {
           ownScreenMainPopupPool?.dispose();
           ownScreenMainPopupPool = null;
           ownScreenController.dispose();
-          supervisedConsoleUpdates.stop();
           browserHost.stopAll();
           overlayRefresher?.stop();
           overlayRefresher = null;
@@ -2465,9 +2569,6 @@ async function boot(): Promise<void> {
         ownScreenController.registerHomeServerConnection({ origin });
         controls.handoffStarted();
         placeTrafficLights();
-        void followSupervisedConsoleUpdates().catch((error: unknown) => {
-          logger.error(`own-screen supervised console updates follow failed: ${describeError(error)}`);
-        });
         void syncManagedBrowsers(origin);
       },
       // 프로그램이 건 줌은 zoom-changed를 내지 않는다 — 저장 줌을 건 뒤 신호등을 실제 줌에 다시 맞춘다(Windows 오버레이는 손대지 않는다).
@@ -2577,17 +2678,30 @@ async function boot(): Promise<void> {
       },
     });
     return launch.start() as Promise<DesktopShellWindow>;
-  }, () => farewell.run(async () => {
-    ownScreenDisposeHook?.();
+  }, async () => {
+    await farewell.run(async () => {
+      // 한 대상의 정지 실패로 다른 대상의 정지가 진행 중일 때 관리 권한을 복원하지 않는다.
+      const tasks = [
+        async () => {
+          const stopping = computerUseHost;
+          computerUseHost = null;
+          await stopping?.stop();
+        },
+        async () => { await homeTransition?.catch(() => {}); await supervisor.stop(); },
+        () => wslConsoles?.stopAll(),
+        persistOpenProfileSessionCookies,
+      ];
+      const settled = await Promise.allSettled(tasks.map(async (run) => run()));
+      const failure = settled.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+    });
+    // 실패 후 창이 살아남을 수 있는 동안은 브리지와 화면을 폐기하지 않는다.
+    managedUpdates.stop();
+    for (const dispose of [ownScreenDisposeHook, () => browserHost.stopAll(), () => remoteShell.cleanupAll()]) {
+      try { dispose?.(); } catch (error) { logger.error(`desktop quit cleanup failed: ${describeError(error)}`); }
+    }
     ownScreenDisposeHook = null;
-    if (browserSyncTimer) clearInterval(browserSyncTimer);
-    browserSyncTimer = null;
-    browserHost.stopAll();
-    remoteShell.cleanupAll();
-    wslConsoles?.unwatch();
-    // Quit ends the WSL Consoles this Desktop manages together with its own, each through its stop request.
-    await Promise.all([computerUseHost?.stop(), supervisor.stop(), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
-  }), {
+  }, {
     shouldKeepAliveOnWindowAllClosed: () => {
       const state = companionControllerRef?.getState();
       return state?.overlayVisible === true || state?.snoozed === true;
@@ -2598,24 +2712,27 @@ async function boot(): Promise<void> {
       }
     },
     onBeforeQuit: () => {
+      quitting = true;
+      appliedManagedSyncGeneration = ++managedSyncGeneration;
+      managedConnections.settle([]);
+      if (browserSyncTimer) clearInterval(browserSyncTimer);
+      browserSyncTimer = null;
+      wslConsoles?.beginQuit();
+      managedUpdates.pause();
       companionControllerRef?.prepareForQuit();
     },
-    onQuitPreparationFailed: () => {
+    onQuitPreparationFailed: async () => {
+      await Promise.allSettled([homeTransition, wslConsoles?.recoverFromFailedQuit()]);
+      computerUseHost ??= startComputerUseHost();
+      managedUpdates.resume();
+      quitting = false;
+      startManagedObservation();
+      ownScreenHomeDetailsHook?.();
+      ownScreenWslSyncHook?.();
+      void syncManagedBrowsers(currentShownConsoleOrigin()).catch((error) => logger.error(`managed recovery failed: ${describeError(error)}`));
       companionControllerRef?.recoverFromFailedQuit();
     },
   });
-  const consoleRelaunch = isPackaged
-    ? createConsoleRelaunchController({
-      currentVersion: () => readInstalledVersion(runtimePaths.latest) ?? "",
-      prepareToQuit: () => lifecycle.prepareToQuit(),
-      relaunch: () => app.relaunch(),
-      quit: () => app.quit(),
-    })
-    : createNoopConsoleRelaunchController();
-  // 종료 준비가 실패하면 앱은 그대로 남고 다음 요청을 다시 받는다. 그 실패는 진단 기록에만 남긴다.
-  applyDelegatedUpdate = (version) => {
-    void consoleRelaunch.applyRequested(version).catch((error: unknown) => logger.error(`console relaunch failed: ${describeError(error)}`));
-  };
   // 갱신기는 패키징된 앱에서만 산다. 개발 실행에서는 갱신 소스를 직접 지정했을 때만 깨어난다 —
   // 이 동선을 눈으로 확인하려면 어딘가에서 한 번은 실제로 밟아 봐야 하기 때문이다.
   const developmentConfigPath = isPackaged ? undefined : writeDevelopmentUpdateConfig(app.getPath("userData"), process.env.FLEET_DESKTOP_DEV_UPDATE_FEED, logger);

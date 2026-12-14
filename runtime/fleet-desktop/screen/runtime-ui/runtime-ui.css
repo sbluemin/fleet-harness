@@ -505,11 +505,6 @@
   background: var(--coral);
 }
 
-.rtui-ver {
-  color: var(--text-tertiary);
-  font-size: var(--t-md);
-}
-
 .rtui-meta {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

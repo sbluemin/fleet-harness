@@ -1,5 +1,4 @@
 import {
-  API_CONTRACT_MINOR,
   API_CONTRACT_PATH,
   judgeApiContract,
   type ApiContractCompatibility,
@@ -13,7 +12,7 @@ import { isNewerConsoleVersion, type ReleaseCheckResult } from "./runtime/releas
  * 집 Console에 요구하는 최소 API 계약 minor.
  * 화면(`runtime/fleet-screen/connection/create-connection.ts` `REQUIRED_API_MINOR`)과 같은 값이다.
  */
-export const HOME_REQUIRED_API_MINOR = API_CONTRACT_MINOR;
+export const HOME_REQUIRED_API_MINOR = 1;
 
 /**
  * 계약이 없거나 부족한 집 Console은 필수 업데이트이므로 일반 부팅 조회(3초)보다 긴 시간 제한으로 다시 확인한다.

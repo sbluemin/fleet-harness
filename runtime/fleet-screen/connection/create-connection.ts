@@ -147,7 +147,7 @@ function isTicketUnauthorizedError(error: unknown): boolean {
   return isSocketOpenError(error) && error.kind === "unreachable" && error.code === "unauthorized";
 }
 
-function parseApiContractInfo(value: unknown): ApiContractInfo | null {
+export function parseApiContractInfo(value: unknown): ApiContractInfo | null {
   if (!isRecord(value)) return null;
   if (!isRecord(value.contract) || !isRecord(value.server) || !Array.isArray(value.capabilities)) return null;
   const { major, minor } = value.contract;
@@ -1380,6 +1380,7 @@ export const createConnection: CreateConnection = (
     id: options.id,
     ...(options.machineId !== undefined ? { machineId: options.machineId } : {}),
     kind: options.kind,
+    accessPath: options.accessPath,
     label: options.label,
     detail: options.detail,
     mark: options.mark,

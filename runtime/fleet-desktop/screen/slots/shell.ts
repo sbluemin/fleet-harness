@@ -182,9 +182,9 @@ export function createShellSlot(
       : null);
 
   const states = createSlotValue<ReadonlyMap<string, ManagedServerState>>(new Map(
-    (bootstrap.managed.states ?? []).map(({ target, lifecycle, phase, actions }) => [
+    (bootstrap.managed.states ?? []).map(({ target, lifecycle, phase, actions, management, version, unverified, failure }) => [
       target,
-      { lifecycle, phase: phase ?? null, actions },
+      { lifecycle, phase: phase ?? null, actions, management, version, unverified, failure },
     ]),
   ));
   const lastRevisionByTarget = new Map<string, number>();
@@ -195,7 +195,10 @@ export function createShellSlot(
       lastRevisionByTarget.set(target, details.revision);
     }
     const next = new Map(states.get());
-    if (details) next.set(target, { lifecycle: details.lifecycle, phase: details.phase, actions: details.actions });
+    if (details) {
+      const { lifecycle, phase, actions, management, version, unverified, failure } = details;
+      next.set(target, { lifecycle, phase, actions, management, version, unverified, failure });
+    }
     else next.delete(target);
     states.set(next);
   });
@@ -354,6 +357,7 @@ export function createShellSlot(
 
   const slot: ShellSlot = {
     appVersion: bootstrap.appVersion,
+    screenSource: "bundled",
     layout: "wide",
     routeBase: DESKTOP_ROUTE_BASE,
     signalReady,

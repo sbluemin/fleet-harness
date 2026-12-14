@@ -129,6 +129,7 @@ export function createConnectionSlot(
       id: record.id,
       ...(record.machineId !== undefined ? { machineId: record.machineId } : {}),
       kind: record.kind,
+      accessPath: record.accessPath ?? (record.kind === "home" ? "loopback" : record.requiresJoin ? "remote" : undefined),
       label,
       detail,
       mark,

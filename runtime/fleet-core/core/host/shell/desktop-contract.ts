@@ -503,30 +503,14 @@ export function createDesktopThemeRouter(deps: DesktopThemeRouteDeps): (context:
   };
 }
 
-/**
- * 이 콘솔이 스스로 갈아 끼울 수 없는 설치 레이아웃일 때, 업데이트를 실제로 수행하는 것은
- * 창을 들고 있는 셸이다. 페이지는 셸에게 말을 걸 수 없고 걸어서도 안 되므로(렌더러는
- * 샌드박스이고 preload도 IPC도 없다), 방향은 반대로 흐른다 — 셸이 이 라우트의 구독자다.
- * 테마 동기화가 이미 쓰는 길과 같은 모양이며, 새 통로를 뚫지 않는다.
- *
- * 여기 실리는 것은 "요청됐다"는 사실 하나뿐이다. 무엇을 어떻게 설치할지는 셸의 강화된
- * 진입-흐름 트랜잭션이 정하며, 콘솔은 그 결정에 관여하지 않는다.
- */
+/** 기존 셸의 읽기 전용 호환 경로. 원격 세션에도 노출되므로 새 요청은 절대 싣지 않는다. */
 export const DESKTOP_UPDATE_PATH = "/api/v1/desktop/update";
 export const DESKTOP_UPDATE_EVENTS_PATH = "/api/v1/desktop/update/events";
 export const DESKTOP_UPDATE_EVENT = "desktop:update";
 
-export interface DesktopUpdateRequestSnapshot {
-  /** 요청된 목표 버전. 대기 중인 요청이 없으면 null. */
-  readonly requestedVersion: string | null;
-  /** 이 요청의 표. 셸이 같은 요청을 두 번 수행하지 않기 위한 값이다. */
-  readonly requestId: string | null;
-}
-
-export const emptyDesktopUpdateRequest = (): DesktopUpdateRequestSnapshot => ({ requestedVersion: null, requestId: null });
+type DesktopUpdateRequestSnapshot = { readonly requestedVersion: null; readonly requestId: null };
 
 interface DesktopUpdateRouteDeps {
-  readonly getUpdateRequest: () => DesktopUpdateRequestSnapshot;
   readonly isAuthorized: (req: http.IncomingMessage) => boolean;
   readonly subscribe: (res: http.ServerResponse, snapshot: DesktopUpdateRequestSnapshot) => void;
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
@@ -536,7 +520,7 @@ export const DESKTOP_UPDATE_API_CATALOG: readonly ApiCatalogEntry[] = [
   {
     method: "GET",
     path: DESKTOP_UPDATE_PATH,
-    summary: "Read whether an update was requested for the shell that owns this window to perform.",
+    summary: "Read the empty legacy Desktop update snapshot.",
     category: "Desktop",
     gate: "origin-strict",
     transport: "http",
@@ -544,7 +528,7 @@ export const DESKTOP_UPDATE_API_CATALOG: readonly ApiCatalogEntry[] = [
   {
     method: "GET",
     path: DESKTOP_UPDATE_EVENTS_PATH,
-    summary: "Stream update requests the owning shell must perform.",
+    summary: "Serve the empty legacy Desktop update stream.",
     category: "Desktop",
     gate: "origin-strict",
     transport: "sse",
@@ -562,7 +546,7 @@ export function createDesktopUpdateRouter(deps: DesktopUpdateRouteDeps): (contex
       deps.writeJson(res, 401, { error: "unauthorized" });
       return true;
     }
-    const snapshot = deps.getUpdateRequest();
+    const snapshot: DesktopUpdateRequestSnapshot = { requestedVersion: null, requestId: null };
     if (pathname === DESKTOP_UPDATE_PATH) {
       deps.writeJson(res, 200, snapshot);
       return true;
@@ -580,9 +564,7 @@ export function createDesktopUpdateRouter(deps: DesktopUpdateRouteDeps): (contex
  * 명령은 창에서만 나오므로 창이 보내고 셸이 구독한다(`shell-update/command`) — 렌더러는 샌드박스이고
  * preload도 IPC도 없으니, 셸에게 말을 거는 길은 이 콘솔을 거치는 것뿐이다.
  *
- * Console 갱신 요청(`desktop/update`)과 섞지 않는다. 그쪽은 "관리형 Console을 갈아 끼워 달라"는
- * 한 가지 요청만 나르며, 옛 셸이 그 신호를 받으면 즉시 재시작한다 — 내려받기 명령이 그 길로 흘러가면
- * 사용자가 누른 적 없는 재시작이 일어난다.
+ * 옛 셸의 요청 경로나 Console 업데이트 관리자 채널과 섞지 않는다.
  */
 export const DESKTOP_SHELL_UPDATE_PATH = "/api/v1/desktop/shell-update";
 export const DESKTOP_SHELL_UPDATE_COMMAND_PATH = "/api/v1/desktop/shell-update/command";

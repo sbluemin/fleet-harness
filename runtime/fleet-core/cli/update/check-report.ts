@@ -1,4 +1,3 @@
-import { hasDesktopGithubReleaseConsoleSource } from "@fleet-console/protocol/desktop";
 
 import { readFleetCliRelease } from "../release.js";
 import { checkUpdateStatus, describeReleaseLookupFailure, type UpdateCheckResult } from "./check.js";
@@ -20,9 +19,7 @@ export async function runFleetUpdateCheck(io: UpdateCommandIo): Promise<number> 
     // fleet update defers to Fleet Desktop for its own install tree, so the hint must not promise otherwise.
     const next = !isDesktopManagedInstall()
       ? "Run fleet update to install it."
-      : hasDesktopGithubReleaseConsoleSource(process.env)
-        ? "Apply it from the Console update menu, or restart Fleet Desktop."
-        : "Update Fleet Desktop first; it brings the new Console with it.";
+      : "Check the Console update menu and its managing Fleet Desktop.";
     io.stdout.write(`A newer Fleet version is available: v${result.latest} (installed v${release.version}).\n${next}\n`);
     return 0;
   }

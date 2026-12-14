@@ -70,3 +70,7 @@
   .workspace-commodore-section-rule:focus-visible,
   .workspace-commodore-section-name:focus { outline: 2px solid Highlight; }
 }
+
+.workspace-commodore-section-menu.theater-menu[role="dialog"] { width: 300px; }
+.unified-machine-chip[data-update="attention"] .unified-machine-chip-glyph { color: var(--warn-ink); }
+.unified-machine-chip[data-update="running"] .unified-machine-chip-glyph { color: var(--aurora-ink); }

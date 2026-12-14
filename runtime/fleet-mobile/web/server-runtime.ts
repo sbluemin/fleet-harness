@@ -189,6 +189,7 @@ export function createMobileServerRuntime(
     const connection = createConnection(transport, {
       id: entry.id,
       kind: "remote",
+      accessPath: "remote",
       label,
       // Commodore decision 2026-12-02: origin/host/port/fingerprint never appear in detail.
       detail: detailNull,

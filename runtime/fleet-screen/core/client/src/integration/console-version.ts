@@ -1,50 +1,58 @@
-import { createServerBucket } from "../runtime/server-bucket.js";
+import { API_CONTRACT_PATH, judgeApiContract, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
+import { CONSOLE_UPDATE_CAPABILITY, isUpdateId, isUpdateVersion } from "@fleet-console/protocol/features/updates/shared/contract";
+import { parseApiContractInfo, REQUIRED_API_MINOR } from "../../../../connection/create-connection.js";
+import { getActiveServer } from "../runtime/server-bucket.js";
+import { getScreenSlots } from "../runtime/screen-runtime.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
-/**
- * 이 문서가 어느 버전의 콘솔에서 서빙됐는가(`core:served-version`, 서버별 `ServerStore.retain` 분리).
- *
- * 콘솔은 자기 dist를 서빙하므로, 같은 서버가 보고하는 버전이 달라지면 그 서버가 새 버전으로
- * 재시작된 것이다. 다중 서버에서는 서버 A와 서버 B가 서로 다른 호환 버전을 실행할 수 있으므로,
- * 서버별 버킷에 기록해 서버 전환만으로 거짓 새로고침이 일어나지 않게 한다.
- */
-export const SERVED_VERSION_RETAIN_KEY = "core:served-version";
+const SERVED_VERSION_RETAIN_KEY = "core:served-version";
 
-interface ServedVersionBucket {
-  version: string | null;
+/** 손상·미확인은 구 계약이 아니다. */
+export function updateContract(info: ApiContractInfo | null): "current" | "legacy" | null {
+  if (!info || judgeApiContract(info, REQUIRED_API_MINOR) !== "compatible" || !isUpdateId(info.server.id)
+    || !isUpdateVersion(info.server.version)) return null;
+  return info.capabilities.includes(CONSOLE_UPDATE_CAPABILITY) ? "current" : "legacy";
 }
 
-const buckets = createServerBucket<ServedVersionBucket>({
-  key: SERVED_VERSION_RETAIN_KEY,
-  create: () => ({ version: null }),
-  dispose: (bucket) => {
-    bucket.version = null;
-  },
-});
-
-function getBucket(targetStore?: ServerStore | null): ServedVersionBucket {
-  return buckets.current(targetStore);
+export async function readCurrentContract(server: ServerStore, signal?: AbortSignal) {
+  const response = await server.request(API_CONTRACT_PATH, { cache: "no-store", signal });
+  return response.status === 200 ? parseApiContractInfo(await response.json()) : null;
 }
 
-/** 서버가 보고한 버전. 처음 것은 기억하고, 같은 서버의 버전이 달라지면 새 번들을 받으라는 뜻으로 읽는다. */
-export function observeConsoleVersion(
-  version: string,
-  reload: () => void = () => location.reload(),
-  targetStore?: ServerStore | null,
-): boolean {
-  if (!version) return false;
-  const bucket = getBucket(targetStore);
-  if (bucket.version === null) {
-    bucket.version = version;
+function documentVersion(server: ServerStore) {
+  return server.retain(SERVED_VERSION_RETAIN_KEY, () => ({
+    source: server.connection.contract.get()?.server ?? null,
+    watching: false, reloading: false, checking: false, latest: "",
+  }), () => undefined);
+}
+
+export function deferConsoleReload(server: ServerStore, watching: boolean): void {
+  documentVersion(server).watching = watching;
+}
+
+/** 이 문서를 제공한 연결만 다시 받는다. 설치 도중에는 작업 검증과 확인 기록을 먼저 끝낸다. */
+export function observeConsoleVersion(version: string, reload = () => location.reload(), server: ServerStore,
+  verified = server.connection.contract.get()): boolean {
+  const slots = getScreenSlots();
+  if (!version || slots?.shell.screenSource !== "served" || slots.connections.home !== server.connection
+    || server !== getActiveServer() || !server.isOpen()) return false;
+  const doc = documentVersion(server);
+  doc.source ??= server.connection.contract.get()?.server ?? null;
+  doc.latest = version;
+  if (!doc.source || !verified || !updateContract(verified) || doc.watching || doc.reloading
+    || doc.source.version === version || doc.source.id !== verified.server.id
+    || server.connection.contract.get()?.server.id !== doc.source.id) return false;
+  if (verified.server.version !== version) {
+    // 외부 업데이트: 슬롯이 아직 옛 세대면 한 번만 실제 대상을 확인한다.
+    if (!doc.checking) {
+      doc.checking = true;
+      void readCurrentContract(server).then((fresh) => {
+        if (fresh?.server.version === doc.latest) observeConsoleVersion(doc.latest, reload, server, fresh);
+      }).catch(() => undefined).finally(() => { doc.checking = false; });
+    }
     return false;
   }
-  if (bucket.version === version) return false;
+  doc.reloading = true;
   reload();
   return true;
-}
-
-/** 이 서버에서 관측된 버전과 다른가. 아직 모르면 false — 모르는 것을 낡았다고 하지 않는다. */
-export function hasConsoleVersionDrifted(version: string | null, targetStore?: ServerStore | null): boolean {
-  const servedVersion = getBucket(targetStore).version ?? buckets.unbound.version;
-  return servedVersion !== null && version !== null && version !== "" && version !== servedVersion;
 }

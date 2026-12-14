@@ -124,6 +124,7 @@ export interface CreateConnectionOptions {
   readonly id: string;
   /** Optional `ServerConnection.machineId` shared with the home Console's unified sidebar layout. */
   readonly machineId?: string;
+  readonly accessPath?: ServerConnection["accessPath"];
   readonly kind: ServerConnection["kind"];
   /** Display values the runtime owns. The shared part passes them through untouched. */
   readonly label: ServerConnection["label"];

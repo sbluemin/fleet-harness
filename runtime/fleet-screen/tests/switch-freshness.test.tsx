@@ -152,6 +152,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
 
     const conn = createFakeServerConnection({
       id: options.id,
+      contract: { contract: { major: 2, minor: 1 }, server: { id: crypto.randomUUID(), version: "1.324.0" }, capabilities: [] },
       kind: options.kind,
       label: options.label,
       status: options.status,

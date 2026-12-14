@@ -43,6 +43,8 @@ import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClien
 import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
+import { classifyUpdateInstallation } from "../../../features/updates/host/installation.js";
+import { createUpdateManagerRoutes } from "../../../features/updates/host/update-manager-routes.js";
 import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
 import { CHAT_FILE_PREVIEW_PATH } from "@fleet-console/protocol/features/workspace/shared/chat-file";
 import { createWorkspaceRoutes } from "../../../features/workspace/host/routes.js";
@@ -71,7 +73,7 @@ import type { OwnedProcessPort } from "@fleet-console/process";
 import { createApprovalCore } from "@fleet-console/approval";
 import { APPROVAL_CHANNEL, APPROVAL_NOTICE_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
 import { APPROVAL_ANSWER_PATH, APPROVAL_LIST_PATH, createApprovalRouter } from "./approval-routes.js";
-import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, CONSOLE_UPDATE_CAPABILITY, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_LIFECYCLE_WIRE, CONSOLE_STOP_REQUEST_PATH, CONSOLE_STOP_REQUEST_REVISION, OWNED_GROUP_TERM_GRACE_MS } from "@fleet-console/protocol/lifecycle";
 import { DesktopEngine } from "../../../features/browser/host/desktop-engine.js";
 import { createBrowserMcpHost, SESSION_BROWSER_OWNER_PREFIX } from "../../../features/browser/host/mcp.js";
@@ -105,7 +107,7 @@ import { createDeferredDeletionCoordinator, type DeferredDeletionReceipt } from 
 import { deletionObjectiveRecords, STATE_VERSION, createConsoleDurableStateStore, type DurableConsoleState } from "../../../features/workspace/host/durable-state.js";
 import { canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/workspace/host/theaters/theater-domain.js";
 
-import { DESKTOP_SHELL_UPDATE_COMMAND_EVENT, DESKTOP_SHELL_UPDATE_EVENT, DESKTOP_SHELL_EVENT, DESKTOP_THEME_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellUpdateRouter, createDesktopShellRouter, createDesktopThemeRouter, createDesktopUpdateRouter, createDesktopWindowCommandRouter, desktopThemeSnapshot, emptyDesktopShell, emptyDesktopShellUpdate, emptyDesktopShellUpdateCommand, emptyDesktopUpdateRequest, type DesktopShellSnapshot, type DesktopUpdateRequestSnapshot } from "../shell/desktop-contract.js";
+import { DESKTOP_SHELL_UPDATE_COMMAND_EVENT, DESKTOP_SHELL_UPDATE_EVENT, DESKTOP_SHELL_EVENT, DESKTOP_THEME_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellUpdateRouter, createDesktopShellRouter, createDesktopThemeRouter, createDesktopUpdateRouter, createDesktopWindowCommandRouter, desktopThemeSnapshot, emptyDesktopShell, emptyDesktopShellUpdate, emptyDesktopShellUpdateCommand, type DesktopShellSnapshot } from "../shell/desktop-contract.js";
 import { readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";
 import { createConsoleServeLifecycle, type ConsoleServeLifecycle } from "./serve-lifecycle.js";
 import { createAgentProcessSpawner } from "./agent-process.js";
@@ -295,8 +297,8 @@ const SERVER_TIMEOUT_MS = 30 * 60 * 1000;
 const LOCAL_REQUEST_LIFETIME: RequestLifetime = { isLive: () => true, touch: () => true };
 const ENDED_REQUEST_LIFETIME: RequestLifetime = { isLive: () => false, touch: () => false };
 const MAX_BODY_BYTES = 1024 * 1024;
-/** 위임 요청의 시효. 수행자인 셸은 곧 이 창을 재시작하므로, 그보다 오래 걸려 있을 이유가 없다. */
-const DESKTOP_UPDATE_REQUEST_TTL_MS = 60_000;
+/** 앱 자체 업데이트 명령의 시효. */
+const SHELL_UPDATE_COMMAND_TTL_MS = 60_000;
 const OBJECTIVE_RENAMED_EVENT_CHANNEL = "objective:renamed";
 const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
 const OBJECTIVE_RESTORED_EVENT_CHANNEL = "objective:restored";
@@ -565,8 +567,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const host = deps.host ?? DEFAULT_HOST;
   const port = deps.port ?? DEFAULT_PORT;
   const release = deps.release ?? readFleetConsoleRelease();
-  // Validate and retain v1 provenance solely for lock ownership emission. It must not
-  // influence channel, health, update, or CLI feature behavior.
+  // Validated provenance protects managed installs. It never grants an update lease.
   const desktop = readDesktopProtocolEnvironment();
   // 버전은 런타임에 package.json을 읽는 release.ts SSoT에서 해석한다(channel과 동일 경로).
   // 과거 빌드타임 상수(__PKG_VERSION__)는 tsup define에 주입된 적이 없어 항상 "0.0.0-dev"로
@@ -739,7 +740,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const desktopThemeSseSubscribers = new Map<http.ServerResponse, string | null>();
   /** 지금 Windows 캡션 버튼 바탕을 투명으로 띄워 둔 셸 주인('local' 또는 원격 세션 핸들). */
   const desktopTransparentOverlayOwners = new Set<string>();
-  const desktopUpdateSseSubscribers = new Set<http.ServerResponse>();
   /**
    * 셸 자신의 갱신 — 상태는 셸이 게시하고 창이 읽으며, 명령은 창이 보내고 셸이 읽는다. 두 방향 모두
    * 소유자별로 갈라 담는다. 원격 Desktop이 붙어 있으면 두 창은 서로 다른 기계의 앱을 말하고 있다.
@@ -770,16 +770,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }),
     log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
   });
-  /**
-   * 대기 중인 위임 요청. 리스너와 수명을 같이하는 휘발 상태다 — 셸이 앱을 재시작하면
-   * 이 콘솔도 함께 내려가므로, 재기동 후까지 살아남아야 할 사실이 아니다.
-   */
-  let desktopUpdateRequest: DesktopUpdateRequestSnapshot = emptyDesktopUpdateRequest();
-  /**
-   * 걸어 둔 요청은 붙는 구독자마다 다시 들려준다. 그래서 시효가 없으면, 한참 뒤에 붙은
-   * 셸이 사용자가 잊은 요청으로 앱을 재시작한다 — 요청은 눌린 그 순간의 것이다.
-   */
-  let desktopUpdateRequestedAt = 0;
   const pluginSseChannels = new Set<string>();
   let commodore: CommodoreFeature | null = null;
   let objectives: ObjectivesFeature | null = null;
@@ -1606,7 +1596,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
   });
   const desktopUpdateRouter = createDesktopUpdateRouter({
-    getUpdateRequest: () => readDesktopUpdateRequest(),
     isAuthorized: isExactConsoleOrigin,
     writeJson,
     subscribe: (res, snapshot) => {
@@ -1616,10 +1605,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       }));
       res.write(":connected\n\n");
       res.write(encodeSseData(DESKTOP_UPDATE_EVENT, snapshot));
-      desktopUpdateSseSubscribers.add(res);
-      res.on("close", () => {
-        desktopUpdateSseSubscribers.delete(res);
-      });
     },
   });
   /**
@@ -2130,6 +2115,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   routeRegistry.register("/api/v1/computer-use", createComputerUseRouter({ computerUse, isLoopbackListener, isExactConsoleOrigin, readJsonBody, writeJson }));
   routeRegistry.register("/api/v1/desktop/computer-use", createComputerUseDesktopRouter({ relay: computerUseRelay, isLoopbackListener, managerGate, readJsonBody, writeJson, writeNoContent, withSecurityHeaders, encodeSseData }));
   routeRegistry.register("/api/v1/desktop", async (context) => {
+    if (await updateManagerRoutes(context)) return true;
     if (await desktopBrowserRouter(context)) return true;
     if (await desktopShellUpdateRouter(context)) return true;
     if (await desktopShellRouter(context)) return true;
@@ -2552,7 +2538,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const payload: ApiContractInfo = {
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
       server: { id, version },
-      capabilities: [],
+      capabilities: [CONSOLE_UPDATE_CAPABILITY],
     };
     const body = JSON.stringify(payload);
     res.writeHead(200, withSecurityHeaders({
@@ -2570,7 +2556,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       workspaces: objectiveRecords.list().length,
       version,
       channel,
-      ...updateCheck.getStatus(),
+      ...updates.updateStatus(req),
       port: lockHandle?.payload.port ?? port,
       portMode: portState.portMode,
       requestedPort: portState.requestedPort,
@@ -2647,6 +2633,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   async function disposeConsoleResources(currentLock: ConsoleLockHandle | null): Promise<void> {
+    updates.dispose();
     updateCheck.stop?.();
     unsubscribeUpdateCheckChanges?.();
     unsubscribeUpdateCheckChanges = null;
@@ -3324,7 +3311,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function readDesktopShellUpdateCommand(owner: string | "local"): DesktopShellUpdateCommandSnapshot {
     const pending = desktopShellUpdateCommandsByOwner.get(owner);
     if (pending === undefined) return emptyDesktopShellUpdateCommand();
-    if (Date.now() - pending.at <= DESKTOP_UPDATE_REQUEST_TTL_MS) return pending.snapshot;
+    if (Date.now() - pending.at <= SHELL_UPDATE_COMMAND_TTL_MS) return pending.snapshot;
     desktopShellUpdateCommandsByOwner.delete(owner);
     return emptyDesktopShellUpdateCommand();
   }
@@ -3346,24 +3333,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const data = encodeSseData(DESKTOP_WINDOW_COMMAND_EVENT, { command, ...(spaceId !== undefined ? { spaceId } : {}) });
     for (const [res, subscriber] of desktopWindowCommandSseSubscribers) {
       if (subscriber === owner && !res.destroyed) res.write(data);
-    }
-  }
-
-  function readDesktopUpdateRequest(): DesktopUpdateRequestSnapshot {
-    if (desktopUpdateRequest.requestId === null) return desktopUpdateRequest;
-    if (Date.now() - desktopUpdateRequestedAt <= DESKTOP_UPDATE_REQUEST_TTL_MS) return desktopUpdateRequest;
-    desktopUpdateRequest = emptyDesktopUpdateRequest();
-    return desktopUpdateRequest;
-  }
-
-  function publishDesktopUpdateRequest(snapshot: DesktopUpdateRequestSnapshot): void {
-    desktopUpdateRequestedAt = Date.now();
-    desktopUpdateRequest = snapshot;
-    if (desktopUpdateSseSubscribers.size === 0) return;
-    settleRemoteExpiry();
-    const data = encodeSseData(DESKTOP_UPDATE_EVENT, snapshot);
-    for (const res of desktopUpdateSseSubscribers) {
-      if (!res.destroyed) res.write(data);
     }
   }
 
@@ -3439,7 +3408,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     localDesktop: (req) => isLoopbackListener(req) && clientKindOf(req) === "desktop",
   });
 
-  const { handleObserverReleaseNotes, handleUpdateProgress, handleUpdateCheck, handleUpdateApply } = createUpdatesRoutes({ releaseNotes, updateCheck, updateApply, durablePaths, release, version, channel, isExactConsoleOrigin, isLoopbackListener, readJsonBody, writeJson, readUrl, currentRuntime: () => ({ lockHandle, activeEndpoint, activeLockFile }), publishDesktopUpdateRequest, stopAfterAcceptedUpdateApply });
+  const updates = createUpdatesRoutes({
+    releaseNotes, updateCheck, updateApply, durablePaths, release, version, channel, isExactConsoleOrigin, isLoopbackListener, readJsonBody, writeJson, readUrl,
+    serverId: () => serverId ??= ensureConsoleServerId(durablePaths.dir), installation: classifyUpdateInstallation(release.packageRoot, desktop),
+    live: (req) => requestLifetime(req).isLive(), invalidate: broadcastUpdateAvailable,
+    currentRuntime: () => ({ lockHandle, activeEndpoint, activeLockFile }), stopAfterAcceptedUpdateApply,
+  });
+  const { handleObserverReleaseNotes, handleUpdateProgress, handleUpdateCheck, handleUpdateApply } = updates;
+  const updateManagerRoutes = createUpdateManagerRoutes({ coordinator: updates.getCoordinator, isLoopbackListener, managerGate, readJsonBody, writeJson, withSecurityHeaders });
 
   const { handleAccessJoin } = createPairingRoutes({ access, pairedDeviceStore, remoteJoinGuard, listenerForRequest, readJsonBody, writeJson, withSecurityHeaders });
 

@@ -1,5 +1,5 @@
 export type { ConsoleUpdateApplyFailureResponse } from "@fleet-console/protocol/lifecycle";
-import type { ConsoleUpdateFailureReason, ConsoleUpdateFailureStage, ConsoleUpdateOldConsoleEnding } from "@fleet-console/protocol/lifecycle";
+import type { ConsoleUpdateStatus } from "@fleet-console/protocol/features/updates/shared/contract";
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
@@ -72,16 +72,12 @@ export interface ConsoleAgentCliMetadata {
 }
 
 
-export interface ConsoleObserverStatus {
+export interface ConsoleObserverStatus extends ConsoleUpdateStatus {
   /** 이 콘솔이 스스로를 부르는 이름. 액세스 링크의 label과 같은 값이라 양쪽에서 같게 읽힌다. */
   readonly name: string;
   readonly workspaces: number;
   readonly version: string;
   readonly channel: "stable" | "local" | "unknown";
-  readonly updateAvailable: boolean;
-  readonly latestVersion?: string;
-  /** The update exists, but this Desktop shell must update before Console can take it. */
-  readonly shellUpdateRequired?: boolean;
   readonly port: number;
   readonly portMode: "dynamic" | "static";
   readonly requestedPort: number | null;
@@ -199,42 +195,7 @@ export interface ConsoleObserverWorkspacesResponse {
   readonly tenants: readonly ConsoleObservedWorkspace[];
 }
 
-/**
- * 수락에는 두 가지가 있다. "accepted"는 이 콘솔이 스스로 갈아 끼운다는 뜻이고,
- * "delegated"는 이 설치 레이아웃을 제자리에서 고칠 수 없어 창을 들고 있는 셸에게
- * 넘겼다는 뜻이다. 둘 다 업데이트가 시작됐다 — 다른 것은 수행자뿐이다.
- */
-export interface ConsoleUpdateApplyAcceptedResponse {
-  readonly status: "accepted" | "delegated";
-}
-
-// An apply request can be refused by the current installation layout without
-// implying a Desktop release channel or Console feature mode.
-export type ConsoleUpdateApplyError =
-  | "checksum_mismatch"
-  | "console_not_ready"
-  | "download_failed"
-  | "host_restart_confirmation_required"
-  | "local_channel"
-  | "managed_runtime_update_requires_relaunch"
-  | "shell_update_required"
-  | "update_already_in_progress"
-  | "update_not_available"
-  | "update_worker_unavailable";
-
-export interface ConsoleUpdateProgressResponse {
-  readonly state: "idle" | "running" | "completed" | "failed";
-  readonly phase?: string;
-  readonly startedAt?: string;
-  readonly targetVersion?: string;
-  readonly fromVersion?: string;
-  readonly endpointChanged?: boolean;
-  readonly error?: string;
-  readonly reason?: ConsoleUpdateFailureReason | "unknown";
-  readonly failureStage?: ConsoleUpdateFailureStage;
-  readonly description?: string;
-  readonly oldConsoleOutcome?: ConsoleUpdateOldConsoleEnding;
-}
+export type { ConsoleUpdateApplyAcceptedResponse, ConsoleUpdateApplyError, ConsoleUpdateProgressResponse } from "@fleet-console/protocol/features/updates/shared/contract";
 
 export interface ConsoleObjectiveGeometry {
   readonly x: number;

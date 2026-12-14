@@ -1,196 +1,98 @@
 import { useEffect, useRef, useState } from "react";
+import { getServerUpdateStore, type UpdateChallenge } from "../../../../../features/updates/client/update-progress-store.js";
+import { useConsoleProfile } from "../../runtime/console-profile.js";
+import type { ServerStore } from "../../runtime/server-store.js";
+import { useT, type CoreMessageKey } from "../../i18n/index.js";
 
-import type { Translate } from "@fleet-console/i18n";
+type Profile = ReturnType<typeof useConsoleProfile>;
+const messages = new Map<string, CoreMessageKey>([
+  ["migrate_legacy", "chrome.target.migrate"], ["offline", "chrome.target.offline"], ["missing", "chrome.target.unknown"],
+  ["local_channel", "chrome.system.update.localTitle"], ["monitoring_read_only", "chrome.target.monitoring"],
+  ["unauthorized", "chrome.target.auth"], ["manager_unavailable", "chrome.target.managerUnavailable"],
+  ["manager_timeout", "chrome.target.managerTimeout"], ["manager_busy", "chrome.target.managerBusy"],
+  ["manager_lost", "chrome.target.managerLost"], ["unverified_installation", "chrome.target.unverified"],
+  ["shell_update_required", "chrome.target.shellRequired"], ["managed_runtime_update_requires_relaunch", "chrome.target.shellRequired"],
+  ["target_changed", "chrome.target.changed"], ["registry_unreachable", "chrome.target.registry"],
+  ["update_not_available", "chrome.system.version.upToDate"], ["update_already_in_progress", "chrome.system.update.busyTitle"],
+  ["invalid_update_response", "chrome.target.invalid"], ["update_worker_unavailable", "chrome.target.worker"],
+  ["network_error", "chrome.target.network"], ["console_not_ready", "chrome.system.update.blockedTitle"],
+  ["download_failed", "chrome.system.update.downloadFailedTitle"], ["checksum_mismatch", "chrome.system.update.checksumTitle"],
+  ["version_mismatch", "chrome.target.versionMismatch"], ["result_unconfirmed", "chrome.target.silent"],
+  ["install_failed", "chrome.target.installFailed"], ["restart_failed", "chrome.target.restartFailed"],
+  ["handoff_aborted", "chrome.target.handoff"], ["handoff-aborted", "chrome.target.handoff"],
+  ["preflight-failed", "chrome.target.preflight"], ["preflight-timeout", "chrome.target.preflightTimeout"],
+  ["lifecycle-runtime-mismatch", "chrome.target.runtimeMismatch"], ["worker-lost", "chrome.target.workerLost"],
+  ["old-console-unverified", "chrome.target.oldUnverified"], ["old-console-replaced", "chrome.target.oldReplaced"],
+  ["old-console-still-running", "chrome.target.oldRunning"], ["old-console-kill-failed", "chrome.target.oldRunning"],
+  ["new-console-not-started", "chrome.target.restartFailed"], ["new-console-unhealthy", "chrome.target.restartFailed"],
+  ["install-failed", "chrome.target.installFailed"],
+]);
 
-import { ApiError, checkConsoleUpdate } from "../../integration/api.js";
-import { setServerConsoleState, setState } from "../../integration/store.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../runtime/screen-context.js";
-import { useManagedServer } from "../../runtime/managed-server.js";
-import { getActiveServer } from "../../runtime/server-bucket.js";
-import { requestConsoleUpdate, useUpdateProgress } from "../../../../../features/updates/client/update-progress-store.js";
-import type { CoreMessageKey } from "../../i18n/index.js";
-
-/**
- * Console 업데이트를 시작하는 두 화면(데스크톱 버전 행, 폰 업데이트 시트)이 같이 타는 상태 머신.
- * idle → armed(원격 호스트 재시작 동의 대기) / blocked(누를 수 없음) / error(다시 시도), 요청 중은 업데이트 store의 preparing이다.
- */
-
-export type UpdateApplyState = "idle" | "armed" | "blocked" | "error";
-
-export interface UpdateApplyCopy {
-  readonly label: string;
-  /** 행 안에서 라벨 뒤에 붙는 두 번째 줄. 버전 델타나 확인 문구가 여기 온다. */
-  readonly detail?: string;
-  readonly title: string;
-  readonly tone: "info" | "warn" | "live" | "blocked" | "error";
-  readonly disabled: boolean;
-}
-
-
-/**
- * 캐시를 기다리지 않고 지금 묻는다. 서버가 레지스트리를 다시 조회하고, 그 답을 스토어에 바로 쓴다 —
- * 달라졌다면 SSE로도 오지만, 같을 때는 이 응답만이 "확인했다"는 증거다.
- * 새 버전이 있으면 true: 행이 칩 행으로 바뀌므로 "최신" 표시는 필요 없다.
- */
-export async function refreshConsole(): Promise<boolean> {
-  const originStore = getActiveServer();
-  const status = await checkConsoleUpdate(undefined, originStore);
-  const patch = { updateAvailable: status.updateAvailable, latestVersion: status.latestVersion, shellUpdateRequired: status.shellUpdateRequired };
-  if (originStore) setServerConsoleState(originStore, patch);
-  else setState(patch);
-  return status.updateAvailable;
-}
-
-
-/** 관리 WSL은 전역 설치가 아니다. 기존 관리 창에서 대상 버전과 중지를 확인한 뒤 Desktop이 설치한다. */
-export function useRequestConsoleUpdate() {
-  const server = useOptionalActiveServerStore();
-  const { isManaged } = useManagedServer(server);
-  const openDetails = useOptionalScreenSlots()?.shell.managed?.openDetails;
-  if (server?.kind === "remote" && isManaged && openDetails) {
-    return async () => {
-      openDetails(server.id);
-      return "opened-management" as const;
-    };
+export function updateDetail(profile: Profile, t: ReturnType<typeof useT>): string {
+  const { update, mode, block, policy } = profile;
+  const { progress, outcome, error } = update;
+  const op = progress?.operation;
+  if (update.checking) return t("chrome.system.version.checking");
+  if (update.preparing) return t("chrome.system.update.requestingTitle");
+  if (outcome === "completed" || outcome === "connected") return t(outcome === "completed" ? "chrome.target.complete" : "chrome.target.connected", { version: update.targetVersion ?? "" });
+  if (update.silentPastReturn) return `${t("chrome.target.silent")} ${t(op?.executor === "worker" || policy?.installation === "standalone" ? "chrome.target.workerRecovery" : "chrome.target.managerRecovery")}`;
+  if (update.reconnecting) return t("chrome.target.wait");
+  if (error || outcome === "failed" || outcome === "unconfirmed") {
+    const reason = outcome === "unconfirmed" ? error ?? "result_unconfirmed" : progress?.reason ?? op?.reason ?? error ?? "unknown";
+    if (mode === "legacy" && profile.store.connection.accessPath === "remote" && reason === "preflight-failed" && progress?.failureStage === "preflight") {
+      return `${t("chrome.target.preflight")} ${t("chrome.target.legacyHelp")}`;
+    }
+    const message = messages.get(reason);
+    const detail = reason === "lifecycle-runtime-mismatch" && progress?.failureStage === "preflight" ? t("chrome.target.preflight")
+      : t(message ?? (outcome === "failed" ? "chrome.update.outcomeFailedTitle" : "chrome.target.unknown"));
+    return [detail, progress?.oldConsoleOutcome && t(`chrome.target.ending.${progress.oldConsoleOutcome}`),
+      progress?.endpointChanged && t("chrome.update.addressMoved")].filter(Boolean).join(" ");
   }
-  return requestConsoleUpdate;
+  if (update.watching) {
+    switch (op?.step) {
+      case "preparing": case "awaiting-manager": return t("chrome.target.prepare");
+      case "downloading": return t("chrome.target.downloading");
+      case "stopping": return t("chrome.update.step.stopping");
+      case "installing": case "starting": return t("chrome.update.step.installing");
+      case "verifying": return t("chrome.target.verifying");
+      default: return t(op?.executor === "manager" ? "chrome.target.managerProgress" : "chrome.target.progress");
+    }
+  }
+  return block ? t(messages.get(block) ?? "chrome.target.unknown") : t("chrome.system.update.available");
 }
 
-export type VersionRefreshState = "idle" | "busy" | "current" | "failed";
-export const VERSION_REFRESH_RESULT_MS = 3000;
-
-/** 「최신 버전 확인」의 상태 — 결과(최신·확인 실패)는 3초만 서고 idle로 돌아간다. 새 버전이면 호출자의 행이 바뀌므로 결과를 싣지 않는다. */
-export function useVersionRefresh(onRefresh: () => Promise<boolean>): { readonly state: VersionRefreshState; readonly refresh: () => Promise<void> } {
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
-  const activeServerKeyRef = useRef(activeServerKey);
-  activeServerKeyRef.current = activeServerKey;
-  const [trackedKey, setTrackedKey] = useState(activeServerKey);
-  const [state, setRefreshState] = useState<VersionRefreshState>("idle");
-  if (trackedKey !== activeServerKey) {
-    setTrackedKey(activeServerKey);
-    if (state !== "idle") setRefreshState("idle");
-  }
-  const effectiveState = trackedKey === activeServerKey ? state : "idle";
-
+/** 요청은 연결별, 동의는 이 표면의 이 후보에만 유효하다. */
+export function useConsoleUpdateAction(store: ServerStore) {
+  const t = useT();
+  const profile = useConsoleProfile(store);
+  const { contract, targetVersion, update, block, policy, active, ready, access } = profile;
+  const updates = getServerUpdateStore(store);
+  const [challenge, setChallenge] = useState<UpdateChallenge | null>(null);
+  const sequence = useRef(0);
   useEffect(() => {
-    if (effectiveState !== "current" && effectiveState !== "failed") return;
-    const timer = setTimeout(() => setRefreshState("idle"), VERSION_REFRESH_RESULT_MS);
-    return () => clearTimeout(timer);
-  }, [effectiveState, activeServerKey]);
-
-  const refresh = async () => {
-    if (effectiveState === "busy") return;
-    const originKey = activeServerKeyRef.current;
-    setRefreshState("busy");
-    try {
-      const newer = await onRefresh();
-      if (activeServerKeyRef.current !== originKey) return;
-      setRefreshState(newer ? "idle" : "current");
-    } catch {
-      if (activeServerKeyRef.current !== originKey) return;
-      setRefreshState("failed");
+    setChallenge(null);
+    return () => { sequence.current++; };
+  }, [store, active, ready, access, contract, policy?.offerId, targetVersion, block, update.outcome]);
+  const armed = challenge !== null && challenge.contract === contract && challenge.offerId === (policy?.offerId ?? null)
+    && challenge.targetVersion === targetVersion && !block && !update.watching && !update.error;
+  const busy = update.preparing || update.checking || (update.watching && update.outcome !== "unconfirmed");
+  const canApply = !block && !!targetVersion && !update.error && !update.outcome && !busy;
+  const disabled = busy || !ready || access === "monitoring" && !update.watching || block === "local_channel" || block === "migrate_legacy";
+  const label = busy ? t(update.checking ? "chrome.system.version.checking" : update.preparing ? "chrome.system.update.requesting" : "chrome.system.update.updating")
+    : armed ? t("chrome.target.apply") : canApply ? t("chrome.updateNotice.update") : t("screen.status.checkAgain");
+  const detail = armed ? [t("chrome.target.confirm"), policy?.installation === "desktop-wsl" && t("chrome.target.wslConfirm")].filter(Boolean).join(" ") : updateDetail(profile, t);
+  const apply = async () => {
+    if (disabled) return;
+    if (!canApply) {
+      sequence.current++;
+      setChallenge(null);
+      return updates.refresh(true);
     }
+    const current = ++sequence.current;
+    setChallenge(null);
+    const next = await updates.requestConsoleUpdate(armed ? challenge : undefined);
+    if (current === sequence.current) setChallenge(next);
   };
-  return { state: effectiveState, refresh };
+  const versions = [profile.version, targetVersion !== profile.version && targetVersion].filter(Boolean).map((v) => `v${v}`).join(" → ");
+  return { profile, versions, armed, label, detail, disabled, busy, apply, cancel: () => setChallenge(null) };
 }
-
-/**
- * 업데이트 요청의 상태. 첫 누름이 원격 리스너의 409(host_restart_confirmation_required)를 받으면 armed가 되고,
- * 두 번째 누름이 acknowledgeHostRestart를 실어 보낸다. 수락이든 거절이든 `apply`는 다시 누를 수 있게 돌아간다 —
- * 거절의 사유는 상단 배너가, 수락 뒤의 화면은 커튼이 소유한다. 반환 값은 요청이 서버에 닿아 처리되었는지다.
- */
-export function useConsoleUpdateAction(latestVersion: string | null, t: Translate<CoreMessageKey>): {
-  readonly applyState: UpdateApplyState;
-  readonly preparing: boolean;
-  readonly copy: UpdateApplyCopy;
-  readonly apply: () => Promise<boolean>;
-} {
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
-  const activeServerKeyRef = useRef(activeServerKey);
-  activeServerKeyRef.current = activeServerKey;
-  const [trackedKey, setTrackedKey] = useState(activeServerKey);
-  const [applyState, setApplyState] = useState<UpdateApplyState>("idle");
-  const [errorCode, setErrorCode] = useState<string | null>(null);
-  if (trackedKey !== activeServerKey) {
-    setTrackedKey(activeServerKey);
-    if (applyState !== "idle") setApplyState("idle");
-    if (errorCode !== null) setErrorCode(null);
-  }
-  const effectiveApplyState = trackedKey === activeServerKey ? applyState : "idle";
-  const effectiveErrorCode = trackedKey === activeServerKey ? errorCode : null;
-  const preparing = useUpdateProgress().preparing !== null;
-  const requestUpdate = useRequestConsoleUpdate();
-  const copy = resolveUpdateApplyCopyFor(effectiveApplyState, effectiveErrorCode, latestVersion, t);
-
-  const apply = async (): Promise<boolean> => {
-    if (latestVersion === null || copy.disabled || preparing) return false;
-    const originKey = activeServerKeyRef.current;
-    const acknowledgeHostRestart = effectiveApplyState === "armed";
-    setErrorCode(null);
-    try {
-      const result = await requestUpdate(latestVersion, acknowledgeHostRestart ? { acknowledgeHostRestart: true } : {});
-      if (activeServerKeyRef.current !== originKey) return false;
-      if (result === "busy") return false;
-      setApplyState("idle");
-      return true;
-    } catch (error) {
-      if (activeServerKeyRef.current !== originKey) return false;
-      const code = error instanceof ApiError ? error.message : "network_error";
-      setErrorCode(code);
-      if (code === "host_restart_confirmation_required") {
-        setApplyState("armed");
-        return false;
-      }
-      setApplyState(isBlockedUpdateApplyError(code) ? "blocked" : "error");
-      return false;
-    }
-  };
-  return { applyState: effectiveApplyState, preparing, copy, apply };
-}
-
-export function resolveUpdateApplyCopyFor(
-  applyState: UpdateApplyState,
-  errorCode: string | null,
-  latestVersion: string | null,
-  t: Translate<CoreMessageKey>,
-): UpdateApplyCopy {
-  const latest = latestVersion
-    ? t("chrome.system.update.latestVersion", { version: latestVersion })
-    : t("chrome.system.update.available");
-  if (applyState === "armed") {
-    return {
-      label: t("chrome.system.update.confirmHostRestart"),
-      detail: t("chrome.system.update.confirmHostRestartConfirm"),
-      title: t("chrome.system.update.confirmHostRestartTitle"),
-      tone: "warn",
-      disabled: false,
-    };
-  }
-  if (applyState === "blocked") return resolveBlockedUpdateApplyCopy(errorCode, t);
-  if (applyState === "error") return { label: t("common.retry"), title: resolveUpdateErrorTitle(errorCode, t), tone: "error", disabled: false };
-  // 대기 중 업데이트 안내는 정보다. 칩은 목표 버전만 말하고, 신호 채널은 확인 대기(warn)·진행(live)·실패(error)만 쓴다.
-  return { label: latestVersion ? `v${latestVersion} ↑` : t("chrome.system.update.available"), title: latest, tone: "info", disabled: false };
-}
-
-function resolveBlockedUpdateApplyCopy(errorCode: string | null, t: Translate<CoreMessageKey>): UpdateApplyCopy {
-  if (errorCode === "local_channel") return { label: t("chrome.system.update.local"), title: t("chrome.system.update.localTitle"), tone: "blocked", disabled: true };
-  // 이 콘솔이 스스로 갈아 끼울 수 없는 레이아웃은 이제 셸에게 넘어간다. 이 문구는 그
-  // 위임을 모르는 옛 서버에 붙었을 때만 남는 마지막 안내다.
-  if (errorCode === "managed_runtime_update_requires_relaunch") return { label: t("chrome.system.update.managed"), title: t("chrome.system.update.managedTitle"), tone: "blocked", disabled: true };
-  if (errorCode === "shell_update_required") return { label: t("chrome.system.update.shellRequired"), title: t("chrome.system.update.shellRequiredTitle"), tone: "blocked", disabled: true };
-  if (errorCode === "update_already_in_progress") return { label: t("chrome.system.update.busy"), title: t("chrome.system.update.busyTitle"), tone: "blocked", disabled: true };
-  if (errorCode === "update_not_available") return { label: t("chrome.system.update.current"), title: t("chrome.system.update.currentTitle"), tone: "blocked", disabled: true };
-  return { label: t("chrome.system.update.blocked"), title: t("chrome.system.update.blockedTitle"), tone: "error", disabled: false };
-}
-
-// 내려받기·검증 실패는 콘솔을 내리기 전에 난다. 다시 누를 수 있는 실패이므로 이유만 제목에 적는다.
-function resolveUpdateErrorTitle(errorCode: string | null, t: Translate<CoreMessageKey>): string {
-  if (errorCode === "checksum_mismatch") return t("chrome.system.update.checksumTitle");
-  if (errorCode === "download_failed") return t("chrome.system.update.downloadFailedTitle");
-  return t("chrome.system.update.retryTitle");
-}
-
-export function isBlockedUpdateApplyError(code: string): boolean {
-  return code === "local_channel" || code === "managed_runtime_update_requires_relaunch" || code === "shell_update_required" || code === "update_already_in_progress" || code === "update_not_available";
-}
-

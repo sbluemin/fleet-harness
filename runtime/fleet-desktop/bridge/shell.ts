@@ -210,10 +210,7 @@ export interface BridgeManagedConsoleDetails {
   readonly removable: boolean;
   readonly failure: BridgeManagedFailure | null;
   readonly unverified: boolean;
-  readonly update: {
-    readonly node: { readonly installed: string; readonly target: string };
-    readonly console: { readonly installed: string; readonly target: string };
-  } | null;
+  readonly maintenance: { readonly kind: "node-only" | "migrate-legacy"; readonly installed: string; readonly target: string } | null;
   readonly permissions?: {
     readonly screenRecording: BridgeOsPermissionStatus;
     readonly accessibility: BridgeOsPermissionStatus;
@@ -599,11 +596,15 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),
-  managedUpdate: defineShellAction<"shell.managedUpdate", { readonly target: string }, BridgeManagedRunResult>({
-    name: "shell.managedUpdate",
+  managedMaintenance: defineShellAction<"shell.managedMaintenance", { readonly target: string; readonly kind: "node-only" | "migrate-legacy" }, BridgeManagedRunResult>({
+    name: "shell.managedMaintenance",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
-    validate: validateManagedTargetArgs,
+    validate(raw) {
+      const target = validateManagedTargetArgs(raw);
+      if (!target || !isPlainRecord(raw) || Object.keys(raw).length !== 2 || (raw.kind !== "node-only" && raw.kind !== "migrate-legacy")) return null;
+      return { target: target.target, kind: raw.kind };
+    },
   }),
   managedRemove: defineShellAction<"shell.managedRemove", { readonly target: string }, BridgeManagedRunResult>({
     name: "shell.managedRemove",

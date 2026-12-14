@@ -110,6 +110,7 @@ export interface DesktopBootstrapData {
   readonly managed: {
     readonly states?: readonly (
       Pick<import("./shell.js").BridgeManagedConsoleDetails, "target" | "lifecycle" | "actions">
+      & Partial<Pick<import("./shell.js").BridgeManagedConsoleDetails, "management" | "version" | "unverified" | "failure">>
       & { readonly phase?: import("@fleet-console/protocol/lifecycle/management").ConsoleManagedPhase | null }
     )[];
     readonly targets: readonly string[];

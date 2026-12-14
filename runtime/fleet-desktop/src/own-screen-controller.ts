@@ -121,6 +121,7 @@ export function toBridgeConnectionRecords(
     return {
       id: entry.id,
       machineId: entry.machineId,
+      accessPath: entry.accessPath,
       kind: entry.kind,
       label: entry.label,
       status: entry.closed || details?.lifecycle === "stopped" ? "closed" : "connecting",
@@ -207,7 +208,7 @@ export interface OwnScreenConnectionsPorts {
     | "wslInspect"
     | "wslAdd"
     | "takeOver"
-    | "update"
+    | "maintenance"
     | "remove"
     | "openLogsFolder"
   >;
@@ -617,11 +618,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return deps.connections.managedLifecycle.takeOver(target);
     },
 
-    "shell.managedUpdate": async ({ target }) => {
+    "shell.managedMaintenance": async ({ target, kind }) => {
       if (!deps.connections) {
         return { ok: false, reason: "not_managed" };
       }
-      return deps.connections.managedLifecycle.update(target);
+      return deps.connections.managedLifecycle.maintenance(target, kind);
     },
 
     "shell.managedRemove": async ({ target }) => {
@@ -978,7 +979,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           states: registry?.managedTargetIds().flatMap(target => {
             const details = deps.connections?.managedLifecycle.cachedDetails(target);
             return details
-              ? [{ target, lifecycle: details.lifecycle, phase: details.phase, actions: details.actions }]
+              ? [{ target, lifecycle: details.lifecycle, phase: details.phase, actions: details.actions,
+                  management: details.management, version: details.version, unverified: details.unverified, failure: details.failure }]
               : [];
           }) ?? [],
           canAddManaged: platform === "win32",

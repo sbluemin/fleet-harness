@@ -101,6 +101,7 @@ export interface BridgeConnectionRecord {
    * 집 `"home"`, 원격 `knownHostId`, 관리 WSL `WslConsoleRecord.id`). 출처·호스트·지문 없음.
    */
   readonly machineId?: string;
+  readonly accessPath?: import("@fleet-console/protocol/lifecycle/management").ConsoleAccessPath;
   readonly kind: "home" | "remote";
   readonly label: string;
   /** 영속 저장된 closed 여부(공용 연결 `ClosedFlag.get`의 초기값). */

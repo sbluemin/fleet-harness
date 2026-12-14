@@ -30,7 +30,7 @@ import {
 /**
  * Desktop 메인 프로세스 관리 수명 명령 판정, 관리 상세·WSL·권한 IPC 처리기 및 `connections.wake` 발화기 (`src/managed-lifecycle-bridge.ts`).
  *
- * - `shell.managedRun` / `managedGetDetails` / `managedTakeOver` / `managedUpdate` / `managedRemove` / `managedRequestPermission`:
+ * - `shell.managedRun` / `managedGetDetails` / `managedTakeOver` / `managedMaintenance` / `managedRemove` / `managedRequestPermission`:
  *   - 오직 메인의 관리 증명(`managedKey !== null`, 집 또는 등록된 로컬 WSL)이 있는 연결만 허용한다.
  *   - 원격 서버(`requiresJoin === true` 또는 `managedKey === null`)·미등록 id는 관리자를 부르지 않고 즉시 거절한다.
  *   - 문서가 준 문자열을 주소나 명령으로 해석하지 않으며, 호출 시점에 감독자·WSL 관리자의 최신 증명으로
@@ -54,7 +54,9 @@ export interface ManagedHomePermissions {
   readonly accessibility: BridgeOsPermissionStatus;
 }
 
+type MaintenanceKind = NonNullable<BridgeManagedConsoleDetails["maintenance"]>["kind"];
 export interface ManagedHomePort {
+  readonly updateStatus?: () => { updating: boolean; failed: boolean };
   readonly state: () => Promise<ManagedProofState>;
   /** 허용된 수명 동작(`start` | `restart`)을 실행하고 새 집 Console origin을 돌려준다. */
   readonly run: (action: "start" | "restart") => Promise<string>;
@@ -75,6 +77,7 @@ export interface ManagedWslTargetSnapshot {
 }
 
 export interface ManagedWslPort {
+  readonly retryMaintenanceDiscovery?: (key: string) => void;
   readonly list: () => Promise<readonly ManagedWslTargetSnapshot[]>;
   readonly run: (key: string, action: ConsoleLifecycleAction) => Promise<string | null>;
   readonly distros: () => Promise<readonly BridgeWslDistro[]>;
@@ -83,12 +86,13 @@ export interface ManagedWslPort {
   readonly add: (distro: string) => Promise<string | void> | string | void;
   readonly checkTools: (key: string) => Promise<readonly string[]>;
   readonly takeOver: (key: string) => Promise<unknown>;
-  readonly update: (key: string) => Promise<unknown>;
+  readonly maintenance: (key: string, kind: MaintenanceKind) => Promise<unknown>;
   readonly remove: (key: string) => Promise<boolean>;
 }
 
 /** Minimal `WslConsoleManager` surface wired into `createManagedLifecycleBridge` by `src/main.ts`. */
 export interface WslConsoleManagerLike {
+  retryMaintenanceDiscovery?(key: string): void;
   list(): Promise<readonly WslConsoleView[]>;
   distros(): Promise<readonly BridgeWslDistro[]>;
   wsl2Unavailable?(): Promise<boolean>;
@@ -99,7 +103,7 @@ export interface WslConsoleManagerLike {
   restart(key: string): Promise<string>;
   stop(key: string): Promise<void>;
   takeOver(key: string): Promise<string>;
-  update(key: string): Promise<string>;
+  update(key: string, intent: { kind: MaintenanceKind }): Promise<string>;
   remove(key: string): Promise<boolean>;
 }
 
@@ -109,6 +113,7 @@ export interface WslConsoleManagerLike {
  */
 export function createManagedWslPort(wslConsoles: WslConsoleManagerLike): ManagedWslPort {
   return {
+    retryMaintenanceDiscovery: (key) => wslConsoles.retryMaintenanceDiscovery?.(key),
     list: async () => (await wslConsoles.list()).map((view) => ({
       key: view.key,
       label: view.distro,
@@ -147,7 +152,7 @@ export function createManagedWslPort(wslConsoles: WslConsoleManagerLike): Manage
     add: (distro) => wslConsoles.add(distro).id,
     checkTools: (key) => wslConsoles.checkTools(key),
     takeOver: (key) => wslConsoles.takeOver(key),
-    update: (key) => wslConsoles.update(key),
+    maintenance: (key, kind) => wslConsoles.update(key, { kind }),
     remove: (key) => wslConsoles.remove(key),
   };
 }
@@ -202,8 +207,8 @@ export interface ManagedLifecycleBridge {
   wslAdd(distro: string): Promise<BridgeManagedWslAddResult>;
   /** `shell.managedTakeOver` 처리기. */
   takeOver(target: string): Promise<ManagedRunResult>;
-  /** `shell.managedUpdate` 처리기. */
-  update(target: string): Promise<ManagedRunResult>;
+  /** `shell.managedMaintenance` 처리기. */
+  maintenance(target: string, kind: MaintenanceKind): Promise<ManagedRunResult>;
   /** `shell.managedRemove` 처리기. */
   remove(target: string): Promise<ManagedRunResult>;
   /** `shell.managedOpenLogsFolder` 처리기. */
@@ -292,11 +297,12 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     const conn = registry.get(HOME_CONNECTION_ID);
     if (!conn || conn.managedKey !== HOME_CONNECTION_ID || !deps.managedHome) return null;
     const state = await deps.managedHome.state();
+    const update = deps.managedHome.updateStatus?.();
     const restarting = homeRestartStartedAt !== null;
     const lifecycle = restarting ? "starting" : state.lifecycle;
-    const phase: ConsoleManagedPhase | null = restarting ? "restarting" : null;
+    const phase: ConsoleManagedPhase | null = restarting ? "restarting" : update?.updating ? "updating" : null;
     const phaseStartedAt = restarting ? homeRestartStartedAt : null;
-    const actions = restarting ? [] : consoleLifecycleActions({ ...state, home: true });
+    const actions = restarting || update?.updating ? [] : consoleLifecycleActions({ ...state, home: true });
     const permissions = deps.managedHome.permissions?.();
     return {
       target: conn.id,
@@ -313,12 +319,12 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       unmanage: null,
       actions,
       installing: false,
-      updating: false,
+      updating: update?.updating ?? false,
       takeover: false,
       removable: false,
-      failure: null,
+      failure: update?.failed ? "install" : null,
       unverified: false,
-      update: null,
+      maintenance: null,
       ...(permissions ? { permissions } : {}),
     };
   };
@@ -378,7 +384,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       removable,
       failure: detail.failure ?? null,
       unverified: detail.unverified === true,
-      update: detail.update ?? null,
+      maintenance: detail.maintenance ?? null,
     };
   };
 
@@ -689,6 +695,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       }
     }
     if (!deps.managedWsl) return null;
+    deps.managedWsl.retryMaintenanceDiscovery?.(connection.managedKey);
     if (cached) {
       void syncManagedWsl();
       return cached;
@@ -818,10 +825,10 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     }
   };
 
-  const update = async (target: string): Promise<ManagedRunResult> => {
+  const maintenance = async (target: string, kind: MaintenanceKind): Promise<ManagedRunResult> => {
     if (disposed) return { ok: false, reason: "disposed" };
     const connection = resolveManagedWslConnection(target);
-    if (!connection || !deps.managedWsl?.update) {
+    if (!connection || !deps.managedWsl?.maintenance) {
       return { ok: false, reason: "not_managed" };
     }
     if (inFlight.has(connection.id)) return { ok: false, reason: "busy" };
@@ -831,11 +838,11 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     try {
       const views = await deps.managedWsl.list();
       const view = views.find((entry) => entry.key === connection.managedKey);
-      if (!view || !view.detail?.update) {
+      if (!view || view.state.management !== "this-desktop" || !view.state.identityProven || view.state.lifecycle !== "running" || view.detail?.maintenance?.kind !== kind) {
         return { ok: false, reason: "no_update" };
       }
       didRun = true;
-      await deps.managedWsl.update(connection.managedKey!);
+      await deps.managedWsl.maintenance(connection.managedKey!, kind);
       await syncManagedWsl();
       synced = true;
       emitWakeSafe({ reason: "online", id: connection.id });
@@ -901,7 +908,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     wslInspect,
     wslAdd,
     takeOver,
-    update,
+    maintenance,
     remove,
     openLogsFolder,
     notifyHomeRecovered,

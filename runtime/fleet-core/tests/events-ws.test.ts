@@ -242,14 +242,14 @@ describe("unified console events WebSocket and legacy SSE adapters", () => {
   it("enforces exact origin & one-use tickets, streams live objective/settings/agent events over WS, and keeps legacy SSE adapters working", async () => {
     const fixture = await startFixture();
 
-    // Contract exposes minor 1 (major stays 2) for An B compat policy.
+    // Minor 2 retains the events transport introduced in 2.1.
     const contractRes = await fetch(`${fixture.origin}${API_CONTRACT_PATH}`);
     expect(contractRes.status).toBe(200);
     expect(await contractRes.json()).toMatchObject({
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
     });
     expect(API_CONTRACT_MAJOR).toBe(2);
-    expect(API_CONTRACT_MINOR).toBe(1);
+    expect(API_CONTRACT_MINOR).toBeGreaterThanOrEqual(2);
 
     // Cross-origin and missing-origin ticket requests are refused with 403.
     const noOrigin = await fetch(`${fixture.origin}${EVENTS_TICKET_PATH}`, { method: "POST", body: "{}" });

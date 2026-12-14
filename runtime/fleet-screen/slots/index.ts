@@ -1,7 +1,7 @@
 // Slot definitions: what the shared screen asks its runtime to provide.
 // The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
-import type { ConsoleLifecycleAction, ConsoleManagedLifecycle, ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
+import type { ConsoleAccessPath, ConsoleManagementRelation, ConsoleLifecycleAction, ConsoleManagedLifecycle, ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
 
 export interface ScreenSlots {
   readonly connections: ConnectionSlot;
@@ -35,6 +35,7 @@ export interface ServerConnection {
    * Carries no origin, host, port, path, or fingerprint. When omitted, the screen falls back to `id`.
    */
   readonly machineId?: string;
+  readonly accessPath?: ConsoleAccessPath;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
   /**
@@ -169,6 +170,7 @@ export interface ShellSlot {
   /** Version of the app carrying this screen, for the help menu. Null in a browser tab. */
   readonly appVersion: string | null;
   /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
+  readonly screenSource?: "served" | "bundled";
   readonly layout: "auto" | "compact" | "wide";
   /**
    * Path prefix under which this runtime serves the screen document: "/console" on the web and on Mobile, "" on Desktop, where
@@ -312,6 +314,10 @@ export interface BackNavigation {
 }
 
 export interface ManagedServerState {
+  readonly management?: ConsoleManagementRelation;
+  readonly version?: string | null;
+  readonly unverified?: boolean;
+  readonly failure?: "build-tools" | "download" | "install" | "start" | "other-owner" | "stop" | null;
   readonly lifecycle: ConsoleManagedLifecycle | null;
   readonly phase?: ConsoleManagedPhase | null;
   readonly actions: readonly ConsoleLifecycleAction[];

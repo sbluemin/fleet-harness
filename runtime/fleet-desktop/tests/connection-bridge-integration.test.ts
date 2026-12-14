@@ -436,7 +436,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
         add: () => { throw new Error("wsl_unavailable"); },
         checkTools: async () => [],
         takeOver: async () => { throw new Error("wsl_unavailable"); },
-        update: async () => { throw new Error("wsl_unavailable"); },
+        maintenance: async () => { throw new Error("wsl_unavailable"); },
         remove: async () => false,
       },
       emitWake: (ev) => bridge?.emit("connections.wake", ev),
@@ -539,6 +539,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     expect(managedWslRun).not.toHaveBeenCalled();
 
     // 2. (a) Detached browser window sender is refused at IPC entry for shell.managedRun AND ALL 10 connections.* actions (0 main handler calls!).
+    await expect(ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "shell.managedMaintenance", { target: remoteId, kind: "delegated" })).rejects.toThrow("bridge_rejected:invalid_args");
+    await expect(ipc.invokeCall(detachedDoc.contents, detachedDoc.mainFrame, "shell.managedMaintenance", { target: remoteId, kind: "node-only" })).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "shell.managedMaintenance", { target: remoteId, kind: "migrate-legacy" })).resolves.toEqual({ ok: false, reason: "not_managed" });
     const countsBeforeDetached = new Map(handlerCallCounts);
     const detachedProbes: ReadonlyArray<readonly [string, unknown]> = [
       ["shell.managedRun", { target: "home", action: "restart" }],
@@ -768,13 +771,13 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.managedCheckTools",
       "shell.managedClearCapture",
       "shell.managedGetDetails",
+      "shell.managedMaintenance",
       "shell.managedOpenLogsFolder",
       "shell.managedPrepareCapture",
       "shell.managedRemove",
       "shell.managedRequestPermission",
       "shell.managedRun",
       "shell.managedTakeOver",
-      "shell.managedUpdate",
       "shell.managedWslAdd",
       "shell.managedWslInspect",
       "shell.managedWslList",
@@ -1199,7 +1202,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.managedWslInspect", { distro: "Ubuntu" });
     await callAction("shell.managedWslAdd", { distro: "Ubuntu" });
     await callAction("shell.managedTakeOver", { target: "home" });
-    await callAction("shell.managedUpdate", { target: "home" });
+    await callAction("shell.managedMaintenance", { target: "home", kind: "node-only" });
     await callAction("shell.managedRemove", { target: "home" });
     await callAction("shell.managedOpenLogsFolder", { target: "home" });
     await callAction("updates.check", {});
@@ -1564,6 +1567,8 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     powerMonitor.emitResume();
 
     // Exercise HTTP & SSE relay through app-scheme (and verify detached window refuses /s/ with 404).
+    const privateRequest = new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/desktop/update-manager/lease`, { method: "POST" });
+    expect((await screenProtocol(privateRequest)).status).toBe(404);
     const homeHttpRes = await screenProtocol(new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/contract`));
     expect(homeHttpRes.status).toBe(200);
     expect(homeHttpRes.headers.get("set-cookie")).toBeNull();

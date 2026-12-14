@@ -1,15 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isUpdateId, isUpdateVersion, type ConsoleUpdatePhase, type ConsoleUpdateProgressResponse, type UpdateIdentity } from "@fleet-console/protocol/features/updates/shared/contract";
+export type { ConsoleUpdatePhase } from "@fleet-console/protocol/features/updates/shared/contract";
 import { isPidAlive } from "@fleet-console/lifecycle";
 import {
   describeConsoleUpdateFailure,
   parseConsoleUpdateFailureReason,
   parseConsoleUpdateOldConsoleEnding,
-  type ConsoleLifecycleWait,
   type ConsoleUpdateFailureStage,
   type ConsoleUpdateFailureReason,
-  type ConsoleUpdateOldConsoleEnding,
 } from "@fleet-console/protocol/lifecycle";
 
 /**
@@ -22,17 +22,7 @@ import {
  */
 export const CONSOLE_UPDATE_PROGRESS_FILE = "update-progress.json";
 
-/** 워커가 지나가는 국면. 순서 그대로이며, 종착은 completed 또는 failed 하나다. */
-export type ConsoleUpdatePhase =
-  | "starting"
-  | "preflight-ok"
-  | "stopping-console"
-  | "installing"
-  | "starting-daemon"
-  | "completed"
-  | "failed";
-
-export interface ConsoleUpdateProgressRecord {
+export interface ConsoleUpdateProgressRecord extends Partial<UpdateIdentity> {
   readonly phase: ConsoleUpdatePhase;
   readonly startedAt: string;
   readonly updatedAt: string;
@@ -55,29 +45,7 @@ export interface ConsoleUpdateProgressRecord {
   readonly workerPid?: number;
 }
 
-export type ConsoleUpdateProgressState = "idle" | "running" | "completed" | "failed";
-
-export interface ConsoleUpdateProgressStatus {
-  readonly state: ConsoleUpdateProgressState;
-  readonly phase?: ConsoleUpdatePhase;
-  readonly startedAt?: string;
-  readonly targetVersion?: string;
-  readonly fromVersion?: string;
-  readonly endpointChanged?: boolean;
-  /** The worker's own words, for diagnosis. Free text without paths. */
-  readonly error?: string;
-  readonly oldConsoleOutcome?: ConsoleUpdateOldConsoleEnding;
-  /** Set on every failure: the contract's reason, or `unknown`. */
-  readonly reason?: ConsoleUpdateFailureReason | "unknown";
-  /** The contract's shared, path-free explanation of `reason` (describeConsoleUpdateFailure). */
-  readonly description?: string;
-  readonly failureStage?: ConsoleUpdateFailureStage;
-  /**
-   * Set on a running record whose phase is still `starting`: the Console has not been asked to stop.
-   * Additive. A reader that does not know it ignores it. Not stored in the progress file.
-   */
-  readonly wait?: ConsoleLifecycleWait;
-}
+export type ConsoleUpdateProgressStatus = ConsoleUpdateProgressResponse & Partial<UpdateIdentity>;
 
 export const IDLE_CONSOLE_UPDATE_PROGRESS: ConsoleUpdateProgressStatus = { state: "idle" };
 
@@ -113,6 +81,8 @@ export interface ReadConsoleUpdateProgressDeps {
   readonly now?: () => number;
   /** Only ESRCH means the worker is gone (the lifecycle contract's evidence direction). */
   readonly isPidAlive?: (pid: number) => boolean;
+  /** Allows the operation ledger to reconcile an active worker entry even after the public outcome TTL has elapsed. */
+  readonly ignoreOutcomeTtl?: boolean;
 }
 
 export function readConsoleUpdateProgress(dataDir: string, deps: ReadConsoleUpdateProgressDeps = {}): ConsoleUpdateProgressStatus {
@@ -127,12 +97,13 @@ export function readConsoleUpdateProgress(dataDir: string, deps: ReadConsoleUpda
   }
   const record = parseConsoleUpdateProgressRecord(raw);
   if (!record) return IDLE_CONSOLE_UPDATE_PROGRESS;
-  return toConsoleUpdateProgressStatus(record, now(), pidAlive);
+  return toConsoleUpdateProgressStatus(record, now(), pidAlive, deps.ignoreOutcomeTtl === true);
 }
 
-function toConsoleUpdateProgressStatus(record: ConsoleUpdateProgressRecord, nowMs: number, pidAlive: (pid: number) => boolean): ConsoleUpdateProgressStatus {
+function toConsoleUpdateProgressStatus(record: ConsoleUpdateProgressRecord, nowMs: number, pidAlive: (pid: number) => boolean, ignoreOutcomeTtl: boolean): ConsoleUpdateProgressStatus {
   const oldConsoleOutcome = parseConsoleUpdateOldConsoleEnding(record.oldConsoleOutcome);
   const shared = {
+    ...(record.operationId ? { operationId: record.operationId, serverId: record.serverId, generation: record.generation } : {}),
     phase: record.phase,
     startedAt: record.startedAt,
     targetVersion: record.targetVersion,
@@ -150,7 +121,7 @@ function toConsoleUpdateProgressStatus(record: ConsoleUpdateProgressRecord, nowM
   });
   if (record.phase === "completed" || record.phase === "failed") {
     const finishedAtMs = Date.parse(record.updatedAt);
-    if (Number.isFinite(finishedAtMs) && nowMs - finishedAtMs > CONSOLE_UPDATE_OUTCOME_TTL_MS) return IDLE_CONSOLE_UPDATE_PROGRESS;
+    if (!ignoreOutcomeTtl && Number.isFinite(finishedAtMs) && nowMs - finishedAtMs > CONSOLE_UPDATE_OUTCOME_TTL_MS) return IDLE_CONSOLE_UPDATE_PROGRESS;
     if (record.phase === "completed") return { state: "completed", ...shared };
     return failed(recordedFailureReason(record), record.error);
   }
@@ -190,9 +161,13 @@ function parseConsoleUpdateProgressRecord(raw: string): ConsoleUpdateProgressRec
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const entry = value as Record<string, unknown>;
   if (!isConsoleUpdatePhase(entry.phase)) return null;
-  if (typeof entry.startedAt !== "string" || typeof entry.updatedAt !== "string") return null;
-  if (typeof entry.targetVersion !== "string" || typeof entry.fromVersion !== "string") return null;
+  if (!isWorkerTimestamp(entry.startedAt) || !isWorkerTimestamp(entry.updatedAt)) return null;
+  if (!isUpdateVersion(entry.targetVersion) || !isUpdateVersion(entry.fromVersion)) return null;
+  const { operationId, serverId, generation } = entry;
+  const identity = isUpdateId(operationId) && isUpdateId(serverId) && isUpdateId(generation) ? { operationId, serverId, generation } : null;
+  if (!identity && (operationId !== undefined || generation !== undefined || serverId !== undefined)) return null;
   return {
+    ...identity,
     phase: entry.phase,
     startedAt: entry.startedAt,
     updatedAt: entry.updatedAt,
@@ -206,6 +181,13 @@ function parseConsoleUpdateProgressRecord(raw: string): ConsoleUpdateProgressRec
     ...(isPositivePid(entry.oldConsolePid) ? { oldConsolePid: entry.oldConsolePid } : {}),
     ...(isPositivePid(entry.workerPid) ? { workerPid: entry.workerPid } : {}),
   };
+}
+
+// Only accept timestamps in the writer's ISO format, not the arbitrary text Date.parse also accepts.
+function isWorkerTimestamp(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
 }
 
 function isPositivePid(value: unknown): value is number {

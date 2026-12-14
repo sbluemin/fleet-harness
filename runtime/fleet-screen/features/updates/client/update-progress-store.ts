@@ -1,728 +1,461 @@
-import { useCallback, useSyncExternalStore } from "react";
-
+import { useSyncExternalStore } from "react";
+import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import {
-  UPDATE_FAILED_CONSOLE_RETURN_MS,
-  parseConsoleUpdateFailureReason,
-  parseConsoleUpdateOldConsoleEnding,
-} from "@fleet-console/protocol/lifecycle/update";
-import { parseConsoleLifecycleWait, type ConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
+  isUpdateId, isUpdateVersion, parseConsoleUpdateApplyResponse, parseConsoleUpdateOperation, parseConsoleUpdateProgress,
+  type ConsoleUpdateOperation, type ConsoleUpdateProgressResponse as Progress,
+} from "@fleet-console/protocol/features/updates/shared/contract";
+import { UPDATE_FAILED_CONSOLE_RETURN_MS } from "@fleet-console/protocol/lifecycle/update";
+import { ApiError, checkConsoleUpdate, fetchObserverStatus } from "../../../core/client/src/integration/api.js";
+import { deferConsoleReload, observeConsoleVersion, readCurrentContract, updateContract } from "../../../core/client/src/integration/console-version.js";
+import { applyServerObserverStatus, getServerConsoleState, setServerConsoleState } from "../../../core/client/src/integration/store.js";
+import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
+import { isConnectionStoppedError, MonitoringReadOnlyError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
-import { ApiError, ConsoleUpdateApplyFailure } from "../../../core/client/src/integration/api.js";
-import { hasConsoleVersionDrifted } from "../../../core/client/src/integration/console-version.js";
-import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
-import type {
-  ConsoleUpdateApplyAcceptedResponse,
-  ConsoleUpdateApplyFailureProgress,
-  ConsoleUpdateProgress,
-} from "../../../core/client/src/integration/types.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { NoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-
-/**
- * 업데이트는 이 화면이 잠시 서버를 잃는 일이다. 그동안 사실을 들고 있을 수 있는 것은
- * 서버가 아니라 이 탭과, 돌아온 서버가 디스크에서 읽어 오는 기록 둘뿐이다.
- *
- * 그래서 이 store는 두 축으로 판정한다.
- * - **watching**: 이 탭이 방금 업데이트를 눌렀다(또는 진행 중인 것을 발견했다). 서버가
- *   닿지 않아도 커튼은 내려가지 않는다 — 닿지 않는 것이 곧 진행 중이라는 뜻이기 때문이다.
- * - **progress**: 서버가 답할 수 있을 때 읽어 온 사실. 종착(completed/failed)만이 커튼을 걷는다.
- *
- * 각 서버의 상태는 `ServerStore.retain("updates", ...)` 안에 독립적으로 보관되며,
- * 영속 확인 기록(`seen`)은 `server.storage`, 탭 지켜보기(`watching`·`stage`)는 `server.sessionStorage`를 쓴다.
- */
-
-/**
- * 화면이 **직접 겪은** 단계. 워커의 국면은 서버가 살아 있을 때만 읽히고, 서버가 사라지는
- * 동안에는 마지막으로 읽은 국면이 낡은 채 남는다. 그래서 단계는 국면이 아니라 이 탭이
- * 관측한 사실로 정한다 — 적용 직후(stopping), 처음 닿지 않음(installing), 끊긴 뒤 다시
- * 닿음(reconnecting). 한 번 도달한 단계로 되돌아가지 않는다.
- */
-export type UpdateCurtainStage = "stopping" | "installing" | "reconnecting";
-
-/** 커튼이 약속하는 단계, 순서 그대로. */
-export const UPDATE_CURTAIN_STAGES: readonly UpdateCurtainStage[] = ["stopping", "installing", "reconnecting"];
+interface Watch {
+  connectionId: string;
+  serverId: string;
+  fromVersion: string;
+  targetVersion: string;
+  requestId: string | null;
+  operation: ConsoleUpdateOperation | null;
+  legacy: boolean;
+  startedAt: string | null;
+  since: number;
+}
 
 export interface UpdateProgressSnapshot {
-  /** 커튼을 내릴지 여부. 이 탭이 업데이트를 지켜보는 중이면 true. */
-  readonly watching: boolean;
-  /**
-   * 수락 전에 사람이 기다리는 대기. sessionStorage에 쓰지 않는다. 요청은 이 문서의 것이고,
-   * 새로고침은 서버 progress의 wait에서 같은 값을 다시 읽는다.
-   */
-  readonly preparing: ConsoleLifecycleWait | null;
-  readonly progress: ConsoleUpdateProgress | null;
-  /** 실패로 끝났고 아직 사용자가 확인하지 않은 실행. 실패 알림이 이것을 읽는다. 성공은 남기지 않는다. */
-  readonly outcome: "failed" | null;
-  /** 셸이 수행하기로 한 요청. 이 창은 곧 재시작된다. */
-  readonly delegated: boolean;
-  readonly targetVersion: string | null;
-  readonly stage: UpdateCurtainStage;
-  /**
-   * The Console has stayed silent for UPDATE_FAILED_CONSOLE_RETURN_MS since it stopped answering (a stopping Console closes
-   * its listeners first). An update that failed before its install has brought a Console back by then; one that is still
-   * installing has not either. The screen says both and keeps watching: only a Console that answers again says which.
-   */
-  readonly silentPastReturn: boolean;
+  preparing: boolean;
+  checking: boolean;
+  watching: boolean;
+  minimized: boolean;
+  silentPastReturn: boolean;
+  reconnecting: boolean;
+  targetVersion: string | null;
+  progress: Progress | null;
+  outcome: "failed" | "completed" | "connected" | "unconfirmed" | null;
+  error: string | null;
 }
 
-export type ConsoleUpdateRequestResult = "accepted" | "rejected" | "busy";
-
-export interface ServerUpdateStore {
-  getSnapshot(): UpdateProgressSnapshot;
-  subscribe(listener: () => void): () => void;
-  beginUpdateWatch(targetVersion: string | null): void;
-  requestConsoleUpdate(
-    targetVersion: string,
-    options?: { readonly acknowledgeHostRestart?: boolean },
-  ): Promise<ConsoleUpdateRequestResult>;
-  reportUpdateApplyFailure(progress: ConsoleUpdateApplyFailureProgress): void;
-  markUpdateDelegated(targetVersion: string | null): void;
-  dismissUpdateWatch(): void;
-  acknowledgeUpdateOutcome(): void;
-  hydrateUpdateProgress(): void;
-  dispose(): void;
-}
-
-type Listener = () => void;
-
-const UPDATES_RETAIN_KEY = "updates";
-const WATCH_KEY = "fleet-console.update.watching";
-/** 도달한 단계. 버전이 바뀌어 문서를 다시 받아도 새 문서가 같은 단계에서 이어 가게 한다. */
-const STAGE_KEY = "fleet-console.update.stage";
-const SEEN_KEY = "fleet-console.update.seen";
-const POLL_INTERVAL_MS = 1_500;
-/**
- * 한 번의 진행 조회가 기다리는 한도. 멈춘(SIGSTOP 등) 서버는 연결을 받고도 답하지 않아 요청이 끝나지 않는다 —
- * 그러면 다음 폴링도, 위의 지켜보기 한도도 영영 오지 않는다. 답 없는 조회는 닿지 않은 것으로 다룬다.
- */
-const POLL_REQUEST_TIMEOUT_MS = 5_000;
-/**
- * 위임에는 진행 기록이 없다 — 워커가 없고, 수행자인 셸은 곧 이 창을 통째로 재시작한다.
- * 폴링은 서버가 아직 닿는지만 확인한다. 그런데 듣는 셸이 없으면 아무 일도 일어나지 않으므로,
- * 그때 커튼이 영원히 남지 않도록 이만큼만 기다린다.
- */
-const DELEGATED_TIMEOUT_MS = 60 * 1000;
-
-const IDLE_SNAPSHOT: UpdateProgressSnapshot = {
-  watching: false,
-  preparing: null,
-  progress: null,
-  outcome: null,
-  delegated: false,
-  targetVersion: null,
-  stage: "stopping",
-  silentPastReturn: false,
+const IDLE: UpdateProgressSnapshot = {
+  preparing: false, checking: false, watching: false, minimized: false, silentPastReturn: false,
+  reconnecting: false, targetVersion: null, progress: null, outcome: null, error: null,
 };
+const POLL_MS = 1_500;
+function watchKey(serverId: string) { return `fleet-console.update.watch.${serverId}`; }
+const SEEN_KEY = "fleet-console.update.seen.v2";
 
-/** 서버 버전 드리프트 시 문서 리로드 여부. `slots.updates === null`(일반 웹 탭)일 때만 허용한다. */
-export function shouldReloadOnServerVersionDrift(hasAppUpdateSlot: boolean): boolean {
-  return !hasAppUpdateSlot;
+/** 동의는 특정 표면에만 보관한다. 같은 버전이어도 후보·접속 세대가 바뀌면 재사용하지 않는다. */
+export interface UpdateChallenge {
+  contract: ApiContractInfo;
+  offerId: string | null;
+  requestId: string | null;
+  targetVersion: string;
+  remoteAck: boolean;
 }
 
-function assertUpdateApplyAccepted(value: unknown, status: number): ConsoleUpdateApplyAcceptedResponse {
-  const payload = value as Partial<ConsoleUpdateApplyAcceptedResponse>;
-  if (!payload || (payload.status !== "accepted" && payload.status !== "delegated")) {
-    throw new ApiError(status, "Invalid update response");
-  }
-  return { status: payload.status };
+function fromOperation(server: ServerStore, operation: ConsoleUpdateOperation, previous?: Watch | null): Watch {
+  const { serverId, fromVersion, targetVersion, startedAt } = operation;
+  return { connectionId: server.id, serverId, fromVersion, targetVersion, startedAt, operation,
+    legacy: false, requestId: previous?.requestId ?? null, since: previous?.since ?? Date.now() };
 }
 
-function assertUpdateProgress(value: unknown, status: number): ConsoleUpdateProgress {
-  const payload = value as Partial<ConsoleUpdateProgress>;
-  const state = payload?.state;
-  if (state !== "idle" && state !== "running" && state !== "completed" && state !== "failed") {
-    throw new ApiError(status, "Invalid update progress response");
-  }
-  const oldConsoleOutcome = parseConsoleUpdateOldConsoleEnding(payload.oldConsoleOutcome);
-  const reason = parseConsoleUpdateFailureReason(payload.reason);
-  const wait = parseConsoleLifecycleWait(payload.wait);
-  return {
-    state,
-    ...(typeof payload.phase === "string" ? { phase: payload.phase } : {}),
-    ...(typeof payload.startedAt === "string" ? { startedAt: payload.startedAt } : {}),
-    ...(typeof payload.targetVersion === "string" ? { targetVersion: payload.targetVersion } : {}),
-    ...(typeof payload.fromVersion === "string" ? { fromVersion: payload.fromVersion } : {}),
-    ...(payload.endpointChanged === true ? { endpointChanged: true } : {}),
-    ...(typeof payload.error === "string" ? { error: payload.error } : {}),
-    ...(oldConsoleOutcome ? { oldConsoleOutcome } : {}),
-    ...(reason ? { reason } : {}),
-    ...(typeof payload.description === "string" ? { description: payload.description } : {}),
-    ...(payload.failureStage === "preflight" || payload.failureStage === "handoff" ? { failureStage: payload.failureStage } : {}),
-    ...(wait ? { wait } : {}),
-  };
+function matches(watch: Watch, op: ConsoleUpdateOperation): boolean {
+  const previous = watch.operation;
+  return watch.serverId === op.serverId && watch.fromVersion === op.fromVersion && watch.targetVersion === op.targetVersion
+    && (!previous || previous.operationId === op.operationId && previous.generation === op.generation && previous.executor === op.executor);
 }
 
-async function readErrorMessage(response: Response): Promise<string> {
+function errorCode(error: unknown): string {
+  if (error instanceof MonitoringReadOnlyError) return "monitoring_read_only";
+  if (error instanceof ApiError && error.status === 401) return "unauthorized";
+  if (error instanceof ApiError && error.status === 503) return "registry_unreachable";
+  return "network_error";
+}
+
+function restore(server: ServerStore): Watch | null {
   try {
-    const body = await response.clone().json() as { error?: unknown; message?: unknown };
-    if (typeof body.message === "string" && body.message.trim().length > 0) return body.message;
-    if (typeof body.error === "string" && body.error.trim().length > 0) return body.error;
-  } catch {
-    // fallback to status text
-  }
-  return response.statusText || `HTTP ${response.status}`;
+    const serverId = server.connection.contract.get()?.server.id;
+    if (!serverId) return null;
+    const value: Watch = JSON.parse(server.sessionStorage.get(watchKey(serverId)) ?? "null");
+    if (value?.connectionId !== server.id || value.serverId !== serverId || !isUpdateId(value.serverId) || !isUpdateVersion(value.fromVersion)
+      || !isUpdateVersion(value.targetVersion) || !Number.isFinite(value.since) || typeof value.legacy !== "boolean"
+      || (value.requestId !== null && !isUpdateId(value.requestId)) || (!value.legacy && !value.operation && !value.requestId)) return null;
+    const op = parseConsoleUpdateOperation(value.operation);
+    if (value.operation && (!op || !matches(value, op))) return null;
+    return { ...value, operation: op };
+  } catch { return null; }
 }
 
-async function requestApplyOnServer(
-  server: ServerStore,
-  options: { readonly acknowledgeHostRestart?: boolean } = {},
-): Promise<ConsoleUpdateApplyAcceptedResponse> {
-  const body = options.acknowledgeHostRestart === true ? JSON.stringify({ acknowledgeHostRestart: true }) : undefined;
-  const response = await server.request("/api/v1/updates/apply", {
-    method: "POST",
-    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body }),
-  });
-  if (response.status === 503) {
-    const payload: unknown = await response.clone().json().catch(() => null);
-    const failure = payload as { error?: unknown; progress?: Partial<ConsoleUpdateApplyFailureProgress> } | null;
-    const progress = failure?.progress;
-    if (
-      failure?.error === "update_worker_unavailable"
-      && progress?.state === "failed"
-      && progress.phase === "failed"
-      && typeof progress.startedAt === "string"
-      && progress.startedAt.length > 0
-      && typeof progress.fromVersion === "string"
-      && typeof progress.targetVersion === "string"
-      && typeof progress.reason === "string"
-      && typeof progress.description === "string"
-      && (progress.failureStage === "preflight" || progress.failureStage === "handoff")
-    ) {
-      throw new ConsoleUpdateApplyFailure(response.status, {
-        state: "failed",
-        phase: "failed",
-        startedAt: progress.startedAt,
-        fromVersion: progress.fromVersion,
-        targetVersion: progress.targetVersion,
-        reason: parseConsoleUpdateFailureReason(progress.reason) ?? "unknown",
-        failureStage: progress.failureStage,
-        description: progress.description,
-      });
-    }
-  }
-  if (!response.ok) {
-    throw new ApiError(response.status, await readErrorMessage(response));
-  }
-  return assertUpdateApplyAccepted(await response.json(), response.status);
-}
-
-/** `AbortSignal.timeout`(iOS 16.4 미만)이 없는 WebView에서도 동일하게 시간 제한 중단 신호를 만든다. */
-function createTimeoutSignal(timeoutMs: number): { readonly signal: AbortSignal; readonly dispose: () => void } {
-  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-    return { signal: AbortSignal.timeout(timeoutMs), dispose: () => undefined };
-  }
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-    timer = null;
-    if (!controller.signal.aborted) {
-      controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
-    }
-  }, timeoutMs);
-  return {
-    signal: controller.signal,
-    dispose: () => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    },
-  };
-}
-
-async function fetchProgressOnServer(server: ServerStore, signal?: AbortSignal): Promise<ConsoleUpdateProgress> {
-  const response = await server.request("/api/v1/updates/progress", { cache: "no-store", ...(signal ? { signal } : {}) });
-  if (!response.ok) {
-    throw new ApiError(response.status, await readErrorMessage(response));
-  }
-  return assertUpdateProgress(await response.json(), response.status);
-}
-
-function createServerUpdateStore(server: ServerStore): ServerUpdateStore {
-  const listeners = new Set<Listener>();
-  let store: UpdateProgressSnapshot = IDLE_SNAPSHOT;
-  let pollTimer: ReturnType<typeof setTimeout> | null = null;
-  let delegatedTimer: ReturnType<typeof setTimeout> | null = null;
-  /**
-   * 이 탭이 Console의 침묵을 처음 본 시각. 정지하는 Console은 listener부터 닫으므로 이 시각이 곧 계약의 정지 진입이다 —
-   * 그 뒤의 설치는 옛 Console이 끝난 다음에야 시작하므로, 설치 중에 progress를 읽을 수 있는 Console은 없다.
-   */
-  let silentSince: number | null = null;
-  /** 지켜보기가 끝날 때마다 바뀐다. 끝난 지켜보기의 조회가 늦게 돌아와도 폴링을 되살리지 않는다. */
-  let watchGeneration = 0;
-  /**
-   * 이 문서는 끊김을 겪은 뒤 다시 받은 문서다. 여기서 보이는 버전 차이는 낡은 번들이 아니라
-   * 서버가 이 실행의 목표와 다른 버전을 말한다는 뜻이므로, 다시 불러와도 해결되지 않는다.
-   */
-  let reloadedAfterDisconnect = false;
+function createServerUpdateStore(server: ServerStore) {
+  const listeners = new Set<() => void>();
+  let state = IDLE;
+  let watch = restore(server);
+  let epoch = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let silence: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  let started = false;
+  let posting = false;
+  let needsStatus = false;
+  const connection = server.connection;
+  // 결과는 watch가 끝난 뒤에도 남으므로 연결 id와 별도로 대상을 기억한다.
+  let displayServerId = connection.contract.get()?.server.id;
+  let pendingHydration = false;
+  if (watch) {
+    deferConsoleReload(server, true);
+    state = { ...state, watching: true, targetVersion: watch.targetVersion };
+  }
 
-  const setStore = (next: UpdateProgressSnapshot): void => {
+  function publish(patch: Partial<UpdateProgressSnapshot>) {
     if (disposed) return;
-    store = next;
+    state = { ...state, ...patch };
     for (const listener of listeners) listener();
-  };
-
-  const readSessionValue = (key: string): string | null => {
+  }
+  function bind(next: Watch | null) {
+    const id = next?.serverId ?? watch?.serverId;
+    watch = next;
+    deferConsoleReload(server, !!watch);
+    try { if (id) server.sessionStorage.set(watchKey(id), next ? JSON.stringify(next) : null); } catch { /* 이 탭에서 계속 지켜본다. */ }
+  }
+  function resultKey(progress: Progress | null) {
+    const identity = progress?.operation?.operationId ?? progress?.startedAt;
+    // 미확인을 확인해도 같은 작업의 뒤늦은 실패를 읽은 것으로 만들지 않는다.
+    return `${displayServerId}:${identity}${progress?.operation?.step === "unconfirmed" ? ":unconfirmed" : ""}`;
+  }
+  function seen(progress: Progress | null, write = false) {
+    if (!progress?.operation && !progress?.startedAt) return false;
     try {
-      return server.sessionStorage.get(key);
-    } catch {
-      return null;
+      if (write) server.storage.set(SEEN_KEY, resultKey(progress));
+      return server.storage.get(SEEN_KEY) === resultKey(progress);
+    } catch { return false; }
+  }
+  function finish(patch: Partial<UpdateProgressSnapshot>) {
+    epoch++;
+    posting = false;
+    clearTimeout(timer);
+    clearTimeout(silence);
+    silence = undefined;
+    bind(null);
+    publish({ ...IDLE, targetVersion: state.targetVersion, ...patch });
+  }
+  function mismatch() { finish({ error: "target_changed", outcome: "unconfirmed" }); }
+  function uncertain(error = "result_unconfirmed", progress = state.progress) {
+    // 미확인은 실행 중이라는 뜻이 아니다. 뒤늦은 결과를 조회할 식별자는 유지한다.
+    publish({ preparing: false, watching: !!watch && progress?.state === "running", progress, error, outcome: "unconfirmed",
+      targetVersion: progress?.operation?.targetVersion ?? watch?.targetVersion ?? state.targetVersion });
+  }
+  function noteSilence() {
+    if (!watch) return;
+    if (!silence) silence = setTimeout(() => publish({ silentPastReturn: true }), UPDATE_FAILED_CONSOLE_RETURN_MS);
+    if (!state.reconnecting) publish({ preparing: false, reconnecting: true, watching: true });
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (!disposed && watch && server.isOpen()) timer = setTimeout(hydrateUpdateProgress, POLL_MS);
+  }
+
+  /** 다시 확인은 조회만 한다. 기존 결과와 새 후보를 교차 확인하기 전에는 새 시도를 열지 않는다. */
+  async function recheckIdle(seq: number, signal: AbortSignal, expected: Watch, progress: Progress) {
+    const fresh = await readCurrentContract(server, signal);
+    if (disposed || seq !== epoch || !server.isOpen()) return;
+    const mode = updateContract(fresh);
+    if (!fresh || !mode || (!expected.legacy && mode !== "current")) return uncertain("invalid_update_response", progress);
+    if (fresh.server.id !== expected.serverId || connection.contract.get()?.server.id !== expected.serverId) return mismatch();
+    const check = await checkConsoleUpdate(server, signal);
+    if (disposed || seq !== epoch || !server.isOpen()) return;
+    const status = await fetchObserverStatus(null, signal, server);
+    if (disposed || seq !== epoch || !server.isOpen()) return;
+    const current = connection.contract.get();
+    if (current?.server.id !== expected.serverId) return mismatch();
+    if (fresh.server.version !== status.version || current.server.version !== status.version || updateContract(current) !== mode) {
+      return uncertain("version_mismatch", progress);
     }
-  };
-
-  const writeSessionValue = (key: string, value: string): void => {
-    try {
-      server.sessionStorage.set(key, value);
-    } catch {
-      // 저장이 막힌 환경에서도 이 탭이 살아 있는 동안의 커튼은 메모리가 들고 있다.
-    }
-  };
-
-  const removeSessionValue = (key: string): void => {
-    try {
-      server.sessionStorage.set(key, null);
-    } catch {
-      // 위와 같다.
-    }
-  };
-
-  const readLocalValue = (key: string): string | null => {
-    try {
-      return server.storage.get(key);
-    } catch {
-      return null;
-    }
-  };
-
-  const writeLocalValue = (key: string, value: string): void => {
-    try {
-      server.storage.set(key, value);
-    } catch {
-      // 확인 기록이 남지 않으면 다음 방문에 한 번 더 알릴 뿐, 손실은 없다.
-    }
-  };
-
-  const rememberSeen = (progress: ConsoleUpdateProgress | null): void => {
-    const startedAt = progress?.startedAt;
-    if (startedAt) writeLocalValue(SEEN_KEY, startedAt);
-  };
-
-  const stopWatching = (): void => {
-    watchGeneration += 1;
-    silentSince = null;
-    // 재접속 뒤 드리프트 reload를 막는 표시는 이 실행에만 속한다. 같은 탭의 다음 업데이트는
-    // 다시 옛 번들로 시작하므로 reload가 필요하다.
-    reloadedAfterDisconnect = false;
-    removeSessionValue(WATCH_KEY);
-    removeSessionValue(STAGE_KEY);
-    if (pollTimer !== null) {
-      clearTimeout(pollTimer);
-      pollTimer = null;
-    }
-    if (delegatedTimer !== null) {
-      clearTimeout(delegatedTimer);
-      delegatedTimer = null;
-    }
-  };
-
-  const concludeUpdate = (progress: ConsoleUpdateProgress & { readonly state: "completed" | "failed" }): void => {
-    stopWatching();
-    if (progress.state === "completed") {
-      rememberSeen(progress);
-      setStore(IDLE_SNAPSHOT);
-      return;
-    }
-    setStore({
-      ...IDLE_SNAPSHOT,
-      progress,
-      outcome: "failed",
-      targetVersion: progress.targetVersion ?? store.targetVersion,
-    });
-  };
-
-  /** 단계는 앞으로만 간다. 위임은 창째 재시작되므로 새 문서에 넘길 것이 없다. */
-  const reachStage = (stage: UpdateCurtainStage): void => {
-    if (UPDATE_CURTAIN_STAGES.indexOf(stage) <= UPDATE_CURTAIN_STAGES.indexOf(store.stage)) return;
-    if (!store.delegated) writeSessionValue(STAGE_KEY, stage);
-    setStore({ ...store, stage });
-  };
-
-  const schedulePoll = (delayMs: number): void => {
-    if (disposed) return;
-    if (pollTimer !== null) clearTimeout(pollTimer);
-    pollTimer = setTimeout(() => {
-      pollTimer = null;
-      void pollOnce();
-    }, delayMs);
-  };
-
-  const followingPreflight = (): boolean => store.preparing === "update-preflight" && !store.watching;
-
-  const beginUpdateWatch = (targetVersion: string | null): void => {
-    if (disposed) return;
-    writeSessionValue(WATCH_KEY, String(Date.now()));
-    writeSessionValue(STAGE_KEY, "stopping");
-    setStore({
-      ...store,
-      preparing: null,
-      watching: true,
-      outcome: null,
-      delegated: false,
-      targetVersion,
-      stage: "stopping",
-      silentPastReturn: false,
-    });
-    schedulePoll(0);
-  };
-
-  const reportUpdateApplyFailure = (progress: ConsoleUpdateApplyFailureProgress): void => {
-    if (disposed) return;
-    stopWatching();
-    setStore({ ...IDLE_SNAPSHOT, progress, outcome: "failed", targetVersion: progress.targetVersion });
-  };
-
-  const markUpdateDelegated = (targetVersion: string | null): void => {
-    if (disposed) return;
-    setStore({
-      ...store,
-      preparing: null,
-      watching: true,
-      delegated: true,
-      outcome: null,
-      targetVersion,
-      stage: "stopping",
-      silentPastReturn: false,
-    });
-    schedulePoll(POLL_INTERVAL_MS);
-    if (delegatedTimer !== null) clearTimeout(delegatedTimer);
-    delegatedTimer = setTimeout(() => {
-      delegatedTimer = null;
-      // 재시작이 오지 않았다. 성공했다고도 실패했다고도 말할 수 없으므로 아무것도 지어내지
-      // 않고 화면만 돌려준다 — 업데이트 표식은 그대로 남아 다시 시도할 수 있다.
-      stopWatching();
-      setStore({ ...store, preparing: null, watching: false, delegated: false });
-    }, DELEGATED_TIMEOUT_MS);
-  };
-
-  const adoptRunningProgress = (progress: ConsoleUpdateProgress): void => {
-    if (progress.wait === "update-preflight") {
-      if (delegatedTimer !== null) {
-        clearTimeout(delegatedTimer);
-        delegatedTimer = null;
+    applyServerObserverStatus(server, status);
+    const policy = status.updatePolicy;
+    const op = progress.operation;
+    if (mode === "current") {
+      if (!policy || !check.updatePolicy) return uncertain("invalid_update_response", progress);
+      if (policy.operationId || check.updatePolicy.operationId) return uncertain("update_already_in_progress", progress);
+      const block = policy.block ?? check.updatePolicy.block;
+      if (block) return uncertain(block, progress);
+      if (!policy.offerId || policy.offerId !== check.updatePolicy.offerId) return uncertain("target_changed", progress);
+      if (op && (!op.observedGeneration || op.observedGeneration === op.generation || op.observedVersion !== status.version)) {
+        return uncertain("result_unconfirmed", progress);
       }
-      removeSessionValue(WATCH_KEY);
-      removeSessionValue(STAGE_KEY);
-      silentSince = null;
-      setStore({
-        ...store,
-        preparing: "update-preflight",
-        watching: false,
-        delegated: false,
-        outcome: null,
-        progress,
-        targetVersion: progress.targetVersion ?? store.targetVersion,
-        silentPastReturn: false,
-      });
-      schedulePoll(POLL_INTERVAL_MS);
-      return;
     }
-    if (store.watching) {
-      setStore({ ...store, preparing: null, progress, targetVersion: progress.targetVersion ?? store.targetVersion });
-      schedulePoll(POLL_INTERVAL_MS);
-      return;
+    if (status.channel === "local" || status.shellUpdateRequired || check.shellUpdateRequired || !check.updateAvailable
+      || !status.updateAvailable || !isUpdateVersion(status.latestVersion) || check.latestVersion !== status.latestVersion) {
+      return uncertain("result_unconfirmed", progress);
     }
-    writeSessionValue(WATCH_KEY, String(Date.now()));
-    writeSessionValue(STAGE_KEY, "stopping");
-    setStore({
-      ...store,
-      preparing: null,
-      watching: true,
-      outcome: null,
-      delegated: false,
-      progress,
-      targetVersion: progress.targetVersion ?? null,
-      stage: "stopping",
-      silentPastReturn: false,
-    });
-    schedulePoll(POLL_INTERVAL_MS);
-  };
+    seen(progress, true);
+    finish({ targetVersion: null });
+  }
 
-  const concludePreparing = (progress: ConsoleUpdateProgress): void => {
+  async function poll(seq: number, signal: AbortSignal, recheck = false) {
+    const contract = connection.contract.get();
+    const mode = updateContract(contract);
+    if (!contract || !mode) {
+      if (watch) uncertain("invalid_update_response");
+      return;
+    }
+    const serverId = contract.server.id;
+    if (watch && watch.serverId !== serverId) return mismatch();
+    const prior = state.outcome === "unconfirmed" ? state.progress?.operation : null;
+    const expected = watch ?? (prior ? fromOperation(server, prior) : null);
+    const operationId = expected?.operation?.operationId;
+    const query = operationId ? `?operationId=${operationId}` : expected?.requestId ? `?requestId=${expected.requestId}` : "";
+    const response = await server.request(`/api/v1/updates/progress${query}`, { cache: "no-store", signal });
+    if (!response.ok) {
+      if (disposed || seq !== epoch || !watch) return;
+      if (response.status === 401 || response.status === 403) return uncertain("unauthorized");
+      throw new ApiError(response.status, "progress_unavailable");
+    }
+    const legacy = expected?.legacy ?? mode === "legacy";
+    const progress = parseConsoleUpdateProgress(await response.json().catch(() => null), legacy);
+    if (disposed || seq !== epoch || !server.isOpen()) return;
+    if (connection.contract.get()?.server.id !== serverId) return mismatch();
+    if (!progress) {
+      if (watch) uncertain("invalid_update_response");
+      return;
+    }
+    clearTimeout(silence);
+    silence = undefined;
+    if (state.reconnecting) publish({ reconnecting: false, silentPastReturn: false });
+    const op = progress.operation;
+    if (op && (op.serverId !== serverId || expected && !matches(expected, op))) return mismatch();
+    if (op && expected?.operation && (op.revision < expected.operation.revision
+      || op.revision === expected.operation.revision && op.step !== expected.operation.step)) return schedule();
+    if (!expected && progress.state !== "running") {
+      if (op?.step === "unconfirmed" && !seen(progress)) {
+        // 옛 원장을 처음 본 탭은 실행 중인 작업이나 reload 보류를 만들지 않는다.
+        uncertain(op.reason, progress);
+      } else if (progress.state === "failed" && !seen(progress) && resultKey(state.progress) !== resultKey(progress)) {
+        finish({ outcome: "failed", progress, targetVersion: progress.targetVersion ?? op?.targetVersion ?? null });
+      }
+      return;
+    }
+    if (expected && progress.state === "idle" && (!legacy || contract.server.version !== expected.targetVersion)) {
+      if (watch && op) bind(fromOperation(server, op, watch));
+      if (recheck) return recheckIdle(seq, signal, expected, progress);
+      return uncertain(op?.reason ?? state.error ?? "result_unconfirmed", progress);
+    }
+    if (op) bind(fromOperation(server, op, expected));
+    else if (!expected && progress.state === "running") {
+      const { fromVersion, targetVersion } = progress;
+      if (!fromVersion || !targetVersion) return uncertain("invalid_update_response");
+      bind({ connectionId: server.id, serverId, legacy, requestId: null, fromVersion, targetVersion,
+        operation: null, since: Date.now(), startedAt: progress.startedAt ?? null });
+    }
+    if (!watch) return;
+    if (legacy && progress.state !== "idle") {
+      if (progress.fromVersion !== watch.fromVersion || progress.targetVersion !== watch.targetVersion || !progress.startedAt
+        || (watch.startedAt ? watch.startedAt !== progress.startedAt : Date.parse(progress.startedAt) < watch.since - 1000)) return uncertain();
+      if (!watch.startedAt) bind({ ...watch, startedAt: progress.startedAt });
+    }
     if (progress.state === "running") {
-      adoptRunningProgress(progress);
-      return;
+      publish({ progress, outcome: null, error: null, preparing: progress.wait === "update-preflight", watching: true, targetVersion: watch.targetVersion });
+      return schedule();
     }
-    if (progress.state === "completed" || progress.state === "failed") {
-      concludeUpdate({ ...progress, state: progress.state });
-      return;
-    }
-    stopWatching();
-    setStore(IDLE_SNAPSHOT);
-  };
+    if (progress.state === "failed") return finish({ outcome: "failed", progress });
+    const [fresh, status] = await Promise.all([readCurrentContract(server, signal), fetchObserverStatus(null, signal, server)]);
+    if (disposed || seq !== epoch || !watch || !server.isOpen()) return;
+    if (!fresh || !updateContract(fresh)) return uncertain("invalid_update_response");
+    if (fresh.server.id !== watch.serverId || connection.contract.get()?.server.id !== watch.serverId) return mismatch();
+    applyServerObserverStatus(server, status);
+    if (fresh.server.version !== watch.targetVersion || status.version !== watch.targetVersion) return uncertain("version_mismatch", progress);
+    if (!legacy && (updateContract(fresh) !== "current" || !status.updatePolicy || op?.step !== "completed"
+      || !op.observedGeneration || op.observedGeneration === op.generation || op.observedVersion !== watch.targetVersion)) return uncertain();
+    seen(progress, true);
+    finish({ outcome: legacy ? "connected" : "completed", progress });
+    observeConsoleVersion(status.version, undefined, server, fresh);
+  }
 
-  const noteSilence = (): void => {
-    const now = Date.now();
-    if (silentSince === null) silentSince = now;
-    const pastReturn = !store.delegated && now - silentSince >= UPDATE_FAILED_CONSOLE_RETURN_MS;
-    if (pastReturn !== store.silentPastReturn) setStore({ ...store, silentPastReturn: pastReturn });
-  };
-
-  const pollOnce = async (): Promise<void> => {
-    if (disposed) return;
-    const generation = watchGeneration;
-    let progress: ConsoleUpdateProgress | null = null;
-    const pollSignal = createTimeoutSignal(POLL_REQUEST_TIMEOUT_MS);
-    try {
-      progress = await fetchProgressOnServer(server, pollSignal.signal);
-    } catch {
-      if (disposed || generation !== watchGeneration) return;
-      if (followingPreflight()) {
-        // 닿지 않는 것은 Console이 응답을 멈춘 것이다. preflight 다음은 정지이므로 커튼이 이제 사실이다.
-        beginUpdateWatch(store.targetVersion);
-        return;
+  function hydrateUpdateProgress() {
+    if (disposed || posting || !isServerBootAuthorized(server)) return;
+    if (state.checking) { pendingHydration = true; return; }
+    if (!started && !watch) {
+      const saved = restore(server);
+      if (saved) {
+        bind(saved);
+        publish({ watching: true, targetVersion: saved.targetVersion });
       }
-      if (!store.watching) return;
-      // 닿지 않는 것 자체가 진행 중이라는 신호다 — 커튼을 유지한 채 계속 두드린다.
-      reachStage("installing");
+    }
+    started = true;
+    clearTimeout(timer);
+    if (!server.isOpen()) return noteSilence();
+    const seq = ++epoch;
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), 5000);
+    void poll(seq, abort.signal).catch(() => {
+      if (disposed || seq !== epoch || !watch) return;
       noteSilence();
-      schedulePoll(POLL_INTERVAL_MS);
-      return;
+      schedule();
+    }).finally(() => clearTimeout(timeout));
+  }
+
+  async function refresh(force: boolean) {
+    if (disposed || !server.isOpen() || posting || state.checking) return;
+    const recheck = state.outcome === "unconfirmed" && !!(watch || state.progress?.operation);
+    if ((watch || recheck) && (!force || !recheck || server.isReadOnly())) return hydrateUpdateProgress();
+    const contract = connection.contract.get();
+    if (!contract || !updateContract(contract)) return publish({ error: "invalid_update_response" });
+    if (force && server.isReadOnly()) return publish({ error: "monitoring_read_only" });
+    started = true;
+    const seq = ++epoch;
+    if (!recheck) seen(state.progress, true);
+    publish(recheck ? { checking: true } : { ...IDLE, checking: true });
+    try {
+      if (recheck) {
+        const abort = new AbortController();
+        const timeout = setTimeout(() => abort.abort(), 15_000);
+        try { await poll(seq, abort.signal, true); }
+        finally { clearTimeout(timeout); }
+        return;
+      }
+      if (force) {
+        const check = await checkConsoleUpdate(server);
+        if (disposed || seq !== epoch) return;
+        if (connection.contract.get()?.server.id !== contract.server.id) return mismatch();
+        setServerConsoleState(server, { updateAvailable: check.updateAvailable, latestVersion: check.latestVersion ?? null,
+          shellUpdateRequired: !!check.shellUpdateRequired, updatePolicy: check.updatePolicy ?? null, updateServerId: contract.server.id });
+      } else {
+        const status = await fetchObserverStatus(null, undefined, server);
+        if (disposed || seq !== epoch) return;
+        if (connection.contract.get()?.server.id !== contract.server.id) return mismatch();
+        applyServerObserverStatus(server, status);
+      }
+      if (getServerConsoleState(server).updatePolicy?.operationId) pendingHydration = true;
+    } catch (error) {
+      if (seq === epoch) publish({ error: errorCode(error) });
     } finally {
-      pollSignal.dispose();
-    }
-    if (disposed || generation !== watchGeneration) return;
-    if (followingPreflight()) {
-      concludePreparing(progress);
-      return;
-    }
-    if (!store.watching) return;
-    silentSince = null;
-    if (store.silentPastReturn) setStore({ ...store, silentPastReturn: false });
-    if (store.stage === "installing") reachStage("reconnecting");
-    // 위임의 폴링은 닿는지만 본다. 결과를 말할 워커 기록이 없고, 이 창은 셸이 재시작한다.
-    if (store.delegated) {
-      schedulePoll(POLL_INTERVAL_MS);
-      return;
-    }
-    if (progress.state === "running") {
-      adoptRunningProgress(progress);
-      return;
-    }
-    const hasAppUpdateSlot = getScreenSlots()?.updates != null;
-    if (
-      progress.state === "completed"
-      && !reloadedAfterDisconnect
-      && shouldReloadOnServerVersionDrift(hasAppUpdateSlot)
-      && server === getActiveServer()
-      && hasConsoleVersionDrifted(progress.targetVersion ?? null)
-    ) {
-      // 콘솔은 새 버전으로 돌아왔지만 이 문서는 웹 탭이 들고 있는 옛 번들이다(`slots.updates === null`).
-      // 커튼을 내린 채 새 문서를 받는다 — 지켜보기와 도달한 단계는 남겨 두어, 돌아온 문서가 재연결 단계에서 결과를 읽어 알린다.
-      if (pollTimer !== null) clearTimeout(pollTimer);
-      pollTimer = null;
-      location.reload();
-      return;
-    }
-    if (progress.state === "completed" || progress.state === "failed") {
-      concludeUpdate({ ...progress, state: progress.state });
-      return;
-    }
-    // idle: 서버는 어떤 업데이트도 기억하지 못한다. 지켜볼 것이 없다.
-    stopWatching();
-    setStore(IDLE_SNAPSHOT);
-  };
-
-  const hydrateUpdateProgress = (): void => {
-    if (disposed) return;
-    const resumed = readSessionValue(WATCH_KEY);
-    if (resumed !== null) {
-      // 이 문서를 받았다는 것은 서버가 닿는다는 뜻이다. 앞선 문서가 끊김을 겪었다면 지금이
-      // 곧 재연결이다 — 버전이 바뀌어 다시 받은 문서가 이 경우다.
-      const resumedStage = readSessionValue(STAGE_KEY);
-      const disconnected = resumedStage !== null && resumedStage !== "stopping";
-      reloadedAfterDisconnect = disconnected;
-      if (disconnected) writeSessionValue(STAGE_KEY, "reconnecting");
-      setStore({ ...store, watching: true, stage: disconnected ? "reconnecting" : "stopping" });
-      schedulePoll(0);
-      return;
-    }
-    const generation = watchGeneration;
-    void (async () => {
-      let progress: ConsoleUpdateProgress | null = null;
-      try {
-        progress = await fetchProgressOnServer(server);
-      } catch {
-        return;
+      if (!disposed && seq === epoch) publish({ checking: false });
+      if (!state.checking && pendingHydration) {
+        pendingHydration = false;
+        hydrateUpdateProgress();
       }
-      if (disposed || generation !== watchGeneration || progress.state === "idle") return;
-      // 이 탭은 업데이트를 시작시키지 않았지만, 서버는 지금 갈아 끼워지는 중이다. 정상 화면을
-      // 내주면 곧 사라질 콘솔을 멀쩡한 것처럼 보여주게 된다 — 지금 붙어서 함께 지켜본다.
-      if (progress.state === "running") {
-        adoptRunningProgress(progress);
-        return;
-      }
-      if (progress.startedAt && readLocalValue(SEEN_KEY) === progress.startedAt) return;
-      if (progress.state === "completed") {
-        rememberSeen(progress);
-        return;
-      }
-      setStore({
-        ...store,
-        watching: false,
-        progress,
-        outcome: "failed",
-        delegated: false,
-        targetVersion: progress.targetVersion ?? null,
-      });
-    })();
-  };
+    }
+  }
 
-  // 최초 부팅 훅은 서버당 1회만 돌므로, 비활성 중 시작된 업데이트는 재연결·전환 단일 신호로 다시 확인한다.
-  const unsubscribeReconnect = subscribeConsoleReconnect(() => {
-    if (disposed || server !== getActiveServer()) return;
-    if (server.connection.status.get() !== "open") return;
-    if (store.watching || store.preparing !== null) return;
-    hydrateUpdateProgress();
-  });
-
-  return {
-    getSnapshot: () => store,
-    subscribe(listener: Listener): () => void {
-      if (disposed) return () => undefined;
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    beginUpdateWatch,
-    async requestConsoleUpdate(
-      targetVersion: string,
-      options: { readonly acknowledgeHostRestart?: boolean } = {},
-    ): Promise<ConsoleUpdateRequestResult> {
-      if (disposed || store.preparing !== null || store.watching) return "busy";
-      setStore({ ...store, preparing: "update-preflight", outcome: null });
-      try {
-        const result = await requestApplyOnServer(
-          server,
-          options.acknowledgeHostRestart === true ? { acknowledgeHostRestart: true } : {},
-        );
-        if (disposed) return "accepted";
-        if (result.status === "delegated") markUpdateDelegated(targetVersion);
-        else beginUpdateWatch(targetVersion);
-        return "accepted";
-      } catch (error) {
-        if (disposed) throw error;
-        if (error instanceof ConsoleUpdateApplyFailure) {
-          reportUpdateApplyFailure(error.progress);
-          return "rejected";
+  async function requestConsoleUpdate(confirmation?: UpdateChallenge): Promise<UpdateChallenge | null> {
+    if (disposed || posting || watch || state.checking || state.outcome === "unconfirmed" || !server.isOpen()) return null;
+    const { version, latestVersion, updateAvailable, updatePolicy, updateServerId, channel, shellUpdateRequired } = getServerConsoleState(server);
+    const contract = connection.contract.get();
+    const mode = updateContract(contract);
+    const legacy = mode === "legacy";
+    const reject = (error: string) => { publish({ error }); return null; };
+    if (!contract || !mode || !legacy && !updatePolicy) return reject("invalid_update_response");
+    if (contract.server.id !== updateServerId || contract.server.version !== version) return reject("target_changed");
+    if (server.isReadOnly()) return reject("monitoring_read_only");
+    if (channel === "local") return reject("local_channel");
+    if (legacy && connection.accessPath === "wsl") return reject("migrate_legacy");
+    if (shellUpdateRequired) return reject("shell_update_required");
+    if (!legacy && updatePolicy?.block) return reject(updatePolicy.block);
+    if (!updateAvailable || !isUpdateVersion(latestVersion)) return reject("update_not_available");
+    const offerId = legacy ? null : updatePolicy?.offerId ?? null;
+    if (!legacy && !offerId) return reject("invalid_update_response");
+    if (confirmation && (confirmation.contract !== contract || confirmation.offerId !== offerId || confirmation.targetVersion !== latestVersion)) return reject("target_changed");
+    const attempt = confirmation ?? { contract, offerId, targetVersion: latestVersion, requestId: legacy ? null : crypto.randomUUID(), remoteAck: legacy };
+    if (!confirmation && (legacy || !updatePolicy?.requiresHostRestartAck)) return attempt;
+    const body = { ...(offerId ? { offerId, requestId: attempt.requestId } : {}), ...(confirmation?.remoteAck ? { acknowledgeHostRestart: true } : {}) };
+    started = posting = true;
+    const seq = ++epoch;
+    clearTimeout(timer);
+    publish({ ...IDLE, preparing: true, targetVersion: latestVersion });
+    const pending: Watch = { connectionId: server.id, serverId: contract.server.id, fromVersion: version, targetVersion: latestVersion,
+      operation: null, requestId: attempt.requestId, since: Date.now(), startedAt: null, legacy };
+    bind(pending);
+    const follow = (operation: ConsoleUpdateOperation | null, error: string | null) => {
+      if (operation && !matches(pending, operation)) return mismatch();
+      bind({ ...pending, operation });
+      publish({ preparing: false, watching: true, error, progress: operation ? { state: "running", operation } : null });
+      posting = false;
+      hydrateUpdateProgress();
+    };
+    try {
+      const response = await server.request("/api/v1/updates/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const value = await response.json().catch(() => null);
+      if (disposed || seq !== epoch) return null;
+      if (connection.contract.get()?.server.id !== pending.serverId) { mismatch(); return null; }
+      if (response.status === 409 && value?.error === "host_restart_confirmation_required" && !confirmation?.remoteAck) {
+        finish({ targetVersion: null });
+        return { ...attempt, remoteAck: true };
+      }
+      const join = response.status === 409 && value?.error === "update_already_in_progress";
+      if (response.status === 202 || join) {
+        const accepted = join ? null : parseConsoleUpdateApplyResponse(value, legacy);
+        const op = join ? parseConsoleUpdateOperation(value.operation) : accepted?.operation;
+        follow(op ?? null, op || legacy && (accepted || join) ? null : "invalid_update_response");
+      } else {
+        if (!legacy && (response.ok || response.status >= 500 && !value?.error)) {
+          follow(null, "invalid_update_response");
+          return null;
         }
-        setStore({ ...store, preparing: null });
-        throw error;
+        const op = parseConsoleUpdateOperation(value?.operation);
+        if (op && !matches(pending, op)) { mismatch(); return null; }
+        const progress = response.status === 503 && value?.error === "update_worker_unavailable" && value.progress
+          ? parseConsoleUpdateProgress({ ...value.progress, ...(op ? { operation: op } : {}) }, legacy) : null;
+        const failure = progress?.state === "failed" && progress.phase === "failed" && progress.startedAt
+          && progress.fromVersion === version && progress.targetVersion === latestVersion ? progress : null;
+        const error = response.status === 401 ? "unauthorized" : typeof value?.error === "string" ? value.error : "invalid_update_response";
+        finish({ error, progress: failure, outcome: "failed" });
       }
-    },
-    reportUpdateApplyFailure,
-    markUpdateDelegated,
-    dismissUpdateWatch(): void {
-      if (disposed) return;
-      stopWatching();
-      setStore(IDLE_SNAPSHOT);
-    },
-    acknowledgeUpdateOutcome(): void {
-      if (disposed) return;
-      rememberSeen(store.progress);
-      stopWatching();
-      setStore(IDLE_SNAPSHOT);
-    },
-    hydrateUpdateProgress,
-    dispose(): void {
-      if (disposed) return;
-      disposed = true;
-      watchGeneration += 1;
-      silentSince = null;
-      unsubscribeReconnect();
-      if (pollTimer !== null) {
-        clearTimeout(pollTimer);
-        pollTimer = null;
+    } catch (error) {
+      if (!disposed && seq === epoch) {
+        if (error instanceof MonitoringReadOnlyError) finish({ error: "monitoring_read_only" });
+        else if (isConnectionStoppedError(error)) uncertain(connection.status.get() === "unauthorized" ? "unauthorized" : "offline");
+        else follow(null, "network_error"); // POST가 도착했을 수 있다. 재전송 대신 요청 ID로만 회수한다.
       }
-      if (delegatedTimer !== null) {
-        clearTimeout(delegatedTimer);
-        delegatedTimer = null;
-      }
-      listeners.clear();
+    } finally { if (seq === epoch) posting = false; }
+    return null;
+  }
+
+  function resume() {
+    if (needsStatus && server.isOpen()) {
+      needsStatus = false;
+      pendingHydration = true;
+      void refresh(false);
+    } else hydrateUpdateProgress();
+  }
+  const unsubscribe = server.subscribeStatus((status) => {
+    if (!started && !watch) return;
+    if (status === "open") resume();
+    else { clearTimeout(timer); noteSilence(); }
+  });
+  const changed = connection.contract.subscribe(() => {
+    const id = connection.contract.get()?.server.id;
+    if (!id || disposed) return;
+    const previous = displayServerId;
+    displayServerId = id;
+    if (previous && previous !== id) {
+      // 같은 연결 슬롯에 새 Console이 들어왔다. 이전 요청과 동의, 표시·감시를 함께 무효화한다.
+      pendingHydration = false;
+      finish({ targetVersion: null });
+      setServerConsoleState(server, { version: "", channel: "unknown", updateAvailable: false,
+        latestVersion: null, updatePolicy: null, shellUpdateRequired: false, updateServerId: null });
+      needsStatus = true;
+      if (started && server.isOpen()) resume();
+    } else if ((watch || state.outcome === "unconfirmed") && server.isOpen()) hydrateUpdateProgress();
+  });
+  return {
+    getSnapshot: () => state,
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    requestConsoleUpdate, hydrateUpdateProgress, refresh,
+    dismiss() {
+      if (watch || state.outcome === "unconfirmed") publish({ minimized: true });
+      else if (!state.checking) { seen(state.progress, true); publish(IDLE); }
     },
+    dispose() { disposed = true; epoch++; clearTimeout(timer); clearTimeout(silence); unsubscribe(); changed(); listeners.clear(); },
   };
 }
 
-/** 서버별 업데이트 진행 상태를 `ServerStore.retain("updates", ...)`에서 꺼내거나 생성한다. */
+export type ServerUpdateStore = ReturnType<typeof createServerUpdateStore>;
 export function getServerUpdateStore(server: ServerStore): ServerUpdateStore {
-  return server.retain(UPDATES_RETAIN_KEY, () => createServerUpdateStore(server), (instance) => instance.dispose());
+  return server.retain("updates", () => createServerUpdateStore(server), (instance) => instance.dispose());
 }
 
-function resolveUpdateStore(server?: ServerStore | null): ServerUpdateStore | null {
-  const target = server !== undefined ? server : getActiveServer();
-  return target === null ? null : getServerUpdateStore(target);
-}
-
-const NOOP_UNSUBSCRIBE = () => undefined;
-
-export function useUpdateProgress(server?: ServerStore | null): UpdateProgressSnapshot {
-  const contextServer = useOptionalActiveServerStore();
-  const active = resolveUpdateStore(server !== undefined ? server : (contextServer ?? undefined));
-  const subscribe = useCallback(
-    (listener: Listener) => (active === null ? NOOP_UNSUBSCRIBE : active.subscribe(listener)),
-    [active],
-  );
-  const getSnapshot = useCallback(
-    () => (active === null ? IDLE_SNAPSHOT : active.getSnapshot()),
-    [active],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
-
-/** 이 탭이 업데이트를 시작시켰다. 서버가 사라지는 것은 이제 고장이 아니라 진행이다. */
-export function beginUpdateWatch(targetVersion: string | null): void {
-  resolveUpdateStore()?.beginUpdateWatch(targetVersion);
-}
-
-/**
- * 버전 행과 업데이트 말풍선이 같이 타는 수락 요청. 대기 중인 상태는 서버별 store가 들고,
- * 화면은 그 상태를 읽기만 한다. 이미 준비 중이거나 커튼을 지켜보는 중이면 아무 일도 하지 않는다.
- */
-export async function requestConsoleUpdate(
-  targetVersion: string,
-  options: { readonly acknowledgeHostRestart?: boolean } = {},
-): Promise<ConsoleUpdateRequestResult> {
-  const target = resolveUpdateStore();
-  if (target === null) throw new NoActiveConnectionError();
-  return target.requestConsoleUpdate(targetVersion, options);
-}
-
-/** 아직 살아 있는 host가 거절한 이번 실행의 결론. 사유와 설명은 DTO 그대로 표시한다. */
-export function reportUpdateApplyFailure(progress: ConsoleUpdateApplyFailureProgress): void {
-  resolveUpdateStore()?.reportUpdateApplyFailure(progress);
-}
-
-/** 이 설치 레이아웃은 셸이 갈아 끼운다. 창은 곧 재시작되므로 서버가 닿는지만 지켜본다. */
-export function markUpdateDelegated(targetVersion: string | null): void {
-  resolveUpdateStore()?.markUpdateDelegated(targetVersion);
-}
-
-/**
- * 사람이 기다림을 거둔다. 결과를 지어내지 않는다 — 진행 기록은 서버에 남아 있으므로, Console이 돌아오면 다음 부팅이
- * 그 결과를 알린다.
- */
-export function dismissUpdateWatch(): void {
-  resolveUpdateStore()?.dismissUpdateWatch();
-}
-
-export function acknowledgeUpdateOutcome(): void {
-  resolveUpdateStore()?.acknowledgeUpdateOutcome();
-}
-
-/**
- * 부팅 시 한 번. 두 가지를 회수한다 — 새로고침으로 잃은 커튼과, 재기동을 겪고 돌아온
- * 콘솔이 아직 말하지 않은 결과.
- */
-export function hydrateUpdateProgress(): void {
-  resolveUpdateStore()?.hydrateUpdateProgress();
+const empty = () => IDLE;
+const noop = () => () => undefined;
+export function useUpdateProgress(server: ServerStore | null): UpdateProgressSnapshot {
+  const store = server && getServerUpdateStore(server);
+  return useSyncExternalStore(store?.subscribe ?? noop, store?.getSnapshot ?? empty, store?.getSnapshot ?? empty);
 }

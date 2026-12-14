@@ -418,7 +418,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       const notice = rootEl.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${id}"]`);
       expect(notice).not.toBeNull();
       expect(notice?.querySelector('[data-action="managed-start"]')).not.toBeNull();
-      expect(notice?.querySelector('[data-action="managed-details"]')).not.toBeNull();
+      expect(notice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
       expect(rootEl.querySelector(`[data-server-id="${id}"] .unified-machine-chip`)).toBeNull();
       expect(fake.calls.filter((call) => call.action === "shell.managedRun")).toEqual([]);
       expect(isServerActive(rootEl, "Home")).toBe(true);

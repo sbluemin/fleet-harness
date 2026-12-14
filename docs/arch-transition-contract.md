@@ -110,6 +110,7 @@ Clarifications:
 ## 5. API contract version
 
 - The server advertises its wire contract as `major.minor` at the stable discovery URL `/api/v1/contract`. Version **2.0** requires the chat-only `/api/v1/agent/ws`; version **2.1** adds the unified ticketed realtime events WebSocket (`POST /api/v1/events/ticket` → `GET /api/v1/events/ws?ticket=<value>`), while keeping `/api/v1/objectives/events` and `/api/v1/agent/events` as read-only SSE compatibility adapters for already-installed 2.0 shells and Mobile apps. Version 1 peers used a different socket and must update rather than fall back. The existing HTTP namespace stays `/api/v1`.
+- Version **2.2** adds `console-update-v1`; the screen and Desktop home still require only minor **1**. Select the update protocol by capability on a valid compatible response, never by minor number, a failed probe, or a missing field in a subsequent reply.
 - Within a major the contract only grows. Removing a path or field, or changing its meaning, raises the major.
 - `GET /api/v1/contract` answers:
 
@@ -168,6 +169,8 @@ The screen's only path to a server. Screen code never calls `fetch` with a serve
 export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "unauthorized" | "incompatible" | "closed";
 
 export interface ServerConnection {
+  /** Viewer-side route, not proof of management or authority. A registered WSL can have kind "remote". */
+  readonly accessPath?: "loopback" | "wsl" | "remote";
   /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. At most 64 characters: it prefixes storage keys. */
   readonly id: string;
   /**
@@ -329,6 +332,7 @@ What the screen asks of the window it lives in.
 
 ```ts
 export interface ShellSlot {
+  readonly screenSource?: "served" | "bundled";
   /** Version of the app carrying this screen, for the help menu. Null in a browser tab. */
   readonly appVersion: string | null;
   /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
@@ -438,6 +442,11 @@ export interface BackNavigation {
 }
 
 export interface ManagedServerState {
+  readonly phase?: ConsoleManagedPhase | null;
+  readonly management?: ConsoleManagementRelation;
+  readonly version?: string | null;
+  readonly unverified?: boolean;
+  readonly failure?: "build-tools" | "download" | "install" | "start" | "other-owner" | "stop" | null;
   readonly lifecycle: ConsoleManagedLifecycle | null;
   readonly actions: readonly ConsoleLifecycleAction[];
 }
@@ -590,7 +599,9 @@ The screen never asks a server for the fonts of the device it is drawn on. A ser
 
 ### 6.6 Updates
 
-Updates of **the app carrying the screen**. Updating a server is an API of that server's connection, not this slot. `updates` is `null` in a browser tab.
+Updates of **the app carrying the screen**. Updating a server is an API of that server's connection, not this slot. `updates` may be `null` in either a served tab or a bundled app. Only Web declares `screenSource: "served"`. A changed Console version reloads that document once, only on the active serving connection with the same `server.id` and after any update watch verifies its result. Desktop and Mobile declare `"bundled"`; an unspecified source also forbids automatic reload.
+
+The shared management surface binds to the chosen connection, even when inactive. It displays the target's installation policy independently from this device's managed state. Only the local managed slot offers OS tools and lifecycle actions; renaming and confirmed disconnection affect saved remote entries on this device, not the target process or pairing. Switch away before forgetting the active connection.
 
 ```ts
 export type AppUpdateState =
@@ -740,6 +751,8 @@ Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The
 ## 9. Old app compatibility
 
 A packaged Desktop installs a newer Console release on every boot, while the shell itself updates only when the person presses the button. So **every Desktop user runs "old shell + new core" for a while**, and an old Mobile app meets a new server the same way.
+
+A compatible older Console without `console-update-v1` still takes the legacy apply body after explicit restart confirmation. Its manager cannot be inferred. A new Console accepts old clients but never falls back to a global installer for a protected installation if its manager is absent or too old. See [target-owned updates](console-lifecycle-contract.md#target-owned-updates).
 
 ### Kept exactly
 

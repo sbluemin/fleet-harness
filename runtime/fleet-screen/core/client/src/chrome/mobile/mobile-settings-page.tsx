@@ -33,7 +33,6 @@ import { serverStatusMessageKey } from "../../runtime/server-navigation.js";
 import { resolveServerMark } from "../../runtime/server-store.js";
 import { MobileIcon, type MobileIconName } from "./mobile-icons.js";
 import { MobileMonogram } from "./mobile-monogram.js";
-import { refreshConsole, resolveUpdateApplyCopyFor, useVersionRefresh, type VersionRefreshState } from "../components/console-update-action.js";
 import { openMobileUpdateSheet } from "./mobile-update-sheet.js";
 import { openMobileChoice, type HostChoiceOption } from "./mobile-choice-store.js";
 import { consumeMobileSettingsReturn, pushMobileSheet, setMobileSettingsReturn } from "./mobile-store.js";
@@ -150,8 +149,7 @@ export function MobileSettingsPage() {
     const entry: MobileSettingsLocationState = { mobileSettingsEntry: true };
     navigate({ pathname: "/settings", search: `?section=${encodeURIComponent(id)}` }, { state: entry });
   };
-  const versionRefresh = useVersionRefresh(refreshConsole);
-  const groups = buildMobileSettingsGroups({ state, displayState: displaySettings.state, displaySavingFields: displaySettings.savingFields, appearance, version: consoleState.version, update: { available: consoleState.updateAvailable, latestVersion: consoleState.latestVersion, shellRequired: consoleState.shellUpdateRequired, refresh: versionRefresh }, pluginSections, t, locale });
+  const groups = buildMobileSettingsGroups({ state, displayState: displaySettings.state, displaySavingFields: displaySettings.savingFields, appearance, version: consoleState.version, update: { available: consoleState.updateAvailable, latestVersion: consoleState.latestVersion, open: () => { if (activeServerStore) openMobileUpdateSheet(activeServerStore); } }, pluginSections, t, locale });
   const rows = groups.flatMap((group) => group.rows);
   const requested = new URLSearchParams(location.search).get("section");
   // 폰 전용 상세는 그대로, 그 밖의 옛 id와 상대 레이아웃이 만든 id는 데스크톱과 같은 판정으로 옮긴다.
@@ -454,8 +452,7 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
   readonly update: {
     readonly available: boolean;
     readonly latestVersion: string | null;
-    readonly shellRequired: boolean;
-    readonly refresh: { readonly state: VersionRefreshState; readonly refresh: () => Promise<void> };
+    readonly open: () => void;
   };
   readonly pluginSections: readonly PluginSettingsNavItem[];
   readonly t: (key: CoreMessageKey) => string;
@@ -528,22 +525,11 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
   );
   const appVersion = appearance.appVersion;
   const appSuffix = appVersion ? ` · ${t("mobile.settings.appVersion")} ${appVersion}` : "";
-  // 「Console 버전」 행: 새 버전이면 업데이트 시트를 여는 행, 아니면 지금 확인을 누를 수 있는 행이다.
   const versionRow = (): MobileSettingsRow => {
-    const base = { id: "version" as const, title: t("mobile.settings.version"), icon: <MobileIcon name="info" /> };
-    const latest = update.latestVersion;
-    if (update.available && latest !== null) {
-      const value = `v${version} → v${latest}${appSuffix}`;
-      // 셸이 먼저 갱신되어야 하는 Console 갱신은 누를 것이 없다 — 데스크톱 버전 행과 같은 문구로 이유만 말한다.
-      if (update.shellRequired) return { ...base, value, trailing: { text: resolveUpdateApplyCopyFor("blocked", "shell_update_required", latest, t).label }, info: true };
-      return { ...base, value, dot: true, trailing: { text: `v${latest} ↑` }, act: () => openMobileUpdateSheet() };
-    }
-    const check = update.refresh.state;
-    const trailing: MobileSettingsRow["trailing"] = check === "busy" ? { text: t("chrome.system.version.checking") }
-      : check === "current" ? { text: t("chrome.system.version.upToDate") }
-      : check === "failed" ? { text: t("chrome.system.version.checkFailed"), failed: true }
-      : { text: t("mobile.settings.checkNow") };
-    return { ...base, value: `Console ${version} · ${t("mobile.settings.latest")}${appSuffix}`, trailing, act: () => { void update.refresh.refresh(); } };
+    const latest = update.available && update.latestVersion;
+    return { id: "version", title: t("mobile.settings.version"), icon: <MobileIcon name="info" />,
+      value: `Console v${version}${appSuffix}`, dot: latest ? true : undefined,
+      trailing: { text: latest ? `v${latest} ↑` : t("mobile.settings.checkNow") }, act: update.open };
   };
   const about: MobileSettingsRow[] = [
     { id: "whatsnew", title: t("mobile.settings.whatsNew"), value: version, valueInline: true, icon: <MobileIcon name="spark" />, keywords: ["release", "changelog", "업데이트", "새 기능"], act: () => openWhatsNew() },

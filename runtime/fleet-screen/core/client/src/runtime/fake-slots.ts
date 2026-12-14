@@ -200,6 +200,7 @@ export interface FakeOpenedSocket extends OpenedSocket {
 export interface FakeServerConnectionOptions {
   readonly id?: string;
   readonly machineId?: string;
+  readonly accessPath?: ServerConnection["accessPath"];
   readonly kind?: "home" | "remote";
   readonly label?: string;
   readonly detail?: string | null;
@@ -283,6 +284,7 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
     id,
     ...(options.machineId !== undefined ? { machineId: options.machineId } : {}),
     kind,
+    accessPath: options.accessPath,
     label,
     detail,
     mark,
@@ -667,6 +669,7 @@ export interface CreateFakeScreenSlotsOptions {
   readonly manage?: ServerManagement | null;
   /** true이면 `createFakeServerManagement()`를 생성해 `slots.connections.manage`와 `bundle.manage`에 꽂는다. */
   readonly withManage?: boolean | FakeServerManagementOptions;
+  readonly screenSource?: ShellSlot["screenSource"];
   readonly layout?: ShellSlot["layout"];
   readonly appVersion?: string | null;
   /** 기본값 `""`(앱 출처 뿌리). 웹·모바일을 흉내 낼 때는 `"/console"`. */
@@ -813,6 +816,7 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
   const shell: ShellSlot = {
     appVersion: options.appVersion ?? null,
     routeBase: options.routeBase ?? "",
+    screenSource: options.screenSource,
     layout: options.layout ?? "auto",
     signalReady: () => { signalReadyCalls += 1; },
     setLocale: (locale) => { locales.push(locale); },

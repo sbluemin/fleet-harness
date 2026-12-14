@@ -318,6 +318,7 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
 
   const shell: ShellSlot = {
     appVersion: initialAppearance.appVersion,
+    screenSource: "bundled",
     layout: "compact",
     routeBase: "/console",
     signalReady,

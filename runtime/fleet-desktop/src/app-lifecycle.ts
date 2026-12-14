@@ -12,7 +12,7 @@ export interface DesktopLifecycleOptions {
   /** 종료 준비 시작 직후(sidecar 정지 전) 부가 창(컴패니언 등)을 막힘 없이 정리한다. */
   readonly onBeforeQuit?: () => void;
   /** 종료 준비가 실패해 앱이 살아남았을 때 정리했던 부가 창을 복원할 수 있다. */
-  readonly onQuitPreparationFailed?: () => void;
+  readonly onQuitPreparationFailed?: () => void | Promise<void>;
   /** 종료 준비가 아닌 일반 창 닫기(close→hide) 직후 호출한다(예: 컴패니언 자동 진입). */
   readonly onMainWindowHiddenByClose?: () => void;
 }
@@ -81,13 +81,12 @@ export function createDesktopLifecycle(
       } catch {
         // 부가 창 정리 실패가 종료 준비를 가로막지 않게 한다.
       }
-      quitPreparation = stopSidecar().catch((error: unknown) => {
+      const stop = async () => stopSidecar();
+      quitPreparation = stop().catch(async (error: unknown) => {
+        // 정지·복구가 겹치지 않도록 복원까지 같은 종료 준비를 공유한다.
+        try { await options.onQuitPreparationFailed?.(); }
+        catch { /* 복원 실패는 원래 종료 오류를 가리지 않는다. */ }
         quitPreparation = null;
-        try {
-          options.onQuitPreparationFailed?.();
-        } catch {
-          // 복원 실패는 원래 종료 오류를 가리지 않는다.
-        }
         throw error;
       });
     }

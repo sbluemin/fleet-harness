@@ -101,6 +101,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
     id: seed.id,
     ...(seed.machineId !== undefined ? { machineId: seed.machineId } : {}),
     kind: seed.kind,
+    accessPath: seed.kind === "home" ? "loopback" : seed.id === WSL_CONNECTION_ID ? "wsl" : "remote",
     label: seed.label,
     status: seed.status ?? "open",
     onRequest: (reqPath, init) => {
@@ -444,6 +445,16 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(remoteRow!.querySelector(".unified-machine-chip")?.textContent).toContain("macos-27.shared");
     expect(wslRow!.querySelector(".unified-machine-chip")?.textContent).toContain("Ubuntu");
 
+    act(() => remoteRow!.querySelector<HTMLButtonElement>(".unified-machine-chip")!.click());
+    const surface = document.querySelector<HTMLElement>(".console-management")!;
+    expect(surface.dataset.serverId).toBe(REMOTE_MACHINE_ID);
+    expect(surface.querySelector("[data-action=local-tools]")).toBeNull();
+    const disconnect = surface.querySelector<HTMLButtonElement>("[data-action=disconnect]")!;
+    act(() => disconnect.click());
+    expect(bundle.manage!.forgetCalls).toHaveLength(0);
+    await act(async () => surface.querySelector<HTMLButtonElement>(".console-management-confirm button.is-danger")!.click());
+    expect(bundle.manage!.forgetCalls).toEqual([REMOTE_MACHINE_ID]);
+    expect(bundle.managed!.runCalls).toHaveLength(0);
     // Stable desktop machineId prevented duplicate WSL rows under the opaque connection id.
     expect(root.querySelectorAll(`[data-commodore-id="${WSL_COMMODORE_ID}"]`)).toHaveLength(1);
     const leakedOpaqueId = homeServer.savedLayouts.some((saved) =>
@@ -695,14 +706,14 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { failureBar()!.click(); });
     await flushUi(100);
     expect(bundle.managed!.openDetailsCalls).toEqual([]);
-    expect(document.querySelector(".unified-machine-card")).toBeNull();
+    expect(document.querySelector(".console-management")).toBeNull();
 
     // A stopped WSL without commodores gets a ScreenMachineNotices entry (Start + Manage, 0 auto-starts),
     // while the app menu stays scoped to the active console + add/Help/Settings (no machine list or lifecycle rows).
     const stoppedWslNotice = root.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${WSL_CONNECTION_ID}"]`);
     expect(stoppedWslNotice).not.toBeNull();
     expect(stoppedWslNotice?.querySelector('[data-action="managed-start"]')).not.toBeNull();
-    expect(stoppedWslNotice?.querySelector('[data-action="managed-details"]')).not.toBeNull();
+    expect(stoppedWslNotice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
     const menu = openConsoleMenu(root);
     expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
@@ -778,8 +789,11 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(wslChip).not.toBeNull();
     act(() => { wslChip!.click(); });
     await flushUi(100);
+    expect(cardBundle.managed!.openDetailsCalls).toEqual([]);
+    const surface = document.querySelector<HTMLElement>(".console-management")!;
+    expect(surface.dataset.serverId).toBe(WSL_CONNECTION_ID);
+    act(() => surface.querySelector<HTMLButtonElement>("[data-action=local-tools]")!.click());
     expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID]);
-    expect(document.querySelector(".unified-machine-card")).toBeNull();
     expect(root.querySelector("[data-active-server-id]")?.getAttribute("data-active-server-id")).toBe("home");
 
     // After switching successfully, a failed roster refresh still offers the WSL dialog.
@@ -791,7 +805,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const wslBar = root.querySelector<HTMLButtonElement>('button.sidebar-roster-failure-bar[data-console-kind="wsl"]');
     expect(wslBar?.getAttribute("aria-haspopup")).toBe("dialog");
     act(() => { wslBar!.click(); });
-    expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID, WSL_CONNECTION_ID]);
+    expect(document.querySelector(".console-management")?.getAttribute("data-server-id")).toBe(WSL_CONNECTION_ID);
     // Away from home, the machine name shows in the emblem menu's first line alongside console actions.
     const wslMenu = openConsoleMenu(root);
     expect(wslMenu.firstElementChild?.textContent).toContain("Ubuntu");
@@ -1283,7 +1297,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(wslNotice).not.toBeNull();
     expect(wslNotice!.querySelector(".side-console-tag")?.textContent).toBe("WSL");
     const wslStartBtn = wslNotice!.querySelector<HTMLButtonElement>('[data-action="managed-start"]');
-    const wslManageBtn = wslNotice!.querySelector<HTMLButtonElement>('[data-action="managed-details"]');
+    const wslManageBtn = wslNotice!.querySelector<HTMLButtonElement>('[data-action="machine-card"]');
     expect(wslStartBtn).not.toBeNull();
     expect(wslManageBtn).not.toBeNull();
     expect(bundle.managed!.runCalls).toEqual([]);
@@ -1292,20 +1306,20 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { wslStartBtn!.click(); });
     expect(bundle.managed!.runCalls).toEqual([{ target: WSL_CONNECTION_ID, action: "start" }]);
     act(() => { wslManageBtn!.click(); });
-    expect(bundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID]);
+    expect(document.querySelector(".console-management")?.getAttribute("data-server-id")).toBe(WSL_CONNECTION_ID);
 
     const closedNotice = root.querySelector<HTMLLIElement>('.unified-machine-notice[data-server-id="rem-closed"]');
     expect(closedNotice?.querySelector('[data-action="reconnect"]')).not.toBeNull();
     expect(closedNotice?.querySelector('[data-action="open-server"]')).not.toBeNull();
-    expect(closedNotice?.querySelector('[data-action="forget-server"]')).not.toBeNull();
+    expect(closedNotice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
 
     const unauthNotice = root.querySelector<HTMLLIElement>('.unified-machine-notice[data-server-id="rem-unauth"]');
     expect(unauthNotice?.querySelector('[data-action="repair"]')).not.toBeNull();
-    expect(unauthNotice?.querySelector('[data-action="forget-server"]')).not.toBeNull();
+    expect(unauthNotice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
 
     const incompatNotice = root.querySelector<HTMLLIElement>('.unified-machine-notice[data-server-id="rem-incompat"]');
     expect(incompatNotice?.querySelector('[data-action="check-again"]')).not.toBeNull();
-    expect(incompatNotice?.querySelector('[data-action="forget-server"]')).not.toBeNull();
+    expect(incompatNotice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
 
     // 3) Switch to open remote, then transition it to closed / unauthorized / incompatible:
     //    Local shell (<App />) and unified sidebar stay mounted, NOT inert, NO root stop overlay,
@@ -1408,7 +1422,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     // Clicking Manage this console on local opens details for "home".
     act(() => { menu.querySelector<HTMLButtonElement>('[data-action="manage-console"]')!.click(); });
-    expect(bundle.managed!.openDetailsCalls).toEqual(["home"]);
+    expect(document.querySelector(".console-management")?.getAttribute("data-server-id")).toBe("home");
 
     // Clicking Add WSL console... invokes shell.managed.openAddManaged().
     menu = openConsoleMenu(root);
@@ -1466,7 +1480,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(menu.querySelector('[data-action="add-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="add-wsl-console"]')).not.toBeNull();
     act(() => { menu.querySelector<HTMLButtonElement>('[data-action="manage-console"]')!.click(); });
-    expect(bundle.managed!.openDetailsCalls).toEqual(["home", WSL_CONNECTION_ID]);
+    expect(document.querySelector(".console-management")?.getAttribute("data-server-id")).toBe(WSL_CONNECTION_ID);
 
     // Clicking Return to this computer switches back to home and clears the WSL badge.
     menu = openConsoleMenu(root);
@@ -1475,20 +1489,20 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
     expect(emblem().querySelector(".sidebar-emblem-kind")).toBeNull();
 
-    // 3) Remote (unmanaged) console: Remote badge + live dot, no Manage this console, Return to this computer works.
+    // 3) Remote (unmanaged) console: Remote badge + live dot, target-bound management, Return to this computer works.
     act(() => { testMount.servers.select(REMOTE_MACHINE_ID); });
     await flushUi(300);
     expect(emblem().querySelector('.sidebar-emblem-kind[data-console-kind="remote"]')).not.toBeNull();
     expect(emblem().querySelector(".sidebar-emblem-status")?.getAttribute("data-connection")).toBe("live");
     menu = openConsoleMenu(root);
     expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("Studio Mac");
-    expect(menu.querySelector('[data-action="manage-console"]')).toBeNull();
+    expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).not.toBeNull();
     act(() => { menu.querySelector<HTMLButtonElement>('[data-action="return-home"]')!.click(); });
     await flushUi(300);
     expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
 
-    // 4) Non-Windows (openAddManaged = null) hides Add WSL console...; browser (no manage/managed) hides all console actions.
+    // 4) Non-Windows (openAddManaged = null) hides Add WSL console...; browser (no manage/managed) keeps the common management entry.
     act(() => { activeHandle!.unmount(); activeHandle = null; });
     const macBundle = createFakeScreenSlots({
       connections: [home.connection],
@@ -1531,7 +1545,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(300);
     menu = openConsoleMenu(root);
     expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
-    expect(menu.querySelector('[data-action="manage-console"]')).toBeNull();
+    expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelector('[data-action="add-console"]')).toBeNull();
     expect(menu.querySelector('[data-action="add-wsl-console"]')).toBeNull();
@@ -1607,7 +1621,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       const notice = root.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${WSL_CONNECTION_ID}"]`);
       expect(notice, `sidebar notice for ${entry.expectedLabel}`).not.toBeNull();
       expect(notice!.querySelector("p")?.textContent).toBe(`fleet-ux-probe WSL · ${entry.expectedLabel}`);
-      expect(notice!.querySelector('[data-action="managed-details"]')).not.toBeNull();
+      expect(notice!.querySelector('[data-action="machine-card"]')).not.toBeNull();
       expect(notice!.querySelector('[data-action="managed-start"]') !== null).toBe(entry.expectStartButton);
     }
 

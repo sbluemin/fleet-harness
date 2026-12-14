@@ -228,8 +228,8 @@ describe("connection registry persistence, legacy known-hosts compatibility, and
     reg1.registerHome({ origin: "http://127.0.0.1:4173", label: "My Mac" });
     expect(reg1.homeId()).toBe(HOME_CONNECTION_ID);
     expect(reg1.listProjections()).toEqual([
-      { id: "home", machineId: "home", kind: "home", label: "My Mac", closed: false, requiresJoin: false },
-      { id: "legacy-remote-uuid-1", machineId: "legacy-remote-uuid-1", kind: "remote", label: "Studio Box", closed: false, requiresJoin: true },
+      { id: "home", machineId: "home", kind: "home", accessPath: "loopback", label: "My Mac", closed: false, requiresJoin: false },
+      { id: "legacy-remote-uuid-1", machineId: "legacy-remote-uuid-1", kind: "remote", accessPath: "remote", label: "Studio Box", closed: false, requiresJoin: true },
     ]);
 
     // Managed WSL targets expose their raw WslConsoleRecord.id (`managedKey`) as `machineId`
@@ -246,6 +246,7 @@ describe("connection registry persistence, legacy known-hosts compatibility, and
     expect(wslProj).toEqual({
       id: `wsl-${wslRecordId}`,
       machineId: wslRecordId,
+      accessPath: "wsl",
       kind: "remote",
       label: "Ubuntu",
       closed: false,

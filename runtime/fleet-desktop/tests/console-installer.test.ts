@@ -55,6 +55,17 @@ describe("console installer", () => {
     expect(fs.writeFile).toHaveBeenCalledWith(path.join(staging, ".fleet-console-resource-root"), "1\n");
   });
 
+  it("leaves the working home tree untouched when its generation cannot be stopped", async () => {
+    const paths = resolveRuntimePaths("/Users/fleet");
+    const fs = fileSystem(new Set([paths.latest]));
+    const beforePromote = vi.fn(async () => { throw new Error("target_changed"); });
+    await expect(installConsole({ paths, beforePromote, nodeRoot: path.resolve("/runtime/node"), packageName: "@dotobokuri/fleet-console",
+      release: release("1.2.3"), nodeRuntimeVersion: "22.23.1", platform: "darwin", dependencies: {
+        fileSystem: fs, run: async () => {}, randomSuffix: () => "test", downloadTarball: async () => "verified.tgz",
+      } })).rejects.toThrow("target_changed");
+    expect(fs.rename.mock.calls.some(([from, to]) => from === paths.latest || to === paths.latest)).toBe(false);
+  });
+
   it("rejects non-release versions, and experiment builds without an override, before downloading", async () => {
     const fs = fileSystem();
     const run = vi.fn(async () => undefined);

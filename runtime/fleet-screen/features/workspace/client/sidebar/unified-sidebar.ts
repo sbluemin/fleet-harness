@@ -177,10 +177,10 @@ function createScreenUnifiedController(
         label,
         address: detail ?? label,
         home: isHome,
-        kind: isHome || isManaged ? "local" : "remote",
+        kind: store.connection.accessPath === "loopback" || store.connection.accessPath === "wsl" ? "local" : "remote",
         status,
         entryId: store.id,
-        path: isHome ? "loopback" : isManaged ? "wsl" : "remote",
+        path: store.connection.accessPath,
         roster,
       });
     }

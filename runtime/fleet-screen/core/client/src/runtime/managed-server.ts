@@ -39,7 +39,7 @@ export function useManagedServer(store: ServerStore | null) {
   const states = useOptionalSlotValue(managed?.states ?? null, EMPTY_STATES);
   const status = useOptionalSlotValue(store?.connection.status ?? null, "open");
   const managesTarget = useCallback((id: string) => targets.includes(id), [targets]);
-  const isManaged = !!store && managesTarget(store.id);
+  const isManaged = !!store && store.connection.accessPath !== "remote" && managesTarget(store.id);
   const state = isManaged ? states.get(store.id) : null;
   const lifecycle = state?.lifecycle;
   const phase: ConsoleManagedPhase | null = state?.phase ?? null;
@@ -47,6 +47,7 @@ export function useManagedServer(store: ServerStore | null) {
   const label = displayState && displayState !== "running" ? DISPLAY_STATE_LABEL[displayState] : null;
   return {
     isManaged,
+    state,
     managesTarget,
     lifecycle,
     phase,

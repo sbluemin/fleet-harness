@@ -1,119 +1,111 @@
-import { describe, expect, it, vi } from "vitest";
+import http from "node:http";
+import { randomUUID } from "node:crypto";
+import { expect, it, vi } from "vitest";
+import { createManagedUpdateSubscriptions } from "../src/desktop-update-sync.js";
+import { managedBrowserHeaders } from "../src/browser-connection.js";
 
-import type { DesktopEventStream } from "../src/desktop-event-stream.js";
-import { createDesktopUpdateSynchronizer, createSupervisedConsoleUpdateSubscription } from "../src/desktop-update-sync.js";
+const home = { key: "home", accessPath: "loopback" as const, origin: "http://127.0.0.1:41001", token: "home", ownerId: "desktop" };
+const wsl = { key: "wsl:one", accessPath: "wsl" as const, origin: "http://127.0.0.1:41002", token: "wsl", ownerId: "desktop" };
 
-const HOME = "http://127.0.0.1:41001";
-const RESTARTED_HOME = "http://127.0.0.1:41002";
-const REMOTE = "https://192.0.2.10:7443";
-
-function fakeStream() {
-  const calls: string[] = [];
-  const stream: DesktopEventStream = {
-    start: vi.fn(async (origin: string) => { calls.push(`start ${origin}`); }),
-    stop: vi.fn(() => { calls.push("stop"); }),
+it("listens only on proven targets, consumes an offer once, and rebinds results to the replacement WSL lease", async () => {
+  const next = { ...wsl, token: "replacement" };
+  const remote = { ...home, origin: "https://192.0.2.10:7443" };
+  const serverId = randomUUID();
+  const streams = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
+  const leases = new Map<string, { generation: string; leaseId: string }>();
+  const requests: string[] = [];
+  const results: unknown[] = [];
+  let replaced = false;
+  const fetcher: typeof fetch = async (url, init) => {
+    const { origin, pathname } = new URL(String(url));
+    requests.push(origin);
+    if (origin === remote.origin) throw new Error("remote request");
+    if (pathname.endsWith("/contract")) return Response.json({ contract: { major: 2, minor: 2 }, capabilities: ["console-update-v1"], server: { id: serverId, version: replaced && origin === wsl.origin ? "1.1.0" : "1.0.0" } });
+    const connection = origin === home.origin ? home : replaced ? next : wsl;
+    if (init?.method === "DELETE") return Response.json({ ok: true });
+    expect(init?.headers).toMatchObject(managedBrowserHeaders(connection));
+    expect(init?.redirect).toBe("error");
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (pathname.endsWith("/lease")) {
+      const lease = { generation: leases.get(connection.token)?.generation ?? randomUUID(), leaseId: randomUUID() };
+      leases.set(connection.token, lease);
+      return Response.json({ ...lease, serverId, expiresInMs: 30_000 });
+    }
+    if (pathname.endsWith("/events")) return new Response(new ReadableStream({ start(controller) { streams.set(connection.token, controller); } }));
+    if (pathname.endsWith("/result")) results.push(body);
+    return Response.json({ ...body, decision: "commit", ok: true });
   };
-  return { stream, calls };
-}
-
-describe("supervised Console update subscription", () => {
-  it("stops without a home and subscribes again after the window is recreated", async () => {
-    const { stream, calls } = fakeStream();
-    const subscription = createSupervisedConsoleUpdateSubscription(stream);
-
-    await subscription.follow(null);
-    await subscription.follow(HOME);
-    subscription.stop();
-    await subscription.follow(HOME);
-
-    expect(calls).toEqual(["stop", `start ${HOME}`, "stop", `start ${HOME}`]);
-  });
-
-  it("does not remember a home it failed to subscribe to", async () => {
-    const { stream } = fakeStream();
-    vi.mocked(stream.start).mockRejectedValueOnce(new Error("desktop_update_origin_invalid"));
-    const subscription = createSupervisedConsoleUpdateSubscription(stream);
-
-    await expect(subscription.follow(HOME)).rejects.toThrow("desktop_update_origin_invalid");
-    await subscription.follow(HOME);
-
-    expect(stream.start).toHaveBeenCalledTimes(2);
-  });
+  const applied: string[] = [];
+  const subscriptions = createManagedUpdateSubscriptions({ fetch: fetcher, async run(intent) {
+    await intent.claim();
+    await intent.permit();
+    applied.push(intent.connection.key);
+    replaced = true;
+    subscriptions.sync([home, next]);
+  } });
+  try {
+    subscriptions.sync([home, wsl, remote]);
+    await vi.waitFor(() => expect(streams.size).toBe(2));
+    // Quit preparation is reversible. Even if the same generation is still alive, the old lease is not.
+    const previous = leases.get(wsl.token)!;
+    const oldStream = streams.get(wsl.token)!;
+    subscriptions.pause();
+    subscriptions.sync([home, wsl]);
+    subscriptions.resume();
+    subscriptions.sync([home, wsl]);
+    await vi.waitFor(() => expect(streams.get(wsl.token)).not.toBe(oldStream));
+    expect(leases.get(wsl.token)!.leaseId).not.toBe(previous.leaseId);
+    const generation = leases.get(wsl.token)!.generation;
+    const offer = { operationId: randomUUID(), generation, fromVersion: "1.0.0", targetVersion: "1.1.0", remainingMs: 15_000, sha256: "a".repeat(64), size: 1 };
+    const frame = `event: offer\ndata: ${JSON.stringify(offer)}\n\n`;
+    streams.get(wsl.token)!.enqueue(new TextEncoder().encode(frame + frame));
+    await vi.waitFor(() => expect(results).toHaveLength(1));
+    expect(applied).toEqual([wsl.key]);
+    expect(results[0]).toMatchObject({ step: "completed", generation, operationId: offer.operationId, leaseId: leases.get(next.token)!.leaseId });
+    expect(requests).not.toContain(remote.origin);
+  } finally { subscriptions.stop(); }
 });
 
-/**
- * Two consoles each hold a pending delegated update. The shell supervises only the home one; the
- * window standing on the remote one must neither silence home nor carry out the remote request.
- */
-function twoConsoleFetch() {
-  const requested: string[] = [];
-  const pending: Record<string, { requestId: string; requestedVersion: string }> = {
-    [HOME]: { requestId: "home-request", requestedVersion: "1.321.0" },
-    [RESTARTED_HOME]: { requestId: "restarted-home-request", requestedVersion: "1.322.0" },
-    [REMOTE]: { requestId: "remote-request", requestedVersion: "9.0.0" },
+it("keeps credentials on direct local manager requests and never follows a redirect", async () => {
+  const serverId = randomUUID();
+  const lease = { serverId, generation: randomUUID(), leaseId: randomUUID(), expiresInMs: 30_000 };
+  const calls: { url?: string; authorization?: string; origin?: string }[] = [];
+  const server = http.createServer((req, res) => {
+    calls.push({ url: req.url, authorization: req.headers.authorization, origin: req.headers.origin });
+    req.resume();
+    if (req.url?.endsWith("/contract")) res.end(JSON.stringify({ contract: { major: 2, minor: 2 }, server: { id: serverId, version: "1.0.0" }, capabilities: ["console-update-v1"] }));
+    else if (req.url?.endsWith("/lease")) res.end(JSON.stringify(lease));
+    else res.writeHead(302, { Location: "/unexpected" }).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const subscriptions = createManagedUpdateSubscriptions({ run: async () => { throw new Error("unexpected"); } });
+  try {
+    subscriptions.sync([{ ...wsl, origin }]);
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(4));
+    expect(calls[0]?.authorization).toBeUndefined();
+    expect(calls.slice(1).every((c) => c.url?.startsWith("/api/v1/desktop/update-manager/") && c.authorization === "Bearer wsl" && !c.origin)).toBe(true);
+  } finally {
+    subscriptions.stop();
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+it("only a new legacy home request, never a retained snapshot or WSL, reaches the home transition", async () => {
+  const runs = vi.fn(async () => {});
+  const origins: string[] = [];
+  const fetcher: typeof fetch = async (url) => {
+    const { origin, pathname } = new URL(String(url));
+    if (pathname.endsWith("/contract")) return Response.json({ contract: { major: 2, minor: 1 }, server: { id: randomUUID(), version: "1.0.0" }, capabilities: [] });
+    origins.push(origin);
+    const frame = () => `event: desktop:update\ndata: ${JSON.stringify({ requestId: randomUUID(), requestedVersion: "1.1.0" })}\n\n`;
+    return new Response(frame() + frame());
   };
-  const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input));
-    requested.push(`${url.origin}${url.pathname}`);
-    const request = pending[url.origin];
-    if (!request) return new Response(null, { status: 404 });
-    if (url.pathname === "/api/v1/desktop/update") return Response.json(request);
-    const frame = `event: desktop:update\ndata: ${JSON.stringify(request)}\n\n`;
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode(frame));
-        // Keep the stream open like the Console does, until the shell aborts it.
-        init?.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
-      },
-    });
-    return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
-  });
-  return { fetchImpl, requested };
-}
-
-async function settle(): Promise<void> {
-  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-describe("supervised Console update subscription with the real synchronizer", () => {
-  it("carries out the home request once while the window stands on a remote Console, and never reads the remote one", async () => {
-    const { fetchImpl, requested } = twoConsoleFetch();
-    const applied: string[] = [];
-    const subscription = createSupervisedConsoleUpdateSubscription(createDesktopUpdateSynchronizer({
-      fetch: fetchImpl as unknown as typeof fetch,
-      applyUpdate: (version) => applied.push(version),
-      reconnectDelayMs: 60_000,
-    }));
-
-    // Startup at home, then the window switches to the remote Console and back: each switch follows home.
-    await subscription.follow(HOME);
-    await subscription.follow(HOME);
-    await settle();
-    await subscription.follow(HOME);
-    await settle();
-
-    expect(applied).toEqual(["1.321.0"]);
-    expect(requested.some((url) => url.startsWith(REMOTE))).toBe(false);
-    subscription.stop();
-  });
-
-  it("hears the restarted home Console's request after the home origin moves", async () => {
-    const { fetchImpl, requested } = twoConsoleFetch();
-    const applied: string[] = [];
-    const subscription = createSupervisedConsoleUpdateSubscription(createDesktopUpdateSynchronizer({
-      fetch: fetchImpl as unknown as typeof fetch,
-      applyUpdate: (version) => applied.push(version),
-      reconnectDelayMs: 60_000,
-    }));
-
-    await subscription.follow(HOME);
-    await settle();
-    await subscription.follow(RESTARTED_HOME);
-    await settle();
-
-    expect(applied).toEqual(["1.321.0", "1.322.0"]);
-    expect(requested).toContain(`${RESTARTED_HOME}/api/v1/desktop/update/events`);
-    expect(requested.some((url) => url.startsWith(REMOTE))).toBe(false);
-    subscription.stop();
-  });
+  const subscriptions = createManagedUpdateSubscriptions({ fetch: fetcher, run: runs });
+  try {
+    subscriptions.sync([home, wsl]);
+    await vi.waitFor(() => expect(runs).toHaveBeenCalledOnce());
+    expect(origins).toEqual([home.origin]);
+  } finally { subscriptions.stop(); }
 });

@@ -254,7 +254,7 @@ export interface DesktopBridgeClient {
     managedGetDetails(input: { readonly target: string }): Promise<{ readonly details: BridgeManagedConsoleDetails | null }>;
     managedCheckTools(input: { readonly target: string }): Promise<BridgeManagedCheckToolsResult>;
     managedTakeOver(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
-    managedUpdate(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedMaintenance(input: { readonly target: string; readonly kind: "node-only" | "migrate-legacy" }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedRemove(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedOpenLogsFolder(input?: { readonly target?: string }): Promise<{ readonly ok: true }>;
   };
@@ -429,7 +429,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "managedGetDetails",
     "managedCheckTools",
     "managedTakeOver",
-    "managedUpdate",
+    "managedMaintenance",
     "managedRemove",
     "managedOpenLogsFolder",
   ] as const satisfies readonly (keyof DesktopBridgeClient["shell"])[]),
@@ -1080,7 +1080,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       removable: false,
       failure: null,
       unverified: false,
-      update: null,
+      maintenance: null,
       ...(bootstrap.managed.canRequestPermission
         ? { permissions: { screenRecording: "not-determined", accessibility: "not-determined" } }
         : {}),
@@ -1545,7 +1545,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           removable: true,
           failure: null,
           unverified: false,
-          update: null,
+          maintenance: null,
         };
         managedDetailsMap.set(target, details);
         managedDetailsChanged.emit({ target, details });
@@ -1601,22 +1601,22 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         managedDetailsChanged.emit({ target: input.target, details: next });
         return { ok: true };
       },
-      async managedUpdate(input) {
-        record("shell.managedUpdate", input);
+      async managedMaintenance(input) {
+        record("shell.managedMaintenance", input);
         if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
           throw createBridgeRejectionError("invalid_args");
         }
         const existing = managedDetailsMap.get(input.target);
-        if (!existing || !existing.update) return { ok: false, reason: "no_update" };
+        if (!existing || existing.maintenance?.kind !== input.kind) return { ok: false, reason: "no_update" };
         const next: BridgeManagedConsoleDetails = {
           ...existing,
-          version: existing.update.console.target,
+          version: input.kind === "node-only" ? existing.version : existing.maintenance.target,
           lifecycle: "running",
           phase: null,
           phaseStartedAt: null,
           revision: existing.revision + 1,
           updating: false,
-          update: null,
+          maintenance: null,
         };
         managedDetailsMap.set(input.target, next);
         managedDetailsChanged.emit({ target: input.target, details: next });

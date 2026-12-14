@@ -21,7 +21,7 @@ import { openAddServerModal } from "../../../../core/client/src/runtime/server-n
 import type { ConnectionStatus } from "../../../../slots/index.js";
 import { useCommodoreListFailed } from "../../../commodore/client/commodore-list.js";
 import { ConsoleGlyph, ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
-import { ScreenMachineCard } from "../sidebar/unified-sidebar-sections.js";
+import { ConsoleManagementPopover } from "../sidebar/unified-sidebar-sections.js";
 import "./conversation-dock.css";
 
 type ConsoleKind = "local" | "wsl" | "remote";
@@ -109,7 +109,7 @@ function useActiveConsole() {
   const isHome = store === null
     ? true
     : (homeStoreId !== null ? store.id === homeStoreId : store.kind === "home");
-  const kind: ConsoleKind = isHome ? "local" : managed.isManaged ? "wsl" : "remote";
+  const kind: ConsoleKind = store?.connection.accessPath === "loopback" ? "local" : store?.connection.accessPath === "wsl" ? "wsl" : "remote";
   return {
     store,
     id: store?.id ?? null,
@@ -133,6 +133,7 @@ export function SidebarEmblemMenu() {
   const slots = useOptionalScreenSlots();
   const serverRegistry = useOptionalServerRegistry();
   const serverStores = useOptionalServerStores();
+  const [profile, setProfile] = useState<{ id: string; anchor: DOMRect; opener: HTMLElement } | null>(null);
   const [open, setOpen] = useState(false);
   const [pulsing, setPulsing] = useState(false);
   const hostRef = useRef<HTMLSpanElement>(null);
@@ -145,6 +146,7 @@ export function SidebarEmblemMenu() {
   useEffect(() => {
     const prev = prevActiveIdRef.current;
     prevActiveIdRef.current = active.id;
+    setProfile(null);
     if (prev === null || active.id === null || prev === active.id) return;
     setOpen(false);
     setPulsing(true);
@@ -211,9 +213,7 @@ export function SidebarEmblemMenu() {
   const sideSubmenus = useSideSubmenuGroup();
 
   const shellManaged = slots?.shell.managed ?? null;
-  const openManagedDetails = shellManaged?.openDetails ?? null;
   const openAddManaged = shellManaged?.openAddManaged ?? null;
-  const canManageThis = active.store !== null && active.managed.isManaged && openManagedDetails !== null;
   const homeStoreId = slots?.connections.home?.id ?? null;
   const homeStore = homeStoreId !== null
     ? (serverStores.find((entry) => entry.id === homeStoreId) ?? serverRegistry?.get(homeStoreId) ?? null)
@@ -224,11 +224,10 @@ export function SidebarEmblemMenu() {
   const hasAddSection = canAddConsole || canAddWslConsole;
 
   const handleManageThis = () => {
-    if (!active.store || !openManagedDetails) return;
-    const targetId = active.store.id;
+    const opener = triggerRef.current;
+    if (!active.store || !opener) return;
     setOpen(false);
-    triggerRef.current?.focus({ preventScroll: true });
-    openManagedDetails(targetId);
+    setProfile({ id: active.store.id, anchor: opener.getBoundingClientRect(), opener });
   };
 
   const handleReturnHome = () => {
@@ -289,9 +288,10 @@ export function SidebarEmblemMenu() {
           ) : null}
         </button>
         {/* 새 버전 말풍선은 메뉴 밖에서 앰블럼을 가리킨다. 메뉴가 열리면 물러선다. */}
-        <ConsoleUpdateNotice suppressed={open} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
+        <ConsoleUpdateNotice suppressed={open || !!profile} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
       </span>
 
+      {profile && active.store && active.id === profile.id ? <ConsoleManagementPopover {...profile} store={active.store} onClose={() => setProfile(null)} /> : null}
       {/* 설정의 aria-labelledby 닻은 닫혀 있을 때도 남긴다. 닫힌 닻은 열린 오버레이가 아니므로 메뉴 역할은 열렸을 때만 단다.
           다시 열면 자식 메뉴는 닫힌 상태로 시작한다. */}
       <div key={String(open)} ref={menuRef} id="sidebar-emblem-menu" className="sidebar-emblem-menu" role={open ? "menu" : undefined} aria-label={menuLabel} hidden={!open}>
@@ -299,7 +299,7 @@ export function SidebarEmblemMenu() {
           <span className="sidebar-emblem-menu-head-dot" data-connection={active.dotConnection} aria-hidden="true" />
           <span className="sidebar-emblem-menu-head-text">{`${t(kindLabelKey(active.kind))} · ${active.name}`}</span>
         </div>
-        {canManageThis ? (
+        {active.store ? (
           <button
             type="button"
             role="menuitem"
@@ -368,7 +368,7 @@ export function SideBarRosterFailureBar() {
   const t = useT();
   const failed = useCommodoreListFailed();
   const active = useActiveConsole();
-  const shellManaged = useOptionalScreenSlots()?.shell.managed ?? null;
+
   const [machineCard, setMachineCard] = useState<{ id: string; anchor: DOMRect; opener: HTMLButtonElement } | null>(null);
 
   // 목록이 다시 읽혀 바가 사라지면 그 바에서 연 카드도 함께 닫는다 — 다음 실패 때 옛 닻으로 다시 뜨지 않게 한다.
@@ -383,14 +383,7 @@ export function SideBarRosterFailureBar() {
   if (!failed || !active.store) return null;
   const store = active.store;
 
-  // 이 런타임이 관리하는 WSL은 런타임의 상세 대화상자, 그 밖은 머신 카드. 대화상자는 닫힐 때 직전 초점으로 돌아가므로 먼저 바에 초점을 둔다.
-  const openMachine = (opener: HTMLButtonElement) => {
-    if (active.isHome) return;
-    if (active.managed.isManaged && shellManaged?.openDetails) {
-      opener.focus({ preventScroll: true });
-      shellManaged.openDetails(store.id);
-      return;
-    }
+  const openProfile = (opener: HTMLButtonElement) => {
     setMachineCard({ id: store.id, anchor: opener.getBoundingClientRect(), opener });
   };
 
@@ -413,15 +406,15 @@ export function SideBarRosterFailureBar() {
         <div className="sidebar-roster-failure-bar" data-console-kind={active.kind} title={t("chrome.consoles.rosterFailedHome")}>{info}</div>
       ) : (
         <button type="button" className="sidebar-roster-failure-bar" data-console-kind={active.kind}
-          aria-label={label} title={label} aria-haspopup="dialog" onClick={(event) => openMachine(event.currentTarget)}>
+          aria-label={label} title={label} aria-haspopup="dialog" onClick={(event) => openProfile(event.currentTarget)}>
           {info}
           <ChevronGlyph direction="right" className="sidebar-roster-failure-next" />
         </button>
       )}
       {machineCard && machineCard.id === store.id ? (
-        <ScreenMachineCard
+        <ConsoleManagementPopover
           anchor={machineCard.anchor} opener={machineCard.opener} store={store}
-          isActive isHome={active.isHome} onClose={() => setMachineCard(null)}
+          onClose={() => setMachineCard(null)}
         />
       ) : null}
     </div>

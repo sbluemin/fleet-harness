@@ -22,7 +22,7 @@ import { openModelsPage } from "../../../../features/ai-gateway/client/models-pa
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { closeApprovalList } from "../../../../features/execution/client/approval/store.js";
 import { AddHostDialog } from "../../../../features/remote-access/client/add-host-dialog.js";
-import { hydrateUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
+import { getServerUpdateStore } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
 import { bindConversationSurfaceLayout, notifyConversationSurfaceActiveServerChanged } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { preloadObjectiveRecordsDesktop } from "../../../../features/workspace/client/objective-records.js";
@@ -52,7 +52,7 @@ import { syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "
 import { unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
-import { cancelPendingSwitchGlobalReconnect, ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
+import { subscribeConsoleReconnect, subscribeServerConsoleChannel, subscribeServerConsoleReconnect, cancelPendingSwitchGlobalReconnect, ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
 import {
   closeFeatureCardsReplay,
   closeFleetAtAGlance,
@@ -903,8 +903,18 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   }
   hydrateRailStoreFromStorage();
   // 단일 서버별 부팅 등록 자리(`core:boot`): 열려 있는 서버에서만 실행한다(미개봉·닫힌 서버 0건).
-  cleanups.push(registerServerBootHook("updates:progress", () => {
-    hydrateUpdateProgress();
+  cleanups.push(registerServerBootHook("updates:progress", (server) => {
+    const updates = getServerUpdateStore(server);
+    updates.hydrateUpdateProgress();
+    const offEvent = subscribeServerConsoleChannel(server, "update:available", updates.hydrateUpdateProgress);
+    // 활성 전환의 첫 페인트가 끝나면 이미 부팅한 대상만 다시 읽는다. 요청은 언제나 원래 서버에 보낸다.
+    const offActive = subscribeConsoleReconnect(() => {
+      if (serverRegistry.getActive() === server) updates.hydrateUpdateProgress();
+    });
+    const offReconnect = subscribeServerConsoleReconnect(server, () => {
+      if (serverRegistry.getActive() !== server) updates.hydrateUpdateProgress();
+    });
+    return () => { offEvent(); offReconnect(); offActive(); };
   }));
   cleanups.push(serverRegistry.activeId.subscribe(() => {
     const next = serverRegistry.getActive();

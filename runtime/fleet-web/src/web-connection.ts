@@ -286,8 +286,10 @@ export function createWebConnection(options: CreateWebConnectionOptions = {}): M
   const detail = createSlotValue<string | null>(null);
   const mark = createSlotValue<NonNullable<CreateWebConnectionOptions["mark"]> | null>(options.mark ?? null);
 
+  const isLoopback = options.isLoopback ?? isLoopbackHostname((options.location ?? defaultLocation()).hostname);
   const transport = createWebTransport({
     ...options,
+    isLoopback,
     onStatusName(name) {
       label.set(name);
       options.onStatusName?.(name);
@@ -303,6 +305,7 @@ export function createWebConnection(options: CreateWebConnectionOptions = {}): M
 
   return createConnection(transport, {
     id: options.id ?? "home",
+    accessPath: isLoopback ? "loopback" : "remote",
     kind: options.kind ?? "home",
     label,
     detail,

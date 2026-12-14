@@ -1,6 +1,7 @@
+import { parseConsoleUpdatePolicy, type ConsoleUpdateStatus } from "@fleet-console/protocol/features/updates/shared/contract";
 import { requestServer } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import type { ConsoleUpdateApplyFailureProgress, ObjectiveRecord, ObserverStatus, ReleaseNoteItem, ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes, ReleaseNotesLocale, ReleaseNotesResponse } from "./types.js";
+import type { ObjectiveRecord, ObserverStatus, ReleaseNoteItem, ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes, ReleaseNotesLocale, ReleaseNotesResponse } from "./types.js";
 
 export interface TheaterFolderListEntry {
   readonly name: string;
@@ -59,14 +60,6 @@ export class ApiError extends Error {
   }
 }
 
-/** apply 거절의 host 판정. 네트워크 오류나 일반 API 오류와 구별한다. */
-export class ConsoleUpdateApplyFailure extends ApiError {
-  constructor(status: number, readonly progress: ConsoleUpdateApplyFailureProgress) {
-    super(status, "update_worker_unavailable");
-    this.name = "ConsoleUpdateApplyFailure";
-  }
-}
-
 export async function fetchObserverStatus(commodoreId: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObserverStatus> {
   const suffix = commodoreId ? `?commodoreId=${encodeURIComponent(commodoreId)}` : "";
   const path = `/api/v1/status${suffix}`;
@@ -86,14 +79,21 @@ export async function fetchReleaseNotes(options: ReleaseNotesFetchOptions = {}, 
 }
 
 /** 캐시를 건너뛰고 Release를 지금 다시 묻는다. 응답이 곧 최신 상태다. */
-export async function checkConsoleUpdate(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<{ readonly updateAvailable: boolean; readonly latestVersion: string | null; readonly shellUpdateRequired: boolean }> {
-  const response = await requestServer("/api/v1/updates/check", { method: "POST", ...(signal ? { signal } : {}) }, targetStore);
+export async function checkConsoleUpdate(target: ServerStore, signal?: AbortSignal): Promise<ConsoleUpdateStatus> {
+  const response = await target.request("/api/v1/updates/check", { method: "POST", signal });
   await assertOk(response);
-  const payload = await response.json() as { readonly updateAvailable?: unknown; readonly latestVersion?: unknown; readonly shellUpdateRequired?: unknown };
+  const payload = await response.json() as Partial<ConsoleUpdateStatus>;
+  if (typeof payload?.updateAvailable !== "boolean") throw new ApiError(response.status, "invalid_update_response");
+  return parseUpdateStatus(payload as ConsoleUpdateStatus);
+}
+
+function parseUpdateStatus(payload: ConsoleUpdateStatus): ConsoleUpdateStatus {
+  const updatePolicy = parseConsoleUpdatePolicy(payload.updatePolicy);
   return {
-    updateAvailable: payload.updateAvailable === true,
-    latestVersion: typeof payload.latestVersion === "string" ? payload.latestVersion : null,
-    shellUpdateRequired: payload.shellUpdateRequired === true,
+    updateAvailable: payload.updateAvailable,
+    ...(typeof payload.latestVersion === "string" ? { latestVersion: payload.latestVersion } : {}),
+    ...(payload.shellUpdateRequired === true ? { shellUpdateRequired: true } : {}),
+    ...(updatePolicy ? { updatePolicy } : {}),
   };
 }
 
@@ -247,9 +247,7 @@ function assertObserverStatus(value: unknown, status: number): ObserverStatus {
     workspaces: payload.workspaces,
     version: payload.version,
     channel: payload.channel,
-    updateAvailable: payload.updateAvailable,
-    latestVersion: typeof payload.latestVersion === "string" ? payload.latestVersion : undefined,
-    ...(payload.shellUpdateRequired === true ? { shellUpdateRequired: true } : {}),
+    ...parseUpdateStatus(payload as ObserverStatus),
     port: payload.port,
     portMode: payload.portMode,
     requestedPort: payload.requestedPort,

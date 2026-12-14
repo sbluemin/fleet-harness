@@ -9,7 +9,7 @@ import type { ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EntryPageSnapshot } from "../src/entry-page.js";
-import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole } from "../src/home-contract.js";
+import { HOME_REQUIRED_API_MINOR, checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole } from "../src/home-contract.js";
 import { createLaunchController } from "../src/launch-controller.js";
 import { createConsoleInstallerDependencies, installConsole } from "../src/runtime/console-installer.js";
 import { resolveRuntimePaths } from "../src/runtime/runtime-paths.js";
@@ -128,7 +128,7 @@ describe("launch controller", () => {
   });
 
   it("proceeds immediately with zero recovery wait when home Console satisfies the API contract", async () => {
-    let contractMode: "compatible" | "missing" | "old-major" | "old-minor" | "newer-major" = "compatible";
+    let contractMode: "compatible" | "legacy" | "missing" | "old-major" | "old-minor" | "newer-major" = "compatible";
     const origin = await startLoopbackServer((req, res) => {
       if (req.url === API_CONTRACT_PATH) {
         if (contractMode === "missing") {
@@ -138,10 +138,10 @@ describe("launch controller", () => {
         const contract = contractMode === "old-major"
           ? { major: API_CONTRACT_MAJOR - 1, minor: 99 }
           : contractMode === "old-minor"
-            ? { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR - 1 }
+            ? { major: API_CONTRACT_MAJOR, minor: HOME_REQUIRED_API_MINOR - 1 }
             : contractMode === "newer-major"
               ? { major: API_CONTRACT_MAJOR + 1, minor: 0 }
-              : { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR };
+              : { major: API_CONTRACT_MAJOR, minor: contractMode === "legacy" ? 1 : API_CONTRACT_MINOR };
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           contract,
           server: { id: "srv-home", version: "1.326.0" },
@@ -175,6 +175,8 @@ describe("launch controller", () => {
     expect(waitForUpdateRetry).not.toHaveBeenCalled();
 
     // Direct response-based contract verdicts (same judgeApiContract rules as screen).
+    contractMode = "legacy";
+    await expect(checkHomeConsoleContract(origin)).resolves.toBe("compatible");
     contractMode = "missing";
     await expect(checkHomeConsoleContract(origin)).resolves.toBe("update-server");
     contractMode = "old-major";

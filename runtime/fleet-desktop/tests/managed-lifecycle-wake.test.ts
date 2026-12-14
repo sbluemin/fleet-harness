@@ -44,7 +44,7 @@ function makeStubWslPort(overrides: Partial<ManagedWslPort> = {}): ManagedWslPor
     add: () => { throw new Error("wsl_unavailable"); },
     checkTools: async () => [],
     takeOver: async () => { throw new Error("wsl_unavailable"); },
-    update: async () => { throw new Error("wsl_unavailable"); },
+    maintenance: async () => { throw new Error("wsl_unavailable"); },
     remove: async () => false,
     ...overrides,
   };
@@ -312,15 +312,12 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
             version: "1.324.0",
             state: { management: "this-desktop", lifecycle: "running", identityProven: true },
             detail: {
-              update: {
-                node: { installed: "22.14.0", target: "22.15.0" },
-                console: { installed: "1.324.0", target: "1.325.0" },
-              },
+              maintenance: { kind: "migrate-legacy", installed: "1.324.0", target: "1.325.0" },
             },
           }];
           return next;
         },
-        update: async (key) => {
+        maintenance: async (key) => {
           const next = await updateSpy(key);
           wslViews = [{
             key: "wsl-ubuntu",
@@ -351,7 +348,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     expect(await lifecycle.getDetails(remote.id)).toBeNull();
     expect(lifecycle.requestPermission(remote.id, "screen-recording")).toEqual({ ok: false });
     expect(await lifecycle.takeOver(remote.id)).toEqual({ ok: false, reason: "not_managed" });
-    expect(await lifecycle.update(remote.id)).toEqual({ ok: false, reason: "not_managed" });
+    expect(await lifecycle.maintenance(remote.id, "migrate-legacy")).toEqual({ ok: false, reason: "not_managed" });
     expect(await lifecycle.remove(remote.id)).toEqual({ ok: false, reason: "not_managed" });
     expect(permissionCalls).toEqual([]);
 
@@ -390,9 +387,9 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     expect(removeSpy).not.toHaveBeenCalled();
 
     // Update succeeds and wakes target; subsequent update without pending update is refused.
-    expect(await lifecycle.update(targetId)).toEqual({ ok: true });
+    expect(await lifecycle.maintenance(targetId, "migrate-legacy")).toEqual({ ok: true });
     expect(updateSpy).toHaveBeenCalledWith("wsl-ubuntu");
-    expect(await lifecycle.update(targetId)).toEqual({ ok: false, reason: "no_update" });
+    expect(await lifecycle.maintenance(targetId, "migrate-legacy")).toEqual({ ok: false, reason: "no_update" });
     expect(wakes.at(-1)).toEqual({ reason: "online", id: targetId });
 
     // Transient WSL list failure keeps registry target and cached details, and rejects actions cleanly.
@@ -408,7 +405,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     expect(removeSpy).not.toHaveBeenCalled();
     expect(await lifecycle.run(targetId, "stop")).toEqual({ ok: false, reason: "managed_run_failed" });
     expect(await lifecycle.takeOver(targetId)).toEqual({ ok: false, reason: "managed_takeover_failed" });
-    expect(await lifecycle.update(targetId)).toEqual({ ok: false, reason: "managed_update_failed" });
+    expect(await lifecycle.maintenance(targetId, "migrate-legacy")).toEqual({ ok: false, reason: "managed_update_failed" });
     failWslList = false;
 
     // Once stopped, remove succeeds and emits null details.
@@ -493,6 +490,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
         ...v,
         management: "this-desktop",
         takeover: false,
+        maintenance: { kind: "migrate-legacy", installed: "1.324.0", target: "1.325.0" },
         update: {
           node: { installed: "22.14.0", target: "22.15.0" },
           console: { installed: "1.324.0", target: "1.325.0" },
@@ -537,7 +535,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       "add",
       "checkTools",
       "takeOver",
-      "update",
+      "maintenance",
       "remove",
     ];
     for (const key of requiredPortKeys) {
@@ -649,8 +647,8 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       expect(await controller.handlers["shell.managedTakeOver"]({ target: targetId }, mainCaller)).toEqual({ ok: true });
       expect(takeOverSpy).toHaveBeenCalledWith("wsl-key-test");
 
-      expect(await controller.handlers["shell.managedUpdate"]({ target: targetId }, mainCaller)).toEqual({ ok: true });
-      expect(updateSpy).toHaveBeenCalledWith("wsl-key-test");
+      expect(await controller.handlers["shell.managedMaintenance"]({ target: targetId, kind: "migrate-legacy" }, mainCaller)).toEqual({ ok: true });
+      expect(updateSpy).toHaveBeenCalledWith("wsl-key-test", { kind: "migrate-legacy" });
 
       expect(await controller.handlers["shell.managedRun"]({ target: targetId, action: "stop" }, mainCaller)).toEqual({ ok: true });
       expect(stopSpy).toHaveBeenCalledWith("wsl-key-test");
