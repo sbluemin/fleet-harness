@@ -20,8 +20,8 @@ export type { ComposerAttachControlProps, ComposerChipProps, ComposerSubmitButto
 export { MENTION_CHIP_CLASS, MENTION_CHIP_LABEL_CLASS, MENTION_CHIP_MARK_CLASS, MENTION_CHIP_REMOVE_CLASS, MentionChip, mentionChipElement, mentionChipHtml } from "./mention-chip.js";
 export type { MentionChipMarkup, MentionChipProps } from "./mention-chip.js";
 export { AttachImageIcon, SubmitArrowIcon } from "./icons.js";
-export { ComposerAttachmentTray, ComposerAttachmentViewer, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "./attachment-surface.js";
-export type { ComposerAttachmentItem, ComposerAttachmentTrayProps, ComposerAttachmentViewImage, ComposerMenuItemProps, ComposerNoticeProps } from "./attachment-surface.js";
+export { ComposerAttachmentTray, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "./attachment-surface.js";
+export type { ComposerAttachmentItem, ComposerAttachmentTrayProps, ComposerMenuItemProps, ComposerNoticeProps } from "./attachment-surface.js";
 export { ComposerDeck, ComposerDeckBand, ComposerDeckCategory, ComposerDeckEmpty, ComposerDeckGroup, ComposerDeckRow, ComposerMentionRow, MENTION_ROW_CLASS, composerDeckActiveIndex, composerDeckKeyDown } from "./deck.js";
 export type { ComposerDeckKeyEvent, ComposerDeckKeyRow, ComposerDeckProps, ComposerDeckRowProps, ComposerMentionRowProps } from "./deck.js";
 export { composerAttachmentNoticeText, composerT } from "./messages.js";

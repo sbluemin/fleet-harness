@@ -1,11 +1,18 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, type RefObject } from "react";
-import { PopupPortal, getOwnerDocument, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { ChevronGlyph } from "@fleet-console/ui/react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
+import {
+  closeUnifiedViewer,
+  getUnifiedViewerState,
+  openUnifiedViewer,
+  resetUnifiedViewer,
+  updateUnifiedViewerItems,
+  type UnifiedViewerImageEditorContext,
+  type UnifiedViewerItem,
+} from "../../../../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { ComposerImageEditor, type ComposerImageEditorHandle } from "./attachment-editor.js";
 import { useComposerAttachmentSnapshot } from "./attachment-input.js";
-import type { ComposerAttachmentEditResult, ComposerAttachments } from "./attachment-store.js";
+import type { ComposerAttachmentRecord, ComposerAttachments } from "./attachment-store.js";
 import { composerAttachmentNoticeText, type ComposerMessageKey } from "./messages.js";
 
 /**
@@ -32,207 +39,174 @@ export interface ComposerAttachmentTrayProps {
   readonly disabled?: boolean;
 }
 
-export interface ComposerAttachmentViewImage {
-  readonly key: string;
-  readonly src: string;
-  readonly name: string;
-}
+let composerViewerSessionSeq = 0;
 
-/**
- * 첨부 한 장 이상을 크게 본다. 스크림 모달이고, ←/→ 로 넘기며 Esc 와 바깥 클릭이 닫는다.
- * 포커스는 열릴 때 닫기 단추로 가고 Tab/Shift+Tab 은 팝업 안에서 순환한다. 닫히면 연 자리로 돌아간다.
- */
-export function ComposerAttachmentViewer({
-  images,
-  index,
-  onIndex,
-  onClose,
-  closeLabel,
-  previousLabel,
-  nextLabel,
-  onImageError,
-  returnFocusRef,
-  edit,
+function ComposerAttachmentEditorBridge({
+  store,
+  itemKey,
+  src,
+  edited,
+  t,
+  context,
 }: {
-  readonly images: readonly ComposerAttachmentViewImage[];
-  readonly index: number;
-  readonly onIndex: (index: number) => void;
-  readonly onClose: () => void;
-  readonly closeLabel: string;
-  readonly previousLabel: string;
-  readonly nextLabel: string;
-  readonly onImageError?: (key: string) => void;
-  /** 포인터로 눌러도 포커스를 받지 않는 브라우저를 위해 연 썸네일을 직접 넘긴다. */
-  readonly returnFocusRef?: RefObject<HTMLElement | null>;
-  /** 보내기 전 첨부만 넘긴다. 없으면 연필이 없고 보기만 한다. */
-  readonly edit?: {
-    readonly edited: boolean;
-    readonly commit: (file: Blob) => Promise<ComposerAttachmentEditResult>;
-    readonly revert: () => Promise<ComposerAttachmentEditResult>;
-    readonly t: Translate<ComposerMessageKey>;
-  };
+  readonly store: ComposerAttachments;
+  readonly itemKey: string;
+  readonly src: string;
+  readonly edited: boolean;
+  readonly t: Translate<ComposerMessageKey>;
+  readonly context: UnifiedViewerImageEditorContext;
 }) {
-  const image = images[index] ?? null;
-  const viewerRef = useRef<HTMLDivElement | null>(null);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
-  const keepRef = useRef<HTMLButtonElement | null>(null);
   const editorRef = useRef<ComposerImageEditorHandle | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  const [confirmAfter, setConfirmAfter] = useState<"edit" | "close" | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [editNotice, setEditNotice] = useState<string | null>(null);
-  const imageKey = image?.key ?? null;
+  const [notice, setNotice] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const { registerHandle } = context;
+
   useEffect(() => {
-    setEditing(false);
-    setDirty(false);
-    setConfirmAfter(null);
-    setSaving(false);
-    setEditNotice(null);
-  }, [imageKey]);
-  const requestLeave = (after: "edit" | "close") => {
-    if (saving) return;
-    if (editing && dirty) { setConfirmAfter(after); return; }
-    setConfirmAfter(null);
-    if (after === "close" || !editing) onClose();
-    else setEditing(false);
-  };
-  const discardEdit = () => {
-    const after = confirmAfter;
-    setDirty(false);
-    setConfirmAfter(null);
-    setEditing(false);
-    if (after === "close") onClose();
-  };
-  useLayoutEffect(() => {
-    const returnTo = returnFocusRef?.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    closeRef.current?.focus({ preventScroll: true });
-    return () => { if (returnTo?.isConnected) returnTo.focus({ preventScroll: true }); };
-  }, [returnFocusRef]);
-  useEffect(() => { if (confirmAfter) keepRef.current?.focus({ preventScroll: true }); }, [confirmAfter]);
-  const layerId = usePopupLayerId();
-  usePopupDismiss({
-    open: image !== null,
-    layerId,
-    surfaceRef: viewerRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: (reason, event) => {
-      if (reason === "blur") { onClose(); return; }
-      if (editing && reason === "escape" && event && (editorRef.current?.keydown(event as KeyboardEvent) ?? "none") !== "none") return;
-      if (confirmAfter) { setConfirmAfter(null); return; }
-      if (editing) { requestLeave("edit"); return; }
-      onClose();
-    },
-  });
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   useEffect(() => {
-    if (image === null) return;
-    const ownerDoc = getOwnerDocument(viewerRef.current) ?? document;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Tab") {
-        const buttons = Array.from(viewerRef.current?.querySelectorAll<HTMLButtonElement>("button:not([disabled])") ?? []);
-        if (!buttons.length) return;
-        event.preventDefault();
-        event.stopPropagation();
-        const active = buttons.findIndex((button) => button === ownerDoc.activeElement);
-        const next = active < 0 ? (event.shiftKey ? buttons.length - 1 : 0) : (active + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length;
-        buttons[next]?.focus({ preventScroll: true });
-        return;
-      }
-      if (event.key === "Escape") return;
-      if (editing) {
-        const handled = editorRef.current?.keydown(event) ?? "none";
-        if (handled !== "none") {
-          event.preventDefault();
-          event.stopPropagation();
-          return;
-        }
-      }
-      if (editing || saving || images.length < 2) return;
-      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-        event.preventDefault();
-        event.stopPropagation();
-        const delta = event.key === "ArrowRight" ? 1 : -1;
-        onIndex((index + delta + images.length) % images.length);
-      }
-    };
-    ownerDoc.addEventListener("keydown", onKeyDown, true);
-    return () => ownerDoc.removeEventListener("keydown", onKeyDown, true);
-  }, [confirmAfter, dirty, editing, image, images.length, index, onClose, onIndex, saving]);
-  if (image === null) return null;
+    registerHandle({
+      handleKeyDown: (event) => (editorRef.current?.keydown(event) ?? "none") !== "none",
+    });
+    return () => { registerHandle(null); };
+  }, [registerHandle]);
+
   const save = (blob: Blob) => {
-    if (!edit || saving) return;
-    setSaving(true);
-    void edit.commit(blob).then((result) => {
-      setSaving(false);
-      if (result === "ok") onClose();
-      else setEditNotice(result === "tooLarge" || result === "failed" ? composerAttachmentNoticeText({ kind: result }, edit.t) : null);
+    if (context.busy) return;
+    context.setBusy(true);
+    void store.commitEdit(itemKey, blob).then((result) => {
+      if (!mountedRef.current) return;
+      context.setBusy(false);
+      if (result === "ok") {
+        setNotice(null);
+        context.exitEdit();
+      } else {
+        setNotice(result === "tooLarge" || result === "failed" ? composerAttachmentNoticeText({ kind: result }, t) : null);
+      }
     });
   };
+
   const revert = () => {
-    if (!edit || saving) return;
-    setSaving(true);
-    void edit.revert().then((result) => {
-      setSaving(false);
-      setEditNotice(result === "tooLarge" || result === "failed" ? composerAttachmentNoticeText({ kind: result }, edit.t) : null);
+    if (context.busy) return;
+    context.setBusy(true);
+    void store.revertEdit(itemKey).then((result) => {
+      if (!mountedRef.current) return;
+      context.setBusy(false);
+      if (result === "ok") {
+        setNotice(null);
+        context.exitEdit();
+      } else {
+        setNotice(result === "tooLarge" || result === "failed" ? composerAttachmentNoticeText({ kind: result }, t) : null);
+      }
     });
   };
-  const showNav = images.length > 1 && !editing;
+
   return (
-    <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div ref={viewerRef} className={`fc-composer-viewer${editing ? " is-editing" : ""}`} role="dialog" aria-modal="true" aria-label={image.name} onMouseDown={() => requestLeave("close")}>
-        <div className={`fc-composer-viewer__frame${editing ? " is-editing" : ""}`} onMouseDown={(event) => event.stopPropagation()}>
-          {showNav ? (
-            <button type="button" className="fc-composer-viewer__nav is-prev" aria-label={previousLabel} onClick={() => onIndex((index - 1 + images.length) % images.length)}><ChevronGlyph direction="left" /></button>
-          ) : null}
-          {editing && edit ? (
-            <ComposerImageEditor
-              key={image.src}
-              ref={editorRef}
-              src={image.src}
-              edited={edit.edited}
-              saving={saving}
-              notice={editNotice}
-              t={edit.t}
-              onDirty={setDirty}
-              onSave={save}
-              onRevert={revert}
-              onExit={() => requestLeave("edit")}
-            />
-          ) : (
-            <img src={image.src} alt={image.name} onError={() => onImageError?.(image.key)} />
-          )}
-          {showNav ? (
-            <button type="button" className="fc-composer-viewer__nav is-next" aria-label={nextLabel} onClick={() => onIndex((index + 1) % images.length)}><ChevronGlyph direction="right" /></button>
-          ) : null}
-          <button ref={closeRef} type="button" className="fc-composer-viewer__close" onClick={() => requestLeave("close")} aria-label={closeLabel}>✕</button>
-          {edit && !editing ? (
-            <button type="button" className="fc-composer-viewer__edit" aria-label={edit.t("composer.attach.edit", { name: image.name })} onClick={() => setEditing(true)}>✎</button>
-          ) : null}
-          {confirmAfter && edit ? (
-            <div className="fc-composer-editor__confirm">
-              <span>{edit.t("composer.attach.unsaved")}</span>
-              <button type="button" onClick={discardEdit}>{edit.t("composer.attach.discard")}</button>
-              <button ref={keepRef} type="button" className="is-primary" onClick={() => setConfirmAfter(null)}>{edit.t("composer.attach.keep")}</button>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </PopupPortal>
+    <ComposerImageEditor
+      key={src}
+      ref={editorRef}
+      src={src}
+      edited={edited}
+      saving={context.busy}
+      notice={notice}
+      t={t}
+      onDirty={context.setDirty}
+      onSave={save}
+      onRevert={revert}
+      onExit={context.requestExitEdit}
+    />
   );
 }
 
-/** 붙인 이미지 줄 — 썸네일은 단추이고, 누르면 확대 보기가 같이 온다. 비어 있으면 그리지 않는다. */
+function buildComposerViewerItems(
+  items: readonly ComposerAttachmentRecord[],
+  store: ComposerAttachments,
+  t: Translate<ComposerMessageKey>,
+): UnifiedViewerItem[] {
+  return items.map((item) => ({
+    id: item.key,
+    kind: "image",
+    title: item.name,
+    src: item.previewUrl,
+    downloadUrl: item.previewUrl,
+    downloadName: item.name,
+    ...(item.edited ? { subtitle: t("composer.attach.edited") } : {}),
+    edit: {
+      label: t("composer.attach.edit", { name: item.name }),
+      disabled: item.uploading,
+      confirm: {
+        message: t("composer.attach.unsaved"),
+        discardLabel: t("composer.attach.discard"),
+        keepLabel: t("composer.attach.keep"),
+      },
+      renderEditor: (context) => (
+        <ComposerAttachmentEditorBridge
+          store={store}
+          itemKey={item.key}
+          src={item.previewUrl}
+          edited={item.edited}
+          t={t}
+          context={context}
+        />
+      ),
+    },
+  }));
+}
+
+function ComposerAttachmentViewerSource({
+  store,
+  sourceId,
+  t,
+}: {
+  readonly store: ComposerAttachments;
+  readonly sourceId: string;
+  readonly t: Translate<ComposerMessageKey>;
+}) {
+  const { items } = useComposerAttachmentSnapshot(store);
+  useLayoutEffect(() => {
+    const state = getUnifiedViewerState();
+    if (!state || state.sourceId !== sourceId) return;
+    if (items.length === 0) {
+      closeUnifiedViewer();
+      return;
+    }
+    const previousId = state.items[state.activeIndex]?.id;
+    const nextItems = buildComposerViewerItems(items, store, t);
+    const found = previousId ? nextItems.findIndex((candidate) => candidate.id === previousId) : -1;
+    const nextIndex = found >= 0 ? found : Math.min(state.activeIndex, nextItems.length - 1);
+    updateUnifiedViewerItems(nextItems, nextIndex);
+  }, [items, sourceId, store, t]);
+  return null;
+}
+
+/** 붙인 이미지 줄 — 썸네일은 단추이고, 누르면 공용 뷰어가 주석 편집과 함께 열린다. 비어 있으면 그리지 않는다. */
 export function ComposerAttachmentTray({ store, t, disabled = false }: ComposerAttachmentTrayProps) {
   const { items } = useComposerAttachmentSnapshot(store);
-  const [index, setIndex] = useState<number | null>(null);
-  const originRef = useRef<HTMLButtonElement | null>(null);
-  const openAt = index !== null && index >= 0 && index < items.length ? index : null;
-  const openItem = openAt !== null ? items[openAt] : null;
-  useEffect(() => {
-    if (!openItem) originRef.current = null;
-  }, [openItem]);
+  const sessionIdRef = useRef<string | null>(null);
+  useEffect(() => () => {
+    const ownedId = sessionIdRef.current;
+    if (ownedId !== null && getUnifiedViewerState()?.sourceId === ownedId) {
+      resetUnifiedViewer();
+    }
+  }, []);
   if (items.length === 0) return null;
+  const openAt = (at: number, opener: HTMLButtonElement) => {
+    const sourceId = `composer-attachment:${++composerViewerSessionSeq}`;
+    sessionIdRef.current = sourceId;
+    openUnifiedViewer({
+      context: "composer-attachment",
+      sourceId,
+      opener,
+      activeIndex: at,
+      items: buildComposerViewerItems(store.read().items, store, t),
+      onClose: () => {
+        if (sessionIdRef.current === sourceId) sessionIdRef.current = null;
+      },
+      renderSource: () => <ComposerAttachmentViewerSource key={sourceId} store={store} sourceId={sourceId} t={t} />,
+    });
+  };
   return (
     <div className="fc-composer-attachments" role="group" aria-label={t("composer.attach.list")}>
       {items.map((item, at) => (
@@ -243,7 +217,7 @@ export function ComposerAttachmentTray({ store, t, disabled = false }: ComposerA
             disabled={item.uploading}
             aria-label={item.edited ? t("composer.attach.openEdited", { name: item.name }) : t("composer.attach.open", { name: item.name })}
             title={item.edited ? t("composer.attach.openEdited", { name: item.name }) : t("composer.attach.open", { name: item.name })}
-            onClick={(event) => { originRef.current = event.currentTarget; setIndex(at); }}
+            onClick={(event) => { openAt(at, event.currentTarget); }}
           >
             <img src={item.previewUrl} alt="" />
           </button>
@@ -260,24 +234,6 @@ export function ComposerAttachmentTray({ store, t, disabled = false }: ComposerA
           </button>
         </span>
       ))}
-      {openItem ? (
-        <ComposerAttachmentViewer
-          images={items.map((item) => ({ key: item.key, src: item.previewUrl, name: item.name }))}
-          index={openAt ?? 0}
-          returnFocusRef={originRef}
-          onIndex={setIndex}
-          onClose={() => setIndex(null)}
-          closeLabel={t("composer.attach.close")}
-          previousLabel={t("composer.attach.previous")}
-          nextLabel={t("composer.attach.next")}
-          edit={{
-            edited: openItem.edited,
-            commit: (blob) => store.commitEdit(openItem.key, blob),
-            revert: () => store.revertEdit(openItem.key),
-            t,
-          }}
-        />
-      ) : null}
     </div>
   );
 }

@@ -198,6 +198,8 @@ import {
   compactObjectiveTone,
 } from "../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
 import { setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
+import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-viewer.js";
+import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { fetchObjectiveRecords } from "../integration/api.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { createClientCapabilities } from "../integration/http-capabilities.js";
@@ -5453,6 +5455,7 @@ function CompanionChatApp({
       setSearchOpen(false);
     }
     if (!ui.open || ui.commodoreId === null) {
+      resetUnifiedViewer();
       closeConversationSurface();
       blurFocusedElement(shellRef.current);
     }
@@ -5637,6 +5640,7 @@ function CompanionChatApp({
         </>
       )}
           <QuotaSignInHost />
+          <UnifiedMediaViewerHost language={effectiveLocale} />
         <div className="console-area-popup-root" ref={bindPopupRootRef} />
       </div>
     </ObjectiveLinkOpenProvider>
@@ -6409,6 +6413,7 @@ export function mountCompanionChat(
     unmount(): void {
       if (unmounted) return;
       unmounted = true;
+      resetUnifiedViewer();
       closeConversationSurface();
       reactRoot.unmount();
       for (let i = cleanups.length - 1; i >= 0; i -= 1) {

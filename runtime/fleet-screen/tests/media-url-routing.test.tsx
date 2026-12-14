@@ -23,6 +23,7 @@ import {
   resetEvidenceViewer,
 } from "../features/objectives/client/evidence-viewer.js";
 import { UnifiedMediaViewerHost } from "../core/client/src/chrome/media-viewer/unified-media-viewer.js";
+import { resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
@@ -41,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetEvidenceViewer();
+  resetUnifiedViewer();
   act(() => root?.unmount());
   container?.remove();
   root = null;
@@ -121,6 +123,31 @@ describe("document media URL routing through serverMediaUrl", () => {
       expect(srcs.some((src) => src?.includes("evil"))).toBe(false);
       expect(container!.querySelector(".agent-chat-dispatch-attachment-lapsed")?.textContent).toContain("2");
     }
+
+    // Dispatched attachments open read-only in UnifiedMediaViewer (no edit button), support multi-navigation & download,
+    // survive resetEvidenceViewer(), and mark lapsed + close on image load error.
+    act(() => {
+      root!.render(createElement("div", null,
+        createElement(ChatDispatchAttachments, { attachments: mixedAttachments, language: "en" }),
+        createElement(UnifiedMediaViewerHost, { language: "en" }),
+      ));
+    });
+    const firstThumb = container!.querySelector<HTMLButtonElement>(".agent-chat-dispatch-attachment")!;
+    act(() => { firstThumb.click(); });
+    const viewer = document.body.querySelector<HTMLElement>('.media-viewer[data-context="chat-attachment"]')!;
+    expect(viewer).not.toBeNull();
+    expect(viewer.querySelector(".media-viewer-edit")).toBeNull();
+    expect(viewer.querySelector("a[download]")?.getAttribute("href")).toBe(
+      "fleet-media://srv-desktop/api/v1/commodore/attachment?commodoreId=&messageId=msg-1&attachmentId=cm-img-1",
+    );
+    expect(viewer.querySelector(".media-viewer-footer [role='status']")?.textContent).toBe("1 of 4");
+    act(() => { resetEvidenceViewer(); });
+    expect(document.body.querySelector('.media-viewer[data-context="chat-attachment"]')).not.toBeNull();
+    act(() => {
+      viewer.querySelector<HTMLImageElement>(".media-viewer-image")!.dispatchEvent(new Event("error"));
+    });
+    expect(document.body.querySelector(".media-viewer")).toBeNull();
+    expect(container!.querySelector(".agent-chat-dispatch-attachment-lapsed")?.textContent).toContain("3");
   });
 
   it("rewrites viewer img src and shared download href through serverMediaUrl without double-prefixing EvidenceTextContent serverRequest", async () => {
@@ -175,6 +202,7 @@ describe("document media URL routing through serverMediaUrl", () => {
     expect(attSrcs).toEqual([
       "/s/srv-mobile/api/v1/objectives/attachment/file?objectiveId=op-media-1&attachmentId=att-1",
     ]);
+    expect(document.body.querySelector(".media-viewer-edit")).toBeNull();
 
     // 2) Shared folder mode: image <img> and <a download> use serverMediaUrl; text file requests raw contract path via serverRequest.
     act(() => { openSharedFolderViewer(objective.id, sharedEntries, "captures/ui.png"); });

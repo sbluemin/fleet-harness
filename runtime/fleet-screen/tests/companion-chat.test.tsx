@@ -15,6 +15,7 @@ import {
   type ConsoleExperimentSettings,
 } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import {
   mountCompanionChat,
   type CompanionChatHandle,
@@ -468,6 +469,23 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       window.dispatchEvent(imeEsc);
     });
     expect(onClose).not.toHaveBeenCalled();
+
+    // UnifiedMediaViewerHost mounts inside companion chat's popup root and consumes Escape before window close.
+    act(() => {
+      openUnifiedViewer({
+        context: "chat-attachment",
+        items: [{ id: "att-1", kind: "image", title: "preview.png", src: "data:image/png;base64,iVBORw0KGgo=" }],
+      });
+    });
+    const viewer = root.querySelector<HTMLElement>(".console-area-popup-root .media-viewer");
+    expect(viewer).not.toBeNull();
+    expect(viewer?.querySelector(".media-viewer-close")?.getAttribute("aria-label")).toBe("닫기");
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(root.querySelector(".console-area-popup-root .media-viewer")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    resetUnifiedViewer();
 
     // Non-IME Escape blurs composer and notifies native window to close/hide.
     act(() => {

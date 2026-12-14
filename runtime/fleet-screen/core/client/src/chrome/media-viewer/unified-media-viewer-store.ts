@@ -2,7 +2,42 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ReactNode } from "react";
 import { registerConnectionSwitchReset } from "../../runtime/store-classification.js";
 
-export type UnifiedViewerContext = "chat-file" | "evidence" | "shared-folder" | "attachment";
+export type UnifiedViewerContext =
+  | "chat-file"
+  | "evidence"
+  | "shared-folder"
+  | "attachment"
+  | "composer-attachment"
+  | "chat-attachment";
+
+export interface UnifiedViewerEditorHandle {
+  /** Return true when the editor consumed the key event (e.g., menu close, text cancel, undo/redo). */
+  readonly handleKeyDown?: (event: KeyboardEvent) => boolean;
+}
+
+export interface UnifiedViewerImageEditorContext {
+  readonly item: Extract<UnifiedViewerItem, { readonly kind: "image" }>;
+  readonly language: ConsoleLocale;
+  readonly dirty: boolean;
+  readonly setDirty: (dirty: boolean) => void;
+  readonly busy: boolean;
+  readonly setBusy: (busy: boolean) => void;
+  readonly exitEdit: () => void;
+  readonly requestExitEdit: () => void;
+  readonly registerHandle: (handle: UnifiedViewerEditorHandle | null) => void;
+}
+
+export interface UnifiedViewerImageEdit {
+  readonly label: string;
+  readonly buttonText?: string;
+  readonly disabled?: boolean;
+  readonly confirm: {
+    readonly message: string;
+    readonly discardLabel: string;
+    readonly keepLabel: string;
+  };
+  readonly renderEditor: (context: UnifiedViewerImageEditorContext) => ReactNode;
+}
 
 export type UnifiedViewerItem =
   | {
@@ -22,6 +57,8 @@ export type UnifiedViewerItem =
     readonly note?: string;
     readonly badge?: string;
     readonly groupLabel?: string;
+    readonly onError?: () => void;
+    readonly edit?: UnifiedViewerImageEdit;
   }
   | {
     readonly id: string;
