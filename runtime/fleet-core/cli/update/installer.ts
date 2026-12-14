@@ -5,7 +5,6 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import { getFleetDataDir } from "@fleet-console/infra/data-dir";
-import { hasDesktopGithubReleaseConsoleSource } from "@fleet-console/protocol/desktop";
 import type { ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 import {
   consoleReleaseTarballDir,
@@ -21,7 +20,7 @@ import {
   resolvePathBinary,
 } from "@fleet-console/process";
 import { readFleetCliRelease } from "../release.js";
-import { isManagedRuntimePackageRoot } from "../../features/updates/host/update-apply.js";
+import { classifyUpdateInstallation } from "../../features/updates/host/installation.js";
 import { checkUpdateStatus, describeReleaseLookupFailure, type UpdateCheckResult } from "./check.js";
 import { resolveSiblingConsoleCliPath, stopRunningConsoleBeforeUpdate } from "./stop-console.js";
 import type { UpdateCommandIo } from "./dispatcher.js";
@@ -67,9 +66,7 @@ export async function runFleetUpdate(io: UpdateCommandIo, options: RunFleetUpdat
   // Fleet Desktop owns this install tree, exactly as the Console update menu treats it: a global
   // install would land somewhere else and leave the running Console unchanged.
   if (isDesktopManagedInstall()) {
-    io.stderr.write(hasDesktopGithubReleaseConsoleSource(process.env)
-      ? `Fleet Desktop installs Console updates for this install. Apply v${manifest.version} from the Console update menu, or restart Fleet Desktop.\n`
-      : `Fleet v${manifest.version} is available, but this Fleet Desktop cannot install it. Update Fleet Desktop first; it brings the new Console with it.\n`);
+    io.stderr.write(`Fleet v${manifest.version} is available. Check the Console update menu and its managing Fleet Desktop; a global install cannot update this installation.\n`);
     return 1;
   }
   const updater = createFleetPackageUpdater(io, siblingCliPath);
@@ -85,6 +82,10 @@ export async function runFleetUpdate(io: UpdateCommandIo, options: RunFleetUpdat
     io.stderr.write(download.reason === "checksum_mismatch"
       ? "The downloaded release did not match its published checksum, so nothing was installed.\n"
       : "The release could not be downloaded, so nothing was installed.\n");
+    return 1;
+  }
+  if (isDesktopManagedInstall()) {
+    io.stderr.write("The installation changed during download. Nothing was installed.\n");
     return 1;
   }
   io.stdout.write(`Updating Fleet with ${manager.command} (v${manifest.version})...\n`);
@@ -121,7 +122,7 @@ function reportUpdaterMessage(io: UpdateCommandIo, message: string): void {
 
 export function isDesktopManagedInstall(): boolean {
   const packageRoot = getCurrentPackageRoot();
-  return packageRoot !== undefined && isManagedRuntimePackageRoot(packageRoot);
+  return classifyUpdateInstallation(packageRoot).protected;
 }
 
 function getCurrentPackageRoot(): string | undefined {

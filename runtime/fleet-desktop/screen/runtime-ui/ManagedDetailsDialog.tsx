@@ -97,7 +97,7 @@ function isActionAllowed(
 ): boolean {
   if (!details) return false;
   if (action === "takeover") return details.takeover;
-  if (action === "update") return details.update !== null;
+  if (action === "update") return details.maintenance !== null;
   if (action === "unmanage") return details.unmanage === "allowed";
   return details.actions.includes(action);
 }
@@ -289,8 +289,8 @@ export function ManagedDetailsDialog({
           : { ok: false };
         ok = res.ok;
       } else if (action === "update") {
-        const res = bridge.shell.managedUpdate
-          ? await bridge.shell.managedUpdate({ target: details.target })
+        const res = details.maintenance
+          ? await bridge.shell.managedMaintenance({ target: details.target, kind: details.maintenance.kind })
           : { ok: false };
         ok = res.ok;
       } else if (action === "unmanage") {
@@ -510,16 +510,14 @@ export function ManagedDetailsDialog({
       );
     }
 
-    if (details.update) {
+    if (details.maintenance) {
       return (
         <div className="rtui-callout rtui-callout--info" data-testid="rtui-managed-update-section">
           <span className="rtui-callout-title">{t("managed.updateTitle")}</span>
           <p>{t("managed.updateLede")}</p>
           <dl className="rtui-meta">
-            <dt>{t("managed.updateNode")}</dt>
-            <dd>{t("managed.updateArrow", details.update.node)}</dd>
-            <dt>{t("managed.updateConsole")}</dt>
-            <dd>{t("managed.updateArrow", details.update.console)}</dd>
+            <dt>{t(details.maintenance.kind === "node-only" ? "managed.updateNode" : "managed.migrateLegacy")}</dt>
+            <dd>{t("managed.updateArrow", { installed: details.maintenance.installed, target: details.maintenance.target })}</dd>
           </dl>
         </div>
       );
@@ -603,7 +601,7 @@ export function ManagedDetailsDialog({
           {t("managed.start")}
         </button>,
       );
-    } else if (details.update) {
+    } else if (details.maintenance) {
       buttons.push(
         <button
           key="update"

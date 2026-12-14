@@ -19,6 +19,12 @@ vi.mock("../src/runtime/node-bootstrap.js", async (importOriginal) => ({
 /** A host whose `wsl.exe` lists what `read` returns. */
 const listing = (read: () => readonly WslDistro[] | null): Pick<WslHost, "distros" | "listDistros"> => ({ distros: async () => read() ?? [], listDistros: async () => read() });
 
+function delegated(fromVersion: string, targetVersion = "1.3.0") {
+  return { kind: "delegated" as const, serverId: crypto.randomUUID(), fromVersion, targetVersion,
+    connection: { key: "wsl:one", origin: "http://127.0.0.1:4310", token: "secret", ownerId: "this-desktop", accessPath: "wsl" as const },
+    artifact: { sha256: "a".repeat(64), size: 1 }, claim: async () => {}, permit: async () => {} };
+}
+
 describe("WSL console manager", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -43,16 +49,17 @@ describe("WSL console manager", () => {
       return init?.method === "POST" ? new Response(JSON.stringify({ accepted: true, pid: 4321 }), { status: 202 }) : new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
     }));
     const publish = (owner: unknown): void => fs.writeFileSync(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: "secret", version: "1.2.3", owner }), { mode: 0o600 });
-    const manager = new WslConsoleManager({
+    const makeManager = () => new WslConsoleManager({
       host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: true,
       packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "24.0.0", source: "", targets: {} }), consoleTarball: async () => "",
       log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 5_000,
     });
+    const manager = makeManager();
     try {
       // A stopped distribution runs nothing: its files are not read (reading would start it) and Quit asks nothing of it.
       expect(await manager.list()).toMatchObject([{ distro: "Ubuntu", lifecycle: "stopped", origin: null }]);
       expect(await manager.managedBrowsers()).toEqual([]);
-      await manager.stopAll();
+      await makeManager().stopAll();
       expect(windowsPath).not.toHaveBeenCalled();
       expect(requests).toEqual([]);
 
@@ -63,7 +70,7 @@ describe("WSL console manager", () => {
       expect(await manager.managedBrowsers()).toEqual([]);
       await expect(manager.stop("one")).rejects.toThrow("wsl_console_other_owner");
       await expect(manager.takeOver("one")).rejects.toThrow("wsl_console_other_owner");
-      await manager.stopAll();
+      await makeManager().stopAll();
       expect(requests.filter((request) => request.startsWith("POST"))).toEqual([]);
 
       // Its own Console is proved by the owner record and the authenticated answer, then asked to stop once.
@@ -229,13 +236,17 @@ describe("WSL console manager", () => {
     fs.writeFileSync(registryFile, JSON.stringify({ consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: "/home/me", arch: "x64" }] }));
     let owner = "this-desktop";
     let version = "1.2.3";
+    let legacy = false;
+    const serverId = crypto.randomUUID();
+    const confirmMaintenance = vi.fn(async () => true);
+    let replaceLock = false;
     let transferFails = false;
     let installFails = false;
     let downloadFails = false;
     let stops = 0;
     let launches = 0;
     let withholdLock = false;
-    const publish = () => fs.writeFileSync(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: "secret", version, owner: { kind: "desktop", id: owner, protocolVersion: 1 } }), { mode: 0o600 });
+    const publish = () => fs.writeFileSync(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now() + (replaceLock ? 5000 : 0), token: version === "1.3.0" ? "new" : "secret", version, owner: { kind: "desktop", id: owner, protocolVersion: 1 } }), { mode: 0o600 });
     publish();
     let resolveTarget!: () => void;
     let resolveVersions!: () => void;
@@ -244,7 +255,7 @@ describe("WSL console manager", () => {
     const target = vi.fn(async () => { await targetReady; return { version: "1.3.0", tarball: async () => { if (downloadFails) throw new Error("download"); return "verified.tgz"; } }; });
     const host: WslHost = {
       ...listing(() => [{ name: "Ubuntu", running: true, version: 2 }]), windowsPath: () => lockFile,
-      pipe: vi.fn(async () => ({ code: transferFails ? 1 : 0, stdout: "", stderr: "transfer" })),
+      pipe: vi.fn(async () => { if (replaceLock) publish(); return { code: transferFails ? 1 : 0, stdout: "", stderr: "transfer" }; }),
       sh: vi.fn(async (_distro, _user, script) => {
         if (script.includes("nohup setsid")) { launches++; if (!withholdLock) publish(); return { code: 0, stdout: "launched", stderr: "" }; }
         if (script.includes("npm install")) return { code: installFails ? 1 : 0, stdout: installFails ? "" : "prepared", stderr: "install" };
@@ -254,12 +265,13 @@ describe("WSL console manager", () => {
       }),
     };
     vi.stubGlobal("fetch", vi.fn(async (_url, init?: RequestInit) => {
+      if (String(_url).endsWith("/contract")) return Response.json({ contract: { major: 2, minor: 1 }, server: { id: serverId, version }, capabilities: legacy && version === "1.2.3" ? [] : ["console-update-v1"] });
       if (init?.method === "POST") { stops++; fs.rmSync(lockFile); return new Response(JSON.stringify({ accepted: true, pid: 4321 }), { status: 202 }); }
       return new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
     }));
     const manager = new WslConsoleManager({ host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true,
       desktopVersion: "1.0.0", development: false, systemCa: true, packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "22.0.0", source: "", targets: {} }),
-      consoleTarget: target, consoleTarball: async () => "verified.tgz", log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20,
+      confirmMaintenance, verifyCandidate: async () => {}, consoleTarget: target, consoleTarball: async () => "verified.tgz", log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20,
     });
     try {
       // The directory answers even while both background sources are unresolved.
@@ -275,18 +287,27 @@ describe("WSL console manager", () => {
       expect(stops).toBe(0);
       owner = "other-desktop"; publish();
       expect(await manager.list()).toMatchObject([{ update: null }]);
-      await expect(manager.update("one")).rejects.toThrow("other_owner");
+      await expect(manager.update("one", delegated("1.2.3"))).rejects.toThrow("other_owner");
       expect(stops).toBe(0);
       owner = "this-desktop"; publish();
+      await expect(manager.update("one", { kind: "migrate-legacy" })).rejects.toThrow("target_changed");
+      expect(confirmMaintenance).not.toHaveBeenCalled();
       downloadFails = true;
-      await expect(manager.update("one")).rejects.toThrow("download");
+      await expect(manager.update("one", delegated("1.2.3"))).rejects.toThrow("download");
       expect(stops).toBe(0);
       expect(await manager.list()).toMatchObject([{ failure: "download" }]);
       downloadFails = false; transferFails = true;
-      await expect(manager.update("one")).rejects.toThrow("install");
+      await expect(manager.update("one", delegated("1.2.3"))).rejects.toThrow("install");
       expect(stops).toBe(0);
-      transferFails = false; installFails = true;
-      await expect(manager.update("one")).rejects.toThrow("install");
+      transferFails = false; replaceLock = true;
+      const permit = vi.fn(async () => {});
+      await expect(manager.update("one", { ...delegated("1.2.3"), permit })).rejects.toThrow("target_changed");
+      expect(permit).not.toHaveBeenCalled();
+      replaceLock = false; publish();
+      await expect(manager.update("one", { ...delegated("1.2.3"), permit: async () => { throw new Error("lost_ack"); } })).rejects.toThrow("lost_ack");
+      expect(stops).toBe(0);
+      installFails = true;
+      await expect(manager.update("one", delegated("1.2.3"))).rejects.toThrow("install");
       expect(stops).toBe(1);
       expect(launches).toBe(0);
       expect(await manager.list()).toMatchObject([{ lifecycle: "failed", failure: "install", update: null }]);
@@ -294,7 +315,7 @@ describe("WSL console manager", () => {
       expect(version).toBe("1.2.3");
       expect(await manager.list()).toMatchObject([{ failure: null }]);
       installFails = false;
-      await manager.update("one");
+      await manager.update("one", delegated("1.2.3"));
       expect(version).toBe("1.3.0");
       expect(stops).toBe(2);
       expect(launches).toBe(2);
@@ -317,10 +338,13 @@ describe("WSL console manager", () => {
       withholdLock = false; version = "1.2.3";
       const optedOut = new WslConsoleManager({ host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true,
         desktopVersion: "1.0.0", development: false, systemCa: false, packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "22.0.0", source: "", targets: {} }),
-        consoleTarget: target, consoleTarball: async () => "verified.tgz", log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20 });
+        confirmMaintenance, verifyCandidate: async () => {}, consoleTarget: target, consoleTarball: async () => "verified.tgz", log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20 });
+      legacy = true;
       await optedOut.start("one");
       await vi.waitFor(async () => expect(await optedOut.list()).toMatchObject([{ update: { console: { target: "1.3.0" } } }]));
-      await optedOut.update("one");
+      await optedOut.update("one", { kind: "migrate-legacy" });
+      expect(confirmMaintenance).toHaveBeenCalledOnce();
+      await expect(optedOut.update("one", { kind: "migrate-legacy" })).rejects.toThrow("target_changed");
       const after = scripts().slice(trusted);
       expect(after.filter((script) => script.includes("nohup setsid") || script.includes("npm install")).length).toBeGreaterThanOrEqual(3);
       expect(after.some((script) => script.includes("NODE_USE_SYSTEM_CA"))).toBe(false);
@@ -389,7 +413,7 @@ describe("WSL console manager", () => {
     for (const tool of ["python3", "make", "g++"]) write(`${root}/tools/${tool}`, "#!/bin/sh\n", 0o755);
     write(`${runtime}/node/bin/node`, '#!/bin/sh\ncase "$1" in -v) echo v22.0.0;; -p) echo 1.0.0;; esac\n', 0o755);
     write(`${runtime}/node/bin/npm`, `#!/bin/sh\n[ "$1" = install ] || exit 0\nmkdir -p "$3/node_modules/${name}/dist" && : > "$3/node_modules/${name}/dist/cli.mjs"\n`, 0o755);
-    const publish = () => write(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: "secret", version: "1.0.0", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } }), 0o600);
+    const publish = () => write(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: updating && launches >= 3 ? "new" : "secret", version: updating && launches >= 3 ? "1.3.0" : "1.0.0", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } }), 0o600);
     const registryFile = `${root}/registry.json`;
     write(registryFile, JSON.stringify({ consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: `${root}/home`, arch: "x64" }] }));
     let launches = 0;
@@ -410,7 +434,7 @@ describe("WSL console manager", () => {
     const manager = new WslConsoleManager({
       host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: false,
       packageName: name, nodeManifest: () => ({ version: "22.0.0", source: "", targets: {} }), consoleTarball: async () => "x.tgz",
-      consoleTarget: async () => ({ version: "1.3.0", tarball: async () => "x.tgz" }), log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20,
+      verifyCandidate: async () => {}, consoleTarget: async () => ({ version: "1.3.0", tarball: async () => "x.tgz" }), log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20,
     });
     const accepted = () => isDesktopResourceRootMarkerValid(fs.readFileSync(marker, "utf8"));
     try {
@@ -427,7 +451,7 @@ describe("WSL console manager", () => {
       // A confirmed update replaces the tree, and the replacement carries the marker too.
       publish();
       updating = true;
-      await expect(manager.update("one")).resolves.toBeTypeOf("string");
+      await expect(manager.update("one", delegated("1.0.0"))).resolves.toBeTypeOf("string");
       expect(launches).toBe(3);
       expect(fs.existsSync(`${pkg}/kept.txt`)).toBe(false);
       expect(accepted()).toBe(true);
@@ -448,7 +472,7 @@ describe("WSL console manager", () => {
     const lockFile = `${root}/console.lock`;
     const write = (file: string, body: string, mode = 0o644) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, body, { mode }); };
     for (const tool of ["python3", "make", "g++"]) write(`${root}/tools/${tool}`, "#!/bin/sh\n", 0o755);
-    const publish = () => write(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: "secret", version: "1.0.0", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } }), 0o600);
+    const publish = () => write(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: updating && launches >= 2 ? "new" : "secret", version: "1.0.0", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } }), 0o600);
     const registryFile = `${root}/registry.json`;
     write(registryFile, JSON.stringify({ consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: `${root}/home`, arch: "x64" }] }));
     // What a Node archive holds: a `bin/node` that answers the version probes and is otherwise the real Node, and an npm.
@@ -496,7 +520,7 @@ describe("WSL console manager", () => {
     const manager = new WslConsoleManager({
       host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: false,
       packageName: name, nodeManifest: () => ({ version: nodeVersion, source: "", targets: { "linux-x64": { archive: `node-v${nodeVersion}-linux-x64.tar.xz`, sha256: "" } } }), consoleTarball: async () => "x.tgz",
-      consoleTarget: async () => ({ version: "1.0.0", tarball: async () => "x.tgz" }), log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20,
+      confirmMaintenance: async () => true, consoleTarget: async () => ({ version: "1.0.0", tarball: async () => "x.tgz" }), log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20,
     });
     const placed = (version: string) => {
       expect(fs.readFileSync(`${runtime}/node/lib/node_modules/${"n".repeat(120)}/index.js`, "utf8")).toBe(version);
@@ -513,7 +537,7 @@ describe("WSL console manager", () => {
       publish();
       updating = true;
       nodeVersion = "22.1.0";
-      await expect(manager.update("one")).resolves.toBeTypeOf("string");
+      await expect(manager.update("one", { kind: "node-only" })).resolves.toBeTypeOf("string");
       placed("22.1.0");
       expect(commands.filter((command) => command.includes(".fleet-untar.cjs ")).map((command) => command.replace(/\.runtime-staging-[0-9a-f-]+/gu, "<stage>"))).toEqual([
         `env -i ${runtime}/node.staging/bin/node ${runtime}/node.staging/.fleet-untar.cjs ${runtime}/node.staging && rm -f ${runtime}/node.staging/.fleet-untar.cjs`,
@@ -602,7 +626,7 @@ describe("WSL console manager", () => {
       packageName: "@dotobokuri/fleet-console",
       nodeManifest: () => ({ version: "24.0.0", source: "", targets: {} }),
       consoleTarball: async () => "",
-      consoleTarget: async () => ({ version: "1.3.0", tarball: async () => "" }),
+      verifyCandidate: async () => {}, consoleTarget: async () => ({ version: "1.3.0", tarball: async () => "" }),
       log: { info: () => undefined, error: () => undefined },
       onChange,
     });

@@ -49,7 +49,6 @@ import {
   type ScreenBridge,
 } from "../src/screen-bridge.js";
 import { createShellUpdater } from "../src/shell-update.js";
-import { createConsoleRelaunchController } from "../src/update-controller.js";
 import { createDesktopLifecycle } from "../src/app-lifecycle.js";
 import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow, resolveCompanionChatBackgroundColor } from "../src/window-policy.js";
 import { createDesktopState } from "../src/desktop-state.js";
@@ -572,7 +571,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     controller.dispose();
   });
 
-  it("never blocks explicit quit, shell updater quitAndInstall, or console relaunch with close guards", async () => {
+  it("never blocks explicit quit or shell updater quitAndInstall with close guards", async () => {
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
     const chats: ReturnType<typeof createFakeChatWindow>[] = [];
     const displays = createFakeDisplays(workArea);
@@ -689,21 +688,6 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(mainWindow.hide).toHaveBeenCalledTimes(1);
     expect(overlays[0]!.win.isDestroyed()).toBe(true);
     expect(chats[0]!.win.isDestroyed()).toBe(true);
-
-    // Console relaunch controller path also invokes prepareToQuit -> relaunch -> quit without stalling.
-    const relaunch = vi.fn();
-    const quit = vi.fn();
-    const prepareToQuit = vi.fn(async () => undefined);
-    const consoleRelaunch = createConsoleRelaunchController({
-      currentVersion: () => "1.0.0",
-      prepareToQuit,
-      relaunch,
-      quit,
-    });
-    await consoleRelaunch.applyRequested("1.0.1");
-    expect(prepareToQuit).toHaveBeenCalledOnce();
-    expect(relaunch).toHaveBeenCalledOnce();
-    expect(quit).toHaveBeenCalledOnce();
   });
 
   it("clamps chat bounds strictly inside small work areas", () => {
@@ -2050,7 +2034,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         add: () => { throw new Error("wsl_unavailable"); },
         checkTools: async () => [],
         takeOver: async () => { throw new Error("wsl_unavailable"); },
-        update: async () => { throw new Error("wsl_unavailable"); },
+        maintenance: async () => { throw new Error("wsl_unavailable"); },
         remove: async () => false,
       },
       emitWake: () => undefined,

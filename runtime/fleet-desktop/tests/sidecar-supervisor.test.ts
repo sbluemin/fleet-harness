@@ -263,6 +263,41 @@ describe("sidecar supervisor", () => {
     }
   }, 15_000);
 
+  it("replaces only the expected home generation after a stop permit without selecting a different release", async () => {
+    const cliPath = path.join(lockDir, "console", "dist", "cli.mjs");
+    fs.mkdirSync(path.dirname(cliPath), { recursive: true });
+    fs.writeFileSync(cliPath, `
+      import fs from "node:fs"; import http from "node:http";
+      const server = http.createServer((req, res) => res.writeHead(200).end(JSON.stringify({ pid: process.pid, ok: true })));
+      process.on("SIGTERM", () => { fs.unlinkSync(process.env.LOCK_FILE); process.exit(0); });
+      server.listen(0, "127.0.0.1", () => {
+        const port = server.address().port;
+        fs.writeFileSync(process.env.LOCK_FILE, JSON.stringify({ pid: process.pid, host: "127.0.0.1", port, endpoint: "http://127.0.0.1:" + port + "/",
+          startedAt: Date.now(), token: "home-" + port, version: fs.readFileSync(process.env.VERSION_FILE, "utf8"),
+          owner: { kind: "desktop", id: "owner-1", protocolVersion: 1 } }), { flag: "wx", mode: 0o600 });
+      });
+    `);
+    const versionFile = path.join(lockDir, "version");
+    fs.writeFileSync(versionFile, "1.23.0");
+    const runtime = { nodePath: process.execPath, cliPath, serviceRoot: path.dirname(path.dirname(cliPath)), serviceVersion: "1.23.0" };
+    const resolveRuntime = vi.fn(async () => runtime);
+    const instance = new SidecarSupervisor({ resolveRuntime, serviceVersion: "1.23.0", env: { LOCK_FILE: lockFile, VERSION_FILE: versionFile }, lockFile, ownerId: "owner-1", log: { info: vi.fn(), error: vi.fn() } });
+    try {
+      await instance.startOrAdopt();
+      const proof = (await instance.managedBrowser())!;
+      const old = await instance.proveUpdate(proof, "1.23.0");
+      await expect(instance.stopForUpdate(proof, old, async () => { throw new Error("lost_ack"); }, () => false)).rejects.toThrow("lost_ack");
+      expect(isPidAlive(old.pid)).toBe(true);
+      await instance.stopForUpdate(proof, old, async () => {}, () => false);
+      expect(isPidAlive(old.pid)).toBe(false);
+      fs.writeFileSync(versionFile, "1.24.0");
+      await instance.startOrAdopt(undefined, { ...runtime, serviceVersion: "1.24.0" });
+      const next = await instance.proveUpdate((await instance.managedBrowser())!, "1.24.0");
+      expect(next.token).not.toBe(old.token);
+      expect(resolveRuntime).toHaveBeenCalledOnce();
+    } finally { await instance.stop(); }
+  }, 15_000);
+
   it("starts beside a live pid when the lock names a previous boot, and does not signal that pid", async () => {
     expect(currentConsoleBootSession(), "this test needs a readable OS boot session").toEqual(expect.any(String));
     const bystander = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { stdio: "ignore" });

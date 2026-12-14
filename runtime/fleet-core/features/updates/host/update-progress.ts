@@ -1,15 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isUpdateId, type ConsoleUpdatePhase, type ConsoleUpdateProgressResponse, type UpdateIdentity } from "@fleet-console/protocol/features/updates/shared/contract";
+export type { ConsoleUpdatePhase } from "@fleet-console/protocol/features/updates/shared/contract";
 import { isPidAlive } from "@fleet-console/lifecycle";
 import {
   describeConsoleUpdateFailure,
   parseConsoleUpdateFailureReason,
   parseConsoleUpdateOldConsoleEnding,
-  type ConsoleLifecycleWait,
   type ConsoleUpdateFailureStage,
   type ConsoleUpdateFailureReason,
-  type ConsoleUpdateOldConsoleEnding,
 } from "@fleet-console/protocol/lifecycle";
 
 /**
@@ -22,17 +22,7 @@ import {
  */
 export const CONSOLE_UPDATE_PROGRESS_FILE = "update-progress.json";
 
-/** 워커가 지나가는 국면. 순서 그대로이며, 종착은 completed 또는 failed 하나다. */
-export type ConsoleUpdatePhase =
-  | "starting"
-  | "preflight-ok"
-  | "stopping-console"
-  | "installing"
-  | "starting-daemon"
-  | "completed"
-  | "failed";
-
-export interface ConsoleUpdateProgressRecord {
+export interface ConsoleUpdateProgressRecord extends Partial<UpdateIdentity> {
   readonly phase: ConsoleUpdatePhase;
   readonly startedAt: string;
   readonly updatedAt: string;
@@ -55,29 +45,8 @@ export interface ConsoleUpdateProgressRecord {
   readonly workerPid?: number;
 }
 
-export type ConsoleUpdateProgressState = "idle" | "running" | "completed" | "failed";
-
-export interface ConsoleUpdateProgressStatus {
-  readonly state: ConsoleUpdateProgressState;
-  readonly phase?: ConsoleUpdatePhase;
-  readonly startedAt?: string;
-  readonly targetVersion?: string;
-  readonly fromVersion?: string;
-  readonly endpointChanged?: boolean;
-  /** The worker's own words, for diagnosis. Free text without paths. */
-  readonly error?: string;
-  readonly oldConsoleOutcome?: ConsoleUpdateOldConsoleEnding;
-  /** Set on every failure: the contract's reason, or `unknown`. */
-  readonly reason?: ConsoleUpdateFailureReason | "unknown";
-  /** The contract's shared, path-free explanation of `reason` (describeConsoleUpdateFailure). */
-  readonly description?: string;
-  readonly failureStage?: ConsoleUpdateFailureStage;
-  /**
-   * Set on a running record whose phase is still `starting`: the Console has not been asked to stop.
-   * Additive. A reader that does not know it ignores it. Not stored in the progress file.
-   */
-  readonly wait?: ConsoleLifecycleWait;
-}
+export type ConsoleUpdateProgressState = ConsoleUpdateProgressResponse["state"];
+export type ConsoleUpdateProgressStatus = ConsoleUpdateProgressResponse & Partial<UpdateIdentity>;
 
 export const IDLE_CONSOLE_UPDATE_PROGRESS: ConsoleUpdateProgressStatus = { state: "idle" };
 
@@ -133,6 +102,7 @@ export function readConsoleUpdateProgress(dataDir: string, deps: ReadConsoleUpda
 function toConsoleUpdateProgressStatus(record: ConsoleUpdateProgressRecord, nowMs: number, pidAlive: (pid: number) => boolean): ConsoleUpdateProgressStatus {
   const oldConsoleOutcome = parseConsoleUpdateOldConsoleEnding(record.oldConsoleOutcome);
   const shared = {
+    ...(record.operationId ? { operationId: record.operationId, serverId: record.serverId, generation: record.generation } : {}),
     phase: record.phase,
     startedAt: record.startedAt,
     targetVersion: record.targetVersion,
@@ -192,7 +162,11 @@ function parseConsoleUpdateProgressRecord(raw: string): ConsoleUpdateProgressRec
   if (!isConsoleUpdatePhase(entry.phase)) return null;
   if (typeof entry.startedAt !== "string" || typeof entry.updatedAt !== "string") return null;
   if (typeof entry.targetVersion !== "string" || typeof entry.fromVersion !== "string") return null;
+  const { operationId, serverId, generation } = entry;
+  const identity = isUpdateId(operationId) && isUpdateId(serverId) && isUpdateId(generation) ? { operationId, serverId, generation } : null;
+  if (!identity && (operationId !== undefined || generation !== undefined || serverId !== undefined)) return null;
   return {
+    ...identity,
     phase: entry.phase,
     startedAt: entry.startedAt,
     updatedAt: entry.updatedAt,

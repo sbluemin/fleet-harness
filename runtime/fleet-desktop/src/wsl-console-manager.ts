@@ -6,6 +6,9 @@ import { createConsoleHealthClient, observeConsoleLockFile, requestConsoleStop, 
 import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV, DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker, resolveCanonicalStableConsolePaths } from "@fleet-console/protocol/desktop";
 import { classifyConsoleManagement, type ConsoleManagedLifecycle, type ConsoleManagedPhase, type ConsoleManagementRelation } from "@fleet-console/protocol/lifecycle/management";
 
+import { CONSOLE_UPDATE_CAPABILITY } from "@fleet-console/protocol/api/contract";
+import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
+import { readManagedContract, type DelegatedUpdate } from "./desktop-update-sync.js";
 import type { ManagedBrowserConnection } from "./browser-connection.js";
 import type { ManagedLookupEntry } from "./managed-connections.js";
 import { isNewerConsoleVersion } from "./runtime/release-check.js";
@@ -13,6 +16,9 @@ import { downloadVerifiedNodeArchive, type NodeRuntimeManifest } from "./runtime
 import type { WslDistro, WslHost, WslRunResult } from "./wsl-host.js";
 import { WSL_NODE_UNTAR_SOURCE } from "./wsl-node-untar.js";
 
+export type MaintenanceKind = "node-only" | "migrate-legacy";
+export type WslUpdateIntent = DelegatedUpdate | { kind: MaintenanceKind };
+export interface MaintenanceOffer { readonly kind: MaintenanceKind; readonly installed: string; readonly target: string; }
 export interface ConsoleRuntimeUpdate {
   readonly node: { readonly installed: string; readonly target: string };
   readonly console: { readonly installed: string; readonly target: string };
@@ -23,7 +29,7 @@ export interface ConsoleManagedDetail {
   readonly failure?: "build-tools" | "download" | "install" | "start" | "other-owner" | "stop";
   readonly unverified?: true;
   readonly takeover?: true;
-  readonly update?: ConsoleRuntimeUpdate;
+  readonly maintenance?: MaintenanceOffer;
   readonly updating?: true;
 }
 
@@ -71,6 +77,7 @@ export interface WslConsoleView {
   /** A Console started from a terminal holds the slot: the person may hand it to this Desktop. */
   readonly takeover: boolean;
   readonly update: ConsoleRuntimeUpdate | null;
+  readonly maintenance?: MaintenanceOffer;
   readonly updating: boolean;
 }
 
@@ -106,7 +113,10 @@ export interface WslConsoleManagerOptions {
   /** A verified Console package tarball on the Windows side. */
   readonly consoleTarball: () => Promise<string>;
   /** Same release as a fresh install. Resolving metadata downloads no runtime and starts no distribution. */
-  readonly consoleTarget?: () => Promise<{ readonly version: string; readonly tarball: () => Promise<string> }>;
+  readonly consoleTarget?: () => Promise<{ readonly version: string; readonly tarball: (directory: string) => Promise<string> }>;
+  /** Windows checks the staged package metadata (and the delegated manifest digest) before any stop. */
+  readonly verifyCandidate?: (file: string, version: string, artifact: DelegatedUpdate["artifact"]) => Promise<void>;
+  readonly confirmMaintenance?: (label: string, offer: MaintenanceOffer) => Promise<boolean>;
   /** Whether Node in the distribution also trusts the system's certificate authorities (TLS-inspecting proxies). Decided by the host. */
   readonly systemCa: boolean;
   /** Extra variables for the Console's environment (development isolation only). */
@@ -155,6 +165,7 @@ export class WslConsoleManager {
   private readonly busy = new Map<string, { readonly phase: ConsoleManagedPhase; readonly startedAt: number }>();
   private targetCache: { until: number; value: Promise<ConsoleTarget>; resolved: ConsoleTarget | null } | null = null;
   private readonly installedVersions = new Map<string, InstalledVersions>();
+  private readonly legacy = new Map<string, string>();
   private readonly versionReads = new Map<string, Promise<void>>();
   /** Update failures can remain relevant even while the previous Console is still running. */
   private readonly runningFailures = new Set<string>();
@@ -243,8 +254,9 @@ export class WslConsoleManager {
       }
       const eligible = !phase && !this.quitting && seen.management === "this-desktop" && seen.identityProven && seen.lifecycle === "running";
       // Neither release lookup nor the first installed-version read delays the directory or its periodic observation.
-      if (eligible) this.refreshVersions(record);
+      if (eligible && seen.lock && seen.origin) this.refreshVersions(record, seen.origin, seen.lock.token);
       const update = eligible ? this.cachedUpdate(record) : null;
+      const maintenance = update && seen.lock ? this.maintenanceOffer(update, this.legacy.get(record.id) === seen.lock.token) : null;
       const failure = this.failures.get(record.id) ?? null;
       const lifecycle = phase === "stopping" ? "stopping" : phase ? "starting" : failure && seen.lifecycle === "stopped" ? "failed" : seen.lifecycle;
       const currentRecord = this.records.find((entry) => entry.id === record.id) ?? record;
@@ -253,7 +265,7 @@ export class WslConsoleManager {
         phase, phaseStartedAt, missingTools: currentRecord.missingTools ?? null,
         identityProven: seen.identityProven, installing: phase === "installing", failure: phase ? null : failure,
         takeover: !phase && seen.management === "cli" && seen.identityProven,
-        update, updating: phase === "updating",
+        update, ...(maintenance ? { maintenance } : {}), updating: phase === "updating",
       };
     }));
   }
@@ -316,12 +328,13 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
   async remove(key: string): Promise<boolean> {
     const view = (await this.list()).find((entry) => entry.key === key);
     // A Console this Desktop still runs would be left without a manager.
-    if (!view || this.busy.has(key) || (view.management === "this-desktop" && view.lifecycle !== "stopped" && view.lifecycle !== "failed")) return false;
+    if (this.quitting || !view || this.busy.has(key) || (view.management === "this-desktop" && view.lifecycle !== "stopped" && view.lifecycle !== "failed")) return false;
     this.records = this.records.filter((record) => record.id !== key);
     this.failures.delete(key);
     this.runningFailures.delete(key);
     this.invalidateVersions(key);
     this.save();
+    this.options.onChange?.();
     return true;
   }
 
@@ -414,16 +427,25 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
 
   private invalidateVersions(key: string): void {
     this.installedVersions.delete(key);
+    this.legacy.delete(key);
     // A pending read may finish after a transition. Dropping its identity prevents it from repopulating stale values.
     this.versionReads.delete(key);
   }
 
-  private refreshVersions(record: WslConsoleRecord): void {
+  private maintenanceOffer(update: ConsoleRuntimeUpdate, legacy: boolean): MaintenanceOffer | null {
+    if (legacy && isNewerConsoleVersion(update.console.target, update.console.installed)) return { kind: "migrate-legacy", ...update.console };
+    if (isNewerConsoleVersion(update.node.target, update.node.installed)) return { kind: "node-only", ...update.node };
+    return null;
+  }
+
+  private refreshVersions(record: WslConsoleRecord, origin: string, token: string): void {
     if (!this.options.consoleTarget) return;
     void this.target().catch(() => undefined);
     if (this.installedVersions.has(record.id) || this.versionReads.has(record.id)) return;
-    const work = this.runtime(record).then((installed) => {
+    const work = Promise.all([this.runtime(record), readManagedContract(origin).catch(() => null)]).then(([installed, info]) => {
       if (this.versionReads.get(record.id) !== work || this.busy.has(record.id) || this.quitting) return;
+      if (info && info.server.version === installed.consoleVersion && !info.capabilities.includes(CONSOLE_UPDATE_CAPABILITY)) this.legacy.set(record.id, token);
+      else this.legacy.delete(record.id);
       this.installedVersions.set(record.id, installed);
       this.options.onChange?.();
     }, () => {
@@ -442,73 +464,124 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     return isNewerConsoleVersion(node.target, node.installed) || isNewerConsoleVersion(console.target, console.installed) ? { node, console } : null;
   }
 
-  /** Only the person's confirmed update may replace an installed runtime. Downloads and transfers precede stop. */
-  async update(key: string): Promise<string> {
+  /** A local exception is not a second route to the normal update. All intents share this target's lock. */
+  async update(key: string, intent: WslUpdateIntent): Promise<string> {
     const record = this.record(key);
     return this.exclusive(record, "updating", async () => {
       const prove = async () => {
+        if (!(await this.readDistros()).some((d) => d.name === record.distro && d.running)) throw this.fail(record, "other-owner");
         const seen = await this.observe(record);
-        if (seen.management !== "this-desktop" || !seen.identityProven || seen.lifecycle !== "running" || !seen.lock) throw this.fail(record, "other-owner");
+        if (seen.management !== "this-desktop" || !seen.identityProven || seen.lifecycle !== "running" || !seen.lock || !seen.origin) throw this.fail(record, "other-owner");
+        if (this.quitting || this.record(key).distro !== record.distro) throw new Error("handoff_aborted");
         return seen.lock;
       };
-      await prove();
-      await this.recover(record, { running: true, cleanup: true });
-      const target = await this.target();
-      const update = this.cachedUpdate(record, target, await this.runtime(record));
-      if (!update || !target) throw this.fail(record, "install");
-      const changeNode = isNewerConsoleVersion(update.node.target, update.node.installed);
-      const changeConsole = isNewerConsoleVersion(update.console.target, update.console.installed);
-      const { runtime } = this.layout(record);
-      const stage = `${runtime}/.runtime-staging-${randomUUID()}`;
-      let archive: { readonly path: string; readonly name: string } | null = null;
-      let tarball: string | null = null;
-      try {
-        if (changeNode) {
-          const manifest = this.options.nodeManifest();
-          const nodeTarget = manifest.targets[`linux-${record.arch}`];
-          if (!nodeTarget) throw new Error("wsl_node_target_missing");
-          archive = { path: (await downloadVerifiedNodeArchive({ directory: this.options.cacheDirectory, manifest, target: nodeTarget })).path, name: nodeTarget.archive };
-        }
-        if (changeConsole) tarball = await target.tarball();
-      } catch (error) { this.options.log.error(`wsl update download: ${String(error)}`); throw this.fail(record, "download"); }
-      let promoted = false;
-      try {
-        if (archive) {
-          const placed = await this.placeNode(record, archive.path, archive.name, `${stage}/node`);
-          if (placed.code !== 0) { this.options.log.error(`wsl update node ${record.distro}: ${placed.stderr.slice(-400)}`); throw this.fail(record, "install"); }
-        }
-        if (tarball) {
-          const handed = await this.options.host.pipe(record.distro, record.user, { file: tarball }, `mkdir -p ${stage} && cat > ${stage}/console.tgz`, TRANSFER_TIMEOUT_MS);
-          if (handed.code !== 0) throw this.fail(record, "install");
-        }
-        if (this.quitting) throw new Error("wsl_console_quitting");
-        // Downloading may have taken minutes: authority is proved again immediately before the stop request.
-        await this.requestStop(record, await prove());
-        if ((await this.observe(record)).lifecycle !== "stopped") throw this.fail(record, "other-owner");
-        await this.recover(record);
-        const installed = await this.options.host.sh(record.distro, record.user, this.updateScript(record, stage, update, changeNode, changeConsole), INSTALL_TIMEOUT_MS);
-        if (installed.code !== 0 || !installed.stdout.includes("prepared")) {
-          this.options.log.error(`wsl update install ${record.distro}: ${installed.stderr.slice(-600)}`);
-          throw this.fail(record, "install");
-        }
-        // A timed-out npm command can keep running in WSL. It only writes staging: promotion is a separate step.
-        if (this.quitting) throw new Error("wsl_console_quitting");
-        const placed = await this.options.host.sh(record.distro, record.user, this.promoteScript(record, stage, changeNode), 20_000);
-        if (placed.code !== 0 || !placed.stdout.includes("installed")) {
-          await this.options.host.sh(record.distro, record.user, this.recoveryScript(record, { forceRestore: true }), 20_000).catch(() => undefined);
-          throw this.fail(record, "install");
-        }
-        promoted = true;
-        await this.recover(record).catch((error) => { this.failures.delete(record.id); this.options.log.error(`wsl update cleanup ${record.distro}: ${String(error)}`); });
-        return await this.launch(record);
-      } catch (error) {
-        if (!this.failures.has(record.id) && !this.quitting) this.failures.set(record.id, "install");
-        throw error;
-      } finally {
-        // Only this transition's staging directory; Console data and the previous runtime are never cleanup targets.
-        if (promoted) await this.options.host.sh(record.distro, record.user, `rm -rf "${stage}"`, 20_000).catch(() => undefined);
-        else this.options.log.error(`wsl update staging retained for recovery: ${stage}`);
+      const expected = await prove();
+      const origin = new URL(expected.endpoint).origin;
+      const same = (lock: ConsoleLockFilePayload) => lock.pid === expected.pid && lock.startedAt === expected.startedAt && lock.token === expected.token
+        && lock.endpoint === expected.endpoint && lock.version === expected.version && classifyConsoleManagement(lock.owner, this.options.ownerId) === "this-desktop";
+      if (intent.kind === "delegated") {
+        if (intent.connection.key !== wslConnectionKey(key) || intent.connection.token !== expected.token || intent.connection.ownerId !== this.options.ownerId
+          || intent.connection.origin !== origin || intent.fromVersion !== expected.version || !intent.artifact) throw new Error("target_changed");
+        await intent.claim();
       }
+      const legacy = intent.kind === "migrate-legacy" ? await readManagedContract(origin) : null;
+      if (legacy && (legacy.capabilities.includes(CONSOLE_UPDATE_CAPABILITY) || legacy.server.version !== expected.version)) throw new Error("target_changed");
+      await this.recover(record, { running: true, cleanup: true });
+      const initial = await this.runtime(record);
+      if (!initial.ok || !initial.console || !initial.node || initial.consoleVersion !== expected.version) throw new Error("target_changed");
+      const target = intent.kind === "node-only" ? null : await this.options.consoleTarget?.();
+      const update = { node: { installed: initial.nodeVersion, target: this.options.nodeManifest().version },
+        console: { installed: initial.consoleVersion, target: target?.version ?? initial.consoleVersion } };
+      const changeNode = isNewerConsoleVersion(update.node.target, update.node.installed);
+      const changeConsole = intent.kind !== "node-only";
+      if (changeConsole ? !target || !isNewerConsoleVersion(target.version, initial.consoleVersion) : !changeNode) throw new Error("target_changed");
+      if (intent.kind === "delegated" && intent.targetVersion !== target?.version) throw new Error("target_changed");
+      const confirmation = intent.kind === "delegated" ? null : this.maintenanceOffer(update, !!legacy);
+      if (intent.kind !== "delegated" && confirmation?.kind !== intent.kind) throw new Error("target_changed");
+      await fs.promises.mkdir(this.options.cacheDirectory, { recursive: true });
+      const download = await fs.promises.mkdtemp(path.join(this.options.cacheDirectory, "update-"));
+      try {
+        const { runtime } = this.layout(record);
+        const stage = `${runtime}/.runtime-staging-${randomUUID()}`;
+        let archive: { readonly path: string; readonly name: string } | null = null;
+        let tarball: string | null = null;
+        try {
+          if (changeNode) {
+            const manifest = this.options.nodeManifest();
+            const nodeTarget = manifest.targets[`linux-${record.arch}`];
+            if (!nodeTarget) throw new Error("wsl_node_target_missing");
+            archive = { path: (await downloadVerifiedNodeArchive({ directory: download, manifest, target: nodeTarget })).path, name: nodeTarget.archive };
+          }
+          if (changeConsole && target) {
+            tarball = await target.tarball(download);
+            if (!this.options.verifyCandidate) throw new Error("unverified_installation");
+            await this.options.verifyCandidate(tarball, target.version, intent.kind === "delegated" ? intent.artifact : null);
+          }
+        } catch (error) {
+          const failure = this.fail(record, "download");
+          if (error instanceof Error && ["target_changed", "checksum_mismatch"].includes(error.message)) throw error;
+          throw failure;
+        }
+        if (confirmation && !await this.options.confirmMaintenance?.(record.distro, confirmation)) throw new Error("handoff_aborted");
+        if (this.quitting || !same(await prove())) throw new Error("target_changed");
+        let promoted = false;
+        try {
+          if (archive) {
+            const placed = await this.placeNode(record, archive.path, archive.name, `${stage}/node`);
+            if (placed.code !== 0) { this.options.log.error(`wsl update node ${record.distro}: ${placed.stderr.slice(-400)}`); throw this.fail(record, "install"); }
+          }
+          if (tarball) {
+            const handed = await this.options.host.pipe(record.distro, record.user, { file: tarball }, `mkdir -p ${stage} && cat > ${stage}/console.tgz`, TRANSFER_TIMEOUT_MS);
+            if (handed.code !== 0) throw this.fail(record, "install");
+          }
+          if (this.quitting) throw new Error("wsl_console_quitting");
+          // Downloading may have taken minutes: authority is proved again immediately before the stop request.
+          if (!(await this.readDistros()).some((d) => d.name === record.distro && d.running)) throw this.fail(record, "other-owner");
+          const installedBeforeStop = await this.runtime(record);
+          if (!installedBeforeStop.ok || installedBeforeStop.consoleVersion !== initial.consoleVersion || installedBeforeStop.nodeVersion !== initial.nodeVersion
+            || !same(await prove())) throw new Error("target_changed");
+          if (legacy) {
+            const check = await readManagedContract(origin);
+            if (check.server.id !== legacy.server.id || check.server.version !== legacy.server.version || check.capabilities.includes(CONSOLE_UPDATE_CAPABILITY)) throw new Error("target_changed");
+          }
+          if (intent.kind === "delegated") await intent.permit();
+          const held = observeConsoleLockFile(this.options.host.windowsPath(record.distro, this.layout(record).lock));
+          if (this.quitting || held.kind !== "owner" || held.untrusted !== null || !same(held.instance.payload)) throw new Error("target_changed");
+          await this.requestStop(record, expected);
+          if ((await this.observe(record)).lifecycle !== "stopped") throw this.fail(record, "other-owner");
+          await this.recover(record);
+          const installed = await this.options.host.sh(record.distro, record.user, this.updateScript(record, stage, update, changeNode, changeConsole), INSTALL_TIMEOUT_MS);
+          if (installed.code !== 0 || !installed.stdout.includes("prepared")) {
+            this.options.log.error(`wsl update install ${record.distro}: ${installed.stderr.slice(-600)}`);
+            throw this.fail(record, "install");
+          }
+          // A timed-out npm command can keep running in WSL. It only writes staging: promotion is a separate step.
+          if (this.quitting) throw new Error("wsl_console_quitting");
+          if ((await this.observe(record)).lifecycle !== "stopped" || this.quitting) throw this.fail(record, "other-owner");
+          const placed = await this.options.host.sh(record.distro, record.user, this.promoteScript(record, stage, changeNode), 20_000);
+          if (placed.code !== 0 || !placed.stdout.includes("installed")) {
+            await this.options.host.sh(record.distro, record.user, this.recoveryScript(record, { forceRestore: true }), 20_000).catch(() => undefined);
+            throw this.fail(record, "install");
+          }
+          promoted = true;
+          await this.recover(record).catch((error) => { this.failures.delete(record.id); this.options.log.error(`wsl update cleanup ${record.distro}: ${String(error)}`); });
+          const nextOrigin = await this.launch(record);
+          const next = await prove();
+          if (next.version !== update.console.target || next.token === expected.token) throw new Error("version_mismatch");
+          if (legacy) {
+            const info = await readManagedContract(nextOrigin);
+            if (legacy.server.id !== info.server.id || info.server.version !== next.version || !info.capabilities.includes(CONSOLE_UPDATE_CAPABILITY)) throw new Error("result_unconfirmed");
+          }
+          return nextOrigin;
+        } catch (error) {
+          if (!this.failures.has(record.id) && !this.quitting) this.failures.set(record.id, "install");
+          throw error;
+        } finally {
+          // Only this transition's staging directory; Console data and the previous runtime are never cleanup targets.
+          if (promoted) await this.options.host.sh(record.distro, record.user, `rm -rf "${stage}"`, 20_000).catch(() => undefined);
+          else this.options.log.error(`wsl update staging retained for recovery: ${stage}`);
+        }
+      } finally { await fs.promises.rm(download, { recursive: true, force: true }).catch(() => {}); }
     });
   }
 
@@ -599,12 +672,13 @@ echo installed
    */
   async takeOver(key: string): Promise<string> {
     const record = this.record(key);
-    await this.exclusive(record, "stopping", async () => {
+    return this.exclusive(record, "stopping", async () => {
       const seen = await this.observe(record);
       if (seen.management !== "cli" || !seen.identityProven || !seen.lock) throw this.fail(record, "other-owner");
       await this.requestStop(record, seen.lock);
+      this.setPhase(record.id, "starting");
+      return this.startLocked(record);
     });
-    return this.start(key);
   }
 
   /**
@@ -614,13 +688,17 @@ echo installed
    * on nothing is started, and a transition already under way is waited for, within a bound, so a Console that was just
    * launched is stopped rather than left behind.
    */
+  beginQuit(): void { this.quitting = true; }
+
   async stopAll(): Promise<void> {
-    this.quitting = true;
+    this.beginQuit();
     if (this.records.length === 0) return;
     const running = (await this.listRunningForQuit()) ?? this.lastRunningDistros;
     await Promise.all(this.records.filter((record) => running.has(record.distro)).map(async (record) => {
       try {
-        await Promise.race([this.inFlight.get(record.id), sleep(this.options.quitWaitMs ?? 15_000)]);
+        const work = this.inFlight.get(record.id);
+        if (this.busy.get(record.id)?.phase === "updating") await work;
+        else await Promise.race([work, sleep(this.options.quitWaitMs ?? 15_000)]);
         const seen = await this.observe(record);
         if (seen.management === "this-desktop" && seen.identityProven && seen.lock) await this.requestStop(record, seen.lock);
       } catch (error) {
@@ -719,7 +797,7 @@ echo installed
   }
 
   private async exclusive<T>(record: WslConsoleRecord, phase: ConsoleManagedPhase, run: () => Promise<T>): Promise<T> {
-    if (this.quitting && phase !== "stopping") throw new Error("wsl_console_quitting");
+    if (this.quitting) throw new Error("wsl_console_quitting");
     if (this.busy.has(record.id)) throw new Error("wsl_console_busy");
     this.busy.set(record.id, { phase, startedAt: Date.now() });
     this.invalidateVersions(record.id);
@@ -944,12 +1022,13 @@ cd "${home}" && mkdir -p "${runtime}/.installer/home" "${runtime}/.installer/tmp
   private launchScript(record: WslConsoleRecord): string {
     const { node, cli, pkg, runtime, data, fleet } = this.layout(record);
     const environment: Record<string, string> = {
+      ...this.options.extraEnvironment,
       [DESKTOP_OWNER_KIND_ENV]: "desktop", [DESKTOP_OWNER_ID_ENV]: this.options.ownerId, [DESKTOP_PROTOCOL_VERSION_ENV]: String(DESKTOP_PROTOCOL_VERSION), [DESKTOP_RESOURCE_ROOT_ENV]: pkg,
       FLEET_CONSOLE_DESKTOP_VERSION: this.options.desktopVersion,
       ...(this.options.development ? { [DESKTOP_DEVELOPMENT_ENV]: "1" } : {}),
       ...(data ? { FLEET_DATA_DIR: fleet, FLEET_CONSOLE_DATA_DIR: data, FLEET_CONSOLE_DIR: data } : {}),
       ...this.trustEnvironment(),
-      ...this.options.extraEnvironment,
+      [UPDATE_MANAGER_ENV]: "wsl-v1",
     };
     const assignments = Object.entries(environment).filter(([name, value]) => /^[A-Z][A-Z0-9_]*$/u.test(name) && /^[A-Za-z0-9 _./:@=+-]*$/u.test(value)).map(([name, value]) => `${name}="${value}"`).join(" ");
     return `
@@ -997,7 +1076,7 @@ export function wslConsoleDetail(view: WslConsoleView): ConsoleManagedDetail {
     ...(view.installing ? { installing: true as const } : {}),
     ...(view.failure === "unverified" ? { failure: "other-owner" as const, unverified: true as const } : view.failure ? { failure: view.failure } : {}),
     ...(view.takeover ? { takeover: true as const } : {}),
-    ...(view.update ? { update: view.update } : {}),
+    ...(view.maintenance ? { maintenance: view.maintenance } : {}),
     ...(view.updating ? { updating: true as const } : {}),
   };
 }

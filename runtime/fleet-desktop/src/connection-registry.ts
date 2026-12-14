@@ -31,6 +31,7 @@ export interface ConnectionProjection {
   readonly id: string;
   /** 집 Console 통합 사이드바(`unifiedSidebar`)와 공유하는 안정 기계 id(집 `"home"`, 원격 `knownHostId`, 관리 WSL `managedKey`, 그 외 `id`). */
   readonly machineId: string;
+  readonly accessPath: import("@fleet-console/protocol/lifecycle/management").ConsoleAccessPath;
   readonly kind: "home" | "remote";
   readonly label: string;
   readonly closed: boolean;
@@ -496,6 +497,7 @@ function toProjection(entry: InternalEntry): ConnectionProjection {
   return {
     id: entry.id,
     machineId: resolveMachineId(entry),
+    accessPath: entry.requiresJoin || entry.managedKey === null ? "remote" : entry.managedKey === HOME_CONNECTION_ID ? "loopback" : "wsl",
     kind: entry.kind,
     label: entry.label,
     closed: entry.closed,

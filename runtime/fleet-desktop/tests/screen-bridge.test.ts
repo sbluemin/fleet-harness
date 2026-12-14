@@ -170,7 +170,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.managedGetDetails": () => ({ details: null }),
     "shell.managedCheckTools": () => ({ ok: false }),
     "shell.managedTakeOver": () => ({ ok: false, reason: "not_managed" }),
-    "shell.managedUpdate": () => ({ ok: false, reason: "not_managed" }),
+    "shell.managedMaintenance": () => ({ ok: false, reason: "not_managed" }),
     "shell.managedRemove": () => ({ ok: false, reason: "not_managed" }),
     "shell.managedOpenLogsFolder": () => ({ ok: true }),
     "connections.add": () => ({ ok: false, reason: "unreachable" }),

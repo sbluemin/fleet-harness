@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
 import { DESKTOP_CONSOLE_SOURCE_ENV, DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE, DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV, resolveCanonicalLocalConsolePaths, resolveCanonicalStableConsolePaths } from "@fleet-console/protocol/desktop";
 import { CONSOLE_RELEASE_TAG_OVERRIDE_ENV, readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
 import { prependPathEntries, withNodeSystemCa } from "./child-env.js";
@@ -43,6 +44,7 @@ const COMPUTER_USE_PLATFORM_VERSION_FILE = "computer-use-platform-version";
 const DESKTOP_CONTROL_ENV_KEYS = new Set([
   CONSOLE_RELEASE_TAG_OVERRIDE_ENV,
   DESKTOP_CONSOLE_SOURCE_ENV,
+  UPDATE_MANAGER_ENV,
   DESKTOP_DEVELOPMENT_ENV,
   DESKTOP_OWNER_ID_ENV,
   DESKTOP_OWNER_KIND_ENV,
@@ -272,6 +274,7 @@ export function createDesktopEnvironment(userDataDir: string, appVersion: string
       FLEET_CONSOLE_DESKTOP_VERSION: appVersion,
       // This shell procures Console from GitHub Releases, so Console may offer its own updates here.
       // A valid release tag is forwarded as itself. Any other set value is forwarded unchanged.
+      [UPDATE_MANAGER_ENV]: "home-v1",
       ...(isPackaged ? { [DESKTOP_CONSOLE_SOURCE_ENV]: DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE } : {}),
       // A valid tag selects that release. Any other set value is forwarded unchanged so the child
       // also treats it as invalid and does not fall back to the latest public release.

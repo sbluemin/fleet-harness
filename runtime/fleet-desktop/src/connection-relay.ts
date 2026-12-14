@@ -1005,7 +1005,7 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
       });
     }
 
-    // 방어 심층: 계약 경로·`/api/v1/join` 거부를 중계 입구에서도 한 번 더 확인한다.
+    // 방어 심층: 계약 경로·`join`과 관리 전용 `desktop/update-manager` 거부를 중계 입구에서도 한 번 더 확인한다.
     const validated = validateRelayContractPath(target.contractPath, target.search);
     if (!validated) {
       return new Response("Not Found", {

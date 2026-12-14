@@ -141,7 +141,7 @@ describe("console agent observability", () => {
     expect(first).toEqual({
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
       server: { id: expect.stringMatching(uuidPattern), version: statusBody.version },
-      capabilities: [],
+      capabilities: ["console-update-v1"],
     });
 
     const headResponse = await fetch(new URL(API_CONTRACT_PATH.slice(1), fixture.endpoint), { method: "HEAD" });
@@ -753,7 +753,7 @@ describe("console agent observability", () => {
         updateCheck: {
           getStatus: () => ({ updateAvailable: true, latestVersion: "9.9.9" }),
           refresh: async () => ({ updateAvailable: true, latestVersion: "9.9.9" }),
-          latestRelease: () => ({ version: "9.9.9" }) as never,
+          latestRelease: () => ({ version: "9.9.9", tarball: { size: 1, sha256: "a".repeat(64) } }) as never,
         },
         updateApply: { start: async () => ({ accepted: true, commit: async () => {}, abort: async () => {}, cancelled: new Promise<void>(() => {}) }) },
       });
@@ -1602,7 +1602,7 @@ async function startFixture(options: {
   const lockFile = path.join(dir, "console.lock");
   const server = createConsoleServer({
     ...(options.useDefaultPort ? {} : { port: 0 }),
-    version: "test",
+    version: options.release?.version ?? "test",
     agentRuntime: options.agentRuntime,
     dataDir: fleetDataDir,
     release: options.release,

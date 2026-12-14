@@ -41,10 +41,11 @@ describe("console update progress", () => {
   it("concludes a running update as lost the moment its worker is gone, instead of holding the curtain", () => {
     // Only ESRCH ends a worker: a running record whose worker pid is gone can never move again.
     const dir = makeDir();
-    writeConsoleUpdateProgress(dir, record({ workerPid: 4242 }));
+    const identity = { operationId: crypto.randomUUID(), generation: crypto.randomUUID(), serverId: crypto.randomUUID() };
+    writeConsoleUpdateProgress(dir, record({ ...identity, workerPid: 4242 }));
     const read = (alive: boolean) => readConsoleUpdateProgress(dir, { now: () => JUST_AFTER, isPidAlive: () => alive });
 
-    expect(read(true).state).toBe("running");
+    expect(read(true)).toMatchObject({ state: "running", ...identity });
     expect(read(false)).toMatchObject({ state: "failed", reason: "worker-lost" });
   });
 

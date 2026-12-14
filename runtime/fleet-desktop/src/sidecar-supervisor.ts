@@ -181,8 +181,9 @@ export class SidecarSupervisor {
    * 살아 있는 소유자는 아직 초기화·정리 중일 수 있으므로 lock이 없거나 pid가 끝났을 때만 시작한다.
    * 런타임 조달은 길어질 수 있어, 조달 뒤에도 slot을 다시 판정한다.
    */
-  async startOrAdopt(report?: LifecycleWaitReport): Promise<string> {
-    let runtime: SidecarRuntime | null = null;
+  async startOrAdopt(report?: LifecycleWaitReport, pinned?: SidecarRuntime, canLaunch: () => boolean = () => true): Promise<string> {
+    let runtime: SidecarRuntime | null = pinned ?? null;
+    if (pinned) this.serviceVersion = pinned.serviceVersion;
     for (let pass = 0; ; pass += 1) {
       const slot = await this.prepareSlot(runtime, report);
       if (slot.kind === "adopt") return slot.url;
@@ -190,6 +191,7 @@ export class SidecarSupervisor {
       if (pass + 1 >= SLOT_PASSES) throw new Error("console_lock_changed_before_start");
       runtime ??= await this.resolveRuntime();
     }
+    if (!canLaunch()) throw new Error("handoff_aborted");
     return this.launch(runtime, report);
   }
   private async prepareSlot(runtime: SidecarRuntime | null, report?: LifecycleWaitReport): Promise<SlotDecision> {
@@ -439,6 +441,32 @@ export class SidecarSupervisor {
     report?.wait("stop-ladder");
     await this.stop();
     return this.startOrAdopt(report);
+  }
+  /** The update must not adopt another generation, even one belonging to this Desktop. */
+  async proveUpdate(connection: ManagedBrowserConnection, version: string) {
+    const read = this.readLock();
+    if (read.kind !== "trusted" || !read.alive) throw new Error("target_changed");
+    const { lock } = read.stored;
+    if (!this.isOwned(lock) || lock.version !== version || connection.token !== lock.token || connection.ownerId !== this.options.ownerId
+      || connection.origin !== new URL(lock.endpoint).origin || !this.answersFor(await this.probe(lock), lock.pid)) throw new Error("target_changed");
+    return lock;
+  }
+  async stopForUpdate(connection: ManagedBrowserConnection, expected: LockPayload, permit: () => Promise<void>, quitting: () => boolean) {
+    const lock = await this.proveUpdate(connection, expected.version);
+    if (lock.pid !== expected.pid || lock.startedAt !== expected.startedAt || quitting()) throw new Error("target_changed");
+    await permit();
+    const read = this.readLock();
+    if (quitting() || read.kind !== "trusted" || !read.alive || !this.isOwned(read.stored.lock)
+      || read.stored.lock.token !== lock.token || read.stored.lock.pid !== lock.pid || read.stored.lock.startedAt !== lock.startedAt
+      || read.stored.lock.endpoint !== lock.endpoint || read.stored.lock.version !== lock.version) throw new Error("target_changed");
+    const own = this.isOwnLiveChild(lock.pid);
+    const capture = own ? null : startProvenStartCapture(lock.pid, Date.now(), this.options.env);
+    try {
+      await this.stopRequested({ pid: lock.pid, lock, stopRequest: () => this.probe(lock).then((probe) => probe?.stopRequest) }, capture?.provenStart ?? null);
+    } finally { capture?.abort(); }
+    if (!await this.waitUntil(() => !isPidAlive(lock.pid), KILL_CONFIRM_MS)) throw new Error("handoff_aborted");
+    const final = this.readLock();
+    if (quitting() || final.kind !== "absent" && (final.kind !== "trusted" || final.alive || final.stored.lock.token !== lock.token)) throw new Error("target_changed");
   }
   /** Quit. Never removes the lock: a lock left by an exited Console is reclaimed by the next Console that starts. */
   async stop(): Promise<void> {

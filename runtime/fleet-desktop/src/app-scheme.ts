@@ -390,10 +390,12 @@ const MAX_DOUBLE_DECODE_PASSES = 4;
 /**
  * 문서가 중계 경로(`/s/<connectionId>/api/v1/…`)로 보낼 수 없는 계약 경로 목록.
  * HTTP 중계와 이벤트 스트림 열기가 모두 같은 `validateRelayContractPath`/`parseRelayPath`를 지난다.
+ * `/api/v1/desktop/update-manager`는 신선한 로컬 관리 증명을 갖춘 메인 전용이다.
  * `/api/v1/join`은 메인이 직접 실행하는 붙기·다시 열기·서버 추가 전용이다(계약 7.1).
  */
 export const RELAY_BLOCKED_CONTRACT_PATHS: ReadonlySet<string> = new Set([
   "/api/v1/join",
+  "/api/v1/desktop/update-manager",
 ]);
 
 /**

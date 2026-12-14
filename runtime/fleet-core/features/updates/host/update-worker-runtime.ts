@@ -28,6 +28,7 @@ import {
   describeReplacedLockAuthor,
 } from "@fleet-console/protocol/lifecycle";
 
+export { classifyUpdateInstallation } from "./installation.js";
 export { CONSOLE_LIFECYCLE_CONTRACT_VERSION, CONSOLE_START_POLL_MS, CONSOLE_START_TIMEOUT_MS };
 
 /** The Console instance the update replaces: the lock it published, as that Console handed it to the worker. */

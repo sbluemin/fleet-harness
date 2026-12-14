@@ -1,21 +1,11 @@
 import type * as http from "node:http";
-import crypto from "node:crypto";
+import { isUpdateId, parseConsoleUpdateApplyBody, type ConsoleUpdateApplyError, type ConsoleUpdateOperation } from "@fleet-console/protocol/features/updates/shared/contract";
+import { createUpdateCoordinator, type UpdateCoordinator } from "./update-coordinator.js";
+import type { UpdateInstallation } from "./installation.js";
 import { ConsoleReleaseNotesUnavailableError, type ConsoleReleaseNotesService, type ReleaseNotesLocale } from "./release-notes/release-notes.js";
-import { IDLE_CONSOLE_UPDATE_PROGRESS, readConsoleUpdateProgress, type ConsoleUpdateProgressStatus } from "./update-progress.js";
 import type { ConsoleUpdateCheckService, ConsoleUpdateStatus } from "./update-check.js";
-import { hasDesktopGithubReleaseConsoleSource } from "@fleet-console/protocol/desktop";
-import { ConsoleUpdateApplyPreflightError, isManagedRuntimePackageRoot, type ConsoleUpdateApplyService, type ConsoleUpdateApplyStartResult } from "./update-apply.js";
-import type { ConsoleUpdateApplyAcceptedResponse, ConsoleUpdateApplyError, ConsoleUpdateApplyFailureResponse } from "../../../core/host/transport/console-contract-types.js";
+import { ConsoleUpdateApplyPreflightError, type ConsoleUpdateApplyService, type ConsoleUpdateApplyStartResult } from "./update-apply.js";
 
-type UpdateApplyBody = Record<string, unknown>;
-// The body may only acknowledge; where the update comes from and what it installs is never the caller's to name.
-const UPDATE_APPLY_FORBIDDEN_BODY_KEYS = new Set(["channel", "package", "packageName", "packageVersion", "packages", "tag", "targetVersion", "url", "version"]);
-const UPDATE_APPLY_START_ERRORS: ReadonlySet<ConsoleUpdateApplyError> = new Set<ConsoleUpdateApplyError>(["managed_runtime_update_requires_relaunch", "download_failed", "checksum_mismatch"]);
-/**
- * 셸에 넘긴 업데이트는 성공하면 이 프로세스째 사라지므로 끝났다는 소식이 오지 않는다. 오지 않은 채
- * 이만큼 지나면 셸이 재시작하지 않은 것으로 보고 다시 받는다 — 화면이 기다림을 거두는 시간과 같다.
- */
-const DELEGATED_UPDATE_HOLD_MS = 60_000;
 interface UpdatesRouteDeps {
   readonly releaseNotes: ConsoleReleaseNotesService;
   readonly updateCheck: ConsoleUpdateCheckService;
@@ -30,25 +20,28 @@ interface UpdatesRouteDeps {
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
   readonly readUrl: (req: http.IncomingMessage) => URL;
   readonly currentRuntime: () => { readonly lockHandle: { readonly payload: { readonly token: string; readonly startedAt: number } } | null; readonly activeEndpoint: string | null; readonly activeLockFile: string | null };
-  readonly publishDesktopUpdateRequest: (request: { readonly requestedVersion: string; readonly requestId: string }) => void;
-  readonly env?: NodeJS.ProcessEnv;
+  readonly serverId: () => string;
+  readonly installation: UpdateInstallation;
+  readonly live: (req: http.IncomingMessage) => boolean;
+  readonly invalidate: () => void;
   readonly now?: () => number;
   readonly stopAfterAcceptedUpdateApply: () => Promise<void>;
 }
 export function createUpdatesRoutes(deps: UpdatesRouteDeps) {
-  const { releaseNotes, updateCheck, updateApply, durablePaths, release, version, channel, isExactConsoleOrigin, isLoopbackListener, readJsonBody, writeJson, readUrl, currentRuntime, publishDesktopUpdateRequest, stopAfterAcceptedUpdateApply } = deps;
-  const env = deps.env ?? process.env;
-  const now = deps.now ?? Date.now;
-  // 한 Console에 업데이트는 한 번에 하나다. 두 탭이 함께 눌러도 Release 재확인을 기다리는 사이에
-  // 둘 다 통과하지 않도록, 요청은 첫 await 전에 자리를 잡는다.
-  let updateApplyInFlight = false;
-  let delegatedAt: number | null = null;
-  function updateApplyBusy(): boolean {
-    if (updateApplyInFlight) return true;
-    if (delegatedAt !== null && now() - delegatedAt <= DELEGATED_UPDATE_HOLD_MS) return true;
-    delegatedAt = null;
-    return false;
+  const { releaseNotes, updateCheck, updateApply, durablePaths, release, version, channel, isExactConsoleOrigin, isLoopbackListener, readJsonBody, writeJson, readUrl, currentRuntime, stopAfterAcceptedUpdateApply } = deps;
+  let coordinator: UpdateCoordinator | undefined;
+  function getCoordinator() {
+    return coordinator ??= createUpdateCoordinator({
+      dir: durablePaths.dir, version, channel, serverId: deps.serverId(), installation: deps.installation, invalidate: deps.invalidate,
+      latest: () => updateCheck.latestRelease?.() ?? null, unavailable: () => updateCheck.unavailable?.() ?? false,
+      failure: () => updateApply.getFailure?.() ?? null, now: deps.now,
+    });
   }
+  function dispose() { coordinator?.dispose(); coordinator = undefined; }
+  function updateStatus(req: http.IncomingMessage, status = updateCheck.getStatus()) {
+    return getCoordinator().policy(status, !isLoopbackListener(req));
+  }
+  const check = () => updateCheck.check ? updateCheck.check() : updateCheck.refresh({ force: true });
   async function handleObserverReleaseNotes(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (req.method !== "GET") {
       writeJson(res, 405, { error: "Method not allowed" });
@@ -68,208 +61,121 @@ export function createUpdatesRoutes(deps: UpdatesRouteDeps) {
     }
   }
 
-  /**
-   * 업데이트가 끝났는지 말해 줄 수 있는 것은 그 업데이트를 겪은 프로세스가 아니다 —
-   * 그 프로세스는 이미 죽었다. 답하는 쪽은 **다음 세대의 데몬**이고, 근거는 워커가
-   * 디스크에 남긴 기록이다. 그래서 이 라우트는 자기 메모리를 읽지 않는다.
-   */
-  function handleUpdateProgress(req: http.IncomingMessage, res: http.ServerResponse): void {
-    if (req.method !== "GET") {
-      writeJson(res, 405, { error: "Method not allowed" });
-      return;
-    }
-    let progress: ConsoleUpdateProgressStatus;
-    try {
-      progress = readConsoleUpdateProgress(durablePaths.dir);
-    } catch {
-      progress = IDLE_CONSOLE_UPDATE_PROGRESS;
-    }
-    writeJson(res, 200, updateApply.getFailure?.() ?? progress);
+  function handleUpdateProgress(req: http.IncomingMessage, res: http.ServerResponse) {
+    if (req.method !== "GET") return writeJson(res, 405, { error: "method_not_allowed" });
+    res.setHeader("Cache-Control", "no-store");
+    const params = readUrl(req).searchParams;
+    const operation = params.getAll("operationId");
+    const request = params.getAll("requestId");
+    if (operation.length + request.length > 1 || ![...operation, ...request].every(isUpdateId)) return writeJson(res, 400, { error: "invalid_request" });
+    const target = getCoordinator();
+    const progress = target.progress(operation[0], request[0]);
+    if (target.damaged()) return writeJson(res, 503, { error: "console_not_ready" });
+    writeJson(res, 200, progress);
   }
 
-  /**
-   * 사용자가 "지금 확인"을 눌렀다. 캐시 TTL을 기다리게 하지 않고 Release를 한 번 다시 묻는다.
-   * 결과가 달라지면 기존 변경 리스너가 관찰자들에게 알리고, 같으면 이 응답만이 답이다 —
-   * 그래서 응답에 상태를 그대로 싣는다.
-   */
-  async function handleUpdateCheck(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    if (req.method !== "POST") {
-      writeJson(res, 405, { error: "Method not allowed" });
-      return;
-    }
-    if (!isExactConsoleOrigin(req)) {
-      writeJson(res, 401, { error: "unauthorized" });
-      return;
-    }
-    // 조회 실패를 "최신"으로 답하면 안 된다 — 사용자는 방금 확인을 눌렀고, 답은 셋 중 하나다: 새 버전, 최신, 모름.
+  async function handleUpdateCheck(req: http.IncomingMessage, res: http.ServerResponse) {
+    if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
+    if (!isExactConsoleOrigin(req)) return writeJson(res, 401, { error: "unauthorized" });
     let status: ConsoleUpdateStatus;
-    try {
-      status = updateCheck.check ? await updateCheck.check() : await updateCheck.refresh({ force: true });
-    } catch {
-      writeJson(res, 503, { error: "registry_unreachable" });
-      return;
-    }
-    writeJson(res, 200, {
-      updateAvailable: status.updateAvailable,
-      ...(status.latestVersion ? { latestVersion: status.latestVersion } : {}),
-      ...(status.shellUpdateRequired ? { shellUpdateRequired: true } : {}),
-    });
+    try { status = await check(); }
+    catch { return writeJson(res, 503, { error: "registry_unreachable" }); }
+    writeJson(res, 200, updateStatus(req, status));
   }
 
-  async function handleUpdateApply(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    if (req.method !== "POST") {
-      writeJson(res, 405, { error: "Method not allowed" });
-      return;
-    }
-    if (!isExactConsoleOrigin(req)) {
-      writeJson(res, 401, { error: "unauthorized" });
-      return;
-    }
-    const body = await readJsonBody<UpdateApplyBody>(req);
-    if (body === null && requestHasBody(req)) {
-      writeJson(res, 400, { error: "invalid_update_apply_body" });
-      return;
-    }
-    if (body !== null && (!isPlainObject(body) || hasForbiddenUpdateApplyBodyKeys(body))) {
-      writeJson(res, 400, { error: "invalid_update_apply_body" });
-      return;
-    }
-    if (channel === "local") {
-      writeJson(res, 403, { error: "local_channel" });
-      return;
-    }
-    if (updateApplyBusy()) {
-      writeJson(res, 409, { error: "update_already_in_progress" });
-      return;
-    }
-    updateApplyInFlight = true;
-    let accepted = false;
+  async function handleUpdateApply(req: http.IncomingMessage, res: http.ServerResponse) {
+    if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
+    if (!isExactConsoleOrigin(req)) return writeJson(res, 401, { error: "unauthorized" });
+    const raw = await readJsonBody(req);
+    const body = parseConsoleUpdateApplyBody(raw === null && !requestHasBody(req) ? {} : raw);
+    if (!body) return writeJson(res, 400, { error: "invalid_update_apply_body" });
+    if (channel === "local") return writeJson(res, 403, { error: "local_channel" });
+    if (!isLoopbackListener(req) && !body.acknowledgeHostRestart) return writeJson(res, 409, { error: "host_restart_confirmation_required" });
+    const target = getCoordinator();
+    const reject = (error: ConsoleUpdateApplyError, operation?: ConsoleUpdateOperation, progress?: unknown) => {
+      const conflict = ["update_already_in_progress", "update_not_available", "target_changed", "shell_update_required", "manager_busy"].includes(error);
+      if (!res.destroyed && !res.headersSent) writeJson(res, conflict ? 409 : 503, { error, ...(operation ? { operation } : {}), ...(progress ? { progress } : {}) });
+    };
+    if (res.destroyed || !deps.live(req)) return;
+    const reservation = target.reserve(body);
+    if (reservation.error) return reject(reservation.error, reservation.operation);
+    const { operationId, serverId, generation, executor } = reservation.operation;
+    const fail = (reason: ConsoleUpdateApplyError) => reject(reason, target.fail(operationId, reason));
+    let closed = false;
+    const onClose = () => {
+      closed = true;
+      if (executor === "manager") target.fail(operationId, "handoff_aborted");
+    };
+    const live = () => !closed && !res.destroyed && deps.live(req) && coordinator === target;
+    res.once("close", onClose);
+    res.once("error", onClose);
     try {
-      accepted = await claimedUpdateApply(req, res, body);
-    } finally {
-      // 받아들여진 제자리 업데이트는 이 프로세스를 내린다. 그 밖의 모든 끝에서는 자리를 비운다.
-      if (!accepted) updateApplyInFlight = false;
-    }
-  }
-
-  /** 자리를 잡은 요청을 끝까지 처리한다. 이 Console을 내리는 업데이트를 시작했을 때만 true다. */
-  async function claimedUpdateApply(req: http.IncomingMessage, res: http.ServerResponse, body: UpdateApplyBody | null): Promise<boolean> {
-    const freshStatus = await updateCheck.refresh({ force: true });
-    if (!freshStatus.updateAvailable || !freshStatus.latestVersion) {
-      writeJson(res, 409, { error: "update_not_available" });
-      return false;
-    }
-    // 원격에서 누른 손은 이 기계 앞에 없다. 이 콘솔을 내리는 일은 그 자리에 앉아 있는
-    // 사람의 화면까지 함께 내리므로, 원격 리스너로 들어온 요청은 그 사실을 읽고 나서만
-    // 진행한다. 보안 관문이 아니라 고의성의 표식이다 — 관문은 이미 세션이 지켰다.
-    if (!isLoopbackListener(req) && (body === null || body.acknowledgeHostRestart !== true)) {
-      writeJson(res, 409, { error: "host_restart_confirmation_required" });
-      return false;
-    }
-    // 이 트리를 제자리에서 고칠 수 없는 설치 레이아웃이라면, 업데이트를 거절하는 대신
-    // 창을 들고 있는 셸에게 넘긴다. 거절은 사용자를 아무 데도 데려가지 않았다.
-    if (isManagedRuntimePackageRoot(release.packageRoot)) {
-      // 그러나 Release에서 받을 줄 모르는 옛 셸에게 넘기면 셸은 npm에서 다시 설치한다. 그 셸은
-      // 먼저 바뀌어야 한다 — 이 규칙은 한 번의 다리가 아니라 새 업데이터의 영구 규칙이다.
-      if (!hasDesktopGithubReleaseConsoleSource(env)) {
-        writeJson(res, 409, { error: "shell_update_required" });
-        return false;
+      let status: ConsoleUpdateStatus;
+      try { status = await check(); }
+      catch { return fail("registry_unreachable"); }
+      if (!live()) { target.fail(operationId, "handoff_aborted"); return; }
+      const releaseManifest = updateCheck.latestRelease?.() ?? null;
+      const error = target.verify(operationId, releaseManifest);
+      if (error || !releaseManifest || !status.updateAvailable || releaseManifest.version !== status.latestVersion) return fail(error ?? "update_not_available");
+      const { lockHandle, activeEndpoint, activeLockFile } = currentRuntime();
+      if (!lockHandle || !activeEndpoint || !activeLockFile) return fail("console_not_ready");
+      let prepared: ConsoleUpdateApplyStartResult | undefined;
+      let cancelled: Promise<void>;
+      if (executor === "manager") {
+        const delegation = target.delegate(operationId);
+        if (!delegation) return fail("manager_unavailable");
+        const refusal = await delegation.claimed;
+        if (refusal) return fail(refusal);
+        cancelled = delegation.cancelled;
+      } else {
+        try {
+          prepared = await updateApply.start({
+            identity: { operationId, serverId, generation }, currentEndpoint: activeEndpoint, currentLockToken: lockHandle.payload.token,
+            currentLockStartedAt: lockHandle.payload.startedAt, currentPackageRoot: release.packageRoot, currentPid: process.pid,
+            dataDir: durablePaths.dir, fromVersion: version, lockFile: activeLockFile, release: releaseManifest,
+          });
+          cancelled = prepared.cancelled;
+        } catch (cause) {
+          if (cause instanceof ConsoleUpdateApplyPreflightError) {
+            const { state, phase, startedAt, fromVersion, targetVersion, reason, failureStage, description } = cause.progress;
+            const progress = { state, phase, startedAt, fromVersion, targetVersion, reason, failureStage, description };
+            return reject("update_worker_unavailable", target.fail(operationId, progress.reason), progress);
+          }
+          const message = cause instanceof Error ? cause.message : "";
+          return fail(message === "download_failed" || message === "checksum_mismatch" || message === "managed_runtime_update_requires_relaunch" ? message : "update_worker_unavailable");
+        }
       }
-      // 요청표 하나가 셸의 재시작 한 번이다. 셸이 재시작하는 사이 다른 탭이 누르면 새 표 대신
-      // 이미 진행 중이라는 답을 받는다.
-      delegatedAt = now();
-      publishDesktopUpdateRequest({ requestedVersion: freshStatus.latestVersion, requestId: crypto.randomUUID() });
-      const delegated: ConsoleUpdateApplyAcceptedResponse = { status: "delegated" };
-      writeJson(res, 202, delegated);
-      return false;
-    }
-    const latestRelease = updateCheck.latestRelease?.() ?? null;
-    if (latestRelease === null || latestRelease.version !== freshStatus.latestVersion) {
-      writeJson(res, 409, { error: "update_not_available" });
-      return false;
-    }
-    const { lockHandle: handle, activeEndpoint, activeLockFile } = currentRuntime();
-    if (!handle || !activeEndpoint || !activeLockFile) {
-      writeJson(res, 503, { error: "console_not_ready" });
-      return false;
-    }
-    let prepared: ConsoleUpdateApplyStartResult;
-    try {
-      prepared = await updateApply.start({
-        currentEndpoint: activeEndpoint,
-        currentLockToken: handle.payload.token,
-        currentLockStartedAt: handle.payload.startedAt,
-        currentPackageRoot: release.packageRoot,
-        currentPid: process.pid,
-        dataDir: durablePaths.dir,
-        fromVersion: version,
-        lockFile: activeLockFile,
-        release: latestRelease,
+      // 최초 응답의 finish만 실행 허가가 된다. 합류한 응답이나 close는 허가가 아니다.
+      const delivered = await new Promise<boolean>((resolve) => {
+        const done = (ok: boolean) => {
+          res.off("finish", finish); res.off("close", abort); res.off("error", abort);
+          if (ok) { res.off("close", onClose); res.off("error", onClose); }
+          resolve(ok);
+        };
+        const finish = () => done(!closed && deps.live(req));
+        const abort = () => done(false);
+        if (!live() || target.damaged() || target.verify(operationId, updateCheck.latestRelease?.() ?? null)) return abort();
+        res.once("finish", finish); res.once("close", abort); res.once("error", abort);
+        void cancelled.then(abort);
+        try { writeJson(res, 202, { status: prepared ? "accepted" : "delegated", operation: target.find(operationId)?.operation }); }
+        catch { abort(); }
       });
-    } catch (error) {
-      if (error instanceof ConsoleUpdateApplyPreflightError) {
-        const failure: ConsoleUpdateApplyFailureResponse = { error: "update_worker_unavailable", progress: error.progress };
-        if (!res.destroyed) writeJson(res, 503, failure);
-        return false;
-      }
-      // 다운로드·검증 실패는 콘솔을 내리기 전에 난다. 콘솔은 그대로 서 있고 사용자는 이유를 읽는다.
-      const message = error instanceof Error ? error.message : "";
-      const updateError: ConsoleUpdateApplyError = UPDATE_APPLY_START_ERRORS.has(message as ConsoleUpdateApplyError)
-        ? (message as ConsoleUpdateApplyError)
-        : "update_worker_unavailable";
-      writeJson(res, 503, { error: updateError });
-      return false;
+      if (delivered && prepared) {
+        try { await prepared.commit(); void stopAfterAcceptedUpdateApply(); return; }
+        catch { /* 취소가 끝나야 다음 작업이 기록할 수 있다. */ }
+      } else if (delivered && target.commit(operationId)) return;
+      await prepared?.abort();
+      target.fail(operationId, prepared ? "handoff-aborted" : "handoff_aborted");
+      if (!res.headersSent && !closed && !res.destroyed) reject("target_changed");
+    } finally {
+      if (executor === "worker") target.workerSettled(operationId);
+      res.off("close", onClose); res.off("error", onClose);
     }
-    // 응답 쓰기 전 관측한다. finish 이전 단절이나 worker 취소는 commit 권한이 아니다.
-    const delivered = await new Promise<boolean>((resolve) => {
-      let settled = false;
-      const settle = (finished: boolean): void => {
-        if (settled) return;
-        settled = true;
-        res.off("finish", onFinish);
-        res.off("close", onClose);
-        res.off("error", onClose);
-        resolve(finished);
-      };
-      const onFinish = (): void => settle(true);
-      const onClose = (): void => settle(false);
-      res.once("finish", onFinish);
-      res.once("close", onClose);
-      res.once("error", onClose);
-      void prepared.cancelled.then(onClose);
-      if (res.destroyed) { settle(false); return; }
-      try {
-        const payload: ConsoleUpdateApplyAcceptedResponse = { status: "accepted" };
-        writeJson(res, 202, payload);
-      } catch {
-        settle(false);
-      }
-    });
-    if (!delivered) {
-      await prepared.abort();
-      return false;
-    }
-    try {
-      await prepared.commit();
-    } catch {
-      await prepared.abort();
-      return false;
-    }
-    // worker가 인계를 확인했다. 완료를 기다려 commit하는 것이 아니라 지금 self-stop을 요청한다.
-    void stopAfterAcceptedUpdateApply();
-    return true;
   }
-
-  return { handleObserverReleaseNotes, handleUpdateProgress, handleUpdateCheck, handleUpdateApply };
+  return { handleObserverReleaseNotes, handleUpdateProgress, handleUpdateCheck, handleUpdateApply, getCoordinator, updateStatus, dispose };
 }
 function requestHasBody(req: http.IncomingMessage): boolean {
   const contentLength = req.headers["content-length"];
   if (typeof contentLength === "string" && contentLength !== "0") return true;
   return req.headers["transfer-encoding"] !== undefined;
-}
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function hasForbiddenUpdateApplyBodyKeys(body: Record<string, unknown>): boolean {
-  return Object.keys(body).some((key) => UPDATE_APPLY_FORBIDDEN_BODY_KEYS.has(key));
 }

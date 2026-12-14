@@ -10,7 +10,8 @@ import { consoleReleaseTarballDir, createGlobalPackageUpdater, downloadVerifiedC
 import type { ConsoleTarballDownload, GlobalPackageManagerCommand } from "@fleet-console/updates";
 import { getFleetDataDir } from "@fleet-console/infra/data-dir";
 import { withHidden, withNodeSystemCa } from "@fleet-console/process";
-import { DESKTOP_RESOURCE_ROOT_MARKER, isDesktopResourceRootMarkerValid } from "@fleet-console/protocol/desktop";
+import type { UpdateIdentity } from "@fleet-console/protocol/features/updates/shared/contract";
+import { classifyUpdateInstallation } from "./installation.js";
 import {
   CONSOLE_LIFECYCLE_CONTRACT_VERSION, CONSOLE_SERVE_EXIT_LOCK_HELD,
   UPDATE_WORKER_HANDSHAKE_VERSION, UPDATE_WORKER_PREFLIGHT_MS, UPDATE_WORKER_COMMIT_MS,
@@ -25,7 +26,7 @@ import { prepareUpdateWorker, type PreparedUpdateWorker, type UpdateWorkerChild 
 export interface ConsoleUpdateApplyService {
   start(request: ConsoleUpdateApplyRequest): Promise<ConsoleUpdateApplyStartResult>;
   /** 디스크 기록 실패에도 살아 있는 host는 자신이 확정한 거절을 읽어 준다. */
-  getFailure?(): ConsoleUpdateApplyFailureProgress | null;
+  getFailure?(): (ConsoleUpdateApplyFailureProgress & Partial<UpdateIdentity>) | null;
 }
 
 export class ConsoleUpdateApplyPreflightError extends Error {
@@ -36,6 +37,7 @@ export class ConsoleUpdateApplyPreflightError extends Error {
 }
 
 export interface ConsoleUpdateApplyRequest {
+  readonly identity?: UpdateIdentity;
   readonly currentPid: number;
   readonly dataDir: string;
   readonly currentEndpoint: string;
@@ -81,6 +83,7 @@ export interface CreateConsoleUpdateApplyServiceDeps {
 }
 
 export interface ConsoleUpdateWorkerScriptConfig {
+  readonly identity?: UpdateIdentity;
   readonly runId: string;
   readonly currentEndpoint: string;
   readonly currentLockToken: string;
@@ -175,10 +178,11 @@ export function createConsoleUpdateApplyService(deps: CreateConsoleUpdateApplySe
   });
 
   let lastStartedAt = 0;
-  let lastFailure: ConsoleUpdateApplyFailureProgress | null = null;
+  let lastFailure: (ConsoleUpdateApplyFailureProgress & Partial<UpdateIdentity>) | null = null;
   let failedAt = 0;
   function recordFailure(request: ConsoleUpdateApplyRequest, startedAt: string, reason: ConsoleUpdateFailureReason | "unknown", failureStage: ConsoleUpdateFailureStage): ConsoleUpdateApplyPreflightError {
     lastFailure = {
+      ...request.identity,
       state: "failed", phase: "failed", startedAt, fromVersion: request.fromVersion,
       targetVersion: request.release.version, reason, failureStage,
       description: describeConsoleUpdateFailure(reason, { failureStage }),
@@ -193,10 +197,7 @@ export function createConsoleUpdateApplyService(deps: CreateConsoleUpdateApplySe
   }
 
   async function start(request: ConsoleUpdateApplyRequest): Promise<ConsoleUpdateApplyStartResult> {
-    // This is an installation-layout boundary, not Desktop provenance or a Console
-    // release channel. The managed runtime is updated only by Desktop's hardened
-    // entry-flow transaction until a recoverable same-window handoff exists.
-    if (isManagedRuntimePackageRoot(request.currentPackageRoot)) throw new Error("managed_runtime_update_requires_relaunch");
+    if (classifyUpdateInstallation(request.currentPackageRoot, null, env).protected) throw new Error("managed_runtime_update_requires_relaunch");
     lastFailure = null;
     lastStartedAt = Math.max(now(), lastStartedAt + 1);
     const startedAt = new Date(lastStartedAt).toISOString();
@@ -246,6 +247,7 @@ export function createConsoleUpdateApplyService(deps: CreateConsoleUpdateApplySe
     const lifecycleRuntimePath = path.join(tmpDir, `${WORKER_FILE_PREFIX}${stamp}${RUNTIME_FILE_SUFFIX}`);
     writeFile(lifecycleRuntimePath, runtime, { mode: TEMP_FILE_MODE });
     const script = emitConsoleUpdateWorkerScript({
+      ...(request.identity ? { identity: request.identity } : {}),
       runId,
       currentEndpoint: request.currentEndpoint,
       currentLockToken: request.currentLockToken,
@@ -276,6 +278,7 @@ export function createConsoleUpdateApplyService(deps: CreateConsoleUpdateApplySe
     return prepareUpdateWorker(child, runId, () => {
       // worker는 prepare를 받기 전에는 쓰지 않는다. host의 starting이 실패 결론을 덮지 않는다.
       writeConsoleUpdateProgress(request.dataDir, {
+        ...request.identity,
         phase: "starting", startedAt, updatedAt: startedAt, targetVersion,
         fromVersion: request.fromVersion, workerPid: child.pid,
       });
@@ -368,6 +371,7 @@ async function preflight() {
   lifecycle = await loadLifecycleRuntime();
   if (!lifecycle) throw updateFailure(reasons.runtimeMismatch, "lifecycle_runtime_mismatch");
   probeAbort.signal.throwIfAborted();
+  if (lifecycle.classifyUpdateInstallation(config.currentPackageRoot).protected) throw updateFailure(reasons.preflightFailed, "installation is protected");
   const manager = await detectPackageManager();
   probeAbort.signal.throwIfAborted();
   ensureGlobalInstallWritable(manager);
@@ -392,6 +396,7 @@ async function main() {
   if (!await lifecycle.waitForUpdatedConsoleStop(target)) throw updateFailure(reasons.handoffAborted, "the update host did not begin stopping");
   failureStage = null;
   await stopCurrentConsole();
+  if (lifecycle.classifyUpdateInstallation(config.currentPackageRoot).protected) throw updateFailure(reasons.installFailed, "installation changed");
   writeStatus("installing", { manager: manager.command });
   await installPackages(manager);
   writeStatus("starting-daemon");
@@ -424,10 +429,10 @@ main()
     // 다시 세워야 사용자가 무엇이 잘못됐는지 읽을 수 있다.
     if (consoleStopped && lifecycle) await recoverConsoleBestEffort();
     // 사용자가 읽을 기록을 남기지 못했을 때만 복구 뒤에 다시 쓴다. 복구된 Console은 새 업데이트를
-    // 받을 수 있으므로, 그 사이 다른 실행이 쓴 기록(startedAt이 다름)은 덮어쓰지 않는다.
+    // 받을 수 있으므로, 그 사이 다른 실행이 쓴 기록(작업 id가 다름)은 덮어쓰지 않는다.
     if (!progressRecorded) {
-      const current = readProgressStartedAt();
-      if (current === "missing" || current === config.startedAt) writeProgress("failed", failure);
+      const current = readProgressIdentity();
+      if (current === "missing" || current === (config.identity?.operationId ?? config.startedAt)) writeProgress("failed", failure);
       else log("left the progress record alone: it belongs to another update run");
     }
     process.exitCode = 1;
@@ -495,8 +500,10 @@ function writeStatus(phase, extra = {}) {
 
 /** 사용자가 읽을 progress 기록. 쓰지 못해도 던지지 않고, 썼는지만 돌려준다. */
 function writeProgress(phase, extra = {}) {
+  if (config.identity && readProgressIdentity() !== config.identity.operationId) return false;
   const record = {
     phase,
+    ...config.identity,
     startedAt: config.startedAt,
     updatedAt: new Date().toISOString(),
     targetVersion: config.targetVersion,
@@ -525,8 +532,8 @@ function writeStatusFile(phase, extra = {}) {
   fs.writeFileSync(config.statusFile, JSON.stringify({ phase, updatedAt: new Date().toISOString(), ...extra }, null, 2), { mode: 0o600 });
 }
 
-/** progress 기록이 어느 실행의 것인지(startedAt). 파일이 없으면 "missing", 읽지 못하면 null. */
-function readProgressStartedAt() {
+/** progress 기록이 어느 실행의 것인지. 파일이 없으면 "missing", 읽지 못하면 null. */
+function readProgressIdentity() {
   let raw;
   try {
     raw = fs.readFileSync(config.progressFile, "utf8");
@@ -535,6 +542,7 @@ function readProgressStartedAt() {
   }
   try {
     const record = JSON.parse(raw);
+    if (config.identity) return record?.serverId === config.identity.serverId && record?.generation === config.identity.generation ? record.operationId : null;
     return record && typeof record.startedAt === "string" ? record.startedAt : null;
   } catch {
     return null;
@@ -924,20 +932,6 @@ function readEndpointPort(endpoint: string): number | null {
     return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
   } catch {
     return null;
-  }
-}
-
-/**
- * 이 설치 트리를 이 프로세스가 제자리에서 갈아 끼워도 되는가. 셸의 강화된 진입-흐름
- * 트랜잭션이 만들어 소유하는 레이아웃이면 안 된다 — Desktop provenance나 릴리스 채널이
- * 아니라 **설치 레이아웃**의 경계다.
- */
-export function isManagedRuntimePackageRoot(packageRoot: string): boolean {
-  if (path.basename(packageRoot) !== "latest" || path.basename(path.dirname(packageRoot)) !== "console") return false;
-  try {
-    return isDesktopResourceRootMarkerValid(fs.readFileSync(path.join(packageRoot, DESKTOP_RESOURCE_ROOT_MARKER), "utf8"));
-  } catch {
-    return false;
   }
 }
 

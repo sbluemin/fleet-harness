@@ -67,22 +67,4 @@ describe("console update check", () => {
     // 일시적 장애가 이미 알려진 업데이트를 지우면 안 된다.
     expect(service.getStatus()).toEqual({ updateAvailable: true, latestVersion: "2.0.0" });
   });
-
-  it("requires a shell update for a managed runtime whose Desktop cannot install from Release", async () => {
-    const createService = (env: NodeJS.ProcessEnv) =>
-      createConsoleUpdateCheckService({
-        readRelease: () => ({ channel: "stable", version: "1.0.0", packageRoot: "/desktop/runtime/console" }),
-        fetchRelease: async () => releaseLookup("2.0.0"),
-        isManagedRuntime: () => true,
-        env,
-      });
-
-    const oldShell = createService({});
-    const newShell = createService({ FLEET_DESKTOP_CONSOLE_SOURCE: "github-release" });
-
-    // 옛 셸은 관리 런타임을 npm에서 다시 깔기 때문에, 제자리 설치 대신 셸 업데이트로 막아야 한다.
-    await expect(oldShell.check!()).resolves.toEqual({ updateAvailable: true, latestVersion: "2.0.0", shellUpdateRequired: true });
-    await expect(newShell.check!()).resolves.toEqual({ updateAvailable: true, latestVersion: "2.0.0" });
-    expect(newShell.latestRelease!()?.version).toBe("2.0.0");
-  });
 });

@@ -94,7 +94,7 @@ function makeDetails(overrides: Partial<BridgeManagedConsoleDetails> = {}): Brid
     removable: false,
     failure: null,
     unverified: false,
-    update: null,
+    maintenance: null,
     ...overrides,
   };
 }
@@ -573,10 +573,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       revision: 1,
       unmanage: "stop-first",
       actions: ["restart", "stop"],
-      update: {
-        node: { installed: "22.14.0", target: "22.16.0" },
-        console: { installed: "1.320.0", target: "1.325.0" },
-      },
+      maintenance: { kind: "node-only", installed: "22.14.0", target: "22.16.0" },
       permissions: {
         screenRecording: "denied",
         accessibility: "not-determined",
@@ -624,7 +621,6 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(popupDoc.querySelector("[data-testid='rtui-managed-path-tag']")?.textContent).toBe("WSL");
       expect(popupDoc.querySelector("[data-testid='rtui-managed-version']")?.textContent).toBe("v1.320.0");
       expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")?.textContent).toContain("v22.14.0 → v22.16.0");
-      expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")?.textContent).toContain("v1.320.0 → v1.325.0");
       // Running state disables unmanage with reason, and places logs button in footer.
       const unmanageBtn = popupDoc.querySelector("[data-testid='rtui-action-unmanage']") as HTMLButtonElement;
       expect(unmanageBtn.disabled).toBe(true);
@@ -681,7 +677,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(popupDoc.querySelector("[data-testid='rtui-inline-confirm']")).toBeNull();
       expect(popupDoc.querySelector("[data-testid='rtui-managed-details-dialog']")).not.toBeNull();
 
-      // Confirm Update -> calls shell.managedUpdate and clears update card via live push.
+      // Confirm Update -> calls shell.managedMaintenance and clears update card via live push.
       await act(async () => {
         (popupDoc.querySelector("[data-testid='rtui-action-update']") as HTMLButtonElement).click();
         await flushAsync();
@@ -690,7 +686,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
         (popupDoc.querySelector("[data-testid='rtui-confirm-ok']") as HTMLButtonElement).click();
         await flushAsync();
       });
-      expect(fake.calls.some((c) => c.action === "shell.managedUpdate")).toBe(true);
+      expect(fake.calls.some((c) => c.action === "shell.managedMaintenance" && (c.args as { kind: string }).kind === "node-only")).toBe(true);
       expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")).toBeNull();
 
       // Confirm Stop -> calls shell.managedRun(stop) and enables Stop managing (unmanage).
