@@ -13,3 +13,10 @@ For a remote Mac, prepare with `node runtime/fleet-desktop/scripts/prepare-remot
 Before scaling an isolated Desktop run, subtract open **and pending** tabs from both budgets in `DESKTOP_BROWSER_TAB_LIMITS` (`runtime/fleet-protocol/desktop/browser-chrome.ts`): 8 in the default space or 16 per Commodore space, 32 browser-wide. For remote viewing, both the ticket POST and the viewer WebSocket upgrade need an `Origin` exactly matching the Console listener’s HTTP(S) origin (scheme, host and port), not the page under test or a `ws:` URL. A ticket alone won't do (`isExactConsoleOrigin` in `runtime/fleet-core/core/host/bootstrap/server.ts`).
 
 Before a load test like [#3276](https://github.com/sbluemin/fleet-harness/pull/3276), start with two tabs. Keep one visible and park an idle human tab, not an agent tab that stays awake. Check that `document.hidden` becomes true and animation frames stop. Capture the parked tab, check for fresh pixels without a focus switch, then verify it sleeps again. Repeat with a live watch, closing the viewer before checking for sleep. Only then add more tabs.
+
+For engine comparisons, record how each tab was made active, inactive or fully hidden. Score each state separately from the raw results: did the wheel move the page, did the drop change the target, did captures show fresh frames on a changing page? Measure effective recording FPS from frames delivered over elapsed time, not the requested interval. Keep scenario execution, code inspection and untested cases separate from observed passes.
+
+In one engine comparison outside the product:
+
+- WebView2 ran all 25 scenarios, but capture stalled or timed out in both standalone C# and Tauri 2 with the controller's `IsVisible=false`. That was the fully hidden case, not minimization, switching Spaces or covering the window. Capture worked when the view stayed visible to the controller but sat behind another view in Z-order. Recording at a requested 60 ms interval yielded 14.61 fps versus a nominal 16.67 fps.
+- WKWebView failed wheel input and HTML5 drag on an **inactive** tab. The equivalent fully hidden case wasn't tested.
