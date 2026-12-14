@@ -881,7 +881,7 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
       act(() => { vi.advanceTimersByTime(10); });
 
       // 1b. Taskforce ⓘ overview sheet mounts in console-area-popup-root (z 92 > 89) above .taskforce-mobile-screen and retains padding.
-      const infoBtn = tfScreen!.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+      const infoBtn = tfScreen!.querySelector<HTMLButtonElement>('.mobile-bar-button[aria-haspopup="dialog"]');
       expect(infoBtn).not.toBeNull();
       act(() => { infoBtn!.click(); });
 

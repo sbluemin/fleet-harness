@@ -51,6 +51,7 @@ export function MobileTopBar() {
             </span>
           ) : null}
           <span className="mobile-portrait-name-text">{bar.title}</span>
+          {bar.portrait.unread ? <span className="mobile-conv-pill-dot" aria-hidden="true" /> : null}
         </span>
       </button>
     </div>
