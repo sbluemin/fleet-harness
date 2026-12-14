@@ -38,7 +38,7 @@ export function updateDetail(profile: Profile, t: ReturnType<typeof useT>): stri
   if (update.silentPastReturn) return `${t("chrome.target.silent")} ${t(op?.executor === "worker" || policy?.installation === "standalone" ? "chrome.target.workerRecovery" : "chrome.target.managerRecovery")}`;
   if (update.reconnecting) return t("chrome.target.wait");
   if (error || outcome === "failed" || outcome === "unconfirmed") {
-    const reason = progress?.reason ?? op?.reason ?? error ?? "unknown";
+    const reason = outcome === "unconfirmed" ? error ?? "result_unconfirmed" : progress?.reason ?? op?.reason ?? error ?? "unknown";
     if (mode === "legacy" && profile.store.connection.accessPath === "remote" && reason === "preflight-failed" && progress?.failureStage === "preflight") {
       return `${t("chrome.target.preflight")} ${t("chrome.target.legacyHelp")}`;
     }
@@ -72,7 +72,7 @@ export function useConsoleUpdateAction(store: ServerStore) {
   useEffect(() => {
     setChallenge(null);
     return () => { sequence.current++; };
-  }, [store, active, ready, access, contract, policy?.offerId, targetVersion, block]);
+  }, [store, active, ready, access, contract, policy?.offerId, targetVersion, block, update.outcome]);
   const armed = challenge !== null && challenge.contract === contract && challenge.offerId === (policy?.offerId ?? null)
     && challenge.targetVersion === targetVersion && !block && !update.watching && !update.error;
   const busy = update.preparing || update.checking || (update.watching && update.outcome !== "unconfirmed");
@@ -83,7 +83,11 @@ export function useConsoleUpdateAction(store: ServerStore) {
   const detail = armed ? [t("chrome.target.confirm"), policy?.installation === "desktop-wsl" && t("chrome.target.wslConfirm")].filter(Boolean).join(" ") : updateDetail(profile, t);
   const apply = async () => {
     if (disabled) return;
-    if (!canApply) return updates.refresh(true);
+    if (!canApply) {
+      sequence.current++;
+      setChallenge(null);
+      return updates.refresh(true);
+    }
     const current = ++sequence.current;
     setChallenge(null);
     const next = await updates.requestConsoleUpdate(armed ? challenge : undefined);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { applyServerObserverStatus } from "../../../core/client/src/integration/store.js";
+import { applyServerObserverStatus, getServerConsoleState } from "../../../core/client/src/integration/store.js";
 import { getServerUpdateStore } from "../client/update-progress-store.js";
 import type { ObserverStatus } from "../../../core/client/src/integration/types.js";
 
@@ -23,7 +23,7 @@ const op = { operationId: crypto.randomUUID(), serverId, generation: crypto.rand
   revision: 1, step: "claimed", executor: "manager", startedAt: new Date().toISOString(), stop: "not-requested" };
 const completed = { ...op, step: "completed", revision: 5, observedGeneration: crypto.randomUUID(), observedVersion: "1.1.0", stop: "confirmed" };
 
-function attach(source: "served" | "bundled", onRequest: (path: string, init?: RequestInit) => Response) {
+function attach(source: "served" | "bundled", onRequest: (path: string, init?: RequestInit) => Response | Promise<Response>) {
   vi.useFakeTimers();
   const reload = vi.fn();
   vi.stubGlobal("location", { reload });
@@ -77,6 +77,80 @@ describe("target-owned update recovery", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps an unconfirmed operation correlated until explicit checks establish a new executable offer", async () => {
+    const uncertain = { ...op, revision: 4, step: "unconfirmed", stop: "unknown", reason: "result_unconfirmed",
+      observedGeneration: crypto.randomUUID(), observedVersion: status.version };
+    let policy: NonNullable<ObserverStatus["updatePolicy"]> = { ...status.updatePolicy!, block: "manager_busy" };
+    const { updates, connection } = attach("bundled", path => {
+      if (path.endsWith("/contract")) return Response.json(contract);
+      if (path.endsWith("/status") || path.endsWith("/check")) return Response.json({ ...status, updatePolicy: policy });
+      if (path.endsWith("/apply")) return Response.json({ error: "host_restart_confirmation_required" }, { status: 409 });
+      return Response.json({ state: "idle", operation: uncertain });
+    });
+    // A tab which never initiated this operation must not acquire an active watch.
+    updates.hydrateUpdateProgress();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates.getSnapshot()).toMatchObject({ watching: false, outcome: "unconfirmed" });
+    updates.dismiss();
+    await updates.refresh(true);
+    expect(updates.getSnapshot().error).toBe("manager_busy");
+    expect(await updates.requestConsoleUpdate()).toBeNull();
+    policy = { ...status.updatePolicy!, offerId: crypto.randomUUID() };
+    await updates.refresh(true);
+    expect(connection.requests.some(r => r.path.endsWith(`?operationId=${op.operationId}`))).toBe(true);
+    updates.hydrateUpdateProgress();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates.getSnapshot()).toMatchObject({ watching: false, outcome: null, error: null });
+    expect(connection.requests.filter(r => r.path.endsWith("/apply"))).toHaveLength(0);
+    expect(await updates.requestConsoleUpdate()).toMatchObject({ offerId: policy.offerId, remoteAck: true });
+    const post = connection.requests.find(r => r.path.endsWith("/apply"));
+    expect(JSON.parse(String(post?.init?.body))).not.toHaveProperty("acknowledgeHostRestart");
+  });
+
+  it("releases a delegated watch only for a verified new generation and a separate user attempt", async () => {
+    let current = { ...op, step: "unconfirmed", revision: 3, observedGeneration: op.generation, observedVersion: status.version };
+    const next = { ...status, updatePolicy: { ...status.updatePolicy!, offerId: crypto.randomUUID() } };
+    const { updates, connection } = attach("bundled", path => {
+      if (path.endsWith("/apply")) return Response.json({ status: "delegated", operation: op }, { status: 202 });
+      if (path.endsWith("/contract")) return Response.json(contract);
+      if (path.endsWith("/status") || path.endsWith("/check")) return Response.json(next);
+      return Response.json({ state: "idle", operation: current });
+    });
+    await updates.requestConsoleUpdate();
+    await vi.advanceTimersByTimeAsync(0);
+    await updates.refresh(true);
+    expect(updates.getSnapshot().outcome).toBe("unconfirmed");
+    current = { ...current, revision: 4, observedGeneration: crypto.randomUUID() };
+    updates.hydrateUpdateProgress();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates.getSnapshot().outcome).toBe("unconfirmed");
+    await updates.refresh(true);
+    expect(updates.getSnapshot()).toMatchObject({ watching: false, outcome: null, targetVersion: null });
+    expect(connection.requests.filter(r => r.path.endsWith("/apply"))).toHaveLength(1);
+  });
+
+  it("allows a fresh legacy confirmation only after checking idle, discovery and release again", async () => {
+    const legacy = { ...contract, capabilities: [] };
+    const oldStatus = { ...status, updatePolicy: undefined };
+    const { updates, connection, server } = attach("bundled", path => {
+      if (path.endsWith("/contract")) return Response.json(legacy);
+      if (path.endsWith("/apply")) return Response.json({ status: "delegated" }, { status: 202 });
+      if (path.endsWith("/progress")) return Response.json({ state: "idle" });
+      return Response.json(oldStatus);
+    });
+    connection.contract.set(legacy);
+    applyServerObserverStatus(server, oldStatus);
+    await updates.requestConsoleUpdate((await updates.requestConsoleUpdate())!);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(updates.getSnapshot()).toMatchObject({ progress: { state: "idle" }, outcome: "unconfirmed" });
+    updates.dismiss();
+    await updates.refresh(true);
+    expect(connection.requests.map(r => r.path)).toEqual(expect.arrayContaining(["/api/v1/contract", "/api/v1/status", "/api/v1/updates/check"]));
+    expect(updates.getSnapshot()).toMatchObject({ watching: false, outcome: null });
+    expect(await updates.requestConsoleUpdate()).toMatchObject({ remoteAck: true, requestId: null });
+    expect(connection.requests.filter(r => r.path.endsWith("/apply"))).toHaveLength(1);
+  });
+
   it("joins a concurrent operation without accepting another boot's report, a wrong version or a different operation", async () => {
     let result = { ...completed, observedGeneration: op.generation };
     const { updates, reload } = attach("bundled", path => {
@@ -87,7 +161,7 @@ describe("target-owned update recovery", () => {
     });
     await updates.requestConsoleUpdate();
     await vi.advanceTimersByTimeAsync(0);
-    expect(updates.getSnapshot()).toMatchObject({ watching: true, error: "invalid_update_response" });
+    expect(updates.getSnapshot()).toMatchObject({ watching: true, outcome: "unconfirmed", error: "invalid_update_response" });
     result = completed;
     updates.hydrateUpdateProgress();
     await vi.advanceTimersByTimeAsync(0);
@@ -115,8 +189,11 @@ describe("target-owned update recovery", () => {
   });
 
   it("never downgrades damaged discovery or policy to legacy and stops watching when the target changes", async () => {
-    const { updates, connection, server } = attach("served", path => path.endsWith("/apply")
-      ? Response.json({ status: "delegated", operation: op }, { status: 202 }) : Response.json({ state: "running", operation: op }));
+    const { updates, connection, server } = attach("served", path => {
+      if (path.endsWith("/apply")) return Response.json({ status: "delegated", operation: op }, { status: 202 });
+      if (path.endsWith("/status")) return Response.json({ ...status, version: "1.1.0" });
+      return Response.json({ state: "idle" });
+    });
     connection.contract.set(null);
     expect(await updates.requestConsoleUpdate()).toBeNull();
     connection.contract.set(contract);
@@ -127,7 +204,32 @@ describe("target-owned update recovery", () => {
     await updates.requestConsoleUpdate();
     connection.contract.set({ ...contract, server: { id: crypto.randomUUID(), version: "1.1.0" } });
     await vi.advanceTimersByTimeAsync(0);
-    expect(updates.getSnapshot()).toMatchObject({ watching: false, error: "target_changed" });
+    expect(updates.getSnapshot()).toMatchObject({ watching: false, error: null, targetVersion: null });
+  });
+
+  it("drops the previous failure and late progress when a connection is reassigned, but not on same-id restart", async () => {
+    let delayed: ((response: Response) => void) | undefined;
+    let count = 0;
+    const failure = { state: "failed", operation: { ...op, step: "failed", reason: "install_failed" } };
+    const { updates, connection, server } = attach("bundled", path => {
+      if (path.endsWith("/status")) return Response.json({ ...status, name: "Replacement", version: "2.0.0", updateAvailable: false });
+      if (++count === 1) return Response.json(failure);
+      if (count === 2) return new Promise<Response>(resolve => { delayed = resolve; });
+      return Response.json({ state: "idle" });
+    });
+    updates.hydrateUpdateProgress();
+    await vi.advanceTimersByTimeAsync(0);
+    connection.contract.set({ ...contract });
+    expect(updates.getSnapshot().outcome).toBe("failed");
+    updates.hydrateUpdateProgress();
+    const replacement = { ...contract, server: { id: crypto.randomUUID(), version: "2.0.0" } };
+    connection.contract.set(replacement);
+    expect(updates.getSnapshot()).toMatchObject({ progress: null, targetVersion: null, outcome: null });
+    await vi.advanceTimersByTimeAsync(0);
+    delayed!(Response.json(failure));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates.getSnapshot()).toMatchObject({ watching: false, progress: null, outcome: null, error: null });
+    expect(getServerConsoleState(server)).toMatchObject({ updateServerId: replacement.server.id, version: "2.0.0", updateAvailable: false });
   });
 
   it("does not reload a bundled screen on an external Console update even without an app update slot", () => {

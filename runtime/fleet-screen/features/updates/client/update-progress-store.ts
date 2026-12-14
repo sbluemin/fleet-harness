@@ -53,6 +53,12 @@ export interface UpdateChallenge {
   remoteAck: boolean;
 }
 
+function fromOperation(server: ServerStore, operation: ConsoleUpdateOperation, previous?: Watch | null): Watch {
+  const { serverId, fromVersion, targetVersion, startedAt } = operation;
+  return { connectionId: server.id, serverId, fromVersion, targetVersion, startedAt, operation,
+    legacy: false, requestId: previous?.requestId ?? null, since: previous?.since ?? Date.now() };
+}
+
 function matches(watch: Watch, op: ConsoleUpdateOperation): boolean {
   const previous = watch.operation;
   return watch.serverId === op.serverId && watch.fromVersion === op.fromVersion && watch.targetVersion === op.targetVersion
@@ -90,7 +96,11 @@ function createServerUpdateStore(server: ServerStore) {
   let disposed = false;
   let started = false;
   let posting = false;
+  let needsStatus = false;
   const connection = server.connection;
+  // 결과는 watch가 끝난 뒤에도 남으므로 연결 id와 별도로 대상을 기억한다.
+  let displayServerId = connection.contract.get()?.server.id;
+  let pendingHydration = false;
   if (watch) {
     deferConsoleReload(server, true);
     state = { ...state, watching: true, targetVersion: watch.targetVersion };
@@ -108,7 +118,9 @@ function createServerUpdateStore(server: ServerStore) {
     try { if (id) server.sessionStorage.set(watchKey(id), next ? JSON.stringify(next) : null); } catch { /* 이 탭에서 계속 지켜본다. */ }
   }
   function resultKey(progress: Progress | null) {
-    return `${connection.contract.get()?.server.id}:${progress?.operation?.operationId ?? progress?.startedAt}`;
+    const identity = progress?.operation?.operationId ?? progress?.startedAt;
+    // 미확인을 확인해도 같은 작업의 뒤늦은 실패를 읽은 것으로 만들지 않는다.
+    return `${displayServerId}:${identity}${progress?.operation?.step === "unconfirmed" ? ":unconfirmed" : ""}`;
   }
   function seen(progress: Progress | null, write = false) {
     if (!progress?.operation && !progress?.startedAt) return false;
@@ -119,6 +131,7 @@ function createServerUpdateStore(server: ServerStore) {
   }
   function finish(patch: Partial<UpdateProgressSnapshot>) {
     epoch++;
+    posting = false;
     clearTimeout(timer);
     clearTimeout(silence);
     silence = undefined;
@@ -127,7 +140,9 @@ function createServerUpdateStore(server: ServerStore) {
   }
   function mismatch() { finish({ error: "target_changed", outcome: "unconfirmed" }); }
   function uncertain(error = "result_unconfirmed", progress = state.progress) {
-    publish({ preparing: false, watching: !!watch, progress, error, outcome: "unconfirmed", targetVersion: watch?.targetVersion ?? state.targetVersion });
+    // 미확인은 실행 중이라는 뜻이 아니다. 뒤늦은 결과를 조회할 식별자는 유지한다.
+    publish({ preparing: false, watching: !!watch && progress?.state === "running", progress, error, outcome: "unconfirmed",
+      targetVersion: progress?.operation?.targetVersion ?? watch?.targetVersion ?? state.targetVersion });
   }
   function noteSilence() {
     if (!watch) return;
@@ -139,7 +154,44 @@ function createServerUpdateStore(server: ServerStore) {
     if (!disposed && watch && server.isOpen()) timer = setTimeout(hydrateUpdateProgress, POLL_MS);
   }
 
-  async function poll(seq: number, signal: AbortSignal) {
+  /** 다시 확인은 조회만 한다. 기존 결과와 새 후보를 교차 확인하기 전에는 새 시도를 열지 않는다. */
+  async function recheckIdle(seq: number, signal: AbortSignal, expected: Watch, progress: Progress) {
+    const fresh = await readCurrentContract(server, signal);
+    if (disposed || seq !== epoch || !server.isOpen()) return;
+    const mode = updateContract(fresh);
+    if (!fresh || !mode || (!expected.legacy && mode !== "current")) return uncertain("invalid_update_response", progress);
+    if (fresh.server.id !== expected.serverId || connection.contract.get()?.server.id !== expected.serverId) return mismatch();
+    const check = await checkConsoleUpdate(server, signal);
+    if (disposed || seq !== epoch || !server.isOpen()) return;
+    const status = await fetchObserverStatus(null, signal, server);
+    if (disposed || seq !== epoch || !server.isOpen()) return;
+    const current = connection.contract.get();
+    if (current?.server.id !== expected.serverId) return mismatch();
+    if (fresh.server.version !== status.version || current.server.version !== status.version || updateContract(current) !== mode) {
+      return uncertain("version_mismatch", progress);
+    }
+    applyServerObserverStatus(server, status);
+    const policy = status.updatePolicy;
+    const op = progress.operation;
+    if (mode === "current") {
+      if (!policy || !check.updatePolicy) return uncertain("invalid_update_response", progress);
+      if (policy.operationId || check.updatePolicy.operationId) return uncertain("update_already_in_progress", progress);
+      const block = policy.block ?? check.updatePolicy.block;
+      if (block) return uncertain(block, progress);
+      if (!policy.offerId || policy.offerId !== check.updatePolicy.offerId) return uncertain("target_changed", progress);
+      if (op && (!op.observedGeneration || op.observedGeneration === op.generation || op.observedVersion !== status.version)) {
+        return uncertain("result_unconfirmed", progress);
+      }
+    }
+    if (status.channel === "local" || status.shellUpdateRequired || check.shellUpdateRequired || !check.updateAvailable
+      || !status.updateAvailable || !isUpdateVersion(status.latestVersion) || check.latestVersion !== status.latestVersion) {
+      return uncertain("result_unconfirmed", progress);
+    }
+    seen(progress, true);
+    finish({ targetVersion: null });
+  }
+
+  async function poll(seq: number, signal: AbortSignal, recheck = false) {
     const contract = connection.contract.get();
     const mode = updateContract(contract);
     if (!contract || !mode) {
@@ -148,7 +200,8 @@ function createServerUpdateStore(server: ServerStore) {
     }
     const serverId = contract.server.id;
     if (watch && watch.serverId !== serverId) return mismatch();
-    const expected = watch;
+    const prior = state.outcome === "unconfirmed" ? state.progress?.operation : null;
+    const expected = watch ?? (prior ? fromOperation(server, prior) : null);
     const operationId = expected?.operation?.operationId;
     const query = operationId ? `?operationId=${operationId}` : expected?.requestId ? `?requestId=${expected.requestId}` : "";
     const response = await server.request(`/api/v1/updates/progress${query}`, { cache: "no-store", signal });
@@ -172,18 +225,26 @@ function createServerUpdateStore(server: ServerStore) {
     if (op && (op.serverId !== serverId || expected && !matches(expected, op))) return mismatch();
     if (op && expected?.operation && (op.revision < expected.operation.revision
       || op.revision === expected.operation.revision && op.step !== expected.operation.step)) return schedule();
-    if (!expected && progress.state !== "running" && op?.step !== "unconfirmed") {
-      if (progress.state === "failed" && !seen(progress) && resultKey(state.progress) !== resultKey(progress)) {
+    if (!expected && progress.state !== "running") {
+      if (op?.step === "unconfirmed" && !seen(progress)) {
+        // 옛 원장을 처음 본 탭은 실행 중인 작업이나 reload 보류를 만들지 않는다.
+        uncertain(op.reason, progress);
+      } else if (progress.state === "failed" && !seen(progress) && resultKey(state.progress) !== resultKey(progress)) {
         finish({ outcome: "failed", progress, targetVersion: progress.targetVersion ?? op?.targetVersion ?? null });
       }
       return;
     }
-    if (op || !expected && progress.state === "running") {
-      const fromVersion = op?.fromVersion ?? progress.fromVersion;
-      const targetVersion = op?.targetVersion ?? progress.targetVersion;
+    if (expected && progress.state === "idle" && (!legacy || contract.server.version !== expected.targetVersion)) {
+      if (watch && op) bind(fromOperation(server, op, watch));
+      if (recheck) return recheckIdle(seq, signal, expected, progress);
+      return uncertain(op?.reason ?? state.error ?? "result_unconfirmed", progress);
+    }
+    if (op) bind(fromOperation(server, op, expected));
+    else if (!expected && progress.state === "running") {
+      const { fromVersion, targetVersion } = progress;
       if (!fromVersion || !targetVersion) return uncertain("invalid_update_response");
-      bind({ connectionId: server.id, serverId, legacy, requestId: expected?.requestId ?? null, fromVersion, targetVersion,
-        operation: op ?? null, since: expected?.since ?? Date.now(), startedAt: progress.startedAt ?? null });
+      bind({ connectionId: server.id, serverId, legacy, requestId: null, fromVersion, targetVersion,
+        operation: null, since: Date.now(), startedAt: progress.startedAt ?? null });
     }
     if (!watch) return;
     if (legacy && progress.state !== "idle") {
@@ -196,15 +257,6 @@ function createServerUpdateStore(server: ServerStore) {
       return schedule();
     }
     if (progress.state === "failed") return finish({ outcome: "failed", progress });
-    if (progress.state === "idle" && !legacy) {
-      // 응답이 유실된 직후에는 예약도 늦을 수 있다. 다음 무효화에서도 같은 요청을 조회한다.
-      return uncertain(op?.reason ?? state.error ?? "result_unconfirmed", progress);
-    }
-    // 구 위임은 결과를 증명할 수 없다. 실제 버전이 바뀔 때만 새 계약을 한 번 읽는다.
-    if (legacy && progress.state === "idle" && contract.server.version !== watch.targetVersion) {
-      uncertain();
-      return;
-    }
     const [fresh, status] = await Promise.all([readCurrentContract(server, signal), fetchObserverStatus(null, signal, server)]);
     if (disposed || seq !== epoch || !watch || !server.isOpen()) return;
     if (!fresh || !updateContract(fresh)) return uncertain("invalid_update_response");
@@ -219,7 +271,8 @@ function createServerUpdateStore(server: ServerStore) {
   }
 
   function hydrateUpdateProgress() {
-    if (disposed || posting || state.checking || !isServerBootAuthorized(server)) return;
+    if (disposed || posting || !isServerBootAuthorized(server)) return;
+    if (state.checking) { pendingHydration = true; return; }
     if (!started && !watch) {
       const saved = restore(server);
       if (saved) {
@@ -242,18 +295,23 @@ function createServerUpdateStore(server: ServerStore) {
 
   async function refresh(force: boolean) {
     if (disposed || !server.isOpen() || posting || state.checking) return;
-    if (watch) {
-      if (state.outcome !== "unconfirmed" || state.progress?.state !== "idle" || state.progress.operation) return hydrateUpdateProgress();
-      // 명시적 재확인에서만 미일치·만료된 조회를 내려놓는다. 새 적용은 별도 사용자 동작이다.
-      finish({ outcome: "unconfirmed" });
-    }
+    const recheck = state.outcome === "unconfirmed" && !!(watch || state.progress?.operation);
+    if ((watch || recheck) && (!force || !recheck || server.isReadOnly())) return hydrateUpdateProgress();
     const contract = connection.contract.get();
     if (!contract || !updateContract(contract)) return publish({ error: "invalid_update_response" });
     if (force && server.isReadOnly()) return publish({ error: "monitoring_read_only" });
+    started = true;
     const seq = ++epoch;
-    seen(state.progress, true);
-    publish({ ...IDLE, checking: true });
+    if (!recheck) seen(state.progress, true);
+    publish(recheck ? { checking: true } : { ...IDLE, checking: true });
     try {
+      if (recheck) {
+        const abort = new AbortController();
+        const timeout = setTimeout(() => abort.abort(), 15_000);
+        try { await poll(seq, abort.signal, true); }
+        finally { clearTimeout(timeout); }
+        return;
+      }
       if (force) {
         const check = await checkConsoleUpdate(server);
         if (disposed || seq !== epoch) return;
@@ -266,15 +324,20 @@ function createServerUpdateStore(server: ServerStore) {
         if (connection.contract.get()?.server.id !== contract.server.id) return mismatch();
         applyServerObserverStatus(server, status);
       }
-      publish({ checking: false });
-      if (getServerConsoleState(server).updatePolicy?.operationId) hydrateUpdateProgress();
+      if (getServerConsoleState(server).updatePolicy?.operationId) pendingHydration = true;
     } catch (error) {
-      if (seq === epoch) publish({ checking: false, error: errorCode(error) });
+      if (seq === epoch) publish({ error: errorCode(error) });
+    } finally {
+      if (!disposed && seq === epoch) publish({ checking: false });
+      if (!state.checking && pendingHydration) {
+        pendingHydration = false;
+        hydrateUpdateProgress();
+      }
     }
   }
 
   async function requestConsoleUpdate(confirmation?: UpdateChallenge): Promise<UpdateChallenge | null> {
-    if (disposed || posting || watch || state.checking || !server.isOpen()) return null;
+    if (disposed || posting || watch || state.checking || state.outcome === "unconfirmed" || !server.isOpen()) return null;
     const { version, latestVersion, updateAvailable, updatePolicy, updateServerId, channel, shellUpdateRequired } = getServerConsoleState(server);
     const contract = connection.contract.get();
     const mode = updateContract(contract);
@@ -342,25 +405,43 @@ function createServerUpdateStore(server: ServerStore) {
         else if (isConnectionStoppedError(error)) uncertain(connection.status.get() === "unauthorized" ? "unauthorized" : "offline");
         else follow(null, "network_error"); // POST가 도착했을 수 있다. 재전송 대신 요청 ID로만 회수한다.
       }
-    } finally { posting = false; }
+    } finally { if (seq === epoch) posting = false; }
     return null;
   }
 
+  function resume() {
+    if (needsStatus && server.isOpen()) {
+      needsStatus = false;
+      pendingHydration = true;
+      void refresh(false);
+    } else hydrateUpdateProgress();
+  }
   const unsubscribe = server.subscribeStatus((status) => {
     if (!started && !watch) return;
-    if (status === "open") hydrateUpdateProgress();
+    if (status === "open") resume();
     else { clearTimeout(timer); noteSilence(); }
   });
   const changed = connection.contract.subscribe(() => {
-    if (watch && connection.contract.get() && connection.contract.get()?.server.id !== watch.serverId) mismatch();
-    else if (watch && server.isOpen()) hydrateUpdateProgress();
+    const id = connection.contract.get()?.server.id;
+    if (!id || disposed) return;
+    const previous = displayServerId;
+    displayServerId = id;
+    if (previous && previous !== id) {
+      // 같은 연결 슬롯에 새 Console이 들어왔다. 이전 요청과 동의, 표시·감시를 함께 무효화한다.
+      pendingHydration = false;
+      finish({ targetVersion: null });
+      setServerConsoleState(server, { version: "", channel: "unknown", updateAvailable: false,
+        latestVersion: null, updatePolicy: null, shellUpdateRequired: false, updateServerId: null });
+      needsStatus = true;
+      if (started && server.isOpen()) resume();
+    } else if ((watch || state.outcome === "unconfirmed") && server.isOpen()) hydrateUpdateProgress();
   });
   return {
     getSnapshot: () => state,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     requestConsoleUpdate, hydrateUpdateProgress, refresh,
     dismiss() {
-      if (watch) publish({ minimized: true });
+      if (watch || state.outcome === "unconfirmed") publish({ minimized: true });
       else if (!state.checking) { seen(state.progress, true); publish(IDLE); }
     },
     dispose() { disposed = true; epoch++; clearTimeout(timer); clearTimeout(silence); unsubscribe(); changed(); listeners.clear(); },

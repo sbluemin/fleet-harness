@@ -25,7 +25,7 @@ export function useConsoleProfile(store: ServerStore) {
   const mode = updateContract(contract);
   const current = !!contract && state.updateServerId === contract.server.id;
   const policy = current && mode === "current" ? state.updatePolicy : null;
-  const version = (current && state.version) || local?.version || contract?.server.version;
+  const version = (current && state.version) || contract?.server.version || local?.version;
   const owner = local?.unverified ? t("chrome.consoles.management.unknown")
     : local?.management === "this-desktop" ? t("chrome.consoles.management.thisDesktop")
     : local?.management === "other-desktop" ? t("chrome.consoles.management.otherDesktop")

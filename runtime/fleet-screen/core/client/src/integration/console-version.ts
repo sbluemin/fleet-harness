@@ -5,7 +5,7 @@ import { getActiveServer } from "../runtime/server-bucket.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
-export const SERVED_VERSION_RETAIN_KEY = "core:served-version";
+const SERVED_VERSION_RETAIN_KEY = "core:served-version";
 
 /** 손상·미확인은 구 계약이 아니다. */
 export function updateContract(info: ApiContractInfo | null): "current" | "legacy" | null {

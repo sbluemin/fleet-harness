@@ -590,15 +590,17 @@ function UnifiedMachineChip({ row, store, expanded, onOpen }: {
   const t = useT();
   const tone = unifiedMachineTone(row.consoleId);
   const update = useUpdateProgress(store);
-  const machine = [row.machineLabel, store.connection.accessPath === "wsl" && t("chrome.consoles.wslTag"),
-    update.error ? t("chrome.target.unknown") : update.watching && t("chrome.system.update.updating")].filter(Boolean).join(" · ");
+  const attention = update.outcome === "failed" || update.outcome === "unconfirmed" || !!update.error;
+  const updateLabel = attention ? t(update.outcome === "failed" ? "chrome.update.outcomeFailedTitle" : "chrome.target.unknown")
+    : update.watching && t("chrome.system.update.updating");
+  const machine = [row.machineLabel, store.connection.accessPath === "wsl" && t("chrome.consoles.wslTag"), updateLabel].filter(Boolean).join(" · ");
   const label = t("sidebar.unified.machineManage", { machine });
   return <button type="button" className="unified-machine-chip"
     style={{ "--mc": `var(--id-${tone})` } as CSSProperties}
     aria-label={label}
     title={label}
     aria-haspopup="dialog"
-    data-update={update.error ? "attention" : update.watching ? "running" : undefined}
+    data-update={attention ? "attention" : update.watching ? "running" : undefined}
     // 카드가 열린 동안 칩을 펼친 채로 두어 어느 칩에서 나온 카드인지 보인다.
     aria-expanded={expanded}
     onPointerDown={(event) => event.stopPropagation()}

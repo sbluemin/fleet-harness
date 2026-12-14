@@ -29,7 +29,8 @@ export function ConsoleUpdateNotice({ suppressed, onEscape }: { suppressed: bool
   const visible = (token: string) => !dismissed.includes(token) && device.get(token) !== "dismissed";
   const consoleKey = `console:${store?.id}:${candidate}`;
   const appKey = `desktop:${app}`;
-  const showConsole = !!store && !update.watching && (update.error || update.outcome === "failed" || state.updateAvailable && visible(consoleKey));
+  const showConsole = !!store && !update.watching && !update.minimized
+    && (update.error || update.outcome === "failed" || state.updateAvailable && visible(consoleKey));
   const showDesktop = shellUpdate.stage !== "idle" && visible(appKey);
   if (suppressed || (!showConsole && !showDesktop)) return null;
   const dismiss = (key: string) => {

@@ -79,8 +79,8 @@ export async function fetchReleaseNotes(options: ReleaseNotesFetchOptions = {}, 
 }
 
 /** 캐시를 건너뛰고 Release를 지금 다시 묻는다. 응답이 곧 최신 상태다. */
-export async function checkConsoleUpdate(target: ServerStore): Promise<ConsoleUpdateStatus> {
-  const response = await target.request("/api/v1/updates/check", { method: "POST" });
+export async function checkConsoleUpdate(target: ServerStore, signal?: AbortSignal): Promise<ConsoleUpdateStatus> {
+  const response = await target.request("/api/v1/updates/check", { method: "POST", signal });
   await assertOk(response);
   const payload = await response.json() as Partial<ConsoleUpdateStatus>;
   if (typeof payload?.updateAvailable !== "boolean") throw new ApiError(response.status, "invalid_update_response");
