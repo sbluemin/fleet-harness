@@ -1751,7 +1751,7 @@ function ObjectiveDetailBody({
           </section>
         </div>
       </div>
-      <CommandBoardConversationDrawer objective={objective} language={language} onDispatch={onDispatch} />
+      <CommandBoardConversationDrawer objective={objective} language={language} onDispatch={onDispatch} boundaryRef={sheetRootRef} />
       </div>
     </div>
   );
