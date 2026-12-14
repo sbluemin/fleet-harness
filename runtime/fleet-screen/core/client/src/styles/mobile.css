@@ -128,8 +128,10 @@
 }
 @media (orientation: landscape) and (max-height: 520px) {
   :root[data-view-mode="mobile"] {
-    --m-fade-top-portrait-h: calc(var(--m-safe-top, 0px) + 72px);
-    --m-fade-top-portrait: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 54%, transparent) calc(var(--m-safe-top, 0px) + 26px), color-mix(in srgb, var(--m-bg) 20%, transparent) calc(var(--m-safe-top, 0px) + 52px), transparent calc(var(--m-safe-top, 0px) + 72px));
+    --m-fade-top-portrait-h: calc(var(--m-safe-top, 0px) + 104px);
+    --m-fade-top-portrait: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 54%, transparent) calc(var(--m-safe-top, 0px) + 38px), color-mix(in srgb, var(--m-bg) 20%, transparent) calc(var(--m-safe-top, 0px) + 74px), transparent calc(var(--m-safe-top, 0px) + 104px));
+    --m-fade-top-portrait-compact-h: calc(var(--m-safe-top, 0px) + 72px);
+    --m-fade-top-portrait-compact: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 54%, transparent) calc(var(--m-safe-top, 0px) + 26px), color-mix(in srgb, var(--m-bg) 20%, transparent) calc(var(--m-safe-top, 0px) + 52px), transparent calc(var(--m-safe-top, 0px) + 72px));
   }
 }
 .m-edge-top { background: var(--m-fade-down, var(--m-bg)); }
@@ -1199,6 +1201,9 @@
 .mobile-frame-head { position: absolute; top: 0; right: 0; left: 0; z-index: 2; display: flex; flex-direction: column; min-width: 0; padding-top: var(--m-safe-top, 0px); pointer-events: none; background: transparent; }
 .mobile-frame-head::before { content: ""; position: absolute; top: 0; right: 0; left: 0; z-index: -1; height: calc(var(--m-safe-top, 0px) + 84px); pointer-events: none; background: var(--m-fade-top); }
 .mobile-frame-head:not([data-bar-surface="glass"]):has(> .mobile-top-bar.is-portrait)::before { height: var(--m-fade-top-portrait-h); background: var(--m-fade-top-portrait); }
+@media (orientation: landscape) and (max-height: 520px) {
+  .mobile-frame-head:not([data-bar-surface="glass"]):has(> .mobile-top-bar.is-portrait.is-compact-landscape)::before { height: var(--m-fade-top-portrait-compact-h); background: var(--m-fade-top-portrait-compact); }
+}
 .mobile-frame-head[data-bar-surface="glass"]::before {
   height: 100%;
   bottom: 0;
@@ -1815,12 +1820,32 @@ html[data-view-mode="mobile"] .app-toast-action {
 .mobile-portrait-trigger:focus-visible .mobile-portrait-name { box-shadow: var(--focus-face); }
 @media (orientation: landscape) and (max-height: 520px) {
   .mobile-top-bar.is-portrait {
+    min-height: 82px;
+    padding-top: 6px;
+  }
+  .mobile-top-bar.is-portrait .mobile-portrait-av {
+    width: 54px;
+    height: 54px;
+    margin-top: -2px;
+  }
+  .mobile-top-bar.is-portrait .mobile-portrait-av > .mobile-conv-avatar {
+    --conv-mini: 21px;
+    --conv-mini-overlap: 7px;
+    --conv-mini-offset: 4px;
+  }
+  .mobile-top-bar.is-portrait .mobile-portrait-name {
+    min-height: 30px;
+    margin-top: -6px;
+    padding: 4px 12px;
+    font-size: var(--m-fs-meta);
+  }
+  .mobile-top-bar.is-portrait.is-compact-landscape {
     align-items: center;
     min-height: 52px;
     padding-top: 4px;
     padding-bottom: 4px;
   }
-  .mobile-top-bar.is-portrait .mobile-portrait-trigger {
+  .mobile-top-bar.is-portrait.is-compact-landscape .mobile-portrait-trigger {
     flex-direction: row;
     align-items: center;
     gap: 8px;
@@ -1830,29 +1855,29 @@ html[data-view-mode="mobile"] .app-toast-action {
     border: 1px solid var(--m-hairline-strong);
     border-radius: var(--radius-pill);
   }
-  .mobile-top-bar.is-portrait .mobile-portrait-trigger:active {
+  .mobile-top-bar.is-portrait.is-compact-landscape .mobile-portrait-trigger:active {
     background: var(--m-selected);
   }
-  .mobile-top-bar.is-portrait .mobile-portrait-trigger:active .mobile-portrait-name {
+  .mobile-top-bar.is-portrait.is-compact-landscape .mobile-portrait-trigger:active .mobile-portrait-name {
     background: transparent;
   }
-  .mobile-top-bar.is-portrait .mobile-portrait-trigger:focus-visible {
+  .mobile-top-bar.is-portrait.is-compact-landscape .mobile-portrait-trigger:focus-visible {
     box-shadow: var(--focus-face);
   }
-  .mobile-top-bar.is-portrait .mobile-portrait-trigger:focus-visible .mobile-portrait-name {
+  .mobile-top-bar.is-portrait.is-compact-landscape .mobile-portrait-trigger:focus-visible .mobile-portrait-name {
     box-shadow: none;
   }
-  .mobile-top-bar.is-portrait .mobile-portrait-av {
+  .mobile-top-bar.is-portrait.is-compact-landscape .mobile-portrait-av {
     width: 34px;
     height: 34px;
     margin-top: 0;
   }
-  .mobile-top-bar.is-portrait .mobile-portrait-av > .mobile-conv-avatar {
+  .mobile-top-bar.is-portrait.is-compact-landscape .mobile-portrait-av > .mobile-conv-avatar {
     --conv-mini: 13px;
     --conv-mini-overlap: 4px;
     --conv-mini-offset: 2px;
   }
-  .mobile-top-bar.is-portrait .mobile-portrait-name {
+  .mobile-top-bar.is-portrait.is-compact-landscape .mobile-portrait-name {
     min-width: 0;
     min-height: 0;
     margin-top: 0;

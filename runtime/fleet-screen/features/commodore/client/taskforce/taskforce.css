@@ -345,7 +345,8 @@
     padding-bottom: 4px;
   }
   .taskforce-mobile-screen > header::before {
-    height: var(--m-fade-top-portrait-h, calc(var(--m-safe-top, 0px) + 72px));
+    height: var(--m-fade-top-portrait-compact-h, calc(var(--m-safe-top, 0px) + 72px));
+    background: var(--m-fade-top-portrait-compact, var(--m-fade-top-portrait, var(--m-fade-top, var(--m-fade-down, var(--m-bg)))));
   }
   .taskforce-mobile-screen > header:has(.context-rail-hchip) {
     grid-template-columns: minmax(118px, 1fr) minmax(0, auto) minmax(118px, 1fr);

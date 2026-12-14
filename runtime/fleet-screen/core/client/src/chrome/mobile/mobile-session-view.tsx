@@ -208,6 +208,7 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
       label: portraitLabel,
       avatar: <ConversationAvatar conversation={conversation} size={72} />,
       unread: hasUnreadCrew,
+      compactLandscape: true,
       onPress: () => setMobileDestination({ kind: "info" }),
     },
     actions: [{ id: "commanders", label: t("commanderTab.aria"), icon: <MobileIcon name="commanders" />, run: openCommanders }],

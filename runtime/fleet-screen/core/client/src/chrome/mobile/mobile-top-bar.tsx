@@ -65,7 +65,7 @@ export function MobileTopBar() {
   );
 
   return (
-    <header className={`mobile-top-bar${bar.variant === "conversation" ? " is-conversation" : bar.variant === "portrait" ? " is-portrait" : ""}${bar.round ? " is-round" : ""}`}>
+    <header className={`mobile-top-bar${bar.variant === "conversation" ? " is-conversation" : bar.variant === "portrait" ? ` is-portrait${bar.portrait?.compactLandscape ? " is-compact-landscape" : ""}` : ""}${bar.round ? " is-round" : ""}`}>
       <button type="button" className="mobile-bar-button" onClick={bar.leading === "menu" ? openMobileDrawer : back} aria-label={t(bar.leading === "menu" ? "mobile.list.shortcutsAria" : "mobile.bar.back")}>
         <MobileIcon name={bar.leading === "menu" ? "menu" : "back"} />
       </button>
