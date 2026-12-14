@@ -1,4 +1,8 @@
 /* 사령관 채팅의 실시간 브라우저 탭 미리보기 오버레이 — 통합 스택·캡슐·확대 보기는 foundation/share-card(SSOT)가 맡는다. */
+.browser-tab-preview {
+  display: contents;
+}
+
 .browser-tab-preview-actor-label {
   min-width: 0;
   overflow: hidden;

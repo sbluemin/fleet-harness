@@ -696,14 +696,29 @@ describe("BrowserTabPreviewCard", () => {
     await flushMicrotasks();
 
     // Initially backPreview is at depth=1 behind leadPreview.
+    const anchor = node.querySelector<HTMLElement>(".fc-share-stack-anchor")!;
+    const leadCard = node.querySelector<HTMLElement>('[data-browser-preview-tab="tab-lead"]')!;
     const handoffCard = node.querySelector<HTMLElement>('[data-browser-preview-tab="tab-handoff"]')!;
     expect(handoffCard.dataset.depth).toBe("1");
 
-    // Transitioning backPreview to handoff automatically promotes it to front (depth=0) with warning rim.
+    // Start dragging leadCard; transitioning backPreview to handoff mid-drag must cancel/clean up the drag
+    // and promote the urgent card to front (depth=0) without stranding dragging state or inline styles.
+    act(() => {
+      leadCard.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 7, clientX: 300, clientY: 120 }));
+      leadCard.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, pointerId: 7, clientX: 250, clientY: 130 }));
+    });
+    expect(anchor.classList.contains("is-dragging")).toBe(true);
+    expect(leadCard.classList.contains("is-dragging")).toBe(true);
+
     act(() => {
       emitChannel("objective-use:state", { browserPreviews: [leadPreview, handoffPreview] });
     });
     await flushMicrotasks();
+    expect(anchor.classList.contains("is-dragging")).toBe(false);
+    expect(leadCard.classList.contains("is-dragging")).toBe(false);
+    expect(leadCard.style.transform).toBe("");
+    expect(handoffCard.classList.contains("is-drag-follower")).toBe(false);
+    expect(handoffCard.style.transform).toBe("");
     expect(handoffCard.dataset.depth).toBe("0");
     expect(handoffCard.classList.contains("is-handoff")).toBe(true);
 

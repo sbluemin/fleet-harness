@@ -44,6 +44,17 @@
     inset 0 0 0 0.5px rgb(28 28 28 / 14%);
 }
 
+.fc-share-stack-overlay.is-empty {
+  pointer-events: none;
+}
+
+.fc-share-stack-overlay.is-empty .fc-share-stack-anchor {
+  pointer-events: none;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
 .fc-share-stack-overlay.has-maximized {
   z-index: 40;
   pointer-events: auto;
@@ -332,6 +343,10 @@
   transition:
     opacity 180ms var(--ease-glide),
     transform 240ms var(--ease-spring);
+}
+
+.fc-share-stack-anchor:is(.is-hovered, :hover, :focus-within):not(.is-dragging) .fc-share-stack-caption-zone {
+  pointer-events: auto;
 }
 
 .fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-caption,

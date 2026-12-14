@@ -12,7 +12,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
 import "./floating-share-card.css";
 
 export type ShareStackLanguage = "en" | "ko";
@@ -110,6 +109,7 @@ interface ReleaseOffset {
 
 interface DragSession {
   readonly id: number;
+  readonly followerId: string | null;
   readonly startX: number;
   readonly startY: number;
   lastX: number;
@@ -135,7 +135,6 @@ interface ShareStackActionsContextValue {
 }
 
 interface ShareStackStateContextValue {
-  readonly deckNode: HTMLDivElement | null;
   readonly order: readonly string[];
   readonly maximizedCardId: string | null;
 }
@@ -199,7 +198,7 @@ export function useHasShareStack(): boolean {
  *
  * - 평소 앞장(`depth=0`) 1장과 뒤쪽 가장자리(`depth=1, 2`)만 절제되게 노출하고 뒤쪽에만 페더 백드롭 블러를 깐다.
  * - 호버·포커스 시 공유화면을 1px도 가리지 않는 스택 아래쪽 한 줄 캡슐에 상태·제어·순환·확대를 표시한다.
- * - 각 feature 카드는 React Portal로 덱에 들어가므로 순서 전환·확대 복귀 시 라이브 `<video>`/`<canvas>`/`<img>`가 끊기지 않는다.
+ * - 각 feature 카드는 호스트의 덱(`.fc-share-stack-deck`) 내부에 직접 마운트되므로 순서 전환·확대 복귀 시 라이브 `<video>`/`<canvas>`/`<img>`가 끊기지 않는다.
  */
 export function ShareStackHost({
   language = "en",
@@ -207,7 +206,6 @@ export function ShareStackHost({
   children,
 }: ShareStackHostProps) {
   const copy = STACK_COPY[language] ?? STACK_COPY.en;
-  const [deckNode, setDeckNode] = useState<HTMLDivElement | null>(null);
   const [order, setOrder] = useState<readonly string[]>([]);
   const [registeredIds, setRegisteredIds] = useState<readonly string[]>([]);
   const [, setMetaVersion] = useState(0);
@@ -236,6 +234,33 @@ export function ShareStackHost({
     };
   }, []);
 
+  const clearActiveDrag = useCallback((pointerId?: number) => {
+    const active = dragSessionRef.current;
+    if (!active) return null;
+    dragSessionRef.current = null;
+    setDragging(false);
+    const frontEl = cardNodesRef.current.get(active.cardId);
+    const followerEl = active.session.followerId ? cardNodesRef.current.get(active.session.followerId) : null;
+    frontEl?.classList.remove("is-dragging");
+    if (frontEl) {
+      frontEl.style.transform = "";
+    }
+    followerEl?.classList.remove("is-drag-follower");
+    if (followerEl) {
+      followerEl.style.transform = "";
+      followerEl.style.filter = "";
+    }
+    if (dragCueRef.current) {
+      dragCueRef.current.classList.remove("is-visible", "is-armed");
+    }
+    try {
+      frontEl?.releasePointerCapture?.(pointerId ?? active.session.id);
+    } catch {
+      // ignore
+    }
+    return active;
+  }, []);
+
   const registerCard = useCallback((card: RegisteredShareCard) => {
     const existed = cardsRef.current.has(card.id);
     const prevUrgent = prevUrgentRef.current.get(card.id) ?? false;
@@ -243,6 +268,9 @@ export function ShareStackHost({
     prevUrgentRef.current.set(card.id, card.urgent);
 
     const shouldPromoteUrgent = card.urgent && (!existed || !prevUrgent);
+    if (shouldPromoteUrgent && dragSessionRef.current && dragSessionRef.current.cardId !== card.id) {
+      clearActiveDrag();
+    }
     if (!existed) {
       setRegisteredIds((prev) => (prev.includes(card.id) ? prev : [...prev, card.id]));
       setOrder((prev) => {
@@ -256,9 +284,15 @@ export function ShareStackHost({
       });
     }
     setMetaVersion((v) => v + 1);
-  }, []);
+  }, [clearActiveDrag]);
 
   const unregisterCard = useCallback((id: string) => {
+    if (
+      dragSessionRef.current
+      && (dragSessionRef.current.cardId === id || dragSessionRef.current.session.followerId === id)
+    ) {
+      clearActiveDrag();
+    }
     const existed = cardsRef.current.delete(id);
     prevUrgentRef.current.delete(id);
     cardNodesRef.current.delete(id);
@@ -269,7 +303,11 @@ export function ShareStackHost({
     }
     if (!existed) return;
     setRegisteredIds((prev) => prev.filter((item) => item !== id));
-    setOrder((prev) => prev.filter((item) => item !== id));
+    setOrder((prev) => {
+      const next = prev.filter((item) => item !== id);
+      if (next.length === 0) setHovered(false);
+      return next;
+    });
     setMaximizedCardId((current) => {
       if (current === id) {
         return null;
@@ -277,7 +315,7 @@ export function ShareStackHost({
       return current;
     });
     setMetaVersion((v) => v + 1);
-  }, []);
+  }, [clearActiveDrag]);
 
   const registerCardNode = useCallback((id: string, node: HTMLElement | null) => {
     if (node) cardNodesRef.current.set(id, node);
@@ -288,9 +326,10 @@ export function ShareStackHost({
     const card = cardsRef.current.get(id);
     if (!card || !card.showMaximize || !card.hasMedia) return;
     if (maximizedRef.current === id) return;
+    clearActiveDrag();
     setMaximizedCardId(id);
     card.onMaximizeChange?.(true);
-  }, []);
+  }, [clearActiveDrag]);
 
   const closeMaximize = useCallback(() => {
     const currentId = maximizedRef.current;
@@ -359,8 +398,11 @@ export function ShareStackHost({
     const current = orderRef.current;
     const idx = current.indexOf(id);
     if (idx <= 0) return;
+    if (dragSessionRef.current && dragSessionRef.current.cardId !== id) {
+      clearActiveDrag();
+    }
     setOrder([id, ...current.filter((item) => item !== id)]);
-  }, []);
+  }, [clearActiveDrag]);
 
   const startDrag = useCallback((cardId: string, event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || maximizedRef.current !== null) return;
@@ -376,10 +418,12 @@ export function ShareStackHost({
     } catch {
       // jsdom 등 pointer capture 미지원 환경 무시
     }
+    const backId = orderRef.current[1] ?? null;
     dragSessionRef.current = {
       cardId,
       session: {
         id: event.pointerId,
+        followerId: backId,
         startX: event.clientX,
         startY: event.clientY,
         lastX: event.clientX,
@@ -394,7 +438,6 @@ export function ShareStackHost({
     };
     setDragging(true);
     frontEl.classList.add("is-dragging");
-    const backId = orderRef.current[1];
     const backEl = backId ? cardNodesRef.current.get(backId) : null;
     backEl?.classList.add("is-drag-follower");
   }, []);
@@ -429,8 +472,7 @@ export function ShareStackHost({
     const scale = canCycle ? 1 - progress * 0.03 : 1 - progress * 0.015;
     frontEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) rotate(${rot}deg) scale(${scale})`;
 
-    const backId = orderRef.current[1];
-    const backEl = backId ? cardNodesRef.current.get(backId) : null;
+    const backEl = session.followerId ? cardNodesRef.current.get(session.followerId) : null;
     if (backEl && canCycle) {
       const bx = -11 * (1 - progress * 0.9);
       const by = 11 * (1 - progress * 0.9);
@@ -462,22 +504,7 @@ export function ShareStackHost({
     const active = dragSessionRef.current;
     if (!active || active.cardId !== cardId || active.session.id !== event.pointerId) return;
     const ended = active.session;
-    dragSessionRef.current = null;
-    setDragging(false);
-
-    const frontEl = cardNodesRef.current.get(cardId);
-    const backId = orderRef.current[1];
-    const backEl = backId ? cardNodesRef.current.get(backId) : null;
-    frontEl?.classList.remove("is-dragging");
-    backEl?.classList.remove("is-drag-follower");
-    if (dragCueRef.current) {
-      dragCueRef.current.classList.remove("is-visible", "is-armed");
-    }
-    try {
-      frontEl?.releasePointerCapture?.(event.pointerId);
-    } catch {
-      // ignore
-    }
+    clearActiveDrag(event.pointerId);
 
     const anchor = anchorRef.current;
     if (anchor) {
@@ -490,19 +517,14 @@ export function ShareStackHost({
 
     const dist = Math.hypot(ended.dx, ended.dy);
     const speed = Math.hypot(ended.vx, ended.vy);
-    const shouldCycle = orderRef.current.length > 1 && (dist >= THRESHOLD_DIST || (dist >= FLICK_MIN_DIST && speed >= FLICK_VELOCITY));
-
-    if (backEl) {
-      backEl.style.transform = "";
-      backEl.style.filter = "";
-    }
+    const shouldCycle = orderRef.current[0] === cardId
+      && orderRef.current.length > 1
+      && (dist >= THRESHOLD_DIST || (dist >= FLICK_MIN_DIST && speed >= FLICK_VELOCITY));
 
     if (shouldCycle) {
       cycleNext({ x: ended.dx, y: ended.dy, rot: ended.rot });
-    } else if (frontEl) {
-      frontEl.style.transform = "";
     }
-  }, [cycleNext]);
+  }, [clearActiveDrag, cycleNext]);
 
   const handleAnchorKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (maximizedRef.current !== null) return;
@@ -545,10 +567,9 @@ export function ShareStackHost({
   ]);
 
   const stateValue = useMemo<ShareStackStateContextValue>(() => ({
-    deckNode,
     order,
     maximizedCardId,
-  }), [deckNode, order, maximizedCardId]);
+  }), [order, maximizedCardId]);
 
   const total = order.length;
   const frontId = order[0] ?? null;
@@ -623,17 +644,16 @@ export function ShareStackHost({
   return (
     <ShareStackActionsContext.Provider value={actionsValue}>
       <ShareStackStateContext.Provider value={stateValue}>
-        {children}
-      {total > 0 ? (
         <div
           className={[
             "fc-share-stack-overlay",
+            total === 0 ? "is-empty" : "",
             maximizedCard ? "has-maximized" : "",
             className ?? "",
           ].filter(Boolean).join(" ")}
           data-share-stack-count={total}
         >
-          {maximizedCard ? (
+          {total > 0 && maximizedCard ? (
             <>
               <div
                 className="fc-share-stack-lightbox-backdrop"
@@ -705,17 +725,18 @@ export function ShareStackHost({
             ].filter(Boolean).join(" ")}
             data-count={total}
             data-count-many={total >= 3 ? "true" : undefined}
-            tabIndex={0}
-            role="region"
-            aria-label={copy.stackAria(total, frontCard?.ariaLabel ?? "")}
-            onPointerEnter={() => setHovered(true)}
-            onPointerLeave={() => setHovered(false)}
-            onKeyDown={handleAnchorKeyDown}
+            tabIndex={total > 0 ? 0 : undefined}
+            role={total > 0 ? "region" : undefined}
+            aria-label={total > 0 ? copy.stackAria(total, frontCard?.ariaLabel ?? "") : undefined}
+            aria-hidden={total === 0 ? true : undefined}
+            onPointerEnter={total > 0 ? () => setHovered(true) : undefined}
+            onPointerLeave={total > 0 ? () => setHovered(false) : undefined}
+            onKeyDown={total > 0 ? handleAnchorKeyDown : undefined}
           >
-            <div className="fc-share-stack-aura" aria-hidden="true" />
-            <div ref={setDeckNode} className="fc-share-stack-deck" />
+            {total > 0 ? <div className="fc-share-stack-aura" aria-hidden="true" /> : null}
+            <div className="fc-share-stack-deck">{children}</div>
 
-            {frontCard && !maximizedCard ? (
+            {total > 0 && frontCard && !maximizedCard ? (
               <div className="fc-share-stack-caption-zone">
                 <div className={["fc-share-stack-caption", frontToneClass].filter(Boolean).join(" ")}>
                   {renderCaptionMainContent()}
@@ -771,12 +792,13 @@ export function ShareStackHost({
               </div>
             ) : null}
 
-            <div ref={dragCueRef} className="fc-share-stack-drag-cue" aria-hidden="true">
-              {copy.dragPull}
-            </div>
+            {total > 0 ? (
+              <div ref={dragCueRef} className="fc-share-stack-drag-cue" aria-hidden="true">
+                {copy.dragPull}
+              </div>
+            ) : null}
           </div>
         </div>
-      ) : null}
       </ShareStackStateContext.Provider>
     </ShareStackActionsContext.Provider>
   );
@@ -881,9 +903,7 @@ function FloatingShareCardInner({
     !hasMedia ? "is-non-media" : "",
   ].filter(Boolean).join(" ");
 
-  if (!stackState.deckNode) return null;
-
-  return createPortal(
+  return (
     <article
       ref={setCombinedRef}
       className={cardClasses}
@@ -892,9 +912,9 @@ function FloatingShareCardInner({
       aria-label={ariaLabel}
       {...(dataAttributes ?? {})}
       onPointerDown={isFront && !isMaximized ? (event) => stackActions.startDrag(id, event) : undefined}
-      onPointerMove={isFront && !isMaximized ? (event) => stackActions.moveDrag(id, event) : undefined}
-      onPointerUp={isFront && !isMaximized ? (event) => stackActions.endDrag(id, event) : undefined}
-      onPointerCancel={isFront && !isMaximized ? (event) => stackActions.endDrag(id, event) : undefined}
+      onPointerMove={!isMaximized ? (event) => stackActions.moveDrag(id, event) : undefined}
+      onPointerUp={!isMaximized ? (event) => stackActions.endDrag(id, event) : undefined}
+      onPointerCancel={!isMaximized ? (event) => stackActions.endDrag(id, event) : undefined}
       onClick={(event) => {
         event.stopPropagation();
         if (!isFront && !isMaximized) {
@@ -918,8 +938,7 @@ function FloatingShareCardInner({
           {stageOverlay}
         </div>
       )}
-    </article>,
-    stackState.deckNode,
+    </article>
   );
 }
 
