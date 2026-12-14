@@ -780,7 +780,7 @@ function ObjectiveDetailBody({
     setInlinePreview(next);
   }, [activePreviewKey, findPreviewRow, inlinePreview, stopReveal]);
 
-  const viewerCallbacks = (): EvidenceViewerCallbacks => {
+  const viewerCallbacks = (syncInline = true): EvidenceViewerCallbacks => {
     const scroll = detailScroll();
     const openedTop = scroll?.scrollTop ?? 0;
     const openedKey = activePreviewKey;
@@ -788,22 +788,24 @@ function ObjectiveDetailBody({
     stopReveal();
     viewerOpenRef.current = true;
     return {
-      onSelectResult: (id) => {
-        latestKey = `result:${id}`;
-        setCollapsingPreview(null);
-        setInlinePreview({ kind: "result", id });
-      },
-      onSelectShared: (path) => {
-        latestKey = `shared:${path}`;
-        setCollapsingPreview(null);
-        setInlinePreview({ kind: "shared", path });
-      },
+      ...(syncInline ? {
+        onSelectResult: (id: string) => {
+          latestKey = `result:${id}`;
+          setCollapsingPreview(null);
+          setInlinePreview({ kind: "result", id });
+        },
+        onSelectShared: (path: string) => {
+          latestKey = `shared:${path}`;
+          setCollapsingPreview(null);
+          setInlinePreview({ kind: "shared", path });
+        },
+      } : {}),
       onClose: () => {
         viewerOpenRef.current = false;
         requestAnimationFrame(() => {
           const activeScroll = scroll?.isConnected ? scroll : detailScroll();
           if (!activeScroll?.isConnected) return;
-          if (latestKey === openedKey) {
+          if (!syncInline || latestKey === openedKey) {
             activeScroll.scrollTop = openedTop;
             return;
           }
@@ -1069,6 +1071,23 @@ function ObjectiveDetailBody({
         className={`command-board-sheet-file-row is-expandable${isSelected ? " is-selected is-expanded" : ""}${isCollapsing ? " is-collapsing" : ""}`}
       >
         <div className="command-board-sheet-file-head">
+          {isImage ? (
+            <button
+              type="button"
+              className="command-board-sheet-file-thumb-btn"
+              aria-label={ot("objectives.results.openAria", { name: title })}
+              title={title}
+              onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, viewerCallbacks(isSelected))}
+            >
+              <img
+                className="command-board-sheet-file-thumb"
+                src={resolvedUrl}
+                alt=""
+                loading="lazy"
+                draggable={false}
+              />
+            </button>
+          ) : null}
           <button
             type="button"
             className="command-board-sheet-file-main"
@@ -1078,17 +1097,9 @@ function ObjectiveDetailBody({
             title={isSelected ? t("commandBoard.sheet.previewClose") : undefined}
             onClick={() => handleToggleInlinePreview({ kind: "result", id: result.id })}
           >
-            {result.mediaType !== "text/plain" ? (
-              <img
-                className="command-board-sheet-file-thumb"
-                src={resolvedUrl}
-                alt=""
-                loading="lazy"
-                draggable={false}
-              />
-            ) : (
+            {!isImage ? (
               <span className="command-board-sheet-file-ext" aria-hidden="true">{fileExtBadge(result.name)}</span>
-            )}
+            ) : null}
             <span className="command-board-sheet-file-info">
               <span className="command-board-sheet-file-name">{title}</span>
               <span className="command-board-sheet-file-sub">
@@ -1194,6 +1205,23 @@ function ObjectiveDetailBody({
         className={`command-board-sheet-file-row is-expandable${isSelected ? " is-selected is-expanded" : ""}${isCollapsing ? " is-collapsing" : ""}`}
       >
         <div className="command-board-sheet-file-head">
+          {isImage ? (
+            <button
+              type="button"
+              className="command-board-sheet-file-thumb-btn"
+              aria-label={ot("objectives.shared.openAria", { name: fileName })}
+              title={fileName}
+              onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget, viewerCallbacks(isSelected))}
+            >
+              <img
+                className="command-board-sheet-file-thumb"
+                src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), activeServer)}
+                alt=""
+                loading="lazy"
+                draggable={false}
+              />
+            </button>
+          ) : null}
           <button
             type="button"
             className="command-board-sheet-file-main"
@@ -1203,17 +1231,9 @@ function ObjectiveDetailBody({
             title={isSelected ? t("commandBoard.sheet.previewClose") : undefined}
             onClick={() => handleToggleInlinePreview({ kind: "shared", path: entry.path })}
           >
-            {entry.kind === "image" && previewable ? (
-              <img
-                className="command-board-sheet-file-thumb"
-                src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), activeServer)}
-                alt=""
-                loading="lazy"
-                draggable={false}
-              />
-            ) : (
+            {!isImage ? (
               <span className="command-board-sheet-file-ext" aria-hidden="true">{fileExtBadge(fileName)}</span>
-            )}
+            ) : null}
             <span className="command-board-sheet-file-info">
               <span className="command-board-sheet-file-name">{fileName}</span>
               <span className="command-board-sheet-file-sub">
