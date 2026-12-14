@@ -160,42 +160,58 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
   // 이 화면이 보이는 동안 대화 머리의 컨텍스트 칩이 읽을 대화 — 화면의 주인(지휘관)이 뿌리이고, 구성원 원장을 보면 그 구성원이 보는 세션이다.
   useMobileContextRailScope(covered ? null : { kind: "objective", objectiveId: objectiveRecord.parentObjectiveId ?? objectiveRecord.id, bodyObjectiveId: bodyOwner.id });
   const subtitleParts = [ownerName, rowValues.goal?.text].filter(Boolean).join(" · ");
-  useClaimMobileBar(covered ? null : {
+  const stateWord = conversationStateWord(conversation.face, t);
+  const summaryParts = [stateWord, subtitleParts || harnessLabel || null].filter(Boolean).join(" · ");
+  const minisKey = conversation.minis.map((entry) => `${entry.objectiveRecord.id}:${entry.mark}`).join(",");
+  const portraitLabel = summaryParts
+    ? `${t("mobile.conv.infoAria", { title: bodyOwner.title })} · ${summaryParts}`
+    : t("mobile.conv.infoAria", { title: bodyOwner.title });
+  useClaimMobileBar(covered ? null : pillTakeover ? {
     variant: "conversation",
     title: bodyOwner.title,
-    leading: pillTakeover || inLedger ? "back" : "menu",
+    leading: "back",
     // 본문이 pill 을 바꾼 동안(전언 대화 화면) ‹ 는 그 화면부터 닫고, 원장(구성원·지휘관)을 보는 동안에는 그룹 대화로 돌아간다.
-    onBack: pillTakeover ? () => { if (!closeTopBackLayer()) stepBack(); } : stepBack,
+    onBack: () => { if (!closeTopBackLayer()) stepBack(); },
     pill: {
-      key: `${bodyOwner.id}\u0001${bodyOwner.title}\u0001${conversation.face}\u0001${conversation.minis.map((entry) => `${entry.objectiveRecord.id}:${entry.mark}`).join(",")}\u0001${subtitleParts}\u0001${hasUnreadCrew ? 1 : 0}\u0001${pillTakeover?.key ?? ""}`,
-      label: pillTakeover ? t("commanderTab.aria") : t("mobile.conv.infoAria", { title: bodyOwner.title }),
-      onPress: pillTakeover ? openCommanders : () => setMobileDestination({ kind: "info" }),
+      key: `${bodyOwner.id}\u0001${bodyOwner.title}\u0001${conversation.face}\u0001${minisKey}\u0001${subtitleParts}\u0001${hasUnreadCrew ? 1 : 0}\u0001${pillTakeover.key}`,
+      label: t("commanderTab.aria"),
+      onPress: openCommanders,
       takeover: pillTakeover,
       node: (
         <>
           <span className="mobile-conv-pill-av"><ConversationAvatar conversation={conversation} size={36} /></span>
           <span className="mobile-conv-pill-copy">
             <strong>{bodyOwner.title}</strong>
-            <small><span className={`mobile-conv-state is-${conversation.face}`}>{conversationStateWord(conversation.face, t)}</span>{subtitleParts ? ` · ${subtitleParts}` : harnessLabel ? ` · ${harnessLabel}` : ""}</small>
+            <small><span className={`mobile-conv-state is-${conversation.face}`}>{stateWord}</span>{subtitleParts ? ` · ${subtitleParts}` : harnessLabel ? ` · ${harnessLabel}` : ""}</small>
           </span>
           {hasUnreadCrew ? <span className="mobile-conv-pill-dot" aria-hidden="true" /> : null}
           <MobileIcon name="down" size={14} className="mobile-conv-pill-caret" />
         </>
       ),
     },
-    ...(pillTakeover ? {
-      menu: {
-        label: t("mobile.bar.objectiveRecordMenu"),
-        // 이름 변경·보관은 화면 주인의 것이다 — 구성원 본문을 보는 동안에도 메뉴 머리는 그 주인을 말한다.
-        caption: objectiveRecord.title,
-        items: [
-          { id: "conversation-info", label: t("mobile.conv.infoAria", { title: bodyOwner.title }), run: () => setMobileDestination({ kind: "info" }) },
-          ...mobileObjectiveMenuItems({ objectiveRecord, bodyItems, t, onArchive: archive }),
-        ],
-      },
-    } : {
-      actions: [{ id: "commanders", label: t("commanderTab.aria"), icon: <MobileIcon name="commanders" />, run: openCommanders }],
-    }),
+    menu: {
+      label: t("mobile.bar.objectiveRecordMenu"),
+      // 이름 변경·보관은 화면 주인의 것이다 — 구성원 본문을 보는 동안에도 메뉴 머리는 그 주인을 말한다.
+      caption: objectiveRecord.title,
+      items: [
+        { id: "conversation-info", label: t("mobile.conv.infoAria", { title: bodyOwner.title }), run: () => setMobileDestination({ kind: "info" }) },
+        ...mobileObjectiveMenuItems({ objectiveRecord, bodyItems, t, onArchive: archive }),
+      ],
+    },
+  } : {
+    variant: "portrait",
+    title: bodyOwner.title,
+    leading: inLedger ? "back" : "menu",
+    onBack: stepBack,
+    portrait: {
+      key: `${bodyOwner.id}\u0001${bodyOwner.title}\u0001${conversation.face}\u0001${minisKey}\u0001${summaryParts}\u0001${hasUnreadCrew ? 1 : 0}`,
+      label: portraitLabel,
+      avatar: <ConversationAvatar conversation={conversation} size={72} />,
+      unread: hasUnreadCrew,
+      compactLandscape: true,
+      onPress: () => setMobileDestination({ kind: "info" }),
+    },
+    actions: [{ id: "commanders", label: t("commanderTab.aria"), icon: <MobileIcon name="commanders" />, run: openCommanders }],
   });
 
   return (

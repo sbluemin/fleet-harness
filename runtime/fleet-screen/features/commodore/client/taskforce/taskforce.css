@@ -10,7 +10,7 @@
 }
 
 .taskforce-menu-shortcut { margin-left: auto; color: var(--text-tertiary); font-family: var(--font-ui); font-size: var(--t-xs); }
-.taskforce-stack { --taskforce-avatar-size: 60%; display: block; position: relative; flex: 0 0 32px; width: 32px; height: 32px; overflow: hidden; }
+.taskforce-stack { --taskforce-avatar-size: 60%; display: block; position: relative; flex: 0 0 var(--taskforce-stack-size, 32px); width: var(--taskforce-stack-size, 32px); height: var(--taskforce-stack-size, 32px); overflow: hidden; }
 .taskforce-stack[data-count="1"] { --taskforce-avatar-size: 100%; }
 .taskforce-stack > .mongle-avatar,
 .conversation-pill-surface-mark > .taskforce-stack > .mongle-avatar,
@@ -256,7 +256,7 @@
 /* 폰 화면 — 대화가 화면 전체를 쓰고(위로 머리 뒤, 아래로 입력 독 뒤까지) 머리는 위에 떠 있다. 로그·독은 그룹 대화의 폰 규칙(--m-chrome-top, --m-dock-h, --m-safe-bottom)이 그대로 맡는다.
    모바일 층 순서(셸 안): 요청 배너(48)·부유 위젯(60)·결과 창 모바일(70) < 태스크포스 화면(89) < 팝업 뿌리(.console-area-popup-root, 92) < 업데이트 화면(95).
    `.mobile-update-screen`(95)은 canary에서 태스크포스(100)에 가렸으나, 업데이트 중 화면이 위에 서는 쪽이 의도이므로 89로 두어 위에 서게 한다. */
-.taskforce-mobile-screen { --m-chrome-top: calc(60px + var(--m-safe-top, 0px)); position: fixed; inset: 0; z-index: 89; display: flex; flex-direction: column; overflow: hidden; background: var(--m-bg, var(--surface-panel)); animation: taskforce-mobile-in 260ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+.taskforce-mobile-screen { --m-chrome-top: calc(108px + var(--m-safe-top, 0px)); position: fixed; inset: 0; z-index: 89; display: flex; flex-direction: column; overflow: hidden; background: var(--m-bg, var(--surface-panel)); animation: taskforce-mobile-in 260ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
 .taskforce-mobile-screen.is-leaving { animation: taskforce-mobile-out 230ms cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
 @keyframes taskforce-mobile-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @keyframes taskforce-mobile-out { from { transform: translateX(0); } to { transform: translateX(100%); } }
@@ -268,12 +268,135 @@
 }
 :root[data-reduce-motion="on"] .taskforce-mobile-screen { animation: taskforce-mobile-fade-in 60ms linear; }
 :root[data-reduce-motion="on"] .taskforce-mobile-screen.is-leaving { animation: taskforce-mobile-fade-out 60ms linear forwards; }
-/* 머리는 알약 줄 높이만 차지하고, ::before가 상태바~알약 아래까지 부드럽게 페이드된다. 단추·알약만 눌린다. */
-.taskforce-mobile-screen > header { position: absolute; top: 0; right: 0; left: 0; z-index: 2; display: flex; align-items: flex-start; gap: 8px; box-sizing: border-box; height: var(--m-chrome-top); padding: calc(var(--m-safe-top, 0px) + 7px) 14px 0; background: transparent; pointer-events: none; }
-.taskforce-mobile-screen > header::before { content: ""; position: absolute; top: 0; right: 0; left: 0; z-index: -1; height: calc(var(--m-safe-top, 0px) + 84px); pointer-events: none; background: var(--m-fade-top, var(--m-fade-down, var(--m-bg))); }
-.taskforce-mobile-screen > header > * { pointer-events: auto; }
+/* 머리는 중앙 초상(아바타 클러스터 + 방명·인원 칩)과 좌우 대칭 트랙으로 띄우고, ::before가 상태바~칩 아래까지 부드럽게 페이드된다. 단추·칩만 눌린다. */
+.taskforce-mobile-screen > header {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(44px, 1fr);
+  align-items: start;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: calc(108px + var(--m-safe-top, 0px));
+  padding: calc(var(--m-safe-top, 0px) + 12px) calc(14px + var(--m-safe-right, 0px)) 0 calc(14px + var(--m-safe-left, 0px));
+  background: transparent;
+  pointer-events: none;
+}
+.taskforce-mobile-screen > header:has(.context-rail-hchip) {
+  grid-template-columns: minmax(68px, 1fr) minmax(0, auto) minmax(68px, 1fr);
+}
+.taskforce-mobile-screen > header::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: -1;
+  height: var(--m-fade-top-portrait-h, calc(var(--m-safe-top, 0px) + 132px));
+  pointer-events: none;
+  background: var(--m-fade-top-portrait, var(--m-fade-top, var(--m-fade-down, var(--m-bg))));
+}
+.taskforce-mobile-screen > header > .mobile-bar-button {
+  justify-self: start;
+  pointer-events: auto;
+}
+.taskforce-mobile-screen > header > .mobile-portrait-slot {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  max-width: 100%;
+  pointer-events: none;
+}
+.taskforce-mobile-screen .mobile-portrait-av > .taskforce-stack {
+  flex: none;
+  width: 100%;
+  height: 100%;
+}
+.taskforce-mobile-screen .taskforce-portrait-count {
+  flex: none;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-meta);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.taskforce-mobile-screen .taskforce-mobile-head-actions {
+  justify-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.taskforce-mobile-screen .taskforce-mobile-head-actions > * {
+  pointer-events: auto;
+}
 .taskforce-mobile-screen > header .mobile-bar-button { background: var(--m-surface); border: 1px solid var(--m-hairline-strong); border-radius: 50%; color: var(--m-text); }
-.taskforce-mobile-screen > header .mobile-conv-pill { padding-left: 16px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .taskforce-mobile-screen {
+    --m-chrome-top: calc(52px + var(--m-safe-top, 0px));
+  }
+  .taskforce-mobile-screen > header {
+    align-items: center;
+    min-height: calc(52px + var(--m-safe-top, 0px));
+    padding-top: calc(var(--m-safe-top, 0px) + 4px);
+    padding-bottom: 4px;
+  }
+  .taskforce-mobile-screen > header::before {
+    height: var(--m-fade-top-portrait-compact-h, calc(var(--m-safe-top, 0px) + 72px));
+    background: var(--m-fade-top-portrait-compact, var(--m-fade-top-portrait, var(--m-fade-top, var(--m-fade-down, var(--m-bg)))));
+  }
+  .taskforce-mobile-screen > header:has(.context-rail-hchip) {
+    grid-template-columns: minmax(118px, 1fr) minmax(0, auto) minmax(118px, 1fr);
+  }
+  .taskforce-mobile-screen .mobile-portrait-trigger {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 3px 14px 3px 6px;
+    background: var(--m-surface);
+    border: 1px solid var(--m-hairline-strong);
+    border-radius: var(--radius-pill);
+  }
+  .taskforce-mobile-screen .mobile-portrait-trigger:active {
+    background: var(--m-selected);
+  }
+  .taskforce-mobile-screen .mobile-portrait-trigger:active .mobile-portrait-name {
+    background: transparent;
+  }
+  .taskforce-mobile-screen .mobile-portrait-trigger:focus-visible {
+    box-shadow: var(--focus-face);
+  }
+  .taskforce-mobile-screen .mobile-portrait-trigger:focus-visible .mobile-portrait-name {
+    box-shadow: none;
+  }
+  .taskforce-mobile-screen .mobile-portrait-av {
+    width: 34px;
+    height: 34px;
+    margin-top: 0;
+  }
+  .taskforce-mobile-screen .mobile-portrait-name {
+    min-width: 0;
+    min-height: 0;
+    margin-top: 0;
+    padding: 0;
+    font-size: var(--m-fs-meta);
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
+  .taskforce-mobile-screen .taskforce-portrait-count {
+    font-size: var(--m-fs-caption);
+  }
+  .taskforce-mobile-screen .taskforce-mobile-head-actions {
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 6px;
+  }
+}
 .taskforce-mobile-screen .taskforce-conversation { flex: 1; height: auto; padding-top: 0; }
 /* MobileSheet는 .console-area-popup-root로 포털되므로 공개 호스트 속성(data-host-surface="mobile-sheet")으로 여백을 맞춘다. */
 [data-host-surface="mobile-sheet"] .taskforce-member-remove { visibility: visible; }

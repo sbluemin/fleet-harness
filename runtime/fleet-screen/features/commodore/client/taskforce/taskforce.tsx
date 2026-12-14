@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { PlusGlyph } from "@fleet-console/ui/react";
+import { ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workspace/shared/context-rail.js";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
@@ -14,7 +14,7 @@ import { GroupContextMenu } from "../../../workspace/client/sidebar/group-contex
 import { CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "../../../workspace/client/sidebar/commodore-sidebar-sections.js";
 import { TrashIcon } from "../../../workspace/client/sidebar/sidebar-menu-icons.js";
 import { useContextMenuKeyboard } from "../../../workspace/client/sidebar/context-menu-keyboard.js";
-import { useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
 import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openCommanderOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective } from "../board.js";
@@ -32,7 +32,6 @@ import { CONVERSATION_REFERENCE_MARK, MAX_COMPOSER_CONTEXT_REFERENCES } from "@f
 import { ComposerPluginIcon, InlineRefToken, pluginRefTone } from "../../../execution/client/composer-primitives/inline-ref-icons.js";
 import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
 import { useComposerPluginIconUrl } from "../installed-composer-plugins.js";
-import { ConfirmDialog } from "@fleet-console/ui/react";
 import { MobileIcon } from "../../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
 import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sheet.js";
@@ -189,7 +188,7 @@ const memberName = (id: string, language: string) => {
 export function TaskforceStack({ members, size = 32 }: { readonly members: readonly string[]; readonly judging?: readonly string[]; readonly size?: number }) {
   const shown = members.slice(0, 4);
   const avatarSize = size === 32 ? 18 : shown.length <= 1 ? size : Math.round(size * 0.6);
-  const style = size !== 32 ? { flexBasis: size, width: size, height: size } : undefined;
+  const style = size !== 32 ? { ["--taskforce-stack-size" as string]: `${size}px` } : undefined;
   return (
     <span className="taskforce-stack" data-count={shown.length} style={style} aria-hidden="true">
       {shown.map((id) => <CommodoreAvatar key={id} commodoreId={id} state="idle" size={avatarSize} label="" decorative hideBadge />)}
@@ -488,16 +487,30 @@ function MentionText({ entry, language, speaker }: { readonly entry: TaskforceLe
   return <span className="taskforce-message-text">{parts}</span>;
 }
 
-// 폰 화면: 대화가 화면 전체를 쓰고, 머리(‹ · 제목 알약 · ⓘ)는 위에 떠 있으며, 개요·멤버 같은 상세는 ⓘ 시트가 연다.
+// 폰 화면: 대화가 화면 전체를 쓰고, 머리(‹ · 중앙 초상(아바타 묶음 + 방명·인원 칩) · ⓘ/컨텍스트 칩)는 위에 떠 있으며, 개요·멤버 같은 상세는 시트가 연다.
 function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
   const t = taskforceT(language);
+  const coreT = useT();
   const [details, setDetails] = useState(false);
   const [card, setCard] = useState<TaskforceCard>("settings");
   const [leaving, setLeaving] = useState(false);
   const leaveTimerRef = useRef<number | null>(null);
+  const screenRef = useRef<HTMLDivElement | null>(null);
+  const headRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const { state } = useTaskforce(id);
+  const { state, judging } = useTaskforce(id);
+  const summary = useTaskforces().find((row) => row.id === id);
+  const members = state?.members ?? summary?.members ?? [];
+  const roomName = state?.name ?? summary?.name ?? t("taskforce.title");
+  const memberCount = members.length;
+  const countText = memberCount > 0
+    ? coreT(memberCount === 1 ? "conversation.pill.rosterCount_one" : "conversation.pill.rosterCount_other", { count: memberCount })
+    : null;
+  const portraitAria = countText
+    ? `${roomName} · ${countText}, ${t("taskforce.members")}`
+    : `${roomName}, ${t("taskforce.members")}`;
+  useChromeHeightProperty(headRef, screenRef, "--m-chrome-top");
   useEffect(() => () => {
     if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
   }, []);
@@ -521,12 +534,30 @@ function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string;
       if (historyId !== null) releaseOverlayHistory(historyId);
     };
   }, [details]);
-  return <div className={`taskforce-mobile-screen${leaving ? " is-leaving" : ""}`}>
-    <header>
+  return <div ref={screenRef} className={`taskforce-mobile-screen${leaving ? " is-leaving" : ""}`}>
+    <header ref={headRef}>
       <button type="button" className="mobile-bar-button" aria-label={t("taskforce.closeDialog")} onClick={requestClose}><MobileIcon name="back" /></button>
-      <div className="mobile-conv-pill"><span className="mobile-conv-pill-copy"><strong>{state?.name}</strong></span></div>
-      <MobileContextRail scope={{ kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } }} />
-      <button type="button" className="mobile-bar-button" aria-label={t("taskforce.overview")} aria-haspopup="dialog" onClick={() => { setCard("settings"); setDetails(true); }}><MobileIcon name="info" /></button>
+      <div className="mobile-portrait-slot">
+        <button
+          type="button"
+          className="mobile-portrait-trigger"
+          aria-haspopup="dialog"
+          aria-label={portraitAria}
+          onClick={() => { setCard("members"); setDetails(true); }}
+        >
+          <span className="mobile-portrait-av">
+            <TaskforceStack members={members} judging={judging} size={72} />
+          </span>
+          <span className="mobile-portrait-name">
+            <span className="mobile-portrait-name-text">{roomName}</span>
+            {countText ? <span className="taskforce-portrait-count" aria-hidden="true">· {countText}</span> : null}
+          </span>
+        </button>
+      </div>
+      <div className="taskforce-mobile-head-actions">
+        <button type="button" className="mobile-bar-button" aria-label={t("taskforce.overview")} aria-haspopup="dialog" onClick={() => { setCard("settings"); setDetails(true); }}><MobileIcon name="info" /></button>
+        <MobileContextRail scope={{ kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } }} />
+      </div>
     </header>
     <TaskforceBody key={id} id={id} language={language} onOpenObjective={(owner, objectiveId) => {
       setMobileReturnDestination({ kind: "taskforce", id });
