@@ -48,15 +48,17 @@ export function MobileSearchScreen({
   state,
   scope,
   embedded = false,
+  active = true,
   onBack,
 }: {
   readonly state: ConsoleState;
   readonly scope?: "archive";
   readonly embedded?: boolean;
+  readonly active?: boolean;
   readonly onBack: () => void;
 }) {
   return scope === "archive"
-    ? <ArchiveSearch state={state} embedded={embedded} onBack={onBack} />
+    ? <ArchiveSearch state={state} embedded={embedded} active={active} onBack={onBack} />
     : <ConversationSearch state={state} embedded={embedded} onBack={onBack} />;
 }
 
@@ -352,10 +354,12 @@ function ConversationSearch({
 function ArchiveSearch({
   state,
   embedded,
+  active,
   onBack,
 }: {
   readonly state: ConsoleState;
   readonly embedded: boolean;
+  readonly active: boolean;
   readonly onBack: () => void;
 }) {
   const t = useT();
@@ -375,7 +379,7 @@ function ArchiveSearch({
   useClaimMobileBar(embedded
     ? { variant: "centered", title: t("mobile.home.archive"), leading: "back", round: true, onBack }
     : { variant: "centered", title: "", leading: "back", onBack, hidden: true });
-  useEffect(() => pushBackLayer(() => backRef.current()), []);
+  useEffect(() => (active ? pushBackLayer(() => backRef.current()) : undefined), [active]);
 
   return (
     <section className="mobile-search-screen is-bottom-search" aria-label={t("mobile.search.ariaArchive")}>

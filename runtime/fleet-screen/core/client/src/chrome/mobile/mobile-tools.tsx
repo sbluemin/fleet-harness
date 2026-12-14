@@ -383,6 +383,7 @@ function MobileToolsSplitPane({
         state={consoleState}
         scope="archive"
         embedded
+        active={active}
         onBack={() => setMobileMoreSelection("core:archive")}
       />
     );
