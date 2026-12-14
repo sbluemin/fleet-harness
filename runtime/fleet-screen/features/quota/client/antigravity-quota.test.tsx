@@ -108,7 +108,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
         expect(budget.textContent).toContain("124%");
         expect(budget.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
       }
-      expect(mounted.host.textContent).toContain("0% left");
+      expect(budgets[1]?.querySelector(".quota-meter__percent")?.getAttribute("title")).toContain("0% left");
       expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.map((w) => w.usedPercent))
         .toEqual([13.703924417495728, 52.19876766204834]);
     } finally {

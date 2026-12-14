@@ -476,9 +476,14 @@ function BarLegend({ t }: { readonly t: T }) {
         className="quota-legend__toggle"
         aria-expanded={pinned}
         aria-label={t("quota.legend.action")}
+        title={t("quota.legend.action")}
         onClick={() => setPinned((value) => !value)}
       >
-        ?
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" />
+          <path d="M6.4 6.2a1.7 1.7 0 1 1 2.4 1.55c-.55.28-.8.6-.8 1.25" />
+          <circle cx="8" cy="11.35" r="0.45" fill="currentColor" stroke="none" />
+        </svg>
       </button>
       <div className="quota-legend__bubble" role="note">
         <p className="quota-legend__row">
@@ -678,7 +683,7 @@ export function LoginPasteForm({ api, provider, t }: { readonly api: ClientApiCa
 }
 
 /** 확인 대화상자의 수명은 이 서버·이 계정의 로그인 상태와 같다. */
-function CliSignOut({ provider, identified, logout, t, buttonClassName = "fc-confirm__button fc-confirm__button--danger quota-cli-logout" }: {
+function CliSignOut({ provider, identified, logout, t, buttonClassName = "quota-action-quiet quota-cli-logout" }: {
   readonly provider: CliAuthProvider;
   readonly identified: boolean;
   readonly logout: () => Promise<void>;
@@ -723,14 +728,15 @@ function previewWindowsFor(quota: ProviderDto | undefined, usageAllowed: boolean
 }
 
 /** 사용량 조회 여부와 CLI 인증은 다르다. 원격에서는 기존 Claude 로그인과 사용량 동의만 허용한다. */
-export function CliAuthControls({ provider, api, status, quota, layout = "inline", t, now }: {
+export function CliAuthControls({ provider, api, status, quota, layout = "inline", t, now, children }: {
   readonly provider: CliAuthProvider;
   readonly api: ClientApiCapability | null;
   readonly status: string | null;
   readonly quota?: ProviderDto;
-  readonly layout?: "inline" | "models";
+  readonly layout?: "inline" | "panel" | "models";
   readonly t: T;
   readonly now?: number;
+  readonly children?: React.ReactNode;
 }) {
   const { auth, restricted, working, error, refresh, logout, setUsageConnected } = useCliAuth(provider, api);
   const login = useStoreSnapshot(subscribeLogins, getLoginStates)[provider];
@@ -750,13 +756,14 @@ export function CliAuthControls({ provider, api, status, quota, layout = "inline
     {t(status === "expired" ? "quota.login.action.again" : "quota.login.action")}
   </button>;
   const check = <button type="button" className="quota-button" disabled={working} onClick={refresh}>{t("quota.cli.refresh")}</button>;
-  const consentControl = showConsent ? (
-    <label className="quota-cli-consent">
+  const renderConsent = (quiet = false) => showConsent ? (
+    <label className={`quota-cli-consent${quiet ? " quota-cli-consent--quiet" : ""}`}>
       <input type="checkbox" role="switch" checked={usage} disabled={!api || working || !!auth?.busy || login.phase !== "idle"}
         onChange={(event) => void setUsageConnected(event.currentTarget.checked)} />
-      {t("quota.cli.usage")}
+      <span>{t("quota.cli.usage")}</span>
     </label>
   ) : null;
+  const consentControl = renderConsent(false);
   const errorBanner = error ? (
     <div className="quota-cli-error" role="alert">
       {t(error === "migration" ? "quota.error.migration" : error === "usage" ? "quota.cli.usageFailed"
@@ -764,6 +771,78 @@ export function CliAuthControls({ provider, api, status, quota, layout = "inline
       {error === "logout" && auth?.status === "signed_in" && check}
     </div>
   ) : null;
+  function controls() {
+    if (restricted && provider === "antigravity") return <span>{t("quota.cli.localOnly")}</span>;
+    if (api && login.phase !== "idle") return <div className="quota-connect-card">
+      <LoginProgress api={api} provider={provider} login={login} now={now ?? clock} t={t} />
+    </div>;
+    if (restricted) {
+      return status === "ok" || status === "stale" ? <span>{t("quota.cli.localOnly")}</span> : loginButton;
+    }
+    if (!api || !auth) return <span role="status">{t("quota.cli.checking")}</span>;
+    if (auth.busy) return <span role="status">{t(auth.busy === "logout" ? "quota.cli.logoutBusy" : "quota.cli.loginBusy")}</span>;
+    if (auth.status === "signed_in") return <>
+      <bdi className="quota-cli-identity">{auth.email || t("quota.login.signedIn")}</bdi>
+      {!working && (auth.authRevision ? (
+        <CliSignOut key={`${quotaServerGeneration()}:${provider}:${auth.authRevision}`}
+          provider={provider} identified={!!auth.email} t={t} logout={logout} />
+      ) : <span>{t("quota.cli.localOnly")}</span>)}
+    </>;
+    if (auth.status === "signed_out") return loginButton;
+    const reason = auth.status === "other_auth" ? "quota.cli.otherAuth"
+      : auth.status === "missing" ? "quota.cli.missing"
+      : auth.status === "unsupported" || auth.code === "unsupported" ? "quota.cli.unsupported"
+      : auth.code === "timeout" ? "quota.cli.timeout" : "quota.cli.unknown";
+    return <><span role="status">{t(reason, { provider: PROVIDER_NAME[provider] })}</span>{check}</>;
+  }
+  if (layout === "panel") {
+    const signedInReady = !restricted && api && login.phase === "idle" && auth && !auth.busy && auth.status === "signed_in";
+    const deferConsent = Boolean(showConsent && usage === true);
+    if (signedInReady) {
+      return (
+        <>
+          <div className="quota-cli-auth quota-cli-auth--panel" data-cli={provider} aria-busy={working}>
+            <div className="quota-cli-meta">
+              <bdi className="quota-cli-identity">{auth.email || t("quota.login.signedIn")}</bdi>
+              {!working && (auth.authRevision ? (
+                <CliSignOut
+                  key={`${quotaServerGeneration()}:${provider}:${auth.authRevision}`}
+                  provider={provider}
+                  identified={!!auth.email}
+                  t={t}
+                  logout={logout}
+                  buttonClassName="quota-action-quiet quota-cli-logout"
+                />
+              ) : <span className="quota-cli-local-only">{t("quota.cli.localOnly")}</span>)}
+            </div>
+            {!deferConsent && consentControl}
+            {errorBanner}
+          </div>
+          {children}
+          {deferConsent ? (
+            <div className="quota-cli-foot" data-cli={provider} aria-busy={working}>
+              {renderConsent(true)}
+            </div>
+          ) : null}
+        </>
+      );
+    }
+    return (
+      <>
+        <div className="quota-cli-auth quota-cli-auth--panel" data-cli={provider} aria-busy={working}>
+          <div className="quota-cli-main">{controls()}</div>
+          {!deferConsent && consentControl}
+          {errorBanner}
+        </div>
+        {children}
+        {deferConsent ? (
+          <div className="quota-cli-foot" data-cli={provider} aria-busy={working}>
+            {renderConsent(true)}
+          </div>
+        ) : null}
+      </>
+    );
+  }
   if (layout === "models" && !restricted && api && login.phase === "idle" && auth && !auth.busy && auth.status === "signed_in") {
     const usageAllowed = provider === "claude" ? usage === true : true;
     const previewWindows = previewWindowsFor(quota, usageAllowed);
@@ -799,30 +878,6 @@ export function CliAuthControls({ provider, api, status, quota, layout = "inline
         </div>
       </div>
     </>;
-  }
-  function controls() {
-    if (restricted && provider === "antigravity") return <span>{t("quota.cli.localOnly")}</span>;
-    if (api && login.phase !== "idle") return <div className="quota-connect-card">
-      <LoginProgress api={api} provider={provider} login={login} now={now ?? clock} t={t} />
-    </div>;
-    if (restricted) {
-      return status === "ok" || status === "stale" ? <span>{t("quota.cli.localOnly")}</span> : loginButton;
-    }
-    if (!api || !auth) return <span role="status">{t("quota.cli.checking")}</span>;
-    if (auth.busy) return <span role="status">{t(auth.busy === "logout" ? "quota.cli.logoutBusy" : "quota.cli.loginBusy")}</span>;
-    if (auth.status === "signed_in") return <>
-      <bdi className="quota-cli-identity">{auth.email || t("quota.login.signedIn")}</bdi>
-      {!working && (auth.authRevision ? (
-        <CliSignOut key={`${quotaServerGeneration()}:${provider}:${auth.authRevision}`}
-          provider={provider} identified={!!auth.email} t={t} logout={logout} />
-      ) : <span>{t("quota.cli.localOnly")}</span>)}
-    </>;
-    if (auth.status === "signed_out") return loginButton;
-    const reason = auth.status === "other_auth" ? "quota.cli.otherAuth"
-      : auth.status === "missing" ? "quota.cli.missing"
-      : auth.status === "unsupported" || auth.code === "unsupported" ? "quota.cli.unsupported"
-      : auth.code === "timeout" ? "quota.cli.timeout" : "quota.cli.unknown";
-    return <><span role="status">{t(reason, { provider: PROVIDER_NAME[provider] })}</span>{check}</>;
   }
   return <div className="quota-cli-auth" data-cli={provider} aria-busy={working}>
     <div className="quota-cli-main">{controls()}</div>
@@ -879,16 +934,8 @@ function ProviderCard({
       />
     );
   }
-  return (
-    <section className={`quota-provider${spotlight ? " quota-provider--spotlight" : ""}`} data-provider={id}>
-      <header className="quota-provider__header">
-        <span className={`quota-provider__mark quota-provider__mark--${id}`}>{providerGlyph(id)}</span>
-        <h3>{name}</h3>
-        {/* 예산 유무와 관계없이 같은 머리줄 단추 문구 하나로 편집을 연다. */}
-        {spendProvider !== undefined && !budgetEditor.editing ? <button type="button" className="quota-disconnect" onClick={budgetEditor.begin}>{t(spendSetLabel(spendProvider))}</button> : null}
-        {provider.plan ? <span className="quota-plan" title={provider.plan}>{displayPlanName(id, provider.plan)}</span> : null}
-      </header>
-      {cli && <CliAuthControls provider={id} api={api} t={t} now={now} status={provider.status} />}
+  const providerBody = (
+    <>
       {hostRead && manualRefreshing && !readable ? (
         <div className="quota-signed-out" role="status">{t("quota.antigravity.loading")}</div>
       ) : unqueried ? (
@@ -923,6 +970,22 @@ function ProviderCard({
         />
       ) : null}
       {readable && <QuotaReadings provider={provider} now={now} locale={locale} t={t} />}
+    </>
+  );
+  return (
+    <section className={`quota-provider${spotlight ? " quota-provider--spotlight" : ""}`} data-provider={id}>
+      <header className="quota-provider__header">
+        <span className={`quota-provider__mark quota-provider__mark--${id}`}>{providerGlyph(id)}</span>
+        <h3>{name}</h3>
+        {/* 예산 유무와 관계없이 같은 머리줄 단추 문구 하나로 편집을 연다. */}
+        {spendProvider !== undefined && !budgetEditor.editing ? <button type="button" className="quota-disconnect" onClick={budgetEditor.begin}>{t(spendSetLabel(spendProvider))}</button> : null}
+        {provider.plan ? <span className="quota-plan" title={provider.plan}>{displayPlanName(id, provider.plan)}</span> : null}
+      </header>
+      {cli ? (
+        <CliAuthControls provider={id} api={api} t={t} now={now} status={provider.status} layout="panel">
+          {providerBody}
+        </CliAuthControls>
+      ) : providerBody}
     </section>
   );
 }
@@ -1241,11 +1304,13 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
         <h3>
           <button type="button" className="quota-account-toggle" aria-expanded={accountsOpen} aria-controls={accountsId}
             onClick={() => setAccountsOpen(!accountsOpen)}>
-            <span className="quota-provider__mark quota-provider__mark--codex">{providerGlyph(id)}</span>
-            {providerName(id, mobile)}
+            <span className="quota-account-toggle__top">
+              <span className="quota-provider__mark quota-provider__mark--codex">{providerGlyph(id)}</span>
+              <span className="quota-account-toggle__name">{providerName(id, mobile)}</span>
+              <span className="quota-plan">{t(accounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: accounts.rows.length })}</span>
+              <span aria-hidden="true" className="quota-account-chevron" />
+            </span>
             <CurrentAccount accounts={accounts} t={t} />
-            <span className="quota-plan">{t(accounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: accounts.rows.length })}</span>
-            <span aria-hidden="true" className="quota-account-chevron" />
           </button>
         </h3>
       </header>
@@ -1290,12 +1355,12 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
         </span>
         <BarLegend t={t} />
         <button type="button" className="quota-refresh" onClick={handleRefresh} aria-label={t("quota.refresh")} title={t("quota.refresh")}>
-          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M3 8a7 7 0 0 1 13-2l1 2m0-5v5h-5M17 12a7 7 0 0 1-13 2l-1-2m0 5v-5h5" />
           </svg>
         </button>
         {onClose && <button type="button" className="quota-close" onClick={onClose} aria-label={t("quota.signin.close")} title={t("quota.signin.close")}>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
             <path d="M4 4l8 8M4 12l8-8" />
           </svg>
         </button>}
