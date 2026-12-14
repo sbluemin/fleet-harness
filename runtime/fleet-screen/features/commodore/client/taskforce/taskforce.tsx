@@ -17,14 +17,14 @@ import { useContextMenuKeyboard } from "../../../workspace/client/sidebar/contex
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
-import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openCommanderOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective } from "../board.js";
+import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openCommanderOnPhone, openOwnedObjectiveOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective } from "../board.js";
 import { getT as getCommodoreT } from "../i18n/index.js";
 import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreList } from "../commodore-list.js";
 import { openCommodoreConversation } from "../commodore-conversation.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
 import { commodoreFileTarget, commodoreConversationRenderer, openCommodoreMobile } from "../commodore-state.js";
-import { openCommanderConversation } from "../../../workspace/client/commander-tab/commander-navigation.js";
+import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { openReferencedObjective } from "../commodore-reference-input.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
@@ -559,10 +559,16 @@ function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string;
         <MobileContextRail scope={{ kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } }} />
       </div>
     </header>
-    <TaskforceBody key={id} id={id} language={language} onOpenObjective={(owner, objectiveId) => {
-      setMobileReturnDestination({ kind: "taskforce", id });
-      openCommanderOnPhone(owner, objectiveId);
-    }} />
+    <TaskforceBody key={id} id={id} language={language}
+      onOpenReportDetail={(owner, objectiveId) => {
+        setMobileReturnDestination({ kind: "taskforce", id });
+        openOwnedObjectiveOnPhone(owner, objectiveId);
+      }}
+      onOpenBoardAction={(owner, objectiveId) => {
+        setMobileReturnDestination({ kind: "taskforce", id });
+        openCommanderOnPhone(owner, objectiveId);
+      }}
+    />
     {details ? <MobileSheet title={t("taskforce.overview")} onClose={() => setDetails(false)}>
       <div className="taskforce-sheet-cards" role="group" aria-label={t("taskforce.overview")}>
         {TASKFORCE_CARDS.map(({ key, label, icon }) => <button key={key} type="button" className="context-rail-chip is-extra" aria-pressed={card === key} onClick={() => setCard(key)}>
@@ -578,10 +584,11 @@ export interface TaskforceBodyProps {
   readonly id: string;
   readonly language: "ko" | "en";
   readonly chatWidth?: CommodoreChatWidth | undefined;
-  readonly onOpenObjective?: ((commodoreId: string, objectiveId: string) => void) | undefined;
+  readonly onOpenReportDetail?: (commodoreId: string, objectiveId: string) => void;
+  readonly onOpenBoardAction?: (commodoreId: string, objectiveId: string) => void;
 }
 
-export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: TaskforceBodyProps) {
+export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onOpenBoardAction = openReferencedObjective }: TaskforceBodyProps) {
   const t = taskforceT(language);
   const snapshot = useTaskforce(id); const { state, entries, judging } = snapshot;
   const commodores = useCommodoreList();
@@ -603,8 +610,9 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
     return grouped;
   }, [entries, bySeq]);
   const openReport = useCallback((objectiveId: string, owner?: string) => {
-    if (owner) (onOpenObjective ?? openCommanderConversation)(owner, objectiveId);
-  }, [onOpenObjective]);
+    if (owner && onOpenReportDetail) onOpenReportDetail(owner, objectiveId);
+    else openObjectiveDetail({ objectiveId, ...(owner ? { commodoreId: owner } : {}) });
+  }, [onOpenReportDetail]);
   const actionTarget = useActionTargets(entries.flatMap((entry) => entry.actions?.length && entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : []), language);
   const speaker = (commodoreId: string): ConversationSpeaker => { const look = resolveMongleLook(book, commodoreAvatarKey(commodoreId)); return { kind: "commodore", commodoreId, name: memberName(commodoreId, language), mark: { number: 0, tone: look.tone ?? mongleBase(look.base).tone } }; };
   const items = useMemo<readonly AgentConversationEntry[]>(() => entries.flatMap((entry): AgentConversationEntry[] => {
@@ -714,7 +722,7 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
       return receipt;
     }} onFail={() => setFailure(true)} onClear={() => setFailure(false)} /> : null}</div>;
   // 입력창 위 줄은 사령관 대화와 같은 오른쪽 끝 요약(쿼터 링)을 싣는다. 설정 칩이 없으니 진행 줄은 왼쪽 그대로다(폰은 요약을 세우지 않는다).
-  return <div className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation entries={items} participants={participants} working={working} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) (onOpenObjective ?? openReferencedObjective)(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} cards={cards} composer={renderComposer()} inlineWorking workingCapsule="taskforce" composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
+  return <div className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation entries={items} participants={participants} working={working} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} cards={cards} composer={renderComposer()} inlineWorking workingCapsule="taskforce" composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
 }
 
 const cardGlyph = (path: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;

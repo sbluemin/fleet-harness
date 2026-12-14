@@ -1840,7 +1840,8 @@ function WorldTaskforceConversationHost({
         key={taskforceId}
         id={taskforceId}
         language={locale}
-        onOpenObjective={onOpenObjective}
+        onOpenReportDetail={onOpenObjective}
+        onOpenBoardAction={onOpenObjective}
       />
     </WorldRealChatHost>
   );

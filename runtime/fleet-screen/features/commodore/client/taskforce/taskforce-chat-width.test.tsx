@@ -2,7 +2,12 @@
 
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { TaskforceLedgerEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { AgentConversation } from "../../../execution/client/agent/chat/agent-conversation.js";
+import { connectCommodoreConversation } from "../commodore-conversation-nav.js";
+import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, readObjectivePanelState, resetObjectivePanelStore } from "../commodore-objective-panel-store.js";
+import { installCommodoreState } from "../commodore-state.js";
 import type { GlobalSettingsState } from "../../../../core/client/src/integration/types.js";
 import { bindViewModeLayoutPolicy } from "../../../../core/client/src/integration/view-mode-store.js";
 import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../core/client/src/runtime/fake-slots.js";
@@ -36,7 +41,7 @@ function makeSettings(commodoreChatWidth: GlobalSettingsState["commodoreChatWidt
   } as unknown as GlobalSettingsState;
 }
 
-function setupHarness(initialWidth: GlobalSettingsState["commodoreChatWidth"] = "full") {
+function setupHarness(initialWidth: GlobalSettingsState["commodoreChatWidth"] = "full", entries: TaskforceLedgerEntry[] = []) {
   let settings = makeSettings(initialWidth);
   const testStorage = bindTestStorage();
   cleanups.push(() => testStorage.unbind());
@@ -63,12 +68,15 @@ function setupHarness(initialWidth: GlobalSettingsState["commodoreChatWidth"] = 
   const deps = {
     api: {
       fetch: async () => Response.json({
-        taskforce: { id: "tf-1", name: "TF", topic: "", members: [], chain: { count: 0, limit: 5, paused: false } },
-        entries: [],
+        taskforce: { id: "tf-1", name: "TF", topic: "", members: entries.flatMap(({ speaker }) => speaker.kind === "commodore" ? [speaker.commodoreId] : []), chain: { count: 0, limit: 5, paused: false } },
+        entries,
         hasMore: false,
       }),
     },
     consoleEvents: { subscribe: () => () => {} },
+    experiments: { read: () => ({}), subscribe: () => () => {} },
+    consoleState: { subscribe: () => () => {} },
+    chat: { Conversation: AgentConversation },
   } as unknown as CommodoreClientDeps;
   cleanups.push(installTaskforces(deps));
   cleanups.push(bindViewModeLayoutPolicy("wide"));
@@ -78,6 +86,7 @@ function setupHarness(initialWidth: GlobalSettingsState["commodoreChatWidth"] = 
   document.body.append(mountNode);
   root = createRoot(mountNode);
   return {
+    deps,
     getSettings: () => settings,
   };
 }
@@ -88,6 +97,30 @@ afterEach(() => {
   mountNode?.remove();
   mountNode = null;
   while (cleanups.length > 0) cleanups.pop()?.();
+});
+
+it("opens a reply tag in the reporting Commodore's objective panel without rerouting board actions", async () => {
+  const first = "11111111-1111-4111-8111-111111111111";
+  const owner = "22222222-2222-4222-8222-222222222222";
+  const { deps } = setupHarness("full", [
+    { seq: 1, at: 1, speaker: { kind: "commodore", commodoreId: first }, mentions: [], text: "", actions: [{ kind: "add", objectiveId: "other", title: "Other" }] },
+    { seq: 2, at: 2, speaker: { kind: "commodore", commodoreId: owner }, mentions: [], text: "Ready", actions: [{ kind: "add", objectiveId: "goal", title: "Goal" }] },
+  ]);
+  cleanups.push(installCommodoreState(deps), resetObjectivePanelStore);
+  const open = vi.fn(() => true);
+  cleanups.push(connectCommodoreConversation({ isActive: () => true, open, close: () => {}, current: () => null, subscribe: () => () => {} }));
+  const onOpenBoardAction = vi.fn();
+  await act(async () => {
+    root!.render(createElement(TaskforceBody, { id: "tf-1", language: "ko", onOpenBoardAction }));
+  });
+  act(() => mountNode!.querySelector<HTMLButtonElement>("button.group-chat-board")!.click());
+  expect(onOpenBoardAction).toHaveBeenCalledWith(first, "other");
+  expect(open).not.toHaveBeenCalled();
+  act(() => mountNode!.querySelector<HTMLButtonElement>("button.group-chat-goal-item")!.click());
+  expect(onOpenBoardAction).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenCalledWith("commodore", expect.objectContaining({ commodoreId: owner }));
+  expect(isObjectivePanelVisible(owner, false, isCurrentObjectivePanelDrawerLayout())).toBe(true);
+  expect(readObjectivePanelState(owner).expandedObjectiveId).toBe("goal");
 });
 
 describe("taskforce chat width", () => {
