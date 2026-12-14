@@ -22,9 +22,11 @@ import {
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { composerT } from "../features/execution/client/composer-primitives/messages.js";
 import { ComposerQuoteTray } from "../features/execution/client/composer-primitives/quote-tray.js";
-import { ComposerAttachmentViewer } from "../features/execution/client/composer-primitives/attachment-surface.js";
+import { ComposerAttachmentTray } from "../features/execution/client/composer-primitives/attachment-surface.js";
+import { createComposerAttachments } from "../features/execution/client/composer-primitives/attachment-store.js";
 import { GroupComposer } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { UnifiedMediaViewerHost } from "../core/client/src/chrome/media-viewer/unified-media-viewer.js";
+import { resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { ChatFileDialog } from "../features/execution/client/agent/chat-file-dialog.js";
 import { openResultViewer, resetEvidenceViewer } from "../features/objectives/client/evidence-viewer.js";
 import { SidebarEmblemMenu } from "../features/workspace/client/conversation/conversation-dock.js";
@@ -102,6 +104,7 @@ class FakeResizeObserver {
 
 afterEach(() => {
   resetEvidenceViewer();
+  resetUnifiedViewer();
   act(() => root?.unmount());
   areaNode?.remove();
   root = null;
@@ -285,7 +288,9 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     act(() => { host.getController().dismissAllLayers(); });
     expect(host.mountNode.querySelector(".fc-composer-quote-editor")).toBeNull();
 
-    // 4) AttachmentViewer + InkMenu: 1st Escape closes InkMenu only (LIFO), 2nd exits edit, dismissAllLayers closes viewer directly
+    // 4) UnifiedMediaViewer (ComposerAttachmentTray) + InkMenu + edit sync:
+    //    LIFO Escape (InkMenu -> edit exit -> viewer close with focus return), unsaved confirm, commit/revert sync,
+    //    resetEvidenceViewer isolation, and dismissAllLayers immediate close.
     const prevImage = globalThis.Image;
     class FakeImage {
       naturalWidth = 100;
@@ -313,61 +318,157 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
       ellipse: vi.fn(),
       fill: vi.fn(),
       fillText: vi.fn(),
+      strokeText: vi.fn(),
       measureText: () => ({ width: 20 }),
     } as unknown as CanvasRenderingContext2D));
+    const toBlobSpy = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => {
+      cb(new Blob([new Uint8Array([9, 8, 7])], { type: "image/png" }));
+    });
+    let blobSeq = 0;
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:test-att-${++blobSeq}`);
+    const revokeObjectURLSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     cleanups.push(() => {
       globalThis.Image = prevImage;
       getContextSpy.mockRestore();
+      toBlobSpy.mockRestore();
+      createObjectURLSpy.mockRestore();
+      revokeObjectURLSpy.mockRestore();
     });
 
-    function ViewerHarness() {
-      const [open, setOpen] = useState(true);
-      return open ? (
-        <ComposerAttachmentViewer
-          images={[{ key: "img-1", name: "shot.png", src: "data:image/png;base64,iVBORw0KGgo=" }]}
-          index={0}
-          onIndex={() => {}}
-          onClose={() => setOpen(false)}
-          closeLabel="Close"
-          previousLabel="Prev"
-          nextLabel="Next"
-          edit={{
-            edited: false,
-            t: composerT("en"),
-            commit: async () => "ok",
-            revert: async () => "ok",
-          }}
-        />
-      ) : null;
-    }
+    let uploadSeq = 0;
+    const attachments = createComposerAttachments({
+      upload: async () => ({ id: `att-${++uploadSeq}` }),
+      discard: async () => {},
+    });
+    cleanups.push(() => attachments.dispose({ remoteDiscard: false }));
 
-    host.render(<ViewerHarness />);
-    const editBtn = host.popupHost.querySelector<HTMLButtonElement>(".fc-composer-viewer__edit")!;
+    await act(async () => {
+      attachments.add([
+        new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" }),
+        new File([new Uint8Array([4, 5, 6])], "second.png", { type: "image/png" }),
+      ]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    host.render(
+      <>
+        <ComposerAttachmentTray store={attachments} t={composerT("en")} />
+        <UnifiedMediaViewerHost language="en" />
+      </>,
+    );
+
+    const openThumb = host.mountNode.querySelector<HTMLButtonElement>(".fc-composer-attachment__open")!;
+    act(() => { openThumb.click(); });
+    expect(host.popupHost.querySelector('.media-viewer[data-context="composer-attachment"]')).not.toBeNull();
+    // resetEvidenceViewer must not close composer-attachment viewer.
+    act(() => { resetEvidenceViewer(); });
+    expect(host.popupHost.querySelector('.media-viewer[data-context="composer-attachment"]')).not.toBeNull();
+
+    const editBtn = host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-edit")!;
+    expect(editBtn).not.toBeNull();
     await act(async () => {
       editBtn.click();
       await Promise.resolve();
     });
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
+    // Multi-attachment nav and footer are hidden while editing.
+    expect(host.popupHost.querySelector(".media-viewer-step")).toBeNull();
+    expect(host.popupHost.querySelector(".media-viewer-footer")).toBeNull();
+
     const colorBtn = host.popupHost.querySelector<HTMLButtonElement>('[aria-label="Color"]')!;
     act(() => { colorBtn.click(); });
     expect(host.popupHost.querySelector(".fc-composer-editor__menu")).not.toBeNull();
 
+    // 1st Escape closes InkMenu only (LIFO)
     pressEscape();
     expect(host.popupHost.querySelector(".fc-composer-editor__menu")).toBeNull();
-    expect(host.popupHost.querySelector(".fc-composer-viewer.is-editing")).not.toBeNull();
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
 
+    // 2nd Escape exits edit mode (clean) while keeping viewer open
     pressEscape();
-    expect(host.popupHost.querySelector(".fc-composer-viewer.is-editing")).toBeNull();
-    expect(host.popupHost.querySelector(".fc-composer-viewer")).not.toBeNull();
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).toBeNull();
+    expect(host.popupHost.querySelector(".media-viewer")).not.toBeNull();
+    expect(host.popupHost.querySelector(".media-viewer-footer")).not.toBeNull();
+
+    // Re-enter edit, create a dirty text draft, verify Escape cancels text draft first, then commit & revert sync
+    await act(async () => {
+      host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-edit")!.click();
+      await Promise.resolve();
+    });
+    act(() => {
+      host.popupHost.querySelector<HTMLButtonElement>('[aria-label="Text"]')!.click();
+    });
+    const canvas = host.popupHost.querySelector<HTMLCanvasElement>(".fc-composer-editor__canvas")!;
+    act(() => {
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
+    });
+    expect(host.popupHost.querySelector(".fc-composer-editor__text")).not.toBeNull();
+    // Escape cancels text input without exiting edit mode
+    pressEscape();
+    expect(host.popupHost.querySelector(".fc-composer-editor__text")).toBeNull();
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
+
+    // Place a step mark so the edit is dirty, then verify unsaved confirmation + save sync + revert sync
+    act(() => {
+      host.popupHost.querySelector<HTMLButtonElement>('[aria-label="Shape"]')!.click();
+    });
+    act(() => {
+      const stepOption = [...host.popupHost.querySelectorAll<HTMLButtonElement>(".fc-composer-editor__menu button")]
+        .find((button) => button.textContent?.includes("Step"))!;
+      stepOption.click();
+    });
+    act(() => {
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 25, clientY: 25 }));
+    });
+    // Escape while dirty opens unsaved confirmation bar
+    pressEscape();
+    expect(host.popupHost.querySelector(".media-viewer-confirm")).not.toBeNull();
+    // Escape again dismisses confirmation bar and keeps editing
+    pressEscape();
+    expect(host.popupHost.querySelector(".media-viewer-confirm")).toBeNull();
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
+
+    // Save -> updates viewer image src immediately and exits edit mode
+    const beforeSaveSrc = attachments.read().items[0]!.previewUrl;
+    await act(async () => {
+      host.popupHost.querySelector<HTMLButtonElement>(".fc-composer-editor__tool.is-save")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).toBeNull();
+    const afterSaveSrc = attachments.read().items[0]!.previewUrl;
+    expect(afterSaveSrc).not.toBe(beforeSaveSrc);
+    expect(host.popupHost.querySelector<HTMLImageElement>(".media-viewer-image")?.getAttribute("src")).toBe(afterSaveSrc);
+
+    // Re-enter edit and click "Use original" -> reverts immediately and updates viewer
+    await act(async () => {
+      host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-edit")!.click();
+      await Promise.resolve();
+    });
+    const revertBtn = [...host.popupHost.querySelectorAll<HTMLButtonElement>(".fc-composer-editor__tool.is-text")]
+      .find((button) => button.textContent?.includes("Use original"))!;
+    expect(revertBtn).not.toBeNull();
+    await act(async () => {
+      revertBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).toBeNull();
+    const afterRevertSrc = attachments.read().items[0]!.previewUrl;
+    expect(afterRevertSrc).not.toBe(afterSaveSrc);
+    expect(host.popupHost.querySelector<HTMLImageElement>(".media-viewer-image")?.getAttribute("src")).toBe(afterRevertSrc);
 
     // Re-enter edit + open menu -> dismissAllLayers closes both immediately
     await act(async () => {
-      host.popupHost.querySelector<HTMLButtonElement>(".fc-composer-viewer__edit")!.click();
+      host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-edit")!.click();
       await Promise.resolve();
     });
     act(() => { host.popupHost.querySelector<HTMLButtonElement>('[aria-label="Color"]')!.click(); });
     expect(host.popupHost.querySelector(".fc-composer-editor__menu")).not.toBeNull();
     act(() => { host.getController().dismissAllLayers(); });
-    expect(host.popupHost.querySelector(".fc-composer-viewer")).toBeNull();
+    expect(host.popupHost.querySelector(".media-viewer")).toBeNull();
+    expect(document.activeElement).toBe(openThumb);
   });
 
   it("GroupComposer plus menu, stop menu, and mention deck obey LIFO Escape and close on dismissAllLayers", () => {

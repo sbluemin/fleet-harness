@@ -159,5 +159,8 @@ export function openAttachmentViewer(objectiveId: string, attachmentId: string, 
 }
 
 export function resetEvidenceViewer(): void {
-  if (getUnifiedViewerState()?.context !== "chat-file") resetUnifiedViewer();
+  const context = getUnifiedViewerState()?.context;
+  if (context === "evidence" || context === "shared-folder" || context === "attachment") {
+    resetUnifiedViewer();
+  }
 }

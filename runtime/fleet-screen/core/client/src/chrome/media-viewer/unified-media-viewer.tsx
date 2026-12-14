@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
@@ -7,7 +7,7 @@ import { pushBackLayer } from "../mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../mobile/mobile-overlay-history.js";
 import {
   closeUnifiedViewer, getUnifiedViewerState, selectUnifiedViewerIndex, subscribeUnifiedViewer,
-  type UnifiedViewerItem, type UnifiedViewerState,
+  type UnifiedViewerEditorHandle, type UnifiedViewerImageEditorContext, type UnifiedViewerItem, type UnifiedViewerState,
 } from "./unified-media-viewer-store.js";
 import "./unified-media-viewer.css";
 
@@ -43,7 +43,25 @@ function CopyPath({ path, t }: { path: string; t: T }) {
   return <button type="button" onClick={copyPath} aria-live="polite">{t(status)}</button>;
 }
 
-function ViewerContent({ item, t, close }: { item: UnifiedViewerItem; t: T; close: () => void }) {
+function ViewerContent({
+  item,
+  t,
+  close,
+  editing,
+  onStartEdit,
+  onBackdropClick,
+  editorContext,
+  confirmBar,
+}: {
+  item: UnifiedViewerItem;
+  t: T;
+  close: () => void;
+  editing: boolean;
+  onStartEdit: () => void;
+  onBackdropClick: (event: React.MouseEvent<HTMLElement>) => void;
+  editorContext: UnifiedViewerImageEditorContext | null;
+  confirmBar: ReactNode;
+}) {
   const [actual, setActual] = useState(false);
   const [broken, setBroken] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
@@ -55,6 +73,7 @@ function ViewerContent({ item, t, close }: { item: UnifiedViewerItem; t: T; clos
   useLayoutEffect(() => {
     frame.current?.querySelector("[data-file-point]")?.scrollIntoView?.({ block: "center", inline: "center" });
   }, [location]);
+  const imageEdit = item.kind === "image" ? item.edit : undefined;
   return <>
     <header className="media-viewer-header">
       <div className="media-viewer-meta" aria-live="polite">
@@ -65,9 +84,25 @@ function ViewerContent({ item, t, close }: { item: UnifiedViewerItem; t: T; clos
         </div>
       </div>
       <div className="media-viewer-actions">
-        {item.kind === "image" && !broken && <button type="button" aria-pressed={actual} onClick={() => setActual(!actual)}>{actual ? "100%" : t("viewer.fit")}</button>}
-        {path && <CopyPath path={path} t={t} />}
-        {"downloadUrl" in item && item.downloadUrl && <a href={item.downloadUrl} download={item.downloadName ?? path?.split(/[\\/]/).at(-1) ?? item.title} aria-label={t("viewer.download")} title={t("viewer.download")}>
+        {imageEdit && !broken && !editing && (
+          <button
+            type="button"
+            className="media-viewer-edit"
+            disabled={imageEdit.disabled}
+            aria-label={imageEdit.label}
+            title={imageEdit.label}
+            onClick={onStartEdit}
+          >
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M9.2 2.6 13.4 6.8 6.2 14H2.8v-3.4z" />
+              <path d="M8 3.8 12.2 8" />
+            </svg>
+            <span>{imageEdit.buttonText ?? t("viewer.edit")}</span>
+          </button>
+        )}
+        {item.kind === "image" && !broken && !editing && <button type="button" aria-pressed={actual} onClick={() => setActual(!actual)}>{actual ? "100%" : t("viewer.fit")}</button>}
+        {path && !editing && <CopyPath path={path} t={t} />}
+        {"downloadUrl" in item && item.downloadUrl && !editing && <a href={item.downloadUrl} download={item.downloadName ?? path?.split(/[\\/]/).at(-1) ?? item.title} aria-label={t("viewer.download")} title={t("viewer.download")}>
           <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 17h14" /></svg>
         </a>}
         <button type="button" className="media-viewer-close" onClick={close} title={`${t("common.close")} (Esc)`} aria-label={t("common.close")}>
@@ -75,13 +110,30 @@ function ViewerContent({ item, t, close }: { item: UnifiedViewerItem; t: T; clos
         </button>
       </div>
     </header>
-    <div ref={frame} className="media-viewer-frame" data-actual={actual} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-      {item.kind === "image" && !broken && <img className="media-viewer-image" src={item.src} alt={item.title} draggable={false} onError={() => setBroken(true)} />}
-      {item.kind === "text" && <div className="media-viewer-text">{item.renderContent ? item.renderContent() : <pre tabIndex={0}>{source(item.text ?? "", item.line, item.column)}</pre>}</div>}
-      {item.kind === "external" && <div className="media-viewer-external">{item.renderBody ? item.renderBody() : item.title}</div>}
-      {(broken || item.kind === "error") && <p role="alert">{item.kind === "error" ? item.message : t("viewer.broken")}</p>}
+    <div ref={frame} className="media-viewer-frame" data-actual={actual && !editing} onClick={onBackdropClick}>
+      {editing && imageEdit && editorContext ? (
+        imageEdit.renderEditor(editorContext)
+      ) : (
+        <>
+          {item.kind === "image" && !broken && (
+            <img
+              className="media-viewer-image"
+              src={item.src}
+              alt={item.title}
+              draggable={false}
+              onError={() => {
+                setBroken(true);
+                item.onError?.();
+              }}
+            />
+          )}
+          {item.kind === "text" && <div className="media-viewer-text">{item.renderContent ? item.renderContent() : <pre tabIndex={0}>{source(item.text ?? "", item.line, item.column)}</pre>}</div>}
+          {item.kind === "external" && <div className="media-viewer-external">{item.renderBody ? item.renderBody() : item.title}</div>}
+          {(broken || item.kind === "error") && <p role="alert">{item.kind === "error" ? item.message : t("viewer.broken")}</p>}
+        </>
+      )}
     </div>
-    {caption && <div className="media-viewer-caption" title={caption}>{caption}</div>}
+    {confirmBar ?? (!editing && caption ? <div className="media-viewer-caption" title={caption}>{caption}</div> : null)}
   </>;
 }
 
@@ -103,18 +155,66 @@ function ViewerNavigation({ items, activeIndex, t }: Pick<UnifiedViewerState, "i
   </>;
 }
 
-function Viewer({ state, layerId, t }: { state: UnifiedViewerState; layerId: string; t: T }) {
+function Viewer({ state, layerId, language, t }: { state: UnifiedViewerState; layerId: string; language: ConsoleLocale; t: T }) {
   const root = useRef<HTMLDivElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
   const opener = useRef(state.opener);
   opener.current = state.opener;
   const { items, activeIndex } = state;
   const item = items[activeIndex];
   const multi = items.length > 1;
+  const contentKey = item ? (item.kind === "image" && state.context !== "chat-file" ? `${item.id}\0${item.src}` : item.id) : "";
+  const canEdit = item?.kind === "image" && item.edit !== undefined;
+
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const editorHandleRef = useRef<UnifiedViewerEditorHandle | null>(null);
+  const pointerDownTargetRef = useRef<EventTarget | null>(null);
+
+  const editing = canEdit && editingKey === contentKey;
+
+  const exitEdit = useCallback(() => {
+    setEditingKey(null);
+    setDirty(false);
+    setBusy(false);
+    setConfirmLeave(false);
+    editorHandleRef.current = null;
+  }, []);
+
+  const requestLeaveEdit = useCallback(() => {
+    if (busy) return;
+    if (dirty) {
+      setConfirmLeave(true);
+      return;
+    }
+    exitEdit();
+  }, [busy, dirty, exitEdit]);
+
+  const registerHandle = useCallback((handle: UnifiedViewerEditorHandle | null) => {
+    editorHandleRef.current = handle;
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!editing) {
+      setDirty(false);
+      setBusy(false);
+      setConfirmLeave(false);
+      editorHandleRef.current = null;
+    }
+  }, [editing, contentKey]);
+
+  useEffect(() => {
+    if (confirmLeave) keepRef.current?.focus({ preventScroll: true });
+  }, [confirmLeave]);
+
   // A replacement request may arrive during the outgoing animation.
   useLayoutEffect(() => {
     if (root.current) delete root.current.dataset.leaving;
   }, [state.onClose, state.renderSource]);
-  const close = () => {
+
+  const close = useCallback(() => {
     const node = root.current;
     if (!node || node.dataset.leaving) return;
     node.dataset.leaving = "true";
@@ -122,29 +222,136 @@ function Viewer({ state, layerId, t }: { state: UnifiedViewerState; layerId: str
     if (!animation) return closeUnifiedViewer();
     const finish = () => { if (root.current === node && node.dataset.leaving) closeUnifiedViewer(); };
     void animation.finished.then(finish, finish);
-  };
+  }, []);
+
   usePopupDismiss({
     open: true, layerId, surfaceRef: root, outsidePolicy: "topmost",
-    onDismiss: (reason) => reason === "blur" ? closeUnifiedViewer() : close(),
+    onDismiss: (reason, event) => {
+      if (reason === "blur") {
+        closeUnifiedViewer();
+        return;
+      }
+      if (editing) {
+        if (reason === "escape" && event && editorHandleRef.current?.handleKeyDown?.(event as globalThis.KeyboardEvent)) {
+          return;
+        }
+        if (confirmLeave) {
+          setConfirmLeave(false);
+          return;
+        }
+        requestLeaveEdit();
+        return;
+      }
+      close();
+    },
   });
   usePopupFocus({ open: true, layerId, containerRef: root, initialFocusRef: root, returnFocusRef: opener, trapTab: true });
+
   useLayoutEffect(() => {
+    if (editing || confirmLeave) return;
     const node = root.current;
     if (!node) return;
     const active = node.ownerDocument.activeElement;
     if (!node.contains(active) || active?.matches(":disabled")) node.focus({ preventScroll: true });
-  }, [item?.id]);
+  }, [item?.id, editing, confirmLeave]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const ownerDoc = root.current?.ownerDocument ?? document;
+    const onDocKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (editorHandleRef.current?.handleKeyDown?.(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    ownerDoc.addEventListener("keydown", onDocKeyDown, true);
+    return () => ownerDoc.removeEventListener("keydown", onDocKeyDown, true);
+  }, [editing]);
+
+  const handleBackdropClick = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    const downTarget = pointerDownTargetRef.current;
+    pointerDownTargetRef.current = null;
+    if (event.target !== event.currentTarget) return;
+    if (downTarget !== null && downTarget !== event.currentTarget) return;
+    if (editing) {
+      requestLeaveEdit();
+      return;
+    }
+    close();
+  }, [close, editing, requestLeaveEdit]);
+
+  const startEdit = useCallback(() => {
+    if (!canEdit || !contentKey) return;
+    setDirty(false);
+    setBusy(false);
+    setConfirmLeave(false);
+    setEditingKey(contentKey);
+  }, [canEdit, contentKey]);
+
+  const editorContext = useMemo<UnifiedViewerImageEditorContext | null>(() => {
+    if (!editing || !item || item.kind !== "image") return null;
+    return {
+      item,
+      language,
+      dirty,
+      setDirty,
+      busy,
+      setBusy,
+      exitEdit,
+      requestExitEdit: requestLeaveEdit,
+      registerHandle,
+    };
+  }, [busy, dirty, editing, exitEdit, item, language, registerHandle, requestLeaveEdit]);
+
   function navigate(event: KeyboardEvent) {
-    if (!multi || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (editing || busy || !multi || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     if ((event.target as Element).closest('input, textarea, select, [contenteditable="true"]')) return;
     event.preventDefault(); event.stopPropagation();
     selectUnifiedViewerIndex(activeIndex + (event.key === "ArrowLeft" ? -1 : 1));
   }
-  return <div className="media-viewer" data-context={state.context} data-multiple={multi} ref={root} tabIndex={-1} role="dialog" aria-modal="true" aria-label={state.heading ?? item?.title ?? t("viewer.file")} onKeyDown={navigate} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-    {item && <ViewerContent key={item.kind === "image" && state.context !== "chat-file" ? item.src : item.id} item={item} t={t} close={close} />}
-    {multi && <ViewerNavigation items={items} activeIndex={activeIndex} t={t} />}
-  </div>;
+
+  const confirmCopy = editing && confirmLeave && item?.kind === "image" ? item.edit?.confirm : null;
+  const confirmBar = confirmCopy ? (
+    <div className="media-viewer-confirm" role="alert">
+      <span>{confirmCopy.message}</span>
+      <button type="button" onClick={exitEdit}>{confirmCopy.discardLabel}</button>
+      <button ref={keepRef} type="button" className="is-primary" onClick={() => setConfirmLeave(false)}>{confirmCopy.keepLabel}</button>
+    </div>
+  ) : null;
+
+  return (
+    <div
+      className="media-viewer"
+      data-context={state.context}
+      data-multiple={multi}
+      data-editing={editing ? "true" : undefined}
+      ref={root}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={state.heading ?? item?.title ?? t("viewer.file")}
+      onKeyDown={navigate}
+      onPointerDownCapture={(event) => { pointerDownTargetRef.current = event.target; }}
+      onClick={handleBackdropClick}
+    >
+      {item && (
+        <ViewerContent
+          key={contentKey}
+          item={item}
+          t={t}
+          close={editing ? requestLeaveEdit : close}
+          editing={editing}
+          onStartEdit={startEdit}
+          onBackdropClick={handleBackdropClick}
+          editorContext={editorContext}
+          confirmBar={confirmBar}
+        />
+      )}
+      {multi && !editing && <ViewerNavigation items={items} activeIndex={activeIndex} t={t} />}
+    </div>
+  );
 }
 
 export function UnifiedMediaViewerHost({ language = "en", mobile = false }: { language?: ConsoleLocale; mobile?: boolean }) {
@@ -164,7 +371,7 @@ export function UnifiedMediaViewerHost({ language = "en", mobile = false }: { la
   return <>
     {state.renderSource?.(language)}
     <PopupPortal mode="modal" blocking layerId={layerId}>
-      <Viewer state={state} layerId={layerId} t={getT(language)} />
+      <Viewer state={state} layerId={layerId} language={language} t={getT(language)} />
     </PopupPortal>
   </>;
 }

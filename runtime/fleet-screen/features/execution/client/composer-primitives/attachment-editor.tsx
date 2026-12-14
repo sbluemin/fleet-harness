@@ -414,7 +414,7 @@ export const ComposerImageEditor = forwardRef<ComposerImageEditorHandle, Compose
       <div ref={stageRef} className="fc-composer-editor__stage">
         <canvas
           ref={canvasRef}
-          className="fc-composer-viewer__canvas"
+          className="fc-composer-editor__canvas"
           aria-label={t("composer.attach.tools")}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
