@@ -12,6 +12,7 @@ import type { ObjectiveRecord } from "../../../core/client/src/integration/types
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
+import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import type { ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 
 import { actionFailureWord } from "./commodore-chat.js";
@@ -521,6 +522,9 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
   const openChatObjective = useCallback((objectiveId: string) => {
     openCommanderConversation(commodoreId, objectiveId);
   }, [commodoreId]);
+  const openReportDetail = useCallback((objectiveId: string) => {
+    openObjectiveDetail({ commodoreId, objectiveId });
+  }, [commodoreId]);
 
   const { view } = useCommodore(commodoreId);
   const storedChatWidth = useCommodoreChatWidth();
@@ -553,7 +557,7 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
       reveal={reveal}
       onConsumeReveal={consumeCommodoreReveal}
       boardAsk={activeBoardAsk}
-      onOpenReportObjective={openChatObjective}
+      onOpenReportObjective={openReportDetail}
       openBoardAction={openBoardAction}
       openUIOpen={openUIOpen}
       inlineWorking={readOnly ? false : "persistent"}

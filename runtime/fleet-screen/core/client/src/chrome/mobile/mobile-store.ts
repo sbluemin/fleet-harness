@@ -27,7 +27,7 @@ export interface MobileListTheater { readonly commodoreId: string; readonly thea
 export type MobileDestination =
   | { readonly kind: "home" }
   | { readonly kind: "taskforce"; readonly id: string }
-  | { readonly kind: "info"; readonly tab?: string }
+  | { readonly kind: "info"; readonly tab?: string; readonly returnTo?: MobileDestination }
   | { readonly kind: "attention" }
   | { readonly kind: "command-board"; readonly commodoreId?: string }
   | { readonly kind: "archive" }
@@ -211,6 +211,13 @@ export function setMobileDestination(next: MobileDestination): void {
     && (destination as { commodoreId?: string }).commodoreId === (next as { commodoreId?: string }).commodoreId
     && (destination as { id?: string }).id === (next as { id?: string }).id
     && paramsSuffix((destination as { params?: Readonly<Record<string, string>> }).params) === paramsSuffix((next as { params?: Readonly<Record<string, string>> }).params)) { writeDestinationToUrl(next); return; }
+  if (next.kind === "info") {
+    // 방에서 상세로 직행한 경우에만 복귀 주소를 정보 화면에 옮긴다. 탭 이동에는 유지하고, 원장 선택 등으로 나가면 함께 버린다.
+    // 세션(home) 위에서 연 정보는 세션으로 돌아가야 하므로 세션 자체의 복귀 주소를 건드리지 않는다.
+    const fromRoom = destination.kind === "taskforce" || (destination.kind === "plugin" && destination.entryId === "commodore");
+    const returnTo = destination.kind === "info" ? destination.returnTo : fromRoom ? consumeMobileReturnDestination() : null;
+    if (returnTo) next = { ...next, returnTo };
+  }
   bucket.destination = next;
   if (next.kind === "plugin" && next.params?.theaterId) {
     bucket.mobileListTheater = typeof next.params.commodoreId === "string"

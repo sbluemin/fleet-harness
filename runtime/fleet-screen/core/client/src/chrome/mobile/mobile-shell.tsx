@@ -454,12 +454,13 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
       ) : null}
     </>
   ) : mountCommodoreTab ? (
+    // 태스크포스 뒤에 남은 대화 탭은 레일을 열어 현재 목적지를 덮어쓰면 안 된다.
     <MobilePluginScreen
       key={`${activeServerKey}:commodore`}
       entryId="commodore"
       theme={theme}
       language={language}
-      active={activeTab === 1 && currentDetailKey === null}
+      active={commodorePage}
       passive
     />
   ) : (activeTab === 1 || dragNeighborTab === 1) ? (

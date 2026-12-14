@@ -425,7 +425,6 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
               failure={shownFailure}
               onFail={fail}
               onClear={clear}
-              onOpenObjective={openChatObjective}
               onOpenLog={openLog}
             />
           )
@@ -530,7 +529,7 @@ function ProfileRow({ dataSection, icon, label, value, onPress }: { readonly dat
  * 첨부 미리보기(`messageImages` → `ChatDispatchAttachments`)로 선다. 보내는 동안의 말은 확정 줄이 오기 전까지 흐린 사람 말풍선이다.
  * 사령관 이름은 칩 화면의 기록 탭(상세 원장)을 연다.
  */
-function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, clearedAt, entries, live, hasMore, loaded, online, failure, onFail, onClear, onOpenObjective, onOpenLog }: {
+function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, clearedAt, entries, live, hasMore, loaded, online, failure, onFail, onClear, onOpenLog }: {
   readonly t: T;
   readonly language: "en" | "ko";
   readonly commodoreId: string;
@@ -545,7 +544,6 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
   readonly failure: string | null;
   readonly onFail: (error: unknown) => void;
   readonly onClear: () => void;
-  readonly onOpenObjective: (objectiveId: string) => void;
   readonly onOpenLog: () => void;
 }) {
   const Conversation = commodoreConversationRenderer();
@@ -618,7 +616,7 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
           loading={!loaded}
           empty={t("commodore.log.empty")}
           older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
-          onOpenReportObjective={onOpenObjective}
+          onOpenReportObjective={openReference}
           openBoardAction={openBoardAction}
           boardActionFlow
           openLedger={openLedger}
