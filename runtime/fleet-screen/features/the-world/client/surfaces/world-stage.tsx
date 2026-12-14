@@ -218,6 +218,7 @@ import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
 import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 import { WorldWarRoom } from "./world-war-room.js";
+import { startWormholeCanvas, type WormholeCanvasMode } from "../wormhole-canvas.js";
 
 const EMPTY_WORLD_MEMORIES: Readonly<Record<string, WorldCommodoreMemoryState>> = {};
 function useEmptyWorldMemories(): Readonly<Record<string, WorldCommodoreMemoryState>> {
@@ -290,19 +291,21 @@ function useFallbackObjectiveSnapshots(): Readonly<Record<string, import("../dep
   return EMPTY_OBJECTIVE_SNAPSHOTS;
 }
 
-const WARP_STREAK_RAYS = Array.from({ length: 16 }, (_, idx) => {
-  const rad = (idx * 22.5 * Math.PI) / 180;
-  const innerR = idx % 2 === 0 ? 36 : 56;
-  const outerR = idx % 2 === 0 ? 192 : 168;
-  return {
-    key: idx,
-    x1: +(200 + Math.cos(rad) * innerR).toFixed(2),
-    y1: +(200 + Math.sin(rad) * innerR).toFixed(2),
-    x2: +(200 + Math.cos(rad) * outerR).toFixed(2),
-    y2: +(200 + Math.sin(rad) * outerR).toFixed(2),
-    warm: idx % 3 === 0,
-  };
-});
+function WorldWarpVeilCanvas({
+  mode,
+  reducedMotion,
+}: {
+  readonly mode: Exclude<WormholeCanvasMode, "loading">;
+  readonly reducedMotion: boolean;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    return startWormholeCanvas(canvas, { mode, reducedMotion });
+  }, [mode, reducedMotion]);
+  return <canvas ref={canvasRef} className="the-world-warp-canvas" aria-hidden="true" />;
+}
 
 const TONE_ARCH_HEX: Readonly<Record<string, number>> = {
   crimson: 0xe66a6a,
@@ -5419,26 +5422,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         aria-hidden="true"
       >
         {store.lifecycle === "diving" || store.lifecycle === "escaping" ? (
-          <>
-            <div className="the-world-warp-vortex is-outer" />
-            <div className="the-world-warp-vortex is-inner" />
-            <svg className="the-world-warp-streaks" viewBox="0 0 400 400" fill="none">
-              {WARP_STREAK_RAYS.map((ray) => (
-                <line
-                  key={ray.key}
-                  x1={ray.x1}
-                  y1={ray.y1}
-                  x2={ray.x2}
-                  y2={ray.y2}
-                  className={ray.warm ? "the-world-warp-streak is-warm" : "the-world-warp-streak"}
-                />
-              ))}
-            </svg>
-            <span className="the-world-warp-ring is-primary" />
-            <span className="the-world-warp-ring is-secondary" />
-            <span className="the-world-warp-ring is-tertiary" />
-            <div className="the-world-warp-flash" />
-          </>
+          <WorldWarpVeilCanvas
+            mode={store.lifecycle === "escaping" ? "escape" : store.resumeDive ? "resume-dive" : "dive"}
+            reducedMotion={deps.isReducedMotion()}
+          />
         ) : null}
       </div>
 
