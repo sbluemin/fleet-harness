@@ -103,7 +103,15 @@ export function ArchiveRows({ entries, state: _state, restore, busy }: { readonl
   );
 }
 
-export function MobileArchiveScreen({ state }: { readonly state: ConsoleState }) {
+export function MobileArchiveScreen({
+  state,
+  embedded = false,
+  onOpenSearch,
+}: {
+  readonly state: ConsoleState;
+  readonly embedded?: boolean;
+  readonly onOpenSearch?: () => void;
+}) {
   const t = useT();
   const archive = useObjectiveArchive();
   const { busy, restored, restore } = useArchiveRestore();
@@ -119,16 +127,17 @@ export function MobileArchiveScreen({ state }: { readonly state: ConsoleState })
   useClaimMobileBar({
     variant: "centered",
     title: t("mobile.home.archive"),
-    leading: "back",
+    leading: embedded ? "menu" : "back",
     round: true,
-    onBack: handleBack,
-    actions: [{ id: "search", icon: <MobileIcon name="search" />, label: t("mobile.archive.search"), run: () => setMobileDestination({ kind: "search", scope: "archive" }) }],
+    ...(embedded ? {} : { onBack: handleBack }),
+    actions: [{ id: "search", icon: <MobileIcon name="search" />, label: t("mobile.archive.search"), run: () => (onOpenSearch ? onOpenSearch() : setMobileDestination({ kind: "search", scope: "archive" })) }],
   });
-  useEffect(() => pushBackLayer(() => backRef.current()), []);
+  useEffect(() => (embedded ? undefined : pushBackLayer(() => backRef.current())), [embedded]);
   useEffect(() => () => {
+    if (embedded) return;
     const next = getMobileDestination();
     if (next.kind !== "archive" && !(next.kind === "search" && next.scope === "archive")) setMobileReturnDestination(null);
-  }, []);
+  }, [embedded]);
 
   const entries = (archive.snapshot?.entries ?? []).filter((entry) => !restored.has(entry.objectiveRecord.id));
   return (

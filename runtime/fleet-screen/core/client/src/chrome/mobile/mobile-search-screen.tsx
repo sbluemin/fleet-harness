@@ -44,11 +44,33 @@ interface RecentCardItem {
  * 사령관·TaskForce·진행/미시작 목표·보관된 목표를 한곳에서 찾고 실제 대상으로 연다.
  * `scope="archive"`는 보관함 화면의 🔍가 여는 보관함 안 검색이다 — 보관한 작업 제목만 찾고 하단 검색 바를 공유한다.
  */
-export function MobileSearchScreen({ state, scope, onBack }: { readonly state: ConsoleState; readonly scope?: "archive"; readonly onBack: () => void }) {
-  return scope === "archive" ? <ArchiveSearch state={state} onBack={onBack} /> : <ConversationSearch state={state} onBack={onBack} />;
+export function MobileSearchScreen({
+  state,
+  scope,
+  embedded = false,
+  active = true,
+  onBack,
+}: {
+  readonly state: ConsoleState;
+  readonly scope?: "archive";
+  readonly embedded?: boolean;
+  readonly active?: boolean;
+  readonly onBack: () => void;
+}) {
+  return scope === "archive"
+    ? <ArchiveSearch state={state} embedded={embedded} active={active} onBack={onBack} />
+    : <ConversationSearch state={state} embedded={embedded} onBack={onBack} />;
 }
 
-function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; readonly onBack: () => void }) {
+function ConversationSearch({
+  state,
+  embedded,
+  onBack,
+}: {
+  readonly state: ConsoleState;
+  readonly embedded: boolean;
+  readonly onBack: () => void;
+}) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<SearchKind>("all");
@@ -70,11 +92,14 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
   closeRef.current = handleClose;
 
   // 이 화면이 하단 검색 바·닫기를 직접 그린다 — 호스트 상단 막대는 숨기고 하드웨어 뒤로도 같은 복귀 경로를 쓴다.
-  useClaimMobileBar({ variant: "centered", title: "", leading: "back", onBack: handleClose, hidden: true });
-  useEffect(() => pushBackLayer(() => closeRef.current()), []);
+  // 2분할 임베드 모드에서는 상단 좌측 글래스 드로어(=)와 제목을 유지하고 하단 탭 위에 검색 독을 띄운다.
+  useClaimMobileBar(embedded
+    ? { variant: "centered", title: t("mobile.home.search"), leading: "menu", round: true }
+    : { variant: "centered", title: "", leading: "back", onBack: handleClose, hidden: true });
+  useEffect(() => (embedded ? undefined : pushBackLayer(() => closeRef.current())), [embedded]);
   useEffect(() => () => {
-    if (getMobileDestination().kind !== "search") setMobileReturnDestination(null);
-  }, []);
+    if (!embedded && getMobileDestination().kind !== "search") setMobileReturnDestination(null);
+  }, [embedded]);
 
   const fallbackCommodore = t("sidebar.commodore.fallback");
   const commodoreNameById = useMemo(
@@ -295,7 +320,7 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
           <MobileIcon name="search" size={20} />
           <input
             ref={inputRef}
-            autoFocus
+            autoFocus={!embedded}
             value={query}
             placeholder={t("mobile.search.placeholder")}
             aria-label={t("mobile.search.aria")}
@@ -315,16 +340,28 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
             </button>
           ) : null}
         </label>
-        <button type="button" data-press="r1" className="mobile-search-dock-close" onClick={handleClose} aria-label={t("mobile.sheet.close")}>
-          <MobileIcon name="x" size={20} />
-        </button>
+        {!embedded ? (
+          <button type="button" data-press="r1" className="mobile-search-dock-close" onClick={handleClose} aria-label={t("mobile.sheet.close")}>
+            <MobileIcon name="x" size={20} />
+          </button>
+        ) : null}
       </div>
     </section>
   );
 }
 
 /** 보관함 안 검색: 보관한 작업 제목에서 찾고 결과 행에서 바로 복원한다. 하단 검색 바는 통합 검색과 같은 첨부 4 문법이다. */
-function ArchiveSearch({ state, onBack }: { readonly state: ConsoleState; readonly onBack: () => void }) {
+function ArchiveSearch({
+  state,
+  embedded,
+  active,
+  onBack,
+}: {
+  readonly state: ConsoleState;
+  readonly embedded: boolean;
+  readonly active: boolean;
+  readonly onBack: () => void;
+}) {
   const t = useT();
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -339,8 +376,10 @@ function ArchiveSearch({ state, onBack }: { readonly state: ConsoleState; readon
     return (archive.snapshot?.entries ?? []).filter((entry) => !restored.has(entry.objectiveRecord.id) && (needle === "" || entry.objectiveRecord.title.toLowerCase().includes(needle)));
   }, [archive.snapshot, query, restored]);
 
-  useClaimMobileBar({ variant: "centered", title: "", leading: "back", onBack, hidden: true });
-  useEffect(() => pushBackLayer(() => backRef.current()), []);
+  useClaimMobileBar(embedded
+    ? { variant: "centered", title: t("mobile.home.archive"), leading: "back", round: true, onBack }
+    : { variant: "centered", title: "", leading: "back", onBack, hidden: true });
+  useEffect(() => (active ? pushBackLayer(() => backRef.current()) : undefined), [active]);
 
   return (
     <section className="mobile-search-screen is-bottom-search" aria-label={t("mobile.search.ariaArchive")}>

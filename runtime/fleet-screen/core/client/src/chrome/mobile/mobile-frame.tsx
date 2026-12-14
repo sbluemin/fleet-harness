@@ -9,7 +9,7 @@ import { focusObjective } from "../../integration/store.js";
 import type { ConsoleState } from "../../integration/types.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { useRailEntries } from "../pane/pane-registry.js";
-import { foldListWidth } from "./mobile-fold-layout.js";
+import { resolveMobileSplitWidth, type MobileSplitViewport } from "./mobile-fold-layout.js";
 import { MobileFoldWidth } from "./mobile-fold-list.js";
 import { MobileAttentionProvider } from "./mobile-attention.js";
 import { mobileHomeCommodoreId, useMobileAttention, useMobileDestinationBindings } from "./mobile-destinations.js";
@@ -40,7 +40,7 @@ import {
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { closeMobileConversationInfo, closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
 import { installMobileHistory } from "./mobile-history.js";
-import { consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, syncMobileDestinationUrl } from "./mobile-store.js";
+import { consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, setMobileSplitWidth, syncMobileDestinationUrl } from "./mobile-store.js";
 import { ledgerObjectiveId, openLedger } from "../../../../../features/execution/client/agent/chat/group/index.js";
 import "../../styles/mobile.css";
 import "./mobile-transition.css";
@@ -67,12 +67,26 @@ function visibleViewportHeight(frame: HTMLElement): number {
  * the field, and focusing with a hardware keyboard must not collapse chrome. Rotating with the
  * keyboard open can land directly on a shrunken viewport, so the full height is kept per width.
  */
-export function observeMobileKeyboardViewport(frame: HTMLElement): () => void {
+export function observeMobileKeyboardViewport(
+  frame: HTMLElement,
+  onViewport?: (viewport: MobileSplitViewport) => void,
+): () => void {
   if (typeof ResizeObserver === "undefined") return () => undefined;
   const fullHeights = new Map<number, number>();
   let width = frame.clientWidth;
   let fullHeight = visibleViewportHeight(frame);
   let keyboardOpen = false;
+  let reportedWidth = -1;
+  let reportedHeight = -1;
+  const docEl = frame.ownerDocument.documentElement;
+  const reportViewport = () => {
+    if (!onViewport) return;
+    if (width <= 0 || fullHeight <= 0) return;
+    if (width === reportedWidth && fullHeight === reportedHeight) return;
+    reportedWidth = width;
+    reportedHeight = fullHeight;
+    onViewport({ width, height: fullHeight });
+  };
   const syncInputFocusAttrs = () => {
     const active = frame.ownerDocument.activeElement;
     const isShortGroup = active instanceof Element && frame.contains(active)
@@ -99,9 +113,12 @@ export function observeMobileKeyboardViewport(frame: HTMLElement): () => void {
     const shrunk = fullHeight - visibleHeight >= SOFT_KEYBOARD_MIN_INSET_PX;
     keyboardOpen = shrunk && (editableFocused || keyboardOpen);
     frame.toggleAttribute("data-soft-keyboard", keyboardOpen);
+    docEl.toggleAttribute("data-mobile-soft-keyboard", keyboardOpen);
     frame.toggleAttribute("data-short-input-viewport", width > fullHeight && height <= 240 && fullHeight - height >= SOFT_KEYBOARD_MIN_INSET_PX);
     syncInputFocusAttrs();
+    reportViewport();
   };
+  measure();
   const observer = new ResizeObserver(measure);
   observer.observe(frame);
   const vv = frame.ownerDocument.defaultView?.visualViewport;
@@ -114,6 +131,7 @@ export function observeMobileKeyboardViewport(frame: HTMLElement): () => void {
     frame.removeEventListener("focusin", measure);
     frame.removeEventListener("focusout", syncInputFocusAttrs);
     frame.removeAttribute("data-soft-keyboard");
+    docEl.removeAttribute("data-mobile-soft-keyboard");
     frame.removeAttribute("data-short-input-viewport");
     frame.removeAttribute("data-short-group-focus");
     frame.removeAttribute("data-fold-cm-focus");
@@ -132,7 +150,8 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   const { rows } = useMobileAttention(state);
   const destination = useMobileDestination();
   const foldWindow = useOptionalSlotValue(useOptionalScreenSlots()?.shell.foldWindow ?? null, null);
-  const listWidth = foldListWidth(foldWindow);
+  const [viewportSize, setViewportSize] = useState<MobileSplitViewport | null>(null);
+  const listWidth = resolveMobileSplitWidth(foldWindow ?? viewportSize);
   const selectedCommodoreId = useMobileCommodoreSelection();
   const commodoresLoaded = useSyncExternalStore(subscribeCommodoreList, commodoreListLoaded, commodoreListLoaded);
 
@@ -164,6 +183,12 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   const path = location.pathname.replace(/\/+$/, "");
   // 라우트 이동(replace)이 주소의 `?dest=`를 지울 수 있다 — `/objectives`에 정착한 뒤에만 목적지를 주소에 다시 적는다(새로고침 복원용).
   useEffect(() => { if (path === "/objectives") syncMobileDestinationUrl(); }, [path, destination]);
+  useLayoutEffect(() => {
+    const docEl = document.documentElement;
+    const isSettings = path === "/settings";
+    docEl.toggleAttribute("data-mobile-settings-open", isSettings);
+    return () => { docEl.removeAttribute("data-mobile-settings-open"); };
+  }, [path]);
 
   // 뒤로가 마지막 가드에 닿으면 — 설정에서는 원위치(`/objectives` + 저장된 쿼리)로, 열린 Objective이나 홈이 아닌 목적지 루트이면 대화 목록(홈)으로 돌아간다(S-51 3).
   // 대화 목록이 루트다(4): 앱이면 false를 돌려 앱 기본(Console 목록)에 맡기고, 브라우저는 가드 두 칸을 넘어 이전 페이지로 간다.
@@ -239,10 +264,16 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     else frame.addEventListener("focusout", clear, { once: true });
     return () => frame.removeEventListener("focusout", clear);
   }, [foldWindow]);
+  useLayoutEffect(() => {
+    setMobileSplitWidth(listWidth);
+  }, [listWidth]);
+  useEffect(() => () => setMobileSplitWidth(null), []);
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    return observeMobileKeyboardViewport(frame);
+    return observeMobileKeyboardViewport(frame, (next) => {
+      setViewportSize((prev) => (prev && prev.width === next.width && prev.height === next.height ? prev : next));
+    });
   }, []);
   useEffect(() => installMobilePressFeedback(), []);
 
@@ -394,6 +425,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     <MobileSettingsHostContext.Provider value={settingsHost}>
     <MobileAttentionProvider rows={rows}>
       <div ref={frameRef} className="mobile-frame" lang={locale}
+        data-fold-split={listWidth !== null && path !== "/settings" ? "" : undefined}
         style={listWidth === null ? undefined : { "--m-fold-list-width": `${listWidth}px` } as CSSProperties}>
         <div ref={headRef} className="mobile-frame-head" data-bar-surface={bar?.surface}>
           <MobileTopBar />

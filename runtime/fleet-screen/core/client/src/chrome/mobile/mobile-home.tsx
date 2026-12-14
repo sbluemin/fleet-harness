@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, type ReactNode } from "react";
+import { memo, useContext, useMemo, useRef, type ReactNode } from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
 import {
@@ -51,7 +51,8 @@ import { MobileMonogram } from "./mobile-monogram.js";
 import { MobileConsoleHomeList, openMobileHomeCommodore, useMobileHomeScrollRestore, useMobileRosterPoll } from "./mobile-consoles.js";
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { useMobileUpdateReady } from "./mobile-update-sheet.js";
-import { openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileListTheater, setMobileReturnDestination } from "./mobile-store.js";
+import { MobileFoldWidth } from "./mobile-fold-list.js";
+import { openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileListTheater, setMobileMoreSelection, setMobileReturnDestination } from "./mobile-store.js";
 import { CommodoreRowActions } from "./mobile-sheet-host.js";
 import { showMobileToast } from "./mobile-toast.js";
 import { useLongPress } from "../../../../../features/workspace/client/long-press.js";
@@ -59,6 +60,8 @@ import "./mobile-home.css";
 
 const HOME_ATTENTION_LIMIT = 3;
 const HOME_OBJECTIVE_CHIP_LIMIT = 3;
+const SPLIT_HOME_ATTENTION_LIMIT = 5;
+const SPLIT_HOME_RECENT_LIMIT = 8;
 
 type ChipTone = "awaiting" | "running" | "idle" | "fresh";
 
@@ -125,6 +128,7 @@ function attentionRowTitle(row: MobileAttentionRow): string {
  */
 export const MobileHome = memo(function MobileHome({ state }: { readonly state: ConsoleState }) {
   const t = useT(true);
+  const isSplit = useContext(MobileFoldWidth) !== null;
   const appearance = useMobileAppearance();
   const updateReady = useMobileUpdateReady();
   const commodores = useCommodoreList();
@@ -204,7 +208,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
   const selectedChips = selectedCommodore ? (chipsByCommodore.get(selectedCommodore.commodoreId) ?? []) : [];
 
   const allActiveChips = useMemo(() => {
-    if (selectedCommodore) {
+    if (!isSplit && selectedCommodore) {
       const own = chipsByCommodore.get(selectedCommodore.commodoreId) ?? [];
       if (own.length > 0) return own;
     }
@@ -212,7 +216,23 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
     for (const list of chipsByCommodore.values()) merged.push(...list);
     merged.sort((a, b) => chipRank(a.tone) - chipRank(b.tone) || (b.cluster.row?.activityAt ?? 0) - (a.cluster.row?.activityAt ?? 0));
     return merged;
-  }, [chipsByCommodore, selectedCommodore]);
+  }, [chipsByCommodore, isSplit, selectedCommodore]);
+
+  const recentActivity = useMemo(() => {
+    const items: (
+      | { readonly kind: "commodore"; readonly id: string; readonly at: number; readonly commodore: ConsoleCommodoreSummary }
+      | { readonly kind: "taskforce"; readonly id: string; readonly at: number; readonly taskforce: TaskforceSummary }
+    )[] = [];
+    for (const commodore of commodores) {
+      if (commodore.last) items.push({ kind: "commodore", id: `cm:${commodore.commodoreId}`, at: commodore.last.at, commodore });
+    }
+    for (const taskforce of allTaskforces) {
+      const at = taskforce.preview?.at ?? taskforce.createdAt;
+      if (at > 0) items.push({ kind: "taskforce", id: `tf:${taskforce.id}`, at, taskforce });
+    }
+    items.sort((left, right) => right.at - left.at);
+    return items.slice(0, SPLIT_HOME_RECENT_LIMIT);
+  }, [allTaskforces, commodores]);
 
   // 머리는 목록 위에 떠 있다 — 목록이 그 높이(`--m-screen-head`)만큼 위를 비운다.
   const listRef = useRef<HTMLElement>(null);
@@ -376,6 +396,179 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
       : commodores.length > 0
         ? `${t("mobile.search.kind.commodore")} · ${commodores.length}`
         : t("mobile.home.noCommodore");
+
+  if (isSplit) {
+    const visibleAttention = attentionRows.slice(0, SPLIT_HOME_ATTENTION_LIMIT);
+    return (
+      <section ref={listRef} className="mobile-conv-list mobile-home is-split-overview" aria-label={t("conversation.rail.origin.home")}>
+        <header ref={headRef} className="mobile-conv-head mobile-screen-head mobile-home-head is-split">
+          <button
+            type="button"
+            data-press="r1"
+            className="mobile-conv-round mobile-home-menu"
+            aria-label={updateReady ? `${t("mobile.list.shortcutsAria")} · ${t("chrome.system.helpUpdateReady")}` : t("mobile.list.shortcutsAria")}
+            onClick={openMobileDrawer}
+          >
+            <MobileIcon name="menu" />
+            {updateReady ? <span className="mobile-update-dot" aria-hidden="true" /> : null}
+          </button>
+        </header>
+        <div ref={scrollRef} className="mobile-conv-scroll mobile-home-split-scroll">
+          <div className="mobile-home-split-inner">
+            <section className="mobile-home-split-section" aria-label={t("mobile.home.attention")}>
+              <div className="mobile-home-split-head">
+                <h2 className="mobile-home-split-title">
+                  <span className={`mobile-home-attention-dot${attentionRows.length === 0 ? " is-quiet" : ""}`} aria-hidden="true" />
+                  <span>{t("mobile.home.attention")}</span>
+                  {attentionRows.length > 0 ? <span className="mobile-home-split-count is-awaiting">{attentionRows.length}</span> : null}
+                </h2>
+                {attentionRows.length > SPLIT_HOME_ATTENTION_LIMIT ? (
+                  <button
+                    type="button"
+                    data-press="r1"
+                    className="mobile-home-all-objectives"
+                    onClick={() => {
+                      setMobileMoreSelection("core:attention");
+                      setMobileDestination({ kind: "plugins" });
+                    }}
+                  >
+                    {t("mobile.home.attentionAll")}
+                    <MobileIcon name="right" size={14} />
+                  </button>
+                ) : null}
+              </div>
+              {visibleAttention.length > 0 ? (
+                <div className="mobile-home-split-list">
+                  {visibleAttention.map((row) => (
+                    <button key={row.key} type="button" data-press="r1" className="mobile-home-split-row" onClick={() => openAttentionRow(row)}>
+                      <span className="mobile-home-split-icon is-awaiting" aria-hidden="true">
+                        {row.kind === "plugin"
+                          ? (entryIconOf(bindings, row.entryId) ?? <MobileIcon name="help" size={18} />)
+                          : row.kind === "approval"
+                            ? <MobileIcon name="spark" size={18} />
+                            : <MobileIcon name="target" size={18} />}
+                      </span>
+                      <span className="mobile-home-split-copy">
+                        <span className="mobile-home-split-row-title">{attentionRowTitle(row)}</span>
+                        <span className="mobile-home-split-row-sub is-awaiting"><AttentionReason row={row} /></span>
+                      </span>
+                      <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="mobile-home-split-empty">{t("mobile.attention.empty")}</p>
+              )}
+            </section>
+
+            <section className="mobile-home-split-section" aria-label={t("mobile.split.activeObjectives")}>
+              <div className="mobile-home-split-head">
+                <h2 className="mobile-home-split-title">
+                  <span>{t("mobile.split.activeObjectives")}</span>
+                  {allActiveChips.length > 0 ? <span className="mobile-home-split-count">{allActiveChips.length}</span> : null}
+                </h2>
+                <button
+                  type="button"
+                  data-press="r1"
+                  className="mobile-home-all-objectives"
+                  onClick={() => {
+                    setMobileMoreSelection("core:command-board");
+                    setMobileDestination({ kind: "plugins" });
+                  }}
+                >
+                  {t("commandBoard.mobileAllObjectives")}
+                  <MobileIcon name="right" size={14} />
+                </button>
+              </div>
+              {allActiveChips.length > 0 ? (
+                <div className="mobile-home-split-list">
+                  {allActiveChips.map((chip) => (
+                    <button
+                      key={chip.cluster.id}
+                      type="button"
+                      data-press="r1"
+                      className="mobile-home-split-row"
+                      onClick={() => openObjectiveChip(chip, true)}
+                    >
+                      <span className={`mobile-home-objective-dot is-${chip.tone}`} aria-hidden="true" />
+                      <span className="mobile-home-split-copy">
+                        <span className="mobile-home-split-row-title">{chip.cluster.title}</span>
+                        <span className="mobile-home-split-row-sub">{commodoreNameById(chip.cluster.commodoreId)}</span>
+                      </span>
+                      {chip.progress ? <span className="mobile-home-objective-progress">{chip.progress}</span> : null}
+                      <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="mobile-home-split-empty">{t("mobile.split.noActiveObjectives")}</p>
+              )}
+            </section>
+
+            <section className="mobile-home-split-section" aria-label={t("mobile.split.recentActivity")}>
+              <div className="mobile-home-split-head">
+                <h2 className="mobile-home-split-title">
+                  <span>{t("mobile.split.recentActivity")}</span>
+                </h2>
+              </div>
+              {recentActivity.length > 0 ? (
+                <div className="mobile-home-split-list">
+                  {recentActivity.map((item) => item.kind === "commodore" ? (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-press="r1"
+                      className="mobile-conv-row mobile-home-split-recent-row"
+                      onClick={() => open(item.commodore)}
+                    >
+                      <span className="mobile-conv-row-av">
+                        <KeyedAvatar
+                          avatarKey={commodoreAvatarKey(item.commodore.commodoreId)}
+                          role="commodore"
+                          state={liveCommodoreState(chipsByCommodore.get(item.commodore.commodoreId) ?? [])}
+                          size={44}
+                          label=""
+                          decorative
+                        />
+                      </span>
+                      <span className="mobile-conv-row-copy">
+                        <span className="mobile-conv-row-top">
+                          <span className="mobile-conv-row-title">{commodoreSectionLabel(item.commodore, fallbackName)}</span>
+                          <time className="mobile-conv-row-aside">{time(item.at)}</time>
+                        </span>
+                        <span className="mobile-conv-row-sub">{item.commodore.last?.text ?? t("mobile.home.noMessage")}</span>
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-press="r1"
+                      className="mobile-conv-row mobile-home-split-recent-row is-taskforce"
+                      onClick={() => openTaskforce(item.taskforce.id)}
+                    >
+                      <span className="mobile-conv-row-av"><TaskforceStack members={item.taskforce.members} /></span>
+                      <span className="mobile-conv-row-copy">
+                        <span className="mobile-conv-row-top">
+                          <span className="mobile-conv-row-title">{item.taskforce.name}</span>
+                          <time className="mobile-conv-row-aside">{time(item.at)}</time>
+                        </span>
+                        <span className="mobile-conv-row-sub">
+                          {previewPlainText(item.taskforce.preview?.text ?? "") || item.taskforce.topic || t("mobile.home.noMessage")}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="mobile-home-split-empty">{t("mobile.split.noRecentActivity")}</p>
+              )}
+            </section>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section ref={listRef} className="mobile-conv-list mobile-home">

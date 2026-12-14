@@ -289,5 +289,33 @@ final class AppearanceBridgeTests: XCTestCase {
     XCTAssertEqual((insets["right"] as? NSNumber)?.doubleValue, 0)
     XCTAssertEqual((insets["bottom"] as? NSNumber)?.doubleValue, 0)
     XCTAssertEqual((insets["left"] as? NSNumber)?.doubleValue, 8)
+    XCTAssertNil(value["foldWindow"])
+
+    // foldWindow는 양수 유한값일 때만 포함되고 freeze되며, 비정상 값은 생략된다.
+    let splitScript = AppearanceBridge.appScript(
+      .standard,
+      systemDark: false,
+      foldWindow: FoldWindow(width: 1024, height: 768),
+      gatewayOrigin: "https://127.0.0.1:41234"
+    )
+    XCTAssertTrue(splitScript.contains("if (v.foldWindow) Object.freeze(v.foldWindow);"))
+    let splitStart = try XCTUnwrap(splitScript.range(of: "JSON.parse("))
+    let splitEnd = try XCTUnwrap(splitScript.range(of: "); if (v.app)"))
+    let splitLiteral = String(splitScript[splitStart.upperBound..<splitEnd.lowerBound])
+    let splitJson = try JSONDecoder().decode(String.self, from: Data(splitLiteral.utf8))
+    let splitValue = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(splitJson.utf8)) as? [String: Any])
+    let fw = try XCTUnwrap(splitValue["foldWindow"] as? [String: Any])
+    XCTAssertEqual((fw["width"] as? NSNumber)?.doubleValue, 1024)
+    XCTAssertEqual((fw["height"] as? NSNumber)?.doubleValue, 768)
+
+    for invalid in [FoldWindow(width: 0, height: 768), FoldWindow(width: .nan, height: 768), FoldWindow(width: 1024, height: -1)] {
+      let invalidScript = AppearanceBridge.appScript(
+        .standard,
+        systemDark: false,
+        foldWindow: invalid,
+        gatewayOrigin: "https://127.0.0.1:41234"
+      )
+      XCTAssertFalse(invalidScript.contains("\"foldWindow\""))
+    }
   }
 }

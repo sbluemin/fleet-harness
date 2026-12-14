@@ -24,7 +24,7 @@ import "../../styles/rail.css";
  * (상세 페인이 서면 그 장만), 상단 막대는 호스트가 그린다. 페인은 `ctx.mobileBar`로 제목·깊이·⋮ 항목만 선언한다.
  * 컨테이너의 `data-host-surface="mobile-screen"`은 플러그인 CSS가 「시트」와 「전체 화면」을 가르는 공개 신호다.
  */
-export function MobilePluginScreen({ entryId, theme, language, active = true, passive = false }: {
+export function MobilePluginScreen({ entryId, theme, language, active = true, passive = false, embedded = false }: {
   readonly entryId: string;
   readonly theme: ConsoleTheme;
   readonly language: "ko" | "en";
@@ -32,6 +32,8 @@ export function MobilePluginScreen({ entryId, theme, language, active = true, pa
   readonly active?: boolean;
   /** True when mounted inside the primary tab pager so mounting does not hijack mobile destination before activation. */
   readonly passive?: boolean;
+  /** True when embedded in the 2-pane split More right pane (root leading button opens drawer). */
+  readonly embedded?: boolean;
 }) {
   const capabilities = useHostCapabilities();
   const bindings = useRailEntries();
@@ -42,7 +44,10 @@ export function MobilePluginScreen({ entryId, theme, language, active = true, pa
   const paneTheaterId = entryId === "commodore" ? null : theaterId;
   const activeRail = useRailActivePanelId();
   const title = binding ? resolveLocalizedText(binding.entry.mobile?.destination?.label ?? binding.entry.title, language) : "";
-  const bar = useMobilePluginBar({ title });
+  const bar = useMobilePluginBar({
+    title,
+    ...(embedded ? { rootLeading: "menu" as const, rootRound: true } : {}),
+  });
 
   // 주소의 Theater가 아직 상태에 없으면(첫 로드에서 Theater 목록이 오기 전) 아래 열기를 미룬다. 그때 열면 착지가 Theater를
   // 찾지 못해(not_found) 아무것도 열지 않고 효과도 다시 돌지 않아, 새로고침·딥링크가 실어 온 params가 버려진다.
@@ -116,7 +121,7 @@ export function MobilePluginScreen({ entryId, theme, language, active = true, pa
   });
 
   if (binding && binding.panes.length === 0 && binding.entry.surfaceId) {
-    return <MobileSurfaceScreen surfaceId={binding.entry.surfaceId} title={title} theme={theme} language={language} />;
+    return <MobileSurfaceScreen surfaceId={binding.entry.surfaceId} title={title} theme={theme} language={language} embedded={embedded} />;
   }
   if (!binding || binding.panes.length === 0) return null;
   return (
@@ -136,7 +141,19 @@ export function MobilePluginScreen({ entryId, theme, language, active = true, pa
  * 페인 없이 확대 표면만 여는 엔트리(Shell)의 목적지 화면 — 다른 목적지와 같은 문법이다: ≡ + 제목 + 보조 줄(지금 Theater 이름).
  * 표면 본문은 도구 시트 때와 같은 SurfacePane이고, 컨테이너의 `data-host-surface="mobile-screen"`이 플러그인에게 시트가 아닌 화면임을 알린다.
  */
-function MobileSurfaceScreen({ surfaceId, title, theme, language }: { readonly surfaceId: string; readonly title: string; readonly theme: ConsoleTheme; readonly language: "ko" | "en" }) {
+function MobileSurfaceScreen({
+  surfaceId,
+  title,
+  theme,
+  language,
+  embedded = false,
+}: {
+  readonly surfaceId: string;
+  readonly title: string;
+  readonly theme: ConsoleTheme;
+  readonly language: "ko" | "en";
+  readonly embedded?: boolean;
+}) {
   const capabilities = useHostCapabilities();
   const theaterId = useSyncExternalStore(subscribe, () => getViewedTheaterId());
   const commodoreId = useViewedCommodoreId();
@@ -149,7 +166,13 @@ function MobileSurfaceScreen({ surfaceId, title, theme, language }: { readonly s
   const [width, setWidth] = useState(0);
   const instanceId = instance?.instanceId;
 
-  useClaimMobileBar({ variant: "centered", title, ...(theaterLabel ? { subtitle: theaterLabel } : {}), leading: "back" });
+  useClaimMobileBar({
+    variant: "centered",
+    title,
+    ...(theaterLabel ? { subtitle: theaterLabel } : {}),
+    leading: embedded ? "menu" : "back",
+    ...(embedded ? { round: true } : {}),
+  });
 
   // 새로고침 등으로 표면이 아직 서 있지 않으면 연다. 화면을 떠나면 닫는다.
   useEffect(() => {

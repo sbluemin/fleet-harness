@@ -217,9 +217,11 @@ internal object AppearanceBridge {
       "insets",
       JSONObject().put("top", insets.top).put("right", insets.right).put("bottom", insets.bottom).put("left", insets.left),
     )
-    foldWindow?.let { value.put("foldWindow", JSONObject().put("width", it.width).put("height", it.height)) }
+    foldWindow
+      ?.takeIf { it.width.isFinite() && it.height.isFinite() && it.width > 0.0 && it.height > 0.0 }
+      ?.let { value.put("foldWindow", JSONObject().put("width", it.width).put("height", it.height)) }
     val literal = JSONObject.quote(value.toString())
-    return "(() => { const v = JSON.parse($literal); if (v.chrome) Object.freeze(v.chrome); Object.freeze(v); " +
+    return "(() => { const v = JSON.parse($literal); if (v.chrome) Object.freeze(v.chrome); if (v.foldWindow) Object.freeze(v.foldWindow); Object.freeze(v); " +
       "Object.defineProperty(window, \"__fleetMobileAppearance\", { value: v, configurable: true, enumerable: false, writable: false }); " +
       "window.dispatchEvent(new CustomEvent(\"fleet-mobile-appearance\", { detail: v })); })();"
   }
