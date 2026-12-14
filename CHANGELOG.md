@@ -5,6 +5,30 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.348.0] - 2026-12-14
+
+### fleet-console
+
+#### Changed
+- Check the version and update a local or remote Console from its management panel. Restart confirmation, progress and failures identify the affected Console.
+- Improved mobile typing, tap feedback, drawer, bottom sheet, and conversation switching responsiveness while keeping the existing design and motion.
+
+#### Fixed
+- Fixed sent message bubbles appearing at mismatched positions on mobile across Commodore, Commander, and Taskforce conversations during keyboard open/close, multiline, and consecutive sends.
+
+### fleet-desktop
+
+#### Changed
+- You can now close a Companion chat by clicking the desktop or another app.
+
+#### Fixed
+- Update a Desktop-managed Console, including WSL, without restarting the app or other Consoles. Older managed WSL installations may need one local update on the managing Windows Desktop first.
+
+### fleet-mobile
+
+#### Changed
+- Reduced redundant WebView resize, native bridge, and layout overhead during keyboard transitions and sheet switches on Android.
+
 ## [1.347.0] - 2026-12-14
 
 ### fleet-console

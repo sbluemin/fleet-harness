@@ -5,6 +5,30 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.348.0] - 2026-12-14
+
+### fleet-console
+
+#### Changed
+- 로컬과 원격 Console 모두 관리 화면에서 버전을 확인하고 업데이트할 수 있습니다. 재시작 확인과 진행 상황, 실패 안내에 대상 Console이 표시됩니다.
+- 기존 디자인과 모션을 유지하면서 모바일 타이핑, 버튼 탭 반응, 드로어·바텀시트 및 대화방 전환 반응성을 개선했습니다.
+
+#### Fixed
+- 모바일 사령관·지휘관·태스크포스 대화에서 키보드 열림/닫힘, 다중행, 연속 전송 시 말풍선이 어긋난 위치에서 나타나던 문제를 수정했습니다.
+
+### fleet-desktop
+
+#### Changed
+- 이제 바탕화면이나 다른 앱을 클릭해도 컴패니언 채팅창이 닫힙니다.
+
+#### Fixed
+- 앱이나 다른 Console을 재시작하지 않고 WSL을 포함한 Desktop 관리 Console을 업데이트할 수 있습니다. 구버전 관리형 WSL은 먼저 관리 Windows Desktop에서 한 번 업데이트해야 할 수 있습니다.
+
+### fleet-mobile
+
+#### Changed
+- Android에서 키보드 전환과 시트 이동 중 불필요한 WebView 리사이즈, 네이티브 브리지 및 레이아웃 부담을 줄였습니다.
+
 ## [1.347.0] - 2026-12-14
 
 ### fleet-console
