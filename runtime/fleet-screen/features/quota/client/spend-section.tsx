@@ -260,6 +260,7 @@ export function SpendSection(props: SpendProps) {
           caption={t(remaining < 0 ? "quota.budget.over" : "quota.budget.left", {
             amount: formatSpendUsd(locale, String(Math.abs(remaining))),
           })}
+          captionDanger={remaining < 0}
         />
       ) : <div className="quota-meter"><span className="quota-meter__label">{amount}</span></div>}
       {editor.editing ? <BudgetForm provider={provider} editor={editor} hasBudget={spend.budget !== undefined} t={t} /> : null}

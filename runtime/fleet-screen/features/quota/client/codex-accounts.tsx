@@ -107,11 +107,17 @@ export function AccountUsagePreview({ windows, t }: { readonly windows: readonly
 
 function UsagePreview({ row, t, compact = false }: { readonly row: Row; readonly t: T; readonly compact?: boolean }) {
   return <span className="quota-account-preview">{(["session", "weekly"] as const).map((id) => {
-    const value = row.quota.windows?.find((w) => w.id === id && !w.scope)?.usedPercent;
+    const window = row.quota.windows?.find((w) => w.id === id && !w.scope);
+    const value = window?.usedPercent;
     const pct = isFinitePercent(value) ? clampPercent(value) : undefined;
-    return <span key={id} data-severity={pct === undefined ? undefined : localPercentSeverity(pct)}>
+    const severity = pct === undefined ? undefined
+      : window?.risk?.pressure === "critical" ? "critical"
+      : window?.risk?.pressure === "elevated" ? "warning"
+      : window?.risk?.pressure === "ok" ? undefined
+      : localPercentSeverity(pct);
+    return <span key={id} data-severity={severity}>
       {t(id === "session" ? (compact ? "quota.meter.sessionShort" : "quota.meter.session") : "quota.meter.weekly")}
-      <b>{pct === undefined ? "–" : compact ? t("quota.meter.usage", { pct: displayPercent(pct) }) : `${displayPercent(pct)}%`}</b>
+      <b>{pct === undefined ? "–" : `${displayPercent(pct)}%`}</b>
       {!compact && <span className="quota-account-track" aria-hidden="true">{pct !== undefined && <span style={{ width: `${pct}%` }} />}</span>}
     </span>;
   })}</span>;

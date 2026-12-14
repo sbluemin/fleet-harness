@@ -6,7 +6,7 @@
   font: var(--weight-regular) var(--t-sm)/1.45 var(--font-ui);
   overflow-wrap: anywhere;
 }
-.quota-provider .quota-cli-auth { margin-top: 5px; }
+.quota-provider .quota-cli-auth { margin-top: 2px; }
 .quota-cli-main, .quota-cli-error {
   display: flex;
   flex-wrap: wrap;
@@ -15,27 +15,95 @@
   gap: 5px 10px;
   min-width: 0;
 }
+.quota-cli-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 18px;
+}
 .quota-cli-main > span, .quota-cli-identity { min-width: 0; flex: 1 1 130px; }
 .quota-cli-identity { color: var(--text-primary); user-select: text; }
-.quota-cli-main > .quota-connect-card { flex: 1 0 100%; min-width: 0; padding: 0; }
-.quota-cli-main > .quota-button, .quota-cli-error > .quota-button,
-.quota-cli-auth .quota-cli-logout {
-  margin-left: auto;
-  min-height: 28px;
-  flex: none;
-  padding: 4px 11px;
-  border-radius: var(--radius-pill);
-  font-size: var(--t-sm);
+.quota-cli-auth--panel .quota-cli-identity {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  line-height: 1.4;
 }
-.quota-cli-error { color: var(--coral-ink); }
+.quota-cli-local-only {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+}
+.quota-cli-main > .quota-connect-card { flex: 1 0 100%; min-width: 0; padding: 0; }
+.quota-cli-main > .quota-button, .quota-cli-error > .quota-button {
+  margin-left: auto;
+  min-height: 26px;
+  flex: none;
+  padding: 4px 10px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-xs);
+}
+/* 로그아웃은 파괴적 2차 조작이라 빨간 채움 알약으로 시선을 뺏지 않고, 중립 텍스트 동작으로 둔다.
+   데스크톱 포인터에서는 공급자 구역에 마우스를 올리거나 초점이 닿을 때 드러나고, 확인 대화상자에서 위험을 알린다. */
+.quota-action-quiet {
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-xs);
+  padding: 1px 6px;
+  margin: -1px -6px -1px 0;
+  min-height: 20px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: var(--weight-regular) var(--t-xs)/1.3 var(--font-ui);
+  cursor: pointer;
+  transition: opacity var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
+}
+.quota-action-quiet:hover,
+.quota-action-quiet:focus-visible {
+  background: var(--wash-hover);
+  color: var(--coral-ink);
+}
+.quota-action-quiet:focus-visible {
+  box-shadow: var(--focus-face);
+}
+@media (hover: hover) and (pointer: fine) {
+  .quota-provider .quota-cli-auth--panel .quota-action-quiet {
+    opacity: 0;
+  }
+  .quota-provider:hover .quota-cli-auth--panel .quota-action-quiet,
+  .quota-provider:focus-within .quota-cli-auth--panel .quota-action-quiet,
+  .quota-provider .quota-cli-auth--panel .quota-action-quiet:focus-visible {
+    opacity: 1;
+  }
+}
+.quota-cli-foot {
+  display: flex;
+  align-items: center;
+  margin-top: 10px;
+}
+.quota-cli-error { color: var(--coral-ink); font-size: var(--t-xs); }
 .quota-cli-consent {
   display: inline-flex;
   justify-self: start;
   align-items: center;
   min-height: 24px;
+  padding: 2px 4px 2px 0;
   gap: 7px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
   font-size: var(--t-xs);
   cursor: pointer;
+}
+.quota-cli-consent--quiet {
+  min-height: 20px;
+  padding: 2px 5px 2px 0;
+  gap: 6px;
+  color: var(--text-tertiary);
 }
 .quota-cli-consent input {
   appearance: none;
@@ -59,10 +127,28 @@
 }
 .quota-cli-consent input:checked { background: var(--brass); }
 .quota-cli-consent input:checked::before { background: var(--text-on-brass); transform: translateX(10px); }
+.quota-cli-consent--quiet input {
+  width: 22px;
+  height: 13px;
+  padding: 1.5px;
+  background: color-mix(in oklab, var(--text-primary) 20%, transparent);
+}
+.quota-cli-consent--quiet input::before {
+  width: 10px;
+  height: 10px;
+}
+.quota-cli-consent--quiet input:checked {
+  background: color-mix(in oklab, var(--brass-quiet) 72%, var(--popover-face));
+}
+.quota-cli-consent--quiet input:checked::before {
+  background: var(--text-on-brass);
+  transform: translateX(9px);
+}
 .quota-cli-consent:has(:disabled) { opacity: var(--control-disabled-opacity); cursor: default; }
 .quota-cli-consent:has(:focus-visible), .quota-cli-consent:has(:enabled):hover {
   border-radius: var(--radius-xs);
   background: var(--wash-hover);
+  color: var(--text-primary);
 }
 .quota-cli-consent:has(:focus-visible) { box-shadow: var(--focus-face); }
 .ai-gateway-login-row > .quota-cli-auth { flex: 1 1 215px; margin-left: auto; }
@@ -72,9 +158,14 @@
 .quota-account > .quota-cli-error { margin-top: 6px; }
 .quota-cli-accounts .quota-account-local-only { color: var(--text-secondary); font: var(--weight-regular) var(--t-xs)/1.4 var(--font-ui); }
 .quota-m .quota-cli-auth { padding: 10px 16px; }
+.quota-m .quota-action-quiet { margin-right: 0; }
 @media (pointer: coarse) {
   .quota-cli-auth .quota-button, .quota-cli-auth .quota-cli-logout, .quota-cli-accounts .quota-cli-logout, .quota-cli-consent { min-height: 40px; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .quota-action-quiet { transition: none; }
+}
+:root[data-state-motion="stepped"] .quota-action-quiet { transition: none; }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-state-motion="stepped"]) .quota-cli-consent input::before { transition: transform 220ms var(--ease-spring); }
 }

@@ -64,25 +64,25 @@
   flex: none;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 11px 10px 11px 15px;
-  border-bottom: 1px solid var(--popover-divider);
+  gap: 2px;
+  padding: 12px 10px 10px 16px;
+  border-bottom: 1px solid var(--surface-rule-soft);
   color: var(--text-tertiary);
   font-family: var(--font-ui);
   font-size: var(--t-sm);
 }
 
 .quota-head__title {
-  margin: 0;
+  margin: 0 auto 0 0;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: var(--t-lg);
+  font-size: var(--t-base);
   font-weight: var(--weight-bold);
-  margin-right: auto;
+  letter-spacing: -0.01em;
 }
 
 .quota-head__when {
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   font-size: var(--t-xs);
   margin-right: 4px;
 }
@@ -92,7 +92,7 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 0 15px;
+  padding: 2px 16px 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -105,26 +105,28 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  min-height: 43px;
-  padding: 8px 14px;
-  border-top: 1px solid var(--popover-divider);
+  min-height: 36px;
+  padding: 6px 16px;
+  border-top: 1px solid var(--surface-rule-soft);
   font-size: var(--t-xs);
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
 }
 .quota-footer button {
   border: 0;
   border-radius: var(--radius-xs);
-  padding: 4px;
-  min-height: 26px;
+  padding: 4px 6px;
+  margin-right: -6px;
+  min-height: 24px;
   font: inherit;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   background: transparent;
   cursor: pointer;
 }
 @container (max-width: 312px) {
-  .quota-head { padding-inline: 10px; }
-  .quota-head__when { order: 1; flex-basis: 100%; }
-  .quota-body { padding-inline: 10px; }
+  .quota-head { padding-inline: 12px; }
+  .quota-head__when { order: 1; flex-basis: 100%; margin: 2px 0 0; }
+  .quota-body { padding-inline: 12px; }
+  .quota-footer { padding-inline: 12px; }
 }
 
 
@@ -137,16 +139,16 @@
 .quota-legend__toggle {
   display: grid;
   place-items: center;
-  width: 15px;
-  height: 15px;
+  width: 26px;
+  height: 26px;
   padding: 0;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-pill);
+  border: 0;
+  border-radius: var(--radius-xs);
   color: var(--text-tertiary);
   background: transparent;
   font: inherit;
   font-family: var(--font-ui);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   line-height: 1;
   cursor: pointer;
 }
@@ -155,6 +157,11 @@
 .quota-legend__toggle:focus-visible {
   color: var(--text-primary);
   background: var(--wash-hover);
+}
+
+.quota-legend--pinned .quota-legend__toggle {
+  color: var(--text-primary);
+  background: var(--wash-selected);
 }
 
 /* 팝업은 좁은 창에서 뷰포트 폭까지 줄어든다. 버튼에 걸어 고정 폭을 주면 좁은 팝업에서
@@ -168,13 +175,14 @@
   width: auto;
   max-width: 268px;
   margin-left: auto;
-  padding: 11px 13px;
-  border: 1px solid var(--popover-rim);
+  padding: 12px 14px;
+  border: 0;
   border-radius: var(--radius-md);
   background: var(--popover-face);
-  box-shadow: var(--popover-shadow);
+  box-shadow: var(--popover-surface-shadow), var(--shadow-soft);
   opacity: 0;
   visibility: hidden;
+  pointer-events: none;
   transition: opacity var(--motion-tap) ease;
 }
 
@@ -253,23 +261,23 @@
   );
 }
 
-/* 공급자 구역은 카드가 아니라 팝업 면 위의 한 구역이다 — 구역 사이는 구분선 하나, 이름은 제목이 말한다. */
+/* 공급자 구역은 카드가 아니라 팝업 면 위의 한 구역이다 — 여백과 옅은 구분선, 글자 위계로만 나눈다. */
 .quota-provider,
 .quota-connect-card {
   position: relative;
   isolation: isolate;
   flex: none;
   min-width: 0;
-  padding: 13px 0;
+  padding: 14px 0;
 }
 
 .quota-provider::before,
 .quota-connect-card::before {
   content: "";
   position: absolute;
-  inset: 2px -8px;
+  inset: 3px -10px;
   z-index: -1;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-md);
   background: var(--wash-selected);
   opacity: 0;
   pointer-events: none;
@@ -281,13 +289,13 @@
 }
 
 .quota-body > * + :is(.quota-provider, .quota-connect-card) {
-  border-top: 1px solid var(--popover-divider);
+  border-top: 1px solid var(--surface-rule-soft);
 }
 
 .quota-provider__header {
   display: flex;
   align-items: center;
-  gap: 5px 8px;
+  gap: 4px 7px;
   min-height: 20px;
   flex-wrap: wrap;
 }
@@ -320,27 +328,32 @@
   background: var(--aurora);
 }
 
-/* 헤더 오른쪽에는 상태 칩·연결 해제·접기가 조합에 따라 0~3개 선다. 각자 margin-left:auto를
-   집으면 조합마다 상쇄 규칙이 하나씩 늘고, 그중 하나가 접힘에서 display:none이 되는 순간
-   형제 선택자는 여전히 맞아 남은 컨트롤이 제목에 붙는다. 여백은 제목이 한 번만 가진다. */
+/* 헤더 오른쪽에는 요금제·예산 설정·계정 접기가 조합에 따라 선다. 여백은 제목이 한 번만 가진다. */
 .quota-provider__header h3,
 .quota-connect-card h3 {
   min-width: 0;
   margin: 0 auto 0 0;
-  font-size: var(--t-base);
+  font-size: var(--t-md);
   font-weight: var(--weight-bold);
+  letter-spacing: -0.01em;
 }
 
 .quota-connect-card h3 {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .quota-provider__mark {
   display: grid;
   place-items: center;
+  flex: none;
   color: var(--text-tertiary);
+}
+
+.quota-provider__mark svg {
+  width: 14px;
+  height: 14px;
 }
 
 .quota-provider__mark--claude {
@@ -366,13 +379,14 @@
 .quota-plan {
   min-width: 0;
   overflow-wrap: anywhere;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   font-size: var(--t-xs);
   font-weight: var(--weight-regular);
 }
 
 .quota-disconnect {
-  padding: 3px 5px;
+  padding: 3px 6px;
+  margin-right: -6px;
   border-radius: var(--radius-xs);
   border: 0;
   color: var(--text-tertiary);
@@ -389,7 +403,7 @@
 }
 
 .quota-disconnect:disabled {
-  opacity: 0.55;
+  opacity: var(--control-disabled-opacity);
   cursor: default;
 }
 
@@ -405,24 +419,47 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 5px;
-  margin-top: 9px;
+  margin-top: 10px;
   font-size: var(--t-sm);
-  line-height: 1.4;
+  line-height: 1.35;
   color: var(--text-secondary);
 }
-.quota-meter__top, .quota-meter__numbers, .quota-meter__foot {
+
+.quota-meter + .quota-meter {
+  margin-top: 12px;
+}
+
+.quota-meter__top,
+.quota-meter__meta {
   display: flex;
   align-items: baseline;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 3px 8px;
+  gap: 2px 10px;
   min-width: 0;
 }
-.quota-meter__label { overflow-wrap: anywhere; }
-.quota-meter__numbers { margin-left: auto; justify-content: flex-end; font-size: var(--t-xs); }
-.quota-meter__numbers > * { text-align: right; min-width: 55px; white-space: nowrap; }
-.quota-meter__percent { color: var(--text-primary); font-size: var(--t-sm); font-weight: var(--weight-bold); }
-.quota-meter__foot { align-items: center; column-gap: 12px; min-height: 14px; }
-.quota-meter__forecast { font-size: var(--t-xs); }
+
+.quota-meter__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-meter__percent {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.quota-meter__forecast {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+}
 
 .quota-meter--warning {
   --meter-accent: var(--warn);
@@ -435,8 +472,9 @@
 }
 
 .quota-meter__bar {
-  flex: 1 1 48px;
   position: relative;
+  box-sizing: border-box;
+  width: 100%;
   height: 5px;
   overflow: hidden;
   border: 1px solid var(--gauge-rim);
@@ -486,8 +524,14 @@
 .quota-meter__reset {
   margin-left: auto;
   text-align: right;
+  color: var(--text-secondary);
   font-size: var(--t-xs);
   overflow-wrap: anywhere;
+}
+
+.quota-meter__reset--danger {
+  color: var(--coral-ink);
+  font-weight: var(--weight-medium);
 }
 
 .quota-meter--warning .quota-meter__percent,
@@ -500,48 +544,51 @@
   color: var(--coral-ink);
 }
 
-/* 보유량이 있을 때만 나타나는 줄이라(visibleCredits) 문장이 아니라 칩으로 얹는다.
-   레일은 240px까지 좁아지므로 만료 문구는 접혀 내려가되 칩과 같은 줄을 먼저 시도한다. */
+/* 보유량이 있을 때만 나타나는 보조 메타 줄 — 칩 테두리와 중첩 장식을 걷고 같은 표면 위의 인라인 텍스트로 놓는다. */
 .quota-credits {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 4px 8px;
-  margin-top: 12px;
-  padding-top: 11px;
-  border-top: 1px solid var(--hairline);
-}
-
-.quota-credits__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-pill);
-  padding: 2px 9px 2px 7px;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
+  gap: 2px 10px;
+  margin-top: 10px;
   font-size: var(--t-xs);
-  letter-spacing: 0.02em;
-  white-space: nowrap;
+  color: var(--text-secondary);
 }
 
 .quota-credits__chips {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px 6px;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.quota-credits__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+}
+
+.quota-credits__chip + .quota-credits__chip::before {
+  content: "·";
+  margin-right: 2px;
+  color: var(--text-tertiary);
 }
 
 .quota-credits small {
+  margin-left: auto;
   color: var(--text-tertiary);
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
+  font-size: var(--t-xs);
   white-space: nowrap;
 }
 
 .quota-credits .quota-credits__overage {
-  color: var(--warn);
+  color: var(--warn-ink);
 }
 
 .quota-connect-card p {
@@ -590,15 +637,15 @@
   user-select: all;
 }
 
-/* 팝업 안 단추는 중립 면 위의 글자다 — 1차 동작만 금색 글자를 얻고, 테두리는 두지 않는다. */
+/* 팝업 안 단추는 중립 면 위의 글자다 — 1차 동작만 강조 글자를 얻고, 테두리는 두지 않는다. */
 .quota-button {
-  padding: 6px 12px;
+  padding: 5px 10px;
   border: 0;
-  border-radius: var(--radius-md);
-  color: var(--text-primary);
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
   background: var(--control-rest);
   font: inherit;
-  font-size: var(--t-sm);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
 }
@@ -610,6 +657,7 @@
 
 .quota-button:hover {
   background: var(--control-rest-hover);
+  color: var(--text-primary);
 }
 
 .quota-close:hover,
@@ -629,30 +677,32 @@
 }
 
 .quota-strip {
-  margin-top: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--hairline);
+  margin-top: 10px;
+  padding: 7px 10px;
+  border: 0;
   border-radius: var(--radius-xs);
   color: var(--text-secondary);
-  font-size: var(--t-sm);
+  font-size: var(--t-xs);
+  line-height: 1.45;
 }
 
 .quota-strip--expired,
 .quota-strip--error {
-  border-color: color-mix(in oklab, var(--coral) 28%, var(--hairline));
+  color: var(--coral-ink);
   background: var(--coral-glow);
 }
 
 .quota-strip--stale {
-  border-color: color-mix(in oklab, var(--warn) 28%, var(--hairline));
+  color: var(--warn-ink);
   background: var(--warn-glow);
 }
 
 .quota-error,
 .quota-signed-out {
-  margin-top: 12px;
+  margin-top: 8px;
   color: var(--text-tertiary);
-  font-size: var(--t-md);
+  font-size: var(--t-sm);
+  line-height: 1.45;
 }
 
 .quota-error {
@@ -663,12 +713,12 @@
 .quota-refresh {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   background: transparent;
   font: inherit;
   font-family: var(--font-ui);
@@ -1447,16 +1497,17 @@
 :root[data-state-motion="stepped"] .quota-popover { animation: none; }
 
 .quota-signin-scrim { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 24px; background: var(--dialog-scrim); backdrop-filter: var(--dialog-scrim-backdrop); -webkit-backdrop-filter: var(--dialog-scrim-backdrop); }
-.quota-signin-dialog { display: flex; flex-direction: column; width: min(420px, 100%); max-height: min(80vh, 720px); overflow: auto; border: 1px solid var(--hairline-strong); border-radius: var(--radius-md); background: var(--surface-panel-raised); box-shadow: var(--dialog-surface-shadow); }
+.quota-signin-dialog { display: flex; flex-direction: column; width: min(420px, 100%); max-height: min(80vh, 720px); overflow: auto; border: 0; border-radius: var(--dialog-radius); background: var(--dialog-face); box-shadow: var(--dialog-surface-shadow); }
 .quota-signin-bar { display: flex; flex: none; justify-content: flex-end; padding: 4px 8px 0; }
-.quota-signin-close { border: 0; background: transparent; color: var(--text-secondary); font: inherit; min-width: 32px; min-height: 32px; cursor: pointer; }
+.quota-signin-close { border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-tertiary); font: inherit; min-width: 32px; min-height: 32px; cursor: pointer; }
+.quota-signin-close:hover, .quota-signin-close:focus-visible { background: var(--wash-hover); color: var(--text-primary); }
 .quota-signin-note { margin: 0; padding: 8px 16px 16px; color: var(--text-primary); }
 
 .quota-budget {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   margin-top: 10px;
 }
 
@@ -1469,19 +1520,20 @@
 .quota-budget__input {
   flex: 1 1 96px;
   min-width: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-md);
+  padding: 5px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
   color: var(--text-primary);
   background: var(--control-field);
   font: inherit;
-  font-size: var(--t-md);
+  font-size: var(--t-sm);
   font-variant-numeric: tabular-nums;
 }
 
 .quota-budget__input:focus-visible {
   outline: none;
-  box-shadow: var(--focus-face);
+  border-color: var(--hairline-strong);
+  box-shadow: var(--field-focus-edge);
 }
 
 .quota-budget__error {
