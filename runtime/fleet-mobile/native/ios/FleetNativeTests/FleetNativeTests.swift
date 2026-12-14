@@ -1,0 +1,210 @@
+import CryptoKit
+import Foundation
+import XCTest
+@testable import FleetNative
+
+final class FleetNativeTests: XCTestCase {
+  func testAccessLinkParserValidAndInvalid() throws {
+    let payload: [String: Any] = [
+      "v": 1,
+      "endpoint": "https://192.168.1.50:44321",
+      "token": "AbCdEfGhIjKlMnOpQrStUvWx",
+      "fingerprint": String(repeating: "ab", count: 32),
+      "label": "  테스트 콘솔  ",
+    ]
+    let jsonData = try JSONSerialization.data(withJSONObject: payload)
+    let code = jsonData.base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+    let target = try AccessLinkParser.parse("fleet://join?code=\(code)")
+    XCTAssertEqual(target.origin, "https://192.168.1.50:44321")
+    XCTAssertEqual(target.hostname, "192.168.1.50")
+    XCTAssertEqual(target.port, 44321)
+    XCTAssertEqual(target.label, "테스트 콘솔")
+    XCTAssertEqual(target.fingerprint, String(repeating: "AB", count: 32))
+
+    XCTAssertThrowsError(try AccessLinkParser.parse("https://join?code=\(code)"))
+    XCTAssertThrowsError(try AccessLinkParser.parse("fleet://join?code=\(code)&extra=1"))
+    XCTAssertThrowsError(try AccessLinkParser.parse("fleet://join?code=not-valid"))
+
+    // Reject CR/LF, whitespace, bad host, bad port in endpoint
+    for badEndpoint in [
+      "https://evil.com\r\nX-Injected: 1:443",
+      "https://evil host:443",
+      "https://192.168.1.50:+443",
+      "https://192.168.1.50:0443",
+      "https://192.168.1.50:70000",
+      "https://bad_host!:443",
+    ] {
+      let badPayload: [String: Any] = [
+        "v": 1,
+        "endpoint": badEndpoint,
+        "token": "AbCdEfGhIjKlMnOpQrStUvWx",
+        "fingerprint": String(repeating: "ab", count: 32),
+        "label": "테스트",
+      ]
+      let badJson = try JSONSerialization.data(withJSONObject: badPayload)
+      let badCode = badJson.base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+      XCTAssertThrowsError(try AccessLinkParser.parse("fleet://join?code=\(badCode)"), "Should reject \(badEndpoint)")
+    }
+  }
+
+  func testCookieStoreBlocksCrossHostSamePort() throws {
+    let store = FleetCookieStore(boundOrigin: "https://192.168.1.10:44321", boundPort: 44321)
+    try store.applySetCookieHeaders([
+      "fleet_console_session_44321=sess_abc123; Secure; HttpOnly; SameSite=Strict; Path=/",
+    ], origin: "https://192.168.1.10:44321", port: 44321)
+    XCTAssertNotNil(store.requestHeader(forOrigin: "https://192.168.1.10:44321", port: 44321))
+    XCTAssertNil(store.requestHeader(forOrigin: "https://192.168.1.20:44321", port: 44321))
+  }
+
+  func testChunkedOverflowAndTruncatedResponsesFailClosed() {
+    let overflowChunk = Data("7FFFFFFFFFFFFFFF\r\nabc\r\n0\r\n\r\n".utf8)
+    XCTAssertThrowsError(try PinnedHTTPClient.decodeChunkedBody(overflowChunk))
+
+    let truncatedChunk = Data("10\r\nshort".utf8)
+    XCTAssertThrowsError(try PinnedHTTPClient.decodeChunkedBody(truncatedChunk))
+
+    let truncatedContentLength = Data("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhello".utf8)
+    XCTAssertThrowsError(try PinnedHTTPClient.parseHTTPResponse(truncatedContentLength))
+  }
+
+  func testCertificatePinningRejectsPinMismatchAndAcceptsMatchingLeaf() throws {
+    let der = Self.makeSelfSignedLeafDER(ipBytes: [127, 0, 0, 1], isCA: false)
+    let actualPin = CertificatePinning.sha256Hex(der)
+    let wrongPin = String(repeating: "0", count: 64)
+
+    XCTAssertNoThrow(
+      try CertificatePinning.verifyLeafDER(der, expectedHostname: "127.0.0.1", expectedFingerprint: actualPin)
+    )
+
+    XCTAssertThrowsError(
+      try CertificatePinning.verifyLeafDER(der, expectedHostname: "127.0.0.1", expectedFingerprint: wrongPin)
+    ) { error in
+      XCTAssertEqual(error as? CertificatePinError, .pinMismatch)
+    }
+
+    XCTAssertThrowsError(
+      try CertificatePinning.verifyLeafDER(der, expectedHostname: "192.168.0.1", expectedFingerprint: actualPin)
+    ) { error in
+      XCTAssertEqual(error as? CertificatePinError, .hostnameMismatch)
+    }
+
+    let caDer = Self.makeSelfSignedLeafDER(ipBytes: [127, 0, 0, 1], isCA: true)
+    let caPin = CertificatePinning.sha256Hex(caDer)
+    XCTAssertThrowsError(
+      try CertificatePinning.verifyLeafDER(caDer, expectedHostname: "127.0.0.1", expectedFingerprint: caPin)
+    ) { error in
+      XCTAssertEqual(error as? CertificatePinError, .notLeaf)
+    }
+  }
+
+  func testFleetCookieStorePortScopeAndAttributes() throws {
+    let store = FleetCookieStore()
+    try store.applySetCookieHeaders([
+      "fleet_console_session_44321=sess_abc123; Secure; HttpOnly; SameSite=Strict; Path=/",
+      "fleet_console_pairing_44321=pair_xyz789; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict; Path=/",
+    ], port: 44321)
+
+    XCTAssertEqual(
+      store.requestHeader(forPort: 44321),
+      "fleet_console_session_44321=sess_abc123; fleet_console_pairing_44321=pair_xyz789"
+    )
+    XCTAssertNil(store.requestHeader(forPort: 9999))
+
+    // Reject wrong port
+    XCTAssertThrowsError(
+      try store.applySetCookieHeaders([
+        "fleet_console_session_9999=sess_abc123; Secure; HttpOnly; SameSite=Strict; Path=/",
+      ], port: 44321)
+    )
+
+    // Reject Max-Age on session cookie
+    XCTAssertThrowsError(
+      try store.applySetCookieHeaders([
+        "fleet_console_session_44321=sess_abc123; Max-Age=3600; Secure; HttpOnly; SameSite=Strict; Path=/",
+      ], port: 44321)
+    )
+
+    // Reject missing HttpOnly
+    XCTAssertThrowsError(
+      try store.applySetCookieHeaders([
+        "fleet_console_session_44321=sess_abc123; Secure; SameSite=Strict; Path=/",
+      ], port: 44321)
+    )
+  }
+
+  func testCommodoreLabelAndOrderPriority() throws {
+    let json = """
+    {
+      "commodores": [
+        {
+          "commodoreId": "c1",
+          "alias": "별칭1",
+          "label": "라벨1",
+          "theaters": [],
+          "active": true,
+          "run": { "phase": "idle" }
+        },
+        {
+          "commodoreId": "c2",
+          "label": "라벨2",
+          "theaters": [{ "theaterId": "t1", "label": "T1", "status": "available" }],
+          "active": true,
+          "run": { "phase": "turn" }
+        }
+      ],
+      "order": ["c2", "c1"]
+    }
+    """
+    let decoded = try JSONDecoder().decode(CommodoreListResponse.self, from: Data(json.utf8))
+    let ordered = decoded.orderedCommodores
+    XCTAssertEqual(ordered.map(\.commodoreId), ["c2", "c1"])
+    XCTAssertEqual(ordered[0].displayName, "라벨2")
+    XCTAssertEqual(ordered[0].statusDisplay.text, "판단 중")
+    XCTAssertEqual(ordered[1].displayName, "라벨1")
+    XCTAssertEqual(ordered[1].statusDisplay.text, "대기")
+  }
+
+  // MARK: - Minimal DER builder for unit tests
+
+  private static func makeSelfSignedLeafDER(ipBytes: [UInt8], isCA: Bool) -> [UInt8] {
+    func length(_ n: Int) -> [UInt8] {
+      if n < 0x80 { return [UInt8(n)] }
+      var out: [UInt8] = []
+      var v = n
+      while v > 0 { out.insert(UInt8(v & 0xff), at: 0); v >>= 8 }
+      return [0x80 | UInt8(out.count)] + out
+    }
+    func tlv(_ tag: UInt8, _ content: [UInt8]) -> [UInt8] { [tag] + length(content.count) + content }
+    func seq(_ content: [UInt8]) -> [UInt8] { tlv(0x30, content) }
+    func utc(_ date: Date) -> [UInt8] {
+      let f = DateFormatter()
+      f.locale = Locale(identifier: "en_US_POSIX")
+      f.timeZone = TimeZone(identifier: "UTC")
+      f.dateFormat = "yyMMddHHmmss'Z'"
+      return tlv(0x17, Array(f.string(from: date).utf8))
+    }
+
+    let now = Date()
+    let version = tlv(0xA0, tlv(0x02, [0x02]))
+    let serial = tlv(0x02, [0x01])
+    let sigAlg = seq([0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02])
+    let name = seq(tlv(0x31, seq([0x06, 0x03, 0x55, 0x04, 0x03] + tlv(0x0C, Array("127.0.0.1".utf8)))))
+    let validity = seq(utc(now.addingTimeInterval(-3600)) + utc(now.addingTimeInterval(3600)))
+    let spki = seq(seq([0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01]) + tlv(0x03, [0x00, 0x04]))
+
+    let bcVal = seq(isCA ? tlv(0x01, [0xFF]) : [])
+    let bcExt = seq([0x06, 0x03, 0x55, 0x1D, 0x13] + tlv(0x04, bcVal))
+    let sanVal = seq([0x87] + length(ipBytes.count) + ipBytes)
+    let sanExt = seq([0x06, 0x03, 0x55, 0x1D, 0x11] + tlv(0x04, sanVal))
+    let extensions = tlv(0xA3, seq(bcExt + sanExt))
+
+    let tbs = seq(version + serial + sigAlg + name + validity + name + spki + extensions)
+    return seq(tbs + sigAlg + tlv(0x03, [0x00, 0x00]))
+  }
+}

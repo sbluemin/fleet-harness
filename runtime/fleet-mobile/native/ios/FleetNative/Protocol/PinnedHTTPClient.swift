@@ -1,0 +1,596 @@
+import Foundation
+import Network
+import Security
+
+enum ConsoleClientError: Error, Equatable, Sendable {
+  case invalidLink
+  case pinMismatch
+  case certificateUnverified(CertificatePinError)
+  case redirectRefused
+  case invalidCookie
+  case unauthorized
+  case hostMismatch
+  case monitoringAccessDenied
+  case pairedDeviceLimit
+  case rateLimited(retryAfterSeconds: Int?)
+  case serverBusy(retryAfterSeconds: Int?)
+  case unreachable
+  case invalidResponse
+  case httpStatus(Int)
+
+  var koreanMessage: String {
+    switch self {
+    case .invalidLink:
+      return "유효한 Fleet 연결 링크(fleet://join)가 아닙니다."
+    case .pinMismatch:
+      return "콘솔 인증서 지문(핀)이 일치하지 않아 연결을 차단했습니다."
+    case .certificateUnverified(let reason):
+      switch reason {
+      case .expired:
+        return "콘솔 인증서가 만료되어 연결할 수 없습니다."
+      case .notYetValid:
+        return "콘솔 인증서가 아직 유효하지 않습니다."
+      case .hostnameMismatch:
+        return "콘솔 인증서의 호스트(SAN)가 주소와 일치하지 않습니다."
+      case .notLeaf, .missingLeaf:
+        return "유효한 서버 인증서가 아니어서 연결을 차단했습니다."
+      case .pinMismatch:
+        return "콘솔 인증서 지문(핀)이 일치하지 않아 연결을 차단했습니다."
+      }
+    case .redirectRefused:
+      return "예상치 못한 리디렉션 응답이 감지되어 연결을 차단했습니다."
+    case .invalidCookie:
+      return "콘솔 인증 쿠키 형식이 보안 정책과 일치하지 않습니다."
+    case .unauthorized:
+      return "인증이 거부되었거나 링크가 만료되었습니다. 새 연결 링크를 발급해 주세요."
+    case .hostMismatch:
+      return "콘솔 호스트 또는 출처 검증에 실패했습니다."
+    case .monitoringAccessDenied:
+      return "사령관 목록을 보려면 전체 제어 링크로 연결하세요."
+    case .pairedDeviceLimit:
+      return "연결 가능한 기기 수 한도에 도달했습니다."
+    case .rateLimited(let seconds):
+      if let seconds {
+        return "연결 시도가 너무 많습니다. \(seconds)초 후 다시 시도해 주세요."
+      }
+      return "연결 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."
+    case .serverBusy(let seconds):
+      if let seconds {
+        return "콘솔이 혼잡합니다. \(seconds)초 후 다시 시도해 주세요."
+      }
+      return "콘솔이 일시적으로 응답할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    case .unreachable:
+      return "콘솔에 연결할 수 없습니다. 네트워크 상태와 콘솔 실행 여부를 확인해 주세요."
+    case .invalidResponse:
+      return "콘솔 응답을 해석할 수 없습니다."
+    case .httpStatus(let code):
+      return "콘솔 요청에 실패했습니다. (HTTP \(code))"
+    }
+  }
+}
+
+struct HTTPResponseData: Sendable {
+  let statusCode: Int
+  let headers: [(name: String, value: String)]
+  let body: Data
+
+  func firstHeader(_ name: String) -> String? {
+    headers.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
+  }
+
+  func headerValues(_ name: String) -> [String] {
+    headers.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }.map(\.value)
+  }
+}
+
+final class PinnedHTTPClient: @unchecked Sendable {
+  static let timeoutSeconds: TimeInterval = 8.0
+  static let maxHeaderBytes = 64 * 1024
+  static let maxBodyBytes = 2 * 1024 * 1024
+
+  let cookieStore: FleetCookieStore
+
+  init(cookieStore: FleetCookieStore = FleetCookieStore()) {
+    self.cookieStore = cookieStore
+  }
+
+  func resetSession() {
+    cookieStore.clear()
+  }
+
+  func join(target: AccessTarget, deviceName: String) async throws -> ConsoleAccessGrade? {
+    let endpoint = target.withoutCredential()
+    let bodyObj: [String: Any] = [
+      "device": deviceName,
+      "token": target.token,
+    ]
+    let payload = try JSONSerialization.data(withJSONObject: bodyObj)
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: "POST",
+      path: "/api/v1/join",
+      includeOrigin: false,
+      body: payload
+    )
+
+    switch response.statusCode {
+    case 200...299:
+      return parseAccessGrade(response.body)
+    case 401:
+      throw ConsoleClientError.unauthorized
+    case 403:
+      throw ConsoleClientError.hostMismatch
+    case 409:
+      if parseErrorCode(response.body) == "paired_device_limit" {
+        throw ConsoleClientError.pairedDeviceLimit
+      }
+      throw ConsoleClientError.httpStatus(409)
+    case 429:
+      throw ConsoleClientError.rateLimited(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    case 503:
+      throw ConsoleClientError.serverBusy(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    default:
+      throw ConsoleClientError.httpStatus(response.statusCode)
+    }
+  }
+
+  func fetchCommodores(endpoint: ConsoleEndpoint) async throws -> CommodoreListResponse {
+    let payload = Data("{}".utf8)
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: "POST",
+      path: "/api/v1/commodore/list",
+      includeOrigin: true,
+      body: payload
+    )
+
+    switch response.statusCode {
+    case 200...299:
+      do {
+        return try JSONDecoder().decode(CommodoreListResponse.self, from: response.body)
+      } catch {
+        throw ConsoleClientError.invalidResponse
+      }
+    case 401:
+      throw ConsoleClientError.unauthorized
+    case 403:
+      if parseErrorCode(response.body) == "monitoring_read_only" {
+        throw ConsoleClientError.monitoringAccessDenied
+      }
+      throw ConsoleClientError.hostMismatch
+    case 429:
+      throw ConsoleClientError.rateLimited(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    case 503:
+      throw ConsoleClientError.serverBusy(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    default:
+      throw ConsoleClientError.httpStatus(response.statusCode)
+    }
+  }
+
+  // MARK: - Pinned HTTP/1.1 over NWConnection
+
+  private func performRequest(
+    endpoint: ConsoleEndpoint,
+    method: String,
+    path: String,
+    includeOrigin: Bool,
+    body: Data?
+  ) async throws -> HTTPResponseData {
+    try await withCheckedThrowingContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async { [cookieStore] in
+        do {
+          let result = try Self.performBlockingRequest(
+            endpoint: endpoint,
+            method: method,
+            path: path,
+            includeOrigin: includeOrigin,
+            body: body,
+            cookieStore: cookieStore
+          )
+          continuation.resume(returning: result)
+        } catch let error as ConsoleClientError {
+          continuation.resume(throwing: error)
+        } catch {
+          continuation.resume(throwing: ConsoleClientError.unreachable)
+        }
+      }
+    }
+  }
+
+  private static func performBlockingRequest(
+    endpoint: ConsoleEndpoint,
+    method: String,
+    path: String,
+    includeOrigin: Bool,
+    body: Data?,
+    cookieStore: FleetCookieStore
+  ) throws -> HTTPResponseData {
+    let socket = try PinnedTLSSocket.connect(endpoint: endpoint, timeoutSeconds: timeoutSeconds)
+    defer { socket.close() }
+
+    var headerLines: [String] = [
+      "\(method) \(path) HTTP/1.1",
+      "Host: \(endpoint.authority)",
+      "Accept: application/json",
+    ]
+    if includeOrigin {
+      headerLines.append("Origin: \(endpoint.origin)")
+    }
+    if let cookieHeader = cookieStore.requestHeader(forOrigin: endpoint.origin, port: endpoint.port) {
+      headerLines.append("Cookie: \(cookieHeader)")
+    }
+    if let body {
+      headerLines.append("Content-Type: application/json")
+      headerLines.append("Content-Length: \(body.count)")
+    }
+    headerLines.append("Connection: close")
+
+    var requestData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+    if let body {
+      requestData.append(body)
+    }
+
+    try socket.writeAll(requestData)
+    let rawResponse = try socket.readUntilEOF(maxBytes: maxHeaderBytes + maxBodyBytes)
+    let parsed = try parseHTTPResponse(rawResponse)
+
+    if (300...399).contains(parsed.statusCode) {
+      throw ConsoleClientError.redirectRefused
+    }
+
+    let setCookies = parsed.headerValues("Set-Cookie")
+    if !setCookies.isEmpty {
+      do {
+        try cookieStore.applySetCookieHeaders(setCookies, origin: endpoint.origin, port: endpoint.port)
+      } catch {
+        throw ConsoleClientError.invalidCookie
+      }
+    }
+
+    return parsed
+  }
+
+  // MARK: - HTTP/1.1 Response Parsing
+
+  static func parseHTTPResponse(_ raw: Data) throws -> HTTPResponseData {
+    let separator = Data([0x0D, 0x0A, 0x0D, 0x0A])
+    guard let splitRange = raw.range(of: separator) else {
+      throw ConsoleClientError.invalidResponse
+    }
+    let headData = raw[raw.startIndex..<splitRange.lowerBound]
+    guard headData.count <= maxHeaderBytes, let headText = String(data: headData, encoding: .utf8) else {
+      throw ConsoleClientError.invalidResponse
+    }
+
+    let lines = headText.components(separatedBy: "\r\n")
+    guard let statusLine = lines.first else {
+      throw ConsoleClientError.invalidResponse
+    }
+    let statusParts = statusLine.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+    guard
+      statusParts.count >= 2,
+      statusParts[0].hasPrefix("HTTP/1."),
+      let statusCode = Int(statusParts[1]),
+      (100...599).contains(statusCode)
+    else {
+      throw ConsoleClientError.invalidResponse
+    }
+
+    var headers: [(name: String, value: String)] = []
+    for line in lines.dropFirst() where !line.isEmpty {
+      guard let colon = line.firstIndex(of: ":") else {
+        throw ConsoleClientError.invalidResponse
+      }
+      let name = String(line[line.startIndex..<colon]).trimmingCharacters(in: .whitespaces)
+      let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+      headers.append((name: name, value: value))
+    }
+
+    let rawBody = Data(raw[splitRange.upperBound...])
+    let body: Data
+    if statusCode == 204 || statusCode == 304 {
+      body = Data()
+    } else if headers.contains(where: {
+      $0.name.caseInsensitiveCompare("Transfer-Encoding") == .orderedSame
+        && $0.value.lowercased().contains("chunked")
+    }) {
+      body = try decodeChunkedBody(rawBody)
+    } else if let contentLengthStr = headers.first(where: {
+      $0.name.caseInsensitiveCompare("Content-Length") == .orderedSame
+    })?.value, let expectedLength = Int(contentLengthStr), expectedLength >= 0 {
+      guard expectedLength <= maxBodyBytes, rawBody.count == expectedLength else {
+        throw ConsoleClientError.invalidResponse
+      }
+      body = rawBody
+    } else {
+      guard rawBody.count <= maxBodyBytes else {
+        throw ConsoleClientError.invalidResponse
+      }
+      body = rawBody
+    }
+
+    return HTTPResponseData(statusCode: statusCode, headers: headers, body: body)
+  }
+
+  static func decodeChunkedBody(_ data: Data) throws -> Data {
+    var out = Data()
+    let bytes = [UInt8](data)
+    var index = 0
+    let crlf: [UInt8] = [0x0D, 0x0A]
+
+    while index < bytes.count {
+      guard let lineEnd = findSubsequence(crlf, in: bytes, from: index) else {
+        throw ConsoleClientError.invalidResponse
+      }
+      guard let sizeLine = String(bytes: bytes[index..<lineEnd], encoding: .ascii) else {
+        throw ConsoleClientError.invalidResponse
+      }
+      let sizeToken = sizeLine.split(separator: ";", maxSplits: 1).first.map(String.init)?
+        .trimmingCharacters(in: .whitespaces) ?? ""
+      guard let chunkSize = Int(sizeToken, radix: 16), chunkSize >= 0, chunkSize <= maxBodyBytes else {
+        throw ConsoleClientError.invalidResponse
+      }
+      index = lineEnd + 2
+      if chunkSize == 0 {
+        return out
+      }
+      let remainingBytes = bytes.count - index
+      let remainingCapacity = maxBodyBytes - out.count
+      guard chunkSize <= remainingCapacity, remainingBytes >= 2, chunkSize <= remainingBytes - 2 else {
+        throw ConsoleClientError.invalidResponse
+      }
+      out.append(contentsOf: bytes[index..<(index + chunkSize)])
+      index += chunkSize
+      guard bytes[index] == 0x0D && bytes[index + 1] == 0x0A else {
+        throw ConsoleClientError.invalidResponse
+      }
+      index += 2
+    }
+    throw ConsoleClientError.invalidResponse
+  }
+
+  private static func findSubsequence(_ pattern: [UInt8], in bytes: [UInt8], from start: Int) -> Int? {
+    guard !pattern.isEmpty, start + pattern.count <= bytes.count else { return nil }
+    var i = start
+    while i <= bytes.count - pattern.count {
+      var matched = true
+      for j in 0..<pattern.count where bytes[i + j] != pattern[j] {
+        matched = false
+        break
+      }
+      if matched { return i }
+      i += 1
+    }
+    return nil
+  }
+
+  private func parseAccessGrade(_ body: Data) -> ConsoleAccessGrade? {
+    guard
+      !body.isEmpty,
+      let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+      let access = obj["access"] as? String
+    else { return nil }
+    return ConsoleAccessGrade(rawValue: access)
+  }
+
+  private func parseErrorCode(_ body: Data) -> String? {
+    guard
+      !body.isEmpty,
+      let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+      let error = (obj["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !error.isEmpty
+    else { return nil }
+    return error
+  }
+
+  private func parseRetryAfter(_ raw: String?) -> Int? {
+    guard
+      let trimmed = raw?.trimmingCharacters(in: .whitespaces),
+      let seconds = Int(trimmed),
+      seconds >= 0, seconds <= 86_400
+    else { return nil }
+    return seconds
+  }
+}
+
+// MARK: - Pinned TLS Socket (Network.framework)
+
+private final class PinnedTLSSocket: @unchecked Sendable {
+  private final class ErrorBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var error: CertificatePinError?
+
+    func set(_ value: CertificatePinError) {
+      lock.lock()
+      if error == nil { error = value }
+      lock.unlock()
+    }
+
+    func get() -> CertificatePinError? {
+      lock.lock()
+      defer { lock.unlock() }
+      return error
+    }
+  }
+
+  private let connection: NWConnection
+  private let queue = DispatchQueue(label: "com.dotobokuri.fleet.mobile.native.tls")
+  private let timeoutSeconds: TimeInterval
+
+  private init(connection: NWConnection, timeoutSeconds: TimeInterval) {
+    self.connection = connection
+    self.timeoutSeconds = timeoutSeconds
+  }
+
+  static func connect(endpoint: ConsoleEndpoint, timeoutSeconds: TimeInterval) throws -> PinnedTLSSocket {
+    let verifyError = ErrorBox()
+    let tls = NWProtocolTLS.Options()
+    let secOptions = tls.securityProtocolOptions
+    sec_protocol_options_set_min_tls_protocol_version(secOptions, .TLSv12)
+    sec_protocol_options_set_max_tls_protocol_version(secOptions, .TLSv13)
+
+    if !CertificatePinning.isIpLiteral(endpoint.hostname) {
+      sec_protocol_options_set_tls_server_name(secOptions, endpoint.hostname)
+    }
+
+    let verifyQueue = DispatchQueue(label: "com.dotobokuri.fleet.mobile.native.verify")
+    sec_protocol_options_set_verify_block(secOptions, { _, trustRef, complete in
+      let trust = sec_trust_copy_ref(trustRef).takeRetainedValue()
+      guard
+        let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+        let leaf = chain.first
+      else {
+        verifyError.set(.missingLeaf)
+        complete(false)
+        return
+      }
+      do {
+        try CertificatePinning.verifyLeaf(
+          leaf,
+          expectedHostname: endpoint.hostname,
+          expectedFingerprint: endpoint.fingerprint
+        )
+        complete(true)
+      } catch let pinError as CertificatePinError {
+        verifyError.set(pinError)
+        complete(false)
+      } catch {
+        verifyError.set(.notLeaf)
+        complete(false)
+      }
+    }, verifyQueue)
+
+    let parameters = NWParameters(tls: tls)
+    guard let nwPort = NWEndpoint.Port(rawValue: UInt16(endpoint.port)) else {
+      throw ConsoleClientError.unreachable
+    }
+    let connection = NWConnection(host: NWEndpoint.Host(endpoint.hostname), port: nwPort, using: parameters)
+    let socket = PinnedTLSSocket(connection: connection, timeoutSeconds: timeoutSeconds)
+
+    let readySemaphore = DispatchSemaphore(value: 0)
+    let stateLock = NSLock()
+    var outcome: Result<Void, ConsoleClientError>?
+
+    func finish(_ result: Result<Void, ConsoleClientError>) {
+      stateLock.lock()
+      if outcome == nil {
+        outcome = result
+        stateLock.unlock()
+        readySemaphore.signal()
+      } else {
+        stateLock.unlock()
+      }
+    }
+
+    connection.stateUpdateHandler = { state in
+      switch state {
+      case .ready:
+        finish(.success(()))
+      case .waiting(let error):
+        if let pinError = verifyError.get() {
+          finish(.failure(Self.mapPinError(pinError)))
+        } else if case .posix(let code) = error,
+                  [.ECONNREFUSED, .EHOSTUNREACH, .EHOSTDOWN, .ENETUNREACH].contains(code) {
+          finish(.failure(.unreachable))
+        }
+      case .failed, .cancelled:
+        if let pinError = verifyError.get() {
+          finish(.failure(Self.mapPinError(pinError)))
+        } else {
+          finish(.failure(.unreachable))
+        }
+      default:
+        break
+      }
+    }
+
+    connection.start(queue: socket.queue)
+
+    if readySemaphore.wait(timeout: .now() + timeoutSeconds) == .timedOut {
+      connection.cancel()
+      if let pinError = verifyError.get() {
+        throw Self.mapPinError(pinError)
+      }
+      throw ConsoleClientError.unreachable
+    }
+    connection.stateUpdateHandler = nil
+
+    stateLock.lock()
+    let finalOutcome = outcome
+    stateLock.unlock()
+
+    switch finalOutcome {
+    case .success:
+      return socket
+    case .failure(let error):
+      connection.cancel()
+      throw error
+    case .none:
+      connection.cancel()
+      throw ConsoleClientError.unreachable
+    }
+  }
+
+  func writeAll(_ data: Data) throws {
+    let done = DispatchSemaphore(value: 0)
+    var sendError: Error?
+    connection.send(content: data, completion: .contentProcessed { error in
+      sendError = error
+      done.signal()
+    })
+    if done.wait(timeout: .now() + timeoutSeconds) == .timedOut {
+      connection.cancel()
+      throw ConsoleClientError.unreachable
+    }
+    if sendError != nil {
+      throw ConsoleClientError.unreachable
+    }
+  }
+
+  func readUntilEOF(maxBytes: Int) throws -> Data {
+    var buffer = Data()
+    while true {
+      let done = DispatchSemaphore(value: 0)
+      var chunk: Data?
+      var isComplete = false
+      var recvError: Error?
+
+      connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, complete, error in
+        chunk = data
+        isComplete = complete
+        recvError = error
+        done.signal()
+      }
+
+      if done.wait(timeout: .now() + timeoutSeconds) == .timedOut {
+        connection.cancel()
+        throw ConsoleClientError.unreachable
+      }
+      if recvError != nil {
+        connection.cancel()
+        throw ConsoleClientError.unreachable
+      }
+      if let chunk, !chunk.isEmpty {
+        guard buffer.count + chunk.count <= maxBytes else {
+          throw ConsoleClientError.invalidResponse
+        }
+        buffer.append(chunk)
+      }
+      if isComplete || chunk == nil || chunk?.isEmpty == true {
+        break
+      }
+    }
+    return buffer
+  }
+
+  func close() {
+    connection.cancel()
+  }
+
+  private static func mapPinError(_ error: CertificatePinError) -> ConsoleClientError {
+    if error == .pinMismatch {
+      return .pinMismatch
+    }
+    return .certificateUnverified(error)
+  }
+}
