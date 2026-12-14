@@ -69,7 +69,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const server = useOptionalActiveServerStore() ?? getActiveServer();
   const draft = getQuickDraft(cardDraftKey(commodoreId, id), server);
   const { drawer } = draft;
-  const { open, decisionsOnly, expanded } = useSyncExternalStore(drawer.subscribe, drawer.read, drawer.read);
+  const { open, seen, decisionsOnly, expanded } = useSyncExternalStore(drawer.subscribe, drawer.read, drawer.read);
   const { view, entries, live, transcriptLoaded, transcriptError, hasMore } = useCommodore(commodoreId);
   const name = useCommodoreName(commodoreId, ct);
   const openLink = useObjectiveBriefOpenLink();
@@ -226,26 +226,27 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
         </div>
       </section>
     </div>
-    <ConversationComposer draft={draft} open={open} input={input} trigger={trigger} language={language}
+    <ConversationComposer draft={draft} open={open} seen={seen} input={input} list={list} trigger={trigger} language={language}
       panelId={panelId} hasMessages={items.length > 0} pending={pending} error={error} send={send} />
   </>;
 }
 
 /** 빠른 지시와 초안은 공유하되, 한 글자마다 대화 목록 전체를 다시 그리지는 않는다. */
-function ConversationComposer({ draft, open, input, trigger, language, panelId, hasMessages, pending, error, send }: {
-  draft: ReturnType<typeof getQuickDraft>; open: boolean; language: "en" | "ko"; panelId: string;
-  input: React.RefObject<HTMLInputElement | null>; trigger: React.RefObject<HTMLButtonElement | null>;
+function ConversationComposer({ draft, open, seen, input, list, trigger, language, panelId, hasMessages, pending, error, send }: {
+  draft: ReturnType<typeof getQuickDraft>; open: boolean; seen: boolean; language: "en" | "ko"; panelId: string;
+  input: React.RefObject<HTMLInputElement | null>; list: React.RefObject<HTMLDivElement | null>; trigger: React.RefObject<HTMLButtonElement | null>;
   hasMessages: boolean; pending: boolean; error: string | null; send: () => Promise<void>;
 }) {
   const t = useT();
   const ct = getCommodoreT(language);
   const ot = getT(language);
   const { text, sending } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const showDot = !open && (pending || (!seen && hasMessages));
   return (
     <footer className="command-board-sheet-footer">
       {error && <p className="command-board-error" role="alert">{error}</p>}
       <form className="command-board-sheet-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-        {!open && hasMessages && <span className="command-board-chat-dot" data-pending={pending} title={pending ? ot("objectives.consultations.unanswered") : t("commandBoard.chat.title")} />}
+        {showDot && <span className="command-board-chat-dot" data-pending={pending} title={pending ? ot("objectives.consultations.unanswered") : t("commandBoard.chat.title")} />}
         <input type="text" ref={input} className="command-board-sheet-input" value={text} autoComplete="off"
           placeholder={ct("commodore.panel.composerPlaceholder")} aria-label={ct("commodore.panel.composerPlaceholder")}
           aria-controls={panelId} aria-expanded={open}
@@ -253,7 +254,7 @@ function ConversationComposer({ draft, open, input, trigger, language, panelId, 
           onChange={(event) => draft.edit(event.target.value.replaceAll(CONVERSATION_REFERENCE_MARK, ""))}
           onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
         <button type="button" ref={trigger} className="command-board-chat-toggle" hidden={open} aria-controls={panelId} aria-expanded={open}
-          aria-label={t("commandBoard.chat.open")} onClick={() => { draft.drawer.setOpen(true); input.current?.focus({ preventScroll: true }); }}>
+          aria-label={t("commandBoard.chat.open")} onClick={() => { draft.drawer.setOpen(true); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); }}>
           <ChevronGlyph direction="up" />
         </button>
         {(open || text.trim()) && <button type="submit" className="command-board-sheet-send" aria-label={ct("commodore.panel.composerSend")} disabled={sending || !text.trim()}>

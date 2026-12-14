@@ -89,7 +89,7 @@ export function cardDraftKey(commodoreId: string, objectiveId: string): string {
 
 // 접거나 시트를 나가도 각각 읽던 자리를 유지한다. 스크롤은 렌더링을 일으키지 않는다.
 function createConversationDrawer() {
-  let current = { open: false, decisionsOnly: false, expanded: EMPTY_SET };
+  let current = { open: false, seen: false, decisionsOnly: false, expanded: EMPTY_SET };
   const subscribers = new Set<() => void>();
   const update = (patch: Partial<typeof current>) => {
     current = { ...current, ...patch };
@@ -102,7 +102,7 @@ function createConversationDrawer() {
       subscribers.add(notify);
       return () => { subscribers.delete(notify); };
     },
-    setOpen: (open: boolean) => update({ open }),
+    setOpen: (open: boolean) => update(open ? { open, seen: true } : { open }),
     setDecisionsOnly: (decisionsOnly: boolean) => update({ decisionsOnly }),
     toggleDecision(id: string) {
       const expanded = new Set(current.expanded);
