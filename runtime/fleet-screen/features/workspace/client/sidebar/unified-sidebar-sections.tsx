@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { ConsoleManagementSurface } from "../../../../core/client/src/chrome/components/console-management-surface.js";
+import { useUpdateProgress } from "../../../updates/client/update-progress-store.js";
 import type {
   UnifiedSidebarCommand,
   UnifiedSidebarRef,
@@ -431,26 +432,13 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   const [menu, setMenu] = useState<DOMRect | null>(null);
   const [menuFocusFirst, setMenuFocusFirst] = useState(false);
   const [chipCard, setChipCard] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement } | null>(null);
-  const slots = useOptionalScreenSlots();
-  const screenManaged = useManagedServer(screenStore);
-  const openDetails = slots?.shell.managed?.openDetails ?? null;
-  // 칩은 행 전환 없이 그 머신의 관리 팝업을 바로 연다. 이 런타임이 관리하는 WSL은 런타임의 상세 대화상자,
-  // 그 밖은 머신 카드(이름·상태·허용 동작)다.
-  const chipOpensDetails = screenManaged.isManaged && openDetails !== null;
-  const chipAvailable = screenStore !== null;
-  /** 카드를 연 칩을 함께 남긴다 — Escape로 닫을 때 그 칩으로 초점을 돌려준다. 상세 대화상자는 닫힐 때 직전 초점(칩)으로 돌아간다. */
-  const openMachine = (opener: HTMLElement) => {
+  const openProfile = (opener: HTMLElement) => {
     onCancelPendingDrag();
     setMenu(null);
-    if (screenStore && screenManaged.isManaged && openDetails) {
-      opener.focus({ preventScroll: true });
-      openDetails(screenStore.id);
-      return;
-    }
     setChipCard({ anchor: opener.getBoundingClientRect(), opener });
   };
-  const machineChip = !row.home && !compact && chipAvailable
-    ? <UnifiedMachineChip row={row} managed={screenManaged.isManaged} opensDialog={chipOpensDetails} expanded={chipCard !== null} onOpen={openMachine} />
+  const machineChip = !row.home && !compact && screenStore
+    ? <UnifiedMachineChip row={row} store={screenStore} expanded={chipCard !== null} onOpen={openProfile} />
     : null;
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const longPress = useLongPress<HTMLDivElement>((element) => openMenu(element.getBoundingClientRect(), returnFocusRef.current));
@@ -497,7 +485,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   const dim = row.status === "unreachable";
   const renderMachineCard = () => {
     if (!chipCard || !screenStore) return null;
-    return <ScreenMachineCard anchor={chipCard.anchor} opener={chipCard.opener} store={screenStore} isActive={standingHere} isHome={row.home} onClose={() => setChipCard(null)} />;
+    return <ConsoleManagementPopover anchor={chipCard.anchor} opener={chipCard.opener} store={screenStore} onClose={() => setChipCard(null)} />;
   };
 
   if (standingRow && standingMenu) return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}`}
@@ -593,25 +581,26 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
  * 비홈 사령관 행의 이름 옆 머신 칩. 평상시엔 머신 톤의 화면 표식만 두고, 행에 올리거나 초점이 오면 머신 이름이 펼쳐진다.
  * 누르면 행을 전환하지 않고 그 머신의 관리 팝업을 바로 연다. 이름이 길면 이름이 먼저 줄고 칩은 남는다.
  */
-function UnifiedMachineChip({ row, managed, opensDialog, expanded, onOpen }: {
+function UnifiedMachineChip({ row, store, expanded, onOpen }: {
   readonly row: UnifiedSidebarRow;
-  readonly managed: boolean;
-  /** 런타임 상세 대화상자로 바로 가는가. 거짓이면 칩에 붙는 머신 카드 메뉴다. */
-  readonly opensDialog: boolean;
+  readonly store: ServerStore;
   readonly expanded: boolean;
   readonly onOpen: (opener: HTMLElement) => void;
 }) {
   const t = useT();
   const tone = unifiedMachineTone(row.consoleId);
-  const machine = managed && !row.home ? `${row.machineLabel} · WSL` : row.machineLabel;
+  const update = useUpdateProgress(store);
+  const machine = [row.machineLabel, store.connection.accessPath === "wsl" && t("chrome.consoles.wslTag"),
+    update.error ? t("chrome.target.unknown") : update.watching && t("chrome.system.update.updating")].filter(Boolean).join(" · ");
   const label = t("sidebar.unified.machineManage", { machine });
   return <button type="button" className="unified-machine-chip"
     style={{ "--mc": `var(--id-${tone})` } as CSSProperties}
     aria-label={label}
     title={label}
-    aria-haspopup={opensDialog ? "dialog" : "menu"}
+    aria-haspopup="dialog"
+    data-update={update.error ? "attention" : update.watching ? "running" : undefined}
     // 카드가 열린 동안 칩을 펼친 채로 두어 어느 칩에서 나온 카드인지 보인다.
-    aria-expanded={opensDialog ? undefined : expanded}
+    aria-expanded={expanded}
     onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => {
       event.stopPropagation();
@@ -624,31 +613,6 @@ function UnifiedMachineChip({ row, managed, opensDialog, expanded, onOpen }: {
     </svg>
     <span className="unified-machine-chip-label">{machine}</span>
   </button>;
-}
-
-function UnifiedMachineRenameForm({ inputRef, entry, name, onChange, onCancel, onSubmit, onForget }: {
-  readonly inputRef: RefObject<HTMLInputElement | null>;
-  readonly entry: { readonly label: string; readonly active: boolean };
-  readonly name: string;
-  readonly onChange: (value: string) => void;
-  readonly onCancel: () => void;
-  readonly onSubmit: () => void;
-  readonly onForget: () => void;
-}) {
-  const t = useT();
-  usePopupDismiss({
-    open: true,
-    surfaceRef: inputRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => onCancel(),
-  });
-  return <form className="side-console-form unified-machine-rename-form" onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
-    <input ref={inputRef} autoFocus aria-label={t("settings.remote.hosts.rename")} value={name} maxLength={120} onChange={(event) => onChange(event.target.value)}
-      onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); onCancel(); } }} />
-    <div><button type="submit" disabled={!name.trim()}>{t("chrome.consoles.save")}</button><button type="button" onClick={onCancel}>{t("common.cancel")}</button>
-      {!entry.active ? <button type="button" className="is-danger unified-machine-forget" aria-label={`${entry.label}: ${t("settings.remote.hosts.forget")}`} title={t("settings.remote.hosts.forget")} onClick={onForget}>{t("settings.remote.hosts.forget")}</button> : null}</div>
-  </form>;
 }
 
 /** 행의 ⋯·우클릭 메뉴 — 어느 머신 행이든 임의 섹션에 넣는다. 통합 명령으로만 기록한다. */
@@ -723,20 +687,11 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
   const shellManaged = slots?.shell.managed ?? null;
   const manage = slots?.connections.manage ?? null;
   const isActive = activeServer?.id === store.id;
-  const [confirmForget, setConfirmForget] = useState(false);
-  const [forgetting, setForgetting] = useState(false);
   const [cardState, setCardState] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement } | null>(null);
 
   const isManagedTransitioning = managed.isManaged && isManagedTransitioningState(managed.displayState);
   const isManagedStopped = managed.isManaged && !isManagedTransitioning && (managed.displayState === "stopped" || managed.displayState === "failed");
-  const isRemote = !managed.isManaged;
-
   const openManageAction = (opener: HTMLElement) => {
-    if (managed.isManaged && shellManaged?.openDetails) {
-      opener.focus({ preventScroll: true });
-      shellManaged.openDetails(store.id);
-      return;
-    }
     setCardState({ anchor: opener.getBoundingClientRect(), opener });
   };
 
@@ -756,29 +711,9 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
           {t(managedActionLabel.start)}
         </button>
       ) : null}
-      {shellManaged?.openDetails ? (
-        <button
-          type="button"
-          className="side-console-cert"
-          data-action="managed-details"
-          onClick={(event) => openManageAction(event.currentTarget)}
-        >
-          {t("chrome.consoles.manage")}
-        </button>
-      ) : null}
     </>;
   } else if (isManagedTransitioning) {
     statusText = t(managed.statusLabel);
-    actions = shellManaged?.openDetails ? (
-      <button
-        type="button"
-        className="side-console-cert"
-        data-action="managed-details"
-        onClick={(event) => openManageAction(event.currentTarget)}
-      >
-        {t("chrome.consoles.manage")}
-      </button>
-    ) : null;
   } else if (connStatus === "unauthorized") {
     statusText = t("screen.status.unauthorized");
     actions = <>
@@ -790,17 +725,6 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
           onClick={() => openAddServerModal({ initialStep: "link" })}
         >
           {t("screen.status.repairSubmit")}
-        </button>
-      ) : null}
-      {isRemote && manage !== null ? (
-        <button
-          type="button"
-          className="side-console-cert unified-machine-forget"
-          data-action="forget-server"
-          aria-label={`${label}: ${t("settings.remote.hosts.forget")}`}
-          onClick={() => setConfirmForget(true)}
-        >
-          {t("settings.remote.hosts.forget")}
         </button>
       ) : null}
     </>;
@@ -815,17 +739,6 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
       >
         {t("screen.status.checkAgain")}
       </button>
-      {isRemote && manage !== null ? (
-        <button
-          type="button"
-          className="side-console-cert unified-machine-forget"
-          data-action="forget-server"
-          aria-label={`${label}: ${t("settings.remote.hosts.forget")}`}
-          onClick={() => setConfirmForget(true)}
-        >
-          {t("settings.remote.hosts.forget")}
-        </button>
-      ) : null}
     </>;
   } else if (connStatus === "closed" || connStatus === "reconnecting" || connStatus === "connecting") {
     statusText = t(serverStatusMessageKey(connStatus));
@@ -848,27 +761,6 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
           onClick={() => runtime.servers.select(store.id)}
         >
           {t("settings.remote.hosts.open")}
-        </button>
-      ) : null}
-      {managed.isManaged && shellManaged?.openDetails ? (
-        <button
-          type="button"
-          className="side-console-cert"
-          data-action="managed-details"
-          onClick={(event) => openManageAction(event.currentTarget)}
-        >
-          {t("chrome.consoles.manage")}
-        </button>
-      ) : null}
-      {isRemote && manage !== null ? (
-        <button
-          type="button"
-          className="side-console-cert unified-machine-forget"
-          data-action="forget-server"
-          aria-label={`${label}: ${t("settings.remote.hosts.forget")}`}
-          onClick={() => setConfirmForget(true)}
-        >
-          {t("settings.remote.hosts.forget")}
         </button>
       ) : null}
     </>;
@@ -896,14 +788,6 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
             {t("screen.servers.switchHere")}
           </button>
         ) : null}
-        <button
-          type="button"
-          className="side-console-cert"
-          data-action={managed.isManaged ? "managed-details" : "machine-card"}
-          onClick={(event) => openManageAction(event.currentTarget)}
-        >
-          {t("chrome.consoles.manage")}
-        </button>
       </>;
     } else if (attention.rosterStatus === "unavailable" || attention.rosterStatus === "unsupported") {
       statusText = t(attention.rosterStatus === "unsupported" ? "screen.servers.rosterUnsupported" : "screen.servers.rosterUnavailable");
@@ -928,14 +812,6 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
             {t("screen.servers.switchHere")}
           </button>
         ) : null}
-        <button
-          type="button"
-          className="side-console-cert"
-          data-action={managed.isManaged ? "managed-details" : "machine-card"}
-          onClick={(event) => openManageAction(event.currentTarget)}
-        >
-          {t("chrome.consoles.manage")}
-        </button>
       </>;
     } else {
       return null;
@@ -948,163 +824,36 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
     <li
       className="side-console-note unified-machine-notice"
       data-server-id={store.id}
-      data-console-kind={managed.isManaged ? "wsl" : "remote"}
+      data-console-kind={store.connection.accessPath}
       data-status={connStatus}
       data-lifecycle={managed.lifecycle ?? undefined}
     >
       <p>
         <b>{label}</b>
-        {managed.isManaged ? <>{" "}<span className="side-console-tag">{t("chrome.consoles.wslTag")}</span></> : null}
+        {store.connection.accessPath === "wsl" ? <>{" "}<span className="side-console-tag">{t("chrome.consoles.wslTag")}</span></> : null}
         {" · "}
         {statusText}
       </p>
-      {actions ? <div className="unified-machine-notice-actions">{actions}</div> : null}
+      <div className="unified-machine-notice-actions">{actions}
+        <button type="button" className="side-console-cert" data-action="machine-card" onClick={event => openManageAction(event.currentTarget)}>{t("chrome.consoles.manage")}</button>
+      </div>
     </li>
     {cardState ? (
-      <ScreenMachineCard
+      <ConsoleManagementPopover
         anchor={cardState.anchor}
         opener={cardState.opener}
         store={store}
-        isActive={isActive}
-        isHome={false}
         onClose={() => setCardState(null)}
-      />
-    ) : null}
-    {confirmForget && manage !== null ? (
-      <ConfirmDialog
-        question={t("screen.servers.forgetConfirmTitle", { name: label })}
-        cancelLabel={t("common.cancel")}
-        confirmLabel={t("screen.servers.forget")}
-        danger
-        busy={forgetting}
-        error={null}
-        onCancel={() => setConfirmForget(false)}
-        onConfirm={() => {
-          setForgetting(true);
-          void manage.forget(store.id).finally(() => {
-            setForgetting(false);
-            setConfirmForget(false);
-          });
-        }}
       />
     ) : null}
   </>;
 }
 
-/**
- * 새 Desktop 다중 서버 자리 기반 머신 카드 — 주소·출처를 노출하지 않고 `detail`·상태와
- * `useManagedServer(store)`의 허용 동작(`start`/`restart`/`stop`·상세 관리) 또는 원격 `rename`·`forget`·복구 동작을 둔다.
- */
-export function ScreenMachineCard({ anchor, opener, store, isActive, isHome, onClose }: {
-  readonly anchor: DOMRect;
-  readonly opener: HTMLElement;
-  readonly store: ServerStore;
-  readonly isActive: boolean;
-  readonly isHome: boolean;
-  readonly onClose: () => void;
+export function ConsoleManagementPopover({ store, anchor, opener, onClose }: {
+  store: ServerStore; anchor: DOMRect; opener: HTMLElement; onClose: () => void;
 }) {
-  const t = useT();
-  const slots = useOptionalScreenSlots();
   const label = useSlotValue(store.connection.label);
-  const detail = useSlotValue(store.connection.detail);
-  const connStatus = useSlotValue(store.connection.status);
-  const managed = useManagedServer(store);
-  const manage = slots?.connections.manage ?? null;
-  const shellManaged = slots?.shell.managed ?? null;
-  const [editing, setEditing] = useState(false);
-  const [confirmForget, setConfirmForget] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [name, setName] = useState(label);
-  const renameInputRef = useRef<HTMLInputElement | null>(null);
-
-  const statusText = managed.label
-    ? t(managed.label)
-    : connStatus === "open"
-      ? t("sidebar.unified.connected")
-      : t(managed.statusLabel);
-  const metaText = [detail, statusText].filter(Boolean).join(" · ");
-  const isRemote = !isHome && !managed.isManaged;
-
-  return <>
-    <SectionMenu anchor={anchor} focusFirst={false} opener={opener} label={label} onClose={onClose}>
-      <div className="unified-machine-card" role="presentation" data-server-id={store.id} data-lifecycle={managed.lifecycle ?? undefined}>
-        <b>{label}</b>
-        {metaText ? <div>{metaText}</div> : null}
-        {managed.isManaged && shellManaged !== null ? <>
-          {managed.actions.map((action) => (
-            <button
-              key={action}
-              type="button"
-              className={action === "start" ? "side-console-start" : "side-console-cert"}
-              onClick={() => { onClose(); void shellManaged.run(store.id, action); }}
-            >
-              {t(managedActionLabel[action])}
-            </button>
-          ))}
-          {!isHome && shellManaged.openDetails ? (
-            <button type="button" className="side-console-cert" onClick={() => { onClose(); shellManaged.openDetails?.(store.id); }}>
-              {t("chrome.consoles.manageThis")}
-            </button>
-          ) : null}
-        </> : null}
-        {!managed.isManaged && connStatus === "closed" ? (
-          <button type="button" className="side-console-enter" onClick={() => { onClose(); store.reopenByUser(); }}>
-            {t("screen.servers.reconnect")}
-          </button>
-        ) : null}
-        {!managed.isManaged && connStatus === "unauthorized" && manage !== null ? (
-          <button type="button" className="side-console-cert" onClick={() => { onClose(); openAddServerModal({ initialStep: "link" }); }}>
-            {t("screen.status.repairSubmit")}
-          </button>
-        ) : null}
-        {!managed.isManaged && connStatus === "incompatible" ? (
-          <button type="button" className="side-console-enter" onClick={() => { onClose(); store.reopenByUser(); }}>
-            {t("screen.status.checkAgain")}
-          </button>
-        ) : null}
-        {isRemote && manage !== null && !editing ? (
-          <button
-            type="button"
-            className="side-console-cert unified-machine-rename"
-            aria-label={`${label}: ${t("settings.remote.hosts.rename")}`}
-            title={t("settings.remote.hosts.rename")}
-            onClick={() => { setName(label); setEditing(true); }}
-          >
-            {t("settings.remote.hosts.rename")}
-          </button>
-        ) : null}
-        {isRemote && manage !== null && editing ? (
-          <UnifiedMachineRenameForm
-            inputRef={renameInputRef}
-            entry={{ label, active: isActive }}
-            name={name}
-            onChange={setName}
-            onCancel={() => setEditing(false)}
-            onSubmit={() => {
-              const next = name.trim();
-              if (!next || busy) return;
-              setBusy(true);
-              void manage.rename(store.id, next).finally(() => { setBusy(false); setEditing(false); });
-            }}
-            onForget={() => { setEditing(false); setConfirmForget(true); }}
-          />
-        ) : null}
-      </div>
-    </SectionMenu>
-    {confirmForget && manage !== null ? (
-      <ConfirmDialog
-        question={t("screen.servers.forgetConfirmTitle", { name: label })}
-        cancelLabel={t("common.cancel")}
-        confirmLabel={t("screen.servers.forget")}
-        danger
-        busy={busy}
-        error={null}
-        onCancel={() => setConfirmForget(false)}
-        onConfirm={() => {
-          setBusy(true);
-          void manage.forget(store.id).finally(() => { setBusy(false); setConfirmForget(false); onClose(); });
-        }}
-      />
-    ) : null}
-  </>;
+  return <SectionMenu anchor={anchor} opener={opener} label={label} focusFirst={false} onClose={onClose} dialog>
+    <ConsoleManagementSurface key={store.id} store={store} onClose={onClose} />
+  </SectionMenu>;
 }

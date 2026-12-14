@@ -2,7 +2,7 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useEffect, useRef, useState } from "react";
 
-import { refreshConsole, useConsoleUpdateAction, useVersionRefresh } from "./console-update-action.js";
+import { useConsoleUpdateAction } from "./console-update-action.js";
 import { fetchPublicGithubStars, isGithubStarCacheFresh, isPublicReadDisabledForLayout, readCachedGithubStars, writeCachedGithubStars } from "../../runtime/public-read.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../runtime/screen-context.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
@@ -32,10 +32,7 @@ export function ConsoleHelpMenu({ menuItem = false, sideSubmenuGroup }: { readon
     <HelpMenu
       menuItem={menuItem}
       sideSubmenuGroup={sideSubmenuGroup}
-      version={state.version}
-      latestVersion={state.latestVersion}
       updateAvailable={state.updateAvailable}
-      shellUpdateRequired={state.shellUpdateRequired}
       // 새로고침/언어 전환 실패는 이미 표시 중인 노트를 버리지 않는다. 남은 노트가 있으면
       // Help 진입도 열어 두어 inline 오류를 보고 다시 시도할 수 있어야 한다.
       releaseDisabled={state.releaseNotesLoading || state.releaseNotes.length === 0}
@@ -43,18 +40,15 @@ export function ConsoleHelpMenu({ menuItem = false, sideSubmenuGroup }: { readon
   );
 }
 
-function HelpMenu({ releaseDisabled, updateAvailable, shellUpdateRequired, latestVersion, version, menuItem, sideSubmenuGroup }: {
+function HelpMenu({ releaseDisabled, updateAvailable, menuItem, sideSubmenuGroup }: {
   readonly menuItem?: boolean;
   readonly sideSubmenuGroup?: SideSubmenuGroup;
   readonly releaseDisabled: boolean;
   readonly updateAvailable: boolean;
-  /** 새 Console이 있지만 이 셸이 먼저 바뀌어야 받을 수 있다. Console 쪽에서 누를 것은 없다. */
-  readonly shellUpdateRequired: boolean;
-  readonly latestVersion: string | null;
-  readonly version: string;
 }) {
   const t = useT();
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const store = useOptionalActiveServerStore();
+  const activeServerKey = store?.id ?? "__standalone__";
   const rootRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -76,7 +70,7 @@ function HelpMenu({ releaseDisabled, updateAvailable, shellUpdateRequired, lates
   // 메뉴가 열릴 때마다 셸 스냅샷을 다시 읽는다 — 느린 핸드오프에서는 버전이 첫 읽기 뒤에 도착한다.
   const [opens, setOpens] = useState(0);
   useEffect(() => { if (open) setOpens((count) => count + 1); }, [open]);
-  const { shell, shellUpdate, consoleFoldsIntoShell, updateReady } = useUpdateSignals({ reloadToken: opens, updateAvailable, shellUpdateRequired });
+  const { shell, shellUpdate, updateReady } = useUpdateSignals(opens, updateAvailable);
 
   // 메뉴 항목일 때는 옆 서브메뉴가 키·바깥 누름을 맡는다. 도구모음 칩은 아래로 열리는 판 그대로다.
   // 위치·모양·여는 방식은 바꾸지 않고 팝업 층에만 등록해 LIFO Esc와 서버 전환·정지 덮개의 `dismissAllLayers`를 따른다.
@@ -112,7 +106,7 @@ function HelpMenu({ releaseDisabled, updateAvailable, shellUpdateRequired, lates
       <button type="button" role="menuitem" onClick={() => { setOpen(false); openFleetAtAGlance(); }}><FleetGlanceGlyph /><span>{t("chrome.system.fleetAtAGlance")}</span></button>
       <button type="button" role="menuitem" onClick={() => { setOpen(false); openFeatureCardsReplay(); }}><FeatureCardsGlyph /><span>{t("chrome.system.featureCardsReplay")}</span></button>
       <div className="command-band-system-menu-divider" role="separator" />
-      <ConsoleVersionRow version={version} latestVersion={updateAvailable ? latestVersion : null} foldedIntoShell={consoleFoldsIntoShell} shellUpdateRequired={shellUpdateRequired} onStarted={() => setOpen(false)} />
+      {store && <ConsoleVersionRow key={store.id} store={store} />}
       {shell.desktopVersion ? <DesktopVersionRow version={shell.desktopVersion} update={shellUpdate} /> : null}
       <div className="command-band-system-menu-divider" role="separator" />
       <GithubLinks />
@@ -121,72 +115,16 @@ function HelpMenu({ releaseDisabled, updateAvailable, shellUpdateRequired, lates
   </span>;
 }
 
-/**
- * 지금 서빙 중인 Console. 이름·버전은 늘 서고, 오른쪽 칩은 "더 새로운 버전"이 있을 때만 선다.
- * 칩이 서면 행 자체가 업데이트 버튼이다 — 상태 머신(idle → armed / blocked / error)은
- * 예전 업데이트 행의 것을 그대로 가져왔고, 두 번째 누름이 곧 호스트 재시작 동의라는 문법도 같다.
- * 요청 중인 표시는 이 행의 상태가 아니라 업데이트 store의 preparing이다.
- * 칩이 없으면(최신, 또는 확인 불가) 행은 정보만 말하는 정적 행이다.
- */
-function ConsoleVersionRow({ version, latestVersion, foldedIntoShell, shellUpdateRequired, onStarted }: {
-  readonly version: string;
-  readonly latestVersion: string | null;
-  /** 셸 재시작이 이 갱신까지 가져온다 — 누를 것을 두 개 두지 않고, 그 사실만 적는다. */
-  readonly foldedIntoShell: boolean;
-  readonly shellUpdateRequired: boolean;
-  readonly onStarted: () => void;
-}) {
-  const t = useT();
-  const { preparing, copy, apply } = useConsoleUpdateAction(latestVersion, t);
-  const body = <><TerminalGlyph /><span className="command-band-version-row-name">Console</span><span className="command-band-version-row-version">v{version}</span></>;
-  if (latestVersion !== null && foldedIntoShell) {
-    return (
-      <div className="command-band-version-row command-band-version-row--static command-band-version-row--blocked" aria-label={t("chrome.system.version.consoleFolded", { version, latest: latestVersion })} title={t("chrome.system.update.foldedTitle")}>
-        {body}
-        <span className="command-band-version-row-chip">{t("chrome.system.update.folded")}</span>
-      </div>
-    );
-  }
-  if (latestVersion !== null && shellUpdateRequired) {
-    return (
-      <div className="command-band-version-row command-band-version-row--static command-band-version-row--blocked" aria-label={t("chrome.system.version.consoleUpdate", { version, latest: latestVersion })} title={t("chrome.system.update.shellRequiredTitle")}>
-        {body}
-        <span className="command-band-version-row-chip">{t("chrome.system.update.shellRequired")}</span>
-      </div>
-    );
-  }
-  if (latestVersion === null) {
-    return (
-      <div className="command-band-version-row command-band-version-row--static" aria-label={t("chrome.system.version.console", { version })}>
-        {body}
-        <VersionRefresh onRefresh={refreshConsole} />
-      </div>
-    );
-  }
-  const label = preparing ? t("chrome.system.update.requesting") : copy.label;
-  const title = preparing ? t("chrome.system.update.requestingTitle") : copy.title;
-
-  const handleApply = async () => {
-    // 수락이든 거절이든 메뉴는 닫아 상단 배너를 가리지 않는다. 409 동의 대기는 메뉴에 남아 두 번째 누름을 받는다.
-    if (await apply()) onStarted();
-  };
-
-  if (!preparing && copy.tone === "warn") {
-    // 묻는 문장은 한 줄 칩에 들어가지 않는다 — 이 상태만 이름·버전 대신 질문이 서고, 답 문장이 아래로 내려선다.
-    return (
-      <button type="button" role="menuitem" className="command-band-version-row command-band-version-row--warn" onClick={handleApply} title={copy.title} aria-live="polite">
-        <TerminalGlyph />
-        <span>{copy.label}</span>
-        {copy.detail ? <span className="command-band-version-row-detail">{copy.detail}</span> : null}
-      </button>
-    );
-  }
-  return (
-    <button type="button" role="menuitem" className={`command-band-version-row command-band-version-row--${preparing ? "live" : copy.tone}`} onClick={handleApply} disabled={copy.disabled || preparing} aria-busy={preparing || undefined} title={title} aria-label={t("chrome.system.version.consoleUpdate", { version, latest: latestVersion })} aria-live="polite">
-      {body}
-      <span className="command-band-version-row-chip">{label}</span>
+function ConsoleVersionRow({ store }: { store: NonNullable<ReturnType<typeof useOptionalActiveServerStore>> }) {
+  const action = useConsoleUpdateAction(store);
+  return <>
+    <button type="button" role="menuitem" className={`command-band-version-row command-band-version-row--${action.armed ? "warn" : "info"}`}
+      onClick={action.apply} disabled={action.disabled} aria-busy={action.busy}>
+      <TerminalGlyph /><span className="command-band-version-row-name">Console</span>
+      <span className="command-band-version-row-chip">{action.label}</span>
     </button>
-  );
+    <div className="console-version-detail" role="status">{action.profile.title}<br />{action.versions} · {action.detail}</div>
+  </>;
 }
 
 /**
@@ -219,7 +157,7 @@ function DesktopVersionRow({ version, update }: {
     return (
       <div className="command-band-version-row command-band-version-row--split">
         {releases}
-        <VersionRefresh onRefresh={refreshDesktop} />
+        <VersionRefresh />
       </div>
     );
   }
@@ -268,29 +206,16 @@ function DesktopVersionRow({ version, update }: {
   );
 }
 
-/** 지금 확인한다. 셸이 GitHub 릴리스를 다시 묻고, 그 답은 상태로 돌아온다. */
-async function refreshDesktop(): Promise<boolean> {
-  await requestDesktopShellUpdate("check");
-  // 확인 결과는 스트림으로 온다 — 여기서 "새 버전 있음"을 단정하면 아직 오지 않은 답을 지어내는 것이다.
-  return false;
-}
-
-/**
- * 정적 버전 행의 오른쪽 끝 — hover·포커스에서만 보이는 ↻. 누르면 그 제품의 최신 버전을 지금 확인한다.
- * 결과는 같은 자리에 3초만 선다: 새 버전이면 행 자체가 칩 행으로 바뀌므로 여기서는 「최신」과 「확인 실패」만 말한다.
- */
-function VersionRefresh({ onRefresh }: { readonly onRefresh: () => Promise<boolean> }) {
+/** 확인 요청의 수락은 최신이라는 뜻이 아니다. 결과는 앱 상태 스트림이 표시한다. */
+function VersionRefresh() {
   const t = useT();
-  const { state, refresh: handleRefresh } = useVersionRefresh(onRefresh);
-
-  if (state === "current" || state === "failed") {
-    return <span className={`command-band-version-row-result command-band-version-row-result--${state}`} role="status">{t(state === "current" ? "chrome.system.version.upToDate" : "chrome.system.version.checkFailed")}</span>;
-  }
-  return (
-    <button type="button" role="menuitem" className="command-band-version-row-refresh" data-state={state} onClick={handleRefresh} disabled={state === "busy"} aria-label={t(state === "busy" ? "chrome.system.version.checking" : "chrome.system.version.check")} title={t("chrome.system.version.check")}>
-      <RefreshGlyph />
-    </button>
-  );
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return <button type="button" role="menuitem" className="command-band-version-row-refresh" disabled={busy}
+    onClick={async () => { setBusy(true); setFailed(!await requestDesktopShellUpdate("check")); setBusy(false); }}
+    aria-label={t(busy ? "chrome.system.version.checking" : "chrome.system.version.check")}>
+    {failed ? t("chrome.system.version.checkFailed") : <RefreshGlyph />}
+  </button>;
 }
 
 function GithubLinks() {

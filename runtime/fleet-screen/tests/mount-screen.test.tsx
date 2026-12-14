@@ -948,6 +948,7 @@ describe("mountScreen thin vertical slice", () => {
     const requestedPaths: string[] = [];
     const conn = createFakeServerConnection({
       id: "srv-real-boot",
+      contract: { contract: { major: 2, minor: 1 }, server: { id: crypto.randomUUID(), version: "1.324.0" }, capabilities: [] },
       kind: "home",
       label: "Real Boot Console",
       status: "open",

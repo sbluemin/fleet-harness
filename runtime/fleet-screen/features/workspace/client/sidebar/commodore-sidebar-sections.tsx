@@ -146,7 +146,7 @@ export function MenuItem({ icon, children, onClick, disabled, danger, checked, t
 }
 
 /** 통합 사이드바의 섹션·행·칩 메뉴도 같은 오버레이 자리에 둔다. */
-export function SectionMenu({ anchor, opener, focusFirst, label, children, onClose }: { readonly anchor: DOMRect; readonly focusFirst: boolean; readonly opener: HTMLElement | null; readonly label: string; readonly children: ReactNode; readonly onClose: () => void }) {
+export function SectionMenu({ anchor, opener, focusFirst, label, children, onClose, dialog }: { readonly dialog?: boolean; readonly anchor: DOMRect; readonly focusFirst: boolean; readonly opener: HTMLElement | null; readonly label: string; readonly children: ReactNode; readonly onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null);
   const anchorElementRef = useRef<Element | null>(null);
   const returnFocusRef = useRef(opener);
@@ -162,6 +162,7 @@ export function SectionMenu({ anchor, opener, focusFirst, label, children, onClo
     const win = getOwnerWindow(node) ?? window;
     const area = getConsoleAreaRect(win);
     const origin = getFixedOrigin(node);
+    if (dialog) node.focus({ preventScroll: true });
     const rect = node.getBoundingClientRect();
     setPosition({
       left: Math.max(area.left + 8, Math.min(anchor.left, area.right - rect.width - 8)) - origin.x,
@@ -191,7 +192,7 @@ export function SectionMenu({ anchor, opener, focusFirst, label, children, onClo
   return (
     <PopupPortal open layerId={layerId} mode="modal">
       <div className="group-context-menu-overlay workspace-commodore-section-menu-overlay" role="presentation" onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
-        <div ref={menu} data-section-menu={id} role="menu" aria-label={label} className="theater-menu workspace-commodore-section-menu" style={{ position: "fixed", ...position }} onPointerDown={(event) => event.stopPropagation()}>{children}</div>
+        <div ref={menu} data-section-menu={id} role={dialog ? "dialog" : "menu"} tabIndex={dialog ? -1 : undefined} aria-label={label} className="theater-menu workspace-commodore-section-menu" style={{ position: "fixed", ...position }} onPointerDown={(event) => event.stopPropagation()}>{children}</div>
       </div>
     </PopupPortal>
   );

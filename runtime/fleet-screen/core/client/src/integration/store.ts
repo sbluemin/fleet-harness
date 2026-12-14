@@ -100,6 +100,8 @@ function createInitialServerScopedState(): ServerScopedConsoleState {
     updateAvailable: false,
     latestVersion: null,
     shellUpdateRequired: false,
+    updatePolicy: null,
+    updateServerId: null,
     portMode: "dynamic",
     requestedPort: null,
     effectivePort: 0,
@@ -463,8 +465,7 @@ function syncActiveThemeFromGlobalSettings(): void {
 subscribeDisplaySettings(syncActiveThemeFromGlobalSettings);
 
 function applyObserverStatusInBucket(bucket: ServerConsoleBucket, status: ObserverStatus): void {
-  // 서버가 이 문서와 다른 버전이 됐다면 화면은 옛 번들이다 — 상태를 옛 화면에 그리는 대신 새로 받는다.
-  if (bucket.server === buckets.activeServer() && observeConsoleVersion(status.version, undefined, bucket.server)) return;
+  if (bucket.server) observeConsoleVersion(status.version, undefined, bucket.server);
   applyPatchToBucket(bucket, {
     consoleName: status.name,
     channel: status.channel,
@@ -472,6 +473,8 @@ function applyObserverStatusInBucket(bucket: ServerConsoleBucket, status: Observ
     updateAvailable: status.updateAvailable,
     latestVersion: status.latestVersion ?? null,
     shellUpdateRequired: status.shellUpdateRequired === true,
+    updatePolicy: status.updatePolicy ?? null,
+    updateServerId: bucket.server?.connection.contract.get()?.server.id ?? null,
     portMode: status.portMode,
     requestedPort: status.requestedPort,
     effectivePort: status.effectivePort,

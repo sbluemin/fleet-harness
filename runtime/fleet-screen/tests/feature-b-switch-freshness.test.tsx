@@ -132,6 +132,7 @@ function makeMutableServer(initial: MutableServerState): {
 
   const connection = createFakeServerConnection({
     id: state.id,
+    contract: { contract: { major: 2, minor: 1 }, server: { id: crypto.randomUUID(), version: "1.324.0" }, capabilities: [] },
     kind: state.kind,
     label: state.label,
     status: "open",

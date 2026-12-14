@@ -2,7 +2,7 @@ import type { ServerEventStream } from "../../../../slots/index.js";
 import { OBJECTIVE_CLUSTER_CHANGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
-import { isServerBootAuthorized } from "../runtime/server-boot.js";
+import { getServerBootState, isServerBootAuthorized } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
 import { fetchObserverStatus, fetchObjectiveRecords } from "./api.js";
 import { markBootSnapshotsHydrated } from "./boot-schedule.js";
@@ -211,7 +211,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
       }
 
       listen("update:available", () => {
-        if (isActive()) controller.refreshObserverStatus();
+        if (isActive() || getServerBootState(store).settingsBooted) controller.refreshObserverStatus();
       });
 
       const scheduleDropState = (target: "connecting" | "offline"): void => {
@@ -344,15 +344,16 @@ function createServerSseController(store: ServerStore): ServerSseController {
     refreshObserverStatus(): void {
       const status = store.connection.status.get();
       if (isHaltedConnectionStatus(status)) return;
-      if (!isActive()) return;
+      if (!isActive() && !getServerBootState(store).settingsBooted) return;
       if (controller.statusRefreshInFlight) {
         controller.statusRefreshPending = true;
         return;
       }
       const generation = controller.connectionGeneration;
+      const serverId = store.connection.contract.get()?.server.id;
       controller.statusRefreshInFlight = fetchObserverStatus(null, undefined, store)
         .then((observerStatus) => {
-          if (generation !== controller.connectionGeneration) return;
+          if (generation !== controller.connectionGeneration || serverId !== store.connection.contract.get()?.server.id) return;
           applyServerObserverStatus(store, observerStatus);
         })
         .catch(() => undefined)

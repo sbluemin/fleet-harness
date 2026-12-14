@@ -29,7 +29,7 @@ import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { applyExternalExperiments, getGlobalSettingsStoreState, loadGlobalSettings, setGlobalSettingsField, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
-import { hydrateUpdateProgress, useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
+import { useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
 import { useConsoleState } from "../hooks/use-store.js";
 import { createHostCapabilities } from "../integration/feature-capabilities.js";
@@ -147,7 +147,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const stopOverlayOpenRef = useRef(stopOverlayOpen);
   stopOverlayOpenRef.current = stopOverlayOpen;
   const state = useConsoleState();
-  const updateProgress = useUpdateProgress();
+  const updateProgress = useUpdateProgress(activeServer);
   const location = useLocation();
   const registry = useFeatureRegistry();
   const surfaceDescriptors = useExpandedSurfaceDescriptors();
@@ -311,7 +311,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const desktopObjectiveRecordsVisible = !mobileLayout && objectiveRecordsViewVisible;
   const activeServerManaged = useManagedServer(activeServer);
   const activeServerLabel = useOptionalSlotValue(activeServer?.connection.label ?? null, null);
-  const connectionDropped = state.connection !== "live" && state.connectionLostAt !== null && !updateProgress.watching;
+  const connectionDropped = state.connection !== "live" && state.connectionLostAt !== null && (!updateProgress.watching || updateProgress.minimized);
   const managedRestartingBanner = activeServerManaged.isManaged
     && activeServerManaged.displayState === "restarting"
     && connectionDropped;
@@ -321,7 +321,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const mobileLinkBandHeld = useHeldFor(mobileLinkLostAt, MOBILE_QUIET_MS);
   const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt, activeServerKey);
   const mobileLinkBandDue = mobileLinkBandHeld || mobileLinkBandTapped;
-  const runtimeDegraded = state.connection === "live" && state.objectiveRecordRuntimeHydration === "degraded" && !updateProgress.watching;
+  const runtimeDegraded = state.connection === "live" && state.objectiveRecordRuntimeHydration === "degraded" && (!updateProgress.watching || updateProgress.minimized);
   const runtimeDegradedDue = useHeldFor(useActiveSince(runtimeDegraded, activeServerKey), MOBILE_QUIET_MS);
 
   /*
@@ -469,9 +469,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       });
     }
     refreshObserverStatus(bootServer);
-    // 단독 App 마운트(ScreenRuntimeProvider 밖)에서는 여기서 직접 업데이트 진행을 수화하고,
-    // mountScreen 아래에서는 `core:boot` 등록 훅(`updates:progress`)이 서버당 1회 실행한다.
-    if (bootServer === null) hydrateUpdateProgress();
     // cold-start 보정: 서버 백그라운드 refresh 완료를 기다렸다가 한 번 더 읽어 배지를 채운다.
     const recheckTimer = window.setTimeout(() => {
       if (!bootServer || (activeServerRef.current === bootServer && isServerBootAuthorized(bootServer))) refreshObserverStatus(bootServer);
@@ -750,7 +747,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           {stopOverlayOpen ? null : <ReconnectButton />}
         </div>
       ) : null}
-      <UpdateCurtain />
       {/* 런타임 축이 degraded면 화면의 활동 표시는 마지막으로 알던 값일 뿐 지금의 사실이 아니다.
           칩마다 물음표를 뿌리는 대신 배너 하나로만 말한다(제품 결정) — 어느 쪽이든 모르는 상태를
           유휴나 휴면으로 추정하지는 않는다. 재연결 직후 런타임 스트림이 따라붙는 동안처럼
@@ -799,7 +795,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
                 도구를 오른쪽 패널 머리의 글자 탭으로 든다(features/workspace/client/conversation). 모바일 셸은 자기 머리와 탭 막대를 쓴다.
                 `/`·`/settings`처럼 /objectives로 갈아 끼우는 주소도 그 한 프레임 동안 빈 셸만 보인다. */}
             <FloatingWidgetLayer />
-            {/* 흐름 바(연결·저하 배너, 업데이트 결과 바)는 전부 이 한 자리에 모은다. 모바일 배치는 같은 자리를
+            {activeServer && <UpdateCurtain key={activeServer.id} store={activeServer} />}
+            {/* 흐름 바(연결·저하 배너)는 전부 이 한 자리에 모은다. 모바일 배치는 같은 자리를
                 상단 막대 아래에 놓는다. 상자는 만들지 않는다(display: contents). */}
             {mobileLayout ? null : shellBars}
             {(() => {

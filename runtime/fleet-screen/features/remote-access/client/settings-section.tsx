@@ -4,6 +4,8 @@ import { SettingsGroup, SettingsRow, SettingsSubScreenRow, SettingsToggle } from
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
+import { ConfirmDialog } from "@fleet-console/ui/react";
+import { useConsoleActions } from "../../../core/client/src/runtime/console-profile.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalServerStores, useOptionalSlotValue, useSlotValue } from "../../../core/client/src/runtime/screen-context.js";
@@ -381,7 +383,9 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
 function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore; readonly isActive: boolean }) {
   const t = useT();
   const runtime = useOptionalScreenRuntime();
-  const manage = runtime?.slots.connections.manage ?? null;
+  const { saved: manage, forget } = useConsoleActions(store);
+  const [confirm, setConfirm] = useState(false);
+  const [failed, setFailed] = useState(false);
   const label = useSlotValue(store.connection.label);
   const detail = useSlotValue(store.connection.detail);
   const status = useSlotValue(store.connection.status);
@@ -402,7 +406,7 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
     ...(access === "monitoring" ? [t("screen.servers.readOnly")] : []),
   ];
   const canRename = manage !== null;
-  const canForget = manage !== null && store.connection.kind !== "home";
+  const canForget = !!manage && !isActive;
   const needsReopen = status === "closed" || status === "incompatible";
   const openDisabled = busy || status === "reconnecting" || status === "connecting";
 
@@ -452,11 +456,19 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
           type="button"
           className="remote-revoke"
           disabled={busy}
-          onClick={() => { setBusy(true); void manage.forget(store.id).finally(() => setBusy(false)); }}
+          onClick={() => { setFailed(false); setConfirm(true); }}
         >
           {t("settings.remote.hosts.forget")}
         </button>
       ) : null}
+      {confirm && canForget && <ConfirmDialog
+        question={t("chrome.target.forgetConfirm", { name: label })} cancelLabel={t("common.cancel")}
+        confirmLabel={t("chrome.target.forget")} danger busy={busy} error={failed ? t("chrome.consoles.editFailed") : null}
+        onCancel={() => setConfirm(false)} onConfirm={() => {
+          setBusy(true);
+          void forget().then(() => setConfirm(false), () => setFailed(true)).finally(() => setBusy(false));
+        }}
+      />}
     </li>
   );
 }

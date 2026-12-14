@@ -1,179 +1,139 @@
-import fs from "node:fs";
-import { fileURLToPath } from "node:url";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { applyServerObserverStatus } from "../../../core/client/src/integration/store.js";
+import { getServerUpdateStore } from "../client/update-progress-store.js";
+import type { ObserverStatus } from "../../../core/client/src/integration/types.js";
 
-import type { ConsoleUpdateProgress } from "../../../core/client/src/integration/types.js";
-import {
-  bindActiveServerForTest,
-  bindTestStorage,
-  createFakeServerConnection,
-  type BoundTestStorage,
-} from "../../../core/client/src/runtime/fake-slots.js";
-import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import {
-  dismissUpdateWatch,
-  hydrateUpdateProgress,
-  requestConsoleUpdate,
-  useUpdateProgress,
-  type UpdateProgressSnapshot,
-} from "../client/update-progress-store.js";
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+  while (cleanup.length) cleanup.pop()?.();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
-const VECTOR_PATH = new URL(
-  "../../../../fleet-protocol/features/updates/shared/vectors/update-progress.json",
-  import.meta.url,
-);
+const serverId = crypto.randomUUID();
+const contract = { contract: { major: 2, minor: 2 }, server: { id: serverId, version: "1.0.0" }, capabilities: ["console-update-v1"] };
+const status: ObserverStatus = {
+  name: "Target", workspaces: 0, version: "1.0.0", latestVersion: "1.1.0", updateAvailable: true, channel: "stable",
+  port: 1, effectivePort: 1, requestedPort: null, portMode: "dynamic", portHonored: true,
+  updatePolicy: { installation: "desktop-wsl", manager: "ready", requiresHostRestartAck: true, block: null, operationId: null, offerId: crypto.randomUUID() },
+};
+const op = { operationId: crypto.randomUUID(), serverId, generation: crypto.randomUUID(), fromVersion: "1.0.0", targetVersion: "1.1.0",
+  revision: 1, step: "claimed", executor: "manager", startedAt: new Date().toISOString(), stop: "not-requested" };
+const completed = { ...op, step: "completed", revision: 5, observedGeneration: crypto.randomUUID(), observedVersion: "1.1.0", stop: "confirmed" };
 
-type UpdateProgressVectorKey =
-  | "idle"
-  | "starting"
-  | "preflightOk"
-  | "stoppingConsole"
-  | "installing"
-  | "startingDaemon"
-  | "completed"
-  | "completedEndpointChanged"
-  | "failedPreflightTimeout"
-  | "failedWorkerLost"
-  | "failedInstall"
-  | "failedUnknownReason";
-
-const UPDATE_PROGRESS_VECTORS = JSON.parse(
-  fs.readFileSync(fileURLToPath(VECTOR_PATH), "utf8"),
-) as Record<UpdateProgressVectorKey, ConsoleUpdateProgress>;
-
-function memoryStorage(): Storage {
-  const values = new Map<string, string>();
-  return {
-    get length() { return values.size; },
-    clear: () => { values.clear(); },
-    getItem: (key: string) => values.get(key) ?? null,
-    key: (index: number) => [...values.keys()][index] ?? null,
-    removeItem: (key: string) => { values.delete(key); },
-    setItem: (key: string, value: string) => { values.set(key, value); },
-  };
+function attach(source: "served" | "bundled", onRequest: (path: string, init?: RequestInit) => Response) {
+  vi.useFakeTimers();
+  const reload = vi.fn();
+  vi.stubGlobal("location", { reload });
+  const storage = bindTestStorage();
+  const connection = createFakeServerConnection({ contract, onRequest, accessPath: "loopback" });
+  const fake = createFakeScreenSlots({ connections: [connection], home: connection, screenSource: source });
+  const server = createServerStore({ connection, screenStorage: storage.storage });
+  cleanup.push(storage.unbind, () => server.dispose(), bindScreenSlotsForTest(fake.slots), bindActiveServerForTest(server));
+  applyServerObserverStatus(server, status);
+  return { connection, server, updates: getServerUpdateStore(server), reload };
 }
 
-function readProgress(): UpdateProgressSnapshot {
-  let snapshot: UpdateProgressSnapshot | null = null;
-  function Probe(): null {
-    snapshot = useUpdateProgress();
-    return null;
-  }
-  renderToStaticMarkup(createElement(Probe));
-  if (snapshot === null) throw new Error("update progress snapshot was not read");
-  return snapshot;
-}
-
-describe("a screen waiting before an update is accepted (over ServerConnection)", () => {
-  const session = memoryStorage();
-  const local = memoryStorage();
-  let testStorage: BoundTestStorage | null = null;
-  let boundStore: ServerStore | null = null;
-  let unbindServer: (() => void) | null = null;
-
-  beforeEach(() => {
-    session.clear();
-    local.clear();
-    vi.stubGlobal("window", { sessionStorage: session, localStorage: local });
-    vi.stubGlobal("location", { reload() {} });
-    testStorage = bindTestStorage();
-    dismissUpdateWatch();
-  });
-
-  afterEach(() => {
-    dismissUpdateWatch();
-    unbindServer?.();
-    unbindServer = null;
-    boundStore?.dispose();
-    boundStore = null;
-    testStorage?.unbind();
-    testStorage = null;
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  });
-
-  function attachFakeServer(onRequest: (path: string, init?: RequestInit) => Response | Promise<Response>): void {
-    const conn = createFakeServerConnection({ id: "srv-update", kind: "home", status: "open", onRequest });
-    boundStore = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
-    unbindServer = bindActiveServerForTest(boundStore);
-  }
-
-  it("keeps preparing until the apply answer, then releases the button after a delegated restart does not arrive", async () => {
-    vi.useFakeTimers();
-    const failedVector = UPDATE_PROGRESS_VECTORS.failedPreflightTimeout;
-    let resolveApply: (response: Response) => void = () => {};
-    attachFakeServer((path) => {
-      if (path.startsWith("/api/v1/updates/apply")) {
-        return new Promise<Response>((resolve) => { resolveApply = resolve; });
+describe("target-owned update recovery", () => {
+  it("recovers a lost POST by request then operation, waits across a long delegation and verifies the new boot before reloading once", async () => {
+    const posts: unknown[] = [];
+    const reads: string[] = [];
+    let progress: unknown = { state: "running", operation: op };
+    const fresh = { ...contract, server: { id: serverId, version: "1.1.0" } };
+    const returned = { ...status, version: "1.1.0", updateAvailable: false };
+    const { updates, connection, server, reload } = attach("served", (path, init) => {
+      if (path.endsWith("/apply")) {
+        posts.push(JSON.parse(String(init?.body)));
+        if (posts.length === 1) return Response.json({ error: "host_restart_confirmation_required" }, { status: 409 });
+        throw new Error("lost after finish");
       }
-      return Response.json(UPDATE_PROGRESS_VECTORS.idle);
+      if (path.endsWith("/contract")) return Response.json(fresh);
+      if (path.endsWith("/status")) return Response.json(returned);
+      reads.push(path);
+      return Response.json(progress);
     });
-
-    const pending = requestConsoleUpdate("1.1.0");
+    const confirmation = await updates.requestConsoleUpdate();
+    expect(confirmation?.remoteAck).toBe(true);
+    await updates.requestConsoleUpdate(confirmation!);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(updates.getSnapshot().watching).toBe(true);
+    expect(reads[0]).toBe(`/api/v1/updates/progress?requestId=${confirmation!.requestId}`);
+    expect(reads.at(-1)).toBe(`/api/v1/updates/progress?operationId=${op.operationId}`);
+    expect(posts).toEqual([{ requestId: confirmation!.requestId, offerId: status.updatePolicy!.offerId },
+      { requestId: confirmation!.requestId, offerId: status.updatePolicy!.offerId, acknowledgeHostRestart: true }]);
+    progress = { state: "idle", operation: { ...op, step: "unconfirmed", revision: 4 } };
+    connection.contract.set(fresh);
+    applyServerObserverStatus(server, returned);
     await vi.advanceTimersByTimeAsync(0);
-    expect(readProgress().preparing).toBe("update-preflight");
-
-    resolveApply(new Response(JSON.stringify({
-      error: "update_worker_unavailable",
-      progress: failedVector,
-    }), { status: 503, headers: { "Content-Type": "application/json" } }));
-    await pending;
-    const failed = readProgress();
-    expect(failed.preparing).toBeNull();
-    expect(failed.outcome).toBe("failed");
-    expect(failed.progress?.description).toBe(failedVector.description);
-
-    const again = requestConsoleUpdate("1.1.0");
+    expect(updates.getSnapshot().outcome).toBe("unconfirmed");
+    expect(reload).not.toHaveBeenCalled();
+    progress = { state: "completed", operation: completed };
+    updates.hydrateUpdateProgress();
     await vi.advanceTimersByTimeAsync(0);
-    resolveApply(new Response(JSON.stringify({ status: "delegated" }), { status: 202, headers: { "Content-Type": "application/json" } }));
-    await again;
-    await vi.advanceTimersByTimeAsync(60_000);
-    const released = readProgress();
-    expect(released.preparing).toBeNull();
-    expect(released.watching).toBe(false);
+    expect(updates.getSnapshot().outcome).toBe("completed");
+    applyServerObserverStatus(server, returned);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a refreshed tab the preflight wait, then the stop curtain only after preflight, and a timeout without that curtain", async () => {
-    vi.useFakeTimers();
-    let currentProgress: ConsoleUpdateProgress = UPDATE_PROGRESS_VECTORS.starting;
-    attachFakeServer((path) => {
-      if (!path.startsWith("/api/v1/updates/progress")) throw new Error(path);
-      return Response.json(currentProgress);
+  it("joins a concurrent operation without accepting another boot's report, a wrong version or a different operation", async () => {
+    let result = { ...completed, observedGeneration: op.generation };
+    const { updates, reload } = attach("bundled", path => {
+      if (path.endsWith("/apply")) return Response.json({ error: "update_already_in_progress", operation: op }, { status: 409 });
+      if (path.endsWith("/contract")) return Response.json(contract);
+      if (path.endsWith("/status")) return Response.json(status);
+      return Response.json({ state: "completed", operation: result });
     });
-
-    hydrateUpdateProgress();
+    await updates.requestConsoleUpdate();
     await vi.advanceTimersByTimeAsync(0);
-    // 옛 hydrate는 이 키에 stopping을 써서 정지 커튼을 연다. 준비 중에는 그 키가 없어야 한다.
-    expect(boundStore!.sessionStorage.get("fleet-console.update.stage")).toBeNull();
-    expect(session.getItem("fleet-console.update.stage")).toBeNull();
-    expect(readProgress().preparing).toBe("update-preflight");
-    expect(readProgress().watching).toBe(false);
-
-    currentProgress = UPDATE_PROGRESS_VECTORS.preflightOk;
-    await vi.advanceTimersByTimeAsync(1_500);
-    const accepted = readProgress();
-    expect(accepted.watching).toBe(true);
-    expect(accepted.stage).toBe("stopping");
-    expect(accepted.preparing).toBeNull();
-    expect(boundStore!.sessionStorage.get("fleet-console.update.stage")).toBe("stopping");
-
-    dismissUpdateWatch();
-    session.clear();
-    currentProgress = UPDATE_PROGRESS_VECTORS.starting;
-    hydrateUpdateProgress();
+    expect(updates.getSnapshot()).toMatchObject({ watching: true, error: "invalid_update_response" });
+    result = completed;
+    updates.hydrateUpdateProgress();
     await vi.advanceTimersByTimeAsync(0);
-    expect(readProgress().watching).toBe(false);
-    expect(readProgress().preparing).toBe("update-preflight");
+    expect(updates.getSnapshot().error).toBe("version_mismatch");
+    result = { ...completed, operationId: crypto.randomUUID() };
+    updates.hydrateUpdateProgress();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates.getSnapshot()).toMatchObject({ outcome: "unconfirmed", error: "target_changed", watching: false });
+    expect(reload).not.toHaveBeenCalled();
+  });
 
-    currentProgress = UPDATE_PROGRESS_VECTORS.failedPreflightTimeout;
-    await vi.advanceTimersByTimeAsync(1_500);
-    const timedOut = readProgress();
-    expect(timedOut.outcome).toBe("failed");
-    expect(timedOut.progress?.reason).toBe("preflight-timeout");
-    expect(timedOut.watching).toBe(false);
-    expect(boundStore!.sessionStorage.get("fleet-console.update.stage")).toBeNull();
-    expect(session.getItem("fleet-console.update.stage")).toBeNull();
+  it("treats a worker preflight as preparation, then reports a verified failure without resending apply", async () => {
+    const worker = { ...op, executor: "worker", step: "preparing" };
+    let progress: unknown = { state: "running", operation: worker, wait: "update-preflight" };
+    const { updates, connection } = attach("bundled", path => path.endsWith("/apply")
+      ? Response.json({ status: "accepted", operation: worker }, { status: 202 }) : Response.json(progress));
+    await updates.requestConsoleUpdate();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates.getSnapshot().preparing).toBe(true);
+    progress = { state: "failed", operation: { ...worker, revision: 2, step: "failed", reason: "preflight-timeout" },
+      reason: "preflight-timeout", failureStage: "preflight" };
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(updates.getSnapshot()).toMatchObject({ preparing: false, watching: false, outcome: "failed", progress: { reason: "preflight-timeout" } });
+    expect(connection.requests.filter(request => request.path.endsWith("/apply"))).toHaveLength(1);
+  });
+
+  it("never downgrades damaged discovery or policy to legacy and stops watching when the target changes", async () => {
+    const { updates, connection, server } = attach("served", path => path.endsWith("/apply")
+      ? Response.json({ status: "delegated", operation: op }, { status: 202 }) : Response.json({ state: "running", operation: op }));
+    connection.contract.set(null);
+    expect(await updates.requestConsoleUpdate()).toBeNull();
+    connection.contract.set(contract);
+    applyServerObserverStatus(server, { ...status, updatePolicy: undefined });
+    expect(await updates.requestConsoleUpdate()).toBeNull();
+    expect(connection.requests).toHaveLength(0);
+    applyServerObserverStatus(server, status);
+    await updates.requestConsoleUpdate();
+    connection.contract.set({ ...contract, server: { id: crypto.randomUUID(), version: "1.1.0" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates.getSnapshot()).toMatchObject({ watching: false, error: "target_changed" });
+  });
+
+  it("does not reload a bundled screen on an external Console update even without an app update slot", () => {
+    const { connection, server, reload } = attach("bundled", () => Response.json({}));
+    connection.contract.set({ ...contract, server: { id: serverId, version: "1.1.0" } });
+    applyServerObserverStatus(server, { ...status, version: "1.1.0" });
+    expect(reload).not.toHaveBeenCalled();
   });
 });

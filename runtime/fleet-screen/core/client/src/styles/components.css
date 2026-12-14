@@ -8257,6 +8257,51 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 /* 도움말 버튼에 달리는 말풍선. 메뉴와 같은 닻·같은 유리를 쓰되, 읽을 것이 있는 카드이므로
    폭이 조금 넓고 줄 간격이 있다. 액센트는 쓰지 않는다 — 알리는 자리이지 재촉하는 자리가 아니다. */
+.console-management {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2);
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+}
+.console-management strong { font-weight: var(--weight-bold); }
+.console-management p,
+.console-version-detail {
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.console-version-detail { padding: 0 var(--space-3); white-space: normal; }
+.console-management-version { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-top: var(--space-2); }
+.console-management p.is-warn { color: var(--warn-ink); }
+.console-management button {
+  min-height: 32px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  padding: var(--space-1) var(--space-2);
+}
+.console-management button.is-primary { color: var(--brass-ink); font-weight: var(--weight-bold); }
+.console-management button.is-danger, .console-management [role="alert"] { color: var(--coral-ink); }
+.console-management button:disabled { color: var(--text-tertiary); cursor: default; }
+.console-management button:hover:not(:disabled) { background: var(--wash-hover); }
+.console-management button:focus-visible { box-shadow: var(--focus-face); }
+.console-management input { width: 100%; padding: var(--space-2); border: 1px solid var(--surface-rim); background: transparent; color: inherit; }
+.console-management input:focus { border-color: var(--text-secondary); }
+@media (pointer: coarse) {
+  .console-management button { min-height: 44px; }
+}
+.command-band-update-bubble > div { display: flex; flex-direction: column; gap: var(--space-1); overflow-wrap: anywhere; }
+.command-band-update-bubble > div + div { padding-top: var(--space-2); border-top: 1px solid var(--surface-rim); }
 .command-band-update-bubble {
   position: absolute;
   right: 0;
@@ -8345,6 +8390,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 .command-band-update-bubble-progress {
   display: block;
+  width: 100%;
   height: 2px;
   margin-top: 2px;
   border-radius: var(--radius-pill);

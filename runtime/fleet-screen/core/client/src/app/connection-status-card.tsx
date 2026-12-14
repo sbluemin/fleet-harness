@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ConfirmDialog } from "@fleet-console/ui/react";
+import { ConsoleManagementSurface } from "../chrome/components/console-management-surface.js";
+import { useConsoleActions } from "../runtime/console-profile.js";
 import type { ServerAddResult } from "../../../../slots/index.js";
 import { useT } from "../i18n/index.js";
-import { managedActionLabel, useManagedServer } from "../runtime/managed-server.js";
 import { describeServerAddResult } from "../runtime/server-add-result.js";
 import { useServerAttention } from "../runtime/server-attention.js";
 import {
@@ -205,13 +205,10 @@ export function StoppedConnectionCard({
   useSlotValue(store.connection.contract);
   const mark = resolveServerMark(store.connection);
   const compatibility = judgeConnectionCompatibility(store.connection);
-  const managed = useManagedServer(store);
-  const shellManaged = slots.shell.managed ?? null;
-  const manage = slots.connections.manage ?? null;
+  const { managed } = useConsoleActions(store);
   const homeStore = slots.connections.home ? serverRegistry.get(slots.connections.home.id) : null;
   const [checkingAgain, setCheckingAgain] = useState(false);
-  const [confirmForget, setConfirmForget] = useState(false);
-  const [forgetting, setForgetting] = useState(false);
+  const [managing, setManaging] = useState(false);
 
   useEffect(() => {
     if (status !== "incompatible") {
@@ -236,56 +233,14 @@ export function StoppedConnectionCard({
   const isScopedManagedTransitioning = scoped
     && managed.isManaged
     && (managed.lifecycle === "starting" || managed.lifecycle === "stopping");
-  const canForgetRemote = scoped && !managed.isManaged && manage !== null && store.kind !== "home";
-
   return (
     <div className="screen-status-card" data-scoped={scoped ? "true" : undefined}>
       <span className="screen-server-mark is-large" data-tone={mark.tone} data-fleet-brand-mark="true" aria-hidden="true">{mark.letters}</span>
       <h1>{label}</h1>
       {detail !== null ? <p className="screen-status-detail">{detail}</p> : null}
 
-      {isScopedManagedStopped ? (
-        <>
-          <p>{t(managed.statusLabel)}</p>
-          <div className="screen-server-add-actions">
-            {shellManaged !== null && managed.actions.includes("start") ? (
-              <button
-                type="button"
-                className="screen-server-btn is-primary"
-                data-action="managed-start"
-                onClick={() => { void shellManaged.run(store.id, "start"); }}
-              >
-                {t(managedActionLabel.start)}
-              </button>
-            ) : null}
-            {shellManaged?.openDetails ? (
-              <button
-                type="button"
-                className="screen-server-btn"
-                data-action="managed-details"
-                onClick={() => { shellManaged.openDetails?.(store.id); }}
-              >
-                {t("chrome.consoles.manageThis")}
-              </button>
-            ) : null}
-          </div>
-        </>
-      ) : isScopedManagedTransitioning ? (
-        <>
-          <p>{t(managed.statusLabel)}</p>
-          {shellManaged?.openDetails ? (
-            <div className="screen-server-add-actions">
-              <button
-                type="button"
-                className="screen-server-btn"
-                data-action="managed-details"
-                onClick={() => { shellManaged.openDetails?.(store.id); }}
-              >
-                {t("chrome.consoles.manageThis")}
-              </button>
-            </div>
-          ) : null}
-        </>
+      {isScopedManagedStopped || isScopedManagedTransitioning ? (
+        <p>{t(managed.statusLabel)}</p>
       ) : status === "closed" ? (
         <>
           <p>{t("screen.status.closedBody")}</p>
@@ -350,40 +305,13 @@ export function StoppedConnectionCard({
               {t("chrome.consoles.home")}
             </button>
           ) : null}
-          {canForgetRemote ? (
-            <button
-              type="button"
-              className="screen-server-btn"
-              data-action="forget-server"
-              disabled={forgetting}
-              onClick={() => setConfirmForget(true)}
-            >
-              {t("screen.servers.forget")}
-            </button>
-          ) : null}
+          <button type="button" className="screen-server-btn" onClick={() => setManaging(!managing)}>{t("chrome.consoles.manageThis")}</button>
         </div>
       ) : (
         <StoppedCardServerSwitcher currentId={store.id} />
       )}
 
-      {confirmForget && manage !== null ? (
-        <ConfirmDialog
-          question={t("screen.servers.forgetConfirmTitle", { name: label })}
-          cancelLabel={t("common.cancel")}
-          confirmLabel={t("screen.servers.forget")}
-          danger
-          busy={forgetting}
-          error={null}
-          onCancel={() => setConfirmForget(false)}
-          onConfirm={() => {
-            setForgetting(true);
-            void manage.forget(store.id).finally(() => {
-              setForgetting(false);
-              setConfirmForget(false);
-            });
-          }}
-        />
-      ) : null}
+      {managing && <ConsoleManagementSurface key={store.id} store={store} onClose={() => setManaging(false)} />}
     </div>
   );
 }

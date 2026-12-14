@@ -1,6 +1,5 @@
-export type { ConsoleUpdateApplyFailureProgress, ConsoleUpdateApplyFailureResponse } from "@fleet-console/protocol/lifecycle/update";
-import type { ConsoleUpdateFailureStage, ConsoleUpdateFailureReason, ConsoleUpdateOldConsoleEnding } from "@fleet-console/protocol/lifecycle/update";
-import type { ConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
+import type { ConsoleUpdatePolicy, ConsoleUpdateStatus } from "@fleet-console/protocol/features/updates/shared/contract";
+export type { ConsoleUpdateProgressResponse as ConsoleUpdateProgress } from "@fleet-console/protocol/features/updates/shared/contract";
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
@@ -57,58 +56,16 @@ export interface TheaterInfo {
   readonly activeAdmiralCount: number;
 }
 
-export interface ObserverStatus {
+export interface ObserverStatus extends ConsoleUpdateStatus {
   readonly name: string;
   readonly workspaces: number;
   readonly version: string;
   readonly channel: "stable" | "local" | "unknown";
-  readonly updateAvailable: boolean;
-  readonly latestVersion?: string;
-  readonly shellUpdateRequired?: boolean;
   readonly port: number;
   readonly portMode: "dynamic" | "static";
   readonly requestedPort: number | null;
   readonly effectivePort: number;
   readonly portHonored: boolean;
-}
-
-export type ConsoleUpdateApplyError =
-  | "checksum_mismatch"
-  | "console_not_ready"
-  | "download_failed"
-  | "local_channel"
-  | "managed_runtime_update_requires_relaunch"
-  | "shell_update_required"
-  | "update_already_in_progress"
-  | "update_not_available"
-  | "update_worker_unavailable";
-
-/**
- * 이 콘솔이 방금 겪은(또는 겪고 있는) 업데이트. 서버의 메모리가 아니라 워커가 디스크에
- * 남긴 기록에서 온다 — 그래서 재기동을 건너뛰고도 결과를 말할 수 있다.
- */
-export interface ConsoleUpdateProgress {
-  readonly state: "idle" | "running" | "completed" | "failed";
-  readonly phase?: string;
-  readonly startedAt?: string;
-  readonly targetVersion?: string;
-  readonly fromVersion?: string;
-  readonly endpointChanged?: boolean;
-  /** The worker's own words, for diagnosis. */
-  readonly error?: string;
-  /** How the Console the update replaced ended (the lifecycle contract's ending). */
-  readonly oldConsoleOutcome?: ConsoleUpdateOldConsoleEnding;
-  /** On a failure: the contract's reason, judged by the worker and the Console, never by this screen. */
-  readonly reason?: ConsoleUpdateFailureReason | "unknown";
-  /** On a failure: the contract's shared, path-free explanation of the reason. */
-  readonly description?: string;
-  readonly failureStage?: ConsoleUpdateFailureStage;
-  /** Set while the update is still being checked and the Console has not been asked to stop. */
-  readonly wait?: ConsoleLifecycleWait;
-}
-
-export interface ConsoleUpdateApplyAcceptedResponse {
-  readonly status: "accepted" | "delegated";
 }
 
 export interface ObjectiveGeometry {
@@ -212,6 +169,8 @@ export interface ConsoleState {
   readonly updateAvailable: boolean;
   readonly latestVersion: string | null;
   readonly shellUpdateRequired: boolean;
+  readonly updatePolicy: ConsoleUpdatePolicy | null;
+  readonly updateServerId: string | null;
   readonly portMode: "dynamic" | "static";
   readonly requestedPort: number | null;
   readonly effectivePort: number;
