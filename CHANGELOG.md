@@ -5,6 +5,23 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.347.0] - 2026-12-14
+
+### fleet-console
+
+#### Changed
+- Open evidence and shared folder images directly in the media viewer by clicking either the row thumbnail or the expanded preview, matching the briefing zoom-in interaction instead of showing a separate viewer button below images.
+- Redesigned the Add Theater modal with a single seamless folder list, on-demand inline path entry, and clearer confirmation hierarchy.
+- Select an objective tag in a Commodore or Taskforce reply to open the objective details instead of the Commander chat.
+- Objective details now move consultations, replies, decisions, and objective-scoped conversation into a bottom expandable drawer above the composer, with expandable decision rationales and a decisions-only filter.
+
+### fleet-mobile
+
+#### Changed
+- Unify mobile Commander and Taskforce chat headers with a centered portrait avatar and floating name chip matching the Commodore header, keeping relay takeover, info/member sheets, and context rail actions accessible.
+- Center the Commodore working chip above the message box while scrolling up through earlier messages on mobile, and return it smoothly to the left at the bottom of the conversation.
+- Mobile objective detail now uses a frosted glass header, sticky text tabs with a sliding underline, continuous cardless sections across Goal, Members, and Info, smooth briefing expand/collapse, and image thumbnails in evidence and shared folder lists.
+
 ## [1.346.0] - 2026-12-13
 
 ### fleet-console
