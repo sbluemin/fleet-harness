@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 
 import { mongleBase, type MongleActivity, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { ACTIVITY_CYCLE_MS, HOLD_MS, TEMPO } from "./mongle-3d-glsl.js";
 import { mountMongle3DCanvas, updateMongle3DCanvas, type Mongle3DSpec, type MonglePlacement } from "./mongle-3d-renderer.js";
 
 /**
@@ -17,17 +18,6 @@ type MongleTier = "full" | "mid" | "sil" | "mini";
 function mongleTier(size: number): MongleTier {
   return size >= 48 ? "full" : size >= 22 ? "mid" : size >= 13 ? "sil" : "mini";
 }
-
-/** 베이스별 주기 배수(0.89–1.12). 같은 묶음은 베이스가 겹치지 않으므로, 동시에 시작해도 몇 초 안에 위상이 흩어진다. */
-const TEMPO: readonly number[] = [
-  1, 0.92, 1.07, 0.96, 1.11, 0.89, 1.03, 0.94, 1.09, 0.98, 1.05, 0.9, 1.12, 0.95, 1.01, 0.97, 1.04, 0.93,
-];
-
-/** 활동별 반복 주기(ms, 배수 1 기준) — 활동 교체는 최소 머무름 뒤 이 경계에서 부드럽게 전환한다. */
-const ACTIVITY_CYCLE_MS: Readonly<Record<MongleActivity | "default", number>> = {
-  default: 1400, think: 1600, read: 2400, edit: 1200, run: 1400, fetch: 1600, delegate: 1600, text: 1600, compact: 1600, background: 2800,
-};
-const HOLD_MS = 1200;
 
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
