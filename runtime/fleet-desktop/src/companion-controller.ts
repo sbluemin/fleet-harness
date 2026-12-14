@@ -111,6 +111,7 @@ export interface CompanionChatWindowLike {
   readonly webContents: CompanionWebContentsLike;
   isDestroyed(): boolean;
   isVisible(): boolean;
+  isEnabled?(): boolean;
   getBounds(): CompanionBounds;
   setMinimumSize(width: number, height: number): void;
   setBounds(bounds: CompanionBounds): void;
@@ -1290,10 +1291,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       } catch {
         // 무시
       }
-      try {
-        chatWindow.blur();
-      } catch {
-        // 이미 포커스가 없을 수 있다.
+      if (restoreFocus) {
+        try {
+          chatWindow.blur();
+        } catch {
+          // 이미 포커스가 없을 수 있다.
+        }
       }
       try {
         chatWindow.hide();
@@ -1353,6 +1356,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (width === preferredSize.width && height === preferredSize.height) return;
         preferredSize = { width, height };
         savePrefs();
+      });
+
+      // 파일 선택 등 창에 딸린 시트(macOS)나 부모를 비활성화하는 모달은 외부 전환이 아니다.
+      let sheetOpen = false;
+      created.on("sheet-begin", () => { sheetOpen = true; });
+      created.on("sheet-end", () => { sheetOpen = false; });
+      created.on("blur", () => {
+        if (created !== chatWindow || !chatOpen || quitting || disposed || created.isDestroyed()) return;
+        if (nativeDialogGuardDepth > 0 || sheetOpen || created.isEnabled?.() === false) return;
+        // 사용자가 선택한 창에 포커스를 남긴다. X와 달리 이전 앱을 다시 활성화하지 않는다.
+        closeChatInternal(true, false);
       });
 
       // 명시적 종료·업데이트 재시작(`quitting || disposed`)이 아니면 창 닫기를 숨김으로 전환해 재선택 지연을 없앤다.

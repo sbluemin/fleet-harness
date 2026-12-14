@@ -1681,6 +1681,17 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(restoreFrontmostApp).toHaveBeenCalledWith(777);
       expect(overlays[0]!.win.isVisible()).toBe(true);
 
+      // A native prompt borrows focus; switching to another app dismisses chat without reactivating PID 777.
+      controller.selectCommodore({ commodoreId: "comm-home-1" });
+      await controller.withNativeDialogFocusGuard(async () => {
+        chats[0]!.emit("blur");
+        expect(controller.getState().chatOpen).toBe(true);
+      });
+      chats[0]!.emit("blur");
+      expect(chats[0]!.win.isVisible()).toBe(false);
+      expect(controller.getState()).toMatchObject({ chatOpen: false, selectedCommodoreId: null, overlayVisible: true });
+      expect(restoreFrontmostApp).toHaveBeenCalledTimes(1);
+
       // P1 macOS mouse-click sequence: hover (passthrough -> false) pre-captures external PID 888
       // before mouseDown activates Fleet (so selectCommodore sees null), and closeChat still restores 888.
       captureFrontmostApp.mockReturnValueOnce(888).mockReturnValueOnce(null);
