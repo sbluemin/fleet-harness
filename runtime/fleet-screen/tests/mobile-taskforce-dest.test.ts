@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { MobileShell } from "../core/client/src/chrome/mobile/mobile-shell.js";
+import { getLiveMobileBar, getMobileDestination, readDestinationFromUrl, registerMobileDestinationEntries, requestMobileConversationTab, setMobileDestination, setMobileReturnDestination, takeMobileConversationDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
+import * as paneRegistry from "../core/client/src/chrome/pane/pane-registry.js";
+import { createHostCapabilities } from "../core/client/src/integration/feature-capabilities.js";
+import type { ObjectiveRecord } from "../core/client/src/integration/types.js";
+import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
+import { bindTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import * as commodoreList from "../features/commodore/client/commodore-list.js";
 import { closeMobileConversationInfo, closeMobileObjective, readMobileObjectiveId, replaceMobileObjectiveId } from "../core/client/src/chrome/mobile/mobile-objective-url.js";
-import { getMobileDestination, readDestinationFromUrl, requestMobileConversationTab, setMobileDestination, setMobileReturnDestination, takeMobileConversationDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
 
 afterEach(() => {
   setMobileReturnDestination(null);
@@ -9,18 +18,49 @@ afterEach(() => {
   replaceMobileObjectiveId(null);
 });
 
-it("returns from a direct objective tab to its room, but closes session info back to the session first", () => {
+vi.mock("../core/client/src/chrome/mobile/mobile-session-view.js", () => ({ MobileSessionView: () => null }));
+
+it("keeps the taskforce destination when Back remounts the last Commodore behind the room", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const storage = bindTestStorage();
+  const unbind = bindViewModeLayoutPolicy("compact");
+  const root = createRoot(document.createElement("div"));
   const room = { kind: "taskforce", id: "tf-1" } as const;
+  const goal = { id: "beta-goal", commodoreId: "beta", title: "Beta", ts: { createdAt: 0 } } as ObjectiveRecord;
+  try {
+    vi.spyOn(commodoreList, "useMobileCommodoreSelection").mockReturnValue("alpha");
+    vi.spyOn(paneRegistry, "useRailEntries").mockReturnValue([{
+      entry: { id: "commodore", title: "Commodore", icon: null, panes: ["commodore"] }, projected: false,
+      panes: [{ id: "commodore", role: "primary", mounts: ["rail"], title: () => "Commodore", render: () => null }],
+    }]);
+    registerMobileDestinationEntries(new Set(["commodore"]));
+    setMobileDestination(room);
+    setMobileReturnDestination(room);
+    requestMobileConversationTab(goal.id, "entry:objectives");
+    setMobileDestination(takeMobileConversationDestination(goal.id));
+    replaceMobileObjectiveId(goal.id);
+    act(() => root.render(createElement(MobileShell, {
+      objectiveRecords: [goal], activeObjectiveId: goal.id, objectiveRecordRuntime: {}, objectiveRecordRuntimeHydration: "ready",
+      objectiveRecordNotifications: {}, objectiveRecordKinds: [], theme: "dark", language: "en", capabilities: createHostCapabilities(),
+      onSelectObjective: () => {}, onCloseObjective: () => {},
+    })));
+    act(() => setMobileDestination({ kind: "info", tab: "entry:objectives:crew" }));
+    act(() => getLiveMobileBar()!.onBack!());
+    expect(getMobileDestination()).toEqual(room);
+    expect(readDestinationFromUrl()).toEqual(room);
+    expect(readMobileObjectiveId()).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    registerMobileDestinationEntries(new Set());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    unbind();
+    storage.unbind();
+  }
+});
+
+it("returns from a direct objective tab to its room, but closes session info back to the session first", () => {
   const commodore = { kind: "plugin", entryId: "commodore", params: { commodoreId: "alpha" } } as const;
-  setMobileDestination(room);
-  setMobileReturnDestination(room);
-  requestMobileConversationTab("beta-goal", "entry:objectives");
-  setMobileDestination(takeMobileConversationDestination("beta-goal"));
-  replaceMobileObjectiveId("beta-goal");
-  setMobileDestination({ kind: "info", tab: "entry:objectives:crew" });
-  closeMobileConversationInfo();
-  expect(readDestinationFromUrl()).toEqual(room);
-  expect(readMobileObjectiveId()).toBeNull();
 
   setMobileDestination(commodore);
   setMobileReturnDestination(commodore);
