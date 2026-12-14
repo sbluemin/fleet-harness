@@ -1,0 +1,412 @@
+package com.dotobokuri.fleet.nativeapp.data
+
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.Socket
+import java.net.URI
+import java.net.URL
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLSession
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.X509TrustManager
+
+data class JoinResult(
+  val cookies: Map<String, String>,
+  val access: String?,
+)
+
+data class CommodoreListResult(
+  val commodores: List<CommodoreItem>,
+  val cookies: Map<String, String>,
+)
+
+class FleetRemoteClient(
+  private val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
+) {
+  fun join(
+    target: SavedConsole,
+    token: String?,
+    deviceName: String,
+    existingCookies: Map<String, String> = emptyMap(),
+  ): JoinResult {
+    val payload = JSONObject().apply {
+      if (token != null) put("token", token)
+      put("device", deviceName)
+    }.toString()
+
+    val response = execute(
+      target = target,
+      url = target.joinUrl,
+      method = "POST",
+      body = payload,
+      cookies = existingCookies,
+      includeOrigin = false,
+    )
+
+    return when (response.code) {
+      in 200..299 -> {
+        val access = try {
+          response.body?.let {
+            when (val value = JSONObject(it).optString("access")) {
+              "full", "monitoring" -> value
+              else -> null
+            }
+          }
+        } catch (_: Exception) {
+          null
+        }
+        JoinResult(cookies = response.cookies, access = access)
+      }
+      401 -> throw FleetException(
+        code = if (token == null) FleetErrorCode.UNAUTHORIZED else FleetErrorCode.TOKEN_REJECTED,
+        httpStatus = 401,
+      )
+      403 -> throw FleetException(code = FleetErrorCode.HOST_MISMATCH, httpStatus = 403)
+      409 -> {
+        val errorCode = response.errorCode()
+        if (token != null && errorCode == "paired_device_limit") {
+          throw FleetException(code = FleetErrorCode.PAIRED_DEVICE_LIMIT, httpStatus = 409)
+        }
+        throw FleetException(code = FleetErrorCode.UNREACHABLE, httpStatus = 409)
+      }
+      429 -> throw FleetException(
+        code = FleetErrorCode.TOO_MANY_ATTEMPTS,
+        httpStatus = 429,
+        retryAfterSeconds = response.retryAfterSeconds,
+      )
+      503 -> throw FleetException(
+        code = FleetErrorCode.SERVER_BUSY,
+        httpStatus = 503,
+        retryAfterSeconds = response.retryAfterSeconds,
+      )
+      else -> throw FleetException(code = FleetErrorCode.UNREACHABLE, httpStatus = response.code)
+    }
+  }
+
+  fun fetchCommodores(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+  ): CommodoreListResult {
+    val listResponse = execute(
+      target = target,
+      url = target.commodoreListUrl,
+      method = "POST",
+      body = "{}",
+      cookies = cookies,
+      includeOrigin = true,
+    )
+
+    return when (listResponse.code) {
+      in 200..299 -> CommodoreListResult(
+        commodores = parseCommodoreListResponse(listResponse.body),
+        cookies = listResponse.cookies,
+      )
+      401 -> throw FleetException(code = FleetErrorCode.UNAUTHORIZED, httpStatus = 401)
+      403 -> throw FleetException(code = FleetErrorCode.ACCESS_DENIED, httpStatus = 403)
+      429 -> throw FleetException(
+        code = FleetErrorCode.TOO_MANY_ATTEMPTS,
+        httpStatus = 429,
+        retryAfterSeconds = listResponse.retryAfterSeconds,
+      )
+      503 -> throw FleetException(
+        code = FleetErrorCode.SERVER_BUSY,
+        httpStatus = 503,
+        retryAfterSeconds = listResponse.retryAfterSeconds,
+      )
+      else -> throw FleetException(code = FleetErrorCode.UNREACHABLE, httpStatus = listResponse.code)
+    }
+  }
+
+  private fun execute(
+    target: SavedConsole,
+    url: String,
+    method: String,
+    body: String?,
+    cookies: Map<String, String>,
+    includeOrigin: Boolean,
+  ): HttpResult {
+    requireExpectedAuthority(target, url)
+    val connection = URL(url).openConnection() as? HttpsURLConnection
+      ?: throw FleetException(FleetErrorCode.CERT_UNVERIFIED)
+
+    connection.instanceFollowRedirects = false
+    connection.useCaches = false
+    connection.connectTimeout = timeoutMs
+    connection.readTimeout = timeoutMs
+    connection.requestMethod = method
+
+    val sslContext = SSLContext.getInstance("TLS").apply {
+      init(null, arrayOf(StrictPinnedTrustManager(target)), null)
+    }
+    connection.sslSocketFactory = Tls12PlusSocketFactory(sslContext.socketFactory, target.hostname)
+    connection.hostnameVerifier = StrictHostnameVerifier(target)
+
+    connection.setRequestProperty("Accept", "application/json")
+    if (includeOrigin) {
+      connection.setRequestProperty("Origin", target.origin)
+    }
+    FleetCookiePolicy.buildCookieHeader(cookies, target.port)?.let { header ->
+      connection.setRequestProperty("Cookie", header)
+    }
+
+    try {
+      // TLS handshake can happen during getOutputStream() on POST or during responseCode on GET.
+      // Map TLS/pin failures across both stages.
+      val code = try {
+        if (body != null) {
+          connection.doOutput = true
+          connection.setRequestProperty("Content-Type", "application/json")
+          connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        }
+        connection.responseCode
+      } catch (failure: Exception) {
+        throw mapTlsFailure(failure)
+      }
+
+      if (code in 300..399) {
+        throw FleetException(code = FleetErrorCode.REDIRECT_REFUSED, httpStatus = code)
+      }
+
+      val setCookies = connection.headerFields.entries
+        .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
+        .flatMap { it.value.orEmpty() }
+
+      val updatedCookies = if (setCookies.isNotEmpty()) {
+        try {
+          val validated = FleetCookiePolicy.validateSetCookieHeaders(setCookies, target.port)
+          FleetCookiePolicy.mergeCookies(cookies, validated, target.port)
+        } catch (failure: Exception) {
+          throw FleetException(code = FleetErrorCode.COOKIE_INVALID, httpStatus = code, cause = failure)
+        }
+      } else {
+        cookies
+      }
+
+      val stream = if (code >= HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
+      val responseBody = if (stream != null) {
+        readBodyBounded(stream, MAX_RESPONSE_BODY_BYTES)
+      } else {
+        null
+      }
+
+      val retryAfter = connection.getHeaderField("Retry-After")
+        ?.trim()
+        ?.toLongOrNull()
+        ?.takeIf { it in 0..86_400 }
+        ?.toInt()
+
+      return HttpResult(
+        code = code,
+        body = responseBody,
+        cookies = updatedCookies,
+        retryAfterSeconds = retryAfter,
+      )
+    } finally {
+      connection.disconnect()
+    }
+  }
+
+  private fun readBodyBounded(stream: InputStream, maxBytes: Int): String {
+    stream.use { input ->
+      val out = ByteArrayOutputStream()
+      val buffer = ByteArray(8192)
+      var total = 0
+      while (true) {
+        val read = input.read(buffer)
+        if (read == -1) break
+        total += read
+        if (total > maxBytes) {
+          throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+        }
+        out.write(buffer, 0, read)
+      }
+      return out.toString(Charsets.UTF_8.name())
+    }
+  }
+
+  private fun requireExpectedAuthority(target: SavedConsole, value: String) {
+    val uri = try { URI(value) } catch (_: Exception) { throw FleetException(FleetErrorCode.CERT_UNVERIFIED) }
+    val port = if (uri.port == -1) 443 else uri.port
+    val normalizedHost = normalizeUriHost(uri.host)
+    if (uri.scheme != "https" || uri.rawUserInfo != null || uri.rawFragment != null ||
+      normalizedHost == null || !normalizedHost.equals(target.hostname, ignoreCase = true) || port != target.port) {
+      throw FleetException(FleetErrorCode.HOST_MISMATCH)
+    }
+    val renderedHost = if (target.hostname.contains(':')) "[${target.hostname}]" else target.hostname
+    val expectedOrigin = if (target.port == 443) "https://$renderedHost" else "https://$renderedHost:${target.port}"
+    if (target.origin != expectedOrigin) {
+      throw FleetException(FleetErrorCode.HOST_MISMATCH)
+    }
+  }
+
+  private fun normalizeUriHost(rawHost: String?): String? {
+    if (rawHost.isNullOrEmpty()) return null
+    val lower = rawHost.lowercase()
+    return if (lower.startsWith("[") && lower.endsWith("]")) {
+      lower.slice(1 until lower.lastIndex)
+    } else {
+      lower
+    }
+  }
+
+  private fun mapTlsFailure(failure: Exception): FleetException {
+    var current: Throwable? = failure
+    while (current != null) {
+      when (current.message) {
+        "certificate_pin_mismatch" -> return FleetException(FleetErrorCode.PIN_MISMATCH, cause = failure)
+        "certificate_hostname_mismatch",
+        "certificate_expired",
+        "certificate_not_yet_valid",
+        "certificate_not_leaf",
+        "missing_leaf_certificate",
+        "client_certificates_not_accepted",
+        "tls_1_2_or_higher_required" -> return FleetException(FleetErrorCode.CERT_UNVERIFIED, cause = failure)
+      }
+      current = current.cause
+    }
+    return FleetException(FleetErrorCode.UNREACHABLE, cause = failure)
+  }
+
+  private class StrictPinnedTrustManager(private val target: SavedConsole) : X509TrustManager {
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+      throw CertificateException("client_certificates_not_accepted")
+    }
+
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+      val leaf = chain?.firstOrNull() ?: throw CertificateException("missing_leaf_certificate")
+      CertificatePolicy.verifyLeaf(leaf, target)
+    }
+  }
+
+  private class StrictHostnameVerifier(private val target: SavedConsole) : HostnameVerifier {
+    override fun verify(hostname: String?, session: SSLSession?): Boolean {
+      if (hostname == null || session == null || !hostname.equals(target.hostname, ignoreCase = true)) return false
+      val leaf = session.peerCertificates.firstOrNull() as? X509Certificate ?: return false
+      return try {
+        CertificatePolicy.verifyLeaf(leaf, target)
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
+  }
+
+  private class Tls12PlusSocketFactory(
+    private val delegate: SSLSocketFactory,
+    private val hostname: String,
+  ) : SSLSocketFactory() {
+    override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+    override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+
+    override fun createSocket(): Socket = configure(delegate.createSocket())
+    override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+      configure(delegate.createSocket(s, host, port, autoClose))
+    override fun createSocket(host: String, port: Int): Socket = configure(delegate.createSocket(host, port))
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+      configure(delegate.createSocket(host, port, localHost, localPort))
+    override fun createSocket(host: InetAddress, port: Int): Socket = configure(delegate.createSocket(host, port))
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+      configure(delegate.createSocket(address, port, localAddress, localPort))
+
+    private fun configure(socket: Socket): Socket {
+      if (socket is SSLSocket) {
+        val allowed = socket.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
+        if (allowed.isEmpty()) {
+          try { socket.close() } catch (_: Exception) { }
+          throw SSLHandshakeException("tls_1_2_or_higher_required")
+        }
+        socket.enabledProtocols = allowed.toTypedArray()
+        val params = socket.sslParameters
+        if (!CertificatePolicy.isIpLiteral(hostname)) {
+          params.serverNames = listOf(SNIHostName(hostname))
+        }
+        socket.sslParameters = params
+      }
+      return socket
+    }
+  }
+
+  private data class HttpResult(
+    val code: Int,
+    val body: String?,
+    val cookies: Map<String, String>,
+    val retryAfterSeconds: Int?,
+  ) {
+    fun errorCode(): String? = try {
+      body?.let { JSONObject(it).optString("error").takeIf(String::isNotEmpty) }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  companion object {
+    private const val DEFAULT_TIMEOUT_MS = 10_000
+    internal const val MAX_RESPONSE_BODY_BYTES = 2 * 1024 * 1024
+
+    fun parseCommodoreListResponse(rawBody: String?): List<CommodoreItem> {
+      val root = try {
+        JSONObject(rawBody ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE))
+      } catch (e: FleetException) {
+        throw e
+      } catch (e: Exception) {
+        throw FleetException(FleetErrorCode.INVALID_RESPONSE, cause = e)
+      }
+
+      val array = root.optJSONArray("commodores") ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+      val orderArray = root.optJSONArray("order")
+      val orderIndex = mutableMapOf<String, Int>()
+      if (orderArray != null) {
+        for (i in 0 until orderArray.length()) {
+          val id = orderArray.optString(i).takeIf(String::isNotEmpty) ?: continue
+          if (id !in orderIndex) orderIndex[id] = i
+        }
+      }
+
+      val parsed = mutableListOf<Pair<Int, CommodoreItem>>()
+      for (i in 0 until array.length()) {
+        val obj = array.optJSONObject(i) ?: continue
+        val id = obj.optString("commodoreId").takeIf(String::isNotEmpty) ?: continue
+        val label = obj.optString("label").trim().takeIf(String::isNotEmpty)
+        val alias = obj.optString("alias").trim().takeIf(String::isNotEmpty)
+        val name = label ?: alias ?: id
+        val active = obj.optBoolean("active", false)
+        val phase = obj.optJSONObject("run")?.optString("phase").orEmpty()
+        val status = when (phase) {
+          "turn" -> CommodoreStatus.WORKING
+          "idle" -> CommodoreStatus.IDLE
+          "retrying" -> CommodoreStatus.RETRYING
+          "error" -> CommodoreStatus.ERROR
+          "off" -> CommodoreStatus.OFF
+          else -> CommodoreStatus.UNKNOWN
+        }
+        val preview = obj.optJSONObject("last")?.optString("text")?.trim()?.takeIf(String::isNotEmpty)
+        val theaters = obj.optJSONArray("theaters")?.length()
+        val item = CommodoreItem(
+          id = id,
+          name = name,
+          status = status,
+          active = active,
+          preview = preview,
+          theaterCount = theaters,
+        )
+        parsed.add(i to item)
+      }
+
+      return parsed
+        .sortedWith(compareBy<Pair<Int, CommodoreItem>> { (_, item) -> orderIndex[item.id] ?: Int.MAX_VALUE }.thenBy { it.first })
+        .map { it.second }
+    }
+  }
+}
