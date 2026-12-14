@@ -27,6 +27,8 @@ import { createComposerAttachments } from "../features/execution/client/composer
 import { GroupComposer } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { UnifiedMediaViewerHost } from "../core/client/src/chrome/media-viewer/unified-media-viewer.js";
 import { resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
+import { closeTopBackLayer } from "../core/client/src/chrome/mobile/mobile-back.js";
+import { hasActiveOverlayHistory } from "../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { ChatFileDialog } from "../features/execution/client/agent/chat-file-dialog.js";
 import { openResultViewer, resetEvidenceViewer } from "../features/objectives/client/evidence-viewer.js";
 import { SidebarEmblemMenu } from "../features/workspace/client/conversation/conversation-dock.js";
@@ -467,6 +469,45 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     act(() => { host.popupHost.querySelector<HTMLButtonElement>('[aria-label="Color"]')!.click(); });
     expect(host.popupHost.querySelector(".fc-composer-editor__menu")).not.toBeNull();
     act(() => { host.getController().dismissAllLayers(); });
+    expect(host.popupHost.querySelector(".media-viewer")).toBeNull();
+
+    // Mobile Back (hardware back layer + browser popstate) routes through the unsaved-edit guard and preserves history
+    host.render(
+      <>
+        <ComposerAttachmentTray store={attachments} t={composerT("en")} />
+        <UnifiedMediaViewerHost language="en" mobile />
+      </>,
+    );
+    const mobileThumb = host.mountNode.querySelector<HTMLButtonElement>(".fc-composer-attachment__open")!;
+    act(() => { mobileThumb.click(); });
+    expect(hasActiveOverlayHistory()).toBe(true);
+    await act(async () => {
+      host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-edit")!.click();
+      await Promise.resolve();
+    });
+    const mobileCanvas = host.popupHost.querySelector<HTMLCanvasElement>(".fc-composer-editor__canvas")!;
+    act(() => {
+      mobileCanvas.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 30, clientY: 30 }));
+    });
+    // Hardware Back while dirty opens unsaved confirm bar without unmounting viewer
+    act(() => { expect(closeTopBackLayer()).toBe(true); });
+    expect(host.popupHost.querySelector(".media-viewer-confirm")).not.toBeNull();
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
+    // Clicking Keep editing dismisses confirm and preserves edit mode
+    act(() => { host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-confirm button.is-primary")!.click(); });
+    expect(host.popupHost.querySelector(".media-viewer-confirm")).toBeNull();
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
+    // Browser back gesture (popstate) while dirty shows confirm bar AND re-registers overlay history
+    window.history.replaceState({}, "");
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(host.popupHost.querySelector(".media-viewer-confirm")).not.toBeNull();
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
+    expect(hasActiveOverlayHistory()).toBe(true);
+    // Discard exits edit mode, then next hardware Back closes the viewer
+    act(() => { host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-confirm button:not(.is-primary)")!.click(); });
+    expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).toBeNull();
+    expect(host.popupHost.querySelector(".media-viewer")).not.toBeNull();
+    act(() => { expect(closeTopBackLayer()).toBe(true); });
     expect(host.popupHost.querySelector(".media-viewer")).toBeNull();
     expect(document.activeElement).toBe(openThumb);
   });
