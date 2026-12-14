@@ -5,6 +5,32 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.349.0] - 2026-12-14
+
+### fleet-console
+
+#### Added
+- Commodore replies now link objectives added, planned, or started in that turn right at the top of the message, clearly distinguishing whether each objective was only added or actually started.
+
+#### Changed
+- Clicking outside objective details now collapses the open objective conversation drawer without blocking the clicked action or clearing your draft.
+- Redesigned the Usage limits panel into a calmer single-surface layout so usage percentages, reset timers, and early-exhaustion warnings read first without repetitive labels or distracting sign-out buttons.
+- Unified Computer Use and Browser Use live previews into a frameless top-right stack with a hover summary bar, drag-to-flip switching, and an expanded view that keeps the conversation and composer clear.
+- Open composer and chat image attachments in the unified media viewer, keeping annotation editing available only for unsent composer attachments.
+
+#### Removed
+- Remove the mission graph dock from Commander chat so conversations fill the full chat area, while keeping mission overview on not-started and archived objectives.
+
+### fleet-desktop
+
+#### Fixed
+- Keep the full-screen media viewer header clear of macOS window controls on the left and Windows caption buttons on the right so both remain clickable.
+
+### fleet-mobile
+
+#### Changed
+- Unified the mobile two-pane layout across tablets and unfolded foldables based on available screen space, keeping a consistent navigation rail, top console switcher, and fixed bottom tabs across Home, Chat, and More while preserving conversation drafts and scroll position when switching back to single-pane phone view.
+
 ## [1.348.0] - 2026-12-14
 
 ### fleet-console
