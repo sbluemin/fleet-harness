@@ -105,8 +105,10 @@ function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, s
   let host = log.parentElement!;
   while (host.parentElement && !host.contains(capsule)) host = host.parentElement;
   host.append(layer);
+  const createdAt = view.performance.now();
   let frame = 0;
   let start: number | null = null;
+  let missingStart: number | null = null;
   let lastWidth = "";
   let lastHeight = "";
   let lastPadLeft = "";
@@ -123,10 +125,21 @@ function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, s
     if (!target.isConnected) {
       const next = surface.current.findBubble(log, origin.entryId);
       if (!next) {
-        if (time === null || start === null || time - start < duration) frame = view.requestAnimationFrame(draw);
+        const withinWall = view.performance.now() - createdAt < duration;
+        let withinClock = withinWall;
+        if (time !== null) {
+          if (start !== null) {
+            withinClock = time - start < duration;
+          } else {
+            if (missingStart === null) missingStart = time;
+            withinClock = time - missingStart < duration && withinWall;
+          }
+        }
+        if (withinClock) frame = view.requestAnimationFrame(draw);
         else finish(false);
         return;
       }
+      missingStart = null;
       target.style.opacity = previousOpacity;
       target = next;
       previousOpacity = next.style.opacity;

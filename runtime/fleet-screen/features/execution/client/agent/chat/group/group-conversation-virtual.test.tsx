@@ -297,6 +297,69 @@ describe("GroupConversation mount-window integration contracts", () => {
     expect(log.scrollTop).toBeGreaterThanOrEqual(log.scrollHeight - log.clientHeight - 1);
   });
 
+  it("expires cleanly when a sent bubble target disconnects before the first rAF, and recovers when it reconnects in time", () => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value.replace(/([^\w-])/gu, "\\$1") });
+    const queued = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextFrameId++;
+      queued.set(id, cb);
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      queued.delete(id);
+    });
+    cleanups.push(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    const flushFrame = (time: number) => {
+      const batch = [...queued.entries()];
+      queued.clear();
+      for (const [, cb] of batch) cb(time);
+    };
+
+    const entries = Array.from({ length: 10 }, (_, i) => makeMessage(i));
+    let finishSend: ((entryId?: string) => void) | null = null;
+    const composer = <SentBubbleContext.Consumer>{(begin) => (
+      <button onClick={(event) => { finishSend = begin(event.currentTarget).finish; }}>Send</button>
+    )}</SentBubbleContext.Consumer>;
+    const props = { composer, language: "en" } as const;
+
+    // 1) 첫 rAF 전 target 소실 후 복귀하지 않으면 독립 만료 시각(470ms) 이후 무한 재시도 없이 종료한다.
+    const lost = makeMessage(10, { speaker: HUMAN });
+    const { host, log, render } = mountConversation({ snapshot: makeSnapshot(entries), ...props });
+    act(() => { host.querySelector<HTMLButtonElement>(".group-chat-dock button")!.click(); });
+    act(() => { finishSend?.(lost.id); });
+    render({ snapshot: makeSnapshot([...entries, lost]), ...props });
+    expect(host.querySelector("[data-sent-bubble]")).not.toBeNull();
+    // 첫 rAF 전 target 행 제거
+    render({ snapshot: makeSnapshot(entries), ...props });
+    act(() => { flushFrame(100); });
+    expect(queued.size).toBe(1);
+    act(() => { flushFrame(600); });
+    expect(queued.size).toBe(0);
+    expect(host.querySelector("[data-sent-bubble]")).toBeNull();
+
+    // 2) 첫 rAF 전 target이 잠시 끊겼다가 만료 전 새 노드로 복구되면 정상 착지까지 완료한다.
+    const recovered = makeMessage(11, { speaker: HUMAN });
+    act(() => { host.querySelector<HTMLButtonElement>(".group-chat-dock button")!.click(); });
+    act(() => { finishSend?.(recovered.id); });
+    render({ snapshot: makeSnapshot([...entries, recovered]), ...props });
+    expect(host.querySelector("[data-sent-bubble]")).not.toBeNull();
+    render({ snapshot: makeSnapshot(entries), ...props });
+    act(() => { flushFrame(1000); });
+    expect(queued.size).toBe(1);
+    render({ snapshot: makeSnapshot([...entries, recovered]), ...props });
+    act(() => { flushFrame(1100); });
+    expect(host.querySelector("[data-sent-bubble]")).not.toBeNull();
+    act(() => { flushFrame(1600); });
+    expect(queued.size).toBe(0);
+    expect(host.querySelector("[data-sent-bubble]")).toBeNull();
+    expect(log.querySelector(`[data-entry-id="${recovered.id}"]`)).not.toBeNull();
+  });
+
   it("preserves reading row anchor on dynamic height changes, older history prepend, and new message append while scrolled up", () => {
     const entries = Array.from({ length: 120 }, (_, i) => makeMessage(100 + i));
     const { log, harness, render } = mountConversation({ snapshot: makeSnapshot(entries), language: "en" });
