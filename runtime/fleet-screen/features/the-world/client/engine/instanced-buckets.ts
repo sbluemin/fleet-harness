@@ -38,6 +38,7 @@ export type UnitGeometryKey =
   | "cylinderTapered"
   | "cone"
   | "sphere"
+  | "sphereLow"
   | "treeBough"
   | "leafCrown"
   | "pineSkirt"
@@ -47,6 +48,7 @@ export type UnitGeometryKey =
   | "octahedron"
   | "planeXZ"
   | "torusXZ"
+  | "torusLow"
   | "gableWall";
 
 export type Vec3Tuple = readonly [number, number, number];
@@ -121,7 +123,7 @@ export interface InstancedBucketBuilder {
     position: Vec3Tuple,
     scale: Vec3Tuple,
     rotation?: Vec3Tuple,
-    options?: BucketInstanceOptions,
+    options?: BucketInstanceOptions & { readonly low?: boolean | undefined },
   ): void;
   addDodeca(
     material: Material,
@@ -149,7 +151,7 @@ export interface InstancedBucketBuilder {
     position: Vec3Tuple,
     scale: Vec3Tuple,
     rotation?: Vec3Tuple,
-    options?: BucketInstanceOptions,
+    options?: BucketInstanceOptions & { readonly low?: boolean | undefined },
   ): void;
   /** 박공지붕(좌/우 지붕면 + 용마루 + 선택적 삼각 박공벽/동바리)을 버킷에 일괄 추가한다. */
   addPitchedRoof(
@@ -279,11 +281,16 @@ export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeom
   torusXZ.rotateX(Math.PI * 0.5);
   torusXZ.computeBoundingSphere();
 
+  const torusLow = new TorusGeometry(0.5, 0.085, 6, 12);
+  torusLow.rotateX(Math.PI * 0.5);
+  torusLow.computeBoundingSphere();
+
   const box = new BoxGeometry(1, 1, 1);
   const cylinder = new CylinderGeometry(0.5, 0.5, 1, 10);
   const cylinderTapered = new CylinderGeometry(0.36, 0.5, 1, 10);
   const cone = new ConeGeometry(0.5, 1, 8);
   const sphere = new SphereGeometry(0.5, 10, 8);
+  const sphereLow = new SphereGeometry(0.5, 6, 4);
   // 유기적 부드러운 수관·덤불용 경량 스무스 지오메트리(64삼각형, 기존 Dodecahedron detail=1 144삼각형 대비 -55.6%)
   const dodecaSmooth = new SphereGeometry(0.5, 8, 5);
   const dsPos = dodecaSmooth.attributes["position"];
@@ -301,12 +308,13 @@ export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeom
   const dodecaFlat = new DodecahedronGeometry(0.5, 0);
   const octahedron = new OctahedronGeometry(0.5, 0);
 
-  for (const geo of [box, cylinder, cylinderTapered, cone, sphere, dodecaSmooth, dodecaFlat, octahedron]) {
+  for (const geo of [box, cylinder, cylinderTapered, cone, sphere, sphereLow, dodecaSmooth, dodecaFlat, octahedron]) {
     geo.computeBoundingSphere();
     markSharedGeometry(geo);
   }
   markSharedGeometry(planeXZ);
   markSharedGeometry(torusXZ);
+  markSharedGeometry(torusLow);
 
   unitGeometries = {
     box,
@@ -318,11 +326,13 @@ export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeom
     bushBloom: createBushBloom(),
     cone,
     sphere,
+    sphereLow,
     dodecaSmooth,
     dodecaFlat,
     octahedron,
     planeXZ,
     torusXZ,
+    torusLow,
     gableWall: createUnitGableWallGeometry(),
   };
   return unitGeometries;
@@ -485,7 +495,8 @@ export function createInstancedBucketBuilder(): InstancedBucketBuilder {
       addPrimitive("cone", material, position, scale, rotation, options);
     },
     addSphere(material, position, scale, rotation, options) {
-      addPrimitive("sphere", material, position, scale, rotation, options);
+      const geoKey: UnitGeometryKey = options?.low ? "sphereLow" : "sphere";
+      addPrimitive(geoKey, material, position, scale, rotation, options);
     },
     addDodeca(material, position, scale, rotation, options) {
       const geoKey: UnitGeometryKey = options?.flat ? "dodecaFlat" : "dodecaSmooth";
@@ -498,7 +509,8 @@ export function createInstancedBucketBuilder(): InstancedBucketBuilder {
       addPrimitive("planeXZ", material, position, scale, rotation, options);
     },
     addTorus(material, position, scale, rotation, options) {
-      addPrimitive("torusXZ", material, position, scale, rotation, options);
+      const geoKey: UnitGeometryKey = options?.low ? "torusLow" : "torusXZ";
+      addPrimitive(geoKey, material, position, scale, rotation, options);
     },
     addPitchedRoof(roofMaterial, gableWallMaterial, timberMaterial, opts) {
       const ox = opts.x ?? 0;

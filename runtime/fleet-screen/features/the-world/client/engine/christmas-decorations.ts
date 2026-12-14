@@ -455,7 +455,7 @@ export function createChristmasDecorations(
       phaseIndex: number,
     ): void {
       const mat = phaseIndex % 2 === 0 ? matBulbA : matBulbB;
-      b.addSphere(mat, pos, [radius, radius * 1.18, radius], undefined, { color: colorHex });
+      b.addSphere(mat, pos, [radius, radius * 1.18, radius], undefined, { color: colorHex, low: true });
       bulbCount += 1;
     }
 
@@ -518,14 +518,16 @@ export function createChristmasDecorations(
       scale: number,
       accentHex = 0xd9303e,
     ): void {
-      // 상록 링 (torusXZ를 X축 90도 회전해 수직 전면 부착)
+      // 상록 링 (torusLow를 X축 90도 회전해 수직 전면 부착)
       b.addTorus(matMatte, [x, y, z], [0.64 * scale, 0.92 * scale, 0.64 * scale], [Math.PI * 0.5, 0, 0], {
         color: 0x1f6239,
         receiveShadow: true,
+        low: true,
       });
       b.addTorus(matMatte, [x, y, z + 0.02 * scale], [0.54 * scale, 0.62 * scale, 0.54 * scale], [Math.PI * 0.5, 0, 0], {
         color: 0x2d7a49,
         receiveShadow: true,
+        low: true,
       });
       // 상단 리본 매듭 + 양쪽 꼬리
       b.addBox(matMatte, [x, y + 0.28 * scale, z + 0.09 * scale], [0.25 * scale, 0.12 * scale, 0.08 * scale], undefined, {
@@ -556,7 +558,7 @@ export function createChristmasDecorations(
           [bx, by, z + 0.085 * scale],
           [0.096 * scale, 0.096 * scale, 0.096 * scale],
           undefined,
-          { color: bi % 2 === 0 ? 0xf6c945 : 0xe53e3e },
+          { color: bi % 2 === 0 ? 0xf6c945 : 0xe53e3e, low: true },
         );
       }
       wreathCount += 1;
@@ -599,7 +601,7 @@ export function createChristmasDecorations(
         const bow = Math.min(width, depth) * 0.43;
         for (const side of [-1, 1]) {
           b.addSphere(matOrnament, [side * bow * 0.40, height + bow * 0.29, 0],
-            [bow, bow * 0.49, bow * 0.65], [0, 0.22, side * 0.51], { color: ribbon });
+            [bow, bow * 0.49, bow * 0.65], [0, 0.22, side * 0.51], { color: ribbon, low: true });
         }
       });
       giftCount += 1;
@@ -665,7 +667,11 @@ export function createChristmasDecorations(
           color: accentHex,
           receiveShadow: true,
         });
-        b.addTorus(matMatte, [0, 0.08, 0], [2.35, 0.24, 2.35], undefined, { color: 0xf4d26b, receiveShadow: true });
+        b.addTorus(matMatte, [0, 0.08, 0], [2.35, 0.24, 2.35], undefined, {
+          color: 0xf4d26b,
+          receiveShadow: true,
+          low: true,
+        });
 
         // 원목 기둥 (단일 cylinder 버킷 공유)
         b.addCylinder(matMatte, [0, 0.62, 0], [0.54, 1.24, 0.54], undefined, {
@@ -688,13 +694,13 @@ export function createChristmasDecorations(
             castShadow: true,
             receiveShadow: true,
           });
-          // 눈 쌓인 상단 캡 (각 단 윗면 하얀 눈 덮임)
+          // 눈 쌓인 상단 캡 (외곽 초록 원뿔 안쪽에 포함되어 그림자 기여 0 → castShadow 제거로 그림자 패스 축소 및 프러스텀 컬링 편입)
           b.addCone(
             matMatte,
             [0, tier.y + tier.h * 0.19, 0],
             [tier.r * 0.74, tier.h * 0.68, tier.r * 0.74],
             [0, ti * 0.42 + 0.12, 0],
-            { color: 0xecf7ff, castShadow: true, receiveShadow: true },
+            { color: 0xecf7ff, receiveShadow: true },
           );
 
           // 눈턱 밑을 따라 처지는 전구 띠와 그 아래 엇갈린 유리 방울. 팔각 단면의 평균 반경에 맞춘다.
@@ -713,7 +719,10 @@ export function createChristmasDecorations(
             const y = tier.y - tier.h * 0.4;
             const color = oi % 5 === 0 ? accentHex : ORNAMENT_PALETTE[(seed + ti + oi) % ORNAMENT_PALETTE.length]!;
             const os = (oi % 2 ? 0.22 : 0.25) - ti * 0.018;
-            b.addSphere(matOrnament, [Math.cos(ang) * r, y, Math.sin(ang) * r], [os, os, os], undefined, { color });
+            b.addSphere(matOrnament, [Math.cos(ang) * r, y, Math.sin(ang) * r], [os, os, os], undefined, {
+              color,
+              low: true,
+            });
           }
         }
 
@@ -781,16 +790,19 @@ export function createChristmasDecorations(
         });
 
         // 목도리 링 + 늘어진 끝자락
-        b.addTorus(matMatte, [0, 1.15, 0], [0.48, 0.82, 0.48], undefined, { color: scarfHex, receiveShadow: true });
+        b.addTorus(matMatte, [0, 1.15, 0], [0.48, 0.82, 0.48], undefined, {
+          color: scarfHex,
+          receiveShadow: true,
+          low: true,
+        });
         b.addBox(matMatte, [0.16, 0.98, 0.24], [0.11, 0.30, 0.06], [0.12, 0, -0.18], {
           color: scarfHex,
           receiveShadow: true,
         });
 
-        // 당근 코 (+Z 정면)
+        // 당근 코 (+Z 정면, 0.09m 서브텍셀로 그림자 투사 생략)
         b.addCone(matMatte, [0, 1.36, 0.29], [0.09, 0.26, 0.09], [Math.PI * 0.5, 0, 0], {
           color: 0xf07524,
-          castShadow: true,
           receiveShadow: true,
         });
 
@@ -799,12 +811,14 @@ export function createChristmasDecorations(
           b.addSphere(matMatte, [ex, 1.43, 0.19], [0.055, 0.055, 0.055], undefined, {
             color: 0x1e242b,
             receiveShadow: true,
+            low: true,
           });
         }
         for (const by of [0.80, 0.94, 1.06]) {
           b.addSphere(matMatte, [0, by, 0.30], [0.055, 0.055, 0.055], undefined, {
             color: 0x1e242b,
             receiveShadow: true,
+            low: true,
           });
         }
 
@@ -836,15 +850,16 @@ export function createChristmasDecorations(
           b.addTorus(matMatte, [0, 1.54, 0], [0.42, 0.65, 0.42], [0.08, 0, -0.06], {
             color: 0xf8fafc,
             receiveShadow: true,
+            low: true,
           });
           b.addCone(matMatte, [-0.03, 1.70, -0.02], [0.40, 0.36, 0.40], [-0.14, 0, 0.14], {
             color: scarfHex,
-            castShadow: true,
             receiveShadow: true,
           });
           b.addSphere(matMatte, [-0.07, 1.88, -0.06], [0.12, 0.12, 0.12], undefined, {
             color: 0xffffff,
             receiveShadow: true,
+            low: true,
           });
         }
       });
@@ -876,7 +891,11 @@ export function createChristmasDecorations(
         }
         // 램프 팔 아래 작은 가랜드 + 빨간 리본 칼라
         if (includeCollar) {
-          b.addTorus(matMatte, [0, 2.34, 0], [0.24, 0.42, 0.24], undefined, { color: 0x1f6239, receiveShadow: true });
+          b.addTorus(matMatte, [0, 2.34, 0], [0.24, 0.42, 0.24], undefined, {
+            color: 0x1f6239,
+            receiveShadow: true,
+            low: true,
+          });
           b.addBox(matMatte, [0, 2.30, 0.14], [0.16, 0.10, 0.08], undefined, { color: 0xd93848, receiveShadow: true });
           addBulb([0, 2.32, 0.24], 0.085, 0xffdf7a, seed + 1);
           addBulb([0, 2.24, 0.36], 0.085, 0xff6b6b, seed + 2);
@@ -1278,8 +1297,14 @@ export function createChristmasDecorations(
       }
       mesh.count = writeIdx;
       mesh.visible = true;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, writeIdx * 16);
       mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      if (mesh.instanceColor) {
+        mesh.instanceColor.clearUpdateRanges();
+        mesh.instanceColor.addUpdateRange(0, writeIdx * 3);
+        mesh.instanceColor.needsUpdate = true;
+      }
     }
   }
 

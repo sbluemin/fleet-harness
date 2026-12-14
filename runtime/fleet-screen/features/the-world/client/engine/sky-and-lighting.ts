@@ -460,8 +460,8 @@ export interface SkyAndLightingRig {
   getNightFactor(): number;
   /** 밤하늘 GLSL3 오로라 커튼 표시 여부를 전환한다 (기본 true, 주간 Draw Call 0). */
   setAuroraEnabled(enabled: boolean): void;
-  /** 그림자 카메라·야간 가로등 풀 중심을 플레이어/주시점으로 텍셀 스냅 추적한다. */
-  updateShadowFocus(x: number, z: number): void;
+  /** 그림자 카메라·야간 가로등 풀 중심을 플레이어/주시점으로 텍셀 스냅 추적하고, 스냅 좌표가 바뀌었는지 반환한다. */
+  updateShadowFocus(x: number, z: number): boolean;
   /** 셰이더/텍스처 선예열용 날씨 캔버스 텍스처 목록. */
   getPrewarmTextures(): readonly Texture[];
   /** 날씨 파티클 모드(`clear` / `sakura` / `rain` / `snow`) 전환. `clear` 시 draw call 0. */
@@ -530,7 +530,7 @@ const WEATHER_HEIGHT_SPAN = 28;
 const SHADOW_BOUNDS = 104;
 const SHADOW_MAP_SIZE = 1536;
 const SHADOW_TEXEL_WORLD = (SHADOW_BOUNDS * 2) / SHADOW_MAP_SIZE;
-const SHADOW_SNAP_STEP = SHADOW_TEXEL_WORLD * 4;
+export const SHADOW_SNAP_STEP = SHADOW_TEXEL_WORLD * 4;
 
 export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const group = new Group();
@@ -939,7 +939,6 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     polygonOffsetUnits: -1,
   });
   const campfireHaloInst = new InstancedMesh(warmHaloGeo, campfireHaloMat, MAX_CAMPFIRE_GROUND_HALOS);
-  campfireHaloInst.instanceMatrix.setUsage(DynamicDrawUsage);
   const campfireHaloBounds = new Sphere(
     new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, 0.4, WORLD_CAMPFIRE_BENCH_POS.faceZ),
     4.5,
@@ -963,7 +962,6 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     polygonOffsetUnits: -1,
   });
   const lampHaloInst = new InstancedMesh(warmHaloGeo, lampHaloMat, MAX_LAMP_GROUND_HALOS);
-  lampHaloInst.instanceMatrix.setUsage(DynamicDrawUsage);
   const lampHaloBounds = new Sphere(new Vector3(0, 0.4, 0), 1.0);
   lampHaloInst.boundingSphere = lampHaloBounds;
   lampHaloInst.frustumCulled = true;
@@ -1091,7 +1089,6 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const wPos = new Vector3();
   const wEuler = new Euler();
   const wQuat = new Quaternion();
-  const wSpinQuat = new Quaternion();
   const wScale = new Vector3();
   const wColor = new Color();
   // 초기 compileAsync 시점부터 USE_INSTANCING_COLOR 매크로가 포함되도록 instanceColor 버퍼를 선할당한다.
@@ -1187,11 +1184,48 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let shadowFocusX = 0;
   let shadowFocusZ = 0;
   let allLampAnchors: readonly Vector3[] = [];
-  let lampGroundAnchors: readonly Vector3[] = [];
   const defaultCampfireAnchor = new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, 0.36, WORLD_CAMPFIRE_BENCH_POS.faceZ);
-  let campfireGroundAnchors: readonly Vector3[] = [defaultCampfireAnchor];
+  let campfireGroundAnchorCount = 0;
+  let lampGroundAnchorCount = 0;
   let windowGroundAnchorCount = 0;
   const windowHaloUpAxis = new Vector3(0, 1, 0);
+
+  function uploadStaticWarmHalos(
+    lampGround: readonly Vector3[],
+    campfireGround: readonly Vector3[],
+  ): void {
+    const campfires = campfireGround.length > 0 ? campfireGround : [defaultCampfireAnchor];
+    campfireGroundAnchorCount = Math.min(campfires.length, MAX_CAMPFIRE_GROUND_HALOS);
+    updateAnchorBoundingSphere(campfires, MAX_CAMPFIRE_GROUND_HALOS, 4.2, campfireHaloBounds);
+    wQuat.identity();
+    for (let i = 0; i < campfireGroundAnchorCount; i += 1) {
+      const ca = campfires[i]!;
+      const diam = i === 0 ? 6.2 : 4.4;
+      wPos.set(ca.x, ca.y + 0.072, ca.z);
+      wScale.set(diam, 1, diam);
+      wMat4.compose(wPos, wQuat, wScale);
+      campfireHaloInst.setMatrixAt(i, wMat4);
+    }
+    campfireHaloInst.count = campfireGroundAnchorCount;
+    if (campfireGroundAnchorCount > 0) {
+      campfireHaloInst.instanceMatrix.needsUpdate = true;
+    }
+
+    lampGroundAnchorCount = Math.min(lampGround.length, MAX_LAMP_GROUND_HALOS);
+    updateAnchorBoundingSphere(lampGround, MAX_LAMP_GROUND_HALOS, 3.6, lampHaloBounds);
+    for (let i = 0; i < lampGroundAnchorCount; i += 1) {
+      const la = lampGround[i]!;
+      wPos.set(la.x, la.y + 0.068, la.z);
+      wScale.set(5.4, 1, 5.4);
+      wMat4.compose(wPos, wQuat, wScale);
+      lampHaloInst.setMatrixAt(i, wMat4);
+    }
+    lampHaloInst.count = lampGroundAnchorCount;
+    if (lampGroundAnchorCount > 0) {
+      lampHaloInst.instanceMatrix.needsUpdate = true;
+    }
+  }
+  uploadStaticWarmHalos([], []);
 
   function updateAnchorBoundingSphere(
     anchors: readonly { readonly x: number; readonly y: number; readonly z: number }[],
@@ -1336,18 +1370,19 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       auroraEnabled = enabled;
     },
     updateShadowFocus(x, z) {
-      shadowFocusX = Math.round(x / SHADOW_SNAP_STEP) * SHADOW_SNAP_STEP;
-      shadowFocusZ = Math.round(z / SHADOW_SNAP_STEP) * SHADOW_SNAP_STEP;
+      const nextX = Math.round(x / SHADOW_SNAP_STEP) * SHADOW_SNAP_STEP;
+      const nextZ = Math.round(z / SHADOW_SNAP_STEP) * SHADOW_SNAP_STEP;
+      if (nextX === shadowFocusX && nextZ === shadowFocusZ) return false;
+      shadowFocusX = nextX;
+      shadowFocusZ = nextZ;
+      return true;
     },
     setStreetlampAnchors(anchors) {
       allLampAnchors = anchors;
       lampsDirty = true;
     },
     setWarmGlowAnchors(lampGround, campfireGround, windowGround = []) {
-      lampGroundAnchors = lampGround;
-      campfireGroundAnchors = campfireGround.length > 0 ? campfireGround : [defaultCampfireAnchor];
-      updateAnchorBoundingSphere(lampGroundAnchors, MAX_LAMP_GROUND_HALOS, 3.6, lampHaloBounds);
-      updateAnchorBoundingSphere(campfireGroundAnchors, MAX_CAMPFIRE_GROUND_HALOS, 4.2, campfireHaloBounds);
+      uploadStaticWarmHalos(lampGround, campfireGround);
 
       windowGroundAnchorCount = Math.min(windowGround.length, MAX_WINDOW_GROUND_HALOS);
       updateAnchorBoundingSphere(windowGround, MAX_WINDOW_GROUND_HALOS, 3.2, windowHaloBounds);
@@ -1505,44 +1540,26 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         }
       }
 
-      // 노을·밤 모닥불 & 가로등 아래 따뜻한 호박빛 지면 후광 + 미세 일렁임 (맑은 낮 비노출)
+      // 노을·밤 모닥불 & 가로등 아래 따뜻한 호박빛 지면 후광 (정적 매트릭스 1회 업로드 + 부드러운 opacity 맥동)
       const showWarmHalos = lampStrength > 0.03;
-      const campfireHaloCount = showWarmHalos ? Math.min(campfireGroundAnchors.length, MAX_CAMPFIRE_GROUND_HALOS) : 0;
+      const campfireHaloCount = showWarmHalos ? campfireGroundAnchorCount : 0;
       campfireHaloInst.visible = campfireHaloCount > 0;
       campfireHaloInst.count = campfireHaloCount;
       if (campfireHaloCount > 0) {
-        wQuat.identity();
-        for (let i = 0; i < campfireHaloCount; i += 1) {
-          const ca = campfireGroundAnchors[i]!;
-          const phase = ca.x * 0.43 + ca.z * 0.37;
-          const pulse = 1.0 + Math.sin(elapsed * 6.8 + phase) * 0.055 + Math.cos(elapsed * 10.9 + phase) * 0.028;
-          const diam = (i === 0 ? 6.2 : 4.4) * pulse;
-          wPos.set(ca.x, ca.y + 0.072, ca.z);
-          wScale.set(diam, 1, diam);
-          wMat4.compose(wPos, wQuat, wScale);
-          campfireHaloInst.setMatrixAt(i, wMat4);
-        }
-        campfireHaloMat.opacity = Math.min(0.62, lampStrength * (0.60 + Math.sin(elapsed * 7.4) * 0.032));
-        campfireHaloInst.instanceMatrix.needsUpdate = true;
+        campfireHaloMat.opacity = Math.min(
+          0.62,
+          lampStrength * (0.60 + Math.sin(elapsed * 7.4) * 0.032 + Math.cos(elapsed * 10.9) * 0.016),
+        );
       }
 
-      const lampHaloCount = showWarmHalos ? Math.min(lampGroundAnchors.length, MAX_LAMP_GROUND_HALOS) : 0;
+      const lampHaloCount = showWarmHalos ? lampGroundAnchorCount : 0;
       lampHaloInst.visible = lampHaloCount > 0;
       lampHaloInst.count = lampHaloCount;
       if (lampHaloCount > 0) {
-        wQuat.identity();
-        for (let i = 0; i < lampHaloCount; i += 1) {
-          const la = lampGroundAnchors[i]!;
-          const phase = la.x * 0.31 + la.z * 0.29;
-          const pulse = 1.0 + Math.sin(elapsed * 3.8 + phase) * 0.038 + Math.cos(elapsed * 6.2 + phase) * 0.020;
-          const diam = 5.4 * pulse;
-          wPos.set(la.x, la.y + 0.068, la.z);
-          wScale.set(diam, 1, diam);
-          wMat4.compose(wPos, wQuat, wScale);
-          lampHaloInst.setMatrixAt(i, wMat4);
-        }
-        lampHaloMat.opacity = Math.min(0.52, lampStrength * (0.50 + Math.sin(elapsed * 4.2) * 0.022));
-        lampHaloInst.instanceMatrix.needsUpdate = true;
+        lampHaloMat.opacity = Math.min(
+          0.52,
+          lampStrength * (0.50 + Math.sin(elapsed * 4.2) * 0.022 + Math.cos(elapsed * 6.2) * 0.012),
+        );
       }
 
       // 야간 길드 회관·마을 주택 창빛 바닥 온기 글로우 (nightFactor 연동 저알파 · 낮 완전 비노출)
@@ -1631,88 +1648,147 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         weatherBounds.center.set(cx, cy, cz);
         weatherBounds.radius = Math.hypot(wrapSpan * 0.5, heightSpan * 0.5, wrapSpan * 0.5) + 2.5;
 
-        if (currentWeather === "rain") {
-          rainView.set(0, 0, 1);
-          if (cameraQuat) rainView.applyQuaternion(cameraQuat);
-          for (const layer of rainLayers) {
-            rainRight.crossVectors(layer.up, rainView);
-            if (rainRight.lengthSq() < 0.0001) rainRight.crossVectors(layer.up, wZAxis);
-            rainRight.normalize();
-            rainFront.crossVectors(rainRight, layer.up);
-            layer.rotation.setFromRotationMatrix(wMat4.makeBasis(rainRight, layer.up, rainFront));
-          }
-        }
+        if (currentWeather === "snow" && cameraQuat) {
+          // 카메라 직교 기저를 루프 밖에서 1회 계산하고 760개 눈송이 행렬을 instanceMatrix 배열에 직접 기록
+          wMat4.makeRotationFromQuaternion(cameraQuat);
+          const ce = wMat4.elements;
+          const rx = ce[0]!;
+          const ry = ce[1]!;
+          const rz = ce[2]!;
+          const ux = ce[4]!;
+          const uy = ce[5]!;
+          const uz = ce[6]!;
+          const fx = ce[8]!;
+          const fy = ce[9]!;
+          const fz = ce[10]!;
+          const arr = weatherInstanced.instanceMatrix.array as Float32Array;
+          const invWrapSpan = 1 / wrapSpan;
+          const invHeightSpan = 1 / heightSpan;
 
-        for (let i = 0; i < MAX_WEATHER_PARTICLES; i += 1) {
-          const s = weatherSeeds[i]!;
-          let wx: number;
-          let wy: number;
-          let wz: number;
-          if (currentWeather === "rain") {
-            const layer = rainLayers[s.layer]!;
-            const fall = elapsed * layer.speed * s.speed;
-            const worldY = s.oy - fall;
-            wy = worldY - Math.round((worldY - cy) / heightSpan) * heightSpan;
-            const worldX = s.ox * 0.65 + elapsed * rainWindX * s.speed;
-            const worldZ = s.oz * 0.65 + elapsed * rainWindZ * s.speed;
-            wx = worldX - Math.round((worldX - cx) / wrapSpan) * wrapSpan;
-            wz = worldZ - Math.round((worldZ - cz) / wrapSpan) * wrapSpan;
-            wQuat.copy(layer.rotation);
-            const dropW = s.layer === 0 ? 0.026 : s.layer === 1 ? 0.038 : 0.052;
-            const dropH = s.layer === 0 ? 0.58 : s.layer === 1 ? 0.87 : 1.18;
-            wScale.set(dropW * s.size, dropH * s.size, 1);
-          } else if (currentWeather === "sakura") {
-            const fall = elapsed * 1.15 * s.speed;
-            const worldY = s.oy - fall;
-            wy = worldY - Math.round((worldY - cy) / heightSpan) * heightSpan;
-            const worldX = s.ox + elapsed * 1.05 * s.speed + Math.sin(elapsed * 1.45 + s.phase) * s.sway;
-            const worldZ = s.oz + elapsed * 0.48 * s.speed + Math.cos(elapsed * 1.18 + s.phase) * s.sway;
-            wx = worldX - Math.round((worldX - cx) / wrapSpan) * wrapSpan;
-            wz = worldZ - Math.round((worldZ - cz) / wrapSpan) * wrapSpan;
-            wEuler.set(
-              Math.sin(elapsed * 1.7 * s.speed + s.phase) * 0.85 + 0.65,
-              elapsed * 1.15 * s.spinSpeed + s.phase,
-              Math.cos(elapsed * 2.0 + s.phase) * 0.72,
-            );
-            wQuat.setFromEuler(wEuler);
-            const petalSc = 0.27 * s.size;
-            wScale.set(petalSc, petalSc * 1.08, petalSc);
-          } else {
-            // snow — 크기 편차가 자연스러운 잔잔한 결정 눈송이 빌보드
+          for (let i = 0; i < MAX_WEATHER_PARTICLES; i += 1) {
+            const s = weatherSeeds[i]!;
             const snowFall = s.layer === 0 ? 1.28 : s.layer === 1 ? 1.56 : 1.78;
             const fall = elapsed * snowFall * s.speed;
             const worldY = s.oy - fall;
-            wy = worldY - Math.round((worldY - cy) / heightSpan) * heightSpan;
+            const wy = worldY - Math.round((worldY - cy) * invHeightSpan) * heightSpan;
             const worldX = s.ox + elapsed * 0.34 * s.speed + Math.sin(elapsed * 0.82 + s.phase) * (s.sway * 1.15);
             const worldZ = s.oz + elapsed * 0.16 * s.speed + Math.cos(elapsed * 0.72 + s.phase * 1.3) * (s.sway * 1.15);
-            wx = worldX - Math.round((worldX - cx) / wrapSpan) * wrapSpan;
-            wz = worldZ - Math.round((worldZ - cz) / wrapSpan) * wrapSpan;
-            if (cameraQuat) {
-              wSpinQuat.setFromAxisAngle(wZAxis, elapsed * s.spinSpeed + s.phase);
-              wQuat.copy(cameraQuat).multiply(wSpinQuat);
+            const wx = worldX - Math.round((worldX - cx) * invWrapSpan) * wrapSpan;
+            const wz = worldZ - Math.round((worldZ - cz) * invWrapSpan) * wrapSpan;
+
+            const baseFlake = s.layer === 0 ? 0.100 : s.layer === 1 ? 0.148 : 0.195;
+            let flakeSc = baseFlake * s.size;
+            let sz = 1;
+            const dCamX = wx - camX;
+            const dCamY = wy - camY;
+            const dCamZ = wz - camZ;
+            const camDistSq = dCamX * dCamX + dCamY * dCamY + dCamZ * dCamZ;
+            if (camDistSq < 11.56) {
+              const nearFade = smoothstep01((Math.sqrt(camDistSq) - 1.8) / 1.6);
+              flakeSc *= nearFade;
+              sz = nearFade;
+            }
+
+            const spin = elapsed * s.spinSpeed + s.phase;
+            const c = Math.cos(spin) * flakeSc;
+            const sn = Math.sin(spin) * flakeSc;
+            const o = i * 16;
+            arr[o] = c * rx + sn * ux;
+            arr[o + 1] = c * ry + sn * uy;
+            arr[o + 2] = c * rz + sn * uz;
+            arr[o + 3] = 0;
+            arr[o + 4] = -sn * rx + c * ux;
+            arr[o + 5] = -sn * ry + c * uy;
+            arr[o + 6] = -sn * rz + c * uz;
+            arr[o + 7] = 0;
+            arr[o + 8] = fx * sz;
+            arr[o + 9] = fy * sz;
+            arr[o + 10] = fz * sz;
+            arr[o + 11] = 0;
+            arr[o + 12] = wx;
+            arr[o + 13] = wy;
+            arr[o + 14] = wz;
+            arr[o + 15] = 1;
+          }
+        } else {
+          if (currentWeather === "rain") {
+            rainView.set(0, 0, 1);
+            if (cameraQuat) rainView.applyQuaternion(cameraQuat);
+            for (const layer of rainLayers) {
+              rainRight.crossVectors(layer.up, rainView);
+              if (rainRight.lengthSq() < 0.0001) rainRight.crossVectors(layer.up, wZAxis);
+              rainRight.normalize();
+              rainFront.crossVectors(rainRight, layer.up);
+              layer.rotation.setFromRotationMatrix(wMat4.makeBasis(rainRight, layer.up, rainFront));
+            }
+          }
+
+          for (let i = 0; i < MAX_WEATHER_PARTICLES; i += 1) {
+            const s = weatherSeeds[i]!;
+            let wx: number;
+            let wy: number;
+            let wz: number;
+            if (currentWeather === "rain") {
+              const layer = rainLayers[s.layer]!;
+              const fall = elapsed * layer.speed * s.speed;
+              const worldY = s.oy - fall;
+              wy = worldY - Math.round((worldY - cy) / heightSpan) * heightSpan;
+              const worldX = s.ox * 0.65 + elapsed * rainWindX * s.speed;
+              const worldZ = s.oz * 0.65 + elapsed * rainWindZ * s.speed;
+              wx = worldX - Math.round((worldX - cx) / wrapSpan) * wrapSpan;
+              wz = worldZ - Math.round((worldZ - cz) / wrapSpan) * wrapSpan;
+              wQuat.copy(layer.rotation);
+              const dropW = s.layer === 0 ? 0.026 : s.layer === 1 ? 0.038 : 0.052;
+              const dropH = s.layer === 0 ? 0.58 : s.layer === 1 ? 0.87 : 1.18;
+              wScale.set(dropW * s.size, dropH * s.size, 1);
+            } else if (currentWeather === "sakura") {
+              const fall = elapsed * 1.15 * s.speed;
+              const worldY = s.oy - fall;
+              wy = worldY - Math.round((worldY - cy) / heightSpan) * heightSpan;
+              const worldX = s.ox + elapsed * 1.05 * s.speed + Math.sin(elapsed * 1.45 + s.phase) * s.sway;
+              const worldZ = s.oz + elapsed * 0.48 * s.speed + Math.cos(elapsed * 1.18 + s.phase) * s.sway;
+              wx = worldX - Math.round((worldX - cx) / wrapSpan) * wrapSpan;
+              wz = worldZ - Math.round((worldZ - cz) / wrapSpan) * wrapSpan;
+              wEuler.set(
+                Math.sin(elapsed * 1.7 * s.speed + s.phase) * 0.85 + 0.65,
+                elapsed * 1.15 * s.spinSpeed + s.phase,
+                Math.cos(elapsed * 2.0 + s.phase) * 0.72,
+              );
+              wQuat.setFromEuler(wEuler);
+              const petalSc = 0.27 * s.size;
+              wScale.set(petalSc, petalSc * 1.08, petalSc);
             } else {
+              // snow fallback (cameraQuat 미전달 시)
+              const snowFall = s.layer === 0 ? 1.28 : s.layer === 1 ? 1.56 : 1.78;
+              const fall = elapsed * snowFall * s.speed;
+              const worldY = s.oy - fall;
+              wy = worldY - Math.round((worldY - cy) / heightSpan) * heightSpan;
+              const worldX = s.ox + elapsed * 0.34 * s.speed + Math.sin(elapsed * 0.82 + s.phase) * (s.sway * 1.15);
+              const worldZ = s.oz + elapsed * 0.16 * s.speed + Math.cos(elapsed * 0.72 + s.phase * 1.3) * (s.sway * 1.15);
+              wx = worldX - Math.round((worldX - cx) / wrapSpan) * wrapSpan;
+              wz = worldZ - Math.round((worldZ - cz) / wrapSpan) * wrapSpan;
               wEuler.set(0, elapsed * 0.6 + s.phase, elapsed * s.spinSpeed);
               wQuat.setFromEuler(wEuler);
+              const baseFlake = s.layer === 0 ? 0.100 : s.layer === 1 ? 0.148 : 0.195;
+              const flakeSc = baseFlake * s.size;
+              wScale.set(flakeSc, flakeSc, 1);
             }
-            const baseFlake = s.layer === 0 ? 0.100 : s.layer === 1 ? 0.148 : 0.195;
-            const flakeSc = baseFlake * s.size;
-            wScale.set(flakeSc, flakeSc, 1);
+            // 카메라 렌즈 직전을 스치는 입자는 부드럽게 축소·페이드해 시야 가림 방지 (비는 더 넓은 근거리 보호 구간 적용)
+            const dCamX = wx - camX;
+            const dCamY = wy - camY;
+            const dCamZ = wz - camZ;
+            const camDistSq = dCamX * dCamX + dCamY * dCamY + dCamZ * dCamZ;
+            const nearCutSq = currentWeather === "rain" ? 21.16 : 11.56;
+            if (camDistSq < nearCutSq) {
+              const nearMin = currentWeather === "rain" ? 2.2 : 1.8;
+              const nearRange = currentWeather === "rain" ? 2.4 : 1.6;
+              const nearFade = smoothstep01((Math.sqrt(camDistSq) - nearMin) / nearRange);
+              wScale.multiplyScalar(nearFade);
+            }
+            wPos.set(wx, wy, wz);
+            wMat4.compose(wPos, wQuat, wScale);
+            weatherInstanced.setMatrixAt(i, wMat4);
           }
-          // 카메라 렌즈 직전을 스치는 입자는 부드럽게 축소·페이드해 시야 가림 방지 (비는 더 넓은 근거리 보호 구간 적용)
-          const dCamX = wx - camX;
-          const dCamY = wy - camY;
-          const dCamZ = wz - camZ;
-          const camDistSq = dCamX * dCamX + dCamY * dCamY + dCamZ * dCamZ;
-          const nearCutSq = currentWeather === "rain" ? 21.16 : 11.56;
-          if (camDistSq < nearCutSq) {
-            const nearMin = currentWeather === "rain" ? 2.2 : 1.8;
-            const nearRange = currentWeather === "rain" ? 2.4 : 1.6;
-            const nearFade = smoothstep01((Math.sqrt(camDistSq) - nearMin) / nearRange);
-            wScale.multiplyScalar(nearFade);
-          }
-          wPos.set(wx, wy, wz);
-          wMat4.compose(wPos, wQuat, wScale);
-          weatherInstanced.setMatrixAt(i, wMat4);
         }
         weatherInstanced.instanceMatrix.needsUpdate = true;
 
@@ -1818,8 +1894,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         pl.dispose();
       }
       allLampAnchors = [];
-      lampGroundAnchors = [];
-      campfireGroundAnchors = [];
+      campfireGroundAnchorCount = 0;
+      lampGroundAnchorCount = 0;
+      windowGroundAnchorCount = 0;
       if (scene.fog === fog) {
         scene.fog = null;
       }

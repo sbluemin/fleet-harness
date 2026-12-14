@@ -124,7 +124,7 @@ import {
   type CinemaCameraTarget,
   type LandingTargetOptions,
 } from "./player-controller.js";
-import { createSkyAndLighting } from "./sky-and-lighting.js";
+import { createSkyAndLighting, SHADOW_SNAP_STEP } from "./sky-and-lighting.js";
 import {
   clearWorldPerfStats,
   createVillageAuraController,
@@ -1116,9 +1116,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let lastActorLodProxyCount = 0;
 
   let shadowFrameCounter = 0;
-  let shadowBurstFrames = 4; // 초기 마운트 직후 4프레임만 즉시 갱신하고 이후 4~20Hz 적응형 스로틀로 전환
-  let prevShadowCamX = 0;
-  let prevShadowCamZ = 0;
+  let shadowBurstFrames = 4; // 초기 마운트 직후 4프레임만 즉시 갱신하고 이후 경과 시간 기반 적응형 스로틀로 전환
+  let lastShadowUpdateElapsed = -Infinity;
+  let prevShadowFocusX = 0;
+  let prevShadowFocusZ = 0;
+  const SHADOW_FOCUS_JUMP_DIST = SHADOW_SNAP_STEP * 4;
   const markShadowDirty = (burst = 2) => {
     renderer.shadowMap.needsUpdate = true;
     shadowBurstFrames = Math.max(shadowBurstFrames, burst);
@@ -3191,7 +3193,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
 
     // 56m 확장 심시티 마을 전역에서 그림자가 끊기지 않도록 카메라 주시점으로 텍셀 스냅 추적한다.
-    skyLighting.updateShadowFocus(playerCtrl.cameraTarget.x, playerCtrl.cameraTarget.z);
+    const shadowFocusTargetX = playerCtrl.cameraTarget.x;
+    const shadowFocusTargetZ = playerCtrl.cameraTarget.z;
+    const shadowFocusChanged = skyLighting.updateShadowFocus(shadowFocusTargetX, shadowFocusTargetZ);
+    const shadowFocusJump =
+      Math.hypot(shadowFocusTargetX - prevShadowFocusX, shadowFocusTargetZ - prevShadowFocusZ)
+      >= SHADOW_FOCUS_JUMP_DIST;
     skyLighting.update(dt, elapsed, currentTimeMode, playerPosVec, commanderPositions, camera.quaternion, camera.position);
     if (Math.abs(skyLighting.nightFactor - lastBgmNight) > 0.05 || currentWeather !== lastBgmWeather) {
       lastBgmNight = skyLighting.nightFactor;
@@ -4443,24 +4450,23 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       rg.deltaY = 0;
     }
 
-    // 지능형 그림자 맵 갱신 스로틀링:
-    // 초기 GLB 로드/스냅샷 변경 시 즉시 갱신, 이동·비행·드래그 중 20Hz(3프레임당 1회), 정지 상태 4Hz(15프레임당 1회)로
-    // 그림자 패스 GPU 부하를 대폭 절감한다 (캐릭터 발밑 AO 접촉 그림자는 60Hz 유지).
+    // 지능형 그림자 맵 시간 기반 스로틀링:
+    // 초기 로드·스냅샷·날씨/품질 전환 또는 워프 등 큰 포커스 점프 시 즉시 갱신,
+    // 포커스 변경·이동·비행·하강 중 10Hz(0.10s), 정지·포커스 불변 단순 카메라 궤도 회전 시 4Hz(0.25s)로
+    // 고주사율(120Hz) 환경의 그림자 패스 스톰을 방지한다 (캐릭터 발밑 AO 접촉 그림자는 매 프레임 유지).
     shadowFrameCounter += 1;
-    const camMovedForShadow = Math.hypot(camera.position.x - prevShadowCamX, camera.position.z - prevShadowCamZ) > 0.14;
-    const shadowCadence =
-      shadowBurstFrames > 0
-        ? 1
-        : p.flying
-          ? 4
-          : p.walking || p.diving || dragging || camMovedForShadow
-            ? 3
-            : 15;
+    const shadowElapsed = elapsed - lastShadowUpdateElapsed;
+    const shadowInterval =
+      shadowFocusChanged || p.walking || p.flying || p.diving
+        ? 0.10
+        : 0.25;
+    const forceShadow = shadowBurstFrames > 0 || shadowFocusJump;
     if (shadowBurstFrames > 0) shadowBurstFrames -= 1;
-    if (shadowFrameCounter % shadowCadence === 0) {
+    if (forceShadow || shadowElapsed >= shadowInterval || shadowElapsed < 0) {
       renderer.shadowMap.needsUpdate = true;
-      prevShadowCamX = camera.position.x;
-      prevShadowCamZ = camera.position.z;
+      lastShadowUpdateElapsed = elapsed;
+      prevShadowFocusX = shadowFocusTargetX;
+      prevShadowFocusZ = shadowFocusTargetZ;
     }
 
     renderer.info.reset();

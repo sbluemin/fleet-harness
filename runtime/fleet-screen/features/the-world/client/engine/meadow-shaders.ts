@@ -218,154 +218,161 @@ void main() {
   float bridgeProx = (1.0 - smoothstep(0.70, 1.95, dMin)) * (1.0 - smoothstep(0.15, 1.06, effShore));
   float bridgeUnderShade = (1.0 - smoothstep(0.45, 2.15, dMin)) * (1.0 - smoothstep(0.25, 1.12, effShore));
 
-  // 물길을 따라 긴 결이 흐르고 짧은 역파가 마루를 끊는다. 반사·윤슬에도 같은 위상을 쓴다.
-  float current = wx - uTime * 0.62;
-  float swell = sin(1.85 * current + 2.4 * across);
-  float rWave1 = sin(8.6 * across + 1.6 * current + 1.2 * swell);
-  float rWave2 = cos(13.2 * across - 2.3 * wx - uTime * 1.38 + 1.4 * swell);
-  float slope = 0.68 * rWave1 + 0.32 * rWave2;
-  vec3 N = normalize(vWaveNorm + vec3(0.038 * swell - 0.023 * rWave2, 0.0, 0.105 * slope));
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDir);
+  vec3 H = normalize(L + V);
+  vec3 moonH = normalize(normalize(vec3(-0.46, 0.72, -0.46)) + V);
 
   // 완만한 수심 그라데이션 (낮: 맑은 민트-에메랄드 얕은 물 → 차분한 청록 깊은 물 / 노을: 살구·호박빛 황혼 반사 / 밤: 달빛 어둠에 차분히 가라앉는 깊은 남청)
   float sunsetFactor = clamp(1.0 - abs(uNight - 0.38) * 2.8, 0.0, 1.0);
   // 노을(uNight ≈ 0.38) 구간에서 차가운 야간 수면 색이 조기 혼합되지 않도록 야간 전이를 0.46 이후로 지연 (낮=0, 밤=1 불변)
   float nightWaterT = smoothstep(0.46, 0.94, uNight);
-  vec3 dayShallow = vec3(0.24, 0.73, 0.58);
-  vec3 dayDeep = vec3(0.038, 0.29, 0.48);
-  vec3 sunsetShallow = vec3(0.48, 0.36, 0.28);
-  vec3 sunsetDeep = vec3(0.19, 0.20, 0.30);
-  vec3 nightShallow = vec3(0.035, 0.154, 0.188);
-  vec3 nightDeep = vec3(0.010, 0.032, 0.090);
-
-  float depthT = smoothstep(0.10, 0.86, effShore + 0.035 * swell);
-  vec3 shallowCol = mix(mix(dayShallow, sunsetShallow, sunsetFactor * 0.88), nightShallow, nightWaterT);
-  vec3 deepCol = mix(mix(dayDeep, sunsetDeep, sunsetFactor * 0.88), nightDeep, nightWaterT);
-  vec3 waterBody = mix(deepCol, shallowCol, depthT);
-
-  // 얕은 수변 아래 비치는 따뜻한 모래톱 & 잔자갈 점묘 블렌딩 (눈 날씨엔 은은한 겨울 강자갈 톤 조화, 야간엔 달빛 수저 유지)
-  float pebMacro = vnoise(vWorldPos.xz * 2.4);
-  float pebFine = vnoise(vWorldPos.xz * 7.8 + vec2(3.1, 5.7));
-  float pebSpeck = smoothstep(0.62, 0.88, pebFine);
-  vec3 sandDay = mix(vec3(0.56, 0.50, 0.39), vec3(0.72, 0.65, 0.51), pebMacro);
-  sandDay = mix(sandDay, vec3(0.42, 0.41, 0.36), pebSpeck * 0.50);
-  if (uSnow > 0.005) {
-    vec3 winterPeb = mix(vec3(0.44, 0.50, 0.55), vec3(0.64, 0.70, 0.75), pebMacro);
-    winterPeb = mix(winterPeb, vec3(0.35, 0.40, 0.46), pebSpeck * 0.48);
-    sandDay = mix(sandDay, winterPeb, uSnow * 0.58);
-  }
-  vec3 sandSunset = sandDay * vec3(1.06, 0.76, 0.52);
-  vec3 sandNight = sandDay * mix(vec3(0.036, 0.070, 0.132), vec3(0.056, 0.095, 0.168), uSnow);
-  vec3 bedCol = mix(mix(sandDay, sandSunset, sunsetFactor * 0.78), sandNight, nightWaterT);
-  float shallowClarity = smoothstep(0.52, 1.06, effShore);
-  vec3 baseCol = mix(waterBody, bedCol, shallowClarity * mix(0.66, 0.28, nightWaterT));
-  // 수변 가장자리 은은한 젖은 자갈 음영 + 목교 하부 수면 음영으로 경계·교대 이음새 자연 마감
-  float shoreEdgeShade = smoothstep(0.72, 1.14, effShore);
-  baseCol *= mix(1.0, 0.86, shoreEdgeShade * (1.0 - nightWaterT * 0.45));
-  baseCol *= mix(1.0, mix(0.80, 0.86, nightWaterT), bridgeUnderShade);
-
-  // 은은한 수중 카우스틱 (낮: 부드러운 햇살 물결 / 노을: 살구·금빛 결 / 밤: 과명도 없이 수면 결만 살리는 은은한 달빛 남청 카우스틱)
-  vec2 flowUv = vec2(current * 0.64, across * 1.25) + vec2(rWave1, swell) * 0.09;
-  float lace = 1.0 - smoothstep(0.01, 0.16, cellEdge(flowUv));
-  float caustics = lace * (0.25 + 0.75 * depthT) * (1.0 - shallowClarity);
-  vec3 dayCausticCol = mix(vec3(0.76, 0.95, 0.96), vec3(0.98, 0.74, 0.48), sunsetFactor * 0.80);
-  vec3 col = mix(baseCol, dayCausticCol, caustics * 0.19 * (1.0 - uNight));
-  col += vec3(0.18, 0.34, 0.56) * caustics * nightWaterT * 0.045;
-
-  // 옅은 모래톱과 물 사이에 짧게 끊기는 두 겹의 포말과 얕은 턱 그림자
-  float rippleBreak = vnoise(vec2(current * 1.35, across * 3.2));
-  float shorePos = effShore + 0.026 * swell + 0.018 * rWave2;
-  float wash = 1.0 - smoothstep(0.012, 0.065, abs(shorePos - 0.83));
-  float backwash = 1.0 - smoothstep(0.0, 0.036, abs(shorePos - 0.70 - 0.05 * rWave1));
-  float shoreWhisper = wash * (0.15 + 0.46 * rippleBreak) + backwash * smoothstep(0.45, 0.80, rippleBreak) * 0.35;
-  float bridgeFoam = bridgeProx * smoothstep(0.28, 0.80, lace + 0.28 * rWave2) * 0.42;
-  float foamMask = min(shoreWhisper + bridgeFoam, 0.62) * mix(1.0, 0.56, uNight);
-  col *= 1.0 - 0.17 * (1.0 - smoothstep(0.0, 0.074, abs(shorePos - 0.90)));
-  vec3 foamCol = mix(mix(vec3(0.90, 0.96, 0.97), vec3(0.96, 0.79, 0.63), sunsetFactor * 0.78), vec3(0.15, 0.26, 0.42), nightWaterT * 0.92);
-  col = mix(col, foamCol, foamMask);
-
-  // 프레넬 하늘 반사 + 은은한 물결 하이라이트 (노을엔 은은한 살구·호박빛 하늘 반사가 수면 결을 따라 번짐)
-  float fresPow = mix(3.0, 2.25, sunsetFactor);
-  float fresStrength = mix(mix(0.34, 0.50, sunsetFactor), 0.22, nightWaterT);
-  float fres = pow(1.0 - max(dot(N, V), 0.0), fresPow) * fresStrength * (1.0 - shallowClarity * mix(0.45, 0.24, uNight));
-  float sunsetSkyGrad = smoothstep(-0.35, 0.55, dot(N.xz, L.xz) + (rWave1 * 0.18));
-  vec3 sunsetSkyRefl = mix(vec3(0.88, 0.56, 0.38), vec3(0.98, 0.74, 0.48), sunsetSkyGrad);
-  vec3 skyRefl = mix(
-    mix(vec3(0.74, 0.91, 0.98), sunsetSkyRefl, sunsetFactor * 0.90),
-    vec3(0.052, 0.122, 0.235),
-    nightWaterT
-  );
-  col = mix(col, skyRefl, fres * (1.0 - foamMask * 0.5));
-  if (sunsetFactor > 0.005) {
-    // 수면 잔물결 위에 얇게 비치는 노을 하늘 살구·금빛 수평 윤기 (과채도·오렌지 띠 없이 은은하게)
-    float duskRipple = smoothstep(0.18, 0.85, 0.5 + 0.5 * (rWave1 * 0.62 + rWave2 * 0.38));
-    float duskSheen = (0.10 + 0.14 * duskRipple) * sunsetFactor * (1.0 - shallowClarity * 0.52) * (1.0 - foamMask * 0.65);
-    col = mix(col, vec3(0.92, 0.63, 0.42), duskSheen);
-  }
-
-  vec3 H = normalize(L + V);
-  float specBase = pow(max(dot(N, H), 0.0), mix(64.0, 88.0, uNight));
-  vec3 moonH = normalize(normalize(vec3(-0.46, 0.72, -0.46)) + V);
-  float moonSpec = pow(max(dot(N, moonH), 0.0), 46.0) * nightWaterT;
-  // 흰 점이 독립적으로 깜빡이지 않도록 넓은 반사와 가는 윤슬을 파도 마루에 묶는다.
-  float crest = smoothstep(0.32, 0.94, slope) * smoothstep(0.15, 0.72, rippleBreak);
-  float openWater = (1.0 - shallowClarity) * (1.0 - bridgeUnderShade * 0.72) * (1.0 - uRain * 0.52);
-  vec3 glintCol = mix(mix(vec3(0.90, 0.98, 1.0), vec3(1.0, 0.78, 0.50), sunsetFactor), vec3(0.40, 0.66, 0.96), nightWaterT);
-  col *= 1.0 + 0.095 * slope;
-  float sheen = specBase * (1.0 - uNight) * 0.26 + moonSpec * 0.13 + crest * mix(0.22, 0.10, nightWaterT);
-  col = mix(col, glintCol, sheen * openWater);
-
-  // 야간·노을 근처 가로등 & 모닥불 호박빛 수면 반사 (물결 하이라이트 위주로 얹어 남청 수면 보색 탈채도 방지)
   float warmReflGate = smoothstep(0.12, 0.52, uNight);
-  if (warmReflGate > 0.01 && uWarmLightCount > 0) {
-    vec3 warmAccum = vec3(0.0);
-    float rippleShimmer = 0.30 + 0.48 * rippleBreak + 0.42 * crest;
-    for (int li = 0; li < ${BROOK_MAX_WARM_LIGHTS}; li++) {
-      if (li >= uWarmLightCount) break;
-      vec4 wl = uWarmLights[li];
-      vec2 dXZ = vWorldPos.xz - wl.xy;
-      float d2 = dot(dXZ, dXZ);
-      float invR = 1.0 / max(1.0, wl.z);
-      float atten = exp(-d2 * invR * invR * 2.15);
-      float shimmerBoost = 0.38 + 0.82 * pow(max(dot(N, normalize(vec3(-dXZ.x, 1.8, -dXZ.y) + V)), 0.0), 10.0);
-      warmAccum += vec3(1.0, 0.80, 0.44) * atten * wl.w * shimmerBoost * rippleShimmer;
-    }
-    col += min(warmAccum, vec3(0.34, 0.24, 0.12)) * warmReflGate * (1.0 - shallowClarity * 0.25);
-  }
-
-  // 비 날씨(uRain > 0)일 때 시냇물 수면 위 동심원 빗방울 파문(ripple)
-  if (uRain > 0.01) {
-    vec2 rp1 = vWorldPos.xz * 1.45;
-    vec2 c1Cell = floor(rp1);
-    vec2 c1Loc = fract(rp1) - 0.5;
-    vec2 rnd1 = hash22(c1Cell);
-    float ph1 = fract(uTime * 1.35 + rnd1.x * 3.7 + rnd1.y * 5.3);
-    float ring1 = smoothstep(0.048, 0.0, abs(length(c1Loc - (rnd1 - 0.5) * 0.52) - ph1 * 0.44)) * (1.0 - ph1) * (1.0 - ph1);
-
-    vec2 rp2 = vWorldPos.xz * 2.15 + vec2(4.3, 2.7);
-    vec2 c2Cell = floor(rp2);
-    vec2 c2Loc = fract(rp2) - 0.5;
-    vec2 rnd2 = hash22(c2Cell);
-    float ph2 = fract(uTime * 1.65 + rnd2.x * 4.1 + rnd2.y * 2.9);
-    float ring2 = smoothstep(0.042, 0.0, abs(length(c2Loc - (rnd2 - 0.5) * 0.50) - ph2 * 0.42)) * (1.0 - ph2) * (1.0 - ph2);
-
-    float rainRipple = clamp((ring1 + ring2 * 0.78) * uRain * (1.0 - foamMask * 0.65), 0.0, 0.85);
-    vec3 rippleCol = mix(vec3(0.90, 0.96, 0.99), vec3(0.30, 0.44, 0.64), uNight);
-    col = mix(col, rippleCol, rainRipple * 0.56);
-  }
-
+  float pebFine = vnoise(vWorldPos.xz * 7.8 + vec2(3.1, 5.7));
   float shoreFeatherNoise = (vnoise(vWorldPos.xz * 1.75 + vec2(2.3, -1.7)) - 0.5) * 0.09
     + (pebFine - 0.5) * 0.045;
   float bankAlpha = 1.0 - smoothstep(0.82, 1.12, effShore + shoreFeatherNoise);
   float channelFade = 1.0 - smoothstep(167.5, 171.8, abs(wx));
-  // 물 아래 비단잉어가 비치되 마루와 포말에는 반사광이 남도록 한다.
-  float opacity = mix(0.70, 0.82, uNight) + 0.10 * crest + 0.12 * foamMask;
-  float waterAlpha = opacity * bankAlpha * channelFade;
+
+  vec3 col = vec3(0.0);
+  float waterAlpha = 0.0;
+
+  // 완전 결빙(uSnow >= 0.995, iceT == 1.0)일 때는 버려지는 액체 수면·카우스틱 Voronoi·포말·프레넬 계산 전체를 생략한다.
+  if (uSnow < 0.995) {
+    // 물길을 따라 긴 결이 흐르고 짧은 역파가 마루를 끊는다. 반사·윤슬에도 같은 위상을 쓴다.
+    float current = wx - uTime * 0.62;
+    float swell = sin(1.85 * current + 2.4 * across);
+    float rWave1 = sin(8.6 * across + 1.6 * current + 1.2 * swell);
+    float rWave2 = cos(13.2 * across - 2.3 * wx - uTime * 1.38 + 1.4 * swell);
+    float slope = 0.68 * rWave1 + 0.32 * rWave2;
+    vec3 N = normalize(vWaveNorm + vec3(0.038 * swell - 0.023 * rWave2, 0.0, 0.105 * slope));
+
+    vec3 dayShallow = vec3(0.24, 0.73, 0.58);
+    vec3 dayDeep = vec3(0.038, 0.29, 0.48);
+    vec3 sunsetShallow = vec3(0.48, 0.36, 0.28);
+    vec3 sunsetDeep = vec3(0.19, 0.20, 0.30);
+    vec3 nightShallow = vec3(0.035, 0.154, 0.188);
+    vec3 nightDeep = vec3(0.010, 0.032, 0.090);
+
+    float depthT = smoothstep(0.10, 0.86, effShore + 0.035 * swell);
+    vec3 shallowCol = mix(mix(dayShallow, sunsetShallow, sunsetFactor * 0.88), nightShallow, nightWaterT);
+    vec3 deepCol = mix(mix(dayDeep, sunsetDeep, sunsetFactor * 0.88), nightDeep, nightWaterT);
+    vec3 waterBody = mix(deepCol, shallowCol, depthT);
+
+    // 얕은 수변 아래 비치는 따뜻한 모래톱 & 잔자갈 점묘 블렌딩 (눈 날씨엔 은은한 겨울 강자갈 톤 조화, 야간엔 달빛 수저 유지)
+    float pebMacro = vnoise(vWorldPos.xz * 2.4);
+    float pebSpeck = smoothstep(0.62, 0.88, pebFine);
+    vec3 sandDay = mix(vec3(0.56, 0.50, 0.39), vec3(0.72, 0.65, 0.51), pebMacro);
+    sandDay = mix(sandDay, vec3(0.42, 0.41, 0.36), pebSpeck * 0.50);
+    if (uSnow > 0.005) {
+      vec3 winterPeb = mix(vec3(0.44, 0.50, 0.55), vec3(0.64, 0.70, 0.75), pebMacro);
+      winterPeb = mix(winterPeb, vec3(0.35, 0.40, 0.46), pebSpeck * 0.48);
+      sandDay = mix(sandDay, winterPeb, uSnow * 0.58);
+    }
+    vec3 sandSunset = sandDay * vec3(1.06, 0.76, 0.52);
+    vec3 sandNight = sandDay * mix(vec3(0.036, 0.070, 0.132), vec3(0.056, 0.095, 0.168), uSnow);
+    vec3 bedCol = mix(mix(sandDay, sandSunset, sunsetFactor * 0.78), sandNight, nightWaterT);
+    float shallowClarity = smoothstep(0.52, 1.06, effShore);
+    vec3 baseCol = mix(waterBody, bedCol, shallowClarity * mix(0.66, 0.28, nightWaterT));
+    // 수변 가장자리 은은한 젖은 자갈 음영 + 목교 하부 수면 음영으로 경계·교대 이음새 자연 마감
+    float shoreEdgeShade = smoothstep(0.72, 1.14, effShore);
+    baseCol *= mix(1.0, 0.86, shoreEdgeShade * (1.0 - nightWaterT * 0.45));
+    baseCol *= mix(1.0, mix(0.80, 0.86, nightWaterT), bridgeUnderShade);
+
+    // 은은한 수중 카우스틱 (낮: 부드러운 햇살 물결 / 노을: 살구·금빛 결 / 밤: 과명도 없이 수면 결만 살리는 은은한 달빛 남청 카우스틱)
+    vec2 flowUv = vec2(current * 0.64, across * 1.25) + vec2(rWave1, swell) * 0.09;
+    float lace = 1.0 - smoothstep(0.01, 0.16, cellEdge(flowUv));
+    float caustics = lace * (0.25 + 0.75 * depthT) * (1.0 - shallowClarity);
+    vec3 dayCausticCol = mix(vec3(0.76, 0.95, 0.96), vec3(0.98, 0.74, 0.48), sunsetFactor * 0.80);
+    col = mix(baseCol, dayCausticCol, caustics * 0.19 * (1.0 - uNight));
+    col += vec3(0.18, 0.34, 0.56) * caustics * nightWaterT * 0.045;
+
+    // 옅은 모래톱과 물 사이에 짧게 끊기는 두 겹의 포말과 얕은 턱 그림자
+    float rippleBreak = vnoise(vec2(current * 1.35, across * 3.2));
+    float shorePos = effShore + 0.026 * swell + 0.018 * rWave2;
+    float wash = 1.0 - smoothstep(0.012, 0.065, abs(shorePos - 0.83));
+    float backwash = 1.0 - smoothstep(0.0, 0.036, abs(shorePos - 0.70 - 0.05 * rWave1));
+    float shoreWhisper = wash * (0.15 + 0.46 * rippleBreak) + backwash * smoothstep(0.45, 0.80, rippleBreak) * 0.35;
+    float bridgeFoam = bridgeProx * smoothstep(0.28, 0.80, lace + 0.28 * rWave2) * 0.42;
+    float foamMask = min(shoreWhisper + bridgeFoam, 0.62) * mix(1.0, 0.56, uNight);
+    col *= 1.0 - 0.17 * (1.0 - smoothstep(0.0, 0.074, abs(shorePos - 0.90)));
+    vec3 foamCol = mix(mix(vec3(0.90, 0.96, 0.97), vec3(0.96, 0.79, 0.63), sunsetFactor * 0.78), vec3(0.15, 0.26, 0.42), nightWaterT * 0.92);
+    col = mix(col, foamCol, foamMask);
+
+    // 프레넬 하늘 반사 + 은은한 물결 하이라이트 (노을엔 은은한 살구·호박빛 하늘 반사가 수면 결을 따라 번짐)
+    float fresPow = mix(3.0, 2.25, sunsetFactor);
+    float fresStrength = mix(mix(0.34, 0.50, sunsetFactor), 0.22, nightWaterT);
+    float fres = pow(1.0 - max(dot(N, V), 0.0), fresPow) * fresStrength * (1.0 - shallowClarity * mix(0.45, 0.24, uNight));
+    float sunsetSkyGrad = smoothstep(-0.35, 0.55, dot(N.xz, L.xz) + (rWave1 * 0.18));
+    vec3 sunsetSkyRefl = mix(vec3(0.88, 0.56, 0.38), vec3(0.98, 0.74, 0.48), sunsetSkyGrad);
+    vec3 skyRefl = mix(
+      mix(vec3(0.74, 0.91, 0.98), sunsetSkyRefl, sunsetFactor * 0.90),
+      vec3(0.052, 0.122, 0.235),
+      nightWaterT
+    );
+    col = mix(col, skyRefl, fres * (1.0 - foamMask * 0.5));
+    if (sunsetFactor > 0.005) {
+      // 수면 잔물결 위에 얇게 비치는 노을 하늘 살구·금빛 수평 윤기 (과채도·오렌지 띠 없이 은은하게)
+      float duskRipple = smoothstep(0.18, 0.85, 0.5 + 0.5 * (rWave1 * 0.62 + rWave2 * 0.38));
+      float duskSheen = (0.10 + 0.14 * duskRipple) * sunsetFactor * (1.0 - shallowClarity * 0.52) * (1.0 - foamMask * 0.65);
+      col = mix(col, vec3(0.92, 0.63, 0.42), duskSheen);
+    }
+
+    float specBase = pow(max(dot(N, H), 0.0), mix(64.0, 88.0, uNight));
+    float moonSpec = pow(max(dot(N, moonH), 0.0), 46.0) * nightWaterT;
+    // 흰 점이 독립적으로 깜빡이지 않도록 넓은 반사와 가는 윤슬을 파도 마루에 묶는다.
+    float crest = smoothstep(0.32, 0.94, slope) * smoothstep(0.15, 0.72, rippleBreak);
+    float openWater = (1.0 - shallowClarity) * (1.0 - bridgeUnderShade * 0.72) * (1.0 - uRain * 0.52);
+    vec3 glintCol = mix(mix(vec3(0.90, 0.98, 1.0), vec3(1.0, 0.78, 0.50), sunsetFactor), vec3(0.40, 0.66, 0.96), nightWaterT);
+    col *= 1.0 + 0.095 * slope;
+    float sheen = specBase * (1.0 - uNight) * 0.26 + moonSpec * 0.13 + crest * mix(0.22, 0.10, nightWaterT);
+    col = mix(col, glintCol, sheen * openWater);
+
+    // 야간·노을 근처 가로등 & 모닥불 호박빛 수면 반사 (물결 하이라이트 위주로 얹어 남청 수면 보색 탈채도 방지)
+    if (warmReflGate > 0.01 && uWarmLightCount > 0) {
+      vec3 warmAccum = vec3(0.0);
+      float rippleShimmer = 0.30 + 0.48 * rippleBreak + 0.42 * crest;
+      for (int li = 0; li < ${BROOK_MAX_WARM_LIGHTS}; li++) {
+        if (li >= uWarmLightCount) break;
+        vec4 wl = uWarmLights[li];
+        vec2 dXZ = vWorldPos.xz - wl.xy;
+        float d2 = dot(dXZ, dXZ);
+        float invR = 1.0 / max(1.0, wl.z);
+        float atten = exp(-d2 * invR * invR * 2.15);
+        float shimmerBoost = 0.38 + 0.82 * pow(max(dot(N, normalize(vec3(-dXZ.x, 1.8, -dXZ.y) + V)), 0.0), 10.0);
+        warmAccum += vec3(1.0, 0.80, 0.44) * atten * wl.w * shimmerBoost * rippleShimmer;
+      }
+      col += min(warmAccum, vec3(0.34, 0.24, 0.12)) * warmReflGate * (1.0 - shallowClarity * 0.25);
+    }
+
+    // 비 날씨(uRain > 0)일 때 시냇물 수면 위 동심원 빗방울 파문(ripple)
+    if (uRain > 0.01) {
+      vec2 rp1 = vWorldPos.xz * 1.45;
+      vec2 c1Cell = floor(rp1);
+      vec2 c1Loc = fract(rp1) - 0.5;
+      vec2 rnd1 = hash22(c1Cell);
+      float ph1 = fract(uTime * 1.35 + rnd1.x * 3.7 + rnd1.y * 5.3);
+      float ring1 = smoothstep(0.048, 0.0, abs(length(c1Loc - (rnd1 - 0.5) * 0.52) - ph1 * 0.44)) * (1.0 - ph1) * (1.0 - ph1);
+
+      vec2 rp2 = vWorldPos.xz * 2.15 + vec2(4.3, 2.7);
+      vec2 c2Cell = floor(rp2);
+      vec2 c2Loc = fract(rp2) - 0.5;
+      vec2 rnd2 = hash22(c2Cell);
+      float ph2 = fract(uTime * 1.65 + rnd2.x * 4.1 + rnd2.y * 2.9);
+      float ring2 = smoothstep(0.042, 0.0, abs(length(c2Loc - (rnd2 - 0.5) * 0.50) - ph2 * 0.42)) * (1.0 - ph2) * (1.0 - ph2);
+
+      float rainRipple = clamp((ring1 + ring2 * 0.78) * uRain * (1.0 - foamMask * 0.65), 0.0, 0.85);
+      vec3 rippleCol = mix(vec3(0.90, 0.96, 0.99), vec3(0.30, 0.44, 0.64), uNight);
+      col = mix(col, rippleCol, rainRipple * 0.56);
+    }
+
+    // 물 아래 비단잉어가 비치되 마루와 포말에는 반사광이 남도록 한다.
+    float opacity = mix(0.70, 0.82, uNight) + 0.10 * crest + 0.12 * foamMask;
+    waterAlpha = opacity * bankAlpha * channelFade;
+  }
 
   // 눈 날씨(uSnow > 0) 강 전체 결빙 빙판 셰이더 (uSnow=0 맑음·비·벚꽃 완전 불변)
   if (uSnow > 0.005) {
-    float iceT = smoothstep(0.06, 0.86, uSnow);
     float iceMacro = vnoise(vWorldPos.xz * 0.42 + vec2(3.1, 7.4));
     float iceFine = vnoise(vWorldPos.xz * 2.35 + vec2(8.2, 1.7));
     float iceGrain = vnoise(vWorldPos.xz * 6.8 + vec2(2.5, 5.1));
@@ -373,8 +380,11 @@ void main() {
     float fissure = cellEdge(vWorldPos.xz * vec2(0.38, 0.60) + vec2(1.4, -2.1));
     float crackA = (1.0 - smoothstep(0.004, 0.036, fissure)) * smoothstep(0.18, 0.66, iceFine);
     float seam = (1.0 - smoothstep(0.018, 0.10, fissure)) * (1.0 - crackA);
-    float branch = cellEdge(vWorldPos.xz * 1.18 + vec2(5.7, 3.3));
-    float crackB = (1.0 - smoothstep(0.006, 0.042, branch)) * smoothstep(0.46, 0.78, iceMacro);
+    float crackB = 0.0;
+    if (iceMacro > 0.46) {
+      float branch = cellEdge(vWorldPos.xz * 1.18 + vec2(5.7, 3.3));
+      crackB = (1.0 - smoothstep(0.006, 0.042, branch)) * smoothstep(0.46, 0.78, iceMacro);
+    }
     float iceCrack = max(crackA, crackB * 0.66);
 
     // 깊은 수심 중앙은 투명한 빙청·겨울 하늘빛 얼음, 강변으로 갈수록 뽀얀 서리 빙판과 눈결
@@ -428,8 +438,15 @@ void main() {
     // 목교 하부 은은한 음영 유지
     iceCol *= mix(1.0, mix(0.84, 0.88, nightWaterT), bridgeUnderShade);
 
-    col = mix(col, iceCol, iceT);
-    waterAlpha = mix(waterAlpha, (0.98 - 0.16 * clearIce) * bankAlpha * channelFade, iceT);
+    float iceAlpha = (0.98 - 0.16 * clearIce) * bankAlpha * channelFade;
+    if (uSnow >= 0.995) {
+      col = iceCol;
+      waterAlpha = iceAlpha;
+    } else {
+      float iceT = smoothstep(0.06, 0.86, uSnow);
+      col = mix(col, iceCol, iceT);
+      waterAlpha = mix(waterAlpha, iceAlpha, iceT);
+    }
   }
 
   if (waterAlpha < 0.015) discard;
