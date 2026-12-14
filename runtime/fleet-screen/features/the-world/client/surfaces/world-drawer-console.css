@@ -1,5 +1,5 @@
 /* 더 월드 사령관·지휘관·구성원 드로어 공용 콘솔 글래스 모듈
-   - 대상: ContextRailHost, CommanderFlowConversation, MissionDockSplit, GroupComposer,
+   - 대상: ContextRailHost, CommanderFlowConversation, GroupComposer,
            DecisionCard / UseRequestGroupCard / CliFailureCard / BrowserActivityLines,
            MemberLedger / GroupLedgerFrame / AgentLedger, CommodoreMapScreen
    - 원칙: .the-world-root[data-sky-phase="day"|"sunset"|"night"] 글래스 토큰에 은은히 어우러지며
@@ -774,7 +774,7 @@
 
 /* ── 4. 로그 대칭 가로 여백(레일은 독립 플렉스 열, 공용 --group-chat-gutter / --agent-chat-inline-gutter 소비) ── */
 
-/* ── 5. CommanderFlowConversation · MissionDockSplit · GroupComposer ──────── */
+/* ── 5. CommanderFlowConversation · GroupComposer ─────────────────────────── */
 
 .the-world-root .the-world-real-chat-host .commander-flow {
   background: transparent;
@@ -848,74 +848,12 @@
   flex: none;
 }
 
-/* 임무 그래프 패널 — 플로우 캔버스와 동일한 얇은 유리 틴트·점 그리드로 통일하되 상태·아바타 강조 테두리를 선명히 보존한다. */
-.the-world-root .the-world-real-chat-host .objectives-mission-dock {
-  border-color: color-mix(in oklab, var(--flow-accent, var(--positive)) 36%, var(--wdc-border));
-  background-color: var(--world-drawer-canvas-tint);
-  background-image: radial-gradient(
-    circle,
-    color-mix(in oklab, var(--wdc-ink-strong) 13%, transparent) 1px,
-    transparent 1px
-  );
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: inset 0 1px 0 var(--wdc-highlight);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-real-chat-host :is(.commander-flow-shell, .objectives-mission-dock) {
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host .commander-flow-shell {
   background-image: radial-gradient(
     circle,
     color-mix(in oklab, var(--wdc-ink-muted) 22%, transparent) 1px,
     transparent 1px
   );
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-head {
-  border-bottom-color: var(--wdc-border-subtle);
-  background: var(--world-drawer-canvas-head);
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node {
-  border-color: color-mix(in oklab, var(--flow-accent, var(--positive)) 30%, var(--wdc-border-subtle));
-  background: var(--world-drawer-card-glass);
-  color: var(--wdc-ink-strong);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--shadow-soft);
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-running {
-  border-color: color-mix(in oklab, var(--flow-accent, var(--positive)) 68%, var(--wdc-border));
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-awaiting {
-  border-color: color-mix(in oklab, var(--aurora) 60%, var(--wdc-border));
-  background: color-mix(in oklab, var(--aurora) 12%, var(--world-drawer-card-glass));
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-error {
-  border-color: color-mix(in oklab, var(--coral) 62%, var(--wdc-border));
-  background: color-mix(in oklab, var(--coral) 13%, var(--world-drawer-card-glass));
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-ready {
-  border-color: color-mix(in oklab, var(--aurora) 44%, var(--wdc-border));
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-unplaced {
-  border-color: var(--wdc-border);
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node.is-done {
-  border-color: color-mix(in oklab, var(--flow-accent, var(--positive)) 46%, var(--wdc-border));
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node:hover {
-  box-shadow: inset 0 0 0 100vmax var(--wash-hover), inset 0 1px 0 var(--wdc-highlight), var(--shadow-soft);
-}
-
-.the-world-root .the-world-real-chat-host .objectives-mission-dock-node:focus-visible {
-  box-shadow: var(--focus-face);
 }
 
 .the-world-root .the-world-real-chat-host .commander-flow-collapse-btn,
@@ -1054,80 +992,6 @@
   background: var(--wdc-card-hover);
 }
 
-/* MissionDockSplit — 카드 레일이 바깥 독립 열이므로 레일 앞 최소 여백만 두고 글래스 리사이저·스위치 정렬 */
-.the-world-root .the-world-real-chat-host .mission-dock-split {
-  --mission-dock-rail-reserve: var(--space-3);
-  --mission-dock-top-inset: var(--space-2);
-  --mission-dock-inline-start: var(--space-3);
-}
-
-.the-world-root .the-world-real-chat-host .the-world-mission-dock-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.the-world-root .the-world-real-chat-host .the-world-mission-dock-toggle {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid var(--wdc-border-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--wdc-glass-chip);
-  color: var(--wdc-ink);
-  font-size: var(--t-xs);
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background var(--duration-fast) var(--ease-soft),
-    border-color var(--duration-fast) var(--ease-soft),
-    color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-root .the-world-real-chat-host .the-world-mission-dock-toggle:hover,
-.the-world-root .the-world-real-chat-host .the-world-mission-dock-toggle:focus-visible {
-  border-color: var(--wdc-border);
-  background: var(--wdc-glass-chip-hover);
-  color: var(--wdc-ink-strong);
-  outline: none;
-}
-
-.the-world-root .the-world-real-chat-host .the-world-mission-dock-toggle:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
-.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .mission-dock-split {
-  flex-direction: column;
-}
-
-.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .mission-dock-split > .mission-dock-resizer {
-  display: none;
-}
-
-.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .mission-dock-split > .mission-dock-panel {
-  width: auto;
-  height: auto;
-  margin-top: var(--space-1);
-  margin-left: var(--mission-dock-inline-start);
-}
-
-.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .objectives-mission-dock {
-  height: auto;
-  min-height: 0;
-}
-
-.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .objectives-mission-dock-head {
-  border-bottom: 0;
-  min-height: 34px;
-  padding: 5px 10px;
-}
-
-.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .objectives-mission-dock-canvas {
-  display: none;
-}
-
 /* 좁은 서랍의 단독 답변에 표가 있으면 발화자 열의 여백만 남긴다. */
 @container group-chat (max-width: 600px) {
   .the-world-root .the-world-real-chat-host .group-chat-agent.is-solo .group-chat-bubble.is-agent:has(.markdown-body table) {
@@ -1205,33 +1069,6 @@
 
 .the-world-root .the-world-roundtable-more-item:focus-visible {
   box-shadow: var(--focus-face);
-}
-
-.the-world-root .the-world-real-chat-host .mission-dock-resizer-pill {
-  background: var(--wdc-border);
-}
-
-.the-world-root .the-world-real-chat-host .mission-dock-resize-readout {
-  border-color: var(--wdc-border);
-  background: var(--world-drawer-fly-bg);
-  color: var(--wdc-ink-strong);
-  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
-  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
-}
-
-.the-world-root .the-world-real-chat-host .mission-dock-switch {
-  border-color: var(--wdc-border-subtle);
-  background: var(--wdc-glass-sub);
-}
-
-.the-world-root .the-world-real-chat-host .mission-dock-glyph-btn {
-  color: var(--wdc-ink-muted);
-}
-
-.the-world-root .the-world-real-chat-host .mission-dock-glyph-btn[aria-checked="true"] {
-  background: var(--wdc-card-hover);
-  color: var(--wdc-ink-strong);
-  box-shadow: inset 0 0 0 0.5px var(--wdc-border);
 }
 
 /* GroupComposer · 팝오버 · 멘션 덱 */
@@ -1740,13 +1577,6 @@
   border-color: var(--wdc-glass-active-border);
   background: var(--wdc-glass-chip-hover);
   color: var(--wdc-ink-strong);
-}
-
-.the-world-root .the-world-drawer .the-world-real-chat-host .objectives-mission-dock-node:not(.is-running):not(.is-awaiting):not(.is-error) .objectives-mission-dock-num {
-  border: 1px solid var(--wdc-border);
-  background: var(--wdc-glass-pill);
-  color: var(--wdc-ink);
-  box-shadow: inset 0 1px 0 var(--wdc-highlight);
 }
 
 /* 낮 지휘관 드로어 · 합동 작전 원탁 컴포저 위 공급자 원형 아이콘 — 7종 고유 --provider-* 색을 그대로 유지하고 맑은 화이트 유리 링으로 받친다. */

@@ -1049,43 +1049,18 @@ function WorldCommodoreAsksView({
   );
 }
 
-const WORLD_DRAWER_NARROW_WIDTH_PX = 600;
-
 function WorldRealChatHost({
   role,
   railScope,
   railNav,
-  missionGraphCollapsed,
-  onNarrowChange,
   children,
 }: {
   readonly role: string;
   readonly railScope: ContextRailScope;
   readonly railNav?: CommodoreContextRailNavigation | undefined;
-  readonly missionGraphCollapsed?: boolean | undefined;
-  readonly onNarrowChange?: ((narrow: boolean) => void) | undefined;
   readonly children: ReactNode;
 }) {
   const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
-  const [isNarrow, setIsNarrow] = useState(true);
-
-  useEffect(() => {
-    if (!hostEl) return undefined;
-    const measure = () => {
-      const width = hostEl.getBoundingClientRect().width;
-      const next = width > 0 ? width < WORLD_DRAWER_NARROW_WIDTH_PX : true;
-      setIsNarrow((prev) => (prev === next ? prev : next));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(hostEl);
-    return () => observer.disconnect();
-  }, [hostEl]);
-
-  useEffect(() => {
-    onNarrowChange?.(isNarrow);
-  }, [isNarrow, onNarrowChange]);
 
   const content = (
     <ContextRailHost scope={railScope}>
@@ -1097,7 +1072,6 @@ function WorldRealChatHost({
       ref={setHostEl}
       className="the-world-real-chat-host"
       data-role={role}
-      data-mission-graph-collapsed={missionGraphCollapsed === undefined ? undefined : (missionGraphCollapsed ? "true" : "false")}
     >
       <ConversationDockHost.Provider value={hostEl}>
         {railNav ? (
@@ -1337,7 +1311,6 @@ function WorldObjectiveConversationHost({
   readonly onClose: () => void;
 }) {
   const locale = activeLocale();
-  const worldT = getWorldT(locale);
   const cliT = getCommodoreT(locale);
   const consoleState = useConsoleState();
   const rawSnapshot = useGroupTimeline(rootObjectiveId);
@@ -1346,14 +1319,11 @@ function WorldObjectiveConversationHost({
   const useRequests = useWorldGroupUseRequests(rootObjectiveId);
   const [answered, setAnswered] = useState<readonly string[]>([]);
   const [openLedgerId, setOpenLedgerId] = useState<string | null>(initialLedgerObjectiveId ?? null);
-  const [isNarrowHost, setIsNarrowHost] = useState(true);
-  const [graphExpandedOverride, setGraphExpandedOverride] = useState<boolean | null>(null);
 
   useEffect(() => {
     ensureObjectiveTimeline(rootObjectiveId);
     setAnswered([]);
     setOpenLedgerId(initialLedgerObjectiveId ?? null);
-    setGraphExpandedOverride(null);
     setContextFlyout(null);
     return () => {
       setContextFlyout(null);
@@ -1365,7 +1335,6 @@ function WorldObjectiveConversationHost({
     [clusters, rootObjectiveId],
   );
   const actions = conversation?.actions ?? null;
-  const renderGraph = conversation?.renderMissionGraph;
   const commander = useMemo(
     () => snapshot.participants.find((participant) => participant.speaker.kind === "commander")?.speaker ?? null,
     [snapshot.participants],
@@ -1480,15 +1449,10 @@ function WorldObjectiveConversationHost({
     />
   );
 
-  const graphCollapsed = Boolean(renderGraph) && (graphExpandedOverride !== null ? !graphExpandedOverride : isNarrowHost);
-  const graphToggleLabel = worldT(graphCollapsed ? "theWorld.drawer.missionGraphExpand" : "theWorld.drawer.missionGraphCollapse");
-
   return (
     <WorldRealChatHost
       role={actor.role === "commodore" ? "commander" : actor.role}
       railScope={railScope}
-      missionGraphCollapsed={renderGraph ? graphCollapsed : undefined}
-      onNarrowChange={setIsNarrowHost}
     >
       <div className="world-objective-flow-body">
         {openLedgerId && ledgerRecord ? (
@@ -1516,29 +1480,6 @@ function WorldObjectiveConversationHost({
               cards={cards}
               composer={composer}
               browserNotice={<BrowserActivityLines objectiveId={rootObjectiveId} />}
-              {...(renderGraph
-                ? {
-                    renderMissionGraph: (direction, controls) =>
-                      renderGraph(
-                        direction,
-                        <span className="the-world-mission-dock-controls">
-                          {!graphCollapsed ? controls : null}
-                          <button
-                            type="button"
-                            className="the-world-mission-dock-toggle"
-                            data-testid="world-mission-graph-toggle"
-                            aria-expanded={!graphCollapsed}
-                            aria-label={graphToggleLabel}
-                            title={graphToggleLabel}
-                            onClick={() => setGraphExpandedOverride(graphCollapsed)}
-                          >
-                            <span aria-hidden="true">{graphCollapsed ? "▸" : "▾"}</span>
-                          </button>
-                        </span>,
-                        locale,
-                      ),
-                  }
-                : {})}
               {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
             />
           </OpenUINavigationContext.Provider>

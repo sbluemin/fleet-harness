@@ -38,7 +38,6 @@ import {
   stripMarkdownToPlainText,
 } from "./commander-flow-virtual.js";
 import { getGroupT } from "./group-chat-i18n.js";
-import { MissionDockSplit, type MissionGraphRenderer } from "./mission-dock.js";
 import { SpeakerMark, SpeakerName, speakerKey, speakerNameStyle, speakerTone } from "./speaker-mark.js";
 import "@fleet-console/markdown/styles.css";
 import "../chat.css";
@@ -61,9 +60,7 @@ export interface CommanderFlowConversationProps {
   readonly onOpenLedger?: (objectiveId: string) => void;
   readonly cards?: React.ReactNode;
   readonly composer?: React.ReactNode;
-  /** 상시 임무 그래프 카드 렌더러. 지정하면 대화 본문을 세로/가로 도킹 분할로 감싼다. */
-  readonly renderMissionGraph?: MissionGraphRenderer;
-  /** 플릿 브라우저 안내 줄·핸드오프 카드. 도킹 분할 아래, 컴포저 위에 선다. */
+  /** 플릿 브라우저 안내 줄·핸드오프 카드. 대화 로그 아래, 컴포저 위에 선다. */
   readonly browserNotice?: React.ReactNode;
   readonly onOpenUISend?: (reply: string, speaker: ConversationSpeaker) => void;
   readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
@@ -143,7 +140,6 @@ export function CommanderFlowConversation({
   onOpenLedger,
   cards,
   composer,
-  renderMissionGraph,
   browserNotice,
   onOpenUISend,
   onOpenUIDraft,
@@ -195,9 +191,8 @@ export function CommanderFlowConversation({
   const pendingFocusRestoreRef = React.useRef<string | null>(null);
 
   const server = useOptionalActiveServerStore();
-  const hasMissionDock = renderMissionGraph !== undefined;
   const motion = useSentBubble({
-    scope: commanderId ? `${server?.id ?? ""}:${commanderId}:${variant}:${hasMissionDock}` : null,
+    scope: commanderId ? `${server?.id ?? ""}:${commanderId}:${variant}` : null,
     logRef,
     findBubble: (log, entryId) => log.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(entryId)}"]`),
     onStart: () => { pendingAnchorRef.current = null; },
@@ -324,7 +319,6 @@ export function CommanderFlowConversation({
   }, [captureViewportAnchor]);
 
   React.useEffect(() => {
-    void hasMissionDock;
     const log = logRef.current;
     const column = log?.firstElementChild;
     if (!log || !column || typeof ResizeObserver === "undefined") return;
@@ -350,10 +344,9 @@ export function CommanderFlowConversation({
     observer.observe(column);
     observer.observe(log);
     return () => observer.disconnect();
-  }, [captureViewportAnchor, hasMissionDock, sending]);
+  }, [captureViewportAnchor, sending]);
 
   React.useEffect(() => {
-    void hasMissionDock;
     const log = logRef.current;
     if (!log || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(
@@ -382,7 +375,7 @@ export function CommanderFlowConversation({
       io.disconnect();
       if (observerRef.current === io) observerRef.current = null;
     };
-  }, [reconcileModes, hasMissionDock]);
+  }, [reconcileModes]);
 
   React.useEffect(() => {
     if (typeof document === "undefined") return;
@@ -671,21 +664,12 @@ export function CommanderFlowConversation({
   return (
     <div
       ref={rootRef}
-      className={hasMissionDock ? "group-chat commander-flow has-mission-dock" : "group-chat commander-flow"}
+      className="group-chat commander-flow"
       style={accent}
       onClick={onCodeCopyClick}
     >
       <span className="agent-chat-sr-only" aria-live="polite" aria-atomic="true">{codeCopyAnnouncement}</span>
-      {renderMissionGraph ? (
-        <MissionDockSplit
-          renderMissionGraph={renderMissionGraph}
-          language={language}
-          compact={variant === "thread"}
-          className="commander-flow-dock-split"
-        >
-          {logElement}
-        </MissionDockSplit>
-      ) : logElement}
+      {logElement}
 
       <div ref={dockRef} className="group-chat-dock">
         {browserNotice ? <div className="commander-flow-browser-notice">{browserNotice}</div> : null}
