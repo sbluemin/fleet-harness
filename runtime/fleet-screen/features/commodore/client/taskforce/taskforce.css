@@ -336,25 +336,56 @@
 .taskforce-mobile-screen > header .mobile-bar-button { background: var(--m-surface); border: 1px solid var(--m-hairline-strong); border-radius: 50%; color: var(--m-text); }
 @media (orientation: landscape) and (max-height: 520px) {
   .taskforce-mobile-screen {
-    --m-chrome-top: calc(82px + var(--m-safe-top, 0px));
+    --m-chrome-top: calc(52px + var(--m-safe-top, 0px));
   }
   .taskforce-mobile-screen > header {
-    min-height: calc(82px + var(--m-safe-top, 0px));
-    padding-top: calc(var(--m-safe-top, 0px) + 6px);
+    align-items: center;
+    min-height: calc(52px + var(--m-safe-top, 0px));
+    padding-top: calc(var(--m-safe-top, 0px) + 4px);
+    padding-bottom: 4px;
+  }
+  .taskforce-mobile-screen > header::before {
+    height: var(--m-fade-top-portrait-h, calc(var(--m-safe-top, 0px) + 72px));
   }
   .taskforce-mobile-screen > header:has(.context-rail-hchip) {
     grid-template-columns: minmax(118px, 1fr) minmax(0, auto) minmax(118px, 1fr);
   }
+  .taskforce-mobile-screen .mobile-portrait-trigger {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 3px 14px 3px 6px;
+    background: var(--m-surface);
+    border: 1px solid var(--m-hairline-strong);
+    border-radius: var(--radius-pill);
+  }
+  .taskforce-mobile-screen .mobile-portrait-trigger:active {
+    background: var(--m-selected);
+  }
+  .taskforce-mobile-screen .mobile-portrait-trigger:active .mobile-portrait-name {
+    background: transparent;
+  }
+  .taskforce-mobile-screen .mobile-portrait-trigger:focus-visible {
+    box-shadow: var(--focus-face);
+  }
+  .taskforce-mobile-screen .mobile-portrait-trigger:focus-visible .mobile-portrait-name {
+    box-shadow: none;
+  }
   .taskforce-mobile-screen .mobile-portrait-av {
-    width: 54px;
-    height: 54px;
-    margin-top: -2px;
+    width: 34px;
+    height: 34px;
+    margin-top: 0;
   }
   .taskforce-mobile-screen .mobile-portrait-name {
-    min-height: 30px;
-    margin-top: -6px;
-    padding: 4px 12px;
+    min-width: 0;
+    min-height: 0;
+    margin-top: 0;
+    padding: 0;
     font-size: var(--m-fs-meta);
+    background: transparent;
+    border: 0;
+    border-radius: 0;
   }
   .taskforce-mobile-screen .taskforce-portrait-count {
     font-size: var(--m-fs-caption);
