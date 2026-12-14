@@ -953,11 +953,13 @@
 .command-board-col-list {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 2px 2px 56px;
+  padding: 3px 4px 56px;
 }
 
 .command-board-col-empty {
@@ -1020,10 +1022,12 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  min-width: 0;
   padding: 10px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-md);
   background: var(--surface-panel);
+  box-sizing: border-box;
 }
 
 .command-board-quick-add-foot {
@@ -1031,13 +1035,20 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  min-width: 0;
+}
+
+.command-board-quick-add-foot .command-board-popover-anchor {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .command-board-quick-add-comm {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 140px;
+  min-width: 0;
+  max-width: 100%;
   height: 26px;
   padding: 0 6px;
   border: 0;
@@ -1065,6 +1076,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  flex: none;
 }
 
 .command-board-quick-add-submit {
@@ -1077,6 +1089,8 @@
   font-family: var(--font-ui);
   font-size: var(--t-xs);
   font-weight: var(--weight-bold);
+  white-space: nowrap;
+  flex: none;
   cursor: pointer;
 }
 
@@ -1117,11 +1131,13 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   padding: 11px var(--space-3) 10px;
   border: 1px solid color-mix(in oklch, var(--hairline) 55%, transparent);
   border-radius: var(--radius-md);
   background: var(--surface-panel);
   box-shadow: none;
+  box-sizing: border-box;
   cursor: pointer;
   container-type: inline-size;
   transition:
@@ -1184,6 +1200,7 @@
   right: 0;
   top: 50%;
   transform: translateY(-50%);
+  max-width: 100%;
   height: 24px;
   z-index: 4;
   display: inline-flex;
@@ -1308,7 +1325,6 @@
 
 /* 빠른 지시 — 중립 워시 인라인 컨트롤(아이콘 + 라벨 유지, 키보드 포커스는 --focus-face 계약 준수) */
 .command-board-card-quick-btn {
-  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1345,13 +1361,13 @@
   flex: none;
 }
 
-/* 사령관 아바타 말풍선과 같은 패턴의 툴팁 — 버튼 왼쪽 정렬 + 카드 폭(100cqi) 안 수납, 호버·키보드 포커스에서만 보인다.
-   열 목록(overflow-x 숨김) 좌측 경계에 잘리지 않도록 왼쪽으로 뻗지 않고, 긴 사령관 이름은 말줄임 없이 줄바꿈해 문장 끝까지 보인다. */
+/* 사령관 아바타 말풍선과 같은 패턴의 툴팁 — 액션 바 우측 기준(right: 0)으로 카드 안쪽(100cqi)에만 전개해
+   열 좌·우 경계에 잘리지 않고, 긴 사령관 이름도 줄바꿈해 문장 끝까지 보인다. */
 .command-board-card-quick-btn::after {
   content: attr(data-tooltip);
   position: absolute;
-  left: 0;
-  right: auto;
+  left: auto;
+  right: 0;
   width: max-content;
   max-width: min(220px, 100cqi);
   box-sizing: border-box;
@@ -1371,17 +1387,20 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--duration-fast) ease;
+  transition: opacity var(--duration-fast) ease, visibility var(--duration-fast) ease;
 }
 
 .command-board-card-quick-btn:focus-visible::after {
   opacity: 1;
+  visibility: visible;
 }
 
 @media (hover: hover) {
   .command-board-card-quick-btn:hover::after {
     opacity: 1;
+    visibility: visible;
   }
 }
 
@@ -1422,15 +1441,11 @@
     gap: 3px;
     padding: 0 6px 0 5px;
   }
-
-  .command-board-card-quick-btn::after {
-    left: -28px;
-    max-width: 196px;
-  }
 }
 
 .command-board-card-title {
   width: 100%;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1445,6 +1460,7 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -1479,6 +1495,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 3px 6px;
+  min-width: 0;
   font-size: var(--t-xs);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
@@ -1561,6 +1578,12 @@
   text-overflow: ellipsis;
 }
 
+.command-board-awaiting-tag > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .command-board-due {
   display: inline-flex;
   align-items: center;
@@ -1595,6 +1618,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
   min-height: 22px;
 }
 
@@ -1626,6 +1650,9 @@
   left: 0;
   bottom: calc(100% + 6px);
   z-index: 6;
+  width: max-content;
+  max-width: min(220px, 100cqi);
+  box-sizing: border-box;
   padding: 3px 7px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-xs);
@@ -1635,15 +1662,20 @@
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   line-height: 1.3;
-  white-space: nowrap;
+  text-align: left;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--duration-fast) ease;
+  transition: opacity var(--duration-fast) ease, visibility var(--duration-fast) ease;
 }
 
 @media (hover: hover) {
   .command-board-card-avatar:hover::after {
     opacity: 1;
+    visibility: visible;
   }
 }
 
@@ -1666,6 +1698,8 @@
 .command-board-done-stamp {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   background: transparent;
   color: var(--positive-ink);
@@ -1701,6 +1735,7 @@
   margin-top: var(--space-2);
   display: flex;
   flex-direction: column;
+  min-width: 0;
   border-left: 2px solid var(--apex);
   padding-left: var(--space-2);
 }
@@ -1711,6 +1746,7 @@
   align-items: center;
   align-self: flex-start;
   gap: 6px;
+  min-width: 0;
   max-width: 100%;
   padding: 0;
   border: 0;
@@ -1723,14 +1759,14 @@
 }
 
 .command-board-card .command-board-review-pill.is-decision {
-  margin-top: 0;
+  margin: 0;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 2px;
   width: 100%;
+  min-width: 0;
   padding: 4px 5px;
-  margin: 0 -5px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -2129,6 +2165,8 @@
 .command-board-preset-chip {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   height: 26px;
   padding: 0 var(--space-2);
   border: 1px solid var(--hairline);
@@ -2139,6 +2177,8 @@
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex: none;
   cursor: pointer;
 }
@@ -2247,11 +2287,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  min-width: 0;
   margin-top: var(--space-2);
   padding: var(--space-2);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: color-mix(in oklch, var(--control-field) 78%, var(--surface-panel));
+  box-sizing: border-box;
   cursor: default;
   transform-origin: top center;
   animation: command-board-quick-tray-in var(--duration-base) var(--ease-spring) both;
@@ -2376,6 +2418,7 @@
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
+  min-width: 0;
   padding: 4px 4px 4px var(--space-2);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
