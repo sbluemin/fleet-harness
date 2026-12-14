@@ -45,7 +45,32 @@
 }
 
 .fc-share-stack-overlay.has-maximized {
-  z-index: 80;
+  z-index: 40;
+  pointer-events: auto;
+}
+
+.fc-share-stack-overlay.has-maximized .fc-share-stack-anchor {
+  inset: 0;
+  top: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  height: auto;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.fc-share-stack-overlay.has-maximized .fc-share-stack-deck {
+  z-index: auto;
+}
+
+.fc-share-stack-overlay.has-maximized .fc-share-stack-aura {
+  opacity: 0;
+}
+
+.fc-share-stack-overlay.has-maximized .fc-share-stack-card:not(.is-maximized) {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* 우측 상단 앵커 — 상단 헤더/아바타 pill(--conversation-overlay-top) 아래·우측 컨텍스트 레일 왼쪽 여유 공간에 안착한다. */
@@ -543,11 +568,11 @@ button.fc-share-stack-caption-main:focus-visible {
   color: var(--text-primary);
 }
 
-/* 확대 보기 (Lightbox) — 라이브 <video>/<canvas>/<img>를 언마운트하지 않고 카드 자체를 중앙 스테이지로 승격한다. */
+/* 확대 보기 (Lightbox) — 라이브 <video>/<canvas>/<img>를 언마운트하지 않고 카드 자체를 대화 컨테이너 중앙 스테이지로 승격한다. */
 .fc-share-stack-lightbox-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 78;
+  z-index: 1;
   background: color-mix(in oklch, var(--canvas-abyss) 78%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -556,15 +581,15 @@ button.fc-share-stack-caption-main:focus-visible {
 }
 
 .fc-share-stack-lightbox-bar {
-  position: fixed;
+  position: absolute;
   left: 50%;
   top: max(
-    calc(var(--m-chrome-top, 0px) + 16px),
-    calc(50% + 20px - min(512px, calc(100vh - 132px)) / 2 - 42px)
+    calc(var(--m-chrome-top, 0px) + 12px),
+    calc(50% + 20px - min(512px, calc(100% - 116px)) / 2 - 38px)
   );
-  width: min(820px, calc(100vw - 56px));
+  width: min(820px, calc(100% - 48px));
   transform: translateX(-50%);
-  z-index: 82;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -621,16 +646,16 @@ button.fc-share-stack-caption-main:focus-visible {
 }
 
 .fc-share-stack-card.is-maximized {
-  position: fixed;
+  position: absolute;
   top: calc(50% + 20px);
   left: 50%;
   right: auto;
   bottom: auto;
-  width: min(820px, calc(100vw - 56px));
-  height: min(512px, calc(100vh - 132px));
+  width: min(820px, calc(100% - 48px));
+  height: min(512px, calc(100% - 116px));
   transform: translate3d(-50%, -50%, 0) scale(1);
   border-radius: var(--radius-lg);
-  z-index: 81;
+  z-index: 3;
   cursor: default;
   filter: none;
   opacity: 1;
