@@ -13,7 +13,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +72,13 @@ fun BindMongleRendererLifecycle() {
   }
 }
 
+private class SurfaceSlotBridge {
+  var slotId: Long? = null
+  var pendingSurface: SurfaceTexture? = null
+  var pendingWidth: Int = 0
+  var pendingHeight: Int = 0
+}
+
 @Composable
 fun MongleAvatarView(
   commodoreId: String,
@@ -97,38 +108,52 @@ fun MongleAvatarView(
     )
   }
 
-  if (!renderer.isGlAvailable()) {
-    Box(
-      modifier = modifier
-        .size(size)
-        .clip(CircleShape)
-        .background(MaterialTheme.colorScheme.surfaceVariant),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        text = fallbackInitial,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+  val latestInput by rememberUpdatedState(input)
+  val bridge = remember(renderer, commodoreId) { SurfaceSlotBridge() }
+  var hasRenderedFrame by remember(renderer, commodoreId) { mutableStateOf(false) }
+
+  DisposableEffect(renderer, commodoreId, bridge) {
+    val id = renderer.registerSlot(latestInput)
+    bridge.slotId = id
+    val pending = bridge.pendingSurface
+    if (pending != null) {
+      bridge.pendingSurface = null
+      renderer.attachSurface(id, pending, bridge.pendingWidth, bridge.pendingHeight)
     }
-    return
-  }
-
-  val slotId = remember(renderer, commodoreId) {
-    renderer.registerSlot(input)
-  }
-
-  LaunchedEffect(renderer, slotId, input) {
-    renderer.updateSlot(slotId, input)
-  }
-
-  DisposableEffect(renderer, slotId) {
     onDispose {
-      renderer.unregisterSlot(slotId)
+      bridge.slotId = null
+      bridge.pendingSurface = null
+      hasRenderedFrame = false
+      renderer.unregisterSlot(id)
     }
   }
 
-  Box(modifier = modifier.size(size)) {
+  LaunchedEffect(renderer, commodoreId, input) {
+    bridge.slotId?.let { id ->
+      renderer.updateSlot(id, input)
+    }
+  }
+
+  Box(
+    modifier = modifier.size(size),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (!hasRenderedFrame) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .clip(CircleShape)
+          .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = fallbackInitial,
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+
     AndroidView(
       modifier = Modifier.fillMaxSize(),
       factory = { viewContext ->
@@ -136,19 +161,47 @@ fun MongleAvatarView(
           isOpaque = false
           surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-              renderer.attachSurface(slotId, surface, width, height)
+              hasRenderedFrame = false
+              val id = bridge.slotId
+              if (id != null) {
+                renderer.attachSurface(id, surface, width, height)
+              } else {
+                bridge.pendingSurface = surface
+                bridge.pendingWidth = width
+                bridge.pendingHeight = height
+              }
             }
 
             override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-              renderer.resizeSurface(slotId, width, height)
+              bridge.slotId?.let { id ->
+                renderer.resizeSurface(id, width, height)
+              } ?: run {
+                if (bridge.pendingSurface === surface) {
+                  bridge.pendingWidth = width
+                  bridge.pendingHeight = height
+                }
+              }
             }
 
             override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-              renderer.detachSurface(slotId, surface)
-              return false
+              hasRenderedFrame = false
+              if (bridge.pendingSurface === surface) {
+                bridge.pendingSurface = null
+                return true
+              }
+              val id = bridge.slotId
+              if (id != null) {
+                renderer.detachSurface(id, surface)
+                return false
+              }
+              return true
             }
 
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+              if (!hasRenderedFrame) {
+                hasRenderedFrame = true
+              }
+            }
           }
         }
       },

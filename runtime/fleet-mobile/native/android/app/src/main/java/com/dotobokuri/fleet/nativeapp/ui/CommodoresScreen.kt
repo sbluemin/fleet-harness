@@ -149,7 +149,7 @@ fun CommodoresScreen(
 
           items(
             items = state.commodores,
-            key = { it.id },
+            key = { "${state.sessionId}:${it.id}" },
           ) { commodore ->
             CommodoreRowCard(
               commodore = commodore,

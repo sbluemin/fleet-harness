@@ -29,9 +29,10 @@ sealed interface FleetUiState {
   data class Connected(
     val console: SavedConsole,
     val commodores: List<CommodoreItem>,
-    val avatarLooks: Map<String, AvatarLook> = emptyMap(),
     val isRefreshing: Boolean = false,
     val errorMessage: String? = null,
+    val avatarLooks: Map<String, AvatarLook> = emptyMap(),
+    val sessionId: Long = 0L,
   ) : FleetUiState
 }
 
@@ -91,6 +92,7 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
         val listGeneration = ++activeListGeneration
         activeCookies = cookies
         _uiState.value = FleetUiState.Connected(
+          sessionId = attemptSessionId,
           console = savedConsole,
           commodores = commodores,
           avatarLooks = emptyMap(),

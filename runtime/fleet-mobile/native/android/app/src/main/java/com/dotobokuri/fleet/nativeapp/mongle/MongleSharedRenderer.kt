@@ -20,7 +20,6 @@ import android.util.Log
 import android.view.Choreographer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -49,7 +48,6 @@ class MongleSharedRenderer private constructor(
   private val nextSlotId = AtomicLong(1L)
   private val tickQueued = AtomicBoolean(false)
   private val choreographerScheduled = AtomicBoolean(false)
-  private val glAvailable = AtomicBoolean(true)
 
   @Volatile
   private var foreground: Boolean = true
@@ -88,8 +86,6 @@ class MongleSharedRenderer private constructor(
     if (!foreground) return@FrameCallback
     queueRenderPass()
   }
-
-  fun isGlAvailable(): Boolean = glAvailable.get()
 
   fun acquireForeground() {
     mainHandler.post {
@@ -523,7 +519,6 @@ class MongleSharedRenderer private constructor(
     )
     if (compiled == null) {
       if (isQuaker) quakerCompileFailed = true else mongleCompileFailed = true
-      if (mongleCompileFailed && quakerCompileFailed) glAvailable.set(false)
       return null
     }
     if (isQuaker) {
@@ -646,7 +641,6 @@ class MongleSharedRenderer private constructor(
   private fun markEglFailed(reason: String) {
     Log.e(TAG, reason)
     eglFailed = true
-    glAvailable.set(false)
   }
 
   private class RenderSlot(
