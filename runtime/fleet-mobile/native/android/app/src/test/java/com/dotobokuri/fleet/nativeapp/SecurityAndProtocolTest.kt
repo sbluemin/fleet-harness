@@ -1,18 +1,32 @@
 package com.dotobokuri.fleet.nativeapp
 
 import com.dotobokuri.fleet.nativeapp.data.AccessLink
+import com.dotobokuri.fleet.nativeapp.data.AvatarBookSync
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.data.FleetCookiePolicy
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
+import com.dotobokuri.fleet.nativeapp.mongle.MonglePoseState
+import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class SecurityAndProtocolTest {
 
@@ -136,5 +150,125 @@ class SecurityAndProtocolTest {
     }
     assertEquals(FleetErrorCode.HOST_MISMATCH, ex.code)
     assertTrue(ex.userMessageKo().isNotBlank())
+  }
+
+  private fun loadBundledSpec(): MongleSpec {
+    val file = File("src/main/assets/mongle/spec.json")
+    return MongleSpec.parse(file.readText(Charsets.UTF_8))
+  }
+
+  @Test
+  fun parseCommodoreRunStepAndAvatarBookWithSpecResolution() {
+    val spec = loadBundledSpec()
+    val listJson = """
+      {
+        "order": ["c1", "c2", "c3"],
+        "commodores": [
+          { "commodoreId": "c1", "label": "One", "run": { "phase": "turn", "step": "edit" } },
+          { "commodoreId": "c2", "label": "Two", "run": { "phase": "retrying" } },
+          { "commodoreId": "c3", "label": "Three", "run": { "phase": "off" } }
+        ]
+      }
+    """.trimIndent()
+    val list = FleetRemoteClient.parseCommodoreListResponse(listJson)
+    assertEquals("turn", list[0].runPhase)
+    assertEquals("edit", list[0].runStep)
+    assertEquals(MongleSpec.STATE_RUNNING, MongleSpec.mapRunPhaseToState(list[0].runPhase))
+    assertEquals(MongleSpec.STATE_ERROR, MongleSpec.mapRunPhaseToState(list[1].runPhase))
+    assertEquals(MongleSpec.STATE_IDLE, MongleSpec.mapRunPhaseToState(list[2].runPhase))
+
+    val avatarsJson = """
+      {
+        "avatars": {
+          "theater:commodore:c1": { "base": 2, "tone": "teal", "origin": 2 },
+          "theater:commodore:c2": { "base": 16, "tone": "rose", "origin": 4 },
+          "theater:commodore:c3": { "base": 999, "tone": "amber" },
+          "theater:commodore:c4": { "base": 3.5, "tone": "amber" }
+        }
+      }
+    """.trimIndent()
+    val rawBook = FleetRemoteClient.parseAvatarBookResponse(avatarsJson)
+    // Non-integer base is rejected at parse time; valid ints are validated by MongleSpec.
+    assertNull(rawBook["theater:commodore:c4"])
+
+    val look1 = spec.resolveCommodoreLook("c1", rawBook)
+    assertEquals(AvatarLook(base = 2, tone = "teal"), look1)
+
+    // Promoted quaker locks tone to null (signature color).
+    val look2 = spec.resolveCommodoreLook("c2", rawBook)
+    assertEquals(AvatarLook(base = 16, tone = null), look2)
+
+    // Expected values from avatars.ts fallbackMongleBase, including a non-ASCII key.
+    assertEquals(AvatarLook(base = 2, tone = null), spec.resolveCommodoreLook("c3", rawBook))
+    assertEquals(5, MongleSpec.fallbackMongleBase("theater:commodore:사령관-1", spec.plainCount))
+  }
+
+  @Test
+  fun onlyOrdinaryPresetsUseCommodoreActivityProps() {
+    val spec = loadBundledSpec()
+    fun activity(base: Int): String? {
+      val preset = spec.preset(base)
+      return MonglePoseState(
+        spec = spec,
+        initialState = MongleSpec.STATE_RUNNING,
+        initialActivity = "edit",
+        initialTempo = preset.tempo,
+        initialIsQuaker = preset.isQuaker,
+        nowMs = 0L,
+      ).settledActivity
+    }
+    assertEquals("edit", activity(1))
+    assertNull(activity(16))
+  }
+
+  @Test
+  fun avatarBookSyncHandlesDelayFailureAndSessionOrListGenerationSwitch() = runBlocking {
+    val console = SavedConsole(
+      origin = "https://127.0.0.1:47471",
+      hostname = "127.0.0.1",
+      port = 47471,
+      label = "Same Server",
+      fingerprint = "A".repeat(64),
+    )
+
+    val key = "theater:commodore:c1"
+    val applied = mutableListOf<Int>()
+    val started = CompletableDeferred<Unit>()
+    val release = CountDownLatch(1)
+    val sync = AvatarBookSync(this, Dispatchers.IO) { _, cookies ->
+      when (cookies["gen"]) {
+        "slow" -> {
+          started.complete(Unit)
+          check(release.await(5, TimeUnit.SECONDS))
+          mapOf(key to AvatarLook(base = 1))
+        }
+        "failed" -> throw FleetException(FleetErrorCode.UNAUTHORIZED, httpStatus = 401)
+        else -> mapOf(key to AvatarLook(base = 16))
+      }
+    }
+    fun request(session: Long, generation: Long, gen: String) {
+      sync.syncForList(session, generation, console, mapOf("gen" to gen)) {
+        applied.add(it.getValue(key).base)
+      }
+    }
+    suspend fun awaitRequests() {
+      val pending = coroutineContext.job.children.toList()
+      withTimeout(5_000) { pending.joinAll() }
+    }
+    request(1, 1, "slow")
+    try {
+      withTimeout(5_000) { started.await() }
+      assertTrue(applied.isEmpty())
+      // End the old session, then fetch a new look for the same server and row.
+      sync.invalidate(sessionId = 2, listGeneration = 2)
+      request(2, 3, "new")
+    } finally {
+      release.countDown()
+    }
+    awaitRequests()
+    assertEquals(listOf(16), applied)
+    request(2, 4, "failed")
+    awaitRequests()
+    assertEquals(listOf(16), applied)
   }
 }

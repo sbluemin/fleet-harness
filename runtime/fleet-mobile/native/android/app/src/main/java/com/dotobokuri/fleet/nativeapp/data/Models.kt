@@ -26,6 +26,7 @@ data class SavedConsole(
 ) {
   val joinUrl: String get() = "$origin/api/v1/join"
   val commodoreListUrl: String get() = "$origin/api/v1/commodore/list"
+  val avatarsUrl: String get() = "$origin/api/v1/avatars"
 }
 
 enum class CommodoreStatus(val labelKo: String) {
@@ -45,6 +46,13 @@ data class CommodoreItem(
   val active: Boolean = false,
   val preview: String? = null,
   val theaterCount: Int? = null,
+  val runPhase: String? = null,
+  val runStep: String? = null,
+)
+
+data class AvatarLook(
+  val base: Int,
+  val tone: String? = null,
 )
 
 enum class FleetErrorCode {

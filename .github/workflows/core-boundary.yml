@@ -22,6 +22,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm --dir runtime/fleet-core exec node --import tsx ../../scripts/sync-mongle.mts --check
       - run: pnpm check:core-boundary
       - run: pnpm check:package-boundary
       - run: pnpm check:old-shell-node-floor

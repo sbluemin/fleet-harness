@@ -71,7 +71,7 @@ struct CommodoreListView: View {
             .listRowBackground(Color.clear)
           } else {
             ForEach(viewModel.commodores) { commodore in
-              CommodoreRow(commodore: commodore)
+              CommodoreRow(commodore: commodore, avatarBook: viewModel.avatarBook)
             }
           }
         } header: {
@@ -122,44 +122,71 @@ struct CommodoreListView: View {
 
 private struct CommodoreRow: View {
   let commodore: CommodoreSummary
+  let avatarBook: [String: MongleLook]
+
+  private var avatarInput: MongleAvatarInput {
+    let role = "commodore"
+    if let spec = MongleSpec.shared {
+      let look = spec.resolveLook(forCommodoreId: commodore.commodoreId, in: avatarBook)
+      let preset = spec.preset(forBase: look.base)
+      let state = spec.stateName(for: commodore.run.phase)
+      let activity = spec.activityName(for: commodore.run, isQuaker: preset.morph > 0)
+      return MongleAvatarInput(
+        baseId: look.base,
+        tone: look.tone,
+        role: role,
+        state: state,
+        activity: activity,
+        size: 44
+      )
+    }
+    return MongleAvatarInput(
+      baseId: 1,
+      tone: nil,
+      role: role,
+      state: commodore.run.phase == "turn" ? "running" : (commodore.run.phase == "error" || commodore.run.phase == "retrying" ? "error" : "idle"),
+      activity: nil,
+      size: 44
+    )
+  }
 
   var body: some View {
     let status = commodore.statusDisplay
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(alignment: .center, spacing: 8) {
-        Circle()
-          .fill(toneColor(status.tone))
-          .frame(width: 9, height: 9)
+    HStack(alignment: .top, spacing: 12) {
+      MongleAvatarView(input: avatarInput)
 
-        Text(commodore.displayName)
-          .font(.body.weight(.semibold))
-          .lineLimit(1)
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .center, spacing: 8) {
+          Text(commodore.displayName)
+            .font(.body.weight(.semibold))
+            .lineLimit(1)
 
-        Spacer(minLength: 8)
+          Spacer(minLength: 8)
 
-        Text(status.text)
-          .font(.caption.weight(.medium))
-          .padding(.horizontal, 8)
-          .padding(.vertical, 3)
-          .background(toneColor(status.tone).opacity(0.14), in: Capsule())
-          .foregroundStyle(toneColor(status.tone))
-      }
-
-      if !commodore.theaters.isEmpty {
-        HStack(spacing: 4) {
-          Image(systemName: "folder")
-            .font(.caption2)
-          Text("작전 구역 \(commodore.availableTheaterCount)/\(commodore.theaters.count)")
-            .font(.caption)
+          Text(status.text)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(toneColor(status.tone).opacity(0.14), in: Capsule())
+            .foregroundStyle(toneColor(status.tone))
         }
-        .foregroundStyle(.secondary)
-      }
 
-      if let lastText = commodore.last?.text.trimmingCharacters(in: .whitespacesAndNewlines), !lastText.isEmpty {
-        Text(lastText)
-          .font(.footnote)
+        if !commodore.theaters.isEmpty {
+          HStack(spacing: 4) {
+            Image(systemName: "folder")
+              .font(.caption2)
+            Text("작전 구역 \(commodore.availableTheaterCount)/\(commodore.theaters.count)")
+              .font(.caption)
+          }
           .foregroundStyle(.secondary)
-          .lineLimit(2)
+        }
+
+        if let lastText = commodore.last?.text.trimmingCharacters(in: .whitespacesAndNewlines), !lastText.isEmpty {
+          Text(lastText)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+        }
       }
     }
     .padding(.vertical, 4)

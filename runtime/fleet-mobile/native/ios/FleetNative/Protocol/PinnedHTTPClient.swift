@@ -167,6 +167,56 @@ final class PinnedHTTPClient: @unchecked Sendable {
     }
   }
 
+  func fetchAvatars(endpoint: ConsoleEndpoint) async throws -> [String: MongleLook] {
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: "GET",
+      path: "/api/v1/avatars",
+      includeOrigin: false,
+      body: nil,
+      applySetCookies: false
+    )
+
+    switch response.statusCode {
+    case 200...299:
+      return try Self.parseAvatarBook(response.body)
+    case 401:
+      throw ConsoleClientError.unauthorized
+    case 403:
+      throw ConsoleClientError.hostMismatch
+    case 429:
+      throw ConsoleClientError.rateLimited(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    case 503:
+      throw ConsoleClientError.serverBusy(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    default:
+      throw ConsoleClientError.httpStatus(response.statusCode)
+    }
+  }
+
+  static func parseAvatarBook(_ body: Data) throws -> [String: MongleLook] {
+    guard
+      let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+      let rawAvatars = root["avatars"] as? [String: Any]
+    else {
+      throw ConsoleClientError.invalidResponse
+    }
+    var result: [String: MongleLook] = [:]
+    result.reserveCapacity(rawAvatars.count)
+    for (key, value) in rawAvatars {
+      guard
+        let entry = value as? [String: Any],
+        let baseNumber = entry["base"] as? NSNumber,
+        CFGetTypeID(baseNumber) != CFBooleanGetTypeID(),
+        let base = Int(exactly: baseNumber.doubleValue)
+      else {
+        continue
+      }
+      let tone = entry["tone"] as? String
+      result[key] = MongleLook(base: base, tone: tone)
+    }
+    return result
+  }
+
   // MARK: - Pinned HTTP/1.1 over NWConnection
 
   private func performRequest(
@@ -174,7 +224,8 @@ final class PinnedHTTPClient: @unchecked Sendable {
     method: String,
     path: String,
     includeOrigin: Bool,
-    body: Data?
+    body: Data?,
+    applySetCookies: Bool = true
   ) async throws -> HTTPResponseData {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async { [cookieStore] in
@@ -185,7 +236,8 @@ final class PinnedHTTPClient: @unchecked Sendable {
             path: path,
             includeOrigin: includeOrigin,
             body: body,
-            cookieStore: cookieStore
+            cookieStore: cookieStore,
+            applySetCookies: applySetCookies
           )
           continuation.resume(returning: result)
         } catch let error as ConsoleClientError {
@@ -203,7 +255,8 @@ final class PinnedHTTPClient: @unchecked Sendable {
     path: String,
     includeOrigin: Bool,
     body: Data?,
-    cookieStore: FleetCookieStore
+    cookieStore: FleetCookieStore,
+    applySetCookies: Bool = true
   ) throws -> HTTPResponseData {
     let socket = try PinnedTLSSocket.connect(endpoint: endpoint, timeoutSeconds: timeoutSeconds)
     defer { socket.close() }
@@ -238,12 +291,14 @@ final class PinnedHTTPClient: @unchecked Sendable {
       throw ConsoleClientError.redirectRefused
     }
 
-    let setCookies = parsed.headerValues("Set-Cookie")
-    if !setCookies.isEmpty {
-      do {
-        try cookieStore.applySetCookieHeaders(setCookies, origin: endpoint.origin, port: endpoint.port)
-      } catch {
-        throw ConsoleClientError.invalidCookie
+    if applySetCookies {
+      let setCookies = parsed.headerValues("Set-Cookie")
+      if !setCookies.isEmpty {
+        do {
+          try cookieStore.applySetCookieHeaders(setCookies, origin: endpoint.origin, port: endpoint.port)
+        } catch {
+          throw ConsoleClientError.invalidCookie
+        }
       }
     }
 
