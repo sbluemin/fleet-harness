@@ -236,16 +236,20 @@ internal class AppearanceStore(context: Context) {
     FontScale.of(preferences.getString(KEY_FONT_SCALE, null)) ?: FontScale.DEFAULT,
   )
 
-  fun save(appearance: Appearance): Boolean = preferences.edit()
-    .putString(KEY_COLOR_MODE, appearance.colorMode.wire)
-    .putString(KEY_FONT_SCALE, appearance.fontScale.wire)
-    .commit()
+  fun save(appearance: Appearance): Boolean {
+    preferences.edit()
+      .putString(KEY_COLOR_MODE, appearance.colorMode.wire)
+      .putString(KEY_FONT_SCALE, appearance.fontScale.wire)
+      .apply()
+    return true
+  }
 
   fun loadLocale(): String? = preferences.getString(KEY_LOCALE, null)?.takeIf(AppearanceBridge::isValidLocale)
 
   fun saveLocale(locale: String): Boolean {
     if (!AppearanceBridge.isValidLocale(locale)) return false
-    return preferences.edit().putString(KEY_LOCALE, locale).commit()
+    preferences.edit().putString(KEY_LOCALE, locale).apply()
+    return true
   }
 
   private companion object {

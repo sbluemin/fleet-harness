@@ -254,6 +254,11 @@ function effortLabel(effort: string): string {
 
 /* ── 입력 컴포넌트 ─────────────────────────────────────────────────── */
 
+interface ReferenceDeckBridge {
+  onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => boolean;
+  getPendingImeDeckCommit: () => (() => void) | null;
+}
+
 export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle, CommodoreReferenceInputProps>(function CommodoreReferenceInput(props, ref) {
   const {
     t,
@@ -282,12 +287,12 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   } = props;
 
   const isTaskforce = surface === "taskforce" || allowedCommodoreIds !== undefined;
-  const ct = composerT(commodoreLanguage());
-  const coreT = useCoreT();
   const editorRef = useRef<RichInlineEditorHandle | null>(null);
   const deckId = useId();
   const [trigger, setTrigger] = useState<ComposerDeckTrigger | null>(null);
+  const [activeDescendantId, setActiveDescendantId] = useState<string | undefined>(undefined);
   const dismissedKeyRef = useRef<string | null>(null);
+  const deckBridgeRef = useRef<ReferenceDeckBridge | null>(null);
 
   const editorNodes = useMemo(
     () => nodesFromReferenceValue(value.text, value.references.map(toInlineRef)),
@@ -304,20 +309,19 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     if (!next) {
       dismissedKeyRef.current = null;
       setTrigger(null);
+      setActiveDescendantId(undefined);
       return;
     }
     const key = `${next.mode}:${next.start}`;
     if (dismissedKeyRef.current === key) {
       setTrigger(null);
+      setActiveDescendantId(undefined);
       return;
     }
     setTrigger(next);
   }, []);
 
   const deckOpen = trigger !== null && !disabled;
-  const atOpen = deckOpen && trigger.mode === "at";
-  const slashOpen = deckOpen && trigger.mode === "slash";
-  const query = trigger?.query ?? "";
 
   useImperativeHandle(ref, () => ({
     focus: (options) => editorRef.current?.focus(options),
@@ -327,6 +331,153 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
       editorRef.current?.insertTrigger("@");
     },
   }), [disabled]);
+
+  const closeDeck = useCallback((recordDismiss: boolean) => {
+    if (recordDismiss && trigger) {
+      dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
+    }
+    setTrigger(null);
+    setActiveDescendantId(undefined);
+  }, [trigger]);
+
+  const clearTriggerRange = useCallback(() => {
+    if (!trigger) return;
+    dismissedKeyRef.current = null;
+    editorRef.current?.replaceRange(trigger.start, trigger.end, "");
+    setTrigger(null);
+    setActiveDescendantId(undefined);
+  }, [trigger]);
+
+  const handleDeckKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>): boolean => {
+    if (!deckOpen) return false;
+    return deckBridgeRef.current?.onKeyDown(event) ?? false;
+  }, [deckOpen]);
+
+  const getPendingImeDeckCommit = useCallback((): (() => void) | null => {
+    if (!deckOpen) return null;
+    return deckBridgeRef.current?.getPendingImeDeckCommit() ?? null;
+  }, [deckOpen]);
+
+  const renderRefIcon = useCallback((refItem: ComposerInlineRef): ReactNode | undefined => {
+    if (refItem.kind === "commodore") {
+      return <CommodoreAvatar commodoreId={refItem.id} state="idle" size={16} label="" decorative />;
+    }
+    if (refItem.kind === "objective") {
+      return <ReferenceMark theaterId={theaterId} objectiveId={refItem.id} size={16} />;
+    }
+    if (refItem.kind === "plugin") {
+      return <PluginRefMark pluginId={refItem.id} fallbackUrl={refItem.iconUrl} />;
+    }
+    return undefined;
+  }, [theaterId]);
+
+  return (
+    <>
+      <RichInlineEditor
+        ref={editorRef}
+        className={`${className} objectives-commodore-ref-input`}
+        value={editorNodes}
+        onChange={handleNodesChange}
+        disabled={disabled}
+        placeholder={placeholder}
+        ariaLabel={ariaLabel}
+        ariaDescribedBy={ariaDescribedBy}
+        ariaControls={deckOpen ? deckId : undefined}
+        ariaExpanded={deckOpen}
+        ariaActiveDescendant={deckOpen ? activeDescendantId : undefined}
+        allowAt
+        allowSlash
+        onTriggerChange={handleTriggerChange}
+        onDeckKeyDown={handleDeckKeyDown}
+        getPendingImeDeckCommit={getPendingImeDeckCommit}
+        onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
+        onBlur={() => {
+          setTrigger(null);
+          setActiveDescendantId(undefined);
+          onBlur?.();
+        }}
+        onCompositionStart={onCompositionStart}
+        onCompositionEnd={onCompositionEnd}
+        onFiles={onFiles}
+        isFile={isFile}
+        renderRefIcon={renderRefIcon}
+      />
+      {deckOpen && trigger ? (
+        <CommodoreReferenceDeck
+          t={t}
+          theaterId={theaterId}
+          value={value}
+          deckId={deckId}
+          trigger={trigger}
+          phone={phone}
+          isTaskforce={isTaskforce}
+          allowedCommodoreIds={allowedCommodoreIds}
+          onAttachImage={onAttachImage}
+          onAttachQuote={onAttachQuote}
+          onPickSlashClear={onPickSlashClear}
+          onSettingError={onSettingError}
+          editorRef={editorRef}
+          dismissedKeyRef={dismissedKeyRef}
+          setTrigger={setTrigger}
+          closeDeck={closeDeck}
+          clearTriggerRange={clearTriggerRange}
+          deckBridgeRef={deckBridgeRef}
+          onActiveDescendantChange={setActiveDescendantId}
+        />
+      ) : null}
+    </>
+  );
+});
+
+/** `@`·`/` 덱이 열려 있을 때만 전역 스토어(목표·클러스터·콘솔 영역 폭 등)를 구독해 일반 타이핑 중 리렌더와 동기 레이아웃 읽기를 차단한다. */
+function CommodoreReferenceDeck({
+  t,
+  theaterId,
+  value,
+  deckId,
+  trigger,
+  phone,
+  isTaskforce,
+  allowedCommodoreIds,
+  onAttachImage,
+  onAttachQuote,
+  onPickSlashClear,
+  onSettingError,
+  editorRef,
+  dismissedKeyRef,
+  setTrigger,
+  closeDeck,
+  clearTriggerRange,
+  deckBridgeRef,
+  onActiveDescendantChange,
+}: {
+  readonly t: T;
+  readonly theaterId: string;
+  readonly value: CommodoreReferenceValue;
+  readonly deckId: string;
+  readonly trigger: ComposerDeckTrigger;
+  readonly phone: boolean;
+  readonly isTaskforce: boolean;
+  readonly allowedCommodoreIds?: readonly string[] | undefined;
+  readonly onAttachImage?: (() => void) | undefined;
+  readonly onAttachQuote?: (() => void) | undefined;
+  readonly onPickSlashClear?: (() => void) | undefined;
+  readonly onSettingError?: ((error: unknown) => void) | undefined;
+  readonly editorRef: { readonly current: RichInlineEditorHandle | null };
+  readonly dismissedKeyRef: { current: string | null };
+  readonly setTrigger: (next: ComposerDeckTrigger | null) => void;
+  readonly closeDeck: (recordDismiss: boolean) => void;
+  readonly clearTriggerRange: () => void;
+  readonly deckBridgeRef: { current: ReferenceDeckBridge | null };
+  readonly onActiveDescendantChange: (id: string | undefined) => void;
+}) {
+  const ct = composerT(commodoreLanguage());
+  const coreT = useCoreT();
+  const deckOpen = true;
+  const atOpen = trigger.mode === "at";
+  const slashOpen = trigger.mode === "slash";
+  const query = trigger.query;
 
   // 사령관·목표·클러스터·플러그인·파일·설정 데이터
   const { objectives } = useObjectiveTheater(theaterId);
@@ -370,29 +521,14 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   const entityCount = useMemo(() => value.references.filter(isEntityReference).length, [value.references]);
   const entityFull = entityCount >= MAX_COMMODORE_ENTITY_REFERENCES;
 
-  const closeDeck = useCallback((recordDismiss: boolean) => {
-    if (recordDismiss && trigger) {
-      dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
-    }
-    setTrigger(null);
-  }, [trigger]);
-
   const pickInlineRef = useCallback((inlineRef: ComposerInlineRef) => {
-    if (!trigger) return;
     const asCommRef = fromInlineRef(inlineRef);
     if (takenKeys.has(referenceKey(asCommRef))) return;
     if (totalFull || (isEntityReference(asCommRef) && entityFull)) return;
     dismissedKeyRef.current = null;
     editorRef.current?.insertMention(inlineRef, trigger);
     setTrigger(null);
-  }, [trigger, takenKeys, totalFull, entityFull]);
-
-  const clearTriggerRange = useCallback(() => {
-    if (!trigger) return;
-    dismissedKeyRef.current = null;
-    editorRef.current?.replaceRange(trigger.start, trigger.end, "");
-    setTrigger(null);
-  }, [trigger]);
+  }, [trigger, takenKeys, totalFull, entityFull, dismissedKeyRef, editorRef, setTrigger]);
 
   // ── `@` 섹션: 추가 · 플러그인 · 대화 (빈 섹션 자동 숨김) ────────────
   const atSections = useMemo((): readonly UnifiedDeckSection[] => {
@@ -804,94 +940,50 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     onSettingError,
   ]);
 
-  const rawDeckSections = trigger?.mode === "at" ? atSections : trigger?.mode === "slash" ? slashSections : [];
+  const rawDeckSections = trigger.mode === "at" ? atSections : trigger.mode === "slash" ? slashSections : [];
   const deckController = useUnifiedDeckController({
     open: deckOpen,
-    mode: trigger?.mode ?? null,
+    mode: trigger.mode,
     query,
-    triggerKey: trigger ? `${trigger.mode}:${trigger.start}` : "",
+    triggerKey: `${trigger.mode}:${trigger.start}`,
     sections: rawDeckSections,
     chooseSectionTitle: ct("composer.deck.section.choose"),
   });
 
-  const handleDeckKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>): boolean => {
-    if (!deckOpen) return false;
-    return deckController.onKeyDown(event, () => closeDeck(true));
-  }, [deckOpen, deckController, closeDeck]);
+  deckBridgeRef.current = {
+    onKeyDown: (event) => deckController.onKeyDown(event, () => closeDeck(true)),
+    getPendingImeDeckCommit: () => {
+      if (deckController.activeIndex < 0) return null;
+      const chosen = deckController.flatRows[deckController.activeIndex];
+      if (!chosen || chosen.disabled) return null;
+      return () => deckController.activateItem(chosen);
+    },
+  };
+  useEffect(() => () => { deckBridgeRef.current = null; }, [deckBridgeRef]);
 
-  const getPendingImeDeckCommit = useCallback((): (() => void) | null => {
-    if (!deckOpen || deckController.activeIndex < 0) return null;
-    const chosen = deckController.flatRows[deckController.activeIndex];
-    if (!chosen || chosen.disabled) return null;
-    return () => deckController.activateItem(chosen);
-  }, [deckOpen, deckController]);
-
-  const renderRefIcon = useCallback((refItem: ComposerInlineRef): ReactNode | undefined => {
-    if (refItem.kind === "commodore") {
-      return <CommodoreAvatar commodoreId={refItem.id} state="idle" size={16} label="" decorative />;
-    }
-    if (refItem.kind === "objective") {
-      return <ReferenceMark theaterId={theaterId} objectiveId={refItem.id} size={16} />;
-    }
-    if (refItem.kind === "plugin") {
-      return <PluginRefMark pluginId={refItem.id} fallbackUrl={refItem.iconUrl} />;
-    }
-    return undefined;
-  }, [theaterId]);
-
-  const activeDescendantId = deckOpen && deckController.activeIndex >= 0
+  const activeDescendantId = deckController.activeIndex >= 0
     ? `${deckId}-opt-${deckController.activeIndex}`
     : undefined;
+  useEffect(() => {
+    onActiveDescendantChange(activeDescendantId);
+  }, [activeDescendantId, onActiveDescendantChange]);
 
   const limitNote = atOpen && totalFull
     ? t("commodore.reference.limit", { count: MAX_COMMODORE_REFERENCES })
     : undefined;
 
   return (
-    <>
-      <RichInlineEditor
-        ref={editorRef}
-        className={`${className} objectives-commodore-ref-input`}
-        value={editorNodes}
-        onChange={handleNodesChange}
-        disabled={disabled}
-        placeholder={placeholder}
-        ariaLabel={ariaLabel}
-        ariaDescribedBy={ariaDescribedBy}
-        ariaControls={deckOpen ? deckId : undefined}
-        ariaExpanded={deckOpen}
-        ariaActiveDescendant={activeDescendantId}
-        allowAt
-        allowSlash
-        onTriggerChange={handleTriggerChange}
-        onDeckKeyDown={handleDeckKeyDown}
-        getPendingImeDeckCommit={getPendingImeDeckCommit}
-        onKeyDown={onKeyDown}
-        onKeyUp={onKeyUp}
-        onBlur={() => {
-          setTrigger(null);
-          onBlur?.();
-        }}
-        onCompositionStart={onCompositionStart}
-        onCompositionEnd={onCompositionEnd}
-        onFiles={onFiles}
-        isFile={isFile}
-        renderRefIcon={renderRefIcon}
-      />
-      {deckOpen ? (
-        <UnifiedComposerDeck
-          id={deckId}
-          t={ct}
-          query={query}
-          controller={deckController}
-          note={limitNote}
-          phone={phone}
-          className="objectives-commodore-ref-list"
-        />
-      ) : null}
-    </>
+    <UnifiedComposerDeck
+      id={deckId}
+      t={ct}
+      query={query}
+      controller={deckController}
+      note={limitNote}
+      phone={phone}
+      className="objectives-commodore-ref-list"
+    />
   );
-});
+}
 
 function PluginRefMark({ pluginId, fallbackUrl }: { readonly pluginId: string; readonly fallbackUrl?: string }) {
   const catalogUrl = useComposerPluginIconUrl(pluginId);

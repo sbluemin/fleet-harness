@@ -858,8 +858,8 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     const before = placed.current;
     let height = before?.height ?? 0;
 
-    // 마운트된 행의 실측 높이를 커밋 직후 반영한다(실제 레이아웃이 있는 환경에서만 0이 아닌 높이 기록).
-    if (!log.closest("[inert]") && log.clientHeight > 0) {
+    // 가상화 모드에서만 마운트된 행의 실측 높이를 커밋 직후 동기 반영한다(비가상화는 ResizeObserver가 비동기 기록).
+    if (virtualized && !log.closest("[inert]") && log.clientHeight > 0) {
       let measuredChanged = false;
       for (const [key, el] of rowElementsRef.current) {
         if (!el.isConnected) continue;
@@ -872,7 +872,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           }
         }
       }
-      if (measuredChanged && virtualized) {
+      if (measuredChanged) {
         setLayoutVersion((v) => v + 1);
       }
     }

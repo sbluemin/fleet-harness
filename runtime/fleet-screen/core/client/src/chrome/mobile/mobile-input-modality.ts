@@ -23,3 +23,64 @@ export function openedByKeyboard(): boolean {
 export function markOpenedWithoutKeyboard(): void {
   keyboard = false;
 }
+
+const PRESS_TARGET_SELECTOR = 'button, [role="button"], [role="radio"], [role="tab"], [role="menuitem"], [data-press], label.mobile-group-row';
+const PRESS_MOVE_SLOP_PX = 8;
+
+/**
+ * 모바일 WebView 스크롤 컨테이너 안에서는 CSS `:active`가 터치 판정 지연(~80–120ms) 뒤에 켜진다.
+ * `pointerdown` 첫 프레임에 대상 요소에만 `data-pressing`을 달고, 이동(스크롤)·떼기·취소 시 즉시 지워
+ * 0ms 누름 피드백을 보장한다(레이아웃 읽기 없음).
+ */
+export function installMobilePressFeedback(): () => void {
+  if (typeof document === "undefined") return () => undefined;
+  let activeEl: HTMLElement | null = null;
+  let pointerId = -1;
+  let startX = 0;
+  let startY = 0;
+
+  const clear = () => {
+    if (activeEl) {
+      activeEl.removeAttribute("data-pressing");
+      activeEl = null;
+    }
+    pointerId = -1;
+  };
+
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.isPrimary === false || (event.pointerType === "mouse" && event.button !== 0)) return;
+    if (!(event.target instanceof Element)) return;
+    const target = event.target.closest<HTMLElement>(PRESS_TARGET_SELECTOR);
+    if (!target) return;
+    if ((target as HTMLButtonElement).disabled || target.getAttribute("aria-disabled") === "true") return;
+    clear();
+    activeEl = target;
+    pointerId = event.pointerId;
+    startX = event.clientX;
+    startY = event.clientY;
+    target.setAttribute("data-pressing", "");
+  };
+
+  const onPointerMove = (event: PointerEvent) => {
+    if (!activeEl || event.pointerId !== pointerId) return;
+    if (Math.hypot(event.clientX - startX, event.clientY - startY) > PRESS_MOVE_SLOP_PX) clear();
+  };
+
+  const onPointerEnd = (event: PointerEvent) => {
+    if (event.pointerId === pointerId) clear();
+  };
+
+  document.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
+  document.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
+  document.addEventListener("pointerup", onPointerEnd, { capture: true, passive: true });
+  document.addEventListener("pointercancel", onPointerEnd, { capture: true, passive: true });
+  document.addEventListener("scroll", clear, { capture: true, passive: true });
+  return () => {
+    clear();
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    document.removeEventListener("pointermove", onPointerMove, true);
+    document.removeEventListener("pointerup", onPointerEnd, true);
+    document.removeEventListener("pointercancel", onPointerEnd, true);
+    document.removeEventListener("scroll", clear, true);
+  };
+}

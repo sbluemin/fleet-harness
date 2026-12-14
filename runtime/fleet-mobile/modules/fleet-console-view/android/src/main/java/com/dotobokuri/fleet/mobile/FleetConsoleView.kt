@@ -112,6 +112,15 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private var imeInsets: Insets = Insets.NONE
   private var edgeToEdge = false
   private var publishedInsets: AppearanceInsets? = null
+  private var systemBarScrimCleared = false
+  private var lastNavBarDark: Boolean? = null
+  private var lastChromeTop: String? = null
+  private var lastChromeBottom: String? = null
+  private var webViewLayoutScheduled = false
+  private val layoutWebViewsRunnable = Runnable {
+    webViewLayoutScheduled = false
+    if (!detached) layoutWebViews()
+  }
   private var foldObserver: Job? = null
   private var unfolded = false
   private var foldWindow: FoldWindow? = null
@@ -173,24 +182,29 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   }
 
   /** Keep system bars transparent so shell chrome and opted-in pages paint cleanly; icon contrast stays separate. */
-  private fun clearSystemBarScrim() {
+  private fun clearSystemBarScrim(force: Boolean = false) {
+    if (!force && systemBarScrimCleared) return
     val window = appContext.currentActivity?.window ?: return
     WindowCompat.setDecorFitsSystemWindows(window, false)
     window.statusBarColor = Color.TRANSPARENT
     window.navigationBarColor = Color.TRANSPARENT
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       val params = window.attributes
-      params.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val desiredCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
       } else {
         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
       }
-      window.attributes = params
+      if (params.layoutInDisplayCutoutMode != desiredCutoutMode) {
+        params.layoutInDisplayCutoutMode = desiredCutoutMode
+        window.attributes = params
+      }
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       window.isStatusBarContrastEnforced = false
       window.isNavigationBarContrastEnforced = false
     }
+    systemBarScrimCleared = true
   }
 
   private fun observeFoldWindow() {
@@ -239,15 +253,22 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     val next = advertisedInsets()
     if (next != publishedInsets) {
       publishedInsets = next
-      republishAppearance()
+      // Transient IME transitions only need the lightweight live JS appearance update;
+      // avoid reinstalling multi-MiB document-start scripts on the UI thread unless chrome changed.
+      republishAppearance(updateStartScripts = chromeChanged)
     }
   }
 
   private fun applyEdgePadding() {
-    if (edgeToEdge) setPadding(chromeInsets.left, 0, chromeInsets.right, imeInsets.bottom)
-    else setPadding(chromeInsets.left, chromeInsets.top, chromeInsets.right, maxOf(chromeInsets.bottom, imeInsets.bottom))
-    layoutWebViews()
-    post(::layoutWebViews)
+    val targetLeft = chromeInsets.left
+    val targetTop = if (edgeToEdge) 0 else chromeInsets.top
+    val targetRight = chromeInsets.right
+    val targetBottom = if (edgeToEdge) imeInsets.bottom else maxOf(chromeInsets.bottom, imeInsets.bottom)
+    if (paddingLeft == targetLeft && paddingTop == targetTop && paddingRight == targetRight && paddingBottom == targetBottom) {
+      return
+    }
+    setPadding(targetLeft, targetTop, targetRight, targetBottom)
+    scheduleLayoutWebViews()
   }
 
   private fun advertisedInsets(): AppearanceInsets {
@@ -301,8 +322,11 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   fun setNavigationBarStyle(dark: Boolean) {
     main.post {
-      clearSystemBarScrim()
+      if (detached) return@post
+      if (!systemBarScrimCleared) clearSystemBarScrim()
+      if (lastNavBarDark == dark) return@post
       val window = appContext.currentActivity?.window ?: return@post
+      lastNavBarDark = dark
       WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = !dark
     }
   }
@@ -347,6 +371,8 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       return
     }
     if (readyRevealed) {
+      lastChromeTop = null
+      lastChromeBottom = null
       emitLifecycle("resume")
       emit("connected")
     }
@@ -382,18 +408,41 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-    layoutWebViews(measuredWidth, measuredHeight)
+    measureWebViews(measuredWidth, measuredHeight)
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     super.onLayout(changed, left, top, right, bottom)
+    if (webViewLayoutScheduled) {
+      removeCallbacks(layoutWebViewsRunnable)
+      webViewLayoutScheduled = false
+    }
     layoutWebViews(right - left, bottom - top)
   }
 
   override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
     super.onSizeChanged(width, height, oldWidth, oldHeight)
-    layoutWebViews(width, height)
     updateFoldWindow()
+  }
+
+  private fun scheduleLayoutWebViews() {
+    if (detached || webViewLayoutScheduled) return
+    webViewLayoutScheduled = true
+    postOnAnimation(layoutWebViewsRunnable)
+  }
+
+  private fun measureWebViews(width: Int = this.width, height: Int = this.height) {
+    val innerWidth = width - paddingLeft - paddingRight
+    val innerHeight = height - paddingTop - paddingBottom
+    if (innerWidth <= 0 || innerHeight <= 0) return
+    val childWidth = View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.EXACTLY)
+    val childHeight = View.MeasureSpec.makeMeasureSpec(innerHeight, View.MeasureSpec.EXACTLY)
+    for (index in 0 until childCount) {
+      val child = getChildAt(index)
+      if (child.measuredWidth != innerWidth || child.measuredHeight != innerHeight || child.isLayoutRequested) {
+        child.measure(childWidth, childHeight)
+      }
+    }
   }
 
   private fun layoutWebViews(width: Int = this.width, height: Int = this.height) {
@@ -402,12 +451,19 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     val innerWidth = width - insetLeft - paddingRight
     val innerHeight = height - insetTop - paddingBottom
     if (innerWidth <= 0 || innerHeight <= 0) return
+    val insetRight = insetLeft + innerWidth
+    val insetBottom = insetTop + innerHeight
     val childWidth = View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.EXACTLY)
     val childHeight = View.MeasureSpec.makeMeasureSpec(innerHeight, View.MeasureSpec.EXACTLY)
     for (index in 0 until childCount) {
-      getChildAt(index).apply {
-        measure(childWidth, childHeight)
-        layout(insetLeft, insetTop, insetLeft + innerWidth, insetTop + innerHeight)
+      val child = getChildAt(index)
+      val needsMeasure = child.measuredWidth != innerWidth || child.measuredHeight != innerHeight || child.isLayoutRequested
+      val needsLayout = child.left != insetLeft || child.top != insetTop || child.right != insetRight || child.bottom != insetBottom
+      if (needsMeasure) {
+        child.measure(childWidth, childHeight)
+      }
+      if (needsMeasure || needsLayout) {
+        child.layout(insetLeft, insetTop, insetRight, insetBottom)
       }
     }
   }
@@ -425,6 +481,10 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onDetachedFromWindow() {
     detached = true
+    systemBarScrimCleared = false
+    lastNavBarDark = null
+    removeCallbacks(layoutWebViewsRunnable)
+    webViewLayoutScheduled = false
     foldObserver?.cancel()
     if (!prebootAdopted) {
       claimedPrebootFuture?.thenAccept(FleetMobileWarmup::disposeUnadopted)
@@ -591,7 +651,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       replay.startScript?.let { startScripts[preloadedView] = it }
       addView(preloadedView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
       layoutWebViews()
-      post(::layoutWebViews)
+      scheduleLayoutWebViews()
 
       val fallback = Runnable { revealWebView(false) }
       readyFallback = fallback
@@ -604,7 +664,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         deliverCallReady(reqId)
       }
       if (replay.pageFinished || publishedInsets != null) {
-        republishAppearance()
+        republishAppearance(updateStartScripts = !replay.pageFinished)
       }
       if (replay.pageFinished) {
         publishServers()
@@ -656,7 +716,11 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   }
 
   override fun onConsolePageStarted(view: WebView) {
-    if (view === consoleWebView) leaveEdgeToEdge()
+    if (view === consoleWebView) {
+      lastChromeTop = null
+      lastChromeBottom = null
+      leaveEdgeToEdge()
+    }
   }
 
   override fun onConsolePageCommitVisible(view: WebView, url: String?) {
@@ -671,7 +735,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onConsolePageFinished(view: WebView) {
     if (view === consoleWebView) {
-      republishAppearance()
+      republishAppearance(updateStartScripts = false)
       publishServers()
     }
   }
@@ -808,7 +872,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     )
     addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     layoutWebViews()
-    post(::layoutWebViews)
+    scheduleLayoutWebViews()
     val fallback = Runnable { revealWebView(recovered) }
     readyFallback = fallback
     main.postDelayed(fallback, READY_TIMEOUT_MS)
@@ -825,7 +889,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     view.requestFocus()
     view.invalidate()
     layoutWebViews()
-    post(::layoutWebViews)
+    scheduleLayoutWebViews()
     emit("connected", recovered = recovered)
   }
 
@@ -897,10 +961,12 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     }
   }
 
-  private fun republishAppearance() {
+  private fun republishAppearance(updateStartScripts: Boolean = true) {
     val view = consoleWebView ?: return
     val gateway = appGateway ?: return
-    installStartScripts(view, gateway)
+    if (updateStartScripts) {
+      installStartScripts(view, gateway)
+    }
     view.evaluateJavascript(appearanceScript(), null)
   }
 
@@ -946,9 +1012,16 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         }
         refreshAppearance()
       }
-      is AppearanceMessage.Chrome -> emitPayload(mapOf("type" to "chrome", "top" to message.top, "bottom" to message.bottom))
+      is AppearanceMessage.Chrome -> {
+        if (lastChromeTop != message.top || lastChromeBottom != message.bottom) {
+          lastChromeTop = message.top
+          lastChromeBottom = message.bottom
+          emitPayload(mapOf("type" to "chrome", "top" to message.top, "bottom" to message.bottom))
+        }
+      }
       is AppearanceMessage.Edge -> if (message.on) enterEdgeToEdge() else leaveEdgeToEdge()
       is AppearanceMessage.Colors -> {
+        if (surfaceColors == message) return
         surfaceColors = message
         AppearanceBridge.parseCssHexColor(message.background)?.let { color ->
           consoleWebView?.setBackgroundColor(color)
@@ -980,6 +1053,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         if (ConsoleWebViewConfig.isForeignWeb(uri, gateway, targetStore)) delegateExternally(uri)
       }
       is AppearanceMessage.Locale -> {
+        if (localeTag == message.locale) return
         localeTag = message.locale
         appearanceStore.saveLocale(message.locale)
         emitPayload(mapOf("type" to "locale", "locale" to message.locale))

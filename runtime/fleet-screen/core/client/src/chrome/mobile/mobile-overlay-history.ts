@@ -37,9 +37,29 @@ function isOnTop(id: number): boolean {
   return ((window.history.state as { fleetMobileOverlay?: number } | null) ?? {}).fleetMobileOverlay === id;
 }
 
-function dropFromStack(id: number): void {
+function dropFromStack(id: number): boolean {
   const index = stack.findIndex((overlay) => overlay.id === id);
-  if (index >= 0) stack.splice(index, 1);
+  if (index >= 0) {
+    stack.splice(index, 1);
+    return true;
+  }
+  return false;
+}
+
+/** 현재 history 맨 위가 이 모듈이 쌓은 오버레이 항목인지. */
+export function hasActiveOverlayHistory(): boolean {
+  const top = stack.at(-1);
+  return top !== undefined && isOnTop(top.id);
+}
+
+/** 맨 위 오버레이의 history 항목이 실제로 서 있으면 즉시 걷고 true, 없으면 false. */
+export function releaseTopOverlayHistory(): boolean {
+  const top = stack.at(-1);
+  if (!top || !isOnTop(top.id)) return false;
+  stack.pop();
+  swallowPops += 1;
+  window.history.back();
+  return true;
 }
 
 /**
@@ -48,8 +68,8 @@ function dropFromStack(id: number): void {
  */
 export function releaseOverlayHistory(id: number): void {
   const onTop = isOnTop(id);
-  dropFromStack(id);
-  if (!onTop) return;
+  const existed = dropFromStack(id);
+  if (!existed || !onTop) return;
   swallowPops += 1;
   window.history.back();
 }

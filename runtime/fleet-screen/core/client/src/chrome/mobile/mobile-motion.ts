@@ -105,6 +105,10 @@ export function getDrawerEdgeDrag(): DrawerEdgeDragSnapshot {
   return drawerDragState;
 }
 
+export function subscribeDrawerEdgeDrag(listener: () => void): () => void {
+  return drawerDragListeners.subscribe(listener);
+}
+
 export function useDrawerEdgeDrag(): DrawerEdgeDragSnapshot {
   return useSyncExternalStore(
     drawerDragListeners.subscribe,
@@ -173,24 +177,31 @@ export function spawnFrozenExitGhost(
   const effectiveDuration = reduced ? MOBILE_MOTION_MS.reducedFade : durationMs;
   if (effectiveDuration <= 0) return () => undefined;
 
-  const scrollPositions: Array<{ readonly index: number; readonly top: number; readonly left: number }> = [];
-  const sourceEls = source.querySelectorAll("*");
-  for (let i = 0; i < sourceEls.length; i += 1) {
-    const el = sourceEls[i];
-    if (el instanceof HTMLElement && (el.scrollTop > 0 || el.scrollLeft > 0)) {
-      scrollPositions.push({ index: i, top: el.scrollTop, left: el.scrollLeft });
+  const scrollPositions: Array<{ readonly el: HTMLElement; readonly top: number; readonly left: number }> = [];
+  // Only inspect block container tags that can host a scrollable area; skip inline/SVG leaves.
+  const candidates = source.querySelectorAll("section, main, div, ul, ol, aside, nav");
+  for (let i = 0; i < candidates.length; i += 1) {
+    const el = candidates[i];
+    if (el instanceof HTMLElement && el.childElementCount > 0 && (el.scrollTop > 0 || el.scrollLeft > 0)) {
+      const idx = scrollPositions.length;
+      el.setAttribute("data-ghost-scroll", String(idx));
+      scrollPositions.push({ el, top: el.scrollTop, left: el.scrollLeft });
     }
   }
   const rootScrollTop = source.scrollTop;
   const rootScrollLeft = source.scrollLeft;
 
   const ghost = source.cloneNode(true) as HTMLElement;
+  for (let i = 0; i < scrollPositions.length; i += 1) {
+    scrollPositions[i]?.el.removeAttribute("data-ghost-scroll");
+  }
   ghost.removeAttribute("id");
-  const ghostEls = ghost.querySelectorAll("*");
-  for (let i = 0; i < ghostEls.length; i += 1) {
-    ghostEls[i]?.removeAttribute("id");
+  const idEls = ghost.querySelectorAll("[id]");
+  for (let i = 0; i < idEls.length; i += 1) {
+    idEls[i]?.removeAttribute("id");
   }
   ghost.className = className;
+  ghost.style.contain = "strict";
   ghost.setAttribute("aria-hidden", "true");
   ghost.setAttribute("inert", "");
   ghost.setAttribute("data-exit-ghost", "true");
@@ -198,11 +209,18 @@ export function spawnFrozenExitGhost(
   container.appendChild(ghost);
   if (rootScrollTop > 0) ghost.scrollTop = rootScrollTop;
   if (rootScrollLeft > 0) ghost.scrollLeft = rootScrollLeft;
-  for (const pos of scrollPositions) {
-    const target = ghostEls[pos.index];
-    if (target instanceof HTMLElement) {
-      target.scrollTop = pos.top;
-      target.scrollLeft = pos.left;
+  if (scrollPositions.length > 0) {
+    const ghostScrolled = ghost.querySelectorAll("[data-ghost-scroll]");
+    for (let i = 0; i < ghostScrolled.length; i += 1) {
+      const target = ghostScrolled[i];
+      if (!(target instanceof HTMLElement)) continue;
+      const idx = Number(target.getAttribute("data-ghost-scroll"));
+      target.removeAttribute("data-ghost-scroll");
+      const pos = scrollPositions[idx];
+      if (pos) {
+        target.scrollTop = pos.top;
+        target.scrollLeft = pos.left;
+      }
     }
   }
 

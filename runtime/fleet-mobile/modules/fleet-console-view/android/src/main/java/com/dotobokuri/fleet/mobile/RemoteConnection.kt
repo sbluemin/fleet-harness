@@ -42,6 +42,7 @@ internal class RemoteConnection(
     val socket = context.socketFactory.createSocket() as SSLSocket
     try {
       onSocket(socket)
+      try { socket.tcpNoDelay = true } catch (_: Exception) { }
       socket.soTimeout = TIMEOUT_MS
       socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
       socket.connect(InetSocketAddress(target.hostname, target.port), TIMEOUT_MS)

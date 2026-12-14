@@ -307,13 +307,60 @@ function restoreCaretOffset(root: HTMLElement, targetOffset: number): void {
 }
 
 function ensureTrailingSentinelBr(root: HTMLElement): void {
-  root.querySelectorAll('br[data-sentinel="1"]').forEach((el) => el.remove());
   const last = root.lastChild;
-  if (last && isRealNewlineBr(last)) {
+  const needsSentinel = Boolean(last && isRealNewlineBr(last));
+  const isSentinel = (node: Node | null): boolean =>
+    Boolean(node && node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === "BR" && (node as HTMLElement).dataset.sentinel === "1");
+  const alreadyValid = !needsSentinel && isSentinel(last) && isRealNewlineBr(last?.previousSibling ?? null);
+  const brs = root.getElementsByTagName("br");
+  if (alreadyValid && brs.length > 0) {
+    // 마지막 센티널 하나만 있으면 DOM을 건드리지 않는다.
+    let extraSentinels = false;
+    for (let i = 0; i < brs.length; i += 1) {
+      const br = brs[i]!;
+      if (br !== last && br.dataset.sentinel === "1") {
+        extraSentinels = true;
+        break;
+      }
+    }
+    if (!extraSentinels) return;
+  } else if (!needsSentinel && brs.length === 0) {
+    return;
+  }
+  for (let i = brs.length - 1; i >= 0; i -= 1) {
+    const br = brs[i]!;
+    if (br.dataset.sentinel === "1") br.remove();
+  }
+  const tail = root.lastChild;
+  if (tail && isRealNewlineBr(tail)) {
     const sentinel = document.createElement("br");
     sentinel.dataset.sentinel = "1";
     root.appendChild(sentinel);
   }
+}
+
+function mayHaveDeckTrigger(
+  nodes: readonly ComposerEditorNode[],
+  allowAt: boolean,
+  allowSlash: boolean,
+): boolean {
+  if (!allowAt && !allowSlash) return false;
+  if (allowSlash && nodes.length > 0 && nodes[0]!.type === "text" && nodes[0]!.text.startsWith("/")) {
+    return true;
+  }
+  if (allowAt) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i]!;
+      if (node.type === "text" && node.text.includes("@")) return true;
+    }
+  }
+  return false;
+}
+
+function sameDeckTrigger(a: ComposerDeckTrigger | null, b: ComposerDeckTrigger | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.mode === b.mode && a.start === b.start && a.end === b.end && a.query === b.query;
 }
 
 function renderNodesToDom(root: HTMLElement, nodes: readonly ComposerEditorNode[], caretOffset?: number): void {
@@ -400,9 +447,14 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
 
     const rootRef = useRef<HTMLDivElement | null>(null);
     const emittedRef = useRef<readonly ComposerEditorNode[] | null>(null);
+    const lastEmittedValueRef = useRef<readonly ComposerEditorNode[] | null>(null);
     const historyRef = useRef(createEditorHistory(value, totalEditorUnits(value)));
     const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const composingRef = useRef(false);
+    const deferredChangeRef = useRef(false);
+    const isEmptyRef = useRef(isEditorEmpty(value));
+    const compositionDirtyNotifiedRef = useRef(false);
+    const lastTriggerRef = useRef<ComposerDeckTrigger | null>(null);
     const pendingImeCommitRef = useRef<(() => void) | null>(null);
     const slotsRef = useRef<readonly IconSlot[]>([]);
     const [slots, setSlots] = useState<readonly IconSlot[]>([]);
@@ -418,9 +470,12 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
 
     useEffect(() => () => clearTypingTimer(), [clearTypingTimer]);
 
-    const scanIconSlots = useCallback(() => {
+    const scanIconSlots = useCallback((nodesHint?: readonly ComposerEditorNode[]) => {
       const root = rootRef.current;
       if (!root) return;
+      if (nodesHint && slotsRef.current.length === 0 && !nodesHint.some((node) => node.type === "mention")) {
+        return;
+      }
       const next: IconSlot[] = [];
       let index = 0;
       for (const el of root.querySelectorAll<HTMLElement>(".fc-inline-ref")) {
@@ -441,29 +496,42 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       setSlots(next);
     }, []);
 
+    const emitTrigger = useCallback((next: ComposerDeckTrigger | null) => {
+      if (sameDeckTrigger(lastTriggerRef.current, next)) return;
+      lastTriggerRef.current = next;
+      latest.current.onTriggerChange?.(next);
+    }, []);
+
     const evaluateTrigger = useCallback((nodesOverride?: readonly ComposerEditorNode[], caretOverride?: number) => {
       const root = rootRef.current;
       const cb = latest.current.onTriggerChange;
       if (!cb) return;
       if (!root || latest.current.disabled || document.activeElement !== root) {
-        cb(null);
+        emitTrigger(null);
+        return;
+      }
+      const allowSlash = latest.current.allowSlash ?? true;
+      const allowAt = latest.current.allowAt ?? true;
+      if (nodesOverride && !mayHaveDeckTrigger(nodesOverride, allowAt, allowSlash)) {
+        emitTrigger(null);
         return;
       }
       if (caretOverride === undefined) {
         const sel = window.getSelection();
         if (!sel || sel.rangeCount === 0 || !sel.isCollapsed || !root.contains(sel.getRangeAt(0).startContainer)) {
-          cb(null);
+          emitTrigger(null);
           return;
         }
       }
       const nodes = nodesOverride ?? serializeDomToNodes(root);
+      if (!nodesOverride && !mayHaveDeckTrigger(nodes, allowAt, allowSlash)) {
+        emitTrigger(null);
+        return;
+      }
       const caret = caretOverride ?? getCaretOffset(root);
-      const trigger = detectDeckTrigger(nodes, caret, {
-        allowSlash: latest.current.allowSlash ?? true,
-        allowAt: latest.current.allowAt ?? true,
-      });
-      cb(trigger);
-    }, []);
+      const trigger = detectDeckTrigger(nodes, caret, { allowSlash, allowAt });
+      emitTrigger(trigger);
+    }, [emitTrigger]);
 
     const commitHistoryNow = useCallback((nodes: readonly ComposerEditorNode[], caret: number, force = false) => {
       clearTypingTimer();
@@ -489,8 +557,11 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         commitHistoryNow(serializeDomToNodes(root), getCaretOffset(root), false);
       }
       renderNodesToDom(root, clamped, boundedCaret);
+      isEmptyRef.current = isEditorEmpty(clamped);
+      deferredChangeRef.current = false;
       emittedRef.current = clamped;
-      scanIconSlots();
+      lastEmittedValueRef.current = clamped;
+      scanIconSlots(clamped);
       if (options?.recordHistory !== false) {
         commitHistoryNow(clamped, boundedCaret, true);
       }
@@ -501,22 +572,47 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       evaluateTrigger(clamped, boundedCaret);
     }, [commitHistoryNow, scanIconSlots, evaluateTrigger]);
 
-    const emitFromDom = useCallback(() => {
+    const emitFromDom = useCallback((options?: { readonly deferDuringComposition?: boolean }): readonly ComposerEditorNode[] | null => {
       const root = rootRef.current;
-      if (!root) return;
+      if (!root) return null;
       ensureTrailingSentinelBr(root);
       const raw = serializeDomToNodes(root);
       const clamped = clampNodesMaxLength(raw, latest.current.maxLength);
-      if (clamped !== raw && !sameEditorNodes(clamped, raw)) {
+      const wasClamped = clamped !== raw && !sameEditorNodes(clamped, raw);
+      if (wasClamped) {
         const caret = Math.min(getCaretOffset(root), totalEditorUnits(clamped));
         renderNodesToDom(root, clamped, caret);
       }
-      root.classList.toggle("is-empty", isEditorEmpty(clamped));
-      emittedRef.current = clamped;
-      scanIconSlots();
-      if (!sameEditorNodes(clamped, latest.current.value)) {
-        latest.current.onChange(clamped);
+      const nextEmpty = isEditorEmpty(clamped);
+      const emptyChanged = nextEmpty !== isEmptyRef.current;
+      if (emptyChanged) {
+        isEmptyRef.current = nextEmpty;
+        root.classList.toggle("is-empty", nextEmpty);
       }
+      emittedRef.current = clamped;
+      scanIconSlots(clamped);
+      const allowSlash = latest.current.allowSlash ?? true;
+      const allowAt = latest.current.allowAt ?? true;
+      const shouldDefer = Boolean(
+        options?.deferDuringComposition
+        && composingRef.current
+        && compositionDirtyNotifiedRef.current
+        && !emptyChanged
+        && !wasClamped
+        && lastTriggerRef.current === null
+        && !mayHaveDeckTrigger(clamped, allowAt, allowSlash),
+      );
+      if (shouldDefer) {
+        deferredChangeRef.current = true;
+      } else {
+        deferredChangeRef.current = false;
+        if (composingRef.current) compositionDirtyNotifiedRef.current = true;
+        lastEmittedValueRef.current = clamped;
+        if (!sameEditorNodes(clamped, latest.current.value)) {
+          latest.current.onChange(clamped);
+        }
+      }
+      return clamped;
     }, [scanIconSlots]);
 
     // 바깥 값 변경(초안 복원·전송 후 비우기·서버 전환 등)만 DOM 을 재구축한다.
@@ -524,30 +620,38 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const root = rootRef.current;
       if (!root) return;
       if (emittedRef.current && sameEditorNodes(emittedRef.current, value)) return;
+      if (deferredChangeRef.current && lastEmittedValueRef.current && sameEditorNodes(lastEmittedValueRef.current, value)) return;
       const normalized = normalizeEditorNodes(value);
       const endOffset = totalEditorUnits(normalized);
       const focused = document.activeElement === root;
       renderNodesToDom(root, normalized, focused ? endOffset : undefined);
+      isEmptyRef.current = isEditorEmpty(normalized);
+      deferredChangeRef.current = false;
       emittedRef.current = normalized;
+      lastEmittedValueRef.current = normalized;
       historyRef.current.reset(normalized, endOffset);
-      scanIconSlots();
+      scanIconSlots(normalized);
       if (focused) evaluateTrigger(normalized, endOffset);
     }, [value, scanIconSlots, evaluateTrigger]);
 
     useEffect(() => {
       const onSelectionChange = () => {
         const root = rootRef.current;
-        if (root && document.activeElement === root && !composingRef.current) {
-          evaluateTrigger();
+        if (!root || document.activeElement !== root || composingRef.current) return;
+        const allowSlash = latest.current.allowSlash ?? true;
+        const allowAt = latest.current.allowAt ?? true;
+        if (lastTriggerRef.current === null && emittedRef.current && !mayHaveDeckTrigger(emittedRef.current, allowAt, allowSlash)) {
+          return;
         }
+        evaluateTrigger();
       };
       document.addEventListener("selectionchange", onSelectionChange);
       return () => document.removeEventListener("selectionchange", onSelectionChange);
     }, [evaluateTrigger]);
 
     useEffect(() => {
-      if (disabled) latest.current.onTriggerChange?.(null);
-    }, [disabled]);
+      if (disabled) emitTrigger(null);
+    }, [disabled, emitTrigger]);
 
     // 모바일 Enter·문단 삽입·서식 단축키를 가로채 명시적 <br data-nl="1"> 규약을 지킨다.
     useEffect(() => {
@@ -636,8 +740,11 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const prev = historyRef.current.undo(serializeDomToNodes(root), getCaretOffset(root));
       if (!prev) return;
       renderNodesToDom(root, prev.nodes, prev.caret);
+      isEmptyRef.current = isEditorEmpty(prev.nodes);
+      deferredChangeRef.current = false;
       emittedRef.current = prev.nodes;
-      scanIconSlots();
+      lastEmittedValueRef.current = prev.nodes;
+      scanIconSlots(prev.nodes);
       root.focus({ preventScroll: true });
       if (!sameEditorNodes(prev.nodes, latest.current.value)) latest.current.onChange(prev.nodes);
       evaluateTrigger(prev.nodes, prev.caret);
@@ -650,8 +757,11 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const next = historyRef.current.redo();
       if (!next) return;
       renderNodesToDom(root, next.nodes, next.caret);
+      isEmptyRef.current = isEditorEmpty(next.nodes);
+      deferredChangeRef.current = false;
       emittedRef.current = next.nodes;
-      scanIconSlots();
+      lastEmittedValueRef.current = next.nodes;
+      scanIconSlots(next.nodes);
       root.focus({ preventScroll: true });
       if (!sameEditorNodes(next.nodes, latest.current.value)) latest.current.onChange(next.nodes);
       evaluateTrigger(next.nodes, next.caret);
@@ -830,12 +940,14 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
 
     const handleCompositionStart = (_event: CompositionEvent<HTMLDivElement>) => {
       composingRef.current = true;
+      compositionDirtyNotifiedRef.current = false;
       latest.current.onCompositionStart?.();
     };
 
     const handleCompositionEnd = (_event: CompositionEvent<HTMLDivElement>) => {
       composingRef.current = false;
-      emitFromDom();
+      compositionDirtyNotifiedRef.current = false;
+      const nodes = emitFromDom();
       latest.current.onCompositionEnd?.();
       const pending = pendingImeCommitRef.current;
       pendingImeCommitRef.current = null;
@@ -843,7 +955,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         window.setTimeout(pending, 0);
         return;
       }
-      evaluateTrigger();
+      if (nodes) evaluateTrigger(nodes);
       scheduleTypingHistory();
     };
 
@@ -868,13 +980,13 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
           spellCheck={false}
           tabIndex={disabled ? -1 : 0}
           onInput={() => {
-            emitFromDom();
+            const nodes = emitFromDom({ deferDuringComposition: true });
             if (!composingRef.current) {
-              evaluateTrigger();
+              if (nodes) evaluateTrigger(nodes);
               scheduleTypingHistory();
-            } else {
+            } else if (nodes) {
               // 한글 조합 중에도 쿼리 필터링을 갱신한다(Enter 선택만 조합 완료 뒤로 지연).
-              evaluateTrigger();
+              evaluateTrigger(nodes);
             }
           }}
           onKeyDown={handleKeyDown}
@@ -892,7 +1004,11 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
             latest.current.onFocus?.();
           }}
           onBlur={() => {
-            latest.current.onTriggerChange?.(null);
+            if (deferredChangeRef.current) {
+              composingRef.current = false;
+              emitFromDom();
+            }
+            emitTrigger(null);
             latest.current.onBlur?.();
           }}
         />

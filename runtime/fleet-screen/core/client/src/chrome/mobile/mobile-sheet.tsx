@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEve
 import { useT } from "../../i18n/index.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { openedByKeyboard } from "./mobile-input-modality.js";
-import { clearDrawerEdgeDrag, getDrawerEdgeDrag, isMobileReducedMotion, MOBILE_MOTION_MS, useDrawerEdgeDrag } from "./mobile-motion.js";
+import { clearDrawerEdgeDrag, getDrawerEdgeDrag, isMobileReducedMotion, MOBILE_MOTION_MS, subscribeDrawerEdgeDrag } from "./mobile-motion.js";
 import "./mobile-overlay-motion.css";
 
 const DRAG_START = 6;
@@ -15,7 +15,7 @@ const SHEET_EXIT_MS = 220;
 
 type DragMotionState =
   | { readonly phase: "idle" }
-  | { readonly phase: "dragging"; readonly offset: number; readonly opacity: number }
+  | { readonly phase: "dragging" }
   | { readonly phase: "settling-open" }
   | { readonly phase: "settling-close" };
 
@@ -57,6 +57,7 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
     pointerId: number;
     startX: number;
     startY: number;
+    size: number;
     lastPos: number;
     lastTime: number;
     velocity: number;
@@ -68,10 +69,39 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
   const leaveTimerRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
 
-  const edgeDrag = useDrawerEdgeDrag();
-  const edgeActive = direction === "left" && edgeDrag.active;
-  const edgeSettle = direction === "left" ? edgeDrag.settle : null;
+  // Only re-render on edge-drag phase transitions; per-frame translateX/opacity updates write directly to DOM.
+  const [edgePhase, setEdgePhase] = useState<{ readonly active: boolean; readonly settle: "open" | "close" | null }>(() => {
+    if (direction !== "left") return { active: false, settle: null };
+    const snap = getDrawerEdgeDrag();
+    return { active: snap.active, settle: snap.settle };
+  });
+  const edgeActive = direction === "left" && edgePhase.active;
+  const edgeSettle = direction === "left" ? edgePhase.settle : null;
+
+  useEffect(() => {
+    if (direction !== "left") return;
+    let cachedWidth = 0;
+    const apply = () => {
+      const snap = getDrawerEdgeDrag();
+      setEdgePhase((prev) => (prev.active === snap.active && prev.settle === snap.settle ? prev : { active: snap.active, settle: snap.settle }));
+      if (!snap.active) {
+        cachedWidth = 0;
+        return;
+      }
+      const panel = panelRef.current;
+      const scrim = scrimRef.current;
+      if (panel) {
+        if (cachedWidth <= 0) cachedWidth = panel.offsetWidth || snap.width;
+        const tx = Math.min(0, snap.openPx - cachedWidth);
+        panel.style.transform = `translate3d(${tx}px, 0, 0)`;
+      }
+      if (scrim) scrim.style.opacity = String(snap.progress);
+    };
+    apply();
+    return subscribeDrawerEdgeDrag(apply);
+  }, [direction]);
 
   const titleId = useId();
   const dismissibleRef = useRef(dismissible); dismissibleRef.current = dismissible;
@@ -219,6 +249,7 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
+      size: Math.max(180, panelRef.current?.offsetHeight ?? 420),
       lastPos: event.clientY,
       lastTime: performance.now(),
       velocity: 0,
@@ -238,6 +269,7 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
       if (Math.abs(delta) < DRAG_START) return;
       drag.lock = "drag";
       if (!entered) setEntered(true);
+      setDragMotion({ phase: "dragging" });
     }
     const now = performance.now();
     const dt = now - drag.lastTime;
@@ -248,9 +280,9 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
       drag.lastTime = now;
     }
     const offset = Math.max(0, delta);
-    const height = Math.max(180, panelRef.current?.offsetHeight ?? 420);
-    const opacity = Math.max(0, Math.min(1, 1 - offset / height));
-    setDragMotion({ phase: "dragging", offset, opacity });
+    const opacity = Math.max(0, Math.min(1, 1 - offset / drag.size));
+    if (panelRef.current) panelRef.current.style.transform = `translate3d(0, ${offset}px, 0)`;
+    if (scrimRef.current) scrimRef.current.style.opacity = String(opacity);
   };
   const onBottomPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
@@ -277,6 +309,7 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
+      size: Math.max(200, panelRef.current?.offsetWidth ?? 320),
       lastPos: event.clientX,
       lastTime: performance.now(),
       velocity: 0,
@@ -295,6 +328,7 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
       if (dx < 0 && Math.abs(dx) > Math.abs(dy) * 1.2) {
         drag.lock = "drag";
         if (!entered) setEntered(true);
+        setDragMotion({ phase: "dragging" });
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
           drag.captured = true;
@@ -313,9 +347,9 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
       drag.lastTime = now;
     }
     const offset = Math.min(0, dx);
-    const width = Math.max(200, panelRef.current?.offsetWidth ?? 320);
-    const opacity = Math.max(0, Math.min(1, 1 + offset / width));
-    setDragMotion({ phase: "dragging", offset, opacity });
+    const opacity = Math.max(0, Math.min(1, 1 + offset / drag.size));
+    if (panelRef.current) panelRef.current.style.transform = `translate3d(${offset}px, 0, 0)`;
+    if (scrimRef.current) scrimRef.current.style.opacity = String(opacity);
   };
   const onDrawerPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
@@ -326,8 +360,7 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
     }
     if (drag.lock !== "drag") return;
     const offset = Math.min(0, event.clientX - drag.startX);
-    const width = Math.max(200, panelRef.current?.offsetWidth ?? 320);
-    if (-offset > width * DRAWER_DRAG_CLOSE_RATIO || (-offset > 20 && drag.velocity > FLICK_VELOCITY_PX_MS)) {
+    if (-offset > drag.size * DRAWER_DRAG_CLOSE_RATIO || (-offset > 20 && drag.velocity > FLICK_VELOCITY_PX_MS)) {
       finishFromDrag();
       return;
     }
@@ -343,28 +376,26 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
   let scrimStyle: CSSProperties | undefined;
 
   if (edgeActive) {
-    const width = panelRef.current?.offsetWidth || edgeDrag.width;
-    const tx = Math.min(0, edgeDrag.openPx - width);
-    panelStyle = { transform: `translateX(${tx}px)` };
-    scrimStyle = { opacity: edgeDrag.progress };
+    const snap = getDrawerEdgeDrag();
+    const width = panelRef.current?.offsetWidth || snap.width;
+    const tx = Math.min(0, snap.openPx - width);
+    panelStyle = { transform: `translate3d(${tx}px, 0, 0)` };
+    scrimStyle = { opacity: snap.progress };
   } else if (edgeSettle === "open") {
-    panelStyle = { transform: "translateX(0px)" };
+    panelStyle = { transform: "translate3d(0px, 0, 0)" };
     scrimStyle = { opacity: 1 };
   } else if (edgeSettle === "close") {
-    panelStyle = { transform: "translateX(-100%)" };
+    panelStyle = { transform: "translate3d(-100%, 0, 0)" };
     scrimStyle = { opacity: 0 };
   } else if (dragMotion.phase === "dragging") {
-    panelStyle = {
-      transform: direction === "left"
-        ? `translateX(${dragMotion.offset}px)`
-        : `translateY(${dragMotion.offset}px)`,
-    };
-    scrimStyle = { opacity: dragMotion.opacity };
+    // Preserve imperative DOM transform/opacity while dragging without React re-renders.
+    panelStyle = undefined;
+    scrimStyle = undefined;
   } else if (dragMotion.phase === "settling-open") {
-    panelStyle = { transform: direction === "left" ? "translateX(0px)" : "translateY(0px)" };
+    panelStyle = { transform: "translate3d(0px, 0, 0)" };
     scrimStyle = { opacity: 1 };
   } else if (dragMotion.phase === "settling-close") {
-    panelStyle = { transform: direction === "left" ? "translateX(-100%)" : "translateY(100%)" };
+    panelStyle = { transform: direction === "left" ? "translate3d(-100%, 0, 0)" : "translate3d(0, 100%, 0)" };
     scrimStyle = { opacity: 0 };
   }
 
@@ -385,6 +416,7 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div
+        ref={scrimRef}
         className={`mobile-sheet-scrim${entered ? " is-entered" : ""}${isLeavingState ? " is-leaving" : ""}${isDragging ? " is-dragging" : ""}${isSettling ? " is-settling" : ""}`}
         data-sheet-direction={direction}
         style={scrimStyle}

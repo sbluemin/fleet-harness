@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { ClientMobileObjectiveCapability } from "../../../../../features/workspace/shared/mobile.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
@@ -56,11 +56,12 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
   const [geometry, setGeometry] = useState<ObjectiveGeometry>({ x: 0, y: 0, width: 390, height: 640, zIndex: 0 });
   const measure = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
-    const update = () => setGeometry((current) => ({
-      ...current,
-      width: Math.max(1, element.clientWidth),
-      height: Math.max(1, element.clientHeight),
-    }));
+    const update = () => setGeometry((current) => {
+      const width = Math.max(1, element.clientWidth);
+      const height = Math.max(1, element.clientHeight);
+      if (current.width === width && current.height === height) return current;
+      return { ...current, width, height };
+    });
     update();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
@@ -69,6 +70,21 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
   }, []);
   const [measureTarget, setMeasureTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => measure(measureTarget), [measure, measureTarget]);
+  // `:has([data-mobile-surface])` 대신 속성으로 표식해 채팅 스트리밍 중 전체 서브트리 스타일 무효화를 막는다.
+  useLayoutEffect(() => {
+    if (!measureTarget) return;
+    const sync = () => {
+      const found = measureTarget.querySelector("[data-mobile-surface]") !== null;
+      measureTarget.toggleAttribute("data-has-mobile-surface", found);
+      return found;
+    };
+    if (sync() || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => {
+      if (sync()) observer.disconnect();
+    });
+    observer.observe(measureTarget, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [measureTarget, bodyOwner.id]);
   const memberBodyId = bodyObjective?.objectiveRecord?.id ?? null;
   const prevBodyOwnerRef = useRef<{ readonly rootId: string; readonly bodyId: string; readonly isMember: boolean }>({
     rootId: objectiveRecord.id,
@@ -114,23 +130,25 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
     confirm: (spec) => new Promise<boolean>((resolve) => pushMobileSheet({ kind: "confirm", spec, resolve })),
   }), [bodyOwner.id]);
 
-  const config: ObjectiveBodyConfig = {
+  const effectiveRuntimeState = bodyObjective ? bodyObjective.runtimeState : runtimeState;
+  const effectiveOnClose = bodyObjective ? bodyObjective.onClose : onClose;
+  const config = useMemo<ObjectiveBodyConfig>(() => ({
     active,
     mobileObjective,
     geometry,
     objectiveRecord: bodyOwner,
-    runtimeState: bodyObjective ? bodyObjective.runtimeState : runtimeState,
+    runtimeState: effectiveRuntimeState,
     bodyLive: true,
     theme,
     language,
     zoom: 1,
     onActivate,
-    onClose: bodyObjective ? bodyObjective.onClose : onClose,
+    onClose: effectiveOnClose,
     onGeometryChange: setGeometry,
     // This layout gives the whole surface to the session, so it opens no companion panels. The
     // callbacks stay out rather than being no-ops: their absence is how a plugin reads a host
     // without companions, and a no-op would have it advertise a panel that never opens.
-  };
+  }), [active, mobileObjective, geometry, bodyOwner, effectiveRuntimeState, theme, language, onActivate, effectiveOnClose]);
 
   const title = bodyOwner.title;
   const locale = useConsoleLocale();

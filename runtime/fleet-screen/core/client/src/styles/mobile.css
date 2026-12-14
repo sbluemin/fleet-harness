@@ -55,17 +55,17 @@
     transparent 100%
   );
 }
-.mobile-shell:has(.group-chat-dock, .mobile-tools-search-dock, .objectives-cm-dock, .agent-chat-composer, .agent-chat-member-foot, .group-relay-foot) > .mobile-primary-nav::before {
+.mobile-shell[data-nav-fade="none"] > .mobile-primary-nav::before {
   display: none;
 }
 .mobile-primary-nav button { display: grid; place-items: center; width: 64px; height: 44px; padding: 0; color: var(--m-text-nav); background: none; border: 0; border-radius: var(--radius-pill); pointer-events: auto; }
 .mobile-primary-nav button[aria-current="page"] { color: var(--m-text); background: var(--m-surface); }
-.mobile-shell:has(> .mobile-primary-nav) > .mobile-shell-content { --m-nav-space: 54px; --m-safe-bottom: calc(var(--m-system-bottom) + var(--m-nav-space)); }
+.mobile-shell[data-has-nav] > .mobile-shell-content { --m-nav-space: 54px; --m-safe-bottom: calc(var(--m-system-bottom) + var(--m-nav-space)); }
 .mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-primary-nav { display: none; }
 .mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
 @media (orientation: landscape) and (max-height: 520px) {
   .mobile-primary-nav { height: calc(44px + var(--m-system-bottom)); }
-  .mobile-shell:has(> .mobile-primary-nav) > .mobile-shell-content { --m-nav-space: 44px; }
+  .mobile-shell[data-has-nav] > .mobile-shell-content { --m-nav-space: 44px; }
   .mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
 }
 .mobile-shell {
@@ -83,7 +83,7 @@
 
 /* In a short landscape IME viewport, give the transcript the real space between
    the system bar and the focused dock. The normal full-bleed view returns on dismissal. */
-.mobile-frame[data-short-input-viewport]:has(.group-chat-dock :is(textarea, input, [contenteditable="true"]):focus) {
+.mobile-frame[data-short-input-viewport][data-short-group-focus] {
   .mobile-frame-head > .mobile-top-bar { display: none; }
   .mobile-frame-head::before { height: var(--m-safe-top); background: var(--m-bg); }
   .group-chat-log {
@@ -325,7 +325,7 @@
 
 /* Objective 본문은 떠 있는 상단 막대 뒤까지 닿는다. 모바일 판정([data-mobile-surface])을 단 본문은 자기 부품이 막대 몫(--m-chrome-top)을
    비우고(대화 로그는 막대 뒤로 흐르고, 터미널 격자는 막대 아래에서 시작한다), 그렇지 않은 본문은 슬롯이 막대 아래에서 시작한다. */
-.mobile-session-body:not(:has([data-mobile-surface])) > .mobile-objective-body-slot { padding-top: var(--m-chrome-top); }
+.mobile-session-body:not([data-has-mobile-surface]) > .mobile-objective-body-slot { padding-top: var(--m-chrome-top); }
 
 .mobile-tool-sheet {
   display: flex;
@@ -588,6 +588,10 @@
   visibility: hidden;
   pointer-events: none;
   overflow: hidden;
+  contain: layout style paint;
+}
+.objective-body-parking > .objective-body-mount {
+  contain: strict;
 }
 
 /*
@@ -1212,12 +1216,12 @@
   -webkit-backdrop-filter: blur(20px) saturate(1.35);
   transition: border-color 180ms ease;
 }
-.mobile-frame:has(.mobile-info-screen.is-segmented) .mobile-frame-head[data-bar-surface="glass"]::before {
+.mobile-frame[data-info-bar="segmented"] .mobile-frame-head[data-bar-surface="glass"]::before {
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.mobile-frame:has(.mobile-info-screen:not(.is-segmented)[data-scrolled="true"]) .mobile-frame-head[data-bar-surface="glass"]::before {
+.mobile-frame[data-info-bar="scrolled"] .mobile-frame-head[data-bar-surface="glass"]::before {
   border-bottom: 1px solid var(--m-hairline);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

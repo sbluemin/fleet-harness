@@ -73,6 +73,8 @@
   width: 300%;
   height: 100%;
   min-height: 0;
+}
+.mobile-tab-track.is-animating {
   will-change: transform;
 }
 .mobile-tab-pane {
@@ -83,6 +85,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  contain: layout style paint;
 }
 .mobile-tab-pane > * {
   width: 100%;
@@ -125,15 +128,16 @@
   min-height: 0;
   transform: translate3d(0, 0, 0);
   transition: transform var(--m-motion-push-ms) var(--m-motion-ease-out), opacity var(--m-motion-push-ms) var(--m-motion-ease-out);
-  will-change: transform;
 }
 .mobile-shell-base.is-pushed-under {
   transform: translate3d(-18%, 0, 0);
   opacity: 0.72;
   pointer-events: none;
+  will-change: transform, opacity;
 }
 .mobile-shell-base.is-pop-returning {
   transition-duration: var(--m-motion-pop-ms);
+  will-change: transform, opacity;
 }
 
 .mobile-detail-layer {
@@ -215,15 +219,16 @@
   min-height: 0;
   transform: translate3d(0, 0, 0);
   transition: transform var(--m-motion-push-ms) var(--m-motion-ease-out), opacity var(--m-motion-push-ms) var(--m-motion-ease-out);
-  will-change: transform;
 }
 .mobile-route-base.is-covered {
   transform: translate3d(-18%, 0, 0);
   opacity: 0.72;
   pointer-events: none;
+  will-change: transform, opacity;
 }
 .mobile-route-base.is-returning {
   transition-duration: var(--m-motion-pop-ms);
+  will-change: transform, opacity;
 }
 .mobile-route-overlay {
   position: absolute;

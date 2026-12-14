@@ -1,4 +1,5 @@
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
+import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { ContextRailInlineChip } from "../../workspace/client/conversation/context-rail/inline.js";
 import { COMMODORE_SURFACE_ID, openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation-nav.js";
 import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
@@ -983,6 +984,10 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const menuId = `commodore-composer-menu-${storageKey}`;
   // 폰은 연결이 끊기면 잠근다. 데스크톱은 /clear와 초안 편집을 위해 입력을 열어 둔다.
   const usable = active && (phone ? phone.online : true);
+  // 실제 모바일 화면(사령관 phone 및 태스크포스 포함)에서는 전송 중 contentEditable 해제로 IME가 닫히지 않게 유지하고,
+  // 데스크톱은 기존 전송 중 입력 잠금을 그대로 보존한다.
+  const viewMode = useViewMode();
+  const mobileSurface = Boolean(phone) || viewMode.effective === "mobile";
   const surface = useConversationSurface();
   const handledFocus = useRef(0);
   const focusRequest = surface?.params.focusComposer === true && (
@@ -1173,7 +1178,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         {...(allowedCommodoreIds ? { allowedCommodoreIds } : {})}
         className="fc-composer-input objectives-commodore-composer-input"
         value={value}
-        disabled={clear.busy || sending || (phone ? !usable : false)}
+        disabled={clear.busy || (!mobileSurface && sending) || (phone ? !usable : false)}
         onFiles={addFiles}
         isFile={isComposerAttachmentCandidate}
         onAttachImage={() => fileRef.current?.click()}

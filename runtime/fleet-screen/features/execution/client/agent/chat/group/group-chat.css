@@ -1592,7 +1592,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
    뺀 폭까지 넓어진다. 사람 말은 오른쪽 반전 면(--m-inverse). 이름은 보조 글자, 표식은 묶음 마지막 말 옆이다. 색은 모바일 토큰만 쓴다. */
 /* 기록은 위로 상단 막대 뒤, 아래로 독 뒤까지 흐른다(셸의 --m-chrome-top, 이 대화가 잰 --m-dock-h). 독 몫만큼 상자를 아래로 늘리고 같은 몫을
    안쪽 여백으로 되돌려, 스크롤 범위와 독 위에 보이는 줄은 그대로이고 끝의 첫·마지막 말이 막대·독에 가리지 않는다. */
-:root[data-view-mode="mobile"] .group-chat-log { margin-bottom: calc(-1 * var(--m-dock-h, 0px)); padding: calc(12px + var(--m-chrome-top, 0px)) 16px calc(14px + var(--m-dock-h, 0px)); scroll-padding-block: var(--m-chrome-top, 0px) var(--m-dock-h, 0px); scrollbar-width: none; scrollbar-gutter: auto; }
+:root[data-view-mode="mobile"] .group-chat-log { contain: layout style; margin-bottom: calc(-1 * var(--m-dock-h, 0px)); padding: calc(12px + var(--m-chrome-top, 0px)) 16px calc(14px + var(--m-dock-h, 0px)); scroll-padding-block: var(--m-chrome-top, 0px) var(--m-dock-h, 0px); scrollbar-width: none; scrollbar-gutter: auto; }
 :root[data-view-mode="mobile"] .group-chat-column,
 :root[data-view-mode="mobile"] .group-chat-virtual-row { gap: 12px; }
 :root[data-view-mode="mobile"] .group-chat-time { margin: 12px 0 4px; font-family: var(--m-sans); font-size: var(--m-fs-caption); font-weight: var(--weight-medium); color: var(--m-text-muted); }

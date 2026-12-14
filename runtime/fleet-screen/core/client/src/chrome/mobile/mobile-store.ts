@@ -7,6 +7,7 @@ import type { ConversationPillTakeover } from "../../../../../features/workspace
 import { createListenerSet } from "../../integration/listener-set.js";
 import { createServerBucket } from "../../runtime/server-bucket.js";
 import type { ServerStore } from "../../runtime/server-store.js";
+import { releaseTopOverlayHistory } from "./mobile-overlay-history.js";
 
 /**
  * 모바일 셸의 클라이언트 상태(`core:mobile-nav`, 서버별 `ServerStore.retain` 분리).
@@ -339,10 +340,15 @@ export function closeMobileSheets(): void {
  * 열려 브라우저 뒤로가 시트를 닫지 않고 페이지를 떠난다. 걷을 항목이 없으면 popstate가 없으니 짧은 시간 뒤에 한다.
  */
 export function runAfterSheetRelease(action: () => void): void {
-  const run = () => { window.removeEventListener("popstate", run); window.clearTimeout(timer); action(); };
-  const timer = window.setTimeout(run, 400);
-  window.addEventListener("popstate", run);
   closeMobileSheets();
+  // 걷을 오버레이 history 항목이 없으면 popstate를 기다리지 않고 즉시 실행한다(400ms 대기 제거).
+  if (typeof window === "undefined" || !releaseTopOverlayHistory()) {
+    action();
+    return;
+  }
+  const run = () => { window.removeEventListener("popstate", run); window.clearTimeout(timer); action(); };
+  const timer = window.setTimeout(run, 150);
+  window.addEventListener("popstate", run);
 }
 
 // ── 상단 막대 ────────────────────────────────────────────────────────────

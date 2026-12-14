@@ -134,6 +134,7 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   useEffect(() => { publishConversationSubject(selectedObjective); }, [selectedObjective]);
   useEffect(() => () => publishConversationSubject(null), []);
 
+  const closeObjectiveRef = useRef<(objectiveId: string) => void>(() => undefined);
   const closeObjective = (objectiveId: string) => {
     // Leave the session immediately so Close is not stuck on a disposing terminal, then
     // dispose through the same host path the canvas and palette already use.
@@ -145,6 +146,14 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
     onSelectObjective(null);
     onCloseObjective(objectiveId);
   };
+  closeObjectiveRef.current = closeObjective;
+  const selectedIdForCallbacks = selectedObjective?.id ?? null;
+  const handleActivateSelected = useCallback(() => {
+    if (selectedIdForCallbacks) onSelectObjective(selectedIdForCallbacks);
+  }, [onSelectObjective, selectedIdForCallbacks]);
+  const handleCloseSelected = useCallback(() => {
+    if (selectedIdForCallbacks) closeObjectiveRef.current(selectedIdForCallbacks);
+  }, [selectedIdForCallbacks]);
 
   // r7 — 실제 compact 화면이 커밋된 뒤 셸에 한 번 알린다(빈 MobileEmptyHome 상태에서는 보내지 않는다).
   const paintedKind = destination.kind === "plugin"
@@ -440,8 +449,8 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
           active={activeObjectiveId === selectedObjective.id && activeTab === 1 && currentDetailKey === null}
           runtimeState={pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, selectedObjective.id)}
           objectiveRecordRuntime={objectiveRecordRuntime}
-          onActivate={() => onSelectObjective(selectedObjective.id)}
-          onClose={() => closeObjective(selectedObjective.id)}
+          onActivate={handleActivateSelected}
+          onClose={handleCloseSelected}
           bodyObjective={bodyNode ? { objectiveRecord: bodyNode, runtimeState: pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, bodyNode.id), onClose: () => selectNestedBody(selectedObjective.id, null) } : null}
           covered={infoOpen}
         />
@@ -481,9 +490,16 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
 
   const detailActive = currentDetailKey !== null;
   const swipeBlocked = detailActive || infoOpen || activeTool !== null;
+  const hideNavFade = showNav && ((activeTab === 1 && (selectedObjective !== null || mountCommodoreTab)) || activeTab === 2);
 
   return (
-    <main className="mobile-shell" data-active-tab={showNav ? activeTab : undefined}>
+    <main
+      className="mobile-shell"
+      data-active-tab={showNav ? activeTab : undefined}
+      data-has-nav={showNav ? "" : undefined}
+      data-nav-fade={hideNavFade ? "none" : undefined}
+      data-fold-split={split ? "" : undefined}
+    >
       {split && <MobileFoldList key={activeServerKey} selectedId={owner ?? selectedCommodoreId} onSelect={selectConversation} />}
       <div className="mobile-shell-content">
         <div ref={stageRef} className="mobile-shell-stage">

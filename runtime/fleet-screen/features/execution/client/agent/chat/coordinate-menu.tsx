@@ -101,7 +101,9 @@ export function SessionCoordinateMenu({
   const focusOnOpen = React.useRef(false);
   const seenRequest = React.useRef(openRequest?.seq ?? 0);
 
+  const loadedCatalogKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
+    loadedCatalogKeyRef.current = null;
     setGroups(null);
     setBusy(false);
     setFailed(false);
@@ -120,20 +122,27 @@ export function SessionCoordinateMenu({
     setOpen(true);
   }, [openRequest]);
 
-  // 열려 있는 동안 카탈로그가 바뀌면(이 탭의 Gateway 저장, 다른 탭·기기의 로스터 브로드캐스트) 다시 읽는다 —
-  // 새 세션·Settings·Objectives 선택기처럼 열린 채로 따라간다.
+  // 닫혀 있는 동안에도 카탈로그 변경 이벤트를 무효화해 두어 Settings/타 기기 변경 후 재오픈 시
+  // 캐시가 낡지 않게 하고, 열려 있을 때만 즉시 재조회(catalogEpoch)를 유발한다.
   const [catalogEpoch, setCatalogEpoch] = React.useState(0);
+  const openRef = React.useRef(open);
+  openRef.current = open;
   React.useEffect(() => {
-    if (!open) return;
-    const onChanged = () => setCatalogEpoch((epoch) => epoch + 1);
+    const onChanged = () => {
+      loadedCatalogKeyRef.current = null;
+      if (openRef.current) setCatalogEpoch((epoch) => epoch + 1);
+    };
     window.addEventListener(OBJECTIVE_CATALOG_CHANGED_EVENT, onChanged);
     return () => window.removeEventListener(OBJECTIVE_CATALOG_CHANGED_EVENT, onChanged);
-  }, [open]);
+  }, []);
 
-  // 열 때마다 카탈로그를 새로 읽는다. 설정에서 모델을 켜고 끈 직후에도 목록이 실제와 어긋나지 않는다.
+  // 처음 열거나 카탈로그 변경 이벤트(catalogEpoch/캐시 무효화)가 온 경우에만 다시 읽는다 —
+  // groups를 의존성에서 제외해 실패 시 빈 배열 응답으로 무한 재요청 루프가 돌지 않게 한다.
   React.useEffect(() => {
     if (!open) return;
     setFailed(false);
+    const catalogKey = `${activeServer?.id ?? ""}:${catalogEpoch}`;
+    if (loadedCatalogKeyRef.current === catalogKey) return;
     const abort = new AbortController();
     const originStore = activeServer ?? getActiveServer();
     void fetchObjectiveCatalog(abort.signal, originStore)
@@ -157,6 +166,7 @@ export function SessionCoordinateMenu({
             }
           }
         }
+        loadedCatalogKeyRef.current = catalogKey;
         setGroups(next);
       })
       .catch(() => {
@@ -168,7 +178,7 @@ export function SessionCoordinateMenu({
   // 메뉴는 body 포털의 고정 위치다 — 패널은 확대 표면의 transform 조상 안에 있어 그 안의 fixed는 갇히고 잘린다.
   // 좌표는 패널 바닥에 앉으므로 아래 자리가 모자라면 위로 연다.
   React.useLayoutEffect(() => {
-    if (!open || !triggerRef.current || !menuRef.current) return;
+    if (!open || mobile || !triggerRef.current || !menuRef.current) return;
     const area = getConsoleAreaRect();
     const origin = getFixedOrigin(menuRef.current);
     const rect = triggerRef.current.getBoundingClientRect();
@@ -178,20 +188,21 @@ export function SessionCoordinateMenu({
     const height = menuRef.current?.offsetHeight ?? 320;
     const top = (below + height > area.bottom - MENU_MARGIN ? Math.max(area.top + MENU_MARGIN, rect.top - height - 6) : below) - origin.y;
     setPos({ left, top });
-  }, [open, stage, groups, pending, failed, working]);
+  }, [open, mobile, stage, groups, pending, failed, working]);
 
   React.useLayoutEffect(() => {
-    if (!open || !focusOnOpen.current || !menuRef.current) return;
+    if (!open || mobile || !focusOnOpen.current || !menuRef.current) return;
     focusOnOpen.current = false;
     menuItems(menuRef.current)[0]?.focus();
-  }, [open, stage, groups]);
+  }, [open, mobile, stage, groups]);
 
   const layerId = usePopupLayerId();
+  const triggerAnchorRefs = React.useMemo(() => [triggerRef] as const, []);
   usePopupDismiss({
     open: open && !mobile,
     layerId,
     surfaceRef: menuRef,
-    anchorRefs: [triggerRef],
+    anchorRefs: triggerAnchorRefs,
     dismissOnOutsidePointer: true,
     dismissOnEscape: true,
     outsidePolicy: "topmost",

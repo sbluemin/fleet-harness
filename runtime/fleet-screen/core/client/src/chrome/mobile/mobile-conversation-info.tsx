@@ -190,6 +190,14 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
   const activeTabRef = useRef({ id: tab.id, index: tabIndex, count: tabs.length });
   activeTabRef.current = { id: tab.id, index: tabIndex, count: tabs.length };
   const hasSegmented = tabs.length > 1;
+  useLayoutEffect(() => {
+    const frame = screenRef.current?.closest(".mobile-frame");
+    if (!frame) return;
+    if (hasSegmented) frame.setAttribute("data-info-bar", "segmented");
+    else if (scrolled) frame.setAttribute("data-info-bar", "scrolled");
+    else frame.removeAttribute("data-info-bar");
+    return () => { frame.removeAttribute("data-info-bar"); };
+  }, [hasSegmented, scrolled]);
   const tabIdsKey = tabs.map((item) => `${item.id}:${item.title}`).join("|");
   const syncIndicator = useCallback((animate: boolean) => {
     const navEl = segmentsRef.current;
