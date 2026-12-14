@@ -474,7 +474,7 @@
   background: var(--warn);
 }
 
-/* ── 2D 별빛 웜홀 진입 스플래시 (GPU 컴포지터 transform/opacity 전용) ── */
+/* ── 2D 별빛 웜홀 진입 스플래시 (단일 2D Canvas TextureLayer) ── */
 
 .the-world-wormhole-splash {
   position: absolute;
@@ -486,21 +486,23 @@
   justify-content: flex-end;
   overflow: hidden;
   padding: var(--space-5) var(--space-4) 44px;
-  background:
-    radial-gradient(
-      circle at 50% 46%,
-      color-mix(in oklab, var(--mongle-indigo) 34%, oklch(12% 0.024 260)) 0%,
-      color-mix(in oklab, var(--mongle-cerulean) 14%, oklch(9% 0.02 258)) 38%,
-      oklch(6% 0.016 258) 100%
-    );
+  background: oklch(10% 0.018 258);
   color: oklch(97% 0.006 85);
   pointer-events: auto;
   user-select: none;
-  animation: the-world-wormhole-fade-in 220ms var(--ease-soft) both;
 }
 
 html[data-window-drag="true"] .the-world-wormhole-splash {
   -webkit-app-region: no-drag;
+}
+
+.the-world-wormhole-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
 }
 
 .the-world-wormhole-stage {
@@ -510,89 +512,6 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   place-items: center;
   transform: translateY(-4%);
   pointer-events: none;
-}
-
-.the-world-wormhole-vortex {
-  position: absolute;
-  width: min(max(calc(122 * var(--console-vw)), 122vh), 1180px);
-  height: min(max(calc(122 * var(--console-vw)), 122vh), 1180px);
-  border-radius: 50%;
-  will-change: transform;
-  mask-image: radial-gradient(circle at center, transparent 4%, oklch(0% 0 none / 92%) 22%, oklch(0% 0 none / 48%) 56%, transparent 74%);
-  -webkit-mask-image: radial-gradient(circle at center, transparent 4%, oklch(0% 0 none / 92%) 22%, oklch(0% 0 none / 48%) 56%, transparent 74%);
-}
-
-.the-world-wormhole-vortex.is-outer {
-  background: repeating-conic-gradient(
-    from 0deg,
-    color-mix(in oklab, var(--mongle-cerulean) 38%, transparent) 0deg 14deg,
-    transparent 14deg 34deg,
-    color-mix(in oklab, var(--mongle-indigo) 46%, transparent) 34deg 48deg,
-    transparent 48deg 66deg,
-    color-mix(in oklab, var(--mongle-amber) 24%, transparent) 66deg 76deg,
-    transparent 76deg 90deg
-  );
-  opacity: 0.72;
-  animation: the-world-wormhole-spin 6.4s linear infinite;
-}
-
-.the-world-wormhole-vortex.is-inner {
-  width: min(max(calc(86 * var(--console-vw)), 86vh), 820px);
-  height: min(max(calc(86 * var(--console-vw)), 86vh), 820px);
-  background: repeating-conic-gradient(
-    from 20deg,
-    color-mix(in oklab, var(--mongle-teal) 44%, transparent) 0deg 10deg,
-    transparent 10deg 28deg,
-    color-mix(in oklab, var(--mongle-amber) 34%, transparent) 28deg 38deg,
-    transparent 38deg 60deg
-  );
-  opacity: 0.68;
-  animation: the-world-wormhole-spin-rev 3.8s linear infinite;
-}
-
-.the-world-wormhole-streaks {
-  position: absolute;
-  width: min(max(calc(96 * var(--console-vw)), 96vh), 880px);
-  height: min(max(calc(96 * var(--console-vw)), 96vh), 880px);
-  will-change: transform, opacity;
-  animation: the-world-wormhole-streak-rush 1.7s cubic-bezier(0.32, 0.02, 0.74, 0.96) infinite;
-}
-
-.the-world-wormhole-streaks.is-wave-b {
-  animation-delay: -0.85s;
-}
-
-.the-world-wormhole-streak {
-  stroke: color-mix(in oklab, var(--mongle-cerulean) 74%, oklch(98% 0.004 255));
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  opacity: 0.62;
-}
-
-.the-world-wormhole-streak.is-warm {
-  stroke: color-mix(in oklab, var(--mongle-amber) 76%, oklch(98% 0.008 85));
-  stroke-width: 1.8;
-  opacity: 0.74;
-}
-
-.the-world-wormhole-ring {
-  position: absolute;
-  width: min(calc(56 * var(--console-vw)), 56vh, 420px);
-  height: min(calc(56 * var(--console-vw)), 56vh, 420px);
-  border-radius: 50%;
-  border: 1.5px solid color-mix(in oklab, var(--mongle-cerulean) 68%, oklch(98% 0.005 255));
-  box-shadow:
-    0 0 26px color-mix(in oklab, var(--mongle-cerulean) 44%, transparent),
-    inset 0 0 18px color-mix(in oklab, var(--mongle-indigo) 38%, transparent);
-  will-change: transform, opacity;
-  animation: the-world-wormhole-tunnel 2.1s cubic-bezier(0.38, 0.02, 0.86, 0.72) infinite;
-}
-
-.the-world-wormhole-ring.is-warm {
-  border-color: color-mix(in oklab, var(--mongle-amber) 66%, oklch(98% 0.008 85));
-  box-shadow:
-    0 0 24px color-mix(in oklab, var(--mongle-amber) 38%, transparent),
-    inset 0 0 16px color-mix(in oklab, var(--mongle-teal) 32%, transparent);
 }
 
 .the-world-wormhole-core {
@@ -614,7 +533,6 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
     color-mix(in oklab, var(--mongle-indigo) 26%, transparent) 68%,
     transparent 100%
   );
-  will-change: transform, opacity;
   animation: the-world-wormhole-core-pulse 1.5s ease-in-out infinite;
 }
 
@@ -635,7 +553,6 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
     0 0 28px color-mix(in oklab, var(--mongle-cerulean) 55%, transparent),
     inset 0 0 12px color-mix(in oklab, var(--mongle-amber) 35%, transparent);
   color: oklch(98% 0.01 85);
-  will-change: transform;
   animation: the-world-wormhole-sigil-spin 5.6s linear infinite;
 }
 
@@ -698,54 +615,6 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   box-shadow: var(--focus-face);
 }
 
-@keyframes the-world-wormhole-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes the-world-wormhole-spin {
-  from { transform: rotate(0deg) scale(1); }
-  50% { transform: rotate(180deg) scale(1.06); }
-  to { transform: rotate(360deg) scale(1); }
-}
-
-@keyframes the-world-wormhole-spin-rev {
-  from { transform: rotate(360deg) scale(1.04); }
-  50% { transform: rotate(180deg) scale(0.96); }
-  to { transform: rotate(0deg) scale(1.04); }
-}
-
-@keyframes the-world-wormhole-tunnel {
-  0% {
-    transform: scale(0.06) rotate(0deg);
-    opacity: 0;
-  }
-  18% {
-    opacity: 0.92;
-  }
-  72% {
-    opacity: 0.72;
-  }
-  100% {
-    transform: scale(2.85) rotate(36deg);
-    opacity: 0;
-  }
-}
-
-@keyframes the-world-wormhole-streak-rush {
-  0% {
-    transform: scale(0.18) rotate(0deg);
-    opacity: 0;
-  }
-  25% {
-    opacity: 0.85;
-  }
-  100% {
-    transform: scale(2.45) rotate(14deg);
-    opacity: 0;
-  }
-}
-
 @keyframes the-world-wormhole-core-pulse {
   0%, 100% {
     transform: scale(0.92);
@@ -763,20 +632,9 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .the-world-wormhole-splash,
-  .the-world-wormhole-vortex,
-  .the-world-wormhole-streaks,
-  .the-world-wormhole-ring,
   .the-world-wormhole-core-halo,
   .the-world-wormhole-core-sigil {
     animation: none;
-  }
-  .the-world-wormhole-ring {
-    opacity: 0.22;
-    transform: scale(0.75);
-  }
-  .the-world-wormhole-streaks {
-    opacity: 0.25;
   }
 }
 

@@ -1,5 +1,5 @@
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
 import type { WorldForegroundContext } from "../shared/world-types.js";
@@ -8,6 +8,7 @@ import "./portal-entry.css";
 import { getPortalT } from "./portal-i18n.js";
 import { PortalDockEntry, TheWorldGlyph } from "./surfaces/portal-dock-entry.js";
 export { TheWorldGlyph };
+import { startWormholeCanvas } from "./wormhole-canvas.js";
 import {
   enterTheWorld,
   exitTheWorld,
@@ -27,38 +28,6 @@ import {
 
 export const THE_WORLD_PLUGIN_ID = "the-world";
 
-const WORMHOLE_RING_INDICES = [0, 1, 2, 3, 4, 5] as const;
-const WORMHOLE_STREAK_RAYS = Array.from({ length: 16 }, (_, idx) => {
-  const rad = (idx * 22.5 * Math.PI) / 180;
-  const innerR = idx % 2 === 0 ? 44 : 62;
-  const outerR = idx % 2 === 0 ? 186 : 164;
-  return {
-    key: idx,
-    x1: +(200 + Math.cos(rad) * innerR).toFixed(2),
-    y1: +(200 + Math.sin(rad) * innerR).toFixed(2),
-    x2: +(200 + Math.cos(rad) * outerR).toFixed(2),
-    y2: +(200 + Math.sin(rad) * outerR).toFixed(2),
-    warm: idx % 3 === 0,
-  };
-});
-
-function WormholeStreaksSvg({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox="0 0 400 400" fill="none" aria-hidden="true">
-      {WORMHOLE_STREAK_RAYS.map((ray) => (
-        <line
-          key={ray.key}
-          x1={ray.x1}
-          y1={ray.y1}
-          x2={ray.x2}
-          y2={ray.y2}
-          className={ray.warm ? "the-world-wormhole-streak is-warm" : "the-world-wormhole-streak"}
-        />
-      ))}
-    </svg>
-  );
-}
-
 function WarnGlyph() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -70,6 +39,13 @@ function WarnGlyph() {
 
 function WorldLoadingVeil({ deps }: { readonly deps: TheWorldBootstrapDeps }) {
   const t = getPortalT(deps.commodore.language());
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const reducedMotion = deps.isReducedMotion();
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    return startWormholeCanvas(canvas, { mode: "loading", reducedMotion });
+  }, [reducedMotion]);
   return (
     <div
       className="the-world-wormhole-splash"
@@ -77,18 +53,8 @@ function WorldLoadingVeil({ deps }: { readonly deps: TheWorldBootstrapDeps }) {
       role="status"
       aria-live="polite"
     >
+      <canvas ref={canvasRef} className="the-world-wormhole-canvas" aria-hidden="true" />
       <div className="the-world-wormhole-stage" aria-hidden="true">
-        <div className="the-world-wormhole-vortex is-outer" />
-        <div className="the-world-wormhole-vortex is-inner" />
-        <WormholeStreaksSvg className="the-world-wormhole-streaks is-wave-a" />
-        <WormholeStreaksSvg className="the-world-wormhole-streaks is-wave-b" />
-        {WORMHOLE_RING_INDICES.map((idx) => (
-          <span
-            key={idx}
-            className={`the-world-wormhole-ring${idx % 2 === 1 ? " is-warm" : ""}`}
-            style={{ animationDelay: `${(-idx * 0.35).toFixed(2)}s` }}
-          />
-        ))}
         <div className="the-world-wormhole-core">
           <span className="the-world-wormhole-core-halo" />
           <span className="the-world-wormhole-core-sigil">
