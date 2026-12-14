@@ -83,6 +83,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const input = useRef<HTMLInputElement>(null);
   const drag = useRef<{ pointer: number; y: number } | null>(null);
   const follow = useRef(false);
+  const prependHeight = useRef<number | null>(null);
   const { items, decisions, participants } = useMemo(() => projectObjectiveConversation({
     objective, entries, live, asks: view?.state.asks, name, language,
   }), [objective, entries, live, view?.state.asks, name, language]);
@@ -106,6 +107,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const collapse = () => {
     remember();
     drag.current = null;
+    prependHeight.current = null;
     panel.current?.style.removeProperty("transform");
     panel.current?.removeAttribute("data-dragging");
     drawer.setOpen(false);
@@ -124,8 +126,21 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   }, [open, position, decisionsOnly, drawer, activated]);
   useLayoutEffect(() => {
     const el = list.current;
-    if (open && follow.current && el) el.scrollTop = el.scrollHeight;
-  }, [items, open]);
+    if (!open || !el) return;
+    const before = prependHeight.current;
+    if (before !== null) {
+      const delta = el.scrollHeight - before;
+      if (delta > 0) {
+        prependHeight.current = null;
+        el.scrollTop += delta;
+        drawer.scroll.conversation = el.scrollTop;
+        return;
+      }
+      if (!loadingOlder) prependHeight.current = null;
+      return;
+    }
+    if (follow.current) el.scrollTop = el.scrollHeight;
+  }, [items, open, loadingOlder, drawer]);
 
   const send = async () => {
     const { text, sending } = draft.read();
@@ -174,7 +189,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
           <h3>{t("commandBoard.chat.title")}</h3>
           <span className="command-board-chat-people">{participants.map((speaker) => speaker.name).join(" · ")}</span>
           <button type="button" className="command-board-chat-filter" role="switch" aria-checked={decisionsOnly}
-            onClick={() => { remember(); drawer.setDecisionsOnly(!decisionsOnly); }}>
+            onClick={() => { prependHeight.current = null; remember(); drawer.setDecisionsOnly(!decisionsOnly); }}>
             {t("commandBoard.chat.only")}<span aria-hidden="true" />
           </button>
           <button type="button" className="command-board-chat-toggle" onClick={collapse} aria-label={t("commandBoard.chat.close")}>
@@ -190,6 +205,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
           {decisionsOnly ? <p className="command-board-chat-summary">{t("commandBoard.chat.summary", { n: decisions.length })}</p>
             : (hasMore || transcriptError) && <button className="command-board-chat-older" type="button" disabled={loadingOlder}
               onClick={async () => {
+                prependHeight.current = hasMore && list.current ? list.current.scrollHeight : null;
                 setLoadingOlder(true);
                 follow.current = false;
                 try { await loadTranscript(commodoreId, { older: hasMore }); } finally { setLoadingOlder(false); }
