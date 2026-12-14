@@ -3,6 +3,8 @@ import Network
 import Security
 
 enum ConsoleClientError: Error, Equatable, Sendable {
+  case invalidRequest
+  case sessionEnded
   case invalidLink
   case pinMismatch
   case certificateUnverified(CertificatePinError)
@@ -20,6 +22,10 @@ enum ConsoleClientError: Error, Equatable, Sendable {
 
   var koreanMessage: String {
     switch self {
+    case .invalidRequest:
+      return "요청 정보를 확인해 주세요."
+    case .sessionEnded:
+      return "콘솔에서 세션을 종료했습니다. 다시 열어 연결하세요."
     case .invalidLink:
       return "유효한 Fleet 연결 링크(fleet://join)가 아닙니다."
     case .pinMismatch:
@@ -89,21 +95,29 @@ final class PinnedHTTPClient: @unchecked Sendable {
   static let maxBodyBytes = 2 * 1024 * 1024
 
   let cookieStore: FleetCookieStore
+  private let lifetime = RequestLifetime()
 
   init(cookieStore: FleetCookieStore = FleetCookieStore()) {
     self.cookieStore = cookieStore
   }
 
   func resetSession() {
+    lifetime.cancel()
     cookieStore.clear()
   }
 
   func join(target: AccessTarget, deviceName: String) async throws -> ConsoleAccessGrade? {
-    let endpoint = target.withoutCredential()
-    let bodyObj: [String: Any] = [
-      "device": deviceName,
-      "token": target.token,
-    ]
+    try await join(endpoint: target.withoutCredential(), token: target.token, deviceName: deviceName)
+  }
+
+  func resume(endpoint: ConsoleEndpoint, deviceName: String) async throws -> ConsoleAccessGrade? {
+    guard cookieStore.pairingSecret != nil else { throw ConsoleClientError.unauthorized }
+    return try await join(endpoint: endpoint, token: nil, deviceName: deviceName)
+  }
+
+  private func join(endpoint: ConsoleEndpoint, token: String?, deviceName: String) async throws -> ConsoleAccessGrade? {
+    var bodyObj = ["device": deviceName]
+    bodyObj["token"] = token
     let payload = try JSONSerialization.data(withJSONObject: bodyObj)
     let response = try await performRequest(
       endpoint: endpoint,
@@ -115,12 +129,14 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
     switch response.statusCode {
     case 200...299:
-      return parseAccessGrade(response.body)
+      guard let access = parseAccessGrade(response.body) else { throw ConsoleClientError.invalidResponse }
+      return access
     case 401:
-      throw ConsoleClientError.unauthorized
+      throw authenticationFailure(response.body)
     case 403:
       throw ConsoleClientError.hostMismatch
     case 409:
+      if token == nil { throw ConsoleClientError.sessionEnded }
       if parseErrorCode(response.body) == "paired_device_limit" {
         throw ConsoleClientError.pairedDeviceLimit
       }
@@ -132,6 +148,33 @@ final class PinnedHTTPClient: @unchecked Sendable {
     default:
       throw ConsoleClientError.httpStatus(response.statusCode)
     }
+  }
+
+  private func authenticationFailure(_ body: Data) -> ConsoleClientError {
+    let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+    let reason = object?["reason"] as? String
+    return reason?.isEmpty == false ? .sessionEnded : .unauthorized
+  }
+
+  func post(endpoint: ConsoleEndpoint, route: ConsoleRoute, body: Data, clientSendId: UUID?,
+            request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    let response = try await performRequest(endpoint: endpoint, method: "POST", path: route.rawValue,
+      includeOrigin: true, body: body, clientSendId: clientSendId, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
+  func fetchRoster(endpoint: ConsoleEndpoint) async throws -> [CommodoreSummary] {
+    // The roster alone accepts a pairing. Verify the live session so an owner's reclaim is respected.
+    let health = try await performRequest(endpoint: endpoint, method: "GET", path: "/api/v1/contract",
+                                          includeOrigin: false, body: nil)
+    if health.statusCode == 401 { throw authenticationFailure(health.body) }
+    guard health.statusCode == 200 else { throw ConsoleClientError.httpStatus(health.statusCode) }
+    let response = try await performRequest(endpoint: endpoint, method: "GET", path: "/api/v1/console-roster",
+                                            includeOrigin: false, body: nil)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    guard response.statusCode == 200 else { throw ConsoleClientError.httpStatus(response.statusCode) }
+    return try ConsoleRoster.decode(response.body)
   }
 
   func fetchCommodores(endpoint: ConsoleEndpoint) async throws -> CommodoreListResponse {
@@ -152,7 +195,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
         throw ConsoleClientError.invalidResponse
       }
     case 401:
-      throw ConsoleClientError.unauthorized
+      throw authenticationFailure(response.body)
     case 403:
       if parseErrorCode(response.body) == "monitoring_read_only" {
         throw ConsoleClientError.monitoringAccessDenied
@@ -173,15 +216,14 @@ final class PinnedHTTPClient: @unchecked Sendable {
       method: "GET",
       path: "/api/v1/avatars",
       includeOrigin: false,
-      body: nil,
-      applySetCookies: false
+      body: nil
     )
 
     switch response.statusCode {
     case 200...299:
       return try Self.parseAvatarBook(response.body)
     case 401:
-      throw ConsoleClientError.unauthorized
+      throw authenticationFailure(response.body)
     case 403:
       throw ConsoleClientError.hostMismatch
     case 429:
@@ -225,8 +267,19 @@ final class PinnedHTTPClient: @unchecked Sendable {
     path: String,
     includeOrigin: Bool,
     body: Data?,
-    applySetCookies: Bool = true
+    clientSendId: UUID? = nil,
+    request: RequestLifetime = RequestLifetime()
   ) async throws -> HTTPResponseData {
+    let detach = lifetime.register { request.cancel() }
+    defer { detach() }
+    return try await withTaskCancellationHandler {
+      try await send(endpoint: endpoint, method: method, path: path, includeOrigin: includeOrigin,
+                     body: body, clientSendId: clientSendId, request: request)
+    } onCancel: { request.cancel() }
+  }
+
+  private func send(endpoint: ConsoleEndpoint, method: String, path: String, includeOrigin: Bool,
+                    body: Data?, clientSendId: UUID?, request: RequestLifetime) async throws -> HTTPResponseData {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async { [cookieStore] in
         do {
@@ -237,7 +290,8 @@ final class PinnedHTTPClient: @unchecked Sendable {
             includeOrigin: includeOrigin,
             body: body,
             cookieStore: cookieStore,
-            applySetCookies: applySetCookies
+            clientSendId: clientSendId,
+            request: request
           )
           continuation.resume(returning: result)
         } catch let error as ConsoleClientError {
@@ -256,16 +310,23 @@ final class PinnedHTTPClient: @unchecked Sendable {
     includeOrigin: Bool,
     body: Data?,
     cookieStore: FleetCookieStore,
-    applySetCookies: Bool = true
+    clientSendId: UUID? = nil,
+    request: RequestLifetime = RequestLifetime()
   ) throws -> HTTPResponseData {
-    let socket = try PinnedTLSSocket.connect(endpoint: endpoint, timeoutSeconds: timeoutSeconds)
-    defer { socket.close() }
+    guard request.isValid, endpoint.origin == "https://\(endpoint.authority)",
+          (1...65535).contains(endpoint.port) else { throw ConsoleClientError.invalidRequest }
+    let socket = try PinnedTLSSocket.connect(endpoint: endpoint, timeoutSeconds: timeoutSeconds, request: request)
+    let detach = request.register { socket.close() }
+    defer { detach(); socket.close() }
 
     var headerLines: [String] = [
       "\(method) \(path) HTTP/1.1",
       "Host: \(endpoint.authority)",
       "Accept: application/json",
     ]
+    if let clientSendId {
+      headerLines.append("X-Fleet-Client-Send: \(clientSendId.uuidString.lowercased())")
+    }
     if includeOrigin {
       headerLines.append("Origin: \(endpoint.origin)")
     }
@@ -283,6 +344,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
       requestData.append(body)
     }
 
+    guard request.isValid else { throw CancellationError() }
     try socket.writeAll(requestData)
     let rawResponse = try socket.readUntilEOF(maxBytes: maxHeaderBytes + maxBodyBytes)
     let parsed = try parseHTTPResponse(rawResponse)
@@ -291,16 +353,16 @@ final class PinnedHTTPClient: @unchecked Sendable {
       throw ConsoleClientError.redirectRefused
     }
 
-    if applySetCookies {
-      let setCookies = parsed.headerValues("Set-Cookie")
-      if !setCookies.isEmpty {
-        do {
-          try cookieStore.applySetCookieHeaders(setCookies, origin: endpoint.origin, port: endpoint.port)
-        } catch {
-          throw ConsoleClientError.invalidCookie
-        }
+    guard request.isValid else { throw CancellationError() }
+    // Only a successful join can issue credentials. Never mutate the active jar from a late read.
+    let setCookies = parsed.headerValues("Set-Cookie")
+    do {
+      let updates = try FleetCookieStore.validateSetCookieHeaders(setCookies, port: endpoint.port)
+      if path == "/api/v1/join", (200...299).contains(parsed.statusCode) {
+        guard updates.count == 2, updates.allSatisfy({ !$0.expired }) else { throw ConsoleClientError.invalidCookie }
+        try cookieStore.applySetCookieHeaders(setCookies, origin: endpoint.origin, port: endpoint.port)
       }
-    }
+    } catch { throw ConsoleClientError.invalidCookie }
 
     return parsed
   }
@@ -477,7 +539,7 @@ private final class PinnedTLSSocket: @unchecked Sendable {
     self.timeoutSeconds = timeoutSeconds
   }
 
-  static func connect(endpoint: ConsoleEndpoint, timeoutSeconds: TimeInterval) throws -> PinnedTLSSocket {
+  static func connect(endpoint: ConsoleEndpoint, timeoutSeconds: TimeInterval, request: RequestLifetime) throws -> PinnedTLSSocket {
     let verifyError = ErrorBox()
     let tls = NWProtocolTLS.Options()
     let secOptions = tls.securityProtocolOptions
@@ -559,6 +621,9 @@ private final class PinnedTLSSocket: @unchecked Sendable {
       }
     }
 
+    let detach = request.register { connection.cancel() }
+    defer { detach() }
+    guard request.isValid else { throw CancellationError() }
     connection.start(queue: socket.queue)
 
     if readySemaphore.wait(timeout: .now() + timeoutSeconds) == .timedOut {

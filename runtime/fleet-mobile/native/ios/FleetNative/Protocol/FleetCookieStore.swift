@@ -19,6 +19,17 @@ final class FleetCookieStore: @unchecked Sendable {
     self.boundPort = boundPort
   }
 
+  var pairingSecret: String? {
+    guard let boundPort else { return nil }
+    return lock.withLock { cookiesByName[Self.pairingName(boundPort)] }
+  }
+
+  func restorePairing(_ secret: String) throws {
+    guard boundOrigin != nil, let boundPort, !secret.isEmpty,
+          Self.matchesFull(Self.valuePattern, secret) else { throw FleetCookieError.invalidSetCookie }
+    lock.withLock { cookiesByName = [Self.pairingName(boundPort): secret] }
+  }
+
   func clear() {
     lock.lock()
     cookiesByName.removeAll()

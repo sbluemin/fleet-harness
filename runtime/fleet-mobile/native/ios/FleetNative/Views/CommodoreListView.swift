@@ -94,7 +94,23 @@ struct CommodoreListView: View {
       .refreshable {
         await viewModel.refresh()
       }
+      .sheet(isPresented: $viewModel.isConsoleManagerPresented) {
+        ConnectView(viewModel: viewModel)
+          .presentationDetents([.height(360), .large])
+          .presentationDragIndicator(.visible)
+      }
       .toolbar {
+        ToolbarItem(placement: .principal) {
+          Button(action: viewModel.openConsoleManager) {
+            HStack(spacing: 5) {
+              Text(viewModel.connectedEndpoint?.label ?? ConnectionStrings.current.consolesTitle)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+              Image(systemName: "chevron.down").font(.caption2)
+            }
+          }
+          .accessibilityIdentifier("consolePicker")
+        }
         ToolbarItem(placement: .topBarLeading) {
           Button("연결 해제", role: .destructive) {
             viewModel.disconnect()

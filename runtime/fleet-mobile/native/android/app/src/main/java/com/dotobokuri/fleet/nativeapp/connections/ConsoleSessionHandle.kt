@@ -1,0 +1,98 @@
+package com.dotobokuri.fleet.nativeapp.connections
+
+import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
+import com.dotobokuri.fleet.nativeapp.data.FleetException
+import com.dotobokuri.fleet.nativeapp.data.SavedConsole
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+
+enum class ConsoleRoute(internal val path: String) {
+  TRANSCRIPT("/api/v1/commodore/transcript"),
+  MESSAGE("/api/v1/commodore/message"),
+  EVENTS_TICKET("/api/v1/events/ticket"),
+}
+
+class ConsoleJSONResponse(val status: Int, val body: ByteArray)
+
+/** A capability for one login, never a lookup of whichever console is now active. */
+class ConsoleSessionHandle internal constructor(
+  val activeConsoleId: String,
+  val accountKey: String,
+  val sessionKey: String,
+  val accessGrade: String,
+  private val target: SavedConsole,
+  private val client: ConsoleTransport,
+  cookies: Map<String, String>,
+  private val onUnauthorized: (Boolean) -> Unit,
+) {
+  private val lifetime = RequestLifetime()
+  @Volatile private var credentials = cookies.toMap()
+  val isValid: Boolean get() = lifetime.isValid
+
+  fun onInvalidate(cancel: () -> Unit): () -> Unit = lifetime.register(cancel)
+
+  internal fun invalidate() {
+    lifetime.cancel()
+    credentials = emptyMap()
+  }
+
+  suspend fun post(route: ConsoleRoute, body: ByteArray, clientSendId: UUID? = null): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != "full" && !(accessGrade == "monitoring" && route == ConsoleRoute.EVENTS_TICKET)) {
+      throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    }
+    require((route == ConsoleRoute.MESSAGE) == (clientSendId != null))
+    val request = RequestLifetime()
+    val unregister = onInvalidate(request::cancel)
+    try {
+      val result = withContext(Dispatchers.IO) {
+        suspendCancellableCoroutine<ConsoleJSONResponse> { continuation ->
+          continuation.invokeOnCancellation { request.cancel() }
+          continuation.resumeWith(runCatching {
+            request.checkValid()
+            client.post(target, credentials, route, body, clientSendId, request)
+          })
+        }
+      }
+      lifetime.checkValid()
+      return result
+    } catch (error: FleetException) {
+      lifetime.checkValid()
+      if (error.code == FleetErrorCode.UNAUTHORIZED || error.code == FleetErrorCode.SESSION_ENDED) {
+        withContext(Dispatchers.Main.immediate) {
+          lifetime.checkValid()
+          invalidate()
+          onUnauthorized(error.code == FleetErrorCode.SESSION_ENDED)
+        }
+      }
+      throw error
+    } finally {
+      unregister()
+    }
+  }
+}
+
+/** Late registrations cancel immediately; callbacks may detach themselves without taking the lock twice. */
+internal class RequestLifetime {
+  private var callbacks: MutableMap<Any, () -> Unit>? = mutableMapOf()
+  val isValid: Boolean get() = synchronized(this) { callbacks != null }
+
+  fun checkValid() {
+    if (!isValid) throw CancellationException("Console session closed")
+  }
+
+  fun register(cancel: () -> Unit): () -> Unit {
+    val key = Any()
+    val added = synchronized(this) { callbacks?.apply { put(key, cancel) } != null }
+    if (!added) cancel()
+    return { synchronized(this) { callbacks?.remove(key) } }
+  }
+
+  fun cancel() {
+    val pending = synchronized(this) { callbacks.also { callbacks = null } }
+    pending?.values?.forEach { it() }
+  }
+}

@@ -2,6 +2,10 @@ package com.dotobokuri.fleet.nativeapp.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +60,9 @@ fun CommodoresScreen(
   onDisconnect: () -> Unit,
 ) {
   BindMongleRendererLifecycle()
+  val vm: FleetViewModel = viewModel()
+  val strings = ConnectionsStrings.forLocale()
+  ConsoleManagerSheet(state, vm)
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -66,20 +73,25 @@ fun CommodoresScreen(
           titleContentColor = MaterialTheme.colorScheme.onBackground,
         ),
         title = {
-          Column {
+          Column(Modifier.clickable(onClickLabel = strings.consolesTitle, onClick = vm::openConsoleManager)) {
             Text(
               text = "사령관",
               style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
-            Text(
-              text = state.console.label,
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text(
+                text = state.console.label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (state.isReadOnly) Text(" · ${strings.readOnly}", style = MaterialTheme.typography.labelSmall)
+              Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
           }
         },
         actions = {

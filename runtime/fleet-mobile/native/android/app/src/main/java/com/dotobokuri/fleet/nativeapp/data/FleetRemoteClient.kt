@@ -1,5 +1,10 @@
 package com.dotobokuri.fleet.nativeapp.data
 
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoster
+import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
+import java.util.UUID
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -30,14 +35,14 @@ data class CommodoreListResult(
   val cookies: Map<String, String>,
 )
 
-class FleetRemoteClient(
+internal class FleetRemoteClient(
   private val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
-) {
-  fun join(
+) : com.dotobokuri.fleet.nativeapp.connections.ConsoleTransport {
+  override fun join(
     target: SavedConsole,
     token: String?,
     deviceName: String,
-    existingCookies: Map<String, String> = emptyMap(),
+    existingCookies: Map<String, String>,
   ): JoinResult {
     val payload = JSONObject().apply {
       if (token != null) put("token", token)
@@ -65,16 +70,17 @@ class FleetRemoteClient(
         } catch (_: Exception) {
           null
         }
-        JoinResult(cookies = response.cookies, access = access)
+        JoinResult(cookies = response.cookies, access = access ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE))
       }
       401 -> throw FleetException(
-        code = if (token == null) FleetErrorCode.UNAUTHORIZED else FleetErrorCode.TOKEN_REJECTED,
+        code = if (token == null) response.authError() else FleetErrorCode.TOKEN_REJECTED,
         httpStatus = 401,
       )
       403 -> throw FleetException(code = FleetErrorCode.HOST_MISMATCH, httpStatus = 403)
       409 -> {
+        if (token == null) throw FleetException(FleetErrorCode.SESSION_ENDED, 409)
         val errorCode = response.errorCode()
-        if (token != null && errorCode == "paired_device_limit") {
+        if (errorCode == "paired_device_limit") {
           throw FleetException(code = FleetErrorCode.PAIRED_DEVICE_LIMIT, httpStatus = 409)
         }
         throw FleetException(code = FleetErrorCode.UNREACHABLE, httpStatus = 409)
@@ -93,7 +99,28 @@ class FleetRemoteClient(
     }
   }
 
-  fun fetchCommodores(
+  override fun post(target: SavedConsole, cookies: Map<String, String>, route: ConsoleRoute,
+                    body: ByteArray, clientSendId: UUID?, request: RequestLifetime): ConsoleJSONResponse {
+    val response = execute(target, target.origin + route.path, "POST", body.decodeToString(throwOnInvalidSequence = true),
+      cookies, includeOrigin = true, clientSendId = clientSendId, request = request)
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+  }
+
+  override fun fetchRoster(target: SavedConsole, cookies: Map<String, String>): CommodoreListResult {
+    // The roster also accepts pairing alone; confirm the live session before showing it.
+    fun get(path: String): HttpResult {
+      val response = execute(target, target.origin + path, "GET", null, cookies, includeOrigin = false)
+      if (response.code == 401) throw FleetException(response.authError(), 401)
+      if (response.code != 200) throw FleetException(FleetErrorCode.UNREACHABLE, response.code)
+      return response
+    }
+    get("/api/v1/contract")
+    val roster = get("/api/v1/console-roster")
+    return CommodoreListResult(ConsoleRoster.decode(roster.body), cookies)
+  }
+
+  override fun fetchCommodores(
     target: SavedConsole,
     cookies: Map<String, String>,
   ): CommodoreListResult {
@@ -111,7 +138,7 @@ class FleetRemoteClient(
         commodores = parseCommodoreListResponse(listResponse.body),
         cookies = listResponse.cookies,
       )
-      401 -> throw FleetException(code = FleetErrorCode.UNAUTHORIZED, httpStatus = 401)
+      401 -> throw FleetException(code = listResponse.authError(), httpStatus = 401)
       403 -> throw FleetException(code = FleetErrorCode.ACCESS_DENIED, httpStatus = 403)
       429 -> throw FleetException(
         code = FleetErrorCode.TOO_MANY_ATTEMPTS,
@@ -127,7 +154,7 @@ class FleetRemoteClient(
     }
   }
 
-  fun fetchAvatars(
+  override fun fetchAvatars(
     target: SavedConsole,
     cookies: Map<String, String>,
   ): Map<String, AvatarLook> {
@@ -142,7 +169,7 @@ class FleetRemoteClient(
 
     return when (response.code) {
       in 200..299 -> parseAvatarBookResponse(response.body)
-      401 -> throw FleetException(code = FleetErrorCode.UNAUTHORIZED, httpStatus = 401)
+      401 -> throw FleetException(code = response.authError(), httpStatus = 401)
       403 -> throw FleetException(code = FleetErrorCode.ACCESS_DENIED, httpStatus = 403)
       429 -> throw FleetException(
         code = FleetErrorCode.TOO_MANY_ATTEMPTS,
@@ -165,6 +192,8 @@ class FleetRemoteClient(
     body: String?,
     cookies: Map<String, String>,
     includeOrigin: Boolean,
+    clientSendId: UUID? = null,
+    request: RequestLifetime? = null,
   ): HttpResult {
     requireExpectedAuthority(target, url)
     val connection = URL(url).openConnection() as? HttpsURLConnection
@@ -183,6 +212,7 @@ class FleetRemoteClient(
     connection.hostnameVerifier = StrictHostnameVerifier(target)
 
     connection.setRequestProperty("Accept", "application/json")
+    clientSendId?.let { connection.setRequestProperty("X-Fleet-Client-Send", it.toString()) }
     if (includeOrigin) {
       connection.setRequestProperty("Origin", target.origin)
     }
@@ -190,14 +220,21 @@ class FleetRemoteClient(
       connection.setRequestProperty("Cookie", header)
     }
 
+    val detach = request?.register { connection.disconnect() }
     try {
+      request?.checkValid()
       // TLS handshake can happen during getOutputStream() on POST or during responseCode on GET.
       // Map TLS/pin failures across both stages.
       val code = try {
         if (body != null) {
           connection.doOutput = true
           connection.setRequestProperty("Content-Type", "application/json")
-          connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+          val bytes = body.toByteArray(Charsets.UTF_8)
+          connection.setFixedLengthStreamingMode(bytes.size)
+          connection.outputStream.use {
+            request?.checkValid()
+            it.write(bytes)
+          }
         }
         connection.responseCode
       } catch (failure: Exception) {
@@ -212,10 +249,13 @@ class FleetRemoteClient(
         .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
         .flatMap { it.value.orEmpty() }
 
-      val updatedCookies = if (setCookies.isNotEmpty()) {
+      val updatedCookies = if (setCookies.isNotEmpty() || (url == target.joinUrl && code in 200..299)) {
         try {
           val validated = FleetCookiePolicy.validateSetCookieHeaders(setCookies, target.port)
-          FleetCookiePolicy.mergeCookies(cookies, validated, target.port)
+          if (url == target.joinUrl && code in 200..299) {
+            require(validated.size == 2 && validated.none { it.cleared })
+            FleetCookiePolicy.mergeCookies(emptyMap(), validated, target.port)
+          } else cookies
         } catch (failure: Exception) {
           throw FleetException(code = FleetErrorCode.COOKIE_INVALID, httpStatus = code, cause = failure)
         }
@@ -243,6 +283,7 @@ class FleetRemoteClient(
         retryAfterSeconds = retryAfter,
       )
     } finally {
+      detach?.invoke()
       connection.disconnect()
     }
   }
@@ -375,6 +416,11 @@ class FleetRemoteClient(
     val cookies: Map<String, String>,
     val retryAfterSeconds: Int?,
   ) {
+    fun authError(): FleetErrorCode {
+      val reason = runCatching { JSONObject(body.orEmpty()).opt("reason") as? String }.getOrNull()
+      return if (reason.isNullOrEmpty()) FleetErrorCode.UNAUTHORIZED else FleetErrorCode.SESSION_ENDED
+    }
+
     fun errorCode(): String? = try {
       body?.let { JSONObject(it).optString("error").takeIf(String::isNotEmpty) }
     } catch (_: Exception) {
