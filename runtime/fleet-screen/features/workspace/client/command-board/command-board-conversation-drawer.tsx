@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type RefObject } from "react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -59,8 +59,9 @@ function DecisionRow({ item, objective, language, time, expanded, toggle }: {
   </div>;
 }
 
-export function CommandBoardConversationDrawer({ objective, language, onDispatch }: {
+export function CommandBoardConversationDrawer({ objective, language, onDispatch, boundaryRef }: {
   objective: Objective; language: "en" | "ko"; onDispatch?: (text: string) => Promise<void>;
+  boundaryRef?: RefObject<HTMLElement | null>;
 }) {
   const t = useT();
   const ct = getCommodoreT(language);
@@ -78,6 +79,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const [activated, setActivated] = useState(false);
   const panelId = useId();
   const panel = useRef<HTMLElement>(null);
+  const footer = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -104,17 +106,35 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const remember = () => {
     if (list.current) drawer.scroll[position] = list.current.scrollTop;
   };
-  const collapse = () => {
+  const dismiss = (focusTrigger: boolean, blurInput = false) => {
     remember();
     drag.current = null;
     prependHeight.current = null;
     panel.current?.style.removeProperty("transform");
     panel.current?.removeAttribute("data-dragging");
     drawer.setOpen(false);
-    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+    if (focusTrigger) {
+      requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+    } else if (blurInput && input.current && input.current.ownerDocument.activeElement === input.current) {
+      input.current.blur();
+    }
   };
-  usePopupDismiss({ open: activated && open, surfaceRef: panel, dismissOnOutsidePointer: false,
-    onDismiss: (reason) => { if (reason === "escape") collapse(); else drawer.setOpen(false); },
+  const collapse = () => dismiss(true);
+  const anchors = useMemo(() => (boundaryRef ? [footer, boundaryRef] : [footer]), [boundaryRef]);
+  usePopupDismiss({
+    open: activated && open,
+    surfaceRef: panel,
+    anchorRefs: anchors,
+    dismissOnOutsidePointer: true,
+    onDismiss: (reason, event) => {
+      if (reason === "outside") {
+        // 목표 상세나 대화 시트 위에서 열린 별도 모달 팝업(링크 카드·기동 설정 등) 내부 클릭은 외부 클릭으로 접지 않는다.
+        const target = event?.target as { closest?: (selector: string) => Element | null; parentElement?: Element | null } | null | undefined;
+        const modalSlot = (typeof target?.closest === "function" ? target : target?.parentElement)?.closest?.('[data-popup-mode="modal"]') ?? null;
+        if (modalSlot && !modalSlot.contains(panel.current)) return;
+      }
+      dismiss(reason === "escape", reason === "outside");
+    },
   });
 
   // 과거 기록을 읽는 동안에는 새 델타가 와도 움직이지 않는다. 최초 열기와 전송 때만 끝으로 옮긴다.
@@ -242,15 +262,15 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
         </div>
       </section>
     </div>
-    <ConversationComposer draft={draft} open={open} seen={seen} input={input} list={list} trigger={trigger} language={language}
+    <ConversationComposer draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
       panelId={panelId} hasMessages={items.length > 0} pending={pending} error={error} send={send} />
   </>;
 }
 
 /** 빠른 지시와 초안은 공유하되, 한 글자마다 대화 목록 전체를 다시 그리지는 않는다. */
-function ConversationComposer({ draft, open, seen, input, list, trigger, language, panelId, hasMessages, pending, error, send }: {
+function ConversationComposer({ draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send }: {
   draft: ReturnType<typeof getQuickDraft>; open: boolean; seen: boolean; language: "en" | "ko"; panelId: string;
-  input: React.RefObject<HTMLInputElement | null>; list: React.RefObject<HTMLDivElement | null>; trigger: React.RefObject<HTMLButtonElement | null>;
+  footer: RefObject<HTMLElement | null>; input: RefObject<HTMLInputElement | null>; list: RefObject<HTMLDivElement | null>; trigger: RefObject<HTMLButtonElement | null>;
   hasMessages: boolean; pending: boolean; error: string | null; send: () => Promise<void>;
 }) {
   const t = useT();
@@ -259,7 +279,7 @@ function ConversationComposer({ draft, open, seen, input, list, trigger, languag
   const { text, sending } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const showDot = !open && (pending || (!seen && hasMessages));
   return (
-    <footer className="command-board-sheet-footer">
+    <footer ref={footer} className="command-board-sheet-footer">
       {error && <p className="command-board-error" role="alert">{error}</p>}
       <form className="command-board-sheet-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         {showDot && <span className="command-board-chat-dot" data-pending={pending} title={pending ? ot("objectives.consultations.unanswered") : t("commandBoard.chat.title")} />}
