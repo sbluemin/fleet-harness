@@ -81,6 +81,8 @@ export interface ReadConsoleUpdateProgressDeps {
   readonly now?: () => number;
   /** Only ESRCH means the worker is gone (the lifecycle contract's evidence direction). */
   readonly isPidAlive?: (pid: number) => boolean;
+  /** Allows the operation ledger to reconcile an active worker entry even after the public outcome TTL has elapsed. */
+  readonly ignoreOutcomeTtl?: boolean;
 }
 
 export function readConsoleUpdateProgress(dataDir: string, deps: ReadConsoleUpdateProgressDeps = {}): ConsoleUpdateProgressStatus {
@@ -95,10 +97,10 @@ export function readConsoleUpdateProgress(dataDir: string, deps: ReadConsoleUpda
   }
   const record = parseConsoleUpdateProgressRecord(raw);
   if (!record) return IDLE_CONSOLE_UPDATE_PROGRESS;
-  return toConsoleUpdateProgressStatus(record, now(), pidAlive);
+  return toConsoleUpdateProgressStatus(record, now(), pidAlive, deps.ignoreOutcomeTtl === true);
 }
 
-function toConsoleUpdateProgressStatus(record: ConsoleUpdateProgressRecord, nowMs: number, pidAlive: (pid: number) => boolean): ConsoleUpdateProgressStatus {
+function toConsoleUpdateProgressStatus(record: ConsoleUpdateProgressRecord, nowMs: number, pidAlive: (pid: number) => boolean, ignoreOutcomeTtl: boolean): ConsoleUpdateProgressStatus {
   const oldConsoleOutcome = parseConsoleUpdateOldConsoleEnding(record.oldConsoleOutcome);
   const shared = {
     ...(record.operationId ? { operationId: record.operationId, serverId: record.serverId, generation: record.generation } : {}),
@@ -119,7 +121,7 @@ function toConsoleUpdateProgressStatus(record: ConsoleUpdateProgressRecord, nowM
   });
   if (record.phase === "completed" || record.phase === "failed") {
     const finishedAtMs = Date.parse(record.updatedAt);
-    if (Number.isFinite(finishedAtMs) && nowMs - finishedAtMs > CONSOLE_UPDATE_OUTCOME_TTL_MS) return IDLE_CONSOLE_UPDATE_PROGRESS;
+    if (!ignoreOutcomeTtl && Number.isFinite(finishedAtMs) && nowMs - finishedAtMs > CONSOLE_UPDATE_OUTCOME_TTL_MS) return IDLE_CONSOLE_UPDATE_PROGRESS;
     if (record.phase === "completed") return { state: "completed", ...shared };
     return failed(recordedFailureReason(record), record.error);
   }

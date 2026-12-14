@@ -50,7 +50,7 @@ export function ConsoleManagementSurface({ store, onClose, onPair, onSwitch }: P
       <strong>Console {action.versions}</strong>
       {ready && !confirm && <button type="button" className="is-primary" onClick={action.apply} disabled={action.disabled || busy}>{action.label}</button>}
     </div>
-    <p role="status" className={action.armed || action.profile.update.error ? "is-warn" : undefined}>{action.detail}</p>
+    {!(failure && action.profile.update.outcome === "unconfirmed") && <p role="status" className={action.armed || action.profile.update.error ? "is-warn" : undefined}>{action.detail}</p>}
     {failure && <p role="alert">{t(failure === "build-tools" ? "chrome.consoles.failure.buildTools" : failure === "other-owner" ? "chrome.consoles.failure.otherOwner" : `chrome.consoles.failure.${failure}`)}</p>}
     {failed && <p role="alert">{t("chrome.consoles.editFailed")}</p>}
     {action.armed ? <button type="button" onClick={action.cancel}>{t("common.cancel")}</button>

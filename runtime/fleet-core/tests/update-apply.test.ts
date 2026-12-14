@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { readConsoleUpdateProgress } from "../features/updates/host/update-progress.js";
+import { readConsoleUpdateProgress, writeConsoleUpdateProgress } from "../features/updates/host/update-progress.js";
 import { UPDATE_WORKER_COMMIT_MS, UPDATE_WORKER_PREFLIGHT_MS } from "@fleet-console/protocol/lifecycle";
 import fs from "node:fs";
 import net from "node:net";
@@ -344,6 +344,80 @@ else process.exitCode = 1;
     expect(next.progress(expired.operationId)).toMatchObject({ state: "failed" });
     expect(stop).not.toHaveBeenCalled();
     next.disconnect();
+  });
+
+  it("reconciles an active restarted standalone worker entry even after its progress file outcome TTL expires", () => {
+    const fixture = workerFixture("ready");
+    const serverId = randomUUID();
+    const oldGeneration = randomUUID();
+    const operationId = randomUUID();
+    const startedAt = new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString();
+    const expiredAt = new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString();
+    const runningAt = new Date().toISOString();
+
+    fs.writeFileSync(path.join(fixture.root, "update-operation.json"), JSON.stringify({
+      v: 1,
+      serverId,
+      records: [{
+        operation: {
+          operationId,
+          serverId,
+          executor: "worker",
+          generation: oldGeneration,
+          fromVersion: "1.2.2",
+          targetVersion: "1.2.3",
+          startedAt,
+          step: "starting",
+          revision: 3,
+          stop: "confirmed",
+        },
+        offer: null,
+        requests: [],
+        seq: 0,
+      }],
+    }), { mode: 0o600 });
+
+    // Console restarts while worker is still running (kept active at startup).
+    writeConsoleUpdateProgress(fixture.root, {
+      operationId,
+      serverId,
+      generation: oldGeneration,
+      phase: "starting-daemon",
+      startedAt,
+      updatedAt: runningAt,
+      fromVersion: "1.2.2",
+      targetVersion: "1.2.3",
+      workerPid: process.pid,
+    });
+    const nextRoutes = applyRoutes(fixture, async () => {}, false, {
+      serverId: () => serverId,
+      version: "1.2.3",
+      updateCheck: { refresh: async () => ({ updateAvailable: true, latestVersion: "1.2.4" }), latestRelease: () => createRelease("1.2.4", Buffer.from("v124")) } as never,
+    });
+    const coordinator = nextRoutes.getCoordinator();
+    expect(coordinator.policy({ updateAvailable: true, latestVersion: "1.2.4" }, false).updatePolicy?.block).toBe("update_already_in_progress");
+
+    // Worker finishes, then >6 hours pass before the next status/progress read.
+    writeConsoleUpdateProgress(fixture.root, {
+      operationId,
+      serverId,
+      generation: oldGeneration,
+      phase: "completed",
+      startedAt,
+      updatedAt: expiredAt,
+      fromVersion: "1.2.2",
+      targetVersion: "1.2.3",
+    });
+
+    const settledPolicy = coordinator.policy({ updateAvailable: true, latestVersion: "1.2.4" }, false).updatePolicy;
+    expect(settledPolicy?.block).toBeNull();
+    expect(settledPolicy?.operationId).toBeNull();
+    expect(coordinator.progress(operationId)).toMatchObject({
+      state: "completed",
+      operation: { operationId, step: "completed", observedVersion: "1.2.3", stop: "confirmed" },
+    });
+    expect(coordinator.reserve({})).toMatchObject({ operation: { targetVersion: "1.2.4", executor: "worker" } });
+    nextRoutes.dispose();
   });
 
 });

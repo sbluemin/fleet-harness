@@ -82,8 +82,13 @@ export function createOperationLedger(dir: string, serverId: string, generation:
     if (op.executor !== "worker") return;
     const match = (p: ConsoleUpdateProgressStatus) => p.operationId === op.operationId && p.generation === op.generation && p.serverId === op.serverId
       && p.targetVersion === op.targetVersion && p.fromVersion === op.fromVersion;
-    const progress = failure && match(failure) ? failure : readConsoleUpdateProgress(dir);
-    if (!match(progress)) return;
+    const progress = failure && match(failure) ? failure : readConsoleUpdateProgress(dir, { ignoreOutcomeTtl: row.endedAt === undefined });
+    if (!match(progress)) {
+      if (settle && row.endedAt === undefined && op.generation !== generation) {
+        change(row, { step: "unconfirmed", reason: "result_unconfirmed", observedGeneration: generation, observedVersion: version });
+      }
+      return;
+    }
     if (!settle || row.endedAt !== undefined) return progress;
     const observed = op.generation !== generation ? { observedGeneration: generation, observedVersion: version } : {};
     if (progress.state === "completed") {
