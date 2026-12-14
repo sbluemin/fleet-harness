@@ -141,7 +141,7 @@ export function estimateVirtualItemHeight(item: GroupConversationItem, options: 
           const reportGoals = entry.speaker.kind === "commodore" && !entry.via ? entry.report?.objectives : undefined;
           let reportExtra = 0;
           if (reportGoals && reportGoals.length > 0) {
-            const totalChars = reportGoals.reduce((sum, goal) => sum + goal.title.length + 4, 0);
+            const totalChars = reportGoals.reduce((sum, goal) => sum + goal.title.length + (goal.state ? 10 : 4), 0);
             const reportLines = Math.max(1, Math.ceil(totalChars / Math.max(18, Math.floor(width / 10))));
             reportExtra = reportLines * 22 + 6;
           }

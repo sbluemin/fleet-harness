@@ -2125,7 +2125,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
         <div className={`group-chat-bubble is-agent is-markdown${clip.className}`}>
           {/* 본문 칸 — 높이 상한에 걸리면 이 칸이 그 자리에서 스크롤되고 흐림은 말풍선(바깥 틀)에 고정된다. 상한이 없으면 꾸밈 없는 블록이다. */}
           <div ref={clip.ref} className="group-chat-bubble-body">
-            {commodoreReport ? <CommodoreReportGoals report={commodoreReport} owner={speaker.commodoreId} open={onOpenReportObjective} /> : null}
+            {commodoreReport ? <CommodoreReportGoals report={commodoreReport} owner={speaker.commodoreId} open={onOpenReportObjective} language={language} /> : null}
             {/* 첨부는 사람 말풍선과 같은 자리(본문 앞)에 선다 — 문면 없이 첨부만 실은 말도 빈 말풍선이 아니다. */}
             {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
             {body}
@@ -2163,26 +2163,31 @@ function ReportGoalGlyph() {
  * 사령관 응답 첫 줄의 명시적 보고 목표 표시 — 마운트 시 최종 이름 자리를 먼저 확보해 펼침 중 본문이 밀리지 않게 한다.
  * 같은 보고 안에서도 뒤늦게 붙은 목표만 등장하도록 목표별로 마운트 시각을 고정한다.
  */
-function CommodoreReportGoals({ report, owner, open }: {
+function CommodoreReportGoals({ report, owner, open, language }: {
   readonly report: ConversationMessageReport;
   readonly owner: string | undefined;
   readonly open: AgentConversationProps["onOpenReportObjective"];
+  readonly language: ConsoleLocale | undefined;
 }) {
   const toneOf = useAvatarToneOf();
+  const t = getGroupT(language);
   return (
     <div className="group-chat-goal-row">
       {report.objectives.map((objective, index) => {
         const receivedAt = objective.receivedAt ?? report.receivedAt;
+        const stateLabel = objective.state ? t(`group.goal.state.${objective.state}`) : undefined;
         return <ReportGoal key={`${report.blockId}:${objective.id}:${receivedAt ?? ""}`}
-          title={objective.title} tone={toneOf(objectiveRecordAvatarKey(objective.id))}
+          title={objective.title} state={objective.state} stateLabel={stateLabel} tone={toneOf(objectiveRecordAvatarKey(objective.id))}
           index={index} receivedAt={receivedAt} onOpen={open ? () => open(objective.id, owner) : undefined} />;
       })}
     </div>
   );
 }
 
-function ReportGoal({ title, tone, index, receivedAt, onOpen }: {
+function ReportGoal({ title, state, stateLabel, tone, index, receivedAt, onOpen }: {
   readonly title: string;
+  readonly state: ConversationMessageReport["objectives"][number]["state"];
+  readonly stateLabel: string | undefined;
   readonly tone: string;
   readonly index: number;
   readonly receivedAt: number | undefined;
@@ -2197,12 +2202,20 @@ function ReportGoal({ title, tone, index, receivedAt, onOpen }: {
     : undefined;
   return (
     <button type="button" disabled={!onOpen} onClick={onOpen}
+      data-goal-state={state}
       className={`group-chat-goal-item is-tone-${tone}${entering ? " is-entering" : ""}`}>
       {entering ? <span className="group-chat-goal-bg" aria-hidden="true" style={delayStyle} /> : null}
       <span className="group-chat-goal-glyph-wrap" aria-hidden="true" style={delayStyle}>
         <ReportGoalGlyph />
       </span>
       <span className="group-chat-goal-label" style={delayStyle}>{title}</span>
+      {state && stateLabel ? (
+        <span className={`group-chat-goal-state is-state-${state}`} style={delayStyle}>
+          <span className="group-chat-goal-state-sep" aria-hidden="true">·</span>
+          {" "}
+          {stateLabel}
+        </span>
+      ) : null}
     </button>
   );
 }

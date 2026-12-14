@@ -243,10 +243,19 @@ export interface CommodoreCoordinates {
   readonly speed?: "standard" | "fast" | "ultrafast";
 }
 
-/** 감시자 보고 한 글의 명시적 대상. 같은 글의 델타와 확정 줄은 식별자·제목·순서를 공유한다. */
+/** 턴 안 실제 보드 처리 결과로 응답에 붙은 목표의 단계 — 추가만 됨(`added`), 구상 시작(`planning`), 개시(`started`). */
+export type CommodoreReportObjectiveState = "added" | "planning" | "started";
+
+export interface CommodoreReportObjective {
+  readonly id: string;
+  readonly title: string;
+  readonly state?: CommodoreReportObjectiveState;
+}
+
+/** 감시자 보고·보드 처리 결과로 한 글에 연결된 목표. 같은 글의 델타와 확정 줄은 식별자·제목·상태·순서를 공유한다. */
 export interface CommodoreReport {
   readonly blockId: string;
-  readonly objectives: readonly { readonly id: string; readonly title: string }[];
+  readonly objectives: readonly CommodoreReportObjective[];
 }
 
 /**
