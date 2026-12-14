@@ -2862,7 +2862,6 @@ export function MobileCommandBoard({
                 try {
                   await dispatchObjectivePrompt(targetCard.commodoreId, targetCard.id, text);
                   finish(true);
-                  setSelectedCardId(null);
                   const sentText = t("commandBoard.toast.sent", { name: targetCommodore.name, title: targetCard.title });
                   setRenderedToast(sentText);
                   setToast(sentText);

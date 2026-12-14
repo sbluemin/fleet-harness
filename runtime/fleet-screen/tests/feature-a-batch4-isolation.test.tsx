@@ -592,6 +592,12 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     const serverB = makeServer("srv-b");
     const key = cardDraftKey("comm", "objective");
     const draft = getQuickDraft(key, serverA);
+    draft.drawer.setOpen(true);
+    draft.drawer.scroll.conversation = 120;
+    draft.drawer.setDecisionsOnly(true);
+    draft.drawer.toggleDecision("decision");
+    expect(getQuickDraft(key, serverB).drawer.read().open).toBe(false);
+    expect(getQuickDraft(cardDraftKey("comm", "another"), serverA).drawer.read().expanded.size).toBe(0);
     draft.edit("resume");
     const pending = draft.send(async () => {});
     expect(getQuickDraft(key, serverB).read().text).toBe("");
@@ -606,6 +612,10 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     await draft.send(async () => {});
     expect(draft.read().text).toBe("");
     expect(getQuickDraft(key, serverB).read().text).toBe("another server");
+    const resumed = getQuickDraft(key, serverA).drawer;
+    expect(resumed.read()).toMatchObject({ open: true, decisionsOnly: true, expanded: new Set(["decision"]) });
+    resumed.setDecisionsOnly(false);
+    expect(resumed.scroll.conversation).toBe(120);
   });
 
   it("dismisses CommandBoard filter popover and create modal when PopupLayerController.dismissAllLayers() runs", () => {

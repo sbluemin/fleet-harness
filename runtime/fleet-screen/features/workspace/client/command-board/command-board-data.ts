@@ -593,7 +593,7 @@ export function useCommandBoardCounts(): CommandBoardCounts {
 export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: string, rawText: string) {
   const clean = rawText.split(CONVERSATION_REFERENCE_MARK).join("").trim();
   if (!clean) throw new Error("empty_prompt");
-  return messageCommodore(commodoreId, `${CONVERSATION_REFERENCE_MARK} ${clean}`, undefined, [objectiveId]);
+  return messageCommodore(commodoreId, `${CONVERSATION_REFERENCE_MARK} ${clean}`, undefined, [objectiveId], { threadObjectiveId: objectiveId });
 }
 
 /** 완료 목표 여러 건을 사령관별로 묶어 참조 상한(MAX_COMMODORE_REFERENCES) 단위로 정리 지시를 전송한다. */
