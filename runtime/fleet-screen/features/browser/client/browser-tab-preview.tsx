@@ -11,17 +11,15 @@ import {
   type RemoteStreamTargetSnapshot,
 } from "../../../foundation/remote-stream/index.js";
 import {
-  computeFloatingShareCardOffsets,
-  EMPTY_SHARE_CARD_PARENT_METRICS,
   FloatingShareCard,
+  ShareStackHost,
+  useHasShareStack,
   type ShareCardAction,
-  type ShareCardDimensions,
-  type ShareCardParentMetrics,
   type ShareCardStatus,
+  type ShareStackLanguage,
 } from "../../../foundation/share-card/index.js";
 import {
   useCommodoreBrowserPreviews,
-  useCommodoreComputerShareActive,
   useManagedDesktopConnection,
 } from "../../computer-use/client/computer-screen-share.js";
 import { useBrowserEngine } from "./browser-engine.js";
@@ -29,28 +27,10 @@ import { openBrowserTab, useDockedBrowserTabId } from "./browser-surface.js";
 import { getT as getBrowserT } from "./i18n.js";
 import "./browser-tab-preview.css";
 
-const CARD_DEFAULT_WIDTH = 264;
-const CARD_DEFAULT_STAGE_RATIO = 16 / 10;
-const CARD_HEAD_FALLBACK_HEIGHT = 60;
-const CARD_DEFAULT_HEIGHT = Math.round(CARD_HEAD_FALLBACK_HEIGHT + CARD_DEFAULT_WIDTH / CARD_DEFAULT_STAGE_RATIO);
-const CARD_MIN_WIDTH = 168;
-const CARD_MIN_HEIGHT = 128;
-const CARD_GAP = 10;
-const CARD_EDGE_MARGIN = 12;
-const MIN_FRAME_RATIO = 0.58;
-const MAX_FRAME_RATIO = 2.2;
-const COMPUTER_SHARE_WIDE_OFFSET = 268;
-const COMPUTER_SHARE_NARROW_BREAKPOINT = 560;
-const COMPUTER_SHARE_NARROW_OFFSET = 156;
-
 function subscribeActiveServerChanges(listener: () => void): () => void {
   return subscribeActiveServer(() => {
     listener();
   }, { immediate: false });
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 /**
@@ -163,11 +143,7 @@ interface BrowserTabPreviewItemProps {
   readonly actorChip: ReactNode;
   readonly streamHost: BrowserPreviewStreamHost | null;
   readonly index: number;
-  readonly total: number;
-  readonly offsetX: number;
-  readonly offsetY: number;
-  readonly onReportMetrics: (metrics: ShareCardParentMetrics) => void;
-  readonly onReportSize: (participantId: string, size: ShareCardDimensions) => void;
+  readonly language: ShareStackLanguage;
   readonly t: ReturnType<typeof getBrowserT>;
 }
 
@@ -177,11 +153,7 @@ function BrowserTabPreviewItem({
   actorChip,
   streamHost,
   index,
-  total,
-  offsetX,
-  offsetY,
-  onReportMetrics,
-  onReportSize,
+  language,
   t,
 }: BrowserTabPreviewItemProps) {
   const [cardElement, setCardElement] = useState<HTMLElement | null>(null);
@@ -191,7 +163,6 @@ function BrowserTabPreviewItem({
     readonly session: RemoteStreamTargetSession;
   } | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamStatusState>(EMPTY_STREAM_STATUS);
-  const [frameRatioState, setFrameRatioState] = useState<{ readonly key: string; readonly ratio: number } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const handoffExpiresAt = preview.action === "handoff" && typeof preview.handoffExpiresAt === "number" && Number.isFinite(preview.handoffExpiresAt)
     ? preview.handoffExpiresAt
@@ -211,7 +182,6 @@ function BrowserTabPreviewItem({
   const previewTabId = preview.tabId;
   const previewParticipantId = preview.participantId;
   const frameKey = `${streamHost?.serverId ?? ""}\0${previewSpaceId}\0${previewOwnerId}\0${previewParticipantId}\0${previewTabId}`;
-  const frameRatio = frameRatioState && frameRatioState.key === frameKey ? frameRatioState.ratio : null;
 
   useEffect(() => {
     if (!cardElement) {
@@ -277,24 +247,7 @@ function BrowserTabPreviewItem({
         ? previous
         : { key: frameKey, hasFrame: nextHasFrame, error: nextError }
     ));
-    const last = snapshot.lastFrame;
-    if (last) {
-      const w = last.cssWidth && last.cssWidth > 0 ? last.cssWidth : last.width;
-      const h = last.cssHeight && last.cssHeight > 0 ? last.cssHeight : last.height;
-      if (w > 0 && h > 0) {
-        const nextRatio = clamp(w / h, MIN_FRAME_RATIO, MAX_FRAME_RATIO);
-        setFrameRatioState((previous) => (
-          previous && previous.key === frameKey && Math.abs(previous.ratio - nextRatio) < 0.01
-            ? previous
-            : { key: frameKey, ratio: nextRatio }
-        ));
-      }
-    }
   }, [frameKey]);
-
-  const handleReportCardSize = useCallback((nextSize: ShareCardDimensions) => {
-    onReportSize(previewParticipantId, nextSize);
-  }, [onReportSize, previewParticipantId]);
 
   const handleMaximizeChange = useCallback((nextMaximized: boolean) => {
     if (nextMaximized) dismissOpenHeaderPopovers(cardElement);
@@ -363,14 +316,11 @@ function BrowserTabPreviewItem({
 
   return (
     <FloatingShareCard
+      cardId={`browser:${preview.participantId}`}
       cardRef={setCardElement}
       className="browser-tab-preview-card"
       stageClassName="browser-tab-preview-stage"
-      headClassName="browser-tab-preview-head"
-      titleClassName="browser-tab-preview-title"
-      subtitleClassName="browser-tab-preview-url"
       maximizeClassName="browser-tab-preview-maximize"
-      resizeClassName="browser-tab-preview-resize"
       dataAttributes={{
         "data-browser-preview-owner": preview.ownerId,
         "data-browser-preview-participant": preview.participantId,
@@ -380,32 +330,16 @@ function BrowserTabPreviewItem({
       }}
       ariaLabel={t("terminal.browser.preview.cardAria", { actor: actorLabel, title: titleText })}
       actor={actorChip}
+      caption={t("terminal.browser.chip")}
       title={titleText}
       titleTooltip={titleText}
-      subtitle={displayUrl || null}
-      subtitleTooltip={preview.url}
       actions={actions}
       maximizeLabel={t("terminal.browser.preview.maximize")}
       restoreLabel={t("terminal.browser.preview.restore")}
       onMaximizeChange={handleMaximizeChange}
       status={status}
-      defaultWidth={CARD_DEFAULT_WIDTH}
-      defaultStageRatio={CARD_DEFAULT_STAGE_RATIO}
-      minWidth={CARD_MIN_WIDTH}
-      minHeight={CARD_MIN_HEIGHT}
-      aspectRatio={frameRatio}
-      portraitCompact
-      cardGap={CARD_GAP}
-      edgeMargin={CARD_EDGE_MARGIN}
-      index={index}
-      total={total}
-      offsetX={offsetX}
-      offsetY={offsetY}
-      rightCssVar="--browser-preview-right"
-      bottomCssVar="--browser-preview-bottom"
-      resizeLabel={t("terminal.browser.preview.resize")}
-      onReportMetrics={onReportMetrics}
-      onReportSize={handleReportCardSize}
+      urgent={isHandoff}
+      language={language}
     >
       {activeSession !== null ? (
         <RemoteStreamCanvas
@@ -435,7 +369,9 @@ export function BrowserTabPreviewCard({
   resolveActors,
   className,
 }: BrowserTabPreviewCardProps) {
-  const t = getBrowserT(useConsoleLocale());
+  const locale = useConsoleLocale();
+  const t = getBrowserT(locale);
+  const hasShareStack = useHasShareStack();
   const managedDesktop = useManagedDesktopConnection();
   const hasNativePages = useOptionalScreenSlots()?.pages != null;
   const engine = useBrowserEngine();
@@ -452,8 +388,6 @@ export function BrowserTabPreviewCard({
     () => (visiblePreviews.length === 0 ? [] : resolveActors(visiblePreviews)),
     [resolveActors, visiblePreviews],
   );
-
-  const hasComputerShare = useCommodoreComputerShareActive(commodoreId);
 
   const contextServer = useOptionalActiveServerStore();
   const fallbackServer = useSyncExternalStore(subscribeActiveServerChanges, getActiveServer, getActiveServer);
@@ -531,77 +465,31 @@ export function BrowserTabPreviewCard({
     };
   }, [hasVisiblePreviews, serverCanFetch, activeServer]);
 
-  const [parentMetrics, setParentMetrics] = useState<ShareCardParentMetrics>(EMPTY_SHARE_CARD_PARENT_METRICS);
-  const [cardSizes, setCardSizes] = useState<Readonly<Record<string, ShareCardDimensions>>>({});
-  const handleReportMetrics = useCallback((next: ShareCardParentMetrics) => {
-    setParentMetrics((previous) => (
-      previous.width === next.width
-      && previous.height === next.height
-      && previous.inset === next.inset
-      && previous.baseBottom === next.baseBottom
-      && previous.baseRight === next.baseRight
-        ? previous
-        : next
-    ));
-  }, []);
-  const handleReportSize = useCallback((participantId: string, next: ShareCardDimensions) => {
-    setCardSizes((previous) => {
-      const current = previous[participantId];
-      return current && current.width === next.width && current.height === next.height
-        ? previous
-        : { ...previous, [participantId]: next };
-    });
-  }, []);
-
   if (!enabled || visiblePreviews.length === 0) return null;
 
-  const reserveRight = hasComputerShare && (parentMetrics.width === 0 || parentMetrics.width > COMPUTER_SHARE_NARROW_BREAKPOINT)
-    ? COMPUTER_SHARE_WIDE_OFFSET
-    : 0;
-  const reserveBottom = hasComputerShare && parentMetrics.width > 0 && parentMetrics.width <= COMPUTER_SHARE_NARROW_BREAKPOINT
-    ? COMPUTER_SHARE_NARROW_OFFSET
-    : 0;
+  const items = visiblePreviews.map((preview, index) => {
+    const actor = resolvedActors[index]!;
+    return (
+      <BrowserTabPreviewItem
+        key={preview.participantId}
+        preview={preview}
+        actorLabel={actor.label}
+        actorChip={actor.chip}
+        streamHost={streamHost}
+        index={index}
+        language={locale}
+        t={t}
+      />
+    );
+  });
 
-  const offsets = computeFloatingShareCardOffsets(
-    visiblePreviews.map((item) => item.participantId),
-    parentMetrics,
-    cardSizes,
-    {
-      defaultWidth: CARD_DEFAULT_WIDTH,
-      defaultHeight: CARD_DEFAULT_HEIGHT,
-      gap: CARD_GAP,
-      edgeMargin: CARD_EDGE_MARGIN,
-      reserveRight,
-      reserveBottom,
-    },
-  );
+  if (hasShareStack) {
+    return <>{items}</>;
+  }
 
   return (
-    <div
-      className={`browser-tab-preview${className ? ` ${className}` : ""}${hasComputerShare ? " has-computer-share" : ""}${visiblePreviews.length > 1 ? " is-multi" : ""}`}
-      data-browser-preview-count={visiblePreviews.length}
-      aria-label={t("terminal.browser.preview.aria")}
-    >
-      {visiblePreviews.map((preview, index) => {
-        const actor = resolvedActors[index]!;
-        const offset = offsets[index]!;
-        return (
-          <BrowserTabPreviewItem
-            key={preview.participantId}
-            preview={preview}
-            actorLabel={actor.label}
-            actorChip={actor.chip}
-            streamHost={streamHost}
-            index={index}
-            total={visiblePreviews.length}
-            offsetX={offset.x}
-            offsetY={offset.y}
-            onReportMetrics={handleReportMetrics}
-            onReportSize={handleReportSize}
-            t={t}
-          />
-        );
-      })}
-    </div>
+    <ShareStackHost language={locale} className={className}>
+      {items}
+    </ShareStackHost>
   );
 }

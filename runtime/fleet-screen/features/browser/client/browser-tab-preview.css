@@ -1,21 +1,6 @@
-/* 사령관 채팅의 실시간 브라우저 탭 미리보기 오버레이 — 카드 틀·크기 조절·상태 칩은 foundation/share-card(SSOT)가 맡는다. */
+/* 사령관 채팅의 실시간 브라우저 탭 미리보기 오버레이 — 통합 스택·캡슐·확대 보기는 foundation/share-card(SSOT)가 맡는다. */
 .browser-tab-preview {
-  --browser-preview-right: .75rem;
-  --browser-preview-bottom: max(.75rem, calc(var(--conversation-dock-height, 0px) + .75rem));
-  --browser-preview-top: max(var(--conversation-overlay-top, 0px), var(--m-chrome-top, 0px));
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-/* 사령관 대화에서는 입력 독 실제 높이(--conversation-dock-height)와 최소 바닥선(7.5rem) 중 큰 값 위에 뜬다. */
-.objectives-commodore-conversation .browser-tab-preview.is-commodore {
-  --browser-preview-bottom: max(7.5rem, calc(var(--conversation-dock-height, 0px) + .75rem));
-}
-
-.browser-tab-preview-card {
-  --share-card-right: var(--browser-preview-right, .75rem);
-  --share-card-bottom: var(--browser-preview-bottom, .75rem);
+  display: contents;
 }
 
 .browser-tab-preview-actor-label {
@@ -47,7 +32,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 12px 24px;
+  padding: 0 12px;
   color: var(--text-secondary);
   font-size: var(--t-xs);
   line-height: 1.35;

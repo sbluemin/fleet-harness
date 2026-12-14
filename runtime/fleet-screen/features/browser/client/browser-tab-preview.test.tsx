@@ -369,36 +369,44 @@ describe("BrowserTabPreviewCard", () => {
     );
     await flushMicrotasks();
 
-    // Only CMD_1's 4 sessions render as <aside> cards; CMD_2 is isolated
+    // Only CMD_1's 4 sessions render as frameless stack <article> cards; CMD_2 is isolated
     const cards = Array.from(node.querySelectorAll<HTMLElement>(".browser-tab-preview-card"));
     expect(cards).toHaveLength(4);
-    expect(cards.every((card) => card.tagName === "ASIDE")).toBe(true);
+    expect(cards.every((card) => card.tagName === "ARTICLE")).toBe(true);
     expect(node.querySelector('[data-browser-preview-tab="tab-other"]')).toBeNull();
+    expect(node.querySelector<HTMLElement>(".fc-share-stack-anchor")?.dataset.count).toBe("4");
 
-    // Visible chip name === accessible card & dedicated open-button aria-label actor name
+    // Promote each card to front and verify matching actor chip, card aria-label, and open-button aria-label in the one-line caption
     const expectedActors = [
-      { label: "Admiral Bori", title: "Commodore Console" },
-      { label: "Auth Refactor", title: "OAuth Guide" },
-      { label: "Reviewer · Auth Refactor", title: "Design Tokens" },
-      { label: "Reviewer · Billing Audit", title: "Billing Docs" },
+      { tabId: "tab-self", label: "Admiral Bori", title: "Commodore Console" },
+      { tabId: "tab-cmd", label: "Auth Refactor", title: "OAuth Guide" },
+      { tabId: "tab-mem-1", label: "Reviewer · Auth Refactor", title: "Design Tokens" },
+      { tabId: "tab-mem-2", label: "Reviewer · Billing Audit", title: "Billing Docs" },
     ];
-    for (let i = 0; i < expectedActors.length; i += 1) {
-      const card = cards[i]!;
-      const expected = expectedActors[i]!;
-      expect(card.querySelector(".browser-tab-preview-actor-label")?.textContent).toBe(expected.label);
+    for (const expected of expectedActors) {
+      const card = node.querySelector<HTMLElement>(`[data-browser-preview-tab="${expected.tabId}"]`)!;
+      expect(card).not.toBeNull();
       expect(card.getAttribute("aria-label")).toBe(
         getBrowserT("en")("terminal.browser.preview.cardAria", { actor: expected.label, title: expected.title }),
       );
-      expect(card.querySelector(".browser-tab-preview-open")?.getAttribute("aria-label")).toBe(
+      if (card.dataset.depth !== "0") {
+        act(() => { card.click(); });
+      }
+      expect(card.dataset.depth).toBe("0");
+      const caption = node.querySelector<HTMLElement>(".fc-share-stack-caption")!;
+      expect(caption.querySelector(".browser-tab-preview-actor-label")?.textContent).toBe(expected.label);
+      expect(caption.querySelector(".browser-tab-preview-open")?.getAttribute("aria-label")).toBe(
         getBrowserT("en")("terminal.browser.preview.openInBrowser", { actor: expected.label, title: expected.title }),
       );
-      // H2 A안: no separate footer row; floating status capsule sits inside the stage
-      expect(card.querySelector(".browser-tab-preview-footer")).toBeNull();
-      expect(card.querySelector(".browser-tab-preview-stage > .browser-tab-preview-status")).not.toBeNull();
+      // Frameless card: no header or status pill overlapping the media stage
+      expect(card.querySelector(".fc-share-card-head")).toBeNull();
+      expect(card.querySelector(".browser-tab-preview-status")).toBeNull();
+      if (expected.tabId === "tab-cmd") {
+        expect(caption.querySelector(".browser-tab-preview-action")?.textContent).toBe(
+          formatBrowserPreviewAction("navigate", getBrowserT("en")),
+        );
+      }
     }
-    expect(cards[1]!.querySelector(".browser-tab-preview-action")?.textContent).toBe(
-      formatBrowserPreviewAction("navigate", getBrowserT("en")),
-    );
 
     // Not visible yet -> zero remote-stream subscriptions and zero legacy /preview-frame polling
     expect(framePaths).toHaveLength(0);
@@ -431,129 +439,58 @@ describe("BrowserTabPreviewCard", () => {
     // Frame updates must not re-run actor resolution
     expect(resolveActors.mock.calls.length).toBe(resolvesBeforeFrames);
 
-    // Clicking the card body does NOT open the browser; only the dedicated ↗ open button opens its spaceId + tabId
-    const mem1Card = node.querySelector('[data-browser-preview-tab="tab-mem-1"]') as HTMLElement;
+    // Clicking a back card promotes it to front without opening the browser; only the dedicated ↗ open button opens its spaceId + tabId
+    const mem1Card = node.querySelector<HTMLElement>('[data-browser-preview-tab="tab-mem-1"]')!;
     act(() => {
       mem1Card.click();
     });
     await flushMicrotasks();
+    expect(mem1Card.dataset.depth).toBe("0");
     expect(selectSpaceSpy).not.toHaveBeenCalled();
 
     act(() => {
-      (mem1Card.querySelector(".browser-tab-preview-open") as HTMLButtonElement).click();
+      (node.querySelector(".fc-share-stack-caption .browser-tab-preview-open") as HTMLButtonElement).click();
     });
     await flushMicrotasks();
     expect(selectSpaceSpy).toHaveBeenCalledWith(expect.anything(), `commodore:${CMD_1}`);
     expect(tabSelectBodies).toEqual([{ action: "select", tabId: "tab-mem-1" }]);
 
-    // H1 A안: pointer drag move, pointer+keyboard resize, and maximize/restore toggle
-    const overlay = node.querySelector(".browser-tab-preview") as HTMLElement;
-    Object.defineProperty(overlay, "clientWidth", { value: 900, configurable: true });
-    Object.defineProperty(overlay, "clientHeight", { value: 700, configurable: true });
-    Object.defineProperty(overlay, "offsetWidth", { value: 900, configurable: true });
-    Object.defineProperty(overlay, "offsetHeight", { value: 700, configurable: true });
-    overlay.getBoundingClientRect = () => new DOMRect(0, 0, 900, 700);
-    const mem1Head = mem1Card.querySelector(".fc-share-card-head") as HTMLElement;
-    Object.defineProperty(mem1Head, "offsetHeight", { value: 60, configurable: true });
+    // Stack drag-to-cycle (>64px) moves front card to back without unmounting its live canvas, and keyboard ArrowLeft cycles it back
+    const mem1Canvas = mem1Card.querySelector("canvas.browser-tab-preview-canvas");
+    expect(mem1Canvas).not.toBeNull();
     act(() => {
-      for (const observer of FakeResizeObserver.instances) observer.trigger();
+      mem1Card.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 400, clientY: 120 }));
     });
-    mem1Card.getBoundingClientRect = () => new DOMRect(600, 380, 264, 225);
-    Object.defineProperty(mem1Card, "offsetWidth", { value: 264, configurable: true });
-    Object.defineProperty(mem1Card, "offsetHeight", { value: 225, configurable: true });
+    act(() => {
+      mem1Card.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 300, clientY: 160 }));
+    });
+    act(() => {
+      mem1Card.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 300, clientY: 160 }));
+    });
+    expect(mem1Card.dataset.depth).not.toBe("0");
+    expect(mem1Card.querySelector("canvas.browser-tab-preview-canvas")).toBe(mem1Canvas);
 
+    const anchor = node.querySelector<HTMLElement>(".fc-share-stack-anchor")!;
     act(() => {
-      mem1Card.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 650, clientY: 400 }));
+      anchor.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     });
-    act(() => {
-      mem1Card.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 500, clientY: 280 }));
-    });
-    act(() => {
-      mem1Card.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 500, clientY: 280 }));
-    });
-    expect(mem1Card.style.left).toBe("450px");
-    expect(mem1Card.style.top).toBe("260px");
+    expect(mem1Card.dataset.depth).toBe("0");
 
-    const resizeBtn = mem1Card.querySelector(".browser-tab-preview-resize") as HTMLButtonElement;
-    expect(resizeBtn).not.toBeNull();
-    // 우하단 사분면에서는 빈 공간 쪽인 좌상단(top-left) 손잡이가 활성화되고, 좌/상 방향키가 우하단을 고정한 채 크기를 키운다.
-    expect(resizeBtn.dataset.corner).toBe("top-left");
-    const widthBeforeResize = Number.parseInt(mem1Card.style.width, 10);
-    const heightBeforeResize = Number.parseInt(mem1Card.style.height, 10);
-    const leftBeforeResize = Number.parseInt(mem1Card.style.left, 10);
-    const topBeforeResize = Number.parseInt(mem1Card.style.top, 10);
-    act(() => {
-      resizeBtn.focus();
-      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-    });
-    expect(Number.parseInt(mem1Card.style.width, 10)).toBe(widthBeforeResize + 16);
-    expect(Number.parseInt(mem1Card.style.height, 10)).toBe(heightBeforeResize + 16);
-    expect(Number.parseInt(mem1Card.style.left, 10)).toBe(leftBeforeResize - 16);
-    expect(Number.parseInt(mem1Card.style.top, 10)).toBe(topBeforeResize - 16);
-
-    // 좌상단 손잡이 포인터 드래그 역시 우하단 가장자리를 고정한 채 크기를 늘린다.
-    mem1Card.getBoundingClientRect = () => new DOMRect(
-      leftBeforeResize - 16,
-      topBeforeResize - 16,
-      widthBeforeResize + 16,
-      heightBeforeResize + 16,
-    );
-    Object.defineProperty(mem1Card, "offsetWidth", { value: widthBeforeResize + 16, configurable: true });
-    Object.defineProperty(mem1Card, "offsetHeight", { value: heightBeforeResize + 16, configurable: true });
-    act(() => {
-      resizeBtn.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: leftBeforeResize - 10, clientY: topBeforeResize - 10 }));
-    });
-    act(() => {
-      mem1Card.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: leftBeforeResize - 40, clientY: topBeforeResize - 30 }));
-    });
-    act(() => {
-      mem1Card.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: leftBeforeResize - 40, clientY: topBeforeResize - 30 }));
-    });
-    expect(Number.parseInt(mem1Card.style.width, 10)).toBe(widthBeforeResize + 46);
-    expect(Number.parseInt(mem1Card.style.height, 10)).toBe(heightBeforeResize + 36);
-    expect(Number.parseInt(mem1Card.style.left, 10)).toBe(leftBeforeResize - 46);
-    expect(Number.parseInt(mem1Card.style.top, 10)).toBe(topBeforeResize - 36);
-
-    // 연속 키보드 리사이즈 중 여유 공간이 더 넓은 쪽이 바뀌어도 포커스 유지 동안에는 손잡이 모서리가 뒤집히지 않고, blur 시 새 빈 공간 모서리로 갱신된다.
-    const widthMid = Number.parseInt(mem1Card.style.width, 10);
-    const leftMid = Number.parseInt(mem1Card.style.left, 10);
-    const stepsAcrossMidpoint = 16;
-    act(() => {
-      resizeBtn.focus();
-    });
-    for (let step = 0; step < stepsAcrossMidpoint; step += 1) {
-      act(() => {
-        resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-      });
-    }
-    expect(resizeBtn.dataset.corner).toBe("top-left");
-    expect(Number.parseInt(mem1Card.style.width, 10)).toBe(widthMid + 16 * stepsAcrossMidpoint);
-    expect(Number.parseInt(mem1Card.style.left, 10)).toBe(leftMid - 16 * stepsAcrossMidpoint);
-    act(() => {
-      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    });
-    expect(resizeBtn.dataset.corner).toBe("top-left");
-    expect(Number.parseInt(mem1Card.style.width, 10)).toBe(widthMid + 16 * (stepsAcrossMidpoint - 1));
-    expect(Number.parseInt(mem1Card.style.left, 10)).toBe(leftMid - 16 * (stepsAcrossMidpoint - 1));
-    act(() => {
-      resizeBtn.blur();
-    });
-    expect(resizeBtn.dataset.corner).toBe("top-right");
-
-    const maxBtn = mem1Card.querySelector(".browser-tab-preview-maximize") as HTMLButtonElement;
+    // Lightbox maximize preserves the live canvas node and closes cleanly on Escape
+    const maxBtn = node.querySelector<HTMLButtonElement>(".fc-share-stack-caption .browser-tab-preview-maximize")!;
     act(() => {
       maxBtn.click();
     });
     expect(mem1Card.classList.contains("is-maximized")).toBe(true);
-    expect(maxBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(mem1Card.querySelector(".browser-tab-preview-resize")).toBeNull();
+    expect(node.querySelector(".fc-share-stack-lightbox-backdrop")).not.toBeNull();
+    expect(mem1Card.querySelector("canvas.browser-tab-preview-canvas")).toBe(mem1Canvas);
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(mem1Card.classList.contains("is-maximized")).toBe(false);
-    expect(mem1Card.querySelector(".browser-tab-preview-resize")).not.toBeNull();
+    expect(node.querySelector(".fc-share-stack-lightbox-backdrop")).toBeNull();
+    expect(mem1Card.querySelector("canvas.browser-tab-preview-canvas")).toBe(mem1Canvas);
 
     // Partial docking: dock tab-cmd -> unsubscribes ONLY tab-cmd; remaining 3 tabs stay subscribed
     const surface = selectSpaceSpy.mock.calls[0]![0];
@@ -647,9 +584,9 @@ describe("BrowserTabPreviewCard", () => {
     expect(node.querySelector(".browser-tab-preview-placeholder")).toBeNull();
     expect(node.querySelector("canvas.browser-tab-preview-canvas")).not.toBeNull();
 
-    // Action -> null -> action transitions keep the same status pill mounted without flickering out.
+    // Action -> null -> action transitions keep the same status caption mounted without flickering out.
     const enT = getBrowserT("en");
-    const statusPill = node.querySelector<HTMLElement>(".browser-tab-preview-stage > .browser-tab-preview-status");
+    const statusPill = node.querySelector<HTMLElement>(".fc-share-stack-caption .browser-tab-preview-status");
     expect(statusPill).not.toBeNull();
     expect(statusPill?.dataset.statusTone).toBe("active");
     expect(statusPill?.querySelector(".browser-tab-preview-action")?.textContent).toBe(
@@ -660,7 +597,7 @@ describe("BrowserTabPreviewCard", () => {
       emitChannel("objective-use:state", { browserPreviews: [{ ...tab1, action: null }] });
     });
     await flushMicrotasks(8);
-    expect(node.querySelector(".browser-tab-preview-stage > .browser-tab-preview-status")).toBe(statusPill);
+    expect(node.querySelector(".fc-share-stack-caption .browser-tab-preview-status")).toBe(statusPill);
     expect(statusPill?.dataset.statusTone).toBe("active");
     expect(statusPill?.querySelector(".browser-tab-preview-action")?.textContent).toBe(
       formatBrowserPreviewAction(null, enT),
@@ -670,7 +607,7 @@ describe("BrowserTabPreviewCard", () => {
       emitChannel("objective-use:state", { browserPreviews: [{ ...tab1, action: "navigate" }] });
     });
     await flushMicrotasks(8);
-    expect(node.querySelector(".browser-tab-preview-stage > .browser-tab-preview-status")).toBe(statusPill);
+    expect(node.querySelector(".fc-share-stack-caption .browser-tab-preview-status")).toBe(statusPill);
     expect(statusPill?.dataset.statusTone).toBe("active");
     expect(statusPill?.querySelector(".browser-tab-preview-action")?.textContent).toBe(
       formatBrowserPreviewAction("navigate", enT),
@@ -683,7 +620,7 @@ describe("BrowserTabPreviewCard", () => {
     await flushMicrotasks(12);
 
     // Tab 1 is unsubscribed, waiting placeholder returns until Tab 2 frame arrives, and Tab 2 subscribes at high quality
-    expect(node.querySelector(".browser-tab-preview-title")?.textContent).toBe("Second Tab");
+    expect(node.querySelector(".browser-tab-preview-card")?.getAttribute("aria-label")).toContain("Second Tab");
     expect(node.querySelector(".browser-tab-preview-placeholder")).not.toBeNull();
     expect(sock.sentControls).toContainEqual(expect.objectContaining({ type: "unsubscribe", channel: "browser", targetId: "tab-1" }));
     const activeSock = activeStreamSockets.at(-1)!;
@@ -696,21 +633,31 @@ describe("BrowserTabPreviewCard", () => {
     await flushMicrotasks(10);
     expect(node.querySelector(".browser-tab-preview-placeholder")).not.toBeNull();
 
-    // End preview -> unsubscribes Tab 2, closes stream socket, and unmounts card
+    // End preview -> unsubscribes Tab 2, closes stream socket, and unmounts stack overlay
     act(() => {
       emitChannel("objective-use:state", { browserPreviews: [] });
     });
     await flushMicrotasks(12);
 
-    expect(node.querySelector(".browser-tab-preview")).toBeNull();
+    expect(node.querySelector(".fc-share-stack-overlay")).toBeNull();
     expect(activeSock.readyState).toBe(3);
     expect(request.mock.calls.some(([path]) => path.includes("preview-frame"))).toBe(false);
   });
 
-  it("C1 + V2: renders clickable handoff pill with countdown/reason/expired state and dismisses open header popovers on maximize", async () => {
+  it("C1 + V2: auto-promotes handoff card to front, renders clickable handoff caption with countdown/reason/expired state, and dismisses open header popovers on maximize", async () => {
     vi.useFakeTimers();
     const now = Date.now();
-    const handoffPreview: BrowserChatPreview = {
+    const leadPreview: BrowserChatPreview = {
+      ownerId: `commodore:${CMD_1}`,
+      participantId: "member-lead",
+      actorLabel: "Lead",
+      spaceId: `commodore:${CMD_1}`,
+      tabId: "tab-lead",
+      title: "Docs",
+      url: "https://docs.example",
+      action: "observe",
+    };
+    const backPreview: BrowserChatPreview = {
       ownerId: `commodore:${CMD_1}`,
       participantId: "member-handoff",
       actorLabel: "목표 베타",
@@ -718,6 +665,10 @@ describe("BrowserTabPreviewCard", () => {
       tabId: "tab-handoff",
       title: "보안 로그인",
       url: "https://auth.example/login",
+      action: "navigate",
+    };
+    const handoffPreview: BrowserChatPreview = {
+      ...backPreview,
       action: "handoff",
       handoffExpiresAt: now + 95_000,
       handoffReason: "2단계 인증 코드 입력",
@@ -726,7 +677,7 @@ describe("BrowserTabPreviewCard", () => {
     const tabSelectBodies: unknown[] = [];
     const request = vi.fn((path: string, init?: RequestInit) => {
       if (path === "/api/v1/objective-use") {
-        return Promise.resolve(new Response(JSON.stringify({ browserPreviews: [handoffPreview] }), { status: 200 }));
+        return Promise.resolve(new Response(JSON.stringify({ browserPreviews: [leadPreview, backPreview] }), { status: 200 }));
       }
       if (path === "/api/v1/browser/objectives/global/tabs" && init?.method === "POST") {
         tabSelectBodies.push(JSON.parse(String(init.body)));
@@ -743,6 +694,33 @@ describe("BrowserTabPreviewCard", () => {
       </ComputerScreenShareProvider>,
     );
     await flushMicrotasks();
+
+    // Initially backPreview is at depth=1 behind leadPreview.
+    const anchor = node.querySelector<HTMLElement>(".fc-share-stack-anchor")!;
+    const leadCard = node.querySelector<HTMLElement>('[data-browser-preview-tab="tab-lead"]')!;
+    const handoffCard = node.querySelector<HTMLElement>('[data-browser-preview-tab="tab-handoff"]')!;
+    expect(handoffCard.dataset.depth).toBe("1");
+
+    // Start dragging leadCard; transitioning backPreview to handoff mid-drag must cancel/clean up the drag
+    // and promote the urgent card to front (depth=0) without stranding dragging state or inline styles.
+    act(() => {
+      leadCard.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 7, clientX: 300, clientY: 120 }));
+      leadCard.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, pointerId: 7, clientX: 250, clientY: 130 }));
+    });
+    expect(anchor.classList.contains("is-dragging")).toBe(true);
+    expect(leadCard.classList.contains("is-dragging")).toBe(true);
+
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [leadPreview, handoffPreview] });
+    });
+    await flushMicrotasks();
+    expect(anchor.classList.contains("is-dragging")).toBe(false);
+    expect(leadCard.classList.contains("is-dragging")).toBe(false);
+    expect(leadCard.style.transform).toBe("");
+    expect(handoffCard.classList.contains("is-drag-follower")).toBe(false);
+    expect(handoffCard.style.transform).toBe("");
+    expect(handoffCard.dataset.depth).toBe("0");
+    expect(handoffCard.classList.contains("is-handoff")).toBe(true);
 
     const pill = node.querySelector<HTMLButtonElement>(".browser-tab-preview-status.is-handoff")!;
     expect(pill).not.toBeNull();
