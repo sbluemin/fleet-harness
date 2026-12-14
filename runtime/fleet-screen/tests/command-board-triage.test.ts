@@ -3,6 +3,7 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
+import { projectObjectiveConversation } from "../features/workspace/client/command-board/command-board-conversation.js";
 import {
   __resetCommandBoardStoreForTests,
   clearCommandBoardFilters,
@@ -172,12 +173,65 @@ describe("command board unified triage contract", () => {
     ).toEqual([]);
   });
 
+  it("merges only the selected objective's attributed dialogue, authors and decisions, even on a shared Commodore turn", () => {
+    const owner = { kind: "commodore", commodoreId: "c1", why: "reason" } as const;
+    const ref = { id: "a", title: "A" };
+    const question = { text: "Which?", options: [{ id: "1", label: "One" }], multiSelect: false };
+    const { items, decisions } = projectObjectiveConversation({
+      name: "Owner", language: "en",
+      objective: {
+        id: "a", commodoreId: "c1",
+        consultations: [
+          { id: "q1", at: 2, by: "commander", question: "Advice?", reply: { kind: "advice", by: "human", text: "Yes", at: 4 } },
+          { id: "q2", at: 6, by: "commander", question: "More?", reply: { kind: "no-additional-advice", by: owner, at: 7 } },
+          { id: "q3", at: 9, by: "commander", question: "Pending?" },
+        ],
+        decisions: [
+          { id: "d1", at: 5, by: owner, question, answer: { selectedOptionIds: ["1"], text: "" } },
+          { id: "d2", at: 8, declined: true, question, answer: { selectedOptionIds: [], text: "" } },
+        ],
+      },
+      entries: [
+        { kind: "message", seq: 1, at: 1, threadObjectiveId: "a", references: [ref], text: "￼ hello" },
+        { kind: "text", seq: 2, at: 3, threadObjectiveId: "a", text: "hi" },
+        { kind: "message", seq: 3, at: 10, objective: ref, text: "context" },
+        { kind: "message", seq: 4, at: 11, references: [ref], text: "see ￼" },
+        { kind: "message", seq: 5, at: 12, references: [{ ...ref, kind: "plugin" }], text: "plugin ￼" },
+        { kind: "text", seq: 6, at: 13, text: "general" },
+        { kind: "message", seq: 7, at: 14, threadObjectiveId: "b", text: "other" },
+        { kind: "text", seq: 8, at: 15, threadObjectiveId: "b", text: "other" },
+        { kind: "ask", seq: 9, at: 16, askId: "ask", objective: ref, reason: "confirm", questions: [] },
+        { kind: "ask-answered", seq: 10, at: 17, askId: "other", answers: [] },
+        { kind: "ask-answered", seq: 11, at: 18, askId: "ask", answers: [{ question: "confirm", selected: [], text: "ok" }] },
+        { kind: "wake", seq: 12, at: 19, reasons: ["message"], turnId: "now", threadObjectiveId: "a" },
+      ],
+      live: [
+        { kind: "text-delta", turnId: "old", threadObjectiveId: "a", text: "stale" },
+        { kind: "text-delta", turnId: "now", threadObjectiveId: "a", text: "reply" },
+        { kind: "text-delta", turnId: "now", source: "mixed", text: "unscoped" },
+        { kind: "text-delta", turnId: "now", threadObjectiveId: "b", text: "other" },
+      ],
+    });
+    expect(items.flatMap((item) => item.kind === "date" ? [] : [item.at])).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16, 18, 19]);
+    expect(items.filter((item) => item.kind === "reply")).toMatchObject([
+      { speaker: { kind: "human" }, text: "Yes" }, { speaker: { kind: "commodore", name: "Owner" } },
+    ]);
+    expect(items.find((item) => item.kind === "consult")).toMatchObject({ speaker: { kind: "commander" } });
+    expect(items.at(-1)).toMatchObject({ streaming: true, text: "reply" });
+    expect(decisions).toMatchObject([{ answer: "One", decision: { by: owner } }, { decision: { declined: true } }]);
+  });
+
   it("returns exact turn receipts across out-of-order same-text dispatches and undefined when missing", async () => {
     const pending: Array<(response: Response) => void> = [];
     const cleanup = installCommodoreState({
       api: {
-        fetch: (path: string) => {
+        fetch: (path: string, init: RequestInit) => {
           expect(path).toBe("/commodore/message");
+          const objectiveId = `obj-${pending.length + 1}`;
+          expect(JSON.parse(String(init.body))).toMatchObject({
+            commodoreId: "comm-a", text: objectiveId === "obj-3" ? "￼ 누락" : "￼ 동일 지시",
+            references: [objectiveId], threadObjectiveId: objectiveId,
+          });
           return new Promise<Response>((resolve) => { pending.push(resolve); });
         },
       },

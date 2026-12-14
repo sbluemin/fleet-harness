@@ -87,6 +87,31 @@ export function cardDraftKey(commodoreId: string, objectiveId: string): string {
   return `card:${encodeURIComponent(commodoreId)}:${encodeURIComponent(objectiveId)}`;
 }
 
+// 접거나 시트를 나가도 각각 읽던 자리를 유지한다. 스크롤은 렌더링을 일으키지 않는다.
+function createConversationDrawer() {
+  let current = { open: false, decisionsOnly: false, expanded: EMPTY_SET };
+  const subscribers = new Set<() => void>();
+  const update = (patch: Partial<typeof current>) => {
+    current = { ...current, ...patch };
+    for (const notify of subscribers) notify();
+  };
+  return {
+    scroll: { conversation: null as number | null, decisions: 0 },
+    read: () => current,
+    subscribe: (notify: () => void) => {
+      subscribers.add(notify);
+      return () => { subscribers.delete(notify); };
+    },
+    setOpen: (open: boolean) => update({ open }),
+    setDecisionsOnly: (decisionsOnly: boolean) => update({ decisionsOnly }),
+    toggleDecision(id: string) {
+      const expanded = new Set(current.expanded);
+      if (!expanded.delete(id)) expanded.add(id);
+      update({ expanded });
+    },
+  };
+}
+
 // 타이핑은 해당 트레이만 구독한다. 보드 전체 스냅샷이나 기기 저장소에는 넣지 않는다.
 function createQuickDraft() {
   let current = { text: "", sending: false };
@@ -101,6 +126,7 @@ function createQuickDraft() {
       subscribers.add(notify);
       return () => { subscribers.delete(notify); };
     },
+    drawer: createConversationDrawer(),
     edit: (text: string) => update({ ...current, text }),
     async send(dispatch: (text: string) => Promise<void>, preset?: string) {
       if (current.sending) return false;
