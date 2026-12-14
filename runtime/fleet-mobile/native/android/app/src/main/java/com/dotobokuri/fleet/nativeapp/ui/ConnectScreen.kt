@@ -83,6 +83,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
@@ -108,8 +111,19 @@ fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
   val entry = state.consoles.firstOrNull { it.id == selected }
   SecureWindowEffect(active = link.isNotEmpty())
   when {
-    scanning -> QrScannerOverlay(strings = strings, onAccessLinkScanned = vm::connectWithLink,
-      onCancel = { scanning = false })
+    // The connected scaffold stays mounted behind the manager. Keep scanner taps in their own window.
+    scanning -> Dialog(
+      onDismissRequest = { scanning = false },
+      properties = DialogProperties(
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
+        dismissOnClickOutside = false,
+        securePolicy = SecureFlagPolicy.SecureOn,
+      ),
+    ) {
+      QrScannerOverlay(strings = strings, onAccessLinkScanned = vm::connectWithLink,
+        onCancel = { scanning = false })
+    }
     adding -> AddConsoleSheet(
       state = FleetUiState.Disconnected(linkInput = link, errorMessage = state.errorMessage),
       strings = strings, isRepair = entry != null, onLinkChange = { link = it },
