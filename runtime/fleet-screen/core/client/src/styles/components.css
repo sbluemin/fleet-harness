@@ -6714,14 +6714,14 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   z-index: calc(var(--z-overlay) + 1);
   display: grid;
   place-items: center;
-  padding: var(--space-6);
+  padding: var(--space-5);
 }
 
 .directory-browser-scrim {
   position: absolute;
   inset: 0;
   border: 0;
-  /* 대화상자 덮개(설정 모달과 같은 값) — 카드를 집중형 규격으로 좁힌 만큼 배경은 한 단 물러선다. */
+  /* 대화상자 덮개(설정 모달과 같은 값) — 실제 레이어인 모달 뒤에 글래스 프로스트 깊이를 살린다. */
   background: var(--dialog-scrim);
   backdrop-filter: var(--dialog-scrim-backdrop);
   -webkit-backdrop-filter: var(--dialog-scrim-backdrop);
@@ -6729,66 +6729,43 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 .directory-browser-card {
+  --directory-gutter: clamp(18px, calc(3.5 * var(--console-vw)), 24px);
   position: relative;
   z-index: 1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  /* 피커는 대시보드가 아니라 계기다 — 80vw×90vh 과대 카드 대신 집중형 규격. */
-  width: min(760px, calc(94 * var(--console-vw)));
-  height: min(820px, 90vh);
-  padding: var(--space-5) var(--space-5) var(--space-4);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(640px, calc(94 * var(--console-vw)));
+  height: min(620px, 84vh);
   overflow: hidden;
   border: 0;
   border-radius: var(--dialog-radius);
   background: var(--dialog-face);
   box-shadow: var(--dialog-surface-shadow);
+  animation: whatsnew-card-in var(--duration-base) var(--ease-spring) both;
 }
 
-.directory-browser-header {
-  flex: none;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.directory-browser-sigil {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  color: var(--text-secondary);
-}
-
-.directory-browser-sigil svg {
-  width: 22px;
-  height: 22px;
-}
-
-.directory-browser-heading {
+.directory-browser-top {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
-.directory-browser-kicker {
-  display: block;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-regular);
+.directory-browser-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 18px var(--directory-gutter) 0;
 }
 
 .directory-browser-header h2 {
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: var(--t-xl);
+  font-size: var(--t-lg);
   font-weight: var(--weight-medium);
-  letter-spacing: 0;
-  line-height: 1.1;
+  line-height: 1.3;
 }
 
 .directory-browser-close {
@@ -6798,101 +6775,230 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   place-items: center;
   border: 0;
   border-radius: 50%;
-  background: none;
+  background: transparent;
   color: var(--text-secondary);
-  font-size: 18px;
+  font-family: var(--font-ui);
+  font-size: var(--t-lg);
   line-height: 1;
+  cursor: pointer;
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
-/* 닫기는 설정 모달의 닫기와 같다 — 테두리 없는 원, hover에 중립 면. */
 .directory-browser-close:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
 
-.directory-browser-roots {
-  flex: none;
+.directory-browser-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  padding: 14px var(--directory-gutter) 0;
   min-width: 0;
 }
 
-.directory-browser-roots .directory-browser-kicker {
+/* 설정 모달 검색과 같은 무테 단일 표면 입력 — 포커스만 중립 외곽선(--field-focus-edge)으로 말한다. */
+.directory-browser-filter {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--text-primary) 6%, transparent);
+  transition: box-shadow var(--duration-fast) var(--ease-glide);
+}
+
+.directory-browser-filter:focus-within {
+  box-shadow: var(--field-focus-edge);
+}
+
+.directory-browser-filter-glyph {
   flex: none;
+  display: grid;
+  place-items: center;
   color: var(--text-tertiary);
 }
 
-.directory-browser-root-chips {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  min-width: 0;
+.directory-browser-filter-glyph svg {
+  width: 14px;
+  height: 14px;
 }
 
-/* 루트 칩 — 중립 컨트롤 면의 칩이다. 고른 칩은 중립 워시 + 본문색, 금색은 포커스 링에만 쓴다. */
-.directory-browser-root-chip {
-  min-height: 28px;
-  padding: 0 var(--space-3);
+.directory-browser-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  color: var(--text-secondary);
-  font-family: var(--font-code);
-  font-size: var(--font-code-size);
-  font-weight: var(--weight-regular);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+}
+
+.directory-browser-filter-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.directory-browser-filter-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.directory-browser-filter-clear {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  line-height: 1;
+  cursor: pointer;
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
-.directory-browser-root-chip:hover:not(:disabled) {
-  background: var(--control-rest-hover);
+.directory-browser-filter-clear:hover {
+  background: var(--wash-hover);
   color: var(--text-primary);
 }
 
-.directory-browser-root-chip.is-active {
+/* 보조 조작은 쉬는 상태에서 투명하게 물러나고 호버·포커스에만 중립 워시를 드러낸다. */
+.directory-browser-up {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-regular);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
+}
+
+.directory-browser-up svg {
+  width: 14px;
+  height: 14px;
+}
+
+.directory-browser-up:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.directory-browser-up:disabled {
+  color: var(--text-tertiary);
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
+}
+
+/* 경로 막대 — 중첩 박스 없이 모달 면 위에 바로 놓이고, 경로 직접 입력은 필요할 때 제자리에서 열린다. */
+.directory-browser-path-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px var(--directory-gutter) 10px;
+  border-bottom: 1px solid var(--popover-divider);
+}
+
+.directory-browser-roots {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: var(--space-2);
+  border-right: 1px solid var(--popover-divider);
+}
+
+.directory-browser-root-tab {
+  min-height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-code);
+  font-size: var(--font-code-size);
+  font-weight: var(--weight-regular);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
+}
+
+.directory-browser-root-tab:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.directory-browser-root-tab.is-active {
   background: var(--wash-selected);
   color: var(--text-primary);
   font-weight: var(--weight-medium);
 }
 
-.directory-browser-root-chip:disabled {
+.directory-browser-root-tab:disabled {
   color: var(--text-tertiary);
+  opacity: var(--control-disabled-opacity);
   cursor: not-allowed;
 }
 
-/* 항로(course) breadcrumb — 죽은 path 스트립을 대체하는 클릭형 경로 마디. */
 .directory-browser-course {
-  flex: none;
+  flex: 1 1 auto;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--ink-deep) 55%, transparent);
+  gap: 1px;
+  min-width: 0;
+  margin-left: -6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.directory-browser-course::-webkit-scrollbar {
+  display: none;
+}
+
+.directory-browser-course.is-scrolled-left {
+  mask-image: linear-gradient(to right, transparent, black 20px, black);
+  -webkit-mask-image: linear-gradient(to right, transparent, black 20px, black);
 }
 
 .directory-browser-course-seg {
+  flex: none;
   display: inline-flex;
   align-items: center;
 }
 
 .directory-browser-course-sep {
   flex: none;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   margin: 0 1px;
   color: var(--text-tertiary);
+  opacity: 0.7;
 }
 
 .directory-browser-crumb {
-  max-width: 220px;
+  max-width: 200px;
   overflow: hidden;
-  padding: 3px 7px;
-  border: 1px solid transparent;
+  padding: 3px 6px;
+  border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-tertiary);
@@ -6900,6 +7006,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   font-size: var(--font-code-size);
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
@@ -6914,109 +7021,69 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   cursor: default;
 }
 
-.directory-browser-toolbar {
+.directory-browser-path-edit {
   flex: none;
-  display: flex;
-  align-items: stretch;
-  gap: var(--space-2);
-}
-
-.directory-browser-filter {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--ink-mid) 42%, transparent);
-  transition: border-color var(--duration-fast) var(--ease-glide), box-shadow var(--duration-fast) var(--ease-glide);
-}
-
-.directory-browser-filter:focus-within {
-  box-shadow: var(--field-focus-edge);
-}
-
-.directory-browser-filter-glyph {
-  display: grid;
-  place-items: center;
-  color: var(--text-tertiary);
-}
-
-.directory-browser-filter-glyph svg {
-  width: 15px;
-  height: 15px;
-}
-
-.directory-browser-filter-input {
-  flex: 1;
-  min-width: 0;
-  height: 36px;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--t-md);
-}
-
-.directory-browser-filter-input::placeholder {
-  color: var(--text-tertiary);
-}
-
-.directory-browser-filter-input:focus {
-  outline: none;
-}
-
-.directory-browser-up {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 var(--space-3);
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
   font-family: var(--font-ui);
-  font-size: var(--t-md);
+  font-size: var(--t-sm);
   font-weight: var(--weight-regular);
+  cursor: pointer;
+  white-space: nowrap;
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
-.directory-browser-up svg {
-  width: 14px;
-  height: 14px;
+.directory-browser-path-edit svg {
+  width: 13px;
+  height: 13px;
 }
 
-.directory-browser-up:hover:not(:disabled) {
-  background: var(--control-rest-hover);
+.directory-browser-path-edit:hover:not(:disabled) {
+  background: var(--wash-hover);
   color: var(--text-primary);
 }
 
-.directory-browser-up:disabled {
-  color: var(--text-tertiary);
+.directory-browser-path-edit:disabled {
+  opacity: var(--control-disabled-opacity);
   cursor: not-allowed;
 }
 
+/* 제자리 경로 직접 입력 — 복합 입력 래퍼만 중립 외곽선(--field-focus-edge)을 진다. */
 .directory-browser-jump {
-  flex: none;
+  flex: 1 1 auto;
   display: flex;
-  align-items: stretch;
-  gap: var(--space-2);
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--text-primary) 6%, transparent);
+  transition: box-shadow var(--duration-fast) var(--ease-glide);
+}
+
+.directory-browser-jump:focus-within {
+  box-shadow: var(--field-focus-edge);
 }
 
 .directory-browser-jump-input {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  height: 36px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--ink-deep) 46%, transparent);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-primary);
   font-family: var(--font-code);
   font-size: var(--font-code-size);
-  transition: border-color var(--duration-fast) var(--ease-glide), box-shadow var(--duration-fast) var(--ease-glide);
 }
 
 .directory-browser-jump-input::placeholder {
@@ -7024,61 +7091,88 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 .directory-browser-jump-input:focus {
-  box-shadow: var(--focus-face);
+  outline: none;
+  box-shadow: none;
 }
 
 .directory-browser-jump-button {
-  min-height: 34px;
-  padding: 0 14px;
+  flex: none;
+  min-height: 24px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: var(--t-md);
-  font-weight: var(--weight-regular);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
 .directory-browser-jump-button:hover:not(:disabled) {
-  background: var(--control-rest-hover);
-  color: var(--text-primary);
+  background: var(--wash-hover);
 }
 
 .directory-browser-jump-button:disabled {
   color: var(--text-tertiary);
+  opacity: var(--control-disabled-opacity);
   cursor: not-allowed;
 }
 
-/* 예전에는 이 자리가 mono·coral 한 줄이었다 — 서버 코드를 그대로 싣기에 알맞은 모양이었고,
-   실제로 `forbidden` 같은 글자가 그대로 나왔다. 이제 세 조각짜리 알림이 들어온다. */
-.directory-browser-failure {
+.directory-browser-jump-cancel {
   flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
-/* sector 리스트 — 단일 컬럼 스캔형 목록. */
+.directory-browser-jump-cancel:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.directory-browser-card button:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+/* 서버 거절 코드 알림 — 중첩 카드 밖, 본문 거터에 맞춰 정렬한다. */
+.directory-browser-failure {
+  flex: none;
+  margin: var(--space-3) var(--directory-gutter) 0;
+}
+
+/* 폴더 목록 — 테두리·우물 채움 없이 모달 면(--dialog-face)과 한 표면으로 이어진다. */
 .directory-browser-list {
-  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-height: 0;
-  padding: var(--space-2);
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-md);
-  background-color: color-mix(in oklch, var(--ink-abyss) 32%, transparent);
+  padding: var(--space-2) calc(var(--directory-gutter) - 10px);
   overflow-y: auto;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .directory-browser-sector {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
-  min-height: var(--popover-row-dense);
-  padding: 6px var(--space-3);
+  min-height: 36px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--popover-row-radius);
   color: var(--text-primary);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
@@ -7092,8 +7186,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 .directory-browser-sector-glyph svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
 .directory-browser-sector-name {
@@ -7140,7 +7234,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 .directory-browser-sector.is-locked .directory-browser-sector-glyph {
-  color: var(--ink-veil);
+  color: var(--text-tertiary);
+  opacity: var(--control-disabled-opacity);
 }
 
 .directory-browser-sector-lock {
@@ -7149,12 +7244,12 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   gap: 4px;
   color: var(--text-tertiary);
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
+  font-size: var(--t-xs);
 }
 
 .directory-browser-sector-lock svg {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
 }
 
 .directory-browser-state {
@@ -7162,10 +7257,10 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   align-items: center;
   gap: var(--space-2);
   margin: 0;
-  padding: var(--space-4) var(--space-3);
+  padding: var(--space-5) 10px;
   color: var(--text-tertiary);
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
+  font-size: var(--t-md);
 }
 
 .directory-browser-state.is-live {
@@ -7181,86 +7276,128 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   animation: aurora-pulse 1.4s var(--ease-glide) infinite; animation-name: var(--state-motion, aurora-pulse);
 }
 
-.directory-browser-note {
-  flex: none;
-  margin: 0;
+.directory-browser-truncated {
+  margin: var(--space-2) 0 0;
+  padding: 0 10px;
   color: var(--text-tertiary);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
 }
 
 .directory-browser-actions {
-  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding-top: var(--space-3);
+  padding: 14px var(--directory-gutter) 18px;
   border-top: 1px solid var(--popover-divider);
 }
 
 .directory-browser-target {
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 
-.directory-browser-target-label {
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-regular);
-}
-
 .directory-browser-target-path {
-  overflow: hidden;
-  color: var(--text-primary);
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
   font-family: var(--font-code);
   font-size: var(--font-code-size);
+  white-space: nowrap;
+}
+
+.directory-browser-target-parent {
+  overflow: hidden;
+  color: var(--text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.directory-browser-target-leaf {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.directory-browser-note {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  word-break: keep-all;
 }
 
 .directory-browser-buttons {
   flex: none;
   display: flex;
+  align-items: center;
   gap: var(--space-2);
 }
 
-/* 버튼 — 중립 컨트롤 면, 테두리 없음. 보조는 보조색 글자, 1차(is-primary)는 금색 글자 13px/600이다. */
+/* 취소는 조용한 투명 보조 버튼, 추가는 중립 강조 1차 액션(--brass/--text-on-brass)으로 위계를 가른다. */
 .directory-browser-button {
   min-height: 34px;
   padding: 0 14px;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--control-rest);
+  background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-ui);
   font-size: var(--t-md);
   font-weight: var(--weight-regular);
+  cursor: pointer;
+  white-space: nowrap;
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
 .directory-browser-button:hover:not(:disabled) {
-  background: var(--control-rest-hover);
+  background: var(--wash-hover);
   color: var(--text-primary);
 }
 
 .directory-browser-button.is-primary {
-  color: var(--brass-ink);
+  background: var(--brass);
+  color: var(--text-on-brass);
   font-weight: var(--weight-medium);
 }
 
 .directory-browser-button.is-primary:hover:not(:disabled) {
-  background: var(--control-rest-hover);
-  color: var(--brass-ink);
+  background: color-mix(in oklch, var(--brass) 86%, var(--text-primary));
+  color: var(--text-on-brass);
 }
 
 .directory-browser-button:disabled {
-  color: var(--text-tertiary);
+  opacity: var(--control-disabled-opacity);
   cursor: not-allowed;
+}
+
+@container console-area (max-width: 560px) {
+  .directory-browser-overlay {
+    padding: var(--space-3);
+  }
+
+  .directory-browser-card {
+    height: min(620px, 88vh);
+  }
+
+  .directory-browser-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
+  }
+
+  .directory-browser-buttons {
+    justify-content: flex-end;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
