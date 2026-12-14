@@ -1,17 +1,29 @@
 /* Unified 2-pane split layout for tablets and unfolded foldables across all 3 tabs.
-   Left navigation rail (~32%, 240..380px) + right content column (~68%) with fixed bottom 3-tab nav. */
+   Left navigation rail (~32%, 240..380px) with fixed bottom 3-tab nav + right content-only column (~68%). */
 .mobile-shell[data-fold-split] {
   grid-template-columns: var(--m-fold-list-width, 0px) minmax(0, 1fr);
 }
-.mobile-shell[data-fold-split] > .mobile-primary-nav,
 .mobile-frame[data-fold-split] > .mobile-frame-head {
   left: var(--m-fold-list-width, 0px);
 }
 .mobile-shell[data-fold-split] > .mobile-primary-nav {
-  padding-left: 0;
+  left: 0;
+  right: auto;
+  width: var(--m-fold-list-width, 0px);
+  padding: 0 0 var(--m-system-bottom, 0px) var(--m-safe-left, 0px);
+  background: var(--m-bg-deep);
+  border-top: 1px solid var(--m-hairline);
+  border-right: 1px solid var(--m-hairline);
+}
+.mobile-shell[data-fold-split][data-has-nav] > .mobile-primary-nav::before {
+  display: none;
 }
 .mobile-shell[data-fold-split] > .mobile-primary-nav .mobile-primary-nav-rail {
-  left: 0;
+  inset: 0 0 var(--m-system-bottom, 0px) var(--m-safe-left, 0px);
+}
+.mobile-shell[data-fold-split][data-has-nav] > .mobile-shell-content {
+  --m-nav-space: 0px;
+  --m-safe-bottom: var(--m-system-bottom, 0px);
 }
 .mobile-frame[data-fold-split] > .mobile-frame-head > .mobile-top-bar {
   padding-left: 14px;
@@ -171,9 +183,12 @@
 .mobile-fold-list-body {
   flex: 1;
   min-height: 0;
-  padding: 0 10px calc(16px + var(--m-system-bottom, 0px));
+  padding: 0 10px calc(16px + 54px + var(--m-system-bottom, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.mobile-frame[data-soft-keyboard] .mobile-fold-list-body {
+  padding-bottom: calc(16px + var(--m-system-bottom, 0px));
 }
 
 .mobile-fold-list-category,

@@ -412,15 +412,6 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
             <MobileIcon name="menu" />
             {updateReady ? <span className="mobile-update-dot" aria-hidden="true" /> : null}
           </button>
-          <button
-            type="button"
-            data-press="r1"
-            className="mobile-conv-round"
-            aria-label={t("mobile.list.create")}
-            onClick={() => pushMobileSheet({ kind: "create" })}
-          >
-            <MobileIcon name="plus" />
-          </button>
         </header>
         <div ref={scrollRef} className="mobile-conv-scroll mobile-home-split-scroll">
           <div className="mobile-home-split-inner">

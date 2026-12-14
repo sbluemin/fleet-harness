@@ -527,7 +527,7 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   ) : null;
 
   const swipeBlocked = detailActive || infoOpen || activeTool !== null || isSplit;
-  const hideNavFade = showNav && ((activeTab === 1 && (selectedObjective !== null || mountCommodoreTab || (isSplit && taskforcePage))) || activeTab === 2);
+  const hideNavFade = showNav && (isSplit || (activeTab === 1 && (selectedObjective !== null || mountCommodoreTab)) || activeTab === 2);
 
   return (
     <main
