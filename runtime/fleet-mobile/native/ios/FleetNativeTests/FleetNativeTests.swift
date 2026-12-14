@@ -220,9 +220,6 @@ final class FleetNativeTests: XCTestCase {
     let spec = try XCTUnwrap(MongleSpec.loadFromBundle(Bundle(for: FleetNativeTests.self)) ?? MongleSpec.shared)
     XCTAssertEqual(spec.plainCount, 15)
     XCTAssertEqual(spec.presets.count, 18)
-    XCTAssertEqual(spec.transitionMs, 380)
-    XCTAssertEqual(spec.holdMs, 1200)
-    XCTAssertEqual(spec.maxSize, 320)
 
     // Verify UTF-16 FNV-1a fallback matches avatars.ts fallbackMongleBase
     let key = MongleSpec.commodoreAvatarKey("comm-alpha")

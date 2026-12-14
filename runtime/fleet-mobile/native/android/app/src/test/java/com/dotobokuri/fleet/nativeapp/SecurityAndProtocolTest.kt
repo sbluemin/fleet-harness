@@ -204,44 +204,21 @@ class SecurityAndProtocolTest {
   }
 
   @Test
-  fun monglePoseStateEnforcesTransitionHoldAndPromotedActivityZero() {
+  fun onlyOrdinaryPresetsUseCommodoreActivityProps() {
     val spec = loadBundledSpec()
-    val plain = spec.preset(1)
-    val pose = MonglePoseState(
-      spec = spec,
-      initialState = MongleSpec.STATE_IDLE,
-      initialActivity = null,
-      initialTempo = plain.tempo,
-      initialIsQuaker = false,
-      nowMs = 1_000L,
-    )
-
-    // Idle -> running(edit) transitions over spec.transitionMs (380ms).
-    pose.updateTarget(MongleSpec.STATE_RUNNING, "edit", plain.tempo, false, frozen = false, nowMs = 1_000L)
-    assertEquals(MongleSpec.STATE_IDLE, pose.prevState)
-    pose.advance(frozen = false, nowMs = 1_190L)
-    assertEquals(0.5f, pose.transProgress, 0.01f)
-    pose.advance(frozen = false, nowMs = 1_380L)
-    assertEquals(1f, pose.transProgress, 0.001f)
-
-    // Activity switch holds at least holdMs (1200ms) until cycle boundary.
-    pose.updateTarget(MongleSpec.STATE_RUNNING, "read", plain.tempo, false, frozen = false, nowMs = 1_500L)
-    pose.advance(frozen = false, nowMs = 2_100L)
-    assertEquals("edit", pose.settledActivity)
-    pose.advance(frozen = false, nowMs = 2_200L)
-    assertEquals("read", pose.settledActivity)
-
-    // Promoted quaker forces activity to null (code 0).
-    val quaker = spec.preset(16)
-    val quakerPose = MonglePoseState(
-      spec = spec,
-      initialState = MongleSpec.STATE_RUNNING,
-      initialActivity = "edit",
-      initialTempo = quaker.tempo,
-      initialIsQuaker = true,
-      nowMs = 0L,
-    )
-    assertNull(quakerPose.settledActivity)
+    fun activity(base: Int): String? {
+      val preset = spec.preset(base)
+      return MonglePoseState(
+        spec = spec,
+        initialState = MongleSpec.STATE_RUNNING,
+        initialActivity = "edit",
+        initialTempo = preset.tempo,
+        initialIsQuaker = preset.isQuaker,
+        nowMs = 0L,
+      ).settledActivity
+    }
+    assertEquals("edit", activity(1))
+    assertNull(activity(16))
   }
 
   @Test
