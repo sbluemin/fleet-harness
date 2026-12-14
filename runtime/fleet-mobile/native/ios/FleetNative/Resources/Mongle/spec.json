@@ -1,0 +1,370 @@
+{
+  "generatedBy": "scripts/sync-mongle.mts — do not edit",
+  "presets": [
+    {
+      "id": 1,
+      "tone": "cerulean",
+      "tempo": 1,
+      "phase": 1.73,
+      "shape": 0,
+      "morph": 0,
+      "color": [
+        0.14,
+        0.68,
+        0.99
+      ]
+    },
+    {
+      "id": 2,
+      "tone": "teal",
+      "tempo": 0.92,
+      "phase": 3.46,
+      "shape": 1,
+      "morph": 0,
+      "color": [
+        0.1,
+        0.8,
+        0.76
+      ]
+    },
+    {
+      "id": 3,
+      "tone": "amber",
+      "tempo": 1.07,
+      "phase": 5.1899999999999995,
+      "shape": 2,
+      "morph": 0,
+      "color": [
+        0.99,
+        0.67,
+        0.14
+      ]
+    },
+    {
+      "id": 4,
+      "tone": "plum",
+      "tempo": 0.96,
+      "phase": 6.92,
+      "shape": 3,
+      "morph": 0,
+      "color": [
+        0.94,
+        0.3,
+        0.82
+      ]
+    },
+    {
+      "id": 5,
+      "tone": "rose",
+      "tempo": 1.11,
+      "phase": 8.65,
+      "shape": 4,
+      "morph": 0,
+      "color": [
+        0.99,
+        0.36,
+        0.64
+      ]
+    },
+    {
+      "id": 6,
+      "tone": "moss",
+      "tempo": 0.89,
+      "phase": 10.379999999999999,
+      "shape": 5,
+      "morph": 0,
+      "color": [
+        0.1,
+        0.84,
+        0.36
+      ]
+    },
+    {
+      "id": 7,
+      "tone": "indigo",
+      "tempo": 1.03,
+      "phase": 12.11,
+      "shape": 6,
+      "morph": 0,
+      "color": [
+        0.4,
+        0.42,
+        0.99
+      ]
+    },
+    {
+      "id": 8,
+      "tone": "crimson",
+      "tempo": 0.94,
+      "phase": 13.84,
+      "shape": 7,
+      "morph": 0,
+      "color": [
+        0.96,
+        0.24,
+        0.3
+      ]
+    },
+    {
+      "id": 9,
+      "tone": "moss",
+      "tempo": 1.09,
+      "phase": 15.57,
+      "shape": 8,
+      "morph": 0,
+      "color": [
+        0.1,
+        0.84,
+        0.36
+      ]
+    },
+    {
+      "id": 10,
+      "tone": "cerulean",
+      "tempo": 0.98,
+      "phase": 17.3,
+      "shape": 9,
+      "morph": 0,
+      "color": [
+        0.14,
+        0.68,
+        0.99
+      ]
+    },
+    {
+      "id": 11,
+      "tone": "rose",
+      "tempo": 1.05,
+      "phase": 19.03,
+      "shape": 1,
+      "morph": 0,
+      "color": [
+        0.99,
+        0.36,
+        0.64
+      ]
+    },
+    {
+      "id": 12,
+      "tone": "indigo",
+      "tempo": 0.9,
+      "phase": 20.759999999999998,
+      "shape": 4,
+      "morph": 0,
+      "color": [
+        0.4,
+        0.42,
+        0.99
+      ]
+    },
+    {
+      "id": 13,
+      "tone": "crimson",
+      "tempo": 1.12,
+      "phase": 22.49,
+      "shape": 2,
+      "morph": 0,
+      "color": [
+        0.96,
+        0.24,
+        0.3
+      ]
+    },
+    {
+      "id": 14,
+      "tone": "amber",
+      "tempo": 0.95,
+      "phase": 24.22,
+      "shape": 3,
+      "morph": 0,
+      "color": [
+        0.99,
+        0.67,
+        0.14
+      ]
+    },
+    {
+      "id": 15,
+      "tone": "plum",
+      "tempo": 1.01,
+      "phase": 25.95,
+      "shape": 5,
+      "morph": 0,
+      "color": [
+        0.94,
+        0.3,
+        0.82
+      ]
+    },
+    {
+      "id": 16,
+      "tone": "moss",
+      "tempo": 0.97,
+      "phase": 27.68,
+      "shape": 10,
+      "morph": 1,
+      "color": [
+        0.67,
+        0.84,
+        0.61
+      ]
+    },
+    {
+      "id": 17,
+      "tone": "crimson",
+      "tempo": 1.04,
+      "phase": 29.41,
+      "shape": 10,
+      "morph": 2,
+      "color": [
+        0.89,
+        0.6,
+        0.57
+      ]
+    },
+    {
+      "id": 18,
+      "tone": "cerulean",
+      "tempo": 0.93,
+      "phase": 31.14,
+      "shape": 10,
+      "morph": 3,
+      "color": [
+        0.58,
+        0.78,
+        0.93
+      ]
+    }
+  ],
+  "plainCount": 15,
+  "vivid": {
+    "crimson": [
+      0.96,
+      0.24,
+      0.3
+    ],
+    "amber": [
+      0.99,
+      0.67,
+      0.14
+    ],
+    "moss": [
+      0.1,
+      0.84,
+      0.36
+    ],
+    "teal": [
+      0.1,
+      0.8,
+      0.76
+    ],
+    "cerulean": [
+      0.14,
+      0.68,
+      0.99
+    ],
+    "indigo": [
+      0.4,
+      0.42,
+      0.99
+    ],
+    "plum": [
+      0.94,
+      0.3,
+      0.82
+    ],
+    "rose": [
+      0.99,
+      0.36,
+      0.64
+    ]
+  },
+  "pastel": {
+    "crimson": [
+      0.89,
+      0.6,
+      0.57
+    ],
+    "amber": [
+      0.94,
+      0.78,
+      0.55
+    ],
+    "moss": [
+      0.67,
+      0.84,
+      0.61
+    ],
+    "teal": [
+      0.58,
+      0.84,
+      0.81
+    ],
+    "cerulean": [
+      0.58,
+      0.78,
+      0.93
+    ],
+    "indigo": [
+      0.68,
+      0.69,
+      0.92
+    ],
+    "plum": [
+      0.84,
+      0.68,
+      0.87
+    ],
+    "rose": [
+      0.92,
+      0.66,
+      0.76
+    ]
+  },
+  "states": {
+    "idle": 0,
+    "running": 1,
+    "awaiting": 2,
+    "decision": 3,
+    "review": 4,
+    "unseen": 5,
+    "done": 6,
+    "ended": 7,
+    "error": 8,
+    "fresh": 9
+  },
+  "activities": {
+    "think": 1,
+    "read": 2,
+    "edit": 3,
+    "run": 4,
+    "fetch": 5,
+    "delegate": 6,
+    "text": 7,
+    "compact": 8,
+    "background": 9
+  },
+  "roles": {
+    "commodore": 0,
+    "commander": 1,
+    "member": 2
+  },
+  "cycleMs": {
+    "default": 1400,
+    "think": 1600,
+    "read": 2400,
+    "edit": 1200,
+    "run": 1400,
+    "fetch": 1600,
+    "delegate": 1600,
+    "text": 1600,
+    "compact": 1600,
+    "background": 2800
+  },
+  "holdMs": 1200,
+  "transitionMs": 380,
+  "yaw": -0.24,
+  "pitch": 0.06,
+  "fuzz": 1.05,
+  "maxSize": 320
+}

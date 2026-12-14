@@ -5,6 +5,8 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dotobokuri.fleet.nativeapp.data.AccessLink
+import com.dotobokuri.fleet.nativeapp.data.AvatarBookSync
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
@@ -27,6 +29,7 @@ sealed interface FleetUiState {
   data class Connected(
     val console: SavedConsole,
     val commodores: List<CommodoreItem>,
+    val avatarLooks: Map<String, AvatarLook> = emptyMap(),
     val isRefreshing: Boolean = false,
     val errorMessage: String? = null,
   ) : FleetUiState
@@ -39,7 +42,9 @@ sealed interface FleetUiState {
  */
 class FleetViewModel(application: Application) : AndroidViewModel(application) {
   private val client = FleetRemoteClient()
+  private val avatarBookSync = AvatarBookSync(viewModelScope, Dispatchers.IO, client::fetchAvatars)
   private var activeSessionId: Long = 0L
+  private var activeListGeneration: Long = 0L
   private var activeCookies: Map<String, String> = emptyMap()
 
   private val _uiState = MutableStateFlow<FleetUiState>(FleetUiState.Disconnected())
@@ -83,12 +88,20 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (activeSessionId != attemptSessionId) return@launch
+        val listGeneration = ++activeListGeneration
         activeCookies = cookies
         _uiState.value = FleetUiState.Connected(
           console = savedConsole,
           commodores = commodores,
+          avatarLooks = emptyMap(),
           isRefreshing = false,
           errorMessage = null,
+        )
+        requestAvatarsAsync(
+          sessionId = attemptSessionId,
+          listGeneration = listGeneration,
+          console = savedConsole,
+          cookiesSnapshot = cookies,
         )
       } catch (e: FleetException) {
         if (activeSessionId != attemptSessionId) return@launch
@@ -123,6 +136,7 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
           result.commodores to result.cookies
         }
         if (activeSessionId != sessionId) return@launch
+        val listGeneration = ++activeListGeneration
         activeCookies = updatedCookies
         val latest = _uiState.value as? FleetUiState.Connected ?: return@launch
         _uiState.value = latest.copy(
@@ -130,10 +144,18 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
           isRefreshing = false,
           errorMessage = null,
         )
+        requestAvatarsAsync(
+          sessionId = sessionId,
+          listGeneration = listGeneration,
+          console = current.console,
+          cookiesSnapshot = updatedCookies,
+        )
       } catch (e: FleetException) {
         if (activeSessionId != sessionId) return@launch
         if (e.code == FleetErrorCode.UNAUTHORIZED || e.code == FleetErrorCode.ACCESS_DENIED) {
           activeSessionId += 1
+          activeListGeneration += 1
+          avatarBookSync.invalidate(activeSessionId, activeListGeneration)
           activeCookies = emptyMap()
           _uiState.value = FleetUiState.Disconnected(errorMessage = e.userMessageKo())
         } else {
@@ -156,8 +178,28 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
 
   fun disconnect() {
     activeSessionId += 1
+    activeListGeneration += 1
+    avatarBookSync.invalidate(activeSessionId, activeListGeneration)
     activeCookies = emptyMap()
     _uiState.value = FleetUiState.Disconnected()
+  }
+
+  private fun requestAvatarsAsync(
+    sessionId: Long,
+    listGeneration: Long,
+    console: SavedConsole,
+    cookiesSnapshot: Map<String, String>,
+  ) {
+    avatarBookSync.syncForList(
+      sessionId = sessionId,
+      listGeneration = listGeneration,
+      target = console,
+      cookiesSnapshot = cookiesSnapshot,
+    ) { avatars ->
+      if (activeSessionId != sessionId || activeListGeneration != listGeneration) return@syncForList
+      val latest = _uiState.value as? FleetUiState.Connected ?: return@syncForList
+      _uiState.value = latest.copy(avatarLooks = avatars)
+    }
   }
 
   private fun buildDeviceName(): String {

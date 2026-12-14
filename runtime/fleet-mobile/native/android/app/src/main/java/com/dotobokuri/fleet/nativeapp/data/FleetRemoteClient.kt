@@ -127,6 +127,37 @@ class FleetRemoteClient(
     }
   }
 
+  fun fetchAvatars(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+  ): Map<String, AvatarLook> {
+    val response = execute(
+      target = target,
+      url = target.avatarsUrl,
+      method = "GET",
+      body = null,
+      cookies = cookies,
+      includeOrigin = false,
+    )
+
+    return when (response.code) {
+      in 200..299 -> parseAvatarBookResponse(response.body)
+      401 -> throw FleetException(code = FleetErrorCode.UNAUTHORIZED, httpStatus = 401)
+      403 -> throw FleetException(code = FleetErrorCode.ACCESS_DENIED, httpStatus = 403)
+      429 -> throw FleetException(
+        code = FleetErrorCode.TOO_MANY_ATTEMPTS,
+        httpStatus = 429,
+        retryAfterSeconds = response.retryAfterSeconds,
+      )
+      503 -> throw FleetException(
+        code = FleetErrorCode.SERVER_BUSY,
+        httpStatus = 503,
+        retryAfterSeconds = response.retryAfterSeconds,
+      )
+      else -> throw FleetException(code = FleetErrorCode.UNREACHABLE, httpStatus = response.code)
+    }
+  }
+
   private fun execute(
     target: SavedConsole,
     url: String,
@@ -354,6 +385,42 @@ class FleetRemoteClient(
   companion object {
     private const val DEFAULT_TIMEOUT_MS = 10_000
     internal const val MAX_RESPONSE_BODY_BYTES = 2 * 1024 * 1024
+    private const val MAX_AVATAR_ENTRIES = 5000
+    private val AVATAR_KEY_REGEX = Regex("^(?:theater|objective):[A-Za-z0-9._:-]{1,160}$")
+
+    fun parseAvatarBookResponse(rawBody: String?): Map<String, AvatarLook> {
+      val root = try {
+        JSONObject(rawBody ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE))
+      } catch (e: FleetException) {
+        throw e
+      } catch (e: Exception) {
+        throw FleetException(FleetErrorCode.INVALID_RESPONSE, cause = e)
+      }
+
+      val avatarsObj = root.optJSONObject("avatars")
+        ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+      val book = LinkedHashMap<String, AvatarLook>()
+      val keys = avatarsObj.keys()
+      while (keys.hasNext() && book.size < MAX_AVATAR_ENTRIES) {
+        val key = keys.next()
+        if (!AVATAR_KEY_REGEX.matches(key)) continue
+        val entry = avatarsObj.optJSONObject(key) ?: continue
+        val rawBase = entry.opt("base")
+        val base = when (rawBase) {
+          is Int -> rawBase
+          is Long -> if (rawBase in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) rawBase.toInt() else continue
+          is Double -> if (rawBase.isFinite() && rawBase % 1.0 == 0.0 && rawBase >= Int.MIN_VALUE && rawBase <= Int.MAX_VALUE) rawBase.toInt() else continue
+          else -> continue
+        }
+        val tone = if (!entry.isNull("tone")) {
+          (entry.opt("tone") as? String)?.trim()?.takeIf(String::isNotEmpty)
+        } else {
+          null
+        }
+        book[key] = AvatarLook(base = base, tone = tone)
+      }
+      return book
+    }
 
     fun parseCommodoreListResponse(rawBody: String?): List<CommodoreItem> {
       val root = try {
@@ -382,8 +449,10 @@ class FleetRemoteClient(
         val alias = obj.optString("alias").trim().takeIf(String::isNotEmpty)
         val name = label ?: alias ?: id
         val active = obj.optBoolean("active", false)
-        val phase = obj.optJSONObject("run")?.optString("phase").orEmpty()
-        val status = when (phase) {
+        val runObj = obj.optJSONObject("run")
+        val phase = runObj?.takeIf { !it.isNull("phase") }?.optString("phase")?.trim()?.takeIf(String::isNotEmpty)
+        val step = runObj?.takeIf { !it.isNull("step") }?.optString("step")?.trim()?.takeIf(String::isNotEmpty)
+        val status = when (phase.orEmpty()) {
           "turn" -> CommodoreStatus.WORKING
           "idle" -> CommodoreStatus.IDLE
           "retrying" -> CommodoreStatus.RETRYING
@@ -400,6 +469,8 @@ class FleetRemoteClient(
           active = active,
           preview = preview,
           theaterCount = theaters,
+          runPhase = phase,
+          runStep = step,
         )
         parsed.add(i to item)
       }

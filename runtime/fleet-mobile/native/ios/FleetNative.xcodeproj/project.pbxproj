@@ -18,6 +18,11 @@
 		A10000090000000000000001 /* ConsoleSessionViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000090000000000000001 /* ConsoleSessionViewModel.swift */; };
 		A100000A0000000000000001 /* ConnectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A0000000000000001 /* ConnectView.swift */; };
 		A100000B0000000000000001 /* CommodoreListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B0000000000000001 /* CommodoreListView.swift */; };
+		A100000C0000000000000001 /* MongleSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000D0000000000000001 /* MongleSpec.swift */; };
+		A100000D0000000000000001 /* MongleMetalEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000E0000000000000001 /* MongleMetalEngine.swift */; };
+		A100000E0000000000000001 /* MongleAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000F0000000000000001 /* MongleAvatarView.swift */; };
+		A100000F0000000000000001 /* spec.json in Resources */ = {isa = PBXBuildFile; fileRef = B10000100000000000000001 /* spec.json */; };
+		A10000100000000000000001 /* mongle.msl in Resources */ = {isa = PBXBuildFile; fileRef = B10000110000000000000001 /* mongle.msl */; };
 		A20000010000000000000001 /* FleetNativeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* FleetNativeTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -44,6 +49,11 @@
 		B100000A0000000000000001 /* ConnectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectView.swift; sourceTree = "<group>"; };
 		B100000B0000000000000001 /* CommodoreListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreListView.swift; sourceTree = "<group>"; };
 		B100000C0000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B100000D0000000000000001 /* MongleSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleSpec.swift; sourceTree = "<group>"; };
+		B100000E0000000000000001 /* MongleMetalEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleMetalEngine.swift; sourceTree = "<group>"; };
+		B100000F0000000000000001 /* MongleAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleAvatarView.swift; sourceTree = "<group>"; };
+		B10000100000000000000001 /* spec.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = spec.json; sourceTree = "<group>"; };
+		B10000110000000000000001 /* mongle.msl */ = {isa = PBXFileReference; lastKnownFileType = text; path = mongle.msl; sourceTree = "<group>"; };
 		B20000010000000000000001 /* FleetNativeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetNativeTests.swift; sourceTree = "<group>"; };
 		B30000010000000000000001 /* FleetNative.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FleetNative.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B30000020000000000000001 /* FleetNativeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FleetNativeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -83,6 +93,8 @@
 				B100000C0000000000000001 /* Info.plist */,
 				G10000030000000000000001 /* Models */,
 				G10000040000000000000001 /* Protocol */,
+				G10000090000000000000001 /* Rendering */,
+				G100000A0000000000000001 /* Resources */,
 				G10000050000000000000001 /* ViewModels */,
 				G10000060000000000000001 /* Views */,
 			);
@@ -142,6 +154,33 @@
 				B30000020000000000000001 /* FleetNativeTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		G10000090000000000000001 /* Rendering */ = {
+			isa = PBXGroup;
+			children = (
+				B100000D0000000000000001 /* MongleSpec.swift */,
+				B100000E0000000000000001 /* MongleMetalEngine.swift */,
+				B100000F0000000000000001 /* MongleAvatarView.swift */,
+			);
+			path = Rendering;
+			sourceTree = "<group>";
+		};
+		G100000A0000000000000001 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				G100000B0000000000000001 /* Mongle */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		G100000B0000000000000001 /* Mongle */ = {
+			isa = PBXGroup;
+			children = (
+				B10000100000000000000001 /* spec.json */,
+				B10000110000000000000001 /* mongle.msl */,
+			);
+			path = Mongle;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -216,6 +255,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A100000F0000000000000001 /* spec.json in Resources */,
+				A10000100000000000000001 /* mongle.msl in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -237,6 +278,9 @@
 				A10000090000000000000001 /* ConsoleSessionViewModel.swift in Sources */,
 				A100000A0000000000000001 /* ConnectView.swift in Sources */,
 				A100000B0000000000000001 /* CommodoreListView.swift in Sources */,
+				A100000C0000000000000001 /* MongleSpec.swift in Sources */,
+				A100000D0000000000000001 /* MongleMetalEngine.swift in Sources */,
+				A100000E0000000000000001 /* MongleAvatarView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

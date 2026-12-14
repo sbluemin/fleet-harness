@@ -16,6 +16,7 @@ struct CommodoreLastMessage: Decodable, Equatable, Sendable {
 
 struct CommodoreRunStatus: Decodable, Equatable, Sendable {
   let phase: String
+  let step: String?
   let reason: String?
   let nextWakeAt: Double?
 }

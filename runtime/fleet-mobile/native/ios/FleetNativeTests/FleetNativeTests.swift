@@ -207,4 +207,47 @@ final class FleetNativeTests: XCTestCase {
     let tbs = seq(version + serial + sigAlg + name + validity + name + spki + extensions)
     return seq(tbs + sigAlg + tlv(0x03, [0x00, 0x00]))
   }
+
+  func testMongleSpecAndUniformsContract() throws {
+    // Verify Swift Uniforms binary layout matches Resources/Mongle/mongle.msl buffer(0)
+    XCTAssertEqual(MemoryLayout<MongleUniforms>.stride, 96)
+    XCTAssertEqual(MemoryLayout<MongleUniforms>.alignment, 16)
+    XCTAssertEqual(MemoryLayout<MongleUniforms>.offset(of: \.uBaseCol), 64)
+    XCTAssertEqual(MemoryLayout<MongleUniforms>.offset(of: \.uFragOffset), 80)
+    XCTAssertEqual(MemoryLayout<MongleUniforms>.offset(of: \.uLoopZero), 88)
+    XCTAssertEqual(MemoryLayout<MongleUniforms>.offset(of: \.uTransBlend), 92)
+
+    let spec = try XCTUnwrap(MongleSpec.loadFromBundle(Bundle(for: FleetNativeTests.self)) ?? MongleSpec.shared)
+    XCTAssertEqual(spec.plainCount, 15)
+    XCTAssertEqual(spec.presets.count, 18)
+    XCTAssertEqual(spec.transitionMs, 380)
+    XCTAssertEqual(spec.holdMs, 1200)
+    XCTAssertEqual(spec.maxSize, 320)
+
+    // Verify UTF-16 FNV-1a fallback matches avatars.ts fallbackMongleBase
+    let key = MongleSpec.commodoreAvatarKey("comm-alpha")
+    let fallback = spec.fallbackBase(forKey: key)
+    XCTAssertTrue((1...spec.plainCount).contains(fallback))
+    XCTAssertEqual(spec.resolveLook(forCommodoreId: "comm-alpha", in: [:]).base, fallback)
+
+    // Verify promoted quaker forces tone = nil and ignores activity
+    let book: [String: MongleLook] = [
+      key: MongleLook(base: 16, tone: "crimson"),
+    ]
+    let resolved = spec.resolveLook(forCommodoreId: "comm-alpha", in: book)
+    XCTAssertEqual(resolved.base, 16)
+    XCTAssertNil(resolved.tone)
+    XCTAssertEqual(spec.stateName(for: "turn"), "running")
+    XCTAssertEqual(spec.stateName(for: "error"), "error")
+    XCTAssertEqual(spec.stateName(for: "retrying"), "error")
+    XCTAssertEqual(spec.stateName(for: "idle"), "idle")
+    XCTAssertNil(spec.activityName(for: CommodoreRunStatus(phase: "turn", step: "think", reason: nil, nextWakeAt: nil), isQuaker: true))
+    XCTAssertEqual(spec.activityName(for: CommodoreRunStatus(phase: "turn", step: "think", reason: nil, nextWakeAt: nil), isQuaker: false), "think")
+
+    // Verify avatar book JSON parser skips malformed/overflow entries without trapping
+    let json = Data(#"{"avatars":{"theater:commodore:a":{"base":2,"tone":"teal"},"badBool":{"base":true},"badHuge":{"base":1e40}}}"#.utf8)
+    let parsed = try PinnedHTTPClient.parseAvatarBook(json)
+    XCTAssertEqual(parsed.count, 1)
+    XCTAssertEqual(parsed["theater:commodore:a"], MongleLook(base: 2, tone: "teal"))
+  }
 }

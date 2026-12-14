@@ -42,8 +42,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
+import com.dotobokuri.fleet.nativeapp.mongle.BindMongleRendererLifecycle
+import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +55,8 @@ fun CommodoresScreen(
   onRefresh: () -> Unit,
   onDisconnect: () -> Unit,
 ) {
+  BindMongleRendererLifecycle()
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     topBar = {
@@ -146,7 +151,10 @@ fun CommodoresScreen(
             items = state.commodores,
             key = { it.id },
           ) { commodore ->
-            CommodoreRowCard(commodore = commodore)
+            CommodoreRowCard(
+              commodore = commodore,
+              avatarLooks = state.avatarLooks,
+            )
           }
         }
       }
@@ -193,7 +201,10 @@ private fun ErrorBanner(
 }
 
 @Composable
-private fun CommodoreRowCard(commodore: CommodoreItem) {
+private fun CommodoreRowCard(
+  commodore: CommodoreItem,
+  avatarLooks: Map<String, AvatarLook>,
+) {
   val statusColors = statusBadgeColors(commodore.status)
   val initial = commodore.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F"
 
@@ -209,19 +220,14 @@ private fun CommodoreRowCard(commodore: CommodoreItem) {
         .padding(horizontal = 16.dp, vertical = 14.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Box(
-        modifier = Modifier
-          .size(42.dp)
-          .clip(CircleShape)
-          .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = initial,
-          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
+      MongleAvatarView(
+        commodoreId = commodore.id,
+        avatarLooks = avatarLooks,
+        runPhase = commodore.runPhase,
+        runStep = commodore.runStep,
+        fallbackInitial = initial,
+        size = 44.dp,
+      )
 
       Spacer(modifier = Modifier.width(14.dp))
 
