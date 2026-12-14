@@ -117,6 +117,65 @@ export function openMobileSettings(sectionId?: string): void {
   navigateConsoleRoute("/settings", sectionId === undefined ? "" : `?section=${encodeURIComponent(sectionId)}`);
 }
 
+/**
+ * 2분할 더보기 우측 패널에 설정 섹션(사용량 · 모델 등) 본문을 바로 임베드해 렌더링한다.
+ * 하위 화면(subScreens) 탐색과 로딩·저장·에러 표시를 `MobileSettingsPage`와 같은 경로로 유지한다.
+ */
+export function MobileEmbeddedSettingsSection({
+  sectionId,
+  title,
+}: {
+  readonly sectionId: string;
+  readonly title: string;
+}) {
+  const settings = useGlobalSettingsStore();
+  const displaySettings = useDeviceDisplaySettingsStore();
+  const state = settings.state;
+  const saving = settings.savingFields.size > 0 || displaySettings.savingFields.size > 0;
+  const registry = useFeatureRegistry();
+  const locale = useConsoleLocale();
+  const t = useT();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadGlobalSettings(controller.signal);
+    void ensureDisplaySettingsLoaded(controller.signal);
+    return () => controller.abort();
+  }, []);
+
+  const pluginSections = collectPluginSettingsSections(registry.providers, locale, t, "mobile");
+  const subScreens = useMobileSubScreens();
+  const subScreen = subScreens.at(-1) ?? null;
+
+  useClaimMobileBar(subScreen !== null
+    ? { variant: "centered", round: true, title: subScreen.title, leading: "back", onBack: popMobileSubScreen }
+    : { variant: "centered", round: true, title, leading: "menu" });
+
+  const subDepth = subScreens.length;
+  useEffect(() => (subDepth > 0 ? pushBackLayer(() => popMobileSubScreen()) : undefined), [subDepth]);
+  useEffect(() => () => clearMobileSubScreens(), [sectionId]);
+
+  const detailError = !LOCAL_IDS.has(sectionId) && isDisplaySettingsSection(sectionId as SettingsSectionId)
+    ? displaySettings.error
+    : settings.error;
+
+  return (
+    <section className="mobile-settings-page is-embedded" aria-label={title}>
+      <span className="mobile-settings-saving" role="status" aria-live="polite">{saving ? t("settings.saving") : ""}</span>
+      <div className="mobile-settings-scroll">
+        <div className="mobile-settings-detail">
+          {detailError !== null ? <p className="global-settings-error" role="alert">{detailError}</p> : null}
+          {subScreen !== null
+            ? subScreen.render()
+            : LOCAL_IDS.has(sectionId)
+              ? <LocalDetail id={sectionId as LocalSectionId} />
+              : renderSettingsSection(sectionId as SettingsSectionId, state, settings.savingFields, pluginSections, t, displaySettings)}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function MobileSettingsPage() {
   const settings = useGlobalSettingsStore();
   const displaySettings = useDeviceDisplaySettingsStore();

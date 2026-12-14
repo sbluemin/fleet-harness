@@ -20,8 +20,8 @@ import { MOBILE_MOTION_MS, isMobileReducedMotion, spawnFrozenExitGhost } from ".
 import { MobilePluginScreen } from "./mobile-plugin-screen.js";
 import { MobileSessionView } from "./mobile-session-view.js";
 import { MobileTabPager, type PrimaryTabIndex } from "./mobile-tab-pager.js";
-import { MobileTools } from "./mobile-tools.js";
-import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination, useMobileTool, type MobileDestination } from "./mobile-store.js";
+import { MobileMoreSplitRail, MobileTools } from "./mobile-tools.js";
+import { getMobileDestination, setMobileDestination, setMobileMoreSelection, setMobileReturnDestination, setMobileTool, useMobileDestination, useMobileTool, type MobileDestination } from "./mobile-store.js";
 import { openMobileConversation, openMobileDrawer, openMobileHome } from "./mobile-shortcut-sheet.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { MobileArchiveScreen } from "./mobile-archive-screen.js";
@@ -32,6 +32,7 @@ import { MobileHome } from "./mobile-home.js";
 import { MobileFoldList, MobileFoldWidth } from "./mobile-fold-list.js";
 import { openMobileHomeCommodore, useMobileConsoleArrival, useMobileConsolesSeamless, useMobileFirstPaintSignal } from "./mobile-consoles.js";
 import { readMobileCommodoreId, useCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
+import { openTaskforce } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
 import { closeMobileObjective, readMobileObjectiveId, replaceMobileObjectiveId } from "./mobile-objective-url.js";
@@ -168,20 +169,49 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   useMobileFirstPaintSignal({ ready: hasGenuineContent, kind: paintedKind });
 
   const commodorePage = destination.kind === "plugin" && destination.entryId === "commodore";
-  const showNav = !activeTool && (destination.kind === "home" || destination.kind === "plugins" || commodorePage);
-  const conversation = commodorePage || (destination.kind === "home" && selectedObjective !== null);
+  const taskforcePage = destination.kind === "taskforce";
   const selectedCommodoreId = useMobileCommodoreSelection();
-  const split = useContext(MobileFoldWidth) !== null && (conversation || destination.kind === "info"
-    || (destination.kind === "plugin" && destination.entryId === "objectives"));
+  const isSplit = useContext(MobileFoldWidth) !== null;
+  const showNav = isSplit ? true : (!activeTool && (destination.kind === "home" || destination.kind === "plugins" || commodorePage));
+  const conversation = commodorePage || (destination.kind === "home" && selectedObjective !== null) || (isSplit && taskforcePage);
+  const split = isSplit;
   const owner = destination.kind === "plugin" ? destination.params?.commodoreId : selectedObjective?.commodoreId;
+
+  // 2분할에서는 확인 필요·보관함·지휘판·검색·기타 플러그인 목적지를 더보기 탭 우측 임베드 화면으로 승격해
+  // 좌측 메뉴 강조와 하단 3탭 고정을 일관되게 유지한다.
+  useEffect(() => {
+    if (!isSplit) return;
+    if (activeTool?.kind === "rail") {
+      setMobileMoreSelection(`rail:${activeTool.id}`);
+      setMobileTool(null);
+      setMobileDestination({ kind: "plugins" });
+      return;
+    }
+    if (destination.kind === "attention") {
+      setMobileMoreSelection("core:attention");
+      setMobileDestination({ kind: "plugins" });
+    } else if (destination.kind === "archive") {
+      setMobileMoreSelection("core:archive");
+      setMobileDestination({ kind: "plugins" });
+    } else if (destination.kind === "command-board") {
+      setMobileMoreSelection("core:command-board");
+      setMobileDestination({ kind: "plugins" });
+    } else if (destination.kind === "search") {
+      setMobileMoreSelection(destination.scope === "archive" ? "core:search:archive" : "core:search");
+      setMobileDestination({ kind: "plugins" });
+    } else if (destination.kind === "plugin" && destination.entryId !== "commodore") {
+      setMobileMoreSelection(`dest:${destination.entryId}`);
+      setMobileDestination({ kind: "plugins" });
+    }
+  }, [activeTool, destination, isSplit]);
 
   // ── Primary 3-tab index & keep-mounted neighbor state ───────────────────
   const infoOpen = destination.kind === "info" && selectedObjective !== null;
-  const currentDetailKey = detailIdentity(destination, activeServerKey);
-  const currentDetailDepth = detailDepth(destination);
+  const currentDetailKey = isSplit ? null : detailIdentity(destination, activeServerKey);
+  const currentDetailDepth = isSplit ? 0 : detailDepth(destination);
 
   const livePrimaryTab: PrimaryTabIndex | null = showNav
-    ? (destination.kind === "plugins" ? 2 : conversation ? 1 : 0)
+    ? (destination.kind === "plugins" ? 2 : conversation || infoOpen ? 1 : 0)
     : infoOpen
       ? 1
       : activeTool !== null && destination.kind === "plugins"
@@ -474,8 +504,8 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
     />
   ) : (activeTab === 1 || dragNeighborTab === 1) ? (
     <div className="mobile-tab-empty-conv">
-      <p>{t("mobile.home.noCommodore")}</p>
-      <button type="button" className="mobile-pill-secondary" onClick={openMobileDrawer}>{t("mobile.list.shortcutsAria")}</button>
+      <p>{t(isSplit ? "mobile.split.selectConversation" : "mobile.home.noCommodore")}</p>
+      {!isSplit ? <button type="button" className="mobile-pill-secondary" onClick={openMobileDrawer}>{t("mobile.list.shortcutsAria")}</button> : null}
     </div>
   ) : null;
 
@@ -486,11 +516,18 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   );
 
   const mountMoreTab = activeTab === 2 || visitedTabs.has(2) || dragNeighborTab === 2 || activeTool !== null;
-  const morePane = mountMoreTab ? <MobileTools key={`tools:${activeServerKey}`} theme={theme} language={language} /> : null;
-
   const detailActive = currentDetailKey !== null;
-  const swipeBlocked = detailActive || infoOpen || activeTool !== null;
-  const hideNavFade = showNav && ((activeTab === 1 && (selectedObjective !== null || mountCommodoreTab)) || activeTab === 2);
+  const morePane = mountMoreTab ? (
+    <MobileTools
+      key={`tools:${activeServerKey}`}
+      theme={theme}
+      language={language}
+      active={activeTab === 2 && !detailActive}
+    />
+  ) : null;
+
+  const swipeBlocked = detailActive || infoOpen || activeTool !== null || isSplit;
+  const hideNavFade = showNav && ((activeTab === 1 && (selectedObjective !== null || mountCommodoreTab || (isSplit && taskforcePage))) || activeTab === 2);
 
   return (
     <main
@@ -500,8 +537,20 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
       data-nav-fade={hideNavFade ? "none" : undefined}
       data-fold-split={split ? "" : undefined}
     >
-      {split && <MobileFoldList key={activeServerKey} selectedId={owner ?? selectedCommodoreId} onSelect={selectConversation} />}
-      <div className="mobile-shell-content">
+      {split ? (
+        <div key="split-rail" className="mobile-split-rail-slot">
+          <MobileFoldList
+            key={`roster:${activeServerKey}`}
+            selectedId={owner ?? selectedCommodoreId}
+            selectedTaskforceId={taskforcePage ? destination.id : null}
+            onSelect={selectConversation}
+            onSelectTaskforce={(id) => openTaskforce(id)}
+            hidden={activeTab === 2}
+          />
+          {activeTab === 2 ? <MobileMoreSplitRail key={`more:${activeServerKey}`} language={language} /> : null}
+        </div>
+      ) : null}
+      <div key="shell-content" className="mobile-shell-content">
         <div ref={stageRef} className="mobile-shell-stage">
           <div className={`mobile-shell-base${detailActive ? " is-pushed-under" : ""}${baseReturning ? " is-pop-returning" : ""}`}>
             <MobileTabPager
@@ -525,8 +574,9 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
           ) : null}
         </div>
       </div>
-      {showNav && (
+      {showNav ? (
         <nav
+          key="shell-nav"
           ref={navRef}
           className="mobile-primary-nav has-indicator"
           style={{ "--m-nav-index": String(activeTab) } as CSSProperties}
@@ -539,7 +589,7 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
           <button type="button" aria-label={t("mobile.nav.conversation")} aria-current={activeTab === 1 ? "page" : undefined} onClick={openMobileConversation}><MobileIcon name="chat" /></button>
           <button type="button" aria-label={t("mobile.list.more")} aria-current={activeTab === 2 ? "page" : undefined} onClick={() => setMobileDestination({ kind: "plugins" })}><MobileIcon name="grid" /></button>
         </nav>
-      )}
+      ) : null}
     </main>
   );
 }

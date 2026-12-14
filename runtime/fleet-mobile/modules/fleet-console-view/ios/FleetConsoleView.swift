@@ -59,6 +59,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private var edgeToEdge = false
   private var keyboardInset: CGFloat = 0
   private var lastReportedInsets: UIEdgeInsets?
+  private var lastFoldWindow: FoldWindow?
   private var lastSystemDark: Bool?
   private var lastSystemFontScale: Double?
 
@@ -105,9 +106,17 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   public override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
     let chrome = safeAreaInsets
-    if lastReportedInsets != chrome {
+    let insetsChanged = lastReportedInsets != chrome
+    if insetsChanged {
       lastReportedInsets = chrome
       emitInsets(chrome)
+    }
+    let nextFold = currentFoldWindow()
+    let foldChanged = lastFoldWindow != nextFold
+    if foldChanged {
+      lastFoldWindow = nextFold
+    }
+    if insetsChanged || foldChanged {
       republishAppearance()
     }
     layoutWebView()
@@ -115,6 +124,11 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
 
   public override func layoutSubviews() {
     super.layoutSubviews()
+    let nextFold = currentFoldWindow()
+    if lastFoldWindow != nextFold {
+      lastFoldWindow = nextFold
+      republishAppearance()
+    }
     layoutWebView()
   }
 
@@ -206,6 +220,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
           guard !self.detached else { gw.close(); return }
           self.lastSystemDark = self.systemDark
           self.lastSystemFontScale = self.systemFontScale
+          self.lastReportedInsets = self.safeAreaInsets
+          self.lastFoldWindow = self.currentFoldWindow()
           self.emitInsets(self.safeAreaInsets)
           self.startNetworkMonitor()
           self.mountWebView(gateway: gw, recovered: false)
@@ -302,6 +318,15 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     }
   }
 
+  /// 키보드(keyboardInset)를 빼지 않은 현재 안전영역 크기.
+  private func currentFoldWindow() -> FoldWindow? {
+    let chrome = safeAreaInsets
+    let width = Double(bounds.width - chrome.left - chrome.right)
+    let height = Double(bounds.height - chrome.top - chrome.bottom)
+    let candidate = FoldWindow(width: width, height: height)
+    return candidate.isValid ? candidate : nil
+  }
+
   private func appearanceScript(gateway gw: AppGateway) -> String {
     let chrome = safeAreaInsets
     let insets = AppearanceInsets(top: Double(chrome.top), right: Double(chrome.right), bottom: Double(chrome.bottom), left: Double(chrome.left))
@@ -311,6 +336,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       systemFontScale: systemFontScale,
       appVersion: appVersion,
       insets: insets,
+      foldWindow: currentFoldWindow(),
       gatewayOrigin: gw.origin
     )
   }

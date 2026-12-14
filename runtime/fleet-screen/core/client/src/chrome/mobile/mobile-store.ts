@@ -45,6 +45,7 @@ interface MobileNavBucket {
   settingsReturnSearch: string | null;
   pendingConversationTab: { readonly objectiveId: string; readonly tab: string } | null;
   activeTool: MobileTool | null;
+  moreSelection: string | null;
   readonly objectiveRecordMenus: Map<string, readonly MobileBarMenuItem[]>;
 }
 
@@ -83,6 +84,7 @@ function createMobileNavBucket(fromUrl: boolean): MobileNavBucket {
     settingsReturnSearch: null,
     pendingConversationTab: null,
     activeTool: null,
+    moreSelection: null,
     objectiveRecordMenus: new Map(),
   };
 }
@@ -103,6 +105,7 @@ const buckets = createServerBucket<MobileNavBucket>({
     bucket.settingsReturnSearch = null;
     bucket.pendingConversationTab = null;
     bucket.activeTool = null;
+    bucket.moreSelection = null;
     bucket.objectiveRecordMenus.clear();
   },
 });
@@ -125,6 +128,42 @@ export function resetMobileStoreSession(): void {
   sheetStack = [];
   bar = null;
   liveBar = null;
+  mobileSplitWidth = null;
+}
+
+// ── 2분할 좌측 폭 (프레임 밖 호스트 예: TaskForce가 공유) ─────────────────
+
+let mobileSplitWidth: number | null = null;
+
+export function getMobileSplitWidth(): number | null {
+  return mobileSplitWidth;
+}
+
+export function useMobileSplitWidth(): number | null {
+  return useSyncExternalStore(subscribe, () => mobileSplitWidth);
+}
+
+export function setMobileSplitWidth(width: number | null): void {
+  if (mobileSplitWidth === width) return;
+  mobileSplitWidth = width;
+  emit();
+}
+
+// ── 더보기 2분할 선택 항목 (서버별 유지) ───────────────────────────────────
+
+export function getMobileMoreSelection(targetStore?: ServerStore | null): string | null {
+  return getBucket(targetStore).moreSelection;
+}
+
+export function useMobileMoreSelection(): string | null {
+  return useSyncExternalStore(subscribe, () => getBucket().moreSelection);
+}
+
+export function setMobileMoreSelection(key: string | null): void {
+  const bucket = getBucket();
+  if (bucket.moreSelection === key) return;
+  bucket.moreSelection = key;
+  emit();
 }
 
 export function getMobileListTheater(targetStore?: ServerStore | null): MobileListTheater | null {

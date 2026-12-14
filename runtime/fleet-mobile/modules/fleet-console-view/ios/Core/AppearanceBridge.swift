@@ -51,6 +51,21 @@ public struct ShellColors: Equatable, Sendable {
   }
 }
 
+/// 키보드(IME) 제외 안전영역 크기, CSS px. 양수 유한값만 유효하다.
+public struct FoldWindow: Equatable, Sendable {
+  public let width: Double
+  public let height: Double
+
+  public init(width: Double, height: Double) {
+    self.width = width
+    self.height = height
+  }
+
+  public var isValid: Bool {
+    width.isFinite && height.isFinite && width > 0 && height > 0
+  }
+}
+
 /// 시스템 바 + 디스플레이 컷아웃, CSS px. 유한하고 0 이상이며 키보드는 넣지 않는다.
 public struct AppearanceInsets: Equatable, Sendable {
   public let top: Double
@@ -203,6 +218,7 @@ public enum AppearanceBridge {
     systemFontScale: Double = 1.0,
     appVersion: String? = nil,
     insets: AppearanceInsets = .zero,
+    foldWindow: FoldWindow? = nil,
     gatewayOrigin: String
   ) -> String {
     let clampedScale = (systemFontScale.isFinite && systemFontScale > 0)
@@ -219,13 +235,16 @@ public enum AppearanceBridge {
     if let appVersion, !appVersion.isEmpty {
       value["app"] = ["version": String(appVersion.prefix(64))]
     }
+    if let foldWindow, foldWindow.isValid {
+      value["foldWindow"] = ["width": foldWindow.width, "height": foldWindow.height]
+    }
     let json = (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]))
       .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     let literal = jsQuote(json)
     let origin = jsQuote(gatewayOrigin)
     return "(() => { if (window.top !== window || location.origin !== \(origin)) return; "
       + "const v = JSON.parse(\(literal)); "
-      + "if (v.app) Object.freeze(v.app); if (v.chrome) Object.freeze(v.chrome); if (v.insets) Object.freeze(v.insets); Object.freeze(v); "
+      + "if (v.app) Object.freeze(v.app); if (v.chrome) Object.freeze(v.chrome); if (v.insets) Object.freeze(v.insets); if (v.foldWindow) Object.freeze(v.foldWindow); Object.freeze(v); "
       + "Object.defineProperty(window, \"__fleetMobileAppearance\", { value: v, configurable: true, enumerable: false, writable: false }); "
       + "window.dispatchEvent(new CustomEvent(\"fleet-mobile-appearance\", { detail: v })); })();"
   }

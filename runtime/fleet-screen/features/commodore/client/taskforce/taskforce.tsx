@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workspace/shared/context-rail.js";
@@ -33,7 +33,8 @@ import { ComposerPluginIcon, InlineRefToken, pluginRefTone } from "../../../exec
 import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
 import { useComposerPluginIconUrl } from "../installed-composer-plugins.js";
 import { MobileIcon } from "../../../../core/client/src/chrome/mobile/mobile-icons.js";
-import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
+import { openMobileDrawer } from "../../../../core/client/src/chrome/mobile/mobile-shortcut-sheet.js";
+import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination, useMobileSplitWidth } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
 import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../../core/client/src/chrome/mobile/mobile-motion.js";
 import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
@@ -491,6 +492,8 @@ function MentionText({ entry, language, speaker }: { readonly entry: TaskforceLe
 function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
   const t = taskforceT(language);
   const coreT = useT();
+  const splitWidth = useMobileSplitWidth();
+  const isSplit = splitWidth !== null;
   const [details, setDetails] = useState(false);
   const [card, setCard] = useState<TaskforceCard>("settings");
   const [leaving, setLeaving] = useState(false);
@@ -534,9 +537,18 @@ function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string;
       if (historyId !== null) releaseOverlayHistory(historyId);
     };
   }, [details]);
-  return <div ref={screenRef} className={`taskforce-mobile-screen${leaving ? " is-leaving" : ""}`}>
+  return <div
+    ref={screenRef}
+    className={`taskforce-mobile-screen${leaving ? " is-leaving" : ""}`}
+    data-fold-split={isSplit ? "" : undefined}
+    style={isSplit ? { "--m-fold-list-width": `${splitWidth}px` } as CSSProperties : undefined}
+  >
     <header ref={headRef}>
-      <button type="button" className="mobile-bar-button" aria-label={t("taskforce.closeDialog")} onClick={requestClose}><MobileIcon name="back" /></button>
+      {isSplit ? (
+        <button type="button" className="mobile-bar-button" aria-label={coreT("mobile.list.shortcutsAria")} onClick={openMobileDrawer}><MobileIcon name="menu" /></button>
+      ) : (
+        <button type="button" className="mobile-bar-button" aria-label={t("taskforce.closeDialog")} onClick={requestClose}><MobileIcon name="back" /></button>
+      )}
       <div className="mobile-portrait-slot">
         <button
           type="button"

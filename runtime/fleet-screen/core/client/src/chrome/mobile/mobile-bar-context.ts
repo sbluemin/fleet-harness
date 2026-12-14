@@ -27,7 +27,11 @@ export function useMobileBarCapabilityValue(): ClientMobileBarCapability | null 
  * 깊이가 오를 때 항목을 쌓고, ‹·시스템 뒤로는 모두 `history.back()` → popstate → 플러그인의 `onBack` 한 길로 모은다.
  * 플러그인이 스스로 깊이를 내리면(뒤로를 거치지 않고) 쌓아 둔 항목을 걷어 낸다.
  */
-export function useMobilePluginBar(fallback: { readonly title: string }): ClientMobileBarCapability {
+export function useMobilePluginBar(fallback: {
+  readonly title: string;
+  readonly rootLeading?: "back" | "menu";
+  readonly rootRound?: boolean;
+}): ClientMobileBarCapability {
   const barActive = useContext(MobileBarActiveContext);
   const barActiveRef = useRef(barActive);
   barActiveRef.current = barActive;
@@ -43,22 +47,35 @@ export function useMobilePluginBar(fallback: { readonly title: string }): Client
   const layerRef = useRef<(() => void) | null>(null);
   const fallbackTitleRef = useRef(fallback.title);
   fallbackTitleRef.current = fallback.title;
+  const rootLeadingRef = useRef(fallback.rootLeading ?? "back");
+  rootLeadingRef.current = fallback.rootLeading ?? "back";
+  const rootRoundRef = useRef(fallback.rootRound === true);
+  rootRoundRef.current = fallback.rootRound === true;
 
   const publish = (spec: MobileBarSpec | null) => {
     if (!barActiveRef.current) {
       releaseMobileBar(ownerRef.current);
       return;
     }
+    const rootLeading = rootLeadingRef.current;
+    const rootRound = rootRoundRef.current;
     const state: MobileBarState = spec === null
-      ? { variant: "centered", title: fallbackTitleRef.current, leading: "back" }
+      ? {
+        variant: "centered",
+        title: fallbackTitleRef.current,
+        leading: rootLeading,
+        ...(rootRound ? { round: true } : {}),
+      }
       : {
         variant: spec.portrait ? "portrait" : spec.pill ? "conversation" : "centered",
         ...(spec.portrait ? { portrait: pluginPortrait(spec, spec.portrait) } : {}),
         ...(spec.pill ? { pill: pluginPill(spec, spec.pill) } : {}),
         title: spec.title,
         ...(spec.subtitle ? { subtitle: spec.subtitle } : {}),
-        leading: (spec.portrait || spec.pill) && spec.depth === 0 && !spec.pill?.takeover ? "menu" : "back",
-        ...(spec.round ? { round: true } : {}),
+        leading: spec.depth === 0 && !spec.pill?.takeover
+          ? (spec.portrait || spec.pill ? "menu" : rootLeading)
+          : "back",
+        ...(spec.round || (spec.depth === 0 && rootRound) ? { round: true } : {}),
         ...(spec.surface ? { surface: spec.surface } : {}),
         ...(spec.pill?.takeover ? { onBack: () => { if (!closeTopBackLayer()) window.history.back(); } } : spec.depth > 0 ? { onBack: () => window.history.back() } : {}),
         ...(spec.actions && spec.actions.length > 0 ? { actions: spec.actions } : {}),

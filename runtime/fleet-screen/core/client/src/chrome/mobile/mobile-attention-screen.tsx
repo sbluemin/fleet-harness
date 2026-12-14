@@ -30,7 +30,7 @@ import { openApprovalList } from "../../../../../features/execution/client/appro
 import "./mobile-tools-search.css";
 
 /** S-35 「확인 필요」 전체 화면 — 홈 맨 위 묶음이 세 건까지만 싣는 것의 전부. 답하면 이 목록에서 빠진다. */
-export function MobileAttentionScreen() {
+export function MobileAttentionScreen({ embedded = false }: { readonly embedded?: boolean } = {}) {
   const t = useT();
   const rows = useMobileAttentionRows();
   const locale = useConsoleLocale();
@@ -51,11 +51,13 @@ export function MobileAttentionScreen() {
     const entry = bindings.find((binding) => binding.entry.id === entryId)?.entry;
     return entry ? resolveLocalizedText(entry.mobile?.destination?.label ?? entry.title, locale) : null;
   };
-  useClaimMobileBar({ variant: "centered", title: t("mobile.home.attention"), leading: "back", round: true, onBack: handleBack });
-  useEffect(() => pushBackLayer(() => backRef.current()), []);
+  useClaimMobileBar(embedded
+    ? { variant: "centered", title: t("mobile.home.attention"), leading: "menu", round: true }
+    : { variant: "centered", title: t("mobile.home.attention"), leading: "back", round: true, onBack: handleBack });
+  useEffect(() => (embedded ? undefined : pushBackLayer(() => backRef.current())), [embedded]);
   useEffect(() => () => {
-    if (getMobileDestination().kind !== "attention") setMobileReturnDestination(null);
-  }, []);
+    if (!embedded && getMobileDestination().kind !== "attention") setMobileReturnDestination(null);
+  }, [embedded]);
 
   return (
     <section className="mobile-attention-screen is-glass-list">

@@ -122,7 +122,6 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     if (!detached) layoutWebViews()
   }
   private var foldObserver: Job? = null
-  private var unfolded = false
   private var foldWindow: FoldWindow? = null
 
   init {
@@ -142,6 +141,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     super.onAttachedToWindow()
     clearSystemBarScrim()
     ViewCompat.requestApplyInsets(this)
+    updateFoldWindow()
     if (!hostStarted && !detached) {
       hostStarted = true
       observeFoldWindow()
@@ -210,27 +210,32 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private fun observeFoldWindow() {
     if (detached || foldObserver != null) return
     val activity = appContext.currentActivity ?: return
-    foldObserver = observeUnfoldedDisplay(activity) { flat ->
-      unfolded = flat
+    foldObserver = observeWindowLayoutChanges(activity) {
       updateFoldWindow()
     }
   }
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
     super.onWindowFocusChanged(hasWindowFocus)
-    if (hasWindowFocus) observeFoldWindow()
+    if (hasWindowFocus) {
+      observeFoldWindow()
+      updateFoldWindow()
+    }
   }
 
   private fun updateFoldWindow() {
     val activity = appContext.currentActivity
-    val next = if (unfolded && activity != null && display?.displayId == android.view.Display.DEFAULT_DISPLAY) {
+    val next = if (activity != null) {
       // Window bounds include the docked IME. Subtract only system bars and cutouts.
       val bounds = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(activity).bounds
       val density = resources.displayMetrics.density.toDouble()
-      FoldWindow(
-        (bounds.width() - chromeInsets.left - chromeInsets.right) / density,
-        (bounds.height() - chromeInsets.top - chromeInsets.bottom) / density,
-      )
+      if (density.isFinite() && density > 0.0) {
+        val width = (bounds.width() - chromeInsets.left - chromeInsets.right) / density
+        val height = (bounds.height() - chromeInsets.top - chromeInsets.bottom) / density
+        if (width.isFinite() && height.isFinite() && width > 0.0 && height > 0.0) {
+          FoldWindow(width, height)
+        } else null
+      } else null
     } else null
     if (next == foldWindow) return
     foldWindow = next
