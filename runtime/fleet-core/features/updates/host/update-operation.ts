@@ -118,14 +118,22 @@ export function createOperationLedger(dir: string, serverId: string, generation:
   return { active, recent, change, save, worker, damaged: () => damaged };
 }
 
-export function projectProgress(operation: ConsoleUpdateOperation, worker?: ConsoleUpdateProgressStatus): ConsoleUpdateProgressResponse {
-  const { step, startedAt, fromVersion, targetVersion } = operation;
-  if (step === "unconfirmed") return { state: "idle", operation };
-  const state = step === "completed" || step === "failed" ? step : "running";
-  const phase = state !== "running" ? state : step === "stopping" ? "stopping-console" : step === "installing" ? "installing"
-    : step === "starting" || step === "verifying" ? "starting-daemon" : "starting";
-  const result: ConsoleUpdateProgressResponse = { state, phase, startedAt, fromVersion, targetVersion, operation };
-  if (worker && worker.state === state) {
+/** Only these fields are public, including when the worker predates operation identities. */
+export function projectProgress(operation: ConsoleUpdateOperation | null, worker?: ConsoleUpdateProgressStatus): ConsoleUpdateProgressResponse {
+  let result: ConsoleUpdateProgressResponse;
+  if (!operation) {
+    if (!worker || worker.operationId || worker.state === "idle") return { state: "idle" };
+    const { state, startedAt, fromVersion, targetVersion } = worker;
+    result = { state, startedAt, fromVersion, targetVersion };
+  } else {
+    const { step, startedAt, fromVersion, targetVersion } = operation;
+    if (step === "unconfirmed") return { state: "idle", operation };
+    const state = step === "completed" || step === "failed" ? step : "running";
+    const phase = state !== "running" ? state : step === "stopping" ? "stopping-console" : step === "installing" ? "installing"
+      : step === "starting" || step === "verifying" ? "starting-daemon" : "starting";
+    result = { state, phase, startedAt, fromVersion, targetVersion, operation };
+  }
+  if (worker && worker.state === result.state) {
     if (worker.phase) result.phase = worker.phase;
     if (worker.wait) result.wait = worker.wait;
     if (worker.reason) result.reason = worker.reason;

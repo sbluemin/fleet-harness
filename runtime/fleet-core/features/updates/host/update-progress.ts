@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isUpdateId, type ConsoleUpdatePhase, type ConsoleUpdateProgressResponse, type UpdateIdentity } from "@fleet-console/protocol/features/updates/shared/contract";
+import { isUpdateId, isUpdateVersion, type ConsoleUpdatePhase, type ConsoleUpdateProgressResponse, type UpdateIdentity } from "@fleet-console/protocol/features/updates/shared/contract";
 export type { ConsoleUpdatePhase } from "@fleet-console/protocol/features/updates/shared/contract";
 import { isPidAlive } from "@fleet-console/lifecycle";
 import {
@@ -45,7 +45,6 @@ export interface ConsoleUpdateProgressRecord extends Partial<UpdateIdentity> {
   readonly workerPid?: number;
 }
 
-export type ConsoleUpdateProgressState = ConsoleUpdateProgressResponse["state"];
 export type ConsoleUpdateProgressStatus = ConsoleUpdateProgressResponse & Partial<UpdateIdentity>;
 
 export const IDLE_CONSOLE_UPDATE_PROGRESS: ConsoleUpdateProgressStatus = { state: "idle" };
@@ -160,8 +159,8 @@ function parseConsoleUpdateProgressRecord(raw: string): ConsoleUpdateProgressRec
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const entry = value as Record<string, unknown>;
   if (!isConsoleUpdatePhase(entry.phase)) return null;
-  if (typeof entry.startedAt !== "string" || typeof entry.updatedAt !== "string") return null;
-  if (typeof entry.targetVersion !== "string" || typeof entry.fromVersion !== "string") return null;
+  if (!isWorkerTimestamp(entry.startedAt) || !isWorkerTimestamp(entry.updatedAt)) return null;
+  if (!isUpdateVersion(entry.targetVersion) || !isUpdateVersion(entry.fromVersion)) return null;
   const { operationId, serverId, generation } = entry;
   const identity = isUpdateId(operationId) && isUpdateId(serverId) && isUpdateId(generation) ? { operationId, serverId, generation } : null;
   if (!identity && (operationId !== undefined || generation !== undefined || serverId !== undefined)) return null;
@@ -180,6 +179,13 @@ function parseConsoleUpdateProgressRecord(raw: string): ConsoleUpdateProgressRec
     ...(isPositivePid(entry.oldConsolePid) ? { oldConsolePid: entry.oldConsolePid } : {}),
     ...(isPositivePid(entry.workerPid) ? { workerPid: entry.workerPid } : {}),
   };
+}
+
+// Only accept timestamps in the writer's ISO format, not the arbitrary text Date.parse also accepts.
+function isWorkerTimestamp(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
 }
 
 function isPositivePid(value: unknown): value is number {

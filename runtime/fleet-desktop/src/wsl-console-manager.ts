@@ -134,6 +134,16 @@ export interface WslConsoleManagerOptions {
 
 type ConsoleTarget = Awaited<ReturnType<NonNullable<WslConsoleManagerOptions["consoleTarget"]>>>;
 interface InstalledVersions { readonly nodeVersion: string; readonly consoleVersion: string; }
+interface Discovery<T> { value?: T; pending?: boolean; retryAt: number; }
+interface RuntimeDiscovery {
+  readonly lock: ConsoleLockFilePayload;
+  readonly installed: Discovery<InstalledVersions>;
+  readonly legacy: Discovery<boolean>;
+}
+const DISCOVERY_RETRY_MS = 5_000;
+function sameInstance(a: ConsoleLockFilePayload, b: ConsoleLockFilePayload): boolean {
+  return a.pid === b.pid && a.startedAt === b.startedAt && a.token === b.token && a.endpoint === b.endpoint && a.version === b.version;
+}
 interface Layout { readonly runtime: string; readonly node: string; readonly pkg: string; readonly cli: string; readonly lock: string; readonly data: string | null; readonly fleet: string; }
 interface Observed {
   readonly management: ConsoleManagementRelation;
@@ -164,9 +174,7 @@ export class WslConsoleManager {
   private records: WslConsoleRecord[] = [];
   private readonly busy = new Map<string, { readonly phase: ConsoleManagedPhase; readonly startedAt: number }>();
   private targetCache: { until: number; value: Promise<ConsoleTarget>; resolved: ConsoleTarget | null } | null = null;
-  private readonly installedVersions = new Map<string, InstalledVersions>();
-  private readonly legacy = new Map<string, string>();
-  private readonly versionReads = new Map<string, Promise<void>>();
+  private readonly discoveries = new Map<string, RuntimeDiscovery>();
   /** Update failures can remain relevant even while the previous Console is still running. */
   private readonly runningFailures = new Set<string>();
   private readonly failures = new Map<string, WslConsoleFailure>();
@@ -254,9 +262,9 @@ export class WslConsoleManager {
       }
       const eligible = !phase && !this.quitting && seen.management === "this-desktop" && seen.identityProven && seen.lifecycle === "running";
       // Neither release lookup nor the first installed-version read delays the directory or its periodic observation.
-      if (eligible && seen.lock && seen.origin) this.refreshVersions(record, seen.origin, seen.lock.token);
-      const update = eligible ? this.cachedUpdate(record) : null;
-      const maintenance = update && seen.lock ? this.maintenanceOffer(update, this.legacy.get(record.id) === seen.lock.token) : null;
+      const discovery = eligible && seen.lock && seen.origin ? this.refreshVersions(record, seen.origin, seen.lock) : null;
+      const update = this.cachedUpdate(discovery?.installed.value);
+      const maintenance = update ? this.maintenanceOffer(update, discovery?.legacy.value === true) : null;
       const failure = this.failures.get(record.id) ?? null;
       const lifecycle = phase === "stopping" ? "stopping" : phase ? "starting" : failure && seen.lifecycle === "stopped" ? "failed" : seen.lifecycle;
       const currentRecord = this.records.find((entry) => entry.id === record.id) ?? record;
@@ -426,10 +434,15 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
   }
 
   private invalidateVersions(key: string): void {
-    this.installedVersions.delete(key);
-    this.legacy.delete(key);
-    // A pending read may finish after a transition. Dropping its identity prevents it from repopulating stale values.
-    this.versionReads.delete(key);
+    this.discoveries.delete(key);
+  }
+
+  /** A user reopened details. The next proven list pass may retry unsuccessful reads now. */
+  retryMaintenanceDiscovery(key: string): void {
+    const discovery = this.discoveries.get(key);
+    if (!discovery) return;
+    discovery.installed.retryAt = 0;
+    discovery.legacy.retryAt = 0;
   }
 
   private maintenanceOffer(update: ConsoleRuntimeUpdate, legacy: boolean): MaintenanceOffer | null {
@@ -438,25 +451,39 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     return null;
   }
 
-  private refreshVersions(record: WslConsoleRecord, origin: string, token: string): void {
-    if (!this.options.consoleTarget) return;
+  private refreshVersions(record: WslConsoleRecord, origin: string, lock: ConsoleLockFilePayload): RuntimeDiscovery | null {
+    if (!this.options.consoleTarget) return null;
     void this.target().catch(() => undefined);
-    if (this.installedVersions.has(record.id) || this.versionReads.has(record.id)) return;
-    const work = Promise.all([this.runtime(record), readManagedContract(origin).catch(() => null)]).then(([installed, info]) => {
-      if (this.versionReads.get(record.id) !== work || this.busy.has(record.id) || this.quitting) return;
-      if (info && info.server.version === installed.consoleVersion && !info.capabilities.includes(CONSOLE_UPDATE_CAPABILITY)) this.legacy.set(record.id, token);
-      else this.legacy.delete(record.id);
-      this.installedVersions.set(record.id, installed);
-      this.options.onChange?.();
-    }, () => {
-      if (this.versionReads.get(record.id) === work) this.installedVersions.set(record.id, { nodeVersion: "", consoleVersion: "" });
-    }).finally(() => {
-      if (this.versionReads.get(record.id) === work) this.versionReads.delete(record.id);
+    const cached = this.discoveries.get(record.id);
+    const discovery: RuntimeDiscovery = cached && sameInstance(cached.lock, lock) ? cached
+      : { lock, installed: { retryAt: 0 }, legacy: { retryAt: 0 } };
+    this.discoveries.set(record.id, discovery);
+    const probe = <T>(slot: Discovery<T>, read: () => Promise<T | undefined>) => {
+      if (slot.pending || slot.value !== undefined || Date.now() < slot.retryAt) return;
+      slot.pending = true;
+      void read().catch(() => undefined).then((value) => {
+        slot.pending = false;
+        // A late response cannot populate a restarted or no-longer-managed instance.
+        if (this.discoveries.get(record.id) !== discovery || this.quitting || this.busy.has(record.id)) return;
+        if (value === undefined) { slot.retryAt = Date.now() + DISCOVERY_RETRY_MS; return; }
+        slot.value = value;
+        this.options.onChange?.();
+      });
+    };
+    probe(discovery.installed, async () => {
+      const runtime = await this.runtime(record);
+      return runtime.ok && runtime.node && runtime.console && runtime.consoleVersion === lock.version
+        ? { nodeVersion: runtime.nodeVersion, consoleVersion: runtime.consoleVersion } : undefined;
     });
-    this.versionReads.set(record.id, work);
+    probe(discovery.legacy, async () => {
+      const info = await readManagedContract(origin);
+      return info.server.version === lock.version ? !info.capabilities.includes(CONSOLE_UPDATE_CAPABILITY) : undefined;
+    });
+    return discovery;
   }
 
-  private cachedUpdate(record: WslConsoleRecord, target = this.targetCache?.resolved, installed = this.installedVersions.get(record.id)): ConsoleRuntimeUpdate | null {
+  private cachedUpdate(installed?: InstalledVersions): ConsoleRuntimeUpdate | null {
+    const target = this.targetCache?.resolved;
     if (!target || !installed) return null;
     const node = { installed: installed.nodeVersion, target: this.options.nodeManifest().version };
     const console = { installed: installed.consoleVersion, target: target.version };
@@ -477,8 +504,7 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
       };
       const expected = await prove();
       const origin = new URL(expected.endpoint).origin;
-      const same = (lock: ConsoleLockFilePayload) => lock.pid === expected.pid && lock.startedAt === expected.startedAt && lock.token === expected.token
-        && lock.endpoint === expected.endpoint && lock.version === expected.version && classifyConsoleManagement(lock.owner, this.options.ownerId) === "this-desktop";
+      const same = (lock: ConsoleLockFilePayload) => sameInstance(expected, lock) && classifyConsoleManagement(lock.owner, this.options.ownerId) === "this-desktop";
       if (intent.kind === "delegated") {
         if (intent.connection.key !== wslConnectionKey(key) || intent.connection.token !== expected.token || intent.connection.ownerId !== this.options.ownerId
           || intent.connection.origin !== origin || intent.fromVersion !== expected.version || !intent.artifact) throw new Error("target_changed");
@@ -688,7 +714,17 @@ echo installed
    * on nothing is started, and a transition already under way is waited for, within a bound, so a Console that was just
    * launched is stopped rather than left behind.
    */
-  beginQuit(): void { this.quitting = true; }
+  beginQuit(): void {
+    this.quitting = true;
+    this.unwatch();
+    this.discoveries.clear();
+  }
+
+  async recoverFromFailedQuit(): Promise<void> {
+    // Even a transition skipped by the bounded quit listing must not resume under a new permission.
+    await Promise.allSettled(this.inFlight.values());
+    this.quitting = false;
+  }
 
   async stopAll(): Promise<void> {
     this.beginQuit();
@@ -754,7 +790,7 @@ echo installed
     this.watching = setInterval(() => {
       if (this.records.length === 0 || this.busy.size > 0) return;
       void this.list().then((views) => {
-        const seen = JSON.stringify(views.map((view) => [view.key, view.lifecycle, view.phase, view.management, view.origin, view.update, view.updating, view.failure, view.missingTools]));
+        const seen = JSON.stringify(views.map((view) => [view.key, view.lifecycle, view.phase, view.management, view.origin, view.maintenance, view.updating, view.failure, view.missingTools]));
         if (seen !== this.lastSeen) { this.lastSeen = seen; this.options.onChange?.(); }
       }).catch(() => undefined);
     }, intervalMs);

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resolvePathBinary } from "@fleet-console/process";
 import { readFleetCliRelease } from "../../cli/release.js";
+import { stopRunningConsoleBeforeUpdate } from "../../cli/update/stop-console.js";
 import { checkUpdateStatus } from "../../cli/update/check.js";
 import { __installerTestHooks, runFleetUpdate } from "../../cli/update/installer.js";
 import { classifyUpdateInstallation } from "../../features/updates/host/installation.js";
@@ -44,7 +45,7 @@ vi.mock("../../cli/update/check.js", async (importOriginal) => ({
 
 vi.mock("../../features/updates/host/installation.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../features/updates/host/installation.js")>(),
-  classifyUpdateInstallation: vi.fn().mockReturnValue(false),
+  classifyUpdateInstallation: vi.fn(),
 }));
 
 vi.mock("@fleet-console/process", async (importOriginal) => {
@@ -130,21 +131,20 @@ describe("update installer on a Fleet Desktop install", () => {
     mockedReadFleetCliRelease.mockReturnValue({ channel: "stable", version: "1.2.0" });
     mockedCheckUpdateStatus.mockResolvedValue({ status: "update", latest: "1.3.0", release: RELEASE_1_3_0 });
     mockedClassifyUpdateInstallation.mockReturnValue({ protected: true, verified: false, role: null, homeSource: false });
-    vi.stubEnv("FLEET_DESKTOP_CONSOLE_SOURCE", undefined);
   });
 
-  it("points an older Desktop to its own update instead of a global install", async () => {
+  it("does not stop the managed Console, invoke a package manager or suggest global install commands", async () => {
     const io = createIo();
 
     // The CLI does not know the current lease and must not
     // offer a global install that would leave the running Console unchanged.
     await expect(runFleetUpdate(io)).resolves.toBe(1);
 
-    expect(io.stderr.toString()).toContain("Fleet Desktop");
-    expect(io.stdout.toString()).not.toMatch(/npm i -g|pnpm add -g/);
+    expect(`${io.stdout}\n${io.stderr}`).not.toMatch(/\b(?:npm|pnpm) (?:i|install|add) (?:-g|--global)\b/);
+    expect(stopRunningConsoleBeforeUpdate).not.toHaveBeenCalled();
+    expect(mockedExecFileSync).not.toHaveBeenCalled();
     expect(mockedResolvePathBinary).not.toHaveBeenCalled();
     expect(mockedSpawn).not.toHaveBeenCalled();
-    vi.unstubAllEnvs();
   });
 });
 

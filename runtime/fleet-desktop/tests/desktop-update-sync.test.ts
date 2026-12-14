@@ -27,7 +27,7 @@ it("listens only on proven targets, consumes an offer once, and rebinds results 
     expect(init?.redirect).toBe("error");
     const body = JSON.parse(String(init?.body ?? "{}"));
     if (pathname.endsWith("/lease")) {
-      const lease = { generation: randomUUID(), leaseId: randomUUID() };
+      const lease = { generation: leases.get(connection.token)?.generation ?? randomUUID(), leaseId: randomUUID() };
       leases.set(connection.token, lease);
       return Response.json({ ...lease, serverId, expiresInMs: 30_000 });
     }
@@ -46,6 +46,15 @@ it("listens only on proven targets, consumes an offer once, and rebinds results 
   try {
     subscriptions.sync([home, wsl, remote]);
     await vi.waitFor(() => expect(streams.size).toBe(2));
+    // Quit preparation is reversible. Even if the same generation is still alive, the old lease is not.
+    const previous = leases.get(wsl.token)!;
+    const oldStream = streams.get(wsl.token)!;
+    subscriptions.pause();
+    subscriptions.sync([home, wsl]);
+    subscriptions.resume();
+    subscriptions.sync([home, wsl]);
+    await vi.waitFor(() => expect(streams.get(wsl.token)).not.toBe(oldStream));
+    expect(leases.get(wsl.token)!.leaseId).not.toBe(previous.leaseId);
     const generation = leases.get(wsl.token)!.generation;
     const offer = { operationId: randomUUID(), generation, fromVersion: "1.0.0", targetVersion: "1.1.0", remainingMs: 15_000, sha256: "a".repeat(64), size: 1 };
     const frame = `event: offer\ndata: ${JSON.stringify(offer)}\n\n`;

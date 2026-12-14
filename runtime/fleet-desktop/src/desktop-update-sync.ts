@@ -97,6 +97,7 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
   const subscriptions = new Map<string, Subscription>();
   const pending = new Map<string, PendingResult>();
   let stopped = false;
+  let paused = false;
 
   function start(connection: ManagedBrowserConnection) {
     const { key, origin } = connection;
@@ -244,7 +245,7 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
     void connect();
   }
   function sync(proven: readonly ManagedBrowserConnection[]) {
-    if (stopped) return;
+    if (stopped || paused) return;
     const wanted = new Map(proven.filter((c) => isLoopbackConsoleOrigin(c.origin) && (c.key === "home" ? c.accessPath === "loopback" : c.accessPath === "wsl" && c.key.startsWith("wsl:"))).map((c) => [c.key, c]));
     for (const [key, sub] of subscriptions) {
       const next = wanted.get(key);
@@ -253,5 +254,11 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
     }
     for (const [key, connection] of wanted) if (!subscriptions.has(key)) start(connection);
   }
-  return { sync, stop() { sync([]); stopped = true; } };
+  return {
+    sync,
+    // 종료 준비 실패 시에도 기존 연결·임대·승인은 복원하지 않는다. 새 관찰로만 다시 구독한다.
+    pause() { sync([]); paused = true; },
+    resume() { paused = false; },
+    stop() { sync([]); stopped = true; },
+  };
 }

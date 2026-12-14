@@ -740,7 +740,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const desktopThemeSseSubscribers = new Map<http.ServerResponse, string | null>();
   /** 지금 Windows 캡션 버튼 바탕을 투명으로 띄워 둔 셸 주인('local' 또는 원격 세션 핸들). */
   const desktopTransparentOverlayOwners = new Set<string>();
-  const desktopUpdateSseSubscribers = new Set<http.ServerResponse>();
   /**
    * 셸 자신의 갱신 — 상태는 셸이 게시하고 창이 읽으며, 명령은 창이 보내고 셸이 읽는다. 두 방향 모두
    * 소유자별로 갈라 담는다. 원격 Desktop이 붙어 있으면 두 창은 서로 다른 기계의 앱을 말하고 있다.
@@ -1606,10 +1605,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       }));
       res.write(":connected\n\n");
       res.write(encodeSseData(DESKTOP_UPDATE_EVENT, snapshot));
-      desktopUpdateSseSubscribers.add(res);
-      res.on("close", () => {
-        desktopUpdateSseSubscribers.delete(res);
-      });
     },
   });
   /**

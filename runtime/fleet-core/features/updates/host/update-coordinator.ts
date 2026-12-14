@@ -287,8 +287,7 @@ export function createUpdateCoordinator(deps: CoordinatorDeps) {
     const row = ledger.recent().find((r) => operationId ? r.operation.operationId === operationId : !requestId || r.requests.includes(requestId));
     if (!row) {
       if (operationId || requestId || ledger.damaged()) return { state: "idle" };
-      const legacy = readConsoleUpdateProgress(dir);
-      return legacy.operationId ? { state: "idle" } : legacy;
+      return projectProgress(null, readConsoleUpdateProgress(dir));
     }
     const worker = ledger.worker(row, deps.failure(), preparingWorker !== row.operation.operationId);
     return projectProgress(find(row.operation.operationId)?.operation ?? row.operation, worker);

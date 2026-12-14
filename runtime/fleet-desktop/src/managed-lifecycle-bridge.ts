@@ -77,6 +77,7 @@ export interface ManagedWslTargetSnapshot {
 }
 
 export interface ManagedWslPort {
+  readonly retryMaintenanceDiscovery?: (key: string) => void;
   readonly list: () => Promise<readonly ManagedWslTargetSnapshot[]>;
   readonly run: (key: string, action: ConsoleLifecycleAction) => Promise<string | null>;
   readonly distros: () => Promise<readonly BridgeWslDistro[]>;
@@ -91,6 +92,7 @@ export interface ManagedWslPort {
 
 /** Minimal `WslConsoleManager` surface wired into `createManagedLifecycleBridge` by `src/main.ts`. */
 export interface WslConsoleManagerLike {
+  retryMaintenanceDiscovery?(key: string): void;
   list(): Promise<readonly WslConsoleView[]>;
   distros(): Promise<readonly BridgeWslDistro[]>;
   wsl2Unavailable?(): Promise<boolean>;
@@ -111,6 +113,7 @@ export interface WslConsoleManagerLike {
  */
 export function createManagedWslPort(wslConsoles: WslConsoleManagerLike): ManagedWslPort {
   return {
+    retryMaintenanceDiscovery: (key) => wslConsoles.retryMaintenanceDiscovery?.(key),
     list: async () => (await wslConsoles.list()).map((view) => ({
       key: view.key,
       label: view.distro,
@@ -692,6 +695,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       }
     }
     if (!deps.managedWsl) return null;
+    deps.managedWsl.retryMaintenanceDiscovery?.(connection.managedKey);
     if (cached) {
       void syncManagedWsl();
       return cached;

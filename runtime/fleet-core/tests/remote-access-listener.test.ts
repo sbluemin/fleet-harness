@@ -338,6 +338,26 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(JSON.parse(afterRevoke.body)).toEqual({ error: "unauthorized", reason: "reclaimed" });
   });
 
+  it("projects a legacy worker failure without its private diagnostics even for remote monitoring", async () => {
+    const fixture = await startFixture({ remote: true });
+    const monitoring = await joinAs(fixture, "monitoring", "legacy-progress");
+    const file = path.join(fixture.dir, "fleet-home", "console", "update-progress.json");
+    const read = () => remoteRequest(fixture, "GET", "/api/v1/updates/progress", undefined, monitoring);
+    const now = new Date().toISOString();
+    const record = { phase: "failed", startedAt: now, updatedAt: now, fromVersion: "1.2.2", targetVersion: "1.2.3",
+      error: "lifecycle_runtime_mismatch: /private/fixture-only/DO_NOT_EXPOSE", description: "DO_NOT_EXPOSE" };
+    fs.writeFileSync(file, JSON.stringify(record));
+    const response = await read();
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({ state: "failed", phase: "failed", startedAt: now, fromVersion: "1.2.2", targetVersion: "1.2.3",
+      reason: "lifecycle-runtime-mismatch", description: expect.any(String) });
+    expect(response.body).not.toMatch(/fixture-only|DO_NOT_EXPOSE/);
+    for (const invalid of [{ fromVersion: "1.2.2/DO_NOT_EXPOSE" }, { startedAt: "DO_NOT_EXPOSE 2026-01-01" }]) {
+      fs.writeFileSync(file, JSON.stringify({ ...record, ...invalid }));
+      expect(JSON.parse((await read()).body)).toEqual({ state: "idle" });
+    }
+  });
+
   it("binds a remote full apply to one authenticated local WSL manager and verifies the result after restart", async () => {
     const owner = "manager-test";
     const packageRoot = fileURLToPath(new URL("../../fleet-console", import.meta.url));

@@ -6,6 +6,7 @@ import path from "node:path";
 import { DESKTOP_RESOURCE_ROOT_MARKER, isDesktopResourceRootMarkerValid } from "@fleet-console/protocol/desktop";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createDesktopLifecycle } from "../src/app-lifecycle.js";
 import { WslConsoleManager, wslConsoleDetail } from "../src/wsl-console-manager.js";
 import { createWslHost, type WslDistro, type WslHost } from "../src/wsl-host.js";
 import { tarStream, type TarEntry } from "./tar-stream.js";
@@ -237,6 +238,7 @@ describe("WSL console manager", () => {
     let owner = "this-desktop";
     let version = "1.2.3";
     let legacy = false;
+    let contractUnavailable = false;
     const serverId = crypto.randomUUID();
     const confirmMaintenance = vi.fn(async () => true);
     let replaceLock = false;
@@ -265,6 +267,7 @@ describe("WSL console manager", () => {
       }),
     };
     vi.stubGlobal("fetch", vi.fn(async (_url, init?: RequestInit) => {
+      if (String(_url).endsWith("/contract") && contractUnavailable) return new Response(null, { status: 503 });
       if (String(_url).endsWith("/contract")) return Response.json({ contract: { major: 2, minor: 1 }, server: { id: serverId, version }, capabilities: legacy && version === "1.2.3" ? [] : ["console-update-v1"] });
       if (init?.method === "POST") { stops++; fs.rmSync(lockFile); return new Response(JSON.stringify({ accepted: true, pid: 4321 }), { status: 202 }); }
       return new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
@@ -340,8 +343,19 @@ describe("WSL console manager", () => {
         desktopVersion: "1.0.0", development: false, systemCa: false, packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "22.0.0", source: "", targets: {} }),
         confirmMaintenance, verifyCandidate: async () => {}, consoleTarget: target, consoleTarball: async () => "verified.tgz", log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20 });
       legacy = true;
+      contractUnavailable = true;
       await optedOut.start("one");
       await vi.waitFor(async () => expect(await optedOut.list()).toMatchObject([{ update: { console: { target: "1.3.0" } } }]));
+      expect((await optedOut.list())[0]?.maintenance).toBeUndefined();
+      contractUnavailable = false;
+      optedOut.retryMaintenanceDiscovery("one");
+      await vi.waitFor(async () => expect((await optedOut.list())[0]?.maintenance).toMatchObject({ kind: "migrate-legacy", installed: "1.2.3" }));
+      // A new lock may now advertise the manager contract at the same version and origin.
+      legacy = false; replaceLock = true; publish();
+      expect((await optedOut.list())[0]?.maintenance).toBeUndefined();
+      await expect(optedOut.update("one", { kind: "migrate-legacy" })).rejects.toThrow("target_changed");
+      expect(confirmMaintenance).not.toHaveBeenCalled();
+      legacy = true; replaceLock = false; publish();
       await optedOut.update("one", { kind: "migrate-legacy" });
       expect(confirmMaintenance).toHaveBeenCalledOnce();
       await expect(optedOut.update("one", { kind: "migrate-legacy" })).rejects.toThrow("target_changed");
@@ -352,7 +366,7 @@ describe("WSL console manager", () => {
   });
 
   /** Quit must not leave behind a Console it was in the middle of starting. */
-  it("stops a Console whose start was still in flight when Desktop quits, and starts none afterwards", async () => {
+  it("drains an in-flight WSL start on quit and restores management only after failed quit recovery", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-"));
     const slot = path.join(root, "slot");
     fs.mkdirSync(slot, { mode: 0o700 });
@@ -383,13 +397,28 @@ describe("WSL console manager", () => {
     try {
       const starting = manager.start("one").catch((error: unknown) => error);
       await vi.waitFor(() => expect(launches).toHaveLength(1));
-      await manager.stopAll();
+      let release!: () => void;
+      const recovery = new Promise<void>((resolve) => { release = resolve; });
+      const lifecycle = createDesktopLifecycle({} as never, async () => { throw new Error("no window"); }, async () => {
+        await manager.stopAll();
+        throw new Error("home_stop_failed");
+      }, {
+        onBeforeQuit: () => manager.beginQuit(),
+        onQuitPreparationFailed: async () => { await recovery; await manager.recoverFromFailedQuit(); },
+      });
+      const preparing = lifecycle.prepareToQuit();
       await starting;
-      expect(stops).toEqual(["/api/v1/lifecycle/stop"]);
+      await vi.waitFor(() => expect(stops).toEqual(["/api/v1/lifecycle/stop"]));
       expect(fs.existsSync(lockFile)).toBe(false);
-      // Once Desktop is quitting, nothing is started again.
+      expect(lifecycle.prepareToQuit()).toBe(preparing);
       await expect(manager.start("one")).rejects.toThrow("wsl_console_quitting");
-      expect(launches).toHaveLength(1);
+      release();
+      await expect(preparing).rejects.toThrow("home_stop_failed");
+      expect(lifecycle.isQuitting()).toBe(false);
+      await expect(manager.start("one")).resolves.toBe("http://127.0.0.1:4310");
+      await manager.stopAll();
+      await expect(manager.start("one")).rejects.toThrow("wsl_console_quitting");
+      expect(launches).toHaveLength(2);
       // An installed Node older than the fresh-install manifest is still used by start, never silently replaced.
       expect(host.pipe).not.toHaveBeenCalled();
     } finally {

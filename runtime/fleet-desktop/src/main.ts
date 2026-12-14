@@ -364,9 +364,10 @@ async function boot(): Promise<void> {
   const browserPlatform: DesktopBrowserPlatform | undefined = process.platform === "darwin" || process.platform === "win32" ? process.platform : undefined;
   const browserHostLabel = (): string => os.hostname().replace(/\.local$/iu, "").replace(/[\u0000-\u001f\u007f]/gu, "").trim().slice(0, 200);
   const computerUseHelper = computerUseHelperConfiguration(environment.serviceEnv, !isPackaged);
-  const computerUseHost = browserPlatform ? createComputerUseHost({
+  const startComputerUseHost = () => browserPlatform ? createComputerUseHost({
     platform: browserPlatform, hostLabel: browserHostLabel, helper: computerUseHelper, log: (message) => logger.info(message),
   }) : null;
+  let computerUseHost = startComputerUseHost();
   let overlayRefresher: TitleBarOverlayRefresher | null = null;
   /**
    * 줌·모니터가 바뀌면 네이티브 크롬의 기하를 다시 맞춘다. Windows는 캡션 버튼 스트립의
@@ -790,6 +791,7 @@ async function boot(): Promise<void> {
   let ownScreenStreamPublisher: RemoteStreamPublisher | null = null;
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
   const syncManagedBrowsers = async (shownOrigin: string | null): Promise<void> => {
+    if (quitting) return;
     const generation = ++managedSyncGeneration;
     const open = (): boolean => generation === appliedManagedSyncGeneration && window !== null && !window.isDestroyed();
     const homeLookup = await lookupManaged((key) => key === HOME_CONNECTION_KEY, () => supervisor.managedBrowserLookup());
@@ -798,7 +800,7 @@ async function boot(): Promise<void> {
       ? await lookupManaged(isWslConnectionKey, () => wslConsoles.managedBrowserLookup())
       : null;
     if (wslLookup) results.push(wslLookup);
-    if (generation < appliedManagedSyncGeneration) return;
+    if (quitting || generation < appliedManagedSyncGeneration) return;
     appliedManagedSyncGeneration = generation;
     // 브라우저의 마지막 증명 유예를 업데이트에 사용하지 않는다.
     managedUpdates.sync(results.flatMap((lookup) => lookup.entries === "failed" ? [] :
@@ -824,6 +826,7 @@ async function boot(): Promise<void> {
       );
       await ownScreenWslObserveHook(provenWsl, unverifiedWslKeys);
     }
+    if (quitting || generation !== appliedManagedSyncGeneration) return;
     computerUseHost?.sync(next);
     if (!open()) return;
     await browserHost.sync(next, shownOrigin, open);
@@ -1021,9 +1024,13 @@ async function boot(): Promise<void> {
     onFailure: (_key, reason) => logger.error(`managed Console update failed: ${reason}`),
   });
   homeConsoleExited = () => { ownScreenHomeDetailsHook?.(); void syncManagedBrowsers(currentShownConsoleOrigin()); };
-  browserSyncTimer = setInterval(() => { void syncManagedBrowsers(currentShownConsoleOrigin()); }, 15_000);
-  browserSyncTimer.unref?.();
-  wslConsoles?.watch(15_000);
+  const startManagedObservation = () => {
+    if (browserSyncTimer) return;
+    browserSyncTimer = setInterval(() => { void syncManagedBrowsers(currentShownConsoleOrigin()); }, 15_000);
+    browserSyncTimer.unref?.();
+    wslConsoles?.watch(15_000);
+  };
+  startManagedObservation();
   /** Console을 보여 주고 있는 창만 인사한다 — 진입 화면에서 떠날 때는 이미 그 화면이 떠 있다. */
   let consoleShown = false;
   let ownScreenDisposeHook: (() => void) | null = null;
@@ -2671,17 +2678,30 @@ async function boot(): Promise<void> {
       },
     });
     return launch.start() as Promise<DesktopShellWindow>;
-  }, () => farewell.run(async () => {
-    ownScreenDisposeHook?.();
+  }, async () => {
+    await farewell.run(async () => {
+      // 한 대상의 정지 실패로 다른 대상의 정지가 진행 중일 때 관리 권한을 복원하지 않는다.
+      const tasks = [
+        async () => {
+          const stopping = computerUseHost;
+          computerUseHost = null;
+          await stopping?.stop();
+        },
+        async () => { await homeTransition?.catch(() => {}); await supervisor.stop(); },
+        () => wslConsoles?.stopAll(),
+        persistOpenProfileSessionCookies,
+      ];
+      const settled = await Promise.allSettled(tasks.map(async (run) => run()));
+      const failure = settled.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+    });
+    // 실패 후 창이 살아남을 수 있는 동안은 브리지와 화면을 폐기하지 않는다.
+    managedUpdates.stop();
+    for (const dispose of [ownScreenDisposeHook, () => browserHost.stopAll(), () => remoteShell.cleanupAll()]) {
+      try { dispose?.(); } catch (error) { logger.error(`desktop quit cleanup failed: ${describeError(error)}`); }
+    }
     ownScreenDisposeHook = null;
-    if (browserSyncTimer) clearInterval(browserSyncTimer);
-    browserSyncTimer = null;
-    browserHost.stopAll();
-    remoteShell.cleanupAll();
-    wslConsoles?.unwatch();
-    // Quit ends the WSL Consoles this Desktop manages together with its own, each through its stop request.
-    await Promise.all([computerUseHost?.stop(), Promise.resolve(homeTransition).catch(() => {}).then(() => supervisor.stop()), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
-  }), {
+  }, {
     shouldKeepAliveOnWindowAllClosed: () => {
       const state = companionControllerRef?.getState();
       return state?.overlayVisible === true || state?.snoozed === true;
@@ -2693,11 +2713,23 @@ async function boot(): Promise<void> {
     },
     onBeforeQuit: () => {
       quitting = true;
+      appliedManagedSyncGeneration = ++managedSyncGeneration;
+      managedConnections.settle([]);
+      if (browserSyncTimer) clearInterval(browserSyncTimer);
+      browserSyncTimer = null;
       wslConsoles?.beginQuit();
-      managedUpdates.stop();
+      managedUpdates.pause();
       companionControllerRef?.prepareForQuit();
     },
-    onQuitPreparationFailed: () => {
+    onQuitPreparationFailed: async () => {
+      await Promise.allSettled([homeTransition, wslConsoles?.recoverFromFailedQuit()]);
+      computerUseHost ??= startComputerUseHost();
+      managedUpdates.resume();
+      quitting = false;
+      startManagedObservation();
+      ownScreenHomeDetailsHook?.();
+      ownScreenWslSyncHook?.();
+      void syncManagedBrowsers(currentShownConsoleOrigin()).catch((error) => logger.error(`managed recovery failed: ${describeError(error)}`));
       companionControllerRef?.recoverFromFailedQuit();
     },
   });
