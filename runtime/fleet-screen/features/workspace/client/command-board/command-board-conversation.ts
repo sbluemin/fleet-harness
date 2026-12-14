@@ -40,7 +40,7 @@ function objectiveMessage(entry: Extract<CommodoreTranscriptEntry, { kind: "mess
   let index = 0;
   return entry.text.replaceAll(CONVERSATION_REFERENCE_MARK, (_, offset: number) => {
     const ref = refs[index++];
-    return !ref || (offset === 0 && !ref.kind && ref.id === entry.threadObjectiveId) ? "" : `@${ref.title}`;
+    return !ref || (offset === 0 && !ref.kind && ref.id === id && entry.text.slice(1).trim()) ? "" : `@${ref.title}`;
   }).trim();
 }
 

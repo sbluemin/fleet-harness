@@ -3,7 +3,6 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
 
-import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import {
   missionTitle,
@@ -22,7 +21,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../avatar-accent.js";
 import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation-nav.js";
-import { useCommodore, loadCommodore, loadTranscript, transcriptNeeded } from "../../../commodore/client/commodore-state.js";
+import { useCommodore } from "../../../commodore/client/commodore-state.js";
 import { commodoreConsultationCutoff } from "../../../commodore/client/commodore-chat.js";
 import { projectCommodoreObjectiveSplit, type ObjectivePanelTimeline } from "../../../commodore/client/commodore-objective-timeline.js";
 import { useCommodoreObjectiveIndex } from "../../../commodore/client/commodore-reference-input.js";
@@ -30,14 +29,13 @@ import { DispatchFlowBlock } from "../../../execution/client/agent/chat/group/di
 import { buildDispatchTimeline } from "../../../execution/client/agent/chat/group/dispatch-flow-model.js";
 import { ConversationCommodoreContext } from "../../../execution/client/agent/chat/group/speaker-mark.js";
 import { openObjectiveDetail, type OpenObjectiveDetailRequest } from "../../../objectives/client/unified-detail-nav.js";
-import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
+import { CommandBoardConversationDrawer } from "./command-board-conversation-drawer.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { prefersReducedMotion } from "../../../commodore/client/motion.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
 import { NoteAttachments } from "../../../objectives/client/attachments.js";
 import { bandReason } from "../../../objectives/client/board-action-reasons.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
-import { DecisionList } from "../../../objectives/client/decisions.js";
 import { resultFileUrl, sharedFileUrl } from "../../../objectives/client/file-urls.js";
 import { FollowupBatchResults, FollowupCandidateList, FollowupDiscardedTrace } from "../../../objectives/client/followups-view.js";
 import { discardedFollowups, openFollowups, readBatches, readHistory, readOrigin } from "../../../objectives/client/followups.js";
@@ -75,7 +73,6 @@ import { useSharedFolder } from "../../../objectives/client/shared-folder-count.
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import {
   classifyObjectiveColumn,
-  dispatchObjectivePrompt,
   decisionLabelKey,
   formatShortDueDate,
   type CommandBoardCardItem,
@@ -138,12 +135,6 @@ const RetroGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M3 8a5 5 0 1 0 1.4-3.5L3 6" />
     <path d="M3 3.2V6h2.8M8 5.4V8l2 1.2" />
-  </svg>
-);
-
-const SendGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M8 12.5V3.5M4.2 7.2 8 3.4l3.8 3.8" />
   </svg>
 );
 
@@ -324,17 +315,13 @@ export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
   return <ObjectiveDetailBody {...props} objective={objective} />;
 }
 
-/** 플로우에서는 사령관 대화가 마운트되지 않으므로 여기서 기록을 읽는다. */
+/** 플로우의 메인 참조와 보드 동작은 하단 대화와 같은 사령관 기록을 구독한다. */
 function BoardConversation({ commodoreId, language, objectiveId, onOpenCommodore, onOpenObjective }: {
   commodoreId: string; language: "en" | "ko"; objectiveId: string;
   onOpenCommodore: () => void; onOpenObjective: () => void;
 }) {
   const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
   const index = useCommodoreObjectiveIndex(commodoreId);
-  useEffect(() => {
-    void loadCommodore(commodoreId);
-    if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
-  }, [commodoreId]);
   const cutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const timeline = useMemo(() => projectCommodoreObjectiveSplit({
     t: getCommodoreT(language), commodoreId, entries, live, objectives: index.live, finished: index.finished,
@@ -385,7 +372,7 @@ function ObjectiveDetailBody({
   const sharedEntries = sharedFolder.list?.entries ?? [];
   const sharedGroups = useMemo(() => groupSharedFolderEntries(sharedEntries), [sharedEntries]);
 
-  // 섹션별 로컬 인터랙션 상태(임무 기록 펼침, 인라인 기준 제안, 인라인 증거/공유 행 확장, 후속 후보 펼침, 지시 컴포저)
+  // 섹션별 로컬 인터랙션 상태(임무 기록 펼침, 인라인 기준 제안, 인라인 증거/공유 행 확장, 후속 후보 펼침)
   const [expandedMissionRecords, setExpandedMissionRecords] = useState<ReadonlySet<string>>(() => new Set());
   const [inlinePreview, setInlinePreview] = useState<InlinePreview | null>(null);
   const [collapsingPreview, setCollapsingPreview] = useState<InlinePreview | null>(null);
@@ -394,8 +381,6 @@ function ObjectiveDetailBody({
   const [criteriaBusy, setCriteriaBusy] = useState(false);
   const [criteriaError, setCriteriaError] = useState<string | null>(null);
   const [annotatingProposalId, setAnnotatingProposalId] = useState<string | null>(null);
-
-  const [composerError, setComposerError] = useState<string | null>(null);
 
   const sheetRootRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
@@ -412,19 +397,6 @@ function ObjectiveDetailBody({
   const pendingAnchorRef = useRef<{ readonly key: string; readonly top: number } | null>(null);
   const viewerOpenRef = useRef(false);
   const revealCleanupRef = useRef<(() => void) | null>(null);
-
-  // 빠른 지시와 상세는 같은 서버·목표 초안을 공유한다. 늦은 응답은 다른 목표의 초안을 지우지 않는다.
-  const draft = getQuickDraft(cardDraftKey(commodoreId, objective.id), activeServer ?? getActiveServer());
-  const { text, sending } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
-  const send = async () => {
-    if (!text.trim() || sending) return;
-    setComposerError(null);
-    try {
-      await draft.send(onDispatch ?? (async (body) => { await dispatchObjectivePrompt(commodoreId, objective.id, body); }));
-    } catch (error) {
-      setComposerError(t("commandBoard.error.sendFailed", { code: error instanceof Error ? error.message : "failed" }));
-    }
-  };
 
   const summaryMap = useMemo(
     () => new Map(objectiveSummaries.map((entry) => [entry.id, entry])),
@@ -447,8 +419,6 @@ function ObjectiveDetailBody({
   const criteriaProposals = objective.criteriaProposals ?? [];
   const missions = objective.missions ?? [];
   const members = objective.members ?? [];
-  const consultations = objective.consultations ?? [];
-  const decisions = objective.decisions ?? [];
   const results = objective.results ?? [];
   const attachments = objective.attachments ?? [];
   const noteText = (typeof objective.note === "string" ? objective.note : item?.note ?? "").trim();
@@ -473,18 +443,6 @@ function ObjectiveDetailBody({
   const memberById = useMemo(
     () => new Map(members.map((member) => [member.id, member])),
     [members],
-  );
-
-  const openConsultations = useMemo(
-    () => consultations.filter((consult) => !consult.reply),
-    [consultations],
-  );
-  const orderedConsultations = useMemo(
-    () => [
-      ...openConsultations,
-      ...[...consultations.filter((consult) => Boolean(consult.reply))].reverse(),
-    ],
-    [consultations, openConsultations],
   );
 
   const followupOpenList = useMemo(() => openFollowups(objective), [objective]);
@@ -592,16 +550,6 @@ function ObjectiveDetailBody({
       if (result?.objective) applyObjectiveResponse(result.objective);
     }).catch(() => undefined);
   }, [language, objective.id]);
-
-  const memberMarkOf = useCallback((memberId: string) => {
-    const member = memberById.get(memberId);
-    if (!member) return null;
-    const activity = member.sessionName !== null ? objectiveRecordState(member.id) : "closed";
-    return {
-      mark: <ObjectiveAvatar objectiveId={member.id} role="member" state={memberMongleState(objective, member.id, activity)} size={16} />,
-      role: member.role,
-    };
-  }, [memberById, objective, objectiveRecordState]);
 
   const toggleMissionRecords = useCallback((missionId: string) => {
     setExpandedMissionRecords((prev) => {
@@ -1353,75 +1301,6 @@ function ObjectiveDetailBody({
             <ObjectiveConversation {...{ timeline, commodoreId, language, onOpenCommodore }} onOpenObjective={handleOpenChat} />
           )}
           </div>
-          <section className="command-board-sheet-sec" data-sheet-section="consultations-decisions">
-            <div className="command-board-sheet-sec-head">
-              <h4 className="command-board-sheet-sec-title">{t("commandBoard.sheet.consultDecisions")}</h4>
-              <div className="command-board-sheet-sec-tools">
-                {openConsultations.length > 0 ? (
-                  <span className="command-board-sheet-badge is-warn">
-                    {ot("objectives.consultations.unanswered")} {openConsultations.length}
-                  </span>
-                ) : null}
-                {decisions.length > 0 ? (
-                  <span className="command-board-sheet-sec-meta">
-                    {ot("objectives.decisions.title")} {decisions.length}
-                  </span>
-                ) : null}
-              </div>
-            </div>
-
-            {orderedConsultations.length > 0 ? (
-              <div className="command-board-sheet-subblock">
-                <div className="command-board-sheet-subhead">{ot("objectives.consultations.title")}</div>
-                <ul className="command-board-sheet-consult-list">
-                  {orderedConsultations.map((consult) => {
-                    const missionNum = consult.missionId ? missionIndexById.get(consult.missionId) ?? 0 : 0;
-                    const unanswered = !consult.reply;
-                    return (
-                      <li key={consult.id} className={`command-board-sheet-consult${unanswered ? " is-open" : ""}`}>
-                        <div className="command-board-sheet-consult-meta">
-                          <span className={`command-board-sheet-badge${unanswered ? " is-warn" : ""}`}>
-                            {unanswered
-                              ? ot("objectives.consultations.unanswered")
-                              : consult.reply?.kind === "no-additional-advice"
-                                ? ot("objectives.consultations.none")
-                                : ot("objectives.consultations.title")}
-                          </span>
-                          {missionNum > 0 ? (
-                            <span className="command-board-sheet-sub">{ot("objectives.decisions.mission", { n: missionNum })}</span>
-                          ) : null}
-                          <span className="command-board-sheet-sub">{formatRecordStamp(consult.at, language)}</span>
-                        </div>
-                        <p className="command-board-sheet-consult-q"><LinkText text={consult.question} /></p>
-                        {consult.reply?.kind === "advice" ? (
-                          <p className="command-board-sheet-consult-a"><LinkText text={consult.reply.text} /></p>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ) : null}
-
-            {decisions.length > 0 ? (
-              <div className="command-board-sheet-subblock">
-                <div className="command-board-sheet-subhead">
-                  {ot("objectives.decisions.title")} {decisions.length}
-                </div>
-                <DecisionList
-                  objective={objective}
-                  t={ot}
-                  language={language}
-                  flash={null}
-                  memberMark={memberMarkOf}
-                />
-              </div>
-            ) : null}
-
-            {consultations.length === 0 && decisions.length === 0 ? (
-              <p className="command-board-sheet-empty">{t("commandBoard.sheet.consultDecisionsEmpty")}</p>
-            ) : null}
-          </section>
         </aside>
         <div className="command-board-sheet-main" ref={wideScrollRef}>
           {/* 사람 차례 요약 띠 + review personHold 제자리 처리 */}
@@ -1870,19 +1749,7 @@ function ObjectiveDetailBody({
           </section>
         </div>
       </div>
-      <footer className="command-board-sheet-footer">
-      {composerError ? <p className="command-board-error" role="alert">{composerError}</p> : null}
-      <form className="command-board-sheet-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-        <input type="text" className="command-board-sheet-input" value={text}
-          placeholder={ct("commodore.panel.composerPlaceholder")} aria-label={ct("commodore.panel.composerPlaceholder")}
-          onChange={(event) => draft.edit(event.target.value.split(CONVERSATION_REFERENCE_MARK).join(""))}
-          onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }}
-          autoComplete="off" />
-        <button type="submit" className="command-board-sheet-send" aria-label={ct("commodore.panel.composerSend")} disabled={sending || !text.trim()}>
-          <SendGlyph />
-        </button>
-      </form>
-      </footer>
+      <CommandBoardConversationDrawer objective={objective} language={language} onDispatch={onDispatch} />
       </div>
     </div>
   );

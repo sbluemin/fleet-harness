@@ -93,7 +93,14 @@
   min-width: 0;
   min-height: 0;
 }
-.command-board-sheet-body { flex: 1; }
+.command-board-sheet-body {
+  position: relative;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.command-board-sheet-footer { grid-area: 2 / 1; min-width: 0; }
 .command-board-sheet-columns {
   flex: 1;
   overflow-y: auto;
@@ -102,8 +109,7 @@
   scrollbar-width: thin;
 }
 .command-board-sheet-summary,
-.command-board-sheet-main,
-.command-board-sheet-context > .command-board-sheet-sec {
+.command-board-sheet-main {
   flex: none;
   padding: 14px 16px;
   overflow-wrap: anywhere;
@@ -112,7 +118,6 @@
 .command-board-sheet-summary { gap: 12px; }
 .command-board-sheet-main { gap: 18px; }
 .command-board-sheet-context .dispatch-flow { max-width: 100%; }
-.command-board-sheet-context > .command-board-sheet-sec { order: 1; }
 .command-board-sheet .objectives-members { padding: 0; border-top: 0; }
 .command-board-sheet .objectives-member {
   min-width: 0;
@@ -126,9 +131,7 @@
 }
 @container objective-detail (min-width: 630px) {
   .command-board-sheet-body {
-    display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
   }
   .command-board-sheet-columns { display: contents; }
   .command-board-sheet-main,
@@ -142,7 +145,7 @@
   .command-board-sheet-main { grid-area: 1 / 1 / 3 / 2; border-right: 1px solid var(--hairline); }
   .command-board-sheet-main > * + * { margin-top: 18px; }
   .command-board-sheet-context { grid-area: 1 / 2; }
-  .command-board-sheet-footer { grid-area: 2 / 2; min-width: 0; }
+  .command-board-sheet-footer { grid-area: 2 / 2; }
 }
 .command-board-sheet-context-head {
   display: flex;
@@ -1293,55 +1296,6 @@
   .command-board-sheet-preview-stage.is-image.is-fixed-ratio {
     height: clamp(150px, 28vh, 220px);
   }
-}
-
-.command-board-sheet-consult-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.command-board-sheet-consult {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-panel);
-  border: 1px solid var(--hairline);
-}
-
-.command-board-sheet-consult.is-open {
-  border-color: color-mix(in oklab, var(--warn) 60%, var(--hairline));
-  border-left: 3px solid var(--warn);
-}
-
-.command-board-sheet-consult-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.command-board-sheet-consult-q {
-  margin: 0;
-  font-size: var(--t-sm);
-  color: var(--text-primary);
-  line-height: 1.48;
-  overflow-wrap: anywhere;
-}
-
-.command-board-sheet-consult-a {
-  margin: 0;
-  padding-top: 6px;
-  border-top: 1px solid var(--hairline);
-  font-size: var(--t-xs);
-  color: var(--text-secondary);
-  line-height: 1.48;
-  overflow-wrap: anywhere;
 }
 
 /* ── 시트 내부에 마운트되는 objectives / handed 공용 카드 정합화(group-chat.css 미적재 콜드 스타트 포함) ── */

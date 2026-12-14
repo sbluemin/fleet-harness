@@ -515,6 +515,11 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     // 2) Card inspector modal (selectedCardId): single Escape closes; stacked modal obeys 2-Escape LIFO; dismissAllLayers closes
     const cardBtn = host.mountNode.querySelector<HTMLElement>(".command-board-card")!;
     act(() => { cardBtn.click(); });
+    const composer = host.mountNode.querySelector<HTMLInputElement>("[data-command-board-sheet] input[aria-controls]")!;
+    act(() => { composer.focus(); });
+    expect(composer.getAttribute("aria-expanded")).toBe("true");
+    pressEscape(composer);
+    expect(composer.getAttribute("aria-expanded")).toBe("false");
     expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
     pressEscape();
     expect(host.mountNode.querySelector("[data-command-board-sheet]")).toBeNull();
