@@ -24,6 +24,14 @@
 		A100000F0000000000000001 /* spec.json in Resources */ = {isa = PBXBuildFile; fileRef = B10000100000000000000001 /* spec.json */; };
 		A10000100000000000000001 /* mongle.msl in Resources */ = {isa = PBXBuildFile; fileRef = B10000110000000000000001 /* mongle.msl */; };
 		A20000010000000000000001 /* FleetNativeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* FleetNativeTests.swift */; };
+		A40000000000000000000001 /* ConnectionStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000001 /* ConnectionStrings.swift */; };
+		A40000000000000000000002 /* ConsoleConnectionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000002 /* ConsoleConnectionModels.swift */; };
+		A40000000000000000000003 /* ConsoleManagerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000003 /* ConsoleManagerViews.swift */; };
+		A40000000000000000000004 /* ConsoleSessionHandle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000004 /* ConsoleSessionHandle.swift */; };
+		A40000000000000000000005 /* ConsoleTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000005 /* ConsoleTransport.swift */; };
+		A40000000000000000000006 /* KeychainConsoleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000006 /* KeychainConsoleStore.swift */; };
+		A40000000000000000000007 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000007 /* QRScannerView.swift */; };
+		A40000000000000000000008 /* ConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000008 /* ConnectionTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -57,6 +65,14 @@
 		B20000010000000000000001 /* FleetNativeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetNativeTests.swift; sourceTree = "<group>"; };
 		B30000010000000000000001 /* FleetNative.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FleetNative.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B30000020000000000000001 /* FleetNativeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FleetNativeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B40000000000000000000001 /* ConnectionStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionStrings.swift; sourceTree = "<group>"; };
+		B40000000000000000000002 /* ConsoleConnectionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleConnectionModels.swift; sourceTree = "<group>"; };
+		B40000000000000000000003 /* ConsoleManagerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleManagerViews.swift; sourceTree = "<group>"; };
+		B40000000000000000000004 /* ConsoleSessionHandle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleSessionHandle.swift; sourceTree = "<group>"; };
+		B40000000000000000000005 /* ConsoleTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleTransport.swift; sourceTree = "<group>"; };
+		B40000000000000000000006 /* KeychainConsoleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainConsoleStore.swift; sourceTree = "<group>"; };
+		B40000000000000000000007 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
+		B40000000000000000000008 /* ConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -91,6 +107,7 @@
 			children = (
 				B10000010000000000000001 /* FleetNativeApp.swift */,
 				B100000C0000000000000001 /* Info.plist */,
+				G40000000000000000000001 /* Connections */,
 				G10000030000000000000001 /* Models */,
 				G10000040000000000000001 /* Protocol */,
 				G10000090000000000000001 /* Rendering */,
@@ -142,6 +159,7 @@
 		G10000070000000000000001 /* FleetNativeTests */ = {
 			isa = PBXGroup;
 			children = (
+				B40000000000000000000008 /* ConnectionTests.swift */,
 				B20000010000000000000001 /* FleetNativeTests.swift */,
 			);
 			path = FleetNativeTests;
@@ -181,6 +199,20 @@
 				B10000110000000000000001 /* mongle.msl */,
 			);
 			path = Mongle;
+			sourceTree = "<group>";
+		};
+		G40000000000000000000001 /* Connections */ = {
+			isa = PBXGroup;
+			children = (
+				B40000000000000000000001 /* ConnectionStrings.swift */,
+				B40000000000000000000002 /* ConsoleConnectionModels.swift */,
+				B40000000000000000000003 /* ConsoleManagerViews.swift */,
+				B40000000000000000000004 /* ConsoleSessionHandle.swift */,
+				B40000000000000000000005 /* ConsoleTransport.swift */,
+				B40000000000000000000006 /* KeychainConsoleStore.swift */,
+				B40000000000000000000007 /* QRScannerView.swift */,
+			);
+			path = Connections;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -276,6 +308,13 @@
 				A10000070000000000000001 /* FleetCookieStore.swift in Sources */,
 				A10000080000000000000001 /* PinnedHTTPClient.swift in Sources */,
 				A10000090000000000000001 /* ConsoleSessionViewModel.swift in Sources */,
+				A40000000000000000000001 /* ConnectionStrings.swift in Sources */,
+				A40000000000000000000002 /* ConsoleConnectionModels.swift in Sources */,
+				A40000000000000000000003 /* ConsoleManagerViews.swift in Sources */,
+				A40000000000000000000004 /* ConsoleSessionHandle.swift in Sources */,
+				A40000000000000000000005 /* ConsoleTransport.swift in Sources */,
+				A40000000000000000000006 /* KeychainConsoleStore.swift in Sources */,
+				A40000000000000000000007 /* QRScannerView.swift in Sources */,
 				A100000A0000000000000001 /* ConnectView.swift in Sources */,
 				A100000B0000000000000001 /* CommodoreListView.swift in Sources */,
 				A100000C0000000000000001 /* MongleSpec.swift in Sources */,
@@ -288,6 +327,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A40000000000000000000008 /* ConnectionTests.swift in Sources */,
 				A20000010000000000000001 /* FleetNativeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

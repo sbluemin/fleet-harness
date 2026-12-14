@@ -15,10 +15,13 @@
 
 ## 연결 경계
 
-1. 기존 앱의 딥링크를 가로채지 않도록 별도 앱 ID를 사용한다. 콘솔에서 발급한 **전체 제어** 일회용 `fleet://join` 링크를 앱의 보안 입력란에 붙여넣고 **연결**을 누른다. 현재 목록 API는 POST이므로 모니터링 권한으로는 거절된다. 세션은 메모리에만 유지한다. 연결 해제는 로컬 세션을 지우며 콘솔의 페어링 등록을 삭제하지는 않는다. 새로 연결할 때는 새 링크가 필요하다. 링크와 그 안의 토큰·지문, 요청 헤더, 쿠키는 로그나 캡처에 남기지 않는다.
+1. 기존 앱과 다른 ID를 쓰고 `fleet://join` 처리기를 등록하지 않는다. 콘솔에서 발급한 일회용 링크를 보안 입력란에 붙여넣거나 QR을 스캔한다. 카메라를 사용할 수 없으면 사진 한 장에서 QR을 읽거나 취소하고 링크로 연결한다. 링크·QR·토큰·지문·요청 헤더·쿠키는 로그나 캡처에 남기지 않는다.
 2. 링크의 HTTPS 원점에만 연결한다. 요청을 보내기 전에 TLS 1.2 이상, 유효 기간, 비 CA 리프, 정확한 DNS/IP SAN, 리프 DER의 SHA-256 지문을 검사한다. 인증서가 바뀌면 새 링크가 필요하다. HTTP 전환, 다른 원점으로 이동, 리디렉션, 신뢰 우회는 허용하지 않는다.
-3. `POST /api/v1/join`의 `token`과 `device`로 인증한다. 세션은 원점과 포트에 묶고 `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`를 검증한다. 기존 앱 저장소에서 키나 세션을 읽지 않는다.
-4. 같은 원점에서 `POST /api/v1/commodore/list`에 `{}`를 보낸다. `commodores`의 `commodoreId`가 식별자이고 `label`이 표시 이름이다. 응답에 함께 오는 다른 종류의 행을 사령관으로 간주하지 않는다. 목록이 비어 있는 상태와 통신 실패를 구별한다. 조회만으로 대화나 에이전트를 시작하지 않는다.
+3. 처음에는 `POST /api/v1/join`에 `token`과 `device`를 보낸다. 세션은 원점과 포트에 묶고 `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`를 검증한다. 일회용 토큰과 세션 쿠키는 저장하지 않는다. 재접속에는 원점·포트·지문에 묶인 페어링 정보만 사용한다. iOS는 기기에 한정된 잠금 해제 시 접근 가능한 Keychain을, Android는 Keystore 키와 백업 제외 영역의 AES-GCM 암호문을 쓴다. 기존 앱의 저장소는 읽지 않는다.
+4. 전체 제어는 `POST /api/v1/commodore/list`의 사령관 행만, 모니터링은 `GET /api/v1/contract`로 세션을 확인한 뒤 `GET /api/v1/console-roster`의 제한된 명부만 표시한다. 콘솔을 바꾸거나 새 링크로 인증하면 이전 요청을 무효화하고 목록과 외형을 비운다. 조회만으로 대화나 에이전트를 시작하지 않는다.
+5. 목록 위의 콘솔 이름을 눌러 전환하거나 관리한다. 닫기는 이 기기에서 자동 재접속을 멈추고, 잊기는 이 기기의 저장 정보까지 지운다. 둘 다 서버의 기기 등록을 삭제하지 않는다. 콘솔에서 세션을 종료했다는 응답을 받으면 수동으로 다시 열어야 하며, 기기 등록 자체가 해제되면 새 링크가 필요하다.
+
+무서명 iOS 시뮬레이터에서 Keychain 권한이 없으면 연결을 거부한다. 제품 앱에는 파일 대체 경로가 없다. 별도 검증 복사본의 저장소 주입 테스트는 실제 Keychain 영속화 검증을 대신하지 않는다.
 
 ## 기능 대조표
 
@@ -26,8 +29,8 @@
 
 | 기존 사용자 동작 | 기준 코드 | iOS | Android | 전환 전 남은 확인 |
 | --- | --- | --- | --- | --- |
-| 연결 링크로 페어링, 오류 후 다시 시도 | `M/App.tsx`, `M/modules/fleet-console-view`, `C/mobile-consoles.tsx` | 링크 연결 | 링크 연결 | QR 스캔·취소, 권한 거절, 만료·재발급, 외부 링크 냉간/웜 시작, 접근 등급별 동작 |
-| 여러 콘솔 저장·전환·이름 변경·닫기·다시 열기·잊기 | `M/web/server-runtime.ts`, `M/TRANSPORT_BLOCKERS.md` | 단일 연결 | 단일 연결 | 안전한 영속화, 기기 해제와 로컬 삭제 구분, 재실행·네트워크 복구, 서버별 상태·쿠키 격리 |
+| 연결 링크로 페어링, 오류 후 다시 시도 | `M/App.tsx`, `M/modules/fleet-console-view`, `C/mobile-consoles.tsx` | 링크·사진 QR·카메라, 권한별 명부 | 링크·사진 QR·카메라, 권한별 명부 | 양 OS 실기 카메라와 권한 변경, 기존 앱에서 외부 링크 처리 이전 시 냉간/웜 시작 |
+| 여러 콘솔 저장·전환·이름 변경·닫기·다시 열기·잊기 | `M/web/server-runtime.ts`, `M/TRANSPORT_BLOCKERS.md` | Keychain·다중 콘솔 관리 | Keystore 암호화·다중 콘솔 관리 | 출시 전 실제 iOS Keychain 저장·재실행·잠금 상태 확인, 기존 앱 데이터 이전 여부 결정 |
 | 홈에서 사령관과 활동 확인 | `C/mobile-home.tsx`, `F/commodore/client/commodore-list.ts` | 목록 조회 | 목록 조회 | 사령관 선택·생성·정렬, 섹션·TF, 최근 대화·목표·대기 표시, 실시간 갱신 |
 | 사령관 대화·프로필·기억·루틴·작전 구역과 TF 대화 | `F/commodore/client/commodore-mobile.tsx`, `commodore-mobile-memory.tsx`, `taskforce/taskforce.tsx`, `C/mobile-folder-sheet.tsx` | 미이식 | 미이식 | 대화 전환과 복귀, 폴더 신뢰 동의, 구성원·작전 구역별 권한과 상태 보존 |
 | 목표·지휘관·대원 조회 및 진행 | `F/objectives/client/mobile.tsx`, `C/mobile-commander-sheet.tsx`, `C/mobile-objective-menu.tsx` | 미이식 | 미이식 | 생성·계획·개시·지시·중지, 미션과 기준, 결정·결과·인계·연장·후속·보관 |

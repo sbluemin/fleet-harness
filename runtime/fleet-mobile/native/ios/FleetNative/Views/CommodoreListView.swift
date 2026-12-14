@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CommodoreListView: View {
   @ObservedObject var viewModel: ConsoleSessionViewModel
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     NavigationStack {
@@ -58,7 +59,11 @@ struct CommodoreListView: View {
         }
 
         Section {
-          if viewModel.commodores.isEmpty {
+          if !viewModel.isConnected || (viewModel.isRefreshing && viewModel.commodores.isEmpty) {
+            ProgressView(ConnectionStrings.current.connecting)
+              .frame(maxWidth: .infinity)
+              .listRowBackground(Color.clear)
+          } else if viewModel.commodores.isEmpty {
             ContentUnavailableView {
               Label("사령관이 없습니다", systemImage: "person.2.slash")
             } description: {
@@ -94,7 +99,23 @@ struct CommodoreListView: View {
       .refreshable {
         await viewModel.refresh()
       }
+      .sheet(isPresented: $viewModel.isConsoleManagerPresented) {
+        ConnectView(viewModel: viewModel, isManagerSheet: true)
+          .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(360), .large])
+          .presentationDragIndicator(.visible)
+      }
       .toolbar {
+        ToolbarItem(placement: .principal) {
+          Button(action: viewModel.openConsoleManager) {
+            HStack(spacing: 5) {
+              Text(viewModel.connectedEndpoint?.label ?? ConnectionStrings.current.consolesTitle)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+              Image(systemName: "chevron.down").font(.caption2)
+            }
+          }
+          .accessibilityIdentifier("consolePicker")
+        }
         ToolbarItem(placement: .topBarLeading) {
           Button("연결 해제", role: .destructive) {
             viewModel.disconnect()
