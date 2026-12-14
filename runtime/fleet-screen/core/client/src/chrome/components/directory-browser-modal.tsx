@@ -6,7 +6,7 @@ import {
   type PopupDismissReason,
 } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { FailureNotice } from "../../../../../features/execution/client/components/failure-notice.js";
 
@@ -44,7 +44,9 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
   // 표시용 문자열을 넣으면 그 번역 자리가 사라진다.
   const [failureCode, setFailureCode] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [editingPath, setEditingPath] = useState(false);
   const [jumpPath, setJumpPath] = useState("");
+  const [courseScrolledLeft, setCourseScrolledLeft] = useState(false);
   const [highlight, setHighlight] = useState(0);
   if (trackedKey !== activeServerKey) {
     setTrackedKey(activeServerKey);
@@ -52,11 +54,14 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
     setLoadingPath(null);
     setFailureCode(null);
     setQuery("");
+    setEditingPath(false);
     setJumpPath("");
     setHighlight(0);
   }
   const cardRef = useRef<HTMLElement | null>(null);
   const filterRef = useRef<HTMLInputElement | null>(null);
+  const jumpInputRef = useRef<HTMLInputElement | null>(null);
+  const courseRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   // 디렉터리 한 레벨을 정찰해 목록으로 받는다. 진입/상위이동/breadcrumb 점프가 모두 이 경로를 탄다.
@@ -70,6 +75,8 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
       const next = await listFolders(path, signal);
       if (activeServerKeyRef.current !== originKey) return;
       setListing(next);
+      setEditingPath(false);
+      setJumpPath("");
     } catch (loadError) {
       if (loadError instanceof DOMException && loadError.name === "AbortError") return;
       if (activeServerKeyRef.current !== originKey) return;
@@ -83,7 +90,11 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
 
   // 모달이 열리는 순간(또는 서버 전환 시) 홈 디렉터리부터 정찰을 시작한다. 닫히면 abort.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setEditingPath(false);
+      setJumpPath("");
+      return;
+    }
     const controller = new AbortController();
     void loadPath(null, controller.signal);
     return () => controller.abort();
@@ -91,10 +102,19 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, activeServerKey]);
 
-  // 진입할 때마다 필터 입력에 포커스를 둬 곧바로 타이핑 검색이 가능하게 한다.
+  // 경로 편집 모드가 아니면 필터 입력에 포커스를 둬 곧바로 타이핑 검색이 가능하게 한다.
   useEffect(() => {
-    if (open) filterRef.current?.focus();
-  }, [open, listing?.path]);
+    if (open && !editingPath) filterRef.current?.focus();
+  }, [open, listing?.path, editingPath]);
+
+  // 경로 직접 입력을 열면 현재 경로를 선택 상태로 채워 붙여넣기·수정 둘 다 바로 하게 한다.
+  useEffect(() => {
+    if (!open || !editingPath) return;
+    const input = jumpInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [open, editingPath]);
 
   const entries = listing?.entries ?? [];
   const filtered = useMemo(() => {
@@ -107,6 +127,18 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
   const activeDrive = listing ? getDrivePrefix(listing.path) : null;
   const roots = listing?.roots ?? [];
   const showRoots = roots.length > 1;
+  const windowsPaths = listing ? detectSeparator(listing) === "\\" : false;
+
+  // 깊은 경로에서 지금 폴더(마지막 마디)가 늘 보이도록 브레드크럼 띠를 오른쪽 끝으로 민다.
+  useLayoutEffect(() => {
+    const strip = courseRef.current;
+    if (!strip) {
+      setCourseScrolledLeft(false);
+      return;
+    }
+    strip.scrollLeft = strip.scrollWidth;
+    setCourseScrolledLeft(strip.scrollLeft > 1);
+  }, [breadcrumb, editingPath]);
 
   // filtered가 줄면 하이라이트가 범위를 벗어날 수 있으니 항상 끝으로 클램프한다.
   const activeIndex = filtered.length === 0 ? -1 : Math.min(highlight, filtered.length - 1);
@@ -119,13 +151,21 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
   }, [activeIndex, listing?.path]);
 
   const handleDismiss = useCallback((reason: PopupDismissReason) => {
-    // 필터가 차 있으면 첫 Esc는 필터만 비우고, 비어 있거나 바깥 클릭·강제 닫기(dismissAllLayers)면 모달을 닫는다.
-    if (reason === "escape" && query !== "") {
-      setQuery("");
-      return;
+    if (reason === "escape") {
+      // 경로 편집 중이면 첫 Esc는 브레드크럼으로 복귀, 필터가 차 있으면 필터만 비우고,
+      // 둘 다 비어 있거나 바깥 클릭·강제 닫기(dismissAllLayers)면 모달을 닫는다.
+      if (editingPath) {
+        setEditingPath(false);
+        setFailureCode(null);
+        return;
+      }
+      if (query !== "") {
+        setQuery("");
+        return;
+      }
     }
     onCancel();
-  }, [onCancel, query]);
+  }, [editingPath, onCancel, query]);
 
   usePopupDismiss({
     open,
@@ -146,6 +186,9 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
 
   if (!open) return null;
 
+  const currentPath = listing?.path ?? null;
+  const targetParts = currentPath ? splitTargetPath(currentPath) : null;
+
   const enterSector = (entry: { readonly path: string; readonly accessible: boolean }) => {
     if (entry.accessible && loadingPath === null) void loadPath(entry.path);
   };
@@ -154,15 +197,30 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
     if (listing?.parentPath != null && loadingPath === null) void loadPath(listing.parentPath);
   };
 
+  const openPathEditor = () => {
+    if (loadingPath !== null) return;
+    setJumpPath(currentPath ?? "");
+    setEditingPath(true);
+  };
+
+  const closePathEditor = () => {
+    setEditingPath(false);
+    setFailureCode(null);
+  };
+
   const jumpToPath = () => {
     const target = jumpPath.trim();
     if (target !== "" && loadingPath === null) void loadPath(target);
   };
 
-  const currentPath = listing?.path ?? null;
   const activeRowId = activeIndex >= 0 ? `${LIST_ID}-${activeIndex}` : undefined;
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "l") {
+      event.preventDefault();
+      openPathEditor();
+      return;
+    }
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
@@ -202,189 +260,234 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
           aria-label={t("chrome.directoryBrowser.dialogAria")}
           onKeyDown={handleKeyDown}
         >
-        <header className="directory-browser-header">
-          <span className="directory-browser-sigil" aria-hidden="true"><TheaterSigil /></span>
-          <div className="directory-browser-heading">
-            <span className="directory-browser-kicker">{t("chrome.directoryBrowser.kicker")}</span>
-            <h2>{t("chrome.directoryBrowser.title")}</h2>
-          </div>
-          <button type="button" className="directory-browser-close" onClick={onCancel} aria-label={t("common.close")}>×</button>
-        </header>
+          <div className="directory-browser-top">
+            <header className="directory-browser-header">
+              <h2>{t("chrome.directoryBrowser.title")}</h2>
+              <button type="button" className="directory-browser-close" onClick={onCancel} aria-label={t("common.close")}>×</button>
+            </header>
 
-        {showRoots ? (
-          <div className="directory-browser-roots" role="group" aria-label={t("chrome.directoryBrowser.drives")}>
-            <span className="directory-browser-kicker">{t("chrome.directoryBrowser.locations")}</span>
-            <div className="directory-browser-root-chips">
-              {roots.map((root) => {
-                const isActive = activeDrive != null && getDrivePrefix(root) === activeDrive;
-                return (
+            <div className="directory-browser-toolbar">
+              <div className="directory-browser-filter">
+                <span className="directory-browser-filter-glyph" aria-hidden="true"><ScanGlyph /></span>
+                <input
+                  ref={filterRef}
+                  type="text"
+                  className="directory-browser-filter-input"
+                  placeholder={t("chrome.directoryBrowser.filterPlaceholder")}
+                  aria-label={t("chrome.directoryBrowser.filterAria")}
+                  aria-controls={LIST_ID}
+                  value={query}
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setHighlight(0);
+                  }}
+                />
+                {query !== "" ? (
                   <button
                     type="button"
-                    key={root}
-                    className={`directory-browser-root-chip ${isActive ? "is-active" : ""}`}
-                    aria-current={isActive ? "location" : undefined}
-                    disabled={loadingPath !== null}
-                    title={root}
+                    className="directory-browser-filter-clear"
+                    aria-label={t("chrome.directoryBrowser.clearFilter")}
                     onClick={() => {
-                      if (loadingPath === null) void loadPath(root);
+                      setQuery("");
+                      filterRef.current?.focus();
                     }}
                     onKeyDown={(event) => event.stopPropagation()}
                   >
-                    {formatRootLabel(root)}
+                    ×
                   </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
-
-        <nav className="directory-browser-course" aria-label={t("chrome.directoryBrowser.path")}>
-          {breadcrumb.map((segment, index) => {
-            const isLast = index === breadcrumb.length - 1;
-            return (
-              <span className="directory-browser-course-seg" key={segment.path}>
-                {index > 0 ? <ChevronGlyph direction="right" className="directory-browser-course-sep" /> : null}
-                <button
-                  type="button"
-                  className={`directory-browser-crumb ${isLast ? "is-current" : ""}`}
-                  aria-current={isLast ? "location" : undefined}
-                  disabled={isLast || loadingPath !== null}
-                  title={segment.path}
-                  onClick={() => void loadPath(segment.path)}
-                >
-                  {segment.label}
-                </button>
-              </span>
-            );
-          })}
-        </nav>
-
-        <div className="directory-browser-toolbar">
-          <div className="directory-browser-filter">
-            <span className="directory-browser-filter-glyph" aria-hidden="true"><ScanGlyph /></span>
-            <input
-              ref={filterRef}
-              type="text"
-              className="directory-browser-filter-input"
-              placeholder={t("chrome.directoryBrowser.filterPlaceholder")}
-              aria-label={t("chrome.directoryBrowser.filterAria")}
-              aria-controls={LIST_ID}
-              value={query}
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setHighlight(0);
-              }}
-            />
-          </div>
-          <button
-            type="button"
-            className="directory-browser-up"
-            disabled={listing?.parentPath == null || loadingPath !== null}
-            title={t("chrome.directoryBrowser.upTitle")}
-            onClick={goUp}
-          >
-            <UpGlyph />
-            <span>{t("chrome.directoryBrowser.up")}</span>
-          </button>
-        </div>
-
-        <div className="directory-browser-jump">
-          <input
-            type="text"
-            className="directory-browser-jump-input"
-            placeholder={t("chrome.directoryBrowser.jumpPlaceholder")}
-            aria-label={t("chrome.directoryBrowser.jumpAria")}
-            value={jumpPath}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(event) => setJumpPath(event.target.value)}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key === "Enter") {
-                event.preventDefault();
-                jumpToPath();
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="directory-browser-jump-button"
-            disabled={jumpPath.trim() === "" || loadingPath !== null}
-            onClick={jumpToPath}
-            onKeyDown={(event) => event.stopPropagation()}
-          >
-            {t("chrome.directoryBrowser.go")}
-          </button>
-        </div>
-
-        {failureCode !== null ? (
-          <FailureNotice {...describeTheaterFolderFailure(failureCode, t)} className="directory-browser-failure" />
-        ) : null}
-
-        <div
-          className="directory-browser-list"
-          id={LIST_ID}
-          role="listbox"
-          aria-label={t("chrome.directoryBrowser.folders")}
-          aria-busy={loadingPath !== null}
-          aria-activedescendant={activeRowId}
-          ref={listRef}
-        >
-          {loadingPath !== null ? (
-            <p className="directory-browser-state is-live"><span className="directory-browser-scan-dot" aria-hidden="true" />{t("chrome.directoryBrowser.loadingFolders")}</p>
-          ) : filtered.length === 0 ? (
-            <p className="directory-browser-state">{query !== "" ? t("chrome.directoryBrowser.noMatch") : t("chrome.directoryBrowser.noFolders")}</p>
-          ) : (
-            filtered.map((entry, index) => (
-              <div
-                key={entry.path}
-                id={`${LIST_ID}-${index}`}
-                data-index={index}
-                role="option"
-                aria-selected={index === activeIndex}
-                aria-disabled={!entry.accessible}
-                className={`directory-browser-sector ${index === activeIndex ? "is-active" : ""} ${entry.accessible ? "" : "is-locked"}`}
-                title={entry.path}
-                onClick={() => {
-                  setHighlight(index);
-                  enterSector(entry);
-                }}
-              >
-                <span className="directory-browser-sector-glyph" aria-hidden="true"><FolderGlyph /></span>
-                <span className="directory-browser-sector-name">{entry.name}</span>
-                {entry.accessible ? (
-                  <ChevronGlyph direction="right" className="directory-browser-sector-advance" />
-                ) : (
-                  <span className="directory-browser-sector-lock"><LockGlyph /> {t("chrome.directoryBrowser.locked")}</span>
-                )}
+                ) : null}
               </div>
-            ))
-          )}
-        </div>
+              <button
+                type="button"
+                className="directory-browser-up"
+                disabled={listing?.parentPath == null || loadingPath !== null}
+                title={t("chrome.directoryBrowser.upTitle")}
+                onClick={goUp}
+              >
+                <UpGlyph />
+                <span>{t("chrome.directoryBrowser.up")}</span>
+              </button>
+            </div>
 
-        {listing?.truncated ? <p className="directory-browser-note">{t("chrome.directoryBrowser.truncated")}</p> : null}
+            <div className="directory-browser-path-bar">
+              {editingPath ? (
+                <div className="directory-browser-jump">
+                  <input
+                    ref={jumpInputRef}
+                    type="text"
+                    className="directory-browser-jump-input"
+                    placeholder={t("chrome.directoryBrowser.jumpPlaceholder", { example: windowsPaths ? "D:\\projects" : "/workspace/project" })}
+                    aria-label={t("chrome.directoryBrowser.jumpAria")}
+                    value={jumpPath}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(event) => setJumpPath(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") return;
+                      event.stopPropagation();
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        jumpToPath();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="directory-browser-jump-button"
+                    disabled={jumpPath.trim() === "" || loadingPath !== null}
+                    onClick={jumpToPath}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  >
+                    {t("chrome.directoryBrowser.go")}
+                  </button>
+                  <button
+                    type="button"
+                    className="directory-browser-jump-cancel"
+                    aria-label={t("common.cancel")}
+                    onClick={closePathEditor}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {showRoots ? (
+                    <div className="directory-browser-roots" role="group" aria-label={t("chrome.directoryBrowser.drives")}>
+                      {roots.map((root) => {
+                        const isActive = activeDrive != null && getDrivePrefix(root) === activeDrive;
+                        return (
+                          <button
+                            type="button"
+                            key={root}
+                            className={`directory-browser-root-tab ${isActive ? "is-active" : ""}`}
+                            aria-current={isActive ? "location" : undefined}
+                            disabled={loadingPath !== null}
+                            title={root}
+                            onClick={() => {
+                              if (loadingPath === null) void loadPath(root);
+                            }}
+                            onKeyDown={(event) => event.stopPropagation()}
+                          >
+                            {formatRootLabel(root)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                  <nav
+                    ref={courseRef}
+                    className={`directory-browser-course ${courseScrolledLeft ? "is-scrolled-left" : ""}`}
+                    aria-label={t("chrome.directoryBrowser.path")}
+                    onScroll={(event) => setCourseScrolledLeft(event.currentTarget.scrollLeft > 1)}
+                  >
+                    {breadcrumb.map((segment, index) => {
+                      const isLast = index === breadcrumb.length - 1;
+                      return (
+                        <span className="directory-browser-course-seg" key={segment.path}>
+                          {index > 0 ? <ChevronGlyph direction="right" className="directory-browser-course-sep" /> : null}
+                          <button
+                            type="button"
+                            className={`directory-browser-crumb ${isLast ? "is-current" : ""}`}
+                            aria-current={isLast ? "location" : undefined}
+                            disabled={isLast || loadingPath !== null}
+                            title={segment.path}
+                            onClick={() => void loadPath(segment.path)}
+                          >
+                            {segment.label}
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </nav>
+                  <button
+                    type="button"
+                    className="directory-browser-path-edit"
+                    disabled={loadingPath !== null}
+                    onClick={openPathEditor}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  >
+                    <PathEditGlyph />
+                    <span>{t("chrome.directoryBrowser.enterPath")}</span>
+                  </button>
+                </>
+              )}
+            </div>
 
-        <p className="directory-browser-note">{t("chrome.directoryBrowser.trustNotice")}</p>
-        <footer className="directory-browser-actions">
-          <div className="directory-browser-target">
-            <span className="directory-browser-target-label">{t("chrome.directoryBrowser.theaterRoot")}</span>
-            <span className="directory-browser-target-path" title={currentPath ?? ""}>{currentPath ?? t("common.loading")}</span>
+            {failureCode !== null ? (
+              <FailureNotice {...describeTheaterFolderFailure(failureCode, t)} className="directory-browser-failure" />
+            ) : null}
           </div>
-          <div className="directory-browser-buttons">
-            <button type="button" className="directory-browser-button" onClick={onCancel}>{t("common.cancel")}</button>
-            <button
-              type="button"
-              className="directory-browser-button is-primary"
-              disabled={currentPath === null || loadingPath !== null}
-              onClick={() => currentPath && onConfirm(currentPath)}
-            >
-              {t("chrome.directoryBrowser.addTheater")}
-            </button>
+
+          <div
+            className="directory-browser-list"
+            id={LIST_ID}
+            role="listbox"
+            aria-label={t("chrome.directoryBrowser.folders")}
+            aria-busy={loadingPath !== null}
+            aria-activedescendant={activeRowId}
+            ref={listRef}
+          >
+            {loadingPath !== null ? (
+              <p className="directory-browser-state is-live"><span className="directory-browser-scan-dot" aria-hidden="true" />{t("chrome.directoryBrowser.loadingFolders")}</p>
+            ) : filtered.length === 0 ? (
+              <p className="directory-browser-state">{query !== "" ? t("chrome.directoryBrowser.noMatch") : t("chrome.directoryBrowser.noFolders")}</p>
+            ) : (
+              filtered.map((entry, index) => (
+                <div
+                  key={entry.path}
+                  id={`${LIST_ID}-${index}`}
+                  data-index={index}
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  aria-disabled={!entry.accessible}
+                  className={`directory-browser-sector ${index === activeIndex ? "is-active" : ""} ${entry.accessible ? "" : "is-locked"}`}
+                  title={entry.path}
+                  onClick={() => {
+                    setHighlight(index);
+                    enterSector(entry);
+                  }}
+                >
+                  <span className="directory-browser-sector-glyph" aria-hidden="true"><FolderGlyph /></span>
+                  <span className="directory-browser-sector-name">{entry.name}</span>
+                  {entry.accessible ? (
+                    <ChevronGlyph direction="right" className="directory-browser-sector-advance" />
+                  ) : (
+                    <span className="directory-browser-sector-lock"><LockGlyph /> {t("chrome.directoryBrowser.locked")}</span>
+                  )}
+                </div>
+              ))
+            )}
+            {listing?.truncated ? <p className="directory-browser-truncated">{t("chrome.directoryBrowser.truncated")}</p> : null}
           </div>
-        </footer>
-      </section>
+
+          <footer className="directory-browser-actions">
+            <div className="directory-browser-target">
+              <span className="directory-browser-target-path" title={currentPath ?? ""}>
+                {targetParts ? (
+                  <>
+                    {targetParts.parent !== "" ? <span className="directory-browser-target-parent">{targetParts.parent}</span> : null}
+                    <span className="directory-browser-target-leaf">{targetParts.leaf}</span>
+                  </>
+                ) : t("common.loading")}
+              </span>
+              <p className="directory-browser-note">{t("chrome.directoryBrowser.trustNotice")}</p>
+            </div>
+            <div className="directory-browser-buttons">
+              <button type="button" className="directory-browser-button" onClick={onCancel}>{t("common.cancel")}</button>
+              <button
+                type="button"
+                className="directory-browser-button is-primary"
+                disabled={currentPath === null || loadingPath !== null}
+                onClick={() => currentPath && onConfirm(currentPath)}
+              >
+                {t("chrome.directoryBrowser.addTheater")}
+              </button>
+            </div>
+          </footer>
+        </section>
       </div>
     </PopupPortal>
   );
@@ -429,15 +532,19 @@ function formatRootLabel(root: string): string {
   return root.replace(/[\\/]+$/, "") || root;
 }
 
-function TheaterSigil() {
-  // Folder picker reticle.
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="6.6" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      <circle cx="10" cy="10" r="2.1" fill="currentColor" />
-      <path d="M10 1.6v3.2M10 15.2v3.2M1.6 10h3.2M15.2 10h3.2" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-    </svg>
-  );
+// 긴 경로에서도 끝 폴더 이름이 잘리지 않도록 상위 접두부와 끝 마디를 나눈다.
+function splitTargetPath(fullPath: string): { readonly parent: string; readonly leaf: string } {
+  const trimmed = fullPath.length > 1 && !/^[A-Za-z]:\\$/.test(fullPath)
+    ? fullPath.replace(/[\\/]+$/, "")
+    : fullPath;
+  const separatorIndex = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (separatorIndex <= 0 || /^[A-Za-z]:\\$/.test(trimmed)) {
+    return { parent: "", leaf: trimmed };
+  }
+  return {
+    parent: trimmed.slice(0, separatorIndex),
+    leaf: trimmed.slice(separatorIndex),
+  };
 }
 
 function FolderGlyph() {
@@ -462,6 +569,14 @@ function UpGlyph() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true">
       <path d="M8 12.5V4M4.5 7.5 8 4l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function PathEditGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3 13h10M11.1 3.6a1.2 1.2 0 0 1 1.7 1.7L6.7 11.4 4.2 12l.6-2.5z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

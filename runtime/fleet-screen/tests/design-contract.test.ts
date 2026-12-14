@@ -120,8 +120,6 @@ const RAW_FONT_SIZE_EXEMPT_SELECTORS = [
   ".effort-track-fill::after",
   ".effort-track-fill::before",
   ".app-toast-close",
-  ".directory-browser-close",
-  ".directory-browser-sector-advance",
   ".alerts-icon-badge",
   // 승인 시안 §2의 검색 입력 글자 15px — 사다리(t-md 13·t-base 14·t-lg 17) 사이에 없는 Grok 원본 값이다.
   "#objective-search-input",
