@@ -4,7 +4,8 @@ struct ConnectionStrings: Sendable {
   let isKorean: Bool
 
   static var current: ConnectionStrings {
-    ConnectionStrings(locale: Locale.preferredLanguages.first ?? Locale.current.identifier)
+    // Use the language actually supported by this app, not a device preference it can't display.
+    ConnectionStrings(locale: Bundle.main.preferredLocalizations.first ?? Bundle.main.developmentLocalization ?? "ko")
   }
 
   init(locale: String) {

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConnectView: View {
   @ObservedObject var viewModel: ConsoleSessionViewModel
+  var isManagerSheet = false
   @FocusState private var isInputFocused: Bool
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -18,6 +19,9 @@ struct ConnectView: View {
     Group {
       if viewModel.consoles.isEmpty {
         emptyPairingView
+      } else if !isManagerSheet && (viewModel.isConnecting || viewModel.isConnected) {
+        // The root can change while the picker is still animating away. Do not stack two pickers.
+        ProgressView(strings.connecting)
       } else {
         consoleManagerNavigationView
       }

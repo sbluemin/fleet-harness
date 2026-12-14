@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -175,7 +176,13 @@ fun ConnectScreen(
 
   Box(modifier = Modifier.fillMaxSize()) {
     Surface(modifier = Modifier.fillMaxSize(), color = canvasBg) {
-      if (state.consoles.isEmpty()) {
+      if (state.isConnecting && state.consoles.isNotEmpty() && !addSheetVisible) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
+          horizontalAlignment = Alignment.CenterHorizontally) {
+          CircularProgressIndicator()
+          Text(strings.connecting, modifier = Modifier.padding(top = 12.dp))
+        }
+      } else if (state.consoles.isEmpty()) {
         EmptyConnectCardView(
           state = state,
           strings = strings,
@@ -501,13 +508,34 @@ private fun ConsoleRowCard(
     shape = RoundedCornerShape(16.dp),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .clickable(enabled = enabled, onClick = onClick)
-        .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val rowModifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)
+      .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp)
+    if (LocalDensity.current.fontScale >= 1.3f) {
+      Column(rowModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          if (active) {
+            Icon(Icons.Outlined.Check, contentDescription = null)
+            Text(if (strings.isKorean) "현재 콘솔" else "Current console", style = MaterialTheme.typography.labelMedium)
+          }
+          Spacer(Modifier.weight(1f))
+          if (isConnecting) {
+            CircularProgressIndicator(Modifier.size(20.dp))
+          } else {
+            IconButton(onClick = onMoreClick, enabled = enabled) {
+              Icon(Icons.Outlined.MoreVert, contentDescription = "${entry.label}: ${strings.moreActions}")
+            }
+          }
+        }
+        Text(entry.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        Text(if (isConnecting) strings.connecting else statusText, style = MaterialTheme.typography.bodyMedium)
+        if (entry.state == ConsoleState.READY && entry.accessGrade != null) {
+          Text(if (entry.isReadOnly) strings.readOnly else if (strings.isKorean) "전체 제어" else "Full control",
+            style = MaterialTheme.typography.bodyMedium)
+        }
+      }
+      return@Surface
+    }
+    Row(modifier = rowModifier, verticalAlignment = Alignment.CenterVertically) {
       Box(
         modifier = Modifier.size(40.dp).clip(CircleShape).background(tone.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center,

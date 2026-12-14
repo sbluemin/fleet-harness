@@ -234,7 +234,8 @@ data class ConnectionsStrings(
       photoUnreadable = "Could not read that photo. Please try another image.",
     )
 
-    fun forLocale(locale: Locale = Locale.getDefault()): ConnectionsStrings =
+    // The native shell currently ships in Korean. A device locale isn't an app language override.
+    fun forLocale(locale: Locale = Locale.KOREAN): ConnectionsStrings =
       if (locale.language.equals("ko", ignoreCase = true)) KO else EN
   }
 }

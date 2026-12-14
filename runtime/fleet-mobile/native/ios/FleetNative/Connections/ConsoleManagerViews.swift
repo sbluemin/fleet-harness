@@ -33,8 +33,46 @@ struct ConsoleRowView: View {
   let strings: ConnectionStrings
   let onPrimaryTap: () -> Void
   let onManageTap: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
+    Group {
+      if typeSize.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack {
+            ConsoleMonogramBadge(monogram: console.monogram, toneIndex: console.toneIndex)
+            if isActive {
+              Label(strings.currentBadge, systemImage: "checkmark.circle.fill")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+            }
+            Spacer(minLength: 0)
+            manageButton
+          }
+          Button(action: onPrimaryTap) {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(console.label).font(.body.weight(.semibold))
+              Text(strings.stateLabel(console.state)).font(.caption).foregroundStyle(.secondary)
+              if let grade = console.accessGrade, console.state == .ready {
+                Text(strings.accessGradeLabel(grade)).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(isBusy)
+          .accessibilityAddTraits(isActive ? .isSelected : [])
+        }
+      } else {
+        compactRow
+      }
+    }
+    .padding(.vertical, 3)
+  }
+
+  private var compactRow: some View {
     HStack(spacing: 12) {
       Button(action: onPrimaryTap) {
         HStack(spacing: 12) {
@@ -83,18 +121,21 @@ struct ConsoleRowView: View {
       .buttonStyle(.plain)
       .disabled(isBusy)
 
-      Button(action: onManageTap) {
-        Image(systemName: "ellipsis.circle")
-          .font(.title3)
-          .foregroundStyle(.secondary)
-          .frame(width: 32, height: 32)
-      }
-      .buttonStyle(.plain)
-      .disabled(isBusy)
-      .accessibilityLabel(strings.moreActions)
-      .accessibilityIdentifier("manageConsole_\(console.id)")
+      manageButton
     }
-    .padding(.vertical, 3)
+  }
+
+  private var manageButton: some View {
+    Button(action: onManageTap) {
+      Image(systemName: "ellipsis.circle")
+        .font(.title3)
+        .foregroundStyle(.secondary)
+        .frame(minWidth: 44, minHeight: 44)
+    }
+    .buttonStyle(.plain)
+    .disabled(isBusy)
+    .accessibilityLabel(strings.moreActions)
+    .accessibilityIdentifier("manageConsole_\(console.id)")
   }
 
   private var stateColor: Color {

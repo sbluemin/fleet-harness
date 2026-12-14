@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CommodoreListView: View {
   @ObservedObject var viewModel: ConsoleSessionViewModel
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     NavigationStack {
@@ -58,7 +59,11 @@ struct CommodoreListView: View {
         }
 
         Section {
-          if viewModel.commodores.isEmpty {
+          if !viewModel.isConnected || (viewModel.isRefreshing && viewModel.commodores.isEmpty) {
+            ProgressView(ConnectionStrings.current.connecting)
+              .frame(maxWidth: .infinity)
+              .listRowBackground(Color.clear)
+          } else if viewModel.commodores.isEmpty {
             ContentUnavailableView {
               Label("사령관이 없습니다", systemImage: "person.2.slash")
             } description: {
@@ -95,8 +100,8 @@ struct CommodoreListView: View {
         await viewModel.refresh()
       }
       .sheet(isPresented: $viewModel.isConsoleManagerPresented) {
-        ConnectView(viewModel: viewModel)
-          .presentationDetents([.height(360), .large])
+        ConnectView(viewModel: viewModel, isManagerSheet: true)
+          .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(360), .large])
           .presentationDragIndicator(.visible)
       }
       .toolbar {
