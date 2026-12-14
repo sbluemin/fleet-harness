@@ -1009,7 +1009,7 @@
 .command-board-sheet-file-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   padding: 6px 8px;
   min-width: 0;
   border-radius: var(--radius-xs);
@@ -1044,14 +1044,35 @@
   cursor: default;
 }
 
-.command-board-sheet-file-thumb {
+.command-board-sheet-file-thumb-btn {
+  display: grid;
+  place-items: center;
   width: 56px;
   height: 40px;
+  padding: 0;
+  overflow: hidden;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--hairline);
-  object-fit: cover;
+  border: 1px solid var(--surface-rim);
   flex: none;
+  box-sizing: border-box;
   background: var(--control-rest);
+  cursor: zoom-in;
+  transition: border-color var(--duration-fast);
+}
+
+/* [doctrine] 브리핑 이미지 썸네일(.objectives-att-open)과 같은 확대 클릭 문법을 재사용한다 —
+   불투명 썸네일이 면을 채워 중립 배경 워시(--wash-*)가 가려지므로 hover·focus-visible은 --brass 테두리로 표시하고 forced-colors는 시스템 외곽선을 복원한다. */
+.command-board-sheet-file-thumb-btn:hover,
+.command-board-sheet-file-thumb-btn:focus-visible {
+  border-color: var(--brass);
+  outline: none;
+}
+
+.command-board-sheet-file-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .command-board-sheet-file-ext {
@@ -1215,6 +1236,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .command-board-sheet-file-thumb-btn,
   .command-board-sheet-preview-stage.is-image {
     transition: none;
   }
@@ -1245,7 +1267,7 @@
 
 @container evidence-list (max-width: 390px) {
   .command-board-sheet-file-head {
-    gap: 6px;
+    gap: 8px;
     padding: 6px;
   }
 
@@ -1253,7 +1275,7 @@
     gap: 8px;
   }
 
-  .command-board-sheet-file-thumb,
+  .command-board-sheet-file-thumb-btn,
   .command-board-sheet-file-ext {
     width: 44px;
     height: 32px;
@@ -1450,6 +1472,7 @@
   .command-board-sheet-btn:focus-visible,
   .command-board-sheet-records-toggle:focus-visible,
   .command-board-sheet-file-main:focus-visible,
+  .command-board-sheet-file-thumb-btn:focus-visible,
   .command-board-sheet-preview-stage.is-image:focus-visible,
   .command-board-sheet [data-sheet-decision]:focus-visible {
     outline: 2px solid Highlight;
