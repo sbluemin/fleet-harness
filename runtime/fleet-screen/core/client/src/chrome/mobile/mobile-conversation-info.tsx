@@ -19,6 +19,7 @@ import { ConversationAvatar, conversationStateWord, useMobileConversationOf } fr
 import { MobileIcon } from "./mobile-icons.js";
 import { isMobileReducedMotion } from "./mobile-motion.js";
 import { objectiveRecordHarnessLabel } from "./mobile-objective-label.js";
+import { closeMobileConversationInfo } from "./mobile-objective-url.js";
 import { mobileObjectiveMenuItems } from "./mobile-objective-menu.js";
 import { conversationTabId, pushMobileSheet, setMobileDestination, useMobileDestination, useMobileObjectiveMenu } from "./mobile-store.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
@@ -158,7 +159,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     leading: "back",
     round: true,
     surface: "glass",
-    onBack: () => setMobileDestination({ kind: "home" }),
+    onBack: closeMobileConversationInfo,
     menu: {
       label: t("mobile.bar.objectiveRecordMenu"),
       caption: objectiveRecord.title,

@@ -38,7 +38,7 @@ import {
   updateDrawerEdgeDrag,
 } from "./mobile-motion.js";
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
-import { closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
+import { closeMobileConversationInfo, closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
 import { installMobileHistory } from "./mobile-history.js";
 import { consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, syncMobileDestinationUrl } from "./mobile-store.js";
 import { ledgerObjectiveId, openLedger } from "../../../../../features/execution/client/agent/chat/group/index.js";
@@ -162,8 +162,11 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     }
     const currentDest = getMobileDestination();
     if (path !== "/objectives" || currentDest.kind !== "home") {
-      const returnTo = currentDest.kind === "plugin" && currentDest.entryId === "objectives" ? consumeMobileReturnDestination() : null;
-      setMobileDestination(returnTo ?? { kind: "home" });
+      if (currentDest.kind === "info") closeMobileConversationInfo();
+      else {
+        const returnTo = currentDest.kind === "plugin" && currentDest.entryId === "objectives" ? consumeMobileReturnDestination() : null;
+        setMobileDestination(returnTo ?? { kind: "home" });
+      }
       if (path !== "/objectives") navigate("/objectives", { replace: true });
       return true;
     }
