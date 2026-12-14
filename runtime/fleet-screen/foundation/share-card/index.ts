@@ -1,14 +1,11 @@
 export {
-  computeFloatingShareCardOffsets,
-  EMPTY_SHARE_CARD_PARENT_METRICS,
   FloatingShareCard,
-  resolveOpenSpaceResizeCorner,
+  ShareStackHost,
+  useHasShareStack,
   type FloatingShareCardProps,
   type ShareCardAction,
-  type ShareCardDimensions,
-  type ShareCardOffset,
-  type ShareCardParentMetrics,
-  type ShareCardResizeCorner,
   type ShareCardStatus,
   type ShareCardStatusTone,
+  type ShareStackHostProps,
+  type ShareStackLanguage,
 } from "./floating-share-card.js";

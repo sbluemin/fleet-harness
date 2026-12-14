@@ -1,10 +1,4 @@
-/* 컴퓨터 유스 화면공유 카드 — 부유 틀·크기 조절·최대화·상태 칩은 foundation/share-card(SSOT)가 맡고, 여기서는 위치 변수·콘텐츠·사이드바 공통 배지만 유지한다. */
-.computer-screen-share {
-  --computer-share-right: .75rem;
-  --computer-share-bottom: .75rem;
-  --share-card-right: var(--computer-share-right);
-  --share-card-bottom: var(--computer-share-bottom);
-}
+/* 컴퓨터 유스 화면공유 카드 — 통합 스택·캡슐·확대 보기는 foundation/share-card(SSOT)가 맡고, 여기서는 콘텐츠·사이드바 공통 배지만 유지한다. */
 
 /* OS 공유 표시처럼 조작 허용만 알리는 공통 배지. 캡션 면·정체성·활동 색상은 바꾸지 않는다. */
 .agent-control-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 20px; margin-inline-end: 0; border-radius: var(--radius-pill); background: var(--agent-control-badge); color: var(--agent-control-badge-ink); }

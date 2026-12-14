@@ -1,4 +1,5 @@
 import { COMMODORE_SURFACE_ID, CommodoreComputerScreenShare } from "./commodore-conversation.js";
+import { ShareStackHost } from "../../../foundation/share-card/index.js";
 import { useMobileContextRailScope } from "../../workspace/client/conversation/context-rail/mobile.js";
 import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
@@ -630,7 +631,11 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
           onOpenUIDraft={draftOpenUI}
         />
       ) : composer}
-      {!peerLedger && commodoreId ? <CommodoreComputerScreenShare commodoreId={commodoreId} language={language} /> : null}
+      {!peerLedger && commodoreId ? (
+        <ShareStackHost language={language}>
+          <CommodoreComputerScreenShare commodoreId={commodoreId} language={language} />
+        </ShareStackHost>
+      ) : null}
     </div>
   );
 }

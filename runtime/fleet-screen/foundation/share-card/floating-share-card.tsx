@@ -1,39 +1,27 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 import "./floating-share-card.css";
 
-export type ShareCardDimensions = {
-  readonly width: number;
-  readonly height: number;
-};
-
-export type ShareCardOffset = {
-  readonly x: number;
-  readonly y: number;
-};
-
-export type ShareCardParentMetrics = {
-  readonly width: number;
-  readonly height: number;
-  readonly inset: number;
-  readonly baseBottom: number;
-  readonly baseRight: number;
-};
-
-export const EMPTY_SHARE_CARD_PARENT_METRICS: ShareCardParentMetrics = {
-  width: 0,
-  height: 0,
-  inset: 0,
-  baseBottom: 12,
-  baseRight: 12,
-};
-
-export type ShareCardResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export type ShareStackLanguage = "en" | "ko";
 
 export type ShareCardStatusTone = "neutral" | "active" | "warn" | "danger";
 
 /**
- * 공용 공유화면 카드가 노출하는 확장 상태 칩 인터페이스.
- * 브라우저·컴퓨터 유스 등 각 기능이 꼭 필요한 상태만 채워 넣고, 공용 카드가 일관된 은은한 모양으로 그린다.
+ * 공용 공유화면 스택 캡슐·라이트박스가 소비하는 확장 상태 인터페이스.
+ * 브라우저·컴퓨터 유스 등 각 기능이 꼭 필요한 상태만 채워 넣고, 스택 호스트가 일관된 한 줄 캡슐로 그린다.
  */
 export interface ShareCardStatus {
   readonly label: string;
@@ -58,21 +46,21 @@ export interface ShareCardAction {
 }
 
 export interface FloatingShareCardProps {
+  /** 스택 내에서 카드를 식별하는 안정 ID. 생략 시 React useId()를 사용한다. */
+  readonly cardId?: string | undefined;
   readonly cardRef?: ((node: HTMLElement | null) => void) | undefined;
   readonly className?: string | undefined;
   readonly stageClassName?: string | undefined;
-  readonly headClassName?: string | undefined;
-  readonly titleClassName?: string | undefined;
-  readonly subtitleClassName?: string | undefined;
   readonly maximizeClassName?: string | undefined;
-  readonly resizeClassName?: string | undefined;
   readonly dataAttributes?: Readonly<Record<string, string | number | undefined>> | undefined;
   readonly ariaLabel: string;
   readonly actor?: ReactNode | undefined;
+  /** 한 줄 캡슐 앞부분 요약 라벨 (예: "브라우저", "컴퓨터 유스", "내 조치 필요"). */
+  readonly caption?: string | null | undefined;
+  /** 한 줄 캡슐 뒷부분 상세 라벨 (예: "페이지 확인 중", 창 제목). */
+  readonly captionDetail?: string | null | undefined;
   readonly title?: string | null | undefined;
   readonly titleTooltip?: string | null | undefined;
-  readonly subtitle?: string | null | undefined;
-  readonly subtitleTooltip?: string | null | undefined;
   readonly actions?: readonly ShareCardAction[] | undefined;
   readonly trailingControl?: ReactNode | undefined;
   readonly showMaximize?: boolean | undefined;
@@ -81,744 +69,875 @@ export interface FloatingShareCardProps {
   readonly onMaximizeChange?: ((maximized: boolean) => void) | undefined;
   readonly hasMedia?: boolean | undefined;
   readonly status?: ShareCardStatus | null | undefined;
+  /** true로 전환될 때 뒤쪽 카드라도 자동으로 앞장(depth=0)으로 승격하고 경고 림을 표시한다. */
+  readonly urgent?: boolean | undefined;
   readonly stageOverlay?: ReactNode | undefined;
+  readonly language?: ShareStackLanguage | undefined;
   readonly children: ReactNode;
-  readonly defaultWidth: number;
-  readonly defaultStageRatio?: number | undefined;
-  readonly minWidth: number;
-  readonly minHeight: number;
-  readonly maxStackCardMinHeight?: number | undefined;
-  readonly aspectRatio?: number | null | undefined;
-  readonly portraitCompact?: boolean | undefined;
-  readonly cardGap?: number | undefined;
-  readonly edgeMargin?: number | undefined;
-  readonly index: number;
-  readonly total: number;
-  readonly offsetX: number;
-  readonly offsetY: number;
-  readonly rightCssVar?: string | undefined;
-  readonly bottomCssVar?: string | undefined;
-  readonly resizable?: boolean | undefined;
-  readonly resizeLabel: string;
-  readonly onReportMetrics?: ((metrics: ShareCardParentMetrics) => void) | undefined;
-  readonly onReportSize?: ((size: ShareCardDimensions) => void) | undefined;
 }
 
-const DEFAULT_EDGE_MARGIN = 12;
-const DEFAULT_CARD_GAP = 10;
-const DEFAULT_STAGE_RATIO = 16 / 10;
-const KEYBOARD_RESIZE_STEP = 16;
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
+export interface ShareStackHostProps {
+  readonly language?: ShareStackLanguage | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
 }
 
-function chromeTopInset(element: Element): number {
-  return Number.parseFloat(getComputedStyle(element).getPropertyValue("--m-chrome-top")) || 0;
+interface RegisteredShareCard {
+  readonly id: string;
+  readonly ariaLabel: string;
+  readonly actor: ReactNode;
+  readonly caption: string | null;
+  readonly captionDetail: string | null;
+  readonly title: string | null;
+  readonly titleTooltip: string | null;
+  readonly actions: readonly ShareCardAction[] | undefined;
+  readonly trailingControl: ReactNode;
+  readonly showMaximize: boolean;
+  readonly maximizeLabel: string;
+  readonly restoreLabel: string;
+  readonly maximizeClassName: string | undefined;
+  readonly onMaximizeChange: ((maximized: boolean) => void) | undefined;
+  readonly hasMedia: boolean;
+  readonly status: ShareCardStatus | null;
+  readonly urgent: boolean;
 }
 
-/**
- * 카드가 놓인 위치에서 가장 넓은 빈 공간 쪽 모서리를 고른다.
- * 기본 우하단 배치(`position === null`)에서는 좌상단(`top-left`)을 반환한다.
- */
-export function resolveOpenSpaceResizeCorner(
-  position: { readonly x: number; readonly y: number } | null,
-  size: ShareCardDimensions,
-  parentWidth: number,
-  parentHeight: number,
-  topInset: number,
-): ShareCardResizeCorner {
-  if (!position || parentWidth <= 0 || parentHeight <= 0) return "top-left";
-  const leftSpace = position.x;
-  const rightSpace = Math.max(0, parentWidth - (position.x + size.width));
-  const topSpace = Math.max(0, position.y - topInset);
-  const bottomSpace = Math.max(0, parentHeight - (position.y + size.height));
-  const horizontal = rightSpace > leftSpace ? "right" : "left";
-  const vertical = bottomSpace > topSpace ? "bottom" : "top";
-  return `${vertical}-${horizontal}` as ShareCardResizeCorner;
+interface ReleaseOffset {
+  readonly x: number;
+  readonly y: number;
+  readonly rot: number;
 }
 
-/**
- * 여러 공유화면 카드가 겹치지 않도록 우·하 기준 초기 오프셋(px)을 계산한다.
- * 오른쪽에서 왼쪽으로 채우고, 넘치면 위 행으로 올린다.
- */
-export function computeFloatingShareCardOffsets(
-  ids: readonly string[],
-  metrics: ShareCardParentMetrics,
-  cardSizes: Readonly<Record<string, ShareCardDimensions>>,
-  options: {
-    readonly defaultWidth: number;
-    readonly defaultHeight: number;
-    readonly gap?: number | undefined;
-    readonly edgeMargin?: number | undefined;
-    readonly reserveRight?: number | undefined;
-    readonly reserveBottom?: number | undefined;
+interface DragSession {
+  readonly id: number;
+  readonly startX: number;
+  readonly startY: number;
+  lastX: number;
+  lastY: number;
+  lastT: number;
+  vx: number;
+  vy: number;
+  dx: number;
+  dy: number;
+  rot: number;
+}
+
+interface ShareStackActionsContextValue {
+  readonly registerCard: (card: RegisteredShareCard) => void;
+  readonly unregisterCard: (id: string) => void;
+  readonly registerCardNode: (id: string, node: HTMLElement | null) => void;
+  readonly promoteCard: (id: string) => void;
+  readonly cycleNext: (releaseOffset?: ReleaseOffset | null) => void;
+  readonly openMaximize: (id: string) => void;
+  readonly startDrag: (cardId: string, event: ReactPointerEvent<HTMLElement>) => void;
+  readonly moveDrag: (cardId: string, event: ReactPointerEvent<HTMLElement>) => void;
+  readonly endDrag: (cardId: string, event: ReactPointerEvent<HTMLElement>) => void;
+}
+
+interface ShareStackStateContextValue {
+  readonly deckNode: HTMLDivElement | null;
+  readonly order: readonly string[];
+  readonly maximizedCardId: string | null;
+}
+
+const ShareStackActionsContext = createContext<ShareStackActionsContextValue | null>(null);
+const ShareStackStateContext = createContext<ShareStackStateContextValue | null>(null);
+
+const THRESHOLD_DIST = 64;
+const FLICK_VELOCITY = 0.5;
+const FLICK_MIN_DIST = 28;
+
+const STACK_COPY = {
+  en: {
+    stackAria: (count: number, frontLabel: string) => `Shared screen stack (${count}, front: ${frontLabel})`,
+    cycleNext: "Switch to next shared screen (→)",
+    dragPull: "Drag further to switch",
+    dragArmed: "Release to switch",
+    lightboxAria: "Expanded shared screen",
+    closeLightbox: "Close (Esc)",
   },
-): readonly ShareCardOffset[] {
-  const gap = options.gap ?? DEFAULT_CARD_GAP;
-  const edgeMargin = options.edgeMargin ?? DEFAULT_EDGE_MARGIN;
-  const reserveRight = options.reserveRight ?? 0;
-  const reserveBottom = options.reserveBottom ?? 0;
-  if (ids.length <= 1) return ids.map(() => ({ x: reserveRight, y: reserveBottom }));
+  ko: {
+    stackAria: (count: number, frontLabel: string) => `공유화면 스택 (${count}장, 현재 앞장: ${frontLabel})`,
+    cycleNext: "다음 공유화면으로 전환 (→)",
+    dragPull: "조금 더 끌어 넘기기",
+    dragArmed: "놓으면 다음 화면으로 전환",
+    lightboxAria: "공유화면 확대 보기",
+    closeLightbox: "닫기 (Esc)",
+  },
+} as const;
 
-  const availableWidth = metrics.width > 0
-    ? Math.max(options.defaultWidth, metrics.width - metrics.baseRight - reserveRight - edgeMargin)
-    : 0;
-
-  const placements: ShareCardOffset[] = [];
-  let cursorX = 0;
-  let rowY = 0;
-  let rowMaxHeight = 0;
-
-  for (let index = 0; index < ids.length; index += 1) {
-    const dim = cardSizes[ids[index]!] ?? { width: options.defaultWidth, height: options.defaultHeight };
-    if (cursorX > 0 && availableWidth > 0 && cursorX + dim.width > availableWidth) {
-      cursorX = 0;
-      rowY += rowMaxHeight + gap;
-      rowMaxHeight = 0;
-    }
-    let y = reserveBottom + rowY;
-    if (rowY > 0 && metrics.height > 0) {
-      const maxY = Math.max(
-        reserveBottom + 28,
-        metrics.height - metrics.baseBottom - metrics.inset - dim.height - edgeMargin,
-      );
-      y = Math.min(y, maxY);
-    }
-    placements.push({ x: reserveRight + cursorX, y });
-    cursorX += dim.width + gap;
-    rowMaxHeight = Math.max(rowMaxHeight, dim.height);
-  }
-  return placements;
+function damp(value: number, limit: number): number {
+  const sign = value < 0 ? -1 : 1;
+  const abs = Math.abs(value);
+  if (abs <= limit) return value;
+  return sign * (limit + (abs - limit) * 0.32);
 }
 
-function ResizeCornerGlyph({ corner }: { readonly corner: ShareCardResizeCorner }) {
-  // 빈 공간 쪽 모서리를 따라 꺾이는 미세한 각진 아크 — 각 모서리에 맞춰 방향만 돌린다.
-  const path = corner === "top-left"
-    ? "M10.5 3.5H5.5a2 2 0 0 0-2 2v5"
-    : corner === "top-right"
-      ? "M5.5 3.5h5a2 2 0 0 1 2 2v5"
-      : corner === "bottom-left"
-        ? "M3.5 5.5v5a2 2 0 0 0 2 2h5"
-        : "M12.5 5.5v5a2 2 0 0 1-2 2h-5";
+function MaximizeGlyph() {
   return (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={path} />
+      <path d="M6 2.5H2.5V6m7.5-3.5h3.5V6M2.5 10v3.5H6m7.5-3.5v3.5H10" />
     </svg>
   );
 }
 
-function MaximizeGlyph({ maximized }: { readonly maximized: boolean }) {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {maximized
-        ? <><path d="M5 5V2h9v9h-3" /><rect x="2" y="5" width="9" height="9" rx="1" /></>
-        : <path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4" />}
-    </svg>
-  );
+function resolveDotToneClass(status: ShareCardStatus | null, urgent: boolean): string {
+  const tone = status?.tone ?? (urgent ? "warn" : "active");
+  if (tone === "danger") return "is-danger";
+  if (tone === "warn") return "is-warn";
+  if (tone === "neutral") return "is-neutral";
+  return "";
 }
 
-function ShareCardStatusPill({ status }: { readonly status: ShareCardStatus }) {
-  const tone = status.tone ?? "neutral";
-  const className = [
-    "fc-share-card-status",
-    status.pulse ? "is-pulsing" : "",
-    status.className ?? "",
-  ].filter(Boolean).join(" ");
-  const labelClassName = [
-    "fc-share-card-status-label",
-    status.labelClassName ?? "",
-  ].filter(Boolean).join(" ");
-  const dataAttrs = status.dataAttributes ?? {};
-  const tooltip = status.title ?? status.label;
-
-  const content = (
-    <>
-      <span className="fc-share-card-status-dot" aria-hidden="true" />
-      <span className={labelClassName}>{status.label}</span>
-    </>
-  );
-
-  if (status.onClick) {
-    return (
-      <button
-        type="button"
-        className={className}
-        data-status-tone={tone}
-        title={tooltip}
-        aria-label={status.ariaLabel ?? status.label}
-        {...dataAttrs}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          status.onClick?.();
-        }}
-      >
-        {content}
-      </button>
-    );
-  }
-
-  return (
-    <span
-      className={className}
-      data-status-tone={tone}
-      title={tooltip}
-      {...dataAttrs}
-    >
-      {content}
-    </span>
-  );
+/** 현재 트리가 상위 `ShareStackHost` 안에 마운트되었는지 반환한다. */
+export function useHasShareStack(): boolean {
+  return useContext(ShareStackActionsContext) !== null;
 }
 
 /**
- * 사령관 채팅·더 월드·모바일에서 플릿 브라우저 미리보기와 컴퓨터 유스 화면공유가 공유하는
- * 단일 부유 카드 컴포넌트(SSOT).
+ * 컴퓨터 유스·브라우저 유스 공유화면을 우측 상단 하나의 프레임레스 스택으로 통합하는 호스트.
  *
- * - 기본 우하단 배치에서는 빈 공간 쪽 모서리(좌상단)에 크기 조절 손잡이를 두고, 카드를 다른 사분면으로 옮기면
- *   손잡이도 가장 넓은 빈 공간 쪽 모서리로 따라간다.
- * - 리사이즈는 포인터·키보드 모두 반대쪽 모서리를 고정한 채 크기를 늘리거나 줄인다.
- * - 하단 중앙 상태 표시는 `status` 인터페이스(`ShareCardStatus`)로 주입받아 브라우저·컴퓨터 유스가 확장한다.
+ * - 평소 앞장(`depth=0`) 1장과 뒤쪽 가장자리(`depth=1, 2`)만 절제되게 노출하고 뒤쪽에만 페더 백드롭 블러를 깐다.
+ * - 호버·포커스 시 공유화면을 1px도 가리지 않는 스택 아래쪽 한 줄 캡슐에 상태·제어·순환·확대를 표시한다.
+ * - 각 feature 카드는 React Portal로 덱에 들어가므로 순서 전환·확대 복귀 시 라이브 `<video>`/`<canvas>`/`<img>`가 끊기지 않는다.
  */
-export function FloatingShareCard({
+export function ShareStackHost({
+  language = "en",
+  className,
+  children,
+}: ShareStackHostProps) {
+  const copy = STACK_COPY[language] ?? STACK_COPY.en;
+  const [deckNode, setDeckNode] = useState<HTMLDivElement | null>(null);
+  const [order, setOrder] = useState<readonly string[]>([]);
+  const [registeredIds, setRegisteredIds] = useState<readonly string[]>([]);
+  const [, setMetaVersion] = useState(0);
+  const [hovered, setHovered] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [maximizedCardId, setMaximizedCardId] = useState<string | null>(null);
+
+  const cardsRef = useRef<Map<string, RegisteredShareCard>>(new Map());
+  const prevUrgentRef = useRef<Map<string, boolean>>(new Map());
+  const cardNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const dragCueRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dragSessionRef = useRef<{ readonly cardId: string; readonly session: DragSession } | null>(null);
+  const orderRef = useRef<readonly string[]>(order);
+  orderRef.current = order;
+  const maximizedRef = useRef<string | null>(maximizedCardId);
+  maximizedRef.current = maximizedCardId;
+  const sendingBackTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = sendingBackTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const registerCard = useCallback((card: RegisteredShareCard) => {
+    const existed = cardsRef.current.has(card.id);
+    const prevUrgent = prevUrgentRef.current.get(card.id) ?? false;
+    cardsRef.current.set(card.id, card);
+    prevUrgentRef.current.set(card.id, card.urgent);
+
+    const shouldPromoteUrgent = card.urgent && (!existed || !prevUrgent);
+    if (!existed) {
+      setRegisteredIds((prev) => (prev.includes(card.id) ? prev : [...prev, card.id]));
+      setOrder((prev) => {
+        if (prev.includes(card.id)) return prev;
+        return shouldPromoteUrgent ? [card.id, ...prev] : [...prev, card.id];
+      });
+    } else if (shouldPromoteUrgent) {
+      setOrder((prev) => {
+        if (prev[0] === card.id || !prev.includes(card.id)) return prev;
+        return [card.id, ...prev.filter((item) => item !== card.id)];
+      });
+    }
+    setMetaVersion((v) => v + 1);
+  }, []);
+
+  const unregisterCard = useCallback((id: string) => {
+    const existed = cardsRef.current.delete(id);
+    prevUrgentRef.current.delete(id);
+    cardNodesRef.current.delete(id);
+    const timer = sendingBackTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      sendingBackTimersRef.current.delete(id);
+    }
+    if (!existed) return;
+    setRegisteredIds((prev) => prev.filter((item) => item !== id));
+    setOrder((prev) => prev.filter((item) => item !== id));
+    setMaximizedCardId((current) => {
+      if (current === id) {
+        return null;
+      }
+      return current;
+    });
+    setMetaVersion((v) => v + 1);
+  }, []);
+
+  const registerCardNode = useCallback((id: string, node: HTMLElement | null) => {
+    if (node) cardNodesRef.current.set(id, node);
+    else cardNodesRef.current.delete(id);
+  }, []);
+
+  const openMaximize = useCallback((id: string) => {
+    const card = cardsRef.current.get(id);
+    if (!card || !card.showMaximize || !card.hasMedia) return;
+    if (maximizedRef.current === id) return;
+    setMaximizedCardId(id);
+    card.onMaximizeChange?.(true);
+  }, []);
+
+  const closeMaximize = useCallback(() => {
+    const currentId = maximizedRef.current;
+    if (!currentId) return;
+    const card = cardsRef.current.get(currentId);
+    setMaximizedCardId(null);
+    card?.onMaximizeChange?.(false);
+  }, []);
+
+  useEffect(() => {
+    if (!maximizedCardId) return undefined;
+    closeBtnRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMaximize();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [maximizedCardId, closeMaximize]);
+
+  const animateSendBack = useCallback((cardId: string, releaseOffset: ReleaseOffset) => {
+    const sentEl = cardNodesRef.current.get(cardId);
+    if (!sentEl) return;
+    const existingTimer = sendingBackTimersRef.current.get(cardId);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+    }
+    sentEl.classList.add("is-sending-back");
+    sentEl.style.transition = "none";
+    sentEl.style.transform = `translate3d(${releaseOffset.x}px, ${releaseOffset.y}px, 0) rotate(${releaseOffset.rot}deg) scale(0.95)`;
+    sentEl.style.opacity = "0.94";
+    void sentEl.offsetWidth;
+    requestAnimationFrame(() => {
+      sentEl.style.transition = "";
+      sentEl.style.transform = "";
+      sentEl.style.opacity = "";
+      const timer = window.setTimeout(() => {
+        sentEl.classList.remove("is-sending-back");
+        sendingBackTimersRef.current.delete(cardId);
+      }, 430);
+      sendingBackTimersRef.current.set(cardId, timer);
+    });
+  }, []);
+
+  const cycleNext = useCallback((releaseOffset?: ReleaseOffset | null) => {
+    const current = orderRef.current;
+    if (current.length <= 1) return;
+    const [first, ...rest] = current;
+    if (!first) return;
+    setOrder([...rest, first]);
+    if (releaseOffset) {
+      animateSendBack(first, releaseOffset);
+    }
+  }, [animateSendBack]);
+
+  const cyclePrev = useCallback(() => {
+    const current = orderRef.current;
+    if (current.length <= 1) return;
+    const last = current[current.length - 1]!;
+    setOrder([last, ...current.slice(0, -1)]);
+  }, []);
+
+  const promoteCard = useCallback((id: string) => {
+    const current = orderRef.current;
+    const idx = current.indexOf(id);
+    if (idx <= 0) return;
+    setOrder([id, ...current.filter((item) => item !== id)]);
+  }, []);
+
+  const startDrag = useCallback((cardId: string, event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || maximizedRef.current !== null) return;
+    if (orderRef.current[0] !== cardId) return;
+    if (event.target instanceof Element && event.target.closest("button, a, input, textarea, select")) return;
+    const frontEl = cardNodesRef.current.get(cardId);
+    if (!frontEl) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      frontEl.setPointerCapture?.(event.pointerId);
+    } catch {
+      // jsdom 등 pointer capture 미지원 환경 무시
+    }
+    dragSessionRef.current = {
+      cardId,
+      session: {
+        id: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        lastT: performance.now(),
+        vx: 0,
+        vy: 0,
+        dx: 0,
+        dy: 0,
+        rot: 0,
+      },
+    };
+    setDragging(true);
+    frontEl.classList.add("is-dragging");
+    const backId = orderRef.current[1];
+    const backEl = backId ? cardNodesRef.current.get(backId) : null;
+    backEl?.classList.add("is-drag-follower");
+  }, []);
+
+  const moveDrag = useCallback((cardId: string, event: ReactPointerEvent<HTMLElement>) => {
+    const active = dragSessionRef.current;
+    if (!active || active.cardId !== cardId || active.session.id !== event.pointerId) return;
+    const frontEl = cardNodesRef.current.get(cardId);
+    if (!frontEl) return;
+
+    const session = active.session;
+    const now = performance.now();
+    const dt = Math.max(1, now - session.lastT);
+    const rawDx = event.clientX - session.startX;
+    const rawDy = event.clientY - session.startY;
+    session.vx = (event.clientX - session.lastX) / dt;
+    session.vy = (event.clientY - session.lastY) / dt;
+    session.lastX = event.clientX;
+    session.lastY = event.clientY;
+    session.lastT = now;
+
+    const rawDist = Math.hypot(rawDx, rawDy);
+    const dx = damp(rawDx, 130);
+    const dy = damp(rawDy, 110);
+    const rot = Math.max(-7.5, Math.min(7.5, dx * 0.036));
+    session.dx = dx;
+    session.dy = dy;
+    session.rot = rot;
+
+    const canCycle = orderRef.current.length > 1;
+    const progress = Math.min(1, rawDist / THRESHOLD_DIST);
+    const scale = canCycle ? 1 - progress * 0.03 : 1 - progress * 0.015;
+    frontEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) rotate(${rot}deg) scale(${scale})`;
+
+    const backId = orderRef.current[1];
+    const backEl = backId ? cardNodesRef.current.get(backId) : null;
+    if (backEl && canCycle) {
+      const bx = -11 * (1 - progress * 0.9);
+      const by = 11 * (1 - progress * 0.9);
+      const bScale = 0.955 + progress * 0.043;
+      const isLight = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "light";
+      const bright = isLight ? 0.95 + progress * 0.05 : 0.84 + progress * 0.16;
+      backEl.style.transform = `translate3d(${bx}px, ${by}px, 0) scale(${bScale})`;
+      backEl.style.filter = `brightness(${bright})`;
+    }
+
+    const dragCue = dragCueRef.current;
+    if (dragCue) {
+      if (canCycle && rawDist > 14) {
+        dragCue.classList.add("is-visible");
+        if (rawDist >= THRESHOLD_DIST) {
+          dragCue.textContent = copy.dragArmed;
+          dragCue.classList.add("is-armed");
+        } else {
+          dragCue.textContent = copy.dragPull;
+          dragCue.classList.remove("is-armed");
+        }
+      } else {
+        dragCue.classList.remove("is-visible", "is-armed");
+      }
+    }
+  }, [copy.dragArmed, copy.dragPull]);
+
+  const endDrag = useCallback((cardId: string, event: ReactPointerEvent<HTMLElement>) => {
+    const active = dragSessionRef.current;
+    if (!active || active.cardId !== cardId || active.session.id !== event.pointerId) return;
+    const ended = active.session;
+    dragSessionRef.current = null;
+    setDragging(false);
+
+    const frontEl = cardNodesRef.current.get(cardId);
+    const backId = orderRef.current[1];
+    const backEl = backId ? cardNodesRef.current.get(backId) : null;
+    frontEl?.classList.remove("is-dragging");
+    backEl?.classList.remove("is-drag-follower");
+    if (dragCueRef.current) {
+      dragCueRef.current.classList.remove("is-visible", "is-armed");
+    }
+    try {
+      frontEl?.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // ignore
+    }
+
+    const anchor = anchorRef.current;
+    if (anchor) {
+      const rect = anchor.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const inside = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+        setHovered(inside);
+      }
+    }
+
+    const dist = Math.hypot(ended.dx, ended.dy);
+    const speed = Math.hypot(ended.vx, ended.vy);
+    const shouldCycle = orderRef.current.length > 1 && (dist >= THRESHOLD_DIST || (dist >= FLICK_MIN_DIST && speed >= FLICK_VELOCITY));
+
+    if (backEl) {
+      backEl.style.transform = "";
+      backEl.style.filter = "";
+    }
+
+    if (shouldCycle) {
+      cycleNext({ x: ended.dx, y: ended.dy, rot: ended.rot });
+    } else if (frontEl) {
+      frontEl.style.transform = "";
+    }
+  }, [cycleNext]);
+
+  const handleAnchorKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (maximizedRef.current !== null) return;
+    const isInnerControl = event.target instanceof Element && event.target !== event.currentTarget && Boolean(event.target.closest("button, a, input"));
+    if (event.key === "ArrowRight" || event.key === "ArrowDown" || (event.key === " " && !isInnerControl)) {
+      event.preventDefault();
+      cycleNext();
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      event.preventDefault();
+      cyclePrev();
+    } else if (event.key === "Enter" && !isInnerControl) {
+      const frontId = orderRef.current[0];
+      if (frontId) {
+        event.preventDefault();
+        openMaximize(frontId);
+      }
+    }
+  }, [cycleNext, cyclePrev, openMaximize]);
+
+  const actionsValue = useMemo<ShareStackActionsContextValue>(() => ({
+    registerCard,
+    unregisterCard,
+    registerCardNode,
+    promoteCard,
+    cycleNext,
+    openMaximize,
+    startDrag,
+    moveDrag,
+    endDrag,
+  }), [
+    registerCard,
+    unregisterCard,
+    registerCardNode,
+    promoteCard,
+    cycleNext,
+    openMaximize,
+    startDrag,
+    moveDrag,
+    endDrag,
+  ]);
+
+  const stateValue = useMemo<ShareStackStateContextValue>(() => ({
+    deckNode,
+    order,
+    maximizedCardId,
+  }), [deckNode, order, maximizedCardId]);
+
+  const total = order.length;
+  const frontId = order[0] ?? null;
+  const frontCard = frontId ? (cardsRef.current.get(frontId) ?? null) : null;
+  const maximizedCard = maximizedCardId ? (cardsRef.current.get(maximizedCardId) ?? null) : null;
+
+  const frontPosition = frontId ? Math.max(1, registeredIds.indexOf(frontId) + 1) : 1;
+  const frontToneClass = frontCard?.status?.tone === "danger"
+    ? "is-danger"
+    : frontCard?.status?.tone === "warn" || frontCard?.urgent
+      ? "is-warn"
+      : "";
+  const frontDotClass = frontCard ? resolveDotToneClass(frontCard.status, frontCard.urgent) : "";
+  const frontPrimaryLabel = frontCard?.actor ?? frontCard?.caption ?? frontCard?.title ?? frontCard?.ariaLabel ?? "";
+  const frontDetailText = frontCard?.status?.label ?? frontCard?.captionDetail ?? (frontCard?.actor ? frontCard.title : null);
+  const frontStatusDataAttrs = frontCard?.status?.dataAttributes ?? {};
+
+  const renderCaptionMainContent = () => {
+    if (!frontCard) return null;
+    const statusClass = frontCard.status?.className ?? "";
+    const statusLabelClass = frontCard.status?.labelClassName ?? "";
+    const detailNode = frontDetailText ? (
+      <>
+        {frontPrimaryLabel ? <span className="fc-share-stack-caption-sep" aria-hidden="true">·</span> : null}
+        <span className={["fc-share-stack-caption-detail", statusLabelClass].filter(Boolean).join(" ")}>
+          {frontDetailText}
+        </span>
+      </>
+    ) : null;
+
+    const inner = (
+      <>
+        <span className={["fc-share-stack-caption-dot", frontDotClass].filter(Boolean).join(" ")} aria-hidden="true" />
+        <span className="fc-share-stack-caption-text">
+          {frontPrimaryLabel}
+          {detailNode}
+        </span>
+      </>
+    );
+
+    if (frontCard.status?.onClick) {
+      return (
+        <button
+          type="button"
+          className={["fc-share-stack-caption-main", statusClass].filter(Boolean).join(" ")}
+          data-status-tone={frontCard.status.tone ?? "neutral"}
+          title={frontCard.status.title ?? frontCard.status.label}
+          aria-label={frontCard.status.ariaLabel ?? frontCard.status.label}
+          {...frontStatusDataAttrs}
+          onClick={(event) => {
+            event.stopPropagation();
+            frontCard.status?.onClick?.();
+          }}
+        >
+          {inner}
+        </button>
+      );
+    }
+
+    return (
+      <span
+        className={["fc-share-stack-caption-main", statusClass].filter(Boolean).join(" ")}
+        data-status-tone={frontCard.status?.tone}
+        title={frontCard.status?.title ?? frontCard.titleTooltip ?? frontCard.title ?? undefined}
+        {...frontStatusDataAttrs}
+      >
+        {inner}
+      </span>
+    );
+  };
+
+  return (
+    <ShareStackActionsContext.Provider value={actionsValue}>
+      <ShareStackStateContext.Provider value={stateValue}>
+        {children}
+      {total > 0 ? (
+        <div
+          className={[
+            "fc-share-stack-overlay",
+            maximizedCard ? "has-maximized" : "",
+            className ?? "",
+          ].filter(Boolean).join(" ")}
+          data-share-stack-count={total}
+        >
+          {maximizedCard ? (
+            <>
+              <div
+                className="fc-share-stack-lightbox-backdrop"
+                data-share-stack-lightbox-backdrop="true"
+                onClick={closeMaximize}
+              />
+              <div
+                className="fc-share-stack-lightbox-bar"
+                role="dialog"
+                aria-modal="true"
+                aria-label={copy.lightboxAria}
+              >
+                <div className="fc-share-stack-lightbox-title">
+                  <span
+                    className={[
+                      "fc-share-stack-caption-dot",
+                      resolveDotToneClass(maximizedCard.status, maximizedCard.urgent),
+                    ].filter(Boolean).join(" ")}
+                    aria-hidden="true"
+                  />
+                  <span className="fc-share-stack-lightbox-title-text">
+                    {maximizedCard.actor ?? maximizedCard.caption ?? maximizedCard.ariaLabel}
+                    {maximizedCard.title ? (
+                      <>
+                        <span className="fc-share-stack-caption-sep" aria-hidden="true"> · </span>
+                        <span className="fc-share-stack-caption-detail">{maximizedCard.title}</span>
+                      </>
+                    ) : null}
+                  </span>
+                </div>
+                <div className="fc-share-stack-lightbox-controls">
+                  {maximizedCard.trailingControl}
+                  {maximizedCard.actions?.map((action) => (
+                    <button
+                      key={action.key}
+                      type="button"
+                      className={["fc-share-stack-icon-btn", action.className ?? ""].filter(Boolean).join(" ")}
+                      aria-label={action.label}
+                      title={action.title ?? action.label}
+                      aria-pressed={action.pressed}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        action.onClick();
+                      }}
+                    >
+                      {action.icon}
+                    </button>
+                  ))}
+                  <button
+                    ref={closeBtnRef}
+                    type="button"
+                    className="fc-share-stack-lightbox-close"
+                    aria-label={maximizedCard.restoreLabel}
+                    onClick={closeMaximize}
+                  >
+                    {copy.closeLightbox}
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : null}
+
+          <div
+            ref={anchorRef}
+            className={[
+              "fc-share-stack-anchor",
+              hovered ? "is-hovered" : "",
+              dragging ? "is-dragging" : "",
+            ].filter(Boolean).join(" ")}
+            data-count={total}
+            data-count-many={total >= 3 ? "true" : undefined}
+            tabIndex={0}
+            role="region"
+            aria-label={copy.stackAria(total, frontCard?.ariaLabel ?? "")}
+            onPointerEnter={() => setHovered(true)}
+            onPointerLeave={() => setHovered(false)}
+            onKeyDown={handleAnchorKeyDown}
+          >
+            <div className="fc-share-stack-aura" aria-hidden="true" />
+            <div ref={setDeckNode} className="fc-share-stack-deck" />
+
+            {frontCard && !maximizedCard ? (
+              <div className="fc-share-stack-caption-zone">
+                <div className={["fc-share-stack-caption", frontToneClass].filter(Boolean).join(" ")}>
+                  {renderCaptionMainContent()}
+                  <span className="fc-share-stack-caption-actions">
+                    {total > 1 ? (
+                      <button
+                        type="button"
+                        className="fc-share-stack-count-btn"
+                        title={copy.cycleNext}
+                        aria-label={copy.cycleNext}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          cycleNext();
+                        }}
+                      >
+                        {frontPosition}/{total}
+                      </button>
+                    ) : null}
+                    {frontCard.trailingControl}
+                    {frontCard.actions?.map((action) => (
+                      <button
+                        key={action.key}
+                        type="button"
+                        className={["fc-share-stack-icon-btn", action.className ?? ""].filter(Boolean).join(" ")}
+                        aria-label={action.label}
+                        title={action.title ?? action.label}
+                        aria-pressed={action.pressed}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          action.onClick();
+                        }}
+                      >
+                        {action.icon}
+                      </button>
+                    ))}
+                    {frontCard.showMaximize && frontCard.hasMedia ? (
+                      <button
+                        type="button"
+                        className={["fc-share-stack-icon-btn", frontCard.maximizeClassName ?? ""].filter(Boolean).join(" ")}
+                        aria-label={frontCard.maximizeLabel}
+                        title={frontCard.maximizeLabel}
+                        aria-pressed={false}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openMaximize(frontCard.id);
+                        }}
+                      >
+                        <MaximizeGlyph />
+                      </button>
+                    ) : null}
+                  </span>
+                </div>
+              </div>
+            ) : null}
+
+            <div ref={dragCueRef} className="fc-share-stack-drag-cue" aria-hidden="true">
+              {copy.dragPull}
+            </div>
+          </div>
+        </div>
+      ) : null}
+      </ShareStackStateContext.Provider>
+    </ShareStackActionsContext.Provider>
+  );
+}
+
+function FloatingShareCardInner({
+  cardId,
   cardRef,
   className,
   stageClassName,
-  headClassName,
-  titleClassName,
-  subtitleClassName,
   maximizeClassName,
-  resizeClassName,
   dataAttributes,
   ariaLabel,
-  actor,
-  title,
-  titleTooltip,
-  subtitle,
-  subtitleTooltip,
+  actor = null,
+  caption = null,
+  captionDetail = null,
+  title = null,
+  titleTooltip = null,
   actions,
-  trailingControl,
+  trailingControl = null,
   showMaximize = true,
   maximizeLabel,
   restoreLabel,
   onMaximizeChange,
   hasMedia = true,
   status = null,
+  urgent = false,
   stageOverlay,
   children,
-  defaultWidth,
-  defaultStageRatio = DEFAULT_STAGE_RATIO,
-  minWidth,
-  minHeight,
-  maxStackCardMinHeight,
-  aspectRatio = null,
-  portraitCompact = false,
-  cardGap = DEFAULT_CARD_GAP,
-  edgeMargin = DEFAULT_EDGE_MARGIN,
-  index,
-  total,
-  offsetX,
-  offsetY,
-  rightCssVar = "--share-card-right",
-  bottomCssVar = "--share-card-bottom",
-  resizable = true,
-  resizeLabel,
-  onReportMetrics,
-  onReportSize,
 }: FloatingShareCardProps) {
-  const internalRef = useRef<HTMLElement | null>(null);
-  const headRef = useRef<HTMLDivElement | null>(null);
+  const stackActions = useContext(ShareStackActionsContext)!;
+  const stackState = useContext(ShareStackStateContext)!;
+  const generatedId = useId();
+  const id = cardId ?? generatedId;
+
   const setCombinedRef = useCallback((node: HTMLElement | null) => {
-    internalRef.current = node;
+    stackActions.registerCardNode(id, node);
     cardRef?.(node);
-  }, [cardRef]);
+  }, [stackActions, id, cardRef]);
 
-  const initialStageHeight = Math.round(defaultWidth / defaultStageRatio);
-  const [size, setSize] = useState<ShareCardDimensions>({ width: defaultWidth, height: initialStageHeight });
-  const sizeRef = useRef(size);
-  sizeRef.current = size;
-  const preferredSize = useRef<ShareCardDimensions | null>(null);
-  const [position, setPosition] = useState<{ readonly x: number; readonly y: number } | null>(null);
-  const positionRef = useRef(position);
-  positionRef.current = position;
-  const lastBaseBottomRef = useRef(edgeMargin);
-  const lastBaseRightRef = useRef(edgeMargin);
-  const [parentSize, setParentSize] = useState<{ readonly width: number; readonly height: number; readonly inset: number }>({
-    width: 0,
-    height: 0,
-    inset: 0,
-  });
-  const [dragging, setDragging] = useState(false);
-  const [maximized, setMaximized] = useState(false);
-  const [activeResizeCorner, setActiveResizeCorner] = useState<ShareCardResizeCorner | null>(null);
-  const activeResizeCornerRef = useRef<ShareCardResizeCorner | null>(null);
-  const setLockedResizeCorner = useCallback((corner: ShareCardResizeCorner | null) => {
-    activeResizeCornerRef.current = corner;
-    setActiveResizeCorner(corner);
-  }, []);
-
-  const drag = useRef<{
-    readonly id: number;
-    readonly x: number;
-    readonly y: number;
-    readonly left: number;
-    readonly top: number;
-    readonly anchorRight: number;
-    readonly anchorBottom: number;
-    readonly scaleX: number;
-    readonly scaleY: number;
-    readonly resizing: boolean;
-    readonly corner: ShareCardResizeCorner;
-    readonly width: number;
-    readonly height: number;
-  } | null>(null);
-
-  const effectiveMaximized = maximized && hasMedia;
-  const hasActor = actor !== undefined && actor !== null && actor !== false;
-  const hasTitle = typeof title === "string" && title.length > 0;
-  const hasSubtitle = typeof subtitle === "string" && subtitle.length > 0;
-  const hasExtraActions = Boolean(actions && actions.length > 0);
-  const hasTrailingControl = trailingControl !== undefined && trailingControl !== null && trailingControl !== false;
-  const hasHeader = hasActor || hasTitle || hasSubtitle || hasExtraActions || hasTrailingControl;
-  const canResize = resizable && hasMedia && !effectiveMaximized;
-
-  const computedCorner = resolveOpenSpaceResizeCorner(
-    position,
-    size,
-    parentSize.width,
-    parentSize.height,
-    parentSize.inset,
-  );
-  const resizeCorner: ShareCardResizeCorner = activeResizeCorner ?? computedCorner;
-
-  useEffect(() => {
-    const element = internalRef.current;
-    const parent = element?.parentElement;
-    if (!element || !parent) return undefined;
-
-    const resize = () => {
-      const ratio = aspectRatio && aspectRatio > 0 ? aspectRatio : defaultStageRatio;
-      const headHeight = hasHeader ? (headRef.current?.offsetHeight || 0) : 0;
-      const preferred = preferredSize.current;
-      const inset = chromeTopInset(element);
-
-      if (index === 0 && positionRef.current === null) {
-        const computed = getComputedStyle(element);
-        const rawBottom = Number.parseFloat(computed.bottom);
-        const rawRight = Number.parseFloat(computed.right);
-        if (Number.isFinite(rawBottom) && rawBottom - offsetY > 0) lastBaseBottomRef.current = rawBottom - offsetY;
-        if (Number.isFinite(rawRight) && rawRight - offsetX > 0) lastBaseRightRef.current = rawRight - offsetX;
-      }
-      const baseBottom = lastBaseBottomRef.current;
-      const baseRight = lastBaseRightRef.current;
-
-      setParentSize((prev) => (
-        prev.width === parent.clientWidth && prev.height === parent.clientHeight && prev.inset === inset
-          ? prev
-          : { width: parent.clientWidth, height: parent.clientHeight, inset }
-      ));
-
-      if (index === 0 && onReportMetrics) {
-        onReportMetrics({
-          width: parent.clientWidth,
-          height: parent.clientHeight,
-          inset,
-          baseBottom,
-          baseRight,
-        });
-      }
-
-      const hasParentWidth = parent.clientWidth > 0;
-      const hasParentHeight = parent.clientHeight > 0;
-      const availableWidth = hasParentWidth ? Math.max(minWidth, parent.clientWidth - edgeMargin * 2) : defaultWidth;
-      const availableHeight = hasParentHeight ? Math.max(minHeight, parent.clientHeight - edgeMargin * 2 - inset) : Number.POSITIVE_INFINITY;
-
-      let autoWidth = defaultWidth;
-      let autoStageHeight = defaultWidth / ratio;
-      if (portraitCompact && ratio < 1) {
-        const targetStageHeight = clamp(Math.round(defaultWidth / Math.max(0.75, ratio)), 176, 260);
-        autoStageHeight = targetStageHeight;
-        autoWidth = clamp(Math.round(targetStageHeight * ratio), 204, defaultWidth);
-      } else if (!portraitCompact && ratio < 1) {
-        autoWidth = Math.min(defaultWidth, defaultWidth * ratio);
-        autoStageHeight = autoWidth / ratio;
-      }
-
-      let width = preferred
-        ? clamp(preferred.width, minWidth, hasParentWidth ? availableWidth : preferred.width)
-        : clamp(autoWidth, minWidth, availableWidth);
-      let height = preferred
-        ? clamp(preferred.height, minHeight, availableHeight)
-        : clamp(headHeight + autoStageHeight, Math.min(minHeight, headHeight + autoStageHeight), availableHeight);
-
-      // 좁은 화면(모바일 등)에서 여러 장이 세로로 쌓일 때 서로 가리지 않게 높이를 맞춘다.
-      const singleColumn = hasParentWidth && parent.clientWidth - edgeMargin * 2 < defaultWidth * 2 + cardGap;
-      if (total > 1 && singleColumn && !preferred && hasParentHeight) {
-        const availableStackHeight = parent.clientHeight - baseBottom - inset - cardGap * (total - 1) - edgeMargin;
-        const floorHeight = maxStackCardMinHeight ?? minHeight;
-        const maxPerCardHeight = Math.max(floorHeight, Math.floor(availableStackHeight / total));
-        if (height > maxPerCardHeight) {
-          height = maxPerCardHeight;
-          const stageH = Math.max(56, height - headHeight);
-          width = clamp(Math.round(stageH * ratio), minWidth, availableWidth);
-        }
-      }
-
-      const nextSize: ShareCardDimensions = hasHeader
-        ? { width: Math.round(width), height: Math.round(height) }
-        : { width: Math.round(width), height };
-      setSize((previous) => (
-        Math.abs(previous.width - nextSize.width) < 0.001 && Math.abs(previous.height - nextSize.height) < 0.001
-          ? previous
-          : nextSize
-      ));
-
-      if (total > 1 && onReportSize) {
-        const measuredHeight = hasMedia ? Math.round(nextSize.height) : (element.offsetHeight || Math.round(initialStageHeight));
-        onReportSize({ width: Math.round(nextSize.width), height: measuredHeight });
-      }
-
-      if (hasParentWidth && hasParentHeight) {
-        setPosition((previous) => previous ? {
-          x: Math.max(0, Math.min(previous.x, parent.clientWidth - nextSize.width)),
-          y: Math.max(inset, Math.min(previous.y, parent.clientHeight - nextSize.height)),
-        } : null);
-      }
-    };
-
-    resize();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(resize);
-    observer.observe(parent);
-    if (headRef.current) observer.observe(headRef.current);
-    return () => observer.disconnect();
+  useLayoutEffect(() => {
+    stackActions.registerCard({
+      id,
+      ariaLabel,
+      actor,
+      caption,
+      captionDetail,
+      title,
+      titleTooltip,
+      actions,
+      trailingControl,
+      showMaximize,
+      maximizeLabel,
+      restoreLabel,
+      maximizeClassName,
+      onMaximizeChange,
+      hasMedia,
+      status,
+      urgent,
+    });
   }, [
-    aspectRatio,
-    cardGap,
-    defaultStageRatio,
-    defaultWidth,
-    edgeMargin,
-    hasHeader,
+    stackActions,
+    id,
+    ariaLabel,
+    actor,
+    caption,
+    captionDetail,
+    title,
+    titleTooltip,
+    actions,
+    trailingControl,
+    showMaximize,
+    maximizeLabel,
+    restoreLabel,
+    maximizeClassName,
+    onMaximizeChange,
     hasMedia,
-    index,
-    initialStageHeight,
-    maxStackCardMinHeight,
-    minHeight,
-    minWidth,
-    offsetX,
-    offsetY,
-    onReportMetrics,
-    onReportSize,
-    portraitCompact,
-    total,
+    status,
+    urgent,
   ]);
 
-  useEffect(() => {
-    if (!effectiveMaximized) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setMaximized(false);
-        onMaximizeChange?.(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [effectiveMaximized, onMaximizeChange]);
+  useLayoutEffect(() => () => {
+    stackActions.unregisterCard(id);
+  }, [stackActions, id]);
 
-  useEffect(() => {
-    if (!canResize) setLockedResizeCorner(null);
-  }, [canResize, setLockedResizeCorner]);
+  const depthIndex = stackState.order.indexOf(id);
+  const depthAttr = depthIndex < 0 ? "hidden" : depthIndex <= 2 ? String(depthIndex) : "hidden";
+  const isFront = depthIndex === 0;
+  const isMaximized = stackState.maximizedCardId === id;
 
-  const toggleMaximize = useCallback(() => {
-    const next = !effectiveMaximized;
-    setLockedResizeCorner(null);
-    onMaximizeChange?.(next);
-    setMaximized(next);
-  }, [effectiveMaximized, onMaximizeChange, setLockedResizeCorner]);
-
-  const handleKeyboardResize = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
-    const delta = {
-      ArrowRight: [KEYBOARD_RESIZE_STEP, 0],
-      ArrowLeft: [-KEYBOARD_RESIZE_STEP, 0],
-      ArrowDown: [0, KEYBOARD_RESIZE_STEP],
-      ArrowUp: [0, -KEYBOARD_RESIZE_STEP],
-    }[event.key];
-    const element = internalRef.current;
-    const parent = element?.parentElement;
-    if (!delta || !element || !parent) return;
-    event.preventDefault();
-    event.stopPropagation();
-
-    const bounds = parent.getBoundingClientRect();
-    const rect = element.getBoundingClientRect();
-    const scaleX = parent.offsetWidth > 0 && bounds.width > 0 ? bounds.width / parent.offsetWidth : 1;
-    const scaleY = parent.offsetHeight > 0 && bounds.height > 0 ? bounds.height / parent.offsetHeight : 1;
-    const currentLeft = positionRef.current?.x ?? ((rect.left - bounds.left) / scaleX);
-    const currentTop = positionRef.current?.y ?? ((rect.top - bounds.top) / scaleY);
-    const currentWidth = sizeRef.current.width;
-    const currentHeight = sizeRef.current.height;
-    const anchorRight = currentLeft + currentWidth;
-    const anchorBottom = currentTop + currentHeight;
-    const topInset = chromeTopInset(element);
-
-    const corner = activeResizeCornerRef.current ?? resizeCorner;
-    if (activeResizeCornerRef.current === null) {
-      setLockedResizeCorner(corner);
-    }
-    const fromLeft = corner.includes("left");
-    const fromTop = corner.includes("top");
-    const dw = fromLeft ? -delta[0]! : delta[0]!;
-    const dh = fromTop ? -delta[1]! : delta[1]!;
-
-    const maxWidth = fromLeft
-      ? (anchorRight > 0 ? Math.max(minWidth, anchorRight) : (parent.clientWidth > 0 ? Math.max(minWidth, parent.clientWidth) : Number.POSITIVE_INFINITY))
-      : (parent.clientWidth > 0 ? Math.max(minWidth, parent.clientWidth - currentLeft) : Number.POSITIVE_INFINITY);
-    const maxHeight = fromTop
-      ? (anchorBottom > topInset ? Math.max(minHeight, anchorBottom - topInset) : (parent.clientHeight > 0 ? Math.max(minHeight, parent.clientHeight - topInset) : Number.POSITIVE_INFINITY))
-      : (parent.clientHeight > 0 ? Math.max(minHeight, parent.clientHeight - currentTop) : Number.POSITIVE_INFINITY);
-
-    const nextSize = {
-      width: Math.round(clamp(currentWidth + dw, minWidth, maxWidth)),
-      height: Math.round(clamp(currentHeight + dh, minHeight, maxHeight)),
-    };
-    preferredSize.current = nextSize;
-    sizeRef.current = nextSize;
-    setSize(nextSize);
-
-    if (fromLeft || fromTop) {
-      const nextLeft = fromLeft ? Math.max(0, Math.round(anchorRight - nextSize.width)) : Math.round(currentLeft);
-      const nextTop = fromTop ? Math.max(topInset, Math.round(anchorBottom - nextSize.height)) : Math.round(currentTop);
-      if (positionRef.current !== null || (bounds.width > 0 && bounds.height > 0)) {
-        const nextPos = { x: nextLeft, y: nextTop };
-        positionRef.current = nextPos;
-        setPosition(nextPos);
-      }
-    }
-  }, [minHeight, minWidth, resizeCorner, setLockedResizeCorner]);
+  const toneClass = status?.tone === "danger"
+    ? "is-danger"
+    : status?.tone === "warn" || urgent
+      ? "is-handoff"
+      : "";
 
   const cardClasses = [
-    "fc-share-card",
+    "fc-share-stack-card",
     className ?? "",
-    dragging ? "is-dragging" : "",
-    effectiveMaximized ? "is-maximized" : "",
+    toneClass,
+    isMaximized ? "is-maximized" : "",
+    !hasMedia ? "is-non-media" : "",
   ].filter(Boolean).join(" ");
 
-  const cardStyle = effectiveMaximized
-    ? {
-        inset: "var(--m-chrome-top, 0px) 0 0 0",
-        width: "100%",
-        height: "calc(100% - var(--m-chrome-top, 0px))",
-        maxWidth: "100%",
-        maxHeight: "calc(100% - var(--m-chrome-top, 0px))",
-      }
-    : {
-        width: hasMedia ? size.width : defaultWidth,
-        height: hasMedia ? size.height : undefined,
-        ...(position
-          ? { left: position.x, top: position.y, right: "auto", bottom: "auto" }
-          : {
-              ...(offsetX > 0 ? { right: `calc(var(${rightCssVar}, .75rem) + ${offsetX}px)` } : {}),
-              ...(offsetY > 0 ? { bottom: `calc(var(${bottomCssVar}, .75rem) + ${offsetY}px)` } : {}),
-            }),
-      };
+  if (!stackState.deckNode) return null;
 
-  const maximizeButton = showMaximize && hasMedia ? (
-    <button
-      type="button"
-      className={["fc-share-card-btn", maximizeClassName ?? ""].filter(Boolean).join(" ")}
-      aria-label={effectiveMaximized ? restoreLabel : maximizeLabel}
-      title={effectiveMaximized ? restoreLabel : maximizeLabel}
-      aria-pressed={effectiveMaximized}
-      onClick={(event) => {
-        event.stopPropagation();
-        toggleMaximize();
-      }}
-    >
-      <MaximizeGlyph maximized={effectiveMaximized} />
-    </button>
-  ) : null;
-
-  return (
-    <aside
+  return createPortal(
+    <article
       ref={setCombinedRef}
       className={cardClasses}
-      data-resize-corner={canResize ? resizeCorner : undefined}
+      data-card-id={id}
+      data-depth={depthAttr}
       aria-label={ariaLabel}
       {...(dataAttributes ?? {})}
-      style={cardStyle}
-      onPointerDown={(event) => {
-        const resizing = canResize && event.target instanceof Element && Boolean(event.target.closest(".fc-share-card-resize"));
-        if (event.button !== 0 || effectiveMaximized || (!resizing && event.target instanceof Element && event.target.closest("button"))) return;
-        const element = event.currentTarget;
-        const parent = element.parentElement;
-        if (!parent) return;
-        event.preventDefault();
+      onPointerDown={isFront && !isMaximized ? (event) => stackActions.startDrag(id, event) : undefined}
+      onPointerMove={isFront && !isMaximized ? (event) => stackActions.moveDrag(id, event) : undefined}
+      onPointerUp={isFront && !isMaximized ? (event) => stackActions.endDrag(id, event) : undefined}
+      onPointerCancel={isFront && !isMaximized ? (event) => stackActions.endDrag(id, event) : undefined}
+      onClick={(event) => {
         event.stopPropagation();
-        const bounds = parent.getBoundingClientRect();
-        const rect = element.getBoundingClientRect();
-        const scaleX = parent.offsetWidth > 0 && bounds.width > 0 ? bounds.width / parent.offsetWidth : 1;
-        const scaleY = parent.offsetHeight > 0 && bounds.height > 0 ? bounds.height / parent.offsetHeight : 1;
-        const left = (rect.left - bounds.left) / scaleX;
-        const top = (rect.top - bounds.top) / scaleY;
-        const startWidth = element.offsetWidth || size.width;
-        const startHeight = element.offsetHeight || size.height;
-        const corner = resizeCorner;
-        drag.current = {
-          id: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-          left,
-          top,
-          anchorRight: left + startWidth,
-          anchorBottom: top + startHeight,
-          scaleX,
-          scaleY,
-          resizing,
-          corner,
-          width: startWidth,
-          height: startHeight,
-        };
-        if (resizing) {
-          setLockedResizeCorner(corner);
-          setPosition({ x: Math.round(left), y: Math.round(top) });
-        } else {
-          setLockedResizeCorner(null);
+        if (!isFront && !isMaximized) {
+          stackActions.promoteCard(id);
         }
-        element.setPointerCapture?.(event.pointerId);
-        setDragging(true);
       }}
-      onPointerMove={(event) => {
-        const start = drag.current;
-        const element = event.currentTarget;
-        const parent = element.parentElement;
-        if (!start || start.id !== event.pointerId || !parent) return;
+      onDoubleClick={(event) => {
+        if (!isFront || isMaximized || !showMaximize || !hasMedia) return;
         event.stopPropagation();
-        const dx = (event.clientX - start.x) / start.scaleX;
-        const dy = (event.clientY - start.y) / start.scaleY;
-        const topInset = chromeTopInset(element);
-
-        if (start.resizing) {
-          const fromLeft = start.corner.includes("left");
-          const fromTop = start.corner.includes("top");
-
-          const maxWidth = fromLeft
-            ? Math.max(minWidth, start.anchorRight)
-            : (parent.clientWidth > 0 ? Math.max(minWidth, parent.clientWidth - start.left) : Number.POSITIVE_INFINITY);
-          const maxHeight = fromTop
-            ? Math.max(minHeight, start.anchorBottom - topInset)
-            : (parent.clientHeight > 0 ? Math.max(minHeight, parent.clientHeight - start.top) : Number.POSITIVE_INFINITY);
-
-          const nextWidth = Math.round(clamp(fromLeft ? start.width - dx : start.width + dx, minWidth, maxWidth));
-          const nextHeight = Math.round(clamp(fromTop ? start.height - dy : start.height + dy, minHeight, maxHeight));
-          const nextLeft = fromLeft ? Math.max(0, Math.round(start.anchorRight - nextWidth)) : Math.round(start.left);
-          const nextTop = fromTop ? Math.max(topInset, Math.round(start.anchorBottom - nextHeight)) : Math.round(start.top);
-
-          const nextSize = { width: nextWidth, height: nextHeight };
-          preferredSize.current = nextSize;
-          setSize(nextSize);
-          setPosition({ x: nextLeft, y: nextTop });
-          return;
-        }
-
-        const elWidth = element.offsetWidth || size.width;
-        const elHeight = element.offsetHeight || size.height;
-        const maxX = parent.clientWidth > 0 ? Math.max(0, parent.clientWidth - elWidth) : Number.POSITIVE_INFINITY;
-        const maxY = parent.clientHeight > 0 ? Math.max(topInset, parent.clientHeight - elHeight) : Number.POSITIVE_INFINITY;
-        setPosition({
-          x: Math.round(clamp(start.left + dx, 0, maxX)),
-          y: Math.round(clamp(start.top + dy, topInset, maxY)),
-        });
+        stackActions.openMaximize(id);
       }}
-      onPointerUp={(event) => {
-        if (drag.current?.id !== event.pointerId) return;
-        event.stopPropagation();
-        drag.current = null;
-        setLockedResizeCorner(null);
-        setDragging(false);
-        event.currentTarget.releasePointerCapture?.(event.pointerId);
-      }}
-      onLostPointerCapture={() => {
-        drag.current = null;
-        setLockedResizeCorner(null);
-        setDragging(false);
-      }}
-      onClick={(event) => event.stopPropagation()}
     >
-      {hasHeader ? (
-        <div ref={headRef} className={["fc-share-card-head", headClassName ?? ""].filter(Boolean).join(" ")}>
-          <div className="fc-share-card-top">
-            <span className="fc-share-card-actor">{actor}</span>
-            {(hasExtraActions || hasTrailingControl || maximizeButton) ? (
-              <span className="fc-share-card-actions">
-                {trailingControl}
-                {actions?.map((action) => (
-                  <button
-                    key={action.key}
-                    type="button"
-                    className={["fc-share-card-btn", action.className ?? ""].filter(Boolean).join(" ")}
-                    aria-label={action.label}
-                    title={action.title ?? action.label}
-                    aria-pressed={action.pressed}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      action.onClick();
-                    }}
-                  >
-                    {action.icon}
-                  </button>
-                ))}
-                {maximizeButton}
-              </span>
-            ) : null}
-          </div>
-          {(hasTitle || hasSubtitle) ? (
-            <div className="fc-share-card-meta">
-              {hasTitle ? (
-                <span className={["fc-share-card-title", titleClassName ?? ""].filter(Boolean).join(" ")} title={titleTooltip ?? title}>
-                  {title}
-                </span>
-              ) : null}
-              {hasSubtitle ? (
-                <span className={["fc-share-card-subtitle", subtitleClassName ?? ""].filter(Boolean).join(" ")} title={subtitleTooltip ?? subtitle}>
-                  {subtitle}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : maximizeButton ? (
-        <span className="fc-share-card-floating-actions">{maximizeButton}</span>
-      ) : null}
-
       {hasMedia ? (
-        <div className={["fc-share-card-stage", stageClassName ?? ""].filter(Boolean).join(" ")}>
+        <div className={["fc-share-stack-stage", stageClassName ?? ""].filter(Boolean).join(" ")}>
           {children}
-          {status ? <ShareCardStatusPill status={status} /> : null}
           {stageOverlay}
         </div>
       ) : (
-        <div className="fc-share-card-body">
+        <div className="fc-share-stack-body">
           {children}
           {stageOverlay}
         </div>
       )}
+    </article>,
+    stackState.deckNode,
+  );
+}
 
-      {canResize ? (
-        <button
-          type="button"
-          className={["fc-share-card-resize", resizeClassName ?? ""].filter(Boolean).join(" ")}
-          data-corner={resizeCorner}
-          aria-label={resizeLabel}
-          title={resizeLabel}
-          onKeyDown={handleKeyboardResize}
-          onBlur={() => {
-            if (!drag.current?.resizing) setLockedResizeCorner(null);
-          }}
-        >
-          <ResizeCornerGlyph corner={resizeCorner} />
-        </button>
-      ) : null}
-    </aside>
+/**
+ * 사령관 채팅·더 월드·모바일에서 플릿 브라우저 미리보기와 컴퓨터 유스 화면공유가 공유하는
+ * 통합 스택 카드 컴포넌트(SSOT).
+ *
+ * - 상위 `ShareStackHost`가 있으면 그 통합 스택에 등록·포털한다.
+ * - 단독 마운트(예: 단위 테스트)에서는 자체 `ShareStackHost` 폴백으로 안전하게 동작한다.
+ */
+export function FloatingShareCard(props: FloatingShareCardProps) {
+  const hasHost = useHasShareStack();
+  if (hasHost) {
+    return <FloatingShareCardInner {...props} />;
+  }
+  return (
+    <ShareStackHost language={props.language}>
+      <FloatingShareCardInner {...props} />
+    </ShareStackHost>
   );
 }

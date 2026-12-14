@@ -50,6 +50,7 @@ import {
 import { getT } from "./i18n/index.js";
 import { commodoreContextSession } from "./commodore-context.js";
 import { ComputerScreenShare, type ComputerScreenShareActorTarget } from "../../computer-use/client/computer-screen-share.js";
+import { ShareStackHost } from "../../../foundation/share-card/index.js";
 import { useGroupClusters } from "../../execution/client/agent/chat/group-timeline-store.js";
 import { BrowserTabPreviewCard } from "../../browser/client/browser-tab-preview.js";
 import { SpeakerMark } from "../../execution/client/agent/chat/group/speaker-mark.js";
@@ -572,10 +573,10 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
       onFailureChange={setFailure}
       alternateBody={mapScreen}
       afterLog={mapMode === "chat" ? (
-        <>
+        <ShareStackHost language={language}>
           <CommodoreComputerScreenShare commodoreId={commodoreId} language={language} />
           <CommodoreBrowserTabPreviews commodoreId={commodoreId} language={language} />
-        </>
+        </ShareStackHost>
       ) : null}
     />
   );

@@ -1,7 +1,7 @@
 import { createRequestSignal } from "./capture-request-signal.js";
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ManagedComputerStreamTarget, ManagedConsoleControls } from "../../../slots/index.js";
-import { useT } from "../../../core/client/src/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
@@ -18,12 +18,11 @@ import {
 } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { RemoteStreamCanvas } from "../../../foundation/remote-stream/index.js";
 import {
-  computeFloatingShareCardOffsets,
-  EMPTY_SHARE_CARD_PARENT_METRICS,
   FloatingShareCard,
-  type ShareCardDimensions,
-  type ShareCardParentMetrics,
+  ShareStackHost,
+  useHasShareStack,
   type ShareCardStatus,
+  type ShareStackLanguage,
 } from "../../../foundation/share-card/index.js";
 import type { Capture, CaptureFailure, CaptureTarget, RemoteFrame } from "./capture-types.js";
 import { useRemoteCaptures } from "./use-remote-captures.js";
@@ -875,36 +874,20 @@ export function useCommodoreComputerShareActive(commodoreId: string): boolean {
   return useContext(CaptureContext).some(({ target }) => target.commodoreId === commodoreId);
 }
 
-const CARD_DEFAULT_WIDTH = 256;
-const CARD_DEFAULT_HEIGHT = 160;
-const CARD_MIN_WIDTH = 96;
-const CARD_MIN_HEIGHT = 72;
-const CARD_STACK_MIN_HEIGHT = 112;
-const CARD_GAP = 12;
-const CARD_EDGE_MARGIN = 12;
-
 function ComputerScreenShareCard({
   own,
   commodoreId,
   actor,
   className,
   index,
-  total,
-  offsetX,
-  offsetY,
-  onReportMetrics,
-  onReportSize,
+  language,
 }: {
   readonly own: Capture;
   readonly commodoreId: string;
   readonly actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode;
   readonly className?: string;
   readonly index: number;
-  readonly total: number;
-  readonly offsetX: number;
-  readonly offsetY: number;
-  readonly onReportMetrics: (metrics: ShareCardParentMetrics) => void;
-  readonly onReportSize: (targetId: string, size: ShareCardDimensions) => void;
+  readonly language: ShareStackLanguage;
 }) {
   const t = useT();
   const activity = useContext(ObjectiveUseContext);
@@ -922,14 +905,6 @@ function ComputerScreenShareCard({
   const [accessibilityRequested, setAccessibilityRequested] = useState<string | null>(null);
   /** 이 실패에 대해 화면 기록 설정을 열었는가. 다른 대상이 오면 버튼을 되살린다. */
   const [screenSettingsOpened, setScreenSettingsOpened] = useState<string | null>(null);
-  /** 원격 정지 화면의 가로세로비 — 이미지가 처음 읽힐 때 정한다. 영상은 트랙 설정에서 읽는다. */
-  const [remoteRatio, setRemoteRatio] = useState<number | null>(null);
-  /**
-   * 영상 프레임의 가로세로비. 트랙 설정은 획득 순간의 값이라, 최소화에서 막 복원되는 창처럼 그 순간의 크기가
-   * 실제 프레임과 다를 수 있다. 그 스트림의 프레임 크기를 알면 그것을 따른다.
-   */
-  const [videoFrame, setVideoFrame] = useState<{ stream: MediaStream; ratio: number } | null>(null);
-  const videoRatio = videoFrame && videoFrame.stream === own.stream ? videoFrame.ratio : null;
   const stillId = own.target.offscreen ? own.target.id : null;
   useEffect(() => {
     if (!stillId || !cardElement) return;
@@ -982,28 +957,11 @@ function ComputerScreenShareCard({
     const stream = own.stream;
     if (!element || !stream) return;
     element.srcObject = stream;
-    // 첫 프레임의 크기와 이후 바뀐 크기(대상 창 크기 조절 포함)를 카드 비율에 반영한다.
-    const measure = () => {
-      if (element.videoWidth > 0 && element.videoHeight > 0) setVideoFrame({ stream, ratio: element.videoWidth / element.videoHeight });
-    };
-    element.addEventListener("loadedmetadata", measure);
-    element.addEventListener("resize", measure);
     void element.play().catch(() => undefined);
     return () => {
-      element.removeEventListener("loadedmetadata", measure);
-      element.removeEventListener("resize", measure);
       element.srcObject = null;
     };
   }, [own.stream]);
-
-  const settings = own.stream?.getVideoTracks()[0]?.getSettings();
-  const aspectRatio = own.stream
-    ? (videoRatio ?? (settings?.width || 16) / (settings?.height || 9))
-    : (remoteRatio ?? 16 / 10);
-
-  const handleReportCardSize = useCallback((nextSize: ShareCardDimensions) => {
-    onReportSize(own.target.id, nextSize);
-  }, [onReportSize, own.target.id]);
 
   const chip = visibleOperators.length === 0 && actor && cardActorId ? actor(cardActorId, own.target) : null;
   const hasActorChips = visibleOperators.length > 0 || Boolean(chip);
@@ -1044,12 +1002,7 @@ function ComputerScreenShareCard({
   ) : null;
 
   const rawWindowTitle = own.target.title.trim();
-  const windowTitle = hasActorChips
-    ? (rawWindowTitle || (singleOperatorActorNode ? singleOperatorApps : "") || null)
-    : null;
-  const windowSubtitle = hasActorChips && singleOperatorActorNode && rawWindowTitle && singleOperatorApps && rawWindowTitle !== singleOperatorApps
-    ? singleOperatorApps
-    : null;
+  const windowTitle = rawWindowTitle || (singleOperatorActorNode ? singleOperatorApps : "") || null;
 
   // 공용 확장 상태 칩 인터페이스로 꼭 필요한 상태(프레임 지연·원격 기기 시청)만 은은하게 전달한다.
   const status: ShareCardStatus | null = staleSeconds !== null
@@ -1078,45 +1031,28 @@ function ComputerScreenShareCard({
 
   return (
     <FloatingShareCard
+      cardId={`computer:${own.target.id}`}
       cardRef={setCardElement}
       className={cardClasses}
       maximizeClassName="computer-screen-share-maximize"
-      resizeClassName="computer-screen-share-resize"
       dataAttributes={{
         "data-capture-target-id": own.target.id,
         "data-capture-index": index,
       }}
       ariaLabel={t(remote ? "settings.computerUse.remotePreviewLabel" : "settings.computerUse.sharePreview")}
       actor={actorContent}
+      caption={t("settings.computerUse.title")}
+      captionDetail={windowTitle}
       trailingControl={trailingControl}
       title={windowTitle}
       titleTooltip={windowTitle}
-      subtitle={windowSubtitle}
-      subtitleTooltip={windowSubtitle}
       showMaximize={media}
       maximizeLabel={t("settings.computerUse.shareMaximize")}
       restoreLabel={t("settings.computerUse.shareRestore")}
       hasMedia={media}
       status={status}
       stageOverlay={remote ? <span className="computer-screen-share-announce" role="status">{announcement}</span> : null}
-      defaultWidth={CARD_DEFAULT_WIDTH}
-      defaultStageRatio={16 / 10}
-      minWidth={CARD_MIN_WIDTH}
-      minHeight={CARD_MIN_HEIGHT}
-      maxStackCardMinHeight={CARD_STACK_MIN_HEIGHT}
-      aspectRatio={aspectRatio}
-      cardGap={CARD_GAP}
-      edgeMargin={CARD_EDGE_MARGIN}
-      index={index}
-      total={total}
-      offsetX={offsetX}
-      offsetY={offsetY}
-      rightCssVar="--computer-share-right"
-      bottomCssVar="--computer-share-bottom"
-      resizable={media}
-      resizeLabel={t("settings.computerUse.shareResize")}
-      onReportMetrics={onReportMetrics}
-      onReportSize={handleReportCardSize}
+      language={language}
     >
       {media ? (
         <>
@@ -1128,19 +1064,10 @@ function ComputerScreenShareCard({
                 <RemoteStreamCanvas
                   className={remote.hasFrame ? "computer-screen-share-still" : "computer-screen-share-still is-empty"}
                   session={remote.session}
-                  onSnapshot={(snapshot) => {
-                    const last = snapshot.lastFrame;
-                    if (last && last.width > 0 && last.height > 0) {
-                      const nextRatio = last.width / last.height;
-                      setRemoteRatio((previous) => (
-                        previous !== null && Math.abs(previous - nextRatio) < 0.001 ? previous : nextRatio
-                      ));
-                    }
-                  }}
                 />
               )
               : localStillUrl
-                ? <img className="computer-screen-share-still" src={localStillUrl} alt="" draggable={false} onLoad={(event) => { const image = event.currentTarget; if (image.naturalWidth > 0 && image.naturalHeight > 0) setRemoteRatio(image.naturalWidth / image.naturalHeight); }} />
+                ? <img className="computer-screen-share-still" src={localStillUrl} alt="" draggable={false} />
                 : <span className="computer-screen-share-still is-empty" />) : null}
           {own.stream ? <video ref={video} muted playsInline aria-label={t("settings.computerUse.sharePreview")} /> : null}
         </>
@@ -1187,59 +1114,29 @@ export function ComputerScreenShareCards({ captures, commodoreId, actor, classNa
   readonly actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode;
   readonly className?: string;
 }) {
-  const [parentMetrics, setParentMetrics] = useState<ShareCardParentMetrics>(EMPTY_SHARE_CARD_PARENT_METRICS);
-  const [cardSizes, setCardSizes] = useState<Readonly<Record<string, ShareCardDimensions>>>({});
-  const handleReportMetrics = useCallback((next: ShareCardParentMetrics) => {
-    setParentMetrics((previous) => (
-      previous.width === next.width
-      && previous.height === next.height
-      && previous.inset === next.inset
-      && previous.baseBottom === next.baseBottom
-      && previous.baseRight === next.baseRight
-        ? previous
-        : next
-    ));
-  }, []);
-  const handleReportSize = useCallback((targetId: string, next: ShareCardDimensions) => {
-    setCardSizes((previous) => {
-      const current = previous[targetId];
-      return current && current.width === next.width && current.height === next.height
-        ? previous
-        : { ...previous, [targetId]: next };
-    });
-  }, []);
+  const locale = useConsoleLocale();
+  const hasShareStack = useHasShareStack();
   if (!commodoreId) return null;
   const owned = captures.filter(({ target }) => target.commodoreId === commodoreId);
   if (owned.length === 0) return null;
-  const offsets = computeFloatingShareCardOffsets(
-    owned.map((capture) => capture.target.id),
-    parentMetrics,
-    cardSizes,
-    {
-      defaultWidth: CARD_DEFAULT_WIDTH,
-      defaultHeight: CARD_DEFAULT_HEIGHT,
-      gap: CARD_GAP,
-      edgeMargin: CARD_EDGE_MARGIN,
-    },
-  );
+  const cards = owned.map((capture, index) => (
+    <ComputerScreenShareCard
+      key={capture.target.id}
+      own={capture}
+      commodoreId={commodoreId}
+      {...(actor !== undefined ? { actor } : {})}
+      {...(className !== undefined ? { className } : {})}
+      index={index}
+      language={locale}
+    />
+  ));
+  if (hasShareStack) {
+    return <>{cards}</>;
+  }
   return (
-    <>
-      {owned.map((capture, index) => (
-        <ComputerScreenShareCard
-          key={capture.target.id}
-          own={capture}
-          commodoreId={commodoreId}
-          {...(actor !== undefined ? { actor } : {})}
-          {...(className !== undefined ? { className } : {})}
-          index={index}
-          total={owned.length}
-          offsetX={offsets[index]!.x}
-          offsetY={offsets[index]!.y}
-          onReportMetrics={handleReportMetrics}
-          onReportSize={handleReportSize}
-        />
-      ))}
-    </>
+    <ShareStackHost language={locale} className={className}>
+      {cards}
+    </ShareStackHost>
   );
 }
 

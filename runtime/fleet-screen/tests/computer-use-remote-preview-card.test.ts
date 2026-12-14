@@ -210,12 +210,12 @@ it("keeps the last rendered canvas through a network delay and names the elapsed
   await flush(2500);
   const card = node.querySelector<HTMLElement>(".computer-screen-share")!;
   expect(card.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
-  expect(card.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 6 seconds.");
+  expect(node.querySelector(".computer-screen-share-stale")?.textContent).toContain("No new preview in the last 6 seconds.");
   const announced = card.querySelector('[role="status"]')!.textContent;
   expect(announced).toMatch(/^No new preview in the last \d+ seconds\.$/u);
   await flush(2000);
   // 화면의 초수는 늘지만 스크린리더 알림은 처음 한 번 그대로다.
-  expect(card.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 8 seconds.");
+  expect(node.querySelector(".computer-screen-share-stale")?.textContent).toContain("No new preview in the last 8 seconds.");
   expect(card.querySelector('[role="status"]')!.textContent).toBe(announced);
 });
 
@@ -226,7 +226,7 @@ it("starts the delay count from the wait when no first still arrives, instead of
   expect(node.querySelector(".computer-screen-share-still.is-empty")).not.toBeNull();
   expect(node.querySelector(".computer-screen-share")!.textContent).toBe("");
   await flush(5500);
-  expect(node.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 5 seconds.");
+  expect(node.querySelector(".computer-screen-share-stale")?.textContent).toContain("No new preview in the last 5 seconds.");
 });
 
 it("clears the previous frame at once when target access is revoked, without claiming the host turned previews off", async () => {
@@ -289,7 +289,7 @@ it("on the host Desktop, forwards the existing window track to remoteStreamSende
 
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 1 }); });
   await flush(2100);
-  expect(card.querySelector(".computer-screen-share-remote")?.textContent).toBe("Sharing with a remote device");
+  expect(node.querySelector(".computer-screen-share-remote")?.textContent).toContain("Sharing with a remote device");
   const uploads = () => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH));
   expect(uploads()).toHaveLength(0);
   // 새 캡처를 열지 않는다 — 이미 받은 창 트랙만 송신 포트로 전달한다.
@@ -298,7 +298,7 @@ it("on the host Desktop, forwards the existing window track to remoteStreamSende
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 0 }); });
   await flush(1000);
   expect(uploads()).toHaveLength(0);
-  expect(card.querySelector(".computer-screen-share-remote")).toBeNull();
+  expect(node.querySelector(".computer-screen-share-remote")).toBeNull();
 });
 
 it("uses a local offscreen still only while the host card is visible and delegates remote offscreen streaming to remoteStreamSender", async () => {
@@ -370,13 +370,7 @@ it("uses a local offscreen still only while the host card is visible and delegat
   await flush();
   expect(captureWindow).toHaveBeenCalledTimes(1);
   const restored = node.querySelector<HTMLVideoElement>(".computer-screen-share video")!;
-  const card = node.querySelector<HTMLElement>(".computer-screen-share")!;
-  expect(card.style.height).toBe("160px");
-  // Dock에서 복원되는 창은 획득 순간 트랙 설정이 실제 프레임과 다를 수 있다 — 카드는 프레임 크기를 따른다.
-  Object.defineProperties(restored, { videoWidth: { value: 1040 }, videoHeight: { value: 904 } });
-  await act(async () => { restored.dispatchEvent(new Event("resize")); });
-  expect(card.style.width).toBe("256px");
-  expect(Number.parseFloat(card.style.height)).toBeCloseTo(256 * 904 / 1040, 3);
+  expect(restored.srcObject).toBe(stream);
   await setOffscreen(true);
   expect(track.stop).toHaveBeenCalledTimes(1);
   expect(node.querySelector(".computer-screen-share video")).toBeNull();
@@ -467,7 +461,7 @@ it("tells a remote full viewer the host window is minimized instead of counting 
   await flush(4000);
   expect(node.querySelector(".computer-screen-share-stale")).toBeNull();
   await flush(2000);
-  expect(node.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 6 seconds.");
+  expect(node.querySelector(".computer-screen-share-stale")?.textContent).toContain("No new preview in the last 6 seconds.");
 });
 
 it("does not show the minimized note while the host turned remote previews off", async () => {
@@ -978,18 +972,22 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   await flush(0);
   const cards = [...desktopHost.querySelectorAll<HTMLElement>(".computer-screen-share")];
   expect(cards.map((el) => el.dataset.captureTargetId)).toEqual(["t-self", "t-cmd", "t-mem"]);
-  expect(cards.map((el) => el.querySelector(".group-share-actor")?.textContent)).toEqual([
-    "Bori operating",
-    "Move Preview operating",
-    "Chat Display operating",
-  ]);
-  expect(cards.map((el) => el.querySelector<HTMLElement>(".group-share-actor")?.dataset.shareActorKind)).toEqual([
-    "commodore",
-    "commander",
-    "member",
+  // Frameless stack exposes the front card's actor in the hover/focus caption; clicking a back card promotes it to front.
+  const observedActors: Array<{ label: string | null | undefined; kind: string | undefined }> = [];
+  for (const card of cards) {
+    if (card.dataset.depth !== "0") {
+      await act(async () => { card.click(); });
+    }
+    const actorEl = desktopHost.querySelector<HTMLElement>(".fc-share-stack-caption .group-share-actor");
+    observedActors.push({ label: actorEl?.textContent, kind: actorEl?.dataset.shareActorKind });
+  }
+  expect(observedActors).toEqual([
+    { label: "Bori operating", kind: "commodore" },
+    { label: "Move Preview operating", kind: "commander" },
+    { label: "Chat Display operating", kind: "member" },
   ]);
 
-  // 2. Local operators attach only to their matching card; clicking stop targets only that operator.
+  // 2. Local operators attach only to their matching card; promoting each card exposes only its stop control.
   await act(async () => {
     emit("objective-use:state", {
       computer: ["obj-1"],
@@ -1005,11 +1003,14 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
       requests: [],
     });
   });
-  expect(cards[0]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")?.dataset.computerStopId).toBe("op-self");
-  expect(cards[1]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")?.dataset.computerStopId).toBe("op-cmd");
-  expect(cards[2]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")?.dataset.computerStopId).toBe("op-mem");
+  await act(async () => { cards[0]!.click(); });
+  expect(desktopHost.querySelector<HTMLButtonElement>(".fc-share-stack-caption .computer-use-stop-button")?.dataset.computerStopId).toBe("op-self");
+  await act(async () => { cards[1]!.click(); });
+  expect(desktopHost.querySelector<HTMLButtonElement>(".fc-share-stack-caption .computer-use-stop-button")?.dataset.computerStopId).toBe("op-cmd");
+  await act(async () => { cards[2]!.click(); });
+  expect(desktopHost.querySelector<HTMLButtonElement>(".fc-share-stack-caption .computer-use-stop-button")?.dataset.computerStopId).toBe("op-mem");
 
-  await act(async () => { cards[2]!.querySelector<HTMLButtonElement>(".computer-use-stop-button")!.click(); });
+  await act(async () => { desktopHost.querySelector<HTMLButtonElement>(".fc-share-stack-caption .computer-use-stop-button")!.click(); });
   const stopCall = fetchMock.mock.calls.find(([path]) => path === COMPUTER_USE_STOP_OPERATOR_PATH);
   expect(stopCall?.[1]).toMatchObject({ method: "POST", body: JSON.stringify({ id: "op-mem" }) });
 
@@ -1025,8 +1026,9 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
       requests: [],
     });
   });
-  expect(cards[2]!.querySelector(".computer-use-stop-button")).toBeNull();
-  expect(cards[2]!.querySelector(".group-share-actor")?.textContent).toBe("Chat Display operating");
+  expect(cards[2]!.dataset.depth).toBe("0");
+  expect(desktopHost.querySelector(".fc-share-stack-caption .computer-use-stop-button")).toBeNull();
+  expect(desktopHost.querySelector(".fc-share-stack-caption .group-share-actor")?.textContent).toBe("Chat Display operating");
 
   // 3. Ending one capture preserves the sibling card's <video> element without remounting.
   const survivingVideo = cards[1]!.querySelector("video");
@@ -1079,10 +1081,11 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   expect(mobileCards).toHaveLength(2);
   expect(mobileCards[0]!.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
   expect(mobileCards[1]!.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
-  expect(mobileCards[0]!.querySelector(".group-share-actor")?.textContent).toBe("Bori operating");
-  expect(mobileCards[1]!.querySelector(".group-share-actor")?.textContent).toBe("Member · mem-un operating");
-  expect(mobileCards[0]!.querySelector(".computer-use-stop-button")).toBeNull();
-  expect(mobileCards[1]!.querySelector(".computer-use-stop-button")).toBeNull();
+  expect(mobileHost.querySelector(".fc-share-stack-caption .group-share-actor")?.textContent).toBe("Bori operating");
+  expect(mobileHost.querySelector(".fc-share-stack-caption .computer-use-stop-button")).toBeNull();
+  await act(async () => { mobileCards[1]!.click(); });
+  expect(mobileHost.querySelector(".fc-share-stack-caption .group-share-actor")?.textContent).toBe("Member · mem-un operating");
+  expect(mobileHost.querySelector(".fc-share-stack-caption .computer-use-stop-button")).toBeNull();
 });
 
 it("useRemoteCaptures isolates per-target WS sessions, minimized/revocation/end cleanup, and SSE-over-GET precedence", async () => {
