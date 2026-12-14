@@ -166,7 +166,6 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
   const openMemberLedger = React.useCallback((objectiveId: string) => openLedger(root.id, objectiveId), [root.id]);
   const clusters = useGroupClusters();
   const conversation = clusters.find((cluster) => cluster.conversation?.objectiveId === root.id)?.conversation;
-  const renderGraph = conversation?.renderMissionGraph;
   const openUIOpen = conversation?.openUIOpen;
   // 답이 받아들여진 요청은 보드가 요청을 걷기 전에도 카드를 내린다. 답은 보드가 결정으로 남긴 대화 줄로 그 시각 자리에 선다.
   const [answered, setAnswered] = React.useState<readonly string[]>([]);
@@ -231,7 +230,6 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
         cards={cards}
         composer={composer}
         browserNotice={<BrowserActivityLines objectiveId={root.id} />}
-        {...(renderGraph ? { renderMissionGraph: (direction, controls) => renderGraph(direction, controls, language) } : {})}
         {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
       />
     </OpenUINavigationContext.Provider>

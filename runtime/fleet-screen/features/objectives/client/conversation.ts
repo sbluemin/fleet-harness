@@ -1,21 +1,9 @@
-import { createElement, useSyncExternalStore, type ReactNode } from "react";
-import { findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
-import { MissionDockGraph } from "./mission-dock-graph.js";
 import { objectiveOpenUIPort } from "./openui-ports.js";
 import type { ConversationMember, ConversationMessageVia, ConversationSpeaker, GroupConversationActions, GroupTimelineEntry, ObjectiveClusterConversation } from "../../execution/shared/conversation/types.js";
 import { MAX_OBJECTIVE_ACTIONS, type Objective, type ObjectiveAction, type ObjectiveActionKind } from "@fleet-console/protocol/features/objectives/shared/types";
 import { commodoreAliasOf } from "./commodore-host.js";
 import { objectivesEn, type ObjectiveMessageKey } from "./i18n/index.js";
 import { localized } from "./launch-control.js";
-
-// 대화 묶음은 타임라인이 같으면 재사용된다. 그래프는 그 때 닫힌 Objective 대신 현재 보드를 직접 구독한다.
-function ConversationMissionGraph({ objectiveId, direction, controls, language }: {
-  objectiveId: string; direction: "vertical" | "horizontal"; controls: ReactNode; language: "en" | "ko";
-}) {
-  const read = () => findAnyObjective(objectiveId);
-  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
-  return objective ? createElement(MissionDockGraph, { objective, direction, controls, language }) : null;
-}
 
 /**
  * 명부 표식과 보드 행위·결정을 그룹 대화 계약으로 엮는다. 소유 사령관의 설정은 렌더 슬롯으로 제공한다.
@@ -77,7 +65,6 @@ export function objectiveConversation(objective: Objective, toneAt: (index: numb
   } : undefined;
   return {
     objectiveId: objective.id, openUIOpen: objectiveOpenUIPort(objective.theaterId, objective), recordedObjective: objective.recorded === true,
-    renderMissionGraph: (direction, controls, language) => createElement(ConversationMissionGraph, { objectiveId: objective.id, direction, controls, language }),
     commodoreAlias: alias, holds: [], members, decision: null,
     events, truncated, ...(actions ? { actions } : {}), ...(openBoardAction ? { openBoardAction } : {}),
   };
