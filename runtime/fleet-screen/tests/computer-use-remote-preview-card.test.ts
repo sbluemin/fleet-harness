@@ -285,6 +285,7 @@ it("on the host Desktop, forwards the existing window track to remoteStreamSende
   ]);
   const card = node.querySelector(".computer-screen-share")!;
   expect(card.getAttribute("aria-label")).toBe("Live screen preview");
+  expect(card.querySelector<HTMLVideoElement>("video")?.srcObject).toBe(stream);
   expect(card.querySelector(".computer-screen-share-remote")).toBeNull();
 
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 1 }); });
@@ -1030,9 +1031,11 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   expect(desktopHost.querySelector(".fc-share-stack-caption .computer-use-stop-button")).toBeNull();
   expect(desktopHost.querySelector(".fc-share-stack-caption .group-share-actor")?.textContent).toBe("Chat Display operating");
 
-  // 3. Ending one capture preserves the sibling card's <video> element without remounting.
-  const survivingVideo = cards[1]!.querySelector("video");
+  // 3. Initial mount with pre-existing streams binds srcObject through the ShareStackHost portal, and ending one capture preserves the sibling <video>.
+  expect(cards[0]!.querySelector<HTMLVideoElement>("video")?.srcObject).toBe(capSelf.stream);
+  const survivingVideo = cards[1]!.querySelector<HTMLVideoElement>("video");
   expect(survivingVideo).not.toBeNull();
+  expect(survivingVideo?.srcObject).toBe(capCommander.stream);
   await renderDesktop([capCommander, capMember]);
   const afterStop = [...desktopHost.querySelectorAll<HTMLElement>(".computer-screen-share")];
   expect(afterStop.map((el) => el.dataset.captureTargetId)).toEqual(["t-cmd", "t-mem"]);

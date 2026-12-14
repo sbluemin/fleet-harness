@@ -48,10 +48,10 @@
   z-index: 80;
 }
 
-/* 우측 상단 앵커 — 상단 52px 헤더 pill 아래·우측 컨텍스트 레일 왼쪽 여유 공간에 안착한다. */
+/* 우측 상단 앵커 — 상단 헤더/아바타 pill(--conversation-overlay-top) 아래·우측 컨텍스트 레일 왼쪽 여유 공간에 안착한다. */
 .fc-share-stack-anchor {
   position: absolute;
-  top: calc(max(var(--conversation-top-row, 52px), var(--m-chrome-top, 0px)) + 12px);
+  top: calc(max(var(--conversation-overlay-top, var(--conversation-top-row, 52px)), var(--m-chrome-top, 0px)) + 8px);
   right: 12px;
   width: 276px;
   max-width: calc(100% - 24px);
@@ -178,21 +178,21 @@
 }
 
 /* hover 시 뒤쪽 가장자리가 미세하게 호흡하듯 반응 (대화 본문 가림 없음) */
-.fc-share-stack-anchor.is-hovered:not(.is-dragging) .fc-share-stack-card[data-depth="1"] {
+.fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="1"] {
   transform: translate3d(-13px, 13px, 0) scale(0.96);
   filter: brightness(0.92);
 }
 
-.fc-share-stack-anchor.is-hovered:not(.is-dragging) .fc-share-stack-card[data-depth="2"] {
+.fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="2"] {
   transform: translate3d(-24px, 24px, 0) scale(0.92);
   filter: brightness(0.76);
 }
 
-:root[data-theme="light"] .fc-share-stack-anchor.is-hovered:not(.is-dragging) .fc-share-stack-card[data-depth="1"] {
+:root[data-theme="light"] .fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="1"] {
   filter: brightness(0.98) saturate(0.96);
 }
 
-:root[data-theme="light"] .fc-share-stack-anchor.is-hovered:not(.is-dragging) .fc-share-stack-card[data-depth="2"] {
+:root[data-theme="light"] .fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-card[data-depth="2"] {
   filter: brightness(0.94) saturate(0.92);
 }
 
@@ -309,7 +309,7 @@
     transform 240ms var(--ease-spring);
 }
 
-.fc-share-stack-anchor.is-hovered:not(.is-dragging) .fc-share-stack-caption,
+.fc-share-stack-anchor:is(.is-hovered, :hover):not(.is-dragging) .fc-share-stack-caption,
 .fc-share-stack-anchor:focus-within:not(.is-dragging) .fc-share-stack-caption {
   opacity: 1;
   transform: translateY(0) scale(1);

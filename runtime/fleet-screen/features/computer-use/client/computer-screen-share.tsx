@@ -894,7 +894,7 @@ function ComputerScreenShareCard({
   const remoteViewers = useContext(RemoteViewersContext);
   const requestPermission = useContext(PermissionRequesterContext);
   const reportStillCardVisibility = useContext(VisibleStillCardContext);
-  const video = useRef<HTMLVideoElement | null>(null);
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
   const [cardElement, setCardElement] = useState<HTMLElement | null>(null);
   const visibleOperators = matchOperatorsForTarget(activity.computerOperators, own.target);
   const cardActorId = own.target.actor
@@ -953,15 +953,14 @@ function ComputerScreenShareCard({
   }, [stale, t]);
 
   useEffect(() => {
-    const element = video.current;
     const stream = own.stream;
-    if (!element || !stream) return;
-    element.srcObject = stream;
-    void element.play().catch(() => undefined);
+    if (!videoEl || !stream) return;
+    videoEl.srcObject = stream;
+    void videoEl.play().catch(() => undefined);
     return () => {
-      element.srcObject = null;
+      videoEl.srcObject = null;
     };
-  }, [own.stream]);
+  }, [videoEl, own.stream]);
 
   const chip = visibleOperators.length === 0 && actor && cardActorId ? actor(cardActorId, own.target) : null;
   const hasActorChips = visibleOperators.length > 0 || Boolean(chip);
@@ -1069,7 +1068,7 @@ function ComputerScreenShareCard({
               : localStillUrl
                 ? <img className="computer-screen-share-still" src={localStillUrl} alt="" draggable={false} />
                 : <span className="computer-screen-share-still is-empty" />) : null}
-          {own.stream ? <video ref={video} muted playsInline aria-label={t("settings.computerUse.sharePreview")} /> : null}
+          {own.stream ? <video ref={setVideoEl} muted playsInline aria-label={t("settings.computerUse.sharePreview")} /> : null}
         </>
       ) : remote ? (
         <p>{t("settings.computerUse.remotePreviewOff")}</p>
