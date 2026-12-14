@@ -108,13 +108,29 @@ export function mergeCustomColors(
 ): CustomColors | null {
   if (!event.scheme || !event.background || !event.foreground) return previous;
   const reuse = previous && previous.scheme === event.scheme ? previous : null;
+  const bg = event.bg ?? reuse?.bg ?? event.background;
+  const bgDeep = event.bgDeep ?? reuse?.bgDeep ?? event.background;
+  const surface = event.surface ?? reuse?.surface ?? event.background;
+  const scrim = event.scrim ?? reuse?.scrim ?? event.background;
+  if (
+    previous &&
+    previous.scheme === event.scheme &&
+    previous.background === event.background &&
+    previous.foreground === event.foreground &&
+    previous.bg === bg &&
+    previous.bgDeep === bgDeep &&
+    previous.surface === surface &&
+    previous.scrim === scrim
+  ) {
+    return previous;
+  }
   return {
     scheme: event.scheme,
     background: event.background,
     foreground: event.foreground,
-    bg: event.bg ?? reuse?.bg ?? event.background,
-    bgDeep: event.bgDeep ?? reuse?.bgDeep ?? event.background,
-    surface: event.surface ?? reuse?.surface ?? event.background,
-    scrim: event.scrim ?? reuse?.scrim ?? event.background,
+    bg,
+    bgDeep,
+    surface,
+    scrim,
   };
 }

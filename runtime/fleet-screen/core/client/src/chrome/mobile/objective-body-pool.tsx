@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
@@ -106,7 +106,7 @@ export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capa
     lastVisibleSizesRef.current.clear();
     lastVisibleZoomsRef.current.clear();
   }
-  const [slotRevision, setSlotRevision] = useState(0);
+  const [, setSlotRevision] = useState(0);
   const parkingRef = useRef<HTMLDivElement | null>(null);
   const attachParking = useCallback((element: HTMLDivElement | null) => {
     if (parkingRef.current === element) return;
@@ -149,10 +149,9 @@ export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capa
           const bodyConfig = parked && lastVisibleZoom !== undefined
             ? { ...config, zoom: lastVisibleZoom }
             : config;
-          const parkingSize = lastVisibleSizesRef.current.get(objectiveRecord.id) ?? {
-            width: config.geometry.width,
-            height: config.geometry.height,
-          };
+          const lastVisibleSize = lastVisibleSizesRef.current.get(objectiveRecord.id);
+          const parkingWidth = lastVisibleSize?.width ?? config.geometry.width;
+          const parkingHeight = lastVisibleSize?.height ?? config.geometry.height;
           return (
             <PooledObjectiveBody
               key={`${activeServerKey}:${objectiveRecord.id}`}
@@ -162,8 +161,8 @@ export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capa
               capabilities={capabilities}
               slot={slotsRef.current.get(objectiveRecord.id) ?? parkingRef.current}
               parked={parked}
-              parkingSize={parkingSize}
-              slotRevision={slotRevision}
+              parkingWidth={parkingWidth}
+              parkingHeight={parkingHeight}
             />
           );
         })}
@@ -196,15 +195,15 @@ function sameBodyConfig(previous: ObjectiveBodyConfig | undefined, next: Objecti
     && previous.bodyLive === next.bodyLive;
 }
 
-function PooledObjectiveBody({ objectiveRecord, descriptor, config, capabilities, slot, parked, parkingSize }: {
+const PooledObjectiveBody = memo(function PooledObjectiveBody({ objectiveRecord, descriptor, config, capabilities, slot, parked, parkingWidth, parkingHeight }: {
   readonly objectiveRecord: ObjectiveRecord;
   readonly descriptor: ObjectiveKindDescriptor;
   readonly config: ObjectiveBodyConfig;
   readonly capabilities: ReturnType<typeof createHostCapabilities>;
   readonly slot: HTMLDivElement | null;
   readonly parked: boolean;
-  readonly parkingSize: ObjectiveBodySize;
-  readonly slotRevision: number;
+  readonly parkingWidth: number;
+  readonly parkingHeight: number;
 }) {
   const mountNode = useMemo(() => {
     const element = document.createElement("div");
@@ -218,14 +217,14 @@ function PooledObjectiveBody({ objectiveRecord, descriptor, config, capabilities
   useLayoutEffect(() => {
     if (!slot || mountNode.parentElement === slot) return;
     if (parked) {
-      mountNode.style.width = `${parkingSize.width}px`;
-      mountNode.style.height = `${parkingSize.height}px`;
+      mountNode.style.width = `${parkingWidth}px`;
+      mountNode.style.height = `${parkingHeight}px`;
     } else {
       mountNode.style.removeProperty("width");
       mountNode.style.removeProperty("height");
     }
     slot.appendChild(mountNode);
-  }, [mountNode, parked, parkingSize.height, parkingSize.width, slot]);
+  }, [mountNode, parked, parkingHeight, parkingWidth, slot]);
 
   // mountNode는 명령형으로 만든 DOM이라 portal 내용이 unmount돼도 React가 회수하지 않는다.
   // 정리는 이 전용 effect가 맡는다 — 위 슬롯 이동 effect의 cleanup에 넣으면 slot이 바뀔 때마다
@@ -281,7 +280,15 @@ function PooledObjectiveBody({ objectiveRecord, descriptor, config, capabilities
     </FeatureErrorBoundary>,
     mountNode,
   );
-}
+}, (prev, next) => prev.objectiveRecord === next.objectiveRecord
+  && prev.descriptor === next.descriptor
+  && prev.capabilities === next.capabilities
+  && prev.slot === next.slot
+  && prev.parked === next.parked
+  && prev.parkingWidth === next.parkingWidth
+  && prev.parkingHeight === next.parkingHeight
+  && prev.config.runtimeState === next.config.runtimeState
+  && sameBodyConfig(prev.config, next.config));
 
 // render를 JSX children 자리에서 바로 호출하면 그 평가가 PooledObjectiveBody의 렌더 중에 일어난다.
 // 그 시점에는 FeatureErrorBoundary가 아직 트리에 없어 플러그인의 동기 throw를 잡지 못하고 셸까지 올라간다.

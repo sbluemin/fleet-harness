@@ -1,8 +1,8 @@
 /* The conversation, its floating header and its dock keep their original DOM and share the right column. */
-.mobile-shell:has(> .mobile-fold-list) { grid-template-columns: var(--m-fold-list-width, 0px) minmax(0, 1fr); }
-.mobile-shell:has(> .mobile-fold-list) > .mobile-primary-nav,
-.mobile-frame:has(.mobile-fold-list) > .mobile-frame-head { left: var(--m-fold-list-width, 0px); }
-.mobile-frame:has(.mobile-fold-list) > .mobile-request-banner { left: calc(var(--m-fold-list-width, 0px) + 12px); }
+.mobile-shell[data-fold-split] { grid-template-columns: var(--m-fold-list-width, 0px) minmax(0, 1fr); }
+.mobile-shell[data-fold-split] > .mobile-primary-nav,
+.mobile-frame[data-fold-split] > .mobile-frame-head { left: var(--m-fold-list-width, 0px); }
+.mobile-frame[data-fold-split] > .mobile-request-banner { left: calc(var(--m-fold-list-width, 0px) + 12px); }
 
 .mobile-fold-list {
   display: flex;
@@ -95,7 +95,7 @@
 /* The first rotation onto a cover may have no full-height sample for this width yet.
    Keep the focused field and send control visible; the notice and its actions remain scrollable. */
 @media (max-height: 240px) {
-  .mobile-frame[data-fold-input]:has(.objectives-cm-dock [contenteditable="true"]:focus) {
+  .mobile-frame[data-fold-input][data-fold-cm-focus] {
     .mobile-frame-head > .mobile-top-bar, .mobile-shell > .mobile-primary-nav { display: none; }
     .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
     .objectives-cm-dock .objectives-commodore-cli-gate {

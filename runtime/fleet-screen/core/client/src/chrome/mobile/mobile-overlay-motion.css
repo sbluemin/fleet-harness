@@ -26,6 +26,7 @@
 
 .mobile-sheet[data-sheet-direction="bottom"] {
   animation: mobile-ov-sheet-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  contain: layout style;
   will-change: transform;
 }
 
@@ -40,6 +41,7 @@
 
 .mobile-sheet[data-sheet-direction="left"] {
   animation: mobile-ov-drawer-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  contain: layout style;
   will-change: transform;
 }
 

@@ -75,19 +75,24 @@ export function MobileCoordinateSheet({
     runAfterOverlayRelease(id, () => { closeRef.current(); go(); });
   };
 
-  const rows = (groups ?? []).flatMap((group) => group.rows);
-  const targetRow = target ? rows.find((row) => row.launch.model === target.model) ?? null : null;
+  const rows = React.useMemo(() => (groups ?? []).flatMap((group) => group.rows), [groups]);
+  const targetModel = target?.model ?? null;
+  const targetRow = React.useMemo(
+    () => (targetModel ? rows.find((row) => row.launch.model === targetModel) ?? null : null),
+    [rows, targetModel],
+  );
   const chips = targetRow?.chips ?? [];
   const targetEffort = targetRow ? resolveRowEffort(targetRow, target?.effort ?? null) : null;
   // 강도 탭은 새 작업 모델 시트와 같은 게이트 규칙이다(S-11e ①) — 기본은 일상 단계만, 지금 좌표가 게이트 단계면 펼친 채로 연다.
-  const pickEffort = (effort: string | null) => {
+  const pickEffort = React.useCallback((effort: string | null) => {
     const model = targetRow?.launch.model;
     if (model && effort !== targetEffort) onApply({ model, effort });
-  };
+  }, [targetRow, targetEffort, onApply]);
   const { deck, toggleGate } = useMobileEffortGate(targetRow, targetEffort, t("terminal.chat.coordAutoEffort"), pickEffort);
-  const tooLarge = (row: ObjectiveLaunchVariantRow) => occupied !== null && row.contextWindow !== undefined
-    && occupied > row.contextWindow && row.launch.model !== current?.model;
-  const anyBlocked = rows.some(tooLarge);
+  const currentModel = current?.model ?? null;
+  const tooLarge = React.useCallback((row: ObjectiveLaunchVariantRow) => occupied !== null && row.contextWindow !== undefined
+    && occupied > row.contextWindow && row.launch.model !== currentModel, [occupied, currentModel]);
+  const anyBlocked = React.useMemo(() => rows.some(tooLarge), [rows, tooLarge]);
 
   return (
     <MobileSheet title={t("terminal.chat.coordSheetTitle")} onClose={onClose} className="mls-sheet">

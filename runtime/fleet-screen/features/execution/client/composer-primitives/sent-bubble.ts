@@ -40,15 +40,42 @@ function response(t: number): number {
   return (1 - (1 + u) * Math.exp(-u)) / (1 - 10 * Math.exp(-9));
 }
 
+interface TargetStyleSnapshot {
+  readonly background: string;
+  readonly inset: number;
+  readonly corners: readonly number[];
+  readonly arrivalOpacity: number;
+  readonly font: string;
+  readonly color: string;
+  readonly lineHeight: string;
+}
+
+function readTargetStyle(view: Window, target: HTMLElement): TargetStyleSnapshot {
+  const style = view.getComputedStyle(target);
+  return {
+    background: style.backgroundColor,
+    inset: parseFloat(style.paddingLeft) || 0,
+    corners: [
+      parseFloat(style.borderTopLeftRadius) || 0,
+      parseFloat(style.borderTopRightRadius) || 0,
+      parseFloat(style.borderBottomRightRadius) || 0,
+      parseFloat(style.borderBottomLeftRadius) || 0,
+    ],
+    arrivalOpacity: Number(style.opacity),
+    font: style.font,
+    color: style.color,
+    lineHeight: style.lineHeight,
+  };
+}
+
 function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, surface: RefObject<SendSurface>, finish: (arrived: boolean) => void): () => void {
   const { capsule, box } = origin;
   const view = log.ownerDocument.defaultView!;
   const startTop = log.scrollTop;
-  let style = view.getComputedStyle(target);
+  let targetStyle = readTargetStyle(view, target);
   const naturalHeight = capsule.getBoundingClientRect().height;
   const previousMin = capsule.style.minHeight;
   let previousOpacity = target.style.opacity;
-  let arrivalOpacity = Number(style.opacity);
   const previousAnchor = log.style.overflowAnchor;
   log.style.overflowAnchor = "none";
 
@@ -67,7 +94,8 @@ function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, s
     copy.querySelectorAll("[id]").forEach((child) => child.removeAttribute("id"));
     Object.assign(copy.style, {
       position: "absolute", top: "0", left: "0", margin: "0", boxSizing: "border-box", maxWidth: "none", maxHeight: "none",
-      overflow: "hidden", pointerEvents: "none", transition: "none", font: style.font, color: style.color, lineHeight: style.lineHeight,
+      overflow: "hidden", pointerEvents: "none", transition: "none", contain: "layout style paint", willChange: "transform",
+      font: targetStyle.font, color: targetStyle.color, lineHeight: targetStyle.lineHeight,
     });
     layer.replaceChildren(copy);
     target.style.opacity = "0";
@@ -78,8 +106,15 @@ function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, s
   while (host.parentElement && !host.contains(capsule)) host = host.parentElement;
   host.append(layer);
   let frame = 0;
-  const start = view.performance.now();
-  function draw(time: number) {
+  let start: number | null = null;
+  let lastWidth = "";
+  let lastHeight = "";
+  let lastPadLeft = "";
+  let lastRadius = "";
+  let lastMinHeight = Number.NaN;
+  let minHeightReleased = false;
+
+  function draw(time: number | null) {
     if (!log.isConnected || !capsule.isConnected || !log.clientHeight || log.closest("[inert]")) {
       finish(false);
       return;
@@ -88,49 +123,85 @@ function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, s
     if (!target.isConnected) {
       const next = surface.current.findBubble(log, origin.entryId);
       if (!next) {
-        if (time - start < duration) frame = view.requestAnimationFrame(draw);
+        if (time === null || start === null || time - start < duration) frame = view.requestAnimationFrame(draw);
         else finish(false);
         return;
       }
       target.style.opacity = previousOpacity;
       target = next;
       previousOpacity = next.style.opacity;
-      style = view.getComputedStyle(next);
-      arrivalOpacity = Number(style.opacity);
+      targetStyle = readTargetStyle(view, next);
       face = copyFace();
+      lastWidth = "";
+      lastHeight = "";
+      lastPadLeft = "";
+      lastRadius = "";
     }
-    const background = style.backgroundColor;
-    const inset = parseFloat(style.paddingLeft);
-    const corners = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius].map(parseFloat);
-    const t = Math.max(0, Math.min(1, (time - start) / duration));
+
+    // 첫 실제 rAF 프레임 시각을 t=0 기준으로 삼아 초기 페인트 지연으로 출발점이 밀리지 않게 한다.
+    if (time !== null && start === null) start = time;
+    const elapsed = time === null || start === null ? 0 : time - start;
+    const t = Math.max(0, Math.min(1, elapsed / duration));
     const p = response(t);
     const mix = (a: number, b: number) => a + (b - a) * p;
+
+    // Phase 1: 모든 기하 읽기를 쓰기 전에 일괄 수행해 프레임 내 강제 동기 레이아웃을 막는다.
     const end = target.getBoundingClientRect();
     const base = layer.getBoundingClientRect();
-    const excess = Math.max(0, capsule.getBoundingClientRect().height - naturalHeight);
-    const bottom = Math.max(0, log.scrollHeight - log.clientHeight - excess);
-    const left = mix(box.left, end.left) - base.left;
-    const top = mix(box.top, end.top - (bottom - log.scrollTop)) - base.top;
-    face.style.transform = `translate3d(${left}px,${top}px,0)`;
-    face.style.width = `${mix(box.width, end.width)}px`;
-    face.style.height = `${mix(box.height, end.height)}px`;
-    face.style.paddingLeft = `${mix(origin.inset, inset)}px`;
-    face.style.borderRadius = corners.map((r) => `${mix(origin.radius, r)}px`).join(" ");
+    const liveCapsule = capsule.getBoundingClientRect();
+    const scrollHeight = log.scrollHeight;
+    const clientHeight = log.clientHeight;
+    const scrollTop = log.scrollTop;
+
+    // IME 열림·닫힘·visualViewport 리사이즈가 비행 전·도중에 일어나도 출발점을 캡슐의 현재 바닥에 고정해 추적한다.
+    const departLeft = liveCapsule.width > 0 ? liveCapsule.left : box.left;
+    const departTop = liveCapsule.height > 0 ? liveCapsule.bottom - box.height : box.top;
+    const excess = Math.max(0, liveCapsule.height - naturalHeight);
+    const bottom = Math.max(0, scrollHeight - clientHeight - excess);
+    const left = mix(departLeft, end.left) - base.left;
+    const top = mix(departTop, end.top - (bottom - scrollTop)) - base.top;
+    const nextWidth = `${mix(box.width, end.width).toFixed(2)}px`;
+    const nextHeight = `${mix(box.height, end.height).toFixed(2)}px`;
+    const nextPadLeft = `${mix(origin.inset, targetStyle.inset).toFixed(2)}px`;
+    const nextRadius = targetStyle.corners.map((r) => `${mix(origin.radius, r).toFixed(2)}px`).join(" ");
+    const backing = Math.min(1, (1 - t) * 3);
+    const fill = `color-mix(in srgb, ${origin.background}, ${targetStyle.background} ${(p * 100).toFixed(2)}%)`;
+    // 비행 중 IME가 닫혀 뷰포트가 커지면 bottom이 startTop보다 작아지므로 상한을 클램프해
+    // 브라우저 스크롤 클램핑과 충돌하며 매 프레임 onScroll이 재발화하는 현상을 막는다.
+    const nextScrollTop = mix(Math.min(startTop, bottom), bottom);
+
+    // Phase 2: 모든 DOM 쓰기를 일괄 수행하고, 동일 값 쓰기·꼬리 구간 minHeight RO 연쇄를 억제한다.
+    face.style.transform = `translate3d(${left.toFixed(2)}px,${top.toFixed(2)}px,0)`;
+    if (nextWidth !== lastWidth) { face.style.width = nextWidth; lastWidth = nextWidth; }
+    if (nextHeight !== lastHeight) { face.style.height = nextHeight; lastHeight = nextHeight; }
+    if (nextPadLeft !== lastPadLeft) { face.style.paddingLeft = nextPadLeft; lastPadLeft = nextPadLeft; }
+    if (nextRadius !== lastRadius) { face.style.borderRadius = nextRadius; lastRadius = nextRadius; }
     // 대기 중인 반투명 말풍선도 이동 중에는 뒤의 대화와 글자가 겹치지 않게 한다.
     // 도착점에 거의 붙은 뒤에만 바탕을 걷고 실제 행의 투명도를 돌려준다.
-    const backing = Math.min(1, (1 - t) * 3);
-    const fill = `color-mix(in srgb, ${origin.background}, ${background} ${p * 100}%)`;
     face.style.backgroundImage = `linear-gradient(${fill}, ${fill})`;
-    face.style.backgroundColor = `color-mix(in srgb, var(--surface-panel) ${backing * 100}%, transparent)`;
-    face.style.opacity = String(arrivalOpacity + (1 - arrivalOpacity) * backing);
-    if (box.height > naturalHeight) capsule.style.minHeight = `${mix(box.height, naturalHeight)}px`;
-    log.scrollTop = mix(startTop, bottom);
-    surface.current.onScroll?.(log);
+    face.style.backgroundColor = `color-mix(in srgb, var(--surface-panel) ${(backing * 100).toFixed(2)}%, transparent)`;
+    face.style.opacity = String(targetStyle.arrivalOpacity + (1 - targetStyle.arrivalOpacity) * backing);
+    if (box.height > naturalHeight && !minHeightReleased) {
+      if (p >= 0.995) {
+        capsule.style.minHeight = previousMin;
+        minHeightReleased = true;
+      } else {
+        const nextMin = Math.round(mix(box.height, naturalHeight) * 2) / 2;
+        if (Number.isNaN(lastMinHeight) || Math.abs(nextMin - lastMinHeight) >= 0.5) {
+          capsule.style.minHeight = `${nextMin}px`;
+          lastMinHeight = nextMin;
+        }
+      }
+    }
+    if (Math.abs(nextScrollTop - scrollTop) >= 0.5) {
+      log.scrollTop = nextScrollTop;
+      surface.current.onScroll?.(log);
+    }
     if (t === 1) finish(true);
     else frame = view.requestAnimationFrame(draw);
   }
   // 첫 프레임 전에도 확정 행이 보였다가 사라지지 않게 출발 위치부터 그린다.
-  draw(start);
+  draw(null);
   return () => {
     view.cancelAnimationFrame(frame);
     layer.remove();
@@ -169,6 +240,15 @@ export function useSentBubble(surface: SendSurface) {
     const log = logRef.current;
     if (!capsule || !log?.clientHeight || !capsule.isConnected) return noMotion;
     forget();
+    // 연속 전송(burst) 시 직전 비행의 minHeight·레이어를 먼저 정착시켜 새 출발 좌표(box)가 오염되지 않게 한다.
+    if (phase.current) {
+      const wasInFlight = !phase.current.waiting;
+      phase.current.restore();
+      phase.current = null;
+      active.current = false;
+      setDeparture(null);
+      if (wasInFlight) log.scrollTop = log.scrollHeight;
+    }
     const ticket = { clientSendId: globalThis.crypto?.randomUUID?.() };
     request.current = ticket;
     const box = capsule.getBoundingClientRect();

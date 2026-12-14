@@ -1,4 +1,4 @@
-import { createContext, useMemo, useState } from "react";
+import { createContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -161,8 +161,16 @@ export function MobileFoldList({ selectedId, onSelect }: MobileFoldListProps) {
     );
   };
 
+  const asideRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const frame = asideRef.current?.closest(".mobile-frame");
+    if (!frame) return;
+    frame.setAttribute("data-fold-split", "");
+    return () => { frame.removeAttribute("data-fold-split"); };
+  }, []);
+
   return (
-    <aside className="mobile-fold-list" aria-label={t("mobile.search.kind.commodore")}>
+    <aside ref={asideRef} className="mobile-fold-list" aria-label={t("mobile.search.kind.commodore")}>
       <header className="mobile-fold-list-head">
         <h2 className="mobile-fold-list-heading">{t("mobile.search.kind.commodore")}</h2>
         <button

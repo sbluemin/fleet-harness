@@ -97,22 +97,38 @@ export default function App(): React.JSX.Element {
 
   const onFleetEvent = useCallback(({ nativeEvent }: { nativeEvent: FleetConsoleEvent }): void => {
     switch (nativeEvent.type) {
-      case "insets":
-        setInsets({
-          top: nativeEvent.insetTop ?? 0,
-          right: nativeEvent.insetRight ?? 0,
-          bottom: nativeEvent.insetBottom ?? 0,
-          left: nativeEvent.insetLeft ?? 0,
-        });
+      case "insets": {
+        const nextTop = nativeEvent.insetTop ?? 0;
+        const nextRight = nativeEvent.insetRight ?? 0;
+        const nextBottom = nativeEvent.insetBottom ?? 0;
+        const nextLeft = nativeEvent.insetLeft ?? 0;
+        setInsets((prev) =>
+          prev.top === nextTop &&
+          prev.right === nextRight &&
+          prev.bottom === nextBottom &&
+          prev.left === nextLeft
+            ? prev
+            : { top: nextTop, right: nextRight, bottom: nextBottom, left: nextLeft },
+        );
         return;
+      }
       case "appearance":
         if (nativeEvent.colorMode && nativeEvent.fontScale) {
-          setAppearance({ colorMode: nativeEvent.colorMode, fontScale: nativeEvent.fontScale });
+          const colorMode = nativeEvent.colorMode;
+          const fontScale = nativeEvent.fontScale;
+          setAppearance((prev) =>
+            prev.colorMode === colorMode && prev.fontScale === fontScale
+              ? prev
+              : { colorMode, fontScale },
+          );
         }
         return;
-      case "chrome":
-        setChrome({ top: nativeEvent.top ?? "bg", bottom: nativeEvent.bottom ?? "bg" });
+      case "chrome": {
+        const top = nativeEvent.top ?? "bg";
+        const bottom = nativeEvent.bottom ?? "bg";
+        setChrome((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
         return;
+      }
       case "edge":
         setEdge(nativeEvent.on === true);
         return;
@@ -131,7 +147,9 @@ export default function App(): React.JSX.Element {
         }
         return;
       case "connected":
-        setChrome(PLAIN_CHROME);
+        setChrome((prev) =>
+          prev.top === PLAIN_CHROME.top && prev.bottom === PLAIN_CHROME.bottom ? prev : PLAIN_CHROME,
+        );
         setPageRecovered(nativeEvent.recovered === true);
         setState("connected");
         setErrorCode(null);

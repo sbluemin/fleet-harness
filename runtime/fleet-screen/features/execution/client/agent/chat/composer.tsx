@@ -259,10 +259,8 @@ export function AgentChatComposer({
   // 덱은 캐럿이 이 입력에 있을 때만 선다. 포커스를 해제 상태로 대신하면(blur → dismissed)
   // 그 표시가 그대로 눌어붙어, 패널 최대화처럼 잠깐 포커스를 가져가는 조작 뒤에 `/`를 다시
   // 쳐도 덱이 영영 서지 않는다(실측에서 이 경로로 잡혔다).
-  const deckToken = React.useMemo(
-    () => (deckDismissed || !focused ? null : readDeckToken(draft, caret)),
-    [draft, caret, deckDismissed, focused],
-  );
+  const rawToken = React.useMemo(() => readDeckToken(draft, caret), [draft, caret]);
+  const deckToken = deckDismissed || !focused ? null : rawToken;
   const deckSections = React.useMemo(
     () => (deckToken ? buildDeckSections(catalog, deckToken) : []),
     [catalog, deckToken],
@@ -276,7 +274,6 @@ export function AgentChatComposer({
   React.useEffect(() => { setDeckIndex(0); }, [deckQuery, deckToken?.kind]);
   // Esc 해제는 **그때 그 질의**에만 걸린다. 문면이 바뀌면 만료한다 — 만료시키지 않으면 한 번
   // 닫은 뒤 계속 타이핑해도 덱이 서지 않아, 사용자는 기능이 죽었다고 읽는다.
-  const rawToken = React.useMemo(() => readDeckToken(draft, caret), [draft, caret]);
   const rawQuery = rawToken === null ? null : `${rawToken.kind}:${rawToken.query}`;
   React.useEffect(() => { setDeckDismissed(false); }, [rawQuery]);
 
@@ -632,8 +629,14 @@ export function AgentChatComposer({
                 }}
                 // 캐럿이 움직이면 `@` 토큰의 유효 구간도 움직인다 — 클릭·방향키 이동까지
                 // 따라잡으려면 입력 이벤트만으로는 부족하다.
-                onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
-                onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onKeyUp={(event) => {
+                  const next = event.currentTarget.selectionStart ?? 0;
+                  setCaret((prev) => (prev === next ? prev : next));
+                }}
+                onClick={(event) => {
+                  const next = event.currentTarget.selectionStart ?? 0;
+                  setCaret((prev) => (prev === next ? prev : next));
+                }}
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
               />

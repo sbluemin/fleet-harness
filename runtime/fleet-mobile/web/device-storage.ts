@@ -95,16 +95,19 @@ export function createMobileDeviceStorage(options: CreateMobileDeviceStorageOpti
       const existing = entries.get(key);
 
       if (value === null) {
-        if (existing) {
-          entries.delete(key);
-          totalBytes -= existing.bytes;
-        }
+        if (!existing) return;
+        entries.delete(key);
+        totalBytes -= existing.bytes;
         options.postMessage({ v: 1, type: "store", key, value: null });
         return;
       }
 
       if (typeof value !== "string") {
         throw createQuotaExceededError("DeviceStorage value must be a string or null");
+      }
+
+      if (existing && existing.value === value) {
+        return;
       }
 
       const valueBytes = utf8ByteLength(value);
@@ -119,10 +122,13 @@ export function createMobileDeviceStorage(options: CreateMobileDeviceStorageOpti
       }
 
       const message: NativeAppearanceOutMessage = { v: 1, type: "store", key, value };
-      // Guard against JSON escaping inflation (e.g. control chars `\u0000`) exceeding native `store` cap.
-      const serialized = JSON.stringify(message);
-      if (serialized.length > maxStoreMessageBytes || utf8ByteLength(serialized) > maxStoreMessageBytes) {
-        throw createQuotaExceededError("DeviceStorage serialized store message exceeds native bridge cap");
+      // Guard against JSON escaping inflation (e.g. control chars `\u0000` -> 6 bytes) exceeding
+      // native `store` cap, while avoiding redundant double-JSON.stringify on small normal writes.
+      if (nextEntryBytes * 6 + 64 > maxStoreMessageBytes) {
+        const serialized = JSON.stringify(message);
+        if (serialized.length > maxStoreMessageBytes || utf8ByteLength(serialized) > maxStoreMessageBytes) {
+          throw createQuotaExceededError("DeviceStorage serialized store message exceeds native bridge cap");
+        }
       }
 
       entries.set(key, { value, bytes: nextEntryBytes });

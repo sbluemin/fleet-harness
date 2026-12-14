@@ -4,7 +4,6 @@ import {
   MAX_COMPOSER_CONTEXT_REFERENCES,
   type ComposerContextReference,
 } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import type { ConversationSpeaker, GroupBoardAction, GroupBoardActionGlyph, GroupBoardRunResult, GroupConversationActions, GroupMessageTarget, GroupTimelineSnapshot, GroupWriteResult } from "../../../../shared/conversation/types.js";
 import { AttachImageIcon } from "../../../composer-primitives/icons.js";
@@ -371,6 +370,19 @@ function GroupPluginIcon({ pluginId, fallbackUrl }: { readonly pluginId: string;
   return <ComposerPluginIcon iconUrl={fallbackUrl ?? catalogUrl} />;
 }
 
+function readCliModelForTarget(cliTarget: string | undefined): string | undefined {
+  if (!cliTarget) return undefined;
+  const records = getState();
+  const cliRecord = records.objectiveRecords.find((row) => row.id === cliTarget)
+    ?? records.nestedObjectiveRecords.find((row) => row.id === cliTarget);
+  return cliRecord ? readObjectiveLaunch(cliRecord).model : undefined;
+}
+
+interface GroupDeckBridge {
+  onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => boolean;
+  getPendingImeDeckCommit: () => (() => void) | null;
+}
+
 export function GroupComposer({ rootObjectiveId, snapshot, actions, language, topEntries, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
   const activeServer = useOptionalActiveServerStore();
   const phone = useViewMode().effective === "mobile";
@@ -394,9 +406,11 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   );
 
   const cliTarget = !target ? rootObjectiveId : target.kind === "member" ? target.speaker.objectiveId : undefined;
-  const records = useConsoleState();
-  const cliRecord = cliTarget && (records.objectiveRecords.find((row) => row.id === cliTarget) ?? records.nestedObjectiveRecords.find((row) => row.id === cliTarget));
-  const cliModel = cliRecord ? readObjectiveLaunch(cliRecord).model : undefined;
+  const cliModel = React.useSyncExternalStore(
+    subscribeConsole,
+    () => readCliModelForTarget(cliTarget),
+    () => undefined,
+  );
   const cli = useCliStatusProbe(`${activeServer?.id ?? ""}:${cliTarget ?? ""}:${cliModel ?? ""}`, Boolean(actions && cliTarget), cliFailure,
     () => fetchAgentCliStatus(cliTarget!, activeServer ?? getActiveServer()));
   const cliBlocked = Boolean(actions && cliTarget) && cliGateBlocks(cli.status);
@@ -427,7 +441,9 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const setNotice = (value: Notice | null) => draft.update({ notice: value });
 
   const [trigger, setTrigger] = React.useState<ComposerDeckTrigger | null>(null);
+  const [activeDescendantId, setActiveDescendantId] = React.useState<string | undefined>(undefined);
   const dismissedKeyRef = React.useRef<string | null>(null);
+  const deckBridgeRef = React.useRef<GroupDeckBridge | null>(null);
   const [stopOpen, setStopOpen] = React.useState(false);
   const editorRef = React.useRef<RichInlineEditorHandle | null>(null);
   const capsuleRef = React.useRef<HTMLDivElement | null>(null);
@@ -560,16 +576,18 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     if (armed === key && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) arm(null);
   };
 
-  // ── 통합 `@` · `/` 덱 데이터 (설치 플러그인 · chat-catalog · 설정) ──
+  // ── 통합 `@` · `/` 덱 데이터 (덱이 열려 있을 때만 하위 컴포넌트에서 스토어 구독) ──
   const handleTriggerChange = React.useCallback((next: ComposerDeckTrigger | null) => {
     if (!next) {
       dismissedKeyRef.current = null;
       setTrigger(null);
+      setActiveDescendantId(undefined);
       return;
     }
     const key = `${next.mode}:${next.start}`;
     if (dismissedKeyRef.current === key) {
       setTrigger(null);
+      setActiveDescendantId(undefined);
       return;
     }
     setTrigger(next);
@@ -577,11 +595,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
 
   const allowDeck = Boolean(actions) && seated === null && !board?.actionsOnly;
   const deckOpen = allowDeck && trigger !== null;
-  const atOpen = deckOpen && trigger.mode === "at";
-  const slashOpen = deckOpen && trigger.mode === "slash";
-  const query = trigger?.query ?? "";
-
-  const installedPlugins = useInstalledComposerPlugins("objective", atOpen);
 
   // chat-catalog (명령 · 스킬 · 에이전트) 지연 로드
   const [catalog, setCatalog] = React.useState<AgentChatCatalog | null>(null);
@@ -606,10 +619,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     return () => abort.abort();
   }, [deckOpen, rootObjectiveId, catalogScope, activeServer]);
 
-  const rawLaunchRoster = useModelRoster("launch");
-  const deviceSettings = useDeviceDisplaySettingsStore();
-  const activeTheme = deviceSettings.state?.theme ?? "dark";
-
   const contextReferences = React.useMemo(() => extractContextReferences(nodes), [nodes]);
   const takenContextKeys = React.useMemo(() => {
     const set = new Set<string>();
@@ -625,6 +634,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
     }
     setTrigger(null);
+    setActiveDescendantId(undefined);
   }, [trigger]);
 
   const clearTriggerRange = React.useCallback(() => {
@@ -632,6 +642,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     dismissedKeyRef.current = null;
     editorRef.current?.replaceRange(trigger.start, trigger.end, "");
     setTrigger(null);
+    setActiveDescendantId(undefined);
   }, [trigger]);
 
   const pickNonRecipientRef = React.useCallback((ref: ComposerInlineRef) => {
@@ -639,6 +650,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     dismissedKeyRef.current = null;
     editorRef.current?.insertMention(ref, trigger);
     setTrigger(null);
+    setActiveDescendantId(undefined);
   }, [trigger]);
 
   const pickRecipientRef = React.useCallback((ref: ComposerInlineRef) => {
@@ -647,6 +659,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     // 이미 다른 수신자가 있으면 기존 수신자 토큰을 새 수신자로 교체한다(단일 수신자/명시적 @모두 계약 유지).
     editorRef.current?.insertMention(ref, trigger, { replacePredicate: isRecipientInlineRef });
     setTrigger(null);
+    setActiveDescendantId(undefined);
   }, [trigger]);
 
   const pickImages = React.useCallback(() => {
@@ -767,407 +780,15 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     }
   }, [board?.compact, busy, armed, arm, t, draft]);
 
-  // ── `@` 섹션: 추가 · 플러그인 · 에이전트 · 대화 (빈 섹션 자동 숨김) ──
-  const atSections = React.useMemo((): readonly UnifiedDeckSection[] => {
-    if (!atOpen) return [];
-    const sections: UnifiedDeckSection[] = [];
-
-    // 1. 추가(이미지 첨부)
-    const addItems: UnifiedDeckItem[] = [
-      {
-        id: "add:image",
-        label: ct("composer.attach.image"),
-        desc: ct("composer.deck.addImageDesc"),
-        searchText: "image photo",
-        tone: "emerald",
-        icon: <ComposerRefIcon name="image" />,
-        onSelect: () => {
-          clearTriggerRange();
-          pickImages();
-        },
-      },
-    ];
-    sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
-
-    // 2. 플러그인(objectiveSessionPlugins)
-    if (installedPlugins.length > 0) {
-      sections.push({
-        id: "plugins",
-        title: ct("composer.deck.section.plugins"),
-        items: installedPlugins.map((plugin) => {
-          const key = `plugin:${plugin.id}`;
-          const isTaken = takenContextKeys.has(key);
-          return {
-            id: key,
-            label: plugin.label,
-            desc: plugin.description,
-            searchText: plugin.id,
-            tone: plugin.tone,
-            icon: <ComposerPluginIcon iconUrl={plugin.iconUrl} />,
-            disabled: isTaken || contextFull,
-            checked: isTaken,
-            onSelect: () => pickNonRecipientRef({
-              id: plugin.id,
-              label: plugin.label,
-              kind: "plugin",
-              tone: plugin.tone,
-              iconKey: "plugin",
-              ...(plugin.iconUrl ? { iconUrl: plugin.iconUrl } : {}),
-            }),
-          };
-        }),
-      });
-    }
-
-    // 3. 에이전트(실제 chat-catalog agents)
-    if (catalog && catalog.agents.length > 0) {
-      sections.push({
-        id: "agents",
-        title: ct("composer.deck.section.agents"),
-        items: catalog.agents.map((agent) => ({
-          id: `agent:${agent.name}`,
-          label: agent.name,
-          desc: agent.description || undefined,
-          tone: "indigo",
-          icon: <ComposerRefIcon name="spark" />,
-          onSelect: () => pickNonRecipientRef({
-            id: agent.name,
-            label: agent.name,
-            kind: "agent",
-            tone: "indigo",
-            iconKey: "spark",
-          }),
-        })),
-      });
-    }
-
-    // 4. 대화(구성원 · @모두 · 사령관 — 이미 수신자가 있으면 다른 수신자에 '수신자 교체' 안내!)
-    const activeRecipientKey = recipientRef ? recipientIdentityKey(recipientRef) : null;
-    const conversationItems: UnifiedDeckItem[] = [];
-
-    if (!commanderOnly) {
-      for (const speaker of members) {
-        if (!speaker.objectiveId) continue;
-        const rowKey = `member:${speaker.objectiveId}`;
-        const isCurrent = activeRecipientKey === rowKey;
-        const willReplace = activeRecipientKey !== null && !isCurrent;
-        const tone = refToneFromIdentityTone(speakerTone(speaker), "indigo");
-        conversationItems.push({
-          id: rowKey,
-          label: speaker.name,
-          desc: t("group.mention.member"),
-          tone,
-          icon: <SpeakerMark speaker={speaker} size="sm" />,
-          checked: isCurrent,
-          meta: willReplace ? <span className="fc-unified-deck-replace-hint">{ct("composer.deck.replaceRecipient")}</span> : undefined,
-          onSelect: () => pickRecipientRef({
-            id: speaker.objectiveId!,
-            label: speaker.name,
-            kind: "member",
-            tone,
-            iconKey: "person",
-          }),
-        });
-      }
-
-      const allKey = "broadcast:all";
-      const allIsCurrent = activeRecipientKey === allKey;
-      const allWillReplace = activeRecipientKey !== null && !allIsCurrent;
-      conversationItems.push({
-        id: allKey,
-        label: t("group.mention.everyone"),
-        searchText: "all everyone 모두",
-        desc: t("group.mention.everyoneSub"),
-        tone: "amber",
-        icon: <ComposerRefIcon name="users" />,
-        checked: allIsCurrent,
-        meta: allWillReplace ? <span className="fc-unified-deck-replace-hint">{ct("composer.deck.replaceRecipient")}</span> : undefined,
-        onSelect: () => pickRecipientRef({
-          id: "all",
-          label: t("group.mention.everyone"),
-          kind: "broadcast",
-          tone: "amber",
-          iconKey: "users",
-        }),
-      });
-    }
-
-    const commKey = "commodore:owner";
-    const commIsCurrent = activeRecipientKey === commKey;
-    const commWillReplace = activeRecipientKey !== null && !commIsCurrent;
-    conversationItems.push({
-      id: commKey,
-      label: t("group.commodore"),
-      searchText: "commodore 사령관",
-      desc: t("group.mention.commodoreSub"),
-      tone: "amber",
-      icon: <SpeakerMark speaker={{ kind: "commodore", name: t("group.commodore") }} size="sm" />,
-      checked: commIsCurrent,
-      meta: commWillReplace ? <span className="fc-unified-deck-replace-hint">{ct("composer.deck.replaceRecipient")}</span> : undefined,
-      onSelect: () => pickRecipientRef({
-        id: "owner",
-        label: t("group.commodore"),
-        kind: "commodore",
-        tone: "amber",
-        iconKey: "person",
-      }),
-    });
-
-    if (conversationItems.length > 0) {
-      sections.push({ id: "conversations", title: ct("composer.deck.section.conversations"), items: conversationItems });
-    }
-
-    return sections;
-  }, [
-    atOpen,
-    ct,
-    t,
-    installedPlugins,
-    catalog,
-    commanderOnly,
-    members,
-    recipientRef,
-    takenContextKeys,
-    contextFull,
-    clearTriggerRange,
-    pickImages,
-    pickNonRecipientRef,
-    pickRecipientRef,
-  ]);
-
-  // ── `/` 섹션: 명령 · 스킬 · 설정(/model > · /effort > · /context · /theme >) ──
-  const slashSections = React.useMemo((): readonly UnifiedDeckSection[] => {
-    if (!slashOpen) return [];
-    const sections: UnifiedDeckSection[] = [];
-
-    // 1. 명령(실제 chat-catalog + /compact 기존 2단계 확인)
-    const commandItems: UnifiedDeckItem[] = [];
-    if (board?.compact) {
-      const compactDisabled = board.compact.sessions === 0 || busy;
-      commandItems.push({
-        id: "cmd:compact",
-        label: "/compact",
-        searchText: "compact",
-        desc: board.compact.sessions === 0 ? t("group.board.compactNone") : t("group.board.compactSub"),
-        icon: <ComposerRefIcon name="terminal" />,
-        disabled: compactDisabled,
-        onSelect: () => {
-          if (!trigger) return;
-          dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
-          editorRef.current?.replaceRange(trigger.start, trigger.end, "/compact");
-          setTrigger(null);
-          void pressCompact(true);
-        },
-      });
-    }
-    for (const cmd of catalog?.commands ?? []) {
-      if (SETTING_MANAGED_SLASH.has(cmd.name)) continue;
-      if (cmd.name === "compact" && board?.compact) continue;
-      commandItems.push({
-        id: `cmd:${cmd.name}`,
-        label: `/${cmd.name}`,
-        searchText: cmd.name,
-        desc: cmd.description || undefined,
-        icon: <ComposerRefIcon name="terminal" />,
-        onSelect: () => {
-          if (!trigger) return;
-          dismissedKeyRef.current = null;
-          editorRef.current?.replaceRange(trigger.start, trigger.end, `/${cmd.name} `);
-          setTrigger(null);
-        },
-      });
-    }
-    if (commandItems.length > 0) {
-      sections.push({ id: "commands", title: ct("composer.deck.section.commands"), items: commandItems });
-    }
-
-    // 2. 스킬(실제 chat-catalog skills)
-    if (catalog && catalog.skills.length > 0) {
-      sections.push({
-        id: "skills",
-        title: ct("composer.deck.section.skills"),
-        items: catalog.skills.map((skill) => ({
-          id: `skill:${skill.name}`,
-          label: `/${skill.name}`,
-          searchText: skill.name,
-          desc: skill.description || undefined,
-          tone: "violet",
-          icon: <ComposerRefIcon name="spark" />,
-          onSelect: () => {
-            if (!trigger) return;
-            dismissedKeyRef.current = null;
-            editorRef.current?.replaceRange(trigger.start, trigger.end, `/${skill.name} `);
-            setTrigger(null);
-          },
-        })),
-      });
-    }
-
-    // 3. 설정(/model > · /effort > · /context · /theme >)
-    const settingItems: UnifiedDeckItem[] = [];
-    const commanderLaunch = actions?.commanderLaunch;
-    if (commanderLaunch && rawLaunchRoster && rawLaunchRoster.length > 0) {
-      const sortedRoster = [...rawLaunchRoster].sort((left, right) =>
-        compareModelProviders(launchProviderFromGroupId(left.id), launchProviderFromGroupId(right.id)),
-      );
-      const currentModel = commanderLaunch.model ?? cliModel ?? "";
-      const canonicalCurrent = currentModel ? canonicalModelId(currentModel) : "";
-      const allRows = sortedRoster.flatMap((group) => group.rows.map((row) => ({ groupLabel: group.label, row })));
-      const currentRow = canonicalCurrent
-        ? allRows.find(({ row }) => canonicalModelId(row.launch.model ?? row.id) === canonicalCurrent)?.row
-        : undefined;
-
-      if (allRows.length > 0) {
-        settingItems.push({
-          id: "set:model",
-          label: "/model",
-          searchText: "model",
-          desc: ct("composer.deck.setting.model"),
-          value: currentRow?.label ?? (currentModel || undefined),
-          icon: <ComposerRefIcon name="sliders" />,
-          children: allRows.map(({ groupLabel, row }) => {
-            const targetModel = row.launch.model ?? row.id;
-            const checked = canonicalCurrent !== "" && canonicalModelId(targetModel) === canonicalCurrent;
-            return {
-              id: `model:${targetModel}`,
-              label: row.label,
-              desc: groupLabel,
-              searchText: `${targetModel} ${groupLabel}`,
-              tone: "amber",
-              icon: <ComposerRefIcon name="spark" />,
-              checked,
-              onSelect: () => {
-                clearTriggerRange();
-                void commanderLaunch.patch({ model: targetModel }).catch(() => {
-                  setNotice({ tone: "warn", text: t("group.board.failed") });
-                });
-              },
-            };
-          }),
-        });
-      }
-
-      const effortChips = currentRow?.chips ?? [];
-      if (effortChips.length > 0) {
-        const currentEffort = commanderLaunch.effort ?? "";
-        settingItems.push({
-          id: "set:effort",
-          label: "/effort",
-          searchText: "effort reasoning",
-          desc: ct("composer.deck.setting.effort"),
-          value: currentEffort ? effortLabel(currentEffort) : ct("composer.deck.effort.auto"),
-          icon: <ComposerRefIcon name="sliders" />,
-          children: effortChips.flatMap((chip) => {
-            const level = chip.launch.effort;
-            if (!level) return [];
-            return [{
-              id: `effort:${level}`,
-              label: chip.label || effortLabel(level),
-              desc: ct(effortDescKey(level)),
-              icon: <ComposerRefIcon name="sliders" />,
-              checked: currentEffort === level,
-              onSelect: () => {
-                clearTriggerRange();
-                void commanderLaunch.patch({
-                  ...(currentModel ? { model: currentModel } : {}),
-                  effort: level,
-                }).catch(() => {
-                  setNotice({ tone: "warn", text: t("group.board.failed") });
-                });
-              },
-            }];
-          }),
-        });
-      }
-    }
-
-    settingItems.push({
-      id: "set:context",
-      label: "/context",
-      searchText: "context",
-      desc: ct("composer.deck.setting.context"),
-      icon: <ComposerRefIcon name="sliders" />,
-      onSelect: () => {
-        clearTriggerRange();
-        revealContextCard(rootObjectiveId);
-      },
-    });
-
-    settingItems.push({
-      id: "set:theme",
-      label: "/theme",
-      searchText: "theme dark light",
-      desc: ct("composer.deck.setting.theme"),
-      value: activeTheme === "light" ? ct("composer.deck.setting.themeLight") : ct("composer.deck.setting.themeDark"),
-      icon: <ComposerRefIcon name="sliders" />,
-      children: [
-        {
-          id: "theme:dark",
-          label: ct("composer.deck.setting.themeDark"),
-          desc: ct("composer.deck.setting.themeDarkDesc"),
-          icon: <ComposerRefIcon name="sliders" />,
-          checked: activeTheme === "dark",
-          onSelect: () => {
-            clearTriggerRange();
-            selectConsoleTheme("dark", activeTheme);
-          },
-        },
-        {
-          id: "theme:light",
-          label: ct("composer.deck.setting.themeLight"),
-          desc: ct("composer.deck.setting.themeLightDesc"),
-          icon: <ComposerRefIcon name="sliders" />,
-          checked: activeTheme === "light",
-          onSelect: () => {
-            clearTriggerRange();
-            selectConsoleTheme("light", activeTheme);
-          },
-        },
-      ],
-    });
-
-    if (settingItems.length > 0) {
-      sections.push({ id: "settings", title: ct("composer.deck.section.settings"), items: settingItems });
-    }
-    return sections;
-  }, [
-    slashOpen,
-    board?.compact,
-    busy,
-    catalog,
-    actions?.commanderLaunch,
-    rawLaunchRoster,
-    cliModel,
-    rootObjectiveId,
-    activeTheme,
-    trigger,
-    ct,
-    t,
-    clearTriggerRange,
-    pressCompact,
-  ]);
-
-  const rawDeckSections = trigger?.mode === "at" ? atSections : trigger?.mode === "slash" ? slashSections : [];
-  const deckController = useUnifiedDeckController({
-    open: deckOpen,
-    mode: trigger?.mode ?? null,
-    query,
-    triggerKey: trigger ? `${trigger.mode}:${trigger.start}` : "",
-    sections: rawDeckSections,
-    chooseSectionTitle: ct("composer.deck.section.choose"),
-  });
-
   const handleDeckKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>): boolean => {
     if (!deckOpen) return false;
-    return deckController.onKeyDown(event, () => closeDeck(true));
-  }, [deckOpen, deckController, closeDeck]);
+    return deckBridgeRef.current?.onKeyDown(event) ?? false;
+  }, [deckOpen]);
 
   const getPendingImeDeckCommit = React.useCallback((): (() => void) | null => {
-    if (!deckOpen || deckController.activeIndex < 0) return null;
-    const chosen = deckController.flatRows[deckController.activeIndex];
-    if (!chosen || chosen.disabled) return null;
-    return () => deckController.activateItem(chosen);
-  }, [deckOpen, deckController]);
+    if (!deckOpen) return null;
+    return deckBridgeRef.current?.getPendingImeDeckCommit() ?? null;
+  }, [deckOpen]);
 
   const renderRefIcon = React.useCallback((refItem: ComposerInlineRef): React.ReactNode | undefined => {
     if (refItem.kind === "member") {
@@ -1325,7 +946,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const chipClass = (action: GroupBoardAction) => `group-composer-action${action.emphasis === "primary" ? " is-primary" : action.emphasis === "review" ? " is-review" : ""}${armed === action.id ? " is-armed" : ""}`;
   const panel = board?.renderPanel ? board.renderPanel({ language: language === "ko" ? "ko" : "en", layout: phone ? "mobile" : "desktop", settle: settlePanel }) : null;
   const more = board ? board.more ?? [] : [];
-  const activeDescendantId = deckOpen && deckController.activeIndex >= 0 ? `${deckId}-opt-${deckController.activeIndex}` : undefined;
 
   return (
     <div ref={wrapRef} className="group-composer-wrap" style={accent}>
@@ -1435,14 +1055,36 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         onDragLeave={attachmentInput.onDragLeave}
         onDrop={attachmentInput.onDrop}
       >
-        {deckOpen ? (
-          <UnifiedComposerDeck
-            id={deckId}
-            t={ct}
-            query={query}
-            controller={deckController}
+        {deckOpen && trigger ? (
+          <GroupComposerDeck
+            deckId={deckId}
+            trigger={trigger}
+            rootObjectiveId={rootObjectiveId}
             phone={phone}
-            className="group-composer-deck"
+            busy={busy}
+            cliModel={cliModel}
+            commanderOnly={commanderOnly}
+            members={members}
+            recipientRef={recipientRef}
+            takenContextKeys={takenContextKeys}
+            contextFull={contextFull}
+            catalog={catalog}
+            board={board}
+            commanderLaunch={actions?.commanderLaunch}
+            ct={ct}
+            t={t}
+            editorRef={editorRef}
+            dismissedKeyRef={dismissedKeyRef}
+            setTrigger={setTrigger}
+            setNotice={setNotice}
+            closeDeck={closeDeck}
+            clearTriggerRange={clearTriggerRange}
+            pickImages={pickImages}
+            pickNonRecipientRef={pickNonRecipientRef}
+            pickRecipientRef={pickRecipientRef}
+            pressCompact={pressCompact}
+            deckBridgeRef={deckBridgeRef}
+            onActiveDescendantChange={setActiveDescendantId}
           />
         ) : null}
         <ComposerQuoteTray store={quoteStore} t={ct} disabled={busy} onDone={() => editorRef.current?.focus()} />
@@ -1483,14 +1125,17 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             ariaLabel={t("group.composer.aria")}
             ariaControls={deckOpen ? deckId : undefined}
             ariaExpanded={deckOpen}
-            ariaActiveDescendant={activeDescendantId}
+            ariaActiveDescendant={deckOpen ? activeDescendantId : undefined}
             allowAt={allowDeck}
             allowSlash={allowDeck}
             onTriggerChange={handleTriggerChange}
             onDeckKeyDown={handleDeckKeyDown}
             getPendingImeDeckCommit={getPendingImeDeckCommit}
             onKeyDown={handleEditorKeyDown}
-            onBlur={() => setTrigger(null)}
+            onBlur={() => {
+              setTrigger(null);
+              setActiveDescendantId(undefined);
+            }}
             onFiles={(files) => draft.attachments.add(files, (file) => file.name.trim().length > 0 ? file.name : ct("composer.attach.pasted"))}
             isFile={isComposerAttachmentCandidate}
             renderRefIcon={renderRefIcon}
@@ -1511,5 +1156,483 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         )}
       </div>
     </div>
+  );
+}
+
+/** `@`·`/` 덱이 열려 있을 때만 모델 로스터·기기 설정·플러그인 스토어를 구독해 일반 타이핑 중 불필요 리렌더를 차단한다. */
+function GroupComposerDeck({
+  deckId,
+  trigger,
+  rootObjectiveId,
+  phone,
+  busy,
+  cliModel,
+  commanderOnly,
+  members,
+  recipientRef,
+  takenContextKeys,
+  contextFull,
+  catalog,
+  board,
+  commanderLaunch,
+  ct,
+  t,
+  editorRef,
+  dismissedKeyRef,
+  setTrigger,
+  setNotice,
+  closeDeck,
+  clearTriggerRange,
+  pickImages,
+  pickNonRecipientRef,
+  pickRecipientRef,
+  pressCompact,
+  deckBridgeRef,
+  onActiveDescendantChange,
+}: {
+  readonly deckId: string;
+  readonly trigger: ComposerDeckTrigger;
+  readonly rootObjectiveId: string;
+  readonly phone: boolean;
+  readonly busy: boolean;
+  readonly cliModel: string | undefined;
+  readonly commanderOnly: boolean;
+  readonly members: readonly ConversationSpeaker[];
+  readonly recipientRef: ComposerInlineRef | null;
+  readonly takenContextKeys: ReadonlySet<string>;
+  readonly contextFull: boolean;
+  readonly catalog: AgentChatCatalog | null;
+  readonly board: GroupConversationActions["board"] | null;
+  readonly commanderLaunch: GroupConversationActions["commanderLaunch"];
+  readonly ct: ReturnType<typeof composerT>;
+  readonly t: ReturnType<typeof getGroupT>;
+  readonly editorRef: { readonly current: RichInlineEditorHandle | null };
+  readonly dismissedKeyRef: { current: string | null };
+  readonly setTrigger: (next: ComposerDeckTrigger | null) => void;
+  readonly setNotice: (value: Notice | null) => void;
+  readonly closeDeck: (recordDismiss: boolean) => void;
+  readonly clearTriggerRange: () => void;
+  readonly pickImages: () => void;
+  readonly pickNonRecipientRef: (ref: ComposerInlineRef) => void;
+  readonly pickRecipientRef: (ref: ComposerInlineRef) => void;
+  readonly pressCompact: (clearDraftOnRun?: boolean) => Promise<void>;
+  readonly deckBridgeRef: { current: GroupDeckBridge | null };
+  readonly onActiveDescendantChange: (id: string | undefined) => void;
+}) {
+  const atOpen = trigger.mode === "at";
+  const slashOpen = trigger.mode === "slash";
+  const query = trigger.query;
+
+  const installedPlugins = useInstalledComposerPlugins("objective", atOpen);
+  const rawLaunchRoster = useModelRoster("launch");
+  const deviceSettings = useDeviceDisplaySettingsStore();
+  const activeTheme = deviceSettings.state?.theme ?? "dark";
+
+  const atSections = React.useMemo((): readonly UnifiedDeckSection[] => {
+    if (!atOpen) return [];
+    const sections: UnifiedDeckSection[] = [];
+
+    const addItems: UnifiedDeckItem[] = [
+      {
+        id: "add:image",
+        label: ct("composer.attach.image"),
+        desc: ct("composer.deck.addImageDesc"),
+        searchText: "image photo",
+        tone: "emerald",
+        icon: <ComposerRefIcon name="image" />,
+        onSelect: () => {
+          clearTriggerRange();
+          pickImages();
+        },
+      },
+    ];
+    sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
+
+    if (installedPlugins.length > 0) {
+      sections.push({
+        id: "plugins",
+        title: ct("composer.deck.section.plugins"),
+        items: installedPlugins.map((plugin) => {
+          const key = `plugin:${plugin.id}`;
+          const isTaken = takenContextKeys.has(key);
+          return {
+            id: key,
+            label: plugin.label,
+            desc: plugin.description,
+            searchText: plugin.id,
+            tone: plugin.tone,
+            icon: <ComposerPluginIcon iconUrl={plugin.iconUrl} />,
+            disabled: isTaken || contextFull,
+            checked: isTaken,
+            onSelect: () => pickNonRecipientRef({
+              id: plugin.id,
+              label: plugin.label,
+              kind: "plugin",
+              tone: plugin.tone,
+              iconKey: "plugin",
+              ...(plugin.iconUrl ? { iconUrl: plugin.iconUrl } : {}),
+            }),
+          };
+        }),
+      });
+    }
+
+    if (catalog && catalog.agents.length > 0) {
+      sections.push({
+        id: "agents",
+        title: ct("composer.deck.section.agents"),
+        items: catalog.agents.map((agent) => ({
+          id: `agent:${agent.name}`,
+          label: agent.name,
+          desc: agent.description || undefined,
+          tone: "indigo",
+          icon: <ComposerRefIcon name="spark" />,
+          onSelect: () => pickNonRecipientRef({
+            id: agent.name,
+            label: agent.name,
+            kind: "agent",
+            tone: "indigo",
+            iconKey: "spark",
+          }),
+        })),
+      });
+    }
+
+    const activeRecipientKey = recipientRef ? recipientIdentityKey(recipientRef) : null;
+    const conversationItems: UnifiedDeckItem[] = [];
+
+    if (!commanderOnly) {
+      for (const speaker of members) {
+        if (!speaker.objectiveId) continue;
+        const rowKey = `member:${speaker.objectiveId}`;
+        const isCurrent = activeRecipientKey === rowKey;
+        const willReplace = activeRecipientKey !== null && !isCurrent;
+        const tone = refToneFromIdentityTone(speakerTone(speaker), "indigo");
+        conversationItems.push({
+          id: rowKey,
+          label: speaker.name,
+          desc: t("group.mention.member"),
+          tone,
+          icon: <SpeakerMark speaker={speaker} size="sm" />,
+          checked: isCurrent,
+          meta: willReplace ? <span className="fc-unified-deck-replace-hint">{ct("composer.deck.replaceRecipient")}</span> : undefined,
+          onSelect: () => pickRecipientRef({
+            id: speaker.objectiveId!,
+            label: speaker.name,
+            kind: "member",
+            tone,
+            iconKey: "person",
+          }),
+        });
+      }
+
+      const allKey = "broadcast:all";
+      const allIsCurrent = activeRecipientKey === allKey;
+      const allWillReplace = activeRecipientKey !== null && !allIsCurrent;
+      conversationItems.push({
+        id: allKey,
+        label: t("group.mention.everyone"),
+        searchText: "all everyone 모두",
+        desc: t("group.mention.everyoneSub"),
+        tone: "amber",
+        icon: <ComposerRefIcon name="users" />,
+        checked: allIsCurrent,
+        meta: allWillReplace ? <span className="fc-unified-deck-replace-hint">{ct("composer.deck.replaceRecipient")}</span> : undefined,
+        onSelect: () => pickRecipientRef({
+          id: "all",
+          label: t("group.mention.everyone"),
+          kind: "broadcast",
+          tone: "amber",
+          iconKey: "users",
+        }),
+      });
+    }
+
+    const commKey = "commodore:owner";
+    const commIsCurrent = activeRecipientKey === commKey;
+    const commWillReplace = activeRecipientKey !== null && !commIsCurrent;
+    conversationItems.push({
+      id: commKey,
+      label: t("group.commodore"),
+      searchText: "commodore 사령관",
+      desc: t("group.mention.commodoreSub"),
+      tone: "amber",
+      icon: <SpeakerMark speaker={{ kind: "commodore", name: t("group.commodore") }} size="sm" />,
+      checked: commIsCurrent,
+      meta: commWillReplace ? <span className="fc-unified-deck-replace-hint">{ct("composer.deck.replaceRecipient")}</span> : undefined,
+      onSelect: () => pickRecipientRef({
+        id: "owner",
+        label: t("group.commodore"),
+        kind: "commodore",
+        tone: "amber",
+        iconKey: "person",
+      }),
+    });
+
+    if (conversationItems.length > 0) {
+      sections.push({ id: "conversations", title: ct("composer.deck.section.conversations"), items: conversationItems });
+    }
+
+    return sections;
+  }, [
+    atOpen,
+    ct,
+    t,
+    installedPlugins,
+    catalog,
+    commanderOnly,
+    members,
+    recipientRef,
+    takenContextKeys,
+    contextFull,
+    clearTriggerRange,
+    pickImages,
+    pickNonRecipientRef,
+    pickRecipientRef,
+  ]);
+
+  const slashSections = React.useMemo((): readonly UnifiedDeckSection[] => {
+    if (!slashOpen) return [];
+    const sections: UnifiedDeckSection[] = [];
+
+    const commandItems: UnifiedDeckItem[] = [];
+    if (board?.compact) {
+      const compactDisabled = board.compact.sessions === 0 || busy;
+      commandItems.push({
+        id: "cmd:compact",
+        label: "/compact",
+        searchText: "compact",
+        desc: board.compact.sessions === 0 ? t("group.board.compactNone") : t("group.board.compactSub"),
+        icon: <ComposerRefIcon name="terminal" />,
+        disabled: compactDisabled,
+        onSelect: () => {
+          dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
+          editorRef.current?.replaceRange(trigger.start, trigger.end, "/compact");
+          setTrigger(null);
+          void pressCompact(true);
+        },
+      });
+    }
+    for (const cmd of catalog?.commands ?? []) {
+      if (SETTING_MANAGED_SLASH.has(cmd.name)) continue;
+      if (cmd.name === "compact" && board?.compact) continue;
+      commandItems.push({
+        id: `cmd:${cmd.name}`,
+        label: `/${cmd.name}`,
+        searchText: cmd.name,
+        desc: cmd.description || undefined,
+        icon: <ComposerRefIcon name="terminal" />,
+        onSelect: () => {
+          dismissedKeyRef.current = null;
+          editorRef.current?.replaceRange(trigger.start, trigger.end, `/${cmd.name} `);
+          setTrigger(null);
+        },
+      });
+    }
+    if (commandItems.length > 0) {
+      sections.push({ id: "commands", title: ct("composer.deck.section.commands"), items: commandItems });
+    }
+
+    if (catalog && catalog.skills.length > 0) {
+      sections.push({
+        id: "skills",
+        title: ct("composer.deck.section.skills"),
+        items: catalog.skills.map((skill) => ({
+          id: `skill:${skill.name}`,
+          label: `/${skill.name}`,
+          searchText: skill.name,
+          desc: skill.description || undefined,
+          tone: "violet",
+          icon: <ComposerRefIcon name="spark" />,
+          onSelect: () => {
+            dismissedKeyRef.current = null;
+            editorRef.current?.replaceRange(trigger.start, trigger.end, `/${skill.name} `);
+            setTrigger(null);
+          },
+        })),
+      });
+    }
+
+    const settingItems: UnifiedDeckItem[] = [];
+    if (commanderLaunch && rawLaunchRoster && rawLaunchRoster.length > 0) {
+      const sortedRoster = [...rawLaunchRoster].sort((left, right) =>
+        compareModelProviders(launchProviderFromGroupId(left.id), launchProviderFromGroupId(right.id)),
+      );
+      const currentModel = commanderLaunch.model ?? cliModel ?? "";
+      const canonicalCurrent = currentModel ? canonicalModelId(currentModel) : "";
+      const allRows = sortedRoster.flatMap((group) => group.rows.map((row) => ({ groupLabel: group.label, row })));
+      const currentRow = canonicalCurrent
+        ? allRows.find(({ row }) => canonicalModelId(row.launch.model ?? row.id) === canonicalCurrent)?.row
+        : undefined;
+
+      if (allRows.length > 0) {
+        settingItems.push({
+          id: "set:model",
+          label: "/model",
+          searchText: "model",
+          desc: ct("composer.deck.setting.model"),
+          value: currentRow?.label ?? (currentModel || undefined),
+          icon: <ComposerRefIcon name="sliders" />,
+          children: allRows.map(({ groupLabel, row }) => {
+            const targetModel = row.launch.model ?? row.id;
+            const checked = canonicalCurrent !== "" && canonicalModelId(targetModel) === canonicalCurrent;
+            return {
+              id: `model:${targetModel}`,
+              label: row.label,
+              desc: groupLabel,
+              searchText: `${targetModel} ${groupLabel}`,
+              tone: "amber",
+              icon: <ComposerRefIcon name="spark" />,
+              checked,
+              onSelect: () => {
+                clearTriggerRange();
+                void commanderLaunch.patch({ model: targetModel }).catch(() => {
+                  setNotice({ tone: "warn", text: t("group.board.failed") });
+                });
+              },
+            };
+          }),
+        });
+      }
+
+      const effortChips = currentRow?.chips ?? [];
+      if (effortChips.length > 0) {
+        const currentEffort = commanderLaunch.effort ?? "";
+        settingItems.push({
+          id: "set:effort",
+          label: "/effort",
+          searchText: "effort reasoning",
+          desc: ct("composer.deck.setting.effort"),
+          value: currentEffort ? effortLabel(currentEffort) : ct("composer.deck.effort.auto"),
+          icon: <ComposerRefIcon name="sliders" />,
+          children: effortChips.flatMap((chip) => {
+            const level = chip.launch.effort;
+            if (!level) return [];
+            return [{
+              id: `effort:${level}`,
+              label: chip.label || effortLabel(level),
+              desc: ct(effortDescKey(level)),
+              icon: <ComposerRefIcon name="sliders" />,
+              checked: currentEffort === level,
+              onSelect: () => {
+                clearTriggerRange();
+                void commanderLaunch.patch({
+                  ...(currentModel ? { model: currentModel } : {}),
+                  effort: level,
+                }).catch(() => {
+                  setNotice({ tone: "warn", text: t("group.board.failed") });
+                });
+              },
+            }];
+          }),
+        });
+      }
+    }
+
+    settingItems.push({
+      id: "set:context",
+      label: "/context",
+      searchText: "context",
+      desc: ct("composer.deck.setting.context"),
+      icon: <ComposerRefIcon name="sliders" />,
+      onSelect: () => {
+        clearTriggerRange();
+        revealContextCard(rootObjectiveId);
+      },
+    });
+
+    settingItems.push({
+      id: "set:theme",
+      label: "/theme",
+      searchText: "theme dark light",
+      desc: ct("composer.deck.setting.theme"),
+      value: activeTheme === "light" ? ct("composer.deck.setting.themeLight") : ct("composer.deck.setting.themeDark"),
+      icon: <ComposerRefIcon name="sliders" />,
+      children: [
+        {
+          id: "theme:dark",
+          label: ct("composer.deck.setting.themeDark"),
+          desc: ct("composer.deck.setting.themeDarkDesc"),
+          icon: <ComposerRefIcon name="sliders" />,
+          checked: activeTheme === "dark",
+          onSelect: () => {
+            clearTriggerRange();
+            selectConsoleTheme("dark", activeTheme);
+          },
+        },
+        {
+          id: "theme:light",
+          label: ct("composer.deck.setting.themeLight"),
+          desc: ct("composer.deck.setting.themeLightDesc"),
+          icon: <ComposerRefIcon name="sliders" />,
+          checked: activeTheme === "light",
+          onSelect: () => {
+            clearTriggerRange();
+            selectConsoleTheme("light", activeTheme);
+          },
+        },
+      ],
+    });
+
+    if (settingItems.length > 0) {
+      sections.push({ id: "settings", title: ct("composer.deck.section.settings"), items: settingItems });
+    }
+    return sections;
+  }, [
+    slashOpen,
+    board?.compact,
+    busy,
+    catalog,
+    commanderLaunch,
+    rawLaunchRoster,
+    cliModel,
+    rootObjectiveId,
+    activeTheme,
+    trigger,
+    ct,
+    t,
+    editorRef,
+    dismissedKeyRef,
+    setTrigger,
+    setNotice,
+    clearTriggerRange,
+    pressCompact,
+  ]);
+
+  const rawDeckSections = trigger.mode === "at" ? atSections : trigger.mode === "slash" ? slashSections : [];
+  const deckController = useUnifiedDeckController({
+    open: true,
+    mode: trigger.mode,
+    query,
+    triggerKey: `${trigger.mode}:${trigger.start}`,
+    sections: rawDeckSections,
+    chooseSectionTitle: ct("composer.deck.section.choose"),
+  });
+
+  deckBridgeRef.current = {
+    onKeyDown: (event) => deckController.onKeyDown(event, () => closeDeck(true)),
+    getPendingImeDeckCommit: () => {
+      if (deckController.activeIndex < 0) return null;
+      const chosen = deckController.flatRows[deckController.activeIndex];
+      if (!chosen || chosen.disabled) return null;
+      return () => deckController.activateItem(chosen);
+    },
+  };
+  React.useEffect(() => () => { deckBridgeRef.current = null; }, [deckBridgeRef]);
+
+  const activeDescendantId = deckController.activeIndex >= 0 ? `${deckId}-opt-${deckController.activeIndex}` : undefined;
+  React.useEffect(() => {
+    onActiveDescendantChange(activeDescendantId);
+  }, [activeDescendantId, onActiveDescendantChange]);
+
+  return (
+    <UnifiedComposerDeck
+      id={deckId}
+      t={ct}
+      query={query}
+      controller={deckController}
+      phone={phone}
+      className="group-composer-deck"
+    />
   );
 }

@@ -54,7 +54,9 @@
   .mobile-sheet-row, .mobile-menu button, .mobile-choice-row,
   .mobile-choice-tab, .mls-efft button, .mobile-sheet-clear, .mobile-input-reveal, .mobile-folder-crumb, .mobile-folder-enter,
   .settings-mobile-textlink, .app-toast-action, .app-toast-message .app-toast-link,
-  .agent-chat-answer-action, [data-mobile-surface] .agent-chat-ask-option
+  .agent-chat-answer-action, [data-mobile-surface] .agent-chat-ask-option,
+  .mobile-primary-nav button, .mobile-drawer-primary button, .mobile-drawer-commodore,
+  .mobile-portrait-trigger, .mobile-home-attention-all
 ) {
   position: relative;
   isolation: isolate;
@@ -64,7 +66,9 @@
   .mobile-sheet-row, .mobile-menu button, .mobile-choice-row,
   .mobile-choice-tab, .mls-efft button, .mobile-sheet-clear, .mobile-input-reveal, .mobile-folder-crumb, .mobile-folder-enter,
   .settings-mobile-textlink, .app-toast-action, .app-toast-message .app-toast-link,
-  .agent-chat-answer-action, [data-mobile-surface] .agent-chat-ask-option
+  .agent-chat-answer-action, [data-mobile-surface] .agent-chat-ask-option,
+  .mobile-primary-nav button, .mobile-drawer-primary button, .mobile-drawer-commodore,
+  .mobile-portrait-trigger, .mobile-home-attention-all
 )::before {
   position: absolute;
   inset: var(--pr-inset, 0);
@@ -96,13 +100,20 @@
 /* 폴더 행의 들어가기(›) 칸 — 칸 가운데 원 44. */
 :root[data-view-mode="mobile"] .mobile-folder-enter { --pr-inset: calc(50% - 22px) 6px; --pr-r: 22px; }
 
+:root[data-view-mode="mobile"] .mobile-primary-nav button { --pr-r: var(--radius-pill); }
+:root[data-view-mode="mobile"] :is(.mobile-drawer-primary button, .mobile-drawer-commodore) { --pr-r: var(--popover-row-radius); }
+:root[data-view-mode="mobile"] .mobile-portrait-trigger { --pr-r: 18px; }
+:root[data-view-mode="mobile"] .mobile-home-attention-all { --pr-r: 10px; }
+
 :root[data-view-mode="mobile"] :is(
   [data-press="r1"], .mobile-bar-button, .mobile-sheet-close,
   .mobile-sheet-row, .mobile-menu button, .mobile-choice-row,
   .mobile-choice-tab, .mls-efft button, .mobile-sheet-clear, .mobile-input-reveal, .mobile-folder-crumb, .mobile-folder-enter,
   .settings-mobile-textlink, .app-toast-action, .app-toast-message .app-toast-link,
-  .agent-chat-answer-action, [data-mobile-surface] .agent-chat-ask-option
-):active:not(:disabled, [aria-disabled="true"])::before {
+  .agent-chat-answer-action, [data-mobile-surface] .agent-chat-ask-option,
+  .mobile-primary-nav button, .mobile-drawer-primary button, .mobile-drawer-commodore,
+  .mobile-portrait-trigger, .mobile-home-attention-all
+):is(:active, [data-pressing]):not(:disabled, [aria-disabled="true"])::before {
   opacity: 1;
   transition-duration: 0s;
 }
@@ -132,7 +143,7 @@
 :root[data-view-mode="mobile"] :is([data-press="r2"], button.mobile-group-row, label.mobile-group-row, .mls-gr, .mobile-console-card, .fc-settings-row.is-mobile) {
   transition: background-color var(--press-out) ease-out;
 }
-:root[data-view-mode="mobile"] :is([data-press="r2"], button.mobile-group-row, label.mobile-group-row, .mls-gr, .mobile-console-card, .fc-settings-row.is-mobile):active:not(:disabled, [aria-disabled="true"]) {
+:root[data-view-mode="mobile"] :is([data-press="r2"], button.mobile-group-row, label.mobile-group-row, .mls-gr, .mobile-console-card, .fc-settings-row.is-mobile):is(:active, [data-pressing]):not(:disabled, [aria-disabled="true"]) {
   background: var(--m-selected);
   transition-duration: 0s;
 }
@@ -146,14 +157,14 @@
 :where(:root[data-view-mode="mobile"]) :where(
   [data-press="r3"], .mobile-pill, .mobile-pill-secondary, .mobile-avatar, .mobile-request-banner button,
   .agent-chat-composer-attach, .agent-chat-composer-send, .agent-chat-composer-stop, .agent-chat-coord.is-control,
-  .agent-chat-ask-send
+  .agent-chat-ask-send, .mobile-glass-drawer .mobile-sheet-foot button
 ) {
   position: relative;
 }
 :root[data-view-mode="mobile"] :is(
   [data-press="r3"], .mobile-pill, .mobile-pill-secondary, .mobile-avatar, .mobile-request-banner button,
   .agent-chat-composer-attach, .agent-chat-composer-send, .agent-chat-composer-stop, .agent-chat-coord.is-control,
-  .agent-chat-ask-send
+  .agent-chat-ask-send, .mobile-glass-drawer .mobile-sheet-foot button
 )::after {
   position: absolute;
   inset: 0;
@@ -167,8 +178,8 @@
 :root[data-view-mode="mobile"] :is(
   [data-press="r3"], .mobile-pill, .mobile-pill-secondary, .mobile-avatar, .mobile-request-banner button,
   .agent-chat-composer-attach, .agent-chat-composer-send, .agent-chat-composer-stop, .agent-chat-coord.is-control,
-  .agent-chat-ask-send
-):active:not(:disabled, [aria-disabled="true"])::after {
+  .agent-chat-ask-send, .mobile-glass-drawer .mobile-sheet-foot button
+):is(:active, [data-pressing]):not(:disabled, [aria-disabled="true"])::after {
   opacity: 0.12;
   transition-duration: 0s;
 }

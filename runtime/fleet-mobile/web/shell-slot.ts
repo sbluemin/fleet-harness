@@ -131,6 +131,7 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
 
   const warnFn = options.warn ?? ((message: string) => console.warn(message));
   let lastValidColors: Partial<ResolvedColors> = {};
+  let lastSentColors: (ResolvedColors & { readonly scheme: "dark" | "light" }) | null = null;
 
   const setAppearance: ShellSlot["setAppearance"] = (appearance) => {
     const scheme = appearance.scheme === "light" ? "light" : appearance.scheme === "dark" ? "dark" : null;
@@ -179,6 +180,19 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
       );
     }
 
+    if (
+      lastSentColors &&
+      lastSentColors.scheme === scheme &&
+      lastSentColors.background === background &&
+      lastSentColors.foreground === foreground &&
+      lastSentColors.bg === bg &&
+      lastSentColors.bgDeep === bgDeep &&
+      lastSentColors.surface === surface &&
+      lastSentColors.scrim === scrim
+    ) {
+      return;
+    }
+    lastSentColors = { scheme, background, foreground, bg, bgDeep, surface, scrim };
     send({ v: 1, type: "colors", scheme, background, foreground, bg, bgDeep, surface, scrim });
   };
 

@@ -1,12 +1,14 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { MobileBarActiveContext } from "./mobile-bar-context.js";
+import { isMobileChoiceOpen } from "./mobile-choice-store.js";
 import {
   MOBILE_EDGE_GUARD_PX,
   MOBILE_MOTION_MS,
   canScrollHorizontallyInDirection,
   isMobileReducedMotion,
 } from "./mobile-motion.js";
+import { getMobileSheetStack } from "./mobile-store.js";
 
 export type PrimaryTabIndex = 0 | 1 | 2;
 
@@ -90,6 +92,9 @@ export function MobileTabPager({
   const suppressClickRef = useRef(false);
   const suppressTimerRef = useRef<number | null>(null);
   const neighborClearTimerRef = useRef<number | null>(null);
+  const animTimerRef = useRef<number | null>(null);
+  const transitioningRef = useRef(false);
+  const rectCacheRef = useRef<{ width: number; left: number; right: number } | null>(null);
   const prevTabRef = useRef<PrimaryTabIndex>(activeTab);
   const hasMountedRef = useRef(false);
 
@@ -123,6 +128,25 @@ export function MobileTabPager({
     }, 320);
   }, []);
 
+  const armTrackAnimating = useCallback((durationMs: number) => {
+    const track = trackRef.current;
+    if (!track) return;
+    if (animTimerRef.current !== null) window.clearTimeout(animTimerRef.current);
+    if (durationMs <= 0) {
+      transitioningRef.current = false;
+      track.classList.remove("is-animating");
+      animTimerRef.current = null;
+      return;
+    }
+    transitioningRef.current = true;
+    track.classList.add("is-animating");
+    animTimerRef.current = window.setTimeout(() => {
+      animTimerRef.current = null;
+      transitioningRef.current = false;
+      trackRef.current?.classList.remove("is-animating");
+    }, durationMs + 40);
+  }, []);
+
   // Synchronize track transform whenever `activeTab` changes (tap or swipe commit).
   useLayoutEffect(() => {
     const track = trackRef.current;
@@ -138,12 +162,13 @@ export function MobileTabPager({
     if (dragRef.current?.lock === "horizontal") return;
     if (prevTab !== activeTab) {
       const reduced = isMobileReducedMotion();
+      armTrackAnimating(reduced ? 0 : MOBILE_MOTION_MS.tab);
       track.style.transition = reduced
         ? "none"
         : `transform ${MOBILE_MOTION_MS.tab}ms cubic-bezier(0.22, 1, 0.36, 1)`;
       track.style.transform = trackTransform(activeTab, 0);
     }
-  }, [activeTab]);
+  }, [activeTab, armTrackAnimating]);
 
   // Clean up any in-flight drag if the pager gets covered (sheet/detail/settings/server switch).
   useEffect(() => {
@@ -164,16 +189,30 @@ export function MobileTabPager({
   useEffect(() => () => {
     if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
     if (neighborClearTimerRef.current !== null) window.clearTimeout(neighborClearTimerRef.current);
+    if (animTimerRef.current !== null) window.clearTimeout(animTimerRef.current);
   }, []);
 
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
 
+    const invalidateRect = () => { rectCacheRef.current = null; };
+    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(invalidateRect) : null;
+    resizeObserver?.observe(viewport);
+
+    // Prevent iOS WKWebView horizontal rubber-banding once horizontal tab swipe is locked.
+    // Attached only during an active pointer drag so normal taps & vertical scrolls stay compositor-only.
+    const onTouchMove = (event: TouchEvent) => {
+      if (dragRef.current?.lock === "horizontal" && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+
     const detachMoveListeners = () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerEnd);
       window.removeEventListener("pointercancel", onPointerCancel);
+      viewport.removeEventListener("touchmove", onTouchMove);
     };
 
     const finishDrag = (cancelled: boolean) => {
@@ -205,6 +244,7 @@ export function MobileTabPager({
       }
       const duration = reduced ? 0 : (settledTab === startTab ? SNAP_BACK_MS : MOBILE_MOTION_MS.tab);
       if (track) {
+        armTrackAnimating(duration);
         track.style.transition = duration === 0
           ? "none"
           : `transform ${duration}ms cubic-bezier(0.22, 1, 0.36, 1)`;
@@ -241,7 +281,10 @@ export function MobileTabPager({
           neighborClearTimerRef.current = null;
         }
         const track = trackRef.current;
-        if (track) track.style.transition = "none";
+        if (track) {
+          track.classList.add("is-animating");
+          track.style.transition = "none";
+        }
       }
 
       if (session.lock !== "horizontal") return;
@@ -294,21 +337,28 @@ export function MobileTabPager({
       if (dragRef.current !== null) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       if (event.isPrimary === false) return;
-      // Do not compete with soft keyboard editing or open modal layers.
+      // Fast O(1) guards before touching DOM or layout.
+      if (getMobileSheetStack().length > 0 || isMobileChoiceOpen()) return;
       const frame = viewport.closest(".mobile-frame");
       if (frame?.hasAttribute("data-soft-keyboard")) return;
-      if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
 
-      const rect = viewport.getBoundingClientRect();
-      if (rect.width <= 0) return;
+      let cached = rectCacheRef.current;
+      if (!cached || cached.width <= 0) {
+        const rect = viewport.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        cached = { width: rect.width, left: rect.left, right: rect.right };
+        rectCacheRef.current = cached;
+      }
       // Preserve left edge for drawer edge-open & OS back, and right edge for Android edge-back.
-      const edgeLeft = Math.max(MOBILE_EDGE_GUARD_PX, rect.left + MOBILE_EDGE_GUARD_PX);
-      const edgeRight = Math.min(window.innerWidth - MOBILE_EDGE_GUARD_PX, rect.right - MOBILE_EDGE_GUARD_PX);
+      const edgeLeft = Math.max(MOBILE_EDGE_GUARD_PX, cached.left + MOBILE_EDGE_GUARD_PX);
+      const edgeRight = Math.min(window.innerWidth - MOBILE_EDGE_GUARD_PX, cached.right - MOBILE_EDGE_GUARD_PX);
       if (event.clientX < edgeLeft || event.clientX > edgeRight) return;
+      if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
 
       const track = trackRef.current;
       const startTab = activeTabRef.current;
-      const initialOffsetPx = track ? readTrackOffsetPx(track, startTab, rect.width) : 0;
+      // Only read computed transform if a tab transition is actively in flight (avoids sync style recalc on taps).
+      const initialOffsetPx = track && transitioningRef.current ? readTrackOffsetPx(track, startTab, cached.width) : 0;
       const now = event.timeStamp || performance.now();
 
       dragRef.current = {
@@ -316,7 +366,7 @@ export function MobileTabPager({
         startX: event.clientX,
         startY: event.clientY,
         startTarget: event.target,
-        width: rect.width,
+        width: cached.width,
         startTab,
         initialOffsetPx,
         lock: "pending",
@@ -329,13 +379,7 @@ export function MobileTabPager({
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerEnd);
       window.addEventListener("pointercancel", onPointerCancel);
-    };
-
-    // Prevent iOS WKWebView horizontal rubber-banding once horizontal tab swipe is locked.
-    const onTouchMove = (event: TouchEvent) => {
-      if (dragRef.current?.lock === "horizontal" && event.cancelable) {
-        event.preventDefault();
-      }
+      viewport.addEventListener("touchmove", onTouchMove, { passive: false });
     };
 
     // Suppress accidental tap activation on elements beneath a completed horizontal swipe.
@@ -347,15 +391,14 @@ export function MobileTabPager({
     };
 
     viewport.addEventListener("pointerdown", onPointerDown);
-    viewport.addEventListener("touchmove", onTouchMove, { passive: false });
     viewport.addEventListener("click", onClickCapture, true);
     return () => {
+      resizeObserver?.disconnect();
       detachMoveListeners();
       viewport.removeEventListener("pointerdown", onPointerDown);
-      viewport.removeEventListener("touchmove", onTouchMove);
       viewport.removeEventListener("click", onClickCapture, true);
     };
-  }, [armClickSuppress, scheduleClearNeighbor]);
+  }, [armClickSuppress, armTrackAnimating, scheduleClearNeighbor]);
 
   const ancestorBarActive = useContext(MobileBarActiveContext);
 

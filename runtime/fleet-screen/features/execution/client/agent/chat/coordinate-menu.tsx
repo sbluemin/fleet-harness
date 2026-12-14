@@ -101,7 +101,9 @@ export function SessionCoordinateMenu({
   const focusOnOpen = React.useRef(false);
   const seenRequest = React.useRef(openRequest?.seq ?? 0);
 
+  const loadedCatalogKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
+    loadedCatalogKeyRef.current = null;
     setGroups(null);
     setBusy(false);
     setFailed(false);
@@ -130,10 +132,13 @@ export function SessionCoordinateMenu({
     return () => window.removeEventListener(OBJECTIVE_CATALOG_CHANGED_EVENT, onChanged);
   }, [open]);
 
-  // 열 때마다 카탈로그를 새로 읽는다. 설정에서 모델을 켜고 끈 직후에도 목록이 실제와 어긋나지 않는다.
+  // 처음 열거나 카탈로그 변경 이벤트(catalogEpoch)가 온 경우에만 다시 읽는다 — 매번 열 때마다
+  // 동일 카탈로그를 재요청·재배열해 모바일 시트가 두 번 레이아웃되는 병목을 방지한다.
   React.useEffect(() => {
     if (!open) return;
     setFailed(false);
+    const catalogKey = `${activeServer?.id ?? ""}:${catalogEpoch}`;
+    if (groups !== null && loadedCatalogKeyRef.current === catalogKey) return;
     const abort = new AbortController();
     const originStore = activeServer ?? getActiveServer();
     void fetchObjectiveCatalog(abort.signal, originStore)
@@ -157,18 +162,19 @@ export function SessionCoordinateMenu({
             }
           }
         }
+        loadedCatalogKeyRef.current = catalogKey;
         setGroups(next);
       })
       .catch(() => {
         if (!abort.signal.aborted && originStore === getActiveServer()) setGroups([]);
       });
     return () => abort.abort();
-  }, [open, catalogEpoch, activeServer]);
+  }, [open, catalogEpoch, activeServer, groups]);
 
   // 메뉴는 body 포털의 고정 위치다 — 패널은 확대 표면의 transform 조상 안에 있어 그 안의 fixed는 갇히고 잘린다.
   // 좌표는 패널 바닥에 앉으므로 아래 자리가 모자라면 위로 연다.
   React.useLayoutEffect(() => {
-    if (!open || !triggerRef.current || !menuRef.current) return;
+    if (!open || mobile || !triggerRef.current || !menuRef.current) return;
     const area = getConsoleAreaRect();
     const origin = getFixedOrigin(menuRef.current);
     const rect = triggerRef.current.getBoundingClientRect();
@@ -178,20 +184,21 @@ export function SessionCoordinateMenu({
     const height = menuRef.current?.offsetHeight ?? 320;
     const top = (below + height > area.bottom - MENU_MARGIN ? Math.max(area.top + MENU_MARGIN, rect.top - height - 6) : below) - origin.y;
     setPos({ left, top });
-  }, [open, stage, groups, pending, failed, working]);
+  }, [open, mobile, stage, groups, pending, failed, working]);
 
   React.useLayoutEffect(() => {
-    if (!open || !focusOnOpen.current || !menuRef.current) return;
+    if (!open || mobile || !focusOnOpen.current || !menuRef.current) return;
     focusOnOpen.current = false;
     menuItems(menuRef.current)[0]?.focus();
-  }, [open, stage, groups]);
+  }, [open, mobile, stage, groups]);
 
   const layerId = usePopupLayerId();
+  const triggerAnchorRefs = React.useMemo(() => [triggerRef] as const, []);
   usePopupDismiss({
     open: open && !mobile,
     layerId,
     surfaceRef: menuRef,
-    anchorRefs: [triggerRef],
+    anchorRefs: triggerAnchorRefs,
     dismissOnOutsidePointer: true,
     dismissOnEscape: true,
     outsidePolicy: "topmost",

@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { commodoreListLoaded, subscribeCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
 
-import { useConsoleState } from "../../hooks/use-store.js";
 import { forgetReportedMobileChrome, forgetReportedMobileEdge, reportMobileEdge } from "../../integration/mobile-appearance-store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";
@@ -20,6 +19,7 @@ import { MobileSheetHost } from "./mobile-sheet-host.js";
 import { MobileChoicePopup, MobileCoordinateChoice, MobileModelChoice } from "./mobile-choice-popup.js";
 import { reportShellChrome } from "./mobile-chrome.js";
 import { openMobileChoice, useMobileChoice } from "./mobile-choice-store.js";
+import { installMobilePressFeedback } from "./mobile-input-modality.js";
 import { openMobileInput } from "./mobile-input-sheet.js";
 import { openMobileSubScreen } from "./mobile-subscreen-store.js";
 import { MobileSettingsHostContext } from "../../../../../features/settings/client/mobile-host.js";
@@ -73,6 +73,15 @@ export function observeMobileKeyboardViewport(frame: HTMLElement): () => void {
   let width = frame.clientWidth;
   let fullHeight = visibleViewportHeight(frame);
   let keyboardOpen = false;
+  const syncInputFocusAttrs = () => {
+    const active = frame.ownerDocument.activeElement;
+    const isShortGroup = active instanceof Element && frame.contains(active)
+      && active.matches('.group-chat-dock :is(textarea, input, [contenteditable="true"])');
+    const isFoldCm = active instanceof Element && frame.contains(active)
+      && active.matches('.objectives-cm-dock [contenteditable="true"]');
+    frame.toggleAttribute("data-short-group-focus", isShortGroup);
+    frame.toggleAttribute("data-fold-cm-focus", isFoldCm);
+  };
   const measure = () => {
     const height = frame.clientHeight;
     const visibleHeight = visibleViewportHeight(frame);
@@ -91,18 +100,23 @@ export function observeMobileKeyboardViewport(frame: HTMLElement): () => void {
     keyboardOpen = shrunk && (editableFocused || keyboardOpen);
     frame.toggleAttribute("data-soft-keyboard", keyboardOpen);
     frame.toggleAttribute("data-short-input-viewport", width > fullHeight && height <= 240 && fullHeight - height >= SOFT_KEYBOARD_MIN_INSET_PX);
+    syncInputFocusAttrs();
   };
   const observer = new ResizeObserver(measure);
   observer.observe(frame);
   const vv = frame.ownerDocument.defaultView?.visualViewport;
   vv?.addEventListener("resize", measure);
   frame.addEventListener("focusin", measure);
+  frame.addEventListener("focusout", syncInputFocusAttrs);
   return () => {
     observer.disconnect();
     vv?.removeEventListener("resize", measure);
     frame.removeEventListener("focusin", measure);
+    frame.removeEventListener("focusout", syncInputFocusAttrs);
     frame.removeAttribute("data-soft-keyboard");
     frame.removeAttribute("data-short-input-viewport");
+    frame.removeAttribute("data-short-group-focus");
+    frame.removeAttribute("data-fold-cm-focus");
   };
 }
 
@@ -187,7 +201,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   const topSheetKind = useMobileSheetStack().at(-1)?.kind;
   const t = useT();
   const settingsHost = useMemo(() => ({ moreLabel: t("mobile.settings.more"), openChoice: openMobileChoice, openInput: openMobileInput, openSubScreen: openMobileSubScreen, ModelChoice: MobileModelChoice, CoordinateChoice: MobileCoordinateChoice }), [t]);
-  const connection = useConsoleState().connection;
+  const connection = state.connection;
   const choiceOpen = useMobileChoice() !== null;
   const reportChrome = reportShellChrome;
   const reportChromeRef = useRef(reportChrome);
@@ -230,6 +244,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     if (!frame) return;
     return observeMobileKeyboardViewport(frame);
   }, []);
+  useEffect(() => installMobilePressFeedback(), []);
 
   // Left-edge finger-following drag to open the navigation drawer.
   const drawerEdgeStateRef = useRef({ path, listWidth, choiceOpen });
@@ -252,10 +267,15 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     } | null = null;
     let fallbackTimer: number | null = null;
 
+    const onTouchMove = (event: TouchEvent) => {
+      if (drag?.locked === "open" && event.cancelable) event.preventDefault();
+    };
+
     const detach = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      frame.removeEventListener("touchmove", onTouchMove);
     };
 
     const end = (cancelled: boolean) => {
@@ -317,6 +337,8 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
       if (drag !== null) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       if (event.isPrimary === false) return;
+      // Fast O(1) guard: 98% of taps are outside the left edge, skip DOM/layout reads completely.
+      if (event.clientX > MOBILE_EDGE_GUARD_PX + 24) return;
       const { path: currentPath, listWidth: currentListWidth, choiceOpen: currentChoiceOpen } = drawerEdgeStateRef.current;
       if (currentPath !== "/objectives" || currentListWidth !== null || currentChoiceOpen) return;
       if (getMobileSheetStack().length > 0) return;
@@ -350,20 +372,15 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onCancel);
-    };
-
-    const onTouchMove = (event: TouchEvent) => {
-      if (drag?.locked === "open" && event.cancelable) event.preventDefault();
+      frame.addEventListener("touchmove", onTouchMove, { passive: false });
     };
 
     frame.addEventListener("pointerdown", onDown);
-    frame.addEventListener("touchmove", onTouchMove, { passive: false });
     return () => {
       detach();
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
       clearDrawerEdgeDrag();
       frame.removeEventListener("pointerdown", onDown);
-      frame.removeEventListener("touchmove", onTouchMove);
     };
   }, []);
 

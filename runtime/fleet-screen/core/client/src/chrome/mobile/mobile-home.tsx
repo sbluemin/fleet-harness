@@ -1,4 +1,4 @@
-import { useMemo, useRef, type ReactNode } from "react";
+import { memo, useMemo, useRef, type ReactNode } from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
 import {
@@ -68,7 +68,11 @@ interface HomeObjectiveChip {
   readonly progress: string | null;
 }
 
-function clusterTone(cluster: ObjectiveCluster, state: ConsoleState): ChipTone {
+function clusterTone(
+  cluster: ObjectiveCluster,
+  recordById: ReadonlyMap<string, ConsoleState["objectiveRecords"][number]>,
+  runtime: ConsoleState["objectiveRecordRuntime"],
+): ChipTone {
   const row = cluster.row;
   if (row?.personTurnAt !== undefined || row?.glyph === "review") return "awaiting";
   let hasRunning = false;
@@ -76,19 +80,18 @@ function clusterTone(cluster: ObjectiveCluster, state: ConsoleState): ChipTone {
     if (member.awaitingInput || member.progress === "awaiting") return "awaiting";
     if (member.progress === "running") hasRunning = true;
     if (!member.pending) {
-      const memberRecord = state.nestedObjectiveRecords.find((item) => item.id === member.objectiveId)
-        ?? state.objectiveRecords.find((item) => item.id === member.objectiveId);
+      const memberRecord = recordById.get(member.objectiveId);
       if (memberRecord) {
-        const memberActivity = resolveObjectiveActivity(memberRecord, state.objectiveRecordRuntime);
+        const memberActivity = resolveObjectiveActivity(memberRecord, runtime);
         if (memberActivity === "awaiting") return "awaiting";
         if (memberActivity === "running") hasRunning = true;
       }
     }
   }
   if (cluster.root) {
-    const record = state.objectiveRecords.find((item) => item.id === cluster.root);
+    const record = recordById.get(cluster.root);
     if (record) {
-      const act = resolveObjectiveActivity(record, state.objectiveRecordRuntime);
+      const act = resolveObjectiveActivity(record, runtime);
       if (act === "awaiting") return "awaiting";
       if (act === "running") hasRunning = true;
     }
@@ -120,7 +123,7 @@ function attentionRowTitle(row: MobileAttentionRow): string {
  * 사령관 홈 — 최상단 좌측 드로어 · 콘솔 전환 알약 · + 생성, 첨부 1 여백의 중심 히어로와 요약 카드,
  * 사령관별 시어터 추가·탐색 및 목표 진입 목록. 하단 공용 세 탭은 `mobile-shell`이 그린다.
  */
-export function MobileHome({ state }: { readonly state: ConsoleState }) {
+export const MobileHome = memo(function MobileHome({ state }: { readonly state: ConsoleState }) {
   const t = useT(true);
   const appearance = useMobileAppearance();
   const updateReady = useMobileUpdateReady();
@@ -134,11 +137,17 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   const bindings = useRailEntries();
 
   // 아바타 상태와 홈 요약 카드·사령관별 목표 칩에 쓸 진행·검토 중 목표를 모은다.
+  const { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime } = state;
   const chipsByCommodore = useMemo(() => {
+    const recordById = new Map<string, ConsoleState["objectiveRecords"][number]>();
+    for (const item of objectiveRecords) recordById.set(item.id, item);
+    for (const item of nestedObjectiveRecords) {
+      if (!recordById.has(item.id)) recordById.set(item.id, item);
+    }
     const map = new Map<string, HomeObjectiveChip[]>();
     for (const cluster of clusters) {
       if (!cluster.commodoreId || !cluster.row || cluster.row.commodore || cluster.row.glyph === "done" || isNotStartedRow(cluster.row)) continue;
-      const tone = clusterTone(cluster, state);
+      const tone = clusterTone(cluster, recordById, objectiveRecordRuntime);
       const progress = cluster.row.progress ? `${cluster.row.progress.done}/${cluster.row.progress.total}` : null;
       const list = map.get(cluster.commodoreId) ?? [];
       list.push({ cluster, tone, progress });
@@ -148,7 +157,7 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
       list.sort((a, b) => chipRank(a.tone) - chipRank(b.tone) || (b.cluster.row?.activityAt ?? 0) - (a.cluster.row?.activityAt ?? 0));
     }
     return map;
-  }, [clusters, state]);
+  }, [clusters, objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime]);
 
   // 사령관과 TF는 데스크톱 사이드바처럼 한 목록이다 — 서버가 내린 전체 순서로 섞고, 순위에 없는 행은 뒤에 붙는다.
   const faces = useMemo((): readonly HomeFace[] => {
@@ -518,7 +527,7 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
       </div>
     </section>
   );
-}
+});
 
 type HomeFace =
   | { readonly kind: "commodore"; readonly id: string; readonly commodore: ConsoleCommodoreSummary }

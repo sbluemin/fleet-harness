@@ -602,9 +602,11 @@ function ObjectiveDetailBody({
     let observer: ResizeObserver | null = null;
     let idleTimer = 0;
 
+    let cachedScrollRect: DOMRect | null = null;
     const revealIfNeeded = (smoothDiscrete: boolean) => {
       if (cancelled || !row.isConnected || !scroll.isConnected) return;
-      const scrollRect = scroll.getBoundingClientRect();
+      const scrollRect = cachedScrollRect ?? scroll.getBoundingClientRect();
+      cachedScrollRect = scrollRect;
       if (scrollRect.height <= 0) return;
       const rowRect = row.getBoundingClientRect();
       const overflowBottom = rowRect.bottom - (scrollRect.bottom - BOTTOM_MARGIN);

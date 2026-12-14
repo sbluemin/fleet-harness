@@ -487,6 +487,7 @@ internal class AppGateway(
   private fun handle(client: Socket) {
     val startNs = System.nanoTime()
     client.soTimeout = SOCKET_TIMEOUT_MS
+    try { client.tcpNoDelay = true } catch (_: Exception) { }
     val input = BufferedInputStream(client.getInputStream())
     val output = BufferedOutputStream(client.getOutputStream())
     val request = try {

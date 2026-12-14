@@ -1173,7 +1173,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         {...(allowedCommodoreIds ? { allowedCommodoreIds } : {})}
         className="fc-composer-input objectives-commodore-composer-input"
         value={value}
-        disabled={clear.busy || sending || (phone ? !usable : false)}
+        disabled={clear.busy || (!phone && sending) || (phone ? !usable : false)}
         onFiles={addFiles}
         isFile={isComposerAttachmentCandidate}
         onAttachImage={() => fileRef.current?.click()}

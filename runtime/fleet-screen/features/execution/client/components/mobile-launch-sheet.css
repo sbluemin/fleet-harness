@@ -1,8 +1,8 @@
 /* 모바일 모델·강도 선택 시트와 옵션. 색은 모바일 토큰(--m-*)만 쓴다. */
-.mls-sheet .mobile-sheet-body { gap: 10px; }
+.mls-sheet .mobile-sheet-body { gap: 10px; contain: layout style; }
 
 /* 묶음 카드 — 행 사이 2 틈, 행 반경은 공통 모바일 메뉴 값이다. */
-.mls-grp { display: flex; flex-direction: column; gap: 2px; }
+.mls-grp { display: flex; flex-direction: column; gap: 2px; contain: layout style; }
 .mls-gr { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 10px 16px; color: var(--m-text); font: inherit; font-size: var(--m-fs-list); text-align: left; background: var(--m-surface); border: 0; border-radius: var(--popover-row-radius); cursor: pointer; }
 .mls-gr.is-two { min-height: 72px; }
 .mls-grp > .mls-gr:first-child { border-top-left-radius: var(--popover-row-radius); border-top-right-radius: var(--popover-row-radius); }

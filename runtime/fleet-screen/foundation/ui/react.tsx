@@ -591,37 +591,53 @@ export function useChromeHeightProperty(
 ): void {
   const measureRef = React.useRef(measure);
   measureRef.current = measure;
-  const bound = React.useRef<{ readonly node: HTMLElement; readonly host: HTMLElement; readonly sync: () => void; readonly release: () => void } | null>(null);
+  const bound = React.useRef<{ readonly node: HTMLElement; readonly host: HTMLElement; readonly property: `--${string}`; readonly sync: () => void; readonly release: () => void } | null>(null);
   const release = React.useCallback(() => {
     bound.current?.release();
     bound.current = null;
   }, []);
-  // 매 커밋 뒤 원천·대상의 정체를 견준다 — 같으면 관찰자를 그대로 두고 지금 높이만 다시 적는다.
+  // 매 커밋 뒤 원천·대상의 정체를 견준다 — 관찰자가 붙은 기본 측정은 크기 변동 시 ResizeObserver가
+  // 갱신하므로 매 리렌더마다 동기 getBoundingClientRect() 강제 레이아웃을 일으키지 않는다.
   React.useLayoutEffect(() => {
     const node = source.current;
     const host = target.current;
     const current = bound.current;
-    if (current && current.node === node && current.host === host) { current.sync(); return; }
+    if (current && current.node === node && current.host === host && current.property === property) {
+      if (typeof ResizeObserver === "undefined" || measureRef.current) current.sync();
+      return;
+    }
     release();
     if (!node || !host) return;
     let written: string | null = null;
     let frame: number | null = null;
-    const write = () => {
-      frame = null;
-      const height = measureRef.current ? measureRef.current(node) : node.getBoundingClientRect().height;
+    const apply = (height: number) => {
       const value = `${Math.max(0, Math.ceil(height))}px`;
       if (value === written) return;
       written = value;
       host.style.setProperty(property, value);
     };
+    const write = () => {
+      frame = null;
+      const height = measureRef.current ? measureRef.current(node) : node.getBoundingClientRect().height;
+      apply(height);
+    };
     write();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
+      if (!measureRef.current) {
+        const block = entries[entries.length - 1]?.borderBoxSize?.[0]?.blockSize;
+        if (typeof block === "number") {
+          if (frame !== null) cancelAnimationFrame(frame);
+          frame = requestAnimationFrame(() => { frame = null; apply(block); });
+          return;
+        }
+      }
       if (frame === null) frame = requestAnimationFrame(write);
     });
     observer?.observe(node);
     bound.current = {
       node,
       host,
+      property,
       sync: () => {
         if (frame !== null) cancelAnimationFrame(frame);
         write();
