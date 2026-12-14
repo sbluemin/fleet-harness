@@ -453,6 +453,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
     const composingRef = useRef(false);
     const deferredChangeRef = useRef(false);
     const isEmptyRef = useRef(isEditorEmpty(value));
+    const compositionDirtyNotifiedRef = useRef(false);
     const lastTriggerRef = useRef<ComposerDeckTrigger | null>(null);
     const pendingImeCommitRef = useRef<(() => void) | null>(null);
     const slotsRef = useRef<readonly IconSlot[]>([]);
@@ -595,6 +596,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const shouldDefer = Boolean(
         options?.deferDuringComposition
         && composingRef.current
+        && compositionDirtyNotifiedRef.current
         && !emptyChanged
         && !wasClamped
         && lastTriggerRef.current === null
@@ -604,6 +606,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         deferredChangeRef.current = true;
       } else {
         deferredChangeRef.current = false;
+        if (composingRef.current) compositionDirtyNotifiedRef.current = true;
         lastEmittedValueRef.current = clamped;
         if (!sameEditorNodes(clamped, latest.current.value)) {
           latest.current.onChange(clamped);
@@ -937,11 +940,13 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
 
     const handleCompositionStart = (_event: CompositionEvent<HTMLDivElement>) => {
       composingRef.current = true;
+      compositionDirtyNotifiedRef.current = false;
       latest.current.onCompositionStart?.();
     };
 
     const handleCompositionEnd = (_event: CompositionEvent<HTMLDivElement>) => {
       composingRef.current = false;
+      compositionDirtyNotifiedRef.current = false;
       const nodes = emitFromDom();
       latest.current.onCompositionEnd?.();
       const pending = pendingImeCommitRef.current;

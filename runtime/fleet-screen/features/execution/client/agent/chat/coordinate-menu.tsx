@@ -122,23 +122,27 @@ export function SessionCoordinateMenu({
     setOpen(true);
   }, [openRequest]);
 
-  // 열려 있는 동안 카탈로그가 바뀌면(이 탭의 Gateway 저장, 다른 탭·기기의 로스터 브로드캐스트) 다시 읽는다 —
-  // 새 세션·Settings·Objectives 선택기처럼 열린 채로 따라간다.
+  // 닫혀 있는 동안에도 카탈로그 변경 이벤트를 무효화해 두어 Settings/타 기기 변경 후 재오픈 시
+  // 캐시가 낡지 않게 하고, 열려 있을 때만 즉시 재조회(catalogEpoch)를 유발한다.
   const [catalogEpoch, setCatalogEpoch] = React.useState(0);
+  const openRef = React.useRef(open);
+  openRef.current = open;
   React.useEffect(() => {
-    if (!open) return;
-    const onChanged = () => setCatalogEpoch((epoch) => epoch + 1);
+    const onChanged = () => {
+      loadedCatalogKeyRef.current = null;
+      if (openRef.current) setCatalogEpoch((epoch) => epoch + 1);
+    };
     window.addEventListener(OBJECTIVE_CATALOG_CHANGED_EVENT, onChanged);
     return () => window.removeEventListener(OBJECTIVE_CATALOG_CHANGED_EVENT, onChanged);
-  }, [open]);
+  }, []);
 
-  // 처음 열거나 카탈로그 변경 이벤트(catalogEpoch)가 온 경우에만 다시 읽는다 — 매번 열 때마다
-  // 동일 카탈로그를 재요청·재배열해 모바일 시트가 두 번 레이아웃되는 병목을 방지한다.
+  // 처음 열거나 카탈로그 변경 이벤트(catalogEpoch/캐시 무효화)가 온 경우에만 다시 읽는다 —
+  // groups를 의존성에서 제외해 실패 시 빈 배열 응답으로 무한 재요청 루프가 돌지 않게 한다.
   React.useEffect(() => {
     if (!open) return;
     setFailed(false);
     const catalogKey = `${activeServer?.id ?? ""}:${catalogEpoch}`;
-    if (groups !== null && loadedCatalogKeyRef.current === catalogKey) return;
+    if (loadedCatalogKeyRef.current === catalogKey) return;
     const abort = new AbortController();
     const originStore = activeServer ?? getActiveServer();
     void fetchObjectiveCatalog(abort.signal, originStore)
@@ -169,7 +173,7 @@ export function SessionCoordinateMenu({
         if (!abort.signal.aborted && originStore === getActiveServer()) setGroups([]);
       });
     return () => abort.abort();
-  }, [open, catalogEpoch, activeServer, groups]);
+  }, [open, catalogEpoch, activeServer]);
 
   // 메뉴는 body 포털의 고정 위치다 — 패널은 확대 표면의 transform 조상 안에 있어 그 안의 fixed는 갇히고 잘린다.
   // 좌표는 패널 바닥에 앉으므로 아래 자리가 모자라면 위로 연다.

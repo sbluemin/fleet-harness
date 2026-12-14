@@ -986,7 +986,8 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const usable = active && (phone ? phone.online : true);
   // 실제 모바일 화면(사령관 phone 및 태스크포스 포함)에서는 전송 중 contentEditable 해제로 IME가 닫히지 않게 유지하고,
   // 데스크톱은 기존 전송 중 입력 잠금을 그대로 보존한다.
-  const mobileSurface = Boolean(phone) || useViewMode().effective === "mobile";
+  const viewMode = useViewMode();
+  const mobileSurface = Boolean(phone) || viewMode.effective === "mobile";
   const surface = useConversationSurface();
   const handledFocus = useRef(0);
   const focusRequest = surface?.params.focusComposer === true && (

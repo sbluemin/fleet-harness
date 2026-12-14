@@ -317,8 +317,12 @@ describe("CommodoreComposer draftKey isolation", () => {
       expect(input.getAttribute("contenteditable")).toBe("true");
       expect(sendBtn.disabled).toBe(true);
 
-      // 전송 중 다음 초안을 이어서 편집해도 1차 응답 완료 시 덮어쓰지 않고, 완료 후 2차 연속 전송이 가능하다.
+      // 전송 중 한글 IME 조합으로 다음 초안을 입력해도(compositionend 전 응답 완료 포함)
+      // 첫 조합 입력에서 revision이 갱신되어 1차 응답 완료 시 새 조합 문자가 지워지지 않는다.
       act(() => {
+        input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        input.textContent = "모바일 2차 연";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
         input.textContent = "모바일 2차 연속";
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
@@ -328,6 +332,10 @@ describe("CommodoreComposer draftKey isolation", () => {
       expect(mobileSender).toHaveBeenCalledTimes(1);
 
       await act(async () => { resolvers.shift()?.(); await Promise.resolve(); });
+      expect(input.textContent).toBe("모바일 2차 연속");
+      act(() => {
+        input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      });
       expect(input.textContent).toBe("모바일 2차 연속");
       expect(sendBtn.disabled).toBe(false);
 
