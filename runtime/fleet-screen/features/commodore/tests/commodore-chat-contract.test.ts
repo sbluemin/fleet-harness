@@ -1081,8 +1081,8 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       // 1. 비보고 블록 -> 보고 블록 1(b1) -> 보고 블록 2(b2) 연속 스트리밍·확정
       emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "wake", text: "먼저 전체 요약." } });
       vi.advanceTimersByTime(120);
-      const r1 = { blockId: "b1", objectives: [{ id: "o1", title: "목표 1" }] };
-      const r2 = { blockId: "b2", objectives: [{ id: "o2", title: "목표 2" }] };
+      const r1 = { blockId: "b1", objectives: [{ id: "o1", title: "목표 1", state: "started" as const }] };
+      const r2 = { blockId: "b2", objectives: [{ id: "o2", title: "목표 2", state: "added" as const }] };
       const receivedAtOf = (report: unknown): number | undefined =>
         report && typeof report === "object" && "receivedAt" in report ? (report as { readonly receivedAt?: number }).receivedAt : undefined;
 
@@ -1135,12 +1135,12 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       const liveProjection = commodoreConversationEntries(t, "c1", finalEntries, readCommodore("c1").live, [], undefined, [], "보리");
       const reentryProjection = commodoreConversationEntries(t, "c1", finalEntries, [], [], undefined, [], "보리");
       expect(liveProjection).toEqual(reentryProjection);
-      expect(reentryProjection.map((entry) => entry.kind === "message" ? { text: entry.text, ids: entry.report?.objectives.map((o) => o.id) } : null)).toEqual([
-        { text: "먼저 전체 요약.", ids: undefined },
-        { text: "첫 보고.", ids: ["o1"] },
-        { text: "둘째 보고.", ids: ["o2"] },
-        { text: "steer 직전.", ids: undefined },
-        { text: "steer 이후.", ids: undefined },
+      expect(reentryProjection.map((entry) => entry.kind === "message" ? { text: entry.text, goals: entry.report?.objectives.map((o) => ({ id: o.id, state: o.state })) } : null)).toEqual([
+        { text: "먼저 전체 요약.", goals: undefined },
+        { text: "첫 보고.", goals: [{ id: "o1", state: "started" }] },
+        { text: "둘째 보고.", goals: [{ id: "o2", state: "added" }] },
+        { text: "steer 직전.", goals: undefined },
+        { text: "steer 이후.", goals: undefined },
       ]);
     } finally {
       cleanup();

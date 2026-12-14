@@ -2872,6 +2872,175 @@ describe("commodore session", () => {
     await session.dispose();
   });
 
+  it("attaches deterministic add/plan/commence board outcomes to live and stored replies without leaking failures, duplicates, or across turns", async () => {
+    const h = harness();
+    const stub = agentStub();
+    const live: { text: string; report?: unknown }[] = [];
+    const objectives = new Map<string, { readonly id: string; readonly title: string }>([
+      ["o-existing", { id: "o-existing", title: "기존 보고 목표" }],
+      ["o-fail-only", { id: "o-fail-only", title: "단독 개시 실패 목표" }],
+    ]);
+    let nextRunResult: Record<string, unknown> = {};
+    let nextRunIsError = false;
+    let nextManageResult: Record<string, unknown> = {};
+    let nextManageIsError = false;
+    const runTool = {
+      ...defineConsoleTool({
+        name: "console_objective_run",
+        description: "run",
+        actions: {
+          add: { kind: "write", input: z.object({ title: z.string(), note: z.string().optional() }) },
+          plan: { kind: "write", input: z.object({ objectiveId: z.string(), context: z.string().optional() }) },
+          commence: { kind: "write", input: z.object({ objectiveId: z.string(), context: z.string().optional() }) },
+        },
+      }).plugin({
+        execute: async (args) => {
+          const call = args as { action?: string; title?: string };
+          if (!nextRunIsError && call.action === "add" && typeof nextRunResult.objectiveId === "string") {
+            const storedTitle = (nextRunResult.stored as { title?: string } | undefined)?.title ?? call.title ?? "";
+            objectives.set(nextRunResult.objectiveId, { id: nextRunResult.objectiveId, title: storedTitle });
+          }
+          return {
+            content: [{ type: "text", text: JSON.stringify(nextRunResult) }],
+            structuredContent: nextRunResult,
+            ...(nextRunIsError ? { isError: true } : {}),
+          };
+        },
+      }),
+      name: "objective_run",
+    };
+    const manageTool = {
+      ...defineConsoleTool({
+        name: "console_objective_manage",
+        description: "manage",
+        actions: {
+          remove: { kind: "write", input: z.object({ objectiveIds: z.array(z.string()) }) },
+        },
+      }).plugin({
+        execute: async () => {
+          const deleted = Array.isArray(nextManageResult.deleted) ? nextManageResult.deleted as string[] : [];
+          for (const id of deleted) objectives.delete(id);
+          return {
+            content: [{ type: "text", text: JSON.stringify(nextManageResult) }],
+            structuredContent: nextManageResult,
+            ...(nextManageIsError ? { isError: true } : {}),
+          };
+        },
+      }),
+      name: "objective_manage",
+    };
+    const session = createCommodoreSession({
+      commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir, agent: stub.agent, store: h.store,
+      coordinates: { model: "opus[1m]" }, boardTools: [runTool, manageTool],
+      objective: (id) => objectives.get(id) ?? null,
+      onLive: (event) => { if (event.kind === "text-delta") live.push(event); },
+    });
+    const runBoard = async (
+      callId: string,
+      input: { action: "add" | "plan" | "commence"; title?: string; objectiveId?: string },
+      result: Record<string, unknown>,
+      opts: { isError?: boolean; eventIsError?: boolean; executeCallId?: string } = {},
+    ) => {
+      nextRunResult = result;
+      nextRunIsError = opts.isError ?? false;
+      const tool = stub.created[0]!.tools!.custom![0]!.tools.find((item) => item.name === "objective_run")!;
+      await tool.execute(input, { cwd: h.objectivesDir, toolCallId: opts.executeCallId ?? callId });
+      stub.emit({ kind: "tool-start", id: callId, name: "mcp__fleet-commodore__objective_run", input });
+      stub.emit({ kind: "tool-end", id: callId, isError: opts.eventIsError ?? opts.isError ?? false });
+    };
+    const runRemove = async (callId: string, objectiveIds: string[], result: Record<string, unknown>, isError = false) => {
+      nextManageResult = result;
+      nextManageIsError = isError;
+      const tool = stub.created[0]!.tools!.custom![0]!.tools.find((item) => item.name === "objective_manage")!;
+      await tool.execute({ action: "remove", objectiveIds }, { cwd: h.objectivesDir, toolCallId: callId });
+      stub.emit({ kind: "tool-start", id: callId, name: "mcp__fleet-commodore__objective_manage", input: { action: "remove", objectiveIds } });
+      stub.emit({ kind: "tool-end", id: callId, isError });
+    };
+
+    // 1. 여러 목표 동시 처리 + 호출 id 불일치(served MCP FIFO) + 시작 실패가 성공으로 보이지 않음 + 같은 턴 삭제는 링크 제외
+    stub.setScript(async () => {
+      await runBoard("c1", { action: "add", title: "이미지 뷰어 통합" }, { ok: true, objectiveId: "o1", stored: { title: "이미지 뷰어 통합" } }, { executeCallId: "srv-1" });
+      await runBoard("c2", { action: "commence", objectiveId: "o1" }, { ok: true, objectiveId: "o1" }, { executeCallId: "srv-2" });
+      await runBoard("c3", { action: "add", title: "시작 실패 목표" }, { ok: true, objectiveId: "o2", stored: { title: "시작 실패 목표" } });
+      // tool-end가 isError: false여도 보드 도구 결과가 실패(isError/error)이면 절대 started로 승격하지 않는다.
+      await runBoard("c4", { action: "commence", objectiveId: "o2" }, { error: "launch_failed" }, { isError: true, eventIsError: false });
+      await runBoard("c5", { action: "add", title: "구상 시작 목표" }, { ok: true, objectiveId: "o3", stored: { title: "구상 시작 목표" } });
+      await runBoard("c6", { action: "plan", objectiveId: "o3" }, { ok: true, objectiveId: "o3" });
+      await runBoard("c7", { action: "add", title: "즉시 삭제 목표" }, { ok: true, objectiveId: "o4", stored: { title: "즉시 삭제 목표" } });
+      await runRemove("c8", ["o4"], { ok: true, removed: ["o4"], archived: [], deleted: ["o4"] });
+      await runBoard("c9", { action: "commence", objectiveId: "o-fail-only" }, { error: "objective_busy" }, { isError: true });
+      stub.emit({ kind: "text", text: "통합 작업 시작했고 " });
+      stub.emit({ kind: "text", text: "나머지도 정리했어!" });
+      stub.emit({ kind: "tool-start", id: "r1", name: "Read", input: {} });
+      stub.emit({ kind: "tool-end", id: "r1", isError: false });
+      stub.emit({ kind: "text", text: "후속 메모야." });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"], messages: ["목표 올려서 시작해줘"] });
+    const turn1 = h.store.transcriptRead("t1").entries;
+    const t1Texts = turn1.filter((entry) => entry.kind === "text");
+    expect(t1Texts[0]!.report).toEqual({
+      blockId: expect.any(String),
+      objectives: [
+        { id: "o1", title: "이미지 뷰어 통합", state: "started" },
+        { id: "o2", title: "시작 실패 목표", state: "added" },
+        { id: "o3", title: "구상 시작 목표", state: "planning" },
+      ],
+    });
+    expect(live.slice(0, 2).map((event) => event.report)).toEqual([t1Texts[0]!.report, t1Texts[0]!.report]);
+    // 소비 후 같은 턴의 다음 텍스트에는 중복 연결하지 않는다.
+    expect(t1Texts[1]!.report).toBeUndefined();
+    // 디스크에서 새로 읽어(다시 열기)도 동일한 report·state가 그대로 복원된다.
+    const reopenedStore = createCommodoreStore({ dirOf: (theaterId) => (theaterId === "t1" ? h.objectivesDir : null), emit: () => undefined });
+    expect(reopenedStore.transcriptRead("t1").entries.find((entry) => entry.seq === t1Texts[0]!.seq)).toMatchObject({
+      kind: "text",
+      report: t1Texts[0]!.report,
+    });
+
+    // 2. 기존 [[report:...]] 깨움 보고와 중복 결합 -> 같은 목표는 1개로 병합해 started 반영, 실패한 개시는 상태 미부여
+    const countBefore2 = turn1.length;
+    const liveBefore2 = live.length;
+    stub.setScript(async () => {
+      await runBoard("c10", { action: "commence", objectiveId: "o-existing" }, { ok: true, objectiveId: "o-existing" });
+      await runBoard("c11", { action: "add", title: "추가만 한 후속" }, { ok: true, objectiveId: "o5", stored: { title: "추가만 한 후속" } });
+      await runBoard("c12", { action: "commence", objectiveId: "o-fail-only" }, { error: "criteria_pending" }, { isError: true });
+      stub.emit({ kind: "text", text: "[[report:o-existing,o-fail-only]]\n기존 목표 시작하고 후속도 추가했어." });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({
+      reasons: ["planned:2"],
+      scope: { woke: [{ id: "o-existing", codes: ["planned"] }, { id: "o-fail-only", codes: ["planned"] }] },
+    });
+    const after2 = h.store.transcriptRead("t1").entries.slice(countBefore2);
+    const wakeText = after2.find((entry) => entry.kind === "text");
+    expect(wakeText?.text).toBe("기존 목표 시작하고 후속도 추가했어.");
+    expect(wakeText?.report?.objectives).toEqual([
+      { id: "o-existing", title: "기존 보고 목표", state: "started" },
+      { id: "o-fail-only", title: "단독 개시 실패 목표" },
+      { id: "o5", title: "추가만 한 후속", state: "added" },
+    ]);
+    expect(live[liveBefore2]!.report).toEqual(wakeText!.report);
+
+    // 3. 다른 턴 혼입 방지 + 모델 문구/마커만으로는 절대 연결하지 않는다.
+    const countBefore3 = h.store.transcriptRead("t1").entries.length;
+    stub.setScript(async () => {
+      await runBoard("c13", { action: "add", title: "무응답 턴 목표" }, { ok: true, objectiveId: "o6", stored: { title: "무응답 턴 목표" } });
+      await runBoard("c14", { action: "commence", objectiveId: "o6" }, { ok: true, objectiveId: "o6" });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"], messages: ["조용히 시작"] });
+    stub.setScript(async () => {
+      stub.emit({ kind: "text", text: "[[report:o6]]\n목표 추가해서 시작했어!" });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"], messages: ["상태 알려줘"] });
+    const after3 = h.store.transcriptRead("t1").entries.slice(countBefore3);
+    const nextTurnText = after3.find((entry) => entry.kind === "text");
+    expect(nextTurnText?.text).toBe("목표 추가해서 시작했어!");
+    expect(nextTurnText?.report).toBeUndefined();
+    await session.dispose();
+  });
+
   it("classifies a turn failure, masks the cause in the local error log, and records one safe detail line", async () => {
     const h = harness();
     const stub = agentStub();

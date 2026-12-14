@@ -201,6 +201,9 @@ const en = {
   "group.dispatch.askAnswered": "Answered",
   "group.dispatch.askAnswerLabel": "Your reply",
   "group.dispatch.alertTitle": "Runtime notice",
+  "group.goal.state.added": "Added",
+  "group.goal.state.planning": "Plan started",
+  "group.goal.state.started": "Started",
 } as const;
 
 export type GroupChatMessageKey = keyof typeof en;
@@ -401,6 +404,9 @@ const ko: Record<GroupChatMessageKey, string> = {
   "group.dispatch.askAnswered": "답변 반영됨",
   "group.dispatch.askAnswerLabel": "내 답변",
   "group.dispatch.alertTitle": "실행 알림",
+  "group.goal.state.added": "추가됨",
+  "group.goal.state.planning": "구상 시작",
+  "group.goal.state.started": "시작됨",
 };
 
 const translators: Record<ConsoleLocale, Translate<GroupChatMessageKey>> = {

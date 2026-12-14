@@ -276,13 +276,34 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+.group-chat-bubble.is-agent .group-chat-goal-state {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.55;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.group-chat-bubble.is-agent .group-chat-goal-state-sep {
+  color: var(--text-tertiary);
+}
+.group-chat-bubble.is-agent .group-chat-goal-state.is-state-started,
+.group-chat-bubble.is-agent .group-chat-goal-state.is-state-planning {
+  color: var(--aurora-ink);
+}
 .group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-bg {
   animation: group-chat-goal-bg-highlight 1000ms var(--ease-spring) both;
 }
 .group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-glyph-wrap {
   animation: group-chat-goal-glyph-in 320ms var(--ease-spring) both;
 }
-.group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-label {
+.group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-label,
+.group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-state {
   animation: group-chat-goal-label-unfold 600ms ease-in-out both;
 }
 @keyframes group-chat-goal-glyph-in {

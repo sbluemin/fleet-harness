@@ -100,10 +100,18 @@ export interface ConversationConsultReply {
   readonly noAdvice?: true;
 }
 
-/** 감시자 응답이 명시적으로 보고하는 목표 목록 — 있으면 왼쪽 사령관 응답 첫 줄에 목표 문양과 이름을 세운다. */
+/** 사령관 응답 첫 줄에 연결된 목표의 턴 처리 단계 — 추가만 됨(`added`), 구상 시작(`planning`), 개시(`started`). */
+export type ConversationReportObjectiveState = "added" | "planning" | "started";
+
+/** 감시자 응답이 명시적으로 보고하거나 보드에서 추가·시작한 목표 목록 — 있으면 왼쪽 사령관 응답 첫 줄에 목표 문양과 이름을 세운다. */
 export interface ConversationMessageReport {
   readonly blockId: string;
-  readonly objectives: readonly { readonly id: string; readonly title: string; readonly receivedAt?: number }[];
+  readonly objectives: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly state?: ConversationReportObjectiveState;
+    readonly receivedAt?: number;
+  }[];
   readonly receivedAt?: number;
 }
 
