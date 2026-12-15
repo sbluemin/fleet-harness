@@ -243,8 +243,34 @@ export interface CommodoreCoordinates {
   readonly speed?: "standard" | "fast" | "ultrafast";
 }
 
-/** 턴 안 실제 보드 처리 결과로 응답에 붙은 목표의 단계 — 추가만 됨(`added`), 구상 시작(`planning`), 개시(`started`). */
-export type CommodoreReportObjectiveState = "added" | "planning" | "started";
+/** 턴 안 실제 보드 처리 결과로 응답 상단 관련목표 줄에 붙는 수행 동작 목록. */
+export const COMMODORE_REPORT_OBJECTIVE_STATES = [
+  "added",
+  "planning",
+  "started",
+  "steer",
+  "stop",
+  "compact",
+  "extend",
+  "hand_off",
+  "criteria_approve",
+  "criteria_reject",
+  "complete",
+  "reopen",
+  "hand_to_person",
+  "followup_retry",
+  "followup_abandon",
+  "followup_discard",
+  "consult_answer",
+  "decision_update",
+  "edit",
+  "archive",
+  "restore",
+  "merge",
+] as const;
+
+/** 턴 안 실제 보드 처리 결과로 응답에 붙은 목표의 수행 동작(없으면 단순 언급). */
+export type CommodoreReportObjectiveState = (typeof COMMODORE_REPORT_OBJECTIVE_STATES)[number];
 
 export interface CommodoreReportObjective {
   readonly id: string;
@@ -274,7 +300,7 @@ export type CommodoreTranscriptEntry =
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "wake-scope"; readonly woke: readonly CommodoreScopeItem[]; readonly wokeMore?: number; readonly held?: readonly CommodoreScopeItem[]; readonly heldMore?: number }
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "text"; readonly text: string; readonly report?: CommodoreReport }
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "thinking"; readonly text: string }
-  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "tool"; readonly name: string; readonly summary?: string; readonly ok?: boolean; readonly action?: string; readonly objectiveId?: string; readonly title?: string; readonly archived?: readonly { readonly id: string; readonly title: string }[]; readonly deletedCount?: number; readonly commodoreId?: string; readonly alias?: string; readonly error?: string }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "tool"; readonly name: string; readonly summary?: string; readonly ok?: boolean; readonly action?: string; readonly objectiveId?: string; readonly title?: string; readonly archived?: readonly { readonly id: string; readonly title: string }[]; readonly restored?: readonly { readonly id: string; readonly title: string }[]; readonly deletedCount?: number; readonly commodoreId?: string; readonly alias?: string; readonly error?: string }
   /** `error`는 정규화된 실패 코드이고, `detail`은 원문을 가려 한 줄로 접은 요약이다. 옛 기록에는 `detail`이 없다. */
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly error?: string; readonly detail?: string }
   /** `resumed`는 이전 버전 기록 읽기 호환용이다. 새 세션은 이 사건을 기록하지 않는다. */

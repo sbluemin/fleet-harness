@@ -212,6 +212,7 @@ interface StubSession {
 function runtimeHarness(
   extraBoardTools: readonly ConsoleMcpTool[] = [],
   experiments: () => ConsoleExperimentSettings = () => DEFAULT_EXPERIMENT_SETTINGS,
+  objectives: ReadonlyMap<string, { readonly id: string; readonly title: string }> = new Map(),
 ) {
   const consoleDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-taskforce-runtime-"));
   dirs.push(consoleDataDir);
@@ -260,7 +261,7 @@ function runtimeHarness(
   const board: CommodoreBoardAdapter = {
     tools: () => [...extraBoardTools],
     watch: () => ({ recount: () => new Map<CommodoreBoardWakeCode, number>(), scope: () => null, brief: () => null, attribute: (tool) => tool, empty: () => false, dispose: () => {} }),
-    objective: () => null,
+    objective: (commodoreId, id) => { const found = objectives.get(id); return found ? { ...found, commodoreId } : null; },
   };
   const supervisor = createCommodoreSupervisor({
     store,
@@ -1051,17 +1052,32 @@ describe("taskforce runtime board actions", () => {
         name: "objective_run",
         description: "fake objective_run",
         inputSchema: {},
-        actionSchema: { actions: { add: { kind: "write" }, commence: { kind: "write" } } },
-        execute: async () => ({ content: [{ type: "text", text: JSON.stringify({ ok: true, objectiveId: "o2", stored: { title: "새 묶음 목표" } }) }], isError: false }),
+        actionSchema: { actions: { add: { kind: "write" }, commence: { kind: "write" }, steer: { kind: "write" } } },
+        execute: async (args: unknown) => {
+          const call = args as { action?: string; objectiveId?: string };
+          if (call.action === "steer") return { content: [{ type: "text", text: JSON.stringify({ ok: true, objectiveId: call.objectiveId }) }], isError: false };
+          return { content: [{ type: "text", text: JSON.stringify({ ok: true, objectiveId: "o2", stored: { title: "새 묶음 목표" } }) }], isError: false };
+        },
       } as unknown as ConsoleMcpTool;
       const manageTool = {
         name: "objective_manage",
         description: "fake objective_manage",
         inputSchema: {},
-        actionSchema: { actions: { edit: { kind: "write" } } },
-        execute: async () => ({ content: [{ type: "text", text: JSON.stringify({ ok: true, objectiveId: "o2", stored: { title: "새 묶음 목표" } }) }], isError: false }),
+        actionSchema: { actions: { edit: { kind: "write" }, archive: { kind: "write" }, restore: { kind: "write" } } },
+        execute: async (args: unknown) => {
+          const call = args as { action?: string; objectiveIds?: string[] };
+          if (call.action === "archive") return { content: [{ type: "text", text: JSON.stringify({ ok: true, removed: call.objectiveIds, archived: call.objectiveIds, deleted: [] }) }], isError: false };
+          if (call.action === "restore") return { content: [{ type: "text", text: JSON.stringify({ ok: true, restored: call.objectiveIds }) }], isError: false };
+          return { content: [{ type: "text", text: JSON.stringify({ ok: true, objectiveId: "o2", stored: { title: "새 묶음 목표" } }) }], isError: false };
+        },
       } as unknown as ConsoleMcpTool;
-      const h = runtimeHarness([objectivesAddTool, runTool, manageTool]);
+      const knownObjectives = new Map([
+        ["o3", { id: "o3", title: "보관 목표 1" }],
+        ["o4", { id: "o4", title: "보관 목표 2" }],
+        ["o5", { id: "o5", title: "복원 목표 1" }],
+        ["o6", { id: "o6", title: "복원 목표 2" }],
+      ]);
+      const h = runtimeHarness([objectivesAddTool, runTool, manageTool], undefined, knownObjectives);
       const { a } = h.ids;
       const { state: created } = h.taskforce.create({ name: "액션 TF", topic: "주제", members: [a, h.ids.b] });
       const taskforceId = created.id;
@@ -1085,6 +1101,18 @@ describe("taskforce runtime board actions", () => {
       const manageResult = await tools.get("objective_manage")!.execute({ action: "edit", objectiveId: "o2", title: "새 묶음 목표" }, { cwd: h.theaterRoot, toolCallId: "w2" } as never);
       expect(manageResult).not.toMatchObject({ isError: true });
       sessionOf("Alpha").emit({ kind: "tool-end", id: "w2", isError: false });
+      sessionOf("Alpha").emit({ kind: "tool-start", id: "w3", name: "mcp__fleet-commodore__objective_run", input: { action: "steer", objectiveId: "o2", context: "방향 조정" } });
+      const steerResult = await tools.get("objective_run")!.execute({ action: "steer", objectiveId: "o2", context: "방향 조정" }, { cwd: h.theaterRoot, toolCallId: "w3" } as never);
+      expect(steerResult).not.toMatchObject({ isError: true });
+      sessionOf("Alpha").emit({ kind: "tool-end", id: "w3", isError: false });
+      sessionOf("Alpha").emit({ kind: "tool-start", id: "w4", name: "mcp__fleet-commodore__objective_manage", input: { action: "archive", objectiveIds: ["o3", "o4"] } });
+      const archiveResult = await tools.get("objective_manage")!.execute({ action: "archive", objectiveIds: ["o3", "o4"] }, { cwd: h.theaterRoot, toolCallId: "w4" } as never);
+      expect(archiveResult).not.toMatchObject({ isError: true });
+      sessionOf("Alpha").emit({ kind: "tool-end", id: "w4", isError: false });
+      sessionOf("Alpha").emit({ kind: "tool-start", id: "w5", name: "mcp__fleet-commodore__objective_manage", input: { action: "restore", objectiveIds: ["o5", "o6"] } });
+      const restoreResult = await tools.get("objective_manage")!.execute({ action: "restore", objectiveIds: ["o5", "o6"] }, { cwd: h.theaterRoot, toolCallId: "w5" } as never);
+      expect(restoreResult).not.toMatchObject({ isError: true });
+      sessionOf("Alpha").emit({ kind: "tool-end", id: "w5", isError: false });
       const postResult = await tools.get("taskforce")!.execute({ action: "post", taskforceId, text: "Alpha의 말", to: "none" }, { cwd: h.theaterRoot, toolCallId: "tf-1" } as never);
       expect(postResult).not.toMatchObject({ isError: true });
       sessionOf("Alpha").finish();
@@ -1097,6 +1125,11 @@ describe("taskforce runtime board actions", () => {
         { kind: "add", objectiveId: "o1", title: "온보딩 결제 단계 분리" },
         { kind: "add", objectiveId: "o2", title: "새 묶음 목표" },
         { kind: "edit", objectiveId: "o2", title: "새 묶음 목표" },
+        { kind: "steer", objectiveId: "o2", title: "" },
+        { kind: "archive", objectiveId: "o3", title: "보관 목표 1" },
+        { kind: "archive", objectiveId: "o4", title: "보관 목표 2" },
+        { kind: "restore", objectiveId: "o5", title: "복원 목표 1" },
+        { kind: "restore", objectiveId: "o6", title: "복원 목표 2" },
       ]);
       // 1:1 기록의 tool 줄에도 신·구 보드 도구 결과의 objectiveId가 남았다.
       const toolEntries = h.store.transcriptRead(a).entries.filter((entry) => entry.kind === "tool");

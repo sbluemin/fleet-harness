@@ -3,6 +3,7 @@ import type { ComposerQuote } from "@fleet-console/protocol/features/execution/c
 import type { ReactNode } from "react";
 
 import type { LocalizedText } from "@fleet-console/i18n";
+import type { CommodoreReportObjectiveState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { ComposerContextReference, ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
 
@@ -100,8 +101,8 @@ export interface ConversationConsultReply {
   readonly noAdvice?: true;
 }
 
-/** 사령관 응답 첫 줄에 연결된 목표의 턴 처리 단계 — 추가만 됨(`added`), 구상 시작(`planning`), 개시(`started`). */
-export type ConversationReportObjectiveState = "added" | "planning" | "started";
+/** 사령관·태스크포스 응답 첫 줄에 연결된 목표의 턴 수행 동작. 단순 언급이면 생략한다. */
+export type ConversationReportObjectiveState = CommodoreReportObjectiveState;
 
 /** 감시자 응답이 명시적으로 보고하거나 보드에서 추가·시작한 목표 목록 — 있으면 왼쪽 사령관 응답 첫 줄에 목표 문양과 이름을 세운다. */
 export interface ConversationMessageReport {

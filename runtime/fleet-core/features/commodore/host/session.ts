@@ -19,6 +19,7 @@ import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js"
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreReport, type CommodoreReportObjective, type CommodoreReportObjectiveState, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createReportMarkerParser, type ReportMarkerEvent, type ReportMarkerParser } from "@fleet-console/protocol/features/commodore/shared/report-markers";
+import { mergeReportObjectiveState, removeReportObjective, reportObjectiveStateForAction, upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 
 /** 사령관 세션 — Console 내부 상주 자식을 매번 새 대화로 연다. 제품 기록·기억만 다음 세션으로 이어진다. */
 
@@ -281,29 +282,15 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     id: string,
     title: string | undefined,
     state: CommodoreReportObjectiveState | undefined,
-    mode: "archive" | "add" | "plan" | "commence",
   ) => {
-    const existingIndex = pendingBoardObjectives.findIndex((existing) => existing.id === id);
-    const resolvedTitle = title?.trim().slice(0, 200) || (existingIndex >= 0 ? pendingBoardObjectives[existingIndex]!.title : "");
-    if (!resolvedTitle) return;
-    if (existingIndex >= 0) {
-      const prev = pendingBoardObjectives[existingIndex]!;
-      const nextState = mode === "archive"
-        ? undefined
-        : mode === "add"
-          ? (prev.state ?? state)
-          : state;
-      pendingBoardObjectives[existingIndex] = nextState
-        ? { id, title: resolvedTitle, state: nextState }
-        : { id, title: resolvedTitle };
-      return;
-    }
-    if (pendingBoardObjectives.length >= MAX_SCOPE_ITEMS) return;
-    pendingBoardObjectives.push(state ? { id, title: resolvedTitle, state } : { id, title: resolvedTitle });
+    upsertReportObjective(
+      pendingBoardObjectives,
+      { id, ...(title ? { title } : {}), ...(state ? { state } : {}) },
+      { max: MAX_SCOPE_ITEMS, create: (item) => item },
+    );
   };
   const removePendingBoardObjective = (id: string) => {
-    const index = pendingBoardObjectives.findIndex((existing) => existing.id === id);
-    if (index >= 0) pendingBoardObjectives.splice(index, 1);
+    removeReportObjective(pendingBoardObjectives, id);
   };
   const pushObservedBoardResult = (entry: ObservedBoardResult) => {
     if (entry.callId) {
@@ -344,7 +331,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     if (id) toolErrors.delete(id);
     if (isCommodoreServer) toolErrors.delete(`name:${described.name}`);
     const isArchiveAction = action === "archive" || action === "remove";
+    const isRestoreAction = action === "restore";
     const archived = isArchiveAction && resultInfo?.archived?.length ? resultInfo.archived : undefined;
+    const restored = isRestoreAction && resultInfo?.restored?.length ? resultInfo.restored : undefined;
     const deletedCount = isArchiveAction && resultInfo?.deletedCount ? resultInfo.deletedCount : undefined;
     if (!quietText && effectiveOk !== false && resultInfo) {
       if (isArchiveAction) {
@@ -352,26 +341,21 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
           for (const deletedId of resultInfo.deletedIds) removePendingBoardObjective(deletedId);
         }
         if (archived) {
-          for (const target of archived) upsertPendingBoardObjective(target.id, target.title, undefined, "archive");
+          for (const target of archived) upsertPendingBoardObjective(target.id, target.title, "archive");
         }
-      } else if ((action === "add" || action === "plan" || action === "commence") && resultInfo.confirmedOk) {
-        const targetId = resultInfo.objectiveId ?? described.objectiveId;
-        const targetTitle = resultInfo.title ?? (targetId ? liveObjectiveTitle(targetId) : undefined) ?? described.title;
-        if (targetId) {
-          const nextState: CommodoreReportObjectiveState = action === "commence" ? "started" : action === "plan" ? "planning" : "added";
-          upsertPendingBoardObjective(targetId, targetTitle, nextState, action);
-        }
-      } else if ((action === "edit" || action === "edit_title") && resultInfo.confirmedOk) {
-        const targetId = resultInfo.objectiveId ?? described.objectiveId;
-        const nextTitle = (resultInfo.title ?? (targetId ? liveObjectiveTitle(targetId) : undefined) ?? described.title)?.trim().slice(0, 200);
-        if (targetId && nextTitle) {
-          const existingIndex = pendingBoardObjectives.findIndex((existing) => existing.id === targetId);
-          if (existingIndex >= 0) {
-            const prev = pendingBoardObjectives[existingIndex]!;
-            pendingBoardObjectives[existingIndex] = prev.state
-              ? { id: prev.id, title: nextTitle, state: prev.state }
-              : { id: prev.id, title: nextTitle };
+      } else if (isRestoreAction && restored) {
+        for (const target of restored) upsertPendingBoardObjective(target.id, target.title, "restore");
+      } else if (resultInfo.confirmedOk) {
+        const mappedState = reportObjectiveStateForAction(action);
+        if (mappedState) {
+          const targetId = resultInfo.objectiveId ?? described.objectiveId;
+          if (action === "merge" && resultInfo.mergedIds?.length) {
+            for (const mergedId of resultInfo.mergedIds) {
+              if (mergedId !== targetId) removePendingBoardObjective(mergedId);
+            }
           }
+          const targetTitle = resultInfo.title ?? (targetId ? liveObjectiveTitle(targetId) : undefined) ?? described.title;
+          if (targetId) upsertPendingBoardObjective(targetId, targetTitle, mappedState);
         }
       }
     }
@@ -381,7 +365,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const createdIndex = isCommodoreServer && COMMODORES_TOOL_NAMES.has(described.name) && args?.action === "create"
       ? createdCommodores.findIndex((created) => created.callId ? created.callId === id : created.alias === args.alias) : -1;
     const created = createdIndex >= 0 ? createdCommodores.splice(createdIndex, 1)[0] : undefined;
-    record({ kind: "tool", ...turnMeta(), name: described.name, ...(described.summary ? { summary: described.summary } : {}), ...(effectiveOk === undefined ? {} : { ok: effectiveOk }), ...(action ? { action } : {}), ...(objectiveId ? { objectiveId } : {}), ...(title ? { title } : {}), ...(archived ? { archived } : {}), ...(deletedCount ? { deletedCount } : {}), ...(created && effectiveOk !== false ? { action: "create", commodoreId: created.commodoreId, alias: created.alias } : {}), ...(error ? { error } : {}) });
+    record({ kind: "tool", ...turnMeta(), name: described.name, ...(described.summary ? { summary: described.summary } : {}), ...(effectiveOk === undefined ? {} : { ok: effectiveOk }), ...(action ? { action } : {}), ...(objectiveId ? { objectiveId } : {}), ...(title ? { title } : {}), ...(archived ? { archived } : {}), ...(restored ? { restored } : {}), ...(deletedCount ? { deletedCount } : {}), ...(created && effectiveOk !== false ? { action: "create", commodoreId: created.commodoreId, alias: created.alias } : {}), ...(error ? { error } : {}) });
   };
   /** 거절 코드와 생성한 사령관의 공개 좌표·실제 보드 처리 결과를 기억한다 — 결과 자체는 그대로 돌려준다. */
   const observed = (tool: ConsoleMcpTool): ConsoleMcpTool => ({
@@ -389,17 +373,24 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     execute: async (args, context) => {
       const beforeTitles = new Map<string, string>();
       const callObj = args && typeof args === "object" && !Array.isArray(args)
-        ? args as { action?: unknown; objectiveId?: unknown; objectiveIds?: unknown; title?: unknown }
+        ? args as { action?: unknown; objectiveId?: unknown; objectiveIds?: unknown; into?: unknown; from?: unknown; title?: unknown }
         : undefined;
       const callAction = typeof callObj?.action === "string" ? callObj.action : undefined;
       const isBoardTool = boardWrites.has(tool.name) && !COMMODORES_TOOL_NAMES.has(tool.name);
       const isBoardWrite = isBoardTool && !!callAction && (boardWrites.get(tool.name)?.has(callAction) ?? false);
       const isArchiveCall = isBoardWrite && (callAction === "archive" || callAction === "remove");
-      if (isArchiveCall && Array.isArray(callObj?.objectiveIds)) {
+      const isRestoreCall = isBoardWrite && callAction === "restore";
+      const isMergeCall = isBoardWrite && callAction === "merge";
+      if ((isArchiveCall || isRestoreCall) && Array.isArray(callObj?.objectiveIds)) {
         for (const rawId of callObj.objectiveIds) {
           if (typeof rawId !== "string" || rawId.length === 0 || rawId.length > 128) continue;
           const title = liveObjectiveTitle(rawId);
           if (title) beforeTitles.set(rawId, title);
+        }
+      } else if (isMergeCall) {
+        if (typeof callObj?.into === "string" && callObj.into.length > 0 && callObj.into.length <= 128) {
+          const title = liveObjectiveTitle(callObj.into);
+          if (title) beforeTitles.set(callObj.into, title);
         }
       }
       let result: Awaited<ReturnType<ConsoleMcpTool["execute"]>>;
@@ -425,16 +416,20 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         toolErrors.delete(`name:${tool.name}`);
       }
       if (!code && !isErrorResult && !explicitOkFalse && isBoardWrite) {
-        // `add`/`plan`/`commence`/`archive`/`remove` 처럼 실제 보드 쓰기 결과를 기록 한 줄과 후속 응답에 잇는다.
+        // 실제 보드 쓰기 결과를 기록 한 줄과 후속 응답 상단 관련목표 줄에 잇는다.
         const resolveTitle = (objectiveId: string): string | undefined => liveObjectiveTitle(objectiveId) ?? beforeTitles.get(objectiveId);
-        const callObjectiveId = typeof callObj?.objectiveId === "string" && callObj.objectiveId.length >= 1 && callObj.objectiveId.length <= 128
+        const rawCallObjectiveId = typeof callObj?.objectiveId === "string" && callObj.objectiveId.length >= 1 && callObj.objectiveId.length <= 128
           ? callObj.objectiveId
-          : undefined;
+          : isMergeCall && typeof callObj?.into === "string" && callObj.into.length >= 1 && callObj.into.length <= 128
+            ? callObj.into
+            : undefined;
         const callTitle = typeof callObj?.title === "string" ? callObj.title.trim().slice(0, 200) || undefined : undefined;
         let archived: { readonly id: string; readonly title: string }[] | undefined;
+        let restored: { readonly id: string; readonly title: string }[] | undefined;
         let deletedIds: readonly string[] | undefined;
         let deletedCount: number | undefined;
-        let objectiveId = rawInfo.objectiveId ?? (callAction === "plan" || callAction === "commence" || callAction === "edit" || callAction === "edit_title" ? callObjectiveId : undefined);
+        let objectiveId = rawInfo.objectiveId
+          ?? (!isArchiveCall && !isRestoreCall && reportObjectiveStateForAction(callAction) !== undefined ? rawCallObjectiveId : undefined);
         let title = callAction === "add"
           ? (rawInfo.title ?? (objectiveId ? resolveTitle(objectiveId) : undefined) ?? callTitle)
           : ((objectiveId ? resolveTitle(objectiveId) : undefined) ?? rawInfo.title ?? callTitle);
@@ -459,13 +454,28 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
             objectiveId = archived[0]!.id;
             title = archived[0]!.title;
           }
+        } else if (isRestoreCall) {
+          const restoredIds = rawInfo.restoredIds ?? [];
+          if (restoredIds.length > 0) {
+            const resolved = restoredIds.flatMap((id) => {
+              const label = resolveTitle(id);
+              return label ? [{ id, title: label }] : [];
+            });
+            if (resolved.length === restoredIds.length) restored = resolved;
+          }
+          if (restored?.length === 1) {
+            objectiveId = restored[0]!.id;
+            title = restored[0]!.title;
+          }
         }
         const info: ResolvedToolResultInfo = {
           ...(objectiveId ? { objectiveId } : {}),
           ...(title ? { title } : {}),
           ...(archived?.length ? { archived } : {}),
+          ...(restored?.length ? { restored } : {}),
           ...(deletedIds?.length ? { deletedIds } : {}),
           ...(deletedCount ? { deletedCount } : {}),
+          ...(rawInfo.mergedIds?.length ? { mergedIds: rawInfo.mergedIds } : {}),
           ...(rawInfo.ok === true ? { confirmedOk: true as const } : {}),
         };
         if (turnActive) {
@@ -877,7 +887,8 @@ function describeTool(rawName: string, input: unknown, boardWrites: ReadonlyMap<
     const rawRemark = remarkKey && typeof args[remarkKey] === "string" ? args[remarkKey].trim() : "";
     const remark = rawRemark ? clip(maskSensitiveInfo(rawRemark), MAX_BOARD_REMARK_SUMMARY) : undefined;
     const summary = action ? remark : called;
-    return { name, action, objectiveId: str("objectiveId"), title: str("title"), ...(summary ? { summary } : {}), counts: !!action };
+    const objectiveId = str("objectiveId") ?? (action === "merge" ? str("into") : undefined);
+    return { name, action, objectiveId, title: str("title"), ...(summary ? { summary } : {}), counts: !!action };
   }
   switch (name) {
     // 일곱 도구 — 바꾸는 일은 action 입력으로 고른다. 기록 요약은 옛 낱말 도구와 같은 자리를 잇는다.
@@ -901,8 +912,10 @@ interface ResolvedToolResultInfo {
   readonly objectiveId?: string;
   readonly title?: string;
   readonly archived?: readonly { readonly id: string; readonly title: string }[];
+  readonly restored?: readonly { readonly id: string; readonly title: string }[];
   readonly deletedIds?: readonly string[];
   readonly deletedCount?: number;
+  readonly mergedIds?: readonly string[];
   readonly confirmedOk?: true;
 }
 
@@ -932,7 +945,7 @@ function resolveTextReport(
     if (existingIndex !== undefined) {
       const existing = objectives[existingIndex]!;
       const mergedTitle = item.title || existing.title;
-      const mergedState = item.state ?? existing.state;
+      const mergedState = mergeReportObjectiveState(existing.state, item.state);
       objectives[existingIndex] = mergedState
         ? { id: existing.id, title: mergedTitle, state: mergedState }
         : { id: existing.id, title: mergedTitle };
@@ -946,8 +959,8 @@ function resolveTextReport(
   return { blockId: explicit?.blockId ?? randomUUID(), objectives };
 }
 
-/** 보드 쓰기 결과의 ok·objectiveId·제목·보관/삭제 id — `add`/`plan`/`commence`/`archive`/`remove` 처럼 실제 보드 처리 결과를 기록과 응답이 잇는다. */
-function resultObjectiveOf(result: unknown): { ok?: boolean; objectiveId?: string; title?: string; archivedIds?: readonly string[]; deletedIds?: readonly string[] } {
+/** 보드 쓰기 결과의 ok·objectiveId·제목·보관/복원/삭제/병합 id — 실제 보드 처리 결과를 기록과 응답이 잇는다. */
+function resultObjectiveOf(result: unknown): { ok?: boolean; objectiveId?: string; title?: string; archivedIds?: readonly string[]; restoredIds?: readonly string[]; deletedIds?: readonly string[]; mergedIds?: readonly string[] } {
   if (!result || typeof result !== "object") return {};
   const record = result as Record<string, unknown>;
   // MCP 경계를 넘어 structuredContent가 벗겨진 결과도 잇는다 — 첫 텍스트 블록의 JSON을 읽는다(크기 상한 안).
@@ -996,13 +1009,17 @@ function resultObjectiveOf(result: unknown): { ok?: boolean; objectiveId?: strin
   const rawObjectiveId = pick("objectiveId");
   const objectiveId = rawObjectiveId && rawObjectiveId.length >= 1 && rawObjectiveId.length <= 128 ? rawObjectiveId : undefined;
   const archivedIds = pickIds("archived");
+  const restoredIds = pickIds("restored");
   const deletedIds = pickIds("deleted");
+  const mergedIds = pickIds("merged");
   return {
     ...(ok !== undefined ? { ok } : {}),
     ...(objectiveId ? { objectiveId } : {}),
     ...(title ? { title } : {}),
     ...(archivedIds ? { archivedIds } : {}),
+    ...(restoredIds ? { restoredIds } : {}),
     ...(deletedIds ? { deletedIds } : {}),
+    ...(mergedIds ? { mergedIds } : {}),
   };
 }
 

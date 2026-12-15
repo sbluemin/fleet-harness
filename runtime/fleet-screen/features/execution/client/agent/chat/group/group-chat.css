@@ -291,6 +291,7 @@
 .group-chat-bubble.is-agent .group-chat-goal-state-sep {
   color: var(--text-tertiary);
 }
+.group-chat-bubble.is-agent .group-chat-goal-state.is-state-active,
 .group-chat-bubble.is-agent .group-chat-goal-state.is-state-started,
 .group-chat-bubble.is-agent .group-chat-goal-state.is-state-planning {
   color: var(--aurora-ink);

@@ -961,7 +961,7 @@ describe("commodore archive report projection contract", () => {
       { seq: 8, at: 2_150, kind: "tool", name: "objective_manage", action: "remove", ok: true, objectiveId: "obj-del-mix", title: "혼합 삭제 대상", archived: [{ id: "obj-d", title: "혼합 보관 대상" }], deletedCount: 1 },
       { seq: 9, at: 2_200, kind: "tool", name: "objective_manage", action: "remove", ok: true, objectiveId: "obj-del-only", title: "순수 삭제 대상", deletedCount: 1 },
       { seq: 10, at: 2_250, kind: "tool", name: "objective_manage", action: "archive", ok: false, error: "tidy_refused" },
-      { seq: 11, at: 2_300, kind: "text", text: "정리 완료했어!", report: { blockId: "b-2", objectives: [{ id: "obj-b", title: "플로우 이름과 글리프" }, { id: "obj-c", title: "사이드바 정리" }, { id: "obj-d", title: "혼합 보관 대상" }] } },
+      { seq: 11, at: 2_300, kind: "text", text: "정리 완료했어!", report: { blockId: "b-2", objectives: [{ id: "obj-b", title: "플로우 이름과 글리프" }, { id: "obj-c", title: "사이드바 정리" }, { id: "obj-d", title: "혼합 보관 대상", state: "archive" }] } },
       { seq: 12, at: 2_350, kind: "result", outcome: "ok" },
 
       // 턴 3: 보관 직후 텍스트 없이 턴 실패로 종료 -> 폴백 카드 + 턴 실패 경고 모두 보존
@@ -985,14 +985,14 @@ describe("commodore archive report projection contract", () => {
     expect(boardActions.find((entry) => entry.id === "c9")?.target).toEqual({ label: "순수 삭제 대상" });
     expect(boardActions.find((entry) => entry.id === "c14")).toMatchObject({ objectiveId: "obj-silent", target: { id: "obj-silent", label: "무응답 보관 목표" } });
 
-    // 사령관 응답 말풍선 상단 report에 보관된 목표들이 정확히 실린다.
+    // 사령관 응답 말풍선 상단 report에 보관된 목표들이 `archive` 상태로 정확히 실린다(기존 무상태 report도 보강).
     const c4 = main.find((entry) => entry.id === "c4");
     const c11 = main.find((entry) => entry.id === "c11");
-    expect(c4?.kind === "message" ? c4.report?.objectives : []).toEqual([{ id: "obj-a", title: "agy 구성원 기동 방식" }]);
+    expect(c4?.kind === "message" ? c4.report?.objectives : []).toEqual([{ id: "obj-a", title: "agy 구성원 기동 방식", state: "archive" }]);
     expect(c11?.kind === "message" ? c11.report?.objectives : []).toEqual([
-      { id: "obj-b", title: "플로우 이름과 글리프" },
-      { id: "obj-c", title: "사이드바 정리" },
-      { id: "obj-d", title: "혼합 보관 대상" },
+      { id: "obj-b", title: "플로우 이름과 글리프", state: "archive" },
+      { id: "obj-c", title: "사이드바 정리", state: "archive" },
+      { id: "obj-d", title: "혼합 보관 대상", state: "archive" },
     ]);
     // 턴 실패 경고는 숨기지 않는다.
     expect(main.some((entry) => entry.kind === "note" && entry.id === "c15")).toBe(true);
@@ -1017,6 +1017,20 @@ describe("commodore archive report projection contract", () => {
       { seq: 21, at: 5_100, kind: "tool", name: "objective_manage", action: "remove", ok: true, objectiveId: "obj-a", title: "agy 구성원 기동 방식", archived: [{ id: "obj-a", title: "agy 구성원 기동 방식" }] },
     ];
     expect(commodoreConversationEntries(t, "c1", inFlight, [], liveObjectives, undefined, [], "보리")).toEqual([]);
+
+    // 같은 턴에서 archive 뒤 restore·제목 변경이 이어진 경우 호스트가 기록한 최신 상태와 제목을 덮어쓰지 않는다.
+    const archivedThenRestored: CommodoreTranscriptEntry[] = [
+      { seq: 22, at: 6_000, kind: "wake", reasons: ["message"] },
+      { seq: 23, at: 6_100, kind: "tool", name: "objective_manage", action: "archive", ok: true, objectiveId: "obj-r", title: "보관 전 제목", archived: [{ id: "obj-r", title: "보관 전 제목" }] },
+      { seq: 24, at: 6_150, kind: "tool", name: "objective_manage", action: "restore", ok: true, objectiveId: "obj-r", title: "보관 전 제목", restored: [{ id: "obj-r", title: "보관 전 제목" }] },
+      { seq: 25, at: 6_200, kind: "text", text: "다시 복원하고 제목도 맞췄어.", report: { blockId: "b-5", objectives: [{ id: "obj-r", title: "복원 후 새 제목", state: "restore" }] } },
+      { seq: 26, at: 6_250, kind: "result", outcome: "ok" },
+    ];
+    const restoredReply = commodoreConversationEntries(t, "c1", archivedThenRestored, [], liveObjectives, undefined, [], "보리")
+      .find((entry) => entry.id === "c25");
+    expect(restoredReply?.kind === "message" ? restoredReply.report?.objectives : []).toEqual([
+      { id: "obj-r", title: "복원 후 새 제목", state: "restore" },
+    ]);
   });
 });
 
@@ -1081,8 +1095,8 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       // 1. 비보고 블록 -> 보고 블록 1(b1) -> 보고 블록 2(b2) 연속 스트리밍·확정
       emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "wake", text: "먼저 전체 요약." } });
       vi.advanceTimersByTime(120);
-      const r1 = { blockId: "b1", objectives: [{ id: "o1", title: "목표 1", state: "started" as const }] };
-      const r2 = { blockId: "b2", objectives: [{ id: "o2", title: "목표 2", state: "added" as const }] };
+      const r1 = { blockId: "b1", objectives: [{ id: "o1", title: "목표 1", state: "steer" as const }] };
+      const r2 = { blockId: "b2", objectives: [{ id: "o2", title: "목표 2", state: "complete" as const }, { id: "o3", title: "목표 3" }] };
       const receivedAtOf = (report: unknown): number | undefined =>
         report && typeof report === "object" && "receivedAt" in report ? (report as { readonly receivedAt?: number }).receivedAt : undefined;
 
@@ -1137,8 +1151,8 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       expect(liveProjection).toEqual(reentryProjection);
       expect(reentryProjection.map((entry) => entry.kind === "message" ? { text: entry.text, goals: entry.report?.objectives.map((o) => ({ id: o.id, state: o.state })) } : null)).toEqual([
         { text: "먼저 전체 요약.", goals: undefined },
-        { text: "첫 보고.", goals: [{ id: "o1", state: "started" }] },
-        { text: "둘째 보고.", goals: [{ id: "o2", state: "added" }] },
+        { text: "첫 보고.", goals: [{ id: "o1", state: "steer" }] },
+        { text: "둘째 보고.", goals: [{ id: "o2", state: "complete" }, { id: "o3", state: undefined }] },
         { text: "steer 직전.", goals: undefined },
         { text: "steer 이후.", goals: undefined },
       ]);

@@ -759,15 +759,23 @@ function mergeArchiveReport(
 ): CommodoreReport | undefined {
   const archived = tools.flatMap((tool) => tool.archived ?? []);
   if (!archived.length) return existing;
-  const seen = new Set((existing?.objectives ?? []).map((item) => item.id));
-  const missing: { readonly id: string; readonly title: string }[] = [];
+  const objectives = [...(existing?.objectives ?? [])];
+  let changed = false;
   for (const item of archived) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
-    missing.push(item);
+    const index = objectives.findIndex((entry) => entry.id === item.id);
+    if (index >= 0) {
+      const current = objectives[index]!;
+      // 이미 호스트가 기록한 후속 상태(예: archive 뒤 restore)·갱신 제목은 보존하고, 상태 없는 구기록만 보완한다.
+      if (!current.state) {
+        objectives[index] = { ...current, state: "archive" };
+        changed = true;
+      }
+      continue;
+    }
+    objectives.push({ id: item.id, title: item.title, state: "archive" });
+    changed = true;
   }
-  if (!missing.length) return existing;
-  const objectives = [...(existing?.objectives ?? []), ...missing];
+  if (!changed) return existing;
   return existing ? { ...existing, objectives } : { blockId: fallbackBlockId, objectives };
 }
 
