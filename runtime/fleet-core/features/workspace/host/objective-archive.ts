@@ -234,11 +234,19 @@ export function createObjectiveArchiveCoordinator(deps: ObjectiveArchiveDeps) {
     return Number.isSafeInteger(entry.archivedAt) && entry.archivedAt >= 0 && entry.archivedAt <= currentNow && currentNow - entry.archivedAt >= limit;
   }
   function isProtected(entry: ArchivedObjective): boolean {
-    return pendingFor(entry.objectiveRecord.id) || deps.pendingDeletion(entry.objectiveRecord.id);
+    return pendingFor(entry.objectiveRecord.id) || deps.pendingDeletion(entry.objectiveRecord.id)
+      || (deps.storage.ownerRecoveryRequired?.(entry.objectiveRecord.commodoreId) ?? false);
+  }
+  function flushRecoveredEvents(): void {
+    if (!deps.storage.events().length) return;
+    flushEvents();
+    deps.publishChanged();
   }
   const sweepRetention = () => enqueue(async () => {
     if (disposed) return;
     deps.storage.assertReady();
+    // 보류된 소유자 저널이 실행 중 복구되면 남은 수명 사건을 바로 비운다.
+    flushRecoveredEvents();
     // 이 큐 턴에는 await가 없다. 설정과 현재 목록을 한 번만 읽고 archiveId로 가른다.
     const days = retentionDays();
     const currentNow = now();
@@ -253,7 +261,13 @@ export function createObjectiveArchiveCoordinator(deps: ObjectiveArchiveDeps) {
     const entries = deps.storage.entries();
     const confirmed = entries.filter((entry) => dueIds.has(entry.archiveId));
     if (!confirmed.length) return;
-    commit(deps.objectiveRecords.list(), entries.filter((entry) => !dueIds.has(entry.archiveId)), confirmed.map((entry) => archiveEvent("objective:purged", entry.objectiveRecord)));
+    try {
+      commit(deps.objectiveRecords.list(), entries.filter((entry) => !dueIds.has(entry.archiveId)), confirmed.map((entry) => archiveEvent("objective:purged", entry.objectiveRecord)));
+    } catch (error) {
+      // 다중 소유자 일괄 삭제에서 일부 소유자만 먼저 확정된 경우 그 수명 사건은 누락하지 않는다.
+      if (!deps.storage.blocked()) flushRecoveredEvents();
+      throw error;
+    }
   });
   function runRetention(): Promise<void> {
     return sweepRetention().catch(() => {

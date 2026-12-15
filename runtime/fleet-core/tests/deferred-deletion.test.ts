@@ -521,6 +521,122 @@ describe("Objective archive persistence and deletion", () => {
       expect(recovered.archive.describe("old")).toBeNull();
     });
   });
+
+  // 읽기 전용 공유 폴더를 품은 보관 목표도 자동 삭제가 정리하고, 내부 심볼릭 링크가 가리키는 외부 경로는 손대지 않는다.
+  it("purges expired archived objectives containing read-only directories without altering symlink targets", async () => {
+    await withArchiveDirectory(async (directory) => {
+      const h = createArchiveHarness(directory);
+      const day = 86_400_000;
+      h.clock.value = 5_000_000_000;
+      h.objectiveRecords.create(makeObjective("readonly-old"));
+      h.save();
+      await h.archive.archive("readonly-old");
+
+      const objectiveRoot = path.join(directory, "commodore", "owner", "objectives", "readonly-old");
+      const readonlyDir = path.join(objectiveRoot, "shared", "measure-baseline");
+      const lockedNested = path.join(readonlyDir, "nested");
+      fs.mkdirSync(lockedNested, { recursive: true });
+      fs.writeFileSync(path.join(readonlyDir, "entry.txt"), "baseline");
+      fs.writeFileSync(path.join(lockedNested, "leaf.txt"), "leaf");
+
+      const outsideDir = path.join(directory, "outside-readonly");
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.writeFileSync(path.join(outsideDir, "keep.txt"), "outside");
+      fs.symlinkSync(outsideDir, path.join(objectiveRoot, "shared", "external-link"));
+
+      const outsideHardlink = path.join(directory, "outside-hardlink.txt");
+      fs.writeFileSync(outsideHardlink, "shared-inode");
+      fs.chmodSync(outsideHardlink, 0o444);
+      fs.linkSync(outsideHardlink, path.join(readonlyDir, "hardlinked.txt"));
+
+      fs.chmodSync(path.join(readonlyDir, "entry.txt"), 0o444);
+      fs.chmodSync(lockedNested, 0o000);
+      fs.chmodSync(readonlyDir, 0o555);
+      fs.chmodSync(outsideDir, 0o555);
+
+      try {
+        h.clock.value += 3 * day;
+        h.retention.days = 3;
+        await h.archive.sweepRetention();
+        expect(h.storage.blocked()).toBe(false);
+        expect(h.archive.describe("readonly-old")).toBeNull();
+        expect(fs.existsSync(objectiveRoot)).toBe(false);
+        expect(h.events.filter((event) => event.channel === "objective:purged").map((event) => event.objectiveId)).toEqual(["readonly-old"]);
+        expect(fs.readFileSync(path.join(outsideDir, "keep.txt"), "utf8")).toBe("outside");
+        expect(fs.readFileSync(outsideHardlink, "utf8")).toBe("shared-inode");
+        if (process.platform !== "win32") {
+          expect(fs.statSync(outsideDir).mode & 0o777).toBe(0o555);
+          expect(fs.statSync(outsideHardlink).mode & 0o777).toBe(0o444);
+        }
+      } finally {
+        for (const target of [outsideDir, outsideHardlink, readonlyDir, lockedNested]) {
+          try { fs.chmodSync(target, 0o700); } catch { /* 이미 지워졌으면 건너뛴다. */ }
+        }
+      }
+    });
+  });
+
+  // 삭제 실패는 해당 소유자 저널에만 머물러 전역 blocked로 번지지 않고, 원인이 풀리면 재시작 없이 복구·잠금 해제를 마친다.
+  it("isolates purge failures to the affected owner and retries deferred journal recovery in-process without restart", async () => {
+    await withArchiveDirectory(async (directory) => {
+      const h = createArchiveHarness(directory, true);
+      const day = 86_400_000;
+      h.clock.value = 5_000_000_000;
+      h.objectiveRecords.create(makeObjective("c1-live"));
+      h.objectiveRecords.create(makeObjective("c1-old"));
+      h.objectiveRecords.create({ ...makeObjective("c2-old"), commodoreId: "c2" });
+      h.save();
+      await h.archive.archive("c1-old");
+      await h.archive.archive("c2-old");
+
+      const c1OldDir = path.join(directory, "commodore", "owner", "objectives", "c1-old");
+      const c1ArchiveFile = path.join(directory, "commodore", "owner", "objectives", "archive.json");
+      const nativeRm = fs.rmSync.bind(fs);
+      let failC1Purge = true;
+      const rmSpy = vi.spyOn(fs, "rmSync").mockImplementation((...args: Parameters<typeof fs.rmSync>) => {
+        if (failC1Purge && String(args[0]) === c1OldDir) throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+        return nativeRm(...args);
+      });
+      try {
+        h.clock.value += 3 * day;
+        h.retention.days = 3;
+        await expect(h.archive.sweepRetention()).rejects.toThrow("EBUSY");
+        // 다른 소유자와 전역 저장소는 살아 있고, 실패한 소유자만 저널 보류로 잠긴다.
+        expect(h.storage.blocked()).toBe(false);
+        expect(h.archive.describe("c2-old")).toBeNull();
+        expect(h.events.filter((event) => event.channel === "objective:purged").map((event) => event.objectiveId)).toEqual(["c2-old"]);
+        expect(h.storage.ownerRecoveryRequired("c1")).toBe(true);
+        expect(h.storage.ownerRecoveryRequired("c2")).toBe(false);
+        const deferredArchive = fs.readFileSync(c1ArchiveFile, "utf8");
+        expect(deferredArchive).toContain("\"transaction\"");
+        expect(() => h.storage.board.save("c1", { id: "while-held", pending: true, rank: 0, note: "", missions: [] })).toThrow("objective_owner_recovery_required");
+        expect(() => h.storage.board.save("c2", { id: "c2-writable", pending: true, rank: 0, note: "", missions: [] })).not.toThrow();
+
+        // 재시도 간격 안에서는 보류 소유자의 저널을 덮거나 오류를 던지지 않는다.
+        await expect(h.archive.sweepRetention()).resolves.toBeUndefined();
+        expect(fs.readFileSync(c1ArchiveFile, "utf8")).toBe(deferredArchive);
+
+        // 재기동 직후에도 복구가 막혀 보류된 소유자가, 원인이 풀리고 간격이 지나면 재시작 없이 스스로 풀린다.
+        const restarted = createArchiveHarness(directory, true);
+        restarted.clock.value = h.clock.value;
+        expect(restarted.storage.blocked()).toBe(false);
+        expect(restarted.storage.ownerRecoveryRequired("c1")).toBe(true);
+        expect(() => restarted.storage.board.save("c1", { id: "still-held", pending: true, rank: 0, note: "", missions: [] })).toThrow("objective_owner_recovery_required");
+
+        failC1Purge = false;
+        restarted.clock.value += 30_000;
+        expect(() => restarted.storage.board.save("c1", { id: "recovered-live", pending: true, rank: 0, note: "", missions: [] })).not.toThrow();
+        expect(restarted.storage.ownerRecoveryRequired("c1")).toBe(false);
+        expect(fs.existsSync(c1OldDir)).toBe(false);
+        expect(JSON.parse(fs.readFileSync(c1ArchiveFile, "utf8"))).not.toHaveProperty("transaction");
+        await restarted.archive.sweepRetention();
+        expect(restarted.events.filter((event) => event.channel === "objective:purged").map((event) => event.objectiveId)).toEqual(["c1-old"]);
+        expect(restarted.archive.describe("c1-old")).toBeNull();
+      } finally {
+        rmSpy.mockRestore();
+      }
+    });
+  });
 });
 
 async function withArchiveDirectory(run: (directory: string) => Promise<void>): Promise<void> {
@@ -535,7 +651,7 @@ function createArchiveHarness(directory: string, crossOwner = false) {
   const clock = { value: 1_000 };
   const diskState = createDurableJsonStore<DurableConsoleState>({ filePath: path.join(directory, "state.json"), lockDir: null, sensitivity: "sensitive", sanitize: (value) => value as DurableConsoleState });
   const stateStore: DurableJsonStore<DurableConsoleState> = { ...diskState, save: (state) => { if (fault.state) throw new Error("state_write_failed"); diskState.save(state); } };
-  const storage = createObjectiveStorage({ directory, stateStore, owners: () => [{ directory: path.join(directory, "commodore/owner/objectives"), commodoreId: "c1", legacyTheaterId: crossOwner ? "owner-home" : THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }, ...(crossOwner ? [{ directory: path.join(directory, "commodore/location-owner/objectives"), commodoreId: "c2", legacyTheaterId: THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }] : [])], createStore: ((deps: Parameters<typeof createDurableJsonStore>[0]) => {
+  const storage = createObjectiveStorage({ directory, stateStore, now: () => clock.value, owners: () => [{ directory: path.join(directory, "commodore/owner/objectives"), commodoreId: "c1", legacyTheaterId: crossOwner ? "owner-home" : THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }, ...(crossOwner ? [{ directory: path.join(directory, "commodore/location-owner/objectives"), commodoreId: "c2", legacyTheaterId: THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }] : [])], createStore: ((deps: Parameters<typeof createDurableJsonStore>[0]) => {
     const store = createDurableJsonStore(deps);
     return { ...store, save: (value: unknown) => { if (fault.finalize && deps.filePath.endsWith("archive.json") && !(value as { transaction?: unknown }).transaction) throw new Error("archive_finalize_failed"); store.save(value); } };
   }) as typeof createDurableJsonStore });

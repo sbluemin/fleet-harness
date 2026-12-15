@@ -1683,9 +1683,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (disposed || heldTimer || !hasHeld()) return;
     heldTimer = setTimeout(() => {
       heldTimer = null;
-      try { sweepHeld(); }
-      catch { /* 다음 틱이 다시 읽는다. */ }
-      armHeldWatch();
+      try { sweepHeld(); } catch { /* 다음 틱이 다시 읽는다. */ }
+      try { armHeldWatch(); } catch { /* 다음 틱이 다시 읽는다. */ }
     }, WATCH_MS);
     heldTimer.unref?.();
   };
@@ -1721,7 +1720,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (disposed || quietTimer || !quietTargets()) return;
     quietTimer = setTimeout(() => {
       quietTimer = null;
-      void sweepQuiet().finally(() => { if (!disposed) armQuietWatch(); });
+      void sweepQuiet().catch(() => undefined).finally(() => {
+        if (!disposed) try { armQuietWatch(); } catch { /* 다음 틱이 다시 읽는다. */ }
+      });
     }, WATCH_MS);
     quietTimer.unref?.();
   };

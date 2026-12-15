@@ -794,6 +794,36 @@ describe("Objectives contract", () => {
     } finally { watch.dispose(); }
   });
 
+  // 저장소가 archive_recovery_required로 막혀도 보드 감시 타이머·구독 콜백이 미포획 예외로 프로세스를 죽이지 않는다.
+  it("contains storage recovery errors inside commodore board watch timers and listeners", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let listener: ((event: ObjectiveEvent) => void) | null = null;
+    let fail = false;
+    let calls = 0;
+    const watch = createCommodoreBoardWatch({
+      objectives: () => {
+        calls += 1;
+        if (fail) throw new Error("archive_recovery_required");
+        return [];
+      },
+      subscribeObjectives: (cb) => { listener = cb; return () => { listener = null; }; },
+      observe: () => null,
+    }, "c1", { automatic: () => true, wake: () => {}, forget: () => {}, stalledChanged: () => {} });
+    try {
+      fail = true;
+      await Promise.resolve();
+      expect(() => listener?.({ op: "remove", commodoreId: "c1", objectiveId: "op-1" })).not.toThrow();
+      expect(() => vi.advanceTimersByTime(60_000)).not.toThrow();
+      expect(calls).toBeGreaterThan(4);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("archive_recovery_required"));
+    } finally {
+      watch.dispose();
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   // 개시한 구성원의 모델은 세션 좌표가 권위다. 호스트가 한 구성원을 거절해도 개시는 이어져야 한다.
   it("switches a launched member's model now or after its turn and keeps one refused member from stopping the muster", async () => {
     const commodoreJudge = { model: "codex--gpt-6.2-sol", effort: "medium" };
