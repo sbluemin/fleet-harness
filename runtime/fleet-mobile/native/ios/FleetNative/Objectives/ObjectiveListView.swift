@@ -336,6 +336,7 @@ struct ObjectiveListView: View {
   let onReturnToOrigin: (() -> Void)?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @AccessibilityFocusState private var focusedRowKey: ObjectiveTargetKey?
   @Namespace private var tabUnderlineNamespace
 
@@ -414,7 +415,7 @@ struct ObjectiveListView: View {
       Spacer(minLength: 8)
 
       Text(strings.flowTitle)
-        .font(.headline.weight(.semibold))
+        .fleetFont(.headline, weight: .semibold)
         .foregroundStyle(.primary)
         .lineLimit(1)
         .accessibilityAddTraits(.isHeader)
@@ -480,18 +481,17 @@ struct ObjectiveListView: View {
       screenState.selectCommodoreFilter(nil, roster: store.rosterCommodores)
     } label: {
       VStack(spacing: 6) {
-        ZStack {
-          Circle()
-            .fill(isSelected ? Color.primary : MobileHomePalette.subtleFill)
-            .frame(width: 48, height: 48)
-          Text("\(count)")
-            .font(.subheadline.weight(.semibold).monospacedDigit())
-            .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : Color.primary)
-        }
+        Text("\(count)")
+          .fleetFont(.subheadline, weight: .semibold)
+          .monospacedDigit()
+          .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : Color.primary)
+          .padding(.horizontal, 8)
+          .frame(minWidth: 48, minHeight: 48)
+          .background(isSelected ? Color.primary : MobileHomePalette.subtleFill, in: Capsule())
         Text(strings.filterAll)
-          .font(.caption.weight(isSelected ? .semibold : .regular))
+          .fleetFont(.caption1, weight: isSelected ? .semibold : .regular)
           .foregroundStyle(isSelected ? .primary : .secondary)
-          .lineLimit(1)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
       }
       .frame(minWidth: 52)
       .contentShape(Rectangle())
@@ -525,10 +525,10 @@ struct ObjectiveListView: View {
         .opacity(dimmed ? 0.5 : 1.0)
 
         Text(commodore.displayName)
-          .font(.caption.weight(isSelected ? .semibold : .regular))
+          .fleetFont(.caption1, weight: isSelected ? .semibold : .regular)
           .foregroundStyle(isSelected ? .primary : .secondary)
-          .lineLimit(1)
-          .frame(maxWidth: 68)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+          .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 110 : 68)
       }
       .frame(minWidth: 52)
       .contentShape(Rectangle())
@@ -561,10 +561,11 @@ struct ObjectiveListView: View {
             VStack(spacing: 8) {
               HStack(spacing: 4) {
                 Text(strings.flowColumnLabel(column))
-                  .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                  .fleetFont(.subheadline, weight: isSelected ? .semibold : .regular)
                   .foregroundStyle(isSelected ? .primary : .secondary)
                 Text("\(count)")
-                  .font(.subheadline.weight(isSelected ? .semibold : .regular).monospacedDigit())
+                  .fleetFont(.subheadline, weight: isSelected ? .semibold : .regular)
+                  .monospacedDigit()
                   .foregroundStyle(isSelected ? .primary : .secondary)
               }
               .padding(.horizontal, 10)
@@ -604,12 +605,12 @@ struct ObjectiveListView: View {
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 6) {
         Text(message)
-          .font(.footnote)
+          .fleetFont(.footnote)
           .foregroundStyle(.primary)
         Button(strings.retry) {
           store.retry()
         }
-        .font(.footnote.weight(.semibold))
+        .fleetFont(.footnote, weight: .semibold)
       }
       Spacer(minLength: 0)
     }
@@ -629,7 +630,7 @@ struct ObjectiveListView: View {
       VStack(spacing: 12) {
         ProgressView()
         Text(strings.loadingObjectives)
-          .font(.subheadline)
+          .fleetFont(.subheadline)
           .foregroundStyle(.secondary)
       }
       .frame(maxWidth: .infinity)
@@ -640,8 +641,10 @@ struct ObjectiveListView: View {
     case .reconnecting:
       ContentUnavailableView {
         Label(strings.reconnectingTitle, systemImage: "arrow.triangle.2.circlepath")
+          .fleetFont(.title2, weight: .semibold)
       } description: {
         Text(strings.reconnectingDescription)
+          .fleetFont(.body)
       }
       .padding(.vertical, 32)
       .accessibilityIdentifier("objectiveListReconnecting")
@@ -657,12 +660,15 @@ struct ObjectiveListView: View {
     case .failed(let message):
       ContentUnavailableView {
         Label(strings.allObjectivesTitle, systemImage: "exclamationmark.triangle")
+          .fleetFont(.title2, weight: .semibold)
       } description: {
         Text(message)
+          .fleetFont(.body)
       } actions: {
         Button(strings.retry) {
           store.retry()
         }
+        .fleetFont(.body)
         .buttonStyle(.borderedProminent)
       }
       .padding(.vertical, 24)
@@ -677,16 +683,19 @@ struct ObjectiveListView: View {
             filtered.isEmpty ? strings.emptyTitle : strings.flowColumnLabel(screenState.activeTab),
             systemImage: "target"
           )
+            .fleetFont(.title2, weight: .semibold)
         } description: {
           Text(
             filtered.isEmpty
               ? strings.emptyDescription
               : strings.emptyColumnDescription(screenState.activeTab)
           )
+            .fleetFont(.body)
         } actions: {
           Button(strings.refresh) {
             store.refresh(reason: .manual)
           }
+          .fleetFont(.body)
           .buttonStyle(.bordered)
         }
         .padding(.vertical, 28)
@@ -744,20 +753,22 @@ private struct ObjectiveRowView: View {
   let reduceMotion: Bool
   let onTap: () -> Void
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
   var body: some View {
     Button(action: onTap) {
       VStack(alignment: .leading, spacing: 6) {
         Text(objective.title)
-          .font(.body.weight(.semibold))
+          .fleetFont(.body, weight: .semibold)
           .foregroundStyle(.primary)
-          .lineLimit(2)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
           .fixedSize(horizontal: false, vertical: true)
 
         if let time = strings.formatTimestamp(objective.effectiveUpdatedAt) {
           Text(time)
-            .font(.footnote)
+            .fleetFont(.footnote)
             .foregroundStyle(.secondary)
-            .lineLimit(1)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
         }
 
         HStack(spacing: 6) {
@@ -767,17 +778,18 @@ private struct ObjectiveRowView: View {
             )
           }
           Text(commodoreName)
-            .font(.footnote)
+            .fleetFont(.footnote)
             .foregroundStyle(.secondary)
-            .lineLimit(1)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
           if let progressText = objective.missionProgressText {
             Text("·")
-              .font(.footnote)
+              .fleetFont(.footnote)
               .foregroundStyle(.tertiary)
               .accessibilityHidden(true)
             Text(progressText)
-              .font(.footnote.monospacedDigit())
+              .fleetFont(.footnote)
+              .monospacedDigit()
               .foregroundStyle(.secondary)
           }
         }
@@ -813,11 +825,14 @@ struct ObjectiveBlockedStateView: View {
   var body: some View {
     ContentUnavailableView {
       Label(title, systemImage: symbolName)
+        .fleetFont(.title2, weight: .semibold)
     } description: {
       Text(description)
+        .fleetFont(.body)
     } actions: {
       if let onReturn {
         Button(strings.backToOrigin, action: onReturn)
+          .fleetFont(.body)
           .buttonStyle(.bordered)
       }
     }

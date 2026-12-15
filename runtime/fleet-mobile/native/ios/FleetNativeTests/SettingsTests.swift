@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import XCTest
 @testable import FleetNative
 
@@ -138,6 +139,79 @@ final class SettingsTests: XCTestCase {
     let reloaded = DeviceAppearanceStore(storage: storage)
     XCTAssertEqual(reloaded.colorMode, .dark)
     XCTAssertEqual(reloaded.fontScale, .large)
+  }
+
+  func testHomeRowFollowsStoredPreferenceAndSystemTextSize() {
+    let storage = InMemoryAppearanceStorage()
+    let settings = SettingsSessionEnvironment(appearanceStorage: storage)
+    let room = TaskForceSummary(id: "room", name: "진행 상황을 공유하는 대화방", topic: "최근 대화",
+                                members: [], createdAt: 0, lastSeq: 0, judging: [], preview: nil)
+    func intrinsicWidth(_ size: DynamicTypeSize) -> CGFloat {
+      let row = TaskForceHomeRow(room: room, avatarBook: [:], now: Date(timeIntervalSince1970: 1)) { _ in }
+        .fixedSize()
+        .fleetDisplayEnvironment(SettingsSessionEnvironment(appearanceStorage: storage))
+        .dynamicTypeSize(size)
+      return UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: 2000, height: 1000)).width
+    }
+
+    let standard = intrinsicWidth(.large)
+    settings.appearanceStore.setFontScale(.small)
+    XCTAssertLessThan(intrinsicWidth(.large), standard)
+    settings.appearanceStore.setFontScale(.large)
+    let enlarged = intrinsicWidth(.large)
+    XCTAssertGreaterThan(enlarged, standard)
+    XCTAssertGreaterThan(intrinsicWidth(.accessibility5), enlarged)
+  }
+
+  func testComposerUpdatesTextSizeOnceAndPreservesDraftSelection() throws {
+    let settings = SettingsSessionEnvironment(appearanceStorage: InMemoryAppearanceStorage())
+    let draft = String(repeating: "안녕하세요, 작업 중인 초안입니다.\n", count: 20)
+    func composer(_ size: DynamicTypeSize) -> some View {
+      ConversationComposerView(
+        text: .constant(draft), canSend: true, isSending: false, accent: .init(tone: nil, dark: false),
+        placeholder: "", accessibilityLabel: "입력", sendLabel: "보내기", readOnlyHint: "",
+        sendError: nil, canSubmit: true, failedOriginal: nil, strings: ConversationStrings(),
+        retryPrompt: nil, onRetryChoice: { _, _ in }, onDiscard: { _ in }, onSend: { _ in }
+      )
+      .fleetDisplayEnvironment(settings)
+      .dynamicTypeSize(size)
+    }
+    func editor(in view: UIView) -> UITextView? {
+      if let input = view as? UITextView { return input }
+      for child in view.subviews {
+        if let input = editor(in: child) { return input }
+      }
+      return nil
+    }
+
+    let host = UIHostingController(rootView: composer(.large))
+    host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+    host.view.layoutIfNeeded()
+    let input = try XCTUnwrap(editor(in: host.view))
+    let selection = NSRange(location: 42, length: 3)
+    input.selectedRange = selection
+    input.layoutIfNeeded()
+    input.setContentOffset(CGPoint(x: 0, y: 24), animated: false)
+    let initialOffset = input.contentOffset.y
+    XCTAssertGreaterThan(initialOffset, 0)
+    func check(_ scale: SettingsFontScale, _ size: DynamicTypeSize, factor: CGFloat) throws {
+      settings.appearanceStore.setFontScale(scale)
+      host.rootView = composer(size)
+      host.view.setNeedsLayout()
+      host.view.layoutIfNeeded()
+      let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+      let system = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+      XCTAssertTrue(editor(in: host.view) === input)
+      XCTAssertEqual(try XCTUnwrap(input.font).pointSize, system.pointSize * factor, accuracy: 0.01)
+      XCTAssertEqual(input.text, draft)
+      XCTAssertEqual(input.selectedRange, selection)
+      XCTAssertTrue(input.isScrollEnabled)
+      XCTAssertEqual(input.contentOffset.y, initialOffset, accuracy: 1)
+    }
+    try check(.large, .large, factor: 1.15)
+    try check(.small, .large, factor: 0.9)
+    try check(.large, .accessibility5, factor: 1.15)
+    try check(.default, .large, factor: 1)
   }
 
   func testLegacyMotionReadOnlyAndPartialRollbackRetry() async {

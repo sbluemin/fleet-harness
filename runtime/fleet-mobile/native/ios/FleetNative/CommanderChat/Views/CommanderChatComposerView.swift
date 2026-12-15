@@ -13,7 +13,6 @@ struct CommanderChatComposerView: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  @State private var editorHeight: CGFloat = 36
   @State private var commitToken: UInt64 = 0
 
   private var isPreSession: Bool {
@@ -92,7 +91,7 @@ struct CommanderChatComposerView: View {
         if let reason = model.currentSendAvailability.blockReason,
            reason != .sending, reason != .stopping {
           Text(strings.blockLabel(reason))
-            .font(.caption)
+            .fleetFont(.caption1)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -104,7 +103,7 @@ struct CommanderChatComposerView: View {
             Task { await model.stopAll() }
           } label: {
             Label(strings.stopAllButtonLabel, systemImage: "stop.fill")
-              .font(.caption.weight(.semibold))
+              .fleetFont(.caption1, weight: .semibold)
               .foregroundStyle(CommanderChatPalette.accentError)
               .padding(.horizontal, 10)
               .padding(.vertical, 5)
@@ -137,33 +136,22 @@ struct CommanderChatComposerView: View {
         .accessibilityLabel(strings.pickRecipientLabel)
         .accessibilityIdentifier("commanderRecipientPickerToggle")
 
-        ZStack(alignment: .topLeading) {
-          if model.draftText.isEmpty {
-            Text(strings.composerPlaceholder(for: model.selectedRecipient))
-              .font(.body)
-              .foregroundStyle(.secondary)
-              .padding(.horizontal, 5)
-              .padding(.vertical, 8)
-              .allowsHitTesting(false)
-              .accessibilityHidden(true)
-          }
-
-          CommanderKoreanSafeTextView(
-            text: draftBinding,
-            measuredHeight: $editorHeight,
-            commitToken: commitToken,
-            isEditable: isInputAllowed,
-            accessibilityLabel: strings.composerAccessibilityLabel(for: model.selectedRecipient),
-            onSend: { finalized in
-              if finalized != model.draftText {
-                model.updateDraft(finalized)
-              }
-              showRecipientPicker = false
-              Task { await model.sendDraft() }
+        ConversationComposerInput(
+          text: draftBinding,
+          placeholder: strings.composerPlaceholder(for: model.selectedRecipient),
+          commitToken: commitToken,
+          isEditable: isInputAllowed,
+          accessibilityLabel: strings.composerAccessibilityLabel(for: model.selectedRecipient),
+          inputAccessibilityIdentifier: "commanderComposerInput",
+          dismissAccessibilityIdentifier: "commanderDismissKeyboard",
+          onSend: { finalized in
+            if finalized != model.draftText {
+              model.updateDraft(finalized)
             }
-          )
-          .frame(height: editorHeight)
-        }
+            showRecipientPicker = false
+            Task { await model.sendDraft() }
+          }
+        )
         .frame(maxWidth: .infinity)
         .padding(.vertical, 2)
 
@@ -212,9 +200,9 @@ struct CommanderChatComposerView: View {
     } label: {
       HStack(spacing: 5) {
         Image(systemName: recipientIcon(model.selectedRecipient))
-          .font(.caption2.weight(.semibold))
+          .fleetFont(.caption2, weight: .semibold)
         Text(strings.recipientDisplayName(model.selectedRecipient))
-          .font(.caption.weight(.semibold))
+          .fleetFont(.caption1, weight: .semibold)
           .lineLimit(1)
         Image(systemName: showRecipientPicker ? "chevron.up" : "chevron.down")
           .font(.system(size: 9, weight: .bold))
@@ -242,9 +230,9 @@ struct CommanderChatComposerView: View {
           } label: {
             HStack(spacing: 4) {
               Image(systemName: recipientIcon(recipient))
-                .font(.caption2)
+                .fleetFont(.caption2)
               Text(strings.recipientDisplayName(recipient))
-                .font(.caption.weight(selected ? .semibold : .medium))
+                .fleetFont(.caption1, weight: selected ? .semibold : .medium)
                 .lineLimit(1)
             }
             .foregroundStyle(selected ? .white : .primary)
@@ -285,25 +273,25 @@ struct CommanderChatComposerView: View {
     return VStack(alignment: .leading, spacing: 4) {
       HStack(alignment: .top, spacing: 6) {
         Image(systemName: result.allFailed ? "exclamationmark.circle.fill" : (isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"))
-          .font(.footnote)
+          .fleetFont(.footnote)
           .foregroundStyle(tint)
           .accessibilityHidden(true)
 
         VStack(alignment: .leading, spacing: 3) {
           if result.errorMessage != nil {
             Text(result.blockReason.map(strings.blockLabel) ?? strings.deliveryUnconfirmed)
-              .font(.footnote.weight(.medium))
+              .fleetFont(.footnote, weight: .medium)
               .foregroundStyle(tint)
               .fixedSize(horizontal: false, vertical: true)
           } else if case .commodore = result.recipient, result.hasAnySuccess {
             Text(strings.sentToCommodoreNotice)
-              .font(.footnote.weight(.medium))
+              .fleetFont(.footnote, weight: .medium)
               .foregroundStyle(tint)
           }
 
           if result.commanderNotified == false {
             Text(strings.commanderNotifiedWarning)
-              .font(.footnote.weight(.medium))
+              .fleetFont(.footnote, weight: .medium)
               .foregroundStyle(CommanderChatPalette.accentAwait)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -345,14 +333,14 @@ struct CommanderChatComposerView: View {
 
     return HStack(alignment: .top, spacing: 6) {
       Image(systemName: "stop.circle.fill")
-        .font(.footnote)
+        .fleetFont(.footnote)
         .foregroundStyle(tint)
         .accessibilityHidden(true)
 
       VStack(alignment: .leading, spacing: 3) {
         if result.errorMessage != nil {
           Text(strings.stopUnconfirmed)
-            .font(.footnote.weight(.medium))
+            .fleetFont(.footnote, weight: .medium)
             .foregroundStyle(tint)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -398,7 +386,7 @@ struct CommanderChatComposerView: View {
             .frame(width: 6, height: 6)
             .accessibilityHidden(true)
           Text("\(name): \(outcomeText)\(detail)")
-            .font(.caption)
+            .fleetFont(.caption1)
             .foregroundStyle(.primary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -425,7 +413,7 @@ struct CommanderChatComposerView: View {
 
   private func statusCapsule(_ message: String, identifier: String) -> some View {
     Text(message)
-      .font(.footnote)
+      .fleetFont(.footnote)
       .foregroundStyle(.secondary)
       .multilineTextAlignment(.center)
       .frame(maxWidth: .infinity)
@@ -468,136 +456,5 @@ struct CommanderChatComposerView: View {
 
   private var capsuleBorder: Color {
     Color(white: colorScheme == .dark ? 61.0 / 255.0 : 211.0 / 255.0)
-  }
-}
-
-// MARK: - Korean IME-Safe Multiline Text View
-
-private struct CommanderKoreanSafeTextView: UIViewRepresentable {
-  @Binding var text: String
-  @Binding var measuredHeight: CGFloat
-  let commitToken: UInt64
-  let isEditable: Bool
-  let accessibilityLabel: String
-  let onSend: (String) -> Void
-
-  private static let minHeight: CGFloat = 36
-  private static let maxHeight: CGFloat = 120
-
-  func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-  func makeUIView(context: Context) -> CommanderComposerUITextView {
-    let view = CommanderComposerUITextView()
-    view.delegate = context.coordinator
-    view.backgroundColor = .clear
-    view.font = UIFont.preferredFont(forTextStyle: .body)
-    view.adjustsFontForContentSizeCategory = true
-    view.textColor = .label
-    view.isScrollEnabled = false
-    view.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
-    view.textContainer.lineFragmentPadding = 5
-    view.keyboardDismissMode = .interactive
-    view.accessibilityIdentifier = "commanderComposerInput"
-    view.accessibilityLabel = accessibilityLabel
-    view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    view.onCommandReturn = { [weak coordinator = context.coordinator] in
-      coordinator?.handleCommandReturn()
-    }
-    view.text = text
-    return view
-  }
-
-  func updateUIView(_ uiView: CommanderComposerUITextView, context: Context) {
-    context.coordinator.parent = self
-    uiView.accessibilityLabel = accessibilityLabel
-    if uiView.isEditable != isEditable { uiView.isEditable = isEditable }
-    // Protect active Hangul IME composition from programmatic text replacement.
-    if uiView.markedTextRange == nil && uiView.text != text {
-      uiView.text = text
-      context.coordinator.recalculateHeight(for: uiView)
-    }
-    if context.coordinator.lastCommitToken != commitToken {
-      context.coordinator.lastCommitToken = commitToken
-      context.coordinator.commitAndSend(from: uiView)
-    }
-  }
-
-  final class Coordinator: NSObject, UITextViewDelegate {
-    var parent: CommanderKoreanSafeTextView
-    var lastCommitToken: UInt64
-    private weak var currentTextView: UITextView?
-
-    init(parent: CommanderKoreanSafeTextView) {
-      self.parent = parent
-      self.lastCommitToken = parent.commitToken
-    }
-
-    func textViewDidBeginEditing(_ textView: UITextView) {
-      currentTextView = textView
-      recalculateHeight(for: textView)
-    }
-
-    func textViewDidChange(_ textView: UITextView) {
-      let current = textView.text ?? ""
-      if parent.text != current { parent.text = current }
-      recalculateHeight(for: textView)
-    }
-
-    func commitAndSend(from textView: UITextView) {
-      if textView.markedTextRange != nil { textView.unmarkText() }
-      let finalized = textView.text ?? parent.text
-      if parent.text != finalized { parent.text = finalized }
-      parent.onSend(finalized)
-    }
-
-    func handleCommandReturn() {
-      guard let textView = currentTextView, textView.markedTextRange == nil else { return }
-      parent.onSend(textView.text ?? parent.text)
-    }
-
-    func recalculateHeight(for textView: UITextView) {
-      currentTextView = textView
-      guard textView.bounds.width > 0 else { return }
-      let fit = textView.sizeThatFits(CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude))
-      let clamped = min(max(fit.height, CommanderKoreanSafeTextView.minHeight), CommanderKoreanSafeTextView.maxHeight)
-      let scrollable = fit.height > CommanderKoreanSafeTextView.maxHeight + 1
-      if textView.isScrollEnabled != scrollable { textView.isScrollEnabled = scrollable }
-      if abs(parent.measuredHeight - clamped) > 0.5 {
-        DispatchQueue.main.async { self.parent.measuredHeight = clamped }
-      }
-    }
-  }
-}
-
-private final class CommanderComposerUITextView: UITextView {
-  var onCommandReturn: (() -> Void)?
-
-  override func becomeFirstResponder() -> Bool {
-    if inputAccessoryView == nil {
-      let toolbar = UIToolbar()
-      let done = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(finishEditing))
-      done.accessibilityIdentifier = "commanderDismissKeyboard"
-      toolbar.items = [.flexibleSpace(), done]
-      toolbar.sizeToFit()
-      inputAccessoryView = toolbar
-    }
-    return super.becomeFirstResponder()
-  }
-
-  override var keyCommands: [UIKeyCommand]? {
-    [UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(handleCommandReturn))]
-  }
-
-  @objc func finishEditing() {
-    if markedTextRange != nil { unmarkText() }
-    delegate?.textViewDidChange?(self)
-    resignFirstResponder()
-  }
-
-  @objc private func handleCommandReturn() { onCommandReturn?() }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    (delegate as? CommanderKoreanSafeTextView.Coordinator)?.recalculateHeight(for: self)
   }
 }

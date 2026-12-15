@@ -57,7 +57,7 @@ private struct FailedOriginalView: View {
         .frame(minHeight: 44)
       }
     }
-    .font(.footnote)
+    .fleetFont(.footnote)
     .padding(.horizontal, 12)
   }
 }
@@ -83,7 +83,6 @@ struct ConversationComposerView: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  @State private var editorHeight: CGFloat = 36
   @State private var commitToken: UInt64 = 0
 
   private var isArmed: Bool {
@@ -95,15 +94,19 @@ struct ConversationComposerView: View {
       if let prompt = retryPrompt {
         VStack(alignment: .leading, spacing: 4) {
           Text(strings.retryQuestion)
-            .font(.subheadline)
+            .fleetFont(.subheadline)
             .fixedSize(horizontal: false, vertical: true)
           HStack(spacing: 16) {
             Button { onRetryChoice(prompt, false) } label: {
-              Text(strings.cancel).frame(minWidth: 44, minHeight: 44)
+              Text(strings.cancel)
+                .fleetFont(.body)
+                .frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityIdentifier("conversationRetryCancel")
             Button { onRetryChoice(prompt, true) } label: {
-              Text(strings.sendAgain).fontWeight(.semibold).frame(minHeight: 44)
+              Text(strings.sendAgain)
+                .fleetFont(.body, weight: .semibold)
+                .frame(minHeight: 44)
             }
             .accessibilityIdentifier("conversationRetryConfirm")
           }
@@ -121,11 +124,11 @@ struct ConversationComposerView: View {
       } else if let sendError, !sendError.isEmpty {
         HStack(alignment: .top, spacing: 6) {
           Image(systemName: "exclamationmark.circle.fill")
-            .font(.footnote)
+            .fleetFont(.footnote)
             .foregroundStyle(.red)
             .accessibilityHidden(true)
           Text(sendError)
-            .font(.footnote)
+            .fleetFont(.footnote)
             .foregroundStyle(colorScheme.sendWarningInk)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -137,7 +140,7 @@ struct ConversationComposerView: View {
 
       if !canSend {
         Text(readOnlyHint)
-          .font(.footnote)
+          .fleetFont(.footnote)
           .foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.vertical, 10)
@@ -147,27 +150,16 @@ struct ConversationComposerView: View {
           .accessibilityIdentifier("conversationReadOnlyBanner")
       } else {
         HStack(alignment: .bottom, spacing: 8) {
-          ZStack(alignment: .topLeading) {
-            if text.isEmpty {
-              Text(placeholder)
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 8)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-
-            KoreanSafeComposerTextView(
-              text: $text,
-              measuredHeight: $editorHeight,
-              commitToken: commitToken,
-              isEditable: canSend,
-              accessibilityLabel: accessibilityLabel,
-              onSend: onSend
-            )
-            .frame(height: editorHeight)
-          }
+          ConversationComposerInput(
+            text: $text,
+            placeholder: placeholder,
+            commitToken: commitToken,
+            isEditable: canSend,
+            accessibilityLabel: accessibilityLabel,
+            inputAccessibilityIdentifier: "conversationComposerInput",
+            dismissAccessibilityIdentifier: "conversationDismissKeyboard",
+            onSend: onSend
+          )
           .frame(maxWidth: .infinity)
           .padding(.vertical, 4)
 
@@ -220,35 +212,96 @@ struct ConversationComposerView: View {
   }
 }
 
-private struct KoreanSafeComposerTextView: UIViewRepresentable {
+/// Both conversations use the same resolved font and insets for the hint and editable text.
+struct ConversationComposerInput: View {
   @Binding var text: String
-  @Binding var measuredHeight: CGFloat
+  let placeholder: String
   let commitToken: UInt64
   let isEditable: Bool
   let accessibilityLabel: String
+  let inputAccessibilityIdentifier: String
+  let dismissAccessibilityIdentifier: String
   let onSend: (String) -> Void
 
-  private static let minHeight: CGFloat = 36
-  private static let maxHeight: CGFloat = 120
+  @Environment(\.fleetFontScale) private var fontScale
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @State private var measuredHeight: CGFloat = 0
+
+  var body: some View {
+    let font = fontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize)
+    ZStack(alignment: .topLeading) {
+      if text.isEmpty {
+        Text(placeholder)
+          .font(Font(font))
+          .foregroundStyle(.secondary)
+          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.horizontal, KoreanSafeComposerTextView.horizontalPadding)
+          .padding(.vertical, KoreanSafeComposerTextView.verticalInset)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+      KoreanSafeComposerTextView(
+        text: $text, measuredHeight: $measuredHeight, font: font, commitToken: commitToken,
+        isEditable: isEditable, accessibilityLabel: accessibilityLabel,
+        inputAccessibilityIdentifier: inputAccessibilityIdentifier,
+        dismissAccessibilityIdentifier: dismissAccessibilityIdentifier, onSend: onSend
+      )
+      // The measured height belongs to the displayed font, which may lag during composition.
+      .frame(height: measuredHeight > 0 ? measuredHeight : KoreanSafeComposerTextView.minHeight(for: font))
+    }
+  }
+}
+
+private struct KoreanSafeComposerTextView: UIViewRepresentable {
+  @Binding var text: String
+  @Binding var measuredHeight: CGFloat
+  let font: UIFont
+  let commitToken: UInt64
+  let isEditable: Bool
+  let accessibilityLabel: String
+  let inputAccessibilityIdentifier: String
+  let dismissAccessibilityIdentifier: String
+  let onSend: (String) -> Void
+
+  static let verticalInset: CGFloat = 8
+  static let horizontalPadding: CGFloat = 5
+
+  static func minHeight(for font: UIFont) -> CGFloat {
+    max(36, ceil(font.lineHeight) + verticalInset * 2)
+  }
+
+  static func maxHeight(for font: UIFont) -> CGFloat {
+    // Keep the ordinary limit, but allow two full lines even at accessibility sizes.
+    max(120, ceil(font.lineHeight * 2) + verticalInset * 2)
+  }
 
   func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
   func makeUIView(context: Context) -> ComposerUITextView {
     let view = ComposerUITextView()
     view.delegate = context.coordinator
+    view.dismissAccessibilityIdentifier = dismissAccessibilityIdentifier
     view.backgroundColor = .clear
-    view.font = UIFont.preferredFont(forTextStyle: .body)
-    view.adjustsFontForContentSizeCategory = true
+    // SwiftUI resolves Dynamic Type and app fontScale into `font`; disable UIKit auto-scaling
+    // to prevent double-adjustment or resetting app scale.
+    view.adjustsFontForContentSizeCategory = false
+    view.font = font
+    view.typingAttributes[.font] = font
     view.textColor = .label
     view.isScrollEnabled = false
-    view.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
-    view.textContainer.lineFragmentPadding = 5
+    view.textContainerInset = UIEdgeInsets(top: Self.verticalInset, left: 0, bottom: Self.verticalInset, right: 0)
+    view.textContainer.lineFragmentPadding = Self.horizontalPadding
     view.keyboardDismissMode = .interactive
-    view.accessibilityIdentifier = "conversationComposerInput"
+    view.accessibilityIdentifier = inputAccessibilityIdentifier
     view.accessibilityLabel = accessibilityLabel
     view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     view.onCommandReturn = { [weak coordinator = context.coordinator] in
       coordinator?.handleCommandReturn()
+    }
+    view.onUnmarkText = { [weak coordinator = context.coordinator, weak view] in
+      guard let view else { return }
+      coordinator?.applyPendingFontIfNeeded(to: view)
     }
     view.text = text
     return view
@@ -259,10 +312,13 @@ private struct KoreanSafeComposerTextView: UIViewRepresentable {
     uiView.accessibilityLabel = accessibilityLabel
     // Keep keyboard open during send; only disable editing when permission changes.
     if uiView.isEditable != isEditable { uiView.isEditable = isEditable }
+
+    context.coordinator.applyFont(font, to: uiView)
+
     // Protect active Korean IME composition from programmatic text replacement.
     if uiView.markedTextRange == nil && uiView.text != text {
       uiView.text = text
-      context.coordinator.recalculateHeight(for: uiView)
+      context.coordinator.recalculateHeight(for: uiView, force: true)
     }
     if context.coordinator.lastCommitToken != commitToken {
       context.coordinator.lastCommitToken = commitToken
@@ -274,25 +330,91 @@ private struct KoreanSafeComposerTextView: UIViewRepresentable {
     var parent: KoreanSafeComposerTextView
     var lastCommitToken: UInt64
     private weak var currentTextView: UITextView?
+    private var pendingFont: UIFont?
+    private var lastMeasuredWidth: CGFloat = 0
+    private var lastMeasuredFont: UIFont?
+    private var pendingHeight: CGFloat?
 
     init(parent: KoreanSafeComposerTextView) {
       self.parent = parent
       self.lastCommitToken = parent.commitToken
     }
 
+    func applyFont(_ font: UIFont, to textView: UITextView) {
+      if textView.font == font {
+        pendingFont = nil
+        return
+      }
+      // Defer font replacement while Korean IME composition is active so Hangul jamo stay intact.
+      if textView.markedTextRange != nil {
+        pendingFont = font
+        return
+      }
+      commitFont(font, to: textView)
+    }
+
+    func applyPendingFontIfNeeded(to textView: UITextView) {
+      guard let pending = pendingFont, textView.markedTextRange == nil else { return }
+      pendingFont = nil
+      guard textView.font != pending else { return }
+      commitFont(pending, to: textView)
+    }
+
+    private func commitFont(_ font: UIFont, to textView: UITextView) {
+      pendingFont = nil
+      let savedSelection = textView.selectedRange
+      let savedOffset = textView.contentOffset
+      let wasScrollable = textView.isScrollEnabled
+      let textLength = (textView.text as NSString?)?.length ?? 0
+
+      textView.font = font
+      var typing = textView.typingAttributes
+      typing[.font] = font
+      textView.typingAttributes = typing
+
+      if savedSelection.location != NSNotFound,
+         savedSelection.location + savedSelection.length <= textLength,
+         textView.selectedRange != savedSelection {
+        textView.selectedRange = savedSelection
+      }
+
+      if let metrics = recalculateHeight(for: textView, force: true) {
+        if metrics.scrollable && wasScrollable {
+          let maxOffsetY = max(0, metrics.fitHeight - metrics.clampedHeight)
+          let clampedY = min(max(savedOffset.y, 0), maxOffsetY)
+          if abs(textView.contentOffset.y - clampedY) > 0.5 {
+            textView.contentOffset = CGPoint(x: 0, y: clampedY)
+          }
+        } else if !metrics.scrollable && textView.contentOffset != .zero {
+          textView.contentOffset = .zero
+        }
+      }
+    }
+
     func textViewDidBeginEditing(_ textView: UITextView) {
       currentTextView = textView
-      recalculateHeight(for: textView)
+      applyPendingFontIfNeeded(to: textView)
+      recalculateHeight(for: textView, force: true)
     }
 
     func textViewDidChange(_ textView: UITextView) {
+      applyPendingFontIfNeeded(to: textView)
       let current = textView.text ?? ""
       if parent.text != current { parent.text = current }
-      recalculateHeight(for: textView)
+      recalculateHeight(for: textView, force: true)
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+      applyPendingFontIfNeeded(to: textView)
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+      applyPendingFontIfNeeded(to: textView)
     }
 
     func commitAndSend(from textView: UITextView) {
       if textView.markedTextRange != nil { textView.unmarkText() }
+      applyPendingFontIfNeeded(to: textView)
       let finalized = textView.text ?? parent.text
       if parent.text != finalized { parent.text = finalized }
       parent.onSend(finalized)
@@ -300,32 +422,56 @@ private struct KoreanSafeComposerTextView: UIViewRepresentable {
 
     func handleCommandReturn() {
       guard let textView = currentTextView, textView.markedTextRange == nil else { return }
+      applyPendingFontIfNeeded(to: textView)
       parent.onSend(textView.text ?? parent.text)
     }
 
-    func recalculateHeight(for textView: UITextView) {
+    @discardableResult
+    func recalculateHeight(for textView: UITextView, force: Bool = false) -> (fitHeight: CGFloat, clampedHeight: CGFloat, scrollable: Bool)? {
       currentTextView = textView
-      guard textView.bounds.width > 0 else { return }
-      let fit = textView.sizeThatFits(CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude))
-      let clamped = min(max(fit.height, KoreanSafeComposerTextView.minHeight), KoreanSafeComposerTextView.maxHeight)
-      let scrollable = fit.height > KoreanSafeComposerTextView.maxHeight + 1
+      let width = textView.bounds.width
+      guard width > 0 else { return nil }
+      let activeFont = textView.font ?? parent.font
+      let widthChanged = abs(width - lastMeasuredWidth) > 0.5
+      let fontChanged = lastMeasuredFont != activeFont
+      guard force || widthChanged || fontChanged else { return nil }
+
+      lastMeasuredWidth = width
+      lastMeasuredFont = activeFont
+
+      let minHeight = KoreanSafeComposerTextView.minHeight(for: activeFont)
+      let maxHeight = KoreanSafeComposerTextView.maxHeight(for: activeFont)
+      let fit = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+      let clamped = min(max(fit.height, minHeight), maxHeight)
+      let scrollable = fit.height > maxHeight + 1
       if textView.isScrollEnabled != scrollable { textView.isScrollEnabled = scrollable }
-      if abs(parent.measuredHeight - clamped) > 0.5 {
-        DispatchQueue.main.async { self.parent.measuredHeight = clamped }
+      // Coalesce width, text and font changes in one layout pass. Only publish the last fit.
+      if pendingHeight != nil {
+        pendingHeight = clamped
+      } else if abs(parent.measuredHeight - clamped) > 0.5 {
+        pendingHeight = clamped
+        DispatchQueue.main.async { [weak self] in
+          guard let self, let height = self.pendingHeight else { return }
+          self.pendingHeight = nil
+          self.parent.measuredHeight = height
+        }
       }
+      return (fit.height, clamped, scrollable)
     }
   }
 }
 
 private final class ComposerUITextView: UITextView {
   var onCommandReturn: (() -> Void)?
+  var onUnmarkText: (() -> Void)?
+  var dismissAccessibilityIdentifier: String = "conversationDismissKeyboard"
 
   // A history-only visit never needs to build or measure the keyboard toolbar.
   override func becomeFirstResponder() -> Bool {
     if inputAccessoryView == nil {
       let toolbar = UIToolbar()
       let done = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(finishEditing))
-      done.accessibilityIdentifier = "conversationDismissKeyboard"
+      done.accessibilityIdentifier = dismissAccessibilityIdentifier
       toolbar.items = [.flexibleSpace(), done]
       toolbar.sizeToFit()
       inputAccessoryView = toolbar
@@ -335,6 +481,11 @@ private final class ComposerUITextView: UITextView {
 
   override var keyCommands: [UIKeyCommand]? {
     [UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(handleCommandReturn))]
+  }
+
+  override func unmarkText() {
+    super.unmarkText()
+    onUnmarkText?()
   }
 
   @objc func finishEditing() {

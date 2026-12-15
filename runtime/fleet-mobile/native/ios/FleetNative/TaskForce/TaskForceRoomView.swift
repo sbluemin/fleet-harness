@@ -139,9 +139,9 @@ struct TaskForceRoomView: View {
     VStack(spacing: 16) {
       Image(systemName: "lock.slash").font(.largeTitle).foregroundStyle(.secondary)
       Text(strings.unavailableRoom)
-        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        .fleetFont(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
       if !isSplit {
-        Button(strings.close) { onClose() }.buttonStyle(.borderedProminent)
+        Button(strings.close) { onClose() }.fleetFont(.body).buttonStyle(.borderedProminent)
       }
     }
     .padding(24)
@@ -184,10 +184,10 @@ struct TaskForceRoomView: View {
             members: members, avatarBook: avatarBook, judging: Set(viewModel.judging), size: 46
           )
           HStack(spacing: 4) {
-            Text(roomName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+            Text(roomName).fleetFont(.subheadline, weight: .semibold).foregroundStyle(.primary).lineLimit(1)
             if !members.isEmpty {
               Text("· \(strings.memberCount(members.count))")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .fleetFont(.caption1).foregroundStyle(.secondary).lineLimit(1)
             }
           }
           .padding(.horizontal, 10).padding(.vertical, 3)
@@ -221,12 +221,12 @@ struct TaskForceRoomView: View {
               ProgressView(strings.loadingRoom).frame(maxWidth: .infinity).padding(.vertical, 32)
             } else if viewModel.loadError && viewModel.entries.isEmpty {
               VStack(spacing: 12) {
-                Text(strings.loadFailed).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button(strings.retry) { Task { await viewModel.load() } }.buttonStyle(.borderedProminent)
+                Text(strings.loadFailed).fleetFont(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button(strings.retry) { Task { await viewModel.load() } }.fleetFont(.body).buttonStyle(.borderedProminent)
               }
               .frame(maxWidth: .infinity).padding(.vertical, 32)
             } else if viewModel.entries.isEmpty && viewModel.pendingSend == nil {
-              Text(strings.emptyRoom).font(.subheadline).foregroundStyle(.secondary)
+              Text(strings.emptyRoom).fleetFont(.subheadline).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).padding(.vertical, 36)
             } else {
               ForEach(viewModel.entries, id: \.seq) { entry in
@@ -296,7 +296,7 @@ struct TaskForceRoomView: View {
         HStack(spacing: 6) {
           if viewModel.isLoadingOlder { ProgressView().controlSize(.small) }
           Text(viewModel.isLoadingOlder ? strings.loadingOlder : strings.earlierUtterances)
-            .font(.footnote.weight(.medium))
+            .fleetFont(.footnote, weight: .medium)
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
@@ -322,7 +322,7 @@ struct TaskForceRoomView: View {
     return HStack {
       Spacer(minLength: 16)
       Text(text)
-        .font(.caption)
+        .fleetFont(.caption1)
         .foregroundStyle(isWarn ? Color.orange : Color.secondary)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 12).padding(.vertical, 5)
@@ -339,17 +339,17 @@ struct TaskForceRoomView: View {
       VStack(alignment: .trailing, spacing: 4) {
         if !entry.mentions.isEmpty { recipientTag(entry.mentions, trailing: true) }
         VStack(alignment: .leading, spacing: 6) {
-          Text(verbatim: entry.text).font(.body).foregroundStyle(ink).textSelection(.enabled)
+          Text(verbatim: entry.text).fleetFont(.body).foregroundStyle(ink).textSelection(.enabled)
           if !entry.imageNames.isEmpty {
             Label(strings.attachmentsCount(entry.imageNames.count), systemImage: "photo")
-              .font(.caption).foregroundStyle(ink.opacity(0.8))
+              .fleetFont(.caption1).foregroundStyle(ink.opacity(0.8))
           }
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
         .background(fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         let clock = strings.clockTime(ms: entry.at)
         if !clock.isEmpty {
-          Text(clock).font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+          Text(clock).fleetFont(.caption2).foregroundStyle(.secondary).monospacedDigit()
         }
       }
     }
@@ -364,21 +364,21 @@ struct TaskForceRoomView: View {
       }
       VStack(alignment: .leading, spacing: 5) {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(speakerName).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+          Text(speakerName).fleetFont(.caption1, weight: .semibold).foregroundStyle(.primary)
           let clock = strings.clockTime(ms: entry.at)
           if !clock.isEmpty {
-            Text(clock).font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+            Text(clock).fleetFont(.caption2).foregroundStyle(.secondary).monospacedDigit()
           }
         }
         if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           Text(verbatim: entry.text)
-            .font(.body).foregroundStyle(.primary).textSelection(.enabled)
+            .fleetFont(.body).foregroundStyle(.primary).textSelection(.enabled)
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         if !entry.imageNames.isEmpty {
           Label(strings.attachmentsCount(entry.imageNames.count), systemImage: "photo")
-            .font(.caption).foregroundStyle(.secondary)
+            .fleetFont(.caption1).foregroundStyle(.secondary)
         }
         let others = Set(members).subtracting([speakerId])
         if !entry.mentions.isEmpty && Set(entry.mentions) != others {
@@ -391,9 +391,10 @@ struct TaskForceRoomView: View {
             HStack(spacing: 8) {
               Image(systemName: "flag.fill").font(.caption).foregroundStyle(Color.accentColor)
               Text(action.title.isEmpty ? action.objectiveId : action.title)
-                .font(.footnote.weight(.medium)).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
+                .fleetFont(.footnote, weight: .medium).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
               Spacer(minLength: 4)
-              Text(strings.openObjective).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+              Text(strings.openObjective).fleetFont(.caption1, weight: .semibold).foregroundStyle(Color.accentColor)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(
@@ -413,7 +414,7 @@ struct TaskForceRoomView: View {
     let names = ids.map { "@\(disambiguatedName($0))" }.joined(separator: ", ")
     return HStack(spacing: 4) {
       if trailing { Spacer(minLength: 0) }
-      Text("→ \(names)").font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(2)
+      Text("→ \(names)").fleetFont(.caption2, weight: .medium).foregroundStyle(.secondary).lineLimit(2)
       if !trailing { Spacer(minLength: 0) }
     }
   }
@@ -426,7 +427,7 @@ struct TaskForceRoomView: View {
       VStack(alignment: .trailing, spacing: 4) {
         if !pending.mentions.isEmpty { recipientTag(pending.mentions, trailing: true) }
         HStack(spacing: 8) {
-          Text(verbatim: pending.text).font(.body).foregroundStyle(ink)
+          Text(verbatim: pending.text).fleetFont(.body).foregroundStyle(ink)
           ProgressView().controlSize(.mini).tint(ink)
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
@@ -443,7 +444,7 @@ struct TaskForceRoomView: View {
         ProgressView().controlSize(.small)
       }
       Text(strings.judgingLabel(names: viewModel.judging.map(disambiguatedName)))
-        .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+        .fleetFont(.footnote).foregroundStyle(.secondary).lineLimit(2)
     }
     .padding(.horizontal, 12).padding(.vertical, 7)
     .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
@@ -483,14 +484,14 @@ struct TaskForceComposerView: View {
       } else if let errorText = currentErrorText {
         HStack(alignment: .top, spacing: 6) {
           Image(systemName: "exclamationmark.circle.fill").font(.footnote).foregroundStyle(.red)
-          Text(errorText).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+          Text(errorText).fleetFont(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 14)
         .accessibilityIdentifier("taskforceSendError")
       }
 
       if !viewModel.canSendPermission {
-        Text(strings.readOnlyHint).font(.footnote).foregroundStyle(.secondary)
+        Text(strings.readOnlyHint).fleetFont(.footnote).foregroundStyle(.secondary)
           .padding(.horizontal, 14).padding(.bottom, 10)
       } else {
         recipientChipBar
@@ -516,16 +517,16 @@ struct TaskForceComposerView: View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
         Text(failed.uncertain ? strings.unconfirmedSend : strings.sendFailedPreserved)
-          .font(.footnote).foregroundStyle(.red)
+          .fleetFont(.footnote).foregroundStyle(.red)
         Spacer(minLength: 8)
         Button(expandFailedOriginal ? strings.close : strings.viewOriginal) {
           expandFailedOriginal.toggle()
         }
-        .font(.footnote.weight(.medium))
+        .fleetFont(.footnote, weight: .medium)
       }
       if expandFailedOriginal {
         Text(verbatim: failed.text)
-          .font(.footnote).textSelection(.enabled).padding(8)
+          .fleetFont(.footnote).textSelection(.enabled).padding(8)
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
         HStack(spacing: 12) {
@@ -533,13 +534,13 @@ struct TaskForceComposerView: View {
             expandFailedOriginal = false
             Task { await viewModel.retryFailedSend(); onDidSend() }
           }
-          .font(.footnote.weight(.semibold))
+          .fleetFont(.footnote, weight: .semibold)
           .disabled(viewModel.pendingSend != nil)
           Button(strings.discardOriginal, role: .destructive) {
             expandFailedOriginal = false
             viewModel.discardFailedSend()
           }
-          .font(.footnote)
+          .fleetFont(.footnote)
         }
       }
     }
@@ -550,10 +551,10 @@ struct TaskForceComposerView: View {
     let staleSet = Set(viewModel.staleMentionIds)
     return ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 6) {
-        Text("\(strings.recipients):").font(.caption).foregroundStyle(.secondary)
+        Text("\(strings.recipients):").fleetFont(.caption1).foregroundStyle(.secondary)
         if viewModel.selectedMentionIds.isEmpty {
           Text(strings.allRecipients)
-            .font(.caption.weight(.medium)).foregroundStyle(.primary)
+            .fleetFont(.caption1, weight: .medium).foregroundStyle(.primary)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
         } else {
@@ -561,8 +562,8 @@ struct TaskForceComposerView: View {
             let isStale = staleSet.contains(id)
             Button { viewModel.removeMention(id: id) } label: {
               HStack(spacing: 4) {
-                Text("@\(disambiguatedName(id))").font(.caption.weight(.medium))
-                if isStale { Text("(\(strings.departedBadge))").font(.caption2.weight(.semibold)) }
+                Text("@\(disambiguatedName(id))").fleetFont(.caption1, weight: .medium)
+                if isStale { Text("(\(strings.departedBadge))").fleetFont(.caption2, weight: .semibold) }
                 Image(systemName: "xmark").font(.caption2)
               }
               .foregroundStyle(isStale ? Color.red : Color.accentColor)
@@ -572,7 +573,7 @@ struct TaskForceComposerView: View {
             .buttonStyle(.plain)
           }
           Button(strings.clearRecipients) { viewModel.clearMentions() }
-            .font(.caption).foregroundStyle(.secondary)
+            .fleetFont(.caption1).foregroundStyle(.secondary)
         }
       }
       .padding(.horizontal, 14)
@@ -582,11 +583,11 @@ struct TaskForceComposerView: View {
   private var mentionPickerList: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
-        Text(strings.mentionPickerTitle).font(.caption.weight(.semibold))
+        Text(strings.mentionPickerTitle).fleetFont(.caption1, weight: .semibold)
         Spacer()
-        Button(strings.close) { showMentionPicker = false }.font(.caption)
+        Button(strings.close) { showMentionPicker = false }.fleetFont(.caption1)
       }
-      Text(strings.mentionPickerHint).font(.caption2).foregroundStyle(.secondary)
+      Text(strings.mentionPickerHint).fleetFont(.caption2).foregroundStyle(.secondary)
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
           ForEach(members, id: \.self) { id in
@@ -595,7 +596,7 @@ struct TaskForceComposerView: View {
               HStack(spacing: 6) {
                 TaskForceMemberAvatar(commodoreId: id, avatarBook: avatarBook, size: 22)
                 Text(disambiguatedName(id))
-                  .font(.footnote.weight(selected ? .semibold : .regular)).foregroundStyle(.primary)
+                  .fleetFont(.footnote, weight: selected ? .semibold : .regular).foregroundStyle(.primary)
                 if selected {
                   Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(Color.accentColor)
                 }
@@ -619,8 +620,8 @@ struct TaskForceComposerView: View {
     HStack(alignment: .bottom, spacing: 8) {
       Button { showMentionPicker.toggle() } label: {
         Text("@")
-          .font(.body.weight(.semibold))
-          .frame(width: 34, height: 34)
+          .fleetFont(.body, weight: .semibold)
+          .frame(minWidth: 34, minHeight: 34)
           .background(
             showMentionPicker ? Color.accentColor.opacity(0.18) : Color(uiColor: .secondarySystemBackground),
             in: Circle()
@@ -635,6 +636,7 @@ struct TaskForceComposerView: View {
         text: $viewModel.draftText,
         axis: .vertical
       )
+      .fleetFont(.body)
       .lineLimit(1...5)
       .padding(.horizontal, 12).padding(.vertical, 8)
       .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -704,6 +706,7 @@ struct TaskForceDetailsSheet: View {
             Section(strings.topic) {
               let topic = room?.topic.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
               Text(topic.isEmpty ? strings.noTopic : topic)
+                .fleetFont(.body)
                 .foregroundStyle(topic.isEmpty ? .secondary : .primary)
             }
             if hasMore {
@@ -711,6 +714,7 @@ struct TaskForceDetailsSheet: View {
                 Button(action: onLoadOlder) {
                   HStack {
                     Text(strings.earlierUtterances)
+                      .fleetFont(.body)
                     if isLoadingOlder { Spacer(); ProgressView() }
                   }
                 }
@@ -725,10 +729,10 @@ struct TaskForceDetailsSheet: View {
                     TaskForceMemberAvatar(
                       commodoreId: id, avatarBook: avatarBook, isJudging: judging.contains(id), size: 32
                     )
-                    Text(disambiguatedName(id)).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    Text(disambiguatedName(id)).fleetFont(.body, weight: .medium).foregroundStyle(.primary)
                     Spacer()
                     if judging.contains(id) {
-                      Text(strings.judgingLabel(names: [])).font(.caption).foregroundStyle(.secondary)
+                      Text(strings.judgingLabel(names: [])).fleetFont(.caption1).foregroundStyle(.secondary)
                     }
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                   }

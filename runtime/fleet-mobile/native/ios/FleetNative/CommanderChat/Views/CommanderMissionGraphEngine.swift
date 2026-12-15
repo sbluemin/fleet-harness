@@ -138,6 +138,7 @@ enum CommanderMissionGraphEngine {
     nodes missionNodes: [CommanderChatMissionNode],
     viewWidth: CGFloat,
     viewHeight: CGFloat,
+    minimumNodeHeight: CGFloat = 0,
     panX: CGFloat = 0,
     panY: CGFloat = 0
   ) -> CommanderMissionGraphLayout {
@@ -222,7 +223,7 @@ enum CommanderMissionGraphEngine {
 
     let rawNodeW = ((innerW - CGFloat(maxRank) * 44) / CGFloat(maxRank + 1)).rounded()
     let nodeW = min(186, max(152, rawNodeW))
-    let nodeH: CGFloat = maxLanes == 1 ? 56 : 50
+    let nodeH = max(maxLanes == 1 ? 56 : 50, minimumNodeHeight)
     let idealRankGap: CGFloat = maxRank > 0
       ? ((innerW - CGFloat(maxRank + 1) * nodeW) / (CGFloat(maxRank) + 1.4)).rounded()
       : 44

@@ -60,7 +60,7 @@ struct ObjectiveDetailView: View {
         VStack(spacing: 12) {
           ProgressView()
           Text(strings.loadingObjectives)
-            .font(.subheadline)
+            .fleetFont(.subheadline)
             .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -71,8 +71,10 @@ struct ObjectiveDetailView: View {
       case .reconnecting:
         ContentUnavailableView {
           Label(strings.reconnectingTitle, systemImage: "arrow.triangle.2.circlepath")
+            .fleetFont(.title2, weight: .semibold)
         } description: {
           Text(strings.reconnectingDescription)
+            .fleetFont(.body)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(MobileHomePalette.canvas)
@@ -90,15 +92,19 @@ struct ObjectiveDetailView: View {
       case .failed(let message):
         ContentUnavailableView {
           Label(strings.detailUnavailableTitle, systemImage: "exclamationmark.triangle")
+            .fleetFont(.title2, weight: .semibold)
         } description: {
           Text(message)
+            .fleetFont(.body)
         } actions: {
           Button(strings.retry) {
             store.retry()
           }
+          .fleetFont(.body)
           .buttonStyle(.borderedProminent)
           if let onBack {
             Button(showBackButton ? strings.backToOrigin : strings.backToList, action: onBack)
+              .fleetFont(.body)
               .buttonStyle(.bordered)
           }
         }
@@ -266,7 +272,7 @@ struct ObjectiveDetailView: View {
               && objective.results.isEmpty {
             sectionDivider
             Text(strings.noBriefDetails)
-              .font(.subheadline)
+              .fleetFont(.subheadline)
               .foregroundStyle(.secondary)
               .frame(maxWidth: .infinity, alignment: .center)
               .padding(.horizontal, 16)
@@ -327,18 +333,19 @@ struct ObjectiveDetailView: View {
           showingChat = true
         } label: {
           Label(strings.isKorean ? "지휘관 대화" : "Commander chat", systemImage: "bubble.left.and.bubble.right")
+            .fleetFont(.subheadline, weight: .medium)
         }
         .accessibilityIdentifier("openCommanderChat")
       }
       Text(objective.title)
-        .font(.title3.weight(.semibold))
+        .fleetFont(.title3, weight: .semibold)
         .foregroundStyle(.primary)
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityAddTraits(.isHeader)
 
       Text(statusParts.joined(separator: " · "))
-        .font(.footnote)
+        .fleetFont(.footnote)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
 
@@ -349,14 +356,15 @@ struct ObjectiveDetailView: View {
         .accessibilityHidden(true)
 
         Text(affiliationParts.joined(separator: " · "))
-          .font(.footnote)
+          .fleetFont(.footnote)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
 
       if !metricParts.isEmpty {
         Text(metricParts.joined(separator: " · "))
-          .font(.caption.weight(.medium).monospacedDigit())
+          .fleetFont(.caption1, weight: .medium)
+          .monospacedDigit()
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
           .padding(.top, 2)
@@ -373,13 +381,13 @@ struct ObjectiveDetailView: View {
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
       Text(message)
-        .font(.footnote)
+        .fleetFont(.footnote)
         .foregroundStyle(.primary)
       Spacer(minLength: 4)
       Button(strings.retry) {
         store.retry()
       }
-      .font(.footnote.weight(.semibold))
+      .fleetFont(.footnote, weight: .semibold)
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
@@ -396,14 +404,14 @@ struct ObjectiveDetailView: View {
     return VStack(alignment: .leading, spacing: 10) {
       if !brief.isEmpty {
         Text(strings.briefTitle)
-          .font(.caption.weight(.semibold))
+          .fleetFont(.caption1, weight: .semibold)
           .foregroundStyle(.secondary)
           .accessibilityAddTraits(.isHeader)
 
         Text(brief)
-          .font(.subheadline)
+          .fleetFont(.subheadline)
           .foregroundStyle(.primary)
-          .lineLimit(isBriefExpanded ? nil : 3)
+          .lineLimit(shouldAllowToggle && !isBriefExpanded ? 3 : nil)
           .fixedSize(horizontal: false, vertical: true)
 
         if shouldAllowToggle {
@@ -418,10 +426,10 @@ struct ObjectiveDetailView: View {
           } label: {
             HStack(spacing: 4) {
               Text(isBriefExpanded ? strings.showLess : strings.showMore)
+                .fleetFont(.caption1, weight: .medium)
               Image(systemName: isBriefExpanded ? "chevron.up" : "chevron.down")
                 .font(.caption2.weight(.semibold))
             }
-            .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
           }
           .accessibilityIdentifier("objectiveBriefToggle")
@@ -431,7 +439,8 @@ struct ObjectiveDetailView: View {
       if !objective.criteria.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
           Text(strings.criteriaProgress(met: objective.metCriteriaCount, total: objective.totalCriteriaCount))
-            .font(.caption.monospacedDigit())
+            .fleetFont(.caption1)
+            .monospacedDigit()
             .foregroundStyle(.secondary)
           ProgressView(value: objective.criteriaProgressFraction)
             .progressViewStyle(.linear)
@@ -460,7 +469,7 @@ struct ObjectiveDetailView: View {
             .foregroundStyle(.secondary)
             .accessibilityHidden(true)
           Text(strings.pendingProposalsNotice(objective.criteriaProposals.count))
-            .font(.caption)
+            .fleetFont(.caption1)
             .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16)
@@ -480,13 +489,13 @@ struct ObjectiveDetailView: View {
 
             VStack(alignment: .leading, spacing: 4) {
               Text(criterion.text)
-                .font(.subheadline)
+                .fleetFont(.subheadline)
                 .foregroundStyle(criterion.isMet ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
 
               if let evidence = criterion.trimmedEvidence {
                 Text(strings.criterionEvidence(evidence))
-                  .font(.caption)
+                  .fleetFont(.caption1)
                   .foregroundStyle(.secondary)
                   .fixedSize(horizontal: false, vertical: true)
               }
@@ -543,29 +552,30 @@ struct ObjectiveDetailView: View {
           VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
               Text("\(index + 1)")
-                .font(.caption2.weight(.semibold).monospacedDigit())
+                .fleetFont(.caption2, weight: .semibold)
+                .monospacedDigit()
                 .foregroundStyle(.secondary)
 
               Text(mission.displayTitle)
-                .font(.subheadline.weight(.medium))
+                .fleetFont(.subheadline, weight: .medium)
                 .foregroundStyle(mission.done ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
             Text(roleName)
-              .font(.caption)
+              .fleetFont(.caption1)
               .foregroundStyle(.secondary)
 
             if mission.hasSeparateBody {
               Text(mission.text)
-                .font(.caption)
+                .fleetFont(.caption1)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
             if let latestLine = mission.latestRecordLine {
               Text(latestLine)
-                .font(.caption)
+                .fleetFont(.caption1)
                 .foregroundStyle(Color.primary.opacity(0.82))
                 .padding(.top, 2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -573,7 +583,7 @@ struct ObjectiveDetailView: View {
 
             if mission.unplaced == true && !mission.done {
               Text(strings.unplacedMission)
-                .font(.caption2.weight(.medium))
+                .fleetFont(.caption2, weight: .medium)
                 .foregroundStyle(.secondary)
             }
           }
@@ -617,25 +627,25 @@ struct ObjectiveDetailView: View {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
             if let header = decision.question.header, !header.isEmpty {
               Text(header)
-                .font(.caption2.weight(.semibold))
+                .fleetFont(.caption2, weight: .semibold)
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
             if let time = strings.formatTimestamp(decision.updatedAt ?? decision.at) {
               Text(time)
-                .font(.caption2)
+                .fleetFont(.caption2)
                 .foregroundStyle(.tertiary)
             }
           }
 
           Text(decision.question.text)
-            .font(.subheadline)
+            .fleetFont(.subheadline)
             .foregroundStyle(.primary)
             .fixedSize(horizontal: false, vertical: true)
 
           if !answer.isEmpty {
             Text("→ \(answer)")
-              .font(.subheadline.weight(.medium))
+              .fleetFont(.subheadline, weight: .medium)
               .foregroundStyle(decision.declined == true ? .secondary : .primary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -671,20 +681,20 @@ struct ObjectiveDetailView: View {
 
           VStack(alignment: .leading, spacing: 3) {
             Text(resultTitle(for: entry))
-              .font(.subheadline.weight(.medium))
+              .fleetFont(.subheadline, weight: .medium)
               .foregroundStyle(.primary)
               .fixedSize(horizontal: false, vertical: true)
 
             if let subtitle = resultSubtitle(for: entry) {
               Text(subtitle)
-                .font(.caption)
+                .fleetFont(.caption1)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
             if let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
               Text(note)
-                .font(.caption)
+                .fleetFont(.caption1)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -710,7 +720,7 @@ struct ObjectiveDetailView: View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
         Text(strings.retrospectiveTitle)
-          .font(.caption.weight(.semibold))
+          .fleetFont(.caption1, weight: .semibold)
           .foregroundStyle(.secondary)
           .accessibilityAddTraits(.isHeader)
         Spacer()
@@ -725,10 +735,10 @@ struct ObjectiveDetailView: View {
         } label: {
           HStack(spacing: 4) {
             Text(isRetroExpanded ? strings.showLess : strings.showMore)
+              .fleetFont(.caption1, weight: .medium)
             Image(systemName: isRetroExpanded ? "chevron.up" : "chevron.down")
               .font(.caption2.weight(.semibold))
           }
-          .font(.caption.weight(.medium))
           .foregroundStyle(.secondary)
         }
       }
@@ -753,17 +763,17 @@ struct ObjectiveDetailView: View {
   ) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(title)
-        .font(.caption.weight(.semibold))
+        .fleetFont(.caption1, weight: .semibold)
         .foregroundStyle(.secondary)
       ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
         VStack(alignment: .leading, spacing: 2) {
           Text(pair.point)
-            .font(.subheadline)
+            .fleetFont(.subheadline)
             .foregroundStyle(.primary)
             .fixedSize(horizontal: false, vertical: true)
           if !pair.detail.isEmpty {
             Text(pair.detail)
-              .font(.caption)
+              .fleetFont(.caption1)
               .foregroundStyle(.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -790,11 +800,12 @@ struct ObjectiveDetailView: View {
   private func sectionHeader(title: String, countText: String) -> some View {
     HStack {
       Text(title)
-        .font(.caption.weight(.semibold))
+        .fleetFont(.caption1, weight: .semibold)
         .foregroundStyle(.secondary)
       Spacer()
       Text(countText)
-        .font(.caption.monospacedDigit())
+        .fleetFont(.caption1)
+        .monospacedDigit()
         .foregroundStyle(.secondary)
     }
     .padding(.horizontal, 16)

@@ -18,6 +18,8 @@ struct CommanderMissionDockView: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.fleetFontScale) private var fontScale
 
   @State private var isCollapsed = false
   @State private var preferredHeight: CGFloat = 196
@@ -77,11 +79,19 @@ struct CommanderMissionDockView: View {
     return strings.missionCountSummary(done: doneCount, total: totalCount)
   }
 
+  // Two text rows, each alongside a 16pt badge or avatar, plus spacing and vertical padding.
+  private var minimumNodeHeight: CGFloat {
+    let title = fontScale.preferredFont(for: .caption1, dynamicTypeSize: dynamicTypeSize)
+    let detail = fontScale.preferredFont(for: .caption2, dynamicTypeSize: dynamicTypeSize)
+    return max(16, ceil(title.lineHeight)) + max(16, ceil(detail.lineHeight)) + 4 + 12
+  }
+
   private var layout: CommanderMissionGraphLayout {
     CommanderMissionGraphEngine.computeHorizontalLayout(
       nodes: nodes,
       viewWidth: canvasSize.width,
       viewHeight: canvasSize.height,
+      minimumNodeHeight: minimumNodeHeight,
       panX: pan.x,
       panY: pan.y
     )
@@ -156,10 +166,14 @@ struct CommanderMissionDockView: View {
       dockHeader
       if !isCollapsed {
         Divider().overlay(CommanderChatPalette.hairline)
-        dockCanvas
+        if dynamicTypeSize.isAccessibilitySize {
+          accessibleMissionList
+        } else {
+          dockCanvas
+        }
       }
     }
-    .frame(height: isCollapsed ? Self.headerHeight : clampedDockHeight)
+    .frame(height: isCollapsed ? nil : clampedDockHeight)
     .background(CommanderChatPalette.dockSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     .overlay(
       RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -176,15 +190,20 @@ struct CommanderMissionDockView: View {
         .frame(width: 8, height: 8)
         .accessibilityHidden(true)
 
-      Text(strings.missionGraphTitle)
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.primary)
-        .lineLimit(1)
+      if !dynamicTypeSize.isAccessibilitySize {
+        Text(strings.missionGraphTitle)
+          .fleetFont(.subheadline, weight: .semibold)
+          .foregroundStyle(.primary)
+          .lineLimit(1)
+      }
 
       Text(headerSummary)
-        .font(.caption.monospacedDigit())
+        .fleetFont(.caption1)
+        .monospacedDigit()
         .foregroundStyle(.secondary)
-        .lineLimit(1)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+        .accessibilityLabel(dynamicTypeSize.isAccessibilitySize ? "\(strings.missionGraphTitle), \(headerSummary)" : headerSummary)
+        .layoutPriority(1)
 
       Spacer(minLength: 4)
 
@@ -204,8 +223,68 @@ struct CommanderMissionDockView: View {
       .accessibilityIdentifier("commanderMissionDockToggle")
     }
     .padding(.horizontal, 13)
-    .frame(height: Self.headerHeight)
+    .padding(.vertical, 6)
+    .frame(minHeight: Self.headerHeight)
     .background(CommanderChatPalette.dockHeaderSurface)
+  }
+
+  private var accessibleMissionList: some View {
+    ScrollView {
+      if nodes.isEmpty {
+        emptyStateView
+      } else {
+        LazyVStack(alignment: .leading, spacing: 8) {
+          ForEach(nodes) { node in
+            accessibleMissionRow(node)
+          }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+      }
+    }
+    .accessibilityIdentifier("commanderMissionDockCanvas")
+  }
+
+  private func nodeSubtitle(_ node: CommanderChatMissionNode) -> String {
+    let detail = node.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !detail.isEmpty && detail != node.title.trimmingCharacters(in: .whitespacesAndNewlines) {
+      return "\(node.assigneeName) · \(detail)"
+    }
+    return node.assigneeName
+  }
+
+  // Keep prerequisites available when a fixed graph box cannot hold accessibility text.
+  private func accessibleMissionRow(_ node: CommanderChatMissionNode) -> some View {
+    let prerequisites = nodes.filter { node.prerequisites.contains($0.id) }.map { "#\($0.number)" }
+    return Button {
+      focusedMissionId.wrappedValue = node.id
+      onSelectMission(node.id)
+    } label: {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("\(node.number) · \(strings.missionStateLabel(node.state))")
+          .fleetFont(.caption1, weight: .semibold)
+          .foregroundStyle(CommanderChatPalette.stateColor(node.state))
+        Text(node.title)
+          .fleetFont(.subheadline, weight: .semibold)
+        Text(nodeSubtitle(node))
+          .fleetFont(.footnote)
+          .foregroundStyle(.secondary)
+        if !prerequisites.isEmpty {
+          Text((strings.isKorean ? "선행 임무: " : "Prerequisites: ") + prerequisites.joined(separator: ", "))
+            .fleetFont(.caption1)
+        }
+      }
+      .multilineTextAlignment(.leading)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(CommanderChatPalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("commanderMissionNode_\(node.id)")
+    .accessibilityFocused(focusedMissionId, equals: node.id)
   }
 
   // MARK: - Dotted Canvas, Edges & Nodes
@@ -216,6 +295,7 @@ struct CommanderMissionDockView: View {
         nodes: nodes,
         viewWidth: proxy.size.width,
         viewHeight: proxy.size.height,
+        minimumNodeHeight: minimumNodeHeight,
         panX: pan.x,
         panY: pan.y
       )
@@ -337,14 +417,6 @@ struct CommanderMissionDockView: View {
     let avatarState = participant.map {
       CommanderChatAvatar.avatarState(for: $0.activity, isFailed: $0.isFailed)
     } ?? (node.done ? "done" : "fresh")
-    let subText: String = {
-      let detail = node.text.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !detail.isEmpty && detail != node.title.trimmingCharacters(in: .whitespacesAndNewlines) {
-        return "\(node.assigneeName) · \(detail)"
-      }
-      return node.assigneeName
-    }()
-
     Button {
       guard !isExiting, !isPanning else { return }
       handleNodeTap(node: node)
@@ -353,13 +425,14 @@ struct CommanderMissionDockView: View {
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 5) {
             Text("\(node.number)")
-              .font(.caption2.weight(.bold).monospacedDigit())
+              .fleetFont(.caption2, weight: .bold)
+              .monospacedDigit()
               .foregroundStyle(stateColor)
               .frame(minWidth: 16, minHeight: 16)
               .background(stateColor.opacity(0.14), in: Circle())
 
             Text(node.title)
-              .font(.caption.weight(.semibold))
+              .fleetFont(.caption1, weight: .semibold)
               .foregroundStyle(.primary)
               .lineLimit(1)
               .truncationMode(.tail)
@@ -367,7 +440,7 @@ struct CommanderMissionDockView: View {
             Spacer(minLength: 2)
 
             Text(stateLabel)
-              .font(.caption2.weight(.medium))
+              .fleetFont(.caption2, weight: .medium)
               .foregroundStyle(stateColor)
               .lineLimit(1)
           }
@@ -383,8 +456,8 @@ struct CommanderMissionDockView: View {
               )
             )
 
-            Text(subText)
-              .font(.caption2)
+            Text(nodeSubtitle(node))
+              .fleetFont(.caption2)
               .foregroundStyle(.secondary)
               .lineLimit(1)
               .truncationMode(.tail)
@@ -448,7 +521,7 @@ struct CommanderMissionDockView: View {
       ? strings.emptyMissionsPlanning
       : (objectiveDone ? strings.emptyMissionsDone : strings.emptyMissions)
     return Text(message)
-      .font(.footnote)
+      .fleetFont(.footnote)
       .foregroundStyle(.secondary)
       .multilineTextAlignment(.center)
       .padding(.horizontal, 16)

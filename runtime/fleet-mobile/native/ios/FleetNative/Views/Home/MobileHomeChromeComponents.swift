@@ -127,7 +127,7 @@ struct MobileHomeConsolePill: View {
           .background(MobileHomePalette.monogramBadge, in: Circle())
 
         Text(console.displayLabel)
-          .font(.subheadline.weight(.semibold))
+          .fleetFont(.subheadline, weight: .semibold)
           .foregroundStyle(.primary)
           .lineLimit(1)
           .truncationMode(.tail)
@@ -242,7 +242,7 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
         VStack(alignment: .leading, spacing: 3) {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(commodore.displayName)
-              .font(.body.weight(.semibold))
+              .fleetFont(.body, weight: .semibold)
               .foregroundStyle(.primary)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
@@ -257,7 +257,7 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
 
             if showStatusBadge {
               Text(status.text)
-                .font(.caption2.weight(.medium))
+                .fleetFont(.caption2, weight: .medium)
                 .foregroundStyle(MobileHomeFormatting.toneColor(status.tone))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
@@ -267,14 +267,14 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
                 )
             } else if let lastAt = commodore.last?.at {
               Text(MobileHomeFormatting.relativeTimestamp(milliseconds: lastAt))
-                .font(.caption)
+                .fleetFont(.caption1)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
             }
           }
 
           Text(preview)
-            .font(.subheadline)
+            .fleetFont(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
         }
