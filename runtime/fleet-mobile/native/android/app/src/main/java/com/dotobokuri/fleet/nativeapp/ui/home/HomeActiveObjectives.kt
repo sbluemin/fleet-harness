@@ -1,0 +1,253 @@
+package com.dotobokuri.fleet.nativeapp.ui.home
+
+import androidx.compose.runtime.Immutable
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
+import com.dotobokuri.fleet.nativeapp.data.FleetException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class HomeObjectiveTone(val rank: Int, val labelKo: String) {
+  AWAITING(0, "확인 대기"),
+  RUNNING(1, "진행 중"),
+  IDLE(2, "대기"),
+}
+
+@Immutable
+data class HomeActiveObjectiveItem(
+  val id: String,
+  val commodoreId: String,
+  val commodoreName: String,
+  val title: String,
+  val tone: HomeObjectiveTone,
+  val progressLabel: String?,
+  val activityAt: Long,
+)
+
+sealed interface HomeActiveObjectivesState {
+  data object Unavailable : HomeActiveObjectivesState
+  data object Loading : HomeActiveObjectivesState
+  data class Ready(
+    val items: List<HomeActiveObjectiveItem>,
+    val errorMessage: String? = null,
+  ) : HomeActiveObjectivesState
+  data class Error(val message: String) : HomeActiveObjectivesState
+}
+
+internal typealias ObjectiveStateFetcher = suspend (commodoreId: String, body: ByteArray) -> ConsoleJSONResponse
+
+internal object HomeActiveObjectivesCodec {
+  fun encodeRequest(commodoreId: String): ByteArray =
+    JSONObject()
+      .put("commodoreId", commodoreId)
+      .put("language", "ko")
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+
+  /**
+   * Matches `mobile-home.tsx` `allActiveChips` + `clusters.ts` `objectiveSidebarRow` +
+   * `commander-sort.ts` `isNotStartedRow`: excludes removed, archived, done, and
+   * not-started (`fresh` without live person hold), while retaining objectives whose
+   * commander session started even if the commodore is currently idle.
+   */
+  fun decode(
+    body: ByteArray,
+    commodoreId: String,
+    commodoreName: String,
+  ): List<HomeActiveObjectiveItem> {
+    val root = try {
+      JSONObject(body.toString(Charsets.UTF_8))
+    } catch (e: Exception) {
+      throw FleetException(FleetErrorCode.INVALID_RESPONSE, cause = e)
+    }
+    val objectives = root.optJSONArray("objectives")
+      ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+
+    val out = ArrayList<HomeActiveObjectiveItem>(objectives.length())
+    for (i in 0 until objectives.length()) {
+      val obj = objectives.optJSONObject(i) ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+      val id = obj.optString("id").trim()
+      val title = obj.optString("title").trim()
+      if (obj.isNull("id") || obj.isNull("title") || id.isEmpty() || title.isEmpty()) {
+        throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+      }
+      if (!obj.isNull("commodoreId") && obj.optString("commodoreId") != commodoreId) continue
+      if (!obj.isNull("removed") || obj.optBoolean("archived", false) || !obj.isNull("done")) continue
+
+      val awaitingReview = obj.optBoolean("awaitingReview", false)
+      val commander = obj.optJSONObject("commander")
+      val commanderStarted = commander?.optBoolean("started", false) == true
+      val criteriaHeld = hasPendingCriteria(obj)
+      if (!awaitingReview && !criteriaHeld && !commanderStarted && !obj.optBoolean("hasSession")) continue
+
+      val missions = obj.optJSONArray("missions")
+      val progressLabel = resolveProgressLabel(missions)
+      val commenced = obj.optBoolean("commenced", false)
+      val planning = obj.optBoolean("planning", false)
+      val awaitingHandoff = obj.optBoolean("awaitingHandoff", false)
+      val stopped = !obj.isNull("stoppedAt")
+
+      val tone = when {
+        criteriaHeld || awaitingReview -> HomeObjectiveTone.AWAITING
+        !stopped && ((commenced && !awaitingHandoff) || planning) -> HomeObjectiveTone.RUNNING
+        else -> HomeObjectiveTone.IDLE
+      }
+
+      val activityAt = if (!obj.isNull("boardUpdatedAt")) {
+        obj.optLong("boardUpdatedAt", 0L)
+      } else {
+        obj.optLong("createdAt", 0L)
+      }
+
+      out.add(
+        HomeActiveObjectiveItem(
+          id = id,
+          commodoreId = commodoreId,
+          commodoreName = commodoreName,
+          title = title,
+          tone = tone,
+          progressLabel = progressLabel,
+          activityAt = activityAt,
+        ),
+      )
+    }
+    return sort(out)
+  }
+
+  fun sort(items: List<HomeActiveObjectiveItem>): List<HomeActiveObjectiveItem> =
+    items.sortedWith(
+      compareBy<HomeActiveObjectiveItem> { it.tone.rank }.thenByDescending { it.activityAt }.thenBy { it.id },
+    )
+
+  private fun resolveProgressLabel(missions: JSONArray?): String? {
+    if (missions == null || missions.length() == 0) return null
+    var doneCount = 0
+    for (i in 0 until missions.length()) {
+      if (missions.optJSONObject(i)?.optBoolean("done", false) == true) {
+        doneCount += 1
+      }
+    }
+    return "$doneCount/${missions.length()}"
+  }
+
+  private fun hasPendingCriteria(obj: JSONObject): Boolean {
+    if ((obj.optJSONArray("criteriaProposals")?.length() ?: 0) == 0) return false
+    val holds = obj.optJSONArray("personHolds") ?: return false
+    for (i in 0 until holds.length()) {
+      val hold = holds.optJSONObject(i) ?: continue
+      if (hold.optString("target") == "criteria") return hold.isNull("settled")
+    }
+    return false
+  }
+}
+
+internal class HomeActiveObjectivesLoader(private val maxConcurrency: Int = 3) {
+  private val current = MutableStateFlow<HomeActiveObjectivesState>(HomeActiveObjectivesState.Loading)
+  val state: StateFlow<HomeActiveObjectivesState> = current.asStateFlow()
+  private var activeJob: Job? = null
+
+  // Each load owns its own structured children. Both the session and the
+  // composition can cancel the job, even when a transport completes late.
+  fun load(
+    scope: CoroutineScope,
+    session: ConsoleSessionHandle,
+    commodores: List<CommodoreItem>,
+    rosterLoading: Boolean,
+    rosterError: String?,
+    fetcher: ObjectiveStateFetcher? = null,
+  ) {
+    cancel()
+    current.value = when {
+      !session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL -> HomeActiveObjectivesState.Unavailable
+      rosterLoading -> HomeActiveObjectivesState.Loading
+      rosterError != null -> HomeActiveObjectivesState.Error(rosterError)
+      commodores.isEmpty() -> HomeActiveObjectivesState.Ready(emptyList())
+      else -> HomeActiveObjectivesState.Loading
+    }
+    if (rosterLoading || current.value != HomeActiveObjectivesState.Loading) return
+
+    val job = scope.launch(Dispatchers.Default) {
+      val rows = mutableListOf<HomeActiveObjectiveItem>()
+      var failures = 0
+      for (batch in commodores.distinctBy { it.id }.chunked(maxConcurrency.coerceAtLeast(1))) {
+        ensureActive()
+        if (!session.isValid) return@launch
+        val results = coroutineScope {
+          batch.map { owner -> async { fetch(session, owner, fetcher) } }.awaitAll()
+        }
+        for (result in results) {
+          when (result) {
+            is HomeActiveObjectivesState.Ready -> rows.addAll(result.items)
+            HomeActiveObjectivesState.Unavailable -> {
+              publish(session, result)
+              return@launch
+            }
+            else -> failures++
+          }
+        }
+      }
+      val next = if (rows.isEmpty() && failures > 0) {
+        HomeActiveObjectivesState.Error("진행 중인 목표를 불러오지 못했습니다.")
+      } else {
+        HomeActiveObjectivesState.Ready(
+          HomeActiveObjectivesCodec.sort(rows.distinctBy { it.id }),
+          if (failures > 0) "일부 사령관의 목표를 불러오지 못했습니다." else null,
+        )
+      }
+      publish(session, next)
+    }
+    activeJob = job
+    val unregister = session.onInvalidate { job.cancel() }
+    job.invokeOnCompletion { unregister() }
+  }
+
+  private fun CoroutineScope.publish(session: ConsoleSessionHandle, next: HomeActiveObjectivesState) {
+    synchronized(this@HomeActiveObjectivesLoader) {
+      if (isActive && session.isValid) current.value = next
+    }
+  }
+
+  @Synchronized
+  fun cancel() {
+    activeJob?.cancel()
+    activeJob = null
+  }
+
+  private suspend fun fetch(
+    session: ConsoleSessionHandle,
+    owner: CommodoreItem,
+    fetcher: ObjectiveStateFetcher?,
+  ): HomeActiveObjectivesState {
+    return try {
+      val body = HomeActiveObjectivesCodec.encodeRequest(owner.id)
+      val response = fetcher?.invoke(owner.id, body) ?: session.post(ConsoleRoute.OBJECTIVES_STATE, body)
+      when (response.status) {
+        200 -> HomeActiveObjectivesState.Ready(HomeActiveObjectivesCodec.decode(response.body, owner.id, owner.name))
+        403 -> HomeActiveObjectivesState.Unavailable
+        else -> HomeActiveObjectivesState.Error("목표를 불러오지 못했습니다.")
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (e is FleetException && e.code == FleetErrorCode.ACCESS_DENIED) HomeActiveObjectivesState.Unavailable
+      else HomeActiveObjectivesState.Error("목표를 불러오지 못했습니다.")
+    }
+  }
+}

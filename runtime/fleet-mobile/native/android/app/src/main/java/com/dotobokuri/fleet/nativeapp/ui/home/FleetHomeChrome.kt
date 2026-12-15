@@ -1,0 +1,898 @@
+package com.dotobokuri.fleet.nativeapp.ui.home
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
+import kotlin.math.roundToInt
+
+@Immutable
+internal data class HomePalette(
+  val isDark: Boolean,
+  val canvas: Color,
+  val floatingSurface: Color,
+  val subtleSurface: Color,
+  val selectedRowBg: Color,
+  val tabIndicatorBg: Color,
+  val hairline: Color,
+  val hairlineStrong: Color,
+  val drawerGlass: Color,
+  val drawerBorder: Color,
+  val scrim: Color,
+  val monogramBg: Color,
+  val primaryText: Color,
+  val secondaryText: Color,
+  val mutedText: Color,
+  val statusLive: Color,
+  val statusWaiting: Color,
+  val statusError: Color,
+  val statusOffline: Color,
+  val summaryBadgeBg: Color,
+  val summaryBadgeIcon: Color,
+)
+
+@Composable
+internal fun rememberHomePalette(): HomePalette {
+  val scheme = MaterialTheme.colorScheme
+  val isDark = scheme.background.luminance() < 0.5f
+  return remember(isDark, scheme) {
+    if (isDark) {
+      HomePalette(
+        isDark = true,
+        canvas = Color(0xFF0B0B0E),
+        floatingSurface = Color(0xFF17171C),
+        subtleSurface = Color(0xFF141419),
+        selectedRowBg = Color(0xFF1C1C23),
+        tabIndicatorBg = Color(0xFF202028),
+        hairline = Color(0xFF26262F),
+        hairlineStrong = Color(0xFF343440),
+        drawerGlass = Color(0xE515151B),
+        drawerBorder = Color(0xFF2B2B36),
+        scrim = Color(0x7A000000),
+        monogramBg = Color(0xFF5D649C),
+        primaryText = Color(0xFFF4F4F6),
+        secondaryText = Color(0xFFB4B4BF),
+        mutedText = Color(0xFF8E8E9B),
+        statusLive = Color(0xFF22C55E),
+        statusWaiting = Color(0xFFF59E0B),
+        statusError = Color(0xFFF87171),
+        statusOffline = Color(0xFF71717A),
+        summaryBadgeBg = Color(0xFF1F2D27),
+        summaryBadgeIcon = Color(0xFF4ADE80),
+      )
+    } else {
+      HomePalette(
+        isDark = false,
+        canvas = Color(0xFFFFFFFF),
+        floatingSurface = Color(0xFFFFFFFF),
+        subtleSurface = Color(0xFFF7F7F9),
+        selectedRowBg = Color(0xFFF6F6F8),
+        tabIndicatorBg = Color(0xFFF4F4F6),
+        hairline = Color(0xFFE8E8EE),
+        hairlineStrong = Color(0xFFDDDDE5),
+        drawerGlass = Color(0xE6FAFAFC),
+        drawerBorder = Color(0xFFE5E5EC),
+        scrim = Color(0x33000000),
+        monogramBg = Color(0xFF4F5588),
+        primaryText = Color(0xFF18181B),
+        secondaryText = Color(0xFF52525B),
+        mutedText = Color(0xFF71717A),
+        statusLive = Color(0xFF16A34A),
+        statusWaiting = Color(0xFFD97706),
+        statusError = Color(0xFFDC2626),
+        statusOffline = Color(0xFFA1A1AA),
+        summaryBadgeBg = Color(0xFFEAF3EE),
+        summaryBadgeIcon = Color(0xFF1E6B47),
+      )
+    }
+  }
+}
+
+internal fun connectionDotColor(
+  status: HomeConnectionStatus,
+  palette: HomePalette,
+): Color = when (status) {
+  HomeConnectionStatus.LIVE -> palette.statusLive
+  HomeConnectionStatus.CONNECTING, HomeConnectionStatus.RECONNECTING -> palette.statusWaiting
+  HomeConnectionStatus.FAILED -> palette.statusError
+  HomeConnectionStatus.OFFLINE -> palette.statusOffline
+}
+
+internal fun commodoreStatusDotColor(
+  status: CommodoreStatus,
+  palette: HomePalette,
+): Color? = when (status) {
+  CommodoreStatus.WORKING -> palette.statusLive
+  CommodoreStatus.WAITING, CommodoreStatus.RETRYING -> palette.statusWaiting
+  CommodoreStatus.ERROR -> palette.statusError
+  CommodoreStatus.IDLE, CommodoreStatus.OFF, CommodoreStatus.UNKNOWN -> null
+}
+
+@Composable
+internal fun HomeCircularIconButton(
+  onClick: () -> Unit,
+  contentDescriptionText: String,
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  val palette = rememberHomePalette()
+  Surface(
+    onClick = onClick,
+    modifier = modifier
+      .size(44.dp)
+      .semantics { contentDescription = contentDescriptionText },
+    shape = CircleShape,
+    color = palette.floatingSurface,
+    border = BorderStroke(1.dp, palette.hairline),
+    shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+  ) {
+    Box(contentAlignment = Alignment.Center) {
+      content()
+    }
+  }
+}
+
+@Composable
+internal fun HomeFloatingMenuButton(
+  onClick: () -> Unit,
+  contentDescriptionText: String,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+  HomeCircularIconButton(
+    onClick = onClick,
+    contentDescriptionText = contentDescriptionText,
+    modifier = modifier,
+  ) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+      val stroke = 1.9.dp.toPx()
+      val y1 = size.height * 0.34f
+      val y2 = size.height * 0.66f
+      drawLine(
+        color = palette.primaryText,
+        start = Offset(size.width * 0.12f, y1),
+        end = Offset(size.width * 0.88f, y1),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = palette.primaryText,
+        start = Offset(size.width * 0.12f, y2),
+        end = Offset(size.width * 0.68f, y2),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+      )
+    }
+  }
+}
+
+@Composable
+internal fun HomeFloatingBackButton(
+  onClick: () -> Unit,
+  contentDescriptionText: String,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+  HomeCircularIconButton(
+    onClick = onClick,
+    contentDescriptionText = contentDescriptionText,
+    modifier = modifier,
+  ) {
+    Icon(
+      imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+      contentDescription = null,
+      tint = palette.primaryText,
+      modifier = Modifier.size(20.dp),
+    )
+  }
+}
+
+@Composable
+internal fun HomeConsolePill(
+  consoleLabel: String,
+  connectionStatus: HomeConnectionStatus,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+  val initial = consoleLabel.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+  val dotColor = connectionDotColor(connectionStatus, palette)
+  val a11yLabel = "콘솔 관리, $consoleLabel, ${connectionStatus.labelKo}"
+
+  Surface(
+    onClick = onClick,
+    modifier = modifier
+      .heightIn(min = 44.dp)
+      .semantics {
+        contentDescription = a11yLabel
+      },
+    shape = CircleShape,
+    color = palette.floatingSurface,
+    border = BorderStroke(1.dp, palette.hairline),
+    shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+  ) {
+    Row(
+      modifier = Modifier
+        .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(28.dp)
+          .clip(CircleShape)
+          .background(palette.monogramBg),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = initial,
+          color = Color.White,
+          fontSize = 12.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+        )
+      }
+
+      Text(
+        text = consoleLabel.ifBlank { "Fleet Console" },
+        style = MaterialTheme.typography.titleSmall.copy(
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 15.sp,
+        ),
+        color = palette.primaryText,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 168.dp),
+      )
+
+      Box(
+        modifier = Modifier
+          .size(8.dp)
+          .clip(CircleShape)
+          .background(dotColor),
+      )
+
+      Icon(
+        imageVector = Icons.Rounded.KeyboardArrowDown,
+        contentDescription = null,
+        tint = palette.mutedText,
+        modifier = Modifier.size(18.dp),
+      )
+    }
+  }
+}
+
+@Composable
+internal fun HomeFloatingTopBar(
+  consoleLabel: String,
+  connectionStatus: HomeConnectionStatus,
+  onOpenDrawer: () -> Unit,
+  onOpenConsoleManager: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+  val topFadeBrush = remember(palette) {
+    Brush.verticalGradient(
+      colors = listOf(
+        palette.canvas,
+        palette.canvas.copy(alpha = 0.94f),
+        palette.canvas.copy(alpha = 0f),
+      ),
+    )
+  }
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .background(topFadeBrush)
+      .statusBarsPadding()
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+  ) {
+    HomeFloatingMenuButton(
+      onClick = onOpenDrawer,
+      contentDescriptionText = "탐색 서랍 열기",
+      modifier = Modifier.align(Alignment.CenterStart),
+    )
+
+    HomeConsolePill(
+      consoleLabel = consoleLabel,
+      connectionStatus = connectionStatus,
+      onClick = onOpenConsoleManager,
+      modifier = Modifier
+        .align(Alignment.Center)
+        .padding(horizontal = 54.dp),
+    )
+  }
+}
+
+@Composable
+internal fun HomeHeroHeader(
+  consoleLabel: String,
+  commodoreCount: Int,
+  isLoading: Boolean,
+  hasError: Boolean,
+  selectedCommodore: CommodoreItem?,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  onResumeSelected: (CommodoreItem) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(start = 20.dp, end = 20.dp, top = 42.dp, bottom = 30.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    if (selectedCommodore == null) {
+      Text(
+        text = consoleLabel.ifBlank { "Fleet Console" },
+        style = MaterialTheme.typography.headlineSmall.copy(
+          fontWeight = FontWeight.Bold,
+          letterSpacing = (-0.3).sp,
+        ),
+        color = palette.primaryText,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Spacer(modifier = Modifier.height(6.dp))
+      val subtitle = when {
+        isLoading && commodoreCount == 0 -> "사령관 목록을 불러오는 중"
+        hasError && commodoreCount == 0 -> "사령관 목록을 불러오지 못했습니다"
+        else -> "사령관 · ${commodoreCount}명"
+      }
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodyMedium,
+        color = palette.mutedText,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+    } else {
+      val recentSummary = homePreviewText(selectedCommodore)
+
+      Column(
+        modifier = Modifier
+          .clip(RoundedCornerShape(20.dp))
+          .clickable(
+            role = Role.Button,
+            onClick = { onResumeSelected(selectedCommodore) },
+          )
+          .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Box(
+          modifier = Modifier.size(48.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          commodoreAvatar(selectedCommodore)
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+          text = selectedCommodore.name,
+          style = MaterialTheme.typography.headlineSmall.copy(
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.3).sp,
+          ),
+          color = palette.primaryText,
+          textAlign = TextAlign.Center,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+          text = recentSummary,
+          style = MaterialTheme.typography.bodyMedium,
+          color = palette.mutedText,
+          textAlign = TextAlign.Center,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      Spacer(modifier = Modifier.height(16.dp))
+
+      Surface(
+        onClick = { onResumeSelected(selectedCommodore) },
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 440.dp)
+          .heightIn(min = 68.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = palette.floatingSurface,
+        border = BorderStroke(1.dp, palette.hairlineStrong),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(
+            modifier = Modifier
+              .size(42.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .background(palette.summaryBadgeBg),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.ChatBubbleOutline,
+              contentDescription = null,
+              tint = palette.summaryBadgeIcon,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+          Spacer(modifier = Modifier.width(12.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = selectedCommodore.name,
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = palette.primaryText,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+              text = recentSummary,
+              style = MaterialTheme.typography.bodySmall,
+              color = palette.mutedText,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Spacer(modifier = Modifier.width(8.dp))
+          Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = "대화 이어가기",
+            tint = palette.mutedText,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun HomeSectionHeader(
+  title: String,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+  Text(
+    text = title,
+    style = MaterialTheme.typography.labelLarge.copy(
+      fontWeight = FontWeight.Medium,
+    ),
+    color = palette.mutedText,
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(horizontal = 20.dp, vertical = 6.dp)
+      .semantics { heading() },
+  )
+}
+
+// Both the rendered text and the merged accessibility label use this safe value.
+internal fun homePreviewText(commodore: CommodoreItem): String =
+  commodore.preview?.takeIf { it.isNotBlank() } ?: "아직 대화가 없습니다"
+
+@Composable
+internal fun HomeCommodoreRow(
+  commodore: CommodoreItem,
+  isSelected: Boolean,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  compact: Boolean = false,
+) {
+  val palette = rememberHomePalette()
+  val previewText = homePreviewText(commodore)
+  val statusDot = commodoreStatusDotColor(commodore.status, palette)
+  val horizontalOuterPadding = if (isSelected) 12.dp else 0.dp
+  val horizontalInnerPadding = (if (compact) 16.dp else 24.dp) - horizontalOuterPadding
+
+  val containerModifier = modifier
+    .fillMaxWidth()
+    .padding(horizontal = horizontalOuterPadding, vertical = if (isSelected) 2.dp else 0.dp)
+
+  val rowContent: @Composable () -> Unit = {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = if (compact) 64.dp else 76.dp)
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = ripple(),
+          role = Role.Button,
+          onClick = onClick,
+        )
+        .padding(horizontal = horizontalInnerPadding, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(
+        modifier = Modifier.size(44.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        commodoreAvatar(commodore)
+      }
+
+      Spacer(modifier = Modifier.width(14.dp))
+
+      Column(modifier = Modifier.weight(1f)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = commodore.name,
+            style = MaterialTheme.typography.titleMedium.copy(
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 16.sp,
+            ),
+            color = palette.primaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (statusDot != null) {
+            Box(
+              modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(statusDot),
+            )
+          }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = previewText,
+          style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+          color = palette.mutedText,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+
+  if (isSelected) {
+    Surface(
+      modifier = containerModifier,
+      shape = RoundedCornerShape(16.dp),
+      color = palette.selectedRowBg,
+      border = BorderStroke(1.dp, palette.hairline),
+    ) {
+      rowContent()
+    }
+  } else {
+    Box(modifier = containerModifier) {
+      rowContent()
+    }
+  }
+}
+
+@Composable
+internal fun HomeConversationHeader(
+  commodore: CommodoreItem,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  showBackButton: Boolean,
+  onBack: () -> Unit,
+  onOpenDrawer: (() -> Unit)? = null,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+  val statusDot = commodoreStatusDotColor(commodore.status, palette)
+
+  Box(
+    modifier = modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+    contentAlignment = Alignment.TopCenter,
+  ) {
+    if (showBackButton) {
+      HomeFloatingBackButton(onBack, "홈으로 돌아가기", Modifier.align(Alignment.TopStart))
+    }
+    if (onOpenDrawer != null) {
+      HomeFloatingMenuButton(onOpenDrawer, "탐색 서랍 열기", Modifier.align(Alignment.TopEnd))
+    }
+    Column(
+      modifier = Modifier.padding(horizontal = 54.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      commodoreAvatar(commodore)
+      Spacer(Modifier.height(4.dp))
+      Surface(
+        shape = CircleShape,
+        color = palette.floatingSurface,
+        border = BorderStroke(1.dp, palette.hairline),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          if (statusDot != null) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
+          }
+          Text(
+            text = commodore.name,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = palette.primaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { contentDescription = "${commodore.name}, ${commodore.status.labelKo}" },
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun HomeBottomTabBar(
+  activeTab: HomeTab,
+  reducedMotion: Boolean,
+  onSelectTab: (HomeTab) -> Unit,
+  modifier: Modifier = Modifier,
+  applyNavigationBarPadding: Boolean = true,
+) {
+  val palette = rememberHomePalette()
+  val tabs = HomeTab.entries
+  val targetIndex = tabs.indexOf(activeTab).coerceAtLeast(0).toFloat()
+  val animatedIndex by animateFloatAsState(
+    targetValue = targetIndex,
+    animationSpec = if (reducedMotion) {
+      snap()
+    } else {
+      tween(durationMillis = HomeMotionSpecs.TAB_MS, easing = HomeMotionSpecs.EaseOut)
+    },
+    label = "homeTabIndicator",
+  )
+
+  val barModifier = modifier
+    .fillMaxWidth()
+    .background(palette.canvas)
+    .let { if (applyNavigationBarPadding) it.navigationBarsPadding() else it }
+
+  Column(modifier = barModifier) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(0.5.dp)
+        .background(palette.hairline),
+    )
+
+    BoxWithConstraints(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(60.dp)
+        .padding(horizontal = 8.dp),
+    ) {
+      val slotWidthPx = constraints.maxWidth / tabs.size.toFloat()
+      val pillWidth = 64.dp
+      val pillHeight = 44.dp
+
+      // Sliding active capsule behind the active icon.
+      Box(
+        modifier = Modifier
+          .fillMaxHeight()
+          .width(maxWidth / tabs.size)
+          .offset {
+            IntOffset(x = (animatedIndex * slotWidthPx).roundToInt(), y = 0)
+          },
+        contentAlignment = Alignment.Center,
+      ) {
+        Box(
+          modifier = Modifier
+            .size(width = pillWidth, height = pillHeight)
+            .clip(CircleShape)
+            .background(palette.tabIndicatorBg),
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        tabs.forEach { tab ->
+          val isSelected = tab == activeTab
+          val icon = when (tab) {
+            HomeTab.HOME -> if (isSelected) Icons.Rounded.Home else Icons.Outlined.Home
+            HomeTab.CONVERSATION -> if (isSelected) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline
+            HomeTab.MORE -> if (isSelected) Icons.Rounded.GridView else Icons.Outlined.GridView
+          }
+
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxHeight()
+              .semantics {
+                selected = isSelected
+                contentDescription = tab.labelKo
+              }
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab,
+                onClick = { onSelectTab(tab) },
+              ),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = icon,
+              contentDescription = null,
+              tint = if (isSelected) palette.primaryText else palette.mutedText,
+              modifier = Modifier.size(23.dp),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun HomeErrorBanner(
+  message: String,
+  onRetry: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 6.dp),
+    color = MaterialTheme.colorScheme.errorContainer,
+    shape = RoundedCornerShape(16.dp),
+  ) {
+    Row(
+      modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = Icons.Outlined.ErrorOutline,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(modifier = Modifier.width(10.dp))
+      Text(
+        text = message,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.weight(1f),
+      )
+      TextButton(onClick = onRetry) {
+        Text(
+          text = "다시 시도",
+          color = MaterialTheme.colorScheme.onErrorContainer,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+internal fun HomeLoadingState(
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(horizontal = 24.dp, vertical = 48.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    CircularProgressIndicator(
+      modifier = Modifier.size(26.dp),
+      strokeWidth = 2.4.dp,
+      color = palette.primaryText,
+    )
+    Spacer(modifier = Modifier.height(14.dp))
+    Text(
+      text = "사령관 목록을 불러오는 중...",
+      style = MaterialTheme.typography.bodyMedium,
+      color = palette.mutedText,
+    )
+  }
+}
+
+@Composable
+internal fun HomeEmptyState(
+  onRefresh: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(horizontal = 24.dp, vertical = 44.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Text(
+      text = "표시할 사령관이 없습니다.",
+      style = MaterialTheme.typography.bodyLarge,
+      color = palette.mutedText,
+      textAlign = TextAlign.Center,
+    )
+    Spacer(modifier = Modifier.height(14.dp))
+    OutlinedButton(
+      onClick = onRefresh,
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.dp, palette.hairlineStrong),
+    ) {
+      Text(
+        text = "새로고침",
+        color = palette.primaryText,
+      )
+    }
+  }
+}

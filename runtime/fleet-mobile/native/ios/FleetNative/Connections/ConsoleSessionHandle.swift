@@ -4,11 +4,22 @@ enum ConsoleRoute: String, Sendable {
   case transcript = "/api/v1/commodore/transcript"
   case message = "/api/v1/commodore/message"
   case eventsTicket = "/api/v1/events/ticket"
+  case objectivesState = "/api/v1/objectives/state"
 }
 
 struct ConsoleJSONResponse: Sendable {
   let status: Int
   let body: Data
+}
+
+enum HomeRosterEvent: Sendable {
+  case cleared
+  case removed
+  case forbidden
+  case notFound
+  case changed
+  case gap
+  case ready
 }
 
 /// One authenticated generation. Neither the caller nor a later login can retarget a request.
@@ -20,18 +31,33 @@ final class ConsoleSessionHandle {
   let accessGrade: ConsoleAccessGrade
   private let endpoint: ConsoleEndpoint
   private let client: any ConsoleTransportClient
+  private let onRosterEvent: @MainActor (HomeRosterEvent, String?) -> Void
   private let onUnauthorized: @MainActor (Bool) -> Void
   private let lifetime = RequestLifetime()
 
   init(activeConsoleId: String, accountKey: String, sessionKey: String, accessGrade: ConsoleAccessGrade,
-       endpoint: ConsoleEndpoint, client: any ConsoleTransportClient, onUnauthorized: @escaping @MainActor (Bool) -> Void) {
+       endpoint: ConsoleEndpoint, client: any ConsoleTransportClient,
+       onRosterEvent: @escaping @MainActor (HomeRosterEvent, String?) -> Void = { _, _ in },
+       onUnauthorized: @escaping @MainActor (Bool) -> Void) {
     self.activeConsoleId = activeConsoleId
     self.accountKey = accountKey
     self.sessionKey = sessionKey
     self.accessGrade = accessGrade
     self.endpoint = endpoint
     self.client = client
+    self.onRosterEvent = onRosterEvent
     self.onUnauthorized = onUnauthorized
+  }
+
+  func reportRosterEvent(_ event: HomeRosterEvent, commodoreId: String? = nil) {
+    guard isValid, accessGrade == .full else { return }
+    switch event {
+    case .gap, .ready:
+      guard commodoreId == nil else { return }
+    default:
+      guard let commodoreId, !commodoreId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    }
+    onRosterEvent(event, commodoreId)
   }
 
   var isValid: Bool { lifetime.isValid }

@@ -14,6 +14,17 @@ import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import kotlinx.coroutines.flow.StateFlow
 
+enum class RosterValidationPhase { GAP, VERIFYING, VERIFIED, FAILED }
+
+/**
+ * Full-session preview barrier, not a loading indicator for individual row updates.
+ * Compare epochs only within the same live session. A collector may skip GAP and
+ * VERIFYING even when the new rows equal the old ones. Monitoring bypasses this gate.
+ */
+data class RosterValidation(val epoch: Long, val phase: RosterValidationPhase) {
+  internal fun next(phase: RosterValidationPhase) = RosterValidation(epoch + 1, phase)
+}
+
 sealed interface FleetUiState {
   data class Disconnected(
     val linkInput: String = "",
@@ -37,6 +48,7 @@ sealed interface FleetUiState {
     val managerVisible: Boolean = false,
     val avatarLooks: Map<String, AvatarLook> = emptyMap(),
     val sessionId: Long,
+    val rosterValidation: RosterValidation = RosterValidation(0L, RosterValidationPhase.VERIFYING),
   ) : FleetUiState {
     val activeConsoleId: String get() = session.activeConsoleId
     val sessionKey: String get() = session.sessionKey

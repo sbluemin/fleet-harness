@@ -45,6 +45,7 @@ data class CommodoreItem(
   val status: CommodoreStatus,
   val active: Boolean = false,
   val preview: String? = null,
+  val lastAt: Long? = null,
   val theaterCount: Int? = null,
   val runPhase: String? = null,
   val runStep: String? = null,

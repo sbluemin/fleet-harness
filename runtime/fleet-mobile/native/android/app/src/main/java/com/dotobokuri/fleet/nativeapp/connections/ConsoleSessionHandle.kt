@@ -13,9 +13,13 @@ enum class ConsoleRoute(internal val path: String) {
   TRANSCRIPT("/api/v1/commodore/transcript"),
   MESSAGE("/api/v1/commodore/message"),
   EVENTS_TICKET("/api/v1/events/ticket"),
+  OBJECTIVES_STATE("/api/v1/objectives/state"),
 }
 
 class ConsoleJSONResponse(val status: Int, val body: ByteArray)
+
+/** Notifications carry no transcript content. Only GAP and READY are session-wide. */
+internal enum class HomeRosterEvent { CLEARED, REMOVED, FORBIDDEN, NOT_FOUND, CHANGED, GAP, READY }
 
 /** A capability for one login, never a lookup of whichever console is now active. */
 class ConsoleSessionHandle internal constructor(
@@ -26,11 +30,21 @@ class ConsoleSessionHandle internal constructor(
   private val target: SavedConsole,
   private val client: ConsoleTransport,
   cookies: Map<String, String>,
+  private val onRosterEvent: (HomeRosterEvent, String?) -> Unit = { _, _ -> },
   private val onUnauthorized: (Boolean) -> Unit,
 ) {
   private val lifetime = RequestLifetime()
   @Volatile private var credentials = cookies.toMap()
   val isValid: Boolean get() = lifetime.isValid
+
+  internal fun reportRosterEvent(event: HomeRosterEvent, commodoreId: String? = null) {
+    if (!isValid || accessGrade != ConsoleEntry.ACCESS_FULL) return
+    when (event) {
+      HomeRosterEvent.GAP, HomeRosterEvent.READY -> if (commodoreId != null) return
+      else -> if (commodoreId.isNullOrBlank()) return
+    }
+    onRosterEvent(event, commodoreId)
+  }
 
   fun onInvalidate(cancel: () -> Unit): () -> Unit = lifetime.register(cancel)
 

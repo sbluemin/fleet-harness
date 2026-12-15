@@ -23,6 +23,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 
+// After registration, coverage is read and written only on the GL thread.
+internal class MongleRenderGroup(var covered: Boolean)
+
 /**
  * Single shared OpenGL ES 3.0 + EGL context, shader program cache, and render thread
  * for all visible Mongle avatar [android.view.TextureView] rows.
@@ -47,6 +50,7 @@ class MongleSharedRenderer private constructor(
 
   private val nextSlotId = AtomicLong(1L)
   private val tickQueued = AtomicBoolean(false)
+  private val prewarmAllowed = AtomicBoolean(false)
   private val choreographerScheduled = AtomicBoolean(false)
 
   @Volatile
@@ -79,11 +83,13 @@ class MongleSharedRenderer private constructor(
   private var startTimeMs: Long = 0L
 
   private val slots = LinkedHashMap<Long, RenderSlot>()
+  private val regularSlots = ArrayList<RenderSlot>()
   private val pendingWakeRunnable = Runnable { requestImmediateRender() }
 
   private val frameCallback = Choreographer.FrameCallback {
     choreographerScheduled.set(false)
     if (!foreground) return@FrameCallback
+    prewarmAllowed.set(true)
     queueRenderPass()
   }
 
@@ -128,7 +134,30 @@ class MongleSharedRenderer private constructor(
     }
   }
 
-  fun registerSlot(input: MongleAvatarInput): Long {
+  internal fun setCovered(group: MongleRenderGroup, covered: Boolean) {
+    glHandler.post {
+      if (group.covered == covered) return@post
+      group.covered = covered
+      if (covered || !foreground) return@post
+
+      // Preserve the existing frame and idle phase. If another visible group is
+      // animating, its next vsync will service these slots too.
+      val nowMs = SystemClock.uptimeMillis()
+      var immediate = false
+      for (slot in slots.values) {
+        if (slot.group !== group || slot.eglSurface == EGL14.EGL_NO_SURFACE) continue
+        slot.frames.resume(nowMs)
+        if (slot.frames.needsLook(slot.input) || slot.needsRedraw || slot.poseState.isTransitioning() ||
+          slot.poseState.currentState != MongleSpec.STATE_IDLE
+        ) {
+          immediate = true
+        }
+      }
+      if (immediate) queueRenderPass() else if (!reducedMotion) scheduleChoreographerOnMain()
+    }
+  }
+
+  internal fun registerSlot(input: MongleAvatarInput, group: MongleRenderGroup? = null): Long {
     val slotId = nextSlotId.getAndIncrement()
     glHandler.post {
       val nowMs = SystemClock.uptimeMillis()
@@ -143,6 +172,7 @@ class MongleSharedRenderer private constructor(
       )
       slots[slotId] = RenderSlot(
         id = slotId,
+        group = group,
         input = input,
         poseState = pose,
       )
@@ -165,12 +195,13 @@ class MongleSharedRenderer private constructor(
         nowMs = nowMs,
       )
       if (prev != input || poseChanged) {
+        slot.frames.inputChanged(prev, input)
         slot.input = input
         slot.needsRedraw = true
-        if (foreground && slot.eglSurface != EGL14.EGL_NO_SURFACE) {
-          renderFrameOnGlThread()
-        }
       }
+      if (!foreground || !slot.needsRedraw || slot.eglSurface == EGL14.EGL_NO_SURFACE) return@post
+      if (slot.group?.covered != true) queueRenderPass()
+      else if (slot.frames.canPrewarm(input)) scheduleChoreographerOnMain()
     }
   }
 
@@ -186,7 +217,7 @@ class MongleSharedRenderer private constructor(
         surfaceTexture.release()
         return@post
       }
-      val res = computeRenderResolution(viewWidth, viewHeight, spec.maxSize)
+      val res = computeRenderResolution(viewWidth, viewHeight, spec.maxSize, appContext.resources.displayMetrics.density)
       surfaceTexture.setDefaultBufferSize(res, res)
       val eglSurface = EGL14.eglCreateWindowSurface(
         eglDisplay,
@@ -207,9 +238,10 @@ class MongleSharedRenderer private constructor(
       slot.eglSurface = eglSurface
       slot.surfaceWidth = if (dims[0] > 0) dims[0] else res
       slot.surfaceHeight = if (dims[1] > 0) dims[1] else res
+      slot.frames.resetSurface()
       slot.needsRedraw = true
       if (foreground) {
-        renderFrameOnGlThread()
+        if (slot.group?.covered == true) scheduleChoreographerOnMain() else queueRenderPass()
       }
     }
   }
@@ -219,14 +251,15 @@ class MongleSharedRenderer private constructor(
       val slot = slots[slotId] ?: return@post
       val texture = slot.surfaceTexture ?: return@post
       if (slot.eglSurface == EGL14.EGL_NO_SURFACE) return@post
-      val res = computeRenderResolution(viewWidth, viewHeight, spec.maxSize)
+      val res = computeRenderResolution(viewWidth, viewHeight, spec.maxSize, appContext.resources.displayMetrics.density)
       if (slot.surfaceWidth == res && slot.surfaceHeight == res) return@post
       texture.setDefaultBufferSize(res, res)
       slot.surfaceWidth = res
       slot.surfaceHeight = res
+      slot.frames.resetSurface()
       slot.needsRedraw = true
       if (foreground) {
-        renderFrameOnGlThread()
+        if (slot.group?.covered == true) scheduleChoreographerOnMain() else queueRenderPass()
       }
     }
   }
@@ -288,51 +321,53 @@ class MongleSharedRenderer private constructor(
     var needsNextFrame = false
     var earliestPendingSwitchMs = Long.MAX_VALUE
 
-    for (slot in slots.values) {
-      if (slot.eglSurface == EGL14.EGL_NO_SURFACE) continue
-
+    // Up to one offscreen correction per vsync, after current visible rows. No
+    // captured slot IDs: detached or replaced sessions disappear from this pass.
+    val morePrewarm = drawMongleFrames(
+      slots = slots.values,
+      regular = regularSlots,
+      allowPrewarm = prewarmAllowed.getAndSet(false),
+      attached = { it.eglSurface != EGL14.EGL_NO_SURFACE },
+      hidden = { it.group?.covered == true },
+      first = { it.frames.needsLook(it.input) },
+      canPrewarm = { it.frames.canPrewarm(it.input) },
+    ) { slot ->
+      val covered = slot.group?.covered == true
+      val pose = slot.poseState
+      if (!covered) {
+        if (pose.advance(frozen, nowMs)) slot.needsRedraw = true
+        pose.nextPendingSwitchAtMs()?.let { earliestPendingSwitchMs = minOf(earliestPendingSwitchMs, it) }
+        if (!frozen) needsNextFrame = true
+      }
+      val due = slot.frames.needsLook(slot.input) || slot.needsRedraw ||
+        (!frozen && isAnimationDue(slot, nowMs))
+      if (!due) return@drawMongleFrames
       val preset = spec.preset(slot.input.baseId)
-      val program = ensureProgramOnGlThread(preset.isQuaker) ?: continue
-
-      val poseAdvanced = slot.poseState.advance(frozen = frozen, nowMs = nowMs)
-      if (poseAdvanced) {
-        slot.needsRedraw = true
-      }
-      slot.poseState.nextPendingSwitchAtMs()?.let { switchAt ->
-        if (switchAt < earliestPendingSwitchMs) earliestPendingSwitchMs = switchAt
-      }
-
-      if (frozen) {
-        if (slot.needsRedraw) {
-          drawSlotOnGlThread(slot, preset, program, timeSec = 0f, frozen = true)
-          slot.needsRedraw = false
-          slot.lastRenderedAtMs = nowMs
-        }
-        continue
-      }
-
-      val intervalMs = when {
-        slot.poseState.isTransitioning() -> TRANSITION_INTERVAL_MS
-        slot.poseState.currentState == MongleSpec.STATE_RUNNING ||
-          slot.poseState.currentState == MongleSpec.STATE_ERROR -> ACTIVE_INTERVAL_MS
-        else -> IDLE_INTERVAL_MS
-      }
-      val due = slot.needsRedraw || (nowMs - slot.lastRenderedAtMs >= intervalMs)
-      if (due) {
-        drawSlotOnGlThread(slot, preset, program, timeSec = elapsedSec, frozen = false)
-        slot.needsRedraw = false
-        slot.lastRenderedAtMs = nowMs
-      }
-      needsNextFrame = true
+      val program = ensureProgramOnGlThread(preset.isQuaker)
+      val success = program != null && drawSlotOnGlThread(slot, preset, program, elapsedSec, frozen)
+      slot.frames.record(slot.input, nowMs, success)
+      slot.needsRedraw = !success
+      if (!success && !covered && slot.frames.canPrewarm(slot.input)) needsNextFrame = true
     }
 
     glHandler.removeCallbacks(pendingWakeRunnable)
-    if (needsNextFrame) {
+    if (needsNextFrame || morePrewarm) {
       scheduleChoreographerOnMain()
     } else if (earliestPendingSwitchMs != Long.MAX_VALUE) {
       val delay = max(1L, earliestPendingSwitchMs - nowMs)
       glHandler.postDelayed(pendingWakeRunnable, delay)
     }
+  }
+
+  private fun isAnimationDue(slot: RenderSlot, nowMs: Long): Boolean {
+    val pose = slot.poseState
+    if (pose.isTransitioning()) return nowMs - slot.frames.lastSwapMs >= TRANSITION_INTERVAL_MS
+    if (pose.currentState == MongleSpec.STATE_RUNNING || pose.currentState == MongleSpec.STATE_ERROR) {
+      return nowMs - slot.frames.lastSwapMs >= ACTIVE_INTERVAL_MS
+    }
+    // Keep unchanged idle submissions spread over the same 50ms period after a reveal.
+    val phase = (slot.id * 19L) % IDLE_INTERVAL_MS
+    return (nowMs + phase) / IDLE_INTERVAL_MS != (slot.frames.idleSinceMs + phase) / IDLE_INTERVAL_MS
   }
 
   private fun drawSlotOnGlThread(
@@ -341,10 +376,10 @@ class MongleSharedRenderer private constructor(
     program: ProgramHandle,
     timeSec: Float,
     frozen: Boolean,
-  ) {
+  ): Boolean {
     if (!EGL14.eglMakeCurrent(eglDisplay, slot.eglSurface, slot.eglSurface, eglContext)) {
       Log.e(TAG, "eglMakeCurrent(window) failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
-      return
+      return false
     }
 
     val width = slot.surfaceWidth.coerceAtLeast(1)
@@ -408,7 +443,9 @@ class MongleSharedRenderer private constructor(
 
     if (!EGL14.eglSwapBuffers(eglDisplay, slot.eglSurface)) {
       Log.w(TAG, "eglSwapBuffers failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
+      return false
     }
+    return true
   }
 
   private fun ensureEglOnGlThread(): Boolean {
@@ -651,8 +688,9 @@ class MongleSharedRenderer private constructor(
     var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE,
     var surfaceWidth: Int = 0,
     var surfaceHeight: Int = 0,
+    val group: MongleRenderGroup?,
     var needsRedraw: Boolean = true,
-    var lastRenderedAtMs: Long = 0L,
+    val frames: MongleFrameState = MongleFrameState(),
   )
 
   private class ProgramHandle(val programId: Int) {
@@ -698,10 +736,13 @@ class MongleSharedRenderer private constructor(
       }
     }
 
-    internal fun computeRenderResolution(viewWidth: Int, viewHeight: Int, maxSize: Int): Int {
-      val side = max(viewWidth, viewHeight)
-      val clamped = if (side <= 0) 96 else min(max(side, 84), 128)
-      return min(clamped, maxSize)
+    internal fun computeRenderResolution(viewWidth: Int, viewHeight: Int, maxSize: Int, density: Float): Int {
+      val pixels = max(viewWidth, viewHeight)
+      if (pixels <= 0) return min(96, maxSize)
+      // Size against the measured TextureView (a drawer row can constrain the 44dp
+      // avatar to 32dp). Cap the ray-marched texture at two samples per dp, not layout.
+      val samples = kotlin.math.ceil(pixels * 2f / density.coerceAtLeast(1f)).toInt()
+      return minOf(pixels, samples.coerceIn(56, 128), maxSize)
     }
 
     private fun readReducedMotion(context: Context): Boolean {

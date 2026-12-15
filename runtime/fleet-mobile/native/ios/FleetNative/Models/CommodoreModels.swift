@@ -76,6 +76,19 @@ struct CommodoreSummary: Decodable, Equatable, Sendable, Identifiable {
     theaters.filter { $0.status == "available" }.count
   }
 
+  func clearingLast() -> CommodoreSummary {
+    guard last != nil else { return self }
+    return CommodoreSummary(
+      commodoreId: commodoreId,
+      alias: alias,
+      label: label,
+      theaters: theaters,
+      active: active,
+      run: run,
+      last: nil
+    )
+  }
+
   private static let timeFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "ko_KR")
