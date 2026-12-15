@@ -547,6 +547,106 @@ final class ObjectiveBrowserTests: XCTestCase {
     XCTAssertEqual(directFeed.activeSubscriptionCount, 0)
   }
 
+  @MainActor
+  func testPrivacyCoverLatchSuppressesOpenedFeedAndRefreshUntilVerifiedResume() async {
+    let c1 = Self.makeCommodore(id: "c1", label: "Mobile")
+    let scope = ObjectiveSessionScope(
+      activeConsoleId: "con-1",
+      accountKey: "acc-1",
+      sessionKey: "sess-1",
+      accessGrade: .full,
+      commodores: [c1]
+    )
+    let feed = FakeObjectiveFeed(isReady: true)
+    let counter = FetchCounter()
+    let gate = ToggleFailureGate()
+
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+    store.rebind(
+      scope: scope,
+      fetcher: { cid, _ in
+        await counter.record(cid)
+        if await gate.shouldFail() {
+          throw ObjectiveLoadError.client(.unreachable)
+        }
+        return ObjectiveBoardResponse(
+          objectives: [Self.makeObjective(id: "o1", commodoreId: cid, title: "Visible")],
+          launch: nil
+        )
+      },
+      eventFeed: feed.asEventFeed()
+    )
+
+    try? await Task.sleep(nanoseconds: 80_000_000)
+    XCTAssertEqual(store.phase, .loaded)
+    XCTAssertFalse(store.isContentHidden)
+    XCTAssertEqual(store.objectivesByCommodore["c1"]?.count, 1)
+    let initialFetches = await counter.count(for: "c1")
+    XCTAssertEqual(initialFetches, 1)
+
+    // Privacy cover / unverified roster latches suppression and clears content immediately.
+    store.handlePrivacyCover()
+    XCTAssertTrue(store.isContentHidden)
+    XCTAssertTrue(store.objectivesByCommodore.isEmpty)
+    XCTAssertNil(store.objective(for: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "o1")))
+
+    // While suppressed, .gap -> .opened, .objective updates, manual refresh, and retry must NOT fetch or unmask.
+    feed.emit(.gap, to: "c1")
+    feed.isReady = true
+    feed.emit(.opened, to: "c1")
+    feed.emit(.objective(commodoreId: "c1", objectiveId: "o1", hidden: false), to: "c1")
+    store.refresh(reason: .manual)
+    store.retry()
+    try? await Task.sleep(nanoseconds: 80_000_000)
+
+    let fetchesWhileSuppressed = await counter.count(for: "c1")
+    XCTAssertEqual(fetchesWhileSuppressed, initialFetches)
+    XCTAssertTrue(store.isContentHidden)
+    XCTAssertTrue(store.objectivesByCommodore.isEmpty)
+
+    // Resume once after foreground + roster verification -> exactly ONE recovery fetch.
+    await gate.setFail(true)
+    store.handleResume()
+    try? await Task.sleep(nanoseconds: 80_000_000)
+    let fetchesAfterFailedResume = await counter.count(for: "c1")
+    XCTAssertEqual(fetchesAfterFailedResume, initialFetches + 1)
+    if case .failed = store.phase {
+      // Transient failure within same generation allows explicit retry.
+    } else {
+      XCTFail("Expected transient .failed phase, got \(store.phase)")
+    }
+
+    // Same-generation retry succeeds and restores content.
+    await gate.setFail(false)
+    store.retry()
+    try? await Task.sleep(nanoseconds: 80_000_000)
+    let fetchesAfterRetry = await counter.count(for: "c1")
+    XCTAssertEqual(fetchesAfterRetry, initialFetches + 2)
+    XCTAssertEqual(store.phase, .loaded)
+    XCTAssertFalse(store.isContentHidden)
+    XCTAssertEqual(store.objectivesByCommodore["c1"]?.first?.id, "o1")
+
+    // Calling handleResume() again when already active & loaded does not duplicate fetch.
+    store.handleResume()
+    try? await Task.sleep(nanoseconds: 60_000_000)
+    let fetchesAfterNoopResume = await counter.count(for: "c1")
+    XCTAssertEqual(fetchesAfterNoopResume, initialFetches + 2)
+
+    store.teardown()
+  }
+
+  private actor FetchCounter {
+    private var counts: [String: Int] = [:]
+    func record(_ id: String) { counts[id, default: 0] += 1 }
+    func count(for id: String) -> Int { counts[id, default: 0] }
+  }
+
+  private actor ToggleFailureGate {
+    private var fail = false
+    func setFail(_ value: Bool) { fail = value }
+    func shouldFail() -> Bool { fail }
+  }
+
   // MARK: - Nonisolated Test Helpers
 
   private nonisolated static func makeCommodore(id: String, label: String) -> CommodoreSummary {

@@ -15,7 +15,10 @@ extension ConsoleSessionHandle {
 
   // One structured attempt: returning from this call also closes its socket. Decode
   // off the main actor and await delivery before reading the next bounded frame.
-  fileprivate nonisolated func readCommodoreEvents(_ emit: @escaping CommodoreEventHub.Emit) async throws {
+  fileprivate nonisolated func readCommodoreEvents(
+    _ emit: @escaping CommodoreEventHub.Emit,
+    archive: @escaping @MainActor @Sendable (ArchiveSocketSignal) -> Void
+  ) async throws {
     guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
     let payload = try await post(.eventsTicket, body: Data("{}".utf8)).checkedBody()
     let ticket = try JSONDecoder().decode(EventTicket.self, from: payload)
@@ -23,9 +26,10 @@ extension ConsoleSessionHandle {
       switch frame {
       case .opened: await emit(.opened)
       case .text(let bytes):
-        for event in try CommodoreEnvelope.decodeEvents(bytes) {
-          await emit(event)
-        }
+        var change: ArchiveSocketSignal?
+        let events = try CommodoreEnvelope.decodeEvents(bytes, archive: { change = $0 })
+        if let change { await archive(change) }
+        for event in events { await emit(event) }
       }
     }
   }
@@ -35,7 +39,9 @@ private struct EventTicket: Decodable { let ticket: String }
 
 struct CommodoreEnvelope: Decodable {
   let event: ConversationEvent?
+  private(set) var archive: ArchiveSocketSignal?
   private enum Key: String, CodingKey {
+    case revision, total
     case event, data, commodoreId, op, objectiveId, objective, id, archived, recorded, removed, session, sessionId
   }
 
@@ -56,6 +62,17 @@ struct CommodoreEnvelope: Decodable {
             let session = try? data.nestedContainer(keyedBy: Key.self, forKey: .session),
             let id = try? session.decode(String.self, forKey: .sessionId), !id.isEmpty else { event = nil; return }
       event = .agentChanged(id)
+    case "objective:archive-changed":
+      event = nil
+      guard let data = try? root.nestedContainer(keyedBy: Key.self, forKey: .data),
+            let revision = try? data.decode(Int.self, forKey: .revision), revision >= 0,
+            let total = try? data.decode(Int.self, forKey: .total), total >= 0, total <= Int(Int32.max) else { return }
+      archive = .archiveChanged(revision: revision, total: total)
+    case "objective:cluster-changed":
+      event = nil
+      if (try? root.nestedContainer(keyedBy: Key.self, forKey: .data)) != nil {
+        archive = .clusterChanged(objectiveId: nil)
+      }
     case "objectives:objective":
       let data = try root.nestedContainer(keyedBy: Key.self, forKey: .data)
       let owner = try data.decode(String.self, forKey: .commodoreId)
@@ -78,7 +95,7 @@ struct CommodoreEnvelope: Decodable {
   }
 
   /// Decodes one WebSocket text frame into zero or more hub events without adding a second socket.
-  static func decodeEvents(_ bytes: Data) throws -> [ConversationEvent] {
+  static func decodeEvents(_ bytes: Data, archive: (ArchiveSocketSignal) -> Void = { _ in }) throws -> [ConversationEvent] {
     var events: [ConversationEvent] = []
     if let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
        let name = root["event"] as? String,
@@ -119,9 +136,9 @@ struct CommodoreEnvelope: Decodable {
         break
       }
     }
-    if let event = try JSONDecoder().decode(CommodoreEnvelope.self, from: bytes).event {
-      events.append(event)
-    }
+    let decoded = try JSONDecoder().decode(CommodoreEnvelope.self, from: bytes)
+    if let change = decoded.archive { archive(change) }
+    if let event = decoded.event { events.append(event) }
     return events
   }
 }
@@ -207,7 +224,7 @@ final class CommodoreEventHub {
   typealias Connect = @MainActor (ConsoleSessionHandle, @escaping Emit) async throws -> Void
 
   private weak var session: ConsoleSessionHandle?
-  private let connect: Connect
+  private let connect: Connect?
   private let retry: @Sendable (Int) async throws -> Void
   private var leases = Set<UUID>()
   private var agentObservers: [UUID: (ids: Set<String>, refresh: @MainActor () -> Void)] = [:]
@@ -233,6 +250,20 @@ final class CommodoreEventHub {
     for token in roomObservers.keys where allowed { roomObservers[token]?(event) }
   }
 
+  // Search observes the same foreground connection without owning a lease.
+  private var archiveObservers: [UUID: @MainActor (ArchiveSocketSignal) -> Void] = [:]
+
+  func watchArchiveSearch(_ receive: @escaping @MainActor (ArchiveSocketSignal) -> Void) -> () -> Void {
+    guard allowed else { return {} }
+    let token = UUID()
+    archiveObservers[token] = receive
+    return { [weak self] in self?.archiveObservers[token] = nil }
+  }
+
+  private func notifyArchive(_ signal: ArchiveSocketSignal) {
+    for token in archiveObservers.keys where allowed { archiveObservers[token]?(signal) }
+  }
+
   private var subscribers: [UUID: (id: String, receive: Emit)] = [:]
   private var attentionSubscribers: [UUID: Emit] = [:]
   private var loop: Task<Void, Never>?
@@ -247,7 +278,7 @@ final class CommodoreEventHub {
   private var detach: (@Sendable () -> Void)?
 
   init(session: ConsoleSessionHandle,
-       connect: @escaping Connect = { try await $0.readCommodoreEvents($1) },
+       connect: Connect? = nil,
        retry: @escaping @Sendable (Int) async throws -> Void = { failures in
          try await Task.sleep(for: .seconds(min(15, 1 << min(failures, 4))))
        }) {
@@ -294,6 +325,7 @@ final class CommodoreEventHub {
     attentionSubscribers.removeAll()
     agentObservers.removeAll()
     roomObservers.removeAll()
+    archiveObservers.removeAll()
     outbox.removeAll()
   }
 
@@ -317,9 +349,17 @@ final class CommodoreEventHub {
       let token = UUID()
       attempt = token
       do {
-        try await connect(session) { [weak self] event in
+        let emit: Emit = { [weak self] event in
           guard let self, self.attempt == token, self.allowed, !Task.isCancelled else { return }
           self.consume(event)
+        }
+        if let connect {
+          try await connect(session, emit)
+        } else {
+          try await session.readCommodoreEvents(emit) { [weak self] signal in
+            guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
+            self.notifyArchive(signal)
+          }
         }
       } catch {
         // A ticket error is not evidence that a particular owner was removed.
@@ -348,6 +388,7 @@ final class CommodoreEventHub {
     attempt = nil
     ready = false
     session?.reportRosterEvent(.gap)
+    notifyArchive(.connectionGap)
     for sub in subscribers.values { sub.receive(.gap) }
     for sub in attentionSubscribers.values { sub(.gap) }
     notifyRooms()
@@ -362,6 +403,7 @@ final class CommodoreEventHub {
       for sub in subscribers.values { sub.receive(.opened) }
       for sub in attentionSubscribers.values { sub(.opened) }
       notifyRooms()
+      if isReady { notifyArchive(.reconnected) }
     case .taskForce(let payload):
       if isReady { notifyRooms(payload) }
     case .agentChanged(let id):

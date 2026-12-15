@@ -183,6 +183,35 @@ class ObjectivesBoardController(
   private val commodoreSeq = LinkedHashMap<String, Long>()
   private var blockedReason: ObjectivesBlockReason? = null
   private var awaitingHubReady: Boolean = false
+  private var validationCovered = false
+
+  // The old search assembly may still hold this reference during a composition change.
+  // Erase snapshots and invalidate outstanding reads before hiding the provider.
+  internal fun coverForValidation() {
+    synchronized(lock) {
+      val binding = activeBinding ?: return
+      if (blockedReason != null || validationCovered) return
+      validationCovered = true
+      cancelAllJobsLocked()
+      pendingCoalescedCommodores.clear()
+      activeCommodoreIds.forEach { nextCommodoreSeqLocked(it) }
+      _state.value = ObjectivesBoardUiState.Loading(binding.sessionKey)
+    }
+  }
+
+  internal fun resumeAfterValidation() {
+    synchronized(lock) {
+      val binding = activeBinding ?: return
+      if (!validationCovered || blockedReason != null) return
+      validationCovered = false
+      awaitingHubReady = activeHub?.isReady == false
+      if (activeCommodoreIds.isEmpty()) {
+        _state.value = ObjectivesBoardUiState.Empty(binding.sessionKey)
+        return
+      }
+    }
+    onResume()
+  }
 
   private val _state = MutableStateFlow<ObjectivesBoardUiState>(
     ObjectivesBoardUiState.Blocked(
@@ -234,6 +263,8 @@ class ObjectivesBoardController(
     val needsFullBind: Boolean
     val boundGen: Long
     var immediateBlock: ObjectivesBlockReason? = null
+    var incrementalAddedIds: List<String> = emptyList()
+    var incrementalHub: ObjectivesHubBinding? = null
 
     synchronized(lock) {
       val sameSession = activeBinding?.sessionKey == binding.sessionKey &&
@@ -242,13 +273,61 @@ class ObjectivesBoardController(
       val sameScope = sameSession &&
         activeCommodoreIds == normalizedIds &&
         singleOwnerMode == singleOwner &&
-        blockedReason == null
+        blockedReason == null &&
+        binding.isValid &&
+        binding.accessGrade == ConsoleEntry.ACCESS_FULL
+      val canSyncRosterIncrementally = sameSession &&
+        !singleOwner &&
+        !singleOwnerMode &&
+        blockedReason == null &&
+        binding.isValid &&
+        binding.accessGrade == ConsoleEntry.ACCESS_FULL
 
       if (sameScope) {
         activeLanguage = normalizedLanguage
         activeFetcher = fetcher
         needsFullBind = false
         boundGen = generation
+      } else if (canSyncRosterIncrementally) {
+        val removedIds = activeCommodoreIds.filter { it !in normalizedIds }
+        val addedIds = normalizedIds.filter { it !in activeCommodoreIds }
+        activeLanguage = normalizedLanguage
+        activeFetcher = fetcher
+        activeCommodoreIds = normalizedIds
+        needsFullBind = false
+        boundGen = generation
+        incrementalAddedIds = addedIds
+        incrementalHub = activeHub
+
+        for (rId in removedIds) {
+          hubSubscriptions.remove(rId)?.invoke()
+          perCommodoreJobs.remove(rId)?.cancel()
+          nextCommodoreSeqLocked(rId)
+          pendingCoalescedCommodores.remove(rId)
+        }
+
+        if (removedIds.isNotEmpty()) {
+          val cur = _state.value
+          if (cur is ObjectivesBoardUiState.Content) {
+            val updatedMap = LinkedHashMap(cur.aggregate.byCommodore).apply {
+              removedIds.forEach(::remove)
+            }
+            val updatedFailed = cur.aggregate.failedCommodoreIds - removedIds.toSet()
+            val updatedAggregate = ObjectivesBoardAggregate(
+              byCommodore = updatedMap,
+              failedCommodoreIds = updatedFailed,
+            )
+            _state.value = if (normalizedIds.isEmpty() ||
+              (updatedAggregate.allObjectives.isEmpty() && updatedFailed.isEmpty() && addedIds.isEmpty())
+            ) {
+              ObjectivesBoardUiState.Empty(sessionKey = cur.sessionKey)
+            } else {
+              cur.copy(aggregate = updatedAggregate)
+            }
+          } else if (normalizedIds.isEmpty()) {
+            _state.value = ObjectivesBoardUiState.Empty(sessionKey = binding.sessionKey)
+          }
+        }
       } else {
         teardownLocked()
         generation += 1L
@@ -287,7 +366,54 @@ class ObjectivesBoardController(
       }
     }
 
-    if (!needsFullBind) return
+    if (!needsFullBind) {
+      if (incrementalAddedIds.isNotEmpty()) {
+        val currentHub = incrementalHub
+        val addedSubs = LinkedHashMap<String, () -> Unit>()
+        if (currentHub != null) {
+          for (aId in incrementalAddedIds) {
+            addedSubs[aId] = currentHub.subscribe(aId) { signal ->
+              handleHubSignal(boundGen, aId, signal)
+            }
+          }
+        }
+        val staleSubs = ArrayList<() -> Unit>()
+        var fetchTargets: List<String>? = null
+        var shouldFetch = false
+        synchronized(lock) {
+          if (generation == boundGen && blockedReason == null && activeBinding?.isValid == true) {
+            for ((aId, unsub) in addedSubs) {
+              if (aId in activeCommodoreIds && aId !in hubSubscriptions) {
+                hubSubscriptions[aId] = unsub
+              } else {
+                staleSubs.add(unsub)
+              }
+            }
+            val activeAdded = incrementalAddedIds.filter { it in activeCommodoreIds }
+            if (activeAdded.isNotEmpty()) {
+              if (_state.value is ObjectivesBoardUiState.Empty) {
+                _state.value = ObjectivesBoardUiState.Loading(binding.sessionKey)
+              }
+              if (currentHub == null || currentHub.isReady) {
+                shouldFetch = true
+                // If an initial batch is still running, refetch the whole active roster so
+                // already-in-flight commodores are not dropped when batchJob is replaced.
+                fetchTargets = if (batchJob?.isActive == true) null else activeAdded
+              } else {
+                awaitingHubReady = true
+              }
+            }
+          } else {
+            staleSubs.addAll(addedSubs.values)
+          }
+        }
+        staleSubs.forEach { it() }
+        if (shouldFetch) {
+          triggerBatchFetch(expectedGen = boundGen, targetCommodoreIds = fetchTargets, showRefreshing = false)
+        }
+      }
+      return
+    }
 
     val block = immediateBlock
     if (block != null) {
@@ -336,11 +462,12 @@ class ObjectivesBoardController(
   }
 
   private fun handleHubSignal(expectedGen: Long, commodoreId: String, signal: HubSignal) {
+    if (synchronized(lock) { validationCovered }) return
     when (signal) {
       is HubSignal.Objective -> {
         var shouldCoalesce = false
         synchronized(lock) {
-          if (generation != expectedGen || blockedReason != null || activeBinding?.isValid != true) return
+          if (validationCovered || generation != expectedGen || blockedReason != null || activeBinding?.isValid != true) return
           if (commodoreId !in activeCommodoreIds) return
           if (signal.hidden) {
             // Invalidate ONLY this commodore's in-flight sequence so other commodores'
@@ -358,7 +485,7 @@ class ObjectivesBoardController(
       }
       HubSignal.Gap -> {
         synchronized(lock) {
-          if (generation != expectedGen || blockedReason != null) return
+          if (validationCovered || generation != expectedGen || blockedReason != null) return
           val binding = activeBinding ?: return
           cancelAllJobsLocked()
           pendingCoalescedCommodores.clear()
@@ -371,7 +498,7 @@ class ObjectivesBoardController(
       }
       HubSignal.Ready -> {
         val shouldFetch = synchronized(lock) {
-          if (generation != expectedGen || blockedReason != null || activeBinding?.isValid != true) {
+          if (validationCovered || generation != expectedGen || blockedReason != null || activeBinding?.isValid != true) {
             return@synchronized false
           }
           // Deduplicate Ready broadcast across per-commodore subscriptions strictly via awaitingHubReady.
@@ -416,7 +543,7 @@ class ObjectivesBoardController(
         delay(coalesceDelayMs)
       }
       val targets = synchronized(lock) {
-        if (generation != expectedGen || blockedReason != null || activeBinding?.isValid != true) {
+        if (validationCovered || generation != expectedGen || blockedReason != null || activeBinding?.isValid != true) {
           return@synchronized emptyList<String>()
         }
         val copy = pendingCoalescedCommodores.filter { it in activeCommodoreIds }
@@ -434,6 +561,13 @@ class ObjectivesBoardController(
       } else {
         job.cancel()
       }
+    }
+  }
+
+  fun updateLanguage(language: String) {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    synchronized(lock) {
+      activeLanguage = normalizedLanguage
     }
   }
 
@@ -554,7 +688,7 @@ class ObjectivesBoardController(
     val seq: Long
 
     synchronized(lock) {
-      if (generation != expectedGen || blockedReason != null) return
+      if (validationCovered || generation != expectedGen || blockedReason != null) return
       val b = activeBinding ?: return
       val f = activeFetcher ?: return
       if (!b.isValid) {
@@ -635,7 +769,7 @@ class ObjectivesBoardController(
     val language: String
 
     synchronized(lock) {
-      if (generation != expectedGen || blockedReason != null) return
+      if (validationCovered || generation != expectedGen || blockedReason != null) return
       val b = activeBinding ?: return
       val f = activeFetcher ?: return
       if (!b.isValid) {
@@ -798,10 +932,18 @@ class ObjectivesBoardController(
     synchronized(lock) {
       if (!isCurrentGenerationLocked(expectedGen, binding)) return
 
-      // Filter outcomes strictly to commodores whose sequence token is still current.
-      val validDeleted = deletedIds.filter { isCurrentCommodoreSeqLocked(it, expectedSeqs[it]) }
-      val validFetched = fetchedSnapshots.filterKeys { isCurrentCommodoreSeqLocked(it, expectedSeqs[it]) }
-      val validFailed = failedIds.filter { isCurrentCommodoreSeqLocked(it, expectedSeqs[it]) }
+      // Filter outcomes strictly to active commodores whose sequence token is still current
+      // so a commodore removed mid-batch can never be re-exposed or leak a transient error.
+      val validDeleted = deletedIds.filter {
+        it in activeCommodoreIds && isCurrentCommodoreSeqLocked(it, expectedSeqs[it])
+      }
+      val validFetched = fetchedSnapshots.filterKeys {
+        it in activeCommodoreIds && isCurrentCommodoreSeqLocked(it, expectedSeqs[it])
+      }
+      val validFailed = failedIds.filter {
+        it in activeCommodoreIds && isCurrentCommodoreSeqLocked(it, expectedSeqs[it])
+      }
+      val effectiveTransientError = if (validFailed.isNotEmpty()) firstTransientError else null
 
       if (validDeleted.isEmpty() && validFetched.isEmpty() && validFailed.isEmpty()) return
 
@@ -844,17 +986,17 @@ class ObjectivesBoardController(
         }
       }
 
-      if (mergedMap.isEmpty() && firstTransientError != null && !isPartialUpdate) {
+      if (mergedMap.isEmpty() && effectiveTransientError != null && !isPartialUpdate) {
         _state.value = ObjectivesBoardUiState.Error(
           sessionKey = binding.sessionKey,
-          cause = firstTransientError,
+          cause = effectiveTransientError,
         )
         return
       }
-      if (mergedMap.isEmpty() && firstTransientError != null && previousAggregate == null) {
+      if (mergedMap.isEmpty() && effectiveTransientError != null && previousAggregate == null) {
         _state.value = ObjectivesBoardUiState.Error(
           sessionKey = binding.sessionKey,
-          cause = firstTransientError,
+          cause = effectiveTransientError,
         )
         return
       }
@@ -867,14 +1009,14 @@ class ObjectivesBoardController(
         ObjectivesBoardUiState.Empty(
           sessionKey = binding.sessionKey,
           isRefreshing = false,
-          inlineError = firstTransientError,
+          inlineError = effectiveTransientError,
         )
       } else {
         ObjectivesBoardUiState.Content(
           sessionKey = binding.sessionKey,
           aggregate = aggregate,
           isRefreshing = false,
-          inlineError = firstTransientError,
+          inlineError = effectiveTransientError,
         )
       }
     }
@@ -904,7 +1046,7 @@ class ObjectivesBoardController(
   private fun isCurrentGenerationLocked(
     expectedGen: Long,
     binding: ObjectivesSessionBinding,
-  ): Boolean = generation == expectedGen &&
+  ): Boolean = !validationCovered && generation == expectedGen &&
     blockedReason == null &&
     activeBinding === binding &&
     binding.isValid
@@ -935,6 +1077,7 @@ class ObjectivesBoardController(
   }
 
   private fun teardownLocked() {
+    validationCovered = false
     cancelAllJobsLocked()
     pendingCoalescedCommodores.clear()
     hubSubscriptions.values.forEach { it() }

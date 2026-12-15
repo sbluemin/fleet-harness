@@ -12,6 +12,7 @@ struct CommanderChatView: View {
   let avatarBook: [String: MongleLook]
   let canSend: Bool
   let inspecting: Bool
+  let onArchiveRoot: (() -> Void)?
 
   @Environment(\.locale) private var locale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,7 +42,8 @@ struct CommanderChatView: View {
     onDetail: @escaping (String?) -> Void,
     avatarBook: [String: MongleLook] = [:],
     canSend: Bool = true,
-    inspecting: Bool = false
+    inspecting: Bool = false,
+    onArchiveRoot: (() -> Void)? = nil
   ) {
     self.inspecting = inspecting
     self.model = model
@@ -50,6 +52,7 @@ struct CommanderChatView: View {
     self.onDetail = onDetail
     self.avatarBook = avatarBook
     self.canSend = canSend
+    self.onArchiveRoot = onArchiveRoot
   }
 
   private var strings: CommanderChatStrings {
@@ -269,21 +272,41 @@ struct CommanderChatView: View {
 
       Spacer(minLength: 4)
 
-      Button {
-        guard !model.isSessionUnavailable else { return }
-        showParticipantsSheet = true
-      } label: {
-        Image(systemName: "person.2")
-          .font(.system(size: 15, weight: .medium))
-          .foregroundStyle(.primary)
-          .frame(width: 40, height: 40)
-          .background(CommanderChatPalette.elevatedSurface, in: Circle())
-          .overlay(Circle().strokeBorder(CommanderChatPalette.hairline, lineWidth: 1))
-          .shadow(color: CommanderChatPalette.floatingShadow, radius: 6, x: 0, y: 2)
+      HStack(spacing: 8) {
+        if !model.isSessionUnavailable && !isParticipantLedger, let onArchiveRoot {
+          Menu {
+            Button(action: onArchiveRoot) {
+              Label(strings.isKorean ? "보관" : "Archive", systemImage: "archivebox")
+            }
+          } label: {
+            Image(systemName: "ellipsis")
+              .font(.system(size: 15, weight: .medium))
+              .foregroundStyle(.primary)
+              .frame(width: 40, height: 40)
+              .background(CommanderChatPalette.elevatedSurface, in: Circle())
+              .overlay(Circle().strokeBorder(CommanderChatPalette.hairline, lineWidth: 1))
+              .shadow(color: CommanderChatPalette.floatingShadow, radius: 6, x: 0, y: 2)
+          }
+          .accessibilityLabel(strings.isKorean ? "작업 메뉴" : "Objective menu")
+          .accessibilityIdentifier("commanderChatOverflowMenu")
+        }
+
+        Button {
+          guard !model.isSessionUnavailable else { return }
+          showParticipantsSheet = true
+        } label: {
+          Image(systemName: "person.2")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.primary)
+            .frame(width: 40, height: 40)
+            .background(CommanderChatPalette.elevatedSurface, in: Circle())
+            .overlay(Circle().strokeBorder(CommanderChatPalette.hairline, lineWidth: 1))
+            .shadow(color: CommanderChatPalette.floatingShadow, radius: 6, x: 0, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(strings.openParticipants)
+        .accessibilityIdentifier("commanderChatParticipantsButton")
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel(strings.openParticipants)
-      .accessibilityIdentifier("commanderChatParticipantsButton")
     }
     .padding(.horizontal, 14)
     .padding(.top, 6)

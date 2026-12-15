@@ -2,11 +2,20 @@ package com.dotobokuri.fleet.nativeapp.objectives
 
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreRunPhase
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreStreamEvent
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
+import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
+import com.dotobokuri.fleet.nativeapp.data.SavedConsole
+import com.dotobokuri.fleet.nativeapp.ui.FleetUiState
+import com.dotobokuri.fleet.nativeapp.ui.LoginScopedObjectivesBoardProvider
+import com.dotobokuri.fleet.nativeapp.ui.RosterValidation
+import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,7 +28,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -594,6 +605,311 @@ class ObjectivesBrowserTest {
       val finalContent = controller.state.value as ObjectivesBoardUiState.Content
       assertEquals(setOf("c1-fresh", "c2-ok"), finalContent.aggregate.allObjectives.map { it.id }.toSet())
       assertEquals(1, c2Calls.get())
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun incrementalRosterSyncPreservesExistingCommodoresAndEvictsRemoved() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    val c1Calls = AtomicInteger(0)
+    val c2Calls = AtomicInteger(0)
+    val c3Calls = AtomicInteger(0)
+    try {
+      val controller = ObjectivesBoardController(
+        scope = scope,
+        workDispatcher = Dispatchers.Unconfined,
+        maxConcurrency = 2,
+        coalesceDelayMs = 0L,
+      )
+      val session = FakeSessionBinding(sessionKey = "sess-roster-sync")
+      val hub = FakeHubBinding(initialReady = true)
+      val fetcher = ObjectivesBoardFetcher { cId, _ ->
+        when (cId) {
+          "c1" -> {
+            c1Calls.incrementAndGet()
+            stateResponse(objectiveJson("o1", commodoreId = "c1", commanderStarted = true))
+          }
+          "c2" -> {
+            c2Calls.incrementAndGet()
+            stateResponse(objectiveJson("o2", commodoreId = "c2", commanderStarted = true))
+          }
+          else -> {
+            c3Calls.incrementAndGet()
+            stateResponse(objectiveJson("o3", commodoreId = "c3", commanderStarted = true))
+          }
+        }
+      }
+
+      controller.bindForTest(
+        binding = session,
+        commodoreIds = listOf("c1", "c2"),
+        language = "ko",
+        hub = hub,
+        fetcher = fetcher,
+      )
+      val initial = controller.state.value as ObjectivesBoardUiState.Content
+      assertEquals(setOf("o1", "o2"), initial.aggregate.allObjectives.map { it.id }.toSet())
+      assertEquals(1, c1Calls.get())
+      assertEquals(1, c2Calls.get())
+
+      // Same valid full session roster update: keep c1, remove c2, add c3.
+      controller.bindForTest(
+        binding = session,
+        commodoreIds = listOf("c1", "c3"),
+        language = "ko",
+        hub = hub,
+        fetcher = fetcher,
+      )
+      val updated = controller.state.value as ObjectivesBoardUiState.Content
+      assertEquals(setOf("o1", "o3"), updated.aggregate.allObjectives.map { it.id }.toSet())
+      // Existing commodore c1 is preserved without redundant refetch.
+      assertEquals(1, c1Calls.get())
+      assertEquals(1, c2Calls.get())
+      assertEquals(1, c3Calls.get())
+      assertEquals(2, hub.subscriberCount)
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun commodoreRemovedMidBatchIsNotReExposedWhenBatchCompletes() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val c2Started = CountDownLatch(1)
+    val releaseC2 = CountDownLatch(1)
+    try {
+      val controller = ObjectivesBoardController(
+        scope = scope,
+        workDispatcher = Dispatchers.IO,
+        maxConcurrency = 2,
+        coalesceDelayMs = 0L,
+      )
+      val session = FakeSessionBinding(sessionKey = "sess-mid-batch-remove")
+      val hub = FakeHubBinding(initialReady = true)
+      val fetcher = ObjectivesBoardFetcher { cId, _ ->
+        if (cId == "c2") {
+          c2Started.countDown()
+          releaseC2.await(3, TimeUnit.SECONDS)
+          stateResponse(objectiveJson("o2-removed", commodoreId = "c2", commanderStarted = true))
+        } else {
+          stateResponse(objectiveJson("o1-kept", commodoreId = "c1", commanderStarted = true))
+        }
+      }
+
+      controller.bindForTest(
+        binding = session,
+        commodoreIds = listOf("c1", "c2"),
+        language = "ko",
+        hub = hub,
+        fetcher = fetcher,
+      )
+      assertTrue(c2Started.await(2, TimeUnit.SECONDS))
+
+      // Remove c2 via incremental roster sync while the initial batch is still in flight.
+      controller.bindForTest(
+        binding = session,
+        commodoreIds = listOf("c1"),
+        language = "ko",
+        hub = hub,
+        fetcher = fetcher,
+      )
+
+      // Release c2's in-flight response; only c1 may be published and c2 must never reappear.
+      releaseC2.countDown()
+      awaitCondition {
+        val st = controller.state.value as? ObjectivesBoardUiState.Content
+        st != null && st.aggregate.find(ObjectiveSelectionKey("c1", "o1-kept")) != null
+      }
+      val content = controller.state.value as ObjectivesBoardUiState.Content
+      assertEquals(setOf("o1-kept"), content.aggregate.allObjectives.map { it.id }.toSet())
+      assertFalse(content.aggregate.byCommodore.containsKey("c2"))
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun loginScopedBoardProviderSharesSingleInstanceAcrossBoardAndSearchAndWipesOnSessionChange() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    val target = SavedConsole("https://unused.invalid", "unused.invalid", 443, "Test", "0".repeat(64))
+    fun makeSession(loginKey: String, grade: String = ConsoleEntry.ACCESS_FULL) = ConsoleSessionHandle(
+      activeConsoleId = "console-1",
+      accountKey = "acc-1",
+      sessionKey = loginKey,
+      accessGrade = grade,
+      target = target,
+      client = FleetRemoteClient(),
+      cookies = emptyMap(),
+      onUnauthorized = {},
+    )
+    fun makeCommodore(id: String) = CommodoreItem(
+      id = id,
+      name = id,
+      status = CommodoreStatus.IDLE,
+    )
+
+    val createdCount = AtomicInteger(0)
+    val fetchCount = AtomicInteger(0)
+    val nextStatus = AtomicInteger(200)
+    val boundRosters = mutableListOf<List<String>>()
+    val session1 = makeSession("sess-login-1")
+    val session2 = makeSession("sess-login-2")
+    val readOnlySession = makeSession("sess-readonly", grade = ConsoleEntry.ACCESS_MONITORING)
+
+    val verifying1 = FleetUiState.Connected(
+      console = target,
+      commodores = listOf(makeCommodore("c1")),
+      session = session1,
+      sessionId = 101L,
+      rosterValidation = RosterValidation(1L, RosterValidationPhase.VERIFYING),
+    )
+    var liveState: FleetUiState = verifying1
+
+    try {
+      val provider = LoginScopedObjectivesBoardProvider(
+        scope = scope,
+        currentState = { liveState },
+        languageProvider = { "ko" },
+        controllerFactory = { boardScope, onAuthBlocked ->
+          createdCount.incrementAndGet()
+          ObjectivesBoardController(
+            scope = boardScope,
+            workDispatcher = Dispatchers.Unconfined,
+            coalesceDelayMs = 0L,
+            onAuthBlocked = onAuthBlocked,
+          )
+        },
+        bindController = { controller, connected, language ->
+          val ids = connected.commodores.map { it.id }
+          boundRosters.add(ids)
+          controller.bindForTest(
+            binding = ObjectivesSessionBinding.from(connected.session),
+            commodoreIds = ids,
+            language = language,
+            singleOwner = false,
+            hub = null,
+            fetcher = ObjectivesBoardFetcher { cId, _ ->
+              fetchCount.incrementAndGet()
+              val status = nextStatus.get()
+              if (status == 200) {
+                stateResponse(objectiveJson("obj-$cId", commodoreId = cId, commanderStarted = true))
+              } else {
+                ConsoleJSONResponse(status = status, body = "{}".encodeToByteArray())
+              }
+            },
+          )
+        },
+      )
+
+      // During VERIFYING/GAP/FAILED: no premature creation, no fetch, and getter returns null.
+      provider.onUiStateChanged(verifying1)
+      assertNull(provider.boardFor(verifying1))
+      assertEquals(0, createdCount.get())
+      assertEquals(0, fetchCount.get())
+
+      // Once VERIFIED, onUiStateChanged creates and binds once; Board & Search share the same instance.
+      val connected1 = verifying1.copy(rosterValidation = RosterValidation(2L, RosterValidationPhase.VERIFIED))
+      liveState = connected1
+      provider.onUiStateChanged(connected1)
+      val forBoard = requireNotNull(provider.boardFor(connected1))
+      val forSearch = provider.boardFor(connected1)
+      assertSame(forBoard, forSearch)
+      assertEquals(1, createdCount.get())
+      assertEquals(1, fetchCount.get())
+      assertEquals(listOf(listOf("c1")), boundRosters)
+
+      // Metadata-only update (e.g. isRefreshing/avatar) on the same login does not re-bind or refetch.
+      val metadataUpdate = connected1.copy(isRefreshing = true)
+      liveState = metadataUpdate
+      provider.onUiStateChanged(metadataUpdate)
+      assertEquals(1, boundRosters.size)
+      assertEquals(1, fetchCount.get())
+
+      // Stale sessionId or different handle is rejected.
+      assertNull(provider.boardFor(connected1.copy(sessionId = 999L)))
+      assertNull(provider.boardFor(connected1.copy(session = session2)))
+
+      // GAP -> VERIFYING -> FAILED hides board (returns null, zero prefetch); returning to VERIFIED
+      // resumes the same controller with exactly one onResume() fetch.
+      val gapState = connected1.copy(rosterValidation = RosterValidation(3L, RosterValidationPhase.GAP))
+      liveState = gapState
+      provider.onUiStateChanged(gapState)
+      assertNull(provider.boardFor(gapState))
+    assertTrue(forBoard.state.value is ObjectivesBoardUiState.Loading)
+    forBoard.refresh()
+    forBoard.onResume()
+    forBoard.retry()
+    assertEquals(1, fetchCount.get())
+      assertNull(provider.boardFor(connected1))
+      val failedState = connected1.copy(rosterValidation = RosterValidation(4L, RosterValidationPhase.FAILED))
+      liveState = failedState
+      provider.onUiStateChanged(failedState)
+      assertNull(provider.boardFor(failedState))
+      assertEquals(1, fetchCount.get())
+
+      val reVerified = connected1.copy(rosterValidation = RosterValidation(5L, RosterValidationPhase.VERIFIED))
+      liveState = reVerified
+      provider.onUiStateChanged(reVerified)
+      assertSame(forBoard, provider.boardFor(reVerified))
+      assertEquals(1, createdCount.get())
+      assertEquals(2, fetchCount.get())
+
+      // Roster update on the same login reuses the same instance and syncs incrementally.
+      val connected1Updated = reVerified.copy(commodores = listOf(makeCommodore("c1"), makeCommodore("c2")))
+      liveState = connected1Updated
+      provider.onUiStateChanged(connected1Updated)
+      assertSame(forBoard, provider.boardFor(connected1Updated))
+      assertEquals(1, createdCount.get())
+      assertEquals(listOf(listOf("c1"), listOf("c1", "c2")), boundRosters)
+
+      // 401 auth block sticks for this login: subsequent avatar/roster updates never re-bind or unblock.
+      nextStatus.set(401)
+      forBoard.refresh()
+      assertTrue(forBoard.state.value is ObjectivesBoardUiState.Blocked)
+      assertNull(provider.boardFor(connected1Updated))
+      val postBlockRoster = connected1Updated.copy(commodores = listOf(makeCommodore("c1")))
+      liveState = postBlockRoster
+      provider.onUiStateChanged(postBlockRoster)
+      assertNull(provider.boardFor(postBlockRoster))
+      assertEquals(1, createdCount.get())
+      assertEquals(2, boundRosters.size)
+
+      // Only a NEW login creates a fresh controller.
+      nextStatus.set(200)
+      val connected2 = FleetUiState.Connected(
+        console = target,
+        commodores = listOf(makeCommodore("c9")),
+        session = session2,
+        sessionId = 202L,
+        rosterValidation = RosterValidation(1L, RosterValidationPhase.VERIFIED),
+      )
+      liveState = connected2
+      provider.onUiStateChanged(connected2)
+      val forLogin2 = requireNotNull(provider.boardFor(connected2))
+      assertNotSame(forBoard, forLogin2)
+      assertEquals(2, createdCount.get())
+
+      // Session invalidation immediately wipes controller and blocks subsequent lookups.
+      session2.invalidate()
+      assertTrue(forLogin2.state.value is ObjectivesBoardUiState.Blocked)
+      assertNull(provider.boardFor(connected2))
+
+      // Read-only login never receives a board controller.
+      val readOnlyConnected = FleetUiState.Connected(
+        console = target,
+        commodores = listOf(makeCommodore("c1")),
+        session = readOnlySession,
+        sessionId = 303L,
+        rosterValidation = RosterValidation(1L, RosterValidationPhase.VERIFIED),
+      )
+      liveState = readOnlyConnected
+      provider.onUiStateChanged(readOnlyConnected)
+      assertNull(provider.boardFor(readOnlyConnected))
+      assertEquals(2, createdCount.get())
+
+      provider.clear()
     } finally {
       scope.cancel()
     }

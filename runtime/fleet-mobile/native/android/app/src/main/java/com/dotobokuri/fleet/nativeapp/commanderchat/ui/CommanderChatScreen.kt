@@ -48,7 +48,10 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -182,6 +185,7 @@ fun CommanderChatScreen(
   onBoardAction: ((CommanderBoardActionKind) -> Unit)? = null,
   returnedMissionId: String? = null,
   onConsumedReturnedMission: (() -> Unit)? = null,
+  onArchiveRecord: (() -> Unit)? = null,
 ) {
   val uiState by controller.uiState.collectAsState()
 
@@ -200,6 +204,7 @@ fun CommanderChatScreen(
       onBoardAction = onBoardAction,
       returnedMissionId = returnedMissionId,
       onConsumedReturnedMission = onConsumedReturnedMission,
+      onArchiveRecord = onArchiveRecord,
       modifier = modifier,
     )
   }
@@ -218,6 +223,7 @@ private fun CommanderChatBody(
   onBoardAction: ((CommanderBoardActionKind) -> Unit)?,
   returnedMissionId: String?,
   onConsumedReturnedMission: (() -> Unit)?,
+  onArchiveRecord: (() -> Unit)? = null,
   modifier: Modifier,
 ) {
   val context = LocalContext.current
@@ -419,6 +425,7 @@ private fun CommanderChatBody(
         onLeadingClick = handleBack,
         onTitlePillClick = { onDetail(null) },
         onOpenCommanders = onOpenCommanders,
+        onArchiveRecord = onArchiveRecord,
       )
 
       // Participant filter strip (All integrated timeline vs individual participant ledger).
@@ -685,7 +692,9 @@ private fun CommanderChatHeader(
   onLeadingClick: () -> Unit,
   onTitlePillClick: () -> Unit,
   onOpenCommanders: (() -> Unit)?,
+  onArchiveRecord: (() -> Unit)? = null,
 ) {
+  var archiveMenuOpen by remember(objective.id) { mutableStateOf(false) }
   val activeLedgerParticipant = remember(uiState.filter, uiState.participants) {
     val targetId = (uiState.filter as? CommanderTimelineFilter.Participant)?.objectiveId ?: return@remember null
     uiState.participants.firstOrNull { it.speaker.objectiveId == targetId }
@@ -795,7 +804,42 @@ private fun CommanderChatHeader(
           )
         }
       }
-    } else {
+    }
+    if (onArchiveRecord != null) {
+      Spacer(Modifier.width(6.dp))
+      Box {
+        Surface(
+          onClick = { archiveMenuOpen = true },
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier
+            .size(40.dp)
+            .semantics { contentDescription = if (strings.languageCode == "ko") "작업 메뉴" else "Objective menu" },
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Outlined.MoreVert,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+              tint = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
+        DropdownMenu(
+          expanded = archiveMenuOpen,
+          onDismissRequest = { archiveMenuOpen = false },
+        ) {
+          DropdownMenuItem(
+            text = { Text(if (strings.languageCode == "ko") "보관" else "Archive") },
+            onClick = {
+              archiveMenuOpen = false
+              onArchiveRecord()
+            },
+          )
+        }
+      }
+    } else if (onOpenCommanders == null) {
       Spacer(Modifier.size(40.dp))
     }
   }

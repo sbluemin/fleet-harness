@@ -4,7 +4,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +66,26 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBrowserScreen
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveAuthorityContext
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchDestinationHost
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchSharedState
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchStrings
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveToastKind
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveUndoToastBar
+import com.dotobokuri.fleet.nativeapp.archivesearch.CommodoreArchivedFinishedSectionHost
+import com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget
+import kotlinx.coroutines.delay
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHomeEntry
+import com.dotobokuri.fleet.nativeapp.archivesearch.SearchableTheater
+import com.dotobokuri.fleet.nativeapp.archivesearch.rememberArchiveSearchHomeAssembly
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeArchiveActions
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeTab
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHomeCoordinator
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHostRoute
+import com.dotobokuri.fleet.nativeapp.archivesearch.SearchableCommodore
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeScopeKey
+import com.dotobokuri.fleet.nativeapp.ui.home.rememberHomeNavigationStore
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceConnection
 import com.dotobokuri.fleet.nativeapp.ui.home.FleetHomeScreen
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
@@ -123,7 +148,10 @@ fun CommodoresScreen(state: FleetUiState.Connected, vm: FleetViewModel) {
 }
 
 @Composable
-private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
+private fun ConnectedHome(
+  state: FleetUiState.Connected,
+  vm: FleetViewModel,
+) {
   val label = state.console.label
   val session = state.session
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -132,6 +160,10 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
   val view = LocalView.current
   val focusManager = LocalFocusManager.current
   val reducedMotion = rememberReducedMotionEnabled()
+  val homeNavigationStore = rememberHomeNavigationStore()
+  val homeScopeKey = remember(state.activeConsoleId, state.accountKey) {
+    HomeScopeKey(state.activeConsoleId, state.accountKey)
+  }
   val coroutineScope = rememberCoroutineScope()
   val attentionStrings = rememberAttentionStrings()
   var route by key(session.sessionKey) {
@@ -255,11 +287,35 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
     taskForceConnection.setActive(taskForceActive)
   }
 
+  val sharedBoardController = vm.objectiveBoardFor(state)
+  val overlayStateHolder = rememberSaveableStateHolder()
+  var sawBoardForeground by remember(sharedBoardController) { mutableStateOf(false) }
+  var needsBoardResumeRefresh by remember(sharedBoardController) { mutableStateOf(false) }
+  val boardInForeground = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && windowInfo.isWindowFocused
+  LaunchedEffect(sharedBoardController, boardInForeground, state.rosterValidation.phase) {
+    val controller = sharedBoardController ?: return@LaunchedEffect
+    if (state.rosterValidation.phase != RosterValidationPhase.VERIFIED) return@LaunchedEffect
+    if (!boardInForeground) {
+      if (sawBoardForeground) needsBoardResumeRefresh = true
+    } else if (needsBoardResumeRefresh) {
+      needsBoardResumeRefresh = false
+      val live = vm.uiState.value as? FleetUiState.Connected
+      if (live != null && live.session === session && live.sessionId == state.sessionId &&
+        live.rosterValidation.phase == RosterValidationPhase.VERIFIED &&
+        session.isValid && !live.isReadOnly
+      ) {
+        controller.onResume()
+      }
+    } else {
+      sawBoardForeground = true
+    }
+  }
+
   fun open(
     target: ObjectiveSelectionKey? = null,
     attentionDestination: AttentionDestination? = null,
   ): Boolean {
-    if (route != null || !verified(target?.commodoreId)) return false
+    if (route != null || !verified(target?.commodoreId) || vm.objectiveBoardFor(state) == null) return false
     if (target != null && (target.commodoreId.isBlank() || target.objectiveId.isBlank())) return false
     focusManager.clearFocus(force = true)
     leaving = false
@@ -367,11 +423,89 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
   val owner = destination?.target?.commodoreId
   val ownerRemoved = owner != null && state.rosterValidation.phase == RosterValidationPhase.VERIFIED &&
     state.commodores.none { it.id == owner }
-  val mounted = destination != null && !state.isReadOnly && session.isValid && !ownerRemoved
+  val inValidationCover = state.rosterValidation.phase != RosterValidationPhase.VERIFIED
+  val mounted = destination != null && !state.isReadOnly && session.isValid && !ownerRemoved &&
+    (sharedBoardController != null || inValidationCover)
+  LaunchedEffect(session.sessionKey, route == null) {
+    if (route == null) {
+      overlayStateHolder.removeState(session.sessionKey)
+    }
+  }
+  var archiveEntry by remember(session, state.sessionId, sharedBoardController) { mutableStateOf<ArchiveSearchHomeEntry?>(null) }
+  val theaterDirectory = remember(state.commodores) {
+    state.commodores.associate { owner ->
+      owner.id to owner.theaters.map { SearchableTheater(it.id, it.label, it.available) }
+    }
+  }
+  val matchedAssembly = rememberArchiveSearchHomeAssembly(
+    state = state,
+    boardController = sharedBoardController,
+    onReturnToDeparture = { target ->
+      focusManager.clearFocus(force = true)
+      if (target == SearchReturnTarget.MORE && verified(null)) {
+        homeNavigationStore.scopeFor(homeScopeKey).selectTab(HomeTab.MORE)
+      }
+    },
+    onExitDestination = { focusManager.clearFocus(force = true) },
+    onClearReturnTarget = { focusManager.clearFocus(force = true) },
+    onBindEntry = { archiveEntry = it },
+    theatersByCommodore = theaterDirectory,
+    theaterNames = remember(theaterDirectory) {
+      theaterDirectory.values.flatten().associate { it.theaterId to it.label }
+    },
+  )?.takeIf { it.sessionKey == session.sessionKey && it.boardController === sharedBoardController }
+  val archiveCoordinator = remember(session, matchedAssembly, homeNavigationStore, homeScopeKey, taskForceConnection) {
+    matchedAssembly?.let { assembly ->
+      ArchiveSearchHomeCoordinator(
+        controller = assembly.controller,
+        taskForceState = taskForceConnection.snapshot,
+        login = ArchiveAuthorityContext.Identity(state.activeConsoleId, state.accountKey, state.sessionId),
+        verified = { ownerId -> !isApprovalPanelOpen && !isAttentionFullListOpen && route == null && verified(ownerId) },
+        onOpenCommodoreConversation = { commodoreId, _ ->
+          if (!isApprovalPanelOpen && !isAttentionFullListOpen && verified(commodoreId)) {
+            focusManager.clearFocus(force = true)
+            taskForceConnection.snapshot.value.visit?.let { taskForceConnection.close(it) }
+            homeNavigationStore.scopeFor(homeScopeKey).openCommodoreConversation(commodoreId)
+          }
+        },
+        onReturnToDeparture = assembly.onReturnToDeparture,
+        onExitDestination = assembly.onExitDestination,
+        onClearReturnTarget = assembly.onClearReturnTarget,
+      )
+    }
+  }
+  var archiveSearchRoute by remember(archiveCoordinator) {
+    mutableStateOf<ArchiveSearchHostRoute?>(archiveCoordinator?.route)
+  }
+  var archiveSharedState by remember(matchedAssembly) {
+    mutableStateOf<ArchiveSearchSharedState?>(matchedAssembly?.controller?.state)
+  }
+  DisposableEffect(matchedAssembly) {
+    val stop = matchedAssembly?.controller?.addListener { archiveSharedState = it }
+    onDispose { stop?.invoke() }
+  }
+  val activeUndoReceipt = archiveSharedState?.activeUndoReceipt
+  LaunchedEffect(matchedAssembly, activeUndoReceipt) {
+    val receipt = activeUndoReceipt ?: return@LaunchedEffect
+    val remainingMs = (receipt.expiresAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+    if (remainingMs > 0L) delay(remainingMs)
+    matchedAssembly?.controller?.expireUndoReceiptIfNeeded()
+  }
+  DisposableEffect(matchedAssembly, archiveCoordinator) {
+    matchedAssembly?.onBindEntry?.invoke(archiveCoordinator)
+    val stop = archiveCoordinator?.addRouteListener { archiveSearchRoute = it?.route }
+    onDispose {
+      stop?.invoke()
+      archiveCoordinator?.dispose()
+      matchedAssembly?.onBindEntry?.invoke(null)
+    }
+  }
+  val currentArchiveCoordinator by rememberUpdatedState(archiveCoordinator)
   DisposableEffect(session, taskForceConnection) {
     val detach = session.onInvalidate {
       view.post {
         route = null
+        currentArchiveCoordinator?.dismiss()
         taskForceConnection.setActive(false)
         isApprovalPanelOpen = false
         isAttentionFullListOpen = false
@@ -401,6 +535,43 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
     if (leaving) route = null
   }
 
+  val archiveOwner = when (val r = archiveSearchRoute) {
+    is ArchiveSearchHostRoute.CommodoreArchivedFinished -> r.commodoreId
+    is ArchiveSearchHostRoute.FreshObjectiveDetail -> r.commodoreId
+    is ArchiveSearchHostRoute.ObjectiveConversationChat -> r.commodoreId
+    is ArchiveSearchHostRoute.ArchivedFinishedDetail -> r.commodoreId
+    else -> null
+  }
+  val archiveOwnerRemoved = archiveOwner != null &&
+    state.rosterValidation.phase == RosterValidationPhase.VERIFIED &&
+    state.commodores.none { it.id == archiveOwner }
+  val archiveForeground = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED &&
+    LocalWindowInfo.current.isWindowFocused && state.rosterValidation.phase == RosterValidationPhase.VERIFIED
+  val archiveSearchMounted = matchedAssembly != null && archiveForeground &&
+    archiveCoordinator != null &&
+    archiveSearchRoute != null &&
+    !state.isReadOnly &&
+    !state.managerVisible &&
+    session.isValid &&
+    !archiveOwnerRemoved && !isApprovalPanelOpen && !isAttentionFullListOpen && route == null
+  LaunchedEffect(session, archiveCoordinator, archiveSearchRoute, archiveSearchMounted) {
+    if (!archiveSearchMounted && archiveSearchRoute != null) {
+      archiveCoordinator?.dismiss()
+    }
+  }
+  val theatersByCommodore = matchedAssembly?.theatersByCommodore?.invoke().orEmpty()
+  val searchableCommodores = remember(state.commodores, theatersByCommodore) {
+    state.commodores.map { item ->
+      SearchableCommodore(
+        commodoreId = item.id,
+        displayName = item.name,
+        theaters = theatersByCommodore[item.id].orEmpty(),
+        lastMessagePreview = item.preview,
+        lastMessageAt = item.lastAt ?: 0L,
+      )
+    }
+  }
+
   CompositionLocalProvider(LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly }) {
     Box(Modifier.fillMaxSize()) {
       FleetHomeScreen(
@@ -414,6 +585,11 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
           isRefreshing = state.isRefreshing,
           errorMessage = state.errorMessage,
         ),
+        navigationStore = homeNavigationStore,
+        archiveActions = archiveEntry?.takeIf {
+          matchedAssembly != null && archiveForeground && !state.managerVisible && !state.isReadOnly &&
+            !isApprovalPanelOpen && !isAttentionFullListOpen && route == null
+        }?.let { HomeArchiveActions(it, archiveSharedState?.archiveBadgeCount ?: 0) },
         onOpenConsoleManager = vm::openConsoleManager,
         onRefresh = {
           vm.refresh()
@@ -432,9 +608,10 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
         onActiveObjectivesChanged = { activeObjectives = it },
         pendingOpenCommodoreId = pendingOpenCommodoreId,
         onConsumedPendingCommodore = { pendingOpenCommodoreId = null },
-        isCoveredByOverlay = mounted || isApprovalPanelOpen,
-        isOverlaySettled = mounted && covered,
+        isCoveredByOverlay = mounted || isApprovalPanelOpen || archiveSearchMounted,
+        isOverlaySettled = (mounted && covered) || archiveSearchMounted,
         onDismissOverlay = {
+          archiveCoordinator?.dismiss()
           leaving = false
           route = null
         },
@@ -455,20 +632,77 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
           if (consoleId == session.activeConsoleId && selected != null && session.isValid) {
             val spec = MongleSharedRenderer.getInstance(LocalContext.current).spec
             val look = spec.resolveCommodoreLook(commodoreId, state.avatarLooks)
-            CommodoreConversationScreen(
-              consoleId = consoleId,
-              commodoreId = commodoreId,
-              session = session,
-              commodoreName = selected.name,
-              tone = look.tone ?: spec.preset(look.base).tone,
-              onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
-                open(ObjectiveSelectionKey(commodoreId, objectiveId))
-              }),
-            )
+            Column(Modifier.fillMaxSize()) {
+              Box(Modifier.weight(1f)) {
+                CommodoreConversationScreen(
+                  consoleId = consoleId,
+                  commodoreId = commodoreId,
+                  session = session,
+                  commodoreName = selected.name,
+                  tone = look.tone ?: spec.preset(look.base).tone,
+                  onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
+                    open(ObjectiveSelectionKey(commodoreId, objectiveId))
+                  }),
+                )
+              }
+              val shared = archiveSharedState
+              if (matchedAssembly != null && archiveCoordinator != null && shared != null && !state.isReadOnly && verified(commodoreId)) {
+                CommodoreArchivedFinishedSectionHost(
+                  session = session,
+                  commodoreId = commodoreId,
+                  activeObjectiveIds = matchedAssembly.activeObjectiveIdsByCommodore()[commodoreId].orEmpty(),
+                  sharedState = shared,
+                  controller = matchedAssembly.controller,
+                  api = matchedAssembly.api,
+                  onOpenReadOnly = { ownerId, objectiveId, gen ->
+                    verified(ownerId) && archiveCoordinator.openArchivedFinishedDetailDirect(ownerId, objectiveId, gen)
+                  },
+                  reducedMotionOverride = reducedMotion,
+                  modifier = Modifier.heightIn(max = 220.dp),
+                )
+              }
+            }
           }
         },
-        objectiveOverlay = { pane ->
-          if (mounted) key(session.sessionKey) {
+        objectiveOverlay = { pane, displayedTaskForces, handleOpenTaskForce ->
+          if (archiveSearchMounted && matchedAssembly != null && archiveCoordinator != null) key(session.sessionKey) {
+            val background = MaterialTheme.colorScheme.background
+            val windowInfo = LocalWindowInfo.current
+            val lifecycleState = lifecycle.currentStateAsState()
+            val validation = rememberUpdatedState(state.rosterValidation)
+            Box(pane.clipToBounds().pointerInput(Unit) {
+              awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+            }) {
+              Box(
+                Modifier.fillMaxSize()
+                  .background(background)
+                  .drawWithContent {
+                    val focused = windowInfo.isWindowFocused
+                    val resumed = lifecycleState.value == Lifecycle.State.RESUMED
+                    val ready = validation.value.phase == RosterValidationPhase.VERIFIED
+                    if (focused && resumed && ready && verified(archiveOwner)) drawContent() else drawRect(background)
+                  },
+              ) {
+                ArchiveSearchDestinationHost(
+                  session = session,
+                  coordinator = archiveCoordinator,
+                  directoryState = displayedTaskForces,
+                  openTaskForce = handleOpenTaskForce,
+                  boardController = matchedAssembly.boardController,
+                  api = matchedAssembly.api,
+                  commodores = searchableCommodores,
+                  activeObjectives = matchedAssembly.activeObjectives(),
+                  freshClusters = matchedAssembly.freshClusters(),
+                  activeObjectiveIdsByCommodore = matchedAssembly.activeObjectiveIdsByCommodore(),
+                  theaterNames = matchedAssembly.theaterNames(),
+                  avatarLooks = state.avatarLooks,
+                  onRetryArchive = matchedAssembly.onRetryArchive,
+                  onOpenDrawerMenu = matchedAssembly.onOpenDrawerMenu,
+                  reducedMotionOverride = reducedMotion,
+                )
+              }
+            }
+          } else if (mounted) key(session.sessionKey) {
             val background = MaterialTheme.colorScheme.background
             val windowInfo = LocalWindowInfo.current
             val lifecycleState = lifecycle.currentStateAsState()
@@ -492,16 +726,64 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
                     if (focused && resumed && ready && verified(owner)) drawContent() else drawRect(background)
                   },
               ) {
-                ObjectivesBrowserScreen(
-                  session = session,
-                  commodores = state.commodores,
-                  initialSelection = destination?.target,
-                  attentionDestination = destination?.attentionDestination,
-                  avatarLooks = state.avatarLooks,
-                  reduceMotion = reducedMotion,
-                  onBack = { if (verified(owner)) leaving = true else route = null },
-                  onAuthBlocked = { route = null },
-                )
+                if (sharedBoardController != null) {
+                  overlayStateHolder.SaveableStateProvider(session.sessionKey) {
+                    ObjectivesBrowserScreen(
+                      session = session,
+                      commodores = state.commodores,
+                      boardController = sharedBoardController,
+                      initialSelection = destination?.target,
+                      attentionDestination = destination?.attentionDestination,
+                      avatarLooks = state.avatarLooks,
+                      reduceMotion = reducedMotion,
+                      onBack = { if (verified(owner)) leaving = true else route = null },
+                      onAuthBlocked = { route = null },
+                      onArchiveStandalone = matchedAssembly?.let { assembly ->
+                        val targetDestination = destination
+                        val gen = assembly.controller.captureGeneration()
+                        val action: (ObjectiveItem) -> Unit = { obj ->
+                          val auth = assembly.controller.state.authority
+                          if (route === targetDestination && !isApprovalPanelOpen && !isAttentionFullListOpen &&
+                            verified(obj.commodoreId) && auth != null && auth.canMutate && auth.ownsCommodore(obj.commodoreId)
+                          ) {
+                            coroutineScope.launch {
+                              if (assembly.controller.isGenerationCurrent(gen) &&
+                                assembly.controller.archiveStandaloneObjective(obj.commodoreId, obj.id, obj.title) &&
+                                route === targetDestination &&
+                                assembly.controller.isGenerationCurrent(gen)
+                              ) {
+                                route = null
+                              }
+                            }
+                          }
+                        }
+                        action
+                      },
+                      onArchiveRecord = matchedAssembly?.let { assembly ->
+                        val targetDestination = destination
+                        val gen = assembly.controller.captureGeneration()
+                        val action: (ObjectiveItem) -> Unit = { obj ->
+                          val auth = assembly.controller.state.authority
+                          if (route === targetDestination && !isApprovalPanelOpen && !isAttentionFullListOpen &&
+                            verified(obj.commodoreId) && auth != null && auth.canMutate && auth.ownsCommodore(obj.commodoreId)
+                          ) {
+                            coroutineScope.launch {
+                              if (assembly.controller.isGenerationCurrent(gen) &&
+                                assembly.controller.archiveRootRecord(obj.commodoreId, obj.id, obj.title) != null &&
+                                targetDestination?.target == obj.selectionKey &&
+                                route === targetDestination &&
+                                assembly.controller.isGenerationCurrent(gen)
+                              ) {
+                                route = null
+                              }
+                            }
+                          }
+                        }
+                        action
+                      },
+                    )
+                  }
+                }
               }
             }
           }
@@ -537,6 +819,67 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
         clock = { attentionNow },
         reducedMotion = reducedMotion,
       )
+      val toast = archiveSharedState?.latestToast
+      LaunchedEffect(matchedAssembly, toast?.id) {
+        if (toast != null && toast.kind != ArchiveToastKind.ARCHIVED_WITH_UNDO) {
+          delay(3_000)
+          matchedAssembly?.controller?.dismissToast(toast.id)
+        }
+      }
+      val undoReceipt = activeUndoReceipt?.takeIf { receipt ->
+        matchedAssembly != null &&
+          !archiveSearchMounted &&
+          !isApprovalPanelOpen &&
+          !isAttentionFullListOpen &&
+          archiveSharedState?.authority?.canMutate == true &&
+          !state.isReadOnly &&
+          !state.managerVisible &&
+          verified(receipt.commodoreId)
+      }
+      if (undoReceipt != null && matchedAssembly != null) {
+        ArchiveUndoToastBar(
+          receipt = undoReceipt,
+          onUndo = {
+            coroutineScope.launch {
+              if (verified(undoReceipt.commodoreId)) {
+                matchedAssembly.controller.undoArchive(undoReceipt)
+              }
+            }
+          },
+          onOpenArchive = {
+            val entry = archiveEntry
+            if (entry != null && verified(undoReceipt.commodoreId) &&
+              matchedAssembly.controller.state.activeUndoReceipt == undoReceipt
+            ) {
+              leaving = false
+              route = null
+              entry.openArchive(SearchReturnTarget.HOME)
+            }
+          },
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+      } else if (toast != null && verified(null) && !isApprovalPanelOpen && !isAttentionFullListOpen &&
+        archiveSharedState?.authority?.canReadSensitiveData == true
+      ) {
+        val strings = ArchiveSearchStrings.forLocale()
+        val text = when (toast.kind) {
+          ArchiveToastKind.RESTORED -> strings.toastRestored
+          ArchiveToastKind.RESTORE_FAILED -> strings.archiveRestoreFailed
+          ArchiveToastKind.ARCHIVED_STANDALONE -> strings.toastArchived(toast.title.orEmpty())
+          ArchiveToastKind.ARCHIVE_FAILED -> strings.toastArchiveFailed
+          ArchiveToastKind.UNDO_SUCCEEDED -> strings.toastUndoSucceeded
+          ArchiveToastKind.UNDO_FAILED -> strings.toastUndoFailed
+          ArchiveToastKind.ARCHIVED_WITH_UNDO -> null
+        }
+        if (text != null) {
+          androidx.compose.material3.Snackbar(
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
+          ) { androidx.compose.material3.Text(text) }
+        }
+      }
     }
   }
 }

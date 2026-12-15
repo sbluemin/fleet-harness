@@ -90,9 +90,65 @@ final class ObjectiveOverlayRouter: ObservableObject {
   }
 }
 
+// MARK: - Per-Screen Browser Navigation & Filter State
+
+/// Holds UI navigation, filter, scroll anchor, and focus-return state per screen instance
+/// so multiple surfaces (Flow browser, Search/Archive) can share one session-owned
+/// `ObjectiveBrowserStore` without clobbering each other's UI state or tearing down the board.
+@MainActor
+final class ObjectiveBrowserScreenState: ObservableObject {
+  @Published var activeTab: ObjectiveFlowColumn = .fresh
+  @Published var selectedCommodoreFilterId: String? = nil
+  @Published var selectedTarget: ObjectiveTargetKey? = nil
+  @Published var scrollAnchorKey: ObjectiveTargetKey? = nil
+  @Published var focusReturnKey: ObjectiveTargetKey? = nil
+
+  func selectTab(_ column: ObjectiveFlowColumn) {
+    activeTab = column
+  }
+
+  func selectCommodoreFilter(_ commodoreId: String?, roster: [CommodoreSummary]) {
+    if let commodoreId, !roster.contains(where: { $0.commodoreId == commodoreId }) {
+      selectedCommodoreFilterId = nil
+      return
+    }
+    selectedCommodoreFilterId = commodoreId
+  }
+
+  func reconcileRoster(_ roster: [CommodoreSummary]) {
+    if let filterId = selectedCommodoreFilterId,
+       !roster.contains(where: { $0.commodoreId == filterId }) {
+      selectedCommodoreFilterId = nil
+    }
+  }
+
+  func openObjective(_ target: ObjectiveTargetKey) {
+    scrollAnchorKey = target
+    focusReturnKey = target
+    selectedTarget = target
+  }
+
+  func returnToList() {
+    selectedTarget = nil
+  }
+
+  func consumeFocusReturnKey() -> ObjectiveTargetKey? {
+    let key = focusReturnKey
+    focusReturnKey = nil
+    return key
+  }
+
+  func resetOnSessionChange() {
+    selectedCommodoreFilterId = nil
+    selectedTarget = nil
+    scrollAnchorKey = nil
+    focusReturnKey = nil
+  }
+}
+
 // MARK: - Objective Browser Entry Container
 
-/// Read-only Objective browser within one authenticated session.
+/// Read-only Objective browser backed by a single session-owned `ObjectiveBrowserStore`.
 /// - `initialTarget == nil` (`onOpenObjectives()`): Flow board across all commodores
 ///   (commodore filter + 4 count tabs: Not started [default], In progress, Review, Done)
 ///   with list -> detail -> back preserving tab, filter, scroll position, and accessibility focus.
@@ -100,61 +156,51 @@ final class ObjectiveOverlayRouter: ObservableObject {
 ///   and returns straight to the departure screen via `onReturnToOrigin`.
 struct ObjectiveBrowserView: View {
   let attentionDestination: AttentionDestination?
-  let session: ConsoleSessionHandle?
-  let commodores: [CommodoreSummary]
+  @ObservedObject var store: ObjectiveBrowserStore
   let avatarBook: [String: MongleLook]
   let initialTarget: ObjectiveTargetKey?
-  let isPrivacyCovered: Bool
   let strings: ObjectiveStrings
+  let onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)?
+  let onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)?
+  let archivedFinishedSection: ((_ commodoreId: String) -> AnyView)?
   let onReturnToOrigin: (() -> Void)?
 
-  @StateObject private var store: ObjectiveBrowserStore
-  @Environment(\.scenePhase) private var scenePhase
-  @State private var wasPrivacyCovered = false
+  @StateObject private var screenState = ObjectiveBrowserScreenState()
 
   init(
     attentionDestination: AttentionDestination? = nil,
-    session: ConsoleSessionHandle?,
-    commodores: [CommodoreSummary],
+    store: ObjectiveBrowserStore,
     avatarBook: [String: MongleLook] = [:],
     initialTarget: ObjectiveTargetKey? = nil,
-    isPrivacyCovered: Bool = false,
     strings: ObjectiveStrings = .current,
+    onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)? = nil,
+    onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)? = nil,
+    archivedFinishedSection: ((_ commodoreId: String) -> AnyView)? = nil,
     onReturnToOrigin: (() -> Void)? = nil
   ) {
     self.attentionDestination = attentionDestination
-    self.session = session
-    self.commodores = commodores
+    self.store = store
     self.avatarBook = avatarBook
     self.initialTarget = initialTarget
-    self.isPrivacyCovered = isPrivacyCovered
     self.strings = strings
+    self.onArchiveStandalone = onArchiveStandalone
+    self.onArchiveRootRecord = onArchiveRootRecord
+    self.archivedFinishedSection = archivedFinishedSection
     self.onReturnToOrigin = onReturnToOrigin
-    _store = StateObject(
-      wrappedValue: ObjectiveBrowserStore(
-        initialTarget: initialTarget,
-        strings: strings
-      )
-    )
-  }
-
-  private var bindingKey: String {
-    let rosterKey = commodores.map(\.commodoreId).joined(separator: ",")
-    return [
-      session?.activeConsoleId ?? "",
-      session?.accountKey ?? "",
-      session?.sessionKey ?? "",
-      rosterKey,
-      initialTarget?.id ?? "",
-    ].joined(separator: "|")
   }
 
   var body: some View {
     Group {
       if let directTarget = initialTarget {
         if let attentionDestination {
-          CommanderChatDestination(store: store, target: directTarget, avatarBook: avatarBook,
-            strings: strings, attentionDestination: attentionDestination) { onReturnToOrigin?() }
+          CommanderChatDestination(
+            store: store,
+            target: directTarget,
+            avatarBook: avatarBook,
+            strings: strings,
+            attentionDestination: attentionDestination,
+            onArchiveRootRecord: onArchiveRootRecord
+          ) { onReturnToOrigin?() }
         } else {
           NavigationStack {
             ObjectiveDetailView(
@@ -164,48 +210,32 @@ struct ObjectiveBrowserView: View {
               strings: strings,
               showBackButton: true,
               onBack: { onReturnToOrigin?() },
-              allowChat: true
+              allowChat: true,
+              onArchiveStandalone: onArchiveStandalone,
+              onArchiveRootRecord: onArchiveRootRecord
             )
           }
         }
       } else {
         ObjectiveListDetailStack(
           store: store,
+          screenState: screenState,
           avatarBook: avatarBook,
           strings: strings,
+          onArchiveStandalone: onArchiveStandalone,
+          onArchiveRootRecord: onArchiveRootRecord,
+          archivedFinishedSection: archivedFinishedSection,
           onReturnToOrigin: onReturnToOrigin
         )
       }
     }
-    .onAppear {
-      wasPrivacyCovered = isPrivacyCovered
-      store.bind(session: session, commodores: commodores)
-    }
-    .onChange(of: bindingKey) { _, _ in
-      store.bind(session: session, commodores: commodores)
-    }
-    .onChange(of: scenePhase) { _, nextPhase in
-      if nextPhase == .active && !isPrivacyCovered {
-        store.handleResume()
-      } else if nextPhase != .active {
-        store.handlePrivacyCover()
+    .onChange(of: store.scope?.sessionKey) { oldKey, newKey in
+      if oldKey != newKey {
+        screenState.resetOnSessionChange()
       }
     }
-    .onChange(of: isPrivacyCovered) { _, covered in
-      if covered {
-        store.handlePrivacyCover()
-      } else if wasPrivacyCovered && scenePhase == .active {
-        store.handleResume()
-      }
-      wasPrivacyCovered = covered
-    }
-    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-      if !isPrivacyCovered {
-        store.handleResume()
-      }
-    }
-    .onDisappear {
-      store.teardown()
+    .onChange(of: store.rosterCommodores.map(\.commodoreId)) { _, _ in
+      screenState.reconcileRoster(store.rosterCommodores)
     }
   }
 }
@@ -214,8 +244,12 @@ struct ObjectiveBrowserView: View {
 
 private struct ObjectiveListDetailStack: View {
   @ObservedObject var store: ObjectiveBrowserStore
+  @ObservedObject var screenState: ObjectiveBrowserScreenState
   let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
+  let onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)?
+  let onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)?
+  let archivedFinishedSection: ((_ commodoreId: String) -> AnyView)?
   let onReturnToOrigin: (() -> Void)?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -224,29 +258,33 @@ private struct ObjectiveListDetailStack: View {
   // Use the same selection for a fade-only layer, keeping the list and its offset alive.
   private var pushedTarget: Binding<ObjectiveTargetKey?> {
     Binding(
-      get: { reduceMotion ? nil : store.selectedTarget },
+      get: { reduceMotion ? nil : screenState.selectedTarget },
       set: { target in
-        if target == nil, !reduceMotion, store.selectedTarget != nil { store.returnToList() }
+        if target == nil, !reduceMotion, screenState.selectedTarget != nil { screenState.returnToList() }
       }
     )
   }
 
   var body: some View {
-    let covered = reduceMotion && store.selectedTarget != nil
+    let covered = reduceMotion && screenState.selectedTarget != nil
     NavigationStack {
       ObjectiveListView(
         store: store,
+        screenState: screenState,
         avatarBook: avatarBook,
         strings: strings,
         onSelectObjective: { objective in
+          if case .blocked = store.phase { return }
           if reduceMotion {
             withAnimation(.linear(duration: MobileHomeMotionSpec.reducedFadeDuration)) {
-              store.openObjective(objective.targetKey)
+              screenState.openObjective(objective.targetKey)
             }
           } else {
-            store.openObjective(objective.targetKey)
+            screenState.openObjective(objective.targetKey)
           }
         },
+        onArchiveRootRecord: onArchiveRootRecord,
+        archivedFinishedSection: archivedFinishedSection,
         onReturnToOrigin: onReturnToOrigin
       )
       .navigationDestination(item: pushedTarget) { target in
@@ -256,7 +294,7 @@ private struct ObjectiveListDetailStack: View {
     .allowsHitTesting(!covered)
     .accessibilityHidden(covered)
     .overlay {
-      if reduceMotion, let target = store.selectedTarget {
+      if reduceMotion, let target = screenState.selectedTarget {
         NavigationStack { detail(target, explicitBack: true) }
           .transition(.opacity)
       }
@@ -273,12 +311,14 @@ private struct ObjectiveListDetailStack: View {
       showBackButton: explicitBack,
       onBack: {
         if explicitBack {
-          withAnimation(.linear(duration: MobileHomeMotionSpec.reducedFadeDuration)) { store.returnToList() }
+          withAnimation(.linear(duration: MobileHomeMotionSpec.reducedFadeDuration)) { screenState.returnToList() }
         } else {
-          store.returnToList()
+          screenState.returnToList()
         }
       },
-      allowChat: true
+      allowChat: true,
+      onArchiveStandalone: onArchiveStandalone,
+      onArchiveRootRecord: onArchiveRootRecord
     )
   }
 }
@@ -287,9 +327,12 @@ private struct ObjectiveListDetailStack: View {
 
 struct ObjectiveListView: View {
   @ObservedObject var store: ObjectiveBrowserStore
+  @ObservedObject var screenState: ObjectiveBrowserScreenState
   let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
   let onSelectObjective: (ObjectiveItem) -> Void
+  var onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)? = nil
+  var archivedFinishedSection: ((_ commodoreId: String) -> AnyView)? = nil
   let onReturnToOrigin: (() -> Void)?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -329,14 +372,14 @@ struct ObjectiveListView: View {
         .refreshable {
           store.refresh(reason: .manual)
         }
-        .onChange(of: store.selectedTarget) { previousTarget, nextTarget in
+        .onChange(of: screenState.selectedTarget) { previousTarget, nextTarget in
           guard previousTarget != nil, nextTarget == nil else { return }
           // NavigationStack retains the offset. Only reveal a row displaced by a live update;
           // specifying .center here would move a visible row on every return.
-          if let anchor = store.scrollAnchorKey {
+          if let anchor = screenState.scrollAnchorKey {
             proxy.scrollTo(anchor)
           }
-          if let focusKey = store.consumeFocusReturnKey() {
+          if let focusKey = screenState.consumeFocusReturnKey() {
             Task { @MainActor in
               focusedRowKey = focusKey
             }
@@ -409,14 +452,14 @@ struct ObjectiveListView: View {
 
   private var commodoreFilterBar: some View {
     let totalCount = store.allObjectives.count
-    let hasSpecificFilter = store.selectedCommodoreFilterId != nil
+    let hasSpecificFilter = screenState.selectedCommodoreFilterId != nil
 
     return ScrollView(.horizontal, showsIndicators: false) {
       HStack(alignment: .top, spacing: 14) {
         allFilterCircle(count: totalCount, isSelected: !hasSpecificFilter)
 
         ForEach(store.rosterCommodores) { owner in
-          let isSelected = store.selectedCommodoreFilterId == owner.commodoreId
+          let isSelected = screenState.selectedCommodoreFilterId == owner.commodoreId
           commodoreFilterCircle(
             commodore: owner,
             isSelected: isSelected,
@@ -434,7 +477,7 @@ struct ObjectiveListView: View {
 
   private func allFilterCircle(count: Int, isSelected: Bool) -> some View {
     Button {
-      store.selectCommodoreFilter(nil)
+      screenState.selectCommodoreFilter(nil, roster: store.rosterCommodores)
     } label: {
       VStack(spacing: 6) {
         ZStack {
@@ -466,7 +509,7 @@ struct ObjectiveListView: View {
     dimmed: Bool
   ) -> some View {
     Button {
-      store.selectCommodoreFilter(commodore.commodoreId)
+      screenState.selectCommodoreFilter(commodore.commodoreId, roster: store.rosterCommodores)
     } label: {
       VStack(spacing: 6) {
         ZStack {
@@ -503,15 +546,15 @@ struct ObjectiveListView: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 8) {
         ForEach(ObjectiveFlowColumn.allCases) { column in
-          let isSelected = store.activeTab == column
-          let count = store.count(in: column)
+          let isSelected = screenState.activeTab == column
+          let count = store.count(in: column, commodoreFilterId: screenState.selectedCommodoreFilterId)
 
           Button {
             if reduceMotion {
-              store.selectTab(column)
+              screenState.selectTab(column)
             } else {
               withAnimation(.easeOut(duration: 0.2)) {
-                store.selectTab(column)
+                screenState.selectTab(column)
               }
             }
           } label: {
@@ -626,18 +669,19 @@ struct ObjectiveListView: View {
       .accessibilityIdentifier("objectiveListError")
 
     case .loaded:
-      let rows = store.objectives(in: store.activeTab)
+      let filtered = store.filteredObjectives(commodoreFilterId: screenState.selectedCommodoreFilterId)
+      let rows = store.objectives(in: screenState.activeTab, commodoreFilterId: screenState.selectedCommodoreFilterId)
       if rows.isEmpty {
         ContentUnavailableView {
           Label(
-            store.filteredObjectives.isEmpty ? strings.emptyTitle : strings.flowColumnLabel(store.activeTab),
+            filtered.isEmpty ? strings.emptyTitle : strings.flowColumnLabel(screenState.activeTab),
             systemImage: "target"
           )
         } description: {
           Text(
-            store.filteredObjectives.isEmpty
+            filtered.isEmpty
               ? strings.emptyDescription
-              : strings.emptyColumnDescription(store.activeTab)
+              : strings.emptyColumnDescription(screenState.activeTab)
           )
         } actions: {
           Button(strings.refresh) {
@@ -663,6 +707,15 @@ struct ObjectiveListView: View {
           }
           .id(key)
           .accessibilityFocused($focusedRowKey, equals: key)
+          .contextMenu {
+            if item.hasSession == true, !item.isArchived, let onArchiveRootRecord {
+              Button {
+                Task { _ = await onArchiveRootRecord(item.commodoreId, item.id, item.title) }
+              } label: {
+                Label(strings.isKorean ? "보관" : "Archive", systemImage: "archivebox")
+              }
+            }
+          }
 
           if index < rows.count - 1 {
             Rectangle()
@@ -671,6 +724,10 @@ struct ObjectiveListView: View {
               .padding(.horizontal, 18)
           }
         }
+      }
+      if let selectedOwner = screenState.selectedCommodoreFilterId, let archivedFinishedSection {
+        archivedFinishedSection(selectedOwner)
+          .padding(.top, 10)
       }
     }
   }

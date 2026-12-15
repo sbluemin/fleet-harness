@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.connections
 
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveRecordsRequest
 import com.dotobokuri.fleet.nativeapp.commanderchat.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
 import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
@@ -107,6 +108,13 @@ class ConsoleSessionHandle internal constructor(
       route == ConsoleRoute.CONVERSATION_BROADCAST || route == ConsoleRoute.TASK_FORCE_POST
     require(sends == (clientSendId != null))
     return perform { request -> client.post(target, credentials, route, body, clientSendId, request) }
+  }
+
+  internal suspend fun archiveRecords(call: ArchiveRecordsRequest): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.archiveRecords(target, credentials, call, request) }
   }
 
   internal suspend fun agentRead(route: AgentReadRoute): ConsoleJSONResponse {

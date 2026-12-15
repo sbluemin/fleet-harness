@@ -39,6 +39,8 @@ enum class CommodoreStatus(val labelKo: String) {
   UNKNOWN("상태 확인 불가"),
 }
 
+data class CommodoreTheater(val id: String, val label: String, val available: Boolean)
+
 data class CommodoreItem(
   val id: String,
   val name: String,
@@ -49,6 +51,7 @@ data class CommodoreItem(
   val theaterCount: Int? = null,
   val runPhase: String? = null,
   val runStep: String? = null,
+  val theaters: List<CommodoreTheater> = emptyList(),
 )
 
 data class AvatarLook(

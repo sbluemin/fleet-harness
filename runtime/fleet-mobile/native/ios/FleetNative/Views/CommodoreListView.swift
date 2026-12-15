@@ -49,6 +49,12 @@ struct CommodoreListView: View {
           isRosterVerified: viewModel.rosterValidation?.phase == .verified
         )
       }
+      .onChange(of: scenePhase, initial: true) { _, nextPhase in
+        viewModel.handleScenePhaseChange(isActive: nextPhase == .active)
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+        viewModel.handleScenePhaseChange(isActive: scenePhase == .active)
+      }
       .modifier(ConversationForeground(session: session, viewModel: viewModel,
                                        validation: viewModel.rosterValidation, rows: viewModel.commodores))
       .sheet(isPresented: $viewModel.isConsoleManagerPresented) {
@@ -88,6 +94,7 @@ private struct CommodoreSessionShell: View {
   let openObjective: (_ commodoreId: String, _ objectiveId: String) -> Void
 
   @Environment(\.scenePhase) private var scenePhase
+  @State private var windowFocused = false
   @StateObject private var taskForce: TaskForceConnection
 
   init(
@@ -136,43 +143,52 @@ private struct CommodoreSessionShell: View {
       accessGrade: viewModel.accessGrade,
       lastUpdatedAt: viewModel.lastUpdatedAt
     )
-    MobileHomeRootView(
-      scopeKey: scope,
-      session: session,
-      console: console,
-      commodores: viewModel.commodores,
-      isLoading: viewModel.isRefreshing && viewModel.commodores.isEmpty,
-      isRefreshing: viewModel.isRefreshing,
-      errorMessage: viewModel.listError,
-      isRosterVerified: viewModel.rosterValidation?.phase == .verified,
-      avatarBook: viewModel.avatarBook,
-      objectiveRouter: objectiveRouter,
-      attentionStore: viewModel.attentionStore,
-      taskForce: taskForce,
-      onOpenObjective: openObjective,
-      openConsoleManager: viewModel.openConsoleManager,
-      onRefresh: { await viewModel.refresh() },
-      avatar: { commodore in
-        CommodoreAvatar(commodore: commodore, avatarBook: viewModel.avatarBook).equatable()
-      },
-      conversationContent: { consoleId, commodoreId, _ in
-        if consoleId == viewModel.activeConsoleId, session.isValid,
-           let owner = viewModel.commodores.first(where: { $0.id == commodoreId }) {
-          let tone = MongleSpec.shared.map { spec in
-            let look = spec.resolveLook(forCommodoreId: commodoreId, in: viewModel.avatarBook)
-            return look.tone ?? spec.preset(forBase: look.base).tone
+    ArchiveSearchSessionHost(
+      viewModel: viewModel,
+      objectiveStore: viewModel.objectiveStore,
+      isWindowFocused: windowFocused
+    ) { assembler in
+      MobileHomeRootView(
+        scopeKey: scope,
+        session: session,
+        console: console,
+        commodores: viewModel.commodores,
+        isLoading: viewModel.isRefreshing && viewModel.commodores.isEmpty,
+        isRefreshing: viewModel.isRefreshing,
+        errorMessage: viewModel.listError,
+        isRosterVerified: viewModel.rosterValidation?.phase == .verified,
+        avatarBook: viewModel.avatarBook,
+        objectiveStore: viewModel.objectiveStore,
+        objectiveRouter: objectiveRouter,
+        archiveSearchAssembler: assembler,
+        attentionStore: viewModel.attentionStore,
+        taskForce: taskForce,
+        onOpenObjective: openObjective,
+        openConsoleManager: viewModel.openConsoleManager,
+        onRefresh: { await viewModel.refresh() },
+        avatar: { commodore in
+          CommodoreAvatar(commodore: commodore, avatarBook: viewModel.avatarBook).equatable()
+        },
+        conversationContent: { consoleId, commodoreId, _ in
+          if consoleId == viewModel.activeConsoleId, session.isValid,
+             let owner = viewModel.commodores.first(where: { $0.id == commodoreId }) {
+            let tone = MongleSpec.shared.map { spec in
+              let look = spec.resolveLook(forCommodoreId: commodoreId, in: viewModel.avatarBook)
+              return look.tone ?? spec.preset(forBase: look.base).tone
+            }
+            CommodoreConversationView(
+              consoleId: consoleId, commodoreId: commodoreId,
+              session: session, commodoreName: owner.displayName, tone: tone,
+              onOpenObjective: { objectiveId in
+                openObjective(commodoreId, objectiveId)
+              },
+              attentionStore: viewModel.attentionStore
+            ).id(commodoreId)
           }
-          CommodoreConversationView(
-            consoleId: consoleId, commodoreId: commodoreId,
-            session: session, commodoreName: owner.displayName, tone: tone,
-            onOpenObjective: { objectiveId in
-              openObjective(commodoreId, objectiveId)
-            },
-            attentionStore: viewModel.attentionStore
-          ).id(commodoreId)
         }
-      }
-    )
+      )
+    }
+    .background(ArchiveWindowFocus(focused: $windowFocused))
     .id(scope)
     .onChange(of: isTaskForceActive, initial: true) { _, active in
       taskForce.setActive(active)

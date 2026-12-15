@@ -393,6 +393,18 @@ object ObjectivesResponseParser {
     )
   }
 
+  /** Separate from parseStateResponse: archived rows never enter an active board snapshot. */
+  internal fun parseArchivedCompletion(body: JSONObject, key: ObjectiveSelectionKey): ObjectiveItem {
+    val row = body.optJSONObject("objective") ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    if (key.commodoreId.isBlank() || key.objectiveId.isBlank() ||
+      row.opt("id") != key.objectiveId || row.opt("commodoreId") != key.commodoreId ||
+      row.opt("archived") != true || !row.isNull("removed") ||
+      (!row.isNull("recorded") && row.opt("recorded") != true) ||
+      row.optJSONObject("done")?.opt("at") !is Number
+    ) throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return parseObjective(row, key.objectiveId, key.commodoreId)
+  }
+
   private fun parseObjective(obj: JSONObject, id: String, commodoreId: String): ObjectiveItem {
     val theaterId = obj.optString("theaterId", "").trim()
     val title = obj.optStringNonBlank("title") ?: id

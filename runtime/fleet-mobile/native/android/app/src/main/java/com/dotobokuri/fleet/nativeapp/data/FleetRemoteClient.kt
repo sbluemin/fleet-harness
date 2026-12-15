@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.data
 
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveRecordsRequest
 import com.dotobokuri.fleet.nativeapp.commanderchat.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoster
@@ -98,6 +99,15 @@ internal class FleetRemoteClient(
       )
       else -> throw FleetException(code = FleetErrorCode.UNREACHABLE, httpStatus = response.code)
     }
+  }
+
+  fun archiveRecords(target: SavedConsole, cookies: Map<String, String>,
+                     call: ArchiveRecordsRequest,
+                     request: RequestLifetime): ConsoleJSONResponse {
+    val response = execute(target, target.origin + call.path, call.method, call.body,
+      cookies, includeOrigin = true, request = request)
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
   }
 
   fun agentRead(target: SavedConsole, cookies: Map<String, String>, route: AgentReadRoute, request: RequestLifetime): ConsoleJSONResponse {
@@ -522,7 +532,7 @@ internal class FleetRemoteClient(
         val preview = lastObj?.optString("text")?.trim()?.takeIf(String::isNotEmpty)
         val lastAt = (lastObj?.opt("at") as? Number)
           ?.takeIf { it.toDouble().isFinite() }?.toLong()?.takeIf { it > 0L }
-        val theaters = obj.optJSONArray("theaters")?.length()
+        val theaters = obj.optJSONArray("theaters")
         val item = CommodoreItem(
           id = id,
           name = name,
@@ -530,7 +540,15 @@ internal class FleetRemoteClient(
           active = active,
           preview = preview,
           lastAt = lastAt,
-          theaterCount = theaters,
+          theaterCount = theaters?.length(),
+          theaters = buildList {
+            if (theaters != null) for (j in 0 until theaters.length()) {
+              val theater = theaters.optJSONObject(j) ?: continue
+              val theaterId = (theater.opt("theaterId") as? String)?.takeIf { it.isNotBlank() } ?: continue
+              val title = (theater.opt("label") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+              add(CommodoreTheater(theaterId, title, theater.opt("status") == "available"))
+            }
+          },
           runPhase = phase,
           runStep = step,
         )

@@ -114,6 +114,15 @@ final class ConsoleSessionHandle: Sendable {
     }
   }
 
+  func archiveRecords(_ call: ArchiveRecordsRequest) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.archiveRecords(endpoint: endpoint, call: call, request: request)
+    }
+  }
+
   func agentRead(_ route: AgentReadRoute) async throws -> ConsoleJSONResponse {
     guard isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }

@@ -1,4 +1,5 @@
 import Combine
+import Combine
 import QuartzCore
 import SwiftUI
 
@@ -385,7 +386,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
 
   @State private var store: MobileHomeStateStore
+  private let objectiveStore: ObjectiveBrowserStore?
   @ObservedObject private var objectiveRouter: ObjectiveOverlayRouter
+  private var archiveSearchAssembler: ArchiveSearchHomeAssembler?
   @StateObject private var homeObjectivesStore = MobileHomeObjectivesStore()
   @State private var objectivesRetryNonce: UInt64 = 0
   @State private var attentionItems: [AttentionItemState] = []
@@ -413,6 +416,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @AccessibilityFocusState private var accessibilityFocus: MobileHomeAccessibilityTarget?
   @State private var focusCoordinator = MobileHomeFocusCoordinator()
   @State private var searchDismissing = false
+  @State private var isArchiveSearchPresented = false
 
   init(
     scopeKey: MobileHomeScopeKey,
@@ -425,7 +429,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     isRosterVerified: Bool = true,
     store: MobileHomeStateStore? = nil,
     avatarBook: [String: MongleLook] = [:],
+    objectiveStore: ObjectiveBrowserStore? = nil,
     objectiveRouter: ObjectiveOverlayRouter? = nil,
+    archiveSearchAssembler: ArchiveSearchHomeAssembler? = nil,
     attentionStore: AttentionStore? = nil,
     taskForce: TaskForceConnection,
     onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)? = nil,
@@ -444,6 +450,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     self.isRosterVerified = isRosterVerified
     self.avatarBook = avatarBook
     self.attentionStore = attentionStore
+    self.objectiveStore = objectiveStore
     self.taskForce = taskForce
     self.onOpenObjective = onOpenObjective
     self.openConsoleManager = openConsoleManager
@@ -452,6 +459,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     self.conversationContent = conversationContent
     _store = State(initialValue: store ?? MobileHomeStateStore(initialScope: scopeKey))
     _objectiveRouter = ObservedObject(wrappedValue: objectiveRouter ?? ObjectiveOverlayRouter())
+    self.archiveSearchAssembler = archiveSearchAssembler
     _attentionItems = State(initialValue: attentionStore?.items ?? [])
     _attentionAccess = State(initialValue: attentionStore?.access)
   }
@@ -671,14 +679,20 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     ) ? objectiveRouter.route : nil
     let showObjectives = activeObjectiveRoute != nil
     let showPhoneTaskForce = !isSplit && activeTaskForceVisit != nil
-    let isBackgroundOccluded = showDrawer || showSearch || searchDismissing || showObjectives || showPhoneTaskForce || showPhoneAttentionList || showApprovalPanel
-    let hideBothPanes = showDrawer || showSearch || searchDismissing || (showObjectives && !isSplit) || showPhoneTaskForce || showPhoneAttentionList || showApprovalPanel
-    let drawerInteractive = showDrawer && !showSearch && !showObjectives && !showApprovalPanel && store.isDrawerOpen && motion.drawerFullyOpen
+    let isArchiveSearchAuthorized = session.isValid && session.accessGrade == .full && console.status == .connected
+      && isRosterVerified && scenePhase == .active && !showSearch && !showDrawer && !showApprovalPanel && !store.isAttentionListOpen
+      && archiveSearchAssembler?.originScope == ArchiveSearchScopeKey(
+        consoleId: session.activeConsoleId, accountKey: session.accountKey, sessionGeneration: session.sessionKey
+      )
+    let showArchiveSearch = isScopeAligned && isArchiveSearchAuthorized && !showObjectives && isArchiveSearchPresented
+    let isBackgroundOccluded = showDrawer || showSearch || searchDismissing || showObjectives || showArchiveSearch || showPhoneTaskForce || showPhoneAttentionList || showApprovalPanel
+    let hideBothPanes = showDrawer || showSearch || searchDismissing || ((showObjectives || showArchiveSearch) && !isSplit) || showPhoneTaskForce || showPhoneAttentionList || showApprovalPanel
+    let drawerInteractive = showDrawer && !showSearch && !showObjectives && !showApprovalPanel && !showArchiveSearch && store.isDrawerOpen && motion.drawerFullyOpen
 
     ZStack(alignment: .leading) {
       Group {
         if let listWidth = splitListWidth {
-          splitLayout(listWidth: listWidth, detailCovered: showObjectives || showApprovalPanel, attentionProjection: attentionProjection)
+          splitLayout(listWidth: listWidth, detailCovered: showObjectives || showApprovalPanel || showArchiveSearch, attentionProjection: attentionProjection)
             .onChange(of: store.isConversationPresented) { _, presented in
               handleConversationPresentation(presented)
             }
@@ -693,8 +707,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
       if showPhoneTaskForce, let visit = activeTaskForceVisit, let roomVM = taskForce.room {
         taskForceRoomView(visit: visit, roomVM: roomVM, isSplit: false)
-          .allowsHitTesting(!showDrawer && !showSearch && !showObjectives && !showPhoneAttentionList && !showApprovalPanel)
-          .accessibilityHidden(showDrawer || showSearch || showObjectives || showPhoneAttentionList || showApprovalPanel)
+          .allowsHitTesting(!showDrawer && !showSearch && !showObjectives && !showArchiveSearch && !showPhoneAttentionList && !showApprovalPanel)
+          .accessibilityHidden(showDrawer || showSearch || showObjectives || showArchiveSearch || showPhoneAttentionList || showApprovalPanel)
           .zIndex(15)
       }
 
@@ -749,6 +763,22 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       .padding(.leading, splitListWidth.map { $0 + 1 } ?? 0)
       .allowsHitTesting(showObjectives)
       .zIndex(35)
+
+      if let archiveSearchAssembler {
+        ArchiveSearchAssemblerOverlay(
+          assembler: archiveSearchAssembler,
+          avatarBook: avatarBook,
+          isScopeAligned: isScopeAligned,
+          isAuthorized: isArchiveSearchAuthorized,
+          isCoveredByObjectiveOverlay: showObjectives,
+          onWillOpenArchiveFromToast: {
+            dismissObjectiveOverlay()
+          },
+          isPresented: $isArchiveSearchPresented
+        )
+        .padding(.leading, splitListWidth.map { $0 + 1 } ?? 0)
+        .zIndex(37)
+      }
 
       if hasLiveAttention && scenePhase == .active && !showApprovalPanel {
         AttentionRequestBannerView(
@@ -861,8 +891,16 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         pendingObjectiveAttentionDestination = nil
       }
       syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+      syncArchiveSearchRuntime()
+    }
+    .onChange(of: archiveSearchSyncKey) { oldKey, newKey in
+      if !oldKey.hasObjectiveOverlay && newKey.hasObjectiveOverlay {
+        archiveSearchAssembler?.dismissOverlayForObjectiveOverlay()
+      }
+      syncArchiveSearchRuntime()
     }
     .onDisappear {
+      archiveSearchAssembler?.suspendHome()
       focusCoordinator.cancelPending(clearReturnTarget: true)
       homeObjectivesStore.stopFeed()
     }
@@ -984,33 +1022,53 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   @ViewBuilder
   private func objectiveOverlayLayer(_ route: ObjectiveOverlayRoute) -> some View {
-    let overlayTransition: AnyTransition = objectiveRouter.suppressTransition
-      ? .identity
-      : (reduceMotion ? .opacity : .move(edge: .trailing))
-    ObjectiveBrowserView(
-      attentionDestination: pendingObjectiveAttentionDestination,
-      session: session,
-      commodores: commodores,
-      avatarBook: avatarBook,
-      initialTarget: route.initialTarget,
-      isPrivacyCovered: scenePhase != .active || !isRosterVerified,
-      onReturnToOrigin: {
-        dismissObjectiveOverlay()
+    if let objectiveStore {
+      let overlayTransition: AnyTransition = objectiveRouter.suppressTransition
+        ? .identity
+        : (reduceMotion ? .opacity : .move(edge: .trailing))
+      ObjectiveBrowserView(
+        attentionDestination: pendingObjectiveAttentionDestination,
+        store: objectiveStore,
+        avatarBook: avatarBook,
+        initialTarget: route.initialTarget,
+        onArchiveStandalone: archiveSearchAssembler.map { assembler in
+          { objective in await assembler.archiveStandaloneObjective(objective) }
+        },
+        onArchiveRootRecord: archiveSearchAssembler.map { assembler in
+          { commodoreId, targetId, title in
+            await assembler.archiveRootRecord(commodoreId: commodoreId, targetId: targetId, title: title)
+          }
+        },
+        archivedFinishedSection: archiveSearchAssembler.map { assembler in
+          { commodoreId in
+            AnyView(
+              ArchiveSearchArchivedFinishedSlotView(
+                assembler: assembler,
+                commodoreId: commodoreId,
+                avatarBook: avatarBook,
+                objectiveStrings: .current
+              )
+            )
+          }
+        },
+        onReturnToOrigin: {
+          dismissObjectiveOverlay()
+        }
+      )
+      .id(route)
+      .accessibilityAddTraits(isSplit ? [] : .isModal)
+      .transition(overlayTransition)
+      .onChange(of: session.sessionKey) { _, _ in
+        objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
       }
-    )
-    .id(route)
-    .accessibilityAddTraits(isSplit ? [] : .isModal)
-    .transition(overlayTransition)
-    .onChange(of: session.sessionKey) { _, _ in
-      objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
-    }
-    .onChange(of: isRosterVerified) { _, verified in
-      if verified {
-        objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: true)
+      .onChange(of: isRosterVerified) { _, verified in
+        if verified {
+          objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: true)
+        }
       }
-    }
-    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-      objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+        objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
+      }
     }
   }
 
@@ -1085,6 +1143,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       )
     } more: {
       MobileHomeMoreView(
+        archiveSearch: archiveSearchAssembler,
         console: console,
         commodoreCount: commodores.count,
         isSplit: false,
@@ -1207,6 +1266,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       taskForceRoomView(visit: visit, roomVM: roomVM, isSplit: true)
     } else if effectiveSnapshot.activeTab == .more {
       MobileHomeMoreView(
+        archiveSearch: archiveSearchAssembler,
         console: console,
         commodoreCount: commodores.count,
         isSplit: true,
@@ -1291,9 +1351,16 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onSelectCommodore: { commodore in
           openCommodoreWithMotion(commodore)
         },
+        opensGlobalSearch: archiveSearchAssembler != nil && session.accessGrade == .full,
         onOpenSearch: {
           focusCoordinator.captureReturnTarget(fallbackReturnTarget, preserveExisting: true)
-          store.openSearch()
+          guard let archiveSearchAssembler else {
+            store.openSearch()
+            return
+          }
+          store.closeDrawer()
+          syncArchiveSearchRuntime()
+          archiveSearchAssembler.presentGlobalSearch(from: .home)
         },
         onOpenConsoleManager: {
           focusCoordinator.cancelPending(clearReturnTarget: true)
@@ -1460,6 +1527,77 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         }
       }
     )
+  }
+
+  private struct ArchiveSearchSyncKey: Equatable {
+    let consoleId: String
+    let accountKey: String
+    let sessionKey: String
+    let isSessionValid: Bool
+    let accessGrade: ConsoleAccessGrade
+    let connectionStatus: MobileHomeConnectionStatus
+    let isRosterVerified: Bool
+    let commodoreIds: [String]
+    let isSplit: Bool
+    let isActivePhase: Bool
+    let isOccluded: Bool
+    let hasObjectiveOverlay: Bool
+    let isAttentionBlocking: Bool
+    let assemblerIdentity: ObjectIdentifier?
+    let connectionIdentity: ObjectIdentifier
+  }
+
+  private var archiveSearchSyncKey: ArchiveSearchSyncKey {
+    ArchiveSearchSyncKey(
+      consoleId: session.activeConsoleId,
+      accountKey: session.accountKey,
+      sessionKey: session.sessionKey,
+      isSessionValid: session.isValid,
+      accessGrade: session.accessGrade,
+      connectionStatus: console.status,
+      isRosterVerified: isRosterVerified,
+      commodoreIds: commodores.map(\.commodoreId),
+      isSplit: isSplit,
+      isActivePhase: scenePhase == .active,
+      isOccluded: store.isDrawerOpen || store.isSearchPresented,
+      hasObjectiveOverlay: objectiveRouter.route != nil,
+      isAttentionBlocking: store.isApprovalPanelOpen || store.isAttentionListOpen,
+      assemblerIdentity: archiveSearchAssembler.map(ObjectIdentifier.init),
+      connectionIdentity: ObjectIdentifier(taskForce)
+    )
+  }
+
+  private func syncArchiveSearchRuntime() {
+    guard let archiveSearchAssembler else { return }
+    // Route through the actual Home handler, without retaining the assembler through this view.
+    var home = self
+    home.archiveSearchAssembler = nil
+    archiveSearchAssembler.bindTaskForce(ArchiveSearchTaskForcePort(
+      currentSnapshot: { [taskForce] in taskForce.snapshot },
+      snapshots: taskForce.$snapshot.eraseToAnyPublisher(),
+      openTaskForce: home.openTaskForce(_:from:)
+    ))
+    archiveSearchAssembler.updateHomeRuntime(
+      homeStore: store, commodores: commodores, isSplit: isSplit, openOwner: home.openCommodoreWithMotion
+    )
+    let isOccludedByOtherChrome = store.isDrawerOpen || store.isSearchPresented
+      || store.isApprovalPanelOpen || store.isAttentionListOpen
+    let validIds = isRosterVerified ? Set(commodores.map(\.commodoreId)) : []
+    let context = ArchiveSearchAccessContext(
+      scope: ArchiveSearchScopeKey(
+        consoleId: session.activeConsoleId,
+        accountKey: session.accountKey,
+        sessionGeneration: session.sessionKey
+      ),
+      isSessionValid: session.isValid,
+      hasFullAccess: session.accessGrade == .full,
+      isMonitoring: session.accessGrade == .monitoring,
+      isForegroundActive: scenePhase == .active && !isOccludedByOtherChrome,
+      isWindowFocused: scenePhase == .active,
+      isConnected: console.status == .connected,
+      validCommodoreIds: validIds
+    )
+    archiveSearchAssembler.updateAccessContext(context)
   }
 
   private func openCommodoreWithMotion(_ commodore: CommodoreSummary) {
@@ -1680,6 +1818,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   private func performBack() -> Bool {
     if store.isApprovalPanelOpen {
       dismissApprovalPanel()
+      return true
+    }
+    if let archiveSearchAssembler, archiveSearchAssembler.isOverlayPresented {
+      archiveSearchAssembler.dismissActiveVisit()
       return true
     }
     if objectiveRouter.route != nil {

@@ -156,6 +156,14 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return reason?.isEmpty == false ? .sessionEnded : .unauthorized
   }
 
+  func archiveRecords(endpoint: ConsoleEndpoint, call: ArchiveRecordsRequest,
+                      request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    let response = try await performRequest(endpoint: endpoint, method: call.method, path: call.path,
+      includeOrigin: true, body: call.body, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
   func agentRead(endpoint: ConsoleEndpoint, route: AgentReadRoute, request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let response = try await performRequest(endpoint: endpoint, method: "GET", path: route.path,
       includeOrigin: true, body: nil, request: request)

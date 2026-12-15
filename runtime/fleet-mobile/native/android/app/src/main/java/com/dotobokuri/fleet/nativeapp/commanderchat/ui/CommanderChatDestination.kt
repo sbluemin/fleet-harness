@@ -37,6 +37,7 @@ internal fun CommanderChatDestination(
   language: String,
   onBack: () -> Unit,
   initialFilter: CommanderTimelineFilter? = null,
+  onArchiveRecord: ((ObjectiveItem) -> Unit)? = null,
   inspector: @Composable (missionId: String?, close: () -> Unit) -> Unit,
 ) {
   if (!session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL) return
@@ -102,6 +103,7 @@ internal fun CommanderChatDestination(
         avatarLooks = avatarLooks,
         returnedMissionId = returned,
         onConsumedReturnedMission = { returned = null },
+        onArchiveRecord = onArchiveRecord?.let { archive -> { archive(objective) } },
       )
       if (inspecting) {
         inspector(selected, close)
