@@ -3,6 +3,33 @@ import SwiftUI
 struct CommodoreListView: View {
   @ObservedObject var viewModel: ConsoleSessionViewModel
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @StateObject private var objectiveRouter = ObjectiveOverlayRouter()
+
+  private var objectivePushAnimation: Animation {
+    reduceMotion
+      ? .linear(duration: MobileHomeMotionSpec.reducedFadeDuration)
+      : .timingCurve(0.22, 1, 0.36, 1, duration: MobileHomeMotionSpec.pushDuration)
+  }
+
+  private func openObjective(commodoreId: String, objectiveId: String, session: ConsoleSessionHandle) {
+    guard scenePhase == .active,
+          session.isValid,
+          session.accessGrade == .full,
+          viewModel.rosterValidation?.phase == .verified,
+          viewModel.session === session,
+          viewModel.session?.sessionKey == session.sessionKey,
+          viewModel.commodores.contains(where: { $0.commodoreId == commodoreId }) else { return }
+    withAnimation(objectivePushAnimation) {
+      objectiveRouter.openDirect(
+        commodoreId: commodoreId,
+        objectiveId: objectiveId,
+        session: session,
+        commodores: viewModel.commodores
+      )
+    }
+  }
 
   var body: some View {
     if let session = viewModel.session, session.isValid {
@@ -23,6 +50,9 @@ struct CommodoreListView: View {
         isLoading: viewModel.isRefreshing && viewModel.commodores.isEmpty,
         isRefreshing: viewModel.isRefreshing,
         errorMessage: viewModel.listError,
+        isRosterVerified: viewModel.rosterValidation?.phase == .verified,
+        avatarBook: viewModel.avatarBook,
+        objectiveRouter: objectiveRouter,
         openConsoleManager: viewModel.openConsoleManager,
         onRefresh: { await viewModel.refresh() },
         avatar: { commodore in
@@ -37,12 +67,22 @@ struct CommodoreListView: View {
             }
             CommodoreConversationView(
               consoleId: consoleId, commodoreId: commodoreId,
-              session: session, commodoreName: owner.displayName, tone: tone
+              session: session, commodoreName: owner.displayName, tone: tone,
+              onOpenObjective: { objectiveId in
+                openObjective(commodoreId: commodoreId, objectiveId: objectiveId, session: session)
+              }
             ).id(commodoreId)
           }
         }
       )
       .id(scope)
+      .onChange(of: viewModel.session?.sessionKey) { _, _ in
+        objectiveRouter.revalidate(
+          session: viewModel.session,
+          commodores: viewModel.commodores,
+          isRosterVerified: viewModel.rosterValidation?.phase == .verified
+        )
+      }
       .modifier(ConversationForeground(session: session, viewModel: viewModel,
                                        validation: viewModel.rosterValidation, rows: viewModel.commodores))
       .sheet(isPresented: $viewModel.isConsoleManagerPresented) {

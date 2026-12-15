@@ -390,6 +390,7 @@ internal class ConversationController(
         syncLatestAndBackfill(resetError = true)
       }
       is HubSignal.Event -> applyStreamEvent(signal.event)
+      is HubSignal.Objective -> Unit
     }
   }
 

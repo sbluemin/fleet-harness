@@ -24,7 +24,7 @@ extension ConsoleSessionHandle {
       case .opened: await emit(.opened)
       case .text(let bytes):
         if let event = try JSONDecoder().decode(CommodoreEnvelope.self, from: bytes).event {
-          await emit(.data(event))
+          await emit(event)
         }
       }
     }
@@ -34,18 +34,37 @@ extension ConsoleSessionHandle {
 private struct EventTicket: Decodable { let ticket: String }
 
 struct CommodoreEnvelope: Decodable {
-  let event: ConversationWireEvent?
-  private enum Key: String, CodingKey { case event, data, commodoreId }
+  let event: ConversationEvent?
+  private enum Key: String, CodingKey {
+    case event, data, commodoreId, op, objectiveId, objective, id, archived, recorded, removed
+  }
 
   init(from decoder: Decoder) throws {
     let root = try decoder.container(keyedBy: Key.self)
-    guard try root.decode(String.self, forKey: .event) == "commodore",
-          try root.nestedContainer(keyedBy: Key.self, forKey: .data).contains(.commodoreId) else {
-      // Heartbeats and taskforce events have no individual conversation target.
-      event = nil
-      return
+    switch try root.decode(String.self, forKey: .event) {
+    case "commodore":
+      // Taskforce events have no individual conversation target.
+      let data = try root.nestedContainer(keyedBy: Key.self, forKey: .data)
+      event = data.contains(.commodoreId) ? .data(try root.decode(ConversationWireEvent.self, forKey: .data)) : nil
+    case "objectives:objective":
+      let data = try root.nestedContainer(keyedBy: Key.self, forKey: .data)
+      let owner = try data.decode(String.self, forKey: .commodoreId)
+      let id = try data.decode(String.self, forKey: .objectiveId)
+      guard !owner.isEmpty, !id.isEmpty else { event = nil; return }
+      // Never publish board content through chat. Hide an unavailable target
+      // immediately; only a fresh owner-scoped snapshot can show it again.
+      var visible = false
+      if try data.decode(String.self, forKey: .op) == "upsert",
+         let row = try? data.nestedContainer(keyedBy: Key.self, forKey: .objective),
+         try row.decode(String.self, forKey: .id) == id,
+         try row.decode(String.self, forKey: .commodoreId) == owner,
+         try row.decodeIfPresent(Bool.self, forKey: .archived) != true,
+         try row.decodeIfPresent(Bool.self, forKey: .recorded) != false {
+        visible = try !row.contains(.removed) || row.decodeNil(forKey: .removed)
+      }
+      event = .objective(commodoreId: owner, objectiveId: id, hidden: !visible)
+    default: event = nil
     }
-    event = try root.decode(ConversationWireEvent.self, forKey: .data)
   }
 }
 
@@ -138,6 +157,7 @@ final class CommodoreEventHub {
   private var reconnectDelay: Task<Void, Error>?
   private var attempt: UUID?
   private var ready = false
+  var isReady: Bool { ready && allowed }
   // Only sequence watermarks, never a transcript or a live delta.
   private var cleared: [String: Int] = [:]
   private var changed: [String: Int] = [:]
@@ -246,6 +266,9 @@ final class CommodoreEventHub {
       ready = true
       session?.reportRosterEvent(.ready)
       for sub in subscribers.values { sub.receive(.opened) }
+    case .objective(let owner, _, _):
+      guard ready else { return }
+      for sub in subscribers.values where sub.id == owner { sub.receive(event) }
     case .data(let wire):
       guard ready, !wire.commodoreId.isEmpty else { return }
       report(wire)

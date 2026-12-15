@@ -27,6 +27,7 @@ internal sealed interface HubSignal {
   data object Ready : HubSignal
   data object Gap : HubSignal
   data class Event(val event: CommodoreStreamEvent) : HubSignal
+  data class Objective(val objectiveId: String, val hidden: Boolean) : HubSignal
 }
 
 /**
@@ -106,6 +107,9 @@ internal class CommodoreEventHub(
                   backoff = initialReconnectDelayMs
                   reportRoster(HomeRosterEvent.READY, null)
                   notifySubscribers(HubSignal.Ready)
+                }
+                is ConversationEvent.Objective -> if (ready) {
+                  notifySubscribers(HubSignal.Objective(frame.objectiveId, frame.hidden), frame.commodoreId)
                 }
                 is ConversationEvent.Data -> if (ready) {
                   val event = withContext(ioDispatcher) { ConversationJsonParser.parseStreamEvent(frame.json) }

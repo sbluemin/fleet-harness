@@ -15,9 +15,20 @@ struct MobileHomeFeedView<Avatar: View>: View {
   let openConsoleManager: () -> Void
   let onSelectCommodore: (CommodoreSummary) -> Void
   let onRefresh: @MainActor () async -> Void
+  var canBrowseObjectives: Bool = false
+  var activeObjectives: [MobileHomeActiveObjective] = []
+  var onOpenObjectives: (() -> Void)? = nil
+  var onOpenObjective: ((MobileHomeActiveObjective) -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  private var maxChipsPerCommodore: Int { 3 }
+  private var maxSummaryItems: Int { 3 }
+
+  private var activeObjectivesByCommodore: [String: [MobileHomeActiveObjective]] {
+    Dictionary(grouping: activeObjectives, by: \.commodoreId)
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -31,7 +42,13 @@ struct MobileHomeFeedView<Avatar: View>: View {
           if let selectedCommodore {
             restoredSummaryCard(for: selectedCommodore)
               .padding(.horizontal, 16)
-              .padding(.bottom, 26)
+              .padding(.bottom, 22)
+          }
+
+          if canBrowseObjectives, !activeObjectives.isEmpty {
+            activeObjectivesSummaryCard
+              .padding(.horizontal, 16)
+              .padding(.bottom, 20)
           }
 
           if let errorMessage, !errorMessage.isEmpty {
@@ -73,10 +90,37 @@ struct MobileHomeFeedView<Avatar: View>: View {
 
       Spacer(minLength: 4)
 
-      // Balances the floating header without exposing non-existent actions.
-      Color.clear
-        .frame(width: 44, height: 44)
-        .accessibilityHidden(true)
+      if canBrowseObjectives, let onOpenObjectives {
+        let objStrings = ObjectiveStrings.current
+        Button(action: onOpenObjectives) {
+          HStack(spacing: 5) {
+            Image(systemName: "square.stack")
+              .font(.system(size: 13, weight: .semibold))
+              .accessibilityHidden(true)
+            Text(objStrings.isKorean ? "플로우" : "Flow")
+              .font(.caption.weight(.semibold))
+              .lineLimit(1)
+          }
+          .foregroundStyle(.primary)
+          .padding(.horizontal, 12)
+          .frame(height: 44)
+          .background(MobileHomePalette.elevatedSurface, in: Capsule())
+          .overlay(
+            Capsule()
+              .strokeBorder(MobileHomePalette.strongHairline, lineWidth: 1)
+          )
+          .shadow(color: MobileHomePalette.floatingShadow, radius: 10, x: 0, y: 2)
+        }
+        .buttonStyle(MobileHomePressScaleStyle())
+        .accessibilityLabel(objStrings.isKorean ? "전체 목표" : "All objectives")
+        .accessibilityIdentifier("mobileHomeFlowButton")
+        .accessibilityFocused(accessibilityFocus, equals: .flowButton)
+      } else {
+        // Balances the floating header without exposing non-existent actions.
+        Color.clear
+          .frame(width: 44, height: 44)
+          .accessibilityHidden(true)
+      }
     }
     .padding(.horizontal, 16)
     .padding(.top, 8)
@@ -244,18 +288,27 @@ struct MobileHomeFeedView<Avatar: View>: View {
       .padding(.horizontal, 28)
       .padding(.vertical, 48)
     } else {
+      let chipsByOwner = activeObjectivesByCommodore
       LazyVStack(spacing: 2) {
         ForEach(commodores) { commodore in
-          MobileHomeCommodoreRow(
-            commodore: commodore,
-            isSelected: selectedCommodore?.commodoreId == commodore.commodoreId,
-            style: .fullBleed,
-            avatar: avatar
-          ) {
-            onSelectCommodore(commodore)
+          VStack(alignment: .leading, spacing: 6) {
+            MobileHomeCommodoreRow(
+              commodore: commodore,
+              isSelected: selectedCommodore?.commodoreId == commodore.commodoreId,
+              style: .fullBleed,
+              avatar: avatar
+            ) {
+              onSelectCommodore(commodore)
+            }
+            .accessibilityFocused(accessibilityFocus, equals: .commodoreRow(commodore.commodoreId))
+
+            if canBrowseObjectives,
+               let ownerChips = chipsByOwner[commodore.commodoreId],
+               !ownerChips.isEmpty {
+              commodoreObjectiveChips(Array(ownerChips.prefix(maxChipsPerCommodore)))
+            }
           }
           .id(commodore.commodoreId)
-          .accessibilityFocused(accessibilityFocus, equals: .commodoreRow(commodore.commodoreId))
         }
       }
       .scrollTargetLayout()
@@ -288,6 +341,127 @@ struct MobileHomeFeedView<Avatar: View>: View {
         .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
     )
     .accessibilityIdentifier("mobileHomeErrorBanner")
+  }
+
+  private var activeObjectivesSummaryCard: some View {
+    let objStrings = ObjectiveStrings.current
+    let previewItems = Array(activeObjectives.prefix(maxSummaryItems))
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 6) {
+        Text(objStrings.isKorean ? "진행 중인 목표" : "Active objectives")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(.secondary)
+          .accessibilityAddTraits(.isHeader)
+        Text("\(activeObjectives.count)")
+          .font(.caption2.weight(.semibold).monospacedDigit())
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 2)
+          .background(MobileHomePalette.subtleFill, in: Capsule())
+        Spacer(minLength: 4)
+        if let onOpenObjectives {
+          Button(objStrings.isKorean ? "플로우" : "Flow", action: onOpenObjectives)
+            .font(.caption.weight(.semibold))
+            .accessibilityLabel(objStrings.isKorean ? "전체 목표" : "All objectives")
+            .accessibilityIdentifier("mobileHomeSummaryAllObjectivesButton")
+        }
+      }
+
+      VStack(spacing: 6) {
+        ForEach(previewItems) { item in
+          Button {
+            onOpenObjective?(item)
+          } label: {
+            HStack(spacing: 8) {
+              Circle()
+                .fill(item.tone.dotColor)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+              Text(item.title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+              Spacer(minLength: 4)
+              if let progress = item.progress {
+                Text(progress)
+                  .font(.caption2.monospacedDigit())
+                  .foregroundStyle(.secondary)
+              }
+              Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(MobileHomePalette.hairline, lineWidth: 0.75)
+            )
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityElement(children: .combine)
+          .accessibilityLabel("\(item.title), \(item.commodoreName), \(localizedToneStatus(item.tone, isKorean: objStrings.isKorean))")
+          .accessibilityIdentifier("mobileHomeSummaryObjective_\(item.id)")
+        }
+      }
+    }
+    .padding(12)
+    .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+  }
+
+  private func commodoreObjectiveChips(_ chips: [MobileHomeActiveObjective]) -> some View {
+    let isKorean = ObjectiveStrings.current.isKorean
+    return VStack(spacing: 6) {
+      ForEach(chips) { chip in
+        Button {
+          onOpenObjective?(chip)
+        } label: {
+          HStack(spacing: 8) {
+            Circle()
+              .fill(chip.tone.dotColor)
+              .frame(width: 6, height: 6)
+              .accessibilityHidden(true)
+            Text(chip.title)
+              .font(.caption.weight(.medium))
+              .foregroundStyle(.primary)
+              .lineLimit(1)
+            Spacer(minLength: 4)
+            if let progress = chip.progress {
+              Text(progress)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+            Image(systemName: "chevron.right")
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(.tertiary)
+              .accessibilityHidden(true)
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 7)
+          .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(chip.title), \(localizedToneStatus(chip.tone, isKorean: isKorean))")
+        .accessibilityIdentifier("mobileHomeObjectiveChip_\(chip.commodoreId)_\(chip.id)")
+      }
+    }
+    .padding(.leading, 72)
+    .padding(.trailing, 16)
+    .padding(.bottom, 6)
+  }
+
+  private func localizedToneStatus(_ tone: MobileHomeObjectiveTone, isKorean: Bool) -> String {
+    if isKorean { return tone.koreanAccessibilityStatus }
+    switch tone {
+    case .awaiting: return "Awaiting review"
+    case .running: return "In progress"
+    case .idle: return "Idle"
+    }
   }
 }
 
@@ -434,42 +608,17 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
   let console: MobileHomeConsoleInfo
   let commodores: [CommodoreSummary]
   let session: ConsoleSessionHandle
+  @ObservedObject var objectivesStore: MobileHomeObjectivesStore
   let rosterError: String?
   let isRefreshing: Bool
   let accessibilityFocus: AccessibilityFocusState<MobileHomeAccessibilityTarget?>.Binding
   let openDrawer: () -> Void
   let onSelectCommodore: (CommodoreSummary) -> Void
   let onRefresh: @MainActor () async -> Void
+  let onRetryObjectives: () -> Void
+  var onOpenObjectives: (() -> Void)? = nil
+  var onOpenObjective: ((MobileHomeActiveObjective) -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
-
-  @StateObject private var objectivesStore = MobileHomeObjectivesStore()
-  @State private var retryNonce: UInt64 = 0
-
-  private struct ObjectivesLoadKey: Equatable {
-    let activeConsoleId: String
-    let accountKey: String
-    let sessionKey: String
-    let accessGrade: ConsoleAccessGrade
-    let commodores: [CommodoreSummary]
-    let rosterRefreshing: Bool
-    let lastUpdated: Date?
-    let rosterError: String?
-    let retryNonce: UInt64
-  }
-
-  private var objectivesLoadKey: ObjectivesLoadKey {
-    ObjectivesLoadKey(
-      activeConsoleId: session.activeConsoleId,
-      accountKey: session.accountKey,
-      sessionKey: session.sessionKey,
-      accessGrade: session.accessGrade,
-      commodores: commodores,
-      rosterRefreshing: isRefreshing,
-      lastUpdated: console.lastUpdatedAt,
-      rosterError: rosterError,
-      retryNonce: retryNonce
-    )
-  }
 
   private var attentionCommodores: [CommodoreSummary] {
     commodores.filter { item in
@@ -540,14 +689,6 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
       }
     }
     .background(MobileHomePalette.canvas)
-    .task(id: objectivesLoadKey) {
-      await objectivesStore.reloadAndWait(
-        session: session,
-        commodores: commodores,
-        rosterError: rosterError,
-        isRosterRefreshing: isRefreshing
-      )
-    }
   }
 
   private var activeObjectivesSection: some View {
@@ -573,6 +714,14 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
         }
 
         Spacer(minLength: 8)
+
+        if session.accessGrade == .full, let onOpenObjectives {
+          let isKorean = ObjectiveStrings.current.isKorean
+          Button(isKorean ? "플로우" : "Flow", action: onOpenObjectives)
+            .font(.caption.weight(.semibold))
+            .accessibilityLabel(isKorean ? "전체 목표" : "All objectives")
+            .accessibilityIdentifier("mobileHomeSplitAllObjectivesButton")
+        }
       }
 
       Divider()
@@ -606,7 +755,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
             if rosterError != nil {
               Task { await onRefresh() }
             } else {
-              retryNonce &+= 1
+              onRetryObjectives()
             }
           }
           .font(.subheadline.weight(.semibold))
@@ -623,7 +772,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
               .foregroundStyle(.secondary)
             Spacer(minLength: 4)
             Button("다시 시도") {
-              retryNonce &+= 1
+              onRetryObjectives()
             }
             .font(.caption.weight(.semibold))
             .accessibilityIdentifier("mobileHomeSplitObjectivesRetryButton")
@@ -651,41 +800,52 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
   }
 
   private func activeObjectiveRow(_ item: MobileHomeActiveObjective) -> some View {
-    HStack(alignment: .center, spacing: 12) {
-      Circle()
-        .fill(item.tone.dotColor)
-        .frame(width: 8, height: 8)
-        .accessibilityHidden(true)
+    Button {
+      onOpenObjective?(item)
+    } label: {
+      HStack(alignment: .center, spacing: 12) {
+        Circle()
+          .fill(item.tone.dotColor)
+          .frame(width: 8, height: 8)
+          .accessibilityHidden(true)
 
-      VStack(alignment: .leading, spacing: 2) {
-        Text(item.title)
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(.primary)
-          .lineLimit(2)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(item.title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
+            .lineLimit(2)
 
-        Text(item.commodoreName)
-          .font(.footnote)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
+          Text(item.commodoreName)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        if let progress = item.progress {
+          Text(progress)
+            .font(.caption.monospacedDigit().weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(MobileHomePalette.subtleFill, in: Capsule())
+        }
+
+        Image(systemName: "chevron.right")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.tertiary)
+          .accessibilityHidden(true)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-
-      if let progress = item.progress {
-        Text(progress)
-          .font(.caption.monospacedDigit().weight(.medium))
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 3)
-          .background(MobileHomePalette.subtleFill, in: Capsule())
-      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 10)
+      .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .strokeBorder(MobileHomePalette.hairline, lineWidth: 0.75)
+      )
+      .contentShape(Rectangle())
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 10)
-    .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .strokeBorder(MobileHomePalette.hairline, lineWidth: 0.75)
-    )
+    .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
     .accessibilityLabel(objectiveAccessibilityLabel(item))
     .accessibilityIdentifier("mobileHomeSplitObjectiveRow_\(item.id)")

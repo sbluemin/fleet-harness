@@ -79,6 +79,7 @@ struct MobileHomeConsoleInfo: Equatable, Sendable {
 
 enum MobileHomeAccessibilityTarget: Hashable, Sendable {
   case menuButton
+  case flowButton
   case searchButton
   case moreSearch
   case tab(MobileHomeTab)

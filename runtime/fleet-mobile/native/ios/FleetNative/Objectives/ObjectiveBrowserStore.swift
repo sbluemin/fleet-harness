@@ -1,0 +1,959 @@
+import Foundation
+
+// MARK: - Load & Security Errors
+
+enum ObjectiveLoadError: Error, Equatable, Sendable {
+  case client(ConsoleClientError)
+  case httpStatus(Int)
+  case invalidResponse
+  case unauthorized
+  case forbidden
+  case commodoreMismatch
+}
+
+enum ObjectiveBlockReason: Equatable, Sendable {
+  case unauthorized
+  case forbidden
+  case sessionReplaced
+  case commodoreRemoved
+  case commodoreMismatch
+  case objectiveRemoved
+}
+
+enum ObjectiveRefreshReason: Equatable, Sendable {
+  case initial
+  case manual
+  case feed
+  case opened
+  case resume
+  case retry
+}
+
+// MARK: - Per-Session State Fetcher & Feed Adapter
+
+/// Session-bound lookup for `POST /api/v1/objectives/state`.
+/// Production uses `ConsoleSessionHandle.post(.objectivesState, body:)` with `.full` access gate.
+typealias ObjectiveStateFetcher = @Sendable (
+  _ commodoreId: String,
+  _ language: String
+) async throws -> ObjectiveBoardResponse
+
+/// Event feed bridge wrapping `session.conversationEvents`.
+/// Allows production to bind directly to `CommodoreEventHub` without opening any extra socket.
+@MainActor
+struct ObjectiveEventFeed {
+  let isReady: @MainActor () -> Bool
+  let subscribe: @MainActor (_ commodoreId: String, _ receive: @escaping @MainActor @Sendable (ConversationEvent) -> Void) -> () -> Void
+
+  static func live(session: ConsoleSessionHandle) -> ObjectiveEventFeed {
+    ObjectiveEventFeed(
+      isReady: { session.conversationEvents.isReady },
+      subscribe: { commodoreId, receive in
+        session.conversationEvents.subscribe(commodoreId, receive: receive)
+      }
+    )
+  }
+}
+
+enum ObjectiveStateTransport {
+  /// Default session-scoped fetcher using `ConsoleSessionHandle.post(.objectivesState, body:)`.
+  static func makeFetcher(session: ConsoleSessionHandle) -> ObjectiveStateFetcher {
+    { commodoreId, language in
+      try Task.checkCancellation()
+      let isValid = await MainActor.run { session.isValid }
+      guard isValid else { throw CancellationError() }
+      let accessGrade = await MainActor.run { session.accessGrade }
+      guard accessGrade == .full else { throw ObjectiveLoadError.forbidden }
+
+      let requestBody = try ObjectiveStateRequest(commodoreId: commodoreId, language: language).encodeBody()
+      let response: ConsoleJSONResponse
+      do {
+        response = try await session.post(.objectivesState, body: requestBody)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch let clientError as ConsoleClientError {
+        throw mapClientError(clientError)
+      } catch {
+        throw ObjectiveLoadError.client(.unreachable)
+      }
+
+      try Task.checkCancellation()
+      return try decode(response)
+    }
+  }
+
+  static func decode(_ response: ConsoleJSONResponse) throws -> ObjectiveBoardResponse {
+    switch response.status {
+    case 200...299:
+      do {
+        return try JSONDecoder().decode(ObjectiveBoardResponse.self, from: response.body)
+      } catch {
+        throw ObjectiveLoadError.invalidResponse
+      }
+    case 401:
+      throw ObjectiveLoadError.unauthorized
+    case 403:
+      throw ObjectiveLoadError.forbidden
+    case 429:
+      throw ObjectiveLoadError.client(.rateLimited(retryAfterSeconds: nil))
+    case 503:
+      throw ObjectiveLoadError.client(.serverBusy(retryAfterSeconds: nil))
+    default:
+      throw ObjectiveLoadError.httpStatus(response.status)
+    }
+  }
+
+  static func mapClientError(_ error: ConsoleClientError) -> ObjectiveLoadError {
+    switch error {
+    case .unauthorized, .sessionEnded:
+      return .unauthorized
+    case .monitoringAccessDenied:
+      return .forbidden
+    default:
+      return .client(error)
+    }
+  }
+}
+
+// MARK: - Objective Browser Store
+
+/// Manages read-only objective browsing across all commodores (Flow board) or one direct objective target
+/// within a single authenticated session.
+/// Enforces immediate fail-closed clearing on 401/403, session replacement, commodore removal,
+/// cross-commodore mismatches, feed gaps, and deleted detail objectives.
+@MainActor
+final class ObjectiveBrowserStore: ObservableObject {
+  enum Phase: Equatable {
+    case idle
+    case loading
+    case reconnecting
+    case loaded
+    case failed(String)
+    case blocked(ObjectiveBlockReason)
+  }
+
+  @Published private(set) var phase: Phase = .idle
+  @Published private(set) var objectivesByCommodore: [String: [ObjectiveItem]] = [:]
+  @Published private(set) var failedCommodoreIds: Set<String> = []
+  @Published private(set) var partialError: String?
+  @Published private(set) var activeTab: ObjectiveFlowColumn = .fresh
+  @Published private(set) var selectedCommodoreFilterId: String? = nil
+  @Published private(set) var selectedTarget: ObjectiveTargetKey?
+  @Published private(set) var detailUnavailableReason: ObjectiveBlockReason?
+  @Published private(set) var scrollAnchorKey: ObjectiveTargetKey?
+  @Published private(set) var focusReturnKey: ObjectiveTargetKey?
+  @Published private(set) var isRefreshing = false
+  @Published private(set) var inlineError: String?
+  @Published private(set) var lastUpdatedAt: Date?
+
+  let initialTarget: ObjectiveTargetKey?
+  let strings: ObjectiveStrings
+
+  private(set) var scope: ObjectiveSessionScope?
+  private var fetcher: ObjectiveStateFetcher?
+  private var eventFeed: ObjectiveEventFeed?
+  private var boundSession: ConsoleSessionHandle?
+  private var feedSubscriptions: [String: () -> Void] = [:]
+  private var unsubscribeInvalidation: (@Sendable () -> Void)?
+
+  private var sessionGeneration = UUID()
+  private var boardFetchGeneration = UUID()
+  private var ownerFetchGenerations: [String: UUID] = [:]
+  private var removedCommodoreIds: Set<String> = []
+  private var isFeedConnected = false
+  private var boardFetchTask: Task<Void, Never>?
+  private var ownerFetchTasks: [String: Task<Void, Never>] = [:]
+  private var ownerCoalesceTasks: [String: Task<Void, Never>] = [:]
+  private let maxConcurrency: Int
+  private let coalesceDelayNanoseconds: UInt64
+  private let onAuthBlocked: (@MainActor (ObjectiveBlockReason) -> Void)?
+
+  init(
+    initialTarget: ObjectiveTargetKey? = nil,
+    initialCommodoreFilterId: String? = nil,
+    strings: ObjectiveStrings = .current,
+    maxConcurrency: Int = 3,
+    coalesceDelayNanoseconds: UInt64 = 120_000_000,
+    onAuthBlocked: (@MainActor (ObjectiveBlockReason) -> Void)? = nil
+  ) {
+    self.initialTarget = initialTarget
+    self.selectedTarget = initialTarget
+    self.selectedCommodoreFilterId = initialTarget == nil ? initialCommodoreFilterId : nil
+    self.strings = strings
+    self.maxConcurrency = max(1, maxConcurrency)
+    self.coalesceDelayNanoseconds = coalesceDelayNanoseconds
+    self.onAuthBlocked = onAuthBlocked
+  }
+
+  deinit {
+    boardFetchTask?.cancel()
+    ownerFetchTasks.values.forEach { $0.cancel() }
+    ownerCoalesceTasks.values.forEach { $0.cancel() }
+    unsubscribeInvalidation?()
+  }
+
+  // MARK: - Derived Board Projections
+
+  var isDirectDetailMode: Bool { initialTarget != nil }
+
+  var isContentHidden: Bool {
+    switch phase {
+    case .reconnecting, .blocked:
+      return true
+    case .idle, .loading, .loaded, .failed:
+      return false
+    }
+  }
+
+  var rosterCommodores: [CommodoreSummary] {
+    (scope?.commodores ?? []).filter { !removedCommodoreIds.contains($0.commodoreId) }
+  }
+
+  /// All active-listed objectives across the current roster (or direct target owner), sorted in Flow order.
+  var allObjectives: [ObjectiveItem] {
+    guard !isContentHidden, let scope else { return [] }
+    let allowedIds = Set(targetCommodoreIds(for: scope))
+    var combined: [ObjectiveItem] = []
+    for cid in targetCommodoreIds(for: scope) where allowedIds.contains(cid) {
+      if let rows = objectivesByCommodore[cid] {
+        combined.append(contentsOf: rows)
+      }
+    }
+    return combined
+  }
+
+  /// Objectives after applying the current commodore filter (all commodores when `selectedCommodoreFilterId == nil`).
+  var filteredObjectives: [ObjectiveItem] {
+    let base = allObjectives
+    guard let filterId = selectedCommodoreFilterId else { return base }
+    return base.filter { $0.commodoreId == filterId }
+  }
+
+  func objectives(in column: ObjectiveFlowColumn) -> [ObjectiveItem] {
+    filteredObjectives
+      .filter { $0.flowColumn == column }
+      .sorted(by: ObjectiveItem.flowSortOrder)
+  }
+
+  func count(in column: ObjectiveFlowColumn) -> Int {
+    filteredObjectives.reduce(0) { $0 + ($1.flowColumn == column ? 1 : 0) }
+  }
+
+  /// Detail ALWAYS resolves live from the current board by `(commodoreId, objectiveId)` pair.
+  func objective(for target: ObjectiveTargetKey) -> ObjectiveItem? {
+    guard !isContentHidden, let scope else { return nil }
+    let allowed = Set(targetCommodoreIds(for: scope))
+    guard allowed.contains(target.commodoreId) else { return nil }
+    return objectivesByCommodore[target.commodoreId]?.first {
+      $0.id == target.objectiveId && $0.commodoreId == target.commodoreId && $0.isActiveListed
+    }
+  }
+
+  var selectedObjective: ObjectiveItem? {
+    guard let selectedTarget else { return nil }
+    return objective(for: selectedTarget)
+  }
+
+  // MARK: - Binding & Teardown
+
+  /// Binds directly to a live `ConsoleSessionHandle`, roster commodores, and the shared `conversationEvents` hub.
+  func bind(
+    session: ConsoleSessionHandle?,
+    commodores: [CommodoreSummary]
+  ) {
+    guard let session, session.isValid else {
+      invalidateSession()
+      return
+    }
+    let nextScope = ObjectiveSessionScope(
+      activeConsoleId: session.activeConsoleId,
+      accountKey: session.accountKey,
+      sessionKey: session.sessionKey,
+      accessGrade: session.accessGrade,
+      commodores: commodores
+    )
+    let isSameHandle = (boundSession === session)
+    if let current = scope, current.isSameSessionBoundary(as: nextScope), isSameHandle {
+      updateRosterWithinSameSession(nextScope)
+      return
+    }
+    boundSession = session
+    rebind(
+      scope: nextScope,
+      fetcher: ObjectiveStateTransport.makeFetcher(session: session),
+      eventFeed: .live(session: session),
+      registerInvalidation: { handler in
+        session.onInvalidate(handler)
+      }
+    )
+  }
+
+  /// Binds with injected fetcher and event feed (used by both production and tests).
+  func rebind(
+    scope nextScope: ObjectiveSessionScope?,
+    fetcher nextFetcher: ObjectiveStateFetcher?,
+    eventFeed nextFeed: ObjectiveEventFeed? = nil,
+    registerInvalidation: ((@escaping @Sendable () -> Void) -> @Sendable () -> Void)? = nil
+  ) {
+    let hadPrevious = (scope != nil)
+    if let current = scope, let nextScope, current.isSameSessionBoundary(as: nextScope) {
+      if let nextFetcher { fetcher = nextFetcher }
+      updateRosterWithinSameSession(nextScope)
+      return
+    }
+
+    // Synchronous fail-closed reset on any session/console/account change.
+    tearDownSubscriptionsAndTasks()
+    sessionGeneration = UUID()
+    boardFetchGeneration = UUID()
+    ownerFetchGenerations.removeAll()
+    removedCommodoreIds.removeAll()
+    isFeedConnected = false
+    objectivesByCommodore = [:]
+    failedCommodoreIds = []
+    partialError = nil
+    inlineError = nil
+    lastUpdatedAt = nil
+    isRefreshing = false
+    scrollAnchorKey = nil
+    focusReturnKey = nil
+    detailUnavailableReason = nil
+    selectedTarget = initialTarget
+    if initialTarget != nil {
+      selectedCommodoreFilterId = nil
+    } else if let filter = selectedCommodoreFilterId,
+              let nextScope,
+              !nextScope.commodores.contains(where: { $0.commodoreId == filter }) {
+      selectedCommodoreFilterId = nil
+    }
+
+    guard let nextScope, let nextFetcher else {
+      scope = nil
+      fetcher = nil
+      eventFeed = nil
+      boundSession = nil
+      phase = hadPrevious ? .blocked(.sessionReplaced) : .idle
+      return
+    }
+
+    scope = nextScope
+    fetcher = nextFetcher
+    eventFeed = nextFeed
+
+    guard nextScope.accessGrade == .full else {
+      blockImmediately(.forbidden)
+      return
+    }
+
+    if let target = initialTarget, !nextScope.commodores.contains(where: { $0.commodoreId == target.commodoreId }) {
+      blockImmediately(.commodoreRemoved)
+      return
+    }
+
+    let boundGeneration = sessionGeneration
+    if let registerInvalidation {
+      unsubscribeInvalidation = registerInvalidation { [weak self] in
+        Task { @MainActor [weak self] in
+          guard let self, self.sessionGeneration == boundGeneration else { return }
+          self.invalidateSession()
+        }
+      }
+    }
+
+    syncFeedSubscriptions(for: nextScope, sessionGeneration: boundGeneration)
+
+    if let nextFeed {
+      // Initial subscription checks `isReady` because `.opened` is not re-delivered automatically.
+      if nextFeed.isReady() {
+        isFeedConnected = true
+        startFullFetch(reason: .initial)
+      } else {
+        isFeedConnected = false
+        phase = .reconnecting
+      }
+    } else {
+      isFeedConnected = true
+      startFullFetch(reason: .initial)
+    }
+  }
+
+  /// Called when the screen exits. Unsubscribes all feed listeners and cancels in-flight work.
+  func teardown() {
+    tearDownSubscriptionsAndTasks()
+    sessionGeneration = UUID()
+    boardFetchGeneration = UUID()
+    ownerFetchGenerations.removeAll()
+    isRefreshing = false
+  }
+
+  /// Immediate fail-closed block when the underlying session is invalidated or replaced.
+  func invalidateSession() {
+    boundSession = nil
+    blockImmediately(.sessionReplaced)
+  }
+
+  // MARK: - Filter, Tab, Selection & Return Preservation
+
+  func selectTab(_ column: ObjectiveFlowColumn) {
+    activeTab = column
+  }
+
+  func selectCommodoreFilter(_ commodoreId: String?) {
+    if let commodoreId, let scope, !scope.commodores.contains(where: { $0.commodoreId == commodoreId }) {
+      selectedCommodoreFilterId = nil
+      return
+    }
+    selectedCommodoreFilterId = commodoreId
+  }
+
+  func openObjective(_ target: ObjectiveTargetKey) {
+    if case .blocked = phase { return }
+    scrollAnchorKey = target
+    focusReturnKey = target
+    if objective(for: target) != nil {
+      selectedTarget = target
+      detailUnavailableReason = nil
+    } else {
+      selectedTarget = target
+      detailUnavailableReason = .objectiveRemoved
+    }
+  }
+
+  func returnToList() {
+    guard !isDirectDetailMode else { return }
+    // Preserve `activeTab`, `selectedCommodoreFilterId`, `scrollAnchorKey`, and `focusReturnKey`.
+    selectedTarget = nil
+    detailUnavailableReason = nil
+  }
+
+  func consumeFocusReturnKey() -> ObjectiveTargetKey? {
+    let key = focusReturnKey
+    focusReturnKey = nil
+    return key
+  }
+
+  // MARK: - Lifecycle Actions
+
+  func refresh(reason: ObjectiveRefreshReason = .manual) {
+    guard scope != nil, fetcher != nil else { return }
+    if case .blocked = phase { return }
+    startFullFetch(reason: reason)
+  }
+
+  func retry() {
+    guard scope != nil, fetcher != nil else { return }
+    if case .blocked = phase { return }
+    if !failedCommodoreIds.isEmpty && phase == .loaded {
+      retryFailedCommodores()
+    } else {
+      startFullFetch(reason: .retry)
+    }
+  }
+
+  /// Called when privacy cover or app switcher temporarily hides the screen.
+  /// Clears cached board data and hides content until re-verified recovery fetch completes,
+  /// while preserving tab, filter, scroll anchor, focus return target, and selected detail target.
+  func handlePrivacyCover() {
+    guard scope != nil else { return }
+    if case .blocked = phase { return }
+    enterGapState()
+  }
+
+  /// Re-fetch when returning from background or after privacy cover clears.
+  func handleResume() {
+    guard scope != nil, fetcher != nil else { return }
+    if case .blocked = phase { return }
+    if let boundSession, !boundSession.isValid {
+      invalidateSession()
+      return
+    }
+    if let eventFeed, !eventFeed.isReady() {
+      enterGapState()
+      return
+    }
+    startFullFetch(reason: .resume)
+  }
+
+  // MARK: - Real-time Feed Handling
+
+  func handleFeedEvent(_ event: ConversationEvent) {
+    guard let scope else { return }
+    if case .blocked = phase { return }
+
+    switch event {
+    case .gap:
+      // Deduplicate `.gap` broadcast across multiple commodore subscriptions.
+      guard isFeedConnected || phase != .reconnecting else { return }
+      isFeedConnected = false
+      enterGapState()
+
+    case .opened:
+      // Deduplicate `.opened` broadcast across multiple commodore subscriptions.
+      guard !isFeedConnected else { return }
+      isFeedConnected = true
+      startFullFetch(reason: .opened)
+
+    case .data(let wire):
+      guard wire.op == "removed" || wire.op == "removing" else { return }
+      handleCommodoreRemoved(wire.commodoreId)
+
+    case .objective(let commodoreId, let objectiveId, let hidden):
+      let allowed = Set(targetCommodoreIds(for: scope))
+      guard allowed.contains(commodoreId) else { return }
+      if hidden {
+        // Immediately remove hidden row/detail and invalidate prior in-flight requests for this owner only.
+        cancelInFlight(for: commodoreId)
+        objectivesByCommodore[commodoreId]?.removeAll { $0.id == objectiveId }
+        if selectedTarget == ObjectiveTargetKey(commodoreId: commodoreId, objectiveId: objectiveId) {
+          detailUnavailableReason = .objectiveRemoved
+        }
+      }
+      scheduleCoalescedOwnerRefresh(commodoreId: commodoreId)
+    }
+  }
+
+  // MARK: - Internal Roster & Feed Sync
+
+  private func targetCommodoreIds(for scope: ObjectiveSessionScope) -> [String] {
+    if let direct = initialTarget {
+      return removedCommodoreIds.contains(direct.commodoreId) ? [] : [direct.commodoreId]
+    }
+    var seen = Set<String>()
+    return scope.commodores.compactMap { owner in
+      guard !removedCommodoreIds.contains(owner.commodoreId) else { return nil }
+      return seen.insert(owner.commodoreId).inserted ? owner.commodoreId : nil
+    }
+  }
+
+  private func updateRosterWithinSameSession(_ nextScope: ObjectiveSessionScope) {
+    if case .blocked = phase { return }
+    if let target = initialTarget, !nextScope.commodores.contains(where: { $0.commodoreId == target.commodoreId }) {
+      handleCommodoreRemoved(target.commodoreId)
+      return
+    }
+    let previousIds = Set(scope.map { targetCommodoreIds(for: $0) } ?? [])
+    let nextIds = Set(targetCommodoreIds(for: nextScope))
+    scope = nextScope
+
+    let removedIds = previousIds.subtracting(nextIds)
+    for id in removedIds {
+      removeCommodoreState(id)
+    }
+    if let filter = selectedCommodoreFilterId, !nextIds.contains(filter) {
+      selectedCommodoreFilterId = nil
+    }
+
+    syncFeedSubscriptions(for: nextScope, sessionGeneration: sessionGeneration)
+
+    let addedIds = nextIds.subtracting(previousIds)
+    if !addedIds.isEmpty, phase == .loaded {
+      for id in addedIds {
+        startOwnerFetch(commodoreId: id, reason: .feed)
+      }
+    }
+  }
+
+  private func syncFeedSubscriptions(for scope: ObjectiveSessionScope, sessionGeneration expected: UUID) {
+    guard let eventFeed else { return }
+    let desiredIds = Set(targetCommodoreIds(for: scope))
+    let existingIds = Set(feedSubscriptions.keys)
+
+    for removed in existingIds.subtracting(desiredIds) {
+      feedSubscriptions.removeValue(forKey: removed)?()
+    }
+    for added in desiredIds.subtracting(existingIds) {
+      feedSubscriptions[added] = eventFeed.subscribe(added) { [weak self] event in
+        guard let self, self.sessionGeneration == expected else { return }
+        self.handleFeedEvent(event)
+      }
+    }
+  }
+
+  private func handleCommodoreRemoved(_ commodoreId: String) {
+    guard !removedCommodoreIds.contains(commodoreId) else { return }
+    removedCommodoreIds.insert(commodoreId)
+    removeCommodoreState(commodoreId)
+    if initialTarget?.commodoreId == commodoreId {
+      blockImmediately(.commodoreRemoved)
+      return
+    }
+    if selectedTarget?.commodoreId == commodoreId {
+      detailUnavailableReason = .commodoreRemoved
+    }
+    if selectedCommodoreFilterId == commodoreId {
+      selectedCommodoreFilterId = nil
+    }
+  }
+
+  private func removeCommodoreState(_ commodoreId: String) {
+    cancelInFlight(for: commodoreId)
+    ownerCoalesceTasks.removeValue(forKey: commodoreId)?.cancel()
+    feedSubscriptions.removeValue(forKey: commodoreId)?()
+    objectivesByCommodore.removeValue(forKey: commodoreId)
+    failedCommodoreIds.remove(commodoreId)
+    updatePartialErrorBanner()
+  }
+
+  /// Invalidates only `commodoreId`'s in-flight requests without cancelling other commodores'
+  /// active board-wide fetch.
+  private func cancelInFlight(for commodoreId: String) {
+    ownerFetchTasks.removeValue(forKey: commodoreId)?.cancel()
+    ownerFetchGenerations[commodoreId] = UUID()
+    isRefreshing = boardFetchTask != nil || !ownerFetchTasks.isEmpty
+  }
+
+  private func enterGapState() {
+    boardFetchTask?.cancel()
+    boardFetchTask = nil
+    ownerFetchTasks.values.forEach { $0.cancel() }
+    ownerFetchTasks.removeAll()
+    ownerCoalesceTasks.values.forEach { $0.cancel() }
+    ownerCoalesceTasks.removeAll()
+    boardFetchGeneration = UUID()
+    ownerFetchGenerations.removeAll()
+    // Clear cached board data so a partial failure after reconnect can never expose stale pre-gap items.
+    objectivesByCommodore = [:]
+    failedCommodoreIds = []
+    partialError = nil
+    inlineError = nil
+    lastUpdatedAt = nil
+    isRefreshing = false
+    phase = .reconnecting
+  }
+
+  private func scheduleCoalescedOwnerRefresh(commodoreId: String) {
+    ownerCoalesceTasks[commodoreId]?.cancel()
+    let expectedSession = sessionGeneration
+    let delay = coalesceDelayNanoseconds
+    ownerCoalesceTasks[commodoreId] = Task { [weak self] in
+      if delay > 0 {
+        try? await Task.sleep(nanoseconds: delay)
+      }
+      guard !Task.isCancelled, let self, self.sessionGeneration == expectedSession else { return }
+      self.ownerCoalesceTasks.removeValue(forKey: commodoreId)
+      self.startOwnerFetch(commodoreId: commodoreId, reason: .feed)
+    }
+  }
+
+  // MARK: - Bounded-Concurrency Board Fetch & Targeted Owner Fetch
+
+  private enum OwnerFetchOutcome: Sendable {
+    case loaded(commodoreId: String, items: [ObjectiveItem])
+    case blocked(commodoreId: String, reason: ObjectiveBlockReason)
+    case failed(commodoreId: String, error: ObjectiveLoadError)
+    case cancelled
+  }
+
+  private func startFullFetch(reason: ObjectiveRefreshReason) {
+    guard isFeedConnected, let currentScope = scope, let currentFetcher = fetcher else { return }
+    guard currentScope.accessGrade == .full else {
+      blockImmediately(.forbidden)
+      return
+    }
+
+    let ownerIds = targetCommodoreIds(for: currentScope)
+    boardFetchTask?.cancel()
+    ownerFetchTasks.values.forEach { $0.cancel() }
+    ownerFetchTasks.removeAll()
+    ownerCoalesceTasks.values.forEach { $0.cancel() }
+    ownerCoalesceTasks.removeAll()
+
+    let expectedSession = sessionGeneration
+    let attempt = UUID()
+    boardFetchGeneration = attempt
+    var ownerAttempts: [String: UUID] = [:]
+    for cid in ownerIds {
+      let token = UUID()
+      ownerFetchGenerations[cid] = token
+      ownerAttempts[cid] = token
+    }
+    inlineError = nil
+    partialError = nil
+
+    if ownerIds.isEmpty {
+      objectivesByCommodore = [:]
+      failedCommodoreIds = []
+      isRefreshing = false
+      lastUpdatedAt = Date()
+      phase = .loaded
+      refreshDetailAvailability()
+      return
+    }
+
+    if objectivesByCommodore.isEmpty || phase == .reconnecting || phase == .idle {
+      phase = .loading
+    }
+    isRefreshing = true
+
+    let language = strings.languageCode
+    let concurrency = maxConcurrency
+
+    boardFetchTask = Task { [weak self] in
+      var iterator = ownerIds.makeIterator()
+      var results: [String: [ObjectiveItem]] = [:]
+      var failures: [String: ObjectiveLoadError] = [:]
+      var fatalBlock: (commodoreId: String, reason: ObjectiveBlockReason)?
+
+      await withTaskGroup(of: OwnerFetchOutcome.self) { group in
+        for _ in 0..<min(concurrency, ownerIds.count) {
+          guard let cid = iterator.next() else { break }
+          group.addTask {
+            await Self.performOwnerFetch(commodoreId: cid, language: language, fetcher: currentFetcher)
+          }
+        }
+
+        for await outcome in group {
+          guard !Task.isCancelled else {
+            group.cancelAll()
+            return
+          }
+          switch outcome {
+          case .loaded(let cid, let items):
+            results[cid] = items
+          case .blocked(let cid, let reason):
+            fatalBlock = (cid, reason)
+            group.cancelAll()
+            return
+          case .failed(let cid, let error):
+            failures[cid] = error
+          case .cancelled:
+            break
+          }
+
+          if let nextCid = iterator.next() {
+            group.addTask {
+              await Self.performOwnerFetch(commodoreId: nextCid, language: language, fetcher: currentFetcher)
+            }
+          }
+        }
+      }
+
+      guard !Task.isCancelled,
+            let self,
+            self.sessionGeneration == expectedSession,
+            self.boardFetchGeneration == attempt else {
+        return
+      }
+
+      self.boardFetchTask = nil
+      self.isRefreshing = !self.ownerFetchTasks.isEmpty
+
+      if let fatalBlock {
+        let isSessionWide = (fatalBlock.reason == .unauthorized || fatalBlock.reason == .forbidden)
+        let isCurrentOwner = !self.removedCommodoreIds.contains(fatalBlock.commodoreId)
+          && self.ownerFetchGenerations[fatalBlock.commodoreId] == ownerAttempts[fatalBlock.commodoreId]
+        if isSessionWide || isCurrentOwner {
+          self.blockImmediately(fatalBlock.reason)
+          return
+        }
+      }
+
+      // Apply only results whose per-owner generation was not superseded by a newer targeted fetch or removal.
+      var validResults: [String: [ObjectiveItem]] = [:]
+      for (cid, items) in results {
+        guard !self.removedCommodoreIds.contains(cid),
+              self.ownerFetchGenerations[cid] == ownerAttempts[cid] else { continue }
+        validResults[cid] = items
+      }
+      var validFailures: [String: ObjectiveLoadError] = [:]
+      for (cid, error) in failures {
+        guard !self.removedCommodoreIds.contains(cid),
+              self.ownerFetchGenerations[cid] == ownerAttempts[cid] else { continue }
+        validFailures[cid] = error
+      }
+
+      if !validFailures.isEmpty && validResults.isEmpty && self.objectivesByCommodore.isEmpty {
+        let firstError = validFailures.values.first ?? .client(.unreachable)
+        let message = self.strings.describeTransientError(firstError)
+        self.failedCommodoreIds = Set(validFailures.keys)
+        if self.phase == .loading || self.phase == .reconnecting {
+          self.phase = .failed(message)
+        } else {
+          self.inlineError = message
+          self.phase = .loaded
+        }
+        return
+      }
+
+      var merged = self.objectivesByCommodore
+      for (cid, items) in validResults {
+        merged[cid] = items
+      }
+      let allowed = Set(ownerIds).subtracting(self.removedCommodoreIds)
+      merged = merged.filter { allowed.contains($0.key) }
+
+      self.objectivesByCommodore = merged
+      for cid in validResults.keys {
+        self.failedCommodoreIds.remove(cid)
+      }
+      for cid in validFailures.keys {
+        self.failedCommodoreIds.insert(cid)
+      }
+      self.failedCommodoreIds = self.failedCommodoreIds.intersection(allowed)
+      self.lastUpdatedAt = Date()
+      self.phase = .loaded
+      self.updatePartialErrorBanner()
+      self.refreshDetailAvailability()
+    }
+  }
+
+  private func retryFailedCommodores() {
+    let targets = Array(failedCommodoreIds)
+    guard !targets.isEmpty else {
+      startFullFetch(reason: .retry)
+      return
+    }
+    for cid in targets {
+      startOwnerFetch(commodoreId: cid, reason: .retry)
+    }
+  }
+
+  private func startOwnerFetch(commodoreId: String, reason: ObjectiveRefreshReason) {
+    guard isFeedConnected, let currentScope = scope, let currentFetcher = fetcher else { return }
+    guard currentScope.accessGrade == .full else {
+      blockImmediately(.forbidden)
+      return
+    }
+    guard targetCommodoreIds(for: currentScope).contains(commodoreId) else { return }
+
+    ownerFetchTasks[commodoreId]?.cancel()
+    let expectedSession = sessionGeneration
+    let attempt = UUID()
+    ownerFetchGenerations[commodoreId] = attempt
+    isRefreshing = true
+
+    let language = strings.languageCode
+
+    ownerFetchTasks[commodoreId] = Task { [weak self] in
+      let outcome = await Self.performOwnerFetch(
+        commodoreId: commodoreId,
+        language: language,
+        fetcher: currentFetcher
+      )
+      guard !Task.isCancelled,
+            let self,
+            self.sessionGeneration == expectedSession,
+            self.ownerFetchGenerations[commodoreId] == attempt else {
+        return
+      }
+      self.ownerFetchTasks.removeValue(forKey: commodoreId)
+      self.isRefreshing = self.boardFetchTask != nil || !self.ownerFetchTasks.isEmpty
+
+      switch outcome {
+      case .loaded(let cid, let items):
+        self.objectivesByCommodore[cid] = items
+        self.failedCommodoreIds.remove(cid)
+        self.inlineError = nil
+        self.lastUpdatedAt = Date()
+        if self.phase != .reconnecting {
+          self.phase = .loaded
+        }
+        self.updatePartialErrorBanner()
+        self.refreshDetailAvailability()
+
+      case .blocked(_, let reason):
+        self.blockImmediately(reason)
+
+      case .failed(let cid, let error):
+        self.failedCommodoreIds.insert(cid)
+        self.updatePartialErrorBanner()
+        if self.objectivesByCommodore.isEmpty {
+          self.phase = .failed(self.strings.describeTransientError(error))
+        }
+
+      case .cancelled:
+        break
+      }
+    }
+  }
+
+  private nonisolated static func performOwnerFetch(
+    commodoreId: String,
+    language: String,
+    fetcher: ObjectiveStateFetcher
+  ) async -> OwnerFetchOutcome {
+    do {
+      try Task.checkCancellation()
+      let response = try await fetcher(commodoreId, language)
+      try Task.checkCancellation()
+
+      // Fail closed if any item in the response violates commodore isolation.
+      if response.objectives.contains(where: { $0.commodoreId != commodoreId }) {
+        return .blocked(commodoreId: commodoreId, reason: .commodoreMismatch)
+      }
+
+      let active = response.objectives.filter {
+        $0.commodoreId == commodoreId && $0.isActiveListed
+      }
+      return .loaded(commodoreId: commodoreId, items: active)
+    } catch is CancellationError {
+      return .cancelled
+    } catch let loadError as ObjectiveLoadError {
+      switch loadError {
+      case .unauthorized: return .blocked(commodoreId: commodoreId, reason: .unauthorized)
+      case .forbidden: return .blocked(commodoreId: commodoreId, reason: .forbidden)
+      case .commodoreMismatch: return .blocked(commodoreId: commodoreId, reason: .commodoreMismatch)
+      default: return .failed(commodoreId: commodoreId, error: loadError)
+      }
+    } catch let clientError as ConsoleClientError {
+      let mapped = ObjectiveStateTransport.mapClientError(clientError)
+      switch mapped {
+      case .unauthorized: return .blocked(commodoreId: commodoreId, reason: .unauthorized)
+      case .forbidden: return .blocked(commodoreId: commodoreId, reason: .forbidden)
+      case .commodoreMismatch: return .blocked(commodoreId: commodoreId, reason: .commodoreMismatch)
+      default: return .failed(commodoreId: commodoreId, error: mapped)
+      }
+    } catch {
+      return .failed(commodoreId: commodoreId, error: .client(.unreachable))
+    }
+  }
+
+  private func updatePartialErrorBanner() {
+    partialError = failedCommodoreIds.isEmpty ? nil : strings.partialLoadError
+  }
+
+  private func refreshDetailAvailability() {
+    guard let selectedTarget else {
+      detailUnavailableReason = nil
+      return
+    }
+    detailUnavailableReason = objective(for: selectedTarget) == nil ? .objectiveRemoved : nil
+  }
+
+  private func blockImmediately(_ reason: ObjectiveBlockReason) {
+    tearDownSubscriptionsAndTasks()
+    sessionGeneration = UUID()
+    boardFetchGeneration = UUID()
+    ownerFetchGenerations.removeAll()
+    objectivesByCommodore = [:]
+    failedCommodoreIds = []
+    partialError = nil
+    inlineError = nil
+    isRefreshing = false
+    lastUpdatedAt = nil
+    scrollAnchorKey = nil
+    focusReturnKey = nil
+    if selectedTarget != nil {
+      detailUnavailableReason = reason
+    }
+    phase = .blocked(reason)
+    if reason == .unauthorized || reason == .forbidden {
+      onAuthBlocked?(reason)
+    }
+  }
+
+  private func tearDownSubscriptionsAndTasks() {
+    boardFetchTask?.cancel()
+    boardFetchTask = nil
+    ownerFetchTasks.values.forEach { $0.cancel() }
+    ownerFetchTasks.removeAll()
+    ownerCoalesceTasks.values.forEach { $0.cancel() }
+    ownerCoalesceTasks.removeAll()
+    let subscriptions = feedSubscriptions
+    feedSubscriptions.removeAll()
+    subscriptions.values.forEach { $0() }
+    let unsubInvalid = unsubscribeInvalidation
+    unsubscribeInvalidation = nil
+    unsubInvalid?()
+  }
+}

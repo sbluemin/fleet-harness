@@ -44,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -74,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
+import java.util.Locale
 
 @Composable
 internal fun HomeGlassDrawerOverlay(
@@ -793,6 +796,8 @@ internal fun HomeSplitOverviewPane(
   onSelectCommodore: (CommodoreItem) -> Unit,
   onRetry: () -> Unit,
   onRetryObjectives: () -> Unit,
+  onOpenObjectives: (() -> Unit)? = null,
+  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
@@ -891,6 +896,8 @@ internal fun HomeSplitOverviewPane(
         SplitActiveObjectivesSection(
           state = activeObjectivesState,
           onRetry = onRetryObjectives,
+          onOpenObjectives = onOpenObjectives,
+          onOpenObjective = onOpenObjective,
         )
       }
 
@@ -987,12 +994,15 @@ private fun SplitOverviewSection(
 private fun SplitActiveObjectivesSection(
   state: HomeActiveObjectivesState,
   onRetry: () -> Unit,
+  onOpenObjectives: (() -> Unit)? = null,
+  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
 ) {
   val palette = rememberHomePalette()
   val itemCount = (state as? HomeActiveObjectivesState.Ready)?.items?.size ?: 0
 
   Column(modifier = Modifier.fillMaxWidth()) {
     Row(
+      modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1008,6 +1018,21 @@ private fun SplitActiveObjectivesSection(
           style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
           color = palette.mutedText,
         )
+      }
+      Spacer(modifier = Modifier.weight(1f))
+      if (onOpenObjectives != null && state != HomeActiveObjectivesState.Unavailable) {
+        val isKorean = (LocalConfiguration.current.locales[0] ?: Locale.getDefault())
+          .language.equals("ko", ignoreCase = true)
+        val allLabel = if (isKorean) "전체 목표" else "All objectives"
+        TextButton(
+          onClick = onOpenObjectives,
+          modifier = Modifier.semantics { contentDescription = allLabel },
+        ) {
+          Text(
+            text = allLabel,
+            style = MaterialTheme.typography.labelLarge,
+          )
+        }
       }
     }
 
@@ -1071,7 +1096,10 @@ private fun SplitActiveObjectivesSection(
         } else {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             state.items.forEach { item ->
-              SplitActiveObjectiveRow(item = item)
+              SplitActiveObjectiveRow(
+                item = item,
+                onClick = onOpenObjective?.let { open -> { open(item.commodoreId, item.id) } },
+              )
             }
           }
         }
@@ -1081,7 +1109,10 @@ private fun SplitActiveObjectivesSection(
 }
 
 @Composable
-private fun SplitActiveObjectiveRow(item: HomeActiveObjectiveItem) {
+private fun SplitActiveObjectiveRow(
+  item: HomeActiveObjectiveItem,
+  onClick: (() -> Unit)? = null,
+) {
   val palette = rememberHomePalette()
   val dotColor = when (item.tone) {
     HomeObjectiveTone.AWAITING -> palette.statusWaiting
@@ -1098,12 +1129,7 @@ private fun SplitActiveObjectiveRow(item: HomeActiveObjectiveItem) {
     }
   }
 
-  Surface(
-    modifier = Modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(14.dp),
-    color = palette.subtleSurface,
-    border = BorderStroke(0.5.dp, palette.hairline),
-  ) {
+  val rowContent: @Composable () -> Unit = {
     Row(
       modifier = Modifier
         .fillMaxWidth()
@@ -1134,6 +1160,33 @@ private fun SplitActiveObjectiveRow(item: HomeActiveObjectiveItem) {
           overflow = TextOverflow.Ellipsis,
         )
       }
+      if (onClick != null) {
+        Icon(
+          imageVector = Icons.Rounded.ChevronRight,
+          contentDescription = null,
+          tint = palette.mutedText,
+          modifier = Modifier.size(18.dp),
+        )
+      }
     }
+  }
+
+  if (onClick != null) {
+    Surface(
+      onClick = onClick,
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(14.dp),
+      color = palette.subtleSurface,
+      border = BorderStroke(0.5.dp, palette.hairline),
+      content = rowContent,
+    )
+  } else {
+    Surface(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(14.dp),
+      color = palette.subtleSurface,
+      border = BorderStroke(0.5.dp, palette.hairline),
+      content = rowContent,
+    )
   }
 }

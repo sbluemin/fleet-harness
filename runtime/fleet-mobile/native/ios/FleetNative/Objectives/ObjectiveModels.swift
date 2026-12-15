@@ -1,0 +1,809 @@
+import Foundation
+
+// MARK: - POST /api/v1/objectives/state Wire Contract
+
+struct ObjectiveStateRequest: Encodable, Equatable, Sendable {
+  let commodoreId: String
+  let language: String
+
+  init(commodoreId: String, language: String) {
+    self.commodoreId = commodoreId
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+
+  func encodeBody() throws -> Data {
+    try JSONEncoder().encode(self)
+  }
+}
+
+struct ObjectiveLaunchAvailability: Decodable, Equatable, Sendable {
+  let available: Bool
+}
+
+struct ObjectiveBoardResponse: Decodable, Equatable, Sendable {
+  let objectives: [ObjectiveItem]
+  let launch: ObjectiveLaunchAvailability?
+}
+
+// MARK: - Objective Domain Models
+
+struct ObjectiveCommanderInfo: Decodable, Equatable, Sendable {
+  let sessionName: String?
+  let model: String?
+  let effort: String?
+  let started: Bool
+  let outcome: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case sessionName, model, effort, started, outcome
+  }
+
+  init(sessionName: String? = nil, model: String? = nil, effort: String? = nil,
+       started: Bool = false, outcome: String? = nil) {
+    self.sessionName = sessionName
+    self.model = model
+    self.effort = effort
+    self.started = started
+    self.outcome = outcome
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    sessionName = try container.decodeIfPresent(String.self, forKey: .sessionName)
+    model = try container.decodeIfPresent(String.self, forKey: .model)
+    effort = try container.decodeIfPresent(String.self, forKey: .effort)
+    started = try container.decodeIfPresent(Bool.self, forKey: .started) ?? false
+    outcome = try container.decodeIfPresent(String.self, forKey: .outcome)
+  }
+}
+
+struct ObjectiveCompletion: Decodable, Equatable, Sendable {
+  let at: Double
+}
+
+struct ObjectiveRemoved: Decodable, Equatable, Sendable {
+  let at: Double
+  let reason: String?
+}
+
+struct ObjectiveRetrospectivePair: Decodable, Equatable, Sendable {
+  let point: String
+  let detail: String
+
+  private enum CodingKeys: String, CodingKey {
+    case point, because, ifOnly
+  }
+
+  init(point: String, detail: String) {
+    self.point = point
+    self.detail = detail
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    point = try container.decode(String.self, forKey: .point)
+    if let because = try container.decodeIfPresent(String.self, forKey: .because) {
+      detail = because
+    } else if let ifOnly = try container.decodeIfPresent(String.self, forKey: .ifOnly) {
+      detail = ifOnly
+    } else {
+      detail = ""
+    }
+  }
+}
+
+struct ObjectiveRetrospective: Decodable, Equatable, Sendable {
+  let wentWell: [ObjectiveRetrospectivePair]
+  let fellShort: [ObjectiveRetrospectivePair]
+
+  private enum CodingKeys: String, CodingKey {
+    case wentWell, fellShort
+  }
+
+  init(wentWell: [ObjectiveRetrospectivePair] = [], fellShort: [ObjectiveRetrospectivePair] = []) {
+    self.wentWell = wentWell
+    self.fellShort = fellShort
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    wentWell = try container.decodeIfPresent([ObjectiveRetrospectivePair].self, forKey: .wentWell) ?? []
+    fellShort = try container.decodeIfPresent([ObjectiveRetrospectivePair].self, forKey: .fellShort) ?? []
+  }
+
+  var isEmpty: Bool { wentWell.isEmpty && fellShort.isEmpty }
+}
+
+struct ObjectiveHandoff: Decodable, Equatable, Sendable {
+  let at: Double
+  let retrospective: ObjectiveRetrospective?
+}
+
+struct ObjectiveCriterion: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let text: String
+  let met: String?
+
+  var isMet: Bool { met != nil }
+  var trimmedEvidence: String? {
+    guard let value = met?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+      return nil
+    }
+    return value
+  }
+}
+
+struct ObjectiveCriterionProposal: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let kind: String
+  let target: String?
+  let text: String?
+  let reason: String?
+}
+
+struct ObjectiveMember: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let role: String
+  let brief: String?
+  let sessionName: String?
+  let model: String?
+  let effort: String?
+  let outcome: String?
+}
+
+struct ObjectiveMissionRecord: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let at: Double
+  let lines: [String]
+}
+
+struct ObjectiveMission: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let title: String?
+  let text: String
+  let done: Bool
+  let prerequisites: [String]
+  let member: String?
+  let unplaced: Bool?
+  let records: [ObjectiveMissionRecord]
+  let seen: Int
+
+  private enum CodingKeys: String, CodingKey {
+    case id, title, text, done, prerequisites, member, unplaced, records, seen
+  }
+
+  init(id: String, title: String? = nil, text: String, done: Bool = false,
+       prerequisites: [String] = [], member: String? = nil, unplaced: Bool? = nil,
+       records: [ObjectiveMissionRecord] = [], seen: Int = 0) {
+    self.id = id
+    self.title = title
+    self.text = text
+    self.done = done
+    self.prerequisites = prerequisites
+    self.member = member
+    self.unplaced = unplaced
+    self.records = records
+    self.seen = seen
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    title = try container.decodeIfPresent(String.self, forKey: .title)
+    text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+    done = try container.decodeIfPresent(Bool.self, forKey: .done) ?? false
+    prerequisites = try container.decodeIfPresent([String].self, forKey: .prerequisites) ?? []
+    member = try container.decodeIfPresent(String.self, forKey: .member)
+    unplaced = try container.decodeIfPresent(Bool.self, forKey: .unplaced)
+    records = try container.decodeIfPresent([ObjectiveMissionRecord].self, forKey: .records) ?? []
+    seen = try container.decodeIfPresent(Int.self, forKey: .seen) ?? 0
+  }
+
+  /// Mirrors `missionTitle` in `runtime/fleet-protocol/features/objectives/shared/types.ts`.
+  var displayTitle: String {
+    if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+      return title
+    }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.count > 30 {
+      return "\(trimmed.prefix(30).trimmingCharacters(in: .whitespacesAndNewlines))…"
+    }
+    return trimmed
+  }
+
+  var hasSeparateBody: Bool {
+    guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
+      return false
+    }
+    return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  var latestRecordLine: String? {
+    guard let line = records.last?.lines.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !line.isEmpty else {
+      return nil
+    }
+    return line
+  }
+
+  var unseenRecordCount: Int {
+    max(0, records.count - seen)
+  }
+}
+
+struct ObjectiveDecisionOption: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let label: String
+  let description: String?
+}
+
+struct ObjectiveDecisionQuestion: Decodable, Equatable, Sendable {
+  let header: String?
+  let text: String
+  let options: [ObjectiveDecisionOption]
+  let multiSelect: Bool
+
+  private enum CodingKeys: String, CodingKey {
+    case header, text, options, multiSelect
+  }
+
+  init(header: String? = nil, text: String, options: [ObjectiveDecisionOption] = [], multiSelect: Bool = false) {
+    self.header = header
+    self.text = text
+    self.options = options
+    self.multiSelect = multiSelect
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    header = try container.decodeIfPresent(String.self, forKey: .header)
+    text = try container.decode(String.self, forKey: .text)
+    options = try container.decodeIfPresent([ObjectiveDecisionOption].self, forKey: .options) ?? []
+    multiSelect = try container.decodeIfPresent(Bool.self, forKey: .multiSelect) ?? false
+  }
+}
+
+struct ObjectiveDecisionAnswer: Decodable, Equatable, Sendable {
+  let selectedOptionIds: [String]
+  let text: String
+
+  private enum CodingKeys: String, CodingKey {
+    case selectedOptionIds, text
+  }
+
+  init(selectedOptionIds: [String] = [], text: String = "") {
+    self.selectedOptionIds = selectedOptionIds
+    self.text = text
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    selectedOptionIds = try container.decodeIfPresent([String].self, forKey: .selectedOptionIds) ?? []
+    text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+  }
+}
+
+struct ObjectiveDecision: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let question: ObjectiveDecisionQuestion
+  let answer: ObjectiveDecisionAnswer
+  let declined: Bool?
+  let at: Double
+  let updatedAt: Double?
+  let missionId: String?
+  let memberId: String?
+
+  func formattedAnswer(declinedLabel: String) -> String {
+    if declined == true {
+      return declinedLabel
+    }
+    let selectedSet = Set(answer.selectedOptionIds)
+    let picked = question.options.filter { selectedSet.contains($0.id) }.map(\.label)
+    let custom = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    var parts: [String] = []
+    if !picked.isEmpty {
+      parts.append(picked.joined(separator: " · "))
+    }
+    if !custom.isEmpty {
+      parts.append(custom)
+    }
+    return parts.joined(separator: "\n")
+  }
+}
+
+struct ObjectivePersonHoldSettled: Decodable, Equatable, Sendable {
+  let at: Double
+  let outcome: String
+}
+
+struct ObjectivePersonHold: Decodable, Equatable, Sendable {
+  let target: String
+  let requestId: String?
+  let reason: String
+  let at: Double
+  let settled: ObjectivePersonHoldSettled?
+
+  var isUnsettled: Bool { settled == nil }
+}
+
+struct ObjectiveFollowupSummary: Decodable, Equatable, Sendable {
+  let state: String
+}
+
+struct ObjectivePrObservation: Decodable, Equatable, Sendable {
+  let state: String
+  let checkedAt: Double?
+  let stale: Bool
+  let title: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case state, checkedAt, stale, title
+  }
+
+  init(state: String, checkedAt: Double? = nil, stale: Bool = false, title: String? = nil) {
+    self.state = state
+    self.checkedAt = checkedAt
+    self.stale = stale
+    self.title = title
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    state = try container.decode(String.self, forKey: .state)
+    checkedAt = try container.decodeIfPresent(Double.self, forKey: .checkedAt)
+    stale = try container.decodeIfPresent(Bool.self, forKey: .stale) ?? false
+    title = try container.decodeIfPresent(String.self, forKey: .title)
+  }
+}
+
+struct ObjectiveResultItem: Decodable, Equatable, Sendable, Identifiable {
+  enum Kind: String, Decodable, Equatable, Sendable {
+    case pr
+    case evidence
+    case artifact
+    case unknown
+  }
+
+  let id: String
+  let kind: Kind
+  let label: String?
+  let note: String?
+  let sourceMissionId: String?
+  let createdAt: Double
+  let updatedAt: Double
+
+  // PR fields
+  let url: String?
+  let owner: String?
+  let repo: String?
+  let number: Int?
+  let observation: ObjectivePrObservation?
+
+  // Evidence fields
+  let evidenceId: String?
+  let name: String?
+  let mediaType: String?
+  let bytes: Int?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, kind, label, note, sourceMissionId, createdAt, updatedAt
+    case url, owner, repo, number, observation
+    case evidenceId, name, mediaType, bytes
+  }
+
+  init(id: String, kind: Kind, label: String? = nil, note: String? = nil,
+       sourceMissionId: String? = nil, createdAt: Double = 0, updatedAt: Double = 0,
+       url: String? = nil, owner: String? = nil, repo: String? = nil, number: Int? = nil,
+       observation: ObjectivePrObservation? = nil, evidenceId: String? = nil, name: String? = nil,
+       mediaType: String? = nil, bytes: Int? = nil) {
+    self.id = id
+    self.kind = kind
+    self.label = label
+    self.note = note
+    self.sourceMissionId = sourceMissionId
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+    self.url = url
+    self.owner = owner
+    self.repo = repo
+    self.number = number
+    self.observation = observation
+    self.evidenceId = evidenceId
+    self.name = name
+    self.mediaType = mediaType
+    self.bytes = bytes
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    let rawKind = try container.decode(String.self, forKey: .kind)
+    kind = Kind(rawValue: rawKind) ?? .unknown
+    label = try container.decodeIfPresent(String.self, forKey: .label)
+    note = try container.decodeIfPresent(String.self, forKey: .note)
+    sourceMissionId = try container.decodeIfPresent(String.self, forKey: .sourceMissionId)
+    createdAt = try container.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
+    updatedAt = try container.decodeIfPresent(Double.self, forKey: .updatedAt) ?? createdAt
+    url = try container.decodeIfPresent(String.self, forKey: .url)
+    owner = try container.decodeIfPresent(String.self, forKey: .owner)
+    repo = try container.decodeIfPresent(String.self, forKey: .repo)
+    number = try container.decodeIfPresent(Int.self, forKey: .number)
+    observation = try container.decodeIfPresent(ObjectivePrObservation.self, forKey: .observation)
+    evidenceId = try container.decodeIfPresent(String.self, forKey: .evidenceId)
+    name = try container.decodeIfPresent(String.self, forKey: .name)
+    mediaType = try container.decodeIfPresent(String.self, forKey: .mediaType)
+    bytes = try container.decodeIfPresent(Int.self, forKey: .bytes)
+  }
+
+  var isImageEvidence: Bool {
+    guard kind == .evidence, let mediaType else { return false }
+    return mediaType.hasPrefix("image/")
+  }
+
+  var prReference: String? {
+    guard kind == .pr, let owner, let repo, let number else { return nil }
+    return "\(owner)/\(repo) #\(number)"
+  }
+}
+
+// MARK: - Objective Item & Status
+
+enum ObjectiveFlowColumn: String, CaseIterable, Hashable, Identifiable, Sendable {
+  case fresh
+  case active
+  case review
+  case done
+
+  var id: String { rawValue }
+}
+
+struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let commodoreId: String
+  let theaterId: String
+  let title: String
+  let createdAt: Double
+  let archived: Bool?
+  let hasSession: Bool?
+  let recorded: Bool?
+  let commenced: Bool
+  let planning: Bool
+  let note: String
+  let commander: ObjectiveCommanderInfo
+  let done: ObjectiveCompletion?
+  let awaitingHandoff: Bool
+  let awaitingReview: Bool
+  let handoff: ObjectiveHandoff?
+  let dueDate: String?
+  let today: Bool
+  let boardUpdatedAt: Double?
+  let stoppedAt: Double?
+  let criteria: [ObjectiveCriterion]
+  let criteriaProposals: [ObjectiveCriterionProposal]
+  let members: [ObjectiveMember]
+  let missions: [ObjectiveMission]
+  let decisions: [ObjectiveDecision]
+  let results: [ObjectiveResultItem]
+  let personHolds: [ObjectivePersonHold]
+  let followups: [ObjectiveFollowupSummary]
+  let removed: ObjectiveRemoved?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
+    case commenced, planning, note, commander, done, awaitingHandoff, awaitingReview
+    case handoff, dueDate, today, boardUpdatedAt, stoppedAt, criteria, criteriaProposals
+    case members, missions, decisions, results, personHolds, followups, removed
+  }
+
+  init(id: String, commodoreId: String, theaterId: String = "", title: String,
+       createdAt: Double = 0, archived: Bool? = nil, hasSession: Bool? = nil,
+       recorded: Bool? = nil, commenced: Bool = false, planning: Bool = false,
+       note: String = "", commander: ObjectiveCommanderInfo = ObjectiveCommanderInfo(),
+       done: ObjectiveCompletion? = nil, awaitingHandoff: Bool = false,
+       awaitingReview: Bool = false, handoff: ObjectiveHandoff? = nil,
+       dueDate: String? = nil, today: Bool = false, boardUpdatedAt: Double? = nil,
+       stoppedAt: Double? = nil, criteria: [ObjectiveCriterion] = [],
+       criteriaProposals: [ObjectiveCriterionProposal] = [],
+       members: [ObjectiveMember] = [], missions: [ObjectiveMission] = [],
+       decisions: [ObjectiveDecision] = [], results: [ObjectiveResultItem] = [],
+       personHolds: [ObjectivePersonHold] = [], followups: [ObjectiveFollowupSummary] = [],
+       removed: ObjectiveRemoved? = nil) {
+    self.id = id
+    self.commodoreId = commodoreId
+    self.theaterId = theaterId
+    self.title = title
+    self.createdAt = createdAt
+    self.archived = archived
+    self.hasSession = hasSession
+    self.recorded = recorded
+    self.commenced = commenced
+    self.planning = planning
+    self.note = note
+    self.commander = commander
+    self.done = done
+    self.awaitingHandoff = awaitingHandoff
+    self.awaitingReview = awaitingReview
+    self.handoff = handoff
+    self.dueDate = dueDate
+    self.today = today
+    self.boardUpdatedAt = boardUpdatedAt
+    self.stoppedAt = stoppedAt
+    self.criteria = criteria
+    self.criteriaProposals = criteriaProposals
+    self.members = members
+    self.missions = missions
+    self.decisions = decisions
+    self.results = results
+    self.personHolds = personHolds
+    self.followups = followups
+    self.removed = removed
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    commodoreId = try container.decode(String.self, forKey: .commodoreId)
+    theaterId = try container.decodeIfPresent(String.self, forKey: .theaterId) ?? ""
+    title = try container.decode(String.self, forKey: .title)
+    createdAt = try container.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
+    archived = try container.decodeIfPresent(Bool.self, forKey: .archived)
+    hasSession = try container.decodeIfPresent(Bool.self, forKey: .hasSession)
+    recorded = try container.decodeIfPresent(Bool.self, forKey: .recorded)
+    commenced = try container.decodeIfPresent(Bool.self, forKey: .commenced) ?? false
+    planning = try container.decodeIfPresent(Bool.self, forKey: .planning) ?? false
+    note = try container.decodeIfPresent(String.self, forKey: .note) ?? ""
+    commander = try container.decodeIfPresent(ObjectiveCommanderInfo.self, forKey: .commander) ?? ObjectiveCommanderInfo()
+    done = try container.decodeIfPresent(ObjectiveCompletion.self, forKey: .done)
+    awaitingHandoff = try container.decodeIfPresent(Bool.self, forKey: .awaitingHandoff) ?? false
+    awaitingReview = try container.decodeIfPresent(Bool.self, forKey: .awaitingReview) ?? false
+    handoff = try container.decodeIfPresent(ObjectiveHandoff.self, forKey: .handoff)
+    dueDate = try container.decodeIfPresent(String.self, forKey: .dueDate)
+    today = try container.decodeIfPresent(Bool.self, forKey: .today) ?? false
+    boardUpdatedAt = try container.decodeIfPresent(Double.self, forKey: .boardUpdatedAt)
+    stoppedAt = try container.decodeIfPresent(Double.self, forKey: .stoppedAt)
+    criteria = try container.decodeIfPresent([ObjectiveCriterion].self, forKey: .criteria) ?? []
+    criteriaProposals = try container.decodeIfPresent([ObjectiveCriterionProposal].self, forKey: .criteriaProposals) ?? []
+    members = try container.decodeIfPresent([ObjectiveMember].self, forKey: .members) ?? []
+    missions = try container.decodeIfPresent([ObjectiveMission].self, forKey: .missions) ?? []
+    decisions = try container.decodeIfPresent([ObjectiveDecision].self, forKey: .decisions) ?? []
+    results = try container.decodeIfPresent([ObjectiveResultItem].self, forKey: .results) ?? []
+    personHolds = try container.decodeIfPresent([ObjectivePersonHold].self, forKey: .personHolds) ?? []
+    followups = try container.decodeIfPresent([ObjectiveFollowupSummary].self, forKey: .followups) ?? []
+    removed = try container.decodeIfPresent(ObjectiveRemoved.self, forKey: .removed)
+  }
+
+  var targetKey: ObjectiveTargetKey {
+    ObjectiveTargetKey(commodoreId: commodoreId, objectiveId: id)
+  }
+
+  /// Active board membership: same commodore (checked by store), not removed, not unrecorded, not archived.
+  var isActiveListed: Bool {
+    removed == nil && recorded != false && archived != true
+  }
+
+  var isDone: Bool { done != nil }
+  var isArchived: Bool { archived == true }
+
+  /// Mirrors `livePersonHold` + `heldItemStands` in `runtime/fleet-protocol/features/objectives/shared/board-state.ts`.
+  var hasLivePersonHold: Bool {
+    personHolds.contains { hold in
+      guard hold.isUnsettled else { return false }
+      switch hold.target {
+      case "criteria":
+        return !criteriaProposals.isEmpty
+      case "review":
+        return awaitingReview && !isDone
+      case "followup":
+        return (awaitingReview || isDone) && followups.contains { $0.state == "open" }
+      default:
+        return false
+      }
+    }
+  }
+
+  /// Mirrors `classifyObjectiveColumn` in `command-board-data.ts`.
+  var flowColumn: ObjectiveFlowColumn {
+    if isDone { return .done }
+    if awaitingReview || hasLivePersonHold { return .review }
+    if !commander.started && hasSession != true { return .fresh }
+    return .active
+  }
+
+  static func flowSortOrder(_ lhs: ObjectiveItem, _ rhs: ObjectiveItem) -> Bool {
+    if lhs.flowColumn == .done && rhs.flowColumn == .done {
+      let lAt = lhs.done?.at ?? lhs.effectiveUpdatedAt
+      let rAt = rhs.done?.at ?? rhs.effectiveUpdatedAt
+      if lAt != rAt { return lAt > rAt }
+      return lhs.id < rhs.id
+    }
+    switch (lhs.dueDate, rhs.dueDate) {
+    case let (lDue?, rDue?) where !lDue.isEmpty && !rDue.isEmpty && lDue != rDue:
+      return lDue < rDue
+    case let (lDue?, nil) where !lDue.isEmpty:
+      return true
+    case let (nil, rDue?) where !rDue.isEmpty:
+      return false
+    default:
+      break
+    }
+    if lhs.effectiveUpdatedAt != rhs.effectiveUpdatedAt {
+      return lhs.effectiveUpdatedAt > rhs.effectiveUpdatedAt
+    }
+    return lhs.id < rhs.id
+  }
+  var trimmedNote: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  var completedMissionCount: Int { missions.filter(\.done).count }
+  var totalMissionCount: Int { missions.count }
+  var missionProgressText: String? {
+    guard !missions.isEmpty else { return nil }
+    return "\(completedMissionCount)/\(totalMissionCount)"
+  }
+  var missionProgressFraction: Double {
+    guard !missions.isEmpty else { return 0.0 }
+    return Double(completedMissionCount) / Double(missions.count)
+  }
+
+  var metCriteriaCount: Int { criteria.filter(\.isMet).count }
+  var totalCriteriaCount: Int { criteria.count }
+  var criteriaProgressFraction: Double {
+    guard !criteria.isEmpty else { return 0.0 }
+    return Double(metCriteriaCount) / Double(criteria.count)
+  }
+
+  var effectiveUpdatedAt: Double {
+    boardUpdatedAt ?? done?.at ?? createdAt
+  }
+
+  // A board's active column does not tell us whether its commander is executing a turn.
+  var avatarStateName: String {
+    switch flowColumn {
+    case .done: return "done"
+    case .review: return "awaiting"
+    case .fresh: return "fresh"
+    case .active: return awaitingHandoff ? "awaiting" : "idle"
+    }
+  }
+
+  func member(for id: String?) -> ObjectiveMember? {
+    guard let id else { return nil }
+    return members.first { $0.id == id }
+  }
+}
+
+// MARK: - Objective Target Key & Board Grouping
+
+/// Uniquely identifies an objective within its owning Commodore.
+/// Selection and detail lookup always use this pair so identical IDs or titles never cross owners.
+struct ObjectiveTargetKey: Hashable, Sendable, Identifiable {
+  let commodoreId: String
+  let objectiveId: String
+
+  var id: String { "\(commodoreId)\0\(objectiveId)" }
+}
+
+struct ObjectiveTheaterGroup: Equatable, Identifiable, Sendable {
+  let id: String
+  let commodoreId: String
+  let label: String?
+  let open: [ObjectiveItem]
+  let completed: [ObjectiveItem]
+
+  var totalCount: Int { open.count + completed.count }
+  var allObjectives: [ObjectiveItem] { open + completed }
+
+  static func build(
+    from objectives: [ObjectiveItem],
+    commodores: [CommodoreSummary],
+    filteredCommodoreId: String?
+  ) -> [ObjectiveTheaterGroup] {
+    let commodoresById = Dictionary(uniqueKeysWithValues: commodores.map { ($0.commodoreId, $0) })
+
+    // When showing a single commodore (filtered or only 1 commodore), group by theater like mobile-commander-list.tsx.
+    if let singleId = filteredCommodoreId ?? (commodores.count == 1 ? commodores.first?.commodoreId : nil),
+       let owner = commodoresById[singleId] {
+      let theaterLabels = Dictionary(uniqueKeysWithValues: owner.theaters.map { ($0.theaterId, $0.label) })
+      var order: [String] = []
+      var grouped: [String: (label: String?, items: [ObjectiveItem])] = [:]
+
+      for objective in objectives where objective.commodoreId == singleId {
+        let key = objective.theaterId.isEmpty ? "\(singleId):__none__" : "\(singleId):\(objective.theaterId)"
+        if grouped[key] == nil {
+          order.append(key)
+          let rawLabel = objective.theaterId.isEmpty ? nil : theaterLabels[objective.theaterId]
+          let cleanLabel = rawLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+          grouped[key] = (label: (cleanLabel?.isEmpty == false) ? cleanLabel : nil, items: [])
+        }
+        grouped[key]?.items.append(objective)
+      }
+
+      return order.compactMap { key in
+        guard let bucket = grouped[key] else { return nil }
+        let open = bucket.items.filter { !$0.isDone }
+        let completed = bucket.items.filter(\.isDone)
+        return ObjectiveTheaterGroup(
+          id: key,
+          commodoreId: singleId,
+          label: bucket.label,
+          open: open,
+          completed: completed
+        )
+      }
+    }
+
+    // All-commodore board: group by commodore in roster order, preserving open vs completed per group.
+    var order: [String] = []
+    var grouped: [String: [ObjectiveItem]] = [:]
+    for owner in commodores {
+      order.append(owner.commodoreId)
+      grouped[owner.commodoreId] = []
+    }
+    for objective in objectives {
+      if grouped[objective.commodoreId] == nil {
+        order.append(objective.commodoreId)
+        grouped[objective.commodoreId] = []
+      }
+      grouped[objective.commodoreId]?.append(objective)
+    }
+
+    return order.compactMap { cid in
+      guard let items = grouped[cid], !items.isEmpty else { return nil }
+      let label = commodoresById[cid]?.displayName ?? cid
+      let open = items.filter { !$0.isDone }
+      let completed = items.filter(\.isDone)
+      return ObjectiveTheaterGroup(
+        id: "commodore:\(cid)",
+        commodoreId: cid,
+        label: label,
+        open: open,
+        completed: completed
+      )
+    }
+  }
+}
+
+// MARK: - Session Scope Boundary
+
+struct ObjectiveSessionScope: Equatable, Sendable {
+  let activeConsoleId: String
+  let accountKey: String
+  let sessionKey: String
+  let accessGrade: ConsoleAccessGrade
+  let commodores: [CommodoreSummary]
+
+  init(
+    activeConsoleId: String,
+    accountKey: String,
+    sessionKey: String,
+    accessGrade: ConsoleAccessGrade,
+    commodores: [CommodoreSummary]
+  ) {
+    self.activeConsoleId = activeConsoleId
+    self.accountKey = accountKey
+    self.sessionKey = sessionKey
+    self.accessGrade = accessGrade
+    self.commodores = commodores
+  }
+
+  func commodore(for id: String) -> CommodoreSummary? {
+    commodores.first { $0.commodoreId == id }
+  }
+
+  func commodoreName(for id: String) -> String {
+    commodore(for: id)?.displayName ?? id
+  }
+
+  func theaterLabel(commodoreId: String, theaterId: String) -> String? {
+    guard !theaterId.isEmpty, let owner = commodore(for: commodoreId) else { return nil }
+    let label = owner.theaters.first(where: { $0.theaterId == theaterId })?.label
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return (label?.isEmpty == false) ? label : nil
+  }
+
+  func isSameSessionBoundary(as other: ObjectiveSessionScope) -> Bool {
+    activeConsoleId == other.activeConsoleId
+      && accountKey == other.accountKey
+      && sessionKey == other.sessionKey
+      && accessGrade == other.accessGrade
+  }
+}

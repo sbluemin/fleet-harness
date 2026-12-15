@@ -4,6 +4,7 @@ enum ConversationEvent: Sendable {
   case opened
   case gap
   case data(ConversationWireEvent)
+  case objective(commodoreId: String, objectiveId: String, hidden: Bool)
 }
 
 typealias ConversationTranscriptFetcher = @Sendable (_ before: Int?, _ limit: Int) async throws -> Data

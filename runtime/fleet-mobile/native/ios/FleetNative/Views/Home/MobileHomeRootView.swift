@@ -373,12 +373,17 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   let isLoading: Bool
   let isRefreshing: Bool
   let errorMessage: String?
+  let isRosterVerified: Bool
   let openConsoleManager: () -> Void
   let onRefresh: @MainActor () async -> Void
+  let avatarBook: [String: MongleLook]
   let avatar: (CommodoreSummary) -> Avatar
   let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
 
   @State private var store: MobileHomeStateStore
+  @ObservedObject private var objectiveRouter: ObjectiveOverlayRouter
+  @StateObject private var homeObjectivesStore = MobileHomeObjectivesStore()
+  @State private var objectivesRetryNonce: UInt64 = 0
   @State private var motion = MobileHomeMotionDriver()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
@@ -405,7 +410,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     isLoading: Bool = false,
     isRefreshing: Bool = false,
     errorMessage: String? = nil,
+    isRosterVerified: Bool = true,
     store: MobileHomeStateStore? = nil,
+    avatarBook: [String: MongleLook] = [:],
+    objectiveRouter: ObjectiveOverlayRouter? = nil,
     openConsoleManager: @escaping () -> Void,
     onRefresh: @escaping @MainActor () async -> Void,
     @ViewBuilder avatar: @escaping (CommodoreSummary) -> Avatar,
@@ -418,11 +426,63 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     self.isLoading = isLoading
     self.isRefreshing = isRefreshing
     self.errorMessage = errorMessage
+    self.isRosterVerified = isRosterVerified
+    self.avatarBook = avatarBook
     self.openConsoleManager = openConsoleManager
     self.onRefresh = onRefresh
     self.avatar = avatar
     self.conversationContent = conversationContent
     _store = State(initialValue: store ?? MobileHomeStateStore(initialScope: scopeKey))
+    _objectiveRouter = ObservedObject(wrappedValue: objectiveRouter ?? ObjectiveOverlayRouter())
+  }
+
+  private var isHomeObjectivesVisible: Bool {
+    guard isScopeAligned else { return false }
+    if isSplit {
+      return effectiveSnapshot.activeTab == .home
+    }
+    return !store.isConversationPresented && effectiveSnapshot.activeTab == .home
+  }
+
+  private struct HomeObjectivesLoadKey: Equatable {
+    let visible: Bool
+    let verified: Bool
+    let activeConsoleId: String
+    let accountKey: String
+    let sessionKey: String
+    let accessGrade: ConsoleAccessGrade
+    let commodoreIds: [String]
+    let rosterRefreshing: Bool
+    let rosterError: String?
+    let retryNonce: UInt64
+  }
+
+  private var homeObjectivesLoadKey: HomeObjectivesLoadKey {
+    HomeObjectivesLoadKey(
+      visible: isHomeObjectivesVisible,
+      verified: isRosterVerified,
+      activeConsoleId: session.activeConsoleId,
+      accountKey: session.accountKey,
+      sessionKey: session.sessionKey,
+      accessGrade: session.accessGrade,
+      commodoreIds: commodores.map(\.commodoreId),
+      rosterRefreshing: isRefreshing,
+      rosterError: errorMessage,
+      retryNonce: objectivesRetryNonce
+    )
+  }
+
+  private var homeObjectivesFeedKey: String {
+    [
+      isHomeObjectivesVisible ? "1" : "0",
+      session.sessionKey,
+      commodores.map(\.commodoreId).joined(separator: ","),
+    ].joined(separator: "|")
+  }
+
+  private var loadedHomeObjectives: [MobileHomeActiveObjective] {
+    if case .loaded(let items) = homeObjectivesStore.state { return items }
+    return []
   }
 
   private var splitListWidth: CGFloat? {
@@ -449,13 +509,23 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   var body: some View {
     let showSearch = isScopeAligned && store.isSearchPresented
     let showDrawer = isScopeAligned && (store.isDrawerOpen || motion.drawerVisible)
-    let isBackgroundOccluded = showDrawer || showSearch || searchDismissing
-    let drawerInteractive = showDrawer && !showSearch && store.isDrawerOpen && motion.drawerFullyOpen
+    // Keep the overlay mounted across momentary `.inactive` / privacy cover so filter/scroll
+    // state survives inside `ConversationForeground`; content stays hidden until re-fetch completes.
+    let activeObjectiveRoute: ObjectiveOverlayRoute? = (
+      isScopeAligned
+        && session.isValid
+        && session.accessGrade == .full
+        && objectiveRouter.route?.sessionKey == session.sessionKey
+    ) ? objectiveRouter.route : nil
+    let showObjectives = activeObjectiveRoute != nil
+    let isBackgroundOccluded = showDrawer || showSearch || searchDismissing || showObjectives
+    let hideBothPanes = showDrawer || showSearch || searchDismissing || (showObjectives && !isSplit)
+    let drawerInteractive = showDrawer && !showSearch && !showObjectives && store.isDrawerOpen && motion.drawerFullyOpen
 
     ZStack(alignment: .leading) {
       Group {
         if let listWidth = splitListWidth {
-          splitLayout(listWidth: listWidth)
+          splitLayout(listWidth: listWidth, detailCovered: showObjectives)
             .onChange(of: store.isConversationPresented) { _, presented in
               handleConversationPresentation(presented)
             }
@@ -463,10 +533,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           singlePaneLayout
         }
       }
-      .allowsHitTesting(!isBackgroundOccluded)
-      .environment(\.mobileHomeAccessibilityOccluded, isBackgroundOccluded)
-      .accessibilityElement(children: isBackgroundOccluded ? .ignore : .contain)
-      .accessibilityHidden(isBackgroundOccluded)
+      .allowsHitTesting(!hideBothPanes)
+      .environment(\.mobileHomeAccessibilityOccluded, hideBothPanes)
+      .accessibilityElement(children: hideBothPanes ? .ignore : .contain)
+      .accessibilityHidden(hideBothPanes)
 
       // Keep the drawer's Metal views mounted so an edge drag doesn't have to create
       // a renderer for every row. Hidden content neither draws nor receives input.
@@ -495,6 +565,18 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         .transition(.opacity)
         .zIndex(30)
       }
+
+      // Keep one browser identity when a window crosses the split threshold. Only
+      // change its leading inset; the roster, tabs and vertical divider stay put.
+      ZStack {
+        if let activeObjectiveRoute {
+          objectiveOverlayLayer(activeObjectiveRoute)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .padding(.leading, splitListWidth.map { $0 + 1 } ?? 0)
+      .allowsHitTesting(showObjectives)
+      .zIndex(35)
     }
     .background(MobileHomePalette.canvas.ignoresSafeArea())
     .background {
@@ -519,10 +601,13 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
     .onDisappear {
       focusCoordinator.cancelPending(clearReturnTarget: true)
+      homeObjectivesStore.stopFeed()
     }
     .onChange(of: scopeKey) { _, newScope in
       resetGestureState()
       searchDismissing = false
+      objectiveRouter.closeImmediately()
+      homeObjectivesStore.stopFeed()
       focusCoordinator.cancelPending(clearReturnTarget: true)
       store.switchScope(to: newScope)
       reconcileRosterState()
@@ -530,6 +615,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
     .onChange(of: commodores) { _, _ in
       reconcileRosterState()
+      objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
     }
     .onChange(of: isLoading) { _, _ in
       reconcileRosterState()
@@ -555,7 +641,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       guard isScopeAligned else { return }
       if !occluded {
         flushPendingFocusIfReady(isBackgroundOccluded: false)
-      } else if !store.isDrawerOpen && !store.isSearchPresented {
+      } else if !store.isDrawerOpen && !store.isSearchPresented && !showObjectives {
         // An interactive opening can be cancelled without ever committing isDrawerOpen.
         focusCoordinator.captureReturnTarget(accessibilityFocus ?? fallbackReturnTarget)
         focusCoordinator.queueReturn(fallback: fallbackReturnTarget)
@@ -579,17 +665,85 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
     .onChange(of: isHorizontalGestureActive) { _, active in
       guard !active else { return }
-      Task { @MainActor in
-        await Task.yield()
-        if !isHorizontalGestureActive && dragAxis != .undecided {
-          recoverCancelledGesture()
-        }
-      }
+      scheduleGestureRecoveryIfNeeded()
     }
     .onChange(of: scenePhase) { _, phase in
       if phase != .active && dragAxis != .undecided {
         recoverCancelledGesture()
       }
+      if phase == .active {
+        objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
+      }
+    }
+    .task(id: homeObjectivesLoadKey) {
+      guard isHomeObjectivesVisible, isRosterVerified else { return }
+      await homeObjectivesStore.reloadAndWait(
+        session: session,
+        commodores: commodores,
+        rosterError: errorMessage,
+        isRosterRefreshing: isRefreshing
+      )
+    }
+    .onChange(of: homeObjectivesFeedKey, initial: true) { _, _ in
+      homeObjectivesStore.syncFeed(
+        visible: isHomeObjectivesVisible,
+        session: session,
+        commodores: commodores
+      ) {
+        objectivesRetryNonce &+= 1
+      }
+    }
+  }
+
+  private func scheduleGestureRecoveryIfNeeded() {
+    Task { @MainActor in
+      await Task.yield()
+      if !isHorizontalGestureActive && dragAxis != .undecided {
+        recoverCancelledGesture()
+      }
+    }
+  }
+
+  private var objectivePushAnimation: Animation {
+    reduceMotion
+      ? .linear(duration: MobileHomeMotionSpec.reducedFadeDuration)
+      : .timingCurve(0.22, 1, 0.36, 1, duration: MobileHomeMotionSpec.pushDuration)
+  }
+
+  private var objectivePopAnimation: Animation {
+    reduceMotion
+      ? .linear(duration: MobileHomeMotionSpec.reducedFadeDuration)
+      : .timingCurve(0.22, 1, 0.36, 1, duration: MobileHomeMotionSpec.popDuration)
+  }
+
+  @ViewBuilder
+  private func objectiveOverlayLayer(_ route: ObjectiveOverlayRoute) -> some View {
+    let overlayTransition: AnyTransition = objectiveRouter.suppressTransition
+      ? .identity
+      : (reduceMotion ? .opacity : .move(edge: .trailing))
+    ObjectiveBrowserView(
+      session: session,
+      commodores: commodores,
+      avatarBook: avatarBook,
+      initialTarget: route.initialTarget,
+      isPrivacyCovered: scenePhase != .active || !isRosterVerified,
+      onReturnToOrigin: {
+        dismissObjectiveOverlay()
+      }
+    )
+    .id(route)
+    .accessibilityAddTraits(isSplit ? [] : .isModal)
+    .transition(overlayTransition)
+    .onChange(of: session.sessionKey) { _, _ in
+      objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
+    }
+    .onChange(of: isRosterVerified) { _, verified in
+      if verified {
+        objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: true)
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+      objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
     }
   }
 
@@ -616,7 +770,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       },
       onConversationHidden: {
         guard isScopeAligned else { return }
-        let occluded = store.isDrawerOpen || motion.drawerVisible || store.isSearchPresented
+        let occluded = store.isDrawerOpen || motion.drawerVisible || store.isSearchPresented || objectiveRouter.route != nil
         flushPendingFocusIfReady(isBackgroundOccluded: occluded)
       },
       onTab: { tab in
@@ -643,6 +797,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           openCommodoreWithMotion(commodore)
         },
         onRefresh: onRefresh,
+        canBrowseObjectives: session.isValid && session.accessGrade == .full,
+        activeObjectives: loadedHomeObjectives,
+        onOpenObjectives: { openAllObjectives() },
+        onOpenObjective: { item in openObjectiveFromHome(item) },
         avatar: avatar
       )
     } more: {
@@ -678,7 +836,18 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   // MARK: - Two-Pane Split Layout
 
-  private func splitLayout(listWidth: CGFloat) -> some View {
+  private func selectFromRail(_ action: () -> Void) {
+    guard isScopeAligned, session.isValid, scenePhase == .active else { return }
+    if objectiveRouter.route != nil {
+      guard isRosterVerified else { return }
+      // This is a new destination, not Back to the original objective launcher.
+      focusCoordinator.cancelPending(clearReturnTarget: true)
+      objectiveRouter.closeImmediately()
+    }
+    action()
+  }
+
+  private func splitLayout(listWidth: CGFloat, detailCovered: Bool) -> some View {
     HStack(spacing: 0) {
       MobileHomeSplitListPane(
         console: console,
@@ -690,18 +859,20 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         errorMessage: errorMessage,
         scrollAnchorId: scrollAnchorBinding,
         accessibilityFocus: $accessibilityFocus,
-        openConsoleManager: openConsoleManager,
-        openSearch: { openSearchFromTrigger(.searchButton) },
+        openConsoleManager: { selectFromRail { openConsoleManager() } },
+        openSearch: { selectFromRail { openSearchFromTrigger(.searchButton) } },
         onSelectCommodore: { commodore in
-          openCommodoreWithMotion(commodore)
+          selectFromRail { openCommodoreWithMotion(commodore) }
         },
         onSelectTab: { tab in
-          if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
-            focusCoordinator.captureReturnTarget(.tab(.conversation))
-          } else {
-            focusCoordinator.cancelPending(clearReturnTarget: true)
+          selectFromRail {
+            if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
+              focusCoordinator.captureReturnTarget(.tab(.conversation))
+            } else {
+              focusCoordinator.cancelPending(clearReturnTarget: true)
+            }
+            store.selectTab(tab, isSplit: true)
           }
-          store.selectTab(tab, isSplit: true)
         },
         onRefresh: onRefresh,
         avatar: avatar
@@ -715,6 +886,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
       splitRightPane
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(!detailCovered)
+        .disabled(detailCovered)
+        .environment(\.mobileHomeAccessibilityOccluded, detailCovered)
+        .accessibilityHidden(detailCovered)
     }
   }
 
@@ -749,6 +924,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         console: console,
         commodores: commodores,
         session: session,
+        objectivesStore: homeObjectivesStore,
         rosterError: errorMessage,
         isRefreshing: isRefreshing,
         accessibilityFocus: $accessibilityFocus,
@@ -757,6 +933,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           openCommodoreWithMotion(commodore)
         },
         onRefresh: onRefresh,
+        onRetryObjectives: { objectivesRetryNonce &+= 1 },
+        onOpenObjectives: { openAllObjectives() },
+        onOpenObjective: { item in openObjectiveFromHome(item) },
         avatar: avatar
       )
       .id(session.sessionKey)
@@ -815,7 +994,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         state = true
       }
       .onChanged { value in
-        guard isScopeAligned, !store.isSearchPresented, !searchDismissing else { return }
+        guard isScopeAligned, !store.isSearchPresented, !searchDismissing, objectiveRouter.route == nil else { return }
         if dragAxis == .vertical { return }
 
         let dx = value.translation.width
@@ -990,8 +1169,47 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
   }
 
+  private func openAllObjectives() {
+    guard scenePhase == .active, isRosterVerified, session.isValid, session.accessGrade == .full else { return }
+    focusCoordinator.captureReturnTarget(.flowButton)
+    withAnimation(objectivePushAnimation) {
+      objectiveRouter.openAll(session: session)
+    }
+  }
+
+  private func openObjectiveFromHome(_ item: MobileHomeActiveObjective) {
+    guard scenePhase == .active,
+          isRosterVerified,
+          session.isValid,
+          session.accessGrade == .full,
+          let owner = commodores.first(where: { $0.commodoreId == item.commodoreId }) else { return }
+    // Select the owner's conversation first so Back from detail returns directly to that conversation.
+    openCommodoreWithMotion(owner)
+    focusCoordinator.captureReturnTarget(.conversationHeader)
+    withAnimation(objectivePushAnimation) {
+      objectiveRouter.openDirect(
+        commodoreId: item.commodoreId,
+        objectiveId: item.id,
+        session: session,
+        commodores: commodores
+      )
+    }
+  }
+
+  private func dismissObjectiveOverlay() {
+    guard objectiveRouter.route != nil else { return }
+    focusCoordinator.queueReturn(fallback: fallbackReturnTarget)
+    withAnimation(objectivePopAnimation) {
+      objectiveRouter.close()
+    }
+  }
+
   @discardableResult
   private func performBack() -> Bool {
+    if objectiveRouter.route != nil {
+      dismissObjectiveOverlay()
+      return true
+    }
     if store.isSearchPresented {
       dismissSearch()
       return true
