@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.connections
 
+import com.dotobokuri.fleet.nativeapp.commanderchat.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
 import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
@@ -22,6 +23,10 @@ enum class ConsoleRoute(internal val path: String) {
   MESSAGE("/api/v1/commodore/message"),
   EVENTS_TICKET("/api/v1/events/ticket"),
   OBJECTIVES_STATE("/api/v1/objectives/state"),
+  AGENT_TICKET("/api/v1/agent/ticket"),
+  COMMANDER_MESSAGE("/api/v1/objectives/commander/message"),
+  CONVERSATION_BROADCAST("/api/v1/objectives/conversation/broadcast"),
+  COMMANDER_STOP("/api/v1/objectives/commander/stop"),
 }
 
 class ConsoleJSONResponse(val status: Int, val body: ByteArray)
@@ -67,7 +72,7 @@ class ConsoleSessionHandle internal constructor(
 
   // Capture credentials only during collection. Cancelling this subscription also
   // cancels an idle socket, without cancelling the caller's parent scope.
-  internal fun eventFrames(ticket: String): Flow<ConsoleEventFrame> = flow {
+  internal fun eventFrames(ticket: String, chat: Boolean = false): Flow<ConsoleEventFrame> = flow {
     lifetime.checkValid()
     if (accessGrade != "full") throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
@@ -76,7 +81,7 @@ class ConsoleSessionHandle internal constructor(
       val unregister = onInvalidate { subscription.cancel() }
       try {
         lifetime.checkValid()
-        pinned.eventFrames(target, credentials, ticket).collect { frame ->
+        pinned.eventFrames(target, credentials, ticket, chat).collect { frame ->
           lifetime.checkValid()
           emit(frame)
         }
@@ -91,7 +96,19 @@ class ConsoleSessionHandle internal constructor(
     if (accessGrade != "full" && !(accessGrade == "monitoring" && route == ConsoleRoute.EVENTS_TICKET)) {
       throw FleetException(FleetErrorCode.ACCESS_DENIED)
     }
-    require((route == ConsoleRoute.MESSAGE) == (clientSendId != null))
+    val sends = route == ConsoleRoute.MESSAGE || route == ConsoleRoute.COMMANDER_MESSAGE || route == ConsoleRoute.CONVERSATION_BROADCAST
+    require(sends == (clientSendId != null))
+    return perform { request -> client.post(target, credentials, route, body, clientSendId, request) }
+  }
+
+  internal suspend fun agentRead(route: AgentReadRoute): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.agentRead(target, credentials, route, request) }
+  }
+
+  private suspend fun perform(operation: (RequestLifetime) -> ConsoleJSONResponse): ConsoleJSONResponse {
     val request = RequestLifetime()
     val unregister = onInvalidate(request::cancel)
     try {
@@ -100,7 +117,7 @@ class ConsoleSessionHandle internal constructor(
           continuation.invokeOnCancellation { request.cancel() }
           continuation.resumeWith(runCatching {
             request.checkValid()
-            client.post(target, credentials, route, body, clientSendId, request)
+            operation(request)
           })
         }
       }

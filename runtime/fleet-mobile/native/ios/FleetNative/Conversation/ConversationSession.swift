@@ -36,7 +36,7 @@ private struct EventTicket: Decodable { let ticket: String }
 struct CommodoreEnvelope: Decodable {
   let event: ConversationEvent?
   private enum Key: String, CodingKey {
-    case event, data, commodoreId, op, objectiveId, objective, id, archived, recorded, removed
+    case event, data, commodoreId, op, objectiveId, objective, id, archived, recorded, removed, session, sessionId
   }
 
   init(from decoder: Decoder) throws {
@@ -46,6 +46,12 @@ struct CommodoreEnvelope: Decodable {
       // Taskforce events have no individual conversation target.
       let data = try root.nestedContainer(keyedBy: Key.self, forKey: .data)
       event = data.contains(.commodoreId) ? .data(try root.decode(ConversationWireEvent.self, forKey: .data)) : nil
+    case "session:updated", "session:attention":
+      // Do not route an agent payload as board content or as a journal entry.
+      guard let data = try? root.nestedContainer(keyedBy: Key.self, forKey: .data),
+            let session = try? data.nestedContainer(keyedBy: Key.self, forKey: .session),
+            let id = try? session.decode(String.self, forKey: .sessionId), !id.isEmpty else { event = nil; return }
+      event = .agentChanged(id)
     case "objectives:objective":
       let data = try root.nestedContainer(keyedBy: Key.self, forKey: .data)
       let owner = try data.decode(String.self, forKey: .commodoreId)
@@ -152,6 +158,15 @@ final class CommodoreEventHub {
   private let connect: Connect
   private let retry: @Sendable (Int) async throws -> Void
   private var leases = Set<UUID>()
+  private var agentObservers: [UUID: (ids: Set<String>, refresh: @MainActor () -> Void)] = [:]
+
+  func watchAgents(_ ids: Set<String>, refresh: @escaping @MainActor () -> Void) -> () -> Void {
+    guard allowed else { return {} }
+    let token = UUID()
+    agentObservers[token] = (ids, refresh)
+    return { [weak self] in self?.agentObservers[token] = nil }
+  }
+
   private var subscribers: [UUID: (id: String, receive: Emit)] = [:]
   private var loop: Task<Void, Never>?
   private var reconnectDelay: Task<Void, Error>?
@@ -209,6 +224,7 @@ final class CommodoreEventHub {
     loop?.cancel()
     leases.removeAll()
     subscribers.removeAll()
+    agentObservers.removeAll()
     outbox.removeAll()
   }
 
@@ -266,6 +282,9 @@ final class CommodoreEventHub {
       ready = true
       session?.reportRosterEvent(.ready)
       for sub in subscribers.values { sub.receive(.opened) }
+    case .agentChanged(let id):
+      guard isReady else { return }
+      for observer in agentObservers.values where observer.ids.contains(id) { observer.refresh() }
     case .objective(let owner, _, _):
       guard ready else { return }
       for sub in subscribers.values where sub.id == owner { sub.receive(event) }

@@ -51,6 +51,10 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
         val envelope = JSONObject(frame.value)
         when (envelope.optString("event")) {
           "commodore" -> emit(ConversationEvent.Data(envelope.getJSONObject("data").toString()))
+          "session:updated", "session:attention" -> {
+            val id = envelope.optJSONObject("data")?.optJSONObject("session")?.opt("sessionId") as? String
+            if (!id.isNullOrBlank()) emit(ConversationEvent.AgentChanged(id))
+          }
           "objectives:objective" -> objectiveChange(envelope.getJSONObject("data"))?.let { emit(it) }
         }
       }

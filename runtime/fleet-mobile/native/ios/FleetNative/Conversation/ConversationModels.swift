@@ -4,6 +4,7 @@ enum ConversationEvent: Sendable {
   case opened
   case gap
   case data(ConversationWireEvent)
+  case agentChanged(String)
   case objective(commodoreId: String, objectiveId: String, hidden: Bool)
 }
 

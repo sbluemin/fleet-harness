@@ -163,23 +163,27 @@ struct ObjectiveMission: Decodable, Equatable, Sendable, Identifiable {
   let text: String
   let done: Bool
   let prerequisites: [String]
+  let why: [String: String]
+  let objectiveId: String?
   let member: String?
   let unplaced: Bool?
   let records: [ObjectiveMissionRecord]
   let seen: Int
 
   private enum CodingKeys: String, CodingKey {
-    case id, title, text, done, prerequisites, member, unplaced, records, seen
+    case id, title, text, done, prerequisites, why, objectiveId, member, unplaced, records, seen
   }
 
   init(id: String, title: String? = nil, text: String, done: Bool = false,
-       prerequisites: [String] = [], member: String? = nil, unplaced: Bool? = nil,
+       prerequisites: [String] = [], why: [String: String] = [:], objectiveId: String? = nil, member: String? = nil, unplaced: Bool? = nil,
        records: [ObjectiveMissionRecord] = [], seen: Int = 0) {
     self.id = id
     self.title = title
     self.text = text
     self.done = done
     self.prerequisites = prerequisites
+    self.why = why
+    self.objectiveId = objectiveId
     self.member = member
     self.unplaced = unplaced
     self.records = records
@@ -193,6 +197,8 @@ struct ObjectiveMission: Decodable, Equatable, Sendable, Identifiable {
     text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
     done = try container.decodeIfPresent(Bool.self, forKey: .done) ?? false
     prerequisites = try container.decodeIfPresent([String].self, forKey: .prerequisites) ?? []
+    why = try container.decodeIfPresent([String: String].self, forKey: .why) ?? [:]
+    objectiveId = try container.decodeIfPresent(String.self, forKey: .objectiveId)
     member = try container.decodeIfPresent(String.self, forKey: .member)
     unplaced = try container.decodeIfPresent(Bool.self, forKey: .unplaced)
     records = try container.decodeIfPresent([ObjectiveMissionRecord].self, forKey: .records) ?? []
@@ -288,6 +294,8 @@ struct ObjectiveDecision: Decodable, Equatable, Sendable, Identifiable {
   let question: ObjectiveDecisionQuestion
   let answer: ObjectiveDecisionAnswer
   let declined: Bool?
+  let by: CommanderChatActor?
+  let requestId: String?
   let at: Double
   let updatedAt: Double?
   let missionId: String?
@@ -487,12 +495,18 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let personHolds: [ObjectivePersonHold]
   let followups: [ObjectiveFollowupSummary]
   let removed: ObjectiveRemoved?
+  let actions: [CommanderChatBoardActionRecord]
+  let actionCounts: [String: Int]
+  let memberHistory: [CommanderChatMemberHistoryRecord]
+  let consultations: [CommanderChatConsultationRecord]
+  let addedBy: CommanderChatActor?
 
   private enum CodingKeys: String, CodingKey {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
     case commenced, planning, note, commander, done, awaitingHandoff, awaitingReview
     case handoff, dueDate, today, boardUpdatedAt, stoppedAt, criteria, criteriaProposals
     case members, missions, decisions, results, personHolds, followups, removed
+    case actions, actionCounts, memberHistory, consultations, addedBy
   }
 
   init(id: String, commodoreId: String, theaterId: String = "", title: String,
@@ -507,7 +521,12 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
        members: [ObjectiveMember] = [], missions: [ObjectiveMission] = [],
        decisions: [ObjectiveDecision] = [], results: [ObjectiveResultItem] = [],
        personHolds: [ObjectivePersonHold] = [], followups: [ObjectiveFollowupSummary] = [],
-       removed: ObjectiveRemoved? = nil) {
+       removed: ObjectiveRemoved? = nil,
+       actions: [CommanderChatBoardActionRecord] = [],
+       actionCounts: [String: Int] = [:],
+       memberHistory: [CommanderChatMemberHistoryRecord] = [],
+       consultations: [CommanderChatConsultationRecord] = [],
+       addedBy: CommanderChatActor? = nil) {
     self.id = id
     self.commodoreId = commodoreId
     self.theaterId = theaterId
@@ -537,6 +556,11 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     self.personHolds = personHolds
     self.followups = followups
     self.removed = removed
+    self.actions = actions
+    self.actionCounts = actionCounts
+    self.memberHistory = memberHistory
+    self.consultations = consultations
+    self.addedBy = addedBy
   }
 
   init(from decoder: Decoder) throws {
@@ -570,6 +594,11 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     personHolds = try container.decodeIfPresent([ObjectivePersonHold].self, forKey: .personHolds) ?? []
     followups = try container.decodeIfPresent([ObjectiveFollowupSummary].self, forKey: .followups) ?? []
     removed = try container.decodeIfPresent(ObjectiveRemoved.self, forKey: .removed)
+    actions = try container.decodeIfPresent([CommanderChatBoardActionRecord].self, forKey: .actions) ?? []
+    actionCounts = try container.decodeIfPresent([String: Int].self, forKey: .actionCounts) ?? [:]
+    memberHistory = try container.decodeIfPresent([CommanderChatMemberHistoryRecord].self, forKey: .memberHistory) ?? []
+    consultations = try container.decodeIfPresent([CommanderChatConsultationRecord].self, forKey: .consultations) ?? []
+    addedBy = try container.decodeIfPresent(CommanderChatActor.self, forKey: .addedBy)
   }
 
   var targetKey: ObjectiveTargetKey {

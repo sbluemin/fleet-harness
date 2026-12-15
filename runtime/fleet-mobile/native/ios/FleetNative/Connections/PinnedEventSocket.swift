@@ -2,17 +2,22 @@ import Foundation
 import Security
 
 extension PinnedHTTPClient {
-  func eventSocket(endpoint: ConsoleEndpoint, ticket: String) throws -> PinnedEventSocket {
+  func eventSocket(endpoint: ConsoleEndpoint, ticket: String, channel: PinnedEventSocket.Channel) throws -> PinnedEventSocket {
     guard let cookie = cookieStore.requestHeader(forOrigin: endpoint.origin, port: endpoint.port) else {
       throw ConsoleClientError.unauthorized
     }
-    return try PinnedEventSocket(endpoint: endpoint, cookie: cookie, ticket: ticket)
+    return try PinnedEventSocket(endpoint: endpoint, cookie: cookie, ticket: ticket, channel: channel)
   }
 }
 
 /// A single upgrade on the same authenticated origin as the ticket request. The
 /// ephemeral session has no ambient credentials, redirects, cache or cookie jar.
 final class PinnedEventSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+  enum Channel: String, Sendable {
+    case events = "/api/v1/events/ws"
+    case chat = "/api/v1/agent/ws"
+  }
+  private let channel: Channel
   enum Frame: Sendable { case opened, text(Data) }
 
   private let endpoint: ConsoleEndpoint
@@ -21,9 +26,10 @@ final class PinnedEventSocket: NSObject, URLSessionWebSocketDelegate, @unchecked
   private var session: URLSession!
   private var socket: URLSessionWebSocketTask!
 
-  fileprivate init(endpoint: ConsoleEndpoint, cookie: String, ticket: String) throws {
+  fileprivate init(endpoint: ConsoleEndpoint, cookie: String, ticket: String, channel: Channel) throws {
+    self.channel = channel
     guard ticket.range(of: #"\A[A-Za-z0-9_-]{43}\z"#, options: .regularExpression) != nil,
-          let url = URL(string: "wss://\(endpoint.authority)/api/v1/events/ws?ticket=\(ticket)") else {
+          let url = URL(string: "wss://\(endpoint.authority)\(channel.rawValue)?ticket=\(ticket)") else {
       throw ConsoleClientError.invalidResponse
     }
     self.endpoint = endpoint
@@ -69,7 +75,7 @@ final class PinnedEventSocket: NSObject, URLSessionWebSocketDelegate, @unchecked
 
   func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
     stream.continuation.yield(.opened)
-    receive()
+    if channel == .events { receive() }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -94,9 +100,15 @@ final class PinnedEventSocket: NSObject, URLSessionWebSocketDelegate, @unchecked
     cancel()
   }
 
+  // The journal can replay thousands of events. Request the next frame only
+  // after the reducer has accepted this one instead of overflowing the hub buffer.
+  func advanceJournal() {
+    if channel == .chat { receive() }
+  }
+
   private func receive() {
-    // The console emits a heartbeat every 30 s even if no conversation is active.
-    timeout.schedule(deadline: .now() + 65)
+    // The event channel has a 30 s heartbeat. An idle journal sends no messages.
+    timeout.schedule(deadline: channel == .events ? .now() + 65 : .distantFuture)
     socket.receive { [weak self] result in
       guard let self else { return }
       guard case .success(.string(let text)) = result,
@@ -104,7 +116,7 @@ final class PinnedEventSocket: NSObject, URLSessionWebSocketDelegate, @unchecked
         finish()
         return
       }
-      receive()
+      if channel == .events { receive() }
     }
   }
 }

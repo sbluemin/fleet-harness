@@ -13,6 +13,9 @@ struct ObjectiveDetailView: View {
   let strings: ObjectiveStrings
   let showBackButton: Bool
   let onBack: (() -> Void)?
+  var allowChat = false
+  var focusMissionId: String? = nil
+  @State private var showingChat = false
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var isBriefExpanded = false
@@ -77,6 +80,7 @@ struct ObjectiveDetailView: View {
 
       case .loaded:
         if let objective {
+          ScrollViewReader { proxy in
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
               headerSection(objective)
@@ -137,6 +141,10 @@ struct ObjectiveDetailView: View {
             store.refresh(reason: .manual)
           }
           .accessibilityIdentifier("objectiveDetailScroll")
+          .onAppear {
+            if let id = focusMissionId { proxy.scrollTo(id, anchor: .top) }
+          }
+          }
         } else {
           ObjectiveBlockedStateView(
             reason: store.detailUnavailableReason ?? .objectiveRemoved,
@@ -150,7 +158,6 @@ struct ObjectiveDetailView: View {
     }
     .navigationTitle(objective == nil ? strings.objectivesTitle : "")
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar(.visible, for: .navigationBar)
     .toolbar {
       if showBackButton, let onBack {
         ToolbarItem(placement: .topBarLeading) {
@@ -178,7 +185,20 @@ struct ObjectiveDetailView: View {
         .accessibilityIdentifier("objectiveDetailRefreshButton")
       }
     }
+    .allowsHitTesting(!showingChat)
+    .accessibilityHidden(showingChat)
+    .toolbar(showingChat ? .hidden : .visible, for: .navigationBar)
+    .overlay {
+      if showingChat {
+        CommanderChatDestination(store: store, target: target, avatarBook: avatarBook, strings: strings) {
+          showingChat = false
+        }
+        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+      }
+    }
+    .animation(reduceMotion ? .linear(duration: MobileHomeMotionSpec.reducedFadeDuration) : .easeInOut(duration: 0.26), value: showingChat)
     .onChange(of: target) { _, _ in
+      showingChat = false
       isBriefExpanded = false
       isRetroExpanded = false
     }
@@ -215,6 +235,15 @@ struct ObjectiveDetailView: View {
     }
 
     return VStack(alignment: .leading, spacing: 8) {
+      if allowChat, store.chatSession(for: target) != nil {
+        Button {
+          guard store.chatSession(for: target) != nil else { return }
+          showingChat = true
+        } label: {
+          Label(strings.isKorean ? "지휘관 대화" : "Commander chat", systemImage: "bubble.left.and.bubble.right")
+        }
+        .accessibilityIdentifier("openCommanderChat")
+      }
       Text(objective.title)
         .font(.title3.weight(.semibold))
         .foregroundStyle(.primary)
@@ -475,6 +504,8 @@ struct ObjectiveDetailView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .id(mission.id)
+        .background(focusMissionId == mission.id ? Color.accentColor.opacity(0.08) : Color.clear)
         .accessibilityElement(children: .combine)
 
         if index < objective.missions.count - 1 {
