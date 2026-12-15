@@ -40,7 +40,7 @@ private struct ScaledSettingsFont: ViewModifier {
   }
 
   func body(content: Content) -> some View {
-    content.font(.system(size: dynamicBase * scale.multiplier, weight: weight))
+    content.font(.system(size: scale.scaledSize(dynamicBase), weight: weight))
   }
 }
 
@@ -190,7 +190,7 @@ struct SettingsRootView: View {
 
       Text(topBarTitle)
         .settingsFont(17, weight: .semibold, scale: appearanceStore.fontScale)
-        .lineLimit(1)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         .accessibilityAddTraits(.isHeader)
 
       Spacer(minLength: 0)
@@ -439,12 +439,12 @@ struct SettingsRootView: View {
           Text(summary.name)
             .settingsFont(16, weight: .semibold, scale: appearanceStore.fontScale)
             .foregroundStyle(.primary)
-            .lineLimit(1)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
           if let detail = summary.detail, !detail.isEmpty {
             Text(detail)
               .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
               .foregroundStyle(.secondary)
-              .lineLimit(1)
+              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
           }
         }
 
@@ -637,7 +637,7 @@ struct SettingsRootView: View {
             Text(trailing)
               .settingsFont(14, weight: .regular, scale: appearanceStore.fontScale)
               .foregroundStyle(section.trailingFailed ? Color.red : Color.secondary)
-              .lineLimit(1)
+              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
           }
 
           Image(systemName: "chevron.forward")
@@ -902,7 +902,7 @@ struct SettingsSplitDetailView: View {
 
           Text(coordinator.topSubScreen?.title ?? active.title)
             .settingsFont(17, weight: .semibold, scale: appearanceStore.fontScale)
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
 
           Spacer(minLength: 0)

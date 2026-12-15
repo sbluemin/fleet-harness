@@ -75,7 +75,7 @@ private struct MoreTextScale: ViewModifier {
   }
 
   func body(content: Content) -> some View {
-    content.font(.system(size: size * scale.multiplier, weight: weight))
+    content.font(.system(size: scale.scaledSize(size), weight: weight))
   }
 }
 
@@ -206,7 +206,7 @@ struct MoreHubView<ToolContent: View, AttentionBadgeView: View>: View {
         ScrollView {
           if projected.cards.isEmpty {
             Text(strings.emptyTools)
-              .font(.subheadline)
+              .fleetFont(.subheadline)
               .foregroundStyle(.secondary)
               .multilineTextAlignment(.center)
               .frame(maxWidth: .infinity, minHeight: 220)
@@ -360,8 +360,8 @@ struct MoreSplitView<SplitContent: View, AttentionBadgeView: View>: View {
               .frame(maxWidth: .infinity, alignment: .leading)
           } else {
             Text(strings.moreTitle)
-              .font(.headline)
-              .lineLimit(1)
+              .fleetFont(.headline)
+              .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
           }
           if projected.canOpenSettings {
@@ -420,7 +420,7 @@ struct MoreSplitView<SplitContent: View, AttentionBadgeView: View>: View {
         } else {
           VStack {
             Text(strings.splitSelectTool)
-              .font(.body)
+              .fleetFont(.body)
               .foregroundStyle(.secondary)
               .multilineTextAlignment(.center)
               .padding(24)
@@ -466,6 +466,7 @@ struct MoreToolSheetView<Content: View>: View {
   private let content: () -> Content
 
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   init(
     title: String,
@@ -488,8 +489,10 @@ struct MoreToolSheetView<Content: View>: View {
           HStack(spacing: 4) {
             Image(systemName: "chevron.backward")
               .font(.body.weight(.semibold))
-            Text(strings.toolBack)
-              .font(.body)
+            if !typeSize.isAccessibilitySize {
+              Text(strings.toolBack)
+                .fleetFont(.body)
+            }
           }
           .frame(minWidth: 44, minHeight: 44, alignment: .leading)
           .contentShape(Rectangle())
@@ -500,8 +503,9 @@ struct MoreToolSheetView<Content: View>: View {
         Spacer(minLength: 4)
 
         Text(title)
-          .font(.headline)
-          .lineLimit(1)
+          .fleetFont(.headline)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+          .multilineTextAlignment(.center)
           .accessibilityAddTraits(.isHeader)
 
         Spacer(minLength: 4)
@@ -542,7 +546,7 @@ struct MoreDrawerShortcutsFragment: View {
     if !projected.shortcuts.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
         Text(strings.shortcutsTitle)
-          .font(.footnote.weight(.semibold))
+          .fleetFont(.footnote, weight: .semibold)
           .foregroundStyle(.secondary)
           .padding(.horizontal, 16)
           .padding(.top, 8)
@@ -560,9 +564,9 @@ struct MoreDrawerShortcutsFragment: View {
                 .accessibilityHidden(true)
 
               Text(shortcut.label)
-                .font(.body.weight(.medium))
+                .fleetFont(.body, weight: .medium)
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
 
               Spacer(minLength: 8)
 
@@ -632,17 +636,21 @@ private struct MoreGridCardButton<AttentionBadgeView: View>: View {
   let action: () -> Void
 
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     Button(action: action) {
       VStack(alignment: .leading, spacing: 12) {
         VStack(alignment: .leading, spacing: 4) {
-          HStack(alignment: .top, spacing: 8) {
+          let titleLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+          titleLayout {
             Text(card.title)
               .modifier(MoreTextScale(17, relativeTo: .body, weight: .semibold))
               .foregroundStyle(.primary)
               .multilineTextAlignment(.leading)
-              .lineLimit(2)
+              .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
               .frame(maxWidth: .infinity, alignment: .leading)
 
             badgeView
@@ -653,7 +661,7 @@ private struct MoreGridCardButton<AttentionBadgeView: View>: View {
               .modifier(MoreTextScale(13, relativeTo: .footnote))
               .foregroundStyle(.secondary)
               .multilineTextAlignment(.leading)
-              .lineLimit(2)
+              .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
           }
         }
 
@@ -723,10 +731,14 @@ private struct MoreSplitRailRowButton<AttentionBadgeView: View>: View {
   let action: () -> Void
 
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     Button(action: action) {
-      HStack(spacing: 12) {
+      let rowLayout = typeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        : AnyLayout(HStackLayout(spacing: 12))
+      rowLayout {
         Image(systemName: card.iconName)
           .font(.system(size: 16, weight: .semibold))
           .foregroundStyle(MoreTonePalette.iconForeground(for: card.tone))
@@ -741,13 +753,13 @@ private struct MoreSplitRailRowButton<AttentionBadgeView: View>: View {
           Text(card.title)
             .modifier(MoreTextScale(15, relativeTo: .subheadline, weight: isSelected ? .semibold : .medium))
             .foregroundStyle(.primary)
-            .lineLimit(2)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
 
           if let subtitle = card.subtitle, !subtitle.isEmpty {
             Text(subtitle)
               .modifier(MoreTextScale(12, relativeTo: .caption))
               .foregroundStyle(.secondary)
-              .lineLimit(2)
+              .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

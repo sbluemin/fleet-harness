@@ -94,6 +94,8 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
   var moreCoordinator: MoreCoordinator? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
   private var searchLabel: String {
     let ko = ArchiveSearchStrings.current.isKorean
     return opensGlobalSearch ? (ko ? "전체 검색" : "Global search") : (ko ? "사령관 검색" : "Search Commodores")
@@ -141,14 +143,15 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
             if !commodores.isEmpty {
               HStack(spacing: 8) {
                 Text("사령관")
-                  .font(.footnote.weight(.semibold))
+                  .fleetFont(.footnote, weight: .semibold)
                   .foregroundStyle(.secondary)
                   .accessibilityAddTraits(.isHeader)
 
                 if guidesToConversationSelection {
                   Text("대화할 사령관을 선택하세요")
-                    .font(.caption.weight(.medium))
+                    .fleetFont(.caption1, weight: .medium)
                     .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(MobileHomePalette.subtleFill, in: Capsule())
@@ -171,9 +174,9 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                       DrawerAvatarSlot { avatar(commodore) }
 
                       Text(commodore.displayName)
-                        .font(.body.weight(isSelected ? .semibold : .regular))
+                        .fleetFont(.body, weight: isSelected ? .semibold : .regular)
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
                       Spacer(minLength: 8)
 
@@ -205,7 +208,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
               }
             } else {
               Text(guidesToConversationSelection ? "대화할 사령관이 아직 없습니다" : "등록된 사령관이 없습니다")
-                .font(.subheadline)
+                .fleetFont(.subheadline)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 22)
                 .padding(.vertical, 16)
@@ -238,11 +241,13 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
               .font(.system(size: 15, weight: .medium))
               .accessibilityHidden(true)
             Text(searchLabel)
-              .font(.subheadline.weight(.medium))
+              .fleetFont(.subheadline, weight: .medium)
+              .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
           }
           .foregroundStyle(.primary)
-          .frame(maxWidth: .infinity)
-          .frame(height: 44)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
+          .frame(maxWidth: .infinity, minHeight: 44)
           .background(MobileHomePalette.elevatedSurface.opacity(0.9), in: Capsule())
           .overlay(
             Capsule()
@@ -314,8 +319,8 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
           .accessibilityHidden(true)
 
         Text(tab.koreanTitle)
-          .font(.title3.weight(isActive ? .bold : .semibold))
-          .lineLimit(1)
+          .fleetFont(.title3, weight: isActive ? .bold : .semibold)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
         Spacer(minLength: 0)
       }
@@ -355,7 +360,7 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
             .accessibilityHidden(true)
 
           TextField("사령관 이름이나 최근 대화 검색", text: $query)
-            .font(.body)
+            .fleetFont(.body)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .submitLabel(.search)
@@ -376,7 +381,8 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
           }
         }
         .padding(.horizontal, 14)
-        .frame(height: 44)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
         .background(MobileHomePalette.subtleFill, in: Capsule())
         .overlay(
           Capsule()
@@ -384,7 +390,7 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
         )
 
         Button("취소", action: onClose)
-          .font(.body.weight(.medium))
+          .fleetFont(.body, weight: .medium)
           .foregroundStyle(.primary)
           .padding(.horizontal, 4)
           .frame(minHeight: 44)
@@ -404,10 +410,10 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
             .font(.system(size: 28, weight: .light))
             .foregroundStyle(.tertiary)
           Text("검색 결과가 없습니다")
-            .font(.headline)
+            .fleetFont(.headline)
             .foregroundStyle(.primary)
           Text("다른 검색어를 입력해 보세요.")
-            .font(.subheadline)
+            .fleetFont(.subheadline)
             .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

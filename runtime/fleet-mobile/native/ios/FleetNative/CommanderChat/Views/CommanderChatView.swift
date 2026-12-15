@@ -16,6 +16,7 @@ struct CommanderChatView: View {
 
   @Environment(\.locale) private var locale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @AccessibilityFocusState private var focusedMissionId: String?
 
   @State private var showParticipantsSheet = false
@@ -249,7 +250,7 @@ struct CommanderChatView: View {
 
           HStack(spacing: 5) {
             Text(activeParticipant?.speaker.name ?? activeObjective.title)
-              .font(.subheadline.weight(.semibold))
+              .fleetFont(.subheadline, weight: .semibold)
               .foregroundStyle(.primary)
               .lineLimit(1)
               .truncationMode(.tail)
@@ -344,7 +345,7 @@ struct CommanderChatView: View {
                 HStack(spacing: 8) {
                   ProgressView().controlSize(.small)
                   Text(strings.loadingConversation)
-                    .font(.subheadline)
+                    .fleetFont(.subheadline)
                     .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -354,7 +355,7 @@ struct CommanderChatView: View {
                   strings.emptyParticipantConversation(name: $0.speaker.name)
                 } ?? strings.emptyGroupConversation
                 Text(emptyText)
-                  .font(.subheadline)
+                  .fleetFont(.subheadline)
                   .foregroundStyle(.secondary)
                   .multilineTextAlignment(.center)
                   .frame(maxWidth: .infinity)
@@ -382,7 +383,7 @@ struct CommanderChatView: View {
                 HStack(spacing: 6) {
                   ProgressView().controlSize(.mini)
                   Text(strings.workingSummary(names: model.workingSpeakers.map(\.name)))
-                    .font(.caption)
+                    .fleetFont(.caption1)
                     .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 16)
@@ -662,18 +663,18 @@ struct CommanderChatView: View {
           }
 
           Text(item.speaker.name)
-            .font(.caption.weight(.semibold))
+            .fleetFont(.caption1, weight: .semibold)
             .foregroundStyle(CommanderChatPalette.accentIndigo)
 
           if let recipient = item.recipient {
             Text("→ \(recipient.name)")
-              .font(.caption)
+              .fleetFont(.caption1)
               .foregroundStyle(.secondary)
           }
 
           if let via = item.via {
             Text(strings.viaLabel(via))
-              .font(.caption2.weight(.medium))
+              .fleetFont(.caption2, weight: .medium)
               .foregroundStyle(.secondary)
               .padding(.horizontal, 6)
               .padding(.vertical, 1)
@@ -682,13 +683,14 @@ struct CommanderChatView: View {
 
           if item.isCopied {
             Text(strings.copiedBadge)
-              .font(.caption2)
+              .fleetFont(.caption2)
               .foregroundStyle(.secondary)
           }
 
           if let at {
             Text(strings.clockTime(ms: at))
-              .font(.caption2.monospacedDigit())
+              .fleetFont(.caption2)
+              .monospacedDigit()
               .foregroundStyle(.secondary)
           }
         }
@@ -696,14 +698,14 @@ struct CommanderChatView: View {
 
       VStack(alignment: .leading, spacing: 4) {
         Text(item.text)
-          .font(.body)
+          .fleetFont(.body)
           .foregroundStyle(isHuman ? CommanderChatPalette.humanBubbleInk : .primary)
           .textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
 
         if item.isPending || item.isStreaming {
           Text(item.isStreaming ? strings.streamingBadge : strings.pendingBadge)
-            .font(.caption2)
+            .fleetFont(.caption2)
             .foregroundStyle(isHuman ? CommanderChatPalette.humanBubbleInk.opacity(0.8) : .secondary)
         }
       }
@@ -718,17 +720,18 @@ struct CommanderChatView: View {
         HStack(spacing: 5) {
           if item.isCopied {
             Text(strings.copiedBadge)
-              .font(.caption2)
+              .fleetFont(.caption2)
               .foregroundStyle(.secondary)
           }
           if let recipient = item.recipient {
             Text("→ \(recipient.name)")
-              .font(.caption2)
+              .fleetFont(.caption2)
               .foregroundStyle(.secondary)
           }
           if let at {
             Text(strings.clockTime(ms: at))
-              .font(.caption2.monospacedDigit())
+              .fleetFont(.caption2)
+              .monospacedDigit()
               .foregroundStyle(.secondary)
           }
         }
@@ -748,18 +751,19 @@ struct CommanderChatView: View {
             .font(.caption2)
             .foregroundStyle(CommanderChatPalette.accentIndigo)
           Text("\(item.sender.name) → \(targets)")
-            .font(.caption.weight(.semibold))
+            .fleetFont(.caption1, weight: .semibold)
             .foregroundStyle(.primary)
-            .lineLimit(1)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
           Spacer(minLength: 4)
           if let at {
             Text(strings.clockTime(ms: at))
-              .font(.caption2.monospacedDigit())
+              .fleetFont(.caption2)
+              .monospacedDigit()
               .foregroundStyle(.secondary)
           }
         }
         Text(item.text)
-          .font(.footnote)
+          .fleetFont(.footnote)
           .foregroundStyle(.secondary)
           .lineLimit(2)
           .multilineTextAlignment(.leading)
@@ -787,17 +791,18 @@ struct CommanderChatView: View {
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
           Text(title)
-            .font(.caption.weight(.semibold))
+            .fleetFont(.caption1, weight: .semibold)
             .foregroundStyle(.secondary)
           if let at {
             Text(strings.clockTime(ms: at))
-              .font(.caption2.monospacedDigit())
+              .fleetFont(.caption2)
+              .monospacedDigit()
               .foregroundStyle(.tertiary)
           }
         }
         if !body.isEmpty {
           Text(body)
-            .font(.footnote)
+            .fleetFont(.footnote)
             .foregroundStyle(.primary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -816,7 +821,7 @@ struct CommanderChatView: View {
         .foregroundStyle(tint)
         .accessibilityHidden(true)
       Text(text)
-        .font(.footnote)
+        .fleetFont(.footnote)
         .foregroundStyle(tint == .secondary ? .secondary : tint)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
@@ -837,11 +842,12 @@ struct CommanderChatView: View {
         .font(.title2)
         .foregroundStyle(.secondary)
       Text(strings.sessionUnavailableBanner)
-        .font(.subheadline)
+        .fleetFont(.subheadline)
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 24)
       Button(strings.backToOrigin, action: onBack)
+        .fleetFont(.body)
         .buttonStyle(.borderedProminent)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -860,6 +866,7 @@ struct CommanderChatView: View {
           } label: {
             HStack {
               Label(strings.allParticipantsLedger, systemImage: "person.2.fill")
+                .fleetFont(.body)
                 .foregroundStyle(.primary)
               Spacer()
               if case .group = model.scope {
@@ -890,10 +897,10 @@ struct CommanderChatView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                   Text(participant.speaker.name)
-                    .font(.body.weight(.medium))
+                    .fleetFont(.body, weight: .medium)
                     .foregroundStyle(.primary)
                   Text(participantStatusLabel(participant))
-                    .font(.caption)
+                    .fleetFont(.caption1)
                     .foregroundStyle(participant.isFailed ? CommanderChatPalette.accentError : .secondary)
                 }
 
@@ -917,7 +924,7 @@ struct CommanderChatView: View {
         }
       }
     }
-    .presentationDetents([.medium, .large])
+    .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
   }
 
   private func participantStatusLabel(_ participant: CommanderChatParticipant) -> String {
@@ -953,18 +960,18 @@ struct CommanderChatView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
           Text("\(item.sender.name) → \(item.recipients.map(\.name).joined(separator: ", "))")
-            .font(.subheadline.weight(.semibold))
+            .fleetFont(.subheadline, weight: .semibold)
             .foregroundStyle(CommanderChatPalette.accentIndigo)
 
           Text(item.text)
-            .font(.body)
+            .fleetFont(.body)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
 
           if !item.result.isEmpty {
             Divider()
             Text(item.result)
-              .font(.footnote)
+              .fleetFont(.footnote)
               .foregroundStyle(item.ok == false ? CommanderChatPalette.accentError : .secondary)
               .textSelection(.enabled)
               .fixedSize(horizontal: false, vertical: true)
@@ -980,7 +987,7 @@ struct CommanderChatView: View {
         }
       }
     }
-    .presentationDetents([.medium, .large])
+    .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
   }
 }
 

@@ -8,6 +8,8 @@ struct TaskForceHomeRow: View {
   var now: Date = Date()
   let onOpen: (String) -> Void
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
   private var timestampText: String {
     strings.shortTimestamp(ms: room.preview?.at ?? room.createdAt, now: now)
   }
@@ -25,19 +27,19 @@ struct TaskForceHomeRow: View {
         VStack(alignment: .leading, spacing: 4) {
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(room.name)
-              .font(.body.weight(.semibold))
+              .fleetFont(.body, weight: .semibold)
               .foregroundStyle(.primary)
-              .lineLimit(1)
+              .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             Spacer(minLength: 8)
             if !timestampText.isEmpty {
               Text(timestampText)
-                .font(.caption)
+                .fleetFont(.caption1)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             }
           }
           Text(subtitleText)
-            .font(.footnote)
+            .fleetFont(.footnote)
             .foregroundStyle(.secondary)
             .lineLimit(2)
             .multilineTextAlignment(.leading)

@@ -121,7 +121,9 @@ struct ConversationForeground: ViewModifier {
         }.buttonStyle(.borderedProminent)
       }
       Button(strings.consolesTitle) { if current(turn) == phase { viewModel.openConsoleManager() } }
-    }.padding()
+    }
+    .fleetFont(.body)
+    .padding()
   }
 }
 
@@ -690,7 +692,7 @@ private struct ConversationBody: View {
           Text(viewModel.strings.loadOlder)
         }
       }
-      .font(.footnote.weight(.medium))
+      .fleetFont(.footnote, weight: .medium)
       .foregroundStyle(.secondary)
       .padding(.horizontal, 14)
       .padding(.vertical, 8)
@@ -705,7 +707,7 @@ private struct ConversationBody: View {
   private var initialLoadingView: some View {
     VStack(spacing: 10) {
       ProgressView()
-      Text(viewModel.strings.loadingConversation).font(.footnote).foregroundStyle(.secondary)
+      Text(viewModel.strings.loadingConversation).fleetFont(.footnote).foregroundStyle(.secondary)
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, 48)
@@ -714,7 +716,7 @@ private struct ConversationBody: View {
 
   private var emptyStateView: some View {
     Text(viewModel.strings.emptyConversation)
-      .font(.footnote)
+      .fleetFont(.footnote)
       .foregroundStyle(.secondary)
       .multilineTextAlignment(.center)
       .padding(.horizontal, 24)
@@ -725,8 +727,9 @@ private struct ConversationBody: View {
   private func loadErrorView(_ message: String) -> some View {
     VStack(spacing: 10) {
       Image(systemName: "exclamationmark.triangle").font(.title3).foregroundStyle(.orange)
-      Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+      Text(message).fleetFont(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
       Button(viewModel.strings.retryButtonLabel) { viewModel.retryInitialLoad() }
+        .fleetFont(.body)
         .buttonStyle(.bordered).controlSize(.small)
     }
     .frame(maxWidth: .infinity)
@@ -738,7 +741,7 @@ private struct ConversationBody: View {
   private var reconnectingPill: some View {
     HStack(spacing: 6) {
       ProgressView().controlSize(.mini)
-      Text(viewModel.strings.reconnectingBanner).font(.caption.weight(.medium)).lineLimit(1)
+      Text(viewModel.strings.reconnectingBanner).fleetFont(.caption1, weight: .medium).lineLimit(1)
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 6)
@@ -753,7 +756,8 @@ private struct ConversationBody: View {
       HStack(spacing: 4) {
         if viewModel.unreadCountBelow > 0 {
           Text("\(min(viewModel.unreadCountBelow, 99))")
-            .font(.caption2.weight(.bold).monospacedDigit())
+            .fleetFont(.caption2, weight: .bold)
+            .monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
@@ -788,16 +792,23 @@ private struct ConversationRowView: View {
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.fleetFontScale) private var fontScale
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var arrived: Bool = false
 
   @ScaledMetric(relativeTo: .body) private var messageSize: CGFloat = 16
   private let bubbleRadius: CGFloat = 22
 
+  private var scaledMessageSize: CGFloat {
+    fontScale.scaledSize(messageSize)
+  }
+
   var body: some View {
     VStack(spacing: 8) {
       if let divider = row.timeDivider {
         Text(divider)
-          .font(.caption.monospacedDigit())
+          .fleetFont(.caption1)
+          .monospacedDigit()
           .foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.top, 4)
@@ -817,28 +828,28 @@ private struct ConversationRowView: View {
             VStack(alignment: .leading, spacing: 6) {
               if attachments > 0 {
                 Label(strings.attachmentsCount(attachments), systemImage: "photo")
-                  .font(.caption.weight(.medium))
+                  .fleetFont(.caption1, weight: .medium)
                   .foregroundStyle(accent.ink)
               }
               if !leadTitle.isEmpty {
                 if let open = onOpenObjective, let objId = lead?.openableObjectiveId {
                   Button { open(objId) } label: {
                     Text(verbatim: "@\(leadTitle)")
-                      .font(.caption.weight(.semibold))
+                      .fleetFont(.caption1, weight: .semibold)
                       .underline()
                       .foregroundStyle(accent.ink)
-                      .lineLimit(1)
+                      .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                   }
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("conversationObjectiveRef:\(objId)")
                 } else {
                   Text(verbatim: "@\(leadTitle)")
-                    .font(.caption.weight(.semibold))
+                    .fleetFont(.caption1, weight: .semibold)
                     .foregroundStyle(accent.ink)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 }
               }
-              Text(verbatim: text).font(.system(size: messageSize)).lineSpacing(messageSize * 0.25)
+              Text(verbatim: text).font(.system(size: scaledMessageSize)).lineSpacing(scaledMessageSize * 0.25)
                 .foregroundStyle(accent.ink).textSelection(.enabled)
               if let open = onOpenObjective, !inlineOpenable.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -847,9 +858,9 @@ private struct ConversationRowView: View {
                       Button { open(objId) } label: {
                         HStack(spacing: 4) {
                           Text(verbatim: "@\(ref.title)")
-                            .font(.caption.weight(.semibold))
+                            .fleetFont(.caption1, weight: .semibold)
                             .underline()
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                           Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
                             .accessibilityHidden(true)
@@ -872,7 +883,7 @@ private struct ConversationRowView: View {
 
             if let badge = deliveryBadge(state: state, note: note) {
               Text(badge.text)
-                .font(.caption2.weight(.medium))
+                .fleetFont(.caption2, weight: .medium)
                 .foregroundStyle(badge.warn ? Color.orange : Color.secondary)
                 .padding(.trailing, 4)
             }
@@ -895,7 +906,7 @@ private struct ConversationRowView: View {
               VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(objectives.enumerated()), id: \.offset) { _, obj in
                   let rowContent = Text(reportLine(obj))
-                    .font(.caption.weight(.semibold))
+                    .fleetFont(.caption1, weight: .semibold)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                   if !isStreaming, let open = onOpenObjective, let objId = obj.openableObjectiveId {
@@ -918,14 +929,14 @@ private struct ConversationRowView: View {
             }
 
             if !text.isEmpty {
-              markdownText(text).font(.system(size: messageSize)).lineSpacing(messageSize * 0.25)
+              markdownText(text).font(.system(size: scaledMessageSize)).lineSpacing(scaledMessageSize * 0.25)
                 .foregroundStyle(Color(white: colorScheme == .dark ? 245/255 : 28/255)).textSelection(.enabled)
             }
 
             if isStreaming {
               HStack(spacing: 4) {
                 Circle().fill(Color.accentColor.opacity(0.7)).frame(width: 6, height: 6)
-                Text(strings.writingLabel).font(.caption2).foregroundStyle(.secondary)
+                Text(strings.writingLabel).fleetFont(.caption2).foregroundStyle(.secondary)
               }
             }
           }
@@ -940,7 +951,7 @@ private struct ConversationRowView: View {
 
       case .note(_, _, _, let text, let isWarning):
         Text(text)
-          .font(.caption)
+          .fleetFont(.caption1)
           .foregroundStyle(isWarning ? Color.orange : Color.secondary)
           .multilineTextAlignment(.center)
           .padding(.horizontal, 12)
@@ -962,7 +973,7 @@ private struct ConversationRowView: View {
     guard let action = strings.reportObjectiveStateLabel(goal.state) else { return line }
     let active = ["planning", "started", "steer", "extend", "followup_retry"].contains(goal.state ?? "")
     var suffix = AttributedString(" · \(action)")
-    suffix.font = Font.caption.weight(.medium)
+    suffix.font = Font(fontScale.preferredFont(for: .caption1, dynamicTypeSize: dynamicTypeSize)).weight(.medium)
     suffix.foregroundColor = active
       ? (colorScheme == .dark ? Color(red: 0.52, green: 0.82, blue: 1) : Color(red: 0, green: 0.32, blue: 0.55))
       : Color(white: colorScheme == .dark ? 0.78 : 0.34)
@@ -1015,7 +1026,7 @@ private struct ConversationWorkingCapsule: View {
         }
       }
       .accessibilityHidden(true)
-      Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+      Text(label).fleetFont(.caption1, weight: .medium).foregroundStyle(.secondary)
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 5)
