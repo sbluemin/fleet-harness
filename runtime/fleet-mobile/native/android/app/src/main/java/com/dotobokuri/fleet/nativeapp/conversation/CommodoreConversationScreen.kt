@@ -12,9 +12,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,10 +52,17 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +73,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -89,6 +100,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -99,12 +111,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
@@ -118,10 +133,21 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentDraftStrip
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentLimits
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentMessageStrip
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPickerButton
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport
 import com.dotobokuri.fleet.nativeapp.attention.AttentionQuestionCard
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.ui.home.OwnerConversationRequest
+import java.text.SimpleDateFormat
+import java.util.Date
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -194,12 +220,13 @@ fun CommodoreConversationScreen(
   isActive: Boolean = true,
   tone: String? = null,
   onOpenObjective: ((objectiveId: String) -> Unit)? = null,
+  ownerRequest: MutableState<OwnerConversationRequest?>? = null,
 ) {
   if (!session.isValid || consoleId != session.activeConsoleId) return
   val scope = ConversationScopeKey(consoleId, session.accountKey, commodoreId)
   // Recreate the network jobs on login rotation, not the account's draft or anchor.
   key(scope, session.sessionKey) {
-    CommodoreConversationBody(scope, session, modifier, commodoreName, isActive, tone, onOpenObjective)
+    CommodoreConversationBody(scope, session, modifier, commodoreName, isActive, tone, onOpenObjective, ownerRequest)
   }
 }
 
@@ -212,6 +239,7 @@ private fun CommodoreConversationBody(
   isActive: Boolean,
   tone: String?,
   onOpenObjective: ((objectiveId: String) -> Unit)?,
+  ownerRequest: MutableState<OwnerConversationRequest?>?,
 ) {
   val readOnly = session.accessGrade != "full"
   val context = LocalContext.current
@@ -223,8 +251,20 @@ private fun CommodoreConversationBody(
 
   val locale = remember(configuration) { configuration.locales.get(0) ?: Locale.getDefault() }
   val strings = remember(locale) { ConversationStrings(locale) }
+  val attachmentStrings = remember(locale) { AttachmentStrings(locale) }
   val memoryStore = ConversationMemoryStore.shared
   val coroutineScope = rememberCoroutineScope()
+
+  val attachmentState = remember(scopeKey, session.sessionKey) {
+    AttachmentComposerState(
+      scope = coroutineScope,
+      limits = AttachmentLimits.Default,
+      transport = session,
+      strings = attachmentStrings,
+    )
+  }
+  val attachmentItems by attachmentState.items.collectAsState()
+  val hasFailedAttachments = attachmentItems.any { it.state.failure != null }
 
   val attention = LocalAttentionUiBridge.current
   val ownerQuestions = remember(attention?.questions, scopeKey.commodoreId, attention?.focusedAskId) {
@@ -249,6 +289,17 @@ private fun CommodoreConversationBody(
         valid = { session.isValid && session.accessGrade == "full" },
         observeInvalidation = session::onInvalidate,
       ),
+      richMessageSender = { text, attachmentIds, id ->
+        session.sendMessage(scopeKey.commodoreId, text, id, attachmentIds)
+      },
+      prepareAttachments = { attachmentState.prepareAttachmentIdsForSend() },
+      onAttachmentsSent = { attachmentState.clearAfterSend() },
+      onAttachmentsDiscarded = { attachmentState.discardAll() },
+      stopTurnAction = { session.stopCommodoreTurn(scopeKey.commodoreId) },
+      retryTurnAction = { session.retryCommodore(scopeKey.commodoreId) },
+      retryNewSessionAction = { session.retryCommodoreNewSession(scopeKey.commodoreId) },
+      skipFailedAction = { session.skipCommodoreFailed(scopeKey.commodoreId) },
+      clearHistoryAction = { session.clearCommodoreTranscript(scopeKey.commodoreId) },
     )
   }
 
@@ -420,6 +471,27 @@ private fun CommodoreConversationBody(
     }
   }
 
+  LaunchedEffect(ownerRequest?.value) {
+    val request = ownerRequest?.value ?: return@LaunchedEffect
+    val incoming = request.draft?.trim().orEmpty()
+    if (incoming.isNotEmpty() && uiState.canCompose) {
+      val current = controller.uiState.value.draftText
+      val combined = if (current.isEmpty()) incoming else "$current\n$incoming"
+      controller.onDraftChanged(combined)
+      textFieldValue = TextFieldValue(combined, TextRange(combined.length))
+    }
+    val targetObjectiveId = request.objectiveId
+    if (!targetObjectiveId.isNullOrBlank() &&
+      isValidObjectiveId(targetObjectiveId) &&
+      session.isValid &&
+      session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+      session.activeConsoleId == scopeKey.consoleId
+    ) {
+      onOpenObjective?.invoke(targetObjectiveId)
+    }
+    ownerRequest.value = null
+  }
+
   // Home reserves tabs on phones and the navigation bar on split screens. Only
   // the part of the window's keyboard inset overlapping this pane is ours.
   val root = LocalView.current.rootView
@@ -557,13 +629,17 @@ private fun CommodoreConversationBody(
                   } else null
                   MessageBubbleRow(
                     item = item,
+                    commodoreId = scopeKey.commodoreId,
                     commodoreName = uiState.commodoreDisplayName,
                     strings = strings,
+                    attachmentTransport = session,
+                    attachmentStrings = attachmentStrings,
                     isDarkTheme = isDarkTheme,
                     maxBubbleWidth = if (item.isHuman) humanWidth else agentWidth,
                     bubbleBodyStyle = bubbleBodyStyle,
                     accent = accent,
                     onOpenObjective = openObjective,
+                    onQuote = if (uiState.canCompose && !item.isStreaming) controller::addQuote else null,
                     modifier = if (animateSent) sentBubbleMotion(item.anchorKey, uiState.recentSentNonce, reducedMotion) else Modifier,
                   )
                 }
@@ -583,8 +659,11 @@ private fun CommodoreConversationBody(
                     isContinuedFromSameSpeaker = continued,
                     isStreaming = true,
                   ),
+                  commodoreId = scopeKey.commodoreId,
                   commodoreName = uiState.commodoreDisplayName,
                   strings = strings,
+                  attachmentTransport = session,
+                  attachmentStrings = attachmentStrings,
                   isDarkTheme = isDarkTheme,
                   maxBubbleWidth = agentWidth,
                   bubbleBodyStyle = bubbleBodyStyle,
@@ -662,11 +741,84 @@ private fun CommodoreConversationBody(
       }
     }
 
+    val canSkipFailed = uiState.runHasFailedMessage || baseTimeline.any {
+      it is ConversationTimelineItem.MessageBubble && it.isHuman && it.deliveryState == MessageDeliveryState.UNDELIVERED
+    }
+
     Column(
       modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      if (showHistory && uiState.isWorking) WorkingIndicatorRow(strings.working(uiState.commodoreDisplayName), reducedMotion)
+      if (showHistory) {
+        uiState.turnActionError?.let { actionError ->
+          InlineNoticeBanner(actionError, true, null, null, strings.dismissAria, controller::dismissTurnActionError)
+        }
+      }
+      if (showHistory && uiState.showRetryBand) {
+        ConversationRetryBand(
+          phase = uiState.runPhase,
+          reason = uiState.runReason,
+          nextWakeAt = uiState.runNextWakeAt,
+          canSkipFailed = canSkipFailed,
+          isBusy = uiState.isRetryingTurn,
+          locale = locale,
+          strings = strings,
+          onRetryNow = controller::retryTurnNow,
+          onRetryNewSession = controller::retryTurnNewSession,
+          onSkipFailed = controller::skipFailedMessage,
+        )
+      }
+      if (showHistory && (uiState.isWorking || (uiState.canCompose && uiState.hasClearableHistory))) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (uiState.isWorking) {
+            WorkingIndicatorRow(
+              label = strings.working(uiState.commodoreDisplayName),
+              reducedMotion = reducedMotion,
+              canStop = uiState.canCompose,
+              isStopping = uiState.isStoppingTurn,
+              strings = strings,
+              onStop = controller::stopTurn,
+              modifier = Modifier.weight(1f),
+            )
+          } else {
+            Spacer(Modifier.weight(1f))
+          }
+          if (uiState.canCompose && uiState.hasClearableHistory) {
+            Surface(
+              onClick = controller::requestClearHistory,
+              enabled = !uiState.isClearingHistory,
+              shape = RoundedCornerShape(999.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                if (uiState.isClearingHistory) {
+                  CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.8.dp)
+                } else {
+                  Icon(
+                    Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Text(
+                  text = if (uiState.isClearingHistory) strings.clearingHistory else strings.clearHistory,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+        }
+      }
       if (uiState.isRemoved) InlineNoticeBanner(strings.removedBanner, false, null, null, null, null)
       else if (uiState.readOnly) InlineNoticeBanner(strings.readOnlyBanner, false, null, null, null, null)
 
@@ -724,6 +876,22 @@ private fun CommodoreConversationBody(
         }
       }
 
+      if (showHistory && uiState.canCompose && uiState.quotes.isNotEmpty()) {
+        ConversationQuoteTray(
+          quotes = uiState.quotes,
+          accent = accent,
+          strings = strings,
+          onRemove = controller::removeQuote,
+        )
+      }
+
+      if (uiState.canCompose) {
+        AttachmentDraftStrip(
+          state = attachmentState,
+          strings = attachmentStrings,
+        )
+      }
+
       ComposerCapsule(
         accent = accent,
         value = textFieldValue,
@@ -733,10 +901,38 @@ private fun CommodoreConversationBody(
         },
         enabled = uiState.canCompose,
         isSending = uiState.isSending,
-        canSend = uiState.canSendNow,
-        placeholder = if (uiState.readOnly) strings.readOnlyPlaceholder else strings.placeholder,
+        canSend = uiState.canSendNow && !hasFailedAttachments,
+        placeholder = when {
+          uiState.readOnly -> strings.readOnlyPlaceholder
+          uiState.quotes.isNotEmpty() -> strings.quotePlaceholder
+          else -> strings.placeholder
+        },
         strings = strings,
+        attachmentState = if (uiState.canCompose) attachmentState else null,
+        attachmentStrings = attachmentStrings,
         onSend = controller::sendDraft,
+      )
+    }
+
+    if (uiState.isConfirmingClearHistory) {
+      AlertDialog(
+        onDismissRequest = controller::cancelClearHistory,
+        title = { Text(strings.clearHistoryConfirmTitle) },
+        text = { Text(strings.clearHistoryConfirmMessage) },
+        confirmButton = {
+          TextButton(onClick = controller::confirmClearHistory) {
+            Text(
+              text = strings.clearHistoryConfirmAction,
+              color = MaterialTheme.colorScheme.error,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = controller::cancelClearHistory) {
+            Text(strings.cancelRetry)
+          }
+        },
       )
     }
   }
@@ -784,19 +980,25 @@ private fun sentBubbleMotion(
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubbleRow(
   item: ConversationTimelineItem.MessageBubble,
+  commodoreId: String,
   commodoreName: String,
   strings: ConversationStrings,
+  attachmentTransport: AttachmentTransport?,
+  attachmentStrings: AttachmentStrings,
   isDarkTheme: Boolean,
   maxBubbleWidth: Dp,
   bubbleBodyStyle: TextStyle,
   accent: ConversationAccent,
   onOpenObjective: ((String) -> Unit)? = null,
+  onQuote: ((ConversationQuote) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  val clipboard = LocalClipboardManager.current
+  var menuExpanded by remember { mutableStateOf(false) }
   val pending = item.deliveryState == MessageDeliveryState.PENDING
   val agentFill = if (isDarkTheme) Color(0xFF252525) else Color(0xFFECECEC)
   val agentInk = if (isDarkTheme) Color(0xFFF5F5F5) else Color(0xFF1C1C1C)
@@ -827,19 +1029,95 @@ private fun MessageBubbleRow(
       .padding(top = if (item.isContinuedFromSameSpeaker && !item.isHuman) 0.dp else 6.dp),
     horizontalAlignment = if (item.isHuman) Alignment.End else Alignment.Start,
   ) {
+    val previewTargets = remember(item.messageId, item.attachments, commodoreId) {
+      val msgId = item.messageId
+      if (!msgId.isNullOrBlank() && item.attachments.isNotEmpty()) {
+        item.attachments.map { AttachmentPreviewTarget.Commodore(commodoreId, msgId, it.id) }
+      } else emptyList()
+    }
+    val hasBubbleActions = item.text.isNotBlank() && (!item.isStreaming)
     val surfaceModifier = Modifier
       .widthIn(max = maxBubbleWidth)
+      .let {
+        if (hasBubbleActions) {
+          it.combinedClickable(
+            onClick = {},
+            onLongClick = { menuExpanded = true },
+          )
+        } else it
+      }
       .let { if (hasInteractiveRefs) it else it.semantics(mergeDescendants = true) { contentDescription = a11y } }
     val inkColor = if (item.isHuman) accent.ink else agentInk
-    Surface(
-      color = if (item.isHuman) accent.bubble else agentFill,
-      shape = BubbleShape,
-      modifier = surfaceModifier,
-    ) {
-      Column(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = if (item.isHuman) 11.dp else 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    Box {
+      Surface(
+        color = if (item.isHuman) accent.bubble else agentFill,
+        shape = BubbleShape,
+        modifier = surfaceModifier,
       ) {
+        Column(
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = if (item.isHuman) 11.dp else 12.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          if (item.isHuman && previewTargets.isNotEmpty()) {
+            AttachmentMessageStrip(
+              targets = previewTargets,
+              transport = attachmentTransport,
+              strings = attachmentStrings,
+            )
+          } else if (item.isHuman && item.attachments.isNotEmpty()) {
+            Text(
+              text = strings.attachmentsCount(item.attachments.size),
+              style = MaterialTheme.typography.labelMedium,
+              color = inkColor.copy(alpha = 0.85f),
+            )
+          }
+
+          if (item.isHuman && item.quotes.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              for (quote in item.quotes) {
+                Surface(
+                  color = inkColor.copy(alpha = 0.08f),
+                  shape = RoundedCornerShape(10.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Box(
+                      Modifier
+                        .width(2.5.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(inkColor.copy(alpha = 0.45f)),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                      Text(
+                        text = quote.sourceLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = inkColor.copy(alpha = 0.75f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      Text(
+                        text = quote.excerpt,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = inkColor.copy(alpha = 0.9f),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      if (!quote.note.isNullOrBlank()) {
+                        Text(
+                          text = quote.note,
+                          style = MaterialTheme.typography.labelSmall,
+                          color = inkColor.copy(alpha = 0.75f),
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         if (!item.isHuman && item.reportObjectives.isNotEmpty()) {
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -946,10 +1224,51 @@ private fun MessageBubbleRow(
             )
           }
         } else if (item.text.isNotEmpty()) {
-          Text(
-            text = item.text,
-            style = bubbleBodyStyle,
-            color = inkColor,
+          if (item.isHuman) {
+            Text(
+              text = item.text,
+              style = bubbleBodyStyle,
+              color = inkColor,
+            )
+          } else {
+            ConversationFormattedBody(
+              raw = item.text,
+              bodyStyle = bubbleBodyStyle,
+              inkColor = inkColor,
+              isDarkTheme = isDarkTheme,
+              strings = strings,
+            )
+          }
+        }
+      }
+      }
+      if (hasBubbleActions) {
+        DropdownMenu(
+          expanded = menuExpanded,
+          onDismissRequest = { menuExpanded = false },
+        ) {
+          if (onQuote != null) {
+            DropdownMenuItem(
+              text = { Text(strings.quoteAction) },
+              leadingIcon = { Icon(Icons.Outlined.FormatQuote, null, Modifier.size(18.dp)) },
+              onClick = {
+                menuExpanded = false
+                onQuote(
+                  ConversationQuote(
+                    excerpt = item.text,
+                    sourceLabel = if (item.isHuman) strings.humanLabel else commodoreName,
+                  ),
+                )
+              },
+            )
+          }
+          DropdownMenuItem(
+            text = { Text(strings.copyAction) },
+            leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)) },
+            onClick = {
+              menuExpanded = false
+              clipboard.setText(AnnotatedString(item.text))
+            },
           )
         }
       }
@@ -967,7 +1286,15 @@ private fun MessageBubbleRow(
 }
 
 @Composable
-private fun WorkingIndicatorRow(label: String, reducedMotion: Boolean) {
+private fun WorkingIndicatorRow(
+  label: String,
+  reducedMotion: Boolean,
+  canStop: Boolean,
+  isStopping: Boolean,
+  strings: ConversationStrings,
+  onStop: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
   val dotAlpha = if (reducedMotion) 0.75f else {
     rememberInfiniteTransition(label = "working").animateFloat(
       initialValue = 0.35f,
@@ -977,19 +1304,472 @@ private fun WorkingIndicatorRow(label: String, reducedMotion: Boolean) {
     ).value
   }
   Row(
+    modifier = modifier
+      .defaultMinSize(minHeight = 32.dp)
+      .padding(horizontal = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Row(
+      modifier = Modifier
+        .weight(1f, fill = false)
+        .semantics(mergeDescendants = true) {
+          liveRegion = LiveRegionMode.Polite
+          contentDescription = label
+        },
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(Modifier.size(8.dp).clip(CircleShape).alpha(dotAlpha).background(MaterialTheme.colorScheme.primary))
+      Spacer(Modifier.width(8.dp))
+      Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    if (canStop) {
+      Surface(
+        onClick = onStop,
+        enabled = !isStopping,
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          if (isStopping) {
+            CircularProgressIndicator(
+              Modifier.size(12.dp),
+              strokeWidth = 1.8.dp,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+          } else {
+            Icon(
+              Icons.Rounded.Stop,
+              contentDescription = null,
+              modifier = Modifier.size(13.dp),
+              tint = MaterialTheme.colorScheme.onErrorContainer,
+            )
+          }
+          Text(
+            text = if (isStopping) strings.stoppingTurn else strings.stopTurn,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onErrorContainer,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ConversationRetryBand(
+  phase: CommodoreRunPhase,
+  reason: String?,
+  nextWakeAt: Long?,
+  canSkipFailed: Boolean,
+  isBusy: Boolean,
+  locale: Locale,
+  strings: ConversationStrings,
+  onRetryNow: () -> Unit,
+  onRetryNewSession: () -> Unit,
+  onSkipFailed: () -> Unit,
+) {
+  val isError = phase == CommodoreRunPhase.ERROR
+  val statusText = remember(phase, reason, nextWakeAt, locale, strings) {
+    val parts = ArrayList<String>(3)
+    if (isError) parts.add(strings.errorLabel)
+    if (!reason.isNullOrBlank()) parts.add(reason.replace('_', ' '))
+    if (phase == CommodoreRunPhase.RETRYING && nextWakeAt != null) {
+      val clock = SimpleDateFormat("HH:mm", locale).format(Date(nextWakeAt))
+      parts.add(strings.retryingAt(clock))
+    }
+    if (parts.isEmpty()) strings.errorLabel else parts.joinToString(" · ")
+  }
+  val borderColor = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
+  Surface(
+    modifier = Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(14.dp),
+    color = if (isError) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceVariant,
+    border = BorderStroke(1.dp, borderColor),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          Icons.Outlined.ErrorOutline,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+          tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        )
+        Text(
+          text = statusText,
+          style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+      Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(
+          onClick = onRetryNow,
+          enabled = !isBusy,
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+          Text(strings.retryNow, style = MaterialTheme.typography.labelMedium)
+        }
+        OutlinedButton(
+          onClick = onRetryNewSession,
+          enabled = !isBusy,
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+          Text(strings.retryNewSession, style = MaterialTheme.typography.labelMedium)
+        }
+        if (canSkipFailed) {
+          OutlinedButton(
+            onClick = onSkipFailed,
+            enabled = !isBusy,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+          ) {
+            Text(strings.skipFailed, style = MaterialTheme.typography.labelMedium)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ConversationQuoteTray(
+  quotes: List<ConversationQuote>,
+  accent: ConversationAccent,
+  strings: ConversationStrings,
+  onRemove: (String) -> Unit,
+) {
+  Row(
     modifier = Modifier
       .fillMaxWidth()
-      .defaultMinSize(minHeight = 28.dp)
-      .padding(horizontal = 6.dp)
-      .semantics(mergeDescendants = true) {
-        liveRegion = LiveRegionMode.Polite
-        contentDescription = label
-      },
-    verticalAlignment = Alignment.CenterVertically,
+      .horizontalScroll(rememberScrollState()),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Box(Modifier.size(8.dp).clip(CircleShape).alpha(dotAlpha).background(MaterialTheme.colorScheme.primary))
-    Spacer(Modifier.width(8.dp))
-    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    for (quote in quotes) {
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      ) {
+        Row(
+          modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Box(
+            Modifier
+              .width(3.dp)
+              .height(26.dp)
+              .clip(RoundedCornerShape(2.dp))
+              .background(accent.button),
+          )
+          Column(modifier = Modifier.widthIn(max = 200.dp)) {
+            Text(
+              text = quote.sourceLabel,
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = quote.excerpt,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          IconButton(
+            onClick = { onRemove(quote.id) },
+            modifier = Modifier.size(28.dp),
+          ) {
+            Icon(
+              Icons.Outlined.Close,
+              contentDescription = strings.removeQuote,
+              modifier = Modifier.size(16.dp),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+private sealed interface MarkdownBlock {
+  data class Paragraph(val text: String) : MarkdownBlock
+  data class Heading(val level: Int, val text: String) : MarkdownBlock
+  data class Quote(val text: String) : MarkdownBlock
+  data class ListItem(val marker: String, val text: String) : MarkdownBlock
+  data class Code(val language: String?, val content: String) : MarkdownBlock
+}
+
+@Composable
+private fun ConversationFormattedBody(
+  raw: String,
+  bodyStyle: TextStyle,
+  inkColor: Color,
+  isDarkTheme: Boolean,
+  strings: ConversationStrings,
+) {
+  val blocks = remember(raw) { parseMarkdownBlocks(raw) }
+  val clipboard = LocalClipboardManager.current
+  var copiedIndex by remember(raw) { mutableStateOf<Int?>(null) }
+  val codeSurface = if (isDarkTheme) Color(0xFF161616) else Color(0xFFE0E0E0)
+  val inlineCodeBg = if (isDarkTheme) Color(0xFF333333) else Color(0xFFDADADA)
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    blocks.forEachIndexed { index, block ->
+      when (block) {
+        is MarkdownBlock.Paragraph -> {
+          Text(
+            text = remember(block.text, inlineCodeBg) { formatInlineMarkdown(block.text, inlineCodeBg) },
+            style = bodyStyle,
+            color = inkColor,
+          )
+        }
+        is MarkdownBlock.Heading -> {
+          val scale = when (block.level) {
+            1 -> 1.22f
+            2 -> 1.12f
+            else -> 1.05f
+          }
+          Text(
+            text = remember(block.text, inlineCodeBg) { formatInlineMarkdown(block.text, inlineCodeBg) },
+            style = bodyStyle.copy(
+              fontSize = bodyStyle.fontSize * scale,
+              fontWeight = FontWeight.SemiBold,
+            ),
+            color = inkColor,
+          )
+        }
+        is MarkdownBlock.Quote -> {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+              Modifier
+                .width(3.dp)
+                .defaultMinSize(minHeight = 20.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+            )
+            Text(
+              text = remember(block.text, inlineCodeBg) { formatInlineMarkdown(block.text, inlineCodeBg) },
+              style = bodyStyle.copy(fontSize = bodyStyle.fontSize * 0.95f),
+              color = inkColor.copy(alpha = 0.86f),
+            )
+          }
+        }
+        is MarkdownBlock.ListItem -> {
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = block.marker,
+              style = bodyStyle.copy(fontWeight = FontWeight.Medium),
+              color = inkColor.copy(alpha = 0.7f),
+            )
+            Text(
+              text = remember(block.text, inlineCodeBg) { formatInlineMarkdown(block.text, inlineCodeBg) },
+              style = bodyStyle,
+              color = inkColor,
+            )
+          }
+        }
+        is MarkdownBlock.Code -> {
+          Surface(
+            color = codeSurface,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = block.language?.takeIf { it.isNotBlank() } ?: "code",
+                  style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.weight(1f),
+                )
+                Text(
+                  text = if (copiedIndex == index) strings.copiedCode else strings.copyCode,
+                  style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.clickable {
+                    clipboard.setText(AnnotatedString(block.content))
+                    copiedIndex = index
+                  },
+                )
+              }
+              Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                Text(
+                  text = block.content,
+                  style = bodyStyle.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                  ),
+                  color = inkColor,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
+  val lines = raw.split('\n')
+  val blocks = ArrayList<MarkdownBlock>()
+  val paragraphLines = ArrayList<String>()
+  val quoteLines = ArrayList<String>()
+  var inFence = false
+  var fenceLang: String? = null
+  val codeLines = ArrayList<String>()
+
+  fun flushParagraph() {
+    if (paragraphLines.isNotEmpty()) {
+      blocks.add(MarkdownBlock.Paragraph(paragraphLines.joinToString("\n")))
+      paragraphLines.clear()
+    }
+  }
+
+  fun flushQuote() {
+    if (quoteLines.isNotEmpty()) {
+      blocks.add(MarkdownBlock.Quote(quoteLines.joinToString("\n")))
+      quoteLines.clear()
+    }
+  }
+
+  for (line in lines) {
+    val trimmed = line.trim()
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+      if (inFence) {
+        blocks.add(MarkdownBlock.Code(fenceLang, codeLines.joinToString("\n")))
+        codeLines.clear()
+        fenceLang = null
+        inFence = false
+      } else {
+        flushParagraph()
+        flushQuote()
+        inFence = true
+        fenceLang = trimmed.drop(3).trim().takeIf { it.isNotEmpty() }
+      }
+      continue
+    }
+    if (inFence) {
+      codeLines.add(line)
+      continue
+    }
+    if (trimmed.isEmpty()) {
+      flushParagraph()
+      flushQuote()
+      continue
+    }
+    if (trimmed.startsWith("> ") || trimmed == ">") {
+      flushParagraph()
+      quoteLines.add(if (trimmed == ">") "" else trimmed.drop(2))
+      continue
+    }
+    flushQuote()
+    val headingMatch = Regex("^(#{1,3})\\s+(.+)$").matchEntire(trimmed)
+    if (headingMatch != null) {
+      flushParagraph()
+      blocks.add(MarkdownBlock.Heading(headingMatch.groupValues[1].length, headingMatch.groupValues[2].trim()))
+      continue
+    }
+    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+      flushParagraph()
+      blocks.add(MarkdownBlock.ListItem("•", trimmed.drop(2)))
+      continue
+    }
+    val orderedMatch = Regex("^(\\d{1,3})\\.\\s+(.+)$").matchEntire(trimmed)
+    if (orderedMatch != null) {
+      flushParagraph()
+      blocks.add(MarkdownBlock.ListItem("${orderedMatch.groupValues[1]}.", orderedMatch.groupValues[2]))
+      continue
+    }
+    paragraphLines.add(line)
+  }
+
+  if (inFence) {
+    blocks.add(MarkdownBlock.Code(fenceLang, codeLines.joinToString("\n")))
+  }
+  flushQuote()
+  flushParagraph()
+  return if (blocks.isEmpty()) listOf(MarkdownBlock.Paragraph(raw)) else blocks
+}
+
+private fun formatInlineMarkdown(text: String, codeBg: Color): AnnotatedString {
+  if (text.none { it == '`' || it == '*' || it == '~' }) return AnnotatedString(text)
+  return buildAnnotatedString {
+    var i = 0
+    val n = text.length
+    while (i < n) {
+      if (text[i] == '`') {
+        val end = text.indexOf('`', i + 1)
+        if (end > i + 1) {
+          pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg))
+          append(text.substring(i + 1, end))
+          pop()
+          i = end + 1
+          continue
+        }
+      }
+      if (i + 1 < n && text[i] == '*' && text[i + 1] == '*') {
+        val end = text.indexOf("**", i + 2)
+        if (end > i + 2) {
+          pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+          append(text.substring(i + 2, end))
+          pop()
+          i = end + 2
+          continue
+        }
+      }
+      if (i + 1 < n && text[i] == '~' && text[i + 1] == '~') {
+        val end = text.indexOf("~~", i + 2)
+        if (end > i + 2) {
+          pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
+          append(text.substring(i + 2, end))
+          pop()
+          i = end + 2
+          continue
+        }
+      }
+      if (text[i] == '*' && (i + 1 >= n || text[i + 1] != '*')) {
+        val end = text.indexOf('*', i + 1)
+        if (end > i + 1) {
+          pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+          append(text.substring(i + 1, end))
+          pop()
+          i = end + 1
+          continue
+        }
+      }
+      append(text[i])
+      i += 1
+    }
   }
 }
 
@@ -1116,6 +1896,8 @@ private fun ComposerCapsule(
   canSend: Boolean,
   placeholder: String,
   strings: ConversationStrings,
+  attachmentState: AttachmentComposerState? = null,
+  attachmentStrings: AttachmentStrings = AttachmentStrings(),
   onSend: () -> Unit,
 ) {
   val dark = isSystemInDarkTheme()
@@ -1127,9 +1909,16 @@ private fun ComposerCapsule(
     border = BorderStroke(1.dp, if (focused) accent.bubble else if (dark) Color(0xFF3D3D3D) else Color(0xFFD3D3D3)),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
+      modifier = Modifier.fillMaxWidth().padding(start = if (attachmentState != null) 4.dp else 16.dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      if (attachmentState != null) {
+        AttachmentPickerButton(
+          state = attachmentState,
+          enabled = enabled && !isSending,
+          strings = attachmentStrings,
+        )
+      }
       Box(Modifier.weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
         if (value.text.isEmpty()) {
           Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)

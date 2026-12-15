@@ -75,6 +75,7 @@ final class ConsoleDisplaySettingsPort: DisplaySettingsTransportPort, @unchecked
 final class SettingsSessionEnvironment: ObservableObject {
   let appearanceStore: DeviceAppearanceStore
   let displayStore: DisplaySettingsStore
+  let extrasStore: ConsoleExtrasStore
   let rootCoordinator: SettingsCoordinator
   let splitCoordinator: SettingsCoordinator
   let moreProvider: SettingsMoreProvider
@@ -83,6 +84,9 @@ final class SettingsSessionEnvironment: ObservableObject {
   @Published private(set) var registeredSections: [SettingsRegisteredSection] = []
   @Published private(set) var registeredSectionMeta: [SettingsMoreSectionMeta] = []
 
+  private let deviceLocaleIdentifier: () -> String
+  private var externalSections: [SettingsRegisteredSection] = []
+  private var externalSectionMeta: [SettingsMoreSectionMeta] = []
   private var sessionGenerationCounter: UInt64 = 0
   private var boundHandles: [SettingsSessionIdentity: ConsoleSessionHandle] = [:]
   private var currentActiveSessionKey: String?
@@ -91,14 +95,18 @@ final class SettingsSessionEnvironment: ObservableObject {
   private var currentHomeSessionKey: String?
   private var unregisterInvalidations: [@Sendable () -> Void] = []
   private var autoLoadTask: Task<Void, Never>?
+  private var extrasLoadTask: Task<Void, Never>?
+  private var cancellables: Set<AnyCancellable> = []
 
   init(
     appearanceStorage: any DeviceAppearanceStorage = UserDefaultsDeviceAppearanceStorage(defaults: .standard),
     transportOverride: (any DisplaySettingsTransportPort)? = nil,
+    extrasTransportOverride: (any SettingsConsoleExtrasTransportPort)? = nil,
     deviceLocaleIdentifier: @escaping () -> String = {
       Locale.preferredLanguages.first ?? Locale.autoupdatingCurrent.identifier
     }
   ) {
+    self.deviceLocaleIdentifier = deviceLocaleIdentifier
     self.appearanceStore = DeviceAppearanceStore(storage: appearanceStorage)
     self.rootCoordinator = SettingsCoordinator(layoutMode: .phone, sessionGeneration: 0, accessGrade: nil)
     self.splitCoordinator = SettingsCoordinator(layoutMode: .split, sessionGeneration: 0, accessGrade: nil)
@@ -107,7 +115,11 @@ final class SettingsSessionEnvironment: ObservableObject {
     let port: any DisplaySettingsTransportPort = transportOverride ?? ConsoleDisplaySettingsPort { identity in
       handleLookup?(identity)
     }
+    let extrasPort: any SettingsConsoleExtrasTransportPort = extrasTransportOverride ?? ConsoleSessionExtrasTransport { identity in
+      handleLookup?(identity)
+    }
     self.displayStore = DisplaySettingsStore(transport: port)
+    self.extrasStore = ConsoleExtrasStore(transport: extrasPort)
     self.moreProvider = SettingsMoreProvider(
       coordinator: rootCoordinator,
       splitCoordinator: splitCoordinator,
@@ -119,10 +131,21 @@ final class SettingsSessionEnvironment: ObservableObject {
     handleLookup = { [weak self] identity in
       self?.boundHandles[identity]
     }
+
+    Publishers.Merge(
+      displayStore.$state.map { _ in () }.eraseToAnyPublisher(),
+      extrasStore.objectWillChange.eraseToAnyPublisher()
+    )
+    .receive(on: DispatchQueue.main)
+    .sink { [weak self] in
+      self?.refreshBuiltInSectionMetadata()
+    }
+    .store(in: &cancellables)
   }
 
   deinit {
     autoLoadTask?.cancel()
+    extrasLoadTask?.cancel()
     for unregister in unregisterInvalidations { unregister() }
   }
 
@@ -148,6 +171,8 @@ final class SettingsSessionEnvironment: ObservableObject {
     unregisterInvalidations.removeAll()
     autoLoadTask?.cancel()
     autoLoadTask = nil
+    extrasLoadTask?.cancel()
+    extrasLoadTask = nil
     boundHandles.removeAll()
 
     sessionGenerationCounter &+= 1
@@ -165,19 +190,26 @@ final class SettingsSessionEnvironment: ObservableObject {
       homeSession: homeBound,
       activeSession: activeBound
     )
+    extrasStore.syncSession(activeBound)
 
     let mappedGrade = activeValid.map { Self.mapGrade($0.accessGrade) }
     let rootRegistered = activeValid != nil
+    let merged = buildEffectiveSections(
+      isAuthorizedFull: activeValid?.accessGrade == .full
+    )
+    registeredSections = merged.sections
+    registeredSectionMeta = merged.meta
+
     rootCoordinator.syncRegistration(
       rootRegistered: rootRegistered,
-      sections: registeredSections,
+      sections: merged.sections,
       sessionGeneration: gen,
       accessGrade: mappedGrade,
       layoutMode: .phone
     )
     splitCoordinator.syncRegistration(
       rootRegistered: rootRegistered,
-      sections: registeredSections,
+      sections: merged.sections,
       sessionGeneration: gen,
       accessGrade: mappedGrade,
       layoutMode: .split
@@ -188,6 +220,14 @@ final class SettingsSessionEnvironment: ObservableObject {
         await self?.displayStore.loadIfNeeded()
       }
     }
+    if activeValid?.accessGrade == .full {
+      extrasLoadTask = Task { [weak self] in
+        guard let self else { return }
+        async let statusLoad: Void = self.extrasStore.loadConsoleStatus(force: false)
+        async let quotaLoad: Void = self.extrasStore.loadQuotaSummary(force: false)
+        _ = await (statusLoad, quotaLoad)
+      }
+    }
   }
 
   /// Registers real follow-up section bodies/actions without creating fake placeholders.
@@ -195,25 +235,271 @@ final class SettingsSessionEnvironment: ObservableObject {
     sections: [SettingsRegisteredSection],
     moreMeta: [SettingsMoreSectionMeta]
   ) {
-    registeredSections = sections
-    registeredSectionMeta = moreMeta
+    externalSections = sections
+    externalSectionMeta = moreMeta
+    let merged = buildEffectiveSections(
+      isAuthorizedFull: currentAccessGrade == .full
+    )
+    registeredSections = merged.sections
+    registeredSectionMeta = merged.meta
     let gen = sessionGenerationCounter
     let mappedGrade = currentAccessGrade.map(Self.mapGrade)
     let rootRegistered = currentActiveSessionKey != nil
     rootCoordinator.syncRegistration(
       rootRegistered: rootRegistered,
-      sections: sections,
+      sections: merged.sections,
       sessionGeneration: gen,
       accessGrade: mappedGrade,
       layoutMode: .phone
     )
     splitCoordinator.syncRegistration(
       rootRegistered: rootRegistered,
-      sections: sections,
+      sections: merged.sections,
       sessionGeneration: gen,
       accessGrade: mappedGrade,
       layoutMode: .split
     )
+  }
+
+  private func refreshBuiltInSectionMetadata() {
+    guard currentActiveSessionKey != nil else { return }
+    let merged = buildEffectiveSections(isAuthorizedFull: currentAccessGrade == .full)
+    registeredSections = merged.sections
+    registeredSectionMeta = merged.meta
+    rootCoordinator.updateLocalizedMetadata(sections: merged.sections)
+    splitCoordinator.updateLocalizedMetadata(sections: merged.sections)
+  }
+
+  private func buildEffectiveSections(
+    isAuthorizedFull: Bool
+  ) -> (sections: [SettingsRegisteredSection], meta: [SettingsMoreSectionMeta]) {
+    var sections = externalSections
+    var meta = externalSectionMeta
+    guard currentActiveSessionKey != nil else {
+      return (sections, meta)
+    }
+
+    let existingIds = Set(sections.map(\.id))
+    let existingMetaIds = Set(meta.map(\.id))
+    let builtIn = makeBuiltInSections(isAuthorizedFull: isAuthorizedFull)
+    for section in builtIn.sections where !existingIds.contains(section.id) {
+      sections.append(section)
+    }
+    for item in builtIn.meta where !existingMetaIds.contains(item.id) {
+      meta.append(item)
+    }
+    return (sections, meta)
+  }
+
+  private func makeBuiltInSections(
+    isAuthorizedFull: Bool
+  ) -> (sections: [SettingsRegisteredSection], meta: [SettingsMoreSectionMeta]) {
+    let localeId = deviceLocaleIdentifier()
+    let resolved = displayStore.resolvedLanguage(deviceLocaleIdentifier: localeId)
+    let strings = SettingsStrings(language: resolved)
+
+    let consoleVersionText: String? = {
+      let consolePart = extrasStore.consoleStatus.map { "Console v\($0.version)" }
+      let appPart = extrasStore.mobileAppVersion.map { "\(strings.appVersionLabel) \($0)" }
+      let parts = [consolePart, appPart].compactMap { $0 }
+      return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }()
+    let versionTrailing: String = {
+      if extrasStore.effectiveUpdateAvailable, let latest = extrasStore.effectiveLatestVersion {
+        return "v\(latest) ↑"
+      }
+      return strings.checkNow
+    }()
+
+    let modelsBody: SettingsSectionBodyProvider = { [weak self] _ in
+      #if os(iOS)
+      guard let self else { return AnyView(EmptyView()) }
+      return AnyView(
+        SettingsModelsDetailView(
+          extrasStore: self.extrasStore,
+          appearanceStore: self.appearanceStore,
+          displayStore: self.displayStore,
+          deviceLocaleIdentifier: self.deviceLocaleIdentifier()
+        )
+      )
+      #else
+      return AnyView(EmptyView())
+      #endif
+    }
+
+    let usageBody: SettingsSectionBodyProvider = { [weak self] _ in
+      #if os(iOS)
+      guard let self else { return AnyView(EmptyView()) }
+      return AnyView(
+        SettingsUsageDetailView(
+          extrasStore: self.extrasStore,
+          appearanceStore: self.appearanceStore,
+          displayStore: self.displayStore,
+          deviceLocaleIdentifier: self.deviceLocaleIdentifier()
+        )
+      )
+      #else
+      return AnyView(EmptyView())
+      #endif
+    }
+
+    let connectivityBody: SettingsSectionBodyProvider = { [weak self] _ in
+      #if os(iOS)
+      guard let self else { return AnyView(EmptyView()) }
+      return AnyView(
+        SettingsConnectivityDetailView(
+          extrasStore: self.extrasStore,
+          appearanceStore: self.appearanceStore,
+          displayStore: self.displayStore,
+          deviceLocaleIdentifier: self.deviceLocaleIdentifier()
+        )
+      )
+      #else
+      return AnyView(EmptyView())
+      #endif
+    }
+
+    let whatsNewBody: SettingsSectionBodyProvider = { [weak self] _ in
+      #if os(iOS)
+      guard let self else { return AnyView(EmptyView()) }
+      return AnyView(
+        SettingsWhatsNewDetailView(
+          extrasStore: self.extrasStore,
+          appearanceStore: self.appearanceStore,
+          displayStore: self.displayStore,
+          deviceLocaleIdentifier: self.deviceLocaleIdentifier()
+        )
+      )
+      #else
+      return AnyView(EmptyView())
+      #endif
+    }
+
+    let helpBody: SettingsSectionBodyProvider = { [weak self] _ in
+      #if os(iOS)
+      guard let self else { return AnyView(EmptyView()) }
+      return AnyView(
+        SettingsHelpDetailView(
+          appearanceStore: self.appearanceStore,
+          displayStore: self.displayStore,
+          deviceLocaleIdentifier: self.deviceLocaleIdentifier()
+        )
+      )
+      #else
+      return AnyView(EmptyView())
+      #endif
+    }
+
+    let versionBody: SettingsSectionBodyProvider = { [weak self] _ in
+      #if os(iOS)
+      guard let self else { return AnyView(EmptyView()) }
+      return AnyView(
+        SettingsVersionDetailView(
+          extrasStore: self.extrasStore,
+          appearanceStore: self.appearanceStore,
+          displayStore: self.displayStore,
+          deviceLocaleIdentifier: self.deviceLocaleIdentifier()
+        )
+      )
+      #else
+      return AnyView(EmptyView())
+      #endif
+    }
+
+    let sections: [SettingsRegisteredSection] = [
+      SettingsRegisteredSection(
+        id: "commodore:models",
+        group: .featured,
+        order: -10,
+        title: strings.modelsTitle,
+        value: nil,
+        icon: .models,
+        keywords: SettingsStrings.modelsKeywords,
+        isAuthorized: isAuthorizedFull,
+        handler: .detail(phoneBody: modelsBody, splitBody: modelsBody)
+      ),
+      SettingsRegisteredSection(
+        id: "quota:usage",
+        group: .use,
+        order: -1,
+        title: strings.usageTitle,
+        value: extrasStore.quotaSummaryLine(strings: strings),
+        icon: .chart,
+        keywords: SettingsStrings.usageKeywords,
+        isAuthorized: isAuthorizedFull,
+        handler: .detail(phoneBody: usageBody, splitBody: usageBody)
+      ),
+      SettingsRegisteredSection(
+        id: "connectivity",
+        group: .use,
+        order: 10,
+        title: strings.connectivityTitle,
+        value: extrasStore.consoleStatus.map { ":\($0.effectivePort)" },
+        valueInline: true,
+        icon: .remote,
+        keywords: SettingsStrings.connectivityKeywords,
+        isAuthorized: isAuthorizedFull,
+        handler: .detail(phoneBody: connectivityBody, splitBody: connectivityBody)
+      ),
+      SettingsRegisteredSection(
+        id: "whatsnew",
+        group: .about,
+        order: 0,
+        title: strings.whatsNewTitle,
+        value: extrasStore.consoleStatus?.version,
+        valueInline: true,
+        icon: .spark,
+        keywords: SettingsStrings.whatsNewKeywords,
+        isAuthorized: isAuthorizedFull,
+        handler: .detail(phoneBody: whatsNewBody, splitBody: whatsNewBody)
+      ),
+      SettingsRegisteredSection(
+        id: "help",
+        group: .about,
+        order: 1,
+        title: strings.helpTitle,
+        icon: .help,
+        keywords: SettingsStrings.helpKeywords,
+        isAuthorized: true,
+        handler: .detail(phoneBody: helpBody, splitBody: helpBody)
+      ),
+      SettingsRegisteredSection(
+        id: "version",
+        group: .about,
+        order: 2,
+        title: strings.versionTitle,
+        value: consoleVersionText,
+        trailingText: versionTrailing,
+        trailingFailed: extrasStore.updateCheckError != nil,
+        hasBadgeDot: extrasStore.effectiveUpdateAvailable,
+        icon: .info,
+        keywords: SettingsStrings.versionKeywords,
+        isAuthorized: isAuthorizedFull,
+        handler: .detail(phoneBody: versionBody, splitBody: versionBody)
+      ),
+    ]
+
+    let meta: [SettingsMoreSectionMeta] = [
+      SettingsMoreSectionMeta(
+        id: "quota:usage",
+        title: MoreLocalizedText(ko: "사용량", en: "Usage"),
+        subtitle: MoreLocalizedText(ko: "구독 한도 요약", en: "Subscription usage summary"),
+        iconName: "chart",
+        hasMobilePluginRow: true,
+        isModelsSection: false,
+        requiresFullAccess: true
+      ),
+      SettingsMoreSectionMeta(
+        id: "commodore:models",
+        title: MoreLocalizedText(ko: "모델", en: "Models"),
+        subtitle: MoreLocalizedText(ko: "사용 가능한 모델 로스터", en: "Available model roster"),
+        iconName: "models",
+        hasMobilePluginRow: false,
+        isModelsSection: true,
+        requiresFullAccess: true
+      ),
+    ]
+    return (sections, meta)
   }
 
   /// Supplies `MoreHomePorts` for `CommodoreListView.morePortsForSession` only when `handle`

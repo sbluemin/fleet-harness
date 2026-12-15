@@ -1,17 +1,18 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import kotlinx.coroutines.CancellationException
 
 /**
- * Display-settings transport bound strictly to an exact [ConsoleSessionHandle] identity
- * `(activeConsoleId, accountKey, sessionKey)` with live validity and `full` access checks.
+ * Display-settings and console-extras transport bound strictly to an exact [ConsoleSessionHandle]
+ * identity `(activeConsoleId, accountKey, sessionKey)` with live validity and `full` access checks.
  * Never looks up whichever console is currently active.
  */
 internal class ConsoleSessionDisplaySettingsPort(
   private val resolveBoundHandle: (SettingsSessionBinding) -> ConsoleSessionHandle?,
-) : DisplaySettingsPort {
+) : DisplaySettingsPort, SettingsConsoleExtrasPort {
 
   override suspend fun getGlobalSettings(session: SettingsSessionBinding): DisplaySettingsHttpResponse {
     if (!session.isReadableNow()) {
@@ -36,6 +37,67 @@ internal class ConsoleSessionDisplaySettingsPort(
     val response = handle.writeDisplaySetting(body)
     if (!session.isWritableNow() || requireMatchingHandle(session) !== handle) {
       throw CancellationException("Display settings session handle changed during write")
+    }
+    return DisplaySettingsHttpResponse(status = response.status, body = response.body)
+  }
+
+  override suspend fun getConsoleStatus(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+    performRead(session) { it.readConsoleStatus() }
+
+  override suspend fun checkConsoleUpdates(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+    performWrite(session) { it.post(ConsoleRoute.UPDATES_CHECK, "{}".encodeToByteArray()) }
+
+  override suspend fun getQuotaSummary(
+    session: SettingsSessionBinding,
+    force: Boolean,
+  ): DisplaySettingsHttpResponse =
+    performRead(session) { it.readQuotaSummary(force = force) }
+
+  override suspend fun refreshAntigravityQuota(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+    performWrite(session) { it.post(ConsoleRoute.QUOTA_ANTIGRAVITY_REFRESH, "{}".encodeToByteArray()) }
+
+  override suspend fun getModelRoster(
+    session: SettingsSessionBinding,
+    target: String,
+  ): DisplaySettingsHttpResponse {
+    val safeTarget = if (target == "agent") "agent" else "launch"
+    return performRead(session) { it.readModelRoster(target = safeTarget) }
+  }
+
+  override suspend fun getReleaseNotes(
+    session: SettingsSessionBinding,
+    locale: String,
+  ): DisplaySettingsHttpResponse {
+    val safeLocale = if (locale == "ko") "ko" else "en"
+    return performRead(session) { it.readReleaseNotes(locale = safeLocale) }
+  }
+
+  private suspend fun performRead(
+    session: SettingsSessionBinding,
+    op: suspend (ConsoleSessionHandle) -> com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse,
+  ): DisplaySettingsHttpResponse {
+    if (!session.isReadableNow()) {
+      throw CancellationException("Console extras session is not readable")
+    }
+    val handle = requireMatchingHandle(session)
+    val response = op(handle)
+    if (!session.isReadableNow() || requireMatchingHandle(session) !== handle) {
+      throw CancellationException("Console extras session handle changed during read")
+    }
+    return DisplaySettingsHttpResponse(status = response.status, body = response.body)
+  }
+
+  private suspend fun performWrite(
+    session: SettingsSessionBinding,
+    op: suspend (ConsoleSessionHandle) -> com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse,
+  ): DisplaySettingsHttpResponse {
+    if (!session.isWritableNow()) {
+      throw CancellationException("Console extras session is not writable")
+    }
+    val handle = requireMatchingHandle(session)
+    val response = op(handle)
+    if (!session.isWritableNow() || requireMatchingHandle(session) !== handle) {
+      throw CancellationException("Console extras session handle changed during write")
     }
     return DisplaySettingsHttpResponse(status = response.status, body = response.body)
   }

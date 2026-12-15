@@ -7,6 +7,8 @@ import java.util.Locale
 
 typealias ConversationTranscriptFetcher = suspend (before: Long?, limit: Int) -> String
 typealias ConversationMessageSender = suspend (text: String, clientSendId: String) -> String
+typealias ConversationRichMessageSender = suspend (text: String, attachmentIds: List<String>, clientSendId: String) -> String
+typealias ConversationTurnAction = suspend () -> String
 
 sealed interface ConversationEvent {
   data object Opened : ConversationEvent
@@ -50,8 +52,33 @@ internal class ConversationStrings(locale: Locale?) {
   val skipped get() = if (isKo) "건너뜀" else "Skipped"
   val streaming get() = if (isKo) "작성 중…" else "Writing…"
   val turnStopped get() = if (isKo) "응답이 중지되었습니다." else "Turn stopped."
+  val stopTurn get() = if (isKo) "중지" else "Stop"
+  val stoppingTurn get() = if (isKo) "중지 중…" else "Stopping…"
+  val retryNow get() = if (isKo) "지금 재시도" else "Retry now"
+  val retryNewSession get() = if (isKo) "새 세션으로 재시도" else "Retry in new session"
+  val skipFailed get() = if (isKo) "실패 메시지 건너뛰기" else "Skip failed"
+  val errorLabel get() = if (isKo) "오류" else "Error"
+  val clearHistory get() = if (isKo) "기록 지우기" else "Clear history"
+  val clearingHistory get() = if (isKo) "지우는 중…" else "Clearing…"
+  val clearHistoryConfirmTitle get() = if (isKo) "대화 기록을 지울까요?" else "Clear conversation history?"
+  val clearHistoryConfirmMessage get() = if (isKo) {
+    "현재 턴을 중단하고 세션 문맥과 대화 기록을 삭제해요. 사령관 설정과 보드, 루틴은 그대로 유지돼요."
+  } else {
+    "This stops the current turn and deletes the session context and transcript. Commodore settings, board, and routines are kept."
+  }
+  val clearHistoryConfirmAction get() = if (isKo) "기록 지우기" else "Clear"
+  val quoteAction get() = if (isKo) "인용하기" else "Quote"
+  val copyAction get() = if (isKo) "복사" else "Copy"
+  val copyCode get() = if (isKo) "코드 복사" else "Copy code"
+  val copiedCode get() = if (isKo) "복사됨" else "Copied"
+  val removeQuote get() = if (isKo) "인용 제거" else "Remove quote"
+  val quotePlaceholder get() = if (isKo) "인용에 덧붙일 말을 입력하세요" else "Add a note about the quote"
+  val actionFailed get() = if (isKo) "요청을 처리하지 못했습니다." else "Couldn't complete the request."
   val readOnlyBanner get() = if (isKo) "읽기 전용 세션입니다." else "Read-only session."
   val removedBanner get() = if (isKo) "이 사령관은 삭제되었습니다." else "This Commodore was removed."
+
+  fun retryingAt(clock: String) = if (isKo) "${clock}에 재시도" else "Retrying at $clock"
+  fun attachmentsCount(count: Int) = if (isKo) "첨부 이미지 ${count}개" else "$count attached image${if (count == 1) "" else "s"}"
 
   fun reportObjectiveStateLabel(state: String?): String? = when (state) {
     "added" -> if (isKo) "추가됨" else "Added"

@@ -120,6 +120,26 @@
 		C1E9E82A23BCA06ECA1B72B9 /* SettingsStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C978F26EA09BE92C98465B29 /* SettingsStrings.swift */; };
 		E56852C41E79F783750D4049 /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 881917671E2861D6960690BE /* SettingsViews.swift */; };
 		1983ECF1EE889A670EFC659D /* SettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DB3570BB8A76E6E6022F5ED /* SettingsTests.swift */; };
+		374B2E14343DDA3307EFB82C /* AttachmentComposerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0222E34A71BF536AA7B41975 /* AttachmentComposerStore.swift */; };
+		94380C47EAC80560A197E7F8 /* AttachmentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AB04EA285E881AA595A4BDB /* AttachmentModels.swift */; };
+		5E458F064CFEEA24D966DA0A /* AttachmentStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D68FE6E0A2F6B6D96A46FBF /* AttachmentStrings.swift */; };
+		F40344FA20F41C2CF3E163D3 /* AttachmentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BFA687037C7862C959F8B3E /* AttachmentViews.swift */; };
+		CA343A459BE22347B63583F2 /* AttachmentWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A202854EA5379F4BDFD5AFB /* AttachmentWire.swift */; };
+		B922D73871104FA43F801452 /* CommodoreMemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D392D856FCBBE01D69787DC /* CommodoreMemoryStore.swift */; };
+		E08B9DBEDB0B705AB710AD39 /* CommodoreMemoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 545E589626338212A804BDF3 /* CommodoreMemoryView.swift */; };
+		4A7C7FD56D2D5290C1EEA7CC /* MemoryModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DE5F29E010FC4D24800B5AF /* MemoryModels.swift */; };
+		E976EB252E31B9D3DFAA6ED2 /* MemoryStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC1A040B0EFB179BE3D27613 /* MemoryStrings.swift */; };
+		5E8CF16F8B91BD2CD137732A /* CommodoreProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93558685CBD28C039004DDAF /* CommodoreProfileView.swift */; };
+		477F523BEFE31C13716FF7A4 /* ProfileAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2291C4DEDC0D79B986F267A3 /* ProfileAPI.swift */; };
+		9AD16163C072611A30E79DAD /* ProfileModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BC1CB71F0A408B7D740836E /* ProfileModels.swift */; };
+		110D0CB55D43191998872521 /* ProfileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91030E0899483E90ECFC2B75 /* ProfileStore.swift */; };
+		98BB36E0008C637AEF623279 /* ProfileStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBA61C30E319B8346AF91352 /* ProfileStrings.swift */; };
+		8A1D23EE16527A78C873EF81 /* CommodoreRoutinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F22D710C23A1B979D244939 /* CommodoreRoutinesView.swift */; };
+		1DC252B6F453B8B2B0D8D7AE /* RoutinesModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAF87A6FBC74BE67908E9012 /* RoutinesModels.swift */; };
+		23B982773ACC9B55E4365985 /* RoutinesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9382237A17C3ACBE54D180B /* RoutinesStore.swift */; };
+		4501CEF96F7DE58E3C3E1629 /* SettingsConsoleExtrasStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91A197ACC57E4CF3E64E8B62 /* SettingsConsoleExtrasStore.swift */; };
+		6771BCF27797E72AE547B3E5 /* SettingsConsoleExtrasViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB56C4ACA445D471C90CDF41 /* SettingsConsoleExtrasViews.swift */; };
+		4CA3A17E6CE1E0A3342914FF /* CommodoreToolsMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -249,6 +269,26 @@
 		C978F26EA09BE92C98465B29 /* SettingsStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStrings.swift; sourceTree = "<group>"; };
 		881917671E2861D6960690BE /* SettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViews.swift; sourceTree = "<group>"; };
 		9DB3570BB8A76E6E6022F5ED /* SettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTests.swift; sourceTree = "<group>"; };
+		0222E34A71BF536AA7B41975 /* AttachmentComposerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentComposerStore.swift"; sourceTree = "<group>"; };
+		8AB04EA285E881AA595A4BDB /* AttachmentModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentModels.swift"; sourceTree = "<group>"; };
+		3D68FE6E0A2F6B6D96A46FBF /* AttachmentStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentStrings.swift"; sourceTree = "<group>"; };
+		3BFA687037C7862C959F8B3E /* AttachmentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentViews.swift"; sourceTree = "<group>"; };
+		0A202854EA5379F4BDFD5AFB /* AttachmentWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentWire.swift"; sourceTree = "<group>"; };
+		0D392D856FCBBE01D69787DC /* CommodoreMemoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Memory/CommodoreMemoryStore.swift"; sourceTree = "<group>"; };
+		545E589626338212A804BDF3 /* CommodoreMemoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Memory/CommodoreMemoryView.swift"; sourceTree = "<group>"; };
+		4DE5F29E010FC4D24800B5AF /* MemoryModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Memory/MemoryModels.swift"; sourceTree = "<group>"; };
+		FC1A040B0EFB179BE3D27613 /* MemoryStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Memory/MemoryStrings.swift"; sourceTree = "<group>"; };
+		93558685CBD28C039004DDAF /* CommodoreProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/CommodoreProfileView.swift"; sourceTree = "<group>"; };
+		2291C4DEDC0D79B986F267A3 /* ProfileAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/ProfileAPI.swift"; sourceTree = "<group>"; };
+		7BC1CB71F0A408B7D740836E /* ProfileModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/ProfileModels.swift"; sourceTree = "<group>"; };
+		91030E0899483E90ECFC2B75 /* ProfileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/ProfileStore.swift"; sourceTree = "<group>"; };
+		CBA61C30E319B8346AF91352 /* ProfileStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/ProfileStrings.swift"; sourceTree = "<group>"; };
+		4F22D710C23A1B979D244939 /* CommodoreRoutinesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Routines/CommodoreRoutinesView.swift"; sourceTree = "<group>"; };
+		FAF87A6FBC74BE67908E9012 /* RoutinesModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Routines/RoutinesModels.swift"; sourceTree = "<group>"; };
+		F9382237A17C3ACBE54D180B /* RoutinesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Routines/RoutinesStore.swift"; sourceTree = "<group>"; };
+		91A197ACC57E4CF3E64E8B62 /* SettingsConsoleExtrasStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Settings/SettingsConsoleExtrasStore.swift"; sourceTree = "<group>"; };
+		AB56C4ACA445D471C90CDF41 /* SettingsConsoleExtrasViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Settings/SettingsConsoleExtrasViews.swift"; sourceTree = "<group>"; };
+		9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreToolsMenu.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -281,6 +321,26 @@
 		G10000020000000000000001 /* FleetNative */ = {
 			isa = PBXGroup;
 			children = (
+				0222E34A71BF536AA7B41975 /* AttachmentComposerStore.swift */,
+				8AB04EA285E881AA595A4BDB /* AttachmentModels.swift */,
+				3D68FE6E0A2F6B6D96A46FBF /* AttachmentStrings.swift */,
+				3BFA687037C7862C959F8B3E /* AttachmentViews.swift */,
+				0A202854EA5379F4BDFD5AFB /* AttachmentWire.swift */,
+				0D392D856FCBBE01D69787DC /* CommodoreMemoryStore.swift */,
+				545E589626338212A804BDF3 /* CommodoreMemoryView.swift */,
+				4DE5F29E010FC4D24800B5AF /* MemoryModels.swift */,
+				FC1A040B0EFB179BE3D27613 /* MemoryStrings.swift */,
+				93558685CBD28C039004DDAF /* CommodoreProfileView.swift */,
+				2291C4DEDC0D79B986F267A3 /* ProfileAPI.swift */,
+				7BC1CB71F0A408B7D740836E /* ProfileModels.swift */,
+				91030E0899483E90ECFC2B75 /* ProfileStore.swift */,
+				CBA61C30E319B8346AF91352 /* ProfileStrings.swift */,
+				4F22D710C23A1B979D244939 /* CommodoreRoutinesView.swift */,
+				FAF87A6FBC74BE67908E9012 /* RoutinesModels.swift */,
+				F9382237A17C3ACBE54D180B /* RoutinesStore.swift */,
+				91A197ACC57E4CF3E64E8B62 /* SettingsConsoleExtrasStore.swift */,
+				AB56C4ACA445D471C90CDF41 /* SettingsConsoleExtrasViews.swift */,
+				9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */,
 				B10000010000000000000001 /* FleetNativeApp.swift */,
 				B100000C0000000000000001 /* Info.plist */,
 				G40000000000000000000001 /* Connections */,
@@ -649,6 +709,26 @@
 				0A8EE130BF218924559CE8DD /* SettingsStores.swift in Sources */,
 				C1E9E82A23BCA06ECA1B72B9 /* SettingsStrings.swift in Sources */,
 				E56852C41E79F783750D4049 /* SettingsViews.swift in Sources */,
+				374B2E14343DDA3307EFB82C /* AttachmentComposerStore.swift in Sources */,
+				94380C47EAC80560A197E7F8 /* AttachmentModels.swift in Sources */,
+				5E458F064CFEEA24D966DA0A /* AttachmentStrings.swift in Sources */,
+				F40344FA20F41C2CF3E163D3 /* AttachmentViews.swift in Sources */,
+				CA343A459BE22347B63583F2 /* AttachmentWire.swift in Sources */,
+				B922D73871104FA43F801452 /* CommodoreMemoryStore.swift in Sources */,
+				E08B9DBEDB0B705AB710AD39 /* CommodoreMemoryView.swift in Sources */,
+				4A7C7FD56D2D5290C1EEA7CC /* MemoryModels.swift in Sources */,
+				E976EB252E31B9D3DFAA6ED2 /* MemoryStrings.swift in Sources */,
+				5E8CF16F8B91BD2CD137732A /* CommodoreProfileView.swift in Sources */,
+				477F523BEFE31C13716FF7A4 /* ProfileAPI.swift in Sources */,
+				9AD16163C072611A30E79DAD /* ProfileModels.swift in Sources */,
+				110D0CB55D43191998872521 /* ProfileStore.swift in Sources */,
+				98BB36E0008C637AEF623279 /* ProfileStrings.swift in Sources */,
+				8A1D23EE16527A78C873EF81 /* CommodoreRoutinesView.swift in Sources */,
+				1DC252B6F453B8B2B0D8D7AE /* RoutinesModels.swift in Sources */,
+				23B982773ACC9B55E4365985 /* RoutinesStore.swift in Sources */,
+				4501CEF96F7DE58E3C3E1629 /* SettingsConsoleExtrasStore.swift in Sources */,
+				6771BCF27797E72AE547B3E5 /* SettingsConsoleExtrasViews.swift in Sources */,
+				4CA3A17E6CE1E0A3342914FF /* CommodoreToolsMenu.swift in Sources */,
 				A10000010000000000000001 /* FleetNativeApp.swift in Sources */,
 				A10000020000000000000001 /* AccessTarget.swift in Sources */,
 				A10000030000000000000001 /* CommodoreModels.swift in Sources */,

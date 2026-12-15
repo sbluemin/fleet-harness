@@ -2,11 +2,14 @@ package com.dotobokuri.fleet.nativeapp.data
 
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveRecordsRequest
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentEndpoint
 import com.dotobokuri.fleet.nativeapp.commanderchat.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoster
 import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -119,6 +122,12 @@ internal class FleetRemoteClient(
     return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
   }
 
+  internal fun consoleRead(target: SavedConsole, cookies: Map<String, String>, route: ConsoleReadRoute, request: RequestLifetime): ConsoleJSONResponse {
+    val response = execute(target, target.origin + route.path, "GET", null, cookies, includeOrigin = true, request = request)
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+  }
+
   fun agentRead(target: SavedConsole, cookies: Map<String, String>, route: AgentReadRoute, request: RequestLifetime): ConsoleJSONResponse {
     val response = execute(target, target.origin + route.path, "GET", null, cookies, includeOrigin = true, request = request)
     if (response.code == 401) throw FleetException(response.authError(), 401)
@@ -216,6 +225,43 @@ internal class FleetRemoteClient(
     }
   }
 
+  fun attachmentRequest(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+    endpoint: AttachmentEndpoint,
+    body: ByteArray? = null,
+    contentType: String? = null,
+    request: RequestLifetime,
+  ): ConsoleJSONResponse {
+    val pathAndQuery = endpoint.pathAndQuery
+    require(pathAndQuery.startsWith("/") && !pathAndQuery.startsWith("//")) { "Invalid attachment path" }
+    val method = endpoint.method
+    require(method == "GET" || method == "POST" || method == "DELETE") { "Unsupported attachment method" }
+    val normalizedContentType = if (body != null) {
+      require(body.isNotEmpty() && body.size <= MAX_ATTACHMENT_BYTES) { "Attachment exceeds size limit" }
+      val mime = contentType?.trim()?.lowercase().orEmpty()
+      require(mime in ALLOWED_ATTACHMENT_MIME_TYPES) { "Unsupported attachment MIME type" }
+      mime
+    } else {
+      null
+    }
+    val isPreview = endpoint is AttachmentEndpoint.Preview
+    val response = executeRaw(
+      target = target,
+      url = target.origin + pathAndQuery,
+      method = method,
+      body = body,
+      contentType = normalizedContentType,
+      accept = if (isPreview) "image/*, application/json" else "application/json",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = if (isPreview) MAX_ATTACHMENT_BYTES else MAX_RESPONSE_BODY_BYTES,
+      request = request,
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
+  }
+
   private fun execute(
     target: SavedConsole,
     url: String,
@@ -226,6 +272,40 @@ internal class FleetRemoteClient(
     clientSendId: UUID? = null,
     request: RequestLifetime? = null,
   ): HttpResult {
+    val raw = executeRaw(
+      target = target,
+      url = url,
+      method = method,
+      body = body?.toByteArray(Charsets.UTF_8),
+      contentType = if (body != null) "application/json" else null,
+      accept = "application/json",
+      cookies = cookies,
+      includeOrigin = includeOrigin,
+      maxResponseBytes = MAX_RESPONSE_BODY_BYTES,
+      clientSendId = clientSendId,
+      request = request,
+    )
+    return HttpResult(
+      code = raw.code,
+      body = raw.bodyUtf8(),
+      cookies = raw.cookies,
+      retryAfterSeconds = raw.retryAfterSeconds,
+    )
+  }
+
+  private fun executeRaw(
+    target: SavedConsole,
+    url: String,
+    method: String,
+    body: ByteArray?,
+    contentType: String?,
+    accept: String,
+    cookies: Map<String, String>,
+    includeOrigin: Boolean,
+    maxResponseBytes: Int,
+    clientSendId: UUID? = null,
+    request: RequestLifetime? = null,
+  ): RawHttpResult {
     requireExpectedAuthority(target, url)
     val connection = URL(url).openConnection() as? HttpsURLConnection
       ?: throw FleetException(FleetErrorCode.CERT_UNVERIFIED)
@@ -242,7 +322,7 @@ internal class FleetRemoteClient(
     connection.sslSocketFactory = Tls12PlusSocketFactory(sslContext.socketFactory, target.hostname)
     connection.hostnameVerifier = StrictHostnameVerifier(target)
 
-    connection.setRequestProperty("Accept", "application/json")
+    connection.setRequestProperty("Accept", accept)
     clientSendId?.let { connection.setRequestProperty("X-Fleet-Client-Send", it.toString()) }
     if (includeOrigin) {
       connection.setRequestProperty("Origin", target.origin)
@@ -259,15 +339,21 @@ internal class FleetRemoteClient(
       val code = try {
         if (body != null) {
           connection.doOutput = true
-          connection.setRequestProperty("Content-Type", "application/json")
-          val bytes = body.toByteArray(Charsets.UTF_8)
-          connection.setFixedLengthStreamingMode(bytes.size)
-          connection.outputStream.use {
-            request?.checkValid()
-            it.write(bytes)
+          connection.setRequestProperty("Content-Type", contentType ?: "application/octet-stream")
+          connection.setFixedLengthStreamingMode(body.size)
+          connection.outputStream.use { out ->
+            var offset = 0
+            while (offset < body.size) {
+              request?.checkValid()
+              val chunk = minOf(16 * 1024, body.size - offset)
+              out.write(body, offset, chunk)
+              offset += chunk
+            }
           }
         }
         connection.responseCode
+      } catch (cancelled: CancellationException) {
+        throw cancelled
       } catch (failure: Exception) {
         throw mapTlsFailure(failure)
       }
@@ -296,7 +382,7 @@ internal class FleetRemoteClient(
 
       val stream = if (code >= HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
       val responseBody = if (stream != null) {
-        readBodyBounded(stream, MAX_RESPONSE_BODY_BYTES)
+        readBytesBounded(stream, maxResponseBytes, request)
       } else {
         null
       }
@@ -307,7 +393,7 @@ internal class FleetRemoteClient(
         ?.takeIf { it in 0..86_400 }
         ?.toInt()
 
-      return HttpResult(
+      return RawHttpResult(
         code = code,
         body = responseBody,
         cookies = updatedCookies,
@@ -319,12 +405,13 @@ internal class FleetRemoteClient(
     }
   }
 
-  private fun readBodyBounded(stream: InputStream, maxBytes: Int): String {
+  private fun readBytesBounded(stream: InputStream, maxBytes: Int, request: RequestLifetime?): ByteArray {
     stream.use { input ->
       val out = ByteArrayOutputStream()
       val buffer = ByteArray(8192)
       var total = 0
       while (true) {
+        request?.checkValid()
         val read = input.read(buffer)
         if (read == -1) break
         total += read
@@ -333,7 +420,7 @@ internal class FleetRemoteClient(
         }
         out.write(buffer, 0, read)
       }
-      return out.toString(Charsets.UTF_8.name())
+      return out.toByteArray()
     }
   }
 
@@ -441,6 +528,20 @@ internal class FleetRemoteClient(
     }
   }
 
+  private class RawHttpResult(
+    val code: Int,
+    val body: ByteArray?,
+    val cookies: Map<String, String>,
+    val retryAfterSeconds: Int?,
+  ) {
+    fun bodyUtf8(): String? = body?.toString(Charsets.UTF_8)
+
+    fun authError(): FleetErrorCode {
+      val reason = runCatching { JSONObject(bodyUtf8().orEmpty()).opt("reason") as? String }.getOrNull()
+      return if (reason.isNullOrEmpty()) FleetErrorCode.UNAUTHORIZED else FleetErrorCode.SESSION_ENDED
+    }
+  }
+
   private data class HttpResult(
     val code: Int,
     val body: String?,
@@ -462,6 +563,8 @@ internal class FleetRemoteClient(
   companion object {
     private const val DEFAULT_TIMEOUT_MS = 10_000
     internal const val MAX_RESPONSE_BODY_BYTES = 2 * 1024 * 1024
+    internal const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+    private val ALLOWED_ATTACHMENT_MIME_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
     private const val MAX_AVATAR_ENTRIES = 5000
     private val AVATAR_KEY_REGEX = Regex("^(?:theater|objective):[A-Za-z0-9._:-]{1,160}$")
 

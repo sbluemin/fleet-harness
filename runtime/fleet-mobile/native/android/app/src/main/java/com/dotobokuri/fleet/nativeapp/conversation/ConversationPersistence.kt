@@ -24,6 +24,8 @@ internal class UnsettledSendRecord(
   val clientSendId: String,
   val rawDraft: String,
   val draftRevision: DraftRevision,
+  val composedText: String = rawDraft,
+  var attachmentIds: List<String> = emptyList(),
   var sendError: String? = null,
   // A refusal of a later attempt cannot resolve a previous ambiguous send.
   var unconfirmed: Boolean = false,

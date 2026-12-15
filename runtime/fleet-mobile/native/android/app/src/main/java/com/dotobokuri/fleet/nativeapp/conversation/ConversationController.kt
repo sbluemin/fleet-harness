@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentValidationError
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import kotlinx.coroutines.CancellationException
@@ -30,6 +31,15 @@ data class ConversationUiState(
   // Streamed text and its read-only targets must disappear at the same verification boundary.
   val liveReply: CommodoreStreamEvent.LiveTextDelta? = null,
   val runPhase: CommodoreRunPhase = CommodoreRunPhase.UNKNOWN,
+  val runReason: String? = null,
+  val runNextWakeAt: Long? = null,
+  val runHasFailedMessage: Boolean = false,
+  val isStoppingTurn: Boolean = false,
+  val isRetryingTurn: Boolean = false,
+  val isClearingHistory: Boolean = false,
+  val isConfirmingClearHistory: Boolean = false,
+  val turnActionError: String? = null,
+  val quotes: List<ConversationQuote> = emptyList(),
   val hasMore: Boolean = false,
   val clearedThrough: Long = 0L,
   val isInitialLoading: Boolean = true,
@@ -51,8 +61,21 @@ data class ConversationUiState(
   val liveText: String get() = liveReply?.text.orEmpty()
   val isWorking: Boolean get() = runPhase == CommodoreRunPhase.TURN || liveText.isNotBlank()
   val canCompose: Boolean get() = !readOnly && !isRemoved
-  val canSendNow: Boolean get() = canCompose && !isSending && draftText.isNotBlank() &&
+  val hasSendableInput: Boolean get() = draftText.isNotBlank() || quotes.isNotEmpty()
+  val canSendNow: Boolean get() = canCompose && !isSending && hasSendableInput &&
     retryPrompt == null && !hasSeparatedUnsettledSend
+  val showRetryBand: Boolean get() {
+    if (!canCompose || isWorking) return false
+    if (runPhase != CommodoreRunPhase.RETRYING && runPhase != CommodoreRunPhase.ERROR) return false
+    return runReason !in CLI_ERROR_CODES
+  }
+  val hasClearableHistory: Boolean get() = entries.isNotEmpty() || isWorking
+
+  companion object {
+    private val CLI_ERROR_CODES = setOf(
+      "cli_missing", "claude_cli_missing", "agy_cli_missing", "cli_signed_out", "claude_signed_out",
+    )
+  }
 }
 
 /**
@@ -75,6 +98,15 @@ internal class ConversationController(
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val initialReconnectDelayMs: Long = INITIAL_RECONNECT_MS,
   private val maxReconnectDelayMs: Long = MAX_RECONNECT_MS,
+  private val richMessageSender: ConversationRichMessageSender? = null,
+  private val prepareAttachments: (suspend () -> List<String>)? = null,
+  private val onAttachmentsSent: (() -> Unit)? = null,
+  private val onAttachmentsDiscarded: (() -> Unit)? = null,
+  private val stopTurnAction: ConversationTurnAction? = null,
+  private val retryTurnAction: ConversationTurnAction? = null,
+  private val retryNewSessionAction: ConversationTurnAction? = null,
+  private val skipFailedAction: ConversationTurnAction? = null,
+  private val clearHistoryAction: ConversationTurnAction? = null,
 ) {
   private var disposed: Boolean = false
   private var isActive: Boolean = false
@@ -92,6 +124,7 @@ internal class ConversationController(
   private var syncDelayMs = initialReconnectDelayMs
   private var olderJob: Job? = null
   private var sendJob: Job? = null
+  private var turnActionJob: Job? = null
 
   private val _uiState = MutableStateFlow(
     ConversationUiState(
@@ -145,10 +178,14 @@ internal class ConversationController(
 
   private fun revoke(removed: Boolean = false) {
     clearPendingSend()
+    onAttachmentsDiscarded?.invoke()
     if (!removed && access?.valid() == false) memoryStore.clearSession(sessionKey)
     dispose()
     _uiState.update { it.copy(
       entries = emptyList(), liveReply = null, hasMore = false, runPhase = CommodoreRunPhase.OFF,
+      runReason = null, runNextWakeAt = null, runHasFailedMessage = false,
+      isStoppingTurn = false, isRetryingTurn = false, isClearingHistory = false, isConfirmingClearHistory = false,
+      quotes = emptyList(),
       isInitialLoading = false, isLoadingOlder = false, isSending = false, readOnly = true,
       isRemoved = removed, sendError = null, failedOriginal = null, hasSeparatedUnsettledSend = false,
       recentSentAnchorKey = null, historyVerified = false,
@@ -219,7 +256,134 @@ internal class ConversationController(
 
   fun discardFailedOriginal(expectedId: String? = pendingSend?.clientSendId) {
     if (disposed || !isActive || access?.valid() == false || _uiState.value.failedOriginal == null) return
-    if (pendingSend?.clientSendId == expectedId) clearPendingSend()
+    if (pendingSend?.clientSendId == expectedId) {
+      clearPendingSend()
+      onAttachmentsDiscarded?.invoke()
+    }
+  }
+
+  fun addQuote(quote: ConversationQuote) {
+    if (disposed || !_uiState.value.canCompose) return
+    _uiState.update { current ->
+      if (current.quotes.size >= ConversationQuoteCodec.MAX_QUOTES) return@update current
+      if (current.quotes.any { it.excerpt == quote.excerpt && it.sourceLabel == quote.sourceLabel }) return@update current
+      current.copy(quotes = current.quotes + quote)
+    }
+  }
+
+  fun removeQuote(id: String) {
+    _uiState.update { current -> current.copy(quotes = current.quotes.filterNot { it.id == id }) }
+  }
+
+  fun dismissTurnActionError() {
+    _uiState.update { it.copy(turnActionError = null) }
+  }
+
+  fun requestClearHistory() {
+    val state = _uiState.value
+    if (disposed || !isActive || !state.canCompose || state.isClearingHistory || clearHistoryAction == null) return
+    _uiState.update { it.copy(turnActionError = null, isConfirmingClearHistory = true) }
+  }
+
+  fun cancelClearHistory() {
+    _uiState.update { it.copy(isConfirmingClearHistory = false) }
+  }
+
+  fun confirmClearHistory() {
+    val state = _uiState.value
+    val action = clearHistoryAction
+    if (disposed || !isActive || !state.canCompose || state.isClearingHistory || action == null) {
+      _uiState.update { it.copy(isConfirmingClearHistory = false) }
+      return
+    }
+    val clearSlashDraft = state.draftText.trim() == "/clear"
+    _uiState.update { it.copy(isConfirmingClearHistory = false, isClearingHistory = true, turnActionError = null) }
+    turnActionJob?.cancel()
+    turnActionJob = coroutineScope.launch {
+      try {
+        val raw = withContext(ioDispatcher) { action() }
+        if (disposed || access?.valid() == false) return@launch
+        if (clearSlashDraft) onDraftChanged("")
+        _uiState.update { it.copy(quotes = emptyList()) }
+        onAttachmentsDiscarded?.invoke()
+        val meta = ConversationJsonParser.parseActionResponse(raw)
+        if (meta != null) applyActionMeta(meta)
+        val boundary = meta?.clearedThrough
+        if (boundary != null && boundary > _uiState.value.clearedThrough) {
+          eventHub?.reportClearedBoundary(scope.commodoreId, boundary)
+          applyStreamEvent(CommodoreStreamEvent.Cleared(scope.commodoreId, boundary))
+        } else {
+          syncLatestAndBackfill(resetError = false)
+        }
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (error: Exception) {
+        if (disposed || denied(error)) return@launch
+        _uiState.update { it.copy(turnActionError = strings.loadErrorMessage(error)) }
+      } finally {
+        _uiState.update { it.copy(isClearingHistory = false) }
+      }
+    }
+  }
+
+  fun stopTurn() {
+    val state = _uiState.value
+    val action = stopTurnAction ?: return
+    if (disposed || !isActive || !state.canCompose || !state.isWorking || state.isStoppingTurn) return
+    _uiState.update { it.copy(isStoppingTurn = true, turnActionError = null) }
+    turnActionJob?.cancel()
+    turnActionJob = coroutineScope.launch {
+      try {
+        val raw = withContext(ioDispatcher) { action() }
+        if (disposed || access?.valid() == false) return@launch
+        ConversationJsonParser.parseActionResponse(raw)?.let(::applyActionMeta)
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (error: Exception) {
+        if (disposed || denied(error)) return@launch
+        _uiState.update { it.copy(turnActionError = strings.loadErrorMessage(error)) }
+      } finally {
+        _uiState.update { it.copy(isStoppingTurn = false) }
+      }
+    }
+  }
+
+  fun retryTurnNow() = performRetryAction(retryTurnAction)
+  fun retryTurnNewSession() = performRetryAction(retryNewSessionAction)
+  fun skipFailedMessage() = performRetryAction(skipFailedAction)
+
+  private fun performRetryAction(action: ConversationTurnAction?) {
+    val state = _uiState.value
+    if (disposed || !isActive || !state.canCompose || state.isRetryingTurn || action == null) return
+    _uiState.update { it.copy(isRetryingTurn = true, turnActionError = null) }
+    turnActionJob?.cancel()
+    turnActionJob = coroutineScope.launch {
+      try {
+        val raw = withContext(ioDispatcher) { action() }
+        if (disposed || access?.valid() == false) return@launch
+        ConversationJsonParser.parseActionResponse(raw)?.let(::applyActionMeta)
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (error: Exception) {
+        if (disposed || denied(error)) return@launch
+        _uiState.update { it.copy(turnActionError = strings.loadErrorMessage(error)) }
+      } finally {
+        _uiState.update { it.copy(isRetryingTurn = false) }
+      }
+    }
+  }
+
+  private fun applyActionMeta(meta: ConversationJsonParser.ActionResponseMeta) {
+    val phase = meta.runPhase ?: return
+    _uiState.update {
+      it.copy(
+        runPhase = phase,
+        runReason = meta.runReason,
+        runNextWakeAt = meta.nextWakeAt,
+        runHasFailedMessage = meta.hasFailedMessage,
+        liveReply = if (phase == CommodoreRunPhase.TURN) it.liveReply else null,
+      )
+    }
   }
 
   fun dismissSendError() = _uiState.update { it.copy(sendError = null) }
@@ -267,11 +431,25 @@ internal class ConversationController(
     submit(prompt)
   }
 
-  fun sendDraft() = submit(null)
+  fun sendDraft() {
+    val state = _uiState.value
+    if (state.draftText.trim() == "/clear" && state.quotes.isEmpty() && clearHistoryAction != null) {
+      requestClearHistory()
+      return
+    }
+    submit(null)
+  }
 
   private fun submit(confirmation: RetryPrompt?) {
     val state = _uiState.value
     if (disposed || !isActive || !state.canSendNow || access?.valid() == false) return
+    val composed = ConversationQuoteCodec.compose(state.draftText.trim(), state.quotes).trim()
+    if (composed.isEmpty()) return
+    if (draftRevision == null) {
+      // Quote-only message: ensure store has a revision for the outbox boundary.
+      memoryStore.saveDraft(scope, composed)
+      draftRevision = memoryStore.draftRevision(scope)
+    }
     val revision = draftRevision ?: return
     if (memoryStore.draftRevision(scope) !== revision) return
     val previous = pendingSend
@@ -286,7 +464,11 @@ internal class ConversationController(
       return
     }
     val send = UnsettledSendRecord(
-      previous?.clientSendId ?: UUID.randomUUID().toString(), state.draftText, revision,
+      clientSendId = previous?.clientSendId ?: UUID.randomUUID().toString(),
+      rawDraft = state.draftText.ifBlank { composed },
+      draftRevision = revision,
+      composedText = previous?.composedText ?: composed,
+      attachmentIds = previous?.attachmentIds.orEmpty(),
       unconfirmed = previous?.unconfirmed == true,
     )
     if (!memoryStore.startSend(scope, sessionKey, send)) return
@@ -297,6 +479,16 @@ internal class ConversationController(
     sendJob?.cancel()
     sendJob = coroutineScope.launch {
       try {
+        val attachmentIds = if (send.attachmentIds.isNotEmpty()) {
+          send.attachmentIds
+        } else if (prepareAttachments != null) {
+          val prepared = prepareAttachments.invoke()
+          if (disposed || access?.valid() == false || pendingSend !== send) return@launch
+          send.attachmentIds = prepared
+          prepared
+        } else {
+          emptyList()
+        }
         val receipt = withContext(ioDispatcher) {
           // Delivery can race the dispatcher hop. Do not retry after an echo,
           // a new editor revision, or the loss of the verified foreground epoch.
@@ -304,7 +496,11 @@ internal class ConversationController(
           if (pendingSend !== send || access?.valid() == false || (confirmation != null &&
               (!latest.historyVerified || latest.historyEpoch != confirmation.epoch ||
                 memoryStore.draftRevision(scope) !== revision))) return@withContext null
-          val raw = messageSender(send.rawDraft.trim(), send.clientSendId)
+          val raw = if (richMessageSender != null) {
+            richMessageSender.invoke(send.composedText, attachmentIds, send.clientSendId)
+          } else {
+            messageSender(send.composedText, send.clientSendId)
+          }
           ConversationJsonParser.parseMessageReceipt(raw, scope.commodoreId)
         }
         if (disposed || access?.valid() == false || pendingSend !== send) return@launch
@@ -321,7 +517,8 @@ internal class ConversationController(
         throw cancel
       } catch (error: Exception) {
         if (disposed || denied(error) || pendingSend !== send) return@launch
-        send.unconfirmed = send.unconfirmed || error !is ConversationSendRejected
+        val rejected = error is ConversationSendRejected || error is AttachmentValidationError
+        send.unconfirmed = send.unconfirmed || !rejected
         send.sendError = if (send.unconfirmed) strings.unconfirmedSend else strings.sendErrorMessage(error)
         sending = null
         _uiState.update { it.withSendBoundary() }
@@ -345,12 +542,14 @@ internal class ConversationController(
     retryJob?.cancel(); retryJob = null
     olderJob?.cancel(); olderJob = null
     sendJob?.cancel(); sendJob = null
+    turnActionJob?.cancel(); turnActionJob = null
   }
 
   private fun settleActiveSend(send: UnsettledSendRecord, entry: TranscriptEntry.HumanMessage) {
     if (!memoryStore.confirmSend(scope, sessionKey, send.clientSendId)) return
     eventHub?.forgetSend(scope.commodoreId)
     sending = null
+    onAttachmentsSent?.invoke()
     val shouldClearDraft = draftRevision === send.draftRevision && memoryStore.draftRevision(scope) == null
     if (shouldClearDraft) draftRevision = null
     var gapDetected = false
@@ -366,6 +565,7 @@ internal class ConversationController(
         entries = merged,
         draftText = if (shouldClearDraft) "" else current.draftText,
         draftSyncNonce = if (shouldClearDraft) current.draftSyncNonce + 1L else current.draftSyncNonce,
+        quotes = emptyList(),
         recentSentAnchorKey = anchor,
         recentSentNonce = if (current.recentSentAnchorKey != anchor) current.recentSentNonce + 1L else current.recentSentNonce,
       ).withSendBoundary()
@@ -538,11 +738,15 @@ internal class ConversationController(
       }
       val keptOlder = !cleared && !stillGapped &&
         current.entries.firstOrNull()?.seq?.let { windowMin == null || it < windowMin } == true
+      val inferredRun = if (current.runPhase == CommodoreRunPhase.UNKNOWN) inferRunFromEntries(merged) else null
       current.copy(
         entries = merged,
         hasMore = if (keptOlder) current.hasMore else windowHasMore,
         clearedThrough = effectiveCleared,
         liveReply = if (cleared || settlesLive) null else current.liveReply,
+        runPhase = inferredRun?.first ?: current.runPhase,
+        runReason = inferredRun?.second ?: current.runReason,
+        runNextWakeAt = inferredRun?.third ?: current.runNextWakeAt,
         historyVerified = true,
         isInitialLoading = false,
         loadError = null,
@@ -551,6 +755,28 @@ internal class ConversationController(
     if (observedNewClear) {
       eventHub?.reportClearedBoundary(scope.commodoreId, windowCleared)
     }
+  }
+
+  private fun inferRunFromEntries(entries: List<TranscriptEntry>): Triple<CommodoreRunPhase, String?, Long?>? {
+    for (entry in entries.asReversed()) {
+      when (entry) {
+        is TranscriptEntry.ErrorEntry -> {
+          val phase = if (entry.retryAt != null) CommodoreRunPhase.RETRYING else CommodoreRunPhase.ERROR
+          return Triple(phase, entry.code, entry.retryAt)
+        }
+        is TranscriptEntry.Result -> {
+          return if (entry.outcome == "error") {
+            Triple(CommodoreRunPhase.ERROR, entry.error ?: entry.detail, null)
+          } else {
+            Triple(CommodoreRunPhase.IDLE, null, null)
+          }
+        }
+        is TranscriptEntry.Wake -> return Triple(CommodoreRunPhase.TURN, null, null)
+        is TranscriptEntry.Session -> return Triple(CommodoreRunPhase.IDLE, null, null)
+        else -> continue
+      }
+    }
+    return null
   }
 
   private fun collectContiguousTail(
@@ -651,7 +877,13 @@ internal class ConversationController(
         }
       }
       is CommodoreStreamEvent.RunChanged -> _uiState.update {
-        it.copy(runPhase = event.phase, liveReply = if (event.phase == CommodoreRunPhase.TURN) it.liveReply else null)
+        it.copy(
+          runPhase = event.phase,
+          runReason = event.reason,
+          runNextWakeAt = event.nextWakeAt,
+          runHasFailedMessage = event.hasFailedMessage,
+          liveReply = if (event.phase == CommodoreRunPhase.TURN) it.liveReply else null,
+        )
       }
       is CommodoreStreamEvent.StateUpdated -> {
         val cleared = event.clearedThrough

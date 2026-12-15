@@ -335,7 +335,49 @@ struct ObjectivePersonHold: Decodable, Equatable, Sendable {
 }
 
 struct ObjectiveFollowupSummary: Decodable, Equatable, Sendable {
+  let id: String?
   let state: String
+  let title: String?
+  let summary: String?
+  let rev: Int?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, state, title, summary, rev
+  }
+
+  init(id: String? = nil, state: String, title: String? = nil, summary: String? = nil, rev: Int? = nil) {
+    self.id = id
+    self.state = state
+    self.title = title
+    self.summary = summary
+    self.rev = rev
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decodeIfPresent(String.self, forKey: .id)
+    state = try container.decode(String.self, forKey: .state)
+    title = try container.decodeIfPresent(String.self, forKey: .title)
+    summary = try container.decodeIfPresent(String.self, forKey: .summary)
+    rev = try container.decodeIfPresent(Int.self, forKey: .rev)
+  }
+}
+
+struct ObjectiveEditedInfo: Decodable, Equatable, Sendable {
+  let kinds: [String]
+
+  private enum CodingKeys: String, CodingKey {
+    case kinds
+  }
+
+  init(kinds: [String] = []) {
+    self.kinds = kinds
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    kinds = try container.decodeIfPresent([String].self, forKey: .kinds) ?? []
+  }
 }
 
 struct ObjectivePrObservation: Decodable, Equatable, Sendable {
@@ -500,13 +542,15 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let memberHistory: [CommanderChatMemberHistoryRecord]
   let consultations: [CommanderChatConsultationRecord]
   let addedBy: CommanderChatActor?
+  let edited: ObjectiveEditedInfo?
+  let planRequest: String?
 
   private enum CodingKeys: String, CodingKey {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
     case commenced, planning, note, commander, done, awaitingHandoff, awaitingReview
     case handoff, dueDate, today, boardUpdatedAt, stoppedAt, criteria, criteriaProposals
     case members, missions, decisions, results, personHolds, followups, removed
-    case actions, actionCounts, memberHistory, consultations, addedBy
+    case actions, actionCounts, memberHistory, consultations, addedBy, edited, planRequest
   }
 
   init(id: String, commodoreId: String, theaterId: String = "", title: String,
@@ -526,7 +570,9 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
        actionCounts: [String: Int] = [:],
        memberHistory: [CommanderChatMemberHistoryRecord] = [],
        consultations: [CommanderChatConsultationRecord] = [],
-       addedBy: CommanderChatActor? = nil) {
+       addedBy: CommanderChatActor? = nil,
+       edited: ObjectiveEditedInfo? = nil,
+       planRequest: String? = nil) {
     self.id = id
     self.commodoreId = commodoreId
     self.theaterId = theaterId
@@ -561,6 +607,8 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     self.memberHistory = memberHistory
     self.consultations = consultations
     self.addedBy = addedBy
+    self.edited = edited
+    self.planRequest = planRequest
   }
 
   init(from decoder: Decoder) throws {
@@ -599,6 +647,8 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     memberHistory = try container.decodeIfPresent([CommanderChatMemberHistoryRecord].self, forKey: .memberHistory) ?? []
     consultations = try container.decodeIfPresent([CommanderChatConsultationRecord].self, forKey: .consultations) ?? []
     addedBy = try container.decodeIfPresent(CommanderChatActor.self, forKey: .addedBy)
+    edited = try container.decodeIfPresent(ObjectiveEditedInfo.self, forKey: .edited)
+    planRequest = try container.decodeIfPresent(String.self, forKey: .planRequest)
   }
 
   var targetKey: ObjectiveTargetKey {
@@ -614,20 +664,32 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   var isArchived: Bool { archived == true }
 
   /// Mirrors `livePersonHold` + `heldItemStands` in `runtime/fleet-protocol/features/objectives/shared/board-state.ts`.
-  var hasLivePersonHold: Bool {
-    personHolds.contains { hold in
-      guard hold.isUnsettled else { return false }
+  var livePersonHoldTargets: [String] {
+    var seen = Set<String>()
+    var targets: [String] = []
+    for hold in personHolds where hold.isUnsettled {
+      let stands: Bool
       switch hold.target {
       case "criteria":
-        return !criteriaProposals.isEmpty
+        stands = !criteriaProposals.isEmpty
       case "review":
-        return awaitingReview && !isDone
+        stands = awaitingReview && !isDone
       case "followup":
-        return (awaitingReview || isDone) && followups.contains { $0.state == "open" }
+        stands = (awaitingReview || isDone) && followups.contains { $0.state == "open" }
       default:
-        return false
+        stands = false
+      }
+      if stands, seen.insert(hold.target).inserted {
+        targets.append(hold.target)
       }
     }
+    return targets
+  }
+
+  var hasLivePersonHold: Bool { !livePersonHoldTargets.isEmpty }
+
+  var hasPendingEdits: Bool {
+    commander.started && !(edited?.kinds.isEmpty ?? true)
   }
 
   /// Mirrors `classifyObjectiveColumn` in `command-board-data.ts`.
@@ -835,4 +897,176 @@ struct ObjectiveSessionScope: Equatable, Sendable {
       && sessionKey == other.sessionKey
       && accessGrade == other.accessGrade
   }
+}
+
+// MARK: - Objective Write Wire Contracts
+
+struct ObjectiveRecordCreateRequest: Encodable, Sendable {
+  let commodoreId: String
+  let theaterId: String
+  let title: String
+  let dormantBorn: Bool
+  let objectiveLanguage: String
+
+  init(commodoreId: String, theaterId: String, title: String, language: String) {
+    self.commodoreId = commodoreId
+    self.theaterId = theaterId
+    self.title = title
+    self.dormantBorn = true
+    self.objectiveLanguage = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveRecordCreateResponse: Decodable, Sendable {
+  struct Record: Decodable, Sendable {
+    let id: String
+    let commodoreId: String?
+    let theaterId: String?
+    let title: String?
+  }
+  let objectiveRecord: Record
+}
+
+struct ObjectivePatchPayload: Encodable, Sendable {
+  let title: String?
+  let note: String?
+  let today: Bool?
+
+  init(title: String? = nil, note: String? = nil, today: Bool? = nil) {
+    self.title = title
+    self.note = note
+    self.today = today
+  }
+}
+
+struct ObjectivePatchRequest: Encodable, Sendable {
+  let objectiveId: String
+  let patch: ObjectivePatchPayload
+  let language: String
+
+  init(objectiveId: String, patch: ObjectivePatchPayload, language: String) {
+    self.objectiveId = objectiveId
+    self.patch = patch
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveRefRequest: Encodable, Sendable {
+  let objectiveId: String
+  let language: String
+
+  init(objectiveId: String, language: String) {
+    self.objectiveId = objectiveId
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveContextRequest: Encodable, Sendable {
+  let objectiveId: String
+  let context: String?
+  let language: String
+
+  init(objectiveId: String, context: String? = nil, language: String) {
+    self.objectiveId = objectiveId
+    let trimmed = context?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.context = (trimmed?.isEmpty == false) ? trimmed : nil
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveExtendRequest: Encodable, Sendable {
+  let objectiveId: String
+  let context: String
+  let language: String
+
+  init(objectiveId: String, context: String, language: String) {
+    self.objectiveId = objectiveId
+    self.context = context.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveCompleteRequest: Encodable, Sendable {
+  let objectiveId: String
+  let undone: Bool?
+  let language: String
+
+  init(objectiveId: String, undone: Bool? = nil, language: String) {
+    self.objectiveId = objectiveId
+    self.undone = undone
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveArchiveRequest: Encodable, Sendable {
+  let objectiveId: String
+  let restorable: Bool
+  let language: String
+
+  init(objectiveId: String, language: String) {
+    self.objectiveId = objectiveId
+    self.restorable = true
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveProposalActionRequest: Encodable, Sendable {
+  let objectiveId: String
+  let proposalId: String
+  let language: String
+
+  init(objectiveId: String, proposalId: String, language: String) {
+    self.objectiveId = objectiveId
+    self.proposalId = proposalId
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectivePersonHoldReturnRequest: Encodable, Sendable {
+  let objectiveId: String
+  let target: String
+  let language: String
+
+  init(objectiveId: String, target: String, language: String) {
+    self.objectiveId = objectiveId
+    self.target = target
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveFollowupDiscardRequest: Encodable, Sendable {
+  let objectiveId: String
+  let candidateId: String
+  let language: String
+
+  init(objectiveId: String, candidateId: String, language: String) {
+    self.objectiveId = objectiveId
+    self.candidateId = candidateId
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveFollowupRetryRequest: Encodable, Sendable {
+  let objectiveId: String
+  let batchId: String
+  let candidateId: String
+  let language: String
+
+  init(objectiveId: String, batchId: String, candidateId: String, language: String) {
+    self.objectiveId = objectiveId
+    self.batchId = batchId
+    self.candidateId = candidateId
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveStartResponse: Decodable, Sendable {
+  struct FailedMember: Decodable, Sendable {
+    let role: String
+  }
+  let failed: [FailedMember]?
+}
+
+struct ObjectiveServerErrorBody: Decodable, Sendable {
+  let error: String?
 }

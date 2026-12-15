@@ -92,6 +92,12 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
   let onClose: () -> Void
   let isAccessible: Bool
   var moreCoordinator: MoreCoordinator? = nil
+  var onOpenCreate: (() -> Void)? = nil
+  var taskForces: [TaskForceSummary] = []
+  var taskForceGeneration: UUID = UUID()
+  var selectedTaskForceId: String? = nil
+  var avatarBook: [String: MongleLook] = [:]
+  var onSelectTaskForce: ((_ id: String, _ generation: UUID) -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -131,6 +137,42 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
         drawerPrimaryRow(tab: .conversation)
         drawerPrimaryRow(tab: .more)
+
+        if let onOpenCreate {
+          let isKorean = ArchiveSearchStrings.current.isKorean
+          MobileHomeChromeButton(
+            action: onOpenCreate,
+            drawer: .init(
+              identifier: "mobileHomeDrawerCreateButton",
+              label: isKorean ? "새로 만들기" : "New",
+              onEscape: onClose
+            )
+          ) {
+            HStack(spacing: 12) {
+              Image(systemName: "plus.circle.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 24, alignment: .center)
+                .accessibilityHidden(true)
+
+              Text(isKorean ? "새로 만들기" : "New")
+                .fleetFont(.subheadline, weight: .semibold)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+
+              Spacer(minLength: 0)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(MobileHomePalette.hairline, lineWidth: 0.75)
+            )
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(MobileHomeRowPressStyle())
+          .padding(.top, 6)
+        }
       }
       .padding(.horizontal, 16)
       .padding(.top, 14)
@@ -166,7 +208,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
               LazyVStack(spacing: 2) {
                 ForEach(commodores) { commodore in
-                  let isSelected = selectedCommodoreId == commodore.commodoreId
+                  let isSelected = selectedTaskForceId == nil && selectedCommodoreId == commodore.commodoreId
                   Button {
                     onSelectCommodore(commodore)
                   } label: {
@@ -205,6 +247,27 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                   .accessibilityFocused(accessibilityFocus, equals: .drawerCommodore(commodore.commodoreId))
                   .accessibilityIdentifier("mobileHomeDrawerCommodore_\(commodore.commodoreId)")
                 }
+              }
+
+              if !taskForces.isEmpty, let onSelectTaskForce {
+                let tfStrings = TaskForceStrings()
+                let boundGeneration = taskForceGeneration
+                LazyVStack(spacing: 2) {
+                  ForEach(taskForces) { room in
+                    TaskForceHomeRow(
+                      room: room,
+                      avatarBook: avatarBook,
+                      isSelected: selectedTaskForceId == room.id,
+                      strings: tfStrings,
+                      onOpen: { id in onSelectTaskForce(id, boundGeneration) }
+                    )
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 2)
+                    .accessibilityAction(.escape, onClose)
+                    .accessibilityIdentifier("mobileHomeDrawerTaskForce_\(room.id)")
+                  }
+                }
+                .padding(.top, 4)
               }
             } else {
               Text(guidesToConversationSelection ? "대화할 사령관이 아직 없습니다" : "등록된 사령관이 없습니다")
@@ -448,5 +511,445 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
     .accessibilityElement(children: .contain)
     .accessibilityAddTraits(.isModal)
     .accessibilityIdentifier("mobileHomeSearchOverlay")
+  }
+}
+
+// MARK: - Create Commodore / TaskForce Sheet
+
+enum MobileHomeCreateKind: String, CaseIterable, Identifiable, Sendable {
+  case commodore
+  case taskForce
+
+  var id: String { rawValue }
+}
+
+enum MobileHomeCreationError: LocalizedError, Sendable {
+  case invalidInput(String)
+  case server(String)
+  case invalidResponse
+
+  var errorDescription: String? {
+    let isKorean = ArchiveSearchStrings.current.isKorean
+    switch self {
+    case .invalidInput(let message):
+      return message
+    case .server(let code):
+      switch code {
+      case "commodore_unavailable":
+        return isKorean ? "지금은 사령관을 만들 수 없습니다." : "Cannot create a Commodore right now."
+      case "invalid_request":
+        return isKorean ? "입력 내용을 다시 확인해 주세요." : "Please check your input."
+      default:
+        return isKorean ? "생성에 실패했습니다 (\(code))." : "Creation failed (\(code))."
+      }
+    case .invalidResponse:
+      return isKorean ? "서버 응답을 해석할 수 없습니다." : "Could not read the server response."
+    }
+  }
+}
+
+enum MobileHomeCreationAPI {
+  static let maxTaskForceNameLength = 40
+  static let maxTaskForceTopicLength = 4000
+  static let minTaskForceMembers = 2
+  static let maxTaskForceMembers = 32
+
+  private struct CommodoreCreateRequest: Encodable {
+    let alias: String
+  }
+
+  private struct CommodoreCreateResponse: Decodable {
+    let commodoreId: String
+  }
+
+  private struct TaskForceCreateRequest: Encodable {
+    let name: String
+    let topic: String
+    let members: [String]
+  }
+
+  private struct TaskForceCreateResponse: Decodable {
+    struct CreatedRoom: Decodable { let id: String }
+    let taskforce: CreatedRoom
+  }
+
+  private struct ErrorPayload: Decodable {
+    let error: String?
+  }
+
+  @MainActor
+  static func createCommodore(session: ConsoleSessionHandle, alias: String) async throws -> String {
+    let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      let isKorean = ArchiveSearchStrings.current.isKorean
+      throw MobileHomeCreationError.invalidInput(isKorean ? "사령관 이름을 입력해 주세요." : "Enter a Commodore name.")
+    }
+    let body = try JSONEncoder().encode(CommodoreCreateRequest(alias: trimmed))
+    let response = try await session.post(.commodoreCreate, body: body)
+    guard response.status == 200 else {
+      let code = (try? JSONDecoder().decode(ErrorPayload.self, from: response.body))?.error ?? "http_\(response.status)"
+      throw MobileHomeCreationError.server(code)
+    }
+    guard let decoded = try? JSONDecoder().decode(CommodoreCreateResponse.self, from: response.body),
+          !decoded.commodoreId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw MobileHomeCreationError.invalidResponse
+    }
+    return decoded.commodoreId
+  }
+
+  @MainActor
+  static func createTaskForce(
+    session: ConsoleSessionHandle,
+    name: String,
+    topic: String,
+    memberIds: [String]
+  ) async throws -> String {
+    let isKorean = ArchiveSearchStrings.current.isKorean
+    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+    var seen = Set<String>()
+    let uniqueMembers = memberIds.filter { seen.insert($0).inserted }
+    guard !trimmedName.isEmpty, trimmedName.count <= maxTaskForceNameLength else {
+      throw MobileHomeCreationError.invalidInput(
+        isKorean ? "태스크포스 이름은 1~40자로 입력해 주세요." : "TaskForce name must be 1–40 characters."
+      )
+    }
+    guard !trimmedTopic.isEmpty, trimmedTopic.count <= maxTaskForceTopicLength else {
+      throw MobileHomeCreationError.invalidInput(
+        isKorean ? "태스크포스 주제를 입력해 주세요." : "Enter a TaskForce topic."
+      )
+    }
+    guard uniqueMembers.count >= minTaskForceMembers, uniqueMembers.count <= maxTaskForceMembers else {
+      throw MobileHomeCreationError.invalidInput(
+        isKorean ? "참여 사령관을 2명 이상 선택해 주세요." : "Select at least 2 Commodores."
+      )
+    }
+    let body = try JSONEncoder().encode(
+      TaskForceCreateRequest(name: trimmedName, topic: trimmedTopic, members: uniqueMembers)
+    )
+    let response = try await session.post(.taskForceCreate, body: body)
+    guard response.status == 200 else {
+      let code = (try? JSONDecoder().decode(ErrorPayload.self, from: response.body))?.error ?? "http_\(response.status)"
+      throw MobileHomeCreationError.server(code)
+    }
+    guard let decoded = try? JSONDecoder().decode(TaskForceCreateResponse.self, from: response.body),
+          !decoded.taskforce.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw MobileHomeCreationError.invalidResponse
+    }
+    return decoded.taskforce.id
+  }
+}
+
+struct MobileHomeCreateSheetView<Avatar: View>: View {
+  let session: ConsoleSessionHandle
+  let commodores: [CommodoreSummary]
+  let onCreatedCommodore: (String) -> Void
+  let onCreatedTaskForce: (String) -> Void
+  let onClose: () -> Void
+  let avatar: (CommodoreSummary) -> Avatar
+
+  @State private var selectedKind: MobileHomeCreateKind = .commodore
+  @State private var commodoreAlias = ""
+  @State private var taskForceName = ""
+  @State private var taskForceTopic = ""
+  @State private var selectedMemberIds: [String] = []
+  @State private var isSubmitting = false
+  @State private var errorMessage: String? = nil
+
+  private var isKorean: Bool { ArchiveSearchStrings.current.isKorean }
+
+  private var canSubmit: Bool {
+    guard !isSubmitting, session.isValid, session.accessGrade == .full else { return false }
+    switch selectedKind {
+    case .commodore:
+      return !commodoreAlias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    case .taskForce:
+      let name = taskForceName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let topic = taskForceTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+      return !name.isEmpty
+        && name.count <= MobileHomeCreationAPI.maxTaskForceNameLength
+        && !topic.isEmpty
+        && topic.count <= MobileHomeCreationAPI.maxTaskForceTopicLength
+        && selectedMemberIds.count >= MobileHomeCreationAPI.minTaskForceMembers
+        && selectedMemberIds.count <= MobileHomeCreationAPI.maxTaskForceMembers
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          Picker(isKorean ? "만들 대상" : "Create type", selection: $selectedKind) {
+            Text(isKorean ? "사령관" : "Commodore").tag(MobileHomeCreateKind.commodore)
+            Text(isKorean ? "태스크포스" : "TaskForce").tag(MobileHomeCreateKind.taskForce)
+          }
+          .pickerStyle(.segmented)
+          .disabled(isSubmitting)
+          .onChange(of: selectedKind) { _, _ in
+            errorMessage = nil
+          }
+
+          if let errorMessage, !errorMessage.isEmpty {
+            HStack(alignment: .top, spacing: 8) {
+              Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color(red: 0.86, green: 0.24, blue: 0.24))
+                .accessibilityHidden(true)
+              Text(errorMessage)
+                .fleetFont(.footnote)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+            )
+            .accessibilityIdentifier("mobileHomeCreateErrorBanner")
+          }
+
+          switch selectedKind {
+          case .commodore:
+            commodoreForm
+          case .taskForce:
+            taskForceForm
+          }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+      }
+      .background(MobileHomePalette.canvas)
+      .navigationTitle(isKorean ? "새로 만들기" : "New")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(isKorean ? "취소" : "Cancel") {
+            onClose()
+          }
+          .disabled(isSubmitting)
+          .accessibilityIdentifier("mobileHomeCreateCancelButton")
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button {
+            submit()
+          } label: {
+            if isSubmitting {
+              ProgressView()
+                .controlSize(.small)
+            } else {
+              Text(isKorean ? "만들기" : "Create")
+                .fontWeight(.semibold)
+            }
+          }
+          .disabled(!canSubmit)
+          .accessibilityIdentifier("mobileHomeCreateSubmitButton")
+        }
+      }
+    }
+    .interactiveDismissDisabled(isSubmitting)
+    .accessibilityIdentifier("mobileHomeCreateSheet")
+  }
+
+  private var commodoreForm: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(isKorean ? "사령관 이름" : "Commodore name")
+        .fleetFont(.footnote, weight: .semibold)
+        .foregroundStyle(.secondary)
+
+      TextField(
+        isKorean ? "예: 프론트엔드 담당" : "e.g. Frontend Lead",
+        text: $commodoreAlias
+      )
+      .fleetFont(.body)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 12)
+      .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+      )
+      .disabled(isSubmitting)
+      .submitLabel(.done)
+      .onSubmit {
+        if canSubmit { submit() }
+      }
+      .accessibilityIdentifier("mobileHomeCreateCommodoreAliasField")
+
+      Text(
+        isKorean
+          ? "새 사령관을 만들고 바로 대화를 시작합니다."
+          : "Creates a new Commodore and opens its conversation."
+      )
+      .fleetFont(.footnote)
+      .foregroundStyle(.secondary)
+    }
+  }
+
+  private var taskForceForm: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack {
+          Text(isKorean ? "이름" : "Name")
+            .fleetFont(.footnote, weight: .semibold)
+            .foregroundStyle(.secondary)
+          Spacer()
+          Text("\(taskForceName.trimmingCharacters(in: .whitespacesAndNewlines).count)/\(MobileHomeCreationAPI.maxTaskForceNameLength)")
+            .fleetFont(.caption2)
+            .monospacedDigit()
+            .foregroundStyle(.tertiary)
+        }
+
+        TextField(
+          isKorean ? "태스크포스 이름" : "TaskForce name",
+          text: $taskForceName
+        )
+        .fleetFont(.body)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+        )
+        .disabled(isSubmitting)
+        .accessibilityIdentifier("mobileHomeCreateTaskForceNameField")
+      }
+
+      VStack(alignment: .leading, spacing: 8) {
+        Text(isKorean ? "주제" : "Topic")
+          .fleetFont(.footnote, weight: .semibold)
+          .foregroundStyle(.secondary)
+
+        TextField(
+          isKorean ? "함께 논의할 주제를 입력하세요" : "What should this TaskForce discuss?",
+          text: $taskForceTopic,
+          axis: .vertical
+        )
+        .lineLimit(3...6)
+        .fleetFont(.body)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+        )
+        .disabled(isSubmitting)
+        .accessibilityIdentifier("mobileHomeCreateTaskForceTopicField")
+      }
+
+      VStack(alignment: .leading, spacing: 8) {
+        HStack {
+          Text(isKorean ? "참여 사령관" : "Participating Commodores")
+            .fleetFont(.footnote, weight: .semibold)
+            .foregroundStyle(.secondary)
+          Spacer()
+          Text(
+            isKorean
+              ? "\(selectedMemberIds.count)명 선택 (최소 2명)"
+              : "\(selectedMemberIds.count) selected (min 2)"
+          )
+          .fleetFont(.caption1)
+          .foregroundStyle(selectedMemberIds.count >= MobileHomeCreationAPI.minTaskForceMembers ? .secondary : .tertiary)
+        }
+
+        if commodores.count < MobileHomeCreationAPI.minTaskForceMembers {
+          Text(
+            isKorean
+              ? "태스크포스를 만들려면 사령관이 2명 이상 필요합니다."
+              : "At least 2 Commodores are required to create a TaskForce."
+          )
+          .fleetFont(.footnote)
+          .foregroundStyle(.secondary)
+          .padding(12)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else {
+          VStack(spacing: 4) {
+            ForEach(commodores) { commodore in
+              let isSelected = selectedMemberIds.contains(commodore.commodoreId)
+              Button {
+                toggleMember(commodore.commodoreId)
+              } label: {
+                HStack(spacing: 12) {
+                  avatar(commodore)
+                    .frame(width: 44, height: 44)
+                    .scaleEffect(30.0 / 44.0)
+                    .frame(width: 30, height: 30)
+                    .accessibilityHidden(true)
+
+                  Text(commodore.displayName)
+                    .fleetFont(.body, weight: isSelected ? .semibold : .regular)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                  Spacer(minLength: 8)
+
+                  Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(
+                  isSelected
+                    ? RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MobileHomePalette.selectedRowFill)
+                    : RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MobileHomePalette.subtleFill)
+                )
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .disabled(isSubmitting)
+              .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+              .accessibilityIdentifier("mobileHomeCreateTaskForceMember_\(commodore.commodoreId)")
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func toggleMember(_ id: String) {
+    if let index = selectedMemberIds.firstIndex(of: id) {
+      selectedMemberIds.remove(at: index)
+    } else if selectedMemberIds.count < MobileHomeCreationAPI.maxTaskForceMembers {
+      selectedMemberIds.append(id)
+    }
+    errorMessage = nil
+  }
+
+  private func submit() {
+    guard canSubmit else { return }
+    errorMessage = nil
+    isSubmitting = true
+    let kind = selectedKind
+    let alias = commodoreAlias
+    let name = taskForceName
+    let topic = taskForceTopic
+    let members = selectedMemberIds
+    Task { @MainActor in
+      defer { isSubmitting = false }
+      do {
+        switch kind {
+        case .commodore:
+          let createdId = try await MobileHomeCreationAPI.createCommodore(session: session, alias: alias)
+          onCreatedCommodore(createdId)
+        case .taskForce:
+          let createdId = try await MobileHomeCreationAPI.createTaskForce(
+            session: session,
+            name: name,
+            topic: topic,
+            memberIds: members
+          )
+          onCreatedTaskForce(createdId)
+        }
+      } catch is CancellationError {
+        return
+      } catch {
+        errorMessage = error.localizedDescription
+      }
+    }
   }
 }

@@ -32,7 +32,81 @@ final class CommodoreConversationViewModel: ObservableObject {
   @Published private(set) var isTurning: Bool = false
   @Published private(set) var isReconnecting: Bool = false
   @Published private(set) var loadError: String? = nil
+  @Published private(set) var runStatus: ConversationWireRunStatus? = nil
+  @Published private(set) var isStoppingTurn: Bool = false
+  @Published private(set) var isRetryingTurn: Bool = false
+  @Published private(set) var isClearingHistory: Bool = false
+  @Published var isConfirmingClearHistory: Bool = false
+  @Published private(set) var turnActionError: String? = nil
+  @Published private(set) var quotes: [ConversationQuote] = []
   var sendError: String? { eventHub.outbox.pending(scopeKey)?.error }
+
+  private static let cliErrorCodes: Set<String> = [
+    "cli_missing", "claude_cli_missing", "agy_cli_missing", "cli_signed_out", "claude_signed_out",
+  ]
+
+  var showRetryBand: Bool {
+    guard canSend, !revoked, !isTurning, let phase = effectiveRunPhase,
+          phase == "retrying" || phase == "error" else { return false }
+    if let reason = effectiveRunReason, Self.cliErrorCodes.contains(reason) { return false }
+    return true
+  }
+
+  var effectiveRunPhase: String? {
+    if let phase = runStatus?.phase { return phase }
+    for entry in entries.reversed() {
+      switch entry.kind {
+      case "error":
+        return entry.retryAt != nil ? "retrying" : "error"
+      case "result":
+        return entry.outcome == "error" ? "error" : "idle"
+      case "wake", "wake-scope", "thinking", "tool":
+        return "turn"
+      case "session":
+        return "idle"
+      default:
+        continue
+      }
+    }
+    return nil
+  }
+
+  var effectiveRunReason: String? {
+    if let reason = runStatus?.reason, !reason.isEmpty { return reason }
+    for entry in entries.reversed() {
+      if entry.kind == "error" { return entry.code ?? entry.detail }
+      if entry.kind == "result" { return entry.outcome == "error" ? (entry.error ?? entry.detail) : nil }
+      if entry.kind == "wake" || entry.kind == "session" { return nil }
+    }
+    return nil
+  }
+
+  var effectiveNextWakeAt: Double? {
+    if let nextWakeAt = runStatus?.nextWakeAt { return nextWakeAt }
+    for entry in entries.reversed() {
+      if entry.kind == "error" { return entry.retryAt }
+      if entry.kind == "result" || entry.kind == "wake" || entry.kind == "session" { return nil }
+    }
+    return nil
+  }
+
+  var canSkipFailedMessage: Bool {
+    if runStatus?.failedMessage != nil { return true }
+    return rows.contains { row in
+      if case .humanMessage(_, _, _, _, _, _, let state, _, _, _, _) = row.item {
+        return state == .undelivered
+      }
+      return false
+    }
+  }
+
+  var hasClearableHistory: Bool {
+    !rows.isEmpty || isTurning
+  }
+
+  var canSendWithCurrentInput: Bool {
+    canSubmit && (!draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !quotes.isEmpty)
+  }
 
   private var separateSubmission: ConversationOutbox.Submission? {
     guard let send = eventHub.outbox.pending(scopeKey), send.error != nil,
@@ -72,6 +146,138 @@ final class CommodoreConversationViewModel: ObservableObject {
   func discardFailedOriginal(_ id: UUID) {
     guard failedOriginal?.id == id else { return }
     eventHub.outbox.remove(scopeKey.commodoreId)
+    onAttachmentsDiscarded?()
+  }
+
+  func addQuote(_ quote: ConversationQuote) {
+    guard canSend, !revoked, quotes.count < ConversationQuoteCodec.maxQuotes else { return }
+    guard !quotes.contains(where: { $0.excerpt == quote.excerpt && $0.sourceLabel == quote.sourceLabel }) else { return }
+    quotes.append(quote)
+  }
+
+  func removeQuote(id: UUID) {
+    quotes.removeAll { $0.id == id }
+  }
+
+  func clearQuotes() {
+    if !quotes.isEmpty { quotes.removeAll() }
+  }
+
+  func dismissTurnActionError() {
+    turnActionError = nil
+  }
+
+  func requestClearHistory() {
+    guard isActive, !revoked, canSend, !isClearingHistory, clearHistoryAction != nil else { return }
+    turnActionError = nil
+    isConfirmingClearHistory = true
+  }
+
+  func cancelClearHistory() {
+    isConfirmingClearHistory = false
+  }
+
+  func confirmClearHistory() {
+    guard isActive, !revoked, canSend, !isClearingHistory, let action = clearHistoryAction else {
+      isConfirmingClearHistory = false
+      return
+    }
+    isConfirmingClearHistory = false
+    isClearingHistory = true
+    turnActionError = nil
+    let shouldClearSlashDraft = draftText.trimmingCharacters(in: .whitespacesAndNewlines) == "/clear"
+    turnActionTask?.cancel()
+    turnActionTask = Task { [weak self] in
+      guard let self else { return }
+      defer { self.isClearingHistory = false }
+      do {
+        let data = try await action()
+        guard !Task.isCancelled, self.access?.valid() != false else { return }
+        if shouldClearSlashDraft {
+          self.draftText = ""
+        }
+        self.clearQuotes()
+        self.onAttachmentsDiscarded?()
+        if let decoded = try? JSONDecoder().decode(ConversationActionStateResponse.self, from: data) {
+          if let run = decoded.run { self.applyRunStatus(run) }
+          if let boundary = decoded.state?.transcriptClearedThrough, boundary > self.clearedThrough {
+            self.applyClear(through: boundary)
+            return
+          }
+        }
+        self.startReconcile(isInitial: true)
+      } catch {
+        guard !Task.isCancelled, !self.denied(error) else { return }
+        self.turnActionError = self.safeError(error, fallback: self.strings.actionFailedFallback)
+      }
+    }
+  }
+
+  func stopTurn() {
+    guard isActive, !revoked, canSend, isTurning, !isStoppingTurn, let action = stopTurnAction else { return }
+    isStoppingTurn = true
+    turnActionError = nil
+    turnActionTask?.cancel()
+    turnActionTask = Task { [weak self] in
+      guard let self else { return }
+      defer { self.isStoppingTurn = false }
+      do {
+        let data = try await action()
+        guard !Task.isCancelled, self.access?.valid() != false else { return }
+        if let decoded = try? JSONDecoder().decode(ConversationActionStateResponse.self, from: data),
+           let run = decoded.run {
+          self.applyRunStatus(run)
+        }
+      } catch {
+        guard !Task.isCancelled, !self.denied(error) else { return }
+        self.turnActionError = self.safeError(error, fallback: self.strings.actionFailedFallback)
+      }
+    }
+  }
+
+  func retryTurnNow() {
+    performRetryAction(retryTurnAction)
+  }
+
+  func retryTurnNewSession() {
+    performRetryAction(retryNewSessionAction)
+  }
+
+  func skipFailedMessage() {
+    performRetryAction(skipFailedAction)
+  }
+
+  private func performRetryAction(_ action: ConversationTurnAction?) {
+    guard isActive, !revoked, canSend, !isRetryingTurn, let action else { return }
+    isRetryingTurn = true
+    turnActionError = nil
+    turnActionTask?.cancel()
+    turnActionTask = Task { [weak self] in
+      guard let self else { return }
+      defer { self.isRetryingTurn = false }
+      do {
+        let data = try await action()
+        guard !Task.isCancelled, self.access?.valid() != false else { return }
+        if let decoded = try? JSONDecoder().decode(ConversationActionStateResponse.self, from: data),
+           let run = decoded.run {
+          self.applyRunStatus(run)
+        }
+      } catch {
+        guard !Task.isCancelled, !self.denied(error) else { return }
+        self.turnActionError = self.safeError(error, fallback: self.strings.actionFailedFallback)
+      }
+    }
+  }
+
+  private func applyRunStatus(_ run: ConversationWireRunStatus) {
+    runStatus = run
+    liveRunPhase = run.phase
+    if run.phase != "turn" && !liveEvents.isEmpty {
+      liveEvents.removeAll()
+      liveMutationVersion &+= 1
+      rebuildRows()
+    }
+    recomputeTurning()
   }
   @Published private(set) var isFollowingBottom: Bool = true
   @Published private(set) var unreadCountBelow: Int = 0
@@ -94,12 +300,22 @@ final class CommodoreConversationViewModel: ObservableObject {
   let sessionKey: String
   private let transcriptFetcher: ConversationTranscriptFetcher
   private let messageSender: ConversationMessageSender
+  private let richMessageSender: ConversationRichMessageSender?
+  private let prepareAttachments: (@MainActor () async throws -> [String])?
+  private let onAttachmentsSent: (@MainActor () -> Void)?
+  private let onAttachmentsDiscarded: (@MainActor () -> Void)?
+  private let stopTurnAction: ConversationTurnAction?
+  private let retryTurnAction: ConversationTurnAction?
+  private let retryNewSessionAction: ConversationTurnAction?
+  private let skipFailedAction: ConversationTurnAction?
+  private let clearHistoryAction: ConversationTurnAction?
   private let eventHub: CommodoreEventHub
   private let store: ConversationMemoryStore
   private let access: ConversationAccess?
   private var detach: (@Sendable () -> Void)?
   private var revoked = false
   private var confirmedDuringRead = Set<Int>()
+  private var turnActionTask: Task<Void, Never>? = nil
 
   private(set) var commodoreName: String
   private var isActive: Bool
@@ -151,6 +367,15 @@ final class CommodoreConversationViewModel: ObservableObject {
     language: ConversationLanguage = .resolved(),
     transcript: @escaping ConversationTranscriptFetcher,
     sendMessage: @escaping ConversationMessageSender,
+    sendRichMessage: ConversationRichMessageSender? = nil,
+    prepareAttachments: (@MainActor () async throws -> [String])? = nil,
+    onAttachmentsSent: (@MainActor () -> Void)? = nil,
+    onAttachmentsDiscarded: (@MainActor () -> Void)? = nil,
+    stopTurn: ConversationTurnAction? = nil,
+    retryTurn: ConversationTurnAction? = nil,
+    retryNewSession: ConversationTurnAction? = nil,
+    skipFailed: ConversationTurnAction? = nil,
+    clearHistory: ConversationTurnAction? = nil,
     eventHub: CommodoreEventHub,
     access: ConversationAccess? = nil,
     store: ConversationMemoryStore? = nil
@@ -164,6 +389,15 @@ final class CommodoreConversationViewModel: ObservableObject {
     self.isActive = isActive
     self.transcriptFetcher = transcript
     self.messageSender = sendMessage
+    self.richMessageSender = sendRichMessage
+    self.prepareAttachments = prepareAttachments
+    self.onAttachmentsSent = onAttachmentsSent
+    self.onAttachmentsDiscarded = onAttachmentsDiscarded
+    self.stopTurnAction = stopTurn
+    self.retryTurnAction = retryTurn
+    self.retryNewSessionAction = retryNewSession
+    self.skipFailedAction = skipFailed
+    self.clearHistoryAction = clearHistory
     self.eventHub = eventHub
     self.store = store ?? .shared
     self.access = access
@@ -176,6 +410,8 @@ final class CommodoreConversationViewModel: ObservableObject {
         self.draftText = ""
         self.draftRevision = nil
         self.suppressDraftSave = false
+        self.clearQuotes()
+        self.onAttachmentsSent?()
       } else {
         self.objectWillChange.send()
       }
@@ -192,6 +428,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     reconcileRetryTask?.cancel()
     olderLoadTask?.cancel()
     sendTask?.cancel()
+    turnActionTask?.cancel()
     clearRecentSentTask?.cancel()
   }
 
@@ -224,10 +461,13 @@ final class CommodoreConversationViewModel: ObservableObject {
     guard !revoked else { return }
     revoked = true
     setActive(false)
-    olderLoadTask?.cancel(); sendTask?.cancel()
+    olderLoadTask?.cancel(); sendTask?.cancel(); turnActionTask?.cancel()
     entries.removeAll(); liveEvents.removeAll(); rows.removeAll()
     hasMore = false; isInitialLoading = false; isLoadingOlder = false
     canSend = false; isTurning = false
+    isStoppingTurn = false; isRetryingTurn = false; isClearingHistory = false; isConfirmingClearHistory = false
+    clearQuotes()
+    onAttachmentsDiscarded?()
     eventHub.outbox.remove(scopeKey.commodoreId)
     loadError = strings.composerReadOnlyHint
   }
@@ -340,6 +580,11 @@ final class CommodoreConversationViewModel: ObservableObject {
       draftText = overrideText
     }
     guard canSubmit else { return }
+    let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed == "/clear", quotes.isEmpty, clearHistoryAction != nil {
+      requestClearHistory()
+      return
+    }
     if let item = eventHub.outbox.pending(scopeKey), item.unconfirmed {
       guard canPresentHistory(in: activeWindow), store.revision(for: scopeKey) == item.revision else { return }
       retryPrompt = RetryPrompt(sendID: item.id, revision: item.revision, window: activeWindow)
@@ -350,10 +595,28 @@ final class CommodoreConversationViewModel: ObservableObject {
 
   private func submit(retry: RetryPrompt?) {
     let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty,
-          let sendId = eventHub.outbox.begin(scopeKey, store: store, revision: draftRevision, text: draftText) else { return }
+    let composed = ConversationQuoteCodec.compose(text: trimmed, quotes: quotes)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !composed.isEmpty else { return }
+    if draftRevision == nil {
+      // Quote-only message: ensure store has a revision for the outbox boundary.
+      store.setDraft(composed, for: scopeKey)
+      draftRevision = store.revision(for: scopeKey)
+    }
+    let existingAttachmentIds = eventHub.outbox.pending(scopeKey)?.attachmentIds ?? []
+    guard let sendId = eventHub.outbox.begin(
+      scopeKey,
+      store: store,
+      revision: draftRevision,
+      text: draftText.isEmpty ? composed : draftText,
+      composedText: composed,
+      attachmentIds: existingAttachmentIds
+    ) else { return }
     let targetScope = scopeKey
     let sender = messageSender
+    let richSender = richMessageSender
+    let prepare = prepareAttachments
+    let payloadText = eventHub.outbox.pending(targetScope)?.composedText ?? composed
 
     sendTask?.cancel()
     // The explicit send belongs to this login even if SwiftUI releases the screen
@@ -366,7 +629,24 @@ final class CommodoreConversationViewModel: ObservableObject {
         return
       }
       do {
-        let data = try await sender(trimmed, sendId)
+        let attachmentIds: [String]
+        if let savedIds = eventHub.outbox.pending(targetScope)?.attachmentIds, !savedIds.isEmpty {
+          attachmentIds = savedIds
+        } else if let prepare {
+          let prepared = try await prepare()
+          guard !Task.isCancelled, self.access?.valid() != false,
+                self.eventHub.outbox.pending(targetScope)?.id == sendId else { return }
+          self.eventHub.outbox.setAttachmentIds(prepared, for: sendId, owner: targetScope.commodoreId)
+          attachmentIds = prepared
+        } else {
+          attachmentIds = []
+        }
+        let data: Data
+        if let richSender {
+          data = try await richSender(payloadText, attachmentIds, sendId)
+        } else {
+          data = try await sender(payloadText, sendId)
+        }
         guard !Task.isCancelled, self.access?.valid() != false else { return }
         let decoded = try JSONDecoder().decode(ConversationMessageResponse.self, from: data)
         guard decoded.commodoreId == targetScope.commodoreId else {
@@ -377,11 +657,15 @@ final class CommodoreConversationViewModel: ObservableObject {
           throw ConversationValidationError.invalidReceiptKind
         }
         guard self.eventHub.outbox.confirm(sendId, owner: targetScope.commodoreId) else { return }
+        self.clearQuotes()
+        self.onAttachmentsSent?()
         self.eventHub.confirmed(decoded.entry, for: targetScope.commodoreId)
         self.applyConfirmedEntry(decoded.entry, isOwnSend: true)
       } catch {
         guard !Task.isCancelled, !self.denied(error), self.access?.valid() != false else { return }
-        let rejected = error is ConversationSendRejected || (error as? ConsoleClientError) == .invalidRequest
+        let rejected = error is ConversationSendRejected
+          || error is AttachmentValidationError
+          || (error as? ConsoleClientError) == .invalidRequest
         self.eventHub.outbox.fail(sendId, owner: targetScope.commodoreId,
                                   rejection: rejected ? self.strings.sendFailedPreserved : nil,
                                   unconfirmed: self.strings.unconfirmedSend)
@@ -515,14 +799,8 @@ final class CommodoreConversationViewModel: ObservableObject {
         }
 
       case "run":
-        if let phase = wire.run?.phase {
-          liveRunPhase = phase
-          if phase != "turn" && !liveEvents.isEmpty {
-            liveEvents.removeAll()
-            liveMutationVersion &+= 1
-            rebuildRows()
-          }
-          recomputeTurning()
+        if let run = wire.run {
+          applyRunStatus(run)
         }
 
       case "state":

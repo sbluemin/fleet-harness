@@ -8,9 +8,36 @@ extension ConsoleSessionHandle {
     return try await post(.transcript, body: JSONSerialization.data(withJSONObject: payload)).checkedBody()
   }
 
-  func sendMessage(commodoreId: String, text: String, clientSendId: UUID) async throws -> Data {
-    let payload = try JSONSerialization.data(withJSONObject: ["commodoreId": commodoreId, "text": text])
+  func sendMessage(commodoreId: String, text: String, attachmentIds: [String] = [], clientSendId: UUID) async throws -> Data {
+    var bodyObject: [String: Any] = ["commodoreId": commodoreId, "text": text]
+    AttachmentPayload.applyingAttachmentIds(attachmentIds, to: &bodyObject)
+    let payload = try JSONSerialization.data(withJSONObject: bodyObject)
     return try await post(.message, body: payload, clientSendId: clientSendId).checkedMessageBody()
+  }
+
+  func stopCommodoreTurn(commodoreId: String) async throws -> Data {
+    let payload = try JSONSerialization.data(withJSONObject: ["commodoreId": commodoreId])
+    return try await post(.commodoreStop, body: payload).checkedBody()
+  }
+
+  func retryCommodore(commodoreId: String) async throws -> Data {
+    let payload = try JSONSerialization.data(withJSONObject: ["commodoreId": commodoreId])
+    return try await post(.commodoreRetry, body: payload).checkedBody()
+  }
+
+  func retryCommodoreNewSession(commodoreId: String) async throws -> Data {
+    let payload = try JSONSerialization.data(withJSONObject: ["commodoreId": commodoreId])
+    return try await post(.commodoreRetryNewSession, body: payload).checkedBody()
+  }
+
+  func skipCommodoreFailed(commodoreId: String) async throws -> Data {
+    let payload = try JSONSerialization.data(withJSONObject: ["commodoreId": commodoreId])
+    return try await post(.commodoreSkipFailed, body: payload).checkedBody()
+  }
+
+  func clearCommodoreTranscript(commodoreId: String) async throws -> Data {
+    let payload = try JSONSerialization.data(withJSONObject: ["commodoreId": commodoreId, "confirm": true])
+    return try await post(.commodoreClear, body: payload).checkedBody()
   }
 
   // One structured attempt: returning from this call also closes its socket. Decode
@@ -150,10 +177,14 @@ extension ConsoleJSONResponse {
   // Neither arbitrary HTTP errors nor message text can establish non-delivery.
   func checkedMessageBody() throws -> Data {
     struct Rejection: Decodable { let error: String }
-    if (status == 400 || status == 409),
+    if (status == 400 || status == 409 || status == 413),
        let reason = try? JSONDecoder().decode(Rejection.self, from: body).error {
       switch (status, reason) {
       case (400, "invalid_request"), (409, "commodore_disabled"), (409, "commodore_inactive"):
+        throw ConversationSendRejected()
+      case (400, let code) where code.hasPrefix("attachment_"),
+           (409, let code) where code.hasPrefix("attachment_"),
+           (413, let code) where code.hasPrefix("attachment_"):
         throw ConversationSendRejected()
       default: break
       }

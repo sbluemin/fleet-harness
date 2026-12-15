@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GridView
@@ -339,6 +340,7 @@ internal fun HomeFloatingTopBar(
   connectionStatus: HomeConnectionStatus,
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
+  onOpenCreate: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
@@ -372,6 +374,21 @@ internal fun HomeFloatingTopBar(
         .align(Alignment.Center)
         .padding(horizontal = 54.dp),
     )
+
+    if (onOpenCreate != null) {
+      HomeCircularIconButton(
+        onClick = onOpenCreate,
+        contentDescriptionText = "새로 만들기",
+        modifier = Modifier.align(Alignment.CenterEnd),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Add,
+          contentDescription = null,
+          tint = palette.primaryText,
+          modifier = Modifier.size(21.dp),
+        )
+      }
+    }
   }
 }
 
@@ -855,6 +872,9 @@ private fun HomeCommodoreObjectiveChip(
 
 @Composable
 internal fun HomeConversationHeader(
+  profileSession: com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle?,
+  profileKorean: Boolean,
+  onRequest: (OwnerConversationRequest) -> Unit,
   commodore: CommodoreItem,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   showBackButton: Boolean,
@@ -875,33 +895,36 @@ internal fun HomeConversationHeader(
     if (onOpenDrawer != null) {
       HomeFloatingMenuButton(onOpenDrawer, "탐색 서랍 열기", Modifier.align(Alignment.TopEnd))
     }
-    Column(
-      modifier = Modifier.padding(horizontal = 54.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      commodoreAvatar(commodore)
-      Spacer(Modifier.height(4.dp))
-      Surface(
-        shape = CircleShape,
-        color = palette.floatingSurface,
-        border = BorderStroke(1.dp, palette.hairline),
+    CommodoreToolsMenu(profileSession, commodore.id, profileKorean, onRequest) {
+      Column(
+        modifier = Modifier.padding(horizontal = 54.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        commodoreAvatar(commodore)
+        Spacer(Modifier.height(4.dp))
+        Surface(
+          shape = CircleShape,
+          color = palette.floatingSurface,
+          border = BorderStroke(1.dp, palette.hairline),
         ) {
-          if (statusDot != null) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            if (statusDot != null) {
+              Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
+            }
+            Text(
+              text = commodore.name,
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = palette.primaryText,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = "${commodore.name}, ${commodore.status.labelKo}" },
+            )
+            if (profileSession != null) Text("⌄", color = palette.primaryText)
           }
-          Text(
-            text = commodore.name,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.primaryText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.semantics { contentDescription = "${commodore.name}, ${commodore.status.labelKo}" },
-          )
         }
       }
     }

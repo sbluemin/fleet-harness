@@ -221,6 +221,24 @@ class ObjectivesBoardController(
   )
   val state: StateFlow<ObjectivesBoardUiState> = _state.asStateFlow()
 
+  private val _isMutating = MutableStateFlow(false)
+  val isMutating: StateFlow<Boolean> = _isMutating.asStateFlow()
+
+  fun isLaunchAvailable(commodoreId: String): Boolean {
+    val content = _state.value as? ObjectivesBoardUiState.Content ?: return false
+    return content.aggregate.byCommodore[commodoreId]?.launchAvailable == true
+  }
+
+  fun canWrite(session: ConsoleSessionHandle): Boolean = synchronized(lock) {
+    !validationCovered &&
+      blockedReason == null &&
+      session.isValid &&
+      session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+      activeBinding?.sessionKey == session.sessionKey &&
+      activeBinding?.activeConsoleId == session.activeConsoleId &&
+      activeBinding?.accountKey == session.accountKey
+  }
+
   fun bind(
     session: ConsoleSessionHandle,
     commodoreIds: List<String>,
@@ -1070,6 +1088,7 @@ class ObjectivesBoardController(
     hubSubscriptions.values.forEach { it() }
     hubSubscriptions.clear()
     blockedReason = reason
+    _isMutating.value = false
     _state.value = ObjectivesBoardUiState.Blocked(
       sessionKey = sessionKey,
       reason = reason,
@@ -1090,6 +1109,307 @@ class ObjectivesBoardController(
     activeHub = null
     activeCommodoreIds = emptyList()
     awaitingHubReady = false
+    _isMutating.value = false
+  }
+
+  // ── Objective Write Actions ─────────────────────────────────────────────
+
+  suspend fun createObjective(
+    session: ConsoleSessionHandle,
+    commodoreId: String,
+    theaterId: String,
+    title: String,
+    note: String = "",
+    existingObjectiveId: String? = null,
+  ): ObjectiveSelectionKey {
+    val cleanCommodoreId = commodoreId.trim()
+    val cleanTheaterId = theaterId.trim()
+    val cleanTitle = title.trim()
+    if (cleanCommodoreId.isEmpty() || cleanTheaterId.isEmpty() || cleanTitle.isEmpty()) {
+      throw ObjectiveActionException(serverCode = "invalid_request")
+    }
+    val language = synchronized(lock) { activeLanguage }
+    val objectiveId = existingObjectiveId ?: run {
+      val createBody = ObjectivesResponseParser.buildCreateRecordBody(
+        commodoreId = cleanCommodoreId,
+        theaterId = cleanTheaterId,
+        title = cleanTitle,
+        language = language,
+      )
+      val createdRaw = performWrite(
+        session = session,
+        route = ConsoleRoute.OBJECTIVE_CREATE,
+        body = createBody,
+        commodoreId = cleanCommodoreId,
+        refreshAfter = false,
+      )
+      try {
+        ObjectivesResponseParser.parseCreatedRecordId(createdRaw)
+      } catch (e: FleetException) {
+        throw ObjectiveActionException(cause = e)
+      }
+    }
+    val target = ObjectiveSelectionKey(cleanCommodoreId, objectiveId)
+    try {
+      patchObjective(session, target, title = existingObjectiveId?.let { cleanTitle }, note = note.trim())
+    } catch (error: ObjectiveActionException) {
+      throw PartialObjectiveCreate(objectiveId, error)
+    }
+    return target
+  }
+
+  suspend fun patchObjective(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    title: String? = null,
+    note: String? = null,
+    today: Boolean? = null,
+  ) {
+    val cleanTitle = title?.trim()
+    if (cleanTitle != null && cleanTitle.isEmpty()) {
+      throw ObjectiveActionException(serverCode = "invalid_request")
+    }
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildPatchBody(
+      objectiveId = target.objectiveId,
+      language = language,
+      title = cleanTitle,
+      note = note,
+      today = today,
+    )
+    performWrite(session, ConsoleRoute.OBJECTIVE_PATCH, body, target.commodoreId)
+  }
+
+  suspend fun requestPlan(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    context: String? = null,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildContextBody(target.objectiveId, context, language)
+    performWrite(session, ConsoleRoute.OBJECTIVE_PLAN_REQUEST, body, target.commodoreId)
+  }
+
+  suspend fun commenceObjective(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    context: String? = null,
+  ): List<String> {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildContextBody(target.objectiveId, context, language)
+    val raw = performWrite(session, ConsoleRoute.COMMANDER_START, body, target.commodoreId)
+    return ObjectivesResponseParser.parseStartFailedRoles(raw)
+  }
+
+  suspend fun steerObjective(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    context: String? = null,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildContextBody(target.objectiveId, context, language)
+    performWrite(session, ConsoleRoute.COMMANDER_STEER, body, target.commodoreId)
+  }
+
+  suspend fun stopObjective(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildRefBody(target.objectiveId, language)
+    performWrite(session, ConsoleRoute.COMMANDER_STOP, body, target.commodoreId)
+  }
+
+  suspend fun handOffObjective(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildRefBody(target.objectiveId, language)
+    performWrite(session, ConsoleRoute.OBJECTIVE_HAND_OFF, body, target.commodoreId)
+  }
+
+  suspend fun completeObjective(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    undone: Boolean? = null,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildCompleteBody(target.objectiveId, undone, language)
+    performWrite(session, ConsoleRoute.OBJECTIVE_COMPLETE, body, target.commodoreId)
+  }
+
+  suspend fun extendObjective(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    context: String,
+  ) {
+    val trimmed = context.trim()
+    if (trimmed.isEmpty()) {
+      throw ObjectiveActionException(serverCode = "invalid_request")
+    }
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildContextBody(target.objectiveId, trimmed, language)
+    performWrite(session, ConsoleRoute.OBJECTIVE_EXTEND, body, target.commodoreId)
+  }
+
+  suspend fun archiveObjective(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildArchiveBody(target.objectiveId, language)
+    performWrite(session, ConsoleRoute.OBJECTIVE_ARCHIVE, body, target.commodoreId)
+  }
+
+  suspend fun approveCriterionProposal(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    proposalId: String,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildProposalBody(target.objectiveId, proposalId, language)
+    performWrite(session, ConsoleRoute.CRITERION_APPROVE, body, target.commodoreId)
+  }
+
+  suspend fun approveAllCriterionProposals(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildRefBody(target.objectiveId, language)
+    performWrite(session, ConsoleRoute.CRITERION_APPROVE_ALL, body, target.commodoreId)
+  }
+
+  suspend fun rejectCriterionProposal(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    proposalId: String,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildProposalBody(target.objectiveId, proposalId, language)
+    performWrite(session, ConsoleRoute.CRITERION_REJECT, body, target.commodoreId)
+  }
+
+  suspend fun returnPersonHold(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    holdTarget: String,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildPersonHoldReturnBody(target.objectiveId, holdTarget, language)
+    performWrite(session, ConsoleRoute.PERSON_HOLD_RETURN, body, target.commodoreId)
+  }
+
+  suspend fun discardFollowup(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    candidateId: String,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildFollowupDiscardBody(target.objectiveId, candidateId, language)
+    performWrite(session, ConsoleRoute.FOLLOWUP_DISCARD, body, target.commodoreId)
+  }
+
+  suspend fun retryFollowup(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    batchId: String,
+    candidateId: String,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildFollowupRetryBody(target.objectiveId, batchId, candidateId, language)
+    performWrite(session, ConsoleRoute.FOLLOWUP_RETRY, body, target.commodoreId)
+  }
+
+  private suspend fun performWrite(
+    session: ConsoleSessionHandle,
+    route: ConsoleRoute,
+    body: ByteArray,
+    commodoreId: String,
+    refreshAfter: Boolean = true,
+  ): ByteArray {
+    val (expectedGen, binding) = synchronized(lock) {
+      val currentBinding = activeBinding
+      if (validationCovered || blockedReason != null || currentBinding == null) {
+        throw ObjectiveActionException(cause = FleetException(FleetErrorCode.UNAUTHORIZED))
+      }
+      if (!session.isValid ||
+        currentBinding.sessionKey != session.sessionKey ||
+        currentBinding.activeConsoleId != session.activeConsoleId ||
+        currentBinding.accountKey != session.accountKey
+      ) {
+        throw ObjectiveActionException(cause = FleetException(FleetErrorCode.SESSION_ENDED))
+      }
+      if (session.accessGrade != ConsoleEntry.ACCESS_FULL) {
+        blockLocked(ObjectivesBlockReason.ACCESS_DENIED)
+        throw ObjectiveActionException(cause = FleetException(FleetErrorCode.ACCESS_DENIED))
+      }
+      if (commodoreId !in activeCommodoreIds) {
+        throw ObjectiveActionException(serverCode = "unknown_objective")
+      }
+      if (_isMutating.value) throw ObjectiveActionException(serverCode = "objective_busy")
+      _isMutating.value = true
+      generation to currentBinding
+    }
+
+    try {
+      val response = try {
+        session.post(route, body)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: FleetException) {
+        when (e.code) {
+          FleetErrorCode.UNAUTHORIZED -> applyImmediateBlock(expectedGen, binding, ObjectivesBlockReason.UNAUTHORIZED)
+          FleetErrorCode.SESSION_ENDED -> applyImmediateBlock(expectedGen, binding, ObjectivesBlockReason.SESSION_ENDED)
+          FleetErrorCode.ACCESS_DENIED -> applyImmediateBlock(expectedGen, binding, ObjectivesBlockReason.ACCESS_DENIED)
+          else -> Unit
+        }
+        throw ObjectiveActionException(cause = e)
+      } catch (e: Exception) {
+        throw ObjectiveActionException(cause = FleetException(FleetErrorCode.UNREACHABLE, cause = e))
+      }
+
+      if (!session.isValid) {
+        throw CancellationException("Console session closed")
+      }
+
+      when (response.status) {
+        in 200..299 -> {
+          if (refreshAfter) {
+            triggerBatchFetch(
+              expectedGen = expectedGen,
+              targetCommodoreIds = listOf(commodoreId),
+              showRefreshing = false,
+            )
+          }
+          return response.body
+        }
+        401 -> {
+          applyImmediateBlock(expectedGen, binding, ObjectivesBlockReason.UNAUTHORIZED)
+          throw ObjectiveActionException(cause = FleetException(FleetErrorCode.UNAUTHORIZED))
+        }
+        403 -> {
+          applyImmediateBlock(expectedGen, binding, ObjectivesBlockReason.ACCESS_DENIED)
+          throw ObjectiveActionException(cause = FleetException(FleetErrorCode.ACCESS_DENIED))
+        }
+        429 -> throw ObjectiveActionException(cause = FleetException(FleetErrorCode.TOO_MANY_ATTEMPTS))
+        503 -> throw ObjectiveActionException(cause = FleetException(FleetErrorCode.SERVER_BUSY))
+        else -> {
+          val serverCode = ObjectivesResponseParser.parseServerErrorCode(response.body)
+          if (serverCode != null) {
+            throw ObjectiveActionException(serverCode = serverCode, httpStatus = response.status)
+          }
+          throw ObjectiveActionException(httpStatus = response.status)
+        }
+      }
+    } finally {
+      synchronized(lock) {
+        if (generation == expectedGen) {
+          _isMutating.value = false
+        }
+      }
+    }
   }
 
   companion object {

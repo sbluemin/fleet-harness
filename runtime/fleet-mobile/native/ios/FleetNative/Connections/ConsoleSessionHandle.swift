@@ -1,5 +1,15 @@
 import Foundation
 
+enum ConsoleReadRoute: String, Sendable {
+  case status = "/api/v1/status"
+  case quota = "/api/v1/quota/summary"
+  case refreshedQuota = "/api/v1/quota/summary?force=1"
+  case launchModels = "/api/v1/models/roster?target=launch"
+  case agentModels = "/api/v1/models/roster?target=agent"
+  case koreanNotes = "/api/v1/updates/release-notes?locale=ko"
+  case englishNotes = "/api/v1/updates/release-notes?locale=en"
+}
+
 enum ConsoleRoute: String, Sendable {
   case transcript = "/api/v1/commodore/transcript"
   case message = "/api/v1/commodore/message"
@@ -14,6 +24,45 @@ enum ConsoleRoute: String, Sendable {
   case commanderStop = "/api/v1/objectives/commander/stop"
   case approvalsList = "/api/v1/approvals/list"
   case approvalsAnswer = "/api/v1/approvals/answer"
+  case commodoreCreate = "/api/v1/commodore/create"
+  case taskForceCreate = "/api/v1/taskforce/create"
+  case commodoreMemory = "/api/v1/commodore/memory"
+  case commodoreRoutineToggle = "/api/v1/commodore/routine-toggle"
+  case commodoreRoutineRemove = "/api/v1/commodore/routine-remove"
+  case commodoreStop = "/api/v1/commodore/stop"
+  case commodoreRetry = "/api/v1/commodore/retry"
+  case commodoreRetryNewSession = "/api/v1/commodore/retry-new-session"
+  case commodoreSkipFailed = "/api/v1/commodore/skip-failed"
+  case commodoreClear = "/api/v1/commodore/clear"
+  case commodoreList = "/api/v1/commodore/list"
+  case commodoreAlias = "/api/v1/commodore/alias"
+  case commodoreDescription = "/api/v1/commodore/description"
+  case commodoreCoordinates = "/api/v1/commodore/coordinates"
+  case commodoreCommander = "/api/v1/commodore/commander"
+  case commodoreAutoMemory = "/api/v1/commodore/auto-memory"
+  case commodoreTheatersAdd = "/api/v1/commodore/theaters/add"
+  case commodoreTheatersRemove = "/api/v1/commodore/theaters/remove"
+  case theaterFolderListings = "/api/v1/theaters/folder-listings"
+  case theaterFolderGrants = "/api/v1/theaters/folder-grants"
+  case commodoreDeletePreview = "/api/v1/commodore/delete-preview"
+  case commodoreDelete = "/api/v1/commodore/delete"
+  case objectiveCreate = "/api/v1/objectives/records"
+  case objectivePatch = "/api/v1/objectives/objective/patch"
+  case objectivePlanRequest = "/api/v1/objectives/plan/request"
+  case commanderStart = "/api/v1/objectives/commander/start"
+  case commanderSteer = "/api/v1/objectives/commander/steer"
+  case objectiveComplete = "/api/v1/objectives/objective/complete"
+  case objectiveHandOff = "/api/v1/objectives/objective/hand-off"
+  case objectiveExtend = "/api/v1/objectives/objective/extend"
+  case objectiveArchive = "/api/v1/objectives/objective/archive"
+  case criterionApprove = "/api/v1/objectives/criterion/approve"
+  case criterionApproveAll = "/api/v1/objectives/criterion/approve-all"
+  case criterionReject = "/api/v1/objectives/criterion/reject"
+  case personHoldReturn = "/api/v1/objectives/person-hold/return"
+  case followupDiscard = "/api/v1/objectives/followup/discard"
+  case followupRetry = "/api/v1/objectives/followup/retry"
+  case quotaAntigravityRefresh = "/api/v1/quota/antigravity/refresh"
+  case updatesCheck = "/api/v1/updates/check"
   case commodoreState = "/api/v1/commodore/state"
   case commodoreAskAnswer = "/api/v1/commodore/ask/answer"
 }
@@ -140,6 +189,31 @@ final class ConsoleSessionHandle: Sendable {
     }
   }
 
+  func readConsoleStatus() async throws -> ConsoleJSONResponse {
+    try await consoleRead(.status)
+  }
+
+  func readQuotaSummary(force: Bool = false) async throws -> ConsoleJSONResponse {
+    try await consoleRead(force ? .refreshedQuota : .quota)
+  }
+
+  func readModelRoster(target: String = "launch") async throws -> ConsoleJSONResponse {
+    try await consoleRead(target == "agent" ? .agentModels : .launchModels)
+  }
+
+  func readReleaseNotes(locale: String) async throws -> ConsoleJSONResponse {
+    try await consoleRead(locale == "ko" ? .koreanNotes : .englishNotes)
+  }
+
+  private func consoleRead(_ route: ConsoleReadRoute) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.consoleRead(endpoint: endpoint, route: route, request: request)
+    }
+  }
+
   func agentRead(_ route: AgentReadRoute) async throws -> ConsoleJSONResponse {
     guard isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
@@ -149,7 +223,7 @@ final class ConsoleSessionHandle: Sendable {
     }
   }
 
-  private func perform(_ operation: (RequestLifetime) async throws -> ConsoleJSONResponse) async throws -> ConsoleJSONResponse {
+  private func perform<T>(_ operation: (RequestLifetime) async throws -> T) async throws -> T {
     let request = RequestLifetime()
     let unregister = onInvalidate { request.cancel() }
     defer { unregister() }
@@ -166,6 +240,35 @@ final class ConsoleSessionHandle: Sendable {
         onUnauthorized(failure == .sessionEnded)
       }
       throw error
+    }
+  }
+}
+
+extension ConsoleSessionHandle: AttachmentTransport {
+  func uploadAttachment(data: Data, mimeType: String) async throws -> String {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw AttachmentValidationError.transportUnavailable }
+    return try await perform { request in
+      try await pinned.uploadAttachment(endpoint: endpoint, data: data, mimeType: mimeType, request: request)
+    }
+  }
+
+  func discardAttachment(id: String) async throws {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw AttachmentValidationError.transportUnavailable }
+    try await perform { request in
+      try await pinned.discardAttachment(endpoint: endpoint, id: id, request: request)
+    }
+  }
+
+  func fetchAttachmentPreview(_ target: AttachmentPreviewTarget) async throws -> AttachmentPreviewData {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw AttachmentValidationError.transportUnavailable }
+    return try await perform { request in
+      try await pinned.fetchAttachmentPreview(endpoint: endpoint, target: target, request: request)
     }
   }
 }

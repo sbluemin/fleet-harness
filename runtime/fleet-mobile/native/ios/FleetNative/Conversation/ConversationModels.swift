@@ -19,6 +19,8 @@ enum ConversationEvent: Sendable {
 
 typealias ConversationTranscriptFetcher = @Sendable (_ before: Int?, _ limit: Int) async throws -> Data
 typealias ConversationMessageSender = @Sendable (_ text: String, _ clientSendId: UUID) async throws -> Data
+typealias ConversationRichMessageSender = @Sendable (_ text: String, _ attachmentIds: [String], _ clientSendId: UUID) async throws -> Data
+typealias ConversationTurnAction = @Sendable () async throws -> Data
 
 struct ConversationScopeKey: Hashable, Sendable {
   let consoleKey: String
@@ -58,13 +60,38 @@ struct ConversationLiveEvent: Decodable, Equatable, Sendable {
   }
 }
 
+struct ConversationWireFailedMessage: Decodable, Equatable, Sendable {
+  let seq: Int?
+  let code: String?
+}
+
 struct ConversationWireRunStatus: Decodable, Equatable, Sendable {
   let phase: String
+  let reason: String?
+  let nextWakeAt: Double?
+  let failedMessage: ConversationWireFailedMessage?
+
+  init(
+    phase: String,
+    reason: String? = nil,
+    nextWakeAt: Double? = nil,
+    failedMessage: ConversationWireFailedMessage? = nil
+  ) {
+    self.phase = phase
+    self.reason = reason
+    self.nextWakeAt = nextWakeAt
+    self.failedMessage = failedMessage
+  }
 }
 
 struct ConversationWireStateSnapshot: Decodable, Equatable, Sendable {
   let alias: String?
   let transcriptClearedThrough: Int?
+}
+
+struct ConversationActionStateResponse: Decodable, Sendable {
+  let state: ConversationWireStateSnapshot?
+  let run: ConversationWireRunStatus?
 }
 
 struct ConversationWireEvent: Decodable, Sendable {
@@ -101,6 +128,122 @@ struct ConversationMessageReference: Decodable, Equatable, Sendable {
 
 struct ConversationMessageAttachment: Decodable, Equatable, Sendable {
   let id: String
+  let preview: Bool?
+
+  init(id: String, preview: Bool? = nil) {
+    self.id = id
+    self.preview = preview
+  }
+}
+
+struct ConversationQuote: Equatable, Sendable, Identifiable {
+  let id: UUID
+  let kind: String
+  let excerpt: String
+  let sourceLabel: String
+  let sourceRef: String?
+  let note: String?
+
+  init(
+    id: UUID = UUID(),
+    kind: String = "comment",
+    excerpt: String,
+    sourceLabel: String,
+    sourceRef: String? = nil,
+    note: String? = nil
+  ) {
+    self.id = id
+    self.kind = kind
+    self.excerpt = excerpt
+    self.sourceLabel = sourceLabel
+    self.sourceRef = sourceRef
+    self.note = note
+  }
+}
+
+enum ConversationQuoteCodec {
+  static let linePrefix = "[Fleet quote] "
+  static let maxQuotes = 8
+  static let maxExcerpt = 600
+  static let maxLabel = 120
+  static let maxRef = 200
+  static let maxNote = 300
+
+  private struct WireQuote: Codable {
+    let kind: String?
+    let source: String?
+    let ref: String?
+    let excerpt: String?
+    let note: String?
+  }
+
+  static func clean(_ raw: String?, maxLength: Int) -> String? {
+    guard let raw else { return nil }
+    let stripped = raw.unicodeScalars.map { scalar -> String in
+      if scalar.value <= 0x1F || scalar.value == 0x7F || scalar.value == 0x2028 || scalar.value == 0x2029 {
+        return " "
+      }
+      if scalar.value == 0xFFFC { return "" }
+      return String(scalar)
+    }.joined()
+    let collapsed = stripped.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    guard !collapsed.isEmpty else { return nil }
+    if collapsed.count > maxLength {
+      return String(collapsed.prefix(maxLength - 1)) + "…"
+    }
+    return collapsed
+  }
+
+  static func compose(text: String, quotes: [ConversationQuote]) -> String {
+    guard !quotes.isEmpty else { return text }
+    let encoder = JSONEncoder()
+    let lines: [String] = quotes.prefix(maxQuotes).compactMap { quote in
+      guard let excerpt = clean(quote.excerpt, maxLength: maxExcerpt),
+            let source = clean(quote.sourceLabel, maxLength: maxLabel) else { return nil }
+      let kind = (quote.kind == "question") ? "question" : "comment"
+      let wire = WireQuote(
+        kind: kind,
+        source: source,
+        ref: clean(quote.sourceRef, maxLength: maxRef),
+        excerpt: excerpt,
+        note: clean(quote.note, maxLength: maxNote)
+      )
+      guard let data = try? encoder.encode(wire), let json = String(data: data, encoding: .utf8) else { return nil }
+      return linePrefix + json
+    }
+    guard !lines.isEmpty else { return text }
+    let joined = lines.joined(separator: "\n")
+    return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? joined : "\(text)\n\n\(joined)"
+  }
+
+  static func split(_ text: String) -> (text: String, quotes: [ConversationQuote]) {
+    guard text.contains(linePrefix) else { return (text, []) }
+    let decoder = JSONDecoder()
+    var kept: [String] = []
+    var quotes: [ConversationQuote] = []
+    for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+      let line = String(rawLine)
+      if line.hasPrefix(linePrefix),
+         let jsonData = String(line.dropFirst(linePrefix.count)).data(using: .utf8),
+         let wire = try? decoder.decode(WireQuote.self, from: jsonData),
+         let kind = wire.kind, (kind == "comment" || kind == "question"),
+         let excerpt = clean(wire.excerpt, maxLength: maxExcerpt),
+         let source = clean(wire.source, maxLength: maxLabel) {
+        quotes.append(ConversationQuote(
+          kind: kind,
+          excerpt: excerpt,
+          sourceLabel: source,
+          sourceRef: clean(wire.ref, maxLength: maxRef),
+          note: clean(wire.note, maxLength: maxNote)
+        ))
+      } else {
+        kept.append(line)
+      }
+    }
+    guard !quotes.isEmpty else { return (text, []) }
+    let body = kept.joined(separator: "\n").replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+    return (body, quotes)
+  }
 }
 
 enum ConversationReferenceKind: Equatable, Sendable {
@@ -227,6 +370,7 @@ struct ConversationTranscriptEntry: Decodable, Equatable, Sendable, Identifiable
   let seqs: [Int]?
   let messageSeq: Int?
   let unrelayed: [ConversationPeerRef]?
+  let messageId: String?
   let objective: ConversationMessageReference?
   let references: [ConversationMessageReference]?
   let attachments: [ConversationMessageAttachment]?
@@ -245,9 +389,12 @@ enum ConversationItem: Equatable, Sendable, Identifiable {
     seq: Int,
     at: Double,
     text: String,
+    quotes: [ConversationQuote] = [],
     references: [ConversationStructuredReference] = [],
     deliveryState: ConversationDeliveryState,
     deliveryNote: String?,
+    messageId: String? = nil,
+    attachments: [ConversationMessageAttachment] = [],
     attachmentCount: Int
   )
   case commodoreMessage(
@@ -262,7 +409,7 @@ enum ConversationItem: Equatable, Sendable, Identifiable {
 
   var id: String {
     switch self {
-    case .humanMessage(let id, _, _, _, _, _, _, _),
+    case .humanMessage(let id, _, _, _, _, _, _, _, _, _, _),
          .commodoreMessage(let id, _, _, _, _, _),
          .note(let id, _, _, _, _):
       return id
@@ -271,7 +418,7 @@ enum ConversationItem: Equatable, Sendable, Identifiable {
 
   var seq: Int {
     switch self {
-    case .humanMessage(_, let seq, _, _, _, _, _, _),
+    case .humanMessage(_, let seq, _, _, _, _, _, _, _, _, _),
          .commodoreMessage(_, let seq, _, _, _, _),
          .note(_, let seq, _, _, _):
       return seq
@@ -280,7 +427,7 @@ enum ConversationItem: Equatable, Sendable, Identifiable {
 
   var at: Double {
     switch self {
-    case .humanMessage(_, _, let at, _, _, _, _, _),
+    case .humanMessage(_, _, let at, _, _, _, _, _, _, _, _),
          .commodoreMessage(_, _, let at, _, _, _),
          .note(_, _, let at, _, _):
       return at
@@ -409,15 +556,20 @@ enum ConversationProjector {
           : (mentionUnrelayed[entry.seq].flatMap { $0.isEmpty ? nil : strings.messageUnrelayed(names: $0.map(\.alias).joined(separator: ", ")) })
           ?? (isBlocked ? strings.messageNotSent : nil)
 
+        let split = ConversationQuoteCodec.split(projected.text)
+        let entryAttachments = entry.attachments ?? []
         items.append(.humanMessage(
           id: "c\(entry.seq)",
           seq: entry.seq,
           at: entry.at,
-          text: projected.text,
+          text: split.text,
+          quotes: split.quotes,
           references: projected.references,
           deliveryState: state,
           deliveryNote: note,
-          attachmentCount: entry.attachments?.count ?? 0
+          messageId: entry.messageId,
+          attachments: entryAttachments,
+          attachmentCount: entryAttachments.count
         ))
 
       case "text":

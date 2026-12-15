@@ -204,7 +204,7 @@ private struct CommodoreSessionShell: View {
         avatar: { commodore in
           CommodoreAvatar(commodore: commodore, avatarBook: viewModel.avatarBook).equatable()
         },
-        conversationContent: { consoleId, commodoreId, _ in
+        conversationContent: { consoleId, commodoreId, _, request in
           if consoleId == viewModel.activeConsoleId, session.isValid,
              let owner = viewModel.commodores.first(where: { $0.id == commodoreId }) {
             let tone = MongleSpec.shared.map { spec in
@@ -217,7 +217,7 @@ private struct CommodoreSessionShell: View {
               onOpenObjective: { objectiveId in
                 openObjective(commodoreId, objectiveId)
               },
-              attentionStore: viewModel.attentionStore
+              attentionStore: viewModel.attentionStore, ownerRequest: request
             ).id(commodoreId)
           }
         }

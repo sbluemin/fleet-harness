@@ -167,4 +167,196 @@ struct SettingsStrings: Equatable, Sendable {
     "motion", "light", "reduce", "animation", "gpu", "avatar",
     "모션", "동작", "가벼운", "줄이기", "애니메이션", "아바타",
   ]
+
+  // MARK: - Usage / Quota
+
+  var usageTitle: String { isKorean ? "사용량" : "Usage" }
+  var usageSubtitle: String { isKorean ? "구독 한도 요약" : "Subscription usage summary" }
+  var usageLoading: String { isKorean ? "사용량을 불러오는 중…" : "Loading usage…" }
+  var usageRefresh: String { isKorean ? "새로고침" : "Refresh" }
+  var usageRefreshing: String { isKorean ? "새로고침 중…" : "Refreshing…" }
+  var usageLoadFailed: String { isKorean ? "사용량을 불러오지 못했어요." : "Couldn't load usage." }
+  var usageSessionWindow: String { isKorean ? "5시간 한도" : "5-hour limit" }
+  var usageWeeklyWindow: String { isKorean ? "주간 한도" : "Weekly limit" }
+  var usageDailyWindow: String { isKorean ? "일간 한도" : "Daily limit" }
+  var usageMonthlyWindow: String { isKorean ? "월간 한도" : "Monthly limit" }
+  var usageCycleWindow: String { isKorean ? "주기 한도" : "Cycle limit" }
+  var usageAntigravityRefresh: String { isKorean ? "Antigravity 새로고침" : "Refresh Antigravity" }
+  var usageAntigravityUnqueried: String { isKorean ? "아직 조회하지 않았어요." : "Not queried yet." }
+  var usageSignedOut: String { isKorean ? "로그인되어 있지 않아요." : "Not signed in." }
+  var usageExpired: String { isKorean ? "로그인이 만료되었어요." : "Sign-in expired." }
+  var usageNoSubscription: String { isKorean ? "구독 정보가 없어요." : "No active subscription." }
+  var usageStale: String { isKorean ? "이전 조회 결과예요." : "Showing cached data." }
+  var usageUnavailable: String { isKorean ? "사용량을 확인할 수 없어요." : "Usage unavailable." }
+  var usageUsingBadge: String { isKorean ? "사용 중" : "Active" }
+  var usageUnlimitedCredits: String { isKorean ? "크레딧 무제한" : "Unlimited credits" }
+  var usageOverageReached: String { isKorean ? "초과 한도 도달" : "Overage limit reached" }
+
+  func usageUsedPercent(_ percent: Int) -> String {
+    isKorean ? "\(percent)% 사용" : "\(percent)% used"
+  }
+
+  func usageResetIn(_ countdown: String) -> String {
+    isKorean ? "\(countdown) 후 초기화" : "Resets in \(countdown)"
+  }
+
+  func usageSpendLine(spent: String, budget: String?) -> String {
+    if let budget, !budget.isEmpty {
+      return isKorean ? "누적 지출 $\(spent) / 예산 $\(budget)" : "Spent $\(spent) / $\(budget) budget"
+    }
+    return isKorean ? "누적 지출 $\(spent)" : "Spent $\(spent)"
+  }
+
+  func usageCreditBalance(_ balance: String) -> String {
+    isKorean ? "크레딧 잔액 \(balance)" : "Credit balance \(balance)"
+  }
+
+  func usageCountdownText(remainingMs: Double) -> String {
+    let totalMinutes = max(0, Int(floor(remainingMs / 60_000.0)))
+    let days = totalMinutes / 1440
+    let hours = (totalMinutes % 1440) / 60
+    let minutes = totalMinutes % 60
+    if isKorean {
+      if days > 0 { return "\(days)일 \(hours)시간" }
+      if hours > 0 { return "\(hours)시간 \(minutes)분" }
+      return "\(minutes)분"
+    } else {
+      if days > 0 { return "\(days)d \(hours)h" }
+      if hours > 0 { return "\(hours)h \(minutes)m" }
+      return "\(minutes)m"
+    }
+  }
+
+  func providerDisplayName(_ id: String) -> String {
+    switch id.lowercased() {
+    case "claude": return "Claude"
+    case "codex": return "Codex"
+    case "antigravity": return "Antigravity"
+    case "gemini": return "Gemini API"
+    case "anthropic": return "Anthropic API"
+    default: return id
+    }
+  }
+
+  // MARK: - Models
+
+  var modelsTitle: String { isKorean ? "모델" : "Models" }
+  var modelsSubtitle: String { isKorean ? "사용 가능한 모델 로스터" : "Available model roster" }
+  var modelsLoading: String { isKorean ? "모델 목록을 불러오는 중…" : "Loading models…" }
+  var modelsEmpty: String {
+    isKorean ? "연결된 공급자 모델이 없어요." : "No provider models are available."
+  }
+  var modelsLoadFailed: String { isKorean ? "모델 목록을 불러오지 못했어요." : "Couldn't load models." }
+  var modelsCountFormat: String { isKorean ? "모델" : "models" }
+
+  func modelsCountLabel(_ count: Int) -> String {
+    isKorean ? "\(count)개" : "\(count)"
+  }
+
+  // MARK: - Console Connectivity & Status
+
+  var connectivityTitle: String { isKorean ? "연결" : "Connectivity" }
+  var consoleStatusLoading: String { isKorean ? "콘솔 상태를 불러오는 중…" : "Loading Console status…" }
+  var consoleStatusLoadFailed: String { isKorean ? "콘솔 상태를 불러오지 못했어요." : "Couldn't load Console status." }
+  var consoleNameLabel: String { isKorean ? "콘솔 이름" : "Console name" }
+  var consoleChannelLabel: String { isKorean ? "채널" : "Channel" }
+  var consoleWorkspacesLabel: String { isKorean ? "작업 공간" : "Workspaces" }
+  var consolePortModeLabel: String { isKorean ? "포트 모드" : "Port mode" }
+  var consoleEffectivePortLabel: String { isKorean ? "활성 포트" : "Effective port" }
+  var consolePortDynamic: String { isKorean ? "자동(동적)" : "Dynamic" }
+  var consolePortStatic: String { isKorean ? "고정" : "Static" }
+  var consolePortFallbackNote: String {
+    isKorean ? "요청한 포트가 사용 중이어서 대체 포트로 열렸어요." : "Requested port was busy, so a fallback port is in use."
+  }
+
+  // MARK: - What's New / Release Notes
+
+  var whatsNewTitle: String { isKorean ? "새로운 기능" : "What's new" }
+  var whatsNewLoading: String { isKorean ? "릴리스 노트를 불러오는 중…" : "Loading release notes…" }
+  var whatsNewEmpty: String { isKorean ? "표시할 릴리스 노트가 없어요." : "No release notes available." }
+  var whatsNewLoadFailed: String { isKorean ? "릴리스 노트를 불러오지 못했어요." : "Couldn't load release notes." }
+
+  func releaseNoteHeading(_ raw: String) -> String {
+    guard isKorean else { return raw }
+    switch raw {
+    case "Added": return "추가됨"
+    case "Changed": return "변경됨"
+    case "Fixed": return "수정됨"
+    case "Removed": return "제거됨"
+    case "Breaking Changes": return "주요 변경"
+    default: return raw
+    }
+  }
+
+  // MARK: - Help
+
+  var helpTitle: String { isKorean ? "도움말" : "Help" }
+  var helpTopics: [String] {
+    if isKorean {
+      return [
+        "홈에서 사령관 대화와 진행 중인 목표를 바로 확인할 수 있어요.",
+        "사령관에게 요청을 보내면 작업 계획을 세우고 실행을 이어가요.",
+        "승인이나 질문이 필요한 작업은 알림 배너에서 바로 응답할 수 있어요.",
+        "새 콘솔을 연결하려면 콘솔 관리에서 페어링 링크를 입력해 주세요.",
+      ]
+    }
+    return [
+      "Check your Commodore chats and active Objectives right from Home.",
+      "Send a request to a Commodore to plan and run work.",
+      "Respond to approvals and questions directly from the attention banner.",
+      "Open Console manager and paste a pairing link to connect another Console.",
+    ]
+  }
+  var helpNote: String {
+    isKorean
+      ? "더 자세한 설정은 데스크톱 Console에서 함께 관리할 수 있어요."
+      : "Additional Console preferences can also be managed from desktop Console."
+  }
+
+  // MARK: - Version & Updates
+
+  var versionTitle: String { isKorean ? "버전" : "Version" }
+  var appVersionLabel: String { isKorean ? "앱" : "App" }
+  var consoleVersionLabel: String { isKorean ? "Console 버전" : "Console version" }
+  var mobileAppVersionLabel: String { isKorean ? "모바일 앱 버전" : "Mobile app version" }
+  var checkNow: String { isKorean ? "지금 확인" : "Check now" }
+  var checkingUpdate: String { isKorean ? "확인 중…" : "Checking…" }
+  var upToDate: String { isKorean ? "최신 버전이에요." : "You're up to date." }
+  var updateCheckFailed: String { isKorean ? "업데이트를 확인하지 못했어요." : "Couldn't check for updates." }
+
+  func updateAvailableLabel(_ latest: String) -> String {
+    isKorean ? "v\(latest) 업데이트 가능" : "v\(latest) available"
+  }
+
+  // MARK: - Extra Search Keywords
+
+  static let usageKeywords: [String] = [
+    "usage", "quota", "limit", "claude", "codex", "antigravity", "gemini", "anthropic", "credit",
+    "사용량", "한도", "구독", "크레딧", "지출",
+  ]
+
+  static let modelsKeywords: [String] = [
+    "models", "model", "roster", "provider", "gateway", "claude", "codex", "gemini", "antigravity",
+    "모델", "로스터", "공급자", "게이트웨이",
+  ]
+
+  static let connectivityKeywords: [String] = [
+    "connectivity", "console", "port", "remote", "status", "server",
+    "연결", "콘솔", "포트", "원격", "상태", "서버",
+  ]
+
+  static let whatsNewKeywords: [String] = [
+    "whatsnew", "release", "notes", "changelog", "update",
+    "새 기능", "새로운 기능", "릴리스", "업데이트",
+  ]
+
+  static let helpKeywords: [String] = [
+    "help", "guide", "pairing", "support",
+    "도움말", "가이드", "페어링", "안내",
+  ]
+
+  static let versionKeywords: [String] = [
+    "version", "update", "about", "console", "app",
+    "버전", "업데이트", "정보", "콘솔", "앱",
+  ]
 }

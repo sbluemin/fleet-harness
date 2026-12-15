@@ -47,7 +47,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -56,6 +58,8 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -67,8 +71,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -79,9 +85,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,6 +109,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.commanderchat.ui.CommanderChatDestination
@@ -190,6 +200,7 @@ internal fun ObjectivesBrowserScreen(
   }
 
   val snapshot by controller.state.collectAsState()
+  val isMutating by controller.isMutating.collectAsState()
   val currentOnAuthBlocked by rememberUpdatedState(onAuthBlocked)
   LaunchedEffect(controller, snapshot) {
     val blocked = snapshot as? ObjectivesBoardUiState.Blocked ?: return@LaunchedEffect
@@ -300,6 +311,19 @@ internal fun ObjectivesBrowserScreen(
           selectedDetailObjectiveId = key.objectiveId
         },
         onArchiveRecord = onArchiveRecord,
+        canCreate = controller.canWrite(session),
+        isMutating = isMutating,
+        onCreateObjective = { commodoreId, theaterId, title, note, createdId ->
+          controller.createObjective(
+            session = session,
+            commodoreId = commodoreId,
+            theaterId = theaterId,
+            existingObjectiveId = createdId,
+            title = title,
+            note = note,
+          )
+          activeColumnName = ObjectiveBoardColumn.FRESH.name
+        },
       )
     } else {
       val detailScrollState = rememberSaveable(
@@ -344,6 +368,9 @@ internal fun ObjectivesBrowserScreen(
               controller.resolveDetail(selection) is ObjectiveDetailResolution.Found) showingChat = true
           }) else null,
           onArchiveStandalone = onArchiveStandalone,
+          session = session,
+          boardController = controller,
+          isMutating = isMutating,
         )
       }
     }
@@ -396,6 +423,9 @@ private fun AllObjectivesListScreen(
   onRetry: () -> Unit,
   onSelectObjective: (ObjectiveSelectionKey) -> Unit,
   onArchiveRecord: ((ObjectiveItem) -> Unit)? = null,
+  canCreate: Boolean = false,
+  isMutating: Boolean = false,
+  onCreateObjective: (suspend (commodoreId: String, theaterId: String, title: String, note: String, createdId: String?) -> Unit)? = null,
 ) {
   val isRefreshing = when (boardState) {
     is ObjectivesBoardUiState.Content -> boardState.isRefreshing
@@ -404,6 +434,8 @@ private fun AllObjectivesListScreen(
   }
   val canRefresh = boardState is ObjectivesBoardUiState.Content || boardState is ObjectivesBoardUiState.Empty
   val commodoresById = remember(commodores) { commodores.associateBy { it.id } }
+  val creatableCommodores = remember(commodores) { commodores.filter { it.theaters.isNotEmpty() } }
+  var showCreateDialog by remember { mutableStateOf(false) }
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -432,6 +464,17 @@ private fun AllObjectivesListScreen(
           )
         },
         actions = {
+          if (canCreate && onCreateObjective != null && creatableCommodores.isNotEmpty() && canRefresh) {
+            IconButton(
+              onClick = { showCreateDialog = true },
+              enabled = !isMutating,
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = strings.createObjectiveAction,
+              )
+            }
+          }
           if (canRefresh) {
             IconButton(
               onClick = onRefresh,
@@ -741,6 +784,18 @@ private fun AllObjectivesListScreen(
       }
     }
   }
+  if (showCreateDialog && onCreateObjective != null && creatableCommodores.isNotEmpty()) {
+    CreateObjectiveDialog(
+      commodores = creatableCommodores,
+      initialCommodoreId = selectedCommodoreFilterId,
+      strings = strings,
+      onDismiss = { showCreateDialog = false },
+      onSubmit = { commodoreId, theaterId, title, note, createdId ->
+        onCreateObjective(commodoreId, theaterId, title, note, createdId)
+        showCreateDialog = false
+      },
+    )
+  }
 }
 
 @Composable
@@ -1011,6 +1066,23 @@ private fun ObjectiveFlatRow(
 
 // ── Detail Screen ───────────────────────────────────────────────────────────
 
+private enum class DetailConfirmKind {
+  COMMENCE,
+  STOP,
+  HAND_OFF,
+  COMPLETE,
+  REOPEN,
+  ARCHIVE,
+  RETURN_HOLD,
+}
+
+private enum class DetailInputKind {
+  EDIT,
+  PLAN,
+  STEER,
+  EXTEND,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ObjectiveDetailScreen(
@@ -1028,13 +1100,42 @@ internal fun ObjectiveDetailScreen(
   onOpenChat: (() -> Unit)? = null,
   focusMissionId: String? = null,
   onArchiveStandalone: ((ObjectiveItem) -> Unit)? = null,
+  session: ConsoleSessionHandle? = null,
+  boardController: ObjectivesBoardController? = null,
+  isMutating: Boolean = false,
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
-  val canArchiveStandalone = foundObjective != null &&
-    onArchiveStandalone != null &&
+  val canMutate = foundObjective != null &&
+    session != null &&
+    boardController != null &&
+    boardController.canWrite(session) &&
+    !foundObjective.archived
+  val canArchive = foundObjective != null &&
     !foundObjective.archived &&
-    (foundObjective.isDone || !foundObjective.hasSession)
-  var archiveMenuOpen by remember(sessionKey, foundObjective?.id) { mutableStateOf(false) }
+    (foundObjective.isDone || !foundObjective.hasSession) &&
+    (onArchiveStandalone != null || canMutate)
+  var overflowMenuOpen by remember(sessionKey, foundObjective?.id) { mutableStateOf(false) }
+  var actionError by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
+  var actionNotice by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
+  var pendingConfirm by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailConfirmKind?>(null) }
+  var pendingReturnHoldTarget by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
+  var activeInputDialog by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailInputKind?>(null) }
+  val coroutineScope = rememberCoroutineScope()
+
+  fun runMutation(block: suspend () -> Unit) {
+    if (isMutating || session == null || boardController == null) return
+    actionError = null
+    actionNotice = null
+    coroutineScope.launch {
+      try {
+        block()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Throwable) {
+        actionError = strings.describeActionError(e)
+      }
+    }
+  }
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -1072,25 +1173,102 @@ internal fun ObjectiveDetailScreen(
                 contentDescription = strings.refreshAria,
               )
             }
-            if (canArchiveStandalone && foundObjective != null && onArchiveStandalone != null) {
+            if ((canMutate || canArchive) && foundObjective != null) {
               Box {
-                IconButton(onClick = { archiveMenuOpen = true }) {
+                IconButton(
+                  onClick = { overflowMenuOpen = true },
+                  enabled = !isMutating,
+                ) {
                   Icon(
                     imageVector = Icons.Outlined.MoreVert,
                     contentDescription = if (strings.isKorean) "작업 메뉴" else "Objective menu",
                   )
                 }
                 DropdownMenu(
-                  expanded = archiveMenuOpen,
-                  onDismissRequest = { archiveMenuOpen = false },
+                  expanded = overflowMenuOpen,
+                  onDismissRequest = { overflowMenuOpen = false },
                 ) {
-                  DropdownMenuItem(
-                    text = { Text(if (strings.isKorean) "보관" else "Archive") },
-                    onClick = {
-                      archiveMenuOpen = false
-                      onArchiveStandalone(foundObjective)
-                    },
-                  )
+                  if (canMutate) {
+                    if (!foundObjective.isDone) {
+                      DropdownMenuItem(
+                        text = { Text(strings.editObjectiveAction) },
+                        onClick = {
+                          overflowMenuOpen = false
+                          activeInputDialog = DetailInputKind.EDIT
+                        },
+                      )
+                      DropdownMenuItem(
+                        text = { Text(if (foundObjective.commanderStarted) strings.replanAction else strings.planAction) },
+                        onClick = {
+                          overflowMenuOpen = false
+                          activeInputDialog = DetailInputKind.PLAN
+                        },
+                      )
+                      if (foundObjective.commanderStarted) {
+                        DropdownMenuItem(
+                          text = { Text(strings.steerAction) },
+                          onClick = {
+                            overflowMenuOpen = false
+                            activeInputDialog = DetailInputKind.STEER
+                          },
+                        )
+                      }
+                      if (foundObjective.awaitingHandoff) {
+                        DropdownMenuItem(
+                          text = { Text(strings.handOffAction) },
+                          onClick = {
+                            overflowMenuOpen = false
+                            pendingConfirm = DetailConfirmKind.HAND_OFF
+                          },
+                        )
+                      }
+                      if (foundObjective.awaitingReview && foundObjective.criteriaProposals.isEmpty() && !foundObjective.hasPendingEdits) {
+                        DropdownMenuItem(
+                          text = { Text(strings.completeAction) },
+                          onClick = {
+                            overflowMenuOpen = false
+                            pendingConfirm = DetailConfirmKind.COMPLETE
+                          },
+                        )
+                      }
+                    }
+                    if (foundObjective.awaitingReview || foundObjective.isDone) {
+                      DropdownMenuItem(
+                        text = { Text(strings.extendAction) },
+                        onClick = {
+                          overflowMenuOpen = false
+                          activeInputDialog = DetailInputKind.EXTEND
+                        },
+                      )
+                    }
+                    if (foundObjective.isDone) {
+                      DropdownMenuItem(
+                        text = { Text(strings.reopenAction) },
+                        onClick = {
+                          overflowMenuOpen = false
+                          pendingConfirm = DetailConfirmKind.REOPEN
+                        },
+                      )
+                    }
+                    if (!foundObjective.isDone && foundObjective.commanderStarted) {
+                      DropdownMenuItem(
+                        text = { Text(strings.stopAction, color = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                          overflowMenuOpen = false
+                          pendingConfirm = DetailConfirmKind.STOP
+                        },
+                      )
+                    }
+                  }
+                  if (canArchive) {
+                    DropdownMenuItem(
+                      text = { Text(strings.archiveAction) },
+                      onClick = {
+                        overflowMenuOpen = false
+                        pendingConfirm = DetailConfirmKind.ARCHIVE
+                      },
+                    )
+                  }
                 }
               }
             }
@@ -1191,7 +1369,58 @@ internal fun ObjectiveDetailScreen(
                 commodoreName = commodoreName,
                 theaterName = theaterNames[objective.theaterId],
                 strings = strings,
+                showReadOnlyBadge = !canMutate,
               )
+            }
+
+            if (actionError != null) {
+              item(key = "action_error") {
+                ActionFeedbackBanner(
+                  message = actionError!!,
+                  isError = true,
+                  onDismiss = { actionError = null },
+                )
+              }
+            } else if (actionNotice != null) {
+              item(key = "action_notice") {
+                ActionFeedbackBanner(
+                  message = actionNotice!!,
+                  isError = false,
+                  onDismiss = { actionNotice = null },
+                )
+              }
+            }
+
+            if (canMutate && boardController != null) {
+              item(key = "action_bar") {
+                DetailActionBar(
+                  objective = objective,
+                  launchAvailable = boardController.isLaunchAvailable(objective.commodoreId),
+                  isMutating = isMutating,
+                  strings = strings,
+                  onCommence = { pendingConfirm = DetailConfirmKind.COMMENCE },
+                  onSteer = { activeInputDialog = DetailInputKind.STEER },
+                  onPlan = { activeInputDialog = DetailInputKind.PLAN },
+                  onHandOff = { pendingConfirm = DetailConfirmKind.HAND_OFF },
+                  onComplete = { pendingConfirm = DetailConfirmKind.COMPLETE },
+                  onStop = { pendingConfirm = DetailConfirmKind.STOP },
+                  onExtend = { activeInputDialog = DetailInputKind.EXTEND },
+                )
+              }
+
+              if (objective.livePersonHoldTargets.isNotEmpty()) {
+                item(key = "person_hold_banner") {
+                  DetailPersonHoldSection(
+                    targets = objective.livePersonHoldTargets,
+                    isMutating = isMutating,
+                    strings = strings,
+                    onReturn = { holdTarget ->
+                      pendingReturnHoldTarget = holdTarget
+                      pendingConfirm = DetailConfirmKind.RETURN_HOLD
+                    },
+                  )
+                }
+              }
             }
 
             if (objective.note.isNotBlank() || objective.criteriaTotalCount > 0) {
@@ -1221,6 +1450,23 @@ internal fun ObjectiveDetailScreen(
                 DetailProposalsSection(
                   objective = objective,
                   strings = strings,
+                  canMutate = canMutate && !objective.isDone,
+                  isMutating = isMutating,
+                  onApprove = { proposalId ->
+                    runMutation {
+                      boardController!!.approveCriterionProposal(session!!, objective.selectionKey, proposalId)
+                    }
+                  },
+                  onReject = { proposalId ->
+                    runMutation {
+                      boardController!!.rejectCriterionProposal(session!!, objective.selectionKey, proposalId)
+                    }
+                  },
+                  onApproveAll = {
+                    runMutation {
+                      boardController!!.approveAllCriterionProposals(session!!, objective.selectionKey)
+                    }
+                  },
                 )
               }
             }
@@ -1288,7 +1534,183 @@ internal fun ObjectiveDetailScreen(
       }
     }
   }
+
+  if (foundObjective != null && pendingConfirm != null) {
+    val isResume = foundObjective.commanderStarted && !foundObjective.planning
+    val (dialogTitle, dialogBody, confirmLabel, isDestructive) = when (pendingConfirm!!) {
+      DetailConfirmKind.COMMENCE -> Quad(
+        strings.commenceConfirmTitle(isResume),
+        strings.commenceConfirmMessage(foundObjective.members.size, isResume),
+        if (isResume) strings.resumeAction else strings.commenceAction,
+        false,
+      )
+      DetailConfirmKind.STOP -> Quad(
+        strings.stopConfirmTitle,
+        strings.stopConfirmMessage,
+        strings.stopAction,
+        true,
+      )
+      DetailConfirmKind.HAND_OFF -> Quad(
+        strings.handOffConfirmTitle,
+        strings.handOffConfirmMessage,
+        strings.handOffAction,
+        false,
+      )
+      DetailConfirmKind.COMPLETE -> Quad(
+        strings.completeConfirmTitle,
+        strings.completeConfirmMessage,
+        strings.completeAction,
+        false,
+      )
+      DetailConfirmKind.REOPEN -> Quad(
+        strings.reopenConfirmTitle,
+        strings.reopenConfirmMessage,
+        strings.reopenAction,
+        false,
+      )
+      DetailConfirmKind.ARCHIVE -> Quad(
+        strings.archiveConfirmTitle,
+        strings.archiveConfirmMessage,
+        strings.archiveAction,
+        true,
+      )
+      DetailConfirmKind.RETURN_HOLD -> Quad(
+        strings.returnHoldConfirmTitle,
+        strings.returnHoldConfirmMessage,
+        strings.returnToCommodoreAction,
+        false,
+      )
+    }
+    AlertDialog(
+      onDismissRequest = { pendingConfirm = null },
+      title = { Text(dialogTitle) },
+      text = { Text(dialogBody) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            val kind = pendingConfirm
+            pendingConfirm = null
+            when (kind) {
+              DetailConfirmKind.COMMENCE -> runMutation {
+                val failed = boardController!!.commenceObjective(session!!, foundObjective.selectionKey)
+                if (failed.isNotEmpty()) {
+                  actionNotice = strings.startFailedMembersNotice(failed)
+                }
+              }
+              DetailConfirmKind.STOP -> runMutation {
+                boardController!!.stopObjective(session!!, foundObjective.selectionKey)
+              }
+              DetailConfirmKind.HAND_OFF -> runMutation {
+                boardController!!.handOffObjective(session!!, foundObjective.selectionKey)
+              }
+              DetailConfirmKind.COMPLETE -> runMutation {
+                boardController!!.completeObjective(session!!, foundObjective.selectionKey)
+              }
+              DetailConfirmKind.REOPEN -> runMutation {
+                boardController!!.completeObjective(session!!, foundObjective.selectionKey, undone = true)
+              }
+              DetailConfirmKind.ARCHIVE -> {
+                if (onArchiveStandalone != null) {
+                  onArchiveStandalone(foundObjective)
+                } else {
+                  runMutation {
+                    boardController!!.archiveObjective(session!!, foundObjective.selectionKey)
+                    onBack()
+                  }
+                }
+              }
+              DetailConfirmKind.RETURN_HOLD -> {
+                val holdTarget = pendingReturnHoldTarget
+                pendingReturnHoldTarget = null
+                if (holdTarget != null) {
+                  runMutation {
+                    boardController!!.returnPersonHold(session!!, foundObjective.selectionKey, holdTarget)
+                  }
+                }
+              }
+              null -> Unit
+            }
+          },
+        ) {
+          Text(
+            text = confirmLabel,
+            color = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+          )
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingConfirm = null }) {
+          Text(strings.cancelButton)
+        }
+      },
+    )
+  }
+
+  if (foundObjective != null && activeInputDialog != null && session != null && boardController != null) {
+    when (activeInputDialog!!) {
+      DetailInputKind.EDIT -> ObjectiveEditDialog(
+        initialTitle = foundObjective.title,
+        initialNote = foundObjective.note,
+        initialToday = foundObjective.today,
+        strings = strings,
+        onDismiss = { activeInputDialog = null },
+        onSave = { title, note, today ->
+          boardController.patchObjective(session, foundObjective.selectionKey, title = title, note = note, today = today)
+          activeInputDialog = null
+          actionError = null
+          actionNotice = strings.actionCompletedNotice
+        },
+      )
+      DetailInputKind.PLAN -> ObjectiveContextDialog(
+        title = strings.planDialogTitle,
+        actionLabel = if (foundObjective.commanderStarted) strings.replanAction else strings.planAction,
+        placeholder = strings.planContextPlaceholder,
+        initialText = foundObjective.planRequest.orEmpty(),
+        required = false,
+        strings = strings,
+        onDismiss = { activeInputDialog = null },
+        onSubmit = { context ->
+          boardController.requestPlan(session, foundObjective.selectionKey, context = context)
+          activeInputDialog = null
+          actionError = null
+          actionNotice = strings.actionCompletedNotice
+        },
+      )
+      DetailInputKind.STEER -> ObjectiveContextDialog(
+        title = strings.steerDialogTitle,
+        actionLabel = strings.steerAction,
+        placeholder = strings.steerContextPlaceholder,
+        initialText = "",
+        required = false,
+        strings = strings,
+        onDismiss = { activeInputDialog = null },
+        onSubmit = { context ->
+          boardController.steerObjective(session, foundObjective.selectionKey, context = context)
+          activeInputDialog = null
+          actionError = null
+          actionNotice = strings.actionCompletedNotice
+        },
+      )
+      DetailInputKind.EXTEND -> ObjectiveContextDialog(
+        title = strings.extendDialogTitle,
+        actionLabel = strings.extendAction,
+        placeholder = strings.extendContextPlaceholder,
+        initialText = "",
+        required = true,
+        strings = strings,
+        onDismiss = { activeInputDialog = null },
+        onSubmit = { context ->
+          boardController.extendObjective(session, foundObjective.selectionKey, context = context)
+          activeInputDialog = null
+          actionError = null
+          actionNotice = strings.actionCompletedNotice
+        },
+      )
+    }
+  }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun DetailHeroHeader(
@@ -1296,6 +1718,7 @@ private fun DetailHeroHeader(
   commodoreName: String,
   theaterName: String?,
   strings: ObjectivesStrings,
+  showReadOnlyBadge: Boolean = true,
 ) {
   val affiliation = listOfNotNull(
     commodoreName.takeIf(String::isNotBlank),
@@ -1309,7 +1732,7 @@ private fun DetailHeroHeader(
     if (objective.hasLivePersonHold) add(strings.personTurnBadge)
     if (objective.today) add(strings.todayBadge)
     if (objective.dueDate != null) add(strings.dueDateLabel(objective.dueDate))
-    add(strings.readOnlyBadge)
+    if (showReadOnlyBadge) add(strings.readOnlyBadge)
   }
 
   val progressParts = buildList {
@@ -1514,6 +1937,11 @@ private fun DetailCriteriaSection(
 private fun DetailProposalsSection(
   objective: ObjectiveItem,
   strings: ObjectivesStrings,
+  canMutate: Boolean = false,
+  isMutating: Boolean = false,
+  onApprove: ((String) -> Unit)? = null,
+  onReject: ((String) -> Unit)? = null,
+  onApproveAll: (() -> Unit)? = null,
 ) {
   Column(
     modifier = Modifier.fillMaxWidth(),
@@ -1543,11 +1971,24 @@ private fun DetailProposalsSection(
           style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        val bodyText = proposal.text ?: targetText
+        if (proposal.kind == "revise" && !targetText.isNullOrBlank()) {
+          Text(
+            text = targetText,
+            style = MaterialTheme.typography.bodySmall,
+            textDecoration = TextDecoration.LineThrough,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        val bodyText = if (proposal.kind == "retire" || proposal.kind == "recheck") {
+          targetText ?: proposal.text
+        } else {
+          proposal.text ?: targetText
+        }
         if (!bodyText.isNullOrBlank()) {
           Text(
             text = bodyText,
             style = MaterialTheme.typography.bodyMedium,
+            textDecoration = if (proposal.kind == "retire") TextDecoration.LineThrough else null,
             color = MaterialTheme.colorScheme.onBackground,
           )
         }
@@ -1558,6 +1999,36 @@ private fun DetailProposalsSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
+        if (canMutate && onApprove != null && onReject != null) {
+          Row(
+            modifier = Modifier.padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedButton(
+              onClick = { onReject(proposal.id) },
+              enabled = !isMutating,
+            ) {
+              Text(strings.rejectProposal)
+            }
+            Button(
+              onClick = { onApprove(proposal.id) },
+              enabled = !isMutating,
+            ) {
+              Text(strings.approveProposal)
+            }
+          }
+        }
+      }
+    }
+    if (canMutate && onApproveAll != null && objective.criteriaProposals.size > 1) {
+      Button(
+        onClick = onApproveAll,
+        enabled = !isMutating,
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = 6.dp),
+      ) {
+        Text(strings.approveAllProposals)
       }
     }
   }
@@ -2027,4 +2498,522 @@ private fun blockedCopy(
     strings.blockedAccessTitle to strings.blockedAccessBody
   ObjectivesBlockReason.COMMODORE_DELETED ->
     strings.blockedCommodoreDeletedTitle to strings.blockedCommodoreDeletedBody
+}
+
+// ── Objective Action Bar, Banners & Dialogs ────────────────────────────────
+
+@Composable
+private fun ActionFeedbackBanner(
+  message: String,
+  isError: Boolean,
+  onDismiss: () -> Unit,
+) {
+  Surface(
+    color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+    shape = RoundedCornerShape(10.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = message,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.weight(1f),
+      )
+      IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+        Icon(
+          imageVector = Icons.Outlined.Close,
+          contentDescription = null,
+          tint = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun DetailActionBar(
+  objective: ObjectiveItem,
+  launchAvailable: Boolean,
+  isMutating: Boolean,
+  strings: ObjectivesStrings,
+  onCommence: () -> Unit,
+  onSteer: () -> Unit,
+  onPlan: () -> Unit,
+  onHandOff: () -> Unit,
+  onComplete: () -> Unit,
+  onStop: () -> Unit,
+  onExtend: () -> Unit,
+) {
+  val hasProposals = objective.criteriaProposals.isNotEmpty()
+  val isResume = objective.commanderStarted && !objective.planning
+  val commenceBlockedReason = when {
+    hasProposals -> strings.criteriaPendingReason
+    !launchAvailable -> strings.launchUnavailableReason
+    else -> null
+  }
+  val completeBlockedReason = when {
+    hasProposals -> strings.criteriaPendingReason
+    objective.hasPendingEdits -> strings.steerRequiredReason
+    else -> null
+  }
+
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (!objective.isDone) {
+        if (!objective.awaitingReview) {
+          Button(
+            onClick = onCommence,
+            enabled = !isMutating && commenceBlockedReason == null,
+          ) {
+            Text(if (isResume) strings.resumeAction else strings.commenceAction)
+          }
+        }
+        if (objective.hasPendingEdits) {
+          Button(
+            onClick = onSteer,
+            enabled = !isMutating && !hasProposals && launchAvailable,
+          ) {
+            Text(strings.steerAction)
+          }
+        }
+        OutlinedButton(
+          onClick = onPlan,
+          enabled = !isMutating && launchAvailable,
+        ) {
+          Text(if (objective.commanderStarted) strings.replanAction else strings.planAction)
+        }
+        if (objective.awaitingHandoff) {
+          OutlinedButton(
+            onClick = onHandOff,
+            enabled = !isMutating,
+          ) {
+            Text(strings.handOffAction)
+          }
+        }
+        if (objective.awaitingReview) {
+          Button(
+            onClick = onComplete,
+            enabled = !isMutating && completeBlockedReason == null,
+          ) {
+            Text(strings.completeAction)
+          }
+        }
+        if (objective.commanderStarted) {
+          OutlinedButton(
+            onClick = onStop,
+            enabled = !isMutating,
+          ) {
+            Text(strings.stopAction, color = MaterialTheme.colorScheme.error)
+          }
+        }
+      }
+      if (objective.awaitingReview || objective.isDone) {
+        OutlinedButton(
+          onClick = onExtend,
+          enabled = !isMutating && launchAvailable,
+        ) {
+          Text(strings.extendAction)
+        }
+      }
+    }
+
+    if (!objective.isDone) {
+      val reason = if (objective.awaitingReview) completeBlockedReason else commenceBlockedReason
+      if (reason != null) {
+        Text(
+          text = reason,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun DetailPersonHoldSection(
+  targets: List<String>,
+  isMutating: Boolean,
+  strings: ObjectivesStrings,
+  onReturn: (String) -> Unit,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+    shape = RoundedCornerShape(10.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = strings.personHoldBannerTitle,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      targets.forEach { target ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = strings.personHoldTargetLabel(target),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          OutlinedButton(
+            onClick = { onReturn(target) },
+            enabled = !isMutating,
+          ) {
+            Text(strings.returnToCommodoreAction)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CreateObjectiveDialog(
+  commodores: List<CommodoreItem>,
+  initialCommodoreId: String?,
+  strings: ObjectivesStrings,
+  onDismiss: () -> Unit,
+  onSubmit: suspend (commodoreId: String, theaterId: String, title: String, note: String, createdId: String?) -> Unit,
+) {
+  val initialCommodore = remember(commodores, initialCommodoreId) {
+    commodores.firstOrNull { it.id == initialCommodoreId } ?: commodores.first()
+  }
+  var selectedCommodoreId by remember { mutableStateOf(initialCommodore.id) }
+  val selectedCommodore = commodores.firstOrNull { it.id == selectedCommodoreId } ?: commodores.first()
+  val theaters = selectedCommodore.theaters
+  var selectedTheaterId by remember(selectedCommodore.id) {
+    mutableStateOf(theaters.firstOrNull()?.id ?: "")
+  }
+  var title by remember { mutableStateOf("") }
+  var note by remember { mutableStateOf("") }
+  var submitting by remember { mutableStateOf(false) }
+  var errorText by remember { mutableStateOf<String?>(null) }
+  var createdId by remember { mutableStateOf<String?>(null) }
+  var commodoreMenuOpen by remember { mutableStateOf(false) }
+  var theaterMenuOpen by remember { mutableStateOf(false) }
+  val scope = rememberCoroutineScope()
+
+  val canSubmit = !submitting &&
+    title.trim().isNotEmpty() &&
+    selectedCommodoreId.isNotBlank() &&
+    selectedTheaterId.isNotBlank()
+
+  AlertDialog(
+    onDismissRequest = { if (!submitting) onDismiss() },
+    title = { Text(strings.createObjectiveTitle) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (commodores.size > 1) {
+          Box {
+            OutlinedButton(
+              onClick = { commodoreMenuOpen = true },
+              enabled = !submitting && createdId == null,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text("${strings.commodoreFieldLabel}: ${selectedCommodore.name}")
+            }
+            DropdownMenu(
+              expanded = commodoreMenuOpen,
+              onDismissRequest = { commodoreMenuOpen = false },
+            ) {
+              commodores.forEach { owner ->
+                DropdownMenuItem(
+                  text = { Text(owner.name) },
+                  onClick = {
+                    selectedCommodoreId = owner.id
+                    selectedTheaterId = owner.theaters.firstOrNull()?.id ?: ""
+                    commodoreMenuOpen = false
+                    errorText = null
+                  },
+                )
+              }
+            }
+          }
+        }
+        if (theaters.size > 1) {
+          val selectedTheater = theaters.firstOrNull { it.id == selectedTheaterId } ?: theaters.first()
+          Box {
+            OutlinedButton(
+              onClick = { theaterMenuOpen = true },
+              enabled = !submitting && createdId == null,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text("${strings.theaterFieldLabel}: ${selectedTheater.label.ifBlank { selectedTheater.id }}")
+            }
+            DropdownMenu(
+              expanded = theaterMenuOpen,
+              onDismissRequest = { theaterMenuOpen = false },
+            ) {
+              theaters.forEach { theater ->
+                DropdownMenuItem(
+                  text = { Text(theater.label.ifBlank { theater.id }) },
+                  onClick = {
+                    selectedTheaterId = theater.id
+                    theaterMenuOpen = false
+                    errorText = null
+                  },
+                )
+              }
+            }
+          }
+        } else if (theaters.isEmpty()) {
+          Text(
+            text = strings.noTheaterAvailable,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        OutlinedTextField(
+          value = title,
+          onValueChange = {
+            title = it
+            errorText = null
+          },
+          label = { Text(strings.titleFieldLabel) },
+          placeholder = { Text(strings.titlePlaceholder) },
+          singleLine = true,
+          enabled = !submitting,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+          value = note,
+          onValueChange = { note = it },
+          label = { Text(strings.briefFieldLabel) },
+          placeholder = { Text(strings.briefPlaceholder) },
+          minLines = 3,
+          maxLines = 5,
+          enabled = !submitting,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        if (errorText != null) {
+          Text(
+            text = errorText!!,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        enabled = canSubmit,
+        onClick = {
+          submitting = true
+          errorText = null
+          scope.launch {
+            try {
+              onSubmit(selectedCommodoreId, selectedTheaterId, title, note, createdId)
+            } catch (error: PartialObjectiveCreate) {
+              createdId = error.id
+              errorText = strings.partialCreate + " " + strings.describeActionError(error.cause)
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Throwable) {
+              errorText = strings.describeActionError(e)
+            } finally {
+              submitting = false
+            }
+          }
+        },
+      ) {
+        Text(if (submitting) strings.workingStatus else if (createdId == null) strings.createButton else strings.saveButton)
+      }
+    },
+    dismissButton = {
+      TextButton(enabled = !submitting, onClick = onDismiss) {
+        Text(strings.cancelButton)
+      }
+    },
+  )
+}
+
+@Composable
+private fun ObjectiveEditDialog(
+  initialTitle: String,
+  initialNote: String,
+  initialToday: Boolean,
+  strings: ObjectivesStrings,
+  onDismiss: () -> Unit,
+  onSave: suspend (title: String, note: String, today: Boolean) -> Unit,
+) {
+  var title by remember { mutableStateOf(initialTitle) }
+  var note by remember { mutableStateOf(initialNote) }
+  var today by remember { mutableStateOf(initialToday) }
+  var submitting by remember { mutableStateOf(false) }
+  var errorText by remember { mutableStateOf<String?>(null) }
+  val scope = rememberCoroutineScope()
+  val canSave = !submitting && title.trim().isNotEmpty()
+
+  AlertDialog(
+    onDismissRequest = { if (!submitting) onDismiss() },
+    title = { Text(strings.editObjectiveTitle) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+          value = title,
+          onValueChange = {
+            title = it
+            errorText = null
+          },
+          label = { Text(strings.titleFieldLabel) },
+          singleLine = true,
+          enabled = !submitting,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+          value = note,
+          onValueChange = { note = it },
+          label = { Text(strings.briefFieldLabel) },
+          minLines = 3,
+          maxLines = 6,
+          enabled = !submitting,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(strings.todayToggleLabel, style = MaterialTheme.typography.bodyMedium)
+          Switch(
+            checked = today,
+            onCheckedChange = { today = it },
+            enabled = !submitting,
+          )
+        }
+        if (errorText != null) {
+          Text(
+            text = errorText!!,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        enabled = canSave,
+        onClick = {
+          submitting = true
+          errorText = null
+          scope.launch {
+            try {
+              onSave(title, note, today)
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Throwable) {
+              errorText = strings.describeActionError(e)
+            } finally {
+              submitting = false
+            }
+          }
+        },
+      ) {
+        Text(if (submitting) strings.workingStatus else strings.saveButton)
+      }
+    },
+    dismissButton = {
+      TextButton(enabled = !submitting, onClick = onDismiss) {
+        Text(strings.cancelButton)
+      }
+    },
+  )
+}
+
+@Composable
+private fun ObjectiveContextDialog(
+  title: String,
+  actionLabel: String,
+  placeholder: String,
+  initialText: String,
+  required: Boolean,
+  strings: ObjectivesStrings,
+  onDismiss: () -> Unit,
+  onSubmit: suspend (context: String) -> Unit,
+) {
+  var text by remember { mutableStateOf(initialText) }
+  var submitting by remember { mutableStateOf(false) }
+  var errorText by remember { mutableStateOf<String?>(null) }
+  val scope = rememberCoroutineScope()
+  val canSubmit = !submitting && (!required || text.trim().isNotEmpty())
+
+  AlertDialog(
+    onDismissRequest = { if (!submitting) onDismiss() },
+    title = { Text(title) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+          value = text,
+          onValueChange = {
+            text = it
+            errorText = null
+          },
+          placeholder = { Text(placeholder) },
+          minLines = 3,
+          maxLines = 6,
+          enabled = !submitting,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        if (errorText != null) {
+          Text(
+            text = errorText!!,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        enabled = canSubmit,
+        onClick = {
+          submitting = true
+          errorText = null
+          scope.launch {
+            try {
+              onSubmit(text)
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Throwable) {
+              errorText = strings.describeActionError(e)
+            } finally {
+              submitting = false
+            }
+          }
+        },
+      ) {
+        Text(if (submitting) strings.workingStatus else actionLabel)
+      }
+    },
+    dismissButton = {
+      TextButton(enabled = !submitting, onClick = onDismiss) {
+        Text(strings.cancelButton)
+      }
+    },
+  )
 }

@@ -30,6 +30,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
   var onSelectTaskForce: ((_ id: String, _ generation: UUID) -> Void)? = nil
   var onRetryTaskForces: (() -> Void)? = nil
   var onDismissTaskForceUnavailable: (() -> Void)? = nil
+  var onOpenCreate: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -133,30 +134,55 @@ struct MobileHomeFeedView<Avatar: View>: View {
 
       if canBrowseObjectives, let onOpenObjectives {
         let objStrings = ObjectiveStrings.current
-        Button(action: onOpenObjectives) {
-          HStack(spacing: 5) {
-            Image(systemName: "square.stack")
-              .font(.system(size: 13, weight: .semibold))
-              .accessibilityHidden(true)
-            Text(objStrings.isKorean ? "플로우" : "Flow")
-              .fleetFont(.caption1, weight: .semibold)
-              .lineLimit(1)
+        HStack(spacing: 8) {
+          Button(action: onOpenObjectives) {
+            HStack(spacing: 5) {
+              Image(systemName: "square.stack")
+                .font(.system(size: 13, weight: .semibold))
+                .accessibilityHidden(true)
+              Text(objStrings.isKorean ? "플로우" : "Flow")
+                .fleetFont(.caption1, weight: .semibold)
+                .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .background(MobileHomePalette.elevatedSurface, in: Capsule())
+            .overlay(
+              Capsule()
+                .strokeBorder(MobileHomePalette.strongHairline, lineWidth: 1)
+            )
+            .shadow(color: MobileHomePalette.floatingShadow, radius: 10, x: 0, y: 2)
           }
-          .foregroundStyle(.primary)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 8)
-          .frame(minHeight: 44)
-          .background(MobileHomePalette.elevatedSurface, in: Capsule())
-          .overlay(
-            Capsule()
-              .strokeBorder(MobileHomePalette.strongHairline, lineWidth: 1)
-          )
-          .shadow(color: MobileHomePalette.floatingShadow, radius: 10, x: 0, y: 2)
+          .buttonStyle(MobileHomePressScaleStyle())
+          .accessibilityLabel(objStrings.isKorean ? "전체 목표" : "All objectives")
+          .accessibilityIdentifier("mobileHomeFlowButton")
+          .accessibilityFocused(accessibilityFocus, equals: .flowButton)
+
+          if let onOpenCreate {
+            MobileHomeFloatingCircleButton(
+              accessibilityLabel: objStrings.isKorean ? "새로 만들기" : "New",
+              accessibilityIdentifier: "mobileHomeCreateButton",
+              action: onOpenCreate
+            ) {
+              Image(systemName: "plus")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+            }
+          }
         }
-        .buttonStyle(MobileHomePressScaleStyle())
-        .accessibilityLabel(objStrings.isKorean ? "전체 목표" : "All objectives")
-        .accessibilityIdentifier("mobileHomeFlowButton")
-        .accessibilityFocused(accessibilityFocus, equals: .flowButton)
+      } else if let onOpenCreate {
+        let isKorean = ArchiveSearchStrings.current.isKorean
+        MobileHomeFloatingCircleButton(
+          accessibilityLabel: isKorean ? "새로 만들기" : "New",
+          accessibilityIdentifier: "mobileHomeCreateButton",
+          action: onOpenCreate
+        ) {
+          Image(systemName: "plus")
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.primary)
+        }
       } else {
         // Balances the floating header without exposing non-existent actions.
         Color.clear
@@ -574,6 +600,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
   var onSelectTaskForce: ((_ id: String, _ generation: UUID) -> Void)? = nil
   var onRetryTaskForces: (() -> Void)? = nil
   var onDismissTaskForceUnavailable: (() -> Void)? = nil
+  var onOpenCreate: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   var body: some View {
@@ -581,6 +608,19 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
       HStack(spacing: 8) {
         MobileHomeConsolePill(console: console, compact: true, action: openConsoleManager)
           .frame(maxWidth: .infinity, alignment: .leading)
+
+        if let onOpenCreate {
+          let isKorean = ArchiveSearchStrings.current.isKorean
+          MobileHomeFloatingCircleButton(
+            accessibilityLabel: isKorean ? "새로 만들기" : "New",
+            accessibilityIdentifier: "mobileHomeSplitCreateButton",
+            action: onOpenCreate
+          ) {
+            Image(systemName: "plus")
+              .font(.system(size: 16, weight: .semibold))
+              .foregroundStyle(.primary)
+          }
+        }
 
         MobileHomeFloatingCircleButton(
           accessibilityLabel: "사령관 검색",
@@ -1105,6 +1145,9 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
 // MARK: - Conversation Shell (Home Owns Header, Back & Tabs; Body Is Injected)
 
 struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>: View {
+  @State private var ownerRequest: OwnerConversationRequest?
+  let profileSession: ConsoleSessionHandle?
+  let isKorean: Bool
   let consoleId: String
   let commodore: CommodoreSummary
   let isSplit: Bool
@@ -1113,13 +1156,13 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
   let openDrawer: () -> Void
   let onBack: () -> Void
   let avatar: (CommodoreSummary) -> Avatar
-  let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
+  let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void, _ request: Binding<OwnerConversationRequest?>) -> ConversationContent
 
   var body: some View {
     VStack(spacing: 0) {
       conversationHeader
       if showBody {
-        conversationContent(consoleId, commodore.commodoreId, onBack)
+        conversationContent(consoleId, commodore.commodoreId, onBack, $ownerRequest)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         Spacer(minLength: 0)
@@ -1130,20 +1173,7 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
 
   private var conversationHeader: some View {
     let status = commodore.statusDisplay
-    return HStack(alignment: .top, spacing: 10) {
-      MobileHomeFloatingCircleButton(
-        accessibilityLabel: isSplit ? "홈 개요로 돌아가기" : "홈으로 돌아가기",
-        accessibilityIdentifier: isSplit ? "mobileHomeConversationOverviewButton" : "mobileHomeConversationBackButton",
-        action: onBack
-      ) {
-        Image(systemName: "chevron.left")
-          .font(.system(size: 16, weight: .semibold))
-          .foregroundStyle(.primary)
-      }
-
-      Spacer(minLength: 8)
-
-      VStack(spacing: 4) {
+    let title = VStack(spacing: 4) {
         avatar(commodore)
           .frame(width: 44, height: 44)
           .accessibilityHidden(true)
@@ -1159,6 +1189,7 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
             .fleetFont(.subheadline, weight: .semibold)
             .foregroundStyle(.primary)
             .lineLimit(1)
+          if profileSession != nil { Image(systemName: "chevron.down").font(.caption2) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
@@ -1174,6 +1205,27 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
       .accessibilityIdentifier("mobileHomeConversationHeaderTitle")
       .accessibilityFocused(accessibilityFocus, equals: .conversationHeader)
       .accessibilityAction(.escape, onBack)
+    return HStack(alignment: .top, spacing: 10) {
+      MobileHomeFloatingCircleButton(
+        accessibilityLabel: isSplit ? "홈 개요로 돌아가기" : "홈으로 돌아가기",
+        accessibilityIdentifier: isSplit ? "mobileHomeConversationOverviewButton" : "mobileHomeConversationBackButton",
+        action: onBack
+      ) {
+        Image(systemName: "chevron.left")
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(.primary)
+      }
+
+      Spacer(minLength: 8)
+
+      if let profileSession, showBody {
+        CommodoreToolsMenu(session: profileSession, commodoreId: commodore.commodoreId, isKorean: isKorean, request: $ownerRequest) {
+          title
+        }
+        .id(commodore.commodoreId)
+      } else {
+        title
+      }
 
       Spacer(minLength: 8)
 

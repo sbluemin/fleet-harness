@@ -1,6 +1,11 @@
 package com.dotobokuri.fleet.nativeapp.connections
 
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveRecordsRequest
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentEndpoint
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewData
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
 import com.dotobokuri.fleet.nativeapp.commanderchat.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
 import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
@@ -19,6 +24,16 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
+internal enum class ConsoleReadRoute(val path: String) {
+  STATUS("/api/v1/status"),
+  QUOTA("/api/v1/quota/summary"),
+  REFRESHED_QUOTA("/api/v1/quota/summary?force=1"),
+  LAUNCH_MODELS("/api/v1/models/roster?target=launch"),
+  AGENT_MODELS("/api/v1/models/roster?target=agent"),
+  KOREAN_NOTES("/api/v1/updates/release-notes?locale=ko"),
+  ENGLISH_NOTES("/api/v1/updates/release-notes?locale=en"),
+}
+
 enum class ConsoleRoute(internal val path: String) {
   TRANSCRIPT("/api/v1/commodore/transcript"),
   MESSAGE("/api/v1/commodore/message"),
@@ -33,6 +48,45 @@ enum class ConsoleRoute(internal val path: String) {
   COMMANDER_STOP("/api/v1/objectives/commander/stop"),
   APPROVALS_LIST("/api/v1/approvals/list"),
   APPROVALS_ANSWER("/api/v1/approvals/answer"),
+  COMMODORE_CREATE("/api/v1/commodore/create"),
+  TASK_FORCE_CREATE("/api/v1/taskforce/create"),
+  COMMODORE_MEMORY("/api/v1/commodore/memory"),
+  COMMODORE_ROUTINE_TOGGLE("/api/v1/commodore/routine-toggle"),
+  COMMODORE_ROUTINE_REMOVE("/api/v1/commodore/routine-remove"),
+  COMMODORE_STOP("/api/v1/commodore/stop"),
+  COMMODORE_RETRY("/api/v1/commodore/retry"),
+  COMMODORE_RETRY_NEW_SESSION("/api/v1/commodore/retry-new-session"),
+  COMMODORE_SKIP_FAILED("/api/v1/commodore/skip-failed"),
+  COMMODORE_CLEAR("/api/v1/commodore/clear"),
+  COMMODORE_LIST("/api/v1/commodore/list"),
+  COMMODORE_ALIAS("/api/v1/commodore/alias"),
+  COMMODORE_DESCRIPTION("/api/v1/commodore/description"),
+  COMMODORE_COORDINATES("/api/v1/commodore/coordinates"),
+  COMMODORE_COMMANDER("/api/v1/commodore/commander"),
+  COMMODORE_AUTO_MEMORY("/api/v1/commodore/auto-memory"),
+  COMMODORE_THEATERS_ADD("/api/v1/commodore/theaters/add"),
+  COMMODORE_THEATERS_REMOVE("/api/v1/commodore/theaters/remove"),
+  THEATER_FOLDER_LISTINGS("/api/v1/theaters/folder-listings"),
+  THEATER_FOLDER_GRANTS("/api/v1/theaters/folder-grants"),
+  COMMODORE_DELETE_PREVIEW("/api/v1/commodore/delete-preview"),
+  COMMODORE_DELETE("/api/v1/commodore/delete"),
+  OBJECTIVE_CREATE("/api/v1/objectives/records"),
+  OBJECTIVE_PATCH("/api/v1/objectives/objective/patch"),
+  OBJECTIVE_PLAN_REQUEST("/api/v1/objectives/plan/request"),
+  COMMANDER_START("/api/v1/objectives/commander/start"),
+  COMMANDER_STEER("/api/v1/objectives/commander/steer"),
+  OBJECTIVE_COMPLETE("/api/v1/objectives/objective/complete"),
+  OBJECTIVE_HAND_OFF("/api/v1/objectives/objective/hand-off"),
+  OBJECTIVE_EXTEND("/api/v1/objectives/objective/extend"),
+  OBJECTIVE_ARCHIVE("/api/v1/objectives/objective/archive"),
+  CRITERION_APPROVE("/api/v1/objectives/criterion/approve"),
+  CRITERION_APPROVE_ALL("/api/v1/objectives/criterion/approve-all"),
+  CRITERION_REJECT("/api/v1/objectives/criterion/reject"),
+  PERSON_HOLD_RETURN("/api/v1/objectives/person-hold/return"),
+  FOLLOWUP_DISCARD("/api/v1/objectives/followup/discard"),
+  FOLLOWUP_RETRY("/api/v1/objectives/followup/retry"),
+  QUOTA_ANTIGRAVITY_REFRESH("/api/v1/quota/antigravity/refresh"),
+  UPDATES_CHECK("/api/v1/updates/check"),
   COMMODORE_STATE("/api/v1/commodore/state"),
   COMMODORE_ASK_ANSWER("/api/v1/commodore/ask/answer"),
 }
@@ -58,7 +112,7 @@ class ConsoleSessionHandle internal constructor(
   cookies: Map<String, String>,
   private val onRosterEvent: (HomeRosterEvent, String?) -> Unit = { _, _ -> },
   private val onUnauthorized: (Boolean) -> Unit,
-) {
+) : AttachmentTransport {
   private val lifetime = RequestLifetime()
   @Volatile private var credentials = cookies.toMap()
   val isValid: Boolean get() = lifetime.isValid
@@ -138,6 +192,24 @@ class ConsoleSessionHandle internal constructor(
     return perform { request -> transport.displaySettings(target, credentials, patch, request) }
   }
 
+  internal suspend fun readConsoleStatus() = consoleRead(ConsoleReadRoute.STATUS)
+
+  internal suspend fun readQuotaSummary(force: Boolean = false) =
+    consoleRead(if (force) ConsoleReadRoute.REFRESHED_QUOTA else ConsoleReadRoute.QUOTA)
+
+  internal suspend fun readModelRoster(target: String = "launch") =
+    consoleRead(if (target == "agent") ConsoleReadRoute.AGENT_MODELS else ConsoleReadRoute.LAUNCH_MODELS)
+
+  internal suspend fun readReleaseNotes(locale: String) =
+    consoleRead(if (locale == "ko") ConsoleReadRoute.KOREAN_NOTES else ConsoleReadRoute.ENGLISH_NOTES)
+
+  private suspend fun consoleRead(route: ConsoleReadRoute): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.consoleRead(target, credentials, route, request) }
+  }
+
   internal suspend fun agentRead(route: AgentReadRoute): ConsoleJSONResponse {
     lifetime.checkValid()
     if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
@@ -172,6 +244,50 @@ class ConsoleSessionHandle internal constructor(
       throw error
     } finally {
       unregister()
+    }
+  }
+
+  override suspend fun uploadAttachment(bytes: ByteArray, mimeType: String): String {
+    val res = attachmentRequest(AttachmentEndpoint.Upload, body = bytes, contentType = mimeType)
+    return AttachmentWire.decodeUploadId(status = res.status, body = res.body)
+  }
+
+  override suspend fun discardAttachment(id: String) {
+    require(AttachmentWire.isValidAttachmentId(id)) { "Invalid attachment id" }
+    val res = attachmentRequest(AttachmentEndpoint.Discard(id))
+    when (res.status) {
+      in 200..299 -> Unit
+      403 -> throw FleetException(FleetErrorCode.ACCESS_DENIED, httpStatus = 403)
+      429 -> throw FleetException(FleetErrorCode.TOO_MANY_ATTEMPTS, httpStatus = 429)
+      503 -> throw FleetException(FleetErrorCode.SERVER_BUSY, httpStatus = 503)
+      else -> throw FleetException(FleetErrorCode.UNREACHABLE, httpStatus = res.status)
+    }
+  }
+
+  override suspend fun fetchAttachmentPreview(target: AttachmentPreviewTarget): AttachmentPreviewData {
+    val res = attachmentRequest(AttachmentEndpoint.Preview(target))
+    return when (res.status) {
+      in 200..299 -> {
+        if (res.body.isEmpty()) throw FleetException(FleetErrorCode.INVALID_RESPONSE, httpStatus = res.status)
+        AttachmentPreviewData(bytes = res.body)
+      }
+      403 -> throw FleetException(FleetErrorCode.ACCESS_DENIED, httpStatus = 403)
+      429 -> throw FleetException(FleetErrorCode.TOO_MANY_ATTEMPTS, httpStatus = 429)
+      503 -> throw FleetException(FleetErrorCode.SERVER_BUSY, httpStatus = 503)
+      else -> throw FleetException(FleetErrorCode.UNREACHABLE, httpStatus = res.status)
+    }
+  }
+
+  private suspend fun attachmentRequest(
+    endpoint: AttachmentEndpoint,
+    body: ByteArray? = null,
+    contentType: String? = null,
+  ): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request ->
+      pinned.attachmentRequest(target, credentials, endpoint, body = body, contentType = contentType, request = request)
     }
   }
 }
