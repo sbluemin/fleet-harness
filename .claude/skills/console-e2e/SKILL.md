@@ -1,6 +1,6 @@
 ---
 name: console-e2e
-description: Reproduce and verify Fleet Console in a real browser or Electron Desktop. Use Fleet Browser first for web checks, falling back to agent-browser only when Fleet Browser is unavailable or lacks a required capability; keep Electron CDP/native workflows for Desktop. Use console-handoff when the user will try the instance themselves.
+description: Reproduce and verify Fleet Console in a real browser, Electron Desktop or the native Fleet Mobile apps (iOS and Android). Use Fleet Browser first for web checks, falling back to agent-browser only when Fleet Browser is unavailable or lacks a required capability; keep Electron CDP/native workflows for Desktop. Use console-handoff when the user will try the instance themselves.
 ---
 
 # Console E2E
@@ -16,6 +16,7 @@ Reproduce the person's action in the build you changed. Start with the symptom: 
 | An existing board, conversation, large group or first boot | [Seed profiles](references/seed.md) or [migration and onboarding](references/setup.md#first-start-with-existing-data) |
 | Agent launch, tools or provider traffic | [Claude state](references/claude-state.md), [fake turns](references/setup.md#no-cost-fake-claude), [real routing](references/live-agent-prompt-testing.md) |
 | A transient frame, wrong hit, theme or FPS difference | [Compare what the person saw](references/verification.md); [exact keys and touch](references/cdp-input.md) |
-| Special surfaces | [Remote pairing](references/remote-access-testing.md) · [mobile shell](references/mobile-shell.md) · [Companion](references/companion-harness.md) · [update worker](references/console-update-fixture.md) · [Windows ARM64](references/platform-automation.md) |
+| Fleet Mobile on iOS or Android | [Build, launch and pair the native app](references/mobile-shell.md). A narrow browser doesn't exercise it. |
+| Special surfaces | [Remote pairing](references/remote-access-testing.md) · [Companion](references/companion-harness.md) · [update worker](references/console-update-fixture.md) · [Windows ARM64](references/platform-automation.md) |
 
 Save the first failure before changing the scene. Replay the same starting state and input after the fix, including the reverse action when relevant. Report the build, surface, steps, expected vs observed result and the smallest capture or source value that shows the difference. When a probe fails, use another observation of the same behavior; distinguish what it shows from what it can't see. [Close the test run](references/setup.md#run-lifetime-and-reclamation) unless the person is trying it via [console-handoff](../console-handoff/SKILL.md).

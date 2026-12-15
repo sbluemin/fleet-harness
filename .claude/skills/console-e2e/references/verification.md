@@ -10,7 +10,7 @@ Menus render in portals, so a container count missed them. A mounted node can al
 
 - A fresh window can stack commissioning, tours and a newly opened dialog. Inspect the top layer after each dismissal, then check focus entry, Tab wrap, shortcuts behind the modal, Escape and focus return. A direct URL skips entry bugs: for The World, check the experiment setting, use **Enter The World** from the palette and look for the stage. A `409` at entry is not a stage measurement.
 - After a click, ⌘K alone didn't switch `:focus-visible` to keyboard mode. Compare click → shortcut with Tab → `document.activeElement.matches(':focus-visible')` → shortcut.
-- A 390×844 browser still has `html[data-view-mode="desktop"]`. [Fleet Mobile](mobile-shell.md) stays compact even at 844×390, with its own `data-mobile-scheme`. For desktop theme controls use `/console/settings?section=appearance`.
+- A 390×844 browser still tested the desktop UI. For desktop theme controls use `/console/settings?section=appearance`. For [Fleet Mobile](mobile-shell.md), rotate the simulator or emulator and check the visible panes and theme in the native app. Browser width and DOM attributes can't verify them.
 - In [#2955](https://github.com/sbluemin/fleet-harness/pull/2955) resetting Fleet zoom helped. Non-default zoom exposed a CSS pixel vs DIP mismatch. Compare saved zoom, OS scaling and actual input separately: a replay didn't establish a native macOS click.
 
 ## Measure from the source

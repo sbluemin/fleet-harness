@@ -1,43 +1,50 @@
 # Fleet Mobile reproduction
 
-A narrow browser still ran the desktop layout. Use a fresh emulator or simulator for native navigation and link delivery. For a counter that looks wrong, trace init, resume and retry separately: several callers can change the same value.
+A narrow browser still ran the desktop layout. Test the SwiftUI or Compose app on a fresh simulator or emulator. The apps build independently of the Console web bundle. For both builds see `.github/workflows/mobile-ios-verify.yml`; run the examples from the target checkout root and stop on failure.
 
 ## Pair the right device
 
-`node runtime/fleet-mobile/scripts/mobile-preflight.mjs --platform android` (or `ios`) reports toolchain and device conflicts; exit 20 points to the `FAIL` lines. Start an [isolated fake-backed Console](setup.md#isolate-the-console). Use [issue-access-link](../scripts/issue-access-link.mjs) with `BIND` set to the default-route interface's LAN IP, not necessarily `en0`. `10.0.2.2` aliases host loopback, not this listener. Issue a fresh `fleet://join?code=…` for each attempt. Keep the credential out of logs. Both platforms can use the same address.
+Start an [isolated fake-backed Console](setup.md#isolate-the-console) with synthetic data. Use its absolute `R` and `S` paths. Both platforms can reach the same LAN listener. Set `BIND` to the host's reachable LAN IP (check the default route, not necessarily `en0`). Android's `10.0.2.2` aliases host loopback, not this listener.
+
+Neither app registers an external URL handler. Launch the app normally and use a fresh, single-use link per pairing attempt:
+
+- For manual entry, run [issue-access-link](../scripts/issue-access-link.mjs) with `BIND="$BIND" node "$S/issue-access-link.mjs" "$R" full`. Enter the whole `fleet://join?code=…` from `$R/link.txt` in the app's secure field and tap **Add console**.
+- Alternatively, scan the isolated Console's pairing QR with the in-app scanner. If there's no camera, use the secure field.
+
+Keep links, QR codes, tokens, fingerprints and cookies out of logs and captures.
+
+Launch success isn't a join. Check the expected roster in the app and a non-null `devices[].sessionHandle` for that device on the [owner](remote-access-testing.md#pairing-versus-session). A device row can outlive its session. Compare a cold launch with a warm return; for a wrong counter, trace initialization, resume and retry separately. Test saved pairing by reopening without issuing another link.
 
 ## Android
 
-On Mac `sysctl -n kern.hv_support` returning 0 explains missing acceleration; a failed query isn't a 0. `emulator -accel-check` tests the installed emulator. Match `ANDROID_SDK_ROOT` and `ANDROID_HOME`, use the JDK and system image from preflight, and create a distinct AVD (`avdmanager create avd -n "$AVD" -k "$IMAGE" -d pixel_7`). Choose a free even port and `SERIAL=emulator-<port>`.
+Use JDK 17, Gradle 9.3.1, SDK platform 36 and build-tools 36.0.0. If set, `ANDROID_SDK_ROOT` should match `ANDROID_HOME`. On Mac `sysctl -n kern.hv_support` returning 0 explains missing acceleration; a failed query isn't a 0. `emulator -accel-check` tests the installed emulator.
 
-`emulator -avd "$AVD" -port "$PORT" -no-window -no-audio -no-snapshot-save` avoids stealing focus. `adb wait-for-device` hung after an unknown AVD exited; instead bound the wait and check emulator process exit and `adb -s "$SERIAL" shell getprop sys.boot_completed` for 1.
+Create a distinct AVD with an installed API 26+ image (`avdmanager create avd -n "$AVD" -k "$IMAGE" -d pixel_7`). Choose a free even port and set `SERIAL=emulator-$PORT`. `emulator -avd "$AVD" -port "$PORT" -no-window -no-audio -no-snapshot-save` avoids stealing focus during automation. `adb wait-for-device` hung after an unknown AVD exited; bound the wait and check emulator process exit and `adb -s "$SERIAL" shell getprop sys.boot_completed` for 1.
 
 ```bash
-pnpm --dir runtime/fleet-mobile android:build:debug
-adb -s "$SERIAL" install -r runtime/fleet-mobile/dist/fleet-mobile-debug.apk
-adb -s "$SERIAL" shell am force-stop com.dotobokuri.fleet.mobile
-adb -s "$SERIAL" shell "am start -W -a android.intent.action.VIEW -d '$(<"$R/link.txt")' com.dotobokuri.fleet.mobile"
+(cd runtime/fleet-mobile/native/android && gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug)
+adb -s "$SERIAL" install -r runtime/fleet-mobile/native/android/app/build/outputs/apk/debug/app-debug.apk
+adb -s "$SERIAL" shell am start -W -n com.dotobokuri.fleet.nativeapp/.MainActivity
 ```
 
-`Status: ok` means dispatch, not join. Compare warm start without force-stop, inspect `exec-out screencap -p` on that serial and the owner's device list. End with `adb -s "$SERIAL" emu kill` and `avdmanager delete avd -n "$AVD"`; leave the shared adb server and unrelated devices running.
+`Status: ok` only confirms dispatch. Inspect `adb -s "$SERIAL" exec-out screencap -p` after pairing. For a cold start use `adb -s "$SERIAL" shell am force-stop com.dotobokuri.fleet.nativeapp` before launching. End with `adb -s "$SERIAL" emu kill` and `avdmanager delete avd -n "$AVD"`; leave the shared adb server and unrelated devices running.
 
 ## iOS simulator
 
-Use `xcrun simctl create` with an installed runtime and device type, then `boot` and `bootstatus` on the resulting UDID. Shell `LANG` doesn't change SpringBoard: set `AppleLanguages` to `-array en` and `AppleLocale` to `-string en_US` via `xcrun simctl spawn "$UDID" defaults write "Apple Global Domain" …`, then reboot that simulator. The [Open button helper](../scripts/accept-ios-open.mjs) looks for English **Open**.
-
-Check `pod --version`. Use `pnpm --dir runtime/fleet-mobile exec expo prebuild --platform ios --clean --no-install --non-interactive` in a disposable checkout. In its `ios` folder set `LANG` and `LC_ALL` to `en_US.UTF-8` for **both** `pod install` and `xcodebuild`. Take the workspace and matching scheme from `*.xcworkspace`. Use fresh derived data per JS change: a leftover `main.jsbundle` or Pods input can mask a stale build even after `BUILD SUCCEEDED` (reported pitfall, not independently reproduced).
+Use `xcrun simctl create` with a compatible installed iOS 17+ runtime and device type, then `boot` and `bootstatus` on the resulting UDID. CI checks for SDKs 27 or newer. Use fresh derived data and install the simulator product from that build, not a device archive.
 
 ```bash
-xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$R/ios-build" CODE_SIGNING_ALLOWED=NO build
-xcrun simctl install "$UDID" "$APP"
-xcrun simctl terminate "$UDID" com.dotobokuri.fleet.mobile
-xcrun simctl openurl "$UDID" "$(<"$R/link.txt")"
-node "$S/accept-ios-open.mjs" "$UDID" "$SCRATCH"
+(cd runtime/fleet-mobile/native/ios && xcodebuild -project FleetNative.xcodeproj -scheme FleetNative \
+  -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath "$R/ios-build" CODE_SIGNING_ALLOWED=NO build)
+xcrun simctl install "$UDID" "$R/ios-build/Build/Products/Release-iphonesimulator/FleetNative.app"
+xcrun simctl launch "$UDID" com.dotobokuri.fleet.mobile.native
 ```
 
-Use the `.app` with an embedded `main.jsbundle` in `Build/Products/Release-iphonesimulator`. On iOS 26.5 after install, terminate exited 3 (`found nothing to terminate`); the app was already stopped. `openurl` returned 0 but only raised the alert. Tapping Open produced one device with a session handle on the owner. Clean up with `simctl shutdown` and `delete` on that UDID only.
+An unsigned build can launch but refuse pairing if Keychain access is unavailable. A substitute store doesn't verify persistence. On iOS 26.5 after install, `simctl terminate` exited 3 (`found nothing to terminate`); the app was already stopped. `XCUIApplication.activate()` can preserve the prior screen. For localization, shell `LANG` didn't change SpringBoard: set `AppleLanguages` and `AppleLocale` in the test simulator's global defaults and reboot it. Clean up with `simctl shutdown` and `delete` on that UDID only.
 
 ## Conversation vs empty home
 
-No Theater means `MobileEmptyHome`. Use the [ledger seed](seed.md) for a live group root with children; the retired collection `POST /api/v1/agent/sessions` gives 405. Member turns fold automatically. The field is `Group conversation message`, not the 1:1 `Message`; a missing transcript notice is different from a missing composer. `XCUIApplication.activate()` preserves the prior screen. Start at Commodore home, follow the actual drawer or bottom navigation, and check the selected owner on Back. A running Objective's header pill opens board and members; an inactive one can open its profile. [Stop the server](setup.md#run-lifetime-and-reclamation) when finished.
+Check the selected Console and access grade before diagnosing empty content. Monitoring shows a limited roster, not full-control Objectives. A Commodore can exist without a Theater. Use the [ledger seed](seed.md) for restored group history, not a live turn (the retired `POST /api/v1/agent/sessions` collection returned 405). Check the selected group or individual and the localized native composer separately from missing transcript content.
+
+Start at Home, use the actual drawer or tabs, open an active Objective and check the selected owner on Back. Compare single-pane and split layouts on the device. [Stop the server](setup.md#run-lifetime-and-reclamation) when finished.
