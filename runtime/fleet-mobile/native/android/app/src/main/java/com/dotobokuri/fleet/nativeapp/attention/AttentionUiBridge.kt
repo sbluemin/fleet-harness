@@ -1,0 +1,34 @@
+package com.dotobokuri.fleet.nativeapp.attention
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
+
+internal enum class AttentionReturnOrigin {
+  HOME,
+  MORE,
+}
+
+/**
+ * Shared internal UI bridge provided by `ConnectedHome` to Home, Conversation, and More surfaces.
+ * Avoids exposing internal attention types in public Composable signatures while letting More
+ * read the console-wide [rows] and open the full list with [AttentionReturnOrigin.MORE].
+ */
+@Immutable
+internal data class AttentionUiBridge(
+  val rows: List<AttentionRow>,
+  val panelEntries: List<AttentionCardEntry>,
+  val questions: List<AttentionCardEntry>,
+  val readOnly: Boolean,
+  val isFullListOpen: Boolean,
+  val focusedAskId: String?,
+  val clock: () -> Long,
+  val openFullList: (AttentionReturnOrigin) -> Unit,
+  val closeFullList: () -> AttentionReturnOrigin,
+  val openRow: (AttentionRow) -> Unit,
+  val openApprovalPanel: () -> Unit,
+  val submitDecision: (AttentionSelection, AttentionDecision) -> Unit,
+  val clearFocusedAsk: () -> Unit,
+)
+
+internal val LocalAttentionUiBridge = compositionLocalOf<AttentionUiBridge?> { null }
+internal val LocalAttentionPorts = compositionLocalOf<AttentionPorts?> { null }

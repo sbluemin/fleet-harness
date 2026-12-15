@@ -74,6 +74,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
+import com.dotobokuri.fleet.nativeapp.attention.AttentionSplitSummarySection
+import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import java.util.Locale
@@ -801,13 +804,7 @@ internal fun HomeSplitOverviewPane(
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
-  val attentionItems = remember(commodores) {
-    commodores.filter {
-      it.status == CommodoreStatus.WAITING ||
-        it.status == CommodoreStatus.RETRYING ||
-        it.status == CommodoreStatus.ERROR
-    }
-  }
+  val attention = LocalAttentionUiBridge.current
   val workingItems = remember(commodores) {
     commodores.filter { it.status == CommodoreStatus.WORKING }
   }
@@ -882,14 +879,14 @@ internal fun HomeSplitOverviewPane(
       }
 
       item(key = "__split_attention__") {
-        SplitOverviewSection(
-          title = "확인이 필요한 사령관",
-          dotColor = if (attentionItems.isNotEmpty()) palette.statusWaiting else palette.statusOffline,
-          emptyMessage = "지금 확인이 필요한 항목이 없습니다.",
-          items = attentionItems,
-          commodoreAvatar = commodoreAvatar,
-          onSelectCommodore = onSelectCommodore,
-        )
+        if (attention != null) {
+          AttentionSplitSummarySection(
+            rows = attention.rows,
+            onOpenRow = attention.openRow,
+            onSeeAll = { attention.openFullList(AttentionReturnOrigin.HOME) },
+            clock = attention.clock,
+          )
+        }
       }
 
       item(key = "__split_active_objectives__") {

@@ -70,6 +70,19 @@
 		A8000000000000000000000C /* CommanderMissionGraphEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000C /* CommanderMissionGraphEngine.swift */; };
 		A8000000000000000000000D /* CommanderChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000D /* CommanderChatTests.swift */; };
 		A8000000000000000000000E /* CommanderMissionGraphTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000E /* CommanderMissionGraphTests.swift */; };
+		4F309BBE8DA325F7A1329E8B /* AttentionBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3822465C706F17B6A0273FEC /* AttentionBannerView.swift */; };
+		271606822B945D22289C4D74 /* AttentionFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */; };
+		45FB9634DBA9E8C01134F403 /* AttentionListViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6560DFE27025E5CDC55AD48E /* AttentionListViews.swift */; };
+		47A000F4BA19A84A6D6B67E4 /* AttentionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92326731B5267B41E597A32F /* AttentionModels.swift */; };
+		66B93DB6EA85453683F20265 /* AttentionPanelViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D315D462D5F1542889CCB75 /* AttentionPanelViews.swift */; };
+		CFB8205A06F0B8FCCFB507FE /* AttentionProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C53378C1A05E30003AE619C9 /* AttentionProjection.swift */; };
+		82F312E3A4CAC058F07D0DFF /* AttentionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8C225AF89A04FC4323AB826 /* AttentionStore.swift */; };
+		5F2E723DE4F769F2798ED3E2 /* AttentionStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0319820B7A136D8FD1EB1B52 /* AttentionStrings.swift */; };
+		3AD53723C578799C123D4F68 /* AttentionStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB7019B4FB909D00E0A026E9 /* AttentionStyle.swift */; };
+		ED7E2E9682CFB8448BA80E10 /* AttentionWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A3C642431161B9050C9C42 /* AttentionWire.swift */; };
+		4A623ECAECAB1DE7205CF299 /* ConsoleAttentionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FB8360B0CA15902479B526F /* ConsoleAttentionBridge.swift */; };
+		F8231AD0BDA282AB4F9F841A /* AttentionSessionBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */; };
+		C31E5C8612150726630AB3C0 /* AttentionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B818753F4F9BCAE181B0807 /* AttentionTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -149,6 +162,19 @@
 		B8000000000000000000000C /* CommanderMissionGraphEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderMissionGraphEngine.swift; sourceTree = "<group>"; };
 		B8000000000000000000000D /* CommanderChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatTests.swift; sourceTree = "<group>"; };
 		B8000000000000000000000E /* CommanderMissionGraphTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderMissionGraphTests.swift; sourceTree = "<group>"; };
+		3822465C706F17B6A0273FEC /* AttentionBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionBannerView.swift; sourceTree = "<group>"; };
+		89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionFeed.swift; sourceTree = "<group>"; };
+		6560DFE27025E5CDC55AD48E /* AttentionListViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionListViews.swift; sourceTree = "<group>"; };
+		92326731B5267B41E597A32F /* AttentionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionModels.swift; sourceTree = "<group>"; };
+		1D315D462D5F1542889CCB75 /* AttentionPanelViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionPanelViews.swift; sourceTree = "<group>"; };
+		C53378C1A05E30003AE619C9 /* AttentionProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionProjection.swift; sourceTree = "<group>"; };
+		A8C225AF89A04FC4323AB826 /* AttentionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionStore.swift; sourceTree = "<group>"; };
+		0319820B7A136D8FD1EB1B52 /* AttentionStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionStrings.swift; sourceTree = "<group>"; };
+		EB7019B4FB909D00E0A026E9 /* AttentionStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionStyle.swift; sourceTree = "<group>"; };
+		B4A3C642431161B9050C9C42 /* AttentionWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionWire.swift; sourceTree = "<group>"; };
+		7FB8360B0CA15902479B526F /* ConsoleAttentionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleAttentionBridge.swift; sourceTree = "<group>"; };
+		66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionSessionBridgeTests.swift; sourceTree = "<group>"; };
+		4B818753F4F9BCAE181B0807 /* AttentionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -187,6 +213,7 @@
 				G80000000000000000000001 /* CommanderChat */,
 				G60000000000000000000001 /* Conversation */,
 				G10000030000000000000001 /* Models */,
+				904C14E1A2CB079DB1AF62AE /* Attention */,
 				G70000000000000000000001 /* Objectives */,
 				G10000040000000000000001 /* Protocol */,
 				G10000090000000000000001 /* Rendering */,
@@ -204,6 +231,24 @@
 				B10000030000000000000001 /* CommodoreModels.swift */,
 			);
 			path = Models;
+			sourceTree = "<group>";
+		};
+		904C14E1A2CB079DB1AF62AE /* Attention */ = {
+			isa = PBXGroup;
+			children = (
+				3822465C706F17B6A0273FEC /* AttentionBannerView.swift */,
+				89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */,
+				6560DFE27025E5CDC55AD48E /* AttentionListViews.swift */,
+				92326731B5267B41E597A32F /* AttentionModels.swift */,
+				1D315D462D5F1542889CCB75 /* AttentionPanelViews.swift */,
+				C53378C1A05E30003AE619C9 /* AttentionProjection.swift */,
+				A8C225AF89A04FC4323AB826 /* AttentionStore.swift */,
+				0319820B7A136D8FD1EB1B52 /* AttentionStrings.swift */,
+				EB7019B4FB909D00E0A026E9 /* AttentionStyle.swift */,
+				B4A3C642431161B9050C9C42 /* AttentionWire.swift */,
+				7FB8360B0CA15902479B526F /* ConsoleAttentionBridge.swift */,
+			);
+			path = Attention;
 			sourceTree = "<group>";
 		};
 		G70000000000000000000001 /* Objectives */ = {
@@ -263,6 +308,8 @@
 				B50000000000000000000009 /* HomeObjectivesTests.swift */,
 				B8000000000000000000000D /* CommanderChatTests.swift */,
 				B8000000000000000000000E /* CommanderMissionGraphTests.swift */,
+				66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */,
+				4B818753F4F9BCAE181B0807 /* AttentionTests.swift */,
 				B70000000000000000000006 /* ObjectiveBrowserTests.swift */,
 				B20000010000000000000001 /* FleetNativeTests.swift */,
 			);
@@ -496,6 +543,17 @@
 				A70000000000000000000001 /* ObjectiveModels.swift in Sources */,
 				A70000000000000000000002 /* ObjectiveStrings.swift in Sources */,
 				A70000000000000000000003 /* ObjectiveBrowserStore.swift in Sources */,
+				4F309BBE8DA325F7A1329E8B /* AttentionBannerView.swift in Sources */,
+				271606822B945D22289C4D74 /* AttentionFeed.swift in Sources */,
+				45FB9634DBA9E8C01134F403 /* AttentionListViews.swift in Sources */,
+				47A000F4BA19A84A6D6B67E4 /* AttentionModels.swift in Sources */,
+				66B93DB6EA85453683F20265 /* AttentionPanelViews.swift in Sources */,
+				CFB8205A06F0B8FCCFB507FE /* AttentionProjection.swift in Sources */,
+				82F312E3A4CAC058F07D0DFF /* AttentionStore.swift in Sources */,
+				5F2E723DE4F769F2798ED3E2 /* AttentionStrings.swift in Sources */,
+				3AD53723C578799C123D4F68 /* AttentionStyle.swift in Sources */,
+				ED7E2E9682CFB8448BA80E10 /* AttentionWire.swift in Sources */,
+				4A623ECAECAB1DE7205CF299 /* ConsoleAttentionBridge.swift in Sources */,
 				A70000000000000000000004 /* ObjectiveListView.swift in Sources */,
 				A70000000000000000000005 /* ObjectiveDetailView.swift in Sources */,
 			);
@@ -511,6 +569,8 @@
 				A50000000000000000000009 /* HomeObjectivesTests.swift in Sources */,
 				A8000000000000000000000D /* CommanderChatTests.swift in Sources */,
 				A8000000000000000000000E /* CommanderMissionGraphTests.swift in Sources */,
+				F8231AD0BDA282AB4F9F841A /* AttentionSessionBridgeTests.swift in Sources */,
+				C31E5C8612150726630AB3C0 /* AttentionTests.swift in Sources */,
 				A70000000000000000000006 /* ObjectiveBrowserTests.swift in Sources */,
 				A20000010000000000000001 /* FleetNativeTests.swift in Sources */,
 			);

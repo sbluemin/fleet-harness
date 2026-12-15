@@ -9,6 +9,10 @@ enum ConsoleRoute: String, Sendable {
   case commanderMessage = "/api/v1/objectives/commander/message"
   case conversationBroadcast = "/api/v1/objectives/conversation/broadcast"
   case commanderStop = "/api/v1/objectives/commander/stop"
+  case approvalsList = "/api/v1/approvals/list"
+  case approvalsAnswer = "/api/v1/approvals/answer"
+  case commodoreState = "/api/v1/commodore/state"
+  case commodoreAskAnswer = "/api/v1/commodore/ask/answer"
 }
 
 struct ConsoleJSONResponse: Sendable {

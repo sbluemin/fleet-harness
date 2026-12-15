@@ -3,6 +3,8 @@ package com.dotobokuri.fleet.nativeapp.objectives
 import android.content.Context
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import com.dotobokuri.fleet.nativeapp.attention.AttentionDestination
+import com.dotobokuri.fleet.nativeapp.attention.ledgerFilter
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -142,12 +144,13 @@ private fun isSystemReducedMotion(context: Context): Boolean = runCatching {
  *   and opens Detail directly; back returns directly to the caller via [onBack].
  */
 @Composable
-fun ObjectivesBrowserScreen(
+internal fun ObjectivesBrowserScreen(
   session: ConsoleSessionHandle,
   commodores: List<CommodoreItem>,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
   initialSelection: ObjectiveSelectionKey? = null,
+  attentionDestination: AttentionDestination? = null,
   initialCommodoreFilterId: String? = null,
   theaterNames: Map<String, String> = emptyMap(),
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
@@ -338,8 +341,14 @@ fun ObjectivesBrowserScreen(
       var showingChat by rememberSaveable(session.sessionKey, selection.commodoreId, selection.objectiveId) {
         mutableStateOf(false)
       }
-      if (showingChat && canOpen) {
-        CommanderChatDestination(session, objective, owner, avatarLooks, strings.languageCode, onBack = { showingChat = false }) { id, close ->
+      val entry = attentionDestination?.takeIf { directDetailMode && selection == directSelection }
+      val filter = if (objective != null) entry?.ledgerFilter(objective) else null
+      if (canOpen && entry != null && filter == null) {
+        // A removed participant must never fall through to a different ledger.
+        LaunchedEffect(selection, entry) { handleBack() }
+      } else if ((showingChat || filter != null) && canOpen) {
+        CommanderChatDestination(session, objective, owner, avatarLooks, strings.languageCode,
+          onBack = { if (entry != null) handleBack() else showingChat = false }, initialFilter = filter) { id, close ->
           val inspectorState = androidx.compose.foundation.lazy.rememberLazyListState()
           ObjectiveDetailScreen(
             resolution, session.sessionKey, owner, theaterNames, strings, reducedMotion, inspectorState,

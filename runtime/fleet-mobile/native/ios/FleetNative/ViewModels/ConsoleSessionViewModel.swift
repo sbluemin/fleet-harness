@@ -29,6 +29,7 @@ final class ConsoleSessionViewModel: ObservableObject {
     var updatedAt = Date()
     var refreshing = false
     var error: String?
+    let attentionBridge: ConsoleAttentionHubBridge
   }
 
   // A single-owner redaction invalidates an in-flight read without closing the
@@ -41,6 +42,7 @@ final class ConsoleSessionViewModel: ObservableObject {
   }
 
   @Published private var live: Live?
+  @Published private(set) var attentionStore: AttentionStore?
   @Published private var snapshot = ConsoleSnapshot()
   @Published private var pendingId: String?
   @Published private(set) var isConnecting = false
@@ -66,6 +68,14 @@ final class ConsoleSessionViewModel: ObservableObject {
   var canWrite: Bool { session?.isValid == true && accessGrade == .full }
   var canSubmitLink: Bool {
     !isConnecting && !linkInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  func updateAttentionObjectiveOwner(objectiveId: String, ownerId: String?) {
+    live?.attentionBridge.updateObjectiveOwner(objectiveId: objectiveId, ownerId: ownerId)
+  }
+
+  func updateAttentionDescription(_ description: String, for ownerId: String) {
+    live?.attentionBridge.updateDescription(description, for: ownerId)
   }
 
   private let store: any ConsoleCredentialStore
@@ -210,6 +220,8 @@ final class ConsoleSessionViewModel: ObservableObject {
     avatarTask?.cancel()
     roster.task?.cancel()
     roster = RosterSync()
+    live?.attentionBridge.detach()
+    attentionStore = nil
     live?.session.invalidate()
     live?.client.resetSession()
     live = nil
@@ -275,7 +287,22 @@ final class ConsoleSessionViewModel: ObservableObject {
         if ended { self.retire(id, state: .closed, message: self.strings.sessionEndedMessage) }
         else { self.selectConsole(id) }
       }
-      live = Live(session: handle, client: client, endpoint: current.endpoint, commodores: rows)
+      let attentionBridge = ConsoleAttentionHubBridge(session: handle, onUnauthorized: { [weak self] _ in
+        guard let self, self.generation == attempt else { return }
+        if handle.isValid {
+          handle.invalidate()
+          self.selectConsole(id)
+        }
+      })
+      if grade == .full {
+        attentionBridge.attach(to: handle.conversationEvents)
+        attentionBridge.syncRosterOwners(rows.map(\.id))
+      }
+      live = Live(
+        session: handle, client: client, endpoint: current.endpoint,
+        commodores: rows, attentionBridge: attentionBridge
+      )
+      attentionStore = attentionBridge.store
       isConsoleManagerPresented = false
       loadAvatars(client, current.endpoint)
     } catch {
@@ -389,6 +416,7 @@ final class ConsoleSessionViewModel: ObservableObject {
         current.updatedAt = Date()
         current.error = nil
         live = current
+        current.attentionBridge.syncRosterOwners(current.commodores.map(\.id))
         loadAvatars(current.client, current.endpoint)
       case .failure(let error):
         let id = current.session.activeConsoleId

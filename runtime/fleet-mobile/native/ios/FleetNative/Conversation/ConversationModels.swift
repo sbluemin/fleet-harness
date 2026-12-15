@@ -1,11 +1,19 @@
 import Foundation
 
+enum ConversationAttentionEvent: Sendable {
+  case approvalState(Data)
+  case objectiveUseState(Data)
+  case approvalNotice(Data)
+  case commodoreState(commodoreId: String, change: String?, data: Data)
+}
+
 enum ConversationEvent: Sendable {
   case opened
   case gap
   case data(ConversationWireEvent)
   case agentChanged(String)
   case objective(commodoreId: String, objectiveId: String, hidden: Bool)
+  case attention(ConversationAttentionEvent)
 }
 
 typealias ConversationTranscriptFetcher = @Sendable (_ before: Int?, _ limit: Int) async throws -> Data

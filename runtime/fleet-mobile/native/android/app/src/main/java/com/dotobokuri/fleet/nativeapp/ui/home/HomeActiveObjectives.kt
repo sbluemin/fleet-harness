@@ -39,7 +39,14 @@ data class HomeActiveObjectiveItem(
   val tone: HomeObjectiveTone,
   val progressLabel: String?,
   val activityAt: Long,
-)
+  val memberRoles: Map<String, String> = emptyMap(),
+  val waitingParticipant: String? = null,
+  val needsReview: Boolean = false,
+) {
+  fun withWaitingSessions(ids: Set<String>) = copy(
+    waitingParticipant = if (id in ids) id else memberRoles.keys.filter { it in ids }.minOrNull(),
+  )
+}
 
 sealed interface HomeActiveObjectivesState {
   data object Unavailable : HomeActiveObjectivesState
@@ -126,6 +133,8 @@ internal object HomeActiveObjectivesCodec {
           tone = tone,
           progressLabel = progressLabel,
           activityAt = activityAt,
+          memberRoles = participantRoles(obj.optJSONArray("members")),
+          needsReview = awaitingReview || criteriaHeld,
         ),
       )
     }
@@ -136,6 +145,17 @@ internal object HomeActiveObjectivesCodec {
     items.sortedWith(
       compareBy<HomeActiveObjectiveItem> { it.tone.rank }.thenByDescending { it.activityAt }.thenBy { it.id },
     )
+
+  private fun participantRoles(members: JSONArray?): Map<String, String> {
+    if (members == null) return emptyMap()
+    val entries = (0 until members.length()).mapNotNull { index ->
+      val member = members.optJSONObject(index) ?: return@mapNotNull null
+      val id = member.opt("id") as? String ?: return@mapNotNull null
+      val role = member.opt("role") as? String ?: return@mapNotNull null
+      if (id.isBlank() || role.isBlank()) null else id to role
+    }
+    return entries.groupBy { it.first }.mapNotNull { it.value.singleOrNull() }.toMap()
+  }
 
   private fun resolveProgressLabel(missions: JSONArray?): String? {
     if (missions == null || missions.length() == 0) return null

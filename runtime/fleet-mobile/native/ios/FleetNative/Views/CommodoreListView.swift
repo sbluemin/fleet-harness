@@ -53,6 +53,7 @@ struct CommodoreListView: View {
         isRosterVerified: viewModel.rosterValidation?.phase == .verified,
         avatarBook: viewModel.avatarBook,
         objectiveRouter: objectiveRouter,
+        attentionStore: viewModel.attentionStore,
         openConsoleManager: viewModel.openConsoleManager,
         onRefresh: { await viewModel.refresh() },
         avatar: { commodore in
@@ -70,7 +71,8 @@ struct CommodoreListView: View {
               session: session, commodoreName: owner.displayName, tone: tone,
               onOpenObjective: { objectiveId in
                 openObjective(commodoreId: commodoreId, objectiveId: objectiveId, session: session)
-              }
+              },
+              attentionStore: viewModel.attentionStore
             ).id(commodoreId)
           }
         }

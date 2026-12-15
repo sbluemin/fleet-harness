@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.attention.AttentionCountBadge
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import java.util.Locale
@@ -914,6 +915,8 @@ internal fun HomeBottomTabBar(
   onSelectTab: (HomeTab) -> Unit,
   modifier: Modifier = Modifier,
   applyNavigationBarPadding: Boolean = true,
+  moreBadgeCount: Int = 0,
+  moreBadgeUrgent: Boolean = false,
 ) {
   val palette = rememberHomePalette()
   val tabs = HomeTab.entries
@@ -997,12 +1000,23 @@ internal fun HomeBottomTabBar(
               ),
             contentAlignment = Alignment.Center,
           ) {
-            Icon(
-              imageVector = icon,
-              contentDescription = null,
-              tint = if (isSelected) palette.primaryText else palette.mutedText,
-              modifier = Modifier.size(23.dp),
-            )
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isSelected) palette.primaryText else palette.mutedText,
+                modifier = Modifier.size(23.dp),
+              )
+              if (tab == HomeTab.MORE && moreBadgeCount > 0) {
+                AttentionCountBadge(
+                  count = moreBadgeCount,
+                  urgent = moreBadgeUrgent,
+                  modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 12.dp, y = (-8).dp),
+                )
+              }
+            }
           }
         }
       }

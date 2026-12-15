@@ -90,6 +90,8 @@ enum MobileHomeAccessibilityTarget: Hashable, Sendable {
   case drawerHeader
   case drawerRosterPrompt
   case drawerCommodore(String)
+  case attentionSummary
+  case attentionSeeAll
 }
 
 /// Pure focus-restoration state machine. Defers restoration until modal/transition
@@ -131,6 +133,7 @@ struct MobileHomeFocusCoordinator: Equatable, Sendable {
 
 extension EnvironmentValues {
   @Entry var mobileHomeAccessibilityOccluded = false
+  @Entry var attentionFocusedAskId: String? = nil
 }
 
 enum MobileHomeTab: String, CaseIterable, Hashable, Sendable, Identifiable {

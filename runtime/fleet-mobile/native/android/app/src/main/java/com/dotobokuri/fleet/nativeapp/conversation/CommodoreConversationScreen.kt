@@ -118,6 +118,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dotobokuri.fleet.nativeapp.attention.AttentionQuestionCard
+import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -224,6 +226,13 @@ private fun CommodoreConversationBody(
   val memoryStore = ConversationMemoryStore.shared
   val coroutineScope = rememberCoroutineScope()
 
+  val attention = LocalAttentionUiBridge.current
+  val ownerQuestions = remember(attention?.questions, scopeKey.commodoreId, attention?.focusedAskId) {
+    attention?.questions
+      ?.filter { it.selection.request.ownerId == scopeKey.commodoreId }
+      .orEmpty()
+  }
+
   val controller = remember {
     ConversationController(
       coroutineScope = coroutineScope,
@@ -313,6 +322,17 @@ private fun CommodoreConversationBody(
         anchorRestored = true
       }
     }
+  }
+
+  // Direct asks are a one-shot focus request. Preserve the ordinary draft and history owner.
+  LaunchedEffect(attention?.focusedAskId, showHistory, anchorRestored, ownerQuestions) {
+    val requested = attention?.focusedAskId ?: return@LaunchedEffect
+    if (!showHistory || uiState.isRemoved || uiState.isInitialLoading || uiState.loadError != null ||
+      (!anchorRestored && totalTimelineItems != 0)) return@LaunchedEffect
+    val index = ownerQuestions.indexOfFirst { it.selection.request.id == requested }
+    if (index < 0 || !session.isValid || !resumed) return@LaunchedEffect
+    listState.scrollToItem(totalTimelineItems + index + if (uiState.hasMore) 1 else 0)
+    attention.clearFocusedAsk()
   }
 
   LaunchedEffect(baseTimeline) {
@@ -428,7 +448,7 @@ private fun CommodoreConversationBody(
             }
           }
         }
-        totalTimelineItems == 0 -> {
+        totalTimelineItems == 0 && ownerQuestions.isEmpty() -> {
           Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
             if (uiState.loadError != null) {
               InlineNoticeBanner(uiState.loadError!!, true, strings.retry, controller::retryLoad, null, null)
@@ -569,6 +589,30 @@ private fun CommodoreConversationBody(
                   maxBubbleWidth = agentWidth,
                   bubbleBodyStyle = bubbleBodyStyle,
                   accent = accent,
+                )
+              }
+            }
+            if (ownerQuestions.isNotEmpty() && !uiState.isRemoved && session.isValid && attention != null) {
+              items(
+                items = ownerQuestions,
+                key = { entry ->
+                  "ask:${entry.selection.scope.sessionKey}:${entry.selection.request.id}:${entry.selection.revision}"
+                },
+                contentType = { "attention_question" },
+              ) { entry ->
+                AttentionQuestionCard(
+                  selection = entry.selection,
+                  onDecide = { selection, decision ->
+                    attention.submitDecision(selection, decision)
+                    if (attention.focusedAskId == selection.request.id) {
+                      attention.clearFocusedAsk()
+                    }
+                  },
+                  status = entry.status,
+                  readOnly = attention.readOnly,
+                  errorMessage = entry.errorMessage,
+                  clock = attention.clock,
+                  modifier = Modifier.padding(top = 6.dp),
                 )
               }
             }

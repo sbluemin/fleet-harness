@@ -29,6 +29,15 @@ struct MobileHomeActiveObjective: Equatable, Sendable, Identifiable {
   let tone: MobileHomeObjectiveTone
   let progress: String?
   let activityAt: Double
+  var memberRoles: [String: String] = [:]
+  var waitingParticipant: String?
+  var needsReview = false
+
+  func withWaitingSessions(_ ids: Set<String>) -> Self {
+    var result = self
+    result.waitingParticipant = ids.contains(id) ? id : memberRoles.keys.filter { ids.contains($0) }.min()
+    return result
+  }
 
   static func sortOrder(_ lhs: Self, _ rhs: Self) -> Bool {
     if lhs.tone != rhs.tone { return lhs.tone.rawValue < rhs.tone.rawValue }
@@ -46,6 +55,8 @@ private struct ObjectiveList: Decodable {
     struct Marker: Decodable {}
     struct Commander: Decodable { let started: Bool }
     struct Mission: Decodable { let done: Bool }
+    struct Participant: Decodable { let id: String; let role: String }
+    let members: [Participant]?
     struct Hold: Decodable {
       let target: String
       let settled: Marker?
@@ -88,7 +99,11 @@ private struct ObjectiveList: Decodable {
       return MobileHomeActiveObjective(
         id: id, commodoreId: owner.id, commodoreName: owner.displayName, title: title,
         tone: awaiting ? .awaiting : (running ? .running : .idle), progress: progress,
-        activityAt: boardUpdatedAt ?? createdAt
+        activityAt: boardUpdatedAt ?? createdAt,
+        memberRoles: Dictionary(grouping: members ?? [], by: \.id).compactMapValues { participants in
+          participants.count == 1 ? participants[0].role : nil
+        },
+        needsReview: awaiting
       )
     }
   }
@@ -111,6 +126,41 @@ final class MobileHomeObjectivesStore: ObservableObject {
   private var feedSessionKey: String?
   private var feedCoalesceTask: Task<Void, Never>?
   private var feedConnected = false
+  private var stopAgentFeed: (() -> Void)?
+  private var agentRefresh: Task<Void, Never>?
+  private var agentEpoch = 0
+
+  private func watchActivity(_ rows: [MobileHomeActiveObjective], session: ConsoleSessionHandle) {
+    stopAgentFeed?()
+    stopAgentFeed = nil
+    agentRefresh?.cancel()
+    agentEpoch &+= 1
+    let ids = Set(rows.flatMap { [$0.id] + Array($0.memberRoles.keys) })
+    guard !ids.isEmpty, session.sessionKey == feedSessionKey, session.conversationEvents.isReady else { return }
+    stopAgentFeed = session.conversationEvents.watchAgents(ids) { [weak self, weak session] in
+      guard let self, let session else { return }
+      self.refreshWaiting(session, coalesce: true)
+    }
+    refreshWaiting(session, coalesce: false)
+  }
+
+  private func refreshWaiting(_ session: ConsoleSessionHandle, coalesce: Bool) {
+    agentRefresh?.cancel()
+    agentEpoch &+= 1
+    let token = agentEpoch
+    agentRefresh = Task { [weak self] in
+      if coalesce { try? await Task.sleep(nanoseconds: 180_000_000) }
+      guard !Task.isCancelled, session.isValid, session.accessGrade == .full,
+            session.conversationEvents.isReady, self?.feedSessionKey == session.sessionKey else { return }
+      let snapshots = (try? await session.getSessions()) ?? []
+      guard let self, !Task.isCancelled, self.agentEpoch == token, session.isValid, session.accessGrade == .full,
+            self.feedSessionKey == session.sessionKey, session.conversationEvents.isReady,
+            case let .loaded(rows) = self.state else { return }
+      let waiting = Set(snapshots.filter { $0.isChatActive && $0.attentionPending == true }.map(\.sessionId))
+      let updated = rows.map { $0.withWaitingSessions(waiting) }
+      if updated != rows { self.state = .loaded(updated) }
+    }
+  }
 
   init(maxConcurrency: Int = 3) {
     self.maxConcurrency = max(1, maxConcurrency)
@@ -167,7 +217,7 @@ final class MobileHomeObjectivesStore: ObservableObject {
       feedSubscriptions[added] = session.conversationEvents.subscribe(added) { [weak self] event in
         guard let self, self.feedSessionKey == expectedKey else { return }
         switch event {
-        case .agentChanged: break
+        case .agentChanged, .attention: break
         case .objective(let commodoreId, let objectiveId, let hidden):
           if hidden {
             self.removeHidden(commodoreId: commodoreId, objectiveId: objectiveId)
@@ -200,6 +250,11 @@ final class MobileHomeObjectivesStore: ObservableObject {
   }
 
   func stopFeed() {
+    stopAgentFeed?()
+    stopAgentFeed = nil
+    agentRefresh?.cancel()
+    agentRefresh = nil
+    agentEpoch &+= 1
     feedCoalesceTask?.cancel()
     feedCoalesceTask = nil
     let subs = feedSubscriptions
@@ -283,7 +338,9 @@ final class MobileHomeObjectivesStore: ObservableObject {
       state = .failed("진행 중인 목표를 불러오지 못했습니다.")
     } else {
       if failures > 0 { partialError = "일부 사령관의 목표를 불러오지 못했습니다." }
-      state = .loaded(items.values.sorted(by: MobileHomeActiveObjective.sortOrder))
+      let loaded = items.values.sorted(by: MobileHomeActiveObjective.sortOrder)
+      state = .loaded(loaded)
+      watchActivity(loaded, session: session)
     }
   }
 
