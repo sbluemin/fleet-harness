@@ -1,6 +1,8 @@
 # Fleet Mobile reproduction
 
-A narrow browser still ran the desktop layout. Test the SwiftUI or Compose app on a fresh simulator or emulator. The apps build independently of the Console web bundle. For both builds see `.github/workflows/mobile-ios-verify.yml`; run the examples from the target checkout root and stop on failure.
+A narrow browser still ran the desktop layout. Test the SwiftUI or Compose app on a fresh simulator or emulator. The apps build independently of the Console web bundle. Run the examples from the target checkout root and stop on failure.
+
+**Mobile Native Verify** (`.github/workflows/mobile-ios-verify.yml`) runs only on `workflow_dispatch`. Neither PR checks nor a `canary` push runs it. Check the manual run for the exact commit or report the native checks you ran locally.
 
 ## Pair the right device
 
@@ -18,6 +20,8 @@ Launch success isn't a join. Check the expected roster in the app and a non-null
 ## Android
 
 Use JDK 17, Gradle 9.3.1, SDK platform 36 and build-tools 36.0.0. If set, `ANDROID_SDK_ROOT` should match `ANDROID_HOME`. On Mac `sysctl -n kern.hv_support` returning 0 explains missing acceleration; a failed query isn't a 0. `emulator -accel-check` tests the installed emulator.
+
+SDK 36's `android.jar` exposes `List.removeFirst()`, so Kotlin can select that method over its extension. Local unit tests run on the host JVM: JDK 25 supplies the method, masking a `NoSuchMethodError` on CI's JDK 17. In `runtime/fleet-mobile/native/android`, run `gradle --no-daemon --info :app:testDebugUnitTest --rerun` and check the Java path in the `Gradle Test Executor` command.
 
 Create a distinct AVD with an installed API 26+ image (`avdmanager create avd -n "$AVD" -k "$IMAGE" -d pixel_7`). Choose a free even port and set `SERIAL=emulator-$PORT`. `emulator -avd "$AVD" -port "$PORT" -no-window -no-audio -no-snapshot-save` avoids stealing focus during automation. `adb wait-for-device` hung after an unknown AVD exited; bound the wait and check emulator process exit and `adb -s "$SERIAL" shell getprop sys.boot_completed` for 1.
 
