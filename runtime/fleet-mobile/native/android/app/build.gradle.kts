@@ -52,6 +52,8 @@ dependencies {
   implementation("androidx.camera:camera-lifecycle:$cameraX")
   implementation("androidx.camera:camera-view:$cameraX")
   implementation("com.google.zxing:core:3.5.3")
+  // The pinned event WebSocket needs OkHttp; 5.5.x requires compileSdk 37.
+  implementation("com.squareup.okhttp3:okhttp:5.4.0")
   implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
   implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
   implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")

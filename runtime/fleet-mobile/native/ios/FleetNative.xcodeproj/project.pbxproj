@@ -39,8 +39,17 @@
 		A40000000000000000000006 /* KeychainConsoleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000006 /* KeychainConsoleStore.swift */; };
 		A40000000000000000000007 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000007 /* QRScannerView.swift */; };
 		A40000000000000000000008 /* ConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000008 /* ConnectionTests.swift */; };
+		A60000000000000000000009 /* ConversationEventHubTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000009 /* ConversationEventHubTests.swift */; };
 		A50000000000000000000008 /* HomeNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000008 /* HomeNavigationTests.swift */; };
 		A50000000000000000000009 /* HomeObjectivesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000009 /* HomeObjectivesTests.swift */; };
+		A60000000000000000000001 /* CommodoreConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000001 /* CommodoreConversationView.swift */; };
+		A60000000000000000000002 /* CommodoreConversationViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000002 /* CommodoreConversationViewModel.swift */; };
+		A60000000000000000000003 /* ConversationComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000003 /* ConversationComposerView.swift */; };
+		A60000000000000000000004 /* ConversationLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000004 /* ConversationLocalization.swift */; };
+		A60000000000000000000005 /* ConversationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000005 /* ConversationModels.swift */; };
+		A60000000000000000000006 /* ConversationPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000006 /* ConversationPersistence.swift */; };
+		A60000000000000000000007 /* ConversationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000007 /* ConversationSession.swift */; };
+		A60000000000000000000008 /* PinnedEventSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000008 /* PinnedEventSocket.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -89,8 +98,17 @@
 		B40000000000000000000006 /* KeychainConsoleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainConsoleStore.swift; sourceTree = "<group>"; };
 		B40000000000000000000007 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
 		B40000000000000000000008 /* ConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionTests.swift; sourceTree = "<group>"; };
+		B60000000000000000000009 /* ConversationEventHubTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationEventHubTests.swift; sourceTree = "<group>"; };
 		B50000000000000000000008 /* HomeNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeNavigationTests.swift; sourceTree = "<group>"; };
 		B50000000000000000000009 /* HomeObjectivesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeObjectivesTests.swift; sourceTree = "<group>"; };
+		B60000000000000000000001 /* CommodoreConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreConversationView.swift; sourceTree = "<group>"; };
+		B60000000000000000000002 /* CommodoreConversationViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreConversationViewModel.swift; sourceTree = "<group>"; };
+		B60000000000000000000003 /* ConversationComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationComposerView.swift; sourceTree = "<group>"; };
+		B60000000000000000000004 /* ConversationLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationLocalization.swift; sourceTree = "<group>"; };
+		B60000000000000000000005 /* ConversationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationModels.swift; sourceTree = "<group>"; };
+		B60000000000000000000006 /* ConversationPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationPersistence.swift; sourceTree = "<group>"; };
+		B60000000000000000000007 /* ConversationSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSession.swift; sourceTree = "<group>"; };
+		B60000000000000000000008 /* PinnedEventSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedEventSocket.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -126,6 +144,7 @@
 				B10000010000000000000001 /* FleetNativeApp.swift */,
 				B100000C0000000000000001 /* Info.plist */,
 				G40000000000000000000001 /* Connections */,
+				G60000000000000000000001 /* Conversation */,
 				G10000030000000000000001 /* Models */,
 				G10000040000000000000001 /* Protocol */,
 				G10000090000000000000001 /* Rendering */,
@@ -185,6 +204,7 @@
 			isa = PBXGroup;
 			children = (
 				B40000000000000000000008 /* ConnectionTests.swift */,
+				B60000000000000000000009 /* ConversationEventHubTests.swift */,
 				B50000000000000000000008 /* HomeNavigationTests.swift */,
 				B50000000000000000000009 /* HomeObjectivesTests.swift */,
 				B20000010000000000000001 /* FleetNativeTests.swift */,
@@ -237,9 +257,24 @@
 				B40000000000000000000004 /* ConsoleSessionHandle.swift */,
 				B40000000000000000000005 /* ConsoleTransport.swift */,
 				B40000000000000000000006 /* KeychainConsoleStore.swift */,
+				B60000000000000000000008 /* PinnedEventSocket.swift */,
 				B40000000000000000000007 /* QRScannerView.swift */,
 			);
 			path = Connections;
+			sourceTree = "<group>";
+		};
+		G60000000000000000000001 /* Conversation */ = {
+			isa = PBXGroup;
+			children = (
+				B60000000000000000000001 /* CommodoreConversationView.swift */,
+				B60000000000000000000002 /* CommodoreConversationViewModel.swift */,
+				B60000000000000000000003 /* ConversationComposerView.swift */,
+				B60000000000000000000004 /* ConversationLocalization.swift */,
+				B60000000000000000000005 /* ConversationModels.swift */,
+				B60000000000000000000006 /* ConversationPersistence.swift */,
+				B60000000000000000000007 /* ConversationSession.swift */,
+			);
+			path = Conversation;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -342,6 +377,14 @@
 				A40000000000000000000005 /* ConsoleTransport.swift in Sources */,
 				A40000000000000000000006 /* KeychainConsoleStore.swift in Sources */,
 				A40000000000000000000007 /* QRScannerView.swift in Sources */,
+				A60000000000000000000001 /* CommodoreConversationView.swift in Sources */,
+				A60000000000000000000002 /* CommodoreConversationViewModel.swift in Sources */,
+				A60000000000000000000003 /* ConversationComposerView.swift in Sources */,
+				A60000000000000000000004 /* ConversationLocalization.swift in Sources */,
+				A60000000000000000000005 /* ConversationModels.swift in Sources */,
+				A60000000000000000000006 /* ConversationPersistence.swift in Sources */,
+				A60000000000000000000007 /* ConversationSession.swift in Sources */,
+				A60000000000000000000008 /* PinnedEventSocket.swift in Sources */,
 				A100000A0000000000000001 /* ConnectView.swift in Sources */,
 				A100000B0000000000000001 /* CommodoreListView.swift in Sources */,
 				A50000000000000000000001 /* MobileHomeChromeComponents.swift in Sources */,
@@ -362,6 +405,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A40000000000000000000008 /* ConnectionTests.swift in Sources */,
+				A60000000000000000000009 /* ConversationEventHubTests.swift in Sources */,
 				A50000000000000000000008 /* HomeNavigationTests.swift in Sources */,
 				A50000000000000000000009 /* HomeObjectivesTests.swift in Sources */,
 				A20000010000000000000001 /* FleetNativeTests.swift in Sources */,

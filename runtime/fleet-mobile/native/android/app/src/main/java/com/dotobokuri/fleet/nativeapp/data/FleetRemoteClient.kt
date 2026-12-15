@@ -107,6 +107,11 @@ internal class FleetRemoteClient(
     return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
   }
 
+  fun eventFrames(target: SavedConsole, cookies: Map<String, String>, ticket: String): kotlinx.coroutines.flow.Flow<ConsoleEventFrame> {
+    requireExpectedAuthority(target, target.origin + "/api/v1/events/ws")
+    return pinnedEventFrames(target, cookies, ticket, StrictPinnedTrustManager(target), StrictHostnameVerifier(target))
+  }
+
   override fun fetchRoster(target: SavedConsole, cookies: Map<String, String>): CommodoreListResult {
     // The roster also accepts pairing alone; confirm the live session before showing it.
     fun get(path: String): HttpResult {

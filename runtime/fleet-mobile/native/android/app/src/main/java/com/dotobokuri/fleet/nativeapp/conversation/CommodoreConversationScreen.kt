@@ -1,0 +1,1150 @@
+package com.dotobokuri.fleet.nativeapp.conversation
+
+import android.content.Context
+import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.exp
+import kotlin.math.roundToInt
+
+// Precomputed sRGB for the mobile OKLab mix (70% Mongle tone, 30% face).
+private data class ConversationAccent(
+  val bubble: Color,
+  val button: Color,
+  // Keep all eight original fills. Opaque ink gives 4.88:1 or better, even while pending.
+  val ink: Color = Color(0xFF10141B),
+  val icon: Color = Color(0xFF1A2029),
+)
+
+private fun conversationAccent(tone: String?, dark: Boolean): ConversationAccent = when (tone) {
+  "crimson" -> ConversationAccent(Color(0xFFA57878), Color(0xFFE9A29C))
+  "amber" -> ConversationAccent(Color(0xFFA78D71), Color(0xFFEDC291))
+  "moss" -> ConversationAccent(Color(0xFF7B977C), Color(0xFFABD1A3))
+  "teal" -> ConversationAccent(Color(0xFF689898), Color(0xFF8ED3CE))
+  "cerulean" -> ConversationAccent(Color(0xFF688FA9), Color(0xFF8EC6E7))
+  "indigo" -> ConversationAccent(Color(0xFF7C83A9), Color(0xFFACB3E8))
+  "plum" -> ConversationAccent(Color(0xFF9680A2), Color(0xFFD2AFDD))
+  "rose" -> ConversationAccent(Color(0xFFA47F94), Color(0xFFE7AEC8))
+  else -> {
+    val fill = if (dark) Color(0xFFF5F5F5) else Color(0xFF1C1C1C)
+    val ink = if (dark) Color(0xFF282828) else Color.White
+    ConversationAccent(fill, fill, ink, ink)
+  }
+}
+
+private const val SENT_BUBBLE_MS = 470
+private const val REDUCED_FADE_MS = 60
+private val BubbleShape = RoundedCornerShape(22.dp)
+private val BOTTOM_PIN_DP = 32.dp
+private val MAX_BUBBLE_DP = 680.dp
+
+private val SentBubbleEasing = Easing { t ->
+  val u = 9.0 * t.coerceIn(0f, 1f).toDouble()
+  ((1.0 - (1.0 + u) * exp(-u)) / (1.0 - 10.0 * exp(-9.0))).toFloat()
+}
+
+internal fun dispatchOpenObjectiveIfAllowed(
+  objectiveId: String?,
+  isStreaming: Boolean,
+  isActive: Boolean,
+  resumed: Boolean,
+  historyVerified: Boolean,
+  historyEpochMatches: Boolean,
+  sessionValid: Boolean,
+  isFullAccess: Boolean,
+  ownerMatches: Boolean,
+  onOpenObjective: ((objectiveId: String) -> Unit)?,
+): Boolean {
+  if (onOpenObjective == null) return false
+  if (isStreaming || !isActive || !resumed || !historyVerified || !historyEpochMatches) return false
+  if (!sessionValid || !isFullAccess || !ownerMatches) return false
+  if (!isValidObjectiveId(objectiveId)) return false
+  onOpenObjective(objectiveId!!)
+  return true
+}
+
+@Composable
+fun CommodoreConversationScreen(
+  consoleId: String,
+  commodoreId: String,
+  session: ConsoleSessionHandle,
+  modifier: Modifier = Modifier,
+  commodoreName: String = "",
+  isActive: Boolean = true,
+  tone: String? = null,
+  onOpenObjective: ((objectiveId: String) -> Unit)? = null,
+) {
+  if (!session.isValid || consoleId != session.activeConsoleId) return
+  val scope = ConversationScopeKey(consoleId, session.accountKey, commodoreId)
+  // Recreate the network jobs on login rotation, not the account's draft or anchor.
+  key(scope, session.sessionKey) {
+    CommodoreConversationBody(scope, session, modifier, commodoreName, isActive, tone, onOpenObjective)
+  }
+}
+
+@Composable
+private fun CommodoreConversationBody(
+  scopeKey: ConversationScopeKey,
+  session: ConsoleSessionHandle,
+  modifier: Modifier,
+  commodoreName: String,
+  isActive: Boolean,
+  tone: String?,
+  onOpenObjective: ((objectiveId: String) -> Unit)?,
+) {
+  val readOnly = session.accessGrade != "full"
+  val context = LocalContext.current
+  val configuration = LocalConfiguration.current
+  val density = LocalDensity.current
+  val isDarkTheme = isSystemInDarkTheme()
+  val accent = remember(tone, isDarkTheme) { conversationAccent(tone, isDarkTheme) }
+  val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
+
+  val locale = remember(configuration) { configuration.locales.get(0) ?: Locale.getDefault() }
+  val strings = remember(locale) { ConversationStrings(locale) }
+  val memoryStore = ConversationMemoryStore.shared
+  val coroutineScope = rememberCoroutineScope()
+
+  val controller = remember {
+    ConversationController(
+      coroutineScope = coroutineScope,
+      memoryStore = memoryStore,
+      scope = scopeKey,
+      sessionKey = session.sessionKey,
+      initialCommodoreName = commodoreName,
+      initialReadOnly = readOnly,
+      strings = strings,
+      transcriptFetcher = { before, limit -> session.transcript(scopeKey.commodoreId, before, limit) },
+      messageSender = { text, id -> session.sendMessage(scopeKey.commodoreId, text, id) },
+      eventHub = session.conversationEvents,
+      access = ConversationAccess(
+        valid = { session.isValid && session.accessGrade == "full" },
+        observeInvalidation = session::onInvalidate,
+      ),
+    )
+  }
+
+  LaunchedEffect(commodoreName, readOnly, strings) {
+    controller.updatePresentation(commodoreName, readOnly, strings)
+  }
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var resumed by remember(lifecycleOwner) {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+  }
+  DisposableEffect(controller, lifecycleOwner, isActive) {
+    val observer = LifecycleEventObserver { _, _ ->
+      resumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+      controller.setActive(isActive && resumed)
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    controller.setActive(isActive && resumed)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+      controller.setActive(false)
+    }
+  }
+  DisposableEffect(controller) { onDispose { controller.dispose() } }
+
+  // Do not replay the lifecycle collector's last frame when resuming.
+  val uiState by controller.uiState.collectAsState()
+  val showHistory = isActive && resumed && session.isValid && uiState.historyVerified &&
+    uiState.historyEpoch == controller.uiState.value.historyEpoch
+  val baseTimeline = remember(showHistory, uiState.entries, strings, locale) {
+    if (showHistory) ConversationTimelineProjector.project(uiState.entries, strings, locale) else emptyList()
+  }
+  val hasLiveItem = showHistory && uiState.liveText.isNotBlank()
+  val totalTimelineItems = baseTimeline.size + if (hasLiveItem) 1 else 0
+  val lastListIndex = (totalTimelineItems - 1 + if (uiState.hasMore) 1 else 0).coerceAtLeast(0)
+
+  val initialAnchor = remember { memoryStore.loadReadingAnchor(scopeKey) }
+  val listState = rememberLazyListState()
+  var anchorRestored by remember(uiState.historyEpoch) { mutableStateOf(false) }
+  var anchorFetchAttempts by remember(uiState.historyEpoch) { mutableIntStateOf(0) }
+  var isNearBottom by remember { mutableStateOf(initialAnchor.pinnedToBottom) }
+  var unreadCount by remember { mutableIntStateOf(0) }
+  var lastSeenMaxSeq by remember { mutableStateOf(-1L) }
+  var pendingPrependAnchor by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
+  // Restore saved ReadingAnchor only once non-empty timeline items are loaded without error;
+  // on empty or failed load, keep the previously saved anchor intact.
+  LaunchedEffect(uiState.historyEpoch, totalTimelineItems, uiState.isInitialLoading, uiState.isLoadingOlder, uiState.hasMore, uiState.loadError, density.density) {
+    if (anchorRestored || uiState.isInitialLoading || uiState.loadError != null || totalTimelineItems == 0) return@LaunchedEffect
+    val anchor = memoryStore.loadReadingAnchor(scopeKey)
+    val headerOffset = if (uiState.hasMore) 1 else 0
+    if (anchor.pinnedToBottom || anchor.anchorKey == null) {
+      scrollToTrueBottom(listState, lastListIndex)
+      isNearBottom = true
+      lastSeenMaxSeq = uiState.entries.lastOrNull()?.seq ?: -1L
+      anchorRestored = true
+    } else {
+      val idx = baseTimeline.indexOfFirst { it.anchorKey == anchor.anchorKey }
+      if (idx >= 0) {
+        listState.scrollToItem(idx + headerOffset, (anchor.offsetDp * density.density).roundToInt().coerceAtLeast(0))
+        isNearBottom = false
+        lastSeenMaxSeq = uiState.entries.lastOrNull()?.seq ?: -1L
+        anchorRestored = true
+      } else if (uiState.hasMore && !uiState.isLoadingOlder && anchorFetchAttempts < 5) {
+        anchorFetchAttempts += 1
+        controller.loadOlder()
+      } else if (!uiState.isLoadingOlder) {
+        scrollToTrueBottom(listState, lastListIndex)
+        isNearBottom = true
+        lastSeenMaxSeq = uiState.entries.lastOrNull()?.seq ?: -1L
+        anchorRestored = true
+      }
+    }
+  }
+
+  LaunchedEffect(baseTimeline) {
+    val (anchorKey, offsetPx) = pendingPrependAnchor ?: return@LaunchedEffect
+    val idx = baseTimeline.indexOfFirst { it.anchorKey == anchorKey }
+    if (idx >= 0) listState.scrollToItem(idx + if (uiState.hasMore) 1 else 0, offsetPx)
+    pendingPrependAnchor = null
+  }
+
+  // Re-pin to true bottom when viewport resizes (keyboard open/close or fold resize) while pinned.
+  val latestTotalItems by rememberUpdatedState(totalTimelineItems)
+  val latestLastIndex by rememberUpdatedState(lastListIndex)
+  var lastViewportHeight by remember { mutableIntStateOf(0) }
+  LaunchedEffect(listState, uiState.historyEpoch) {
+    snapshotFlow { listState.layoutInfo.viewportSize.height }
+      .distinctUntilChanged()
+      .collect { height ->
+        if (height > 0 && lastViewportHeight > 0 && height != lastViewportHeight && anchorRestored && isNearBottom && latestTotalItems > 0) {
+          scrollToTrueBottom(listState, latestLastIndex)
+        }
+        if (height > 0) lastViewportHeight = height
+      }
+  }
+
+  val bottomThresholdPx = with(density) { BOTTOM_PIN_DP.toPx() }
+  LaunchedEffect(listState, density.density, bottomThresholdPx, uiState.historyEpoch) {
+    snapshotFlow {
+      val layout = listState.layoutInfo
+      val visible = layout.visibleItemsInfo
+      // Observe readiness here: the coroutine usually starts before history arrives.
+      if (!anchorRestored || uiState.loadError != null || layout.totalItemsCount == 0 || visible.isEmpty()) {
+        null
+      } else {
+        val last = visible.last()
+        val nearBottom = last.index >= layout.totalItemsCount - 1 &&
+          (last.offset + last.size) - layout.viewportEndOffset <= bottomThresholdPx
+        val first = visible.firstOrNull { (it.key as? String)?.startsWith("__") != true }
+        val offsetDp = first?.let { (-it.offset).coerceAtLeast(0) / density.density } ?: 0f
+        Triple(nearBottom, first?.key as? String, offsetDp)
+      }
+    }.distinctUntilChanged().collect { snapshot ->
+      if (snapshot == null) return@collect
+      val (nearBottom, firstKey, offsetDp) = snapshot
+      // A smaller viewport or a new reply can push the last row off screen
+      // before the follow-up scroll runs. Only a scroll should unpin the reader.
+      if (isNearBottom && !nearBottom && !listState.isScrollInProgress) return@collect
+      isNearBottom = nearBottom
+      if (nearBottom) unreadCount = 0
+      val next = if (nearBottom) ReadingAnchor.Bottom else ReadingAnchor(firstKey, offsetDp, false)
+      memoryStore.saveReadingAnchor(scopeKey, next)
+    }
+  }
+
+  // A confirmed row can replace a live one without changing the visible count or
+  // text length. Observe the rendered tail, not its size. Only a fresh send may
+  // override a reader who has since scrolled up to an earlier message.
+  var handledSendNonce by remember { mutableStateOf(0L) }
+  val tail = baseTimeline.lastOrNull()
+  val sendNonce = uiState.recentSentNonce
+  val restoredBeforeUpdate = anchorRestored
+  LaunchedEffect(tail, uiState.liveText, sendNonce) {
+    if (!restoredBeforeUpdate || totalTimelineItems == 0) return@LaunchedEffect
+    val maxSeq = uiState.entries.lastOrNull()?.seq ?: -1L
+    val hasNewEntries = maxSeq > lastSeenMaxSeq
+    val sentJustArrived = sendNonce != handledSendNonce &&
+      uiState.recentSentAnchorKey != null && tail?.anchorKey == uiState.recentSentAnchorKey
+    handledSendNonce = sendNonce
+    if (isNearBottom || sentJustArrived) {
+      scrollToTrueBottom(listState, lastListIndex)
+      unreadCount = 0
+    } else if (hasNewEntries && lastSeenMaxSeq >= 0L) {
+      unreadCount += uiState.entries.count { it.seq > lastSeenMaxSeq && (it is TranscriptEntry.HumanMessage || it is TranscriptEntry.CommodoreText) }
+    }
+    if (hasNewEntries) lastSeenMaxSeq = maxSeq
+  }
+
+  // Keep TextFieldValue in Compose memory (initialized from process-scoped store) — never in Activity Bundle.
+  var textFieldValue by remember {
+    val initial = uiState.draftText
+    mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+  }
+  LaunchedEffect(uiState.draftSyncNonce) {
+    if (textFieldValue.text != uiState.draftText) {
+      textFieldValue = TextFieldValue(uiState.draftText, TextRange(uiState.draftText.length))
+    }
+  }
+
+  // Home reserves tabs on phones and the navigation bar on split screens. Only
+  // the part of the window's keyboard inset overlapping this pane is ours.
+  val root = LocalView.current.rootView
+  var belowPanePx by remember { mutableIntStateOf(0) }
+  val imeOverlapPx = (WindowInsets.ime.getBottom(density) - belowPanePx).coerceAtLeast(0)
+  Column(
+    modifier = modifier.fillMaxSize().background(if (isDarkTheme) Color(0xFF050505) else Color(0xFFFCFCFC))
+      .onGloballyPositioned { pane ->
+        belowPanePx = (root.height - pane.positionInWindow().y.roundToInt() - pane.size.height).coerceAtLeast(0)
+      }
+      .padding(bottom = with(density) { imeOverlapPx.toDp() }),
+  ) {
+    val baseBodyStyle = MaterialTheme.typography.bodyMedium
+    val bubbleBodyStyle = remember(baseBodyStyle) { baseBodyStyle.copy(fontSize = 16.sp, lineHeight = 24.sp) }
+    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+      val available = maxWidth - 32.dp
+      val humanWidth = minOf(MAX_BUBBLE_DP, available * 0.82f, available - 48.dp).coerceAtLeast(0.dp)
+      val agentWidth = minOf(MAX_BUBBLE_DP, available - 36.dp).coerceAtLeast(0.dp)
+      when {
+        uiState.isInitialLoading && totalTimelineItems == 0 -> {
+          Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Spacer(Modifier.height(10.dp))
+              Text(strings.loading, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+        }
+        totalTimelineItems == 0 -> {
+          Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
+            if (uiState.loadError != null) {
+              InlineNoticeBanner(uiState.loadError!!, true, strings.retry, controller::retryLoad, null, null)
+            } else {
+              Text(strings.empty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
+          }
+        }
+        else -> {
+          LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            if (uiState.hasMore) {
+              item(key = "__load_older__", contentType = "load_older") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                  OutlinedButton(
+                    onClick = {
+                      val first = listState.layoutInfo.visibleItemsInfo.firstOrNull { (it.key as? String)?.startsWith("__") != true }
+                      (first?.key as? String)?.let { pendingPrependAnchor = it to (-first.offset).coerceAtLeast(0) }
+                      controller.loadOlder()
+                    },
+                    enabled = !uiState.isLoadingOlder,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                  ) {
+                    if (uiState.isLoadingOlder) {
+                      CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                      Spacer(Modifier.width(8.dp))
+                      Text(strings.loadingOlder, style = MaterialTheme.typography.labelMedium)
+                    } else {
+                      Text(strings.loadOlder, style = MaterialTheme.typography.labelMedium)
+                    }
+                  }
+                }
+              }
+            }
+            if (uiState.loadError != null) {
+              item(key = "__load_error__", contentType = "load_error") {
+                InlineNoticeBanner(uiState.loadError!!, true, strings.retry, controller::retryLoad, null, null)
+              }
+            }
+            items(
+              items = baseTimeline,
+              key = { it.anchorKey },
+              contentType = { item ->
+                when (item) {
+                  is ConversationTimelineItem.TimeDivider -> "time"
+                  is ConversationTimelineItem.SystemNote -> "note"
+                  is ConversationTimelineItem.MessageBubble -> if (item.isHuman) "human" else "agent"
+                }
+              },
+            ) { item ->
+              when (item) {
+                is ConversationTimelineItem.TimeDivider -> Box(
+                  Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp).semantics { heading() },
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(item.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                is ConversationTimelineItem.SystemNote -> Box(
+                  Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    item.text,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (item.isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                  )
+                }
+                is ConversationTimelineItem.MessageBubble -> {
+                  val animateSent = item.isHuman && item.anchorKey == uiState.recentSentAnchorKey && uiState.recentSentNonce > 0L
+                  val openObjective: ((String) -> Unit)? = if (
+                    onOpenObjective != null &&
+                    !item.isStreaming &&
+                    showHistory &&
+                    !uiState.isRemoved &&
+                    session.isValid &&
+                    session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+                    session.activeConsoleId == scopeKey.consoleId &&
+                    session.accountKey == scopeKey.accountKey &&
+                    uiState.scope == scopeKey &&
+                    uiState.sessionKey == session.sessionKey
+                  ) {
+                    { objectiveId ->
+                      val latest = controller.uiState.value
+                      dispatchOpenObjectiveIfAllowed(
+                        objectiveId = objectiveId,
+                        isStreaming = item.isStreaming,
+                        isActive = isActive,
+                        resumed = resumed,
+                        historyVerified = latest.historyVerified && !latest.isRemoved,
+                        historyEpochMatches = uiState.historyEpoch == latest.historyEpoch,
+                        sessionValid = session.isValid,
+                        isFullAccess = session.accessGrade == ConsoleEntry.ACCESS_FULL,
+                        ownerMatches = session.activeConsoleId == scopeKey.consoleId &&
+                          session.accountKey == scopeKey.accountKey &&
+                          latest.scope == scopeKey &&
+                          latest.sessionKey == session.sessionKey,
+                        onOpenObjective = onOpenObjective,
+                      )
+                    }
+                  } else null
+                  MessageBubbleRow(
+                    item = item,
+                    commodoreName = uiState.commodoreDisplayName,
+                    strings = strings,
+                    isDarkTheme = isDarkTheme,
+                    maxBubbleWidth = if (item.isHuman) humanWidth else agentWidth,
+                    bubbleBodyStyle = bubbleBodyStyle,
+                    accent = accent,
+                    onOpenObjective = openObjective,
+                    modifier = if (animateSent) sentBubbleMotion(item.anchorKey, uiState.recentSentNonce, reducedMotion) else Modifier,
+                  )
+                }
+              }
+            }
+            if (hasLiveItem) {
+              item(key = "live:stream", contentType = "agent") {
+                val continued = (baseTimeline.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.isHuman == false
+                MessageBubbleRow(
+                  item = ConversationTimelineItem.MessageBubble(
+                    anchorKey = "live:stream",
+                    seq = Long.MAX_VALUE,
+                    at = 0L,
+                    isHuman = false,
+                    text = uiState.liveText,
+                    reportObjectives = uiState.liveReply?.reportObjectives.orEmpty(),
+                    isContinuedFromSameSpeaker = continued,
+                    isStreaming = true,
+                  ),
+                  commodoreName = uiState.commodoreDisplayName,
+                  strings = strings,
+                  isDarkTheme = isDarkTheme,
+                  maxBubbleWidth = agentWidth,
+                  bubbleBodyStyle = bubbleBodyStyle,
+                  accent = accent,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      androidx.compose.animation.AnimatedVisibility(
+        visible = !isNearBottom && totalTimelineItems > 0,
+        enter = fadeIn(tween(if (reducedMotion) REDUCED_FADE_MS else 160)),
+        exit = fadeOut(tween(if (reducedMotion) REDUCED_FADE_MS else 140)),
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+      ) {
+        Surface(
+          onClick = {
+            unreadCount = 0
+            coroutineScope.launch {
+              scrollToTrueBottom(listState, lastListIndex)
+            }
+          },
+          shape = RoundedCornerShape(999.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          shadowElevation = 3.dp,
+          modifier = Modifier.defaultMinSize(minHeight = 40.dp).semantics { contentDescription = strings.jumpLatestAria },
+        ) {
+          Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.width(4.dp))
+            Text(strings.unreadJump(unreadCount), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface)
+          }
+        }
+      }
+    }
+
+    val failedOriginal = uiState.failedOriginal
+    val canShowFailedOriginal = showHistory && !uiState.isRemoved &&
+      session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+      !failedOriginal.isNullOrEmpty()
+    // Transient UI-only disclosure state (never rememberSaveable): resets closed on re-entry/gap/invalidation.
+    var failedOriginalOpen by remember(uiState.historyEpoch, uiState.failedOriginalId) { mutableStateOf(false) }
+    var confirmingDiscardOriginal by remember(uiState.historyEpoch, uiState.failedOriginalId) { mutableStateOf(false) }
+    LaunchedEffect(canShowFailedOriginal) {
+      if (!canShowFailedOriginal) {
+        failedOriginalOpen = false
+        confirmingDiscardOriginal = false
+      }
+    }
+
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      if (showHistory && uiState.isWorking) WorkingIndicatorRow(strings.working(uiState.commodoreDisplayName), reducedMotion)
+      if (uiState.isRemoved) InlineNoticeBanner(strings.removedBanner, false, null, null, null, null)
+      else if (uiState.readOnly) InlineNoticeBanner(strings.readOnlyBanner, false, null, null, null, null)
+
+      val retry = uiState.retryPrompt
+      if (showHistory && retry != null) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+          Text(strings.retryQuestion, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { controller.cancelRetry(retry) }) { Text(strings.cancelRetry) }
+            TextButton(onClick = {
+              if (isActive && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+                session.activeConsoleId == scopeKey.consoleId && session.accountKey == scopeKey.accountKey &&
+                controller.scope == scopeKey && controller.sessionKey == session.sessionKey &&
+                textFieldValue.composition == null && textFieldValue.text == controller.uiState.value.draftText) {
+                controller.confirmRetry(retry)
+              } else {
+                controller.cancelRetry(retry)
+              }
+            }) { Text(strings.sendAgain) }
+          }
+        }
+      } else if (showHistory && !canShowFailedOriginal) {
+        uiState.sendError?.let { InlineNoticeBanner(it, true, null, null, strings.dismissAria, controller::dismissSendError) }
+      } else if (canShowFailedOriginal) {
+        val viewOriginalLabel = if (strings.isKo) "원문 보기" else "View original"
+        InlineNoticeBanner(
+          text = strings.unconfirmedSend,
+          isError = true,
+          actionLabel = if (failedOriginalOpen) null else viewOriginalLabel,
+          onAction = if (failedOriginalOpen) null else ({
+            failedOriginalOpen = true
+            confirmingDiscardOriginal = false
+          }),
+          dismissLabel = null,
+          onDismiss = null,
+        )
+        if (failedOriginalOpen) {
+          FailedOriginalInlinePanel(
+            originalText = failedOriginal!!,
+            isKo = strings.isKo,
+            confirmingDiscard = confirmingDiscardOriginal,
+            onClose = {
+              failedOriginalOpen = false
+              confirmingDiscardOriginal = false
+            },
+            onRequestDiscard = { confirmingDiscardOriginal = true },
+            onCancelDiscard = { confirmingDiscardOriginal = false },
+            onConfirmDiscard = {
+              failedOriginalOpen = false
+              confirmingDiscardOriginal = false
+              controller.discardFailedOriginal(uiState.failedOriginalId)
+            },
+          )
+        }
+      }
+
+      ComposerCapsule(
+        accent = accent,
+        value = textFieldValue,
+        onValueChange = { next ->
+          textFieldValue = next
+          controller.onDraftChanged(next.text)
+        },
+        enabled = uiState.canCompose,
+        isSending = uiState.isSending,
+        canSend = uiState.canSendNow,
+        placeholder = if (uiState.readOnly) strings.readOnlyPlaceholder else strings.placeholder,
+        strings = strings,
+        onSend = controller::sendDraft,
+      )
+    }
+  }
+}
+
+/**
+ * Scrolls to the actual bottom edge of [targetIndex], even when the last reply is taller than the viewport.
+ */
+private suspend fun scrollToTrueBottom(listState: LazyListState, targetIndex: Int) {
+  listState.scrollToItem(targetIndex, Int.MAX_VALUE / 2)
+  val layout = listState.layoutInfo
+  val last = layout.visibleItemsInfo.lastOrNull() ?: return
+  if (last.index == targetIndex) {
+    val overflow = (last.offset + last.size) - layout.viewportEndOffset
+    if (overflow > 0) listState.scrollBy(overflow.toFloat())
+  }
+}
+
+@Composable
+private fun sentBubbleMotion(
+  anchorKey: String,
+  sentNonce: Long,
+  reducedMotion: Boolean,
+): Modifier {
+  val density = LocalDensity.current
+  val progress = remember(anchorKey, sentNonce) { Animatable(0f) }
+  LaunchedEffect(anchorKey, sentNonce, reducedMotion) {
+    progress.snapTo(0f)
+    progress.animateTo(
+      1f,
+      if (reducedMotion) tween(REDUCED_FADE_MS) else tween(SENT_BUBBLE_MS, easing = SentBubbleEasing),
+    )
+  }
+  val travelPx = with(density) { 52.dp.toPx() }
+  return Modifier.graphicsLayer {
+    val p = progress.value
+    if (reducedMotion) {
+      alpha = p
+    } else {
+      translationY = (1f - p) * travelPx
+      scaleX = 0.96f + 0.04f * p
+      scaleY = scaleX
+      alpha = 0.35f + 0.65f * p
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MessageBubbleRow(
+  item: ConversationTimelineItem.MessageBubble,
+  commodoreName: String,
+  strings: ConversationStrings,
+  isDarkTheme: Boolean,
+  maxBubbleWidth: Dp,
+  bubbleBodyStyle: TextStyle,
+  accent: ConversationAccent,
+  onOpenObjective: ((String) -> Unit)? = null,
+  modifier: Modifier = Modifier,
+) {
+  val pending = item.deliveryState == MessageDeliveryState.PENDING
+  val agentFill = if (isDarkTheme) Color(0xFF252525) else Color(0xFFECECEC)
+  val agentInk = if (isDarkTheme) Color(0xFFF5F5F5) else Color(0xFF1C1C1C)
+  val speaker = if (item.isHuman) strings.humanLabel else commodoreName
+  val openable = onOpenObjective != null && !item.isStreaming
+  val hasInteractiveRefs = openable && (
+    item.leadingObjective?.openableObjectiveId != null ||
+      item.segments.any { it is ConversationMessageSegment.Reference && it.openableObjectiveId != null } ||
+      item.reportObjectives.any { it.openableObjectiveId != null }
+    )
+  val a11y = remember(speaker, item.text, item.reportObjectives, item.deliveryNote, item.isStreaming, strings) {
+    buildString {
+      append(speaker).append(": ")
+      item.reportObjectives.forEachIndexed { index, goal ->
+        if (index > 0) append(", ")
+        append(strings.reportObjectiveText(goal))
+      }
+      if (item.reportObjectives.isNotEmpty() && item.text.isNotEmpty()) append(", ")
+      append(item.text)
+      item.deliveryNote?.let { append(", ").append(it) }
+      if (item.isStreaming) append(", ").append(strings.streaming)
+    }
+  }
+
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(top = if (item.isContinuedFromSameSpeaker && !item.isHuman) 0.dp else 6.dp),
+    horizontalAlignment = if (item.isHuman) Alignment.End else Alignment.Start,
+  ) {
+    val surfaceModifier = Modifier
+      .widthIn(max = maxBubbleWidth)
+      .let { if (hasInteractiveRefs) it else it.semantics(mergeDescendants = true) { contentDescription = a11y } }
+    val inkColor = if (item.isHuman) accent.ink else agentInk
+    Surface(
+      color = if (item.isHuman) accent.bubble else agentFill,
+      shape = BubbleShape,
+      modifier = surfaceModifier,
+    ) {
+      Column(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = if (item.isHuman) 11.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        if (!item.isHuman && item.reportObjectives.isNotEmpty()) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            for (goal in item.reportObjectives) {
+              val goalId = if (openable) goal.openableObjectiveId else null
+              val line = remember(goal, goalId, strings, isDarkTheme) {
+                buildAnnotatedString {
+                  append(strings.reportObjectiveText(goal))
+                  if (goalId != null) {
+                    addStyle(SpanStyle(textDecoration = TextDecoration.Underline), 0, goal.title.length)
+                  }
+                  if (length > goal.title.length) {
+                    val color = when (goal.state) {
+                      "planning", "started", "steer", "extend", "followup_retry" ->
+                        if (isDarkTheme) Color(0xFF85D1FF) else Color(0xFF00528C)
+                      else -> if (isDarkTheme) Color(0xFFC7C7C7) else Color(0xFF575757)
+                    }
+                    addStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium), goal.title.length, length)
+                  }
+                }
+              }
+              val goalModifier = if (goalId != null) {
+                Modifier.clickable(role = Role.Button) { onOpenObjective?.invoke(goalId) }
+              } else {
+                Modifier
+              }
+              Text(
+                text = line,
+                style = MaterialTheme.typography.labelMedium,
+                color = inkColor,
+                modifier = goalModifier,
+              )
+            }
+          }
+        }
+
+        if (item.isHuman && openable && item.leadingObjective != null) {
+          val leadingId = item.leadingObjective.openableObjectiveId
+          val leadingStyle = bubbleBodyStyle.copy(
+            fontWeight = FontWeight.Medium,
+            textDecoration = if (leadingId != null) TextDecoration.Underline else TextDecoration.None,
+          )
+          val leadingModifier = if (leadingId != null) {
+            Modifier.clickable(role = Role.Button) { onOpenObjective?.invoke(leadingId) }
+          } else {
+            Modifier
+          }
+          Text(
+            text = "[${item.leadingObjective.title}]",
+            style = leadingStyle,
+            color = inkColor,
+            modifier = leadingModifier,
+          )
+        }
+
+        if (item.isHuman && openable && item.segments.any { it is ConversationMessageSegment.Reference && it.openableObjectiveId != null }) {
+          val linkStyles = TextLinkStyles(
+            style = SpanStyle(textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium),
+          )
+          val annotated = remember(item.segments, onOpenObjective, linkStyles) {
+            buildAnnotatedString {
+              for (seg in item.segments) {
+                when (seg) {
+                  is ConversationMessageSegment.Text -> append(seg.text)
+                  is ConversationMessageSegment.Reference -> {
+                    val refId = seg.openableObjectiveId
+                    if (refId != null) {
+                      withLink(LinkAnnotation.Clickable(tag = "objective:$refId", styles = linkStyles) {
+                        onOpenObjective?.invoke(refId)
+                      }) {
+                        append('@').append(seg.title)
+                      }
+                    } else {
+                      append('@').append(seg.title)
+                    }
+                  }
+                }
+              }
+            }
+          }
+          Text(
+            text = annotated,
+            style = bubbleBodyStyle,
+            color = inkColor,
+          )
+        } else if (item.isHuman && openable && item.leadingObjective != null) {
+          val inlinePlain = remember(item.segments) {
+            buildString {
+              for (seg in item.segments) {
+                when (seg) {
+                  is ConversationMessageSegment.Text -> append(seg.text)
+                  is ConversationMessageSegment.Reference -> append('@').append(seg.title)
+                }
+              }
+            }
+          }
+          if (inlinePlain.isNotEmpty()) {
+            Text(
+              text = inlinePlain,
+              style = bubbleBodyStyle,
+              color = inkColor,
+            )
+          }
+        } else if (item.text.isNotEmpty()) {
+          Text(
+            text = item.text,
+            style = bubbleBodyStyle,
+            color = inkColor,
+          )
+        }
+      }
+    }
+    if (item.isHuman && item.deliveryNote != null) {
+      Spacer(Modifier.height(3.dp))
+      Text(
+        text = item.deliveryNote,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (pending) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+        modifier = Modifier.padding(end = 6.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun WorkingIndicatorRow(label: String, reducedMotion: Boolean) {
+  val dotAlpha = if (reducedMotion) 0.75f else {
+    rememberInfiniteTransition(label = "working").animateFloat(
+      initialValue = 0.35f,
+      targetValue = 1f,
+      animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
+      label = "dot",
+    ).value
+  }
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .defaultMinSize(minHeight = 28.dp)
+      .padding(horizontal = 6.dp)
+      .semantics(mergeDescendants = true) {
+        liveRegion = LiveRegionMode.Polite
+        contentDescription = label
+      },
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Box(Modifier.size(8.dp).clip(CircleShape).alpha(dotAlpha).background(MaterialTheme.colorScheme.primary))
+    Spacer(Modifier.width(8.dp))
+    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+  }
+}
+
+@Composable
+private fun FailedOriginalInlinePanel(
+  originalText: String,
+  isKo: Boolean,
+  confirmingDiscard: Boolean,
+  onClose: () -> Unit,
+  onRequestDiscard: () -> Unit,
+  onCancelDiscard: () -> Unit,
+  onConfirmDiscard: () -> Unit,
+) {
+  val bg = MaterialTheme.colorScheme.surfaceVariant
+  val fg = MaterialTheme.colorScheme.onSurface
+  val scrollState = rememberScrollState()
+  Surface(
+    modifier = Modifier.fillMaxWidth(),
+    color = bg,
+    shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(max = 140.dp)
+          .verticalScroll(scrollState),
+      ) {
+        SelectionContainer {
+          Text(
+            text = originalText,
+            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+            color = fg,
+          )
+        }
+      }
+      if (confirmingDiscard) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.End,
+        ) {
+          Text(
+            text = if (isKo) "원문을 버릴까요?" else "Discard original?",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+          )
+          TextButton(onClick = onCancelDiscard) {
+            Text(if (isKo) "취소" else "Cancel")
+          }
+          TextButton(onClick = onConfirmDiscard) {
+            Text(
+              text = if (isKo) "원문 버리기" else "Discard original",
+              color = MaterialTheme.colorScheme.error,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      } else {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.End,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          TextButton(onClick = onRequestDiscard) {
+            Text(
+              text = if (isKo) "원문 버리기" else "Discard original",
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
+          TextButton(onClick = onClose) {
+            Text(if (isKo) "닫기" else "Close")
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun InlineNoticeBanner(
+  text: String,
+  isError: Boolean,
+  actionLabel: String?,
+  onAction: (() -> Unit)?,
+  dismissLabel: String?,
+  onDismiss: (() -> Unit)?,
+) {
+  val bg = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant
+  val fg = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+  Surface(
+    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    color = bg,
+    shape = RoundedCornerShape(14.dp),
+  ) {
+    Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = fg)
+      Spacer(Modifier.width(8.dp))
+      Text(text, style = MaterialTheme.typography.bodySmall, color = fg, modifier = Modifier.weight(1f))
+      if (actionLabel != null && onAction != null) {
+        TextButton(onClick = onAction) { Text(actionLabel, color = fg, fontWeight = FontWeight.SemiBold) }
+      }
+      if (dismissLabel != null && onDismiss != null) {
+        IconButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) {
+          Icon(Icons.Outlined.Close, dismissLabel, Modifier.size(18.dp), tint = fg)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ComposerCapsule(
+  accent: ConversationAccent,
+  value: TextFieldValue,
+  onValueChange: (TextFieldValue) -> Unit,
+  enabled: Boolean,
+  isSending: Boolean,
+  canSend: Boolean,
+  placeholder: String,
+  strings: ConversationStrings,
+  onSend: () -> Unit,
+) {
+  val dark = isSystemInDarkTheme()
+  var focused by remember { mutableStateOf(false) }
+  Surface(
+    modifier = Modifier.fillMaxWidth(),
+    color = if (dark) Color(0xFF2C2C2C) else Color.White,
+    shape = RoundedCornerShape(25.dp),
+    border = BorderStroke(1.dp, if (focused) accent.bubble else if (dark) Color(0xFF3D3D3D) else Color(0xFFD3D3D3)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(Modifier.weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+        if (value.text.isEmpty()) {
+          Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        BasicTextField(
+          value = value,
+          onValueChange = onValueChange,
+          enabled = enabled,
+          maxLines = 6,
+          textStyle = MaterialTheme.typography.bodyMedium.copy(
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            lineHeight = 22.sp,
+          ),
+          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+          keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+          modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { ev ->
+              if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter) &&
+                !ev.isShiftPressed && value.composition == null && canSend
+              ) {
+                onSend(); true
+              } else false
+            }
+            .semantics { contentDescription = strings.composerAria },
+        )
+      }
+      Spacer(Modifier.width(6.dp))
+      IconButton(
+        onClick = { if (canSend) onSend() },
+        enabled = canSend,
+        modifier = Modifier.size(48.dp).semantics { contentDescription = if (isSending) strings.sendingAria else strings.sendAria },
+      ) {
+        Box(
+          modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(accent.button.copy(alpha = if (canSend || isSending) 1f else 0.5f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          if (isSending) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          } else {
+            Icon(
+              Icons.Rounded.ArrowUpward,
+              null,
+              Modifier.size(18.dp),
+              tint = accent.icon.copy(alpha = if (canSend) 1f else 0.5f),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun isReducedMotionEnabled(context: Context): Boolean = try {
+  Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+} catch (_: Exception) {
+  false
+}

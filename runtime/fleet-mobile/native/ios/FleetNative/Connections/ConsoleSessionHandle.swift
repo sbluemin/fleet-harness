@@ -69,6 +69,29 @@ final class ConsoleSessionHandle {
   func invalidate() { lifetime.cancel() }
   deinit { lifetime.cancel() }
 
+  // Multiple windows and all chat screens share this login's single foreground connection.
+  private(set) lazy var conversationEvents = CommodoreEventHub(session: self)
+
+  // Keep the authenticated origin inside this generation. Frame decoding runs
+  // off the main actor; invalidation closes an idle receive as well as an upgrade.
+  nonisolated func receiveEvents(ticket: String, onFrame: @Sendable (PinnedEventSocket.Frame) async throws -> Void) async throws {
+    guard lifetime.isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    let socket = try pinned.eventSocket(endpoint: endpoint, ticket: ticket)
+    let unregister = await onInvalidate { socket.cancel() }
+    defer {
+      unregister()
+      socket.cancel()
+    }
+    guard lifetime.isValid, !Task.isCancelled else { throw CancellationError() }
+    for try await frame in socket.frames() {
+      guard lifetime.isValid, !Task.isCancelled else { throw CancellationError() }
+      try await onFrame(frame)
+    }
+    if !lifetime.isValid { throw CancellationError() }
+  }
+
   func post(_ route: ConsoleRoute, body: Data, clientSendId: UUID? = nil) async throws -> ConsoleJSONResponse {
     guard isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full || route == .eventsTicket else { throw ConsoleClientError.monitoringAccessDenied }

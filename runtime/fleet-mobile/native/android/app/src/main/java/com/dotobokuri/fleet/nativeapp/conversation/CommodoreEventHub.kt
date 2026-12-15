@@ -1,0 +1,255 @@
+package com.dotobokuri.fleet.nativeapp.conversation
+
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
+import java.util.concurrent.ConcurrentHashMap
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.connections.HomeRosterEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal sealed interface HubSignal {
+  data object Ready : HubSignal
+  data object Gap : HubSignal
+  data class Event(val event: CommodoreStreamEvent) : HubSignal
+}
+
+/**
+ * One login, one foreground connection. Like the conversation controller, all
+ * lifecycle, roster and subscriber mutations run on Main. The transport and JSON
+ * decoding run off Main. No lock is held across callbacks into the coordinator.
+ */
+internal class CommodoreEventHub(
+  private val eventsProvider: ConversationEventsProvider,
+  private val reportRoster: (HomeRosterEvent, String?) -> Unit,
+  private val isSessionValid: () -> Boolean,
+  observeInvalidation: (() -> Unit) -> () -> Unit,
+  dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+  private val initialReconnectDelayMs: Long = 1_000L,
+  private val maxReconnectDelayMs: Long = 15_000L,
+) {
+  constructor(session: ConsoleSessionHandle) : this(
+    eventsProvider = session::commodoreEvents,
+    reportRoster = session::reportRosterEvent,
+    isSessionValid = { session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL },
+    observeInvalidation = session::onInvalidate,
+  )
+
+  private class Subscriber(val id: String, val receive: (HubSignal) -> Unit)
+
+  private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+  // Invalidation can arrive off Main (or immediately during construction).
+  // Only outstanding IDs need an offscreen listener. Never replay an event or keep
+  // a record of previously confirmed sends. Invalidation may arrive off Main.
+  private class ReceiptTarget(val store: ConversationMemoryStore, val key: ConversationScopeKey, val login: String)
+  private val pending = ConcurrentHashMap<String, ReceiptTarget>()
+  private val detach = observeInvalidation { scope.cancel(); clearPending() }
+  private val subscribers = mutableSetOf<Subscriber>()
+  private val leases = mutableSetOf<Any>()
+  private val cleared = mutableMapOf<String, Long>()
+  private val changed = mutableMapOf<String, Long>()
+  private var loop: Job? = null
+  private var attempt: Any? = null
+  private var ready = false
+  private val valid get() = scope.isActive && isSessionValid()
+  val isReady get() = ready && valid
+
+  // While GAP blocks roster reads, a manual retry may only wake the existing
+  // socket loop. Never interrupt a live attempt, start a second one or queue retries.
+  private val waitingToReconnect = MutableStateFlow(false)
+  val canRetryConnection = waitingToReconnect.asStateFlow()
+
+  fun retryConnection() {
+    if (valid && leases.isNotEmpty()) waitingToReconnect.value = false
+  }
+
+  fun acquireForegroundLease(): () -> Unit {
+    if (!valid) return {}
+    val token = Any()
+    leases.add(token)
+    if (leases.size == 1) {
+      // A chat can attach before the list's lifecycle observer fires. Do not
+      // cancel its fresh page request just because the first lease arrived.
+      reportRoster(HomeRosterEvent.GAP, null)
+      val previous = loop
+      // Even a lease cancelled during teardown must pass the wait on to the
+      // next lease. Never launch the transport in a separate, detached job.
+      loop = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        if (previous != null) withContext(NonCancellable) { previous.join() }
+        var backoff = initialReconnectDelayMs
+        while (isActive && valid && leases.isNotEmpty()) {
+          val current = Any()
+          attempt = current
+          try {
+            eventsProvider().collect { frame ->
+              currentCoroutineContext().ensureActive()
+              if (!valid || attempt !== current) return@collect
+              when (frame) {
+                ConversationEvent.Opened -> if (!ready) {
+                  ready = true
+                  backoff = initialReconnectDelayMs
+                  reportRoster(HomeRosterEvent.READY, null)
+                  notifySubscribers(HubSignal.Ready)
+                }
+                is ConversationEvent.Data -> if (ready) {
+                  val event = withContext(ioDispatcher) { ConversationJsonParser.parseStreamEvent(frame.json) }
+                  if (event != null && valid && attempt === current) {
+                    reportBeforeFiltering(event)
+                    notifySubscribers(HubSignal.Event(event), event.commodoreId)
+                    finishOffscreen(event)
+                  }
+                }
+              }
+            }
+          } catch (cancel: CancellationException) {
+            ensureActive()
+          } catch (_: Exception) {
+            // A ticket failure is not a per-owner 403/404. Session 401 handling
+            // invalidates the handle and cancels this scope before returning.
+          }
+          if (!isActive || !valid || attempt !== current) return@launch
+          gap()
+          waitingToReconnect.value = true
+          try {
+            withTimeoutOrNull(backoff) { waitingToReconnect.first { !it } }
+          } finally {
+            waitingToReconnect.value = false
+          }
+          backoff = (backoff * 2).coerceAtMost(maxReconnectDelayMs)
+        }
+      }
+    }
+    return {
+      if (leases.remove(token) && leases.isEmpty()) {
+        loop?.cancel()
+        gap()
+      }
+    }
+  }
+
+  fun subscribe(commodoreId: String, receive: (HubSignal) -> Unit): () -> Unit {
+    if (!valid) return {}
+    val subscriber = Subscriber(commodoreId, receive)
+    subscribers.add(subscriber)
+    return { subscribers.remove(subscriber) }
+  }
+
+  private fun gap() {
+    attempt = null
+    ready = false
+    if (!valid) return
+    reportRoster(HomeRosterEvent.GAP, null)
+    notifySubscribers(HubSignal.Gap)
+  }
+
+  private fun notifySubscribers(signal: HubSignal, id: String? = null) {
+    // A removal can unsubscribe its own controller during delivery.
+    for (sub in subscribers.toList()) {
+      if (valid && sub in subscribers && (id == null || sub.id == id)) sub.receive(signal)
+    }
+  }
+
+  fun trackSend(store: ConversationMemoryStore, key: ConversationScopeKey, login: String) {
+    pending[key.commodoreId] = ReceiptTarget(store, key, login)
+    if (!valid) forgetSend(key.commodoreId)
+  }
+
+  fun forgetSend(id: String) {
+    val target = pending.remove(id) ?: return
+    target.store.forgetSend(target.key, target.login)
+  }
+
+  private fun clearPending() { pending.keys.forEach(::forgetSend) }
+
+  private fun finishOffscreen(event: CommodoreStreamEvent) {
+    if (event !is CommodoreStreamEvent.TranscriptAppended || event.entry !is TranscriptEntry.HumanMessage) return
+    val id = event.commodoreId
+    val target = pending[id] ?: return
+    val echo = event.clientSendId ?: return
+    if (event.entry.seq > clearBoundary(id) && target.store.confirmSend(target.key, target.login, echo)) {
+      pending.remove(id, target)
+    }
+  }
+
+  private fun reportBeforeFiltering(event: CommodoreStreamEvent) {
+    val id = event.commodoreId
+    when (event) {
+      is CommodoreStreamEvent.Removing -> {
+        forgetSend(id)
+        reportRoster(HomeRosterEvent.NOT_FOUND, id)
+      }
+      is CommodoreStreamEvent.Removed -> {
+        forgetSend(id)
+        reportRoster(HomeRosterEvent.REMOVED, id)
+      }
+      is CommodoreStreamEvent.RunChanged -> reportRoster(HomeRosterEvent.CHANGED, id)
+      is CommodoreStreamEvent.TranscriptAppended -> {
+        val entry = event.entry
+        if (entry is TranscriptEntry.HumanMessage || entry is TranscriptEntry.CommodoreText) {
+          reportTranscriptChanged(id, entry.seq)
+        }
+      }
+      is CommodoreStreamEvent.Cleared -> {
+        reportClearedBoundary(id, event.clearedThrough)
+      }
+      is CommodoreStreamEvent.StateUpdated -> {
+        if (event.clearedThrough != null && reportClearedBoundary(id, event.clearedThrough)) return
+        when (event.change) {
+          "clear" -> if (event.clearedThrough == null) {
+            forgetSend(id)
+            reportRoster(HomeRosterEvent.CLEARED, id)
+          }
+          "created", "alias", "theaters", "order", "run" -> reportRoster(HomeRosterEvent.CHANGED, id)
+        }
+      }
+      is CommodoreStreamEvent.LiveTextDelta, is CommodoreStreamEvent.LiveToolStart -> Unit
+    }
+  }
+
+  // Sequence watermarks only: deduplicate the send receipt, its WSS echo and
+  // repeated state snapshots without retaining message bodies or a replay log.
+  fun reportTranscriptChanged(id: String, seq: Long) {
+    if (!valid || seq <= maxOf(changed[id] ?: 0L, cleared[id] ?: 0L)) return
+    changed[id] = seq
+    reportRoster(HomeRosterEvent.CHANGED, id)
+  }
+
+  fun clearBoundary(id: String): Long = cleared[id] ?: 0L
+
+  fun reportClearedBoundary(id: String, boundary: Long): Boolean {
+    if (!valid || boundary <= (cleared[id] ?: 0L)) return false
+    cleared[id] = boundary
+    forgetSend(id)
+    reportRoster(HomeRosterEvent.CLEARED, id)
+    return true
+  }
+
+  fun reportDenied(id: String, notFound: Boolean) {
+    forgetSend(id)
+    if (valid) reportRoster(if (notFound) HomeRosterEvent.NOT_FOUND else HomeRosterEvent.FORBIDDEN, id)
+  }
+
+  fun invalidate() {
+    scope.cancel()
+    detach()
+    subscribers.clear()
+    leases.clear()
+    clearPending()
+  }
+}
