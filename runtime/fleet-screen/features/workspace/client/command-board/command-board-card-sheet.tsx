@@ -283,10 +283,16 @@ export interface CommandBoardCardSheetProps {
   readonly decisionTarget?: PersonHoldTarget;
   readonly focusMissionId?: string;
   readonly section?: OpenObjectiveDetailRequest["section"];
+  readonly focusNonce?: number;
   readonly timeline?: ObjectivePanelTimeline;
+  /** `true`면 상단 뒤로가기 버튼을 숨긴다(지휘관 채팅 우측 원페이지 상세). */
+  readonly hideBack?: boolean;
+  /** `true`면 `timeline` prop 없이도 사령관 기록에서 메인 언급·보드 흐름을 직접 구독한다. */
+  readonly resolveTimeline?: boolean;
   readonly headerAction?: ReactNode;
   readonly onClose: () => void;
-  readonly onOpenObjective?: () => void;
+  /** `null`이면 이미 해당 목표 대화 안에 있으므로 '대화 열기' 버튼을 숨긴다. */
+  readonly onOpenObjective?: (() => void) | null;
   readonly onOpenCommodore?: () => void;
   readonly onSelectObjective?: (objectiveId: string) => boolean;
   readonly onDispatch?: (text: string) => Promise<void>;
@@ -294,7 +300,7 @@ export interface CommandBoardCardSheetProps {
 
 /** 목록 필터·완료 구간·보드의 표시 여부와 무관하게 같은 목표를 실시간으로 읽는다. */
 export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
-  const { objectiveId, item, language, onClose } = props;
+  const { objectiveId, item, language, hideBack = false, headerAction, onClose } = props;
   const t = useT();
   const readLive = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
   const live = useSyncExternalStore(subscribeObjectiveOrFinished, readLive, readLive);
@@ -307,9 +313,14 @@ export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
     return () => { active = false; };
   }, [objectiveId]);
   if (!objective || objective.removed) {
-    return <div className="command-board-sheet-topbar">
-      <button type="button" className="command-board-icon-btn" onClick={onClose} aria-label={t("commandBoard.sheet.back")}><ChevronGlyph direction="left" /></button>
-      <span role="status">{failed || objective?.removed ? t("commandBoard.sheet.unavailable") : getT(language)("objectives.results.loading")}</span>
+    return <div className="command-board-sheet" data-command-board-sheet={objectiveId} data-detail-host={item ? "flow" : hideBack ? "commander" : "commodore"}>
+      <header className="command-board-sheet-topbar">
+        {!hideBack ? (
+          <button type="button" className="command-board-icon-btn" onClick={onClose} aria-label={t("commandBoard.sheet.back")}><ChevronGlyph direction="left" /></button>
+        ) : null}
+        <span role="status" className="command-board-sheet-title">{failed || objective?.removed ? t("commandBoard.sheet.unavailable") : getT(language)("objectives.results.loading")}</span>
+        {headerAction}
+      </header>
     </div>;
   }
   return <ObjectiveDetailBody {...props} objective={objective} />;
@@ -318,7 +329,7 @@ export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
 /** 플로우의 메인 참조와 보드 동작은 하단 대화와 같은 사령관 기록을 구독한다. */
 function BoardConversation({ commodoreId, language, objectiveId, onOpenCommodore, onOpenObjective }: {
   commodoreId: string; language: "en" | "ko"; objectiveId: string;
-  onOpenCommodore: () => void; onOpenObjective: () => void;
+  onOpenCommodore: () => void; onOpenObjective?: () => void;
 }) {
   const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
   const index = useCommodoreObjectiveIndex(commodoreId);
@@ -332,7 +343,7 @@ function BoardConversation({ commodoreId, language, objectiveId, onOpenCommodore
 
 function ObjectiveConversation({ timeline, commodoreId, language, onOpenCommodore, onOpenObjective }: {
   timeline: ObjectivePanelTimeline | undefined; commodoreId: string; language: "en" | "ko";
-  onOpenCommodore?: () => void; onOpenObjective: () => void;
+  onOpenCommodore?: () => void; onOpenObjective?: () => void;
 }) {
   const ct = getCommodoreT(language);
   const groups = useMemo(() => buildDispatchTimeline(timeline?.boardActions ?? [], language, false)
@@ -354,7 +365,7 @@ function ObjectiveConversation({ timeline, commodoreId, language, onOpenCommodor
 
 function ObjectiveDetailBody({
   objective, item, language, phone = false, autoFocusClose = false, decisionTarget, focusMissionId,
-  section, timeline, headerAction, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
+  section, focusNonce, timeline, hideBack = false, resolveTimeline = false, headerAction, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language, phone), [language, phone]);
@@ -474,7 +485,7 @@ function ObjectiveDetailBody({
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [section, focusMissionId, missionReady]);
+  }, [section, focusMissionId, missionReady, focusNonce]);
 
   // 실제 live personHold DOM이 있을 때만 해당 기존 결정 위치로 스크롤하고 비파괴 포커스를 옮긴다.
   const focusDecisionTarget = useCallback((target: PersonHoldTarget): boolean => {
@@ -497,9 +508,11 @@ function ObjectiveDetailBody({
   }, [autoFocusClose, decisionTarget, focusDecisionTarget]);
 
   const handleOpenChat = useCallback(() => {
+    if (onOpenObjective === null) return;
     if (onOpenObjective) onOpenObjective();
     else openCommanderConversation(commodoreId, objective.id);
   }, [commodoreId, objective.id, onOpenObjective]);
+  const openObjectiveAction = onOpenObjective === null ? undefined : handleOpenChat;
 
   const handleOpenRelatedObjective = useCallback((targetId: string) => {
     if (onSelectObjective?.(targetId)) return;
@@ -1271,12 +1284,14 @@ function ObjectiveDetailBody({
   };
 
   return (
-    <div ref={sheetRootRef} className="command-board-sheet" data-command-board-sheet={objective.id} data-detail-host={item ? "flow" : "commodore"} style={accent}>
+    <div ref={sheetRootRef} className="command-board-sheet" data-command-board-sheet={objective.id} data-detail-host={item ? "flow" : hideBack ? "commander" : "commodore"} style={accent}>
       <header className="command-board-sheet-topbar">
-        <button type="button" ref={closeRef} data-detail-back="" className="command-board-icon-btn" onClick={onClose}
-          aria-label={t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}>
-          <ChevronGlyph direction="left" />
-        </button>
+        {!hideBack ? (
+          <button type="button" ref={closeRef} data-detail-back="" className="command-board-icon-btn" onClick={onClose}
+            aria-label={t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}>
+            <ChevronGlyph direction="left" />
+          </button>
+        ) : null}
         <h2 className="command-board-sheet-title" title={objective.title}>{objective.title}</h2>
         {headerAction}
         {item ? <button type="button" className="command-board-icon-btn" aria-label={t("commandBoard.inspector.closeAria")} onClick={onClose}><CloseGlyph /></button> : null}
@@ -1289,18 +1304,20 @@ function ObjectiveDetailBody({
             <span className="command-board-sheet-context-meta">
               {statusLabel}{missions.length ? ` · ${ct("commodore.panel.missionsCount", { done: doneMissionsCount, total: missions.length })}` : ""}
             </span>
-            <button type="button" className="command-board-sheet-open-link" onClick={handleOpenChat}>
-              {column === "review" ? ct("commodore.panel.openReview") : t(column === "fresh" ? "commandBoard.card.openStart" : "commandBoard.card.openChat")}
-              <ExternalGlyph />
-            </button>
+            {openObjectiveAction ? (
+              <button type="button" className="command-board-sheet-open-link" onClick={openObjectiveAction}>
+                {column === "review" ? ct("commodore.panel.openReview") : t(column === "fresh" ? "commandBoard.card.openStart" : "commandBoard.card.openChat")}
+                <ExternalGlyph />
+              </button>
+            ) : null}
           </div>
           {item?.due ? <span className={`command-board-due${item.due.overdue ? " is-overdue" : ""}`}>
             {item.due.overdue ? t("commandBoard.card.overdue", { date: formatShortDueDate(item.due.date) }) : formatShortDueDate(item.due.date)}
           </span> : null}
-          {item && onOpenCommodore ? (
-            <BoardConversation commodoreId={commodoreId} objectiveId={objective.id} language={language} onOpenCommodore={onOpenCommodore} onOpenObjective={handleOpenChat} />
+          {(item || resolveTimeline) && onOpenCommodore ? (
+            <BoardConversation commodoreId={commodoreId} objectiveId={objective.id} language={language} onOpenCommodore={onOpenCommodore} onOpenObjective={openObjectiveAction} />
           ) : (
-            <ObjectiveConversation {...{ timeline, commodoreId, language, onOpenCommodore }} onOpenObjective={handleOpenChat} />
+            <ObjectiveConversation {...{ timeline, commodoreId, language, onOpenCommodore }} onOpenObjective={openObjectiveAction} />
           )}
           </div>
         </aside>
@@ -1706,7 +1723,7 @@ function ObjectiveDetailBody({
                     objectiveId={objective.id}
                     language={language}
                     phone={phone}
-                    open={handleOpenChat}
+                    open={openObjectiveAction}
                   />
                 </div>
               ) : !objective.done && followupOpenList.length > 0 ? (

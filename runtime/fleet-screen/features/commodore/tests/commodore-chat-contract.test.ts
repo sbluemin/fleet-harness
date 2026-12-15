@@ -30,6 +30,7 @@ import {
   createFakeDeviceStorage,
 } from "../../../core/client/src/runtime/fake-slots.js";
 import {
+  COMMANDER_OBJECTIVE_PANEL_OPEN_KEY,
   createScreenStorage,
   OBJECTIVE_PANEL_FILTER_KEY,
   OBJECTIVE_PANEL_OPEN_KEY,
@@ -37,22 +38,29 @@ import {
   OBJECTIVE_PANEL_WIDTH_KEY,
 } from "../../../core/client/src/runtime/screen-storage.js";
 import {
+  closeCommanderObjectivePanelDrawer,
   closeObjectivePanelDrawer,
+  focusCommanderObjectivePanel,
+  isCommanderObjectivePanelDockedOpen,
+  isCommanderObjectivePanelVisible,
   isObjectivePanelDockedOpen,
   isObjectivePanelVisible,
   latchInitialObjectivePanelDockedOpen,
   markObjectiveRead,
   OBJECTIVE_PANEL_MAX_WIDTH_PX,
   OBJECTIVE_PANEL_WIDTH_SPEC,
+  readCommanderObjectivePanelState,
   readObjectivePanelState,
   readObjectivePanelUiState,
   resetObjectivePanelStore,
   responsiveObjectivePanelDefaultWidth,
+  setCommanderObjectivePanelOpen,
   setExpandedObjective,
   setObjectivePanelFilter,
   setObjectivePanelFilterOpen,
   setObjectivePanelOpen,
   setObjectivePanelSearchQuery,
+  toggleCommanderObjectivePanel,
   toggleObjectivePanel,
   toggleObjectivePanelSearchSectionOverride,
   toggleObjectivePanelSectionCollapsed,
@@ -918,9 +926,27 @@ describe("commodore objective panel visibility split (main chat vs objective pan
       expect(readObjectivePanelState("c1").readWatermarks.get("obj-b")).toBeUndefined();
       expect(readObjectivePanelState("c2").readWatermarks.get("obj-b")).toBe(34_000);
 
-      // 6. 재수화(새로고침 시뮬레이션): 영속 UI 상태는 복원되고 검색어·드로어·개별 펼침은 초기화된다.
+      // 6. 지휘관 목표 상세 패널은 사령관 패널 열림 설정과 분리되어 도킹 모드 기본 펼침을 유지한다.
+      setObjectivePanelOpen("c1", false, false);
+      expect(isCommanderObjectivePanelDockedOpen()).toBe(true);
+      expect(isCommanderObjectivePanelVisible(false)).toBe(true);
+      expect(isCommanderObjectivePanelVisible(true)).toBe(false);
+      toggleCommanderObjectivePanel(false);
+      expect(isCommanderObjectivePanelDockedOpen()).toBe(false);
+      expect(legacyStorage.device.get(COMMANDER_OBJECTIVE_PANEL_OPEN_KEY)).toBe("0");
+      focusCommanderObjectivePanel("obj-a", { section: "missions", missionId: "m1" }, false);
+      expect(isCommanderObjectivePanelDockedOpen()).toBe(true);
+      expect(readCommanderObjectivePanelState().detailFocus).toMatchObject({ objectiveId: "obj-a", section: "missions", missionId: "m1" });
+      setCommanderObjectivePanelOpen(true, true);
+      expect(isCommanderObjectivePanelVisible(true)).toBe(true);
+      closeCommanderObjectivePanelDrawer();
+      expect(isCommanderObjectivePanelVisible(true)).toBe(false);
+      setObjectivePanelOpen("c1", true, false);
+
+      // 7. 재수화(새로고침 시뮬레이션): 영속 UI 상태는 복원되고 검색어·드로어·개별 펼침·지휘관 포커스는 초기화된다.
       setObjectivePanelSearchQuery("남은검색어");
       setObjectivePanelOpen("c1", true, true);
+      setCommanderObjectivePanelOpen(true, true);
       resetObjectivePanelStore();
       expect(readObjectivePanelUiState()).toMatchObject({
         dockedOpen: true,
@@ -932,6 +958,11 @@ describe("commodore objective panel visibility split (main chat vs objective pan
         searchSectionOverrides: {},
       });
       expect(readObjectivePanelState("c1").expandedObjectiveId).toBeNull();
+      expect(readCommanderObjectivePanelState()).toEqual({
+        dockedOpen: true,
+        drawerOpen: false,
+        detailFocus: null,
+      });
     } finally {
       releaseLegacy();
       legacyStorage.dispose();

@@ -420,6 +420,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     window.history.replaceState(null, "", "/");
     root = document.createElement("div");
     document.body.appendChild(root);
+    vi.stubGlobal("innerWidth", 1440);
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
       cb(0);
       return 1;

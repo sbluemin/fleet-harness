@@ -6,7 +6,13 @@ import type { ClientTheaterInboxCapability } from "../../workspace/shared/theate
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { registerObjectiveDetailOpener } from "../../objectives/client/unified-detail-nav.js";
-import { isCurrentObjectivePanelDrawerLayout, setExpandedObjective, setObjectivePanelOpen } from "./commodore-objective-panel-store.js";
+import {
+  focusCommanderObjectivePanel,
+  getActiveCommanderPanelHostId,
+  isCurrentObjectivePanelDrawerLayout,
+  setExpandedObjective,
+  setObjectivePanelOpen,
+} from "./commodore-objective-panel-store.js";
 import { setCommodoreMapMode, setCommodoreMapSelection } from "./commodore-map/map-mode.js";
 import { loadCommodore, loadTranscript, transcriptNeeded } from "./commodore-state.js";
 import { getConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
@@ -144,6 +150,10 @@ export function connectCommodoreConversation(next: ClientConversationCapability 
   port = next ?? null;
   inbox = nextInbox ?? null;
   const unregisterDetail = registerObjectiveDetailOpener(({ commodoreId, objectiveId, ...focus }) => {
+    if (getActiveCommanderPanelHostId() === objectiveId) {
+      focusCommanderObjectivePanel(objectiveId, focus, isCurrentObjectivePanelDrawerLayout());
+      return;
+    }
     if (!commodoreId || !openCommodoreConversation(commodoreId)) return;
     setCommodoreMapMode(commodoreId, "chat");
     setExpandedObjective(commodoreId, objectiveId, focus);

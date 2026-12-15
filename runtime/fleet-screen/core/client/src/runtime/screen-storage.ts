@@ -8,6 +8,8 @@ export const DEFAULT_BROWSER_COLUMN_WIDTH_PX = 560;
 export const OBJECTIVE_PANEL_WIDTH_KEY = "fleet-console.commodore.objectivePanelWidth";
 /** 사령관 목표 패널 도킹 열림 여부 기기 키 (`"1" | "0"`). */
 export const OBJECTIVE_PANEL_OPEN_KEY = "fleet-console.commodore.objectivePanelOpen";
+/** 지휘관 목표 상세 패널 도킹 열림 여부 기기 키 (`"1" | "0"`). 미설정 시 기본 펼침(`true`). */
+export const COMMANDER_OBJECTIVE_PANEL_OPEN_KEY = "fleet-console.commander.objectivePanelOpen";
 /** 사령관 목표 패널 섹션 접힘 상태 기기 키 (JSON `{ "not-started"?: boolean, "completed"?: boolean }`). */
 export const OBJECTIVE_PANEL_SECTIONS_KEY = "fleet-console.commodore.objectivePanelSections";
 /** 사령관 목표 패널 필터 상태 기기 키 (JSON `{ filter: "all" | "active" | "waiting", filterOpen: boolean }`). */
