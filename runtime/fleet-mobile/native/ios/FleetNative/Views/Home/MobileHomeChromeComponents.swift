@@ -235,28 +235,36 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
     let status = commodore.statusDisplay
     let preview = MobileHomeFormatting.previewText(for: commodore)
     let showStatusBadge = status.tone == .working || status.tone == .warning || status.tone == .error
+    let expanded = dynamicTypeSize.isAccessibilitySize
+    let header = expanded
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+    let portrait = avatar(commodore)
+      .frame(width: 44, height: 44)
+      .accessibilityHidden(true)
 
     Button(action: onTap) {
       HStack(alignment: .center, spacing: 14) {
-        avatar(commodore)
-          .frame(width: 44, height: 44)
-          .accessibilityHidden(true)
+        if !expanded { portrait }
 
         VStack(alignment: .leading, spacing: 3) {
-          HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(commodore.displayName)
-              .fleetFont(.body, weight: .semibold)
-              .foregroundStyle(.primary)
-              .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+          header {
+            HStack(spacing: 6) {
+              if expanded { portrait }
+              Text(commodore.displayName)
+                .fleetFont(.body, weight: .semibold)
+                .foregroundStyle(.primary)
+                .lineLimit(expanded ? 2 : 1)
 
-            if isSelected && style == .splitPane {
-              Circle()
-                .fill(Color.primary)
-                .frame(width: 5, height: 5)
-                .accessibilityHidden(true)
+              if isSelected && style == .splitPane {
+                Circle()
+                  .fill(Color.primary)
+                  .frame(width: 5, height: 5)
+                  .accessibilityHidden(true)
+              }
             }
 
-            Spacer(minLength: 6)
+            if !expanded { Spacer(minLength: 6) }
 
             if showStatusBadge {
               Text(status.text)
@@ -279,7 +287,8 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
           Text(preview)
             .fleetFont(.subheadline)
             .foregroundStyle(.secondary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .lineLimit(expanded ? 3 : 1)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
