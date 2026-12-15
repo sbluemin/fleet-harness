@@ -167,6 +167,7 @@ final class MobileHomeObjectivesStore: ObservableObject {
       feedSubscriptions[added] = session.conversationEvents.subscribe(added) { [weak self] event in
         guard let self, self.feedSessionKey == expectedKey else { return }
         switch event {
+        case .agentChanged: break
         case .objective(let commodoreId, let objectiveId, let hidden):
           if hidden {
             self.removeHidden(commodoreId: commodoreId, objectiveId: objectiveId)

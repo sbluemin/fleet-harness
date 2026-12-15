@@ -5,6 +5,10 @@ enum ConsoleRoute: String, Sendable {
   case message = "/api/v1/commodore/message"
   case eventsTicket = "/api/v1/events/ticket"
   case objectivesState = "/api/v1/objectives/state"
+  case agentTicket = "/api/v1/agent/ticket"
+  case commanderMessage = "/api/v1/objectives/commander/message"
+  case conversationBroadcast = "/api/v1/objectives/conversation/broadcast"
+  case commanderStop = "/api/v1/objectives/commander/stop"
 }
 
 struct ConsoleJSONResponse: Sendable {
@@ -24,7 +28,7 @@ enum HomeRosterEvent: Sendable {
 
 /// One authenticated generation. Neither the caller nor a later login can retarget a request.
 @MainActor
-final class ConsoleSessionHandle {
+final class ConsoleSessionHandle: Sendable {
   let activeConsoleId: String
   let accountKey: String
   let sessionKey: String
@@ -74,11 +78,11 @@ final class ConsoleSessionHandle {
 
   // Keep the authenticated origin inside this generation. Frame decoding runs
   // off the main actor; invalidation closes an idle receive as well as an upgrade.
-  nonisolated func receiveEvents(ticket: String, onFrame: @Sendable (PinnedEventSocket.Frame) async throws -> Void) async throws {
+  nonisolated func receiveEvents(ticket: String, channel: PinnedEventSocket.Channel = .events, onFrame: @Sendable (PinnedEventSocket.Frame) async throws -> Void) async throws {
     guard lifetime.isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
     guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
-    let socket = try pinned.eventSocket(endpoint: endpoint, ticket: ticket)
+    let socket = try pinned.eventSocket(endpoint: endpoint, ticket: ticket, channel: channel)
     let unregister = await onInvalidate { socket.cancel() }
     defer {
       unregister()
@@ -88,6 +92,7 @@ final class ConsoleSessionHandle {
     for try await frame in socket.frames() {
       guard lifetime.isValid, !Task.isCancelled else { throw CancellationError() }
       try await onFrame(frame)
+      socket.advanceJournal()
     }
     if !lifetime.isValid { throw CancellationError() }
   }
@@ -95,13 +100,29 @@ final class ConsoleSessionHandle {
   func post(_ route: ConsoleRoute, body: Data, clientSendId: UUID? = nil) async throws -> ConsoleJSONResponse {
     guard isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full || route == .eventsTicket else { throw ConsoleClientError.monitoringAccessDenied }
-    guard (route == .message) == (clientSendId != nil) else { throw ConsoleClientError.invalidRequest }
+    let sends = route == .message || route == .commanderMessage || route == .conversationBroadcast
+    guard sends == (clientSendId != nil) else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await client.post(endpoint: endpoint, route: route, body: body, clientSendId: clientSendId, request: request)
+    }
+  }
+
+  func agentRead(_ route: AgentReadRoute) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.agentRead(endpoint: endpoint, route: route, request: request)
+    }
+  }
+
+  private func perform(_ operation: (RequestLifetime) async throws -> ConsoleJSONResponse) async throws -> ConsoleJSONResponse {
     let request = RequestLifetime()
     let unregister = onInvalidate { request.cancel() }
     defer { unregister() }
     do {
       let response = try await withTaskCancellationHandler {
-        try await client.post(endpoint: endpoint, route: route, body: body, clientSendId: clientSendId, request: request)
+        try await operation(request)
       } onCancel: { request.cancel() }
       guard isValid, !Task.isCancelled else { throw CancellationError() }
       return response

@@ -240,6 +240,13 @@ final class ObjectiveBrowserStore: ObservableObject {
   }
 
   /// Detail ALWAYS resolves live from the current board by `(commodoreId, objectiveId)` pair.
+  func chatSession(for target: ObjectiveTargetKey) -> ConsoleSessionHandle? {
+    guard phase == .loaded, let session = boundSession, session.isValid, session.accessGrade == .full,
+          session.sessionKey == scope?.sessionKey, session.conversationEvents.isReady,
+          !failedCommodoreIds.contains(target.commodoreId), objective(for: target) != nil else { return nil }
+    return session
+  }
+
   func objective(for target: ObjectiveTargetKey) -> ObjectiveItem? {
     guard !isContentHidden, let scope else { return nil }
     let allowed = Set(targetCommodoreIds(for: scope))
@@ -497,6 +504,7 @@ final class ObjectiveBrowserStore: ObservableObject {
       guard wire.op == "removed" || wire.op == "removing" else { return }
       handleCommodoreRemoved(wire.commodoreId)
 
+    case .agentChanged: break
     case .objective(let commodoreId, let objectiveId, let hidden):
       let allowed = Set(targetCommodoreIds(for: scope))
       guard allowed.contains(commodoreId) else { return }

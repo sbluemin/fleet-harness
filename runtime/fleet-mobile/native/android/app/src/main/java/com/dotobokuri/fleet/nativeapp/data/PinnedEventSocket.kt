@@ -6,6 +6,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
@@ -29,6 +30,7 @@ internal fun pinnedEventFrames(
   ticket: String,
   trust: X509TrustManager,
   verifier: HostnameVerifier,
+  chat: Boolean,
 ): Flow<ConsoleEventFrame> = callbackFlow {
   if (!ticket.matches(Regex("[A-Za-z0-9_-]{43}"))) throw FleetException(FleetErrorCode.INVALID_RESPONSE)
   val cookie = FleetCookiePolicy.buildCookieHeader(cookies, target.port)
@@ -44,7 +46,7 @@ internal fun pinnedEventFrames(
     .pingInterval(30, TimeUnit.SECONDS)
     .build()
   val request = Request.Builder()
-    .url("${target.origin}/api/v1/events/ws?ticket=$ticket")
+    .url("${target.origin}/api/v1/${if (chat) "agent" else "events"}/ws?ticket=$ticket")
     .header("Origin", target.origin)
     .header("Cookie", cookie)
     .build()
@@ -55,7 +57,13 @@ internal fun pinnedEventFrames(
 
     override fun onMessage(webSocket: WebSocket, text: String) {
       // Never silently drop a delta: close and let the next subscription reconcile.
-      if (text.length > 4 * 1024 * 1024 || trySend(ConsoleEventFrame.Text(text)).isFailure) {
+      if (text.length > 4 * 1024 * 1024) {
+        close(FleetException(FleetErrorCode.INVALID_RESPONSE))
+        return
+      }
+      val frame = ConsoleEventFrame.Text(text)
+      val result = if (chat) trySendBlocking(frame) else trySend(frame)
+      if (result.isFailure) {
         close(FleetException(FleetErrorCode.INVALID_RESPONSE))
       }
     }

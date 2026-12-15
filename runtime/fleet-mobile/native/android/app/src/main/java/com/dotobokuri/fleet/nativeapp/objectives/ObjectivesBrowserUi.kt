@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dotobokuri.fleet.nativeapp.commanderchat.ui.CommanderChatDestination
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
@@ -330,19 +331,33 @@ fun ObjectivesBrowserScreen(
         LazyListState()
       }
       val resolution = ObjectivesBoardController.resolveDetailFromState(boardState, selection)
-      ObjectiveDetailScreen(
-        resolution = resolution,
-        sessionKey = session.sessionKey,
-        commodoreName = commodoreNames[selection.commodoreId] ?: strings.blockedCommodoreDeletedTitle,
-        theaterNames = theaterNames,
-        strings = strings,
-        reducedMotion = reducedMotion,
-        listState = detailScrollState,
-        isRefreshing = (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true,
-        onBack = handleBack,
-        onRefresh = controller::refresh,
-        onRetry = controller::retry,
-      )
+      val objective = (resolution as? ObjectiveDetailResolution.Found)?.objective
+      val owner = commodoreNames[selection.commodoreId]
+      val canOpen = objective != null && owner != null && selection == activeSelection &&
+        session.isValid && session.conversationEvents?.isReady == true
+      var showingChat by rememberSaveable(session.sessionKey, selection.commodoreId, selection.objectiveId) {
+        mutableStateOf(false)
+      }
+      if (showingChat && canOpen) {
+        CommanderChatDestination(session, objective, owner, avatarLooks, strings.languageCode, onBack = { showingChat = false }) { id, close ->
+          val inspectorState = androidx.compose.foundation.lazy.rememberLazyListState()
+          ObjectiveDetailScreen(
+            resolution, session.sessionKey, owner, theaterNames, strings, reducedMotion, inspectorState,
+            (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true, close, controller::refresh,
+            controller::retry, focusMissionId = id,
+          )
+        }
+      } else {
+        ObjectiveDetailScreen(
+          resolution, session.sessionKey, owner ?: strings.blockedCommodoreDeletedTitle, theaterNames,
+          strings, reducedMotion, detailScrollState, (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true,
+          handleBack, controller::refresh, controller::retry,
+          onOpenChat = if (canOpen) ({
+            if (session.isValid && session.conversationEvents?.isReady == true &&
+              controller.resolveDetail(selection) is ObjectiveDetailResolution.Found) showingChat = true
+          }) else null,
+        )
+      }
     }
   }
 }
@@ -983,6 +998,8 @@ private fun ObjectiveDetailScreen(
   onBack: () -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
+  onOpenChat: (() -> Unit)? = null,
+  focusMissionId: String? = null,
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
 
@@ -1082,6 +1099,14 @@ private fun ObjectiveDetailScreen(
       }
       is ObjectiveDetailResolution.Found -> {
         val objective = resolution.objective
+        LaunchedEffect(focusMissionId, objective.id) {
+          if (focusMissionId == null) return@LaunchedEffect
+          val position = objective.missions.indexOfFirst { it.id == focusMissionId }
+          if (position < 0) return@LaunchedEffect
+          val sections = listOf(objective.note.isNotBlank() || objective.criteriaTotalCount > 0,
+            objective.criteria.isNotEmpty(), objective.criteriaProposals.isNotEmpty()).count { it }
+          listState.scrollToItem(2 + sections + position)
+        }
         var briefExpanded by rememberSaveable(sessionKey, objective.commodoreId, objective.id) {
           mutableStateOf(false)
         }
@@ -1103,6 +1128,9 @@ private fun ObjectiveDetailScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp),
           ) {
             item(key = "hero") {
+              if (onOpenChat != null) TextButton(onClick = onOpenChat) {
+                Text(if (strings.isKorean) "지휘관 대화" else "Commander chat")
+              }
               DetailHeroHeader(
                 objective = objective,
                 commodoreName = commodoreName,
@@ -1157,6 +1185,7 @@ private fun ObjectiveDetailScreen(
                 key = { _, mission -> "mission:${mission.id}" },
               ) { index, mission ->
                 DetailMissionRow(
+                  focused = focusMissionId == mission.id,
                   index = index + 1,
                   mission = mission,
                   assigneeRole = objective.memberRole(mission.memberId) ?: strings.commanderRole,
@@ -1486,10 +1515,12 @@ private fun DetailMissionRow(
   assigneeRole: String,
   strings: ObjectivesStrings,
   showDivider: Boolean,
+  focused: Boolean = false,
 ) {
   Column(
     modifier = Modifier
       .fillMaxWidth()
+      .background(if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent)
       .semantics(mergeDescendants = true) {
         stateDescription = if (mission.done) strings.missionDoneAria else strings.missionOpenAria
       },

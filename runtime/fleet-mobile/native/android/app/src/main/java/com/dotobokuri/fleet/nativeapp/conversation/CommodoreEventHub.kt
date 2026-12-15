@@ -61,6 +61,16 @@ internal class CommodoreEventHub(
   private class ReceiptTarget(val store: ConversationMemoryStore, val key: ConversationScopeKey, val login: String)
   private val pending = ConcurrentHashMap<String, ReceiptTarget>()
   private val detach = observeInvalidation { scope.cancel(); clearPending() }
+  private class AgentObserver(val ids: Set<String>, val refresh: () -> Unit)
+  private val observers = mutableSetOf<AgentObserver>()
+
+  fun watchAgents(ids: Set<String>, refresh: () -> Unit): () -> Unit {
+    if (!valid) return {}
+    val observer = AgentObserver(ids, refresh)
+    observers.add(observer)
+    return { observers.remove(observer) }
+  }
+
   private val subscribers = mutableSetOf<Subscriber>()
   private val leases = mutableSetOf<Any>()
   private val cleared = mutableMapOf<String, Long>()
@@ -107,6 +117,11 @@ internal class CommodoreEventHub(
                   backoff = initialReconnectDelayMs
                   reportRoster(HomeRosterEvent.READY, null)
                   notifySubscribers(HubSignal.Ready)
+                }
+                is ConversationEvent.AgentChanged -> if (isReady) {
+                  for (observer in observers.toList()) {
+                    if (observer in observers && frame.sessionId in observer.ids) observer.refresh()
+                  }
                 }
                 is ConversationEvent.Objective -> if (ready) {
                   notifySubscribers(HubSignal.Objective(frame.objectiveId, frame.hidden), frame.commodoreId)
@@ -253,6 +268,7 @@ internal class CommodoreEventHub(
     scope.cancel()
     detach()
     subscribers.clear()
+    observers.clear()
     leases.clear()
     clearPending()
   }

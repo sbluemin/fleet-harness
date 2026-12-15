@@ -41,6 +41,9 @@ data class ObjectiveMissionItem(
   val unplaced: Boolean,
   val records: List<ObjectiveMissionRecordItem>,
   val seen: Int,
+  val prerequisites: List<String> = emptyList(),
+  val why: Map<String, String> = emptyMap(),
+  val objectiveId: String? = null,
 ) {
   val displayTitle: String
     get() = title?.takeIf(String::isNotBlank) ?: abbreviateMissionText(text)
@@ -94,6 +97,9 @@ data class ObjectiveDecisionItem(
   val declined: Boolean,
   val at: Long,
   val updatedAt: Long?,
+  val requestId: String? = null,
+  val byCommodore: Boolean = false,
+  val byWhy: String? = null,
 ) {
   fun formattedAnswer(declinedLabel: String): String {
     if (declined) return declinedLabel
@@ -194,6 +200,14 @@ data class ObjectiveItem(
   val decisions: List<ObjectiveDecisionItem>,
   val results: List<ObjectiveResultItem>,
   val handoff: ObjectiveHandoffItem?,
+  val actions: List<ObjectiveBoardActionItem> = emptyList(),
+  val actionCounts: Map<String, Int> = emptyMap(),
+  val memberHistory: List<ObjectiveMemberHistoryItem> = emptyList(),
+  val consultations: List<ObjectiveConsultationItem> = emptyList(),
+  val addedByCommodore: Boolean = false,
+  val addedByWhy: String? = null,
+  val commanderFailed: Boolean = false,
+  val recorded: Boolean = true,
 ) {
   val isDone: Boolean get() = doneAt != null
 
@@ -446,6 +460,14 @@ object ObjectivesResponseParser {
       decisions = decisions,
       results = results,
       handoff = handoff,
+      actions = obj.boardActions(),
+      actionCounts = obj.boardActionCounts(),
+      memberHistory = obj.membershipChanges(),
+      consultations = obj.boardConsultations(),
+      addedByCommodore = obj.commodoreActor("addedBy") != null,
+      addedByWhy = obj.commodoreActor("addedBy")?.optStringNonBlank("why"),
+      commanderFailed = commanderObj?.optStringNonBlank("outcome") == "failed",
+      recorded = obj.optBoolean("recorded", true),
     )
   }
 
@@ -472,6 +494,13 @@ object ObjectivesResponseParser {
           unplaced = unplaced,
           records = records,
           seen = seen,
+          prerequisites = m.optJSONArray("prerequisites")?.let { ids ->
+            (0 until ids.length()).mapNotNull { ids.opt(it) as? String }
+          }.orEmpty(),
+          why = m.optJSONObject("why")?.let { reasons ->
+            reasons.keys().asSequence().associateWith { reasons.optString(it) }
+          }.orEmpty(),
+          objectiveId = m.optStringNonBlank("objectiveId"),
         ),
       )
     }
@@ -591,6 +620,9 @@ object ObjectivesResponseParser {
           selectedOptionIds = selectedIds,
           answerText = answerText,
           declined = declined,
+          requestId = d.optStringNonBlank("requestId"),
+          byCommodore = d.commodoreActor("by") != null,
+          byWhy = d.commodoreActor("by")?.optStringNonBlank("why"),
           at = at,
           updatedAt = updatedAt,
         ),

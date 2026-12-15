@@ -156,7 +156,8 @@ struct ObjectiveBrowserView: View {
             avatarBook: avatarBook,
             strings: strings,
             showBackButton: true,
-            onBack: { onReturnToOrigin?() }
+            onBack: { onReturnToOrigin?() },
+            allowChat: true
           )
         }
       } else {
@@ -268,7 +269,8 @@ private struct ObjectiveListDetailStack: View {
         } else {
           store.returnToList()
         }
-      }
+      },
+      allowChat: true
     )
   }
 }

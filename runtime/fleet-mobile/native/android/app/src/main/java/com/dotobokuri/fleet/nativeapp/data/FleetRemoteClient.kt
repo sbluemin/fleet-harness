@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.data
 
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.commanderchat.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoster
 import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
@@ -99,6 +100,12 @@ internal class FleetRemoteClient(
     }
   }
 
+  fun agentRead(target: SavedConsole, cookies: Map<String, String>, route: AgentReadRoute, request: RequestLifetime): ConsoleJSONResponse {
+    val response = execute(target, target.origin + route.path, "GET", null, cookies, includeOrigin = true, request = request)
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+  }
+
   override fun post(target: SavedConsole, cookies: Map<String, String>, route: ConsoleRoute,
                     body: ByteArray, clientSendId: UUID?, request: RequestLifetime): ConsoleJSONResponse {
     val response = execute(target, target.origin + route.path, "POST", body.decodeToString(throwOnInvalidSequence = true),
@@ -107,9 +114,9 @@ internal class FleetRemoteClient(
     return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
   }
 
-  fun eventFrames(target: SavedConsole, cookies: Map<String, String>, ticket: String): kotlinx.coroutines.flow.Flow<ConsoleEventFrame> {
-    requireExpectedAuthority(target, target.origin + "/api/v1/events/ws")
-    return pinnedEventFrames(target, cookies, ticket, StrictPinnedTrustManager(target), StrictHostnameVerifier(target))
+  fun eventFrames(target: SavedConsole, cookies: Map<String, String>, ticket: String, chat: Boolean): kotlinx.coroutines.flow.Flow<ConsoleEventFrame> {
+    requireExpectedAuthority(target, target.origin + if (chat) "/api/v1/agent/ws" else "/api/v1/events/ws")
+    return pinnedEventFrames(target, cookies, ticket, StrictPinnedTrustManager(target), StrictHostnameVerifier(target), chat)
   }
 
   override fun fetchRoster(target: SavedConsole, cookies: Map<String, String>): CommodoreListResult {

@@ -56,6 +56,20 @@
 		A70000000000000000000004 /* ObjectiveListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000004 /* ObjectiveListView.swift */; };
 		A70000000000000000000005 /* ObjectiveDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000005 /* ObjectiveDetailView.swift */; };
 		A70000000000000000000006 /* ObjectiveBrowserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000006 /* ObjectiveBrowserTests.swift */; };
+		A80000000000000000000001 /* CommanderChatModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000001 /* CommanderChatModel.swift */; };
+		A80000000000000000000002 /* CommanderChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000002 /* CommanderChatModels.swift */; };
+		A80000000000000000000003 /* CommanderChatPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000003 /* CommanderChatPersistence.swift */; };
+		A80000000000000000000004 /* CommanderChatReducer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000004 /* CommanderChatReducer.swift */; };
+		A80000000000000000000005 /* CommanderChatSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000005 /* CommanderChatSession.swift */; };
+		A80000000000000000000006 /* ConsoleCommanderChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000006 /* ConsoleCommanderChat.swift */; };
+		A80000000000000000000007 /* CommanderChatComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000007 /* CommanderChatComposerView.swift */; };
+		A80000000000000000000008 /* CommanderChatDestination.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000008 /* CommanderChatDestination.swift */; };
+		A80000000000000000000009 /* CommanderChatStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000009 /* CommanderChatStrings.swift */; };
+		A8000000000000000000000A /* CommanderChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000A /* CommanderChatView.swift */; };
+		A8000000000000000000000B /* CommanderMissionDockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000B /* CommanderMissionDockView.swift */; };
+		A8000000000000000000000C /* CommanderMissionGraphEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000C /* CommanderMissionGraphEngine.swift */; };
+		A8000000000000000000000D /* CommanderChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000D /* CommanderChatTests.swift */; };
+		A8000000000000000000000E /* CommanderMissionGraphTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000E /* CommanderMissionGraphTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -121,6 +135,20 @@
 		B70000000000000000000004 /* ObjectiveListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveListView.swift; sourceTree = "<group>"; };
 		B70000000000000000000005 /* ObjectiveDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveDetailView.swift; sourceTree = "<group>"; };
 		B70000000000000000000006 /* ObjectiveBrowserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveBrowserTests.swift; sourceTree = "<group>"; };
+		B80000000000000000000001 /* CommanderChatModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatModel.swift; sourceTree = "<group>"; };
+		B80000000000000000000002 /* CommanderChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatModels.swift; sourceTree = "<group>"; };
+		B80000000000000000000003 /* CommanderChatPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatPersistence.swift; sourceTree = "<group>"; };
+		B80000000000000000000004 /* CommanderChatReducer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatReducer.swift; sourceTree = "<group>"; };
+		B80000000000000000000005 /* CommanderChatSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatSession.swift; sourceTree = "<group>"; };
+		B80000000000000000000006 /* ConsoleCommanderChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleCommanderChat.swift; sourceTree = "<group>"; };
+		B80000000000000000000007 /* CommanderChatComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatComposerView.swift; sourceTree = "<group>"; };
+		B80000000000000000000008 /* CommanderChatDestination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatDestination.swift; sourceTree = "<group>"; };
+		B80000000000000000000009 /* CommanderChatStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatStrings.swift; sourceTree = "<group>"; };
+		B8000000000000000000000A /* CommanderChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatView.swift; sourceTree = "<group>"; };
+		B8000000000000000000000B /* CommanderMissionDockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderMissionDockView.swift; sourceTree = "<group>"; };
+		B8000000000000000000000C /* CommanderMissionGraphEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderMissionGraphEngine.swift; sourceTree = "<group>"; };
+		B8000000000000000000000D /* CommanderChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatTests.swift; sourceTree = "<group>"; };
+		B8000000000000000000000E /* CommanderMissionGraphTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderMissionGraphTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -156,6 +184,7 @@
 				B10000010000000000000001 /* FleetNativeApp.swift */,
 				B100000C0000000000000001 /* Info.plist */,
 				G40000000000000000000001 /* Connections */,
+				G80000000000000000000001 /* CommanderChat */,
 				G60000000000000000000001 /* Conversation */,
 				G10000030000000000000001 /* Models */,
 				G70000000000000000000001 /* Objectives */,
@@ -232,6 +261,8 @@
 				B60000000000000000000009 /* ConversationEventHubTests.swift */,
 				B50000000000000000000008 /* HomeNavigationTests.swift */,
 				B50000000000000000000009 /* HomeObjectivesTests.swift */,
+				B8000000000000000000000D /* CommanderChatTests.swift */,
+				B8000000000000000000000E /* CommanderMissionGraphTests.swift */,
 				B70000000000000000000006 /* ObjectiveBrowserTests.swift */,
 				B20000010000000000000001 /* FleetNativeTests.swift */,
 			);
@@ -301,6 +332,33 @@
 				B60000000000000000000007 /* ConversationSession.swift */,
 			);
 			path = Conversation;
+			sourceTree = "<group>";
+		};
+		G80000000000000000000001 /* CommanderChat */ = {
+			isa = PBXGroup;
+			children = (
+				B80000000000000000000001 /* CommanderChatModel.swift */,
+				B80000000000000000000002 /* CommanderChatModels.swift */,
+				B80000000000000000000003 /* CommanderChatPersistence.swift */,
+				B80000000000000000000004 /* CommanderChatReducer.swift */,
+				B80000000000000000000005 /* CommanderChatSession.swift */,
+				B80000000000000000000006 /* ConsoleCommanderChat.swift */,
+				G80000000000000000000002 /* Views */,
+			);
+			path = CommanderChat;
+			sourceTree = "<group>";
+		};
+		G80000000000000000000002 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				B80000000000000000000007 /* CommanderChatComposerView.swift */,
+				B80000000000000000000008 /* CommanderChatDestination.swift */,
+				B80000000000000000000009 /* CommanderChatStrings.swift */,
+				B8000000000000000000000A /* CommanderChatView.swift */,
+				B8000000000000000000000B /* CommanderMissionDockView.swift */,
+				B8000000000000000000000C /* CommanderMissionGraphEngine.swift */,
+			);
+			path = Views;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -423,6 +481,18 @@
 				A100000C0000000000000001 /* MongleSpec.swift in Sources */,
 				A100000D0000000000000001 /* MongleMetalEngine.swift in Sources */,
 				A100000E0000000000000001 /* MongleAvatarView.swift in Sources */,
+				A80000000000000000000001 /* CommanderChatModel.swift in Sources */,
+				A80000000000000000000002 /* CommanderChatModels.swift in Sources */,
+				A80000000000000000000003 /* CommanderChatPersistence.swift in Sources */,
+				A80000000000000000000004 /* CommanderChatReducer.swift in Sources */,
+				A80000000000000000000005 /* CommanderChatSession.swift in Sources */,
+				A80000000000000000000006 /* ConsoleCommanderChat.swift in Sources */,
+				A80000000000000000000007 /* CommanderChatComposerView.swift in Sources */,
+				A80000000000000000000008 /* CommanderChatDestination.swift in Sources */,
+				A80000000000000000000009 /* CommanderChatStrings.swift in Sources */,
+				A8000000000000000000000A /* CommanderChatView.swift in Sources */,
+				A8000000000000000000000B /* CommanderMissionDockView.swift in Sources */,
+				A8000000000000000000000C /* CommanderMissionGraphEngine.swift in Sources */,
 				A70000000000000000000001 /* ObjectiveModels.swift in Sources */,
 				A70000000000000000000002 /* ObjectiveStrings.swift in Sources */,
 				A70000000000000000000003 /* ObjectiveBrowserStore.swift in Sources */,
@@ -439,6 +509,8 @@
 				A60000000000000000000009 /* ConversationEventHubTests.swift in Sources */,
 				A50000000000000000000008 /* HomeNavigationTests.swift in Sources */,
 				A50000000000000000000009 /* HomeObjectivesTests.swift in Sources */,
+				A8000000000000000000000D /* CommanderChatTests.swift in Sources */,
+				A8000000000000000000000E /* CommanderMissionGraphTests.swift in Sources */,
 				A70000000000000000000006 /* ObjectiveBrowserTests.swift in Sources */,
 				A20000010000000000000001 /* FleetNativeTests.swift in Sources */,
 			);
