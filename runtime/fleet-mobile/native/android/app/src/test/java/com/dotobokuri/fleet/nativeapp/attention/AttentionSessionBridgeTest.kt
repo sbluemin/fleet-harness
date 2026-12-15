@@ -343,7 +343,10 @@ class AttentionSessionBridgeTest {
       assertFalse(binding.store.state.value.approvalsReady)
       channel.send(ConversationEvent.Opened)
       waitUntil { binding.store.state.value.approvalsReady }
+      // Sending queues the event. Both snapshots must be applied without an owner before testing remapping.
+      val useEpochBefore = binding.store.snapshotEpochs(binding.scope)?.second ?: 0L
       channel.send(ConversationEvent.ObjectiveUseState(initialUseJson))
+      waitUntil { (binding.store.snapshotEpochs(binding.scope)?.second ?: 0L) > useEpochBefore }
 
       // Before objectiveOwners is provided, comp-1 is unmapped and desc-1 has null `before`.
       assertNull(binding.store.state.value.selectionFor(AttentionRequest.Kind.COMPUTER, "comp-1"))
