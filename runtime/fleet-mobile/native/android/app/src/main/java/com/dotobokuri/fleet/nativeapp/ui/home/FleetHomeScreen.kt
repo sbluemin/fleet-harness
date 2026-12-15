@@ -83,6 +83,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+import com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleVisibilityGroup
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceDirectoryState
@@ -211,6 +212,7 @@ internal fun FleetHomeScreen(
   modifier: Modifier = Modifier,
   onRetry: () -> Unit = onRefresh,
   navigationStore: HomeNavigationStore = rememberHomeNavigationStore(),
+  archiveActions: HomeArchiveActions? = null,
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   taskForceState: TaskForceDirectoryState? = null,
   taskForceRoom: TaskForceRoomStore? = null,
@@ -226,7 +228,7 @@ internal fun FleetHomeScreen(
   isCoveredByOverlay: Boolean = false,
   isOverlaySettled: Boolean = isCoveredByOverlay,
   onDismissOverlay: (() -> Unit)? = null,
-  objectiveOverlay: (@Composable (Modifier) -> Unit)? = null,
+  objectiveOverlay: (@Composable (Modifier, TaskForceDirectoryState?, (String, UUID) -> Boolean) -> Unit)? = null,
 ) {
   // Isolate transient motion, drawer, search, and transition state per (activeConsoleId, accountKey).
   // Session refreshes with the same scopeKey preserve all state.
@@ -684,6 +686,7 @@ internal fun FleetHomeScreen(
                 onOpenObjectiveFromTaskForce = onOpenObjective,
                 onOpenDrawer = handleOpenDrawer,
                 onOpenConsoleManager = handleOpenConsoleManager,
+                archiveActions = archiveActions,
                 onOpenSearch = openSearchAnimated,
                 onRefresh = onRefresh,
                 onRetry = onRetry,
@@ -722,6 +725,7 @@ internal fun FleetHomeScreen(
                 onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
                 onOpenDrawer = handleOpenDrawer,
                 onOpenConsoleManager = onOpenConsoleManager,
+                archiveActions = archiveActions,
                 onOpenSearch = openSearchAnimated,
                 onRefresh = onRefresh,
                 onRetry = onRetry,
@@ -825,7 +829,8 @@ internal fun FleetHomeScreen(
             onSelectCommodore = handleSelectCommodore,
             onOpenSearch = {
               drawerController.close(reducedMotion = reducedMotion)
-              openSearchAnimated()
+              if (archiveActions == null) openSearchAnimated()
+              else archiveActions.entry.openUnifiedSearch(SearchReturnTarget.SHORTCUTS)
             },
             onOpenConsoleManager = {
               drawerController.close(reducedMotion = reducedMotion)
@@ -863,7 +868,7 @@ internal fun FleetHomeScreen(
       // Use the same measured split width as the roster. The browser stays at one
       // composition site across rotation, folding and window resizing.
       val leading = splitListWidthDp?.plus(1.dp) ?: 0.dp
-      objectiveOverlay?.invoke(Modifier.fillMaxSize().padding(start = leading))
+      objectiveOverlay?.invoke(Modifier.fillMaxSize().padding(start = leading), taskForceState, handleOpenTaskForce)
       }
     }
   }
@@ -1037,6 +1042,7 @@ private fun SinglePaneHomeLayout(
   onDismissTaskForceUnavailable: (() -> Unit)?,
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
+  archiveActions: HomeArchiveActions?,
   onOpenSearch: () -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
@@ -1211,6 +1217,7 @@ private fun SinglePaneHomeLayout(
               errorMessage = model.errorMessage,
               showMenuButton = true,
               onOpenDrawer = onOpenDrawer,
+              archiveActions = archiveActions,
               onOpenSearch = onOpenSearch,
               onOpenConsoleManager = onOpenConsoleManager,
               onRefresh = onRefresh,
@@ -1263,6 +1270,7 @@ private fun SplitHomeLayout(
   onOpenObjectiveFromTaskForce: ((commodoreId: String, objectiveId: String) -> Boolean)?,
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
+  archiveActions: HomeArchiveActions?,
   onOpenSearch: () -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
@@ -1387,6 +1395,7 @@ private fun SplitHomeLayout(
               errorMessage = model.errorMessage,
               showMenuButton = true,
               onOpenDrawer = onOpenDrawer,
+              archiveActions = archiveActions,
               onOpenSearch = onOpenSearch,
               onOpenConsoleManager = onOpenConsoleManager,
               onRefresh = onRefresh,

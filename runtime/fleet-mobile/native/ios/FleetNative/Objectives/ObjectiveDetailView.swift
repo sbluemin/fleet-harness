@@ -15,19 +15,47 @@ struct ObjectiveDetailView: View {
   let onBack: (() -> Void)?
   var allowChat = false
   var focusMissionId: String? = nil
+  var readonlyObjective: ObjectiveItem? = nil
+  var onRefreshReadOnly: (() -> Void)? = nil
+  var onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)? = nil
+  var onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)? = nil
   @State private var showingChat = false
+  @State private var isArchivingStandalone = false
+  @State private var archiveInstanceToken = UUID()
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var isBriefExpanded = false
   @State private var isRetroExpanded = false
 
+  private var verifiedReadOnlyObjective: ObjectiveItem? {
+    guard let item = readonlyObjective,
+          item.id == target.objectiveId,
+          item.commodoreId == target.commodoreId else { return nil }
+    return item
+  }
+
+  private var isReadOnlyArchivedMode: Bool { readonlyObjective != nil }
+
   private var objective: ObjectiveItem? {
-    store.objective(for: target)
+    isReadOnlyArchivedMode ? verifiedReadOnlyObjective : store.objective(for: target)
   }
 
   var body: some View {
     Group {
-      switch store.phase {
+      if isReadOnlyArchivedMode {
+        if let verifiedReadOnlyObjective {
+          detailScrollView(verifiedReadOnlyObjective)
+        } else {
+          ObjectiveBlockedStateView(
+            reason: .objectiveRemoved,
+            strings: strings,
+            onReturn: onBack
+          )
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(MobileHomePalette.canvas)
+        }
+      } else {
+        switch store.phase {
       case .idle, .loading:
         VStack(spacing: 12) {
           ProgressView()
@@ -80,71 +108,7 @@ struct ObjectiveDetailView: View {
 
       case .loaded:
         if let objective {
-          ScrollViewReader { proxy in
-          ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-              headerSection(objective)
-
-              if let inlineError = store.inlineError {
-                sectionDivider
-                inlineErrorRow(inlineError)
-              }
-
-              if !objective.trimmedNote.isEmpty || !objective.criteria.isEmpty {
-                sectionDivider
-                briefSection(objective)
-              }
-
-              if !objective.criteria.isEmpty || !objective.criteriaProposals.isEmpty {
-                sectionDivider
-                criteriaSection(objective)
-              }
-
-              if !objective.missions.isEmpty {
-                sectionDivider
-                missionsSection(objective)
-              }
-
-              if !objective.decisions.isEmpty {
-                sectionDivider
-                decisionsSection(objective)
-              }
-
-              if !objective.results.isEmpty {
-                sectionDivider
-                resultsSection(objective)
-              }
-
-              if let retrospective = objective.handoff?.retrospective, !retrospective.isEmpty {
-                sectionDivider
-                retrospectiveSection(retrospective)
-              }
-
-              if objective.trimmedNote.isEmpty
-                  && objective.criteria.isEmpty
-                  && objective.missions.isEmpty
-                  && objective.decisions.isEmpty
-                  && objective.results.isEmpty {
-                sectionDivider
-                Text(strings.noBriefDetails)
-                  .font(.subheadline)
-                  .foregroundStyle(.secondary)
-                  .frame(maxWidth: .infinity, alignment: .center)
-                  .padding(.horizontal, 16)
-                  .padding(.vertical, 28)
-              }
-            }
-            .padding(.bottom, 24)
-          }
-          .background(MobileHomePalette.canvas)
-          .refreshable {
-            store.refresh(reason: .manual)
-          }
-          .accessibilityIdentifier("objectiveDetailScroll")
-          .onAppear {
-            if let id = focusMissionId { proxy.scrollTo(id, anchor: .top) }
-          }
-          }
+          detailScrollView(objective)
         } else {
           ObjectiveBlockedStateView(
             reason: store.detailUnavailableReason ?? .objectiveRemoved,
@@ -154,6 +118,7 @@ struct ObjectiveDetailView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(MobileHomePalette.canvas)
         }
+      }
       }
     }
     .navigationTitle(objective == nil ? strings.objectivesTitle : "")
@@ -171,26 +136,69 @@ struct ObjectiveDetailView: View {
         }
       }
       ToolbarItem(placement: .topBarTrailing) {
-        Button {
-          store.refresh(reason: .manual)
-        } label: {
-          if store.isRefreshing {
-            ProgressView()
-          } else {
-            Image(systemName: "arrow.clockwise")
+        HStack(spacing: 8) {
+          if !isReadOnlyArchivedMode,
+             !store.isContentHidden,
+             let objective,
+             !objective.isArchived,
+             (objective.isDone || objective.hasSession != true),
+             let onArchiveStandalone {
+            Menu {
+              Button {
+                guard !isArchivingStandalone else { return }
+                isArchivingStandalone = true
+                let instanceToken = archiveInstanceToken
+                Task {
+                  let ok = await onArchiveStandalone(objective)
+                  await MainActor.run {
+                    isArchivingStandalone = false
+                    guard archiveInstanceToken == instanceToken else { return }
+                    if ok {
+                      onBack?()
+                    }
+                  }
+                }
+              } label: {
+                Label(strings.isKorean ? "보관" : "Archive", systemImage: "archivebox")
+              }
+              .disabled(isArchivingStandalone)
+            } label: {
+              Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel(strings.isKorean ? "작업 메뉴" : "Objective menu")
+            .accessibilityIdentifier("objectiveDetailOverflowMenu")
           }
+          Button {
+            if let onRefreshReadOnly {
+              onRefreshReadOnly()
+            } else if !isReadOnlyArchivedMode {
+              store.refresh(reason: .manual)
+            }
+          } label: {
+            if !isReadOnlyArchivedMode && store.isRefreshing {
+              ProgressView()
+            } else {
+              Image(systemName: "arrow.clockwise")
+            }
+          }
+          .disabled(isReadOnlyArchivedMode ? (onRefreshReadOnly == nil) : (store.isRefreshing || store.isContentHidden))
+          .accessibilityLabel(strings.refresh)
+          .accessibilityIdentifier("objectiveDetailRefreshButton")
         }
-        .disabled(store.isRefreshing || store.isContentHidden)
-        .accessibilityLabel(strings.refresh)
-        .accessibilityIdentifier("objectiveDetailRefreshButton")
       }
     }
     .allowsHitTesting(!showingChat)
     .accessibilityHidden(showingChat)
     .toolbar(showingChat ? .hidden : .visible, for: .navigationBar)
     .overlay {
-      if showingChat {
-        CommanderChatDestination(store: store, target: target, avatarBook: avatarBook, strings: strings) {
+      if showingChat && !isReadOnlyArchivedMode {
+        CommanderChatDestination(
+          store: store,
+          target: target,
+          avatarBook: avatarBook,
+          strings: strings,
+          onArchiveRootRecord: onArchiveRootRecord
+        ) {
           showingChat = false
         }
         .transition(reduceMotion ? .opacity : .move(edge: .trailing))
@@ -198,9 +206,87 @@ struct ObjectiveDetailView: View {
     }
     .animation(reduceMotion ? .linear(duration: MobileHomeMotionSpec.reducedFadeDuration) : .easeInOut(duration: 0.26), value: showingChat)
     .onChange(of: target) { _, _ in
+      archiveInstanceToken = UUID()
       showingChat = false
       isBriefExpanded = false
       isRetroExpanded = false
+    }
+    .onDisappear {
+      archiveInstanceToken = UUID()
+    }
+  }
+
+  // MARK: - Detail Scroll Body
+
+  private func detailScrollView(_ objective: ObjectiveItem) -> some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          headerSection(objective)
+
+          if !isReadOnlyArchivedMode, let inlineError = store.inlineError {
+            sectionDivider
+            inlineErrorRow(inlineError)
+          }
+
+          if !objective.trimmedNote.isEmpty || !objective.criteria.isEmpty {
+            sectionDivider
+            briefSection(objective)
+          }
+
+          if !objective.criteria.isEmpty || !objective.criteriaProposals.isEmpty {
+            sectionDivider
+            criteriaSection(objective)
+          }
+
+          if !objective.missions.isEmpty {
+            sectionDivider
+            missionsSection(objective)
+          }
+
+          if !objective.decisions.isEmpty {
+            sectionDivider
+            decisionsSection(objective)
+          }
+
+          if !objective.results.isEmpty {
+            sectionDivider
+            resultsSection(objective)
+          }
+
+          if let retrospective = objective.handoff?.retrospective, !retrospective.isEmpty {
+            sectionDivider
+            retrospectiveSection(retrospective)
+          }
+
+          if objective.trimmedNote.isEmpty
+              && objective.criteria.isEmpty
+              && objective.missions.isEmpty
+              && objective.decisions.isEmpty
+              && objective.results.isEmpty {
+            sectionDivider
+            Text(strings.noBriefDetails)
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity, alignment: .center)
+              .padding(.horizontal, 16)
+              .padding(.vertical, 28)
+          }
+        }
+        .padding(.bottom, 24)
+      }
+      .background(MobileHomePalette.canvas)
+      .refreshable {
+        if let onRefreshReadOnly {
+          onRefreshReadOnly()
+        } else if !isReadOnlyArchivedMode {
+          store.refresh(reason: .manual)
+        }
+      }
+      .accessibilityIdentifier("objectiveDetailScroll")
+      .onAppear {
+        if let id = focusMissionId { proxy.scrollTo(id, anchor: .top) }
+      }
     }
   }
 
@@ -235,7 +321,7 @@ struct ObjectiveDetailView: View {
     }
 
     return VStack(alignment: .leading, spacing: 8) {
-      if allowChat, store.chatSession(for: target) != nil {
+      if allowChat && !isReadOnlyArchivedMode, store.chatSession(for: target) != nil {
         Button {
           guard store.chatSession(for: target) != nil else { return }
           showingChat = true

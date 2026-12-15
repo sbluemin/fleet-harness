@@ -1195,7 +1195,19 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
 
 // MARK: - More Tools Screen (Real Capabilities Only)
 
+private struct ArchiveMenuRows<Rows: View>: View {
+  @ObservedObject var assembler: ArchiveSearchHomeAssembler
+  @ViewBuilder let rows: (Int) -> Rows
+
+  var body: some View {
+    if !assembler.isRetired, assembler.searchStore.accessContext.canReadAndAct {
+      rows(assembler.archiveBadgeCount)
+    }
+  }
+}
+
 struct MobileHomeMoreView: View {
+  var archiveSearch: ArchiveSearchHomeAssembler? = nil
   let console: MobileHomeConsoleInfo
   let commodoreCount: Int
   let isSplit: Bool
@@ -1306,6 +1318,28 @@ struct MobileHomeMoreView: View {
               .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
+              if let archiveSearch {
+                ArchiveMenuRows(assembler: archiveSearch) { count in
+                  let strings = ArchiveSearchStrings.current
+                  moreActionRow(
+                    icon: "magnifyingglass",
+                    title: strings.isKorean ? "전체 검색" : "Global search",
+                    subtitle: strings.isKorean ? "사령관, 태스크포스, 목표 찾기" : "Find Commodores, Task Forces and Objectives",
+                    accessibilityIdentifier: "mobileHomeGlobalSearchRow",
+                    action: { archiveSearch.presentGlobalSearch(from: .more) }
+                  )
+                  Divider().padding(.leading, 52)
+                  moreActionRow(
+                    icon: "archivebox",
+                    title: strings.archiveTitle,
+                    subtitle: strings.isKorean ? "보관한 목표 보기 및 복원" : "View and restore archived Objectives",
+                    badge: count,
+                    accessibilityIdentifier: "mobileHomeArchiveRow",
+                    action: { archiveSearch.presentArchive(from: .more) }
+                  )
+                  Divider().padding(.leading, 52)
+                }
+              }
               moreActionRow(
                 icon: "magnifyingglass",
                 title: "사령관 검색",
@@ -1362,6 +1396,7 @@ struct MobileHomeMoreView: View {
     title: String,
     subtitle: String,
     isBusy: Bool = false,
+    badge: Int = 0,
     accessibilityIdentifier: String,
     action: @escaping () -> Void
   ) -> some View {
@@ -1391,6 +1426,12 @@ struct MobileHomeMoreView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
 
+        if badge > 0 {
+          Text(badge.formatted())
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(MobileHomePalette.subtleFill, in: Capsule())
+        }
         Image(systemName: "chevron.right")
           .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(.tertiary)

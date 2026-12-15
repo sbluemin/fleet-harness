@@ -40,6 +40,27 @@ internal fun ConsoleJSONResponse.checkedMessageBody(): String {
   return checkedBody()
 }
 
+internal sealed interface ArchiveSocketSignal {
+  data class ArchiveChanged(val revision: Long, val total: Int) : ArchiveSocketSignal
+  data object ClusterChanged : ArchiveSocketSignal
+  data object ConnectionGap : ArchiveSocketSignal
+  data object Reconnected : ArchiveSocketSignal
+}
+
+internal data class ArchiveFrame(val signal: ArchiveSocketSignal) : ConversationEvent
+
+// Drop invalid counters rather than coercing null, strings, fractions or overflow to zero.
+internal fun archiveChange(data: JSONObject?): ArchiveFrame? {
+  fun count(value: Any?): Long? = when (value) {
+    is Int -> value.toLong()
+    is Long -> value
+    else -> null
+  }?.takeIf { it >= 0L }
+  val revision = count(data?.opt("revision")) ?: return null
+  val total = count(data?.opt("total"))?.takeIf { it <= Int.MAX_VALUE } ?: return null
+  return ArchiveFrame(ArchiveSocketSignal.ArchiveChanged(revision, total.toInt()))
+}
+
 internal data class TaskForceFrame(val event: TaskForceEvent) : ConversationEvent
 
 internal fun commodoreFrame(data: JSONObject): ConversationEvent? {
@@ -63,6 +84,11 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
           "session:updated", "session:attention" -> {
             val id = envelope.optJSONObject("data")?.optJSONObject("session")?.opt("sessionId") as? String
             if (!id.isNullOrBlank()) emit(ConversationEvent.AgentChanged(id))
+          }
+          "objective:archive-changed" -> archiveChange(envelope.optJSONObject("data"))?.let { emit(it) }
+          "objective:cluster-changed" -> if (envelope.optJSONObject("data") != null) {
+            // Only signal invalidation, never forward another owner's record payload.
+            emit(ArchiveFrame(ArchiveSocketSignal.ClusterChanged))
           }
           "objectives:objective" -> objectiveChange(envelope.getJSONObject("data"))?.let { emit(it) }
           "approval:state" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ApprovalState(it.toString())) }

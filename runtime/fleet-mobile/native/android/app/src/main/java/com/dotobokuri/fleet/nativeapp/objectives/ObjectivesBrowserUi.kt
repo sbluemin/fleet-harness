@@ -54,9 +54,12 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,13 +74,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,9 +102,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dotobokuri.fleet.nativeapp.commanderchat.ui.CommanderChatDestination
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
@@ -140,13 +139,18 @@ private fun isSystemReducedMotion(context: Context): Boolean = runCatching {
  *   4 status count tabs (Not started [default] · In progress · Review · Done).
  *   Tapping a row opens Detail by `(commodoreId, objectiveId)`; back returns to List preserving
  *   filter, active tab, and scroll position.
- * - **Direct detail (`initialSelection != null`)**: queries only `initialSelection.commodoreId`
- *   and opens Detail directly; back returns directly to the caller via [onBack].
+ * - **Direct detail (`initialSelection != null`)**: resolves `initialSelection` directly from
+ *   the login-scoped [boardController] and opens Detail directly; back returns directly to the
+ *   caller via [onBack].
+ *
+ * [boardController] is owned and bound at the login scope by `FleetViewModel.objectiveBoardFor`;
+ * this screen never creates, re-binds, or clears it on close so sibling subscribers stay intact.
  */
 @Composable
 internal fun ObjectivesBrowserScreen(
   session: ConsoleSessionHandle,
   commodores: List<CommodoreItem>,
+  boardController: ObjectivesBoardController,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
   initialSelection: ObjectiveSelectionKey? = null,
@@ -155,14 +159,15 @@ internal fun ObjectivesBrowserScreen(
   theaterNames: Map<String, String> = emptyMap(),
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   reduceMotion: Boolean? = null,
-  fetcher: ObjectivesBoardFetcher? = null,
   onAuthBlocked: (ObjectivesBlockReason) -> Unit = {},
+  onArchiveStandalone: ((ObjectiveItem) -> Unit)? = null,
+  onArchiveRecord: ((ObjectiveItem) -> Unit)? = null,
 ) {
   val configuration = LocalConfiguration.current
   val locale = configuration.locales[0] ?: Locale.getDefault()
   val strings = remember(locale) { ObjectivesStrings.forLocale(locale) }
   val reducedMotion = rememberReducedMotion(reduceMotion)
-  val scope = rememberCoroutineScope()
+  val controller = boardController
 
   val directSelection = remember(initialSelection) {
     initialSelection?.takeIf { it.commodoreId.isNotBlank() && it.objectiveId.isNotBlank() }
@@ -180,47 +185,18 @@ internal fun ObjectivesBrowserScreen(
     commodores.associate { it.id to it.name }
   }
 
-  val controller = remember(scope) {
-    ObjectivesBoardController(
-      scope = scope,
-      onAuthBlocked = onAuthBlocked,
-    )
-  }
-
-  LaunchedEffect(
-    controller,
-    session.sessionKey,
-    session.activeConsoleId,
-    session.accountKey,
-    targetCommodoreIds,
-    directDetailMode,
-    strings.languageCode,
-    fetcher,
-  ) {
-    controller.bind(
-      session = session,
-      commodoreIds = targetCommodoreIds,
-      language = strings.languageCode,
-      singleOwner = directDetailMode,
-      fetcher = fetcher ?: ObjectivesBoardFetcher.forSession(session),
-    )
-  }
-
-  val lifecycleOwner = LocalLifecycleOwner.current
-  DisposableEffect(lifecycleOwner, controller) {
-    val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME) {
-        controller.onResume()
-      }
-    }
-    lifecycleOwner.lifecycle.addObserver(observer)
-    onDispose {
-      lifecycleOwner.lifecycle.removeObserver(observer)
-      controller.clear()
-    }
+  LaunchedEffect(controller, strings.languageCode) {
+    controller.updateLanguage(strings.languageCode)
   }
 
   val snapshot by controller.state.collectAsState()
+  val currentOnAuthBlocked by rememberUpdatedState(onAuthBlocked)
+  LaunchedEffect(controller, snapshot) {
+    val blocked = snapshot as? ObjectivesBoardUiState.Blocked ?: return@LaunchedEffect
+    if (blocked.sessionKey == null || blocked.sessionKey == session.sessionKey) {
+      currentOnAuthBlocked(blocked.reason)
+    }
+  }
   val boardState = if (snapshot.sessionKey == session.sessionKey) snapshot
     else ObjectivesBoardUiState.Loading(session.sessionKey)
 
@@ -323,6 +299,7 @@ internal fun ObjectivesBrowserScreen(
           selectedDetailCommodoreId = key.commodoreId
           selectedDetailObjectiveId = key.objectiveId
         },
+        onArchiveRecord = onArchiveRecord,
       )
     } else {
       val detailScrollState = rememberSaveable(
@@ -348,7 +325,8 @@ internal fun ObjectivesBrowserScreen(
         LaunchedEffect(selection, entry) { handleBack() }
       } else if ((showingChat || filter != null) && canOpen) {
         CommanderChatDestination(session, objective, owner, avatarLooks, strings.languageCode,
-          onBack = { if (entry != null) handleBack() else showingChat = false }, initialFilter = filter) { id, close ->
+          onBack = { if (entry != null) handleBack() else showingChat = false }, initialFilter = filter,
+          onArchiveRecord = onArchiveRecord) { id, close ->
           val inspectorState = androidx.compose.foundation.lazy.rememberLazyListState()
           ObjectiveDetailScreen(
             resolution, session.sessionKey, owner, theaterNames, strings, reducedMotion, inspectorState,
@@ -365,6 +343,7 @@ internal fun ObjectivesBrowserScreen(
             if (session.isValid && session.conversationEvents?.isReady == true &&
               controller.resolveDetail(selection) is ObjectiveDetailResolution.Found) showingChat = true
           }) else null,
+          onArchiveStandalone = onArchiveStandalone,
         )
       }
     }
@@ -416,6 +395,7 @@ private fun AllObjectivesListScreen(
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
   onSelectObjective: (ObjectiveSelectionKey) -> Unit,
+  onArchiveRecord: ((ObjectiveItem) -> Unit)? = null,
 ) {
   val isRefreshing = when (boardState) {
     is ObjectivesBoardUiState.Content -> boardState.isRefreshing
@@ -747,6 +727,9 @@ private fun AllObjectivesListScreen(
                       avatarLooks = avatarLooks,
                       strings = strings,
                       onClick = { onSelectObjective(objective.selectionKey) },
+                      onArchiveRecord = if (onArchiveRecord != null && !objective.archived && objective.hasSession) {
+                        { onArchiveRecord(objective) }
+                      } else null,
                       modifier = Modifier.focusRequester(rowFocusRequester),
                     )
                   }
@@ -883,8 +866,10 @@ private fun ObjectiveFlatRow(
   avatarLooks: Map<String, AvatarLook>,
   strings: ObjectivesStrings,
   onClick: () -> Unit,
+  onArchiveRecord: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  var rowMenuOpen by remember(objective.selectionKey) { mutableStateOf(false) }
   val relativeTime = remember(objective.lastActivityAt, strings.isKorean) {
     strings.formatRelativeTime(objective.lastActivityAt)
   }
@@ -914,14 +899,47 @@ private fun ObjectiveFlatRow(
         .padding(horizontal = 20.dp, vertical = 16.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      // 1. Title
-      Text(
-        text = objective.title,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onBackground,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
+      // 1. Title (+ optional root-record archive menu on conversable rows)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+      ) {
+        Text(
+          text = objective.title,
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        if (onArchiveRecord != null) {
+          Box {
+            IconButton(
+              onClick = { rowMenuOpen = true },
+              modifier = Modifier.size(32.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = if (strings.isKorean) "작업 메뉴" else "Objective menu",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            DropdownMenu(
+              expanded = rowMenuOpen,
+              onDismissRequest = { rowMenuOpen = false },
+            ) {
+              DropdownMenuItem(
+                text = { Text(if (strings.isKorean) "보관" else "Archive") },
+                onClick = {
+                  rowMenuOpen = false
+                  onArchiveRecord()
+                },
+              )
+            }
+          }
+        }
+      }
 
       // 2. Relative time (and optional progress only when present)
       if (relativeTime.isNotEmpty() || progressLabel != null) {
@@ -995,7 +1013,7 @@ private fun ObjectiveFlatRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ObjectiveDetailScreen(
+internal fun ObjectiveDetailScreen(
   resolution: ObjectiveDetailResolution,
   sessionKey: String,
   commodoreName: String,
@@ -1009,8 +1027,14 @@ private fun ObjectiveDetailScreen(
   onRetry: () -> Unit,
   onOpenChat: (() -> Unit)? = null,
   focusMissionId: String? = null,
+  onArchiveStandalone: ((ObjectiveItem) -> Unit)? = null,
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
+  val canArchiveStandalone = foundObjective != null &&
+    onArchiveStandalone != null &&
+    !foundObjective.archived &&
+    (foundObjective.isDone || !foundObjective.hasSession)
+  var archiveMenuOpen by remember(sessionKey, foundObjective?.id) { mutableStateOf(false) }
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -1047,6 +1071,28 @@ private fun ObjectiveDetailScreen(
                 imageVector = Icons.Outlined.Refresh,
                 contentDescription = strings.refreshAria,
               )
+            }
+            if (canArchiveStandalone && foundObjective != null && onArchiveStandalone != null) {
+              Box {
+                IconButton(onClick = { archiveMenuOpen = true }) {
+                  Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = if (strings.isKorean) "작업 메뉴" else "Objective menu",
+                  )
+                }
+                DropdownMenu(
+                  expanded = archiveMenuOpen,
+                  onDismissRequest = { archiveMenuOpen = false },
+                ) {
+                  DropdownMenuItem(
+                    text = { Text(if (strings.isKorean) "보관" else "Archive") },
+                    onClick = {
+                      archiveMenuOpen = false
+                      onArchiveStandalone(foundObjective)
+                    },
+                  )
+                }
+              }
             }
           }
         },

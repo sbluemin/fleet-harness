@@ -86,11 +86,17 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
   let accessibilityFocus: AccessibilityFocusState<MobileHomeAccessibilityTarget?>.Binding
   let onSelectTab: (MobileHomeTab) -> Void
   let onSelectCommodore: (CommodoreSummary) -> Void
+  var opensGlobalSearch: Bool = false
   let onOpenSearch: () -> Void
   let onOpenConsoleManager: () -> Void
   let onClose: () -> Void
   let isAccessible: Bool
   let avatar: (CommodoreSummary) -> Avatar
+
+  private var searchLabel: String {
+    let ko = ArchiveSearchStrings.current.isKorean
+    return opensGlobalSearch ? (ko ? "전체 검색" : "Global search") : (ko ? "사령관 검색" : "Search Commodores")
+  }
 
   private let drawerShape = UnevenRoundedRectangle(
     topLeadingRadius: 0,
@@ -219,13 +225,13 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
       HStack(spacing: 10) {
         MobileHomeChromeButton(
           action: onOpenSearch,
-          drawer: .init(identifier: "mobileHomeDrawerSearchButton", label: "사령관 검색", onEscape: onClose)
+          drawer: .init(identifier: "mobileHomeDrawerSearchButton", label: searchLabel, onEscape: onClose)
         ) {
           HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
               .font(.system(size: 15, weight: .medium))
               .accessibilityHidden(true)
-            Text("사령관 검색")
+            Text(searchLabel)
               .font(.subheadline.weight(.medium))
           }
           .foregroundStyle(.primary)

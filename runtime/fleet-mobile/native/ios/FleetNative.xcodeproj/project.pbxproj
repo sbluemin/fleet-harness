@@ -93,6 +93,17 @@
 		A99FBBB00000000000000008 /* TaskForceWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000008 /* TaskForceWire.swift */; };
 		A99FBBB00000000000000009 /* TaskForceDirectoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */; };
 		A99FBBB0000000000000000A /* TaskForceRoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB0000000000000000A /* TaskForceRoomTests.swift */; };
+		26E4F95F8D9D0F80DB295BEF /* ArchiveRecordsAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42C8BFDA083B0BDE1B21A7B4 /* ArchiveRecordsAPI.swift */; };
+		BDC02800E4559D3D3412FB70 /* ArchiveSearchEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA2FC58E19E725CDBA4A2594 /* ArchiveSearchEngine.swift */; };
+		434390B64755D71977BDC98B /* ArchiveSearchHomeAssembler.swift in Sources */ = {isa = PBXBuildFile; fileRef = B478EFEFD8B39BD3FF9741FE /* ArchiveSearchHomeAssembler.swift */; };
+		9431AFB189D932037108060C /* ArchiveSearchHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8328607760D95DC44396DB4B /* ArchiveSearchHostView.swift */; };
+		94762B428F05AA24B6C4D25D /* ArchiveSearchModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F57CCF85122A7AB13A4C9035 /* ArchiveSearchModels.swift */; };
+		2D397F1622009158F80A1E76 /* ArchiveSearchSessionHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0EECEE0C249F9D3F667339B /* ArchiveSearchSessionHost.swift */; };
+		3196CE06087AC2B520CAE0D0 /* ArchiveSearchSessionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760941A7B189B7F633153916 /* ArchiveSearchSessionProvider.swift */; };
+		749D3526E1A433E448F486DE /* ArchiveSearchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6007D3980CC5DADA277F8299 /* ArchiveSearchStore.swift */; };
+		F29F38364FEBEA7E664ADC47 /* ArchiveSearchStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9BC3926FF58D2D39EA50625 /* ArchiveSearchStrings.swift */; };
+		46D7E205689DF2CDE0168BB0 /* ArchiveSearchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8F262CC2CA31FC300B2B0F9 /* ArchiveSearchViews.swift */; };
+		360472D1FA9838AAEC544101 /* ArchiveSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FC9703F86BB27F4E8422E6D /* ArchiveSearchTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -195,6 +206,17 @@
 		B99FBBB00000000000000008 /* TaskForceWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceWire.swift; sourceTree = "<group>"; };
 		B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceDirectoryTests.swift; sourceTree = "<group>"; };
 		B99FBBB0000000000000000A /* TaskForceRoomTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceRoomTests.swift; sourceTree = "<group>"; };
+		42C8BFDA083B0BDE1B21A7B4 /* ArchiveRecordsAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveRecordsAPI.swift; sourceTree = "<group>"; };
+		CA2FC58E19E725CDBA4A2594 /* ArchiveSearchEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchEngine.swift; sourceTree = "<group>"; };
+		B478EFEFD8B39BD3FF9741FE /* ArchiveSearchHomeAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchHomeAssembler.swift; sourceTree = "<group>"; };
+		8328607760D95DC44396DB4B /* ArchiveSearchHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchHostView.swift; sourceTree = "<group>"; };
+		F57CCF85122A7AB13A4C9035 /* ArchiveSearchModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchModels.swift; sourceTree = "<group>"; };
+		D0EECEE0C249F9D3F667339B /* ArchiveSearchSessionHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchSessionHost.swift; sourceTree = "<group>"; };
+		760941A7B189B7F633153916 /* ArchiveSearchSessionProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchSessionProvider.swift; sourceTree = "<group>"; };
+		6007D3980CC5DADA277F8299 /* ArchiveSearchStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchStore.swift; sourceTree = "<group>"; };
+		D9BC3926FF58D2D39EA50625 /* ArchiveSearchStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchStrings.swift; sourceTree = "<group>"; };
+		D8F262CC2CA31FC300B2B0F9 /* ArchiveSearchViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchViews.swift; sourceTree = "<group>"; };
+		5FC9703F86BB27F4E8422E6D /* ArchiveSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSearchTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -238,6 +260,7 @@
 				G10000040000000000000001 /* Protocol */,
 				G10000090000000000000001 /* Rendering */,
 				G100000A0000000000000001 /* Resources */,
+				3ED901569E4AC7582E41134C /* ArchiveSearch */,
 				D9FBB0010000000000000001 /* TaskForce */,
 				G10000050000000000000001 /* ViewModels */,
 				G10000060000000000000001 /* Views */,
@@ -331,6 +354,7 @@
 				B8000000000000000000000E /* CommanderMissionGraphTests.swift */,
 				66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */,
 				4B818753F4F9BCAE181B0807 /* AttentionTests.swift */,
+				5FC9703F86BB27F4E8422E6D /* ArchiveSearchTests.swift */,
 				B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */,
 				B99FBBB0000000000000000A /* TaskForceRoomTests.swift */,
 				B70000000000000000000006 /* ObjectiveBrowserTests.swift */,
@@ -429,6 +453,23 @@
 				B8000000000000000000000C /* CommanderMissionGraphEngine.swift */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		3ED901569E4AC7582E41134C /* ArchiveSearch */ = {
+			isa = PBXGroup;
+			children = (
+				42C8BFDA083B0BDE1B21A7B4 /* ArchiveRecordsAPI.swift */,
+				CA2FC58E19E725CDBA4A2594 /* ArchiveSearchEngine.swift */,
+				B478EFEFD8B39BD3FF9741FE /* ArchiveSearchHomeAssembler.swift */,
+				8328607760D95DC44396DB4B /* ArchiveSearchHostView.swift */,
+				F57CCF85122A7AB13A4C9035 /* ArchiveSearchModels.swift */,
+				D0EECEE0C249F9D3F667339B /* ArchiveSearchSessionHost.swift */,
+				760941A7B189B7F633153916 /* ArchiveSearchSessionProvider.swift */,
+				6007D3980CC5DADA277F8299 /* ArchiveSearchStore.swift */,
+				D9BC3926FF58D2D39EA50625 /* ArchiveSearchStrings.swift */,
+				D8F262CC2CA31FC300B2B0F9 /* ArchiveSearchViews.swift */,
+			);
+			path = ArchiveSearch;
 			sourceTree = "<group>";
 		};
 		D9FBB0010000000000000001 /* TaskForce */ = {
@@ -578,6 +619,16 @@
 				A8000000000000000000000A /* CommanderChatView.swift in Sources */,
 				A8000000000000000000000B /* CommanderMissionDockView.swift in Sources */,
 				A8000000000000000000000C /* CommanderMissionGraphEngine.swift in Sources */,
+				26E4F95F8D9D0F80DB295BEF /* ArchiveRecordsAPI.swift in Sources */,
+				BDC02800E4559D3D3412FB70 /* ArchiveSearchEngine.swift in Sources */,
+				434390B64755D71977BDC98B /* ArchiveSearchHomeAssembler.swift in Sources */,
+				9431AFB189D932037108060C /* ArchiveSearchHostView.swift in Sources */,
+				94762B428F05AA24B6C4D25D /* ArchiveSearchModels.swift in Sources */,
+				2D397F1622009158F80A1E76 /* ArchiveSearchSessionHost.swift in Sources */,
+				3196CE06087AC2B520CAE0D0 /* ArchiveSearchSessionProvider.swift in Sources */,
+				749D3526E1A433E448F486DE /* ArchiveSearchStore.swift in Sources */,
+				F29F38364FEBEA7E664ADC47 /* ArchiveSearchStrings.swift in Sources */,
+				46D7E205689DF2CDE0168BB0 /* ArchiveSearchViews.swift in Sources */,
 				A99FBBB00000000000000001 /* TaskForceAvatarStack.swift in Sources */,
 				A99FBBB00000000000000002 /* TaskForceConnection.swift in Sources */,
 				A99FBBB00000000000000003 /* TaskForceDirectory.swift in Sources */,
@@ -617,6 +668,7 @@
 				A8000000000000000000000E /* CommanderMissionGraphTests.swift in Sources */,
 				F8231AD0BDA282AB4F9F841A /* AttentionSessionBridgeTests.swift in Sources */,
 				C31E5C8612150726630AB3C0 /* AttentionTests.swift in Sources */,
+				360472D1FA9838AAEC544101 /* ArchiveSearchTests.swift in Sources */,
 				A99FBBB00000000000000009 /* TaskForceDirectoryTests.swift in Sources */,
 				A99FBBB0000000000000000A /* TaskForceRoomTests.swift in Sources */,
 				A70000000000000000000006 /* ObjectiveBrowserTests.swift in Sources */,

@@ -14,6 +14,11 @@ import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBlockReason
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBoardController
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBoardUiState
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -73,6 +78,11 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   private val attentionRegistry = AttentionSessionRegistry()
   internal val attentionStore: StateFlow<AttentionStore?> = attentionRegistry.attentionStore
 
+  private val objectivesBoardProvider = LoginScopedObjectivesBoardProvider(
+    scope = viewModelScope,
+    currentState = { uiState.value },
+  )
+
   init {
     viewModelScope.launch {
       uiState.collect { state ->
@@ -91,11 +101,24 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
       }
     }
     coordinator.initialize()
+    objectivesBoardProvider.onUiStateChanged(uiState.value)
+    viewModelScope.launch {
+      uiState.collect(objectivesBoardProvider::onUiStateChanged)
+    }
   }
 
   internal fun updateAttentionObjectives(session: ConsoleSessionHandle, owners: Map<String, String>) {
     attentionRegistry.updateObjectiveOwners(session, owners)
   }
+
+  /**
+   * Pure lookup for the single login-scoped [ObjectivesBoardController] matching [state] when the
+   * current live login is valid, full-access, `VERIFIED`, and not auth-blocked; returns `null`
+   * otherwise. Creation, binding, roster sync, `VERIFIED`-return resume, and teardown are driven
+   * exclusively by [uiState] transitions and [onCleared], never by Compose render reads.
+   */
+  fun objectiveBoardFor(state: FleetUiState.Connected): ObjectivesBoardController? =
+    objectivesBoardProvider.boardFor(state)
 
   fun onLinkInputChange(value: String) = coordinator.onLinkInputChange(value)
 
@@ -131,6 +154,7 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
 
   override fun onCleared() {
     attentionRegistry.clear()
+    objectivesBoardProvider.clear()
     coordinator.clear()
     super.onCleared()
   }
@@ -146,3 +170,274 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
     return raw.take(48)
   }
 }
+
+internal class LoginScopedObjectivesBoardProvider(
+  private val scope: CoroutineScope,
+  private val currentState: () -> FleetUiState,
+  private val languageProvider: () -> String = ::defaultObjectivesBoardLanguage,
+  private val controllerFactory: (CoroutineScope, (ObjectivesBlockReason) -> Unit) -> ObjectivesBoardController =
+    { boardScope, onAuthBlocked ->
+      ObjectivesBoardController(scope = boardScope, onAuthBlocked = onAuthBlocked)
+    },
+  private val bindController: (ObjectivesBoardController, FleetUiState.Connected, String) -> Unit =
+    { controller, connected, language ->
+      controller.bind(
+        session = connected.session,
+        commodoreIds = connected.commodores.map { it.id },
+        language = language,
+        singleOwner = false,
+      )
+    },
+) {
+  private data class LoginIdentity(
+    val session: ConsoleSessionHandle,
+    val sessionId: Long,
+  ) {
+    fun matches(otherSession: ConsoleSessionHandle, otherSessionId: Long): Boolean =
+      session === otherSession && sessionId == otherSessionId
+  }
+
+  private data class Entry(
+    val identity: LoginIdentity,
+    val controller: ObjectivesBoardController,
+    val detachInvalidation: () -> Unit,
+    var lastBoundCommodoreIds: List<String>,
+    var pendingVerifiedResume: Boolean = false,
+  )
+
+  private val lock = Any()
+  // A deny/invalidate can arrive independently of the roster StateFlow. Invalidate both
+  // Compose readers without making either of them create or dispose a controller.
+  private val publishedEntry = androidx.compose.runtime.mutableStateOf<Entry?>(null)
+  private var entry: Entry?
+    get() = publishedEntry.value
+    set(value) { publishedEntry.value = value }
+  private var authBlockedLogin: LoginIdentity? = null
+  private var cleared: Boolean = false
+
+  /**
+   * Side-effect-free lookup for consumers (Objectives screen, Search assembly). Never creates or
+   * binds a controller; returns `null` during `GAP`/`VERIFYING`/`FAILED`, read-only, auth-blocked,
+   * invalidated, or stale-login states.
+   */
+  fun boardFor(state: FleetUiState.Connected): ObjectivesBoardController? {
+    val live = matchingLiveVerifiedFullLogin(state) ?: return null
+    return synchronized(lock) {
+      val current = entry ?: return null
+      if (cleared || !current.identity.matches(live.session, live.sessionId) ||
+        authBlockedLogin?.matches(live.session, live.sessionId) == true ||
+        current.pendingVerifiedResume || isAuthBlockedState(current.controller.state.value)
+      ) return null
+      current.controller
+    }
+  }
+
+  fun onUiStateChanged(state: FleetUiState) {
+    if (state !is FleetUiState.Connected) {
+      val toDispose = synchronized(lock) {
+        authBlockedLogin = null
+        val prev = entry
+        entry = null
+        prev
+      }
+      toDispose?.dispose()
+      return
+    }
+
+    if (!isEligibleFullLogin(state)) {
+      val toDispose = synchronized(lock) {
+        if (!state.session.isValid) {
+          authBlockedLogin = LoginIdentity(state.session, state.sessionId)
+        } else if (authBlockedLogin?.matches(state.session, state.sessionId) == false) {
+          authBlockedLogin = null
+        }
+        val prev = entry
+        entry = null
+        prev
+      }
+      toDispose?.dispose()
+      return
+    }
+
+    var staleToDispose: Entry? = null
+    var existingToSync: ObjectivesBoardController? = null
+    var shouldBindExisting = false
+    var shouldResumeExisting = false
+    var shouldCreate = false
+    val normalizedIds = state.commodores.map { it.id.trim() }.filter(String::isNotEmpty).distinct()
+
+    synchronized(lock) {
+      if (cleared) return
+      val blocked = authBlockedLogin
+      if (blocked != null) {
+        if (blocked.matches(state.session, state.sessionId)) {
+          staleToDispose = entry
+          entry = null
+          // Sticky auth block for this login: never re-bind or recreate on avatar/roster updates.
+          return@synchronized
+        } else {
+          authBlockedLogin = null
+        }
+      }
+
+      val current = entry
+      if (current != null && !current.identity.matches(state.session, state.sessionId)) {
+        staleToDispose = current
+        entry = null
+      }
+
+      val active = entry
+      if (active != null && isAuthBlockedState(active.controller.state.value)) {
+        authBlockedLogin = active.identity
+        staleToDispose = active
+        entry = null
+        return@synchronized
+      }
+
+      if (state.rosterValidation.phase != RosterValidationPhase.VERIFIED) {
+        // Never create, bind, or prefetch during GAP/VERIFYING/FAILED; mark existing login for
+        // a single onResume() once VERIFIED returns.
+        if (active != null) {
+          if (!active.pendingVerifiedResume) active.controller.coverForValidation()
+          active.pendingVerifiedResume = true
+        }
+        return@synchronized
+      }
+
+      if (active != null) {
+        val rosterChanged = active.lastBoundCommodoreIds != normalizedIds
+        val needsResume = active.pendingVerifiedResume
+        active.lastBoundCommodoreIds = normalizedIds
+        active.pendingVerifiedResume = false
+        existingToSync = active.controller
+        shouldBindExisting = rosterChanged
+        shouldResumeExisting = needsResume
+      } else {
+        shouldCreate = true
+      }
+    }
+
+    staleToDispose?.dispose()
+
+    val controllerToUpdate = existingToSync
+    if (controllerToUpdate != null) {
+      if (shouldBindExisting) {
+        bindController(controllerToUpdate, state, languageProvider())
+      }
+      if (shouldResumeExisting && !isAuthBlocked(state.session, state.sessionId)) {
+        controllerToUpdate.resumeAfterValidation()
+      }
+      return
+    }
+
+    if (!shouldCreate) return
+
+    val identity = LoginIdentity(state.session, state.sessionId)
+    val controller = controllerFactory(scope) { reason ->
+      handleAuthBlocked(identity, reason)
+    }
+    val detach = state.session.onInvalidate {
+      handleAuthBlocked(identity, ObjectivesBlockReason.SESSION_INVALIDATED)
+    }
+    val candidate = Entry(
+      identity = identity,
+      controller = controller,
+      detachInvalidation = detach,
+      lastBoundCommodoreIds = normalizedIds,
+      pendingVerifiedResume = false,
+    )
+
+    var racedToDispose: Entry? = null
+    var installed = false
+    synchronized(lock) {
+      if (!cleared &&
+        authBlockedLogin?.matches(state.session, state.sessionId) != true &&
+        isEligibleFullLogin(state) &&
+        state.rosterValidation.phase == RosterValidationPhase.VERIFIED
+      ) {
+        val raced = entry
+        if (raced != null && raced.identity.matches(state.session, state.sessionId)) {
+          installed = false
+        } else {
+          racedToDispose = raced
+          entry = candidate
+          installed = true
+        }
+      }
+    }
+
+    racedToDispose?.dispose()
+    if (!installed) {
+      candidate.dispose()
+      return
+    }
+
+    bindController(controller, state, languageProvider())
+    if (!state.session.isValid || isAuthBlockedState(controller.state.value)) {
+      handleAuthBlocked(identity, ObjectivesBlockReason.SESSION_INVALIDATED)
+    }
+  }
+
+  fun clear() {
+    val toDispose = synchronized(lock) {
+      cleared = true
+      authBlockedLogin = null
+      val prev = entry
+      entry = null
+      prev
+    }
+    toDispose?.dispose()
+  }
+
+  private fun handleAuthBlocked(identity: LoginIdentity, reason: ObjectivesBlockReason) {
+    if (reason == ObjectivesBlockReason.COMMODORE_DELETED) return
+    val toDispose = synchronized(lock) {
+      val current = entry
+      if (current != null && !current.identity.matches(identity.session, identity.sessionId)) {
+        return@synchronized null
+      }
+      val live = currentState() as? FleetUiState.Connected
+      if (live != null && (live.session !== identity.session || live.sessionId != identity.sessionId)) {
+        return@synchronized null
+      }
+      authBlockedLogin = identity
+      if (current != null) {
+        entry = null
+        current
+      } else {
+        null
+      }
+    }
+    toDispose?.dispose()
+  }
+
+  private fun isAuthBlocked(session: ConsoleSessionHandle, sessionId: Long): Boolean =
+    synchronized(lock) {
+      authBlockedLogin?.matches(session, sessionId) == true
+    }
+
+  private fun isAuthBlockedState(state: ObjectivesBoardUiState): Boolean =
+    state is ObjectivesBoardUiState.Blocked && state.reason != ObjectivesBlockReason.COMMODORE_DELETED
+
+  private fun matchingLiveVerifiedFullLogin(state: FleetUiState.Connected): FleetUiState.Connected? {
+    if (state.rosterValidation.phase != RosterValidationPhase.VERIFIED) return null
+    val live = currentState() as? FleetUiState.Connected ?: return null
+    if (live.session !== state.session || live.sessionId != state.sessionId) return null
+    if (live.rosterValidation.phase != RosterValidationPhase.VERIFIED) return null
+    if (!isEligibleFullLogin(live)) return null
+    return live
+  }
+
+  private fun isEligibleFullLogin(state: FleetUiState.Connected): Boolean =
+    state.session.isValid &&
+      !state.isReadOnly &&
+      state.accessGrade == ConsoleEntry.ACCESS_FULL
+
+  private fun Entry.dispose() {
+    detachInvalidation()
+    controller.clear()
+  }
+}
+
+private fun defaultObjectivesBoardLanguage(): String =
+  if (Locale.getDefault().language.equals("ko", ignoreCase = true)) "ko" else "en"

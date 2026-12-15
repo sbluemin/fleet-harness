@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.GridView
@@ -74,6 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHomeEntry
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchStrings
+import com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget
 import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.AttentionSplitSummarySection
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
@@ -637,6 +641,8 @@ internal fun HomeSearchOverlay(
   }
 }
 
+internal data class HomeArchiveActions(val entry: ArchiveSearchHomeEntry, val badgeCount: Int)
+
 @Composable
 internal fun HomeMorePane(
   consoleLabel: String,
@@ -645,6 +651,7 @@ internal fun HomeMorePane(
   isRefreshing: Boolean,
   errorMessage: String?,
   showMenuButton: Boolean,
+  archiveActions: HomeArchiveActions?,
   onOpenDrawer: () -> Unit,
   onOpenSearch: () -> Unit,
   onOpenConsoleManager: () -> Unit,
@@ -697,6 +704,28 @@ internal fun HomeMorePane(
         }
       }
 
+      if (archiveActions != null) {
+        val strings = ArchiveSearchStrings.forLocale()
+        item(key = "__global_search__") {
+          MoreActionCard(
+            icon = Icons.Rounded.Search,
+            title = if (strings.isKorean) "전체 검색" else "Global search",
+            subtitle = if (strings.isKorean) "사령관, 태스크포스, 목표 찾기" else "Find Commodores, Task Forces and Objectives",
+            onClick = { archiveActions.entry.openUnifiedSearch(SearchReturnTarget.MORE) },
+          )
+        }
+        item(key = "__archive__") {
+          MoreActionCard(
+            icon = Icons.Outlined.Archive,
+            title = strings.archiveTitle,
+            subtitle = if (strings.isKorean) "보관한 목표 보기 및 복원" else "View and restore archived Objectives",
+            trailing = if (archiveActions.badgeCount > 0) {
+              { androidx.compose.material3.Badge { Text(archiveActions.badgeCount.toString()) } }
+            } else null,
+            onClick = { archiveActions.entry.openArchive(SearchReturnTarget.MORE) },
+          )
+        }
+      }
       item(key = "__more_search__") {
         MoreActionCard(
           icon = Icons.Rounded.Search,

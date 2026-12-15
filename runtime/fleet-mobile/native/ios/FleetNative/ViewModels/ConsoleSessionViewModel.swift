@@ -21,6 +21,7 @@ final class ConsoleSessionViewModel: ObservableObject {
   private struct Live {
     let session: ConsoleSessionHandle
     let client: any ConsoleTransportClient
+    let objectiveStore: ObjectiveBrowserStore?
     var endpoint: ConsoleEndpoint
     var commodores: [CommodoreSummary]
     // Live is created only after the login's list succeeds, before any foreground lease.
@@ -53,6 +54,12 @@ final class ConsoleSessionViewModel: ObservableObject {
   var consoles: [ConsoleEntry] { snapshot.records.map { $0.toEntry() } }
   var activeConsoleId: String? { session?.activeConsoleId ?? pendingId }
   var session: ConsoleSessionHandle? { live?.session }
+  var objectiveStore: ObjectiveBrowserStore? {
+    guard let current = live, current.session.isValid, current.session.accessGrade == .full else {
+      return nil
+    }
+    return current.objectiveStore
+  }
   var sessionKey: String? { session?.sessionKey }
   var accountKey: String? { session?.accountKey }
   var accessGrade: ConsoleAccessGrade? { session?.accessGrade }
@@ -89,6 +96,7 @@ final class ConsoleSessionViewModel: ObservableObject {
   private var attachTask: Task<Void, Never>?
   private var avatarTask: Task<Void, Never>?
   private var roster = RosterSync()
+  private var isSceneActive = true
 
   init(store: any ConsoleCredentialStore = KeychainConsoleStore(),
        transportFactory: any ConsoleTransportFactory = PinnedConsoleTransportFactory(),
@@ -222,6 +230,8 @@ final class ConsoleSessionViewModel: ObservableObject {
     roster = RosterSync()
     live?.attentionBridge.detach()
     attentionStore = nil
+    live?.objectiveStore?.invalidateSession()
+    live?.objectiveStore?.teardown()
     live?.session.invalidate()
     live?.client.resetSession()
     live = nil
@@ -298,11 +308,20 @@ final class ConsoleSessionViewModel: ObservableObject {
         attentionBridge.attach(to: handle.conversationEvents)
         attentionBridge.syncRosterOwners(rows.map(\.id))
       }
+      let objectiveStore: ObjectiveBrowserStore?
+      if grade == .full && handle.isValid {
+        let boardStore = ObjectiveBrowserStore()
+        boardStore.bind(session: handle, commodores: rows)
+        objectiveStore = boardStore
+      } else {
+        objectiveStore = nil
+      }
       live = Live(
-        session: handle, client: client, endpoint: current.endpoint,
+        session: handle, client: client, objectiveStore: objectiveStore, endpoint: current.endpoint,
         commodores: rows, attentionBridge: attentionBridge
       )
       attentionStore = attentionBridge.store
+      syncObjectiveStoreGate()
       isConsoleManagerPresented = false
       loadAvatars(client, current.endpoint)
     } catch {
@@ -344,12 +363,14 @@ final class ConsoleSessionViewModel: ObservableObject {
       current.error = nil
       current.commodores = current.commodores.map { $0.clearingLast() }
       current.refreshing = false
+      current.objectiveStore?.handlePrivacyCover()
     case .removed:
       guard let id = commodoreId else { return }
       roster.removed.insert(id)
       current.commodores.removeAll { $0.id == id }
       current.refreshing = false
       current.error = nil
+      current.objectiveStore?.bind(session: current.session, commodores: current.commodores)
     case .cleared, .forbidden, .notFound:
       current.commodores = current.commodores.map { $0.id == commodoreId ? $0.clearingLast() : $0 }
     case .changed:
@@ -417,6 +438,8 @@ final class ConsoleSessionViewModel: ObservableObject {
         current.error = nil
         live = current
         current.attentionBridge.syncRosterOwners(current.commodores.map(\.id))
+        current.objectiveStore?.bind(session: current.session, commodores: current.commodores)
+        syncObjectiveStoreGate()
         loadAvatars(current.client, current.endpoint)
       case .failure(let error):
         let id = current.session.activeConsoleId
@@ -437,9 +460,28 @@ final class ConsoleSessionViewModel: ObservableObject {
           }
           current.error = strings.describe(failure)
           live = current
+          syncObjectiveStoreGate()
         }
       }
     } while generation == attempt && roster.pending
+  }
+
+  func handleScenePhaseChange(isActive: Bool) {
+    isSceneActive = isActive
+    syncObjectiveStoreGate()
+  }
+
+  private func syncObjectiveStoreGate() {
+    guard let current = live, let boardStore = current.objectiveStore else { return }
+    guard current.session.isValid && current.session.accessGrade == .full else {
+      boardStore.invalidateSession()
+      return
+    }
+    if isSceneActive && current.validation.phase == .verified {
+      boardStore.handleResume()
+    } else {
+      boardStore.handlePrivacyCover()
+    }
   }
 
   private func loadAvatars(_ client: any ConsoleTransportClient, _ endpoint: ConsoleEndpoint) {

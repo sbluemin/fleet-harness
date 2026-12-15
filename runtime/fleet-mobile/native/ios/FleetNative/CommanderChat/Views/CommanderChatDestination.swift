@@ -8,6 +8,7 @@ struct CommanderChatDestination: View {
   let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
   var attentionDestination: AttentionDestination? = nil
+  var onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)? = nil
   let close: () -> Void
   @Environment(\.scenePhase) private var phase
 
@@ -20,7 +21,7 @@ struct CommanderChatDestination: View {
         } else {
           CommanderChatWindow(
             store: store, session: session, objective: objective, avatarBook: avatarBook,
-            strings: strings, entry: entry, back: close
+            strings: strings, entry: entry, onArchiveRootRecord: onArchiveRootRecord, back: close
           )
           .id(session.sessionKey + ":" + target.id)
         }
@@ -46,8 +47,11 @@ private struct CommanderChatWindow: View {
   let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
   let entry: CommanderChatLedgerScope?
+  let onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)?
   let back: () -> Void
   @State private var appliedEntry = false
+  @State private var isArchivingRoot = false
+  @State private var archiveInstanceToken = UUID()
   @StateObject private var model: CommanderChatModel
   @State private var inspector: Inspector?
   @State private var activityRevision = 0
@@ -59,8 +63,11 @@ private struct CommanderChatWindow: View {
   }
 
   init(store: ObjectiveBrowserStore, session: ConsoleSessionHandle, objective: ObjectiveItem,
-       avatarBook: [String: MongleLook], strings: ObjectiveStrings, entry: CommanderChatLedgerScope?, back: @escaping () -> Void) {
+       avatarBook: [String: MongleLook], strings: ObjectiveStrings, entry: CommanderChatLedgerScope?,
+       onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)?,
+       back: @escaping () -> Void) {
     self.entry = entry
+    self.onArchiveRootRecord = onArchiveRootRecord
     self.store = store
     self.session = session
     self.objective = objective
@@ -79,7 +86,22 @@ private struct CommanderChatWindow: View {
             let latest = store.objective(for: objective.targetKey),
             missionId == nil || latest.missions.contains(where: { $0.id == missionId }) else { return }
       inspector = Inspector(missionId: missionId)
-    }, avatarBook: avatarBook, inspecting: inspector != nil)
+    }, avatarBook: avatarBook, inspecting: inspector != nil, onArchiveRoot: onArchiveRootRecord.map { archiveRoot in
+      {
+        guard !isArchivingRoot, store.chatSession(for: objective.targetKey) === session else { return }
+        isArchivingRoot = true
+        let instanceToken = archiveInstanceToken
+        Task {
+          let ok = await archiveRoot(objective.commodoreId, objective.id, objective.title)
+          await MainActor.run {
+            isArchivingRoot = false
+            guard archiveInstanceToken == instanceToken,
+                  store.chatSession(for: objective.targetKey) === session else { return }
+            if ok { back() }
+          }
+        }
+      }
+    })
     .onAppear {
       guard store.chatSession(for: objective.targetKey) === session else { return }
       if !appliedEntry, let entry {
@@ -105,6 +127,7 @@ private struct CommanderChatWindow: View {
       await model.refreshSessions()
     }
     .onDisappear {
+      archiveInstanceToken = UUID()
       release?()
       release = nil
       model.deactivate()

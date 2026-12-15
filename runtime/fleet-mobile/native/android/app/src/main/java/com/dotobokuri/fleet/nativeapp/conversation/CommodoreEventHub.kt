@@ -98,6 +98,23 @@ internal class CommodoreEventHub(
     }
   }
 
+  // A passive registration on this login's existing connection. No socket lease.
+  private val archiveObservers = mutableMapOf<Any, (ArchiveSocketSignal) -> Unit>()
+
+  fun watchArchiveSearch(receive: (ArchiveSocketSignal) -> Unit): () -> Unit {
+    if (!valid) return {}
+    val token = Any()
+    archiveObservers[token] = receive
+    return { archiveObservers.remove(token) }
+  }
+
+  private fun notifyArchive(signal: ArchiveSocketSignal) {
+    for (token in archiveObservers.keys.toList()) {
+      if (!valid) return
+      archiveObservers[token]?.invoke(signal)
+    }
+  }
+
   private val subscribers = mutableSetOf<Subscriber>()
   private val attentionSubscribers = mutableSetOf<(AttentionHubSignal) -> Unit>()
   private val leases = mutableSetOf<Any>()
@@ -147,7 +164,9 @@ internal class CommodoreEventHub(
                   notifySubscribers(HubSignal.Ready)
                   notifyAttention(AttentionHubSignal.Ready)
                   notifyRooms()
+                  if (isReady) notifyArchive(ArchiveSocketSignal.Reconnected)
                 }
+                is ArchiveFrame -> if (isReady) notifyArchive(frame.signal)
                 is TaskForceFrame -> if (isReady) notifyRooms(frame)
                 is ConversationEvent.AgentChanged -> if (isReady) {
                   for (observer in observers.toList()) {
@@ -223,6 +242,7 @@ internal class CommodoreEventHub(
     ready = false
     if (!valid) return
     reportRoster(HomeRosterEvent.GAP, null)
+    notifyArchive(ArchiveSocketSignal.ConnectionGap)
     notifySubscribers(HubSignal.Gap)
     notifyAttention(AttentionHubSignal.Gap)
     notifyRooms()
@@ -340,6 +360,7 @@ internal class CommodoreEventHub(
     attentionSubscribers.clear()
     observers.clear()
     roomObservers.clear()
+    archiveObservers.clear()
     leases.clear()
     clearPending()
   }

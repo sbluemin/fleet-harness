@@ -149,7 +149,7 @@ final class ObjectiveBrowserStore: ObservableObject {
   let initialTarget: ObjectiveTargetKey?
   let strings: ObjectiveStrings
 
-  private(set) var scope: ObjectiveSessionScope?
+  @Published private(set) var scope: ObjectiveSessionScope?
   private var fetcher: ObjectiveStateFetcher?
   private var eventFeed: ObjectiveEventFeed?
   private var boundSession: ConsoleSessionHandle?
@@ -161,6 +161,7 @@ final class ObjectiveBrowserStore: ObservableObject {
   private var ownerFetchGenerations: [String: UUID] = [:]
   private var removedCommodoreIds: Set<String> = []
   private var isFeedConnected = false
+  private var isDisplaySuppressed = false
   private var boardFetchTask: Task<Void, Never>?
   private var ownerFetchTasks: [String: Task<Void, Never>] = [:]
   private var ownerCoalesceTasks: [String: Task<Void, Never>] = [:]
@@ -197,6 +198,7 @@ final class ObjectiveBrowserStore: ObservableObject {
   var isDirectDetailMode: Bool { initialTarget != nil }
 
   var isContentHidden: Bool {
+    if isDisplaySuppressed { return true }
     switch phase {
     case .reconnecting, .blocked:
       return true
@@ -222,21 +224,35 @@ final class ObjectiveBrowserStore: ObservableObject {
     return combined
   }
 
-  /// Objectives after applying the current commodore filter (all commodores when `selectedCommodoreFilterId == nil`).
-  var filteredObjectives: [ObjectiveItem] {
+  /// Objectives after applying an explicit per-screen commodore filter (`nil` = all commodores).
+  func filteredObjectives(commodoreFilterId: String?) -> [ObjectiveItem] {
     let base = allObjectives
-    guard let filterId = selectedCommodoreFilterId else { return base }
+    guard let filterId = commodoreFilterId else { return base }
     return base.filter { $0.commodoreId == filterId }
   }
 
-  func objectives(in column: ObjectiveFlowColumn) -> [ObjectiveItem] {
-    filteredObjectives
+  func objectives(in column: ObjectiveFlowColumn, commodoreFilterId: String?) -> [ObjectiveItem] {
+    filteredObjectives(commodoreFilterId: commodoreFilterId)
       .filter { $0.flowColumn == column }
       .sorted(by: ObjectiveItem.flowSortOrder)
   }
 
+  func count(in column: ObjectiveFlowColumn, commodoreFilterId: String?) -> Int {
+    filteredObjectives(commodoreFilterId: commodoreFilterId)
+      .reduce(0) { $0 + ($1.flowColumn == column ? 1 : 0) }
+  }
+
+  /// Objectives after applying the current commodore filter (all commodores when `selectedCommodoreFilterId == nil`).
+  var filteredObjectives: [ObjectiveItem] {
+    filteredObjectives(commodoreFilterId: selectedCommodoreFilterId)
+  }
+
+  func objectives(in column: ObjectiveFlowColumn) -> [ObjectiveItem] {
+    objectives(in: column, commodoreFilterId: selectedCommodoreFilterId)
+  }
+
   func count(in column: ObjectiveFlowColumn) -> Int {
-    filteredObjectives.reduce(0) { $0 + ($1.flowColumn == column ? 1 : 0) }
+    count(in: column, commodoreFilterId: selectedCommodoreFilterId)
   }
 
   /// Detail ALWAYS resolves live from the current board by `(commodoreId, objectiveId)` pair.
@@ -316,6 +332,7 @@ final class ObjectiveBrowserStore: ObservableObject {
     ownerFetchGenerations.removeAll()
     removedCommodoreIds.removeAll()
     isFeedConnected = false
+    isDisplaySuppressed = false
     objectivesByCommodore = [:]
     failedCommodoreIds = []
     partialError = nil
@@ -442,13 +459,13 @@ final class ObjectiveBrowserStore: ObservableObject {
   // MARK: - Lifecycle Actions
 
   func refresh(reason: ObjectiveRefreshReason = .manual) {
-    guard scope != nil, fetcher != nil else { return }
+    guard !isDisplaySuppressed, scope != nil, fetcher != nil else { return }
     if case .blocked = phase { return }
     startFullFetch(reason: reason)
   }
 
   func retry() {
-    guard scope != nil, fetcher != nil else { return }
+    guard !isDisplaySuppressed, scope != nil, fetcher != nil else { return }
     if case .blocked = phase { return }
     if !failedCommodoreIds.isEmpty && phase == .loaded {
       retryFailedCommodores()
@@ -457,16 +474,19 @@ final class ObjectiveBrowserStore: ObservableObject {
     }
   }
 
-  /// Called when privacy cover or app switcher temporarily hides the screen.
-  /// Clears cached board data and hides content until re-verified recovery fetch completes,
-  /// while preserving tab, filter, scroll anchor, focus return target, and selected detail target.
+  /// Called when privacy cover, app switcher, or unverified roster temporarily suppresses display.
+  /// Latches suppression, cancels in-flight fetches, and clears cached board data so `.opened`,
+  /// `.objective` feed events, or manual refreshes cannot unmask stale or premature content
+  /// until `handleResume()` clears the latch after foreground + roster verification.
   func handlePrivacyCover() {
     guard scope != nil else { return }
     if case .blocked = phase { return }
+    isDisplaySuppressed = true
     enterGapState()
   }
 
-  /// Re-fetch when returning from background or after privacy cover clears.
+  /// Clears the display-suppression latch when foreground is active and roster is verified,
+  /// triggering at most one recovery fetch when the feed is ready.
   func handleResume() {
     guard scope != nil, fetcher != nil else { return }
     if case .blocked = phase { return }
@@ -474,11 +494,17 @@ final class ObjectiveBrowserStore: ObservableObject {
       invalidateSession()
       return
     }
+    let wasSuppressed = isDisplaySuppressed
+    isDisplaySuppressed = false
     if let eventFeed, !eventFeed.isReady() {
+      isFeedConnected = false
       enterGapState()
       return
     }
-    startFullFetch(reason: .resume)
+    isFeedConnected = true
+    if wasSuppressed || (phase != .loaded && boardFetchTask == nil) {
+      startFullFetch(reason: .resume)
+    }
   }
 
   // MARK: - Real-time Feed Handling
@@ -498,6 +524,7 @@ final class ObjectiveBrowserStore: ObservableObject {
       // Deduplicate `.opened` broadcast across multiple commodore subscriptions.
       guard !isFeedConnected else { return }
       isFeedConnected = true
+      guard !isDisplaySuppressed else { return }
       startFullFetch(reason: .opened)
 
     case .data(let wire):
@@ -516,6 +543,7 @@ final class ObjectiveBrowserStore: ObservableObject {
           detailUnavailableReason = .objectiveRemoved
         }
       }
+      guard !isDisplaySuppressed else { return }
       scheduleCoalescedOwnerRefresh(commodoreId: commodoreId)
     }
   }
@@ -554,7 +582,7 @@ final class ObjectiveBrowserStore: ObservableObject {
     syncFeedSubscriptions(for: nextScope, sessionGeneration: sessionGeneration)
 
     let addedIds = nextIds.subtracting(previousIds)
-    if !addedIds.isEmpty, phase == .loaded {
+    if !addedIds.isEmpty, phase == .loaded, !isDisplaySuppressed {
       for id in addedIds {
         startOwnerFetch(commodoreId: id, reason: .feed)
       }
@@ -630,6 +658,7 @@ final class ObjectiveBrowserStore: ObservableObject {
   }
 
   private func scheduleCoalescedOwnerRefresh(commodoreId: String) {
+    guard !isDisplaySuppressed else { return }
     ownerCoalesceTasks[commodoreId]?.cancel()
     let expectedSession = sessionGeneration
     let delay = coalesceDelayNanoseconds
@@ -637,7 +666,7 @@ final class ObjectiveBrowserStore: ObservableObject {
       if delay > 0 {
         try? await Task.sleep(nanoseconds: delay)
       }
-      guard !Task.isCancelled, let self, self.sessionGeneration == expectedSession else { return }
+      guard !Task.isCancelled, let self, !self.isDisplaySuppressed, self.sessionGeneration == expectedSession else { return }
       self.ownerCoalesceTasks.removeValue(forKey: commodoreId)
       self.startOwnerFetch(commodoreId: commodoreId, reason: .feed)
     }
@@ -653,7 +682,7 @@ final class ObjectiveBrowserStore: ObservableObject {
   }
 
   private func startFullFetch(reason: ObjectiveRefreshReason) {
-    guard isFeedConnected, let currentScope = scope, let currentFetcher = fetcher else { return }
+    guard !isDisplaySuppressed, isFeedConnected, let currentScope = scope, let currentFetcher = fetcher else { return }
     guard currentScope.accessGrade == .full else {
       blockImmediately(.forbidden)
       return
@@ -738,6 +767,7 @@ final class ObjectiveBrowserStore: ObservableObject {
 
       guard !Task.isCancelled,
             let self,
+            !self.isDisplaySuppressed,
             self.sessionGeneration == expectedSession,
             self.boardFetchGeneration == attempt else {
         return
@@ -806,6 +836,7 @@ final class ObjectiveBrowserStore: ObservableObject {
   }
 
   private func retryFailedCommodores() {
+    guard !isDisplaySuppressed else { return }
     let targets = Array(failedCommodoreIds)
     guard !targets.isEmpty else {
       startFullFetch(reason: .retry)
@@ -817,7 +848,7 @@ final class ObjectiveBrowserStore: ObservableObject {
   }
 
   private func startOwnerFetch(commodoreId: String, reason: ObjectiveRefreshReason) {
-    guard isFeedConnected, let currentScope = scope, let currentFetcher = fetcher else { return }
+    guard !isDisplaySuppressed, isFeedConnected, let currentScope = scope, let currentFetcher = fetcher else { return }
     guard currentScope.accessGrade == .full else {
       blockImmediately(.forbidden)
       return
@@ -840,6 +871,7 @@ final class ObjectiveBrowserStore: ObservableObject {
       )
       guard !Task.isCancelled,
             let self,
+            !self.isDisplaySuppressed,
             self.sessionGeneration == expectedSession,
             self.ownerFetchGenerations[commodoreId] == attempt else {
         return
