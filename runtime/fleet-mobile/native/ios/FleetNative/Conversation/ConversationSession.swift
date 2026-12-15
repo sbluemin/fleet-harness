@@ -1,0 +1,307 @@
+import Combine
+import Foundation
+
+extension ConsoleSessionHandle {
+  func transcript(commodoreId: String, before: Int?, limit: Int) async throws -> Data {
+    var payload: [String: Any] = ["commodoreId": commodoreId, "limit": limit]
+    if let before { payload["before"] = before }
+    return try await post(.transcript, body: JSONSerialization.data(withJSONObject: payload)).checkedBody()
+  }
+
+  func sendMessage(commodoreId: String, text: String, clientSendId: UUID) async throws -> Data {
+    let payload = try JSONSerialization.data(withJSONObject: ["commodoreId": commodoreId, "text": text])
+    return try await post(.message, body: payload, clientSendId: clientSendId).checkedMessageBody()
+  }
+
+  // One structured attempt: returning from this call also closes its socket. Decode
+  // off the main actor and await delivery before reading the next bounded frame.
+  fileprivate nonisolated func readCommodoreEvents(_ emit: @escaping CommodoreEventHub.Emit) async throws {
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    let payload = try await post(.eventsTicket, body: Data("{}".utf8)).checkedBody()
+    let ticket = try JSONDecoder().decode(EventTicket.self, from: payload)
+    try await receiveEvents(ticket: ticket.ticket) { frame in
+      switch frame {
+      case .opened: await emit(.opened)
+      case .text(let bytes):
+        if let event = try JSONDecoder().decode(CommodoreEnvelope.self, from: bytes).event {
+          await emit(.data(event))
+        }
+      }
+    }
+  }
+}
+
+private struct EventTicket: Decodable { let ticket: String }
+
+struct CommodoreEnvelope: Decodable {
+  let event: ConversationWireEvent?
+  private enum Key: String, CodingKey { case event, data, commodoreId }
+
+  init(from decoder: Decoder) throws {
+    let root = try decoder.container(keyedBy: Key.self)
+    guard try root.decode(String.self, forKey: .event) == "commodore",
+          try root.nestedContainer(keyedBy: Key.self, forKey: .data).contains(.commodoreId) else {
+      // Heartbeats and taskforce events have no individual conversation target.
+      event = nil
+      return
+    }
+    event = try root.decode(ConversationWireEvent.self, forKey: .data)
+  }
+}
+
+struct ConversationSendRejected: Error {}
+
+extension ConsoleJSONResponse {
+  // Only errors returned before transcriptAppend establish a definite rejection.
+  // Neither arbitrary HTTP errors nor message text can establish non-delivery.
+  func checkedMessageBody() throws -> Data {
+    struct Rejection: Decodable { let error: String }
+    if (status == 400 || status == 409),
+       let reason = try? JSONDecoder().decode(Rejection.self, from: body).error {
+      switch (status, reason) {
+      case (400, "invalid_request"), (409, "commodore_disabled"), (409, "commodore_inactive"):
+        throw ConversationSendRejected()
+      default: break
+      }
+    }
+    return try checkedBody()
+  }
+}
+
+private extension ConsoleJSONResponse {
+  func checkedBody() throws -> Data {
+    switch status {
+    case 200...299: return body
+    case 429: throw ConsoleClientError.rateLimited(retryAfterSeconds: nil)
+    case 503: throw ConsoleClientError.serverBusy(retryAfterSeconds: nil)
+    default: throw ConsoleClientError.httpStatus(status)
+    }
+  }
+}
+
+/// Per-scene barrier, not a per-roster revision. A normal new message changes
+/// the list epoch but must neither reset the composer nor restart the transcript.
+@MainActor
+final class ConversationWindow: ObservableObject {
+  @Published private(set) var activation: UUID?
+  private weak var owner: ConsoleSessionHandle?
+  private var floor: UInt64 = 0
+  private var release: (() -> Void)?
+
+  func resume(_ session: ConsoleSessionHandle, acquire: () -> () -> Void,
+              current: () -> (ConsoleSessionHandle?, RosterValidation?)) {
+    if activation != nil, owner === session { return }
+    pause()
+    guard session.isValid, session.accessGrade == .full, current().0 === session else { return }
+    let end = acquire()
+    // A first lease synchronously sends GAP. Another active scene may instead
+    // retain a verified generation. The login's initial 0/verified is never enough.
+    let (handle, stamp) = current()
+    guard handle === session, session.isValid, let stamp else { end(); return }
+    floor = max(1, stamp.epoch)
+    owner = session
+    release = end
+    activation = UUID()
+  }
+
+  func pause() {
+    guard activation != nil else { return }
+    activation = nil
+    owner = nil
+    let end = release
+    release = nil
+    end?()
+  }
+
+  func phase(for turn: UUID?, session: ConsoleSessionHandle, rendered: RosterValidation?,
+             current: ConsoleSessionHandle?, validation: RosterValidation?, rowsMatch: Bool) -> RosterValidationPhase? {
+    guard let turn, turn == activation, session === owner, current === session,
+          current?.sessionKey == session.sessionKey, session.isValid, session.accessGrade == .full,
+          let rendered, rendered == validation, rendered.epoch >= floor, rowsMatch else { return nil }
+    return rendered.phase
+  }
+}
+
+/// Owned by one immutable login. Only list roots keep the socket alive; an
+/// active chat subscribes synchronously and always reads its own fresh page.
+@MainActor
+final class CommodoreEventHub {
+  typealias Emit = @MainActor @Sendable (ConversationEvent) -> Void
+  typealias Connect = @MainActor (ConsoleSessionHandle, @escaping Emit) async throws -> Void
+
+  private weak var session: ConsoleSessionHandle?
+  private let connect: Connect
+  private let retry: @Sendable (Int) async throws -> Void
+  private var leases = Set<UUID>()
+  private var subscribers: [UUID: (id: String, receive: Emit)] = [:]
+  private var loop: Task<Void, Never>?
+  private var reconnectDelay: Task<Void, Error>?
+  private var attempt: UUID?
+  private var ready = false
+  // Only sequence watermarks, never a transcript or a live delta.
+  private var cleared: [String: Int] = [:]
+  private var changed: [String: Int] = [:]
+  let outbox = ConversationOutbox()
+  private var detach: (@Sendable () -> Void)?
+
+  init(session: ConsoleSessionHandle,
+       connect: @escaping Connect = { try await $0.readCommodoreEvents($1) },
+       retry: @escaping @Sendable (Int) async throws -> Void = { failures in
+         try await Task.sleep(for: .seconds(min(15, 1 << min(failures, 4))))
+       }) {
+    self.session = session
+    self.connect = connect
+    self.retry = retry
+    detach = session.onInvalidate { [weak self] in
+      Task { @MainActor in self?.invalidate() }
+    }
+  }
+
+  deinit { loop?.cancel(); detach?() }
+
+  private var allowed: Bool { session?.isValid == true && session?.accessGrade == .full }
+
+  func acquireForeground() -> () -> Void {
+    guard allowed else { return {} }
+    let token = UUID()
+    leases.insert(token)
+    if leases.count == 1 {
+      // The chat may have just joined on this appearance. Only the roster
+      // needs an initial gap; do not cancel the chat's fresh page request.
+      session?.reportRosterEvent(.gap)
+      // A fast resume must wait for the cancelled transport's defer to run.
+      let previous = loop
+      loop = Task { [weak self] in
+        await previous?.value
+        guard !Task.isCancelled else { return }
+        await self?.run()
+      }
+    }
+    return { [weak self] in
+      guard let self, self.leases.remove(token) != nil, self.leases.isEmpty else { return }
+      self.loop?.cancel()
+      self.gap()
+    }
+  }
+
+  private func invalidate() {
+    attempt = nil
+    loop?.cancel()
+    leases.removeAll()
+    subscribers.removeAll()
+    outbox.removeAll()
+  }
+
+  func subscribe(_ id: String, receive: @escaping Emit) -> () -> Void {
+    guard allowed else { return {} }
+    let token = UUID()
+    subscribers[token] = (id, receive)
+    return { [weak self] in self?.subscribers[token] = nil }
+  }
+
+  private func run() async {
+    var failures = 0
+    while !Task.isCancelled, !leases.isEmpty, allowed, let session {
+      let token = UUID()
+      attempt = token
+      do {
+        try await connect(session) { [weak self] event in
+          guard let self, self.attempt == token, self.allowed, !Task.isCancelled else { return }
+          self.consume(event)
+        }
+      } catch {
+        // A ticket error is not evidence that a particular owner was removed.
+        // HTTP 401 is handled by the session, not the reconnect loop.
+      }
+      guard !Task.isCancelled, attempt == token, allowed else { return }
+      if ready { failures = 0 }
+      gap()
+      let delay = Task { [retry, failures] in try await retry(failures) }
+      reconnectDelay = delay
+      let result = await withTaskCancellationHandler { await delay.result } onCancel: { delay.cancel() }
+      reconnectDelay = nil
+      if case .failure = result, !delay.isCancelled { return }
+      failures = min(failures + 1, 4)
+    }
+  }
+
+  // During GAP the coordinator cannot refresh. Wake only the existing delay;
+  // never interrupt an in-flight connection or start a second socket.
+  func retryConnection() {
+    guard allowed, !leases.isEmpty, !ready else { return }
+    reconnectDelay?.cancel()
+  }
+
+  private func gap() {
+    attempt = nil
+    ready = false
+    session?.reportRosterEvent(.gap)
+    for sub in subscribers.values { sub.receive(.gap) }
+  }
+
+  private func consume(_ event: ConversationEvent) {
+    switch event {
+    case .opened:
+      guard !ready else { return }
+      ready = true
+      session?.reportRosterEvent(.ready)
+      for sub in subscribers.values { sub.receive(.opened) }
+    case .data(let wire):
+      guard ready, !wire.commodoreId.isEmpty else { return }
+      report(wire)
+      for sub in subscribers.values where sub.id == wire.commodoreId { sub.receive(event) }
+      // The original conversation may have left the screen before the echo arrived.
+      if wire.op == "transcript", let entry = wire.entry, entry.kind == "message",
+         entry.seq > clearBoundary(for: wire.commodoreId), let raw = wire.clientSendId, let id = UUID(uuidString: raw) {
+        outbox.confirm(id, owner: wire.commodoreId)
+      }
+    case .gap: gap()
+    }
+  }
+
+  private func report(_ wire: ConversationWireEvent) {
+    let id = wire.commodoreId
+    switch wire.op {
+    case "removing", "removed":
+      outbox.remove(id)
+      session?.reportRosterEvent(wire.op == "removed" ? .removed : .notFound, commodoreId: id)
+    case "transcript":
+      if let entry = wire.entry { confirmed(entry, for: id) }
+    case "run": session?.reportRosterEvent(.changed, commodoreId: id)
+    case "state":
+      if let boundary = wire.state?.transcriptClearedThrough, advanceClear(boundary, for: id) { return }
+      switch wire.change {
+      case "clear" where wire.state?.transcriptClearedThrough == nil:
+        outbox.remove(id)
+        session?.reportRosterEvent(.cleared, commodoreId: id)
+      case "created", "alias", "theaters", "order", "run": session?.reportRosterEvent(.changed, commodoreId: id)
+      default: break
+      }
+    default: break
+    }
+  }
+
+  func confirmed(_ entry: ConversationTranscriptEntry, for id: String) {
+    guard entry.kind == "message" || entry.kind == "text",
+          entry.seq > max(changed[id] ?? 0, cleared[id] ?? 0) else { return }
+    changed[id] = entry.seq
+    session?.reportRosterEvent(.changed, commodoreId: id)
+  }
+
+  func clearBoundary(for id: String) -> Int { cleared[id] ?? 0 }
+
+  @discardableResult
+  func advanceClear(_ boundary: Int, for id: String) -> Bool {
+    guard boundary > (cleared[id] ?? 0) else { return false }
+    outbox.remove(id)
+    cleared[id] = boundary
+    session?.reportRosterEvent(.cleared, commodoreId: id)
+    return true
+  }
+
+  func denied(_ code: Int, for id: String) {
+    guard code == 403 || code == 404 else { return }
+    outbox.remove(id)
+    session?.reportRosterEvent(code == 403 ? .forbidden : .notFound, commodoreId: id)
+  }
+}

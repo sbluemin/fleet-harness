@@ -1,0 +1,133 @@
+package com.dotobokuri.fleet.nativeapp.conversation
+
+import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
+import com.dotobokuri.fleet.nativeapp.data.FleetException
+import kotlinx.coroutines.flow.Flow
+import java.util.Locale
+
+typealias ConversationTranscriptFetcher = suspend (before: Long?, limit: Int) -> String
+typealias ConversationMessageSender = suspend (text: String, clientSendId: String) -> String
+
+sealed interface ConversationEvent {
+  data object Opened : ConversationEvent
+  data class Data(val json: String) : ConversationEvent
+}
+
+typealias ConversationEventsProvider = () -> Flow<ConversationEvent>
+
+data class ConversationScopeKey(
+  val consoleId: String,
+  val accountKey: String,
+  val commodoreId: String,
+)
+
+internal class ConversationStrings(locale: Locale?) {
+  val isKo: Boolean = locale?.language?.lowercase(Locale.ROOT) == "ko"
+
+  val defaultCommodoreName get() = if (isKo) "사령관" else "Commodore"
+  val humanLabel get() = if (isKo) "나" else "You"
+  val loading get() = if (isKo) "대화를 불러오는 중…" else "Loading the conversation…"
+  val empty get() = if (isKo) "아직 기록이 없어요. 메시지를 보내면 사령관의 판단과 행동이 여기에 쌓여요."
+    else "Nothing yet. Send a message to see the Commodore’s turns here."
+  val loadOlder get() = if (isKo) "이전 기록 더 보기" else "Load earlier messages"
+  val loadingOlder get() = if (isKo) "이전 기록을 불러오는 중…" else "Loading earlier messages…"
+  val placeholder get() = if (isKo) "사령관에게 말하기" else "Say something to the Commodore"
+  val readOnlyPlaceholder get() = if (isKo) "이 세션에서는 메시지를 보낼 수 없습니다." else "This session can't send messages."
+  val composerAria get() = if (isKo) "사령관에게 보낼 메시지" else "Message to Commodore"
+  val sendAria get() = if (isKo) "메시지 보내기" else "Send message"
+  val sendingAria get() = if (isKo) "보내는 중" else "Sending"
+  val dismissAria get() = if (isKo) "알림 닫기" else "Dismiss notice"
+  val retry get() = if (isKo) "다시 시도" else "Try again"
+  val jumpLatest get() = if (isKo) "최신 대화로" else "Latest"
+  val jumpLatestAria get() = if (isKo) "최신 메시지로 이동" else "Jump to latest messages"
+  val pending get() = if (isKo) "대기 중" else "Waiting"
+  val undelivered get() = if (isKo) "전달되지 않음" else "Not delivered"
+  val skipped get() = if (isKo) "건너뜀" else "Skipped"
+  val streaming get() = if (isKo) "작성 중…" else "Writing…"
+  val turnStopped get() = if (isKo) "응답이 중지되었습니다." else "Turn stopped."
+  val readOnlyBanner get() = if (isKo) "읽기 전용 세션입니다." else "Read-only session."
+  val removedBanner get() = if (isKo) "이 사령관은 삭제되었습니다." else "This Commodore was removed."
+
+  fun reportObjectiveStateLabel(state: String?): String? = when (state) {
+    "added" -> if (isKo) "추가됨" else "Added"
+    "planning" -> if (isKo) "구상 시작" else "Plan started"
+    "started" -> if (isKo) "시작됨" else "Started"
+    "steer" -> if (isKo) "스티어링" else "Steered"
+    "stop" -> if (isKo) "중단" else "Stopped"
+    "compact" -> if (isKo) "문맥 정리" else "Compacted"
+    "extend" -> if (isKo) "확장" else "Extended"
+    "hand_off" -> if (isKo) "검토로 인계" else "Handed to review"
+    "criteria_approve" -> if (isKo) "기준 승인" else "Criteria approved"
+    "criteria_reject" -> if (isKo) "기준 거절" else "Criteria rejected"
+    "complete" -> if (isKo) "완료" else "Completed"
+    "reopen" -> if (isKo) "완료 되돌림" else "Reopened"
+    "hand_to_person" -> if (isKo) "사람에게 넘김" else "Handed to you"
+    "followup_retry" -> if (isKo) "후속 재시도" else "Follow-up retried"
+    "followup_abandon" -> if (isKo) "후속 포기" else "Follow-up abandoned"
+    "followup_discard" -> if (isKo) "후속 버림" else "Follow-up discarded"
+    "consult_answer" -> if (isKo) "자문 답변" else "Consultation answered"
+    "decision_update" -> if (isKo) "결정 기록" else "Decision recorded"
+    "edit" -> if (isKo) "보드 편집" else "Edited"
+    "archive" -> if (isKo) "보관됨" else "Archived"
+    "restore" -> if (isKo) "복원됨" else "Restored"
+    "merge" -> if (isKo) "합침" else "Merged"
+    else -> null
+  }
+
+  fun reportObjectiveText(goal: ConversationObjectiveRef): String =
+    reportObjectiveStateLabel(goal.state)?.let { "${goal.title} · $it" } ?: goal.title
+
+  fun working(name: String) = if (isKo) "$name 작업 중" else "$name is working"
+  fun unreadJump(count: Int) = if (count <= 0) jumpLatest else if (isKo) "새 메시지 $count" else "$count new"
+  fun yesterday(clock: String) = if (isKo) "어제 $clock" else "Yesterday $clock"
+  fun turnError(reason: String) = if (isKo) "턴 오류 · $reason" else "Turn error · $reason"
+  fun errorNote(reason: String) = if (isKo) "오류 · $reason" else "Error · $reason"
+  fun errorRetryNote(reason: String, clock: String) =
+    if (isKo) "오류 · $reason ($clock 재시도)" else "Error · $reason (retry at $clock)"
+  fun skippedNote(reason: String) = if (isKo) "메시지를 건너뛰었습니다 · $reason" else "Skipped message · $reason"
+
+  fun loadErrorMessage(error: Throwable): String =
+    knownErrorReason(error) ?: if (isKo) "대화 내역을 불러오지 못했습니다." else "Couldn't load the conversation."
+
+  val unconfirmedSend get() = if (isKo) "이전 메시지의 전송을 확인하지 못했어요." else "Couldn’t confirm the previous message was sent."
+
+  val retryQuestion get() = if (isKo) "이미 전송됐을 수 있어요. 다시 보낼까요?" else "This message may already have been sent. Send it again?"
+  val cancelRetry get() = if (isKo) "취소" else "Cancel"
+  val sendAgain get() = if (isKo) "다시 보내기" else "Send again"
+
+  fun sendErrorMessage(error: Throwable): String {
+    val reason = knownErrorReason(error)
+    return if (reason == null) {
+      if (isKo) "전송하지 못했습니다. 작성한 내용은 그대로 남아 있습니다." else "Couldn't send. Your message is still here."
+    } else {
+      if (isKo) "전송하지 못했습니다 ($reason). 작성한 내용은 그대로 남아 있습니다." else "Couldn't send ($reason). Your message is still here."
+    }
+  }
+
+  /**
+   * Maps only known [FleetException] codes and allowlisted protocol error codes.
+   * Arbitrary exception messages or raw server bodies are never surfaced to the UI.
+   */
+  private fun knownErrorReason(error: Throwable): String? = when (error) {
+    is FleetException -> when (error.code) {
+      FleetErrorCode.UNAUTHORIZED -> if (isKo) "세션이 만료되었습니다. 다시 연결해 주세요." else "Session expired. Please reconnect."
+      FleetErrorCode.ACCESS_DENIED -> if (isKo) "이 세션에는 전송 권한이 없습니다." else "This session does not have permission to send."
+      FleetErrorCode.TOO_MANY_ATTEMPTS -> error.retryAfterSeconds?.let {
+        if (isKo) "요청이 너무 많습니다. ${it}초 후 다시 시도해 주세요." else "Too many requests. Try again in ${it}s."
+      } ?: if (isKo) "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요." else "Too many requests. Try again shortly."
+      FleetErrorCode.SERVER_BUSY -> if (isKo) "콘솔 서버가 잠시 바쁩니다." else "Console server is busy."
+      FleetErrorCode.UNREACHABLE -> if (isKo) "콘솔에 연결할 수 없습니다." else "Can't reach the console."
+      FleetErrorCode.INVALID_RESPONSE -> if (isKo) "콘솔 응답을 해석할 수 없습니다." else "Couldn't read the console response."
+      else -> if (isKo) error.userMessageKo() else null
+    }
+    else -> when (error.message?.trim()) {
+      "commodore_disabled" -> if (isKo) "이 콘솔에서 사령관 기능이 꺼져 있습니다." else "Commodore is disabled on this console."
+      "commodore_inactive" -> if (isKo) "사령관이 비활성 상태입니다." else "The Commodore is inactive."
+      "unknown_commodore" -> if (isKo) "사령관을 찾을 수 없습니다." else "Commodore not found."
+      "invalid_request" -> if (isKo) "보낼 수 없는 메시지 형식입니다." else "Invalid message request."
+      "unauthorized" -> if (isKo) "세션이 만료되었습니다. 다시 연결해 주세요." else "Session expired. Please reconnect."
+      "access_denied" -> if (isKo) "이 세션에는 전송 권한이 없습니다." else "This session does not have permission to send."
+      else -> null
+    }
+  }
+}

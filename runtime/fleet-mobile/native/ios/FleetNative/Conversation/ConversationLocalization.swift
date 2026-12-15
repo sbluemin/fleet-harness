@@ -1,0 +1,154 @@
+import Foundation
+
+enum ConversationLanguage: String, Equatable, Sendable {
+  case ko
+  case en
+
+  static func resolved(from locale: Locale = .current) -> ConversationLanguage {
+    if locale.language.languageCode?.identifier.lowercased() == "ko"
+      || locale.identifier.lowercased().hasPrefix("ko") {
+      return .ko
+    }
+    return .en
+  }
+}
+
+struct ConversationStrings: Sendable {
+  let language: ConversationLanguage
+
+  init(language: ConversationLanguage = .resolved()) {
+    self.language = language
+  }
+
+  private var ko: Bool { language == .ko }
+
+  var commodoreName: String { ko ? "사령관" : "Commodore" }
+  var youName: String { ko ? "나" : "You" }
+  var loadingConversation: String { ko ? "대화를 불러오는 중이에요…" : "Loading the conversation…" }
+  var emptyConversation: String {
+    ko ? "아직 기록이 없어요. 메시지를 보내면 사령관의 판단과 행동이 여기에 쌓여요."
+       : "Nothing yet. Send a message to see the Commodore’s turns here."
+  }
+  var loadOlder: String { ko ? "이전 기록 더 보기" : "Show older log" }
+  var loadingOlder: String { ko ? "이전 기록 불러오는 중…" : "Loading older log…" }
+  var composerPlaceholder: String { ko ? "사령관에게 말하기" : "Say something to the Commodore" }
+  var composerAccessibilityLabel: String { ko ? "사령관에게 보낼 메시지" : "Message to the Commodore" }
+  var composerReadOnlyHint: String {
+    ko ? "읽기 전용 세션이라 메시지를 보낼 수 없어요." : "Read-only session. Messages cannot be sent."
+  }
+  var sendButtonLabel: String { ko ? "보내기" : "Send" }
+  var retryButtonLabel: String { ko ? "다시 시도" : "Try again" }
+  var jumpToBottomLabel: String { ko ? "맨 아래로 이동" : "Jump to latest message" }
+  var writingLabel: String { ko ? "작성 중…" : "Writing…" }
+  var pendingBadge: String { ko ? "대기 중" : "Waiting" }
+  var undeliveredBadge: String { ko ? "전달되지 않음" : "Not delivered" }
+  var messageSkipped: String { ko ? "처리되지 않음" : "Not processed" }
+  var messageNotSent: String { ko ? "보내지 못함" : "Not sent" }
+  var sendFailedPreserved: String {
+    ko ? "보내지 못했어요. 쓴 말은 그대로 남아 있어요." : "Couldn't send. Your message is still here."
+  }
+  var unconfirmedSend: String { ko ? "이전 메시지의 전송을 확인하지 못했어요." : "Couldn’t confirm the previous message was sent." }
+  var retryQuestion: String { ko ? "이미 전송됐을 수 있어요. 다시 보낼까요?" : "This message may already have been sent. Send it again?" }
+  var sendAgain: String { ko ? "다시 보내기" : "Send again" }
+  var viewOriginal: String { ko ? "원문 보기" : "View original" }
+  var discardOriginal: String { ko ? "원문 버리기" : "Discard original" }
+  var discardQuestion: String { ko ? "작성 중인 글은 남기고 원문을 버릴까요?" : "Discard the original and keep your current draft?" }
+  var close: String { ko ? "닫기" : "Close" }
+  var cancel: String { ko ? "취소" : "Cancel" }
+  var reconnectingBanner: String {
+    ko ? "연결이 잠시 끊겼어요. 자동으로 다시 연결하는 중이에요…" : "Connection interrupted. Reconnecting automatically…"
+  }
+  var loadFailedBanner: String {
+    ko ? "대화 기록을 불러오지 못했어요." : "Couldn't load the conversation log."
+  }
+  var turnStopped: String { ko ? "턴이 중지됐어요" : "Turn stopped" }
+
+  func workingLabel(name: String) -> String { ko ? "\(name) 작업하는 중" : "\(name) is working" }
+  func messageUnrelayed(names: String) -> String {
+    ko ? "\(names)에게 아직 전달되지 않았어요." : "Not yet relayed to \(names)."
+  }
+  func attachmentsCount(_ count: Int) -> String {
+    ko ? "첨부 이미지 \(count)개" : "\(count) attached image\(count == 1 ? "" : "s")"
+  }
+  func turnError(reason: String) -> String { ko ? "턴 실패: \(reason)" : "Turn failed: \(reason)" }
+  func errorNote(code: String) -> String { ko ? "오류 · \(code)" : "Error · \(code)" }
+  func errorRetryNote(code: String, time: String) -> String {
+    ko ? "오류 · \(code) · \(time)에 재시도" : "Error · \(code) · retrying at \(time)"
+  }
+  func skippedNote(reason: String) -> String {
+    ko ? "처리할 수 없는 메시지를 건너뛰었어요: \(reason)." : "Skipped a message that couldn't be processed: \(reason)."
+  }
+
+  func reportObjectiveStateLabel(_ state: String?) -> String? {
+    switch state {
+    case "added": return ko ? "추가됨" : "Added"
+    case "planning": return ko ? "구상 시작" : "Plan started"
+    case "started": return ko ? "시작됨" : "Started"
+    case "steer": return ko ? "스티어링" : "Steered"
+    case "stop": return ko ? "중단" : "Stopped"
+    case "compact": return ko ? "문맥 정리" : "Compacted"
+    case "extend": return ko ? "확장" : "Extended"
+    case "hand_off": return ko ? "검토로 인계" : "Handed to review"
+    case "criteria_approve": return ko ? "기준 승인" : "Criteria approved"
+    case "criteria_reject": return ko ? "기준 거절" : "Criteria rejected"
+    case "complete": return ko ? "완료" : "Completed"
+    case "reopen": return ko ? "완료 되돌림" : "Reopened"
+    case "hand_to_person": return ko ? "사람에게 넘김" : "Handed to you"
+    case "followup_retry": return ko ? "후속 재시도" : "Follow-up retried"
+    case "followup_abandon": return ko ? "후속 포기" : "Follow-up abandoned"
+    case "followup_discard": return ko ? "후속 버림" : "Follow-up discarded"
+    case "consult_answer": return ko ? "자문 답변" : "Consultation answered"
+    case "decision_update": return ko ? "결정 기록" : "Decision recorded"
+    case "edit": return ko ? "보드 편집" : "Edited"
+    case "archive": return ko ? "보관됨" : "Archived"
+    case "restore": return ko ? "복원됨" : "Restored"
+    case "merge": return ko ? "합침" : "Merged"
+    default: return nil
+    }
+  }
+
+  func reportObjectiveText(_ objective: ConversationReportObjective) -> String {
+    guard let action = reportObjectiveStateLabel(objective.state) else { return objective.title }
+    return "\(objective.title) · \(action)"
+  }
+
+  func failureSummary(code: String?, detail: String?) -> String {
+    if let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty { return detail }
+    if let code, !code.isEmpty { return code.replacingOccurrences(of: "_", with: " ") }
+    return ko ? "알 수 없는 오류" : "Unknown error"
+  }
+
+  func clockTime(ms: Double) -> String {
+    Self.clockFormatter.string(from: Date(timeIntervalSince1970: ms / 1000.0))
+  }
+
+  func timeDivider(ms: Double, now: Date, calendar: Calendar = .current) -> String {
+    let date = Date(timeIntervalSince1970: ms / 1000.0)
+    let time = Self.clockFormatter.string(from: date)
+    if calendar.isDate(date, inSameDayAs: now) { return time }
+    if calendar.isDateInYesterday(date) { return ko ? "어제 \(time)" : "Yesterday \(time)" }
+    let datePart = (ko ? Self.koDateFormatter : Self.enDateFormatter).string(from: date)
+    return "\(datePart) \(time)"
+  }
+
+  private static let clockFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "HH:mm"
+    return f
+  }()
+
+  private static let koDateFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "ko_KR")
+    f.dateFormat = "M월 d일"
+    return f
+  }()
+
+  private static let enDateFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US")
+    f.dateFormat = "MMM d"
+    return f
+  }()
+}

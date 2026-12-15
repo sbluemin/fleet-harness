@@ -31,11 +31,20 @@ struct CommodoreListView: View {
         conversationContent: { consoleId, commodoreId, _ in
           if consoleId == viewModel.activeConsoleId, session.isValid,
              let owner = viewModel.commodores.first(where: { $0.id == commodoreId }) {
-            conversationPreview(owner).id(commodoreId)
+            let tone = MongleSpec.shared.map { spec in
+              let look = spec.resolveLook(forCommodoreId: commodoreId, in: viewModel.avatarBook)
+              return look.tone ?? spec.preset(forBase: look.base).tone
+            }
+            CommodoreConversationView(
+              consoleId: consoleId, commodoreId: commodoreId,
+              session: session, commodoreName: owner.displayName, tone: tone
+            ).id(commodoreId)
           }
         }
       )
       .id(scope)
+      .modifier(ConversationForeground(session: session, viewModel: viewModel,
+                                       validation: viewModel.rosterValidation, rows: viewModel.commodores))
       .sheet(isPresented: $viewModel.isConsoleManagerPresented) {
         ConnectView(viewModel: viewModel, isManagerSheet: true)
           .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(360), .large])

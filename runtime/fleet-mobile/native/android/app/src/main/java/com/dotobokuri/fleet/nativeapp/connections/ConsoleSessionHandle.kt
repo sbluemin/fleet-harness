@@ -1,11 +1,19 @@
 package com.dotobokuri.fleet.nativeapp.connections
 
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
+import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
+import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
@@ -51,6 +59,31 @@ class ConsoleSessionHandle internal constructor(
   internal fun invalidate() {
     lifetime.cancel()
     credentials = emptyMap()
+  }
+
+  internal val conversationEvents: CommodoreEventHub? by lazy {
+    if (isValid && accessGrade == ConsoleEntry.ACCESS_FULL) CommodoreEventHub(this) else null
+  }
+
+  // Capture credentials only during collection. Cancelling this subscription also
+  // cancels an idle socket, without cancelling the caller's parent scope.
+  internal fun eventFrames(ticket: String): Flow<ConsoleEventFrame> = flow {
+    lifetime.checkValid()
+    if (accessGrade != "full") throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    coroutineScope {
+      val subscription = currentCoroutineContext().job
+      val unregister = onInvalidate { subscription.cancel() }
+      try {
+        lifetime.checkValid()
+        pinned.eventFrames(target, credentials, ticket).collect { frame ->
+          lifetime.checkValid()
+          emit(frame)
+        }
+      } finally {
+        unregister()
+      }
+    }
   }
 
   suspend fun post(route: ConsoleRoute, body: ByteArray, clientSendId: UUID? = null): ConsoleJSONResponse {

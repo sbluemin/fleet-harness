@@ -1,20 +1,13 @@
 package com.dotobokuri.fleet.nativeapp.ui
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreConversationScreen
+import com.dotobokuri.fleet.nativeapp.conversation.RosterPrivacy
 import com.dotobokuri.fleet.nativeapp.mongle.BindMongleRendererLifecycle
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.ui.home.FleetHomeScreen
@@ -26,7 +19,11 @@ fun CommodoresScreen(state: FleetUiState.Connected, vm: FleetViewModel) {
   BindMongleRendererLifecycle()
   ConsoleManagerSheet(state, vm)
   if (!state.session.isValid) return
+  RosterPrivacy(state, vm) { ConnectedHome(state, vm) }
+}
 
+@Composable
+private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
   val label = state.console.label
   FleetHomeScreen(
     model = HomeUiModel(
@@ -57,24 +54,18 @@ fun CommodoresScreen(state: FleetUiState.Connected, vm: FleetViewModel) {
     },
     conversationContent = { consoleId, commodoreId, _ ->
       val owner = state.commodores.firstOrNull { it.id == commodoreId }
-      if (consoleId == state.activeConsoleId && owner != null) {
-        Column(
-          modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          when {
-            state.errorMessage != null -> {
-              Text(state.errorMessage, color = MaterialTheme.colorScheme.error)
-              TextButton(onClick = vm::refresh, enabled = !state.isRefreshing) { Text("다시 시도") }
-            }
-            !owner.preview.isNullOrBlank() -> {
-              Text("최근 메시지", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              Text(owner.preview, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
-            }
-            state.isRefreshing -> CircularProgressIndicator()
-            else -> Text("아직 대화가 없습니다.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-          }
-        }
+      if (consoleId == state.activeConsoleId && owner != null && state.session.isValid &&
+        state.accountKey == state.session.accountKey
+      ) {
+        val spec = MongleSharedRenderer.getInstance(LocalContext.current).spec
+        val look = spec.resolveCommodoreLook(commodoreId, state.avatarLooks)
+        CommodoreConversationScreen(
+          consoleId = consoleId,
+          commodoreId = commodoreId,
+          session = state.session,
+          commodoreName = owner.name,
+          tone = look.tone ?: spec.preset(look.base).tone,
+        )
       }
     },
   )

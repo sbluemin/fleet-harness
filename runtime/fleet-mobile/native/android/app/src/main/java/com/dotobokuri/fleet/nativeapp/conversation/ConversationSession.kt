@@ -1,0 +1,68 @@
+package com.dotobokuri.fleet.nativeapp.conversation
+
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
+import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
+import com.dotobokuri.fleet.nativeapp.data.FleetException
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import org.json.JSONObject
+
+internal suspend fun ConsoleSessionHandle.transcript(commodoreId: String, before: Long?, limit: Int): String {
+  val payload = JSONObject().put("commodoreId", commodoreId).put("limit", limit)
+  if (before != null) payload.put("before", before)
+  return post(ConsoleRoute.TRANSCRIPT, payload.toString().encodeToByteArray()).checkedBody()
+}
+
+internal suspend fun ConsoleSessionHandle.sendMessage(commodoreId: String, text: String, clientSendId: String): String {
+  val payload = JSONObject().put("commodoreId", commodoreId).put("text", text)
+  return post(ConsoleRoute.MESSAGE, payload.toString().encodeToByteArray(), UUID.fromString(clientSendId)).checkedMessageBody()
+}
+
+internal class ConversationSendRejected : Exception()
+
+// Only allowlisted errors from before transcriptAppend prove the attempt was refused.
+internal fun ConsoleJSONResponse.checkedMessageBody(): String {
+  if (status == 400 || status == 409) {
+    val reason = try { JSONObject(body.decodeToString()).opt("error") } catch (_: org.json.JSONException) { null }
+    if ((status == 400 && reason == "invalid_request") ||
+      (status == 409 && (reason == "commodore_disabled" || reason == "commodore_inactive"))
+    ) throw ConversationSendRejected()
+  }
+  return checkedBody()
+}
+
+// The session hub is the only collector. Every attempt requires a new ticket.
+internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = flow {
+  if (accessGrade != "full") throw FleetException(FleetErrorCode.ACCESS_DENIED)
+  val result = post(ConsoleRoute.EVENTS_TICKET, "{}".encodeToByteArray()).checkedBody()
+  val ticket = JSONObject(result).getString("ticket")
+  eventFrames(ticket).collect { frame ->
+    if (!isValid) throw CancellationException("Console session closed")
+    when (frame) {
+      ConsoleEventFrame.Opened -> emit(ConversationEvent.Opened)
+      is ConsoleEventFrame.Text -> {
+        val envelope = JSONObject(frame.value)
+        if (envelope.optString("event") == "commodore") {
+          emit(ConversationEvent.Data(envelope.getJSONObject("data").toString()))
+        }
+      }
+    }
+  }
+}.flowOn(Dispatchers.Default)
+
+private fun ConsoleJSONResponse.checkedBody(): String {
+  return when (status) {
+    in 200..299 -> body.decodeToString(throwOnInvalidSequence = true)
+    403 -> throw FleetException(FleetErrorCode.ACCESS_DENIED, status)
+    429 -> throw FleetException(FleetErrorCode.TOO_MANY_ATTEMPTS, status)
+    503 -> throw FleetException(FleetErrorCode.SERVER_BUSY, status)
+    else -> throw FleetException(FleetErrorCode.INVALID_RESPONSE, status)
+  }
+}
