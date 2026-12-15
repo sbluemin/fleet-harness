@@ -171,26 +171,51 @@ describe("objective detail empty brief and criterion rows", () => {
     expect(brief.textContent).not.toContain("No brief yet.");
   });
 
-  it("lets only a cut-off criterion without secondary text expand to the full sentence", () => {
-    const criteria = [{ id: "c-long", text: "A very long criterion", by: "human" }];
-    // 잘리지 않으면 반응하지 않는다.
-    const plain = render(makeObjective("obj-crit-fit", { criteria }), "review");
-    const fit = section(plain.node, "criteria").querySelector(".command-board-sheet-criterion")!;
-    expect(fit.classList.contains("is-static")).toBe(true);
-    expect(fit.querySelector("button")).toBeNull();
-
-    // 문구가 실제로 잘리면 버튼이 되고, 누르면 펼쳐 저장한다.
+  it("lets only a cut-off criterion without secondary text expand, and keeps measuring when the cut appears later", () => {
+    // 실제 브라우저처럼: 관찰 중인 요소만 다시 재고, 문서에서 떨어진 요소는 0으로 잰다.
+    const observers: { callback: () => void; targets: Set<Element> }[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      private readonly entry: { callback: () => void; targets: Set<Element> };
+      constructor(callback: () => void) { this.entry = { callback, targets: new Set() }; observers.push(this.entry); }
+      observe(target: Element) { this.entry.targets.add(target); }
+      unobserve(target: Element) { this.entry.targets.delete(target); }
+      disconnect() { this.entry.targets.clear(); }
+    });
+    const resizeAll = () => act(() => { for (const entry of observers) if (entry.targets.size > 0) entry.callback(); });
+    let narrow = false;
     const isText = (el: HTMLElement) => el.classList.contains("command-board-sheet-criterion-text");
-    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return isText(this) ? 300 : 0; });
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return isText(this) ? 100 : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return isText(this) && this.isConnected && narrow ? 300 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return isText(this) && this.isConnected ? 100 : 0;
+    });
+
+    const criteria = [{ id: "c-long", text: "A very long criterion", by: "human" }];
     const objective = makeObjective("obj-crit-cut", { criteria });
-    const cut = render(objective, "review");
-    const row = section(cut.node, "criteria").querySelector<HTMLButtonElement>("button.command-board-sheet-criterion-row")!;
-    expect(row.getAttribute("aria-expanded")).toBe("false");
-    act(() => { row.click(); });
-    expect(row.getAttribute("aria-expanded")).toBe("true");
-    expect(row.closest("li")!.classList.contains("is-open")).toBe(true);
+    const view = render(objective, "review");
+    const li = () => section(view.node, "criteria").querySelector<HTMLElement>(".command-board-sheet-criterion")!;
+    const row = () => li().querySelector<HTMLElement>(".command-board-sheet-criterion-row")!;
+
+    // 잘리지 않으면 반응하지 않는다.
+    expect(li().classList.contains("is-static")).toBe(true);
+    expect(row().getAttribute("role")).toBeNull();
+
+    // 폭이 줄어 잘리기 시작하면(cut false→true) 버튼 역할이 붙고, 이후 다시 재도 유지된다.
+    narrow = true;
+    resizeAll();
+    resizeAll();
+    expect(row().getAttribute("role")).toBe("button");
+    expect(row().getAttribute("aria-expanded")).toBe("false");
+
+    act(() => { row().click(); });
+    expect(row().getAttribute("aria-expanded")).toBe("true");
+    expect(li().classList.contains("is-open")).toBe(true);
     expect(readFoldOverrides(foldEntryKey(COMMODORE, objective.id), server)).toEqual({ "c:c-long": true });
+
+    // 키보드로도 접는다.
+    act(() => { row().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(row().getAttribute("aria-expanded")).toBe("false");
   });
 });
 

@@ -570,11 +570,11 @@
   transition: background var(--duration-fast);
 }
 
-button.command-board-sheet-criterion-row {
+.command-board-sheet-criterion-row[role="button"] {
   cursor: pointer;
 }
 
-button.command-board-sheet-criterion-row:hover {
+.command-board-sheet-criterion-row[role="button"]:hover {
   background: var(--wash-hover);
 }
 

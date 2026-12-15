@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
@@ -439,15 +439,28 @@ function CriterionRow({ met, index, text, stateLabel, secondary, open, onToggle,
     </>
   );
   const cls = `command-board-sheet-criterion${met ? " is-met" : ""}${shownOpen ? " is-open" : ""}${expandable ? "" : " is-static"}`;
-  if (!expandable) {
-    return <li className={cls}><div className="command-board-sheet-criterion-row">{inner}</div></li>;
-  }
+  // 행 요소는 늘 같은 div다. 잘림 판정이 바뀌어도 글 span이 다시 만들어지지 않아 관찰이 끊기지 않고,
+  // 펼칠 수 없는 행 안의 링크도 그대로 눌린다. 펼칠 수 있을 때만 버튼 역할·포커스·키 조작을 얹는다.
   return (
     <li className={cls}>
-      <button type="button" className="command-board-sheet-criterion-row" aria-expanded={shownOpen}
-        aria-controls={secondary ? detailId : undefined} onClick={onToggle}>
+      <div className="command-board-sheet-criterion-row"
+        {...(expandable ? {
+          role: "button",
+          tabIndex: 0,
+          "aria-expanded": shownOpen,
+          "aria-controls": secondary ? detailId : undefined,
+          onClick: (event: ReactMouseEvent<HTMLDivElement>) => {
+            if ((event.target as Element).closest?.("a")) return;
+            onToggle();
+          },
+          onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => {
+            if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+            event.preventDefault();
+            onToggle();
+          },
+        } : {})}>
         {inner}
-      </button>
+      </div>
       {secondary ? (
         <div className="command-board-sheet-fold" id={detailId} data-open={shownOpen} inert={!shownOpen}>
           <div className="command-board-sheet-fold-inner">
