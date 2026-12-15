@@ -91,6 +91,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
   let onOpenConsoleManager: () -> Void
   let onClose: () -> Void
   let isAccessible: Bool
+  var moreCoordinator: MoreCoordinator? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   private var searchLabel: String {
@@ -210,6 +211,11 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                 .padding(.vertical, 16)
                 .accessibilityFocused(accessibilityFocus, equals: .drawerRosterPrompt)
                 .id("drawerRosterTop")
+            }
+
+            if let moreCoordinator {
+              MoreDrawerShortcutsFragment(coordinator: moreCoordinator)
+                .padding(.top, 8)
             }
           }
           .padding(.bottom, 16)

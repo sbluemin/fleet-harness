@@ -382,6 +382,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   let attentionStore: AttentionStore?
   @ObservedObject var taskForce: TaskForceConnection
   let onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)?
+  let morePorts: MoreHomePorts?
   let avatar: (CommodoreSummary) -> Avatar
   let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
 
@@ -390,6 +391,16 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @ObservedObject private var objectiveRouter: ObjectiveOverlayRouter
   private var archiveSearchAssembler: ArchiveSearchHomeAssembler?
   @StateObject private var homeObjectivesStore = MobileHomeObjectivesStore()
+  @StateObject private var moreCoordinator = MoreCoordinator(
+    initialInput: MoreInputSnapshot(scope: MoreSessionScope(consoleId: "", accountKey: "", sessionGeneration: 0)),
+    callbacks: MoreHostCallbacks(onNavigate: { _ in })
+  )
+  @State private var moreSessionGeneration: UInt64 = 1
+  @State private var lastMoreSessionKey: String = ""
+  @State private var moreRegistrationVersion: UInt64 = 1
+  @State private var lastMoreRegistrationSignature: MoreRegistrationSignature? = nil
+  @State private var moreReturnDestination: MoreReturnDestination? = nil
+  @State private var observedArchiveBadgeCount: Int = 0
   @State private var objectivesRetryNonce: UInt64 = 0
   @State private var attentionItems: [AttentionItemState] = []
   @State private var attentionAccess: AttentionAccess? = nil
@@ -433,6 +444,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     objectiveRouter: ObjectiveOverlayRouter? = nil,
     archiveSearchAssembler: ArchiveSearchHomeAssembler? = nil,
     attentionStore: AttentionStore? = nil,
+    morePorts: MoreHomePorts? = nil,
     taskForce: TaskForceConnection,
     onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)? = nil,
     openConsoleManager: @escaping () -> Void,
@@ -451,6 +463,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     self.avatarBook = avatarBook
     self.attentionStore = attentionStore
     self.objectiveStore = objectiveStore
+    self.morePorts = morePorts
     self.taskForce = taskForce
     self.onOpenObjective = onOpenObjective
     self.openConsoleManager = openConsoleManager
@@ -822,6 +835,39 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       }
       .ignoresSafeArea(.keyboard)
     }
+    .background {
+      if let assembler = liveArchiveSearchAssembler {
+        MoreArchiveSearchAssemblerObserver(
+          assembler: assembler,
+          store: assembler.searchStore,
+          onAccessChanged: {
+            configureMoreCallbacks()
+            syncMoreCoordinator()
+          },
+          onBadgeCountChanged: { count in
+            observedArchiveBadgeCount = count
+            syncMoreCoordinator()
+          },
+          onArchiveSearchOpenChanged: { isOpen in
+            if isOpen && moreCoordinator.effectiveSplitSelection == .card(MoreKeys.archive) {
+              _ = moreCoordinator.openSplitArchiveSearch()
+            } else if !isOpen && moreCoordinator.effectiveSplitSelection == .archiveSearch {
+              moreCoordinator.handleSplitArchiveSearchBack()
+            }
+          },
+          onActiveSurfaceChanged: { surface in
+            guard surface == nil else { return }
+            moreCoordinator.clearReturnDestinationForResultNavigation()
+            if isSplit && effectiveSnapshot.activeTab == .more {
+              moreCoordinator.handleSplitVisitClosed()
+            }
+          },
+          onDestinationOpened: {
+            moreCoordinator.clearReturnDestinationForResultNavigation()
+          }
+        )
+      }
+    }
     // Once an edge drag wins, releasing over the same row must not also tap it.
     .disabled(activeGesture != .none)
     .simultaneousGesture(horizontalNavigationGesture)
@@ -840,6 +886,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
         }
       }
+      lastMoreSessionKey = session.sessionKey
+      configureMoreCallbacks()
+      syncMoreCoordinator()
     }
     .onReceive(attentionItemsPublisher) { items in
       let ready = attentionStore?.approvalsReady == true
@@ -848,9 +897,13 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       hasObservedAttentionSnapshot = ready
       if ready { syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000)) }
       else { bannerState = AttentionBannerState(); bannerPresentation = nil }
+      syncMoreCoordinator()
     }
     .onReceive(attentionAccessPublisher) { access in
-      if attentionAccess != access { attentionAccess = access }
+      if attentionAccess != access {
+        attentionAccess = access
+        syncMoreCoordinator()
+      }
     }
     .onChange(of: attentionOwners, initial: true) { _, owners in
       guard hasLiveAttention, case .loaded = homeObjectivesStore.state else { return }
@@ -862,6 +915,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         attentionItems = attentionStore?.items ?? []
       }
       syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+      syncMoreCoordinator()
     }
     .task(id: attentionProjection.rows.compactMap(\.expiresAt).min()) {
       guard let deadline = attentionProjection.rows.compactMap(\.expiresAt).min() else { return }
@@ -876,8 +930,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       store.clearFocusedQuestionAskId()
       attentionItems = attentionStore?.items ?? []
       if hasLiveAttention { attentionStore?.updateAttentionObjectives(attentionOwners) }
+      syncMoreCoordinator()
     }
-    .onChange(of: session.sessionKey) { _, _ in
+    .onChange(of: session.sessionKey) { _, newKey in
       attentionItems = attentionStore?.items ?? []
       attentionAccess = attentionStore?.access
       store.clearAttentionReturnOrigin()
@@ -885,6 +940,13 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       store.clearFocusedQuestionAskId()
       resetAttentionBannerState()
       pendingObjectiveAttentionDestination = nil
+      if newKey != lastMoreSessionKey {
+        lastMoreSessionKey = newKey
+        moreSessionGeneration &+= 1
+        moreReturnDestination = nil
+      }
+      configureMoreCallbacks()
+      syncMoreCoordinator()
     }
     .onChange(of: objectiveRouter.route) { _, newRoute in
       if newRoute == nil {
@@ -893,16 +955,26 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
       syncArchiveSearchRuntime()
     }
-    .onChange(of: archiveSearchSyncKey) { oldKey, newKey in
+    .onChange(of: archiveSearchSyncKey, initial: true) { oldKey, newKey in
+      if oldKey.assemblerIdentity != newKey.assemblerIdentity {
+        moreCoordinator.cancelPendingDrawerAction()
+        moreCoordinator.clearReturnDestinationForResultNavigation()
+        observedArchiveBadgeCount = 0
+        isArchiveSearchPresented = false
+        configureMoreCallbacks()
+      }
       if !oldKey.hasObjectiveOverlay && newKey.hasObjectiveOverlay {
         archiveSearchAssembler?.dismissOverlayForObjectiveOverlay()
       }
       syncArchiveSearchRuntime()
+      syncMoreCoordinator()
     }
     .onDisappear {
       archiveSearchAssembler?.suspendHome()
       focusCoordinator.cancelPending(clearReturnTarget: true)
       homeObjectivesStore.stopFeed()
+      moreCoordinator.cancelPendingDrawerAction()
+      moreCoordinator.updateCallbacks(MoreHostCallbacks(onNavigate: { _ in }))
     }
     .onChange(of: scopeKey) { _, newScope in
       resetGestureState()
@@ -911,11 +983,28 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       pendingObjectiveAttentionDestination = nil
       resetAttentionBannerState()
       if let visit = taskForce.snapshot.visit { taskForce.close(visit) }
+      moreReturnDestination = nil
       homeObjectivesStore.stopFeed()
       focusCoordinator.cancelPending(clearReturnTarget: true)
       store.switchScope(to: newScope)
       reconcileRosterState()
       syncMotionToStore()
+      moreSessionGeneration &+= 1
+      lastMoreSessionKey = session.sessionKey
+      configureMoreCallbacks()
+      syncMoreCoordinator()
+    }
+    .onChange(of: showDrawer) { _, visible in
+      if !visible && !store.isDrawerOpen {
+        // A withdrawal or account change can land in the same frame as the dismissal.
+        configureMoreCallbacks()
+        syncMoreCoordinator()
+        moreCoordinator.notifyDrawerDidClose()
+      }
+    }
+    .onChange(of: moreSyncKey) { _, _ in
+      configureMoreCallbacks()
+      syncMoreCoordinator()
     }
     .onChange(of: commodores) { _, _ in
       reconcileRosterState()
@@ -1142,18 +1231,22 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         avatar: avatar
       )
     } more: {
-      MobileHomeMoreView(
-        archiveSearch: archiveSearchAssembler,
-        console: console,
-        commodoreCount: commodores.count,
-        isSplit: false,
-        isRefreshing: isRefreshing,
-        accessibilityFocus: $accessibilityFocus,
-        openDrawer: { openDrawerFromTrigger(.menuButton) },
-        openSearch: { openSearchFromTrigger(.moreSearch) },
-        openConsoleManager: openConsoleManager,
-        onRefresh: onRefresh
+      MoreHubView(
+        coordinator: moreCoordinator,
+        onOpenMenu: { openDrawerFromTrigger(.menuButton) },
+        topBarCenter: {
+          AnyView(moreHeader)
+        },
+        attentionBadge: { AttentionCountBadge(count: $0) },
+        toolSheetContent: { activeTool in
+          if let renderTool = morePorts?.renderToolContent {
+            renderTool(activeTool)
+          } else {
+            EmptyView()
+          }
+        }
       )
+      .refreshable { await onRefresh() }
     } conversation: { mounted in
       if let selected {
         MobileHomeConversationShellView(
@@ -1176,8 +1269,28 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   // MARK: - Two-Pane Split Layout
 
+  private var moreHeader: some View {
+    HStack(spacing: 4) {
+      MobileHomeConsolePill(console: console, compact: true, action: { selectFromRail(openConsoleManager) })
+      Button { selectFromRail { openSearchFromTrigger(.moreSearch) } } label: {
+        Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+      }
+      .accessibilityLabel(MoreStrings.current.isKorean ? "사령관 검색" : "Search Commodores")
+      .accessibilityFocused($accessibilityFocus, equals: .moreSearch)
+      Button { Task { await onRefresh() } } label: {
+        Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+      }
+      .disabled(isRefreshing)
+      .accessibilityLabel(MoreStrings.current.isKorean ? "목록 새로고침" : "Refresh list")
+    }
+    .buttonStyle(.plain)
+  }
+
   private func selectFromRail(_ action: () -> Void) {
     guard isScopeAligned, session.isValid, scenePhase == .active else { return }
+    if archiveSearchAssembler?.isOverlayPresented == true {
+      archiveSearchAssembler?.dismissOverlayForObjectiveOverlay()
+    }
     if objectiveRouter.route != nil {
       guard isRosterVerified else { return }
       // This is a new destination, not Back to the original objective launcher.
@@ -1188,95 +1301,134 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     action()
   }
 
+  @ViewBuilder
   private func splitLayout(
     listWidth: CGFloat,
     detailCovered: Bool,
     attentionProjection: AttentionProjection
   ) -> some View {
-    HStack(spacing: 0) {
-      MobileHomeSplitListPane(
-        console: console,
-        commodores: commodores,
-        selectedCommodoreId: effectiveSnapshot.selectedCommodoreId,
-        activeTab: effectiveSnapshot.activeTab,
-        isLoading: isLoading,
-        isRefreshing: isRefreshing,
-        errorMessage: errorMessage,
-        scrollAnchorId: scrollAnchorBinding,
-        accessibilityFocus: $accessibilityFocus,
-        openConsoleManager: { selectFromRail { openConsoleManager() } },
-        openSearch: { selectFromRail { openSearchFromTrigger(.searchButton) } },
-        onSelectCommodore: { commodore in
-          selectFromRail { openCommodoreWithMotion(commodore) }
+    if effectiveSnapshot.activeTab == .more && activeTaskForceVisit == nil {
+      MoreSplitView(
+        coordinator: moreCoordinator,
+        railWidth: listWidth,
+        railHeaderLeading: { AnyView(moreHeader) },
+        railFooter: {
+          AnyView(
+            MobileHomeBottomTabBar(
+              activeTab: effectiveSnapshot.activeTab,
+              accessibilityFocus: $accessibilityFocus,
+              onSelect: { tab in
+                selectFromRail {
+                  if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
+                    focusCoordinator.captureReturnTarget(.tab(.conversation))
+                  } else {
+                    focusCoordinator.cancelPending(clearReturnTarget: true)
+                  }
+                  store.selectTab(tab, isSplit: true)
+                }
+              }
+            )
+          )
         },
-        onSelectTab: { tab in
-          selectFromRail {
-            if let visit = activeTaskForceVisit {
-              if tab == .conversation { return }
-              taskForce.close(visit)
-            }
-            if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
-              focusCoordinator.captureReturnTarget(.tab(.conversation))
-            } else {
-              focusCoordinator.cancelPending(clearReturnTarget: true)
-            }
-            store.selectTab(tab, isSplit: true)
-          }
-        },
-        onRefresh: onRefresh,
-        taskForces: readyTaskForces,
-        taskForceGeneration: taskForce.snapshot.generation,
-        selectedTaskForceId: activeTaskForceVisit?.id,
-        taskForcePhase: taskForce.snapshot.phase,
-        taskForceUnavailable: taskForce.snapshot.unavailable,
-        avatarBook: avatarBook,
-        onSelectTaskForce: { id, generation in
-          selectFromRail { _ = openTaskForce(id, from: generation) }
-        },
-        onRetryTaskForces: { taskForce.retry() },
-        onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
-        avatar: avatar
+        attentionBadge: { AttentionCountBadge(count: $0) },
+        splitContent: { request in
+          moreSplitDetailPane(request, attentionProjection: attentionProjection)
+            .allowsHitTesting(!detailCovered)
+            .disabled(detailCovered)
+            .environment(\.mobileHomeAccessibilityOccluded, detailCovered)
+            .accessibilityHidden(detailCovered)
+        }
       )
-      .frame(width: listWidth)
+      .onAppear {
+        syncSplitArchiveSearchVisit(selection: moreCoordinator.effectiveSplitSelection)
+      }
+      .onChange(of: moreCoordinator.effectiveSplitSelection) { _, nextSelection in
+        if nextSelection != .card(MoreKeys.attention) && store.isAttentionListOpen {
+          store.closeAttentionList(returnToOrigin: false)
+        }
+        syncSplitArchiveSearchVisit(selection: nextSelection)
+      }
+      .onDisappear {
+        dismissSplitArchiveSearchVisitIfNeeded()
+      }
+    } else {
+      HStack(spacing: 0) {
+        MobileHomeSplitListPane(
+          console: console,
+          commodores: commodores,
+          selectedCommodoreId: effectiveSnapshot.selectedCommodoreId,
+          activeTab: effectiveSnapshot.activeTab,
+          isLoading: isLoading,
+          isRefreshing: isRefreshing,
+          errorMessage: errorMessage,
+          scrollAnchorId: scrollAnchorBinding,
+          accessibilityFocus: $accessibilityFocus,
+          openConsoleManager: { selectFromRail { openConsoleManager() } },
+          openSearch: { selectFromRail { openSearchFromTrigger(.searchButton) } },
+          onSelectCommodore: { commodore in
+            selectFromRail { openCommodoreWithMotion(commodore) }
+          },
+          onSelectTab: { tab in
+            selectFromRail {
+              if let visit = activeTaskForceVisit {
+                if tab == .conversation { return }
+                taskForce.close(visit)
+              }
+              if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
+                focusCoordinator.captureReturnTarget(.tab(.conversation))
+              } else {
+                focusCoordinator.cancelPending(clearReturnTarget: true)
+              }
+              store.selectTab(tab, isSplit: true)
+            }
+          },
+          onRefresh: onRefresh,
+          taskForces: readyTaskForces,
+          taskForceGeneration: taskForce.snapshot.generation,
+          selectedTaskForceId: activeTaskForceVisit?.id,
+          taskForcePhase: taskForce.snapshot.phase,
+          taskForceUnavailable: taskForce.snapshot.unavailable,
+          avatarBook: avatarBook,
+          onSelectTaskForce: { id, generation in
+            selectFromRail { _ = openTaskForce(id, from: generation) }
+          },
+          onRetryTaskForces: { taskForce.retry() },
+          onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
+          avatar: avatar
+        )
+        .frame(width: listWidth)
 
-      Rectangle()
-        .fill(MobileHomePalette.hairline)
-        .frame(width: 1)
-        .ignoresSafeArea(edges: [.top, .bottom])
+        Rectangle()
+          .fill(MobileHomePalette.hairline)
+          .frame(width: 1)
+          .ignoresSafeArea(edges: [.top, .bottom])
 
-      splitRightPane(attentionProjection: attentionProjection)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .allowsHitTesting(!detailCovered)
-        .disabled(detailCovered)
-        .environment(\.mobileHomeAccessibilityOccluded, detailCovered)
-        .accessibilityHidden(detailCovered)
+        splitRightPane(attentionProjection: attentionProjection)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .allowsHitTesting(!detailCovered)
+          .disabled(detailCovered)
+          .environment(\.mobileHomeAccessibilityOccluded, detailCovered)
+          .accessibilityHidden(detailCovered)
+      }
     }
+  }
+
+  @ViewBuilder
+  private func embeddedAttentionListPane(_ attentionProjection: AttentionProjection) -> some View {
+    AttentionFullListView(
+      rows: attentionProjection.rows,
+      embedded: true,
+      onSelectRow: { row in handleAttentionRow(row) },
+      onOpenMenu: { openDrawerFromTrigger(.menuButton) }
+    )
   }
 
   @ViewBuilder
   private func splitRightPane(attentionProjection: AttentionProjection) -> some View {
     if isScopeAligned && store.isAttentionListOpen {
-      AttentionFullListView(
-        rows: attentionProjection.rows,
-        embedded: true,
-        onSelectRow: { row in handleAttentionRow(row) },
-        onOpenMenu: { openDrawerFromTrigger(.menuButton) }
-      )
+      embeddedAttentionListPane(attentionProjection)
     } else if let visit = activeTaskForceVisit, let roomVM = taskForce.room {
       taskForceRoomView(visit: visit, roomVM: roomVM, isSplit: true)
-    } else if effectiveSnapshot.activeTab == .more {
-      MobileHomeMoreView(
-        archiveSearch: archiveSearchAssembler,
-        console: console,
-        commodoreCount: commodores.count,
-        isSplit: true,
-        isRefreshing: isRefreshing,
-        accessibilityFocus: $accessibilityFocus,
-        openDrawer: { openDrawerFromTrigger(.menuButton) },
-        openSearch: { openSearchFromTrigger(.moreSearch) },
-        openConsoleManager: openConsoleManager,
-        onRefresh: onRefresh
-      )
     } else if effectiveSnapshot.activeTab == .conversation, let selected = effectiveSelectedCommodore {
       MobileHomeConversationShellView(
         consoleId: scopeKey.activeConsoleId,
@@ -1351,16 +1503,14 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onSelectCommodore: { commodore in
           openCommodoreWithMotion(commodore)
         },
-        opensGlobalSearch: archiveSearchAssembler != nil && session.accessGrade == .full,
+        opensGlobalSearch: moreCoordinator.drawerProjection.canOpenSearch,
         onOpenSearch: {
           focusCoordinator.captureReturnTarget(fallbackReturnTarget, preserveExisting: true)
-          guard let archiveSearchAssembler else {
+          if moreCoordinator.drawerProjection.canOpenSearch {
+            moreCoordinator.tapDrawerFooterSearch()
+          } else {
             store.openSearch()
-            return
           }
-          store.closeDrawer()
-          syncArchiveSearchRuntime()
-          archiveSearchAssembler.presentGlobalSearch(from: .home)
         },
         onOpenConsoleManager: {
           focusCoordinator.cancelPending(clearReturnTarget: true)
@@ -1371,6 +1521,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           store.closeDrawer()
         },
         isAccessible: interactive,
+        moreCoordinator: moreCoordinator,
         avatar: avatar
       )
       .allowsHitTesting(interactive)
@@ -1580,7 +1731,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     archiveSearchAssembler.updateHomeRuntime(
       homeStore: store, commodores: commodores, isSplit: isSplit, openOwner: home.openCommodoreWithMotion
     )
-    let isOccludedByOtherChrome = store.isDrawerOpen || store.isSearchPresented
+    // The drawer masks the underlying view, but still uses the same authorized search entry.
+    let isOccludedByOtherChrome = store.isSearchPresented
       || store.isApprovalPanelOpen || store.isAttentionListOpen
     let validIds = isRosterVerified ? Set(commodores.map(\.commodoreId)) : []
     let context = ArchiveSearchAccessContext(
@@ -1820,6 +1972,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       dismissApprovalPanel()
       return true
     }
+    if store.isDrawerOpen { return store.handleBack(isSplit: isSplit) }
     if let archiveSearchAssembler, archiveSearchAssembler.isOverlayPresented {
       archiveSearchAssembler.dismissActiveVisit()
       return true
@@ -1833,7 +1986,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       return true
     }
     if searchDismissing { return true }
-    if store.isDrawerOpen { return store.handleBack(isSplit: isSplit) }
     if store.isAttentionListOpen {
       dismissAttentionList()
       return true
@@ -1952,5 +2104,316 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       guard !Task.isCancelled, isScopeAligned, focusCoordinator.generation == scheduledGeneration else { return }
       accessibilityFocus = target
     }
+  }
+
+  // MARK: - More Ports Coordination
+
+  /// Structural registration signature — excludes badge counts, language, and lightMotion
+  /// so cosmetic/count updates never bump `moreRegistrationVersion` or discard valid selection.
+  private struct MoreRegistrationSignature: Equatable {
+    let hasAttention: Bool
+    let attentionStoreId: ObjectIdentifier?
+    let hasArchiveSearch: Bool
+    let archiveAssemblerId: ObjectIdentifier?
+    let hasCommandBoard: Bool
+    let hasSettings: Bool
+    let settingsSectionIds: [String]
+    let railEntryIds: [String]
+    let isSplit: Bool
+  }
+
+  private struct MoreSyncKey: Equatable {
+    let consoleId: String
+    let accountKey: String
+    let sessionGeneration: UInt64
+    let isConnected: Bool
+    let accessGrade: MoreAccessGrade?
+    let commodoreId: String?
+    let theaterId: String?
+    let registrationSignature: MoreRegistrationSignature
+    let language: MoreLanguage
+    let lightMotion: Bool
+    let attentionCount: Int?
+    let archiveBadgeCount: Int?
+    let commandBoardReviewCount: Int?
+    let pluginAttentionCounts: [String: Int]
+  }
+
+  private var liveArchiveSearchAssembler: ArchiveSearchHomeAssembler? {
+    guard let assembler = archiveSearchAssembler, !assembler.isRetired else { return nil }
+    let expectedScope = ArchiveSearchScopeKey(
+      consoleId: scopeKey.activeConsoleId,
+      accountKey: scopeKey.accountKey,
+      sessionGeneration: session.sessionKey
+    )
+    guard assembler.originScope == expectedScope else { return nil }
+    return assembler
+  }
+
+  private var effectiveArchiveSearchStore: ArchiveSearchStore? {
+    guard let search = liveArchiveSearchAssembler?.searchStore, search.accessContext.canReadAndAct else { return nil }
+    return search
+  }
+
+  private var resolvedMoreAttentionEntry: MoreAttentionEntry? {
+    guard let ports = attentionPorts else { return nil }
+    return MoreAttentionEntry(count: ports.rows.count, openList: ports.openList)
+  }
+
+  private var currentMoreSessionScope: MoreSessionScope {
+    let selected = effectiveSelectedCommodore
+    let mappedGrade: MoreAccessGrade?
+    if session.isValid {
+      switch session.accessGrade {
+      case .full: mappedGrade = .full
+      case .monitoring: mappedGrade = .monitoring
+      }
+    } else {
+      mappedGrade = nil
+    }
+    return MoreSessionScope(
+      consoleId: scopeKey.activeConsoleId,
+      accountKey: scopeKey.accountKey,
+      sessionGeneration: moreSessionGeneration,
+      commodoreId: selected?.commodoreId,
+      // Never pick an arbitrary first available theater; pass nil when no theater is explicitly selected.
+      theaterId: nil,
+      accessGrade: mappedGrade,
+      isConnected: isScopeAligned
+        && isRosterVerified
+        && session.isValid
+        && console.status == .connected
+        && scenePhase == .active
+        && !store.isApprovalPanelOpen
+    )
+  }
+
+  private var currentMoreRegistrationSignature: MoreRegistrationSignature {
+    let splitSettingsIds = (morePorts?.settings?.renderSplitSection != nil)
+      ? (morePorts?.settings?.sections.map(\.id) ?? [])
+      : []
+    return MoreRegistrationSignature(
+      hasAttention: resolvedMoreAttentionEntry != nil,
+      attentionStoreId: attentionStore.map(ObjectIdentifier.init),
+      hasArchiveSearch: effectiveArchiveSearchStore != nil,
+      archiveAssemblerId: liveArchiveSearchAssembler.map(ObjectIdentifier.init),
+      hasCommandBoard: morePorts?.commandBoard != nil,
+      hasSettings: morePorts?.settings != nil,
+      settingsSectionIds: isSplit ? splitSettingsIds : (morePorts?.settings?.sections.map(\.id) ?? []),
+      railEntryIds: morePorts?.railEntries.map(\.id) ?? [],
+      isSplit: isSplit
+    )
+  }
+
+  private var moreSyncKey: MoreSyncKey {
+    let scope = currentMoreSessionScope
+    let effectiveAttention = resolvedMoreAttentionEntry
+    return MoreSyncKey(
+      consoleId: scope.consoleId,
+      accountKey: scope.accountKey,
+      sessionGeneration: scope.sessionGeneration,
+      isConnected: scope.isConnected,
+      accessGrade: scope.accessGrade,
+      commodoreId: scope.commodoreId,
+      theaterId: scope.theaterId,
+      registrationSignature: currentMoreRegistrationSignature,
+      language: morePorts?.display.language ?? MoreStrings.current.language,
+      lightMotion: morePorts?.display.lightMotion ?? false,
+      attentionCount: effectiveAttention?.count,
+      archiveBadgeCount: effectiveArchiveSearchStore != nil ? observedArchiveBadgeCount : nil,
+      commandBoardReviewCount: morePorts?.commandBoard?.reviewCount,
+      pluginAttentionCounts: morePorts?.pluginAttentionCounts ?? [:]
+    )
+  }
+
+  private func configureMoreCallbacks() {
+    moreCoordinator.updateCallbacks(
+      MoreHostCallbacks(
+        onNavigate: { target in
+          handleMoreNavigation(target)
+        },
+        returnSlot: MoreReturnSlot(
+          get: { moreReturnDestination },
+          set: { moreReturnDestination = $0 }
+        ),
+        onRequestDrawerClose: {
+          store.closeDrawer()
+        },
+        // The split pane already renders the shared full list. Opening a second list
+        // here would revoke the archive/search slots while Attention is selected.
+        onExplicitSplitAttentionTap: { dismissSplitArchiveSearchVisitIfNeeded() }
+      )
+    )
+  }
+
+  private func syncMoreCoordinator() {
+    let scope = currentMoreSessionScope
+    let signature = currentMoreRegistrationSignature
+    if lastMoreRegistrationSignature == nil {
+      lastMoreRegistrationSignature = signature
+    } else if lastMoreRegistrationSignature != signature {
+      lastMoreRegistrationSignature = signature
+      moreRegistrationVersion &+= 1
+    }
+    if !scope.isValidSession {
+      moreReturnDestination = nil
+    }
+    let effectiveAttention = resolvedMoreAttentionEntry
+    let effectiveStore = effectiveArchiveSearchStore
+    let basePorts = morePorts ?? MoreHomePorts(display: MoreDisplaySettings(language: MoreStrings.current.language))
+    let snapshot = basePorts.makeInputSnapshot(
+      scope: scope,
+      registrationVersion: moreRegistrationVersion,
+      isSplit: isSplit,
+      attentionEntry: effectiveAttention,
+      archiveSearchStore: effectiveStore
+    )
+    moreCoordinator.syncInput(snapshot)
+  }
+
+  private func syncSplitArchiveSearchVisit(selection: MoreSelectionKey?) {
+    guard isSplit, effectiveSnapshot.activeTab == .more, activeTaskForceVisit == nil, currentMoreSessionScope.isValidSession else {
+      dismissSplitArchiveSearchVisitIfNeeded()
+      return
+    }
+    guard !(isScopeAligned && store.isAttentionListOpen) else {
+      dismissSplitArchiveSearchVisitIfNeeded()
+      return
+    }
+    guard let assembler = liveArchiveSearchAssembler else { return }
+    switch selection {
+    case .card(MoreKeys.archive), .archiveSearch:
+      _ = assembler.presentArchive(from: .more)
+    case .card(MoreKeys.search):
+      _ = assembler.presentGlobalSearch(from: .more)
+    default:
+      dismissSplitArchiveSearchVisitIfNeeded()
+    }
+  }
+
+  private func dismissSplitArchiveSearchVisitIfNeeded() {
+    guard let assembler = liveArchiveSearchAssembler,
+          assembler.activeSurface != nil,
+          assembler.coordinator.activeDestination == nil else {
+      return
+    }
+    // Rail changes and unmounting are not Back. Do not reselect More over the new tab.
+    moreCoordinator.clearReturnDestinationForResultNavigation()
+    assembler.dismissOverlayForObjectiveOverlay()
+  }
+
+  private func handleMoreNavigation(_ target: MoreNavigationTarget) {
+    guard isScopeAligned, currentMoreSessionScope.isValidSession else { return }
+    let departure: ArchiveSearchDeparture = (moreReturnDestination == .more) ? .more : .home
+    switch target {
+    case .attention:
+      resolvedMoreAttentionEntry?.openList()
+    case .archive, .archiveSearch:
+      // Archive-only search is entered and closed by the archive screen itself.
+      _ = liveArchiveSearchAssembler?.presentArchive(from: departure)
+    case .search:
+      if let assembler = liveArchiveSearchAssembler {
+        _ = assembler.presentGlobalSearch(from: departure)
+      }
+    case .commandBoard:
+      morePorts?.commandBoard?.openBoard()
+    case .settings(let sectionId):
+      morePorts?.settings?.openSettings(sectionId)
+    case .pluginDestination(let entryId, let theaterId, let commodoreId):
+      morePorts?.onOpenPluginDestination?(entryId, theaterId, commodoreId)
+    case .railTool(let entryId, let surfaceId):
+      morePorts?.onOpenRailTool?(entryId, surfaceId)
+    }
+  }
+
+  @ViewBuilder
+  private func moreSplitDetailPane(
+    _ request: MoreSplitContentRequest,
+    attentionProjection: AttentionProjection
+  ) -> some View {
+    let strings = MoreStrings(language: request.language)
+    if isScopeAligned && store.isAttentionListOpen {
+      embeddedAttentionListPane(attentionProjection)
+    } else {
+      switch request.selection {
+      case .archiveSearch, .card(MoreKeys.archive), .card(MoreKeys.search):
+        // Home's single ArchiveSearchAssemblerOverlay occupies this pane, including results.
+        EmptyView()
+      case .card(MoreKeys.commandBoard):
+        if let renderBoard = morePorts?.commandBoard?.renderSplit {
+          renderBoard()
+        } else {
+          EmptyView()
+        }
+      case .card(MoreKeys.attention):
+        // Initial split selection uses the same live rows without opening a second presentation.
+        embeddedAttentionListPane(attentionProjection)
+      case .card(let key) where key.hasPrefix("settings:"):
+        let sectionId = String(key.dropFirst("settings:".count))
+        if let renderSection = morePorts?.settings?.renderSplitSection {
+          renderSection(sectionId, request.selectedCard?.title ?? strings.settingsTitle)
+        } else {
+          EmptyView()
+        }
+      case .card(let key) where key.hasPrefix("dest:"):
+        let entryId = String(key.dropFirst("dest:".count))
+        if let renderDest = morePorts?.renderSplitPluginDestination {
+          renderDest(entryId)
+        } else {
+          EmptyView()
+        }
+      case .card(let key) where key.hasPrefix("rail:"):
+        if let card = request.selectedCard,
+           case .railTool(let entryId, let surfaceId, let toolScope) = card.kind,
+           let renderTool = morePorts?.renderToolContent {
+          renderTool(
+            MoreActiveTool(
+              cardKey: card.key,
+              entryId: entryId,
+              surfaceId: surfaceId,
+              scope: toolScope,
+              title: card.title,
+              requiresFullAccess: card.requiresFullAccess
+            )
+          )
+        } else {
+          EmptyView()
+        }
+      default:
+        EmptyView()
+      }
+    }
+  }
+}
+
+/// Observes the Search team's live `ArchiveSearchHomeAssembler` & `ArchiveSearchStore` directly
+/// so badge counts, nested archive search Back, global search Back, and result exit stay synchronized.
+private struct MoreArchiveSearchAssemblerObserver: View {
+  @ObservedObject var assembler: ArchiveSearchHomeAssembler
+  @ObservedObject var store: ArchiveSearchStore
+  let onAccessChanged: () -> Void
+  let onBadgeCountChanged: (Int) -> Void
+  let onArchiveSearchOpenChanged: (Bool) -> Void
+  let onActiveSurfaceChanged: (ArchiveSearchHostSurface?) -> Void
+  let onDestinationOpened: () -> Void
+
+  var body: some View {
+    Color.clear
+      .frame(width: 0, height: 0)
+      .onChange(of: store.accessContext.canReadAndAct) { _, _ in onAccessChanged() }
+      .onChange(of: store.archiveBadgeCount, initial: true) { _, count in
+        onBadgeCountChanged(count)
+      }
+      .onChange(of: store.isArchiveSearchOpen) { _, isOpen in
+        onArchiveSearchOpenChanged(isOpen)
+      }
+      .onChange(of: assembler.activeSurface) { _, surface in
+        onActiveSurfaceChanged(surface)
+      }
+      .onChange(of: assembler.coordinator.activeDestination) { _, destination in
+        if destination != nil {
+          onDestinationOpened()
+        }
+      }
   }
 }
