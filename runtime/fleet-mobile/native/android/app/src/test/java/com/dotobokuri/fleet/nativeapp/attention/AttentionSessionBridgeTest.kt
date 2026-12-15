@@ -125,7 +125,7 @@ class AttentionSessionBridgeTest {
     val releaseLease = hub.acquireForegroundLease()
 
     try {
-      val askStateJson = """{"commodoreId":"owner-1","state":{"description":"prior","asks":[{"id":"ask-1","reason":"Need ok","settled":null,"questions":[{"id":"q1","header":"H","text":"Go?","multiSelect":false,"options":[{"id":"yes","label":"Yes","description":null}]}]}]}}"""
+      val askStateJson = """{"commodoreId":"owner-1","state":{"description":{"text":"prior","rev":1,"updatedAt":1000},"asks":[{"id":"ask-1","reason":"Need ok","settled":null,"questions":[{"id":"q1","header":"H","text":"Go?","multiSelect":false,"options":[{"id":"yes","label":"Yes","description":null}]}]}]}}"""
       transport.onPost = { route, _ ->
         when (route) {
           ConsoleRoute.APPROVALS_LIST -> ConsoleJSONResponse(200, """{"requests":[]}""".encodeToByteArray())
@@ -330,7 +330,7 @@ class AttentionSessionBridgeTest {
     try {
       val initialApprovalsJson = """{"requests":[{"id":"comp-1","type":"computer.use","retention":"memory","status":"pending","expiresAt":9000,"payload":{"objectiveId":"obj-1","tools":["shell"],"requestedBy":["m1"]}},{"id":"desc-1","type":"commodore.description","retention":"disk","status":"pending","expiresAt":null,"payload":{"targetId":"owner-1","proposerId":"commander","text":"after-text","replaced":false}}]}"""
       val initialUseJson = """{"requests":[{"id":"comp-1","capability":"computer","objectiveId":"obj-1","tools":["shell"],"requestedBy":["m1"],"expiresAt":9000}]}"""
-      val ownerStateJson = """{"commodoreId":"owner-1","state":{"description":"before-text","asks":[{"id":"ask-init","reason":"Initial","settled":null,"questions":[{"id":"q1","header":"H","text":"Ready?","multiSelect":false,"options":[{"id":"ok","label":"OK","description":null}]}]}]}}"""
+      var ownerStateJson = """{"commodoreId":"owner-1","state":{"description":{"text":"before-text","rev":1,"updatedAt":1000},"asks":[{"id":"ask-init","reason":"Initial","settled":null,"questions":[{"id":"q1","header":"H","text":"Ready?","multiSelect":false,"options":[{"id":"ok","label":"OK","description":null}]}]}]}}"""
 
       transport.onPost = { route, _ ->
         when (route) {
@@ -349,6 +349,7 @@ class AttentionSessionBridgeTest {
       assertNull(binding.store.state.value.selectionFor(AttentionRequest.Kind.COMPUTER, "comp-1"))
       val descBefore = binding.store.state.value.selectionFor(AttentionRequest.Kind.DESCRIPTION, "desc-1")!!
       assertNull((descBefore.request.payload as AttentionRequest.Payload.Description).before)
+      assertFalse(binding.store.state.value.canSubmit(descBefore, AttentionDecision.Approve, 1_000L))
 
       // Providing objectiveOwners immediately recovers comp-1 without duplicate HTTP fetches.
       val listCountBefore = transport.posts.count { it.first == ConsoleRoute.APPROVALS_LIST }
@@ -369,12 +370,33 @@ class AttentionSessionBridgeTest {
         val askSel = binding.store.state.value.selectionFor(AttentionRequest.Kind.ASK, "ask-init")
         askSel != null && (sel?.request?.payload as? AttentionRequest.Payload.Description)?.before == "before-text"
       }
+      val descLoaded = binding.store.state.value.selectionFor(AttentionRequest.Kind.DESCRIPTION, "desc-1")!!
+      assertTrue(binding.store.state.value.canSubmit(descLoaded, AttentionDecision.Approve, 1_000L))
       val ownerFetchCount = transport.posts.count { it.first == ConsoleRoute.COMMODORE_STATE }
       assertEquals(1, ownerFetchCount)
 
       // Unchanged verified roster owners do not duplicate COMMODORE_STATE fetches.
       registry.syncVerifiedRosterOwners(session, listOf("owner-1"))
       assertEquals(1, transport.posts.count { it.first == ConsoleRoute.COMMODORE_STATE })
+
+      // Wait for the refetched description to reach the store, not just for the request to start.
+      suspend fun changeDescription(description: String, expected: String?) {
+        ownerStateJson = """{"commodoreId":"owner-1","state":{"description":$description,"asks":[]}}"""
+        channel.send(ConversationEvent.Data("""{"commodoreId":"owner-1","op":"state","change":"description"}"""))
+        waitUntil {
+          val sel = binding.store.state.value.selectionFor(AttentionRequest.Kind.DESCRIPTION, "desc-1")
+          val payload = sel?.request?.payload as? AttentionRequest.Payload.Description
+          payload != null && payload.before == expected
+        }
+        val state = binding.store.state.value
+        val selection = state.selectionFor(AttentionRequest.Kind.DESCRIPTION, "desc-1")!!
+        assertEquals(expected != null, state.canSubmit(selection, AttentionDecision.Approve, 1_000L))
+        assertEquals(expected != null, state.canSubmit(selection, AttentionDecision.Reject, 1_000L))
+      }
+      changeDescription("""{"text":"","rev":2,"updatedAt":2000}""", "")
+      changeDescription("""{"text":123,"rev":3,"updatedAt":3000}""", null)
+      changeDescription("""{"text":"new","rev":4,"updatedAt":4000}""", "new")
+      changeDescription("\"plain-legacy\"", null)
     } finally {
       releaseLease()
       registry.clear()
