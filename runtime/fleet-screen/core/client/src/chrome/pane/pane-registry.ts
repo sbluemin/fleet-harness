@@ -191,11 +191,14 @@ export function useRailEntries(side: "right" = "right"): readonly RailEntryBindi
   }, [objectiveRecordTabs, panes, railEntries, railPanels, side]);
 }
 
-/**
- * 데스크톱 레일·팔레트가 읽는 엔트리 목록.
- */
+/** 검색 결과가 직접 이동하는 엔트리는 열 패널도, 레일 버튼도 없다. */
+export function isSearchOnlyEntry({ entry, panes }: RailEntryBinding): boolean {
+  return entry.search !== undefined && panes.length === 0 && !entry.activate && !entry.surfaceId;
+}
+
 export function useDesktopRailEntries(side: "right" = "right"): readonly RailEntryBinding[] {
-  return useRailEntries(side);
+  const bindings = useRailEntries(side);
+  return useMemo(() => bindings.filter((binding) => !isSearchOnlyEntry(binding)), [bindings]);
 }
 
 /**

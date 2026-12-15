@@ -35,7 +35,7 @@ import { useConsoleState } from "../hooks/use-store.js";
 import { createHostCapabilities } from "../integration/feature-capabilities.js";
 import { bindConsoleNavigate, notifyConsoleLocationChanged } from "../integration/console-location.js";
 import type { PaletteSearchPanel } from "../integration/objective-search.js";
-import { useDesktopRailEntries } from "../chrome/pane/pane-registry.js";
+import { isSearchOnlyEntry, useDesktopRailEntries, useRailEntries } from "../chrome/pane/pane-registry.js";
 import { useFeatureRegistry, useExpandedSurfaceDescriptors } from "../integration/feature-registry.js";
 import { SettingsRouteAdapter } from "../../../../features/settings/client/settings-route-adapter.js";
 import { syncSettingsSearchPlugins } from "../../../../features/settings/client/settings-pane.js";
@@ -348,10 +348,11 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   // 이름은 엔트리가, 검색은 그 엔트리가 세우는 페인들이 말한다. 한 엔트리에 검색을 가진 페인이
   // 여럿이면 결과를 한 그룹으로 합친다 — 팔레트가 보는 단위는 여전히 "무엇을 여는가"다.
   const railBindings = useDesktopRailEntries();
+  const paletteBindings = useRailEntries();
   // 설정 검색 공급자는 React 밖에서 불린다 — 플러그인 섹션 스냅샷을 여기서 실어 준다.
   useEffect(() => { syncSettingsSearchPlugins(registry.providers); }, [registry.providers]);
   const paletteRailPanels = useMemo<readonly PaletteSearchPanel[]>(
-    () => railBindings
+    () => paletteBindings
       // 페인을 세우지 않는 엔트리도 찾을 것을 가질 수 있다 — 확대 표면을 여는 기여가 그렇다.
       .filter((binding) => binding.panes.length > 0 || binding.entry.search !== undefined || binding.entry.surfaceId !== undefined)
       .map((binding) => {
@@ -361,6 +362,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         ];
         return {
           id: binding.entry.id,
+          searchOnly: isSearchOnlyEntry(binding),
           fileReferences: binding.entry.handles?.openFile !== undefined,
           icon: binding.entry.icon,
           title: binding.entry.title,
@@ -375,7 +377,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             }),
         };
       }),
-    [railBindings],
+    [paletteBindings],
   );
 
   // 확대 표면의 닫힘 통보는 콘솔 수명에 묶는다. 표면 레이어는 /objectives 라우트에만

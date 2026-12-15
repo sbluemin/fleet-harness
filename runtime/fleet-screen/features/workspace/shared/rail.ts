@@ -142,7 +142,7 @@ export interface RailEntryDescriptor {
    * 이 엔트리가 레일 표면에 세우는 페인들의 id. 순서가 곧 왼쪽부터의 배치이며, 호스트는
    * 이 목록에서 `role: "primary"`인 것을 처음에 세우고 나머지는 `panes.open`을 기다린다.
    *
-   * 비워 두면 이 엔트리는 표면을 열지 않는 순수 동작이 된다(`activate`가 있어야 한다).
+   * 비워 두면 `activate`로 동작을 실행하거나, `search`만 제공하고 레일에는 서지 않는다.
    */
   readonly panes?: readonly string[];
   /**

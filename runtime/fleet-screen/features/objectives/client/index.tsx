@@ -1,7 +1,6 @@
 import type { ObjectivesClientDeps } from "./deps.js";
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
-import type { PaneDescriptor } from "../../workspace/shared/pane.js";
 import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
 
 import { installCommodoreHost } from "./board-commodore.js";
@@ -14,7 +13,6 @@ import { viewedCommodoreId, installObjectiveState, loadBoard, objectivesApi } fr
 import "./objectives.css";
 
 const OBJECTIVES_ENTRY_ID = "objectives";
-export const OBJECTIVE_SURFACE_ID = "objectives";
 
 const ObjectiveIcon = () => (
   <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -22,23 +20,12 @@ const ObjectiveIcon = () => (
   </svg>
 );
 
-export const objectivesPane: PaneDescriptor = {
-  id: OBJECTIVE_SURFACE_ID,
-  role: "primary",
-  mounts: ["rail"],
-  title: (ctx) => getT(ctx.language)("objectives.panel.title"),
-  widthClass: "standard",
-  render: () => null,
-};
-
 export const objectivesEntry: RailEntryDescriptor = {
   id: OBJECTIVES_ENTRY_ID,
   title: (locale) => getT(locale)("objectives.panel.title"),
   icon: () => <ObjectiveIcon />,
   scope: "theater",
   opensWithoutTheater: true,
-  panes: [OBJECTIVE_SURFACE_ID],
-  conversationTab: true,
   search: async ({ query, theaterId, limit, language }) => {
     const api = objectivesApi();
     if (!api) return [];
@@ -76,7 +63,6 @@ export function createObjectivesClient(commodore: CommodoreClientHost) {
     id: "objectives",
 
     railEntries: [objectivesEntry],
-    panes: [objectivesPane],
     persistentComponents: [],
     // 지휘관과 담당 Objective은 한 묶음이다 — 호스트는 이 서술자로 지휘관 패널의 구성원·임무 줄을 그린다.
     objectiveRecordClusters: objectivesClusterSource,

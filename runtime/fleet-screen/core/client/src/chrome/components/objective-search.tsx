@@ -503,9 +503,9 @@ export function ObjectiveSearch({
       navigate({ pathname: "/objectives", search: window.location.search });
       // 페인을 세우지 않는 엔트리는 레일 패널을 열 수 없다 — 그 엔트리가 여는 것은 표면이다.
       // 여기서 갈라 주지 않으면 팔레트로 고른 결과가 아무 데도 착지하지 않는다.
-      const surfaceId = railPanels.find((panel) => panel.id === panelId)?.surfaceId;
-      if (surfaceId) openExpandedSurface({ surfaceId });
-      else presentRailPanel(panelId);
+      const panel = railPanels.find((panel) => panel.id === panelId);
+      if (panel?.surfaceId) openExpandedSurface({ surfaceId: panel.surfaceId });
+      else if (panel && !panel.searchOnly) presentRailPanel(panelId);
     }
     closeObjectiveSearch();
   };
