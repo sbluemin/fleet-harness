@@ -813,7 +813,7 @@ final class ConversationObjectiveReferenceTests: XCTestCase {
 
     let rows = ConversationProjector.project(entries: [entry], strings: strings)
     guard rows.count == 1,
-          case .humanMessage(_, _, _, let text, let refs, _, _, _) = rows[0].item else {
+          case .humanMessage(_, _, _, let text, _, let refs, _, _, _, _, _) = rows[0].item else {
       return XCTFail("Expected single humanMessage row")
     }
 
@@ -857,7 +857,7 @@ final class ConversationObjectiveReferenceTests: XCTestCase {
     """)
 
     let rows = ConversationProjector.project(entries: [entry], strings: strings)
-    guard case .humanMessage(_, _, _, let text, let refs, _, _, _) = rows.first?.item else {
+    guard case .humanMessage(_, _, _, let text, _, let refs, _, _, _, _, _) = rows.first?.item else {
       return XCTFail("Expected humanMessage")
     }
 
@@ -881,7 +881,7 @@ final class ConversationObjectiveReferenceTests: XCTestCase {
     }
     """)
     let mismatchRows = ConversationProjector.project(entries: [mismatch], strings: strings)
-    guard case .humanMessage(_, _, _, let mismatchText, let mismatchRefs, _, _, _) = mismatchRows.first?.item else {
+    guard case .humanMessage(_, _, _, let mismatchText, _, let mismatchRefs, _, _, _, _, _) = mismatchRows.first?.item else {
       return XCTFail("Expected humanMessage")
     }
     XCTAssertEqual(mismatchText, "Only one  mark here")
@@ -903,7 +903,7 @@ final class ConversationObjectiveReferenceTests: XCTestCase {
     }
     """)
     let malformedRows = ConversationProjector.project(entries: [malformed], strings: strings)
-    guard case .humanMessage(_, _, _, _, let malformedRefs, _, _, _) = malformedRows.first?.item else {
+    guard case .humanMessage(_, _, _, _, _, let malformedRefs, _, _, _, _, _) = malformedRows.first?.item else {
       return XCTFail("Expected humanMessage")
     }
     XCTAssertTrue(malformedRefs.allSatisfy { $0.openableObjectiveId == nil })

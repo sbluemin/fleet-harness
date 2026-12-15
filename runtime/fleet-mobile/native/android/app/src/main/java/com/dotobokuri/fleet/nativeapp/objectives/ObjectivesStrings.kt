@@ -153,6 +153,140 @@ data class ObjectivesStrings(
     }
   }
 
+  // ── Objective Write Actions & Errors ────────────────────────────────────
+
+  val createObjectiveAction: String get() = if (isKorean) "새 목표" else "New objective"
+  val partialCreate: String get() = if (isKorean) "목표는 생성됐지만 저장을 확인하지 못했습니다." else "Objective created, but the changes could not be confirmed."
+  val createObjectiveTitle: String get() = if (isKorean) "새 목표 만들기" else "Create objective"
+  val createButton: String get() = if (isKorean) "만들기" else "Create"
+  val cancelButton: String get() = if (isKorean) "취소" else "Cancel"
+  val saveButton: String get() = if (isKorean) "저장" else "Save"
+  val workingStatus: String get() = if (isKorean) "처리 중…" else "Working…"
+
+  val commodoreFieldLabel: String get() = if (isKorean) "사령관" else "Commodore"
+  val theaterFieldLabel: String get() = if (isKorean) "작업 영역" else "Theater"
+  val titleFieldLabel: String get() = if (isKorean) "목표 제목" else "Objective title"
+  val titlePlaceholder: String get() = if (isKorean) "무엇을 달성할까요?" else "What should be achieved?"
+  val briefFieldLabel: String get() = if (isKorean) "브리핑 (선택)" else "Briefing (optional)"
+  val briefPlaceholder: String get() = if (isKorean) "배경이나 참고 사항을 입력하세요" else "Add context or background notes"
+  val todayToggleLabel: String get() = if (isKorean) "오늘 목표" else "Today"
+  val noTheaterAvailable: String
+    get() = if (isKorean) "선택한 사령관에 사용 가능한 작업 영역이 없습니다." else "No theater is available for the selected commodore."
+
+  val editObjectiveAction: String get() = if (isKorean) "편집" else "Edit"
+  val editObjectiveTitle: String get() = if (isKorean) "목표 편집" else "Edit objective"
+  val planAction: String get() = if (isKorean) "계획 요청" else "Request plan"
+  val replanAction: String get() = if (isKorean) "다시 구상" else "Replan"
+  val planDialogTitle: String get() = if (isKorean) "계획 요청" else "Request plan"
+  val planContextPlaceholder: String get() = if (isKorean) "지휘관에게 전할 계획 지침 (선택)" else "Planning guidance for the Commander (optional)"
+  val commenceAction: String get() = if (isKorean) "개시" else "Commence"
+  val resumeAction: String get() = if (isKorean) "재개" else "Resume"
+  val steerAction: String get() = if (isKorean) "지시" else "Steer"
+  val steerDialogTitle: String get() = if (isKorean) "지휘관에게 지시" else "Steer Commander"
+  val steerContextPlaceholder: String get() = if (isKorean) "변경 사항이나 추가 지침 (선택)" else "Describe changes or guidance (optional)"
+  val stopAction: String get() = if (isKorean) "중지" else "Stop"
+  val handOffAction: String get() = if (isKorean) "검토로 넘기기" else "Hand off to review"
+  val completeAction: String get() = if (isKorean) "완료" else "Complete"
+  val reopenAction: String get() = if (isKorean) "다시 열기" else "Reopen"
+  val extendAction: String get() = if (isKorean) "범위 넓히기" else "Extend scope"
+  val extendDialogTitle: String get() = if (isKorean) "범위 넓히기" else "Extend objective"
+  val extendContextPlaceholder: String get() = if (isKorean) "추가할 범위나 지시를 입력하세요 (필수)" else "Describe the expanded scope (required)"
+  val archiveAction: String get() = if (isKorean) "보관" else "Archive"
+
+  val approveProposal: String get() = if (isKorean) "승인" else "Approve"
+  val rejectProposal: String get() = if (isKorean) "거절" else "Reject"
+  val approveAllProposals: String get() = if (isKorean) "모두 승인" else "Approve all"
+  val returnToCommodoreAction: String get() = if (isKorean) "사령관에게 돌려주기" else "Return to Commodore"
+  val personHoldBannerTitle: String get() = if (isKorean) "사령관이 확인을 넘겼습니다" else "Handed over by Commodore"
+  val actionCompletedNotice: String get() = if (isKorean) "요청을 반영했어요." else "Action completed."
+
+  val launchUnavailableReason: String
+    get() = if (isKorean) "지금은 지휘관을 기동할 수 없습니다." else "Commander launch is currently unavailable."
+  val criteriaPendingReason: String
+    get() = if (isKorean) "대기 중인 달성 기준 제안을 먼저 처리해야 합니다." else "Resolve pending criteria proposals first."
+  val steerRequiredReason: String
+    get() = if (isKorean) "보드 변경 사항을 지휘관에게 먼저 지시해 주세요." else "Steer the Commander with your board changes first."
+
+  val stopConfirmTitle: String get() = if (isKorean) "목표 실행을 중지할까요?" else "Stop this objective?"
+  val stopConfirmMessage: String
+    get() = if (isKorean) "지휘관과 모든 구성원의 현재 실행을 중단합니다. 편성과 기록은 유지됩니다."
+    else "Interrupts the Commander and all members. The roster and history are preserved."
+  val completeConfirmTitle: String get() = if (isKorean) "목표를 완료할까요?" else "Complete this objective?"
+  val completeConfirmMessage: String
+    get() = if (isKorean) "목표를 완료 상태로 전환합니다." else "Marks this objective as completed."
+  val reopenConfirmTitle: String get() = if (isKorean) "목표를 다시 열까요?" else "Reopen this objective?"
+  val reopenConfirmMessage: String
+    get() = if (isKorean) "완료된 목표를 다시 진행 상태로 돌립니다." else "Reopens this completed objective."
+  val handOffConfirmTitle: String get() = if (isKorean) "검토 대기로 넘길까요?" else "Hand off to review?"
+  val handOffConfirmMessage: String
+    get() = if (isKorean) "회고 없이 검토 대기 상태로 넘깁니다." else "Moves the objective to review without a retrospective."
+  val archiveConfirmTitle: String get() = if (isKorean) "목표를 보관할까요?" else "Archive this objective?"
+  val archiveConfirmMessage: String
+    get() = if (isKorean) "보관함으로 옮기며 나중에 복원할 수 있습니다." else "Moves the objective to the archive; it can be restored later."
+  val returnHoldConfirmTitle: String get() = if (isKorean) "사령관에게 돌려줄까요?" else "Return to Commodore?"
+  val returnHoldConfirmMessage: String
+    get() = if (isKorean) "넘겨받은 항목을 사령관이 다시 처리하도록 돌려줍니다." else "Returns the held item so the Commodore can handle it."
+
+  fun personHoldTargetLabel(target: String): String = when (target) {
+    "criteria" -> if (isKorean) "달성 기준 제안" else "Criteria proposals"
+    "review" -> if (isKorean) "완료 검토" else "Completion review"
+    "followup" -> if (isKorean) "후속 목표" else "Follow-ups"
+    else -> target
+  }
+
+  fun commenceConfirmTitle(isResume: Boolean): String = if (isResume) {
+    if (isKorean) "목표를 재개할까요?" else "Resume this objective?"
+  } else {
+    if (isKorean) "목표를 개시할까요?" else "Commence this objective?"
+  }
+
+  fun commenceConfirmMessage(memberCount: Int, isResume: Boolean): String = when {
+    isResume -> if (isKorean) "지휘관과 구성원을 다시 깨워 작업을 이어갑니다." else "Wakes the Commander and members to resume work."
+    memberCount > 0 -> if (isKorean) "지휘관과 대원 ${memberCount}명을 기동해 목표를 개시합니다."
+    else "Launches the Commander and $memberCount ${if (memberCount == 1) "member" else "members"} to start."
+    else -> if (isKorean) "지휘관을 기동해 목표를 개시합니다." else "Launches the Commander to start this objective."
+  }
+
+  fun startFailedMembersNotice(roles: List<String>): String {
+    val joined = roles.joinToString(", ")
+    return if (isKorean) "일부 구성원을 기동하지 못했습니다 (${roles.size}명): $joined"
+    else "Some members failed to launch (${roles.size}): $joined"
+  }
+
+  fun describeServerErrorCode(code: String): String = when (code) {
+    "objective_busy" -> if (isKorean) "지휘관이나 구성원이 작업 중이어서 지금은 실행할 수 없습니다." else "Cannot run while the Commander or a member is working."
+    "slot_taken" -> if (isKorean) "다른 세션이 자리를 사용 중입니다." else "Another session is already using this slot."
+    "session_awaiting_input" -> if (isKorean) "응답 대기 중인 결정이 있어 먼저 처리해야 합니다." else "Awaiting input on a pending decision first."
+    "launch_failed" -> if (isKorean) "지휘관에게 요청을 전달하지 못했습니다." else "Failed to deliver request to the Commander."
+    "claude_trust_required" -> if (isKorean) "작업 폴더 신뢰 승인이 필요합니다." else "Workspace trust approval is required."
+    "launch_unavailable" -> launchUnavailableReason
+    "objective_done" -> if (isKorean) "이미 완료된 목표입니다." else "This objective is already completed."
+    "criteria_pending" -> criteriaPendingReason
+    "criteria_not_planning" -> if (isKorean) "계획 단계가 아니어서 기준 제안을 처리할 수 없습니다." else "Cannot resolve criteria proposals outside planning."
+    "followup_changed" -> if (isKorean) "후속 후보 내용이 바뀌었습니다. 다시 확인해 주세요." else "Follow-up candidate changed. Please review again."
+    "steer_required" -> steerRequiredReason
+    "not_in_review" -> if (isKorean) "검토 대기 상태가 아닙니다." else "This objective is not awaiting review."
+    "not_awaiting_handoff" -> if (isKorean) "인계 대기 상태가 아닙니다." else "This objective is not awaiting hand-off."
+    "unknown_objective", "unknown_proposal", "unknown_followup", "unknown_member" ->
+      if (isKorean) "대상을 찾을 수 없습니다. 보드를 새로고침해 주세요." else "Target not found. Please refresh the board."
+    "invalid_request", "invalid_objectiveRecord" ->
+      if (isKorean) "입력 값이 올바르지 않습니다." else "Invalid request input."
+    else -> if (isKorean) "요청을 처리하지 못했습니다. ($code)" else "Action failed ($code)."
+  }
+
+  fun describeActionError(error: Throwable?): String {
+    val action = error as? ObjectiveActionException
+    if (action != null) {
+      action.invalidInputMessage?.let { return it }
+      action.serverCode?.let { return describeServerErrorCode(it) }
+      if (action.cause != null) return describeError(action.cause)
+      action.httpStatus?.let { code ->
+        return if (isKorean) "요청을 처리하지 못했습니다. (HTTP $code)" else "Action failed (HTTP $code)."
+      }
+    }
+    return describeError(error)
+  }
+
   companion object {
     val KO = ObjectivesStrings(
       isKorean = true,

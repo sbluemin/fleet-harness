@@ -339,6 +339,11 @@ struct ObjectiveListView: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @AccessibilityFocusState private var focusedRowKey: ObjectiveTargetKey?
   @Namespace private var tabUnderlineNamespace
+  @State private var showingCreateSheet = false
+
+  private var creatableCommodores: [CommodoreSummary] {
+    store.rosterCommodores.filter { !$0.theaters.isEmpty }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -391,6 +396,16 @@ struct ObjectiveListView: View {
     .background(MobileHomePalette.canvas)
     .navigationTitle(strings.flowTitle)
     .toolbar(.hidden, for: .navigationBar)
+    .sheet(isPresented: $showingCreateSheet) {
+      CreateObjectiveSheet(
+        store: store,
+        commodores: creatableCommodores,
+        initialCommodoreId: screenState.selectedCommodoreFilterId,
+        strings: strings
+      ) { _ in
+        screenState.selectTab(.fresh)
+      }
+    }
   }
 
   // MARK: - Top Header Bar (mirrors 6272638ac MobileCommandBoard)
@@ -423,26 +438,44 @@ struct ObjectiveListView: View {
 
       Spacer(minLength: 8)
 
-      Button {
-        store.refresh(reason: .manual)
-      } label: {
-        Group {
-          if store.isRefreshing {
-            ProgressView()
-              .controlSize(.small)
-          } else {
-            Image(systemName: "arrow.clockwise")
-              .font(.system(size: 15, weight: .medium))
-              .foregroundStyle(.secondary)
+      HStack(spacing: 0) {
+        if store.canWriteToSession && !creatableCommodores.isEmpty {
+          Button {
+            showingCreateSheet = true
+          } label: {
+            Image(systemName: "plus")
+              .font(.system(size: 16, weight: .semibold))
+              .foregroundStyle(.primary)
+              .frame(width: 44, height: 44)
+              .contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
+          .disabled(store.isMutating || store.isContentHidden)
+          .accessibilityLabel(strings.createObjectiveAction)
+          .accessibilityIdentifier("objectiveListCreateButton")
         }
-        .frame(width: 44, height: 44)
-        .contentShape(Rectangle())
+
+        Button {
+          store.refresh(reason: .manual)
+        } label: {
+          Group {
+            if store.isRefreshing {
+              ProgressView()
+                .controlSize(.small)
+            } else {
+              Image(systemName: "arrow.clockwise")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+            }
+          }
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isRefreshing || store.isContentHidden)
+        .accessibilityLabel(strings.refresh)
+        .accessibilityIdentifier("objectiveListRefreshButton")
       }
-      .buttonStyle(.plain)
-      .disabled(store.isRefreshing || store.isContentHidden)
-      .accessibilityLabel(strings.refresh)
-      .accessibilityIdentifier("objectiveListRefreshButton")
     }
     .padding(.horizontal, 8)
     .padding(.vertical, 4)
@@ -970,5 +1003,173 @@ struct ObjectivePressButtonStyle: ButtonStyle {
       )
       .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.99 : 1.0))
       .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+  }
+}
+
+// MARK: - Create Objective Sheet
+
+private struct CreateObjectiveSheet: View {
+  @ObservedObject var store: ObjectiveBrowserStore
+  let commodores: [CommodoreSummary]
+  let initialCommodoreId: String?
+  let strings: ObjectiveStrings
+  let onCreated: (ObjectiveTargetKey) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var selectedCommodoreId: String
+  @State private var selectedTheaterId: String
+  @State private var createdId: String?
+  @State private var title: String = ""
+  @State private var note: String = ""
+  @State private var isSubmitting = false
+  @State private var errorMessage: String?
+
+  init(
+    store: ObjectiveBrowserStore,
+    commodores: [CommodoreSummary],
+    initialCommodoreId: String?,
+    strings: ObjectiveStrings,
+    onCreated: @escaping (ObjectiveTargetKey) -> Void
+  ) {
+    self.store = store
+    self.commodores = commodores
+    self.initialCommodoreId = initialCommodoreId
+    self.strings = strings
+    self.onCreated = onCreated
+    let initialCommodore = commodores.first(where: { $0.commodoreId == initialCommodoreId }) ?? commodores.first
+    _selectedCommodoreId = State(initialValue: initialCommodore?.commodoreId ?? "")
+    _selectedTheaterId = State(initialValue: initialCommodore?.theaters.first?.theaterId ?? "")
+  }
+
+  private var selectedCommodore: CommodoreSummary? {
+    commodores.first { $0.commodoreId == selectedCommodoreId } ?? commodores.first
+  }
+
+  private var availableTheaters: [CommodoreTheaterSummary] {
+    selectedCommodore?.theaters ?? []
+  }
+
+  private var canSubmit: Bool {
+    !isSubmitting
+      && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !selectedCommodoreId.isEmpty
+      && !selectedTheaterId.isEmpty
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        if commodores.count > 1 {
+          Section(strings.commodoreFieldLabel) {
+            Picker(strings.commodoreFieldLabel, selection: $selectedCommodoreId) {
+              ForEach(commodores) { owner in
+                Text(owner.displayName).tag(owner.commodoreId)
+              }
+            }
+            .pickerStyle(.menu)
+            .disabled(isSubmitting || createdId != nil)
+            .onChange(of: selectedCommodoreId) { _, newValue in
+              let nextTheaters = commodores.first(where: { $0.commodoreId == newValue })?.theaters ?? []
+              if !nextTheaters.contains(where: { $0.theaterId == selectedTheaterId }) {
+                selectedTheaterId = nextTheaters.first?.theaterId ?? ""
+              }
+              errorMessage = nil
+            }
+          }
+        }
+
+        if availableTheaters.count > 1 {
+          Section(strings.theaterFieldLabel) {
+            Picker(strings.theaterFieldLabel, selection: $selectedTheaterId) {
+              ForEach(availableTheaters) { theater in
+                Text(theater.label.isEmpty ? theater.theaterId : theater.label).tag(theater.theaterId)
+              }
+            }
+            .pickerStyle(.menu)
+            .disabled(isSubmitting || createdId != nil)
+          }
+        } else if availableTheaters.isEmpty {
+          Section {
+            Text(strings.noTheaterAvailable)
+              .fleetFont(.footnote)
+              .foregroundStyle(.secondary)
+          }
+        }
+
+        Section(strings.titleFieldLabel) {
+          TextField(strings.titlePlaceholder, text: $title)
+            .disabled(isSubmitting)
+            .onChange(of: title) { _, _ in errorMessage = nil }
+        }
+
+        Section(strings.briefFieldLabel) {
+          TextEditor(text: $note)
+            .frame(minHeight: 88)
+            .disabled(isSubmitting)
+        }
+
+        if let errorMessage {
+          Section {
+            Label(errorMessage, systemImage: "exclamationmark.triangle")
+              .fleetFont(.footnote)
+              .foregroundStyle(.red)
+          }
+        }
+      }
+      .navigationTitle(strings.createObjectiveTitle)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(strings.cancelButton) {
+            dismiss()
+          }
+          .disabled(isSubmitting)
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(isSubmitting ? strings.workingStatus : (createdId == nil ? strings.createButton : strings.saveButton)) {
+            submit()
+          }
+          .disabled(!canSubmit)
+        }
+      }
+    }
+    .interactiveDismissDisabled(isSubmitting)
+  }
+
+  private func submit() {
+    guard canSubmit else { return }
+    isSubmitting = true
+    errorMessage = nil
+    Task {
+      do {
+        let key = try await store.createObjective(
+          commodoreId: selectedCommodoreId,
+          theaterId: selectedTheaterId,
+          title: title,
+          note: note,
+          existingObjectiveId: createdId
+        )
+        await MainActor.run {
+          isSubmitting = false
+          onCreated(key)
+          dismiss()
+        }
+      } catch let actionError as ObjectiveActionError {
+        await MainActor.run {
+          isSubmitting = false
+          if case .partialCreate(let id, _) = actionError { createdId = id }
+          errorMessage = strings.describeActionError(actionError)
+        }
+      } catch is CancellationError {
+        await MainActor.run {
+          isSubmitting = false
+        }
+      } catch {
+        await MainActor.run {
+          isSubmitting = false
+          errorMessage = strings.describeTransientError(.client(.unreachable))
+        }
+      }
+    }
   }
 }

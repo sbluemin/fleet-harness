@@ -679,6 +679,7 @@ private fun ConnectedHome(
   CompositionLocalProvider(LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly }) {
     SettingsHost(vm, settingsOverlayVisible) {
       FleetHomeScreen(
+        profileEnabled = !state.isReadOnly && !state.managerVisible && state.rosterValidation.phase == RosterValidationPhase.VERIFIED,
         model = HomeUiModel(
           activeConsoleId = state.activeConsoleId,
           accountKey = state.accountKey,
@@ -739,7 +740,7 @@ private fun ConnectedHome(
             )
           }
         },
-        conversationContent = { consoleId, commodoreId, _ ->
+        conversationContent = { consoleId, commodoreId, _, request ->
           val selected = state.commodores.firstOrNull { it.id == commodoreId }
           if (consoleId == session.activeConsoleId && selected != null && session.isValid) {
             val spec = MongleSharedRenderer.getInstance(LocalContext.current).spec
@@ -751,6 +752,7 @@ private fun ConnectedHome(
                   commodoreId = commodoreId,
                   session = session,
                   commodoreName = selected.name,
+                  ownerRequest = request,
                   tone = look.tone ?: spec.preset(look.base).tone,
                   onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
                     open(ObjectiveSelectionKey(commodoreId, objectiveId))

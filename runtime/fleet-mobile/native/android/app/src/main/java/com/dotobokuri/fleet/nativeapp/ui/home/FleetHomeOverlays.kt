@@ -24,31 +24,46 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +91,9 @@ import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.AttentionSplitSummarySection
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
@@ -88,6 +106,10 @@ import com.dotobokuri.fleet.nativeapp.taskforce.taskForceRowTimestamp
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 @Composable
 internal fun HomeGlassDrawerOverlay(
@@ -114,6 +136,7 @@ internal fun HomeGlassDrawerOverlay(
   selectedTaskForceId: String? = null,
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   onSelectTaskForce: ((TaskForceSummary) -> Unit)? = null,
+  onOpenCreate: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
@@ -213,6 +236,41 @@ internal fun HomeGlassDrawerOverlay(
             isSelected = activeTab == HomeTab.MORE,
             onClick = onSelectMore,
           )
+
+          if (onOpenCreate != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+              onClick = onOpenCreate,
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp),
+              shape = RoundedCornerShape(14.dp),
+              color = palette.subtleSurface,
+              border = BorderStroke(1.dp, palette.hairline),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Add,
+                  contentDescription = null,
+                  tint = palette.primaryText,
+                  modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                  text = if (Locale.getDefault().language.equals("ko", ignoreCase = true)) "새로 만들기" else "New",
+                  style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                  color = palette.primaryText,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
         }
 
         LazyColumn(
@@ -1144,6 +1202,462 @@ private fun SplitMixedRecentSection(
           }
         }
       }
+    }
+  }
+}
+
+internal enum class HomeCreateKind {
+  COMMODORE,
+  TASK_FORCE,
+}
+
+internal class HomeCreationException(message: String) : Exception(message)
+
+internal object HomeCreationApi {
+  const val MAX_TASKFORCE_NAME_LENGTH = 40
+  const val MAX_TASKFORCE_TOPIC_LENGTH = 4000
+  const val MIN_TASKFORCE_MEMBERS = 2
+  const val MAX_TASKFORCE_MEMBERS = 32
+
+  private fun isKorean(): Boolean = Locale.getDefault().language.equals("ko", ignoreCase = true)
+
+  private fun parseErrorCode(body: ByteArray, status: Int): String =
+    runCatching { JSONObject(body.decodeToString()).optString("error").trim() }
+      .getOrNull()
+      ?.takeIf { it.isNotEmpty() }
+      ?: "http_$status"
+
+  private fun serverErrorMessage(code: String): String {
+    val ko = isKorean()
+    return when (code) {
+      "commodore_unavailable" ->
+        if (ko) "지금은 사령관을 만들 수 없습니다." else "Cannot create a Commodore right now."
+      "invalid_request" ->
+        if (ko) "입력 내용을 다시 확인해 주세요." else "Please check your input."
+      else ->
+        if (ko) "생성에 실패했습니다 ($code)." else "Creation failed ($code)."
+    }
+  }
+
+  suspend fun createCommodore(session: ConsoleSessionHandle, alias: String): String {
+    val ko = isKorean()
+    val trimmed = alias.trim()
+    if (trimmed.isEmpty()) {
+      throw HomeCreationException(if (ko) "사령관 이름을 입력해 주세요." else "Enter a Commodore name.")
+    }
+    val payload = JSONObject().put("alias", trimmed).toString().encodeToByteArray()
+    val response = session.post(ConsoleRoute.COMMODORE_CREATE, payload)
+    if (response.status != 200) {
+      throw HomeCreationException(serverErrorMessage(parseErrorCode(response.body, response.status)))
+    }
+    val createdId = runCatching {
+      JSONObject(response.body.decodeToString()).optString("commodoreId").trim()
+    }.getOrNull().orEmpty()
+    if (createdId.isEmpty()) {
+      throw HomeCreationException(if (ko) "서버 응답을 해석할 수 없습니다." else "Could not read the server response.")
+    }
+    return createdId
+  }
+
+  suspend fun createTaskForce(
+    session: ConsoleSessionHandle,
+    name: String,
+    topic: String,
+    memberIds: List<String>,
+  ): String {
+    val ko = isKorean()
+    val trimmedName = name.trim()
+    val trimmedTopic = topic.trim()
+    val uniqueMembers = memberIds.distinct()
+    if (trimmedName.isEmpty() || trimmedName.length > MAX_TASKFORCE_NAME_LENGTH) {
+      throw HomeCreationException(
+        if (ko) "태스크포스 이름은 1~40자로 입력해 주세요." else "TaskForce name must be 1–40 characters.",
+      )
+    }
+    if (trimmedTopic.isEmpty() || trimmedTopic.length > MAX_TASKFORCE_TOPIC_LENGTH) {
+      throw HomeCreationException(
+        if (ko) "태스크포스 주제를 입력해 주세요." else "Enter a TaskForce topic.",
+      )
+    }
+    if (uniqueMembers.size < MIN_TASKFORCE_MEMBERS || uniqueMembers.size > MAX_TASKFORCE_MEMBERS) {
+      throw HomeCreationException(
+        if (ko) "참여 사령관을 2명 이상 선택해 주세요." else "Select at least 2 Commodores.",
+      )
+    }
+    val membersArray = JSONArray().apply { uniqueMembers.forEach { put(it) } }
+    val payload = JSONObject()
+      .put("name", trimmedName)
+      .put("topic", trimmedTopic)
+      .put("members", membersArray)
+      .toString()
+      .encodeToByteArray()
+    val response = session.post(ConsoleRoute.TASK_FORCE_CREATE, payload)
+    if (response.status != 200) {
+      throw HomeCreationException(serverErrorMessage(parseErrorCode(response.body, response.status)))
+    }
+    val createdId = runCatching {
+      JSONObject(response.body.decodeToString())
+        .optJSONObject("taskforce")
+        ?.optString("id")
+        ?.trim()
+    }.getOrNull().orEmpty()
+    if (createdId.isEmpty()) {
+      throw HomeCreationException(if (ko) "서버 응답을 해석할 수 없습니다." else "Could not read the server response.")
+    }
+    return createdId
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun HomeCreateSheet(
+  session: ConsoleSessionHandle,
+  commodores: List<CommodoreItem>,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  onCreatedCommodore: (String) -> Unit,
+  onCreatedTaskForce: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val palette = rememberHomePalette()
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val coroutineScope = rememberCoroutineScope()
+  val isKorean = remember { Locale.getDefault().language.equals("ko", ignoreCase = true) }
+
+  var selectedKind by remember { mutableStateOf(HomeCreateKind.COMMODORE) }
+  var commodoreAlias by remember { mutableStateOf("") }
+  var taskForceName by remember { mutableStateOf("") }
+  var taskForceTopic by remember { mutableStateOf("") }
+  var selectedMemberIds by remember { mutableStateOf<List<String>>(emptyList()) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  var errorMessage by remember { mutableStateOf<String?>(null) }
+
+  val canSubmit = !isSubmitting && session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+    when (selectedKind) {
+      HomeCreateKind.COMMODORE -> commodoreAlias.trim().isNotEmpty()
+      HomeCreateKind.TASK_FORCE -> {
+        val name = taskForceName.trim()
+        val topic = taskForceTopic.trim()
+        name.isNotEmpty() &&
+          name.length <= HomeCreationApi.MAX_TASKFORCE_NAME_LENGTH &&
+          topic.isNotEmpty() &&
+          topic.length <= HomeCreationApi.MAX_TASKFORCE_TOPIC_LENGTH &&
+          selectedMemberIds.size in HomeCreationApi.MIN_TASKFORCE_MEMBERS..HomeCreationApi.MAX_TASKFORCE_MEMBERS
+      }
+    }
+
+  val submitAction: () -> Unit = {
+    if (canSubmit) {
+      errorMessage = null
+      isSubmitting = true
+      val kind = selectedKind
+      val alias = commodoreAlias
+      val name = taskForceName
+      val topic = taskForceTopic
+      val members = selectedMemberIds
+      coroutineScope.launch {
+        try {
+          when (kind) {
+            HomeCreateKind.COMMODORE -> {
+              val createdId = HomeCreationApi.createCommodore(session, alias)
+              onCreatedCommodore(createdId)
+            }
+            HomeCreateKind.TASK_FORCE -> {
+              val createdId = HomeCreationApi.createTaskForce(session, name, topic, members)
+              onCreatedTaskForce(createdId)
+            }
+          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          errorMessage = e.message ?: if (isKorean) "생성에 실패했습니다." else "Creation failed."
+        } finally {
+          isSubmitting = false
+        }
+      }
+    }
+  }
+
+  ModalBottomSheet(
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
+    sheetState = sheetState,
+    containerColor = palette.canvas,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .imePadding()
+        .navigationBarsPadding()
+        .padding(horizontal = 20.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = if (isKorean) "새로 만들기" else "New",
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          color = palette.primaryText,
+          modifier = Modifier.weight(1f),
+        )
+        TextButton(
+          onClick = { if (!isSubmitting) onDismiss() },
+          enabled = !isSubmitting,
+        ) {
+          Text(if (isKorean) "취소" else "Cancel")
+        }
+      }
+
+      // Segmented mode toggle (Commodore / TaskForce)
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .background(palette.subtleSurface)
+          .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        listOf(
+          HomeCreateKind.COMMODORE to (if (isKorean) "사령관" else "Commodore"),
+          HomeCreateKind.TASK_FORCE to (if (isKorean) "태스크포스" else "TaskForce"),
+        ).forEach { (kind, label) ->
+          val active = selectedKind == kind
+          Surface(
+            onClick = {
+              if (!isSubmitting) {
+                selectedKind = kind
+                errorMessage = null
+              }
+            },
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 40.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = if (active) palette.floatingSurface else androidx.compose.ui.graphics.Color.Transparent,
+            border = if (active) BorderStroke(1.dp, palette.hairline) else null,
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+              Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                  fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (active) palette.primaryText else palette.secondaryText,
+              )
+            }
+          }
+        }
+      }
+
+      if (!errorMessage.isNullOrBlank()) {
+        Surface(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(12.dp),
+          color = palette.subtleSurface,
+          border = BorderStroke(1.dp, palette.hairline),
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.ErrorOutline,
+              contentDescription = null,
+              tint = palette.statusError,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = errorMessage.orEmpty(),
+              style = MaterialTheme.typography.bodySmall,
+              color = palette.primaryText,
+            )
+          }
+        }
+      }
+
+      when (selectedKind) {
+        HomeCreateKind.COMMODORE -> {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = commodoreAlias,
+              onValueChange = {
+                commodoreAlias = it
+                errorMessage = null
+              },
+              label = { Text(if (isKorean) "사령관 이름" else "Commodore name") },
+              placeholder = { Text(if (isKorean) "예: 프론트엔드 담당" else "e.g. Frontend Lead") },
+              singleLine = true,
+              enabled = !isSubmitting,
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+              keyboardActions = KeyboardActions(onDone = { submitAction() }),
+              modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+              text = if (isKorean) {
+                "새 사령관을 만들고 바로 대화를 시작합니다."
+              } else {
+                "Creates a new Commodore and opens its conversation."
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = palette.mutedText,
+            )
+          }
+        }
+
+        HomeCreateKind.TASK_FORCE -> {
+          Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+              value = taskForceName,
+              onValueChange = {
+                if (it.length <= HomeCreationApi.MAX_TASKFORCE_NAME_LENGTH) {
+                  taskForceName = it
+                  errorMessage = null
+                }
+              },
+              label = { Text(if (isKorean) "태스크포스 이름" else "TaskForce name") },
+              supportingText = {
+                Text("${taskForceName.trim().length}/${HomeCreationApi.MAX_TASKFORCE_NAME_LENGTH}")
+              },
+              singleLine = true,
+              enabled = !isSubmitting,
+              modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+              value = taskForceTopic,
+              onValueChange = {
+                if (it.length <= HomeCreationApi.MAX_TASKFORCE_TOPIC_LENGTH) {
+                  taskForceTopic = it
+                  errorMessage = null
+                }
+              },
+              label = { Text(if (isKorean) "주제" else "Topic") },
+              placeholder = {
+                Text(if (isKorean) "함께 논의할 주제를 입력하세요" else "What should this TaskForce discuss?")
+              },
+              minLines = 3,
+              maxLines = 5,
+              enabled = !isSubmitting,
+              modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = if (isKorean) "참여 사령관" else "Participating Commodores",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.secondaryText,
+                modifier = Modifier.weight(1f),
+              )
+              Text(
+                text = if (isKorean) {
+                  "${selectedMemberIds.size}명 선택 (최소 2명)"
+                } else {
+                  "${selectedMemberIds.size} selected (min 2)"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.mutedText,
+              )
+            }
+
+            if (commodores.size < HomeCreationApi.MIN_TASKFORCE_MEMBERS) {
+              Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = palette.subtleSurface,
+              ) {
+                Text(
+                  text = if (isKorean) {
+                    "태스크포스를 만들려면 사령관이 2명 이상 필요합니다."
+                  } else {
+                    "At least 2 Commodores are required to create a TaskForce."
+                  },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = palette.mutedText,
+                  modifier = Modifier.padding(12.dp),
+                )
+              }
+            } else {
+              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                commodores.forEach { commodore ->
+                  val isSelected = commodore.id in selectedMemberIds
+                  Surface(
+                    onClick = {
+                      if (!isSubmitting) {
+                        selectedMemberIds = if (isSelected) {
+                          selectedMemberIds.filterNot { it == commodore.id }
+                        } else if (selectedMemberIds.size < HomeCreationApi.MAX_TASKFORCE_MEMBERS) {
+                          selectedMemberIds + commodore.id
+                        } else {
+                          selectedMemberIds
+                        }
+                        errorMessage = null
+                      }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) palette.selectedRowBg else palette.subtleSurface,
+                    border = BorderStroke(1.dp, if (isSelected) palette.hairlineStrong else palette.hairline),
+                  ) {
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                        commodoreAvatar(commodore)
+                      }
+                      Spacer(modifier = Modifier.width(12.dp))
+                      Text(
+                        text = commodore.name,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                          fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = palette.primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                      )
+                      Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Outlined.Circle,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else palette.mutedText,
+                        modifier = Modifier.size(20.dp),
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      Button(
+        onClick = submitAction,
+        enabled = canSubmit,
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp),
+        shape = RoundedCornerShape(14.dp),
+      ) {
+        if (isSubmitting) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(18.dp),
+            strokeWidth = 2.dp,
+            color = MaterialTheme.colorScheme.onPrimary,
+          )
+        } else {
+          Text(if (isKorean) "만들기" else "Create")
+        }
+      }
+
+      Spacer(modifier = Modifier.height(8.dp))
     }
   }
 }

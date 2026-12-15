@@ -181,6 +181,11 @@ class SettingsCoordinator(
   private var currentOwnerIdentity: OwnerIdentity = computeOwnerIdentity(initialOwnerContext.resolveOwner())
   private var currentActiveIdentity: ActiveSessionIdentity = computeActiveIdentity(initialOwnerContext.activeSession)
 
+  val extrasController: SettingsConsoleExtrasController? =
+    (displaySettingsPort as? SettingsConsoleExtrasPort)?.let { SettingsConsoleExtrasController(scope, it) }
+  private val builtInConsoleSections: List<SettingsSectionDestination> =
+    extrasController?.let { buildBuiltInConsoleSections(it) } ?: emptyList()
+
   private var loadJob: Job? = null
   private var loadSeq: Long = 0L
   private val saveJobs: MutableMap<DisplaySettingsField, Job> = mutableMapOf()
@@ -275,6 +280,8 @@ class SettingsCoordinator(
     val nextEpoch = if (ownerChanged) current.ownerEpoch + 1L else current.ownerEpoch
     val nextVisitEpoch = if (activeChanged) current.visitEpoch + 1L else current.visitEpoch
 
+    extrasController?.syncSession(newContext.activeSession)
+
     val activeSession = newContext.activeSession
     val phoneSectionStillValid = !activeChanged && (current.phoneActiveSectionId?.let { id ->
       current.registry.findPhoneSection(id, activeSession) != null
@@ -322,32 +329,39 @@ class SettingsCoordinator(
   }
 
   fun syncRegistry(newRegistry: SettingsRegistry) {
+    val effectiveRegistry = if (builtInConsoleSections.isNotEmpty() && newRegistry.rootEnabled) {
+      val existingIds = newRegistry.sections.mapTo(mutableSetOf()) { it.id }
+      val extras = builtInConsoleSections.filter { it.id !in existingIds }
+      if (extras.isEmpty()) newRegistry else newRegistry.copy(sections = newRegistry.sections + extras)
+    } else {
+      newRegistry
+    }
     val current = _state.value
-    val versionChanged = newRegistry.registrationVersion != current.registry.registrationVersion
+    val versionChanged = effectiveRegistry.registrationVersion != current.registry.registrationVersion
     if (versionChanged) {
       pendingDrawerOpen = null
     }
 
     val activeSession = ownerContext.activeSession
     val phoneSectionValid = current.phoneActiveSectionId?.let { id ->
-      newRegistry.findPhoneSection(id, activeSession) != null
+      effectiveRegistry.findPhoneSection(id, activeSession) != null
     } ?: true
     val splitSectionValid = current.splitActiveSectionId?.let { id ->
-      newRegistry.findSplitSection(id, activeSession) != null
+      effectiveRegistry.findSplitSection(id, activeSession) != null
     } ?: true
 
     if (!phoneSectionValid) {
       phoneDetailSavedScrolls.clear()
     }
 
-    val shouldClosePhone = current.isPhoneOpen && !newRegistry.rootEnabled
+    val shouldClosePhone = current.isPhoneOpen && !effectiveRegistry.rootEnabled
     if (shouldClosePhone) {
       returnOrigin = null
       phoneDetailSavedScrolls.clear()
     }
 
     _state.value = current.copy(
-      registry = newRegistry,
+      registry = effectiveRegistry,
       visitEpoch = if (versionChanged) current.visitEpoch + 1L else current.visitEpoch,
       isPhoneOpen = if (shouldClosePhone) false else current.isPhoneOpen,
       phoneActiveSectionId = if (!shouldClosePhone && phoneSectionValid) current.phoneActiveSectionId else null,

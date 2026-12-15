@@ -51,7 +51,121 @@ data class SettingsStrings(
   val loadFailed: String,
   val saveLanguageFailed: String,
   val saveLightMotionFailed: String,
+  val usageTitle: String,
+  val usageSubtitle: String,
+  val usageLoading: String,
+  val usageRefresh: String,
+  val usageRefreshing: String,
+  val usageLoadFailed: String,
+  val usageSessionWindow: String,
+  val usageWeeklyWindow: String,
+  val usageDailyWindow: String,
+  val usageMonthlyWindow: String,
+  val usageCycleWindow: String,
+  val usageAntigravityRefresh: String,
+  val usageAntigravityUnqueried: String,
+  val usageSignedOut: String,
+  val usageExpired: String,
+  val usageNoSubscription: String,
+  val usageStale: String,
+  val usageUnavailable: String,
+  val usageUsingBadge: String,
+  val usageUnlimitedCredits: String,
+  val usageOverageReached: String,
+  val modelsTitle: String,
+  val modelsSubtitle: String,
+  val modelsLoading: String,
+  val modelsEmpty: String,
+  val modelsLoadFailed: String,
+  val connectivityTitle: String,
+  val consoleStatusLoading: String,
+  val consoleStatusLoadFailed: String,
+  val consoleNameLabel: String,
+  val consoleChannelLabel: String,
+  val consoleWorkspacesLabel: String,
+  val consolePortModeLabel: String,
+  val consoleEffectivePortLabel: String,
+  val consolePortDynamic: String,
+  val consolePortStatic: String,
+  val consolePortFallbackNote: String,
+  val whatsNewTitle: String,
+  val whatsNewLoading: String,
+  val whatsNewEmpty: String,
+  val whatsNewLoadFailed: String,
+  val helpTitle: String,
+  val helpTopics: List<String>,
+  val helpNote: String,
+  val versionTitle: String,
+  val appVersionLabel: String,
+  val consoleVersionLabel: String,
+  val mobileAppVersionLabel: String,
+  val checkNow: String,
+  val checkingUpdate: String,
+  val upToDate: String,
+  val updateCheckFailed: String,
 ) {
+  fun usageUsedPercent(percent: Int): String =
+    if (language == ResolvedLanguage.KO) "$percent% 사용" else "$percent% used"
+
+  fun usageResetIn(countdown: String): String =
+    if (language == ResolvedLanguage.KO) "$countdown 후 초기화" else "Resets in $countdown"
+
+  fun usageSpendLine(spent: String, budget: String?): String =
+    if (!budget.isNullOrBlank()) {
+      if (language == ResolvedLanguage.KO) "누적 지출 \$$spent / 예산 \$$budget" else "Spent \$$spent / \$$budget budget"
+    } else {
+      if (language == ResolvedLanguage.KO) "누적 지출 \$$spent" else "Spent \$$spent"
+    }
+
+  fun usageCreditBalance(balance: String): String =
+    if (language == ResolvedLanguage.KO) "크레딧 잔액 $balance" else "Credit balance $balance"
+
+  fun usageCountdownText(remainingMs: Long): String {
+    val totalMinutes = maxOf(0L, remainingMs / 60_000L)
+    val days = totalMinutes / 1440L
+    val hours = (totalMinutes % 1440L) / 60L
+    val minutes = totalMinutes % 60L
+    return if (language == ResolvedLanguage.KO) {
+      when {
+        days > 0L -> "${days}일 ${hours}시간"
+        hours > 0L -> "${hours}시간 ${minutes}분"
+        else -> "${minutes}분"
+      }
+    } else {
+      when {
+        days > 0L -> "${days}d ${hours}h"
+        hours > 0L -> "${hours}h ${minutes}m"
+        else -> "${minutes}m"
+      }
+    }
+  }
+
+  fun providerDisplayName(id: String): String = when (id.lowercase()) {
+    "claude" -> "Claude"
+    "codex" -> "Codex"
+    "antigravity" -> "Antigravity"
+    "gemini" -> "Gemini API"
+    "anthropic" -> "Anthropic API"
+    else -> id
+  }
+
+  fun modelsCountLabel(count: Int): String =
+    if (language == ResolvedLanguage.KO) "${count}개" else "$count"
+
+  fun releaseNoteHeading(raw: String): String {
+    if (language != ResolvedLanguage.KO) return raw
+    return when (raw) {
+      "Added" -> "추가됨"
+      "Changed" -> "변경됨"
+      "Fixed" -> "수정됨"
+      "Removed" -> "제거됨"
+      "Breaking Changes" -> "주요 변경"
+      else -> raw
+    }
+  }
+
+  fun updateAvailableLabel(latest: String): String =
+    if (language == ResolvedLanguage.KO) "v$latest 업데이트 가능" else "v$latest available"
   fun colorModeLabel(mode: DeviceColorMode): String = when (mode) {
     DeviceColorMode.SYSTEM -> colorSystem
     DeviceColorMode.LIGHT -> colorLight
@@ -148,6 +262,63 @@ data class SettingsStrings(
       loadFailed = "표시 설정을 불러오지 못했어요.",
       saveLanguageFailed = "언어 설정을 저장하지 못했어요.",
       saveLightMotionFailed = "가벼운 모션 설정을 저장하지 못했어요.",
+      usageTitle = "사용량",
+      usageSubtitle = "구독 한도 요약",
+      usageLoading = "사용량을 불러오는 중…",
+      usageRefresh = "새로고침",
+      usageRefreshing = "새로고침 중…",
+      usageLoadFailed = "사용량을 불러오지 못했어요.",
+      usageSessionWindow = "5시간 한도",
+      usageWeeklyWindow = "주간 한도",
+      usageDailyWindow = "일간 한도",
+      usageMonthlyWindow = "월간 한도",
+      usageCycleWindow = "주기 한도",
+      usageAntigravityRefresh = "Antigravity 새로고침",
+      usageAntigravityUnqueried = "아직 조회하지 않았어요.",
+      usageSignedOut = "로그인되어 있지 않아요.",
+      usageExpired = "로그인이 만료되었어요.",
+      usageNoSubscription = "구독 정보가 없어요.",
+      usageStale = "이전 조회 결과예요.",
+      usageUnavailable = "사용량을 확인할 수 없어요.",
+      usageUsingBadge = "사용 중",
+      usageUnlimitedCredits = "크레딧 무제한",
+      usageOverageReached = "초과 한도 도달",
+      modelsTitle = "모델",
+      modelsSubtitle = "사용 가능한 모델 로스터",
+      modelsLoading = "모델 목록을 불러오는 중…",
+      modelsEmpty = "연결된 공급자 모델이 없어요.",
+      modelsLoadFailed = "모델 목록을 불러오지 못했어요.",
+      connectivityTitle = "연결",
+      consoleStatusLoading = "콘솔 상태를 불러오는 중…",
+      consoleStatusLoadFailed = "콘솔 상태를 불러오지 못했어요.",
+      consoleNameLabel = "콘솔 이름",
+      consoleChannelLabel = "채널",
+      consoleWorkspacesLabel = "작업 공간",
+      consolePortModeLabel = "포트 모드",
+      consoleEffectivePortLabel = "활성 포트",
+      consolePortDynamic = "자동(동적)",
+      consolePortStatic = "고정",
+      consolePortFallbackNote = "요청한 포트가 사용 중이어서 대체 포트로 열렸어요.",
+      whatsNewTitle = "새로운 기능",
+      whatsNewLoading = "릴리스 노트를 불러오는 중…",
+      whatsNewEmpty = "표시할 릴리스 노트가 없어요.",
+      whatsNewLoadFailed = "릴리스 노트를 불러오지 못했어요.",
+      helpTitle = "도움말",
+      helpTopics = listOf(
+        "홈에서 사령관 대화와 진행 중인 목표를 바로 확인할 수 있어요.",
+        "사령관에게 요청을 보내면 작업 계획을 세우고 실행을 이어가요.",
+        "승인이나 질문이 필요한 작업은 알림 배너에서 바로 응답할 수 있어요.",
+        "새 콘솔을 연결하려면 콘솔 관리에서 페어링 링크를 입력해 주세요.",
+      ),
+      helpNote = "더 자세한 설정은 데스크톱 Console에서 함께 관리할 수 있어요.",
+      versionTitle = "버전",
+      appVersionLabel = "앱",
+      consoleVersionLabel = "Console 버전",
+      mobileAppVersionLabel = "모바일 앱 버전",
+      checkNow = "지금 확인",
+      checkingUpdate = "확인 중…",
+      upToDate = "최신 버전이에요.",
+      updateCheckFailed = "업데이트를 확인하지 못했어요.",
     )
 
     val ENGLISH = SettingsStrings(
@@ -197,6 +368,63 @@ data class SettingsStrings(
       loadFailed = "Could not load display settings.",
       saveLanguageFailed = "Could not save language setting.",
       saveLightMotionFailed = "Could not save light motion setting.",
+      usageTitle = "Usage",
+      usageSubtitle = "Subscription usage summary",
+      usageLoading = "Loading usage…",
+      usageRefresh = "Refresh",
+      usageRefreshing = "Refreshing…",
+      usageLoadFailed = "Couldn't load usage.",
+      usageSessionWindow = "5-hour limit",
+      usageWeeklyWindow = "Weekly limit",
+      usageDailyWindow = "Daily limit",
+      usageMonthlyWindow = "Monthly limit",
+      usageCycleWindow = "Cycle limit",
+      usageAntigravityRefresh = "Refresh Antigravity",
+      usageAntigravityUnqueried = "Not queried yet.",
+      usageSignedOut = "Not signed in.",
+      usageExpired = "Sign-in expired.",
+      usageNoSubscription = "No active subscription.",
+      usageStale = "Showing cached data.",
+      usageUnavailable = "Usage unavailable.",
+      usageUsingBadge = "Active",
+      usageUnlimitedCredits = "Unlimited credits",
+      usageOverageReached = "Overage limit reached",
+      modelsTitle = "Models",
+      modelsSubtitle = "Available model roster",
+      modelsLoading = "Loading models…",
+      modelsEmpty = "No provider models are available.",
+      modelsLoadFailed = "Couldn't load models.",
+      connectivityTitle = "Connectivity",
+      consoleStatusLoading = "Loading Console status…",
+      consoleStatusLoadFailed = "Couldn't load Console status.",
+      consoleNameLabel = "Console name",
+      consoleChannelLabel = "Channel",
+      consoleWorkspacesLabel = "Workspaces",
+      consolePortModeLabel = "Port mode",
+      consoleEffectivePortLabel = "Effective port",
+      consolePortDynamic = "Dynamic",
+      consolePortStatic = "Static",
+      consolePortFallbackNote = "Requested port was busy, so a fallback port is in use.",
+      whatsNewTitle = "What's new",
+      whatsNewLoading = "Loading release notes…",
+      whatsNewEmpty = "No release notes available.",
+      whatsNewLoadFailed = "Couldn't load release notes.",
+      helpTitle = "Help",
+      helpTopics = listOf(
+        "Check your Commodore chats and active Objectives right from Home.",
+        "Send a request to a Commodore to plan and run work.",
+        "Respond to approvals and questions directly from the attention banner.",
+        "Open Console manager and paste a pairing link to connect another Console.",
+      ),
+      helpNote = "Additional Console preferences can also be managed from desktop Console.",
+      versionTitle = "Version",
+      appVersionLabel = "App",
+      consoleVersionLabel = "Console version",
+      mobileAppVersionLabel = "Mobile app version",
+      checkNow = "Check now",
+      checkingUpdate = "Checking…",
+      upToDate = "You're up to date.",
+      updateCheckFailed = "Couldn't check for updates.",
     )
   }
 }

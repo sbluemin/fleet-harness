@@ -62,6 +62,29 @@ struct ConversationStrings: Sendable {
     ko ? "대화 기록을 불러오지 못했어요." : "Couldn't load the conversation log."
   }
   var turnStopped: String { ko ? "턴이 중지됐어요" : "Turn stopped" }
+  var stopTurnLabel: String { ko ? "중지" : "Stop" }
+  var stoppingTurnLabel: String { ko ? "중지 중…" : "Stopping…" }
+  var retryNowLabel: String { ko ? "지금 재시도" : "Retry now" }
+  var retryNewSessionLabel: String { ko ? "새 세션으로 재시도" : "Retry in new session" }
+  var skipFailedLabel: String { ko ? "실패 메시지 건너뛰기" : "Skip failed" }
+  var errorLabel: String { ko ? "오류" : "Error" }
+  var clearHistoryLabel: String { ko ? "기록 지우기" : "Clear history" }
+  var clearHistoryConfirmTitle: String { ko ? "대화 기록을 지울까요?" : "Clear conversation history?" }
+  var clearHistoryConfirmMessage: String {
+    ko ? "현재 턴을 중단하고 세션 문맥과 대화 기록을 삭제해요. 사령관 설정과 보드, 루틴은 그대로 유지돼요."
+       : "This stops the current turn and deletes the session context and transcript. Commodore settings, board, and routines are kept."
+  }
+  var clearHistoryConfirmAction: String { ko ? "기록 지우기" : "Clear" }
+  var clearingHistoryLabel: String { ko ? "지우는 중…" : "Clearing…" }
+  var quoteActionLabel: String { ko ? "인용하기" : "Quote" }
+  var copyActionLabel: String { ko ? "복사" : "Copy" }
+  var copyCodeLabel: String { ko ? "코드 복사" : "Copy code" }
+  var copiedCodeLabel: String { ko ? "복사됨" : "Copied" }
+  var removeQuoteLabel: String { ko ? "인용 제거" : "Remove quote" }
+  var quotePlaceholder: String { ko ? "인용에 덧붙일 말을 입력하세요" : "Add a note about the quote" }
+  var actionFailedFallback: String { ko ? "요청을 처리하지 못했어요." : "Couldn't complete the request." }
+
+  func retryingAt(time: String) -> String { ko ? "\(time)에 재시도" : "Retrying at \(time)" }
 
   func workingLabel(name: String) -> String { ko ? "\(name) 작업하는 중" : "\(name) is working" }
   func messageUnrelayed(names: String) -> String {

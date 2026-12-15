@@ -29,6 +29,8 @@ final class ConversationOutbox {
   struct Submission {
     let id: UUID
     let original: String
+    let composedText: String
+    var attachmentIds: [String]
     let revision: UUID
     let scope: ConversationScopeKey
     let store: ConversationMemoryStore
@@ -45,17 +47,40 @@ final class ConversationOutbox {
     return item
   }
 
-  func begin(_ scope: ConversationScopeKey, store: ConversationMemoryStore, revision: UUID?, text: String) -> UUID? {
+  func begin(
+    _ scope: ConversationScopeKey,
+    store: ConversationMemoryStore,
+    revision: UUID?,
+    text: String,
+    composedText: String? = nil,
+    attachmentIds: [String] = []
+  ) -> UUID? {
     guard let revision, store.revision(for: scope) == revision else { return nil }
     let owner = scope.commodoreId
     if let item = slots[owner] {
       guard item.error != nil, item.scope == scope, item.revision == revision else { return nil }
       slots[owner]?.error = nil
+      if slots[owner]?.attachmentIds.isEmpty == true && !attachmentIds.isEmpty {
+        slots[owner]?.attachmentIds = attachmentIds
+      }
     } else {
-      slots[owner] = Submission(id: UUID(), original: text, revision: revision, scope: scope, store: store)
+      slots[owner] = Submission(
+        id: UUID(),
+        original: text,
+        composedText: composedText ?? text,
+        attachmentIds: attachmentIds,
+        revision: revision,
+        scope: scope,
+        store: store
+      )
     }
     changes.send((owner, nil))
     return slots[owner]?.id
+  }
+
+  func setAttachmentIds(_ ids: [String], for id: UUID, owner: String) {
+    guard let item = slots[owner], item.id == id, item.attachmentIds.isEmpty, !ids.isEmpty else { return }
+    slots[owner]?.attachmentIds = ids
   }
 
   func fail(_ id: UUID, owner: String, rejection: String?, unconfirmed: String) {

@@ -433,7 +433,8 @@ private fun SettingsListContent(
   coordinator: SettingsCoordinator,
   uiState: SettingsUiState,
 ) {
-  val projected = remember(uiState) { coordinator.projectList(uiState) }
+  val extrasState = coordinator.extrasController?.state?.collectAsState()?.value
+  val projected = remember(uiState, extrasState) { coordinator.projectList(uiState) }
   val strings = projected.strings
   val listState = rememberLazyListState(
     initialFirstVisibleItemIndex = uiState.listViewState.firstVisibleItemIndex,

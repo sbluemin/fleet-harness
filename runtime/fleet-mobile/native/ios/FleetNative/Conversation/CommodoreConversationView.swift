@@ -234,6 +234,7 @@ struct CommodoreConversationView: View {
   var onOpenObjective: (@MainActor (_ objectiveId: String) -> Void)? = nil
   var attentionStore: AttentionStore? = nil
   var focusedAskId: String? = nil
+  var ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil)
 
   var body: some View {
     if session.isValid && session.activeConsoleId == consoleId {
@@ -246,7 +247,8 @@ struct CommodoreConversationView: View {
         isActive: isActive,
         onOpenObjective: onOpenObjective,
         attentionStore: attentionStore,
-        focusedAskId: focusedAskId
+        focusedAskId: focusedAskId,
+        ownerRequest: ownerRequest
       )
       .id([consoleId, session.accountKey, commodoreId, session.sessionKey])
     }
@@ -263,10 +265,12 @@ private struct ConversationBody: View {
   let onOpenObjective: (@MainActor (_ objectiveId: String) -> Void)?
   let attentionStore: AttentionStore?
   let explicitFocusedAskId: String?
+  let ownerRequest: Binding<OwnerConversationRequest?>
   @Environment(\.locale) private var locale
   @Environment(\.attentionFocusedAskId) private var envFocusedAskId
 
   @StateObject private var viewModel: CommodoreConversationViewModel
+  @StateObject private var attachmentStore: AttachmentComposerStore
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.conversationActivation) private var activation
   @Environment(\.colorScheme) private var colorScheme
@@ -293,7 +297,8 @@ private struct ConversationBody: View {
     isActive: Bool,
     onOpenObjective: (@MainActor (_ objectiveId: String) -> Void)?,
     attentionStore: AttentionStore? = nil,
-    focusedAskId: String? = nil
+    focusedAskId: String? = nil,
+    ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil)
   ) {
     self.session = session
     self.consoleId = consoleId
@@ -304,15 +309,38 @@ private struct ConversationBody: View {
     self.onOpenObjective = onOpenObjective
     self.attentionStore = attentionStore
     self.explicitFocusedAskId = focusedAskId
+    self.ownerRequest = ownerRequest
     _attentionItems = State(initialValue: attentionStore?.items ?? [])
     _attentionAccess = State(initialValue: attentionStore?.access)
     let scope = ConversationScopeKey(consoleKey: session.activeConsoleId, accountKey: session.accountKey,
                                     commodoreId: commodoreId)
+    let attachments = AttachmentComposerStore(
+      limits: .default,
+      transport: session,
+      strings: AttachmentStrings()
+    )
+    _attachmentStore = StateObject(wrappedValue: attachments)
     _viewModel = StateObject(wrappedValue: CommodoreConversationViewModel(
       scopeKey: scope, sessionKey: session.sessionKey, commodoreName: commodoreName,
       canSend: session.accessGrade == .full, isActive: false,
       transcript: { try await session.transcript(commodoreId: commodoreId, before: $0, limit: $1) },
       sendMessage: { try await session.sendMessage(commodoreId: commodoreId, text: $0, clientSendId: $1) },
+      sendRichMessage: { text, attachmentIds, clientSendId in
+        try await session.sendMessage(
+          commodoreId: commodoreId,
+          text: text,
+          attachmentIds: attachmentIds,
+          clientSendId: clientSendId
+        )
+      },
+      prepareAttachments: { try await attachments.prepareAttachmentIdsForSend() },
+      onAttachmentsSent: { attachments.clearAfterSend() },
+      onAttachmentsDiscarded: { attachments.discardAll() },
+      stopTurn: { try await session.stopCommodoreTurn(commodoreId: commodoreId) },
+      retryTurn: { try await session.retryCommodore(commodoreId: commodoreId) },
+      retryNewSession: { try await session.retryCommodoreNewSession(commodoreId: commodoreId) },
+      skipFailed: { try await session.skipCommodoreFailed(commodoreId: commodoreId) },
+      clearHistory: { try await session.clearCommodoreTranscript(commodoreId: commodoreId) },
       eventHub: session.conversationEvents,
       access: ConversationAccess(
         valid: { session.isValid && session.accessGrade == .full },
@@ -400,6 +428,7 @@ private struct ConversationBody: View {
   }
 
   private var resolvedLanguage: ConversationLanguage { .resolved(from: locale) }
+  private var attachmentStrings: AttachmentStrings { AttachmentStrings(isKorean: resolvedLanguage == .ko) }
   private var columnMaxWidth: CGFloat { horizontalSizeClass == .regular ? 740 : .infinity }
 
   var body: some View {
@@ -426,8 +455,13 @@ private struct ConversationBody: View {
                     accent: accent,
                     availableWidth: min(columnMaxWidth, viewportGeo.size.width - (horizontalSizeClass == .regular ? 48 : 32)),
                     strings: viewModel.strings,
+                    commodoreId: viewModel.scopeKey.commodoreId,
+                    commodoreName: viewModel.commodoreName,
+                    attachmentTransport: session,
+                    attachmentStrings: attachmentStrings,
                     isRecentlySent: viewModel.recentlySentSeq == row.seq && row.item.isHumanBubble,
-                    onOpenObjective: openObjectiveAction
+                    onOpenObjective: openObjectiveAction,
+                    onQuote: viewModel.canSend ? { quote in viewModel.addQuote(quote) } : nil
                   )
                   .id(row.id)
                   .background(
@@ -518,11 +552,91 @@ private struct ConversationBody: View {
       .background(canvasBackground.ignoresSafeArea())
       .safeAreaInset(edge: .bottom, spacing: 0) {
         VStack(spacing: 0) {
-          if showHistory && viewModel.isTurning {
-            ConversationWorkingCapsule(label: viewModel.strings.workingLabel(name: viewModel.commodoreName))
-              .padding(.top, 6)
-              .padding(.bottom, 2)
-              .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+          if showHistory, let actionError = viewModel.turnActionError {
+            HStack(spacing: 8) {
+              Image(systemName: "exclamationmark.triangle.fill")
+                .fleetFont(.caption1)
+                .foregroundStyle(.orange)
+              Text(actionError)
+                .fleetFont(.caption1)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+              Button {
+                viewModel.dismissTurnActionError()
+              } label: {
+                Image(systemName: "xmark")
+                  .font(.system(size: 11, weight: .semibold))
+                  .foregroundStyle(.secondary)
+                  .frame(minWidth: 28, minHeight: 28)
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel(viewModel.strings.close)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .frame(maxWidth: columnMaxWidth)
+            .accessibilityIdentifier("conversationTurnActionError")
+          }
+
+          if showHistory && viewModel.showRetryBand {
+            ConversationRetryBandView(
+              phase: viewModel.effectiveRunPhase ?? "error",
+              reason: viewModel.effectiveRunReason,
+              nextWakeAt: viewModel.effectiveNextWakeAt,
+              canSkipFailed: viewModel.canSkipFailedMessage,
+              isBusy: viewModel.isRetryingTurn,
+              strings: viewModel.strings,
+              onRetryNow: { viewModel.retryTurnNow() },
+              onRetryNewSession: { viewModel.retryTurnNewSession() },
+              onSkipFailed: { viewModel.skipFailedMessage() }
+            )
+            .frame(maxWidth: columnMaxWidth)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+          }
+
+          if showHistory && (viewModel.isTurning || (viewModel.canSend && viewModel.hasClearableHistory)) {
+            HStack(spacing: 8) {
+              if viewModel.isTurning {
+                ConversationWorkingCapsule(
+                  label: viewModel.strings.workingLabel(name: viewModel.commodoreName),
+                  canStop: viewModel.canSend,
+                  isStopping: viewModel.isStoppingTurn,
+                  strings: viewModel.strings,
+                  onStop: { viewModel.stopTurn() }
+                )
+              }
+              Spacer(minLength: 0)
+              if viewModel.canSend && viewModel.hasClearableHistory {
+                Button {
+                  viewModel.requestClearHistory()
+                } label: {
+                  HStack(spacing: 4) {
+                    if viewModel.isClearingHistory {
+                      ProgressView().controlSize(.mini)
+                    } else {
+                      Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .medium))
+                    }
+                    Text(viewModel.isClearingHistory ? viewModel.strings.clearingHistoryLabel : viewModel.strings.clearHistoryLabel)
+                      .fleetFont(.caption2, weight: .medium)
+                  }
+                  .foregroundStyle(.secondary)
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 5)
+                  .background(.ultraThinMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isClearingHistory)
+                .accessibilityIdentifier("conversationClearHistoryButton")
+              }
+            }
+            .frame(maxWidth: columnMaxWidth)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
           }
 
           ConversationComposerView(
@@ -552,12 +666,29 @@ private struct ConversationBody: View {
               guard showHistory else { return }
               viewModel.discardFailedOriginal(id)
             },
-            onSend: { viewModel.sendCurrentDraft(overrideText: $0) }
+            onSend: { viewModel.sendCurrentDraft(overrideText: $0) },
+            quotes: showHistory ? viewModel.quotes : [],
+            onRemoveQuote: { viewModel.removeQuote(id: $0) },
+            attachmentStore: viewModel.canSend ? attachmentStore : nil,
+            attachmentStrings: attachmentStrings
           )
           .frame(maxWidth: columnMaxWidth)
           .frame(maxWidth: .infinity)
         }
         .background(canvasBackground.opacity(0.94).overlay(alignment: .top) { Divider().opacity(0.4) })
+      }
+      .alert(
+        viewModel.strings.clearHistoryConfirmTitle,
+        isPresented: $viewModel.isConfirmingClearHistory
+      ) {
+        Button(viewModel.strings.cancel, role: .cancel) {
+          viewModel.cancelClearHistory()
+        }
+        Button(viewModel.strings.clearHistoryConfirmAction, role: .destructive) {
+          viewModel.confirmClearHistory()
+        }
+      } message: {
+        Text(viewModel.strings.clearHistoryConfirmMessage)
       }
       // A history load or a send can update both values in the same pass.
       // Only follow the tail implicitly when there is no explicit restore.
@@ -589,6 +720,21 @@ private struct ConversationBody: View {
       viewModel.setActive(false)
     }
     .onChange(of: hostSignature) { _, _ in syncHostState() }
+    .onChange(of: ownerRequest.wrappedValue, initial: true) { _, request in
+      guard let request else { return }
+      if let incoming = request.draft?.trimmingCharacters(in: .whitespacesAndNewlines),
+         !incoming.isEmpty, viewModel.canSend {
+        let existing = viewModel.draftText
+        viewModel.draftText = existing.isEmpty ? incoming : "\(existing)\n\(incoming)"
+      }
+      if let objectiveId = request.objectiveId,
+         ConversationProjector.isValidObjectiveId(objectiveId),
+         session.isValid, session.accessGrade == .full,
+         session.activeConsoleId == consoleId {
+        onOpenObjective?(objectiveId)
+      }
+      ownerRequest.wrappedValue = nil
+    }
   }
 
   private struct ScrollUpdate: Equatable {
@@ -787,8 +933,13 @@ private struct ConversationRowView: View {
   let accent: ConversationAccent
   let availableWidth: CGFloat
   let strings: ConversationStrings
+  let commodoreId: String
+  let commodoreName: String
+  let attachmentTransport: (any AttachmentTransport)?
+  let attachmentStrings: AttachmentStrings
   let isRecentlySent: Bool
   let onOpenObjective: (@MainActor (String) -> Void)?
+  let onQuote: ((ConversationQuote) -> Void)?
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -816,20 +967,61 @@ private struct ConversationRowView: View {
       }
 
       switch row.item {
-      case .humanMessage(_, _, let at, let text, let references, let state, let note, let attachments):
+      case .humanMessage(_, _, let at, let text, let quotes, let references, let state, let note, let messageId, let attachmentsList, let attachments):
         let lead = references.first(where: \.isLeadObjective)
         let leadTitle = lead?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let inlineOpenable = references.filter { !$0.isLeadObjective && $0.openableObjectiveId != nil }
         let hasInteractiveObjectives = onOpenObjective != nil
           && (lead?.openableObjectiveId != nil || !inlineOpenable.isEmpty)
+        let previewTargets: [AttachmentPreviewTarget] = {
+          guard let messageId, !messageId.isEmpty, !attachmentsList.isEmpty else { return [] }
+          return attachmentsList.map {
+            .commodore(commodoreId: commodoreId, messageId: messageId, attachmentId: $0.id)
+          }
+        }()
         HStack(spacing: 0) {
           Spacer(minLength: 0)
           VStack(alignment: .trailing, spacing: 4) {
             VStack(alignment: .leading, spacing: 6) {
-              if attachments > 0 {
+              if !previewTargets.isEmpty {
+                AttachmentMessageStripView(
+                  targets: previewTargets,
+                  transport: attachmentTransport,
+                  strings: attachmentStrings
+                )
+              } else if attachments > 0 {
                 Label(strings.attachmentsCount(attachments), systemImage: "photo")
                   .fleetFont(.caption1, weight: .medium)
                   .foregroundStyle(accent.ink)
+              }
+              if !quotes.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                  ForEach(quotes) { quote in
+                    HStack(alignment: .top, spacing: 6) {
+                      RoundedRectangle(cornerRadius: 1.5)
+                        .fill(accent.ink.opacity(0.45))
+                        .frame(width: 2.5)
+                      VStack(alignment: .leading, spacing: 2) {
+                        Text(quote.sourceLabel)
+                          .fleetFont(.caption2, weight: .semibold)
+                          .foregroundStyle(accent.ink.opacity(0.75))
+                          .lineLimit(1)
+                        Text(quote.excerpt)
+                          .fleetFont(.caption1)
+                          .foregroundStyle(accent.ink.opacity(0.9))
+                          .lineLimit(3)
+                        if let note = quote.note, !note.isEmpty {
+                          Text(note)
+                            .fleetFont(.caption2)
+                            .foregroundStyle(accent.ink.opacity(0.75))
+                        }
+                      }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(accent.ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                  }
+                }
               }
               if !leadTitle.isEmpty {
                 if let open = onOpenObjective, let objId = lead?.openableObjectiveId {
@@ -849,8 +1041,10 @@ private struct ConversationRowView: View {
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 }
               }
-              Text(verbatim: text).font(.system(size: scaledMessageSize)).lineSpacing(scaledMessageSize * 0.25)
-                .foregroundStyle(accent.ink).textSelection(.enabled)
+              if !text.isEmpty {
+                Text(verbatim: text).font(.system(size: scaledMessageSize)).lineSpacing(scaledMessageSize * 0.25)
+                  .foregroundStyle(accent.ink).textSelection(.enabled)
+              }
               if let open = onOpenObjective, !inlineOpenable.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                   ForEach(inlineOpenable) { ref in
@@ -877,6 +1071,22 @@ private struct ConversationRowView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .background(accent.bubble, in: RoundedRectangle(cornerRadius: bubbleRadius))
+            .contextMenu {
+              if let onQuote, !text.isEmpty {
+                Button {
+                  onQuote(ConversationQuote(excerpt: text, sourceLabel: strings.youName))
+                } label: {
+                  Label(strings.quoteActionLabel, systemImage: "quote.bubble")
+                }
+              }
+              if !text.isEmpty {
+                Button {
+                  UIPasteboard.general.string = text
+                } label: {
+                  Label(strings.copyActionLabel, systemImage: "doc.on.doc")
+                }
+              }
+            }
             .opacity(isRecentlySent && !arrived ? 0.0 : 1.0)
             .offset(y: isRecentlySent && !arrived && !reduceMotion ? 26 : 0)
             .scaleEffect(isRecentlySent && !arrived && !reduceMotion ? 0.96 : 1.0, anchor: .bottomTrailing)
@@ -929,8 +1139,12 @@ private struct ConversationRowView: View {
             }
 
             if !text.isEmpty {
-              markdownText(text).font(.system(size: scaledMessageSize)).lineSpacing(scaledMessageSize * 0.25)
-                .foregroundStyle(Color(white: colorScheme == .dark ? 245/255 : 28/255)).textSelection(.enabled)
+              ConversationFormattedBodyView(
+                raw: text,
+                fontSize: scaledMessageSize,
+                foreground: Color(white: colorScheme == .dark ? 245/255 : 28/255),
+                strings: strings
+              )
             }
 
             if isStreaming {
@@ -943,6 +1157,22 @@ private struct ConversationRowView: View {
           .padding(.horizontal, 16)
           .padding(.vertical, 13)
           .background(agentBackground, in: RoundedRectangle(cornerRadius: bubbleRadius))
+          .contextMenu {
+            if !isStreaming, let onQuote, !text.isEmpty {
+              Button {
+                onQuote(ConversationQuote(excerpt: text, sourceLabel: commodoreName))
+              } label: {
+                Label(strings.quoteActionLabel, systemImage: "quote.bubble")
+              }
+            }
+            if !text.isEmpty {
+              Button {
+                UIPasteboard.general.string = text
+              } label: {
+                Label(strings.copyActionLabel, systemImage: "doc.on.doc")
+              }
+            }
+          }
           .frame(maxWidth: 680, alignment: .leading)
           Spacer(minLength: 36)
         }
@@ -992,22 +1222,303 @@ private struct ConversationRowView: View {
     }
   }
 
-  private static let inlineSyntax = CharacterSet(charactersIn: "*_~`[]<&\\\\\n\r")
-
-  private func markdownText(_ raw: String) -> Text {
-    guard raw.rangeOfCharacter(from: Self.inlineSyntax) != nil else { return Text(verbatim: raw) }
-    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    if let attributed = try? AttributedString(markdown: raw, options: options) { return Text(attributed) }
-    return Text(raw)
-  }
-
   private var agentBackground: Color {
     Color(white: colorScheme == .dark ? 37/255 : 236/255)
   }
 }
 
+private enum ConversationMarkdownBlock: Equatable {
+  case paragraph(String)
+  case heading(level: Int, text: String)
+  case quote(String)
+  case code(language: String?, content: String)
+  case listItem(marker: String, text: String)
+}
+
+private struct ConversationFormattedBodyView: View {
+  let raw: String
+  let fontSize: CGFloat
+  let foreground: Color
+  let strings: ConversationStrings
+
+  @Environment(\.colorScheme) private var colorScheme
+  @State private var copiedBlockIndex: Int? = nil
+
+  private static let inlineSyntax = CharacterSet(charactersIn: "*_~`[]<&\\")
+
+  var body: some View {
+    let blocks = Self.parseBlocks(raw)
+    VStack(alignment: .leading, spacing: 8) {
+      ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+        switch block {
+        case .paragraph(let text):
+          inlineText(text)
+            .font(.system(size: fontSize))
+            .lineSpacing(fontSize * 0.25)
+            .foregroundStyle(foreground)
+            .textSelection(.enabled)
+
+        case .heading(let level, let text):
+          let scale: CGFloat = level == 1 ? 1.22 : (level == 2 ? 1.12 : 1.05)
+          inlineText(text)
+            .font(.system(size: fontSize * scale, weight: .semibold))
+            .foregroundStyle(foreground)
+            .textSelection(.enabled)
+
+        case .quote(let text):
+          HStack(alignment: .top, spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5)
+              .fill(Color.accentColor.opacity(0.65))
+              .frame(width: 3)
+            inlineText(text)
+              .font(.system(size: fontSize * 0.95))
+              .lineSpacing(fontSize * 0.22)
+              .foregroundStyle(foreground.opacity(0.86))
+              .textSelection(.enabled)
+          }
+          .padding(.vertical, 2)
+
+        case .listItem(let marker, let text):
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(marker)
+              .font(.system(size: fontSize, weight: .medium))
+              .foregroundStyle(foreground.opacity(0.7))
+            inlineText(text)
+              .font(.system(size: fontSize))
+              .lineSpacing(fontSize * 0.25)
+              .foregroundStyle(foreground)
+              .textSelection(.enabled)
+          }
+
+        case .code(let language, let content):
+          VStack(alignment: .leading, spacing: 4) {
+            HStack {
+              Text(language?.isEmpty == false ? language! : "code")
+                .font(.system(size: max(11, fontSize * 0.72), weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+              Spacer(minLength: 8)
+              Button {
+                UIPasteboard.general.string = content
+                copiedBlockIndex = index
+              } label: {
+                Text(copiedBlockIndex == index ? strings.copiedCodeLabel : strings.copyCodeLabel)
+                  .font(.system(size: max(11, fontSize * 0.72), weight: .medium))
+                  .foregroundStyle(.secondary)
+              }
+              .buttonStyle(.plain)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+              Text(verbatim: content)
+                .font(.system(size: max(12, fontSize * 0.86), design: .monospaced))
+                .foregroundStyle(foreground)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+          }
+          .padding(10)
+          .background(
+            Color(white: colorScheme == .dark ? 22/255 : 224/255),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+          )
+        }
+      }
+    }
+  }
+
+  private func inlineText(_ text: String) -> Text {
+    guard text.rangeOfCharacter(from: Self.inlineSyntax) != nil else { return Text(verbatim: text) }
+    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    if let attributed = try? AttributedString(markdown: text, options: options) {
+      return Text(attributed)
+    }
+    return Text(verbatim: text)
+  }
+
+  private static func parseBlocks(_ raw: String) -> [ConversationMarkdownBlock] {
+    let lines = raw.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    var blocks: [ConversationMarkdownBlock] = []
+    var paragraphLines: [String] = []
+    var quoteLines: [String] = []
+    var inFence = false
+    var fenceLang: String? = nil
+    var codeLines: [String] = []
+
+    func flushParagraph() {
+      guard !paragraphLines.isEmpty else { return }
+      blocks.append(.paragraph(paragraphLines.joined(separator: "\n")))
+      paragraphLines.removeAll()
+    }
+
+    func flushQuote() {
+      guard !quoteLines.isEmpty else { return }
+      blocks.append(.quote(quoteLines.joined(separator: "\n")))
+      quoteLines.removeAll()
+    }
+
+    for line in lines {
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+        if inFence {
+          blocks.append(.code(language: fenceLang, content: codeLines.joined(separator: "\n")))
+          codeLines.removeAll()
+          fenceLang = nil
+          inFence = false
+        } else {
+          flushParagraph()
+          flushQuote()
+          inFence = true
+          let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+          fenceLang = lang.isEmpty ? nil : lang
+        }
+        continue
+      }
+      if inFence {
+        codeLines.append(line)
+        continue
+      }
+      if trimmed.isEmpty {
+        flushParagraph()
+        flushQuote()
+        continue
+      }
+      if trimmed.hasPrefix("> ") || trimmed == ">" {
+        flushParagraph()
+        let content = trimmed == ">" ? "" : String(trimmed.dropFirst(2))
+        quoteLines.append(content)
+        continue
+      }
+      flushQuote()
+      if let heading = parseHeading(trimmed) {
+        flushParagraph()
+        blocks.append(heading)
+        continue
+      }
+      if let listItem = parseListItem(trimmed) {
+        flushParagraph()
+        blocks.append(listItem)
+        continue
+      }
+      paragraphLines.append(line)
+    }
+
+    if inFence {
+      blocks.append(.code(language: fenceLang, content: codeLines.joined(separator: "\n")))
+    }
+    flushQuote()
+    flushParagraph()
+    return blocks.isEmpty ? [.paragraph(raw)] : blocks
+  }
+
+  private static func parseHeading(_ trimmed: String) -> ConversationMarkdownBlock? {
+    var level = 0
+    for ch in trimmed {
+      if ch == "#" { level += 1 } else { break }
+    }
+    guard level >= 1, level <= 3 else { return nil }
+    let rest = trimmed.dropFirst(level)
+    guard rest.first == " " else { return nil }
+    let title = rest.dropFirst().trimmingCharacters(in: .whitespaces)
+    guard !title.isEmpty else { return nil }
+    return .heading(level: level, text: title)
+  }
+
+  private static func parseListItem(_ trimmed: String) -> ConversationMarkdownBlock? {
+    if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+      return .listItem(marker: "•", text: String(trimmed.dropFirst(2)))
+    }
+    if let dot = trimmed.firstIndex(of: "."), dot > trimmed.startIndex {
+      let prefix = trimmed[..<dot]
+      let afterDot = trimmed.index(after: dot)
+      if prefix.count <= 3, prefix.allSatisfy(\.isNumber),
+         afterDot < trimmed.endIndex, trimmed[afterDot] == " " {
+        let content = String(trimmed[trimmed.index(after: afterDot)...])
+        return .listItem(marker: "\(prefix).", text: content)
+      }
+    }
+    return nil
+  }
+}
+
+private struct ConversationRetryBandView: View {
+  let phase: String
+  let reason: String?
+  let nextWakeAt: Double?
+  let canSkipFailed: Bool
+  let isBusy: Bool
+  let strings: ConversationStrings
+  let onRetryNow: () -> Void
+  let onRetryNewSession: () -> Void
+  let onSkipFailed: () -> Void
+
+  @Environment(\.colorScheme) private var colorScheme
+
+  private var statusText: String {
+    var parts: [String] = []
+    if phase == "error" {
+      parts.append(strings.errorLabel)
+    }
+    if let reason, !reason.isEmpty {
+      parts.append(strings.failureSummary(code: reason, detail: nil))
+    }
+    if phase == "retrying", let nextWakeAt {
+      parts.append(strings.retryingAt(time: strings.clockTime(ms: nextWakeAt)))
+    }
+    return parts.isEmpty ? strings.errorLabel : parts.joined(separator: " · ")
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 6) {
+        Image(systemName: phase == "error" ? "exclamationmark.triangle.fill" : "arrow.clockwise.circle")
+          .fleetFont(.caption1)
+          .foregroundStyle(phase == "error" ? .red : .orange)
+        Text(statusText)
+          .fleetFont(.caption1, weight: .medium)
+          .foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          Button(strings.retryNowLabel, action: onRetryNow)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(isBusy)
+            .accessibilityIdentifier("conversationRetryNowButton")
+          Button(strings.retryNewSessionLabel, action: onRetryNewSession)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(isBusy)
+            .accessibilityIdentifier("conversationRetryNewSessionButton")
+          if canSkipFailed {
+            Button(strings.skipFailedLabel, action: onSkipFailed)
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+              .disabled(isBusy)
+              .accessibilityIdentifier("conversationSkipFailedButton")
+          }
+        }
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .background(
+      Color(white: colorScheme == .dark ? 34/255 : 244/255),
+      in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder((phase == "error" ? Color.red : Color.orange).opacity(0.35), lineWidth: 1)
+    )
+    .accessibilityIdentifier("conversationRetryBand")
+  }
+}
+
 private struct ConversationWorkingCapsule: View {
   let label: String
+  let canStop: Bool
+  let isStopping: Bool
+  let strings: ConversationStrings
+  let onStop: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var pulse: Bool = false
 
@@ -1027,12 +1538,32 @@ private struct ConversationWorkingCapsule: View {
       }
       .accessibilityHidden(true)
       Text(label).fleetFont(.caption1, weight: .medium).foregroundStyle(.secondary)
+      if canStop {
+        Button(action: onStop) {
+          HStack(spacing: 4) {
+            if isStopping {
+              ProgressView().controlSize(.mini)
+            } else {
+              Image(systemName: "stop.fill")
+                .font(.system(size: 9, weight: .semibold))
+            }
+            Text(isStopping ? strings.stoppingTurnLabel : strings.stopTurnLabel)
+              .fleetFont(.caption2, weight: .semibold)
+          }
+          .foregroundStyle(.red)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(Color.red.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isStopping)
+        .accessibilityIdentifier("conversationStopTurnButton")
+      }
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 5)
     .background(.ultraThinMaterial, in: Capsule())
     .onAppear { pulse = true }
-    .accessibilityElement(children: .combine)
     .accessibilityIdentifier("conversationWorkingCapsule")
   }
 }

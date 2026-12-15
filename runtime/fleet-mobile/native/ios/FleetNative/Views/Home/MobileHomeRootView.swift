@@ -386,7 +386,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   let settingsHomeBridge: SettingsHomeBridge?
   let settingsCallbackVersion: UInt64
   let avatar: (CommodoreSummary) -> Avatar
-  let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
+  let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void, _ request: Binding<OwnerConversationRequest?>) -> ConversationContent
 
   @State private var store: MobileHomeStateStore
   private let objectiveStore: ObjectiveBrowserStore?
@@ -432,6 +432,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @State private var focusCoordinator = MobileHomeFocusCoordinator()
   @State private var searchDismissing = false
   @State private var isArchiveSearchPresented = false
+  @State private var isCreateSheetPresented = false
+  @State private var pendingCreatedCommodoreId: String? = nil
+  @State private var pendingCreatedTaskForceId: String? = nil
 
   init(
     scopeKey: MobileHomeScopeKey,
@@ -456,7 +459,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     openConsoleManager: @escaping () -> Void,
     onRefresh: @escaping @MainActor () async -> Void,
     @ViewBuilder avatar: @escaping (CommodoreSummary) -> Avatar,
-    @ViewBuilder conversationContent: @escaping (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
+    @ViewBuilder conversationContent: @escaping (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void, _ request: Binding<OwnerConversationRequest?>) -> ConversationContent
   ) {
     self.scopeKey = scopeKey
     self.session = session
@@ -618,6 +621,56 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   private var readyTaskForces: [TaskForceSummary] {
     scenePhase == .active && isRosterVerified && session.isValid && session.accessGrade == .full && taskForce.snapshot.phase == .ready ? taskForce.snapshot.rows : []
+  }
+
+  private var canCreateHomeEntity: Bool {
+    isScopeAligned && session.isValid && session.accessGrade == .full && console.status == .connected
+  }
+
+  private func openCreateSheet() {
+    guard canCreateHomeEntity else { return }
+    if store.isDrawerOpen { store.closeDrawer() }
+    isCreateSheetPresented = true
+  }
+
+  private func handleCreatedCommodore(_ commodoreId: String) {
+    isCreateSheetPresented = false
+    pendingCreatedCommodoreId = commodoreId
+    pendingCreatedTaskForceId = nil
+    Task { @MainActor in
+      await onRefresh()
+      tryOpenPendingCreatedCommodore()
+    }
+  }
+
+  private func handleCreatedTaskForce(_ taskForceId: String) {
+    isCreateSheetPresented = false
+    pendingCreatedTaskForceId = taskForceId
+    pendingCreatedCommodoreId = nil
+    if taskForce.snapshot.phase == .hidden || taskForce.snapshot.phase == .failed {
+      taskForce.retry()
+    }
+    tryOpenPendingCreatedTaskForce()
+  }
+
+  private func tryOpenPendingCreatedCommodore() {
+    guard let targetId = pendingCreatedCommodoreId,
+          isScopeAligned,
+          session.isValid,
+          let created = commodores.first(where: { $0.commodoreId == targetId }) else { return }
+    pendingCreatedCommodoreId = nil
+    openCommodoreWithMotion(created)
+  }
+
+  private func tryOpenPendingCreatedTaskForce() {
+    guard let targetId = pendingCreatedTaskForceId,
+          isScopeAligned,
+          session.isValid,
+          session.accessGrade == .full,
+          taskForce.snapshot.phase == .ready,
+          taskForce.snapshot.rows.contains(where: { $0.id == targetId }) else { return }
+    pendingCreatedTaskForceId = nil
+    _ = openTaskForce(targetId, from: taskForce.snapshot.generation)
   }
 
   private var activeTaskForceVisit: TaskForceVisit? {
@@ -948,6 +1001,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       store.clearFocusedQuestionAskId()
       resetAttentionBannerState()
       pendingObjectiveAttentionDestination = nil
+      isCreateSheetPresented = false
+      pendingCreatedCommodoreId = nil
+      pendingCreatedTaskForceId = nil
       if newKey != lastMoreSessionKey {
         lastMoreSessionKey = newKey
         moreSessionGeneration &+= 1
@@ -990,6 +1046,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       searchDismissing = false
       objectiveRouter.closeImmediately()
       pendingObjectiveAttentionDestination = nil
+      isCreateSheetPresented = false
+      pendingCreatedCommodoreId = nil
+      pendingCreatedTaskForceId = nil
       resetAttentionBannerState()
       if let visit = taskForce.snapshot.visit { taskForce.close(visit) }
       moreReturnDestination = nil
@@ -1022,6 +1081,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     .onChange(of: commodores) { _, _ in
       reconcileRosterState()
       objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
+      tryOpenPendingCreatedCommodore()
+    }
+    .onChange(of: readyTaskForces.map(\.id)) { _, _ in
+      tryOpenPendingCreatedTaskForce()
     }
     .onChange(of: isLoading) { _, _ in
       reconcileRosterState()
@@ -1098,6 +1161,16 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       ) {
         objectivesRetryNonce &+= 1
       }
+    }
+    .sheet(isPresented: $isCreateSheetPresented) {
+      MobileHomeCreateSheetView(
+        session: session,
+        commodores: commodores,
+        onCreatedCommodore: { id in handleCreatedCommodore(id) },
+        onCreatedTaskForce: { id in handleCreatedTaskForce(id) },
+        onClose: { isCreateSheetPresented = false },
+        avatar: avatar
+      )
     }
   }
 
@@ -1241,6 +1314,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         },
         onRetryTaskForces: { taskForce.retry() },
         onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
+        onOpenCreate: canCreateHomeEntity ? { openCreateSheet() } : nil,
         avatar: avatar
       )
     } more: {
@@ -1263,6 +1337,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     } conversation: { mounted in
       if let selected {
         MobileHomeConversationShellView(
+          profileSession: isRosterVerified && session.accessGrade == .full && session.isValid ? session : nil,
+          isKorean: (morePorts?.display.language ?? MoreStrings.current.language) == .ko,
           consoleId: scopeKey.activeConsoleId,
           commodore: selected,
           isSplit: false,
@@ -1408,6 +1484,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           },
           onRetryTaskForces: { taskForce.retry() },
           onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
+          onOpenCreate: canCreateHomeEntity ? { selectFromRail { openCreateSheet() } } : nil,
           avatar: avatar
         )
         .frame(width: listWidth)
@@ -1445,6 +1522,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       taskForceRoomView(visit: visit, roomVM: roomVM, isSplit: true)
     } else if effectiveSnapshot.activeTab == .conversation, let selected = effectiveSelectedCommodore {
       MobileHomeConversationShellView(
+        profileSession: isRosterVerified && session.accessGrade == .full && session.isValid ? session : nil,
+        isKorean: (morePorts?.display.language ?? MoreStrings.current.language) == .ko,
         consoleId: scopeKey.activeConsoleId,
         commodore: selected,
         isSplit: true,
@@ -1536,6 +1615,15 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         },
         isAccessible: interactive,
         moreCoordinator: moreCoordinator,
+        onOpenCreate: canCreateHomeEntity ? { openCreateSheet() } : nil,
+        taskForces: readyTaskForces,
+        taskForceGeneration: taskForce.snapshot.generation,
+        selectedTaskForceId: activeTaskForceVisit?.id,
+        avatarBook: avatarBook,
+        onSelectTaskForce: { id, generation in
+          store.closeDrawer()
+          _ = openTaskForce(id, from: generation)
+        },
         avatar: avatar
       )
       .allowsHitTesting(interactive)

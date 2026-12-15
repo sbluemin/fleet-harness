@@ -25,6 +25,15 @@ data class ObjectiveSelectionKey(
   val objectiveId: String,
 )
 
+class PartialObjectiveCreate(val id: String, cause: ObjectiveActionException) : Exception(cause)
+
+class ObjectiveActionException(
+  val serverCode: String? = null,
+  val httpStatus: Int? = null,
+  val invalidInputMessage: String? = null,
+  cause: Throwable? = null,
+) : Exception(serverCode ?: invalidInputMessage ?: cause?.message ?: "objective_action_failed", cause)
+
 data class ObjectiveMissionRecordItem(
   val id: String,
   val at: Long,
@@ -208,8 +217,12 @@ data class ObjectiveItem(
   val addedByWhy: String? = null,
   val commanderFailed: Boolean = false,
   val recorded: Boolean = true,
+  val editedKinds: List<String> = emptyList(),
+  val planRequest: String? = null,
+  val livePersonHoldTargets: List<String> = emptyList(),
 ) {
   val isDone: Boolean get() = doneAt != null
+  val hasPendingEdits: Boolean get() = commanderStarted && editedKinds.isNotEmpty()
 
   /**
    * 4-tab classification matching `classifyObjectiveColumn` in `command-board-data.ts`:
@@ -435,13 +448,16 @@ object ObjectivesResponseParser {
     val decisions = parseDecisions(obj.optJSONArray("decisions"))
     val results = parseResults(obj.optJSONArray("results"))
     val handoff = parseHandoff(obj.optJSONObject("handoff"))
-    val hasLivePersonHold = parseHasLivePersonHold(
+    val livePersonHoldTargets = parseLivePersonHoldTargets(
       holds = obj.optJSONArray("personHolds"),
       hasCriteriaProposals = criteriaProposals.isNotEmpty(),
       awaitingReview = awaitingReview,
       isDone = doneAt != null,
       followups = obj.optJSONArray("followups"),
     )
+    val hasLivePersonHold = livePersonHoldTargets.isNotEmpty()
+    val editedKinds = parseStringList(obj.optJSONObject("edited")?.optJSONArray("kinds"))
+    val planRequest = obj.optStringNonBlank("planRequest")
 
     return ObjectiveItem(
       id = id,
@@ -480,6 +496,9 @@ object ObjectivesResponseParser {
       addedByWhy = obj.commodoreActor("addedBy")?.optStringNonBlank("why"),
       commanderFailed = commanderObj?.optStringNonBlank("outcome") == "failed",
       recorded = obj.optBoolean("recorded", true),
+      editedKinds = editedKinds,
+      planRequest = planRequest,
+      livePersonHoldTargets = livePersonHoldTargets,
     )
   }
 
@@ -763,14 +782,14 @@ object ObjectivesResponseParser {
     return result
   }
 
-  private fun parseHasLivePersonHold(
+  private fun parseLivePersonHoldTargets(
     holds: JSONArray?,
     hasCriteriaProposals: Boolean,
     awaitingReview: Boolean,
     isDone: Boolean,
     followups: JSONArray?,
-  ): Boolean {
-    if (holds == null || holds.length() == 0) return false
+  ): List<String> {
+    if (holds == null || holds.length() == 0) return emptyList()
     var hasOpenFollowup = false
     if (followups != null) {
       for (i in 0 until followups.length()) {
@@ -780,6 +799,8 @@ object ObjectivesResponseParser {
         }
       }
     }
+    val result = ArrayList<String>()
+    val seen = HashSet<String>()
     for (i in 0 until holds.length()) {
       val h = holds.optJSONObject(i) ?: continue
       if (!h.isNull("settled") && h.opt("settled") != null) continue
@@ -790,9 +811,170 @@ object ObjectivesResponseParser {
         "followup" -> (awaitingReview || isDone) && hasOpenFollowup
         else -> false
       }
-      if (stands) return true
+      if (stands && seen.add(target)) {
+        result.add(target)
+      }
     }
-    return false
+    return result
+  }
+
+  private fun parseStringList(array: JSONArray?): List<String> {
+    if (array == null || array.length() == 0) return emptyList()
+    val result = ArrayList<String>(array.length())
+    for (i in 0 until array.length()) {
+      val value = (array.opt(i) as? String)?.trim()
+      if (!value.isNullOrEmpty()) result.add(value)
+    }
+    return result
+  }
+
+  fun buildCreateRecordBody(
+    commodoreId: String,
+    theaterId: String,
+    title: String,
+    language: String,
+  ): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    return JSONObject()
+      .put("commodoreId", commodoreId)
+      .put("theaterId", theaterId)
+      .put("title", title)
+      .put("dormantBorn", true)
+      .put("objectiveLanguage", normalizedLanguage)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+  }
+
+  fun parseCreatedRecordId(rawBody: ByteArray): String {
+    val text = try {
+      rawBody.decodeToString(throwOnInvalidSequence = true)
+    } catch (e: Exception) {
+      throw FleetException(FleetErrorCode.INVALID_RESPONSE, cause = e)
+    }
+    val root = try {
+      JSONObject(text)
+    } catch (e: Exception) {
+      throw FleetException(FleetErrorCode.INVALID_RESPONSE, cause = e)
+    }
+    return root.optJSONObject("objectiveRecord")?.optStringNonBlank("id")
+      ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+  }
+
+  fun buildPatchBody(
+    objectiveId: String,
+    language: String,
+    title: String? = null,
+    note: String? = null,
+    today: Boolean? = null,
+  ): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    val patch = JSONObject()
+    if (title != null) patch.put("title", title)
+    if (note != null) patch.put("note", note)
+    if (today != null) patch.put("today", today)
+    return JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("patch", patch)
+      .put("language", normalizedLanguage)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildRefBody(objectiveId: String, language: String): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    return JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("language", normalizedLanguage)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildContextBody(objectiveId: String, context: String?, language: String): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    val obj = JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("language", normalizedLanguage)
+    val trimmed = context?.trim()
+    if (!trimmed.isNullOrEmpty()) obj.put("context", trimmed)
+    return obj.toString().toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildCompleteBody(objectiveId: String, undone: Boolean?, language: String): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    val obj = JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("language", normalizedLanguage)
+    if (undone != null) obj.put("undone", undone)
+    return obj.toString().toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildArchiveBody(objectiveId: String, language: String): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    return JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("restorable", true)
+      .put("language", normalizedLanguage)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildProposalBody(objectiveId: String, proposalId: String, language: String): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    return JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("proposalId", proposalId)
+      .put("language", normalizedLanguage)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildPersonHoldReturnBody(objectiveId: String, target: String, language: String): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    return JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("target", target)
+      .put("language", normalizedLanguage)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildFollowupDiscardBody(objectiveId: String, candidateId: String, language: String): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    return JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("candidateId", candidateId)
+      .put("language", normalizedLanguage)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildFollowupRetryBody(objectiveId: String, batchId: String, candidateId: String, language: String): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    return JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("batchId", batchId)
+      .put("candidateId", candidateId)
+      .put("language", normalizedLanguage)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+  }
+
+  fun parseStartFailedRoles(rawBody: ByteArray): List<String> {
+    val text = runCatching { rawBody.decodeToString(throwOnInvalidSequence = true) }.getOrNull() ?: return emptyList()
+    val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
+    val failed = root.optJSONArray("failed") ?: return emptyList()
+    val roles = ArrayList<String>(failed.length())
+    for (i in 0 until failed.length()) {
+      val role = failed.optJSONObject(i)?.optStringNonBlank("role")
+      if (role != null) roles.add(role)
+    }
+    return roles
+  }
+
+  fun parseServerErrorCode(rawBody: ByteArray): String? {
+    val text = runCatching { rawBody.decodeToString(throwOnInvalidSequence = true) }.getOrNull() ?: return null
+    val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
+    return root.optStringNonBlank("error")
   }
 
   private fun JSONObject.optStringNonBlank(key: String): String? {

@@ -91,8 +91,10 @@ struct HTTPResponseData: Sendable {
 
 final class PinnedHTTPClient: @unchecked Sendable {
   static let timeoutSeconds: TimeInterval = 8.0
+  static let attachmentTimeoutSeconds: TimeInterval = 30.0
   static let maxHeaderBytes = 64 * 1024
   static let maxBodyBytes = 2 * 1024 * 1024
+  static let maxAttachmentBytes = 10 * 1024 * 1024
 
   let cookieStore: FleetCookieStore
   private let lifetime = RequestLifetime()
@@ -169,6 +171,13 @@ final class PinnedHTTPClient: @unchecked Sendable {
     let body = try change?.encodeSingleFieldJSON()
     let response = try await performRequest(endpoint: endpoint, method: body == nil ? "GET" : "PUT",
       path: "/api/v1/settings/global", includeOrigin: true, body: body, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
+  func consoleRead(endpoint: ConsoleEndpoint, route: ConsoleReadRoute, request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    let response = try await performRequest(endpoint: endpoint, method: "GET", path: route.rawValue,
+      includeOrigin: true, body: nil, request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
@@ -283,6 +292,149 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return result
   }
 
+  // MARK: - Attachments
+
+  func uploadAttachment(
+    endpoint: ConsoleEndpoint,
+    data: Data,
+    mimeType: String,
+    request: RequestLifetime
+  ) async throws -> String {
+    guard !data.isEmpty else { throw AttachmentValidationError.emptyData }
+    guard data.count <= Self.maxAttachmentBytes else {
+      throw AttachmentValidationError.byteBudgetExceeded(maxBytes: Self.maxAttachmentBytes)
+    }
+    guard let sniffed = AttachmentWire.sniffImageFormat(data) else {
+      throw AttachmentValidationError.unsupportedFormat
+    }
+    let contentType = Self.resolveAttachmentContentType(declared: mimeType, sniffed: sniffed)
+    let route = AttachmentEndpoint.upload
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: route.method,
+      path: route.pathAndQuery,
+      includeOrigin: true,
+      body: data,
+      contentType: contentType,
+      accept: "application/json",
+      maxBodyBytes: Self.maxBodyBytes,
+      timeoutSeconds: Self.attachmentTimeoutSeconds,
+      request: request
+    )
+    switch response.statusCode {
+    case 401:
+      throw authenticationFailure(response.body)
+    case 403:
+      throw ConsoleClientError.hostMismatch
+    case 429:
+      throw ConsoleClientError.rateLimited(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    case 503:
+      throw ConsoleClientError.serverBusy(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    default:
+      return try AttachmentWire.decodeUploadId(status: response.statusCode, body: response.body)
+    }
+  }
+
+  func discardAttachment(
+    endpoint: ConsoleEndpoint,
+    id: String,
+    request: RequestLifetime
+  ) async throws {
+    let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard AttachmentWire.isValidAttachmentId(trimmed) else {
+      throw ConsoleClientError.invalidRequest
+    }
+    let route = AttachmentEndpoint.discard(id: trimmed)
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: route.method,
+      path: route.pathAndQuery,
+      includeOrigin: true,
+      body: nil,
+      accept: "application/json",
+      request: request
+    )
+    switch response.statusCode {
+    case 200...299:
+      return
+    case 401:
+      throw authenticationFailure(response.body)
+    case 403:
+      throw ConsoleClientError.hostMismatch
+    case 429:
+      throw ConsoleClientError.rateLimited(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    case 503:
+      throw ConsoleClientError.serverBusy(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    default:
+      throw ConsoleClientError.httpStatus(response.statusCode)
+    }
+  }
+
+  func fetchAttachmentPreview(
+    endpoint: ConsoleEndpoint,
+    target: AttachmentPreviewTarget,
+    request: RequestLifetime
+  ) async throws -> AttachmentPreviewData {
+    switch target {
+    case .agent(let attachmentId):
+      guard Self.isSafeAttachmentIdentifier(attachmentId) else {
+        throw ConsoleClientError.invalidRequest
+      }
+    case .commodore(let commodoreId, let messageId, let attachmentId):
+      guard Self.isSafeAttachmentIdentifier(commodoreId),
+            Self.isSafeAttachmentIdentifier(messageId),
+            Self.isSafeAttachmentIdentifier(attachmentId) else {
+        throw ConsoleClientError.invalidRequest
+      }
+    }
+    let route = AttachmentEndpoint.preview(target)
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: route.method,
+      path: route.pathAndQuery,
+      includeOrigin: true,
+      body: nil,
+      accept: "image/*, application/json",
+      maxBodyBytes: Self.maxAttachmentBytes,
+      timeoutSeconds: Self.attachmentTimeoutSeconds,
+      request: request
+    )
+    switch response.statusCode {
+    case 200...299:
+      guard !response.body.isEmpty, AttachmentWire.sniffImageFormat(response.body) != nil else {
+        throw ConsoleClientError.invalidResponse
+      }
+      return AttachmentPreviewData(data: response.body)
+    case 401:
+      throw authenticationFailure(response.body)
+    case 403:
+      throw ConsoleClientError.hostMismatch
+    case 429:
+      throw ConsoleClientError.rateLimited(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    case 503:
+      throw ConsoleClientError.serverBusy(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    default:
+      if let code = AttachmentWire.decodeServerErrorCode(from: response.body) {
+        throw AttachmentValidationError.serverRejected(code: code)
+      }
+      throw ConsoleClientError.httpStatus(response.statusCode)
+    }
+  }
+
+  private static func isSafeAttachmentIdentifier(_ value: String) -> Bool {
+    guard !value.isEmpty, value.count <= 256, value != ".", value != ".." else { return false }
+    guard !value.contains("/"), !value.contains("\\") else { return false }
+    return value.unicodeScalars.allSatisfy { $0.value >= 0x21 && $0.value != 0x7F }
+  }
+
+  private static func resolveAttachmentContentType(declared: String, sniffed: AttachmentImageFormat) -> String {
+    let normalized = declared.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if normalized == sniffed.mimeType {
+      return normalized
+    }
+    return sniffed.mimeType
+  }
+
   // MARK: - Pinned HTTP/1.1 over NWConnection
 
   private func performRequest(
@@ -291,19 +443,25 @@ final class PinnedHTTPClient: @unchecked Sendable {
     path: String,
     includeOrigin: Bool,
     body: Data?,
+    contentType: String = "application/json",
+    accept: String = "application/json",
     clientSendId: UUID? = nil,
+    maxBodyBytes: Int = PinnedHTTPClient.maxBodyBytes,
+    timeoutSeconds: TimeInterval = PinnedHTTPClient.timeoutSeconds,
     request: RequestLifetime = RequestLifetime()
   ) async throws -> HTTPResponseData {
     let detach = lifetime.register { request.cancel() }
     defer { detach() }
     return try await withTaskCancellationHandler {
       try await send(endpoint: endpoint, method: method, path: path, includeOrigin: includeOrigin,
-                     body: body, clientSendId: clientSendId, request: request)
+                     body: body, contentType: contentType, accept: accept, clientSendId: clientSendId,
+                     maxBodyBytes: maxBodyBytes, timeoutSeconds: timeoutSeconds, request: request)
     } onCancel: { request.cancel() }
   }
 
   private func send(endpoint: ConsoleEndpoint, method: String, path: String, includeOrigin: Bool,
-                    body: Data?, clientSendId: UUID?, request: RequestLifetime) async throws -> HTTPResponseData {
+                    body: Data?, contentType: String, accept: String, clientSendId: UUID?,
+                    maxBodyBytes: Int, timeoutSeconds: TimeInterval, request: RequestLifetime) async throws -> HTTPResponseData {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async { [cookieStore] in
         do {
@@ -313,13 +471,19 @@ final class PinnedHTTPClient: @unchecked Sendable {
             path: path,
             includeOrigin: includeOrigin,
             body: body,
+            contentType: contentType,
+            accept: accept,
             cookieStore: cookieStore,
             clientSendId: clientSendId,
+            maxBodyBytes: maxBodyBytes,
+            timeoutSeconds: timeoutSeconds,
             request: request
           )
           continuation.resume(returning: result)
         } catch let error as ConsoleClientError {
           continuation.resume(throwing: error)
+        } catch is CancellationError {
+          continuation.resume(throwing: CancellationError())
         } catch {
           continuation.resume(throwing: ConsoleClientError.unreachable)
         }
@@ -333,12 +497,20 @@ final class PinnedHTTPClient: @unchecked Sendable {
     path: String,
     includeOrigin: Bool,
     body: Data?,
+    contentType: String = "application/json",
+    accept: String = "application/json",
     cookieStore: FleetCookieStore,
     clientSendId: UUID? = nil,
+    maxBodyBytes: Int = PinnedHTTPClient.maxBodyBytes,
+    timeoutSeconds: TimeInterval = PinnedHTTPClient.timeoutSeconds,
     request: RequestLifetime = RequestLifetime()
   ) throws -> HTTPResponseData {
     guard request.isValid, endpoint.origin == "https://\(endpoint.authority)",
-          (1...65535).contains(endpoint.port) else { throw ConsoleClientError.invalidRequest }
+          (1...65535).contains(endpoint.port),
+          path.hasPrefix("/"),
+          !path.contains("\r"), !path.contains("\n"),
+          !contentType.contains("\r"), !contentType.contains("\n"),
+          !accept.contains("\r"), !accept.contains("\n") else { throw ConsoleClientError.invalidRequest }
     let socket = try PinnedTLSSocket.connect(endpoint: endpoint, timeoutSeconds: timeoutSeconds, request: request)
     let detach = request.register { socket.close() }
     defer { detach(); socket.close() }
@@ -346,7 +518,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
     var headerLines: [String] = [
       "\(method) \(path) HTTP/1.1",
       "Host: \(endpoint.authority)",
-      "Accept: application/json",
+      "Accept: \(accept)",
     ]
     if let clientSendId {
       headerLines.append("X-Fleet-Client-Send: \(clientSendId.uuidString.lowercased())")
@@ -358,7 +530,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
       headerLines.append("Cookie: \(cookieHeader)")
     }
     if let body {
-      headerLines.append("Content-Type: application/json")
+      headerLines.append("Content-Type: \(contentType)")
       headerLines.append("Content-Length: \(body.count)")
     }
     headerLines.append("Connection: close")
@@ -371,7 +543,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
     guard request.isValid else { throw CancellationError() }
     try socket.writeAll(requestData)
     let rawResponse = try socket.readUntilEOF(maxBytes: maxHeaderBytes + maxBodyBytes)
-    let parsed = try parseHTTPResponse(rawResponse)
+    let parsed = try parseHTTPResponse(rawResponse, maxBodyBytes: maxBodyBytes)
 
     if (300...399).contains(parsed.statusCode) {
       throw ConsoleClientError.redirectRefused
@@ -393,7 +565,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
   // MARK: - HTTP/1.1 Response Parsing
 
-  static func parseHTTPResponse(_ raw: Data) throws -> HTTPResponseData {
+  static func parseHTTPResponse(_ raw: Data, maxBodyBytes: Int = PinnedHTTPClient.maxBodyBytes) throws -> HTTPResponseData {
     let separator = Data([0x0D, 0x0A, 0x0D, 0x0A])
     guard let splitRange = raw.range(of: separator) else {
       throw ConsoleClientError.invalidResponse
@@ -435,7 +607,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
       $0.name.caseInsensitiveCompare("Transfer-Encoding") == .orderedSame
         && $0.value.lowercased().contains("chunked")
     }) {
-      body = try decodeChunkedBody(rawBody)
+      body = try decodeChunkedBody(rawBody, maxBodyBytes: maxBodyBytes)
     } else if let contentLengthStr = headers.first(where: {
       $0.name.caseInsensitiveCompare("Content-Length") == .orderedSame
     })?.value, let expectedLength = Int(contentLengthStr), expectedLength >= 0 {
@@ -453,7 +625,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return HTTPResponseData(statusCode: statusCode, headers: headers, body: body)
   }
 
-  static func decodeChunkedBody(_ data: Data) throws -> Data {
+  static func decodeChunkedBody(_ data: Data, maxBodyBytes: Int = PinnedHTTPClient.maxBodyBytes) throws -> Data {
     var out = Data()
     let bytes = [UInt8](data)
     var index = 0

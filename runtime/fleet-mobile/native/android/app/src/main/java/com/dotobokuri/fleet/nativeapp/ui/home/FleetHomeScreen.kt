@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.IconButton
@@ -51,6 +52,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -218,12 +220,13 @@ private fun homeObjectives(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FleetHomeScreen(
+  profileEnabled: Boolean,
   model: HomeUiModel,
   session: ConsoleSessionHandle,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   onOpenConsoleManager: () -> Unit,
   onRefresh: () -> Unit,
-  conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  conversationContent: @Composable (String, String, () -> Unit, MutableState<OwnerConversationRequest?>) -> Unit,
   modifier: Modifier = Modifier,
   onRetry: () -> Unit = onRefresh,
   navigationStore: HomeNavigationStore = rememberHomeNavigationStore(),
@@ -624,6 +627,46 @@ internal fun FleetHomeScreen(
         }
       }
 
+      var isCreateSheetOpen by remember { mutableStateOf(false) }
+      var pendingCreatedCommodoreId by remember { mutableStateOf<String?>(null) }
+      var pendingCreatedTaskForceId by remember { mutableStateOf<String?>(null) }
+      val canCreateHomeEntity = session.isValid &&
+        session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+        model.connectionStatus == HomeConnectionStatus.LIVE
+
+      LaunchedEffect(session.sessionKey) {
+        isCreateSheetOpen = false
+        pendingCreatedCommodoreId = null
+        pendingCreatedTaskForceId = null
+      }
+
+      LaunchedEffect(model.commodores, pendingCreatedCommodoreId) {
+        val targetId = pendingCreatedCommodoreId ?: return@LaunchedEffect
+        val created = model.commodores.firstOrNull { it.id == targetId } ?: return@LaunchedEffect
+        pendingCreatedCommodoreId = null
+        handleSelectCommodore(created)
+      }
+
+      LaunchedEffect(readyTaskForces, tfGeneration, pendingCreatedTaskForceId) {
+        val targetId = pendingCreatedTaskForceId ?: return@LaunchedEffect
+        val generation = tfGeneration ?: return@LaunchedEffect
+        if (readyTaskForces.any { it.id == targetId }) {
+          pendingCreatedTaskForceId = null
+          handleOpenTaskForce(targetId, generation)
+        }
+      }
+
+      val handleOpenCreate: (() -> Unit)? = if (canCreateHomeEntity) {
+        {
+          clearFocusAndKeyboard()
+          if (drawerController.isVisible) {
+            moreController.cancelPendingDrawerAction()
+            drawerController.close(reducedMotion = reducedMotion)
+          }
+          isCreateSheetOpen = true
+        }
+      } else null
+
       val handleOpenObjectivesFromHome: (() -> Unit)? = onOpenObjectives?.takeIf {
         session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL
       }?.let { open ->
@@ -795,6 +838,8 @@ internal fun FleetHomeScreen(
                   rightPaneOverlaySettled = isOverlaySettled,
                   roomHandlesBack = !baseHiddenFromA11y && !isCoveredByOverlay,
                   commodoreAvatar = commodoreAvatar,
+                  profileSession = session.takeIf { profileEnabled && it.isValid && it.accessGrade == ConsoleEntry.ACCESS_FULL },
+                  profileKorean = moreStrings.isKorean,
                   conversationContent = conversationContent,
                   taskForces = readyTaskForces,
                   activeTaskForceVisit = activeTaskForceVisit,
@@ -816,6 +861,7 @@ internal fun FleetHomeScreen(
                   onOpenDrawer = handleOpenDrawer,
                   onOpenConsoleManager = handleOpenConsoleManager,
                   onOpenSearch = openSearchAnimated,
+                  onOpenCreate = handleOpenCreate,
                   onRefresh = onRefresh,
                   onRetry = onRetry,
                   onRetryObjectives = if (model.errorMessage != null) onRetry else ({ objectivesRefreshNonce += 1 }),
@@ -845,6 +891,8 @@ internal fun FleetHomeScreen(
                 skipNextConversationPopAnim = skipNextConversationPopAnim,
                 activeObjectivesState = activeObjectivesState,
                 commodoreAvatar = commodoreAvatar,
+                profileSession = session.takeIf { profileEnabled && it.isValid && it.accessGrade == ConsoleEntry.ACCESS_FULL },
+                profileKorean = moreStrings.isKorean,
                 conversationContent = conversationContent,
                 taskForces = readyTaskForces,
                 selectedTaskForceId = activeTaskForceVisit?.id,
@@ -861,6 +909,7 @@ internal fun FleetHomeScreen(
                 onOpenDrawer = handleOpenDrawer,
                 onOpenConsoleManager = onOpenConsoleManager,
                 onOpenSearch = openSearchAnimated,
+                onOpenCreate = handleOpenCreate,
                 onRefresh = onRefresh,
                 onRetry = onRetry,
                 onSelectCommodore = handleSelectCommodore,
@@ -1032,6 +1081,7 @@ internal fun FleetHomeScreen(
                 if (handleOpenTaskForce(tf.id, tfGeneration) && isCoveredByOverlay) onDismissOverlay?.invoke()
               }
             } else null,
+            onOpenCreate = handleOpenCreate,
           )
         }
       }
@@ -1052,6 +1102,29 @@ internal fun FleetHomeScreen(
               translationX = size.width * 0.18f * (1f - searchProgress)
             }
           },
+        )
+      }
+
+      if (isCreateSheetOpen && canCreateHomeEntity) {
+        HomeCreateSheet(
+          session = session,
+          commodores = model.commodores,
+          commodoreAvatar = commodoreAvatar,
+          onCreatedCommodore = { createdId ->
+            isCreateSheetOpen = false
+            pendingCreatedCommodoreId = createdId
+            pendingCreatedTaskForceId = null
+            onRefresh()
+          },
+          onCreatedTaskForce = { createdId ->
+            isCreateSheetOpen = false
+            pendingCreatedTaskForceId = createdId
+            pendingCreatedCommodoreId = null
+            if (taskForceState?.phase != TaskForceDirectoryState.Phase.READY) {
+              onRetryTaskForce?.invoke()
+            }
+          },
+          onDismiss = { isCreateSheetOpen = false },
         )
       }
 
@@ -1221,11 +1294,17 @@ private fun HomeConversationPane(
   onBack: () -> Unit,
   onOpenDrawer: (() -> Unit)?,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
-  conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  profileSession: ConsoleSessionHandle?,
+  profileKorean: Boolean,
+  conversationContent: @Composable (String, String, () -> Unit, MutableState<OwnerConversationRequest?>) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Column(modifier = modifier.fillMaxSize().background(rememberHomePalette().canvas)) {
+    val ownerRequest = remember(profileSession, commodore.id) { mutableStateOf<OwnerConversationRequest?>(null) }
     HomeConversationHeader(
+      onRequest = { ownerRequest.value = it },
+      profileSession = profileSession,
+      profileKorean = profileKorean,
       commodore = commodore,
       commodoreAvatar = commodoreAvatar,
       showBackButton = showBackButton,
@@ -1238,7 +1317,7 @@ private fun HomeConversationPane(
         .fillMaxWidth(),
     ) {
       key(consoleId, commodore.id) {
-        conversationContent(consoleId, commodore.id, onBack)
+        conversationContent(consoleId, commodore.id, onBack, ownerRequest)
       }
     }
   }
@@ -1261,7 +1340,9 @@ private fun SinglePaneHomeLayout(
   skipNextConversationPopAnim: Boolean,
   activeObjectivesState: HomeActiveObjectivesState,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
-  conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  profileSession: ConsoleSessionHandle?,
+  profileKorean: Boolean,
+  conversationContent: @Composable (String, String, () -> Unit, MutableState<OwnerConversationRequest?>) -> Unit,
   taskForces: List<TaskForceSummary>,
   selectedTaskForceId: String?,
   taskForceUnavailable: Boolean,
@@ -1275,6 +1356,7 @@ private fun SinglePaneHomeLayout(
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
   onOpenSearch: () -> Unit,
+  onOpenCreate: (() -> Unit)? = null,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
   onSelectCommodore: (CommodoreItem) -> Unit,
@@ -1406,6 +1488,7 @@ private fun SinglePaneHomeLayout(
                 connectionStatus = model.connectionStatus,
                 onOpenDrawer = onOpenDrawer,
                 onOpenConsoleManager = onOpenConsoleManager,
+                onOpenCreate = onOpenCreate,
                 modifier = Modifier.align(Alignment.TopCenter),
               )
             }
@@ -1421,6 +1504,8 @@ private fun SinglePaneHomeLayout(
                 onBack = onReturnToHome,
                 onOpenDrawer = onOpenDrawer,
                 commodoreAvatar = commodoreAvatar,
+                profileSession = profileSession,
+                profileKorean = profileKorean,
                 conversationContent = conversationContent,
                 modifier = Modifier.graphicsLayer {
                   val backProgress = conversationBackProgress()
@@ -1482,7 +1567,9 @@ private fun SplitHomeLayout(
   rightPaneOverlaySettled: Boolean,
   roomHandlesBack: Boolean,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
-  conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  profileSession: ConsoleSessionHandle?,
+  profileKorean: Boolean,
+  conversationContent: @Composable (String, String, () -> Unit, MutableState<OwnerConversationRequest?>) -> Unit,
   taskForces: List<TaskForceSummary>,
   activeTaskForceVisit: TaskForceVisit?,
   taskForceRoom: TaskForceRoomStore?,
@@ -1501,6 +1588,7 @@ private fun SplitHomeLayout(
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
   onOpenSearch: () -> Unit,
+  onOpenCreate: (() -> Unit)? = null,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
   onRetryObjectives: () -> Unit,
@@ -1536,6 +1624,20 @@ private fun SplitHomeLayout(
           onClick = onOpenConsoleManager,
           modifier = Modifier.weight(1f),
         )
+        if (onOpenCreate != null) {
+          Spacer(modifier = Modifier.width(8.dp))
+          HomeCircularIconButton(
+            onClick = onOpenCreate,
+            contentDescriptionText = "새로 만들기",
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Add,
+              contentDescription = null,
+              tint = palette.primaryText,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
         Spacer(modifier = Modifier.width(8.dp))
         HomeCircularIconButton(
           onClick = onOpenSearch,
@@ -1637,6 +1739,8 @@ private fun SplitHomeLayout(
               onBack = onReturnToHome,
               onOpenDrawer = onOpenDrawer,
               commodoreAvatar = commodoreAvatar,
+              profileSession = profileSession,
+              profileKorean = profileKorean,
               conversationContent = conversationContent,
               modifier = Modifier
                 .navigationBarsPadding()

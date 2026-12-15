@@ -79,14 +79,22 @@ struct ConversationComposerView: View {
   let onRetryChoice: (CommodoreConversationViewModel.RetryPrompt, Bool) -> Void
   let onDiscard: (UUID) -> Void
   let onSend: (String) -> Void
+  var quotes: [ConversationQuote] = []
+  var onRemoveQuote: ((UUID) -> Void)? = nil
+  var attachmentStore: AttachmentComposerStore? = nil
+  var attachmentStrings: AttachmentStrings = AttachmentStrings()
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @State private var commitToken: UInt64 = 0
 
+  private var hasSendableContent: Bool {
+    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !quotes.isEmpty
+  }
+
   private var isArmed: Bool {
-    canSubmit && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    canSubmit && hasSendableContent && attachmentStore?.hasFailedUploads != true
   }
 
   var body: some View {
@@ -149,10 +157,66 @@ struct ConversationComposerView: View {
           .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
           .accessibilityIdentifier("conversationReadOnlyBanner")
       } else {
-        HStack(alignment: .bottom, spacing: 8) {
+        if !quotes.isEmpty {
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+              ForEach(quotes) { quote in
+                HStack(spacing: 6) {
+                  RoundedRectangle(cornerRadius: 1.5)
+                    .fill(accent.button)
+                    .frame(width: 3, height: 26)
+                  VStack(alignment: .leading, spacing: 1) {
+                    Text(quote.sourceLabel)
+                      .fleetFont(.caption2, weight: .semibold)
+                      .foregroundStyle(.secondary)
+                      .lineLimit(1)
+                    Text(quote.excerpt)
+                      .fleetFont(.caption1)
+                      .foregroundStyle(.primary)
+                      .lineLimit(1)
+                  }
+                  .frame(maxWidth: 200, alignment: .leading)
+                  if let onRemoveQuote {
+                    Button {
+                      onRemoveQuote(quote.id)
+                    } label: {
+                      Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 28, minHeight: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(strings.removeQuoteLabel)
+                  }
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 4)
+                .padding(.vertical, 5)
+                .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
+              }
+            }
+            .padding(.horizontal, 2)
+          }
+          .accessibilityIdentifier("conversationQuoteTray")
+        }
+
+        if let attachmentStore {
+          AttachmentDraftStripView(store: attachmentStore, strings: attachmentStrings)
+        }
+
+        HStack(alignment: .bottom, spacing: 6) {
+          if let attachmentStore {
+            AttachmentPickerButton(
+              store: attachmentStore,
+              isEnabled: canSend && !isSending,
+              strings: attachmentStrings
+            )
+          }
+
           ConversationComposerInput(
             text: $text,
-            placeholder: placeholder,
+            placeholder: quotes.isEmpty ? placeholder : strings.quotePlaceholder,
             commitToken: commitToken,
             isEditable: canSend,
             accessibilityLabel: accessibilityLabel,
@@ -190,7 +254,7 @@ struct ConversationComposerView: View {
           .accessibilityLabel(sendLabel)
           .accessibilityIdentifier("conversationSendButton")
         }
-        .padding(.leading, 14)
+        .padding(.leading, attachmentStore == nil ? 14 : 4)
         .padding(.trailing, 2)
         .padding(.vertical, 3)
         .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 25, style: .continuous))

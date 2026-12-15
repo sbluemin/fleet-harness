@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import com.dotobokuri.fleet.nativeapp.attachments.putAttachmentIds
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
@@ -22,19 +23,53 @@ internal suspend fun ConsoleSessionHandle.transcript(commodoreId: String, before
   return post(ConsoleRoute.TRANSCRIPT, payload.toString().encodeToByteArray()).checkedBody()
 }
 
-internal suspend fun ConsoleSessionHandle.sendMessage(commodoreId: String, text: String, clientSendId: String): String {
-  val payload = JSONObject().put("commodoreId", commodoreId).put("text", text)
+internal suspend fun ConsoleSessionHandle.sendMessage(
+  commodoreId: String,
+  text: String,
+  clientSendId: String,
+  attachmentIds: List<String> = emptyList(),
+): String {
+  val payload = JSONObject()
+    .put("commodoreId", commodoreId)
+    .put("text", text)
+    .putAttachmentIds(attachmentIds)
   return post(ConsoleRoute.MESSAGE, payload.toString().encodeToByteArray(), UUID.fromString(clientSendId)).checkedMessageBody()
+}
+
+internal suspend fun ConsoleSessionHandle.stopCommodoreTurn(commodoreId: String): String {
+  val payload = JSONObject().put("commodoreId", commodoreId)
+  return post(ConsoleRoute.COMMODORE_STOP, payload.toString().encodeToByteArray()).checkedBody()
+}
+
+internal suspend fun ConsoleSessionHandle.retryCommodore(commodoreId: String): String {
+  val payload = JSONObject().put("commodoreId", commodoreId)
+  return post(ConsoleRoute.COMMODORE_RETRY, payload.toString().encodeToByteArray()).checkedBody()
+}
+
+internal suspend fun ConsoleSessionHandle.retryCommodoreNewSession(commodoreId: String): String {
+  val payload = JSONObject().put("commodoreId", commodoreId)
+  return post(ConsoleRoute.COMMODORE_RETRY_NEW_SESSION, payload.toString().encodeToByteArray()).checkedBody()
+}
+
+internal suspend fun ConsoleSessionHandle.skipCommodoreFailed(commodoreId: String): String {
+  val payload = JSONObject().put("commodoreId", commodoreId)
+  return post(ConsoleRoute.COMMODORE_SKIP_FAILED, payload.toString().encodeToByteArray()).checkedBody()
+}
+
+internal suspend fun ConsoleSessionHandle.clearCommodoreTranscript(commodoreId: String): String {
+  val payload = JSONObject().put("commodoreId", commodoreId).put("confirm", true)
+  return post(ConsoleRoute.COMMODORE_CLEAR, payload.toString().encodeToByteArray()).checkedBody()
 }
 
 internal class ConversationSendRejected : Exception()
 
 // Only allowlisted errors from before transcriptAppend prove the attempt was refused.
 internal fun ConsoleJSONResponse.checkedMessageBody(): String {
-  if (status == 400 || status == 409) {
-    val reason = try { JSONObject(body.decodeToString()).opt("error") } catch (_: org.json.JSONException) { null }
+  if (status == 400 || status == 409 || status == 413) {
+    val reason = try { JSONObject(body.decodeToString()).opt("error") as? String } catch (_: org.json.JSONException) { null }
     if ((status == 400 && reason == "invalid_request") ||
-      (status == 409 && (reason == "commodore_disabled" || reason == "commodore_inactive"))
+      (status == 409 && (reason == "commodore_disabled" || reason == "commodore_inactive")) ||
+      (reason != null && reason.startsWith("attachment_"))
     ) throw ConversationSendRejected()
   }
   return checkedBody()

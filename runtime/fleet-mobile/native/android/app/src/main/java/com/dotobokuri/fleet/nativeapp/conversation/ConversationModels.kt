@@ -40,6 +40,89 @@ private val OBJECTIVE_UUID_REGEX = Regex(
 internal fun isValidObjectiveId(id: String?): Boolean =
   id != null && OBJECTIVE_UUID_REGEX.matches(id)
 
+data class ConversationMessageAttachment(
+  val id: String,
+  val preview: Boolean = false,
+)
+
+data class ConversationQuote(
+  val id: String = java.util.UUID.randomUUID().toString(),
+  val kind: String = "comment",
+  val excerpt: String,
+  val sourceLabel: String,
+  val sourceRef: String? = null,
+  val note: String? = null,
+)
+
+internal object ConversationQuoteCodec {
+  const val LINE_PREFIX = "[Fleet quote] "
+  const val MAX_QUOTES = 8
+  private const val MAX_EXCERPT = 600
+  private const val MAX_LABEL = 120
+  private const val MAX_REF = 200
+  private const val MAX_NOTE = 300
+  private val CONTROL_REGEX = Regex("[\\u0000-\\u001f\\u007f\\u2028\\u2029]+")
+  private val WHITESPACE_REGEX = Regex("\\s+")
+
+  fun clean(raw: String?, maxLength: Int): String? {
+    if (raw == null) return null
+    val folded = CONTROL_REGEX.replace(raw, " ")
+      .replace("\uFFFC", "")
+      .let { WHITESPACE_REGEX.replace(it, " ") }
+      .trim()
+    if (folded.isEmpty()) return null
+    return if (folded.length > maxLength) folded.take(maxLength - 1) + "…" else folded
+  }
+
+  fun compose(text: String, quotes: List<ConversationQuote>): String {
+    if (quotes.isEmpty()) return text
+    val lines = quotes.take(MAX_QUOTES).mapNotNull { quote ->
+      val excerpt = clean(quote.excerpt, MAX_EXCERPT) ?: return@mapNotNull null
+      val source = clean(quote.sourceLabel, MAX_LABEL) ?: return@mapNotNull null
+      val kind = if (quote.kind == "question") "question" else "comment"
+      val obj = JSONObject()
+        .put("kind", kind)
+        .put("source", source)
+        .put("excerpt", excerpt)
+      clean(quote.sourceRef, MAX_REF)?.let { obj.put("ref", it) }
+      clean(quote.note, MAX_NOTE)?.let { obj.put("note", it) }
+      LINE_PREFIX + obj.toString()
+    }
+    if (lines.isEmpty()) return text
+    val joined = lines.joinToString("\n")
+    return if (text.isBlank()) joined else "$text\n\n$joined"
+  }
+
+  fun split(text: String): Pair<String, List<ConversationQuote>> {
+    if (!text.contains(LINE_PREFIX)) return text to emptyList()
+    val kept = ArrayList<String>()
+    val quotes = ArrayList<ConversationQuote>()
+    for (line in text.split('\n')) {
+      if (line.startsWith(LINE_PREFIX)) {
+        val parsed = runCatching { JSONObject(line.removePrefix(LINE_PREFIX)) }.getOrNull()
+        val kind = parsed?.optString("kind")?.takeIf { it == "comment" || it == "question" }
+        val excerpt = clean(parsed?.opt("excerpt") as? String, MAX_EXCERPT)
+        val source = clean(parsed?.opt("source") as? String, MAX_LABEL)
+        if (kind != null && excerpt != null && source != null) {
+          quotes.add(
+            ConversationQuote(
+              kind = kind,
+              excerpt = excerpt,
+              sourceLabel = source,
+              sourceRef = clean(parsed.opt("ref") as? String, MAX_REF),
+              note = clean(parsed.opt("note") as? String, MAX_NOTE),
+            ),
+          )
+          continue
+        }
+      }
+      kept.add(line)
+    }
+    if (quotes.isEmpty()) return text to emptyList()
+    return kept.joinToString("\n").trimEnd() to quotes
+  }
+}
+
 sealed interface TranscriptEntry {
   val seq: Long
   val at: Long
@@ -48,8 +131,11 @@ sealed interface TranscriptEntry {
     override val seq: Long,
     override val at: Long,
     val text: String,
+    val quotes: List<ConversationQuote> = emptyList(),
     val leadingObjective: ConversationObjectiveRef? = null,
     val segments: List<ConversationMessageSegment> = emptyList(),
+    val messageId: String? = null,
+    val attachments: List<ConversationMessageAttachment> = emptyList(),
   ) : TranscriptEntry
 
   data class CommodoreText(
@@ -90,7 +176,13 @@ sealed interface CommodoreStreamEvent {
   ) : CommodoreStreamEvent
   data class LiveToolStart(override val commodoreId: String) : CommodoreStreamEvent
   data class Cleared(override val commodoreId: String, val clearedThrough: Long) : CommodoreStreamEvent
-  data class RunChanged(override val commodoreId: String, val phase: CommodoreRunPhase) : CommodoreStreamEvent
+  data class RunChanged(
+    override val commodoreId: String,
+    val phase: CommodoreRunPhase,
+    val reason: String? = null,
+    val nextWakeAt: Long? = null,
+    val hasFailedMessage: Boolean = false,
+  ) : CommodoreStreamEvent
   data class StateUpdated(
     override val commodoreId: String,
     val change: String,
@@ -113,6 +205,7 @@ sealed interface ConversationTimelineItem {
     override val at: Long,
     val isHuman: Boolean,
     val text: String,
+    val quotes: List<ConversationQuote> = emptyList(),
     val deliveryState: MessageDeliveryState = MessageDeliveryState.NORMAL,
     val deliveryNote: String? = null,
     val isContinuedFromSameSpeaker: Boolean = false,
@@ -120,6 +213,8 @@ sealed interface ConversationTimelineItem {
     val leadingObjective: ConversationObjectiveRef? = null,
     val segments: List<ConversationMessageSegment> = emptyList(),
     val reportObjectives: List<ConversationObjectiveRef> = emptyList(),
+    val messageId: String? = null,
+    val attachments: List<ConversationMessageAttachment> = emptyList(),
   ) : ConversationTimelineItem
 }
 
@@ -216,15 +311,14 @@ internal object ConversationJsonParser {
         CommodoreStreamEvent.StateUpdated(cid, change, alias, clearedThrough)
       }
       "run" -> {
-        val phase = when (root.optJSONObject("run")?.optString("phase").orEmpty()) {
-          "turn" -> CommodoreRunPhase.TURN
-          "idle" -> CommodoreRunPhase.IDLE
-          "retrying" -> CommodoreRunPhase.RETRYING
-          "error" -> CommodoreRunPhase.ERROR
-          "off" -> CommodoreRunPhase.OFF
-          else -> CommodoreRunPhase.UNKNOWN
-        }
-        CommodoreStreamEvent.RunChanged(cid, phase)
+        val run = root.optJSONObject("run")
+        val phase = parseRunPhase(run?.optString("phase").orEmpty())
+        val reason = run?.let { optStrictString(it, "reason") }?.trim()?.takeIf(String::isNotEmpty)
+        val nextWakeAt = if (run != null && run.has("nextWakeAt") && !run.isNull("nextWakeAt")) {
+          run.optLong("nextWakeAt", -1L).takeIf { it > 0L }
+        } else null
+        val hasFailedMessage = run?.optJSONObject("failedMessage") != null
+        CommodoreStreamEvent.RunChanged(cid, phase, reason, nextWakeAt, hasFailedMessage)
       }
       "removing" -> CommodoreStreamEvent.Removing(cid)
       "removed" -> CommodoreStreamEvent.Removed(cid)
@@ -241,15 +335,28 @@ internal object ConversationJsonParser {
     return when (kind) {
       "message" -> {
         val rawText = obj.optString("text", "")
-        val (inlineText, segments) = parseInlineReferences(rawText, obj.optJSONArray("references"))
+        val (splitRaw, quotes) = ConversationQuoteCodec.split(rawText)
+        val (inlineText, segments) = parseInlineReferences(splitRaw, obj.optJSONArray("references"))
         val leadingObjective = parseLeadingObjective(obj.optJSONObject("objective"))
         val text = if (leadingObjective != null) "[${leadingObjective.title}]\n$inlineText" else inlineText
+        val messageId = optStrictString(obj, "messageId")?.trim()?.takeIf(String::isNotEmpty)
+        val attachmentsArray = obj.optJSONArray("attachments")
+        val attachments = if (attachmentsArray != null) {
+          (0 until attachmentsArray.length()).mapNotNull { idx ->
+            val att = attachmentsArray.optJSONObject(idx) ?: return@mapNotNull null
+            val attId = optStrictString(att, "id")?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
+            ConversationMessageAttachment(id = attId, preview = att.optBoolean("preview", false))
+          }
+        } else emptyList()
         TranscriptEntry.HumanMessage(
           seq = seq,
           at = at,
           text = text,
+          quotes = quotes,
           leadingObjective = leadingObjective,
           segments = segments,
+          messageId = messageId,
+          attachments = attachments,
         )
       }
       "text" -> {
@@ -307,6 +414,42 @@ internal object ConversationJsonParser {
       // Retain seq for non-displayed kinds (thinking, tool, compacted, etc.) so gap detection stays exact.
       else -> TranscriptEntry.Other(seq, at)
     }
+  }
+
+  fun parseRunPhase(raw: String): CommodoreRunPhase = when (raw) {
+    "turn" -> CommodoreRunPhase.TURN
+    "idle" -> CommodoreRunPhase.IDLE
+    "retrying" -> CommodoreRunPhase.RETRYING
+    "error" -> CommodoreRunPhase.ERROR
+    "off" -> CommodoreRunPhase.OFF
+    else -> CommodoreRunPhase.UNKNOWN
+  }
+
+  data class ActionResponseMeta(
+    val runPhase: CommodoreRunPhase?,
+    val runReason: String?,
+    val nextWakeAt: Long?,
+    val hasFailedMessage: Boolean,
+    val clearedThrough: Long?,
+  )
+
+  fun parseActionResponse(rawBody: String?): ActionResponseMeta? {
+    if (rawBody.isNullOrBlank()) return null
+    val root = runCatching { JSONObject(rawBody) }.getOrNull() ?: return null
+    val run = root.optJSONObject("run")
+    val state = root.optJSONObject("state")
+    val clearedThrough = if (state != null && state.has("transcriptClearedThrough") && !state.isNull("transcriptClearedThrough")) {
+      state.optLong("transcriptClearedThrough", -1L).takeIf { it >= 0L }
+    } else null
+    return ActionResponseMeta(
+      runPhase = run?.optString("phase")?.takeIf(String::isNotEmpty)?.let(::parseRunPhase),
+      runReason = run?.let { optStrictString(it, "reason") }?.trim()?.takeIf(String::isNotEmpty),
+      nextWakeAt = if (run != null && run.has("nextWakeAt") && !run.isNull("nextWakeAt")) {
+        run.optLong("nextWakeAt", -1L).takeIf { it > 0L }
+      } else null,
+      hasFailedMessage = run?.optJSONObject("failedMessage") != null,
+      clearedThrough = clearedThrough,
+    )
   }
 
   private fun optStrictString(obj: JSONObject, key: String): String? {
@@ -545,11 +688,14 @@ internal object ConversationTimelineProjector {
               at = e.at,
               isHuman = true,
               text = e.text,
+              quotes = e.quotes,
               deliveryState = state,
               deliveryNote = note,
               isContinuedFromSameSpeaker = lastHuman == true,
               leadingObjective = e.leadingObjective,
               segments = e.segments,
+              messageId = e.messageId,
+              attachments = e.attachments,
             ),
           )
           lastHuman = true
