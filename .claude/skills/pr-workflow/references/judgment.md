@@ -12,4 +12,6 @@ Record the evidence in the PR. If a fix narrows behavior, reconsider that fix be
 
 `pnpm --filter <pkg> <script>` uses the `package.json` name, not necessarily the folder name. Check the complete output for the intended package, script, test count and terminal result. No match, missing script and zero tests are different from success. Vitest alone doesn't typecheck. Run affected tests, types and builds; for changed CLI examples try the real command in an isolated fixture. A stub can test branching but not the actual flags or state lookup.
 
+Check which responsive branch the test actually mounted. JSDOM starts at `innerWidth` 1024px, inside the docked panel's sidebar auto-compact range. For a wide sidebar, set `vi.stubGlobal("innerWidth", 1440)` before mounting and restore with `vi.unstubAllGlobals()` in teardown, as in [#3338](https://github.com/sbluemin/fleet-harness/pull/3338). Keep the narrow width when compacting is the behavior under test.
+
 Capture the command's status before filtering (`out=$(command 2>&1); rc=$?`). A pipeline can report the log collector's success. Keep the revision, scope and run ID across turns. Distinguish partial, running, failed and unverified results, and share only non-sensitive evidence.

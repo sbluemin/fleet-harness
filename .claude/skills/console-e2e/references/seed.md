@@ -11,10 +11,25 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 | First run, one Theater, several owners | `empty`, `basic`, `multi` (3 × 2) |
 | Boards vs real activity | `objectives` creates two boards without member launches. `activity` commences the first; `details` adds criteria, results and files. |
 | Unread work or a taskforce | `inbox` includes a question, proposed criteria, review and follow-up. `taskforce` makes two Commodores without Theaters. |
+| Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. |
 | Defaults vs explicit values | `advanced --offline` on a new stopped slot preserves unset values. Use the wrapper with `--bin pnpm` for its `tsx` helper. Creation on a live server already writes defaults. |
 | Restored group conversations | `ledger` with `--claude-config-dir "$R/claude"` binds synthetic transcripts. Replay isn't a live model session. |
 
 `--commodores`, `--theaters`, `--objectives` vary counts where supported; ledger and taskforce have fixed shapes. The fake directory argument points at controls; it doesn't select the running host's executable. For tours use [seed-onboarding](../scripts/seed-onboarding.mts) on the running slot.
+
+## Compare reply actions
+
+Before first `serve`, use a new empty run from [setup](setup.md#isolate-the-console):
+
+```bash
+node "$S/isolated-env.mjs" --run-dir "$R" --fresh --bin pnpm -- node "$S/seed/seed.mjs" --dir "$R/console" --profile replies --offline
+```
+
+Start the fake-backed server **without** `--fresh`. At `/console/objectives` select **Seed 1** (`report.objectives`) and **Seed taskforce** (`actions` linked by `replyTo`) in turn. Check the reply above its text for **Release checklist** (steer) and **Archive notes** (edit). The taskforce resolves titles against the speaker's board: transcript IDs alone showed missing goals. This checks restored labels, not live collection or entrance motion.
+
+## Warm up a live fake turn
+
+After restart, the first scripted entry timed out in a reported case: SDK initialization can lag server readiness. Before timing entry or staging a reply, call [prepareSeedCommodore](../scripts/seed/commodore.mjs) again with the reopened slot's `api`, `consoleDir`, `fakeDir` and target `commodoreId`. Its unscripted warm-up waits for the message's result and an idle session, then checks the current SDK launch. Use the returned turn, not a pre-restart session ID. Skip warm-up when measuring cold start itself.
 
 ## When the right data lands on the wrong screen
 
