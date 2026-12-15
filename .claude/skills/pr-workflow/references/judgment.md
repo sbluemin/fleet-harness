@@ -8,6 +8,8 @@ Compare with the original request, supported behavior, exclusions and trade-offs
 
 Record the evidence in the PR. If a fix narrows behavior, reconsider that fix before expanding the patch. [Publish](publishing.md) the corrected topic and [check the cumulative delta](merge-and-cleanup.md#compare-the-final-diff) rather than opening another review round.
 
+Apply the root `AGENTS.md` test admission policy to new tests before the first push. In [#3359](https://github.com/sbluemin/fleet-harness/pull/3359#discussion_r4937231724), trimming the new test file to two storage-integrity cases after real-screen verification took another commit and another run of the checks.
+
 ## A green command can mean nothing ran
 
 `pnpm --filter <pkg> <script>` uses the `package.json` name, not necessarily the folder name. Check the complete output for the intended package, script, test count and terminal result. No match, missing script and zero tests are different from success. Vitest alone doesn't typecheck. Run affected tests, types and builds; for changed CLI examples try the real command in an isolated fixture. A stub can test branching but not the actual flags or state lookup.
