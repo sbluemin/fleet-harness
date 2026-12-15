@@ -54,6 +54,12 @@ import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js"
 import { commanderOwnerOf } from "../commander-tab/commander-rows.js";
 import { ObjectiveChipCommodore } from "./objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
+import { CommanderObjectivePanel } from "../../../commodore/client/commodore-objective-panel.js";
+import {
+  setActiveCommanderPanelHost,
+  useCommanderObjectivePanelState,
+} from "../../../commodore/client/commodore-objective-panel-store.js";
+import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { openLedger } from "../../../execution/client/agent/chat/group/install.js";
 import { PluginObjectiveRenderer } from "../objective-renderer.js";
@@ -705,6 +711,30 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const commandBoardOpen = useCommandBoardOpen();
   const commandBoardReturnTarget = useCommandBoardReturnTarget();
   const hasCommodores = useCommodoreList().length > 0;
+  const commanderPanelState = useCommanderObjectivePanelState();
+  const stageObjective = useSyncExternalStore(
+    subscribeObjectiveOrFinished,
+    () => (subject ? findAnyObjective(subject.id) : null),
+    () => null,
+  );
+  const subjectCluster = subject
+    ? objectiveRecordClusters.find((candidate) => candidate.conversation?.objectiveId === subject.id || candidate.root === subject.id) ?? null
+    : null;
+  const isCommanderObjectiveStage = !stageConnectionStopped
+    && !commandBoardOpen
+    && !worldActive
+    && !stageViewOpen
+    && surfaceDescriptor === null
+    && subject !== null
+    && (subjectCluster !== null || stageObjective !== null);
+  const commanderPanelObjectiveId = isCommanderObjectiveStage ? subject.id : null;
+  const commanderPanelCommodoreId = isCommanderObjectiveStage
+    ? (stageObjective?.commodoreId ?? subjectCluster?.commodoreId ?? subject.commodoreId ?? null)
+    : null;
+  useLayoutEffect(() => {
+    setActiveCommanderPanelHost(commanderPanelObjectiveId);
+    return () => { setActiveCommanderPanelHost(null); };
+  }, [commanderPanelObjectiveId]);
   let surfaceSidePanelOpen = false;
   if (!commandBoardOpen && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanelOpen && surface) {
     try {
@@ -718,10 +748,12 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       surfaceSidePanelOpen = false;
     }
   }
+  const commanderSidePanelOpen = isCommanderObjectiveStage && (commanderPanelState.dockedOpen ?? true);
   const splitRight = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
   const splitBottom = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
   const hasSurfaceSidePanel = !commandBoardOpen && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
-  useConversationSidebarCompact(stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen);
+  const hasSidePanel = hasSurfaceSidePanel || isCommanderObjectiveStage;
+  useConversationSidebarCompact(stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen || commanderSidePanelOpen);
   // 보드에서 지휘관 대화로 들어온 뒤 사이드바 등 다른 경로로 다른 목표로 전환하면 복귀 표식을 즉시 걷는다.
   useEffect(() => {
     if (commandBoardReturnTarget?.kind !== "objective") return;
@@ -769,7 +801,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     />
     <section
       ref={setStageElement}
-      className={`conversation-stage${worldActive ? " is-the-world-open" : ""}${hasSurfaceSidePanel ? " has-side-panel" : ""}`}
+      className={`conversation-stage${worldActive ? " is-the-world-open" : ""}${hasSidePanel ? " has-side-panel" : ""}`}
       // 세 열은 창 높이 전체를 쓰고 서로 붙는다 — 사이드바의 실제 폭이 곧 이 칸의 좌우다. 도구 분할이 서면 그 폭(오른쪽)과
       // 대화 아래 줄 높이(아래)만큼 더 비킨다. 비킨 폭은 머리 pill 줄이 그만큼 오른쪽으로 더 뻗어 맨 위 줄 전체에 걸칠 때 쓴다.
       style={{ left: `var(--objective-panel-sidebar-width, ${insets.left}px)`, right: insets.right + splitRight, bottom: splitBottom, "--conversation-split-right": `${splitRight}px` } as CSSProperties}
@@ -795,19 +827,30 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           tools={tools}
         />
       ) : subject ? (
-        <ConversationColumn
-          key={subject.id}
-          state={state}
-          objectiveRecord={subject}
-          language={language}
-          objectiveRecordKinds={objectiveRecordKinds}
-          onClose={onClose}
-          browserSurfaceOpen={browserOpen}
-          suppressContextRail={worldActive}
-          showBoardReturn={commandBoardReturnTarget?.kind === "objective"
-            && commandBoardReturnTarget.objectiveId === subject.id}
-          tools={tools}
-        />
+        <>
+          <ConversationColumn
+            key={subject.id}
+            state={state}
+            objectiveRecord={subject}
+            language={language}
+            objectiveRecordKinds={objectiveRecordKinds}
+            onClose={onClose}
+            browserSurfaceOpen={browserOpen}
+            suppressContextRail={worldActive}
+            showBoardReturn={commandBoardReturnTarget?.kind === "objective"
+              && commandBoardReturnTarget.objectiveId === subject.id}
+            tools={tools}
+          />
+          {commanderPanelObjectiveId ? (
+            <FeatureErrorBoundary fallback={null}>
+              <CommanderObjectivePanel
+                objectiveId={commanderPanelObjectiveId}
+                commodoreId={commanderPanelCommodoreId}
+                language={language}
+              />
+            </FeatureErrorBoundary>
+          ) : null}
+        </>
       ) : pendingJump !== null ? (
         <div className="conversation-column">
           <div className="conversation-pill-row">{tools(null)}</div>

@@ -625,6 +625,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     window.history.replaceState(null, "", "/");
     root = document.createElement("div");
     document.body.appendChild(root);
+    vi.stubGlobal("innerWidth", 1440);
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
       cb(0);
       return 1;
@@ -876,6 +877,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     // Defer rAF manually so we observe the real browser order: remount fetch -> paint (rAF) -> reconnect signal (setTimeout 0).
     const rafQueue: FrameRequestCallback[] = [];
     let rafSeq = 1;
+    vi.stubGlobal("innerWidth", 1440);
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
       rafQueue.push(cb);
       return ++rafSeq;

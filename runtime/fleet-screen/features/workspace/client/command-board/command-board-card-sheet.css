@@ -74,6 +74,10 @@
   box-sizing: border-box;
 }
 
+.command-board-sheet[data-detail-host="commander"] .command-board-sheet-topbar {
+  padding-left: 16px;
+}
+
 .command-board-sheet-title {
   flex: 1;
   min-width: 0;
