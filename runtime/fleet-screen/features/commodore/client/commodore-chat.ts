@@ -8,7 +8,6 @@ import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } 
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { BOARD_TOOL_NAMES, COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/commodore/shared/report-markers";
-import { upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 import type { CommodoreAsk, CommodoreLiveEvent, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { readCommodore } from "./commodore-state.js";
@@ -761,13 +760,22 @@ function mergeArchiveReport(
   const archived = tools.flatMap((tool) => tool.archived ?? []);
   if (!archived.length) return existing;
   const objectives = [...(existing?.objectives ?? [])];
+  let changed = false;
   for (const item of archived) {
-    upsertReportObjective(
-      objectives,
-      { id: item.id, title: item.title, state: "archive" },
-      { create: (base) => base },
-    );
+    const index = objectives.findIndex((entry) => entry.id === item.id);
+    if (index >= 0) {
+      const current = objectives[index]!;
+      // 이미 호스트가 기록한 후속 상태(예: archive 뒤 restore)·갱신 제목은 보존하고, 상태 없는 구기록만 보완한다.
+      if (!current.state) {
+        objectives[index] = { ...current, state: "archive" };
+        changed = true;
+      }
+      continue;
+    }
+    objectives.push({ id: item.id, title: item.title, state: "archive" });
+    changed = true;
   }
+  if (!changed) return existing;
   return existing ? { ...existing, objectives } : { blockId: fallbackBlockId, objectives };
 }
 

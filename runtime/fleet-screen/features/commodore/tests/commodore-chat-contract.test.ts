@@ -1017,6 +1017,20 @@ describe("commodore archive report projection contract", () => {
       { seq: 21, at: 5_100, kind: "tool", name: "objective_manage", action: "remove", ok: true, objectiveId: "obj-a", title: "agy 구성원 기동 방식", archived: [{ id: "obj-a", title: "agy 구성원 기동 방식" }] },
     ];
     expect(commodoreConversationEntries(t, "c1", inFlight, [], liveObjectives, undefined, [], "보리")).toEqual([]);
+
+    // 같은 턴에서 archive 뒤 restore·제목 변경이 이어진 경우 호스트가 기록한 최신 상태와 제목을 덮어쓰지 않는다.
+    const archivedThenRestored: CommodoreTranscriptEntry[] = [
+      { seq: 22, at: 6_000, kind: "wake", reasons: ["message"] },
+      { seq: 23, at: 6_100, kind: "tool", name: "objective_manage", action: "archive", ok: true, objectiveId: "obj-r", title: "보관 전 제목", archived: [{ id: "obj-r", title: "보관 전 제목" }] },
+      { seq: 24, at: 6_150, kind: "tool", name: "objective_manage", action: "restore", ok: true, objectiveId: "obj-r", title: "보관 전 제목", restored: [{ id: "obj-r", title: "보관 전 제목" }] },
+      { seq: 25, at: 6_200, kind: "text", text: "다시 복원하고 제목도 맞췄어.", report: { blockId: "b-5", objectives: [{ id: "obj-r", title: "복원 후 새 제목", state: "restore" }] } },
+      { seq: 26, at: 6_250, kind: "result", outcome: "ok" },
+    ];
+    const restoredReply = commodoreConversationEntries(t, "c1", archivedThenRestored, [], liveObjectives, undefined, [], "보리")
+      .find((entry) => entry.id === "c25");
+    expect(restoredReply?.kind === "message" ? restoredReply.report?.objectives : []).toEqual([
+      { id: "obj-r", title: "복원 후 새 제목", state: "restore" },
+    ]);
   });
 });
 
