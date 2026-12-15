@@ -1,0 +1,1111 @@
+import QuartzCore
+import SwiftUI
+
+// MARK: - Display-Synced Real Progress Driver
+
+private final class DisplayLinkProxy: NSObject {
+  weak var owner: MobileHomeMotionDriver?
+
+  @objc func step(_ link: CADisplayLink) {
+    MainActor.assumeIsolated {
+      owner?.tick(timestamp: link.timestamp)
+    }
+  }
+}
+
+private struct MotionTrack {
+  var progress: CGFloat = 0
+  var from: CGFloat = 0
+  var to: CGFloat = 0
+  var startTime: CFTimeInterval = 0
+  var duration: TimeInterval = 0
+  var isAnimating: Bool = false
+
+  mutating func setInteractive(_ value: CGFloat) {
+    let clamped = min(1, max(0, value))
+    progress = clamped
+    from = clamped
+    to = clamped
+    duration = 0
+    isAnimating = false
+  }
+
+  mutating func snap(to value: CGFloat) {
+    setInteractive(value)
+  }
+
+  mutating func start(
+    to target: CGFloat,
+    duration: TimeInterval,
+    now: CFTimeInterval
+  ) -> Bool {
+    let clampedTarget = min(1, max(0, target))
+    if isAnimating && abs(to - clampedTarget) < 0.001 {
+      return false
+    }
+    if !isAnimating && abs(progress - clampedTarget) < 0.001 {
+      progress = clampedTarget
+      to = clampedTarget
+      from = clampedTarget
+      return false
+    }
+    if duration <= 0.001 {
+      snap(to: clampedTarget)
+      return false
+    }
+    from = progress
+    to = clampedTarget
+    startTime = now
+    self.duration = duration
+    isAnimating = true
+    return true
+  }
+
+  mutating func advance(now: CFTimeInterval) -> Bool {
+    guard isAnimating else { return false }
+    let elapsed = max(0, now - startTime)
+    if elapsed >= duration {
+      progress = to
+      from = to
+      duration = 0
+      isAnimating = false
+      return false
+    }
+    let eased = MobileHomeMotionSpec.easeOutCubic(CGFloat(elapsed / duration))
+    progress = from + (to - from) * eased
+    return true
+  }
+}
+
+/// Drives drawer and conversation transitions with a single real frame-by-frame progress value.
+/// Prevents SwiftUI `withAnimation` premature view unmounts and guarantees exact mid-flight re-grab.
+@MainActor
+@Observable
+private final class MobileHomeMotionDriver {
+  private(set) var drawerVisible = false
+  private(set) var drawerFullyOpen = false
+  private(set) var drawerProgress: CGFloat = 0 {
+    didSet {
+      if (oldValue > 0) != (drawerProgress > 0) {
+        drawerVisible = drawerProgress > 0
+      }
+      if (oldValue == 1) != (drawerProgress == 1) {
+        drawerFullyOpen = drawerProgress == 1
+      }
+    }
+  }
+  // The shell observes only the zero crossing, not every interactive frame.
+  private(set) var hasConversationProgress = false
+  private(set) var conversationProgress: CGFloat = 0 {
+    didSet {
+      if (oldValue > 0) != (conversationProgress > 0) {
+        hasConversationProgress = conversationProgress > 0
+      }
+    }
+  }
+
+  @ObservationIgnored private var drawer = MotionTrack()
+  @ObservationIgnored private var conversation = MotionTrack()
+  @ObservationIgnored nonisolated(unsafe) private var displayLink: CADisplayLink? = nil
+  @ObservationIgnored private var proxy: DisplayLinkProxy? = nil
+
+  deinit {
+    displayLink?.invalidate()
+    displayLink = nil
+  }
+
+  func setDrawerInteractive(_ value: CGFloat) {
+    drawer.setInteractive(value)
+    drawerProgress = drawer.progress
+    stopDisplayLinkIfIdle()
+  }
+
+  func setConversationInteractive(_ value: CGFloat) {
+    conversation.setInteractive(value)
+    conversationProgress = conversation.progress
+    stopDisplayLinkIfIdle()
+  }
+
+  func snapDrawer(to value: CGFloat) {
+    drawer.snap(to: value)
+    drawerProgress = drawer.progress
+    stopDisplayLinkIfIdle()
+  }
+
+  func snapConversation(to value: CGFloat) {
+    conversation.snap(to: value)
+    conversationProgress = conversation.progress
+    stopDisplayLinkIfIdle()
+  }
+
+  func animateDrawer(
+    to target: CGFloat,
+    velocity: CGFloat = 0,
+    drawerWidth: CGFloat,
+    reducedMotion: Bool
+  ) {
+    let remaining = abs(target - drawer.progress)
+    let duration = MobileHomeMotionSpec.settleDuration(
+      base: MobileHomeMotionSpec.drawerDuration,
+      remainingFraction: remaining,
+      velocityPointsPerSecond: velocity,
+      totalDistancePoints: max(1, drawerWidth),
+      reducedMotion: reducedMotion
+    )
+    if drawer.start(to: target, duration: duration, now: CACurrentMediaTime()) {
+      ensureDisplayLinkRunning()
+    } else {
+      drawerProgress = drawer.progress
+      stopDisplayLinkIfIdle()
+    }
+  }
+
+  func animateConversation(
+    to target: CGFloat,
+    baseDuration: TimeInterval,
+    velocity: CGFloat = 0,
+    containerWidth: CGFloat,
+    reducedMotion: Bool
+  ) {
+    let remaining = abs(target - conversation.progress)
+    let duration = MobileHomeMotionSpec.settleDuration(
+      base: baseDuration,
+      remainingFraction: remaining,
+      velocityPointsPerSecond: velocity,
+      totalDistancePoints: max(1, containerWidth),
+      reducedMotion: reducedMotion
+    )
+    if conversation.start(to: target, duration: duration, now: CACurrentMediaTime()) {
+      ensureDisplayLinkRunning()
+    } else {
+      conversationProgress = conversation.progress
+      stopDisplayLinkIfIdle()
+    }
+  }
+
+  func tick(timestamp: CFTimeInterval) {
+    let now = timestamp > 0 ? timestamp : CACurrentMediaTime()
+    let drawerRunning = drawer.advance(now: now)
+    let convRunning = conversation.advance(now: now)
+    if drawerProgress != drawer.progress {
+      drawerProgress = drawer.progress
+    }
+    if conversationProgress != conversation.progress {
+      conversationProgress = conversation.progress
+    }
+    if !drawerRunning && !convRunning {
+      stopDisplayLinkIfIdle()
+    }
+  }
+
+  private func ensureDisplayLinkRunning() {
+    if let displayLink {
+      displayLink.isPaused = false
+      return
+    }
+    let linkProxy = DisplayLinkProxy()
+    linkProxy.owner = self
+    let link = CADisplayLink(target: linkProxy, selector: #selector(DisplayLinkProxy.step(_:)))
+    let maximum = Float(UIScreen.main.maximumFramesPerSecond)
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maximum), maximum: maximum, preferred: maximum)
+    link.add(to: .main, forMode: .common)
+    proxy = linkProxy
+    displayLink = link
+  }
+
+  private func stopDisplayLinkIfIdle() {
+    guard !drawer.isAnimating && !conversation.isAnimating else { return }
+    // One link per home lifetime. A paused link produces no idle callbacks and
+    // the first pop need not register a new display source on the main run loop.
+    displayLink?.isPaused = true
+  }
+}
+
+private struct DrawerMotionLayer<Panel: View>: View {
+  let motion: MobileHomeMotionDriver
+  let width: CGFloat
+  let reduceMotion: Bool
+  let allowPlayback: Bool
+  let close: () -> Void
+  @ViewBuilder let panel: Panel
+
+  var body: some View {
+    let progress = motion.drawerProgress
+    ZStack(alignment: .leading) {
+      MobileHomePalette.scrim
+        .ignoresSafeArea()
+        .onTapGesture(perform: close)
+        .accessibilityHidden(true)
+        .opacity(Double(progress))
+      panel
+        .environment(\.drawerPlaybackReady, allowPlayback && MobileHomeDrawerAvatarVisibility.isHorizontallyReady(
+          progress: progress, drawerWidth: width, reduceMotion: reduceMotion
+        ))
+        .frame(width: width)
+        .offset(x: reduceMotion ? 0 : -width * (1 - progress))
+        .opacity(reduceMotion ? progress : 1)
+    }
+  }
+}
+
+/// The parent supplies built pages, not builders. Only these transforms observe
+/// each conversation tick; a pop need not call the roster or message builders again.
+private struct HomePagePair<Home: View, Conversation: View>: View {
+  let motion: MobileHomeMotionDriver
+  let width: CGFloat
+  let reduceMotion: Bool
+  let presented: Bool
+  @ViewBuilder let home: Home
+  @ViewBuilder let conversation: Conversation
+
+  @Environment(\.mobileHomeAccessibilityOccluded) private var parentOccluded
+
+  var body: some View {
+    let progress = motion.conversationProgress
+    let hideHome = parentOccluded || presented
+    let hideConversation = parentOccluded || !presented
+    ZStack {
+      home
+        .offset(x: reduceMotion ? 0 : -width * 0.22 * progress)
+        .allowsHitTesting(!presented)
+        .environment(\.mobileHomeAccessibilityOccluded, hideHome)
+        .accessibilityElement(children: hideHome ? .ignore : .contain)
+        .accessibilityHidden(hideHome)
+      conversation
+        .offset(x: reduceMotion ? 0 : width * (1 - progress))
+        .opacity(presented ? (reduceMotion ? progress : 1) : 0)
+        .allowsHitTesting(presented)
+        .environment(\.mobileHomeAccessibilityOccluded, hideConversation)
+        .accessibilityElement(children: hideConversation ? .ignore : .contain)
+        .accessibilityHidden(hideConversation)
+    }
+  }
+}
+
+/// Reading the tab here, instead of at the root, leaves the supplied roster and
+/// the hidden drawer untouched on return and when reopening the same owner.
+private struct PhoneNavigation<Feed: View, More: View, Conversation: View>: View {
+  let store: MobileHomeStateStore
+  let motion: MobileHomeMotionDriver
+  let width: CGFloat
+  let reduceMotion: Bool
+  let accessibilityFocus: AccessibilityFocusState<MobileHomeAccessibilityTarget?>.Binding
+  let onPresentationChange: (Bool) -> Void
+  let onConversationHidden: () -> Void
+  let onTab: (MobileHomeTab) -> Void
+  @State private var keyboardCoversTabs = false
+  @ViewBuilder let feed: Feed
+  @ViewBuilder let more: () -> More
+  @ViewBuilder let conversation: (Bool) -> Conversation
+
+  var body: some View {
+    let presented = store.isConversationPresented
+    let mounted = presented || motion.hasConversationProgress
+    VStack(spacing: 0) {
+      HomePagePair(
+        motion: motion,
+        width: width,
+        reduceMotion: reduceMotion,
+        presented: mounted
+      ) {
+        if store.activeTab == .more { more() } else { feed }
+      } conversation: {
+        conversation(mounted)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .clipped()
+
+      if !keyboardCoversTabs {
+        MobileHomeBottomTabBar(
+          activeTab: store.activeTab,
+          accessibilityFocus: accessibilityFocus,
+          onSelect: onTab
+        )
+        .transition(.identity)
+      }
+    }
+    .background {
+      // Compare the same pane with and without keyboard avoidance. Only the
+      // probe ignores the keyboard; the composer keeps its normal safe area.
+      GeometryReader { viewport in
+        GeometryReader { full in
+          // Match the legacy 100-unit cutoff, excluding accessory-only insets.
+          let covered = viewport.size.width > 0 && viewport.size.height > 0
+            && full.size.width == viewport.size.width
+            && full.size.height - viewport.size.height >= 100
+          Color.clear.onChange(of: covered, initial: true) { _, value in
+            keyboardCoversTabs = value
+          }
+        }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+      }
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+    }
+    .onChange(of: presented) { _, value in onPresentationChange(value) }
+    .onChange(of: mounted) { _, isMounted in
+      if !isMounted { onConversationHidden() }
+    }
+  }
+}
+
+private enum DragAxisLock {
+  case undecided
+  case horizontal
+  case vertical
+}
+
+private enum ActiveHorizontalGesture {
+  case none
+  case drawer
+  case conversationBack
+}
+
+// MARK: - Root Home View
+
+/// Native iOS Home shell supporting single-pane phone and two-pane split layouts,
+/// interruptible left glass drawer, iOS edge-swipe conversation back, and real search.
+struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
+  let scopeKey: MobileHomeScopeKey
+  let session: ConsoleSessionHandle
+  let console: MobileHomeConsoleInfo
+  let commodores: [CommodoreSummary]
+  let isLoading: Bool
+  let isRefreshing: Bool
+  let errorMessage: String?
+  let openConsoleManager: () -> Void
+  let onRefresh: @MainActor () async -> Void
+  let avatar: (CommodoreSummary) -> Avatar
+  let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
+
+  @State private var store: MobileHomeStateStore
+  @State private var motion = MobileHomeMotionDriver()
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scenePhase
+
+  // Pre-keyboard safe area size used for split layout decisions.
+  @State private var safeWindowSize: CGSize = .zero
+
+  // Shared horizontal drag arbitration & system cancellation recovery state.
+  @GestureState private var isHorizontalGestureActive = false
+  @State private var dragAxis: DragAxisLock = .undecided
+  @State private var activeGesture: ActiveHorizontalGesture = .none
+  @State private var dragStartProgress: CGFloat = 0
+
+  // Accessibility focus continuity across drawer, conversation, search, and split transitions.
+  @AccessibilityFocusState private var accessibilityFocus: MobileHomeAccessibilityTarget?
+  @State private var focusCoordinator = MobileHomeFocusCoordinator()
+  @State private var searchDismissing = false
+
+  init(
+    scopeKey: MobileHomeScopeKey,
+    session: ConsoleSessionHandle,
+    console: MobileHomeConsoleInfo,
+    commodores: [CommodoreSummary],
+    isLoading: Bool = false,
+    isRefreshing: Bool = false,
+    errorMessage: String? = nil,
+    store: MobileHomeStateStore? = nil,
+    openConsoleManager: @escaping () -> Void,
+    onRefresh: @escaping @MainActor () async -> Void,
+    @ViewBuilder avatar: @escaping (CommodoreSummary) -> Avatar,
+    @ViewBuilder conversationContent: @escaping (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
+  ) {
+    self.scopeKey = scopeKey
+    self.session = session
+    self.console = console
+    self.commodores = commodores
+    self.isLoading = isLoading
+    self.isRefreshing = isRefreshing
+    self.errorMessage = errorMessage
+    self.openConsoleManager = openConsoleManager
+    self.onRefresh = onRefresh
+    self.avatar = avatar
+    self.conversationContent = conversationContent
+    _store = State(initialValue: store ?? MobileHomeStateStore(initialScope: scopeKey))
+  }
+
+  private var splitListWidth: CGFloat? {
+    MobileSplitLayout.resolveListWidth(for: safeWindowSize)
+  }
+
+  private var isSplit: Bool {
+    splitListWidth != nil
+  }
+
+  private var isScopeAligned: Bool {
+    store.scopeKey == scopeKey
+  }
+
+  private var effectiveSnapshot: MobileHomeScopeSnapshot {
+    store.effectiveSnapshot(for: scopeKey)
+  }
+
+  private var effectiveSelectedCommodore: CommodoreSummary? {
+    guard let id = isScopeAligned ? store.selectedCommodoreId : effectiveSnapshot.selectedCommodoreId else { return nil }
+    return commodores.first { $0.commodoreId == id }
+  }
+
+  var body: some View {
+    let showSearch = isScopeAligned && store.isSearchPresented
+    let showDrawer = isScopeAligned && (store.isDrawerOpen || motion.drawerVisible)
+    let isBackgroundOccluded = showDrawer || showSearch || searchDismissing
+    let drawerInteractive = showDrawer && !showSearch && store.isDrawerOpen && motion.drawerFullyOpen
+
+    ZStack(alignment: .leading) {
+      Group {
+        if let listWidth = splitListWidth {
+          splitLayout(listWidth: listWidth)
+            .onChange(of: store.isConversationPresented) { _, presented in
+              handleConversationPresentation(presented)
+            }
+        } else {
+          singlePaneLayout
+        }
+      }
+      .allowsHitTesting(!isBackgroundOccluded)
+      .environment(\.mobileHomeAccessibilityOccluded, isBackgroundOccluded)
+      .accessibilityElement(children: isBackgroundOccluded ? .ignore : .contain)
+      .accessibilityHidden(isBackgroundOccluded)
+
+      // Keep the drawer's Metal views mounted so an edge drag doesn't have to create
+      // a renderer for every row. Hidden content neither draws nor receives input.
+      drawerOverlay(visible: showDrawer, allowPlayback: showDrawer && !showSearch, interactive: drawerInteractive)
+        .opacity(showDrawer ? 1 : 0)
+        .allowsHitTesting(showDrawer && !showSearch)
+        .accessibilityElement(children: drawerInteractive ? .contain : .ignore)
+        .accessibilityAddTraits(drawerInteractive ? .isModal : [])
+        .accessibilityHidden(!drawerInteractive)
+        .onChange(of: drawerInteractive) { _, ready in
+          if ready { focusDrawerEntry() }
+        }
+        .zIndex(20)
+
+      if showSearch {
+        MobileHomeSearchOverlayView(
+          query: $store.searchQuery,
+          commodores: store.filteredCommodores(from: commodores),
+          selectedCommodoreId: effectiveSnapshot.selectedCommodoreId,
+          onSelectCommodore: { commodore in
+            openCommodoreWithMotion(commodore)
+          },
+          onClose: dismissSearch,
+          avatar: avatar
+        )
+        .transition(.opacity)
+        .zIndex(30)
+      }
+    }
+    .background(MobileHomePalette.canvas.ignoresSafeArea())
+    .background {
+      // Captures pre-keyboard safe area so IME presentation never collapses split mode.
+      GeometryReader { proxy in
+        Color.clear
+          .onAppear { updateSafeWindowSize(proxy.size) }
+          .onChange(of: proxy.size) { _, newSize in updateSafeWindowSize(newSize) }
+      }
+      .ignoresSafeArea(.keyboard)
+    }
+    // Once an edge drag wins, releasing over the same row must not also tap it.
+    .disabled(activeGesture != .none)
+    .simultaneousGesture(horizontalNavigationGesture)
+    .onKeyPress(.escape) {
+      performBack() ? .handled : .ignored
+    }
+    .onAppear {
+      store.switchScope(to: scopeKey)
+      reconcileRosterState()
+      syncMotionToStore()
+    }
+    .onDisappear {
+      focusCoordinator.cancelPending(clearReturnTarget: true)
+    }
+    .onChange(of: scopeKey) { _, newScope in
+      resetGestureState()
+      searchDismissing = false
+      focusCoordinator.cancelPending(clearReturnTarget: true)
+      store.switchScope(to: newScope)
+      reconcileRosterState()
+      syncMotionToStore()
+    }
+    .onChange(of: commodores) { _, _ in
+      reconcileRosterState()
+    }
+    .onChange(of: isLoading) { _, _ in
+      reconcileRosterState()
+    }
+    .onChange(of: isRefreshing) { _, _ in
+      reconcileRosterState()
+    }
+    .onChange(of: errorMessage) { _, _ in
+      reconcileRosterState()
+    }
+    .onChange(of: store.isDrawerOpen) { _, isOpen in
+      guard isScopeAligned else { return }
+      let drawerWidth = MobileHomeMotionSpec.drawerWidth(for: max(safeWindowSize.width, 320))
+      motion.animateDrawer(to: isOpen ? 1 : 0, drawerWidth: drawerWidth, reducedMotion: reduceMotion)
+      if isOpen {
+        focusCoordinator.cancelPending()
+      } else if !store.isSearchPresented, focusCoordinator.returnTarget != nil {
+        focusCoordinator.queueReturn(fallback: fallbackReturnTarget)
+        flushPendingFocusIfReady(isBackgroundOccluded: isBackgroundOccluded)
+      }
+    }
+    .onChange(of: isBackgroundOccluded) { _, occluded in
+      guard isScopeAligned else { return }
+      if !occluded {
+        flushPendingFocusIfReady(isBackgroundOccluded: false)
+      } else if !store.isDrawerOpen && !store.isSearchPresented {
+        // An interactive opening can be cancelled without ever committing isDrawerOpen.
+        focusCoordinator.captureReturnTarget(accessibilityFocus ?? fallbackReturnTarget)
+        focusCoordinator.queueReturn(fallback: fallbackReturnTarget)
+      }
+    }
+    .onChange(of: store.drawerGuidesToConversationSelection) { _, guided in
+      if guided && drawerInteractive {
+        focusDrawerRoster()
+      }
+    }
+    .onChange(of: isSplit) { _, _ in
+      recoverCancelledGesture()
+      guard isScopeAligned else { return }
+      motion.snapConversation(to: store.isConversationPresented && effectiveSelectedCommodore != nil ? 1 : 0)
+      guard !isBackgroundOccluded else { return }
+      if store.isConversationPresented {
+        scheduleAccessibilityFocus(.conversationHeader)
+      } else if let selectedId = store.selectedCommodoreId {
+        scheduleAccessibilityFocus(.commodoreRow(selectedId))
+      }
+    }
+    .onChange(of: isHorizontalGestureActive) { _, active in
+      guard !active else { return }
+      Task { @MainActor in
+        await Task.yield()
+        if !isHorizontalGestureActive && dragAxis != .undecided {
+          recoverCancelledGesture()
+        }
+      }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase != .active && dragAxis != .undecided {
+        recoverCancelledGesture()
+      }
+    }
+  }
+
+  // MARK: - Single-Pane Layout
+
+  private var singlePaneLayout: some View {
+    let containerWidth = max(safeWindowSize.width, 320)
+    let selected = effectiveSelectedCommodore
+    return PhoneNavigation(
+      store: store,
+      motion: motion,
+      width: containerWidth,
+      reduceMotion: reduceMotion,
+      accessibilityFocus: $accessibilityFocus,
+      onPresentationChange: { presented in
+        guard isScopeAligned else { return }
+        motion.animateConversation(
+          to: presented ? 1 : 0,
+          baseDuration: presented ? MobileHomeMotionSpec.pushDuration : MobileHomeMotionSpec.popDuration,
+          containerWidth: containerWidth,
+          reducedMotion: reduceMotion
+        )
+        handleConversationPresentation(presented)
+      },
+      onConversationHidden: {
+        guard isScopeAligned else { return }
+        let occluded = store.isDrawerOpen || motion.drawerVisible || store.isSearchPresented
+        flushPendingFocusIfReady(isBackgroundOccluded: occluded)
+      },
+      onTab: { tab in
+        if tab == .conversation && selected == nil {
+          focusCoordinator.captureReturnTarget(.tab(.conversation))
+        } else {
+          focusCoordinator.cancelPending(clearReturnTarget: true)
+        }
+        store.selectTab(tab, isSplit: false)
+      }
+    ) {
+      MobileHomeFeedView(
+        console: console,
+        commodores: commodores,
+        selectedCommodore: selected,
+        isLoading: isLoading,
+        isRefreshing: isRefreshing,
+        errorMessage: errorMessage,
+        scrollAnchorId: scrollAnchorBinding,
+        accessibilityFocus: $accessibilityFocus,
+        openDrawer: { openDrawerFromTrigger(.menuButton) },
+        openConsoleManager: openConsoleManager,
+        onSelectCommodore: { commodore in
+          openCommodoreWithMotion(commodore)
+        },
+        onRefresh: onRefresh,
+        avatar: avatar
+      )
+    } more: {
+      MobileHomeMoreView(
+        console: console,
+        commodoreCount: commodores.count,
+        isSplit: false,
+        isRefreshing: isRefreshing,
+        accessibilityFocus: $accessibilityFocus,
+        openDrawer: { openDrawerFromTrigger(.menuButton) },
+        openSearch: { openSearchFromTrigger(.moreSearch) },
+        openConsoleManager: openConsoleManager,
+        onRefresh: onRefresh
+      )
+    } conversation: { mounted in
+      if let selected {
+        MobileHomeConversationShellView(
+          consoleId: scopeKey.activeConsoleId,
+          commodore: selected,
+          isSplit: false,
+          showBody: mounted,
+          accessibilityFocus: $accessibilityFocus,
+          openDrawer: { openDrawerFromTrigger(.conversationMenuButton) },
+          onBack: { store.returnToHomeFromConversation() },
+          avatar: avatar,
+          conversationContent: conversationContent
+        )
+        .id("\(scopeKey.activeConsoleId)::\(scopeKey.accountKey)::\(selected.commodoreId)")
+        .environment(\.scenePhase, mounted ? scenePhase : .inactive)
+      }
+    }
+  }
+
+  // MARK: - Two-Pane Split Layout
+
+  private func splitLayout(listWidth: CGFloat) -> some View {
+    HStack(spacing: 0) {
+      MobileHomeSplitListPane(
+        console: console,
+        commodores: commodores,
+        selectedCommodoreId: effectiveSnapshot.selectedCommodoreId,
+        activeTab: effectiveSnapshot.activeTab,
+        isLoading: isLoading,
+        isRefreshing: isRefreshing,
+        errorMessage: errorMessage,
+        scrollAnchorId: scrollAnchorBinding,
+        accessibilityFocus: $accessibilityFocus,
+        openConsoleManager: openConsoleManager,
+        openSearch: { openSearchFromTrigger(.searchButton) },
+        onSelectCommodore: { commodore in
+          openCommodoreWithMotion(commodore)
+        },
+        onSelectTab: { tab in
+          if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
+            focusCoordinator.captureReturnTarget(.tab(.conversation))
+          } else {
+            focusCoordinator.cancelPending(clearReturnTarget: true)
+          }
+          store.selectTab(tab, isSplit: true)
+        },
+        onRefresh: onRefresh,
+        avatar: avatar
+      )
+      .frame(width: listWidth)
+
+      Rectangle()
+        .fill(MobileHomePalette.hairline)
+        .frame(width: 1)
+        .ignoresSafeArea(edges: [.top, .bottom])
+
+      splitRightPane
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+
+  @ViewBuilder
+  private var splitRightPane: some View {
+    if effectiveSnapshot.activeTab == .more {
+      MobileHomeMoreView(
+        console: console,
+        commodoreCount: commodores.count,
+        isSplit: true,
+        isRefreshing: isRefreshing,
+        accessibilityFocus: $accessibilityFocus,
+        openDrawer: { openDrawerFromTrigger(.menuButton) },
+        openSearch: { openSearchFromTrigger(.moreSearch) },
+        openConsoleManager: openConsoleManager,
+        onRefresh: onRefresh
+      )
+    } else if effectiveSnapshot.activeTab == .conversation, let selected = effectiveSelectedCommodore {
+      MobileHomeConversationShellView(
+        consoleId: scopeKey.activeConsoleId,
+        commodore: selected,
+        isSplit: true,
+        accessibilityFocus: $accessibilityFocus,
+        openDrawer: { openDrawerFromTrigger(.conversationHeader) },
+        onBack: { store.returnToHomeFromConversation() },
+        avatar: avatar,
+        conversationContent: conversationContent
+      )
+      .id("\(scopeKey.activeConsoleId)::\(scopeKey.accountKey)::\(selected.commodoreId)")
+    } else {
+      MobileHomeSplitOverviewView(
+        console: console,
+        commodores: commodores,
+        session: session,
+        rosterError: errorMessage,
+        isRefreshing: isRefreshing,
+        accessibilityFocus: $accessibilityFocus,
+        openDrawer: { openDrawerFromTrigger(.menuButton) },
+        onSelectCommodore: { commodore in
+          openCommodoreWithMotion(commodore)
+        },
+        onRefresh: onRefresh,
+        avatar: avatar
+      )
+      .id(session.sessionKey)
+    }
+  }
+
+  // MARK: - Left Glass Drawer Overlay
+
+  private func drawerOverlay(visible: Bool, allowPlayback: Bool, interactive: Bool) -> some View {
+    let drawerWidth = MobileHomeMotionSpec.drawerWidth(for: max(safeWindowSize.width, 320))
+    return DrawerMotionLayer(motion: motion, width: drawerWidth, reduceMotion: reduceMotion,
+                             allowPlayback: allowPlayback, close: { store.closeDrawer() }) {
+      MobileHomeGlassDrawerView(
+        activeTab: visible ? effectiveSnapshot.activeTab : .home,
+        commodores: commodores,
+        selectedCommodoreId: visible ? effectiveSnapshot.selectedCommodoreId : nil,
+        guidesToConversationSelection: store.drawerGuidesToConversationSelection,
+        accessibilityFocus: $accessibilityFocus,
+        onSelectTab: { tab in
+          if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
+            store.guideDrawerToConversationSelection()
+            focusDrawerRoster()
+          } else {
+            focusCoordinator.captureReturnTarget(.tab(tab))
+            store.closeDrawer()
+            store.selectTab(tab, isSplit: isSplit)
+          }
+        },
+        onSelectCommodore: { commodore in
+          openCommodoreWithMotion(commodore)
+        },
+        onOpenSearch: {
+          focusCoordinator.captureReturnTarget(fallbackReturnTarget, preserveExisting: true)
+          store.openSearch()
+        },
+        onOpenConsoleManager: {
+          focusCoordinator.cancelPending(clearReturnTarget: true)
+          store.closeDrawer()
+          openConsoleManager()
+        },
+        onClose: {
+          store.closeDrawer()
+        },
+        isAccessible: interactive,
+        avatar: avatar
+      )
+      .allowsHitTesting(interactive)
+    }
+  }
+
+  // MARK: - Horizontal Drag Gesture (No Vertical Scroll Interference)
+
+  private var horizontalNavigationGesture: some Gesture {
+    DragGesture(minimumDistance: MobileHomeMotionSpec.dragActivationDistance, coordinateSpace: .local)
+      .updating($isHorizontalGestureActive) { _, state, _ in
+        state = true
+      }
+      .onChanged { value in
+        guard isScopeAligned, !store.isSearchPresented, !searchDismissing else { return }
+        if dragAxis == .vertical { return }
+
+        let dx = value.translation.width
+        let dy = value.translation.height
+
+        if dragAxis == .undecided {
+          let absX = abs(dx)
+          let absY = abs(dy)
+          guard hypot(absX, absY) >= MobileHomeMotionSpec.dragActivationDistance else { return }
+
+          // Yield immediately if vertical scroll dominates.
+          if absX <= absY * MobileHomeMotionSpec.horizontalDominanceRatio {
+            dragAxis = .vertical
+            return
+          }
+
+          let liveDrawer = motion.drawerProgress
+          let liveConv = motion.conversationProgress
+          let isDrawerVisible = liveDrawer > 0.01 || store.isDrawerOpen
+          let isFromLeadingEdge = value.startLocation.x <= MobileHomeMotionSpec.edgeGuardWidth
+
+          if isDrawerVisible {
+            if dx < 0 || liveDrawer < 0.99 {
+              dragAxis = .horizontal
+              activeGesture = .drawer
+              dragStartProgress = liveDrawer
+              motion.setDrawerInteractive(liveDrawer)
+            } else {
+              dragAxis = .vertical
+              return
+            }
+          } else if !isSplit && (liveConv > 0.01 || store.isConversationPresented) && isFromLeadingEdge && dx > 0 {
+            dragAxis = .horizontal
+            activeGesture = .conversationBack
+            dragStartProgress = liveConv
+            motion.setConversationInteractive(liveConv)
+          } else if isFromLeadingEdge && dx > 0 && (!isSplit || store.activeTab != .conversation) {
+            dragAxis = .horizontal
+            activeGesture = .drawer
+            dragStartProgress = liveDrawer
+            motion.setDrawerInteractive(liveDrawer)
+          } else {
+            dragAxis = .vertical
+            return
+          }
+        }
+
+        let containerWidth = max(safeWindowSize.width, 320)
+        switch activeGesture {
+        case .drawer:
+          let drawerWidth = max(1, MobileHomeMotionSpec.drawerWidth(for: containerWidth))
+          motion.setDrawerInteractive(dragStartProgress + dx / drawerWidth)
+        case .conversationBack:
+          motion.setConversationInteractive(dragStartProgress - dx / containerWidth)
+        case .none:
+          break
+        }
+      }
+      .onEnded { value in
+        let endedAxis = dragAxis
+        let endedGesture = activeGesture
+        resetGestureState()
+
+        guard isScopeAligned, endedAxis == .horizontal else { return }
+        let containerWidth = max(safeWindowSize.width, 320)
+        let velocityX = value.velocity.width
+
+        switch endedGesture {
+        case .drawer:
+          let drawerWidth = max(1, MobileHomeMotionSpec.drawerWidth(for: containerWidth))
+          let predictedProgress = min(1, max(0, dragStartProgress + value.predictedEndTranslation.width / drawerWidth))
+          let shouldOpen: Bool
+          if velocityX > MobileHomeMotionSpec.flickVelocityThreshold {
+            shouldOpen = true
+          } else if velocityX < -MobileHomeMotionSpec.flickVelocityThreshold {
+            shouldOpen = false
+          } else {
+            shouldOpen = predictedProgress >= 0.45
+          }
+
+          motion.animateDrawer(
+            to: shouldOpen ? 1 : 0,
+            velocity: velocityX,
+            drawerWidth: drawerWidth,
+            reducedMotion: reduceMotion
+          )
+          if shouldOpen {
+            store.openDrawer()
+          } else {
+            store.closeDrawer()
+          }
+
+        case .conversationBack:
+          let predictedProgress = min(1, max(0, dragStartProgress - value.predictedEndTranslation.width / containerWidth))
+          let shouldPop: Bool
+          if velocityX > MobileHomeMotionSpec.flickVelocityThreshold {
+            shouldPop = true
+          } else if velocityX < -MobileHomeMotionSpec.flickVelocityThreshold {
+            shouldPop = false
+          } else {
+            shouldPop = predictedProgress < 0.62
+          }
+
+          if shouldPop {
+            motion.animateConversation(
+              to: 0,
+              baseDuration: MobileHomeMotionSpec.popDuration,
+              velocity: velocityX,
+              containerWidth: containerWidth,
+              reducedMotion: reduceMotion
+            )
+            store.returnToHomeFromConversation()
+          } else {
+            if !store.isConversationPresented { store.selectTab(.conversation, isSplit: false) }
+            motion.animateConversation(
+              to: 1,
+              baseDuration: MobileHomeMotionSpec.pushDuration,
+              velocity: velocityX,
+              containerWidth: containerWidth,
+              reducedMotion: reduceMotion
+            )
+          }
+
+        case .none:
+          break
+        }
+      }
+  }
+
+  // MARK: - State, Motion & Accessibility Coordination
+
+  private var scrollAnchorBinding: Binding<String?> {
+    Binding(
+      get: { isScopeAligned ? store.homeScrollAnchorId : effectiveSnapshot.homeScrollAnchorId },
+      set: { newValue in
+        guard isScopeAligned else { return }
+        if store.homeScrollAnchorId != newValue {
+          store.homeScrollAnchorId = newValue
+        }
+      }
+    )
+  }
+
+  private func openCommodoreWithMotion(_ commodore: CommodoreSummary) {
+    focusCoordinator.cancelPending(clearReturnTarget: true)
+    if store.isDrawerOpen || store.isSearchPresented {
+      // Selecting another owner while already in conversation does not change tabs.
+      focusCoordinator.queueReturn(fallback: .conversationHeader)
+    }
+    store.openCommodore(commodore.commodoreId, isSplit: isSplit)
+  }
+
+  private func openDrawerFromTrigger(_ trigger: MobileHomeAccessibilityTarget) {
+    focusCoordinator.captureReturnTarget(trigger)
+    store.openDrawer()
+  }
+
+  private func openSearchFromTrigger(_ trigger: MobileHomeAccessibilityTarget) {
+    focusCoordinator.captureReturnTarget(trigger)
+    store.openSearch()
+  }
+
+  private func dismissSearch() {
+    guard store.isSearchPresented else { return }
+    focusCoordinator.queueReturn(fallback: fallbackReturnTarget)
+    searchDismissing = true
+    let fade = reduceMotion ? MobileHomeMotionSpec.reducedFadeDuration : 0.18
+    withAnimation(.easeOut(duration: fade), completionCriteria: .removed) {
+      store.closeSearch()
+    } completion: {
+      searchDismissing = false
+    }
+  }
+
+  @discardableResult
+  private func performBack() -> Bool {
+    if store.isSearchPresented {
+      dismissSearch()
+      return true
+    }
+    if searchDismissing { return true }
+    return store.handleBack(isSplit: isSplit)
+  }
+
+  private func updateSafeWindowSize(_ size: CGSize) {
+    guard size.width > 0, size.height > 0 else { return }
+    if abs(size.width - safeWindowSize.width) > 0.5 || abs(size.height - safeWindowSize.height) > 0.5 {
+      safeWindowSize = size
+    }
+  }
+
+  private func reconcileRosterState() {
+    store.reconcileCommodores(
+      commodores,
+      isLoading: isLoading,
+      isRefreshing: isRefreshing,
+      errorMessage: errorMessage
+    )
+    if store.selectedCommodoreId == nil && motion.hasConversationProgress {
+      motion.snapConversation(to: 0)
+    }
+  }
+
+  private func syncMotionToStore() {
+    let showConv = store.isConversationPresented && effectiveSelectedCommodore != nil
+    motion.snapConversation(to: showConv ? 1 : 0)
+    motion.snapDrawer(to: store.isDrawerOpen ? 1 : 0)
+  }
+
+  private func resetGestureState() {
+    dragAxis = .undecided
+    activeGesture = .none
+  }
+
+  private func recoverCancelledGesture() {
+    let interrupted = activeGesture
+    resetGestureState()
+    let containerWidth = max(safeWindowSize.width, 320)
+    switch interrupted {
+    case .drawer:
+      let drawerWidth = MobileHomeMotionSpec.drawerWidth(for: containerWidth)
+      motion.animateDrawer(
+        to: store.isDrawerOpen ? 1 : 0,
+        drawerWidth: drawerWidth,
+        reducedMotion: reduceMotion
+      )
+    case .conversationBack:
+      let target: CGFloat = store.isConversationPresented ? 1 : 0
+      motion.animateConversation(
+        to: target,
+        baseDuration: target > 0.5 ? MobileHomeMotionSpec.pushDuration : MobileHomeMotionSpec.popDuration,
+        containerWidth: containerWidth,
+        reducedMotion: reduceMotion
+      )
+    case .none:
+      break
+    }
+  }
+
+  private func focusDrawerEntry() {
+    if store.drawerGuidesToConversationSelection {
+      focusDrawerRoster()
+    } else {
+      scheduleAccessibilityFocus(.drawerHeader)
+    }
+  }
+
+  private func focusDrawerRoster() {
+    if let first = commodores.first {
+      scheduleAccessibilityFocus(.drawerCommodore(first.commodoreId))
+    } else {
+      scheduleAccessibilityFocus(.drawerRosterPrompt)
+    }
+  }
+
+  private var fallbackReturnTarget: MobileHomeAccessibilityTarget {
+    if store.isConversationPresented {
+      return isSplit ? .conversationHeader : .conversationMenuButton
+    }
+    return .menuButton
+  }
+
+  private func handleConversationPresentation(_ presented: Bool) {
+    guard isScopeAligned else { return }
+    let fallback: MobileHomeAccessibilityTarget
+    if presented {
+      fallback = .conversationHeader
+    } else if store.activeTab == .more {
+      fallback = .tab(.more)
+    } else {
+      fallback = store.selectedCommodoreId.map { .commodoreRow($0) } ?? .menuButton
+    }
+    focusCoordinator.queueReturn(fallback: fallback)
+    flushPendingFocusIfReady(isBackgroundOccluded: store.isDrawerOpen || motion.drawerVisible || store.isSearchPresented)
+  }
+
+  private func flushPendingFocusIfReady(isBackgroundOccluded: Bool) {
+    let closingConversation = !isSplit && !store.isConversationPresented && motion.hasConversationProgress
+    if let target = focusCoordinator.consumeIfReady(isOccluded: isBackgroundOccluded || searchDismissing || closingConversation) {
+      scheduleAccessibilityFocus(target)
+    }
+  }
+
+  private func scheduleAccessibilityFocus(_ target: MobileHomeAccessibilityTarget) {
+    guard UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning else { return }
+    let scheduledGeneration = focusCoordinator.generation
+    Task { @MainActor in
+      await Task.yield()
+      guard !Task.isCancelled, isScopeAligned, focusCoordinator.generation == scheduledGeneration else { return }
+      accessibilityFocus = target
+    }
+  }
+}

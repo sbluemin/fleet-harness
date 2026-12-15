@@ -122,6 +122,7 @@ final class ConnectionTests: XCTestCase {
     let id = try XCTUnwrap(vm.activeConsoleId)
 
     vm.disconnect()
+    XCTAssertNil(vm.rosterValidation)
     XCTAssertFalse(vm.isConnected)
     XCTAssertNil(vm.activeConsoleId)
     XCTAssertNil(vm.sessionKey)
@@ -194,6 +195,7 @@ final class ConnectionTests: XCTestCase {
 
     let slow = Task { await vm.reopenConsole("console-a") }
     await fulfillment(of: [gateA.entered], timeout: 2)
+    XCTAssertNil(vm.rosterValidation) // The first list has not committed a Live session.
     let receivedB = expectation(description: "B roster committed")
     let changes = vm.objectWillChange.sink {
       Task { @MainActor in
@@ -531,7 +533,12 @@ final class ConnectionTests: XCTestCase {
     return "fleet://join?code=\(code)"
   }
 
-  private static func makeCommodore(id: String, label: String) -> CommodoreSummary {
+  private static func makeCommodore(
+    id: String,
+    label: String,
+    lastText: String? = nil,
+    lastAt: Double = 1_000
+  ) -> CommodoreSummary {
     CommodoreSummary(
       commodoreId: id,
       alias: nil,
@@ -539,8 +546,241 @@ final class ConnectionTests: XCTestCase {
       theaters: [],
       active: true,
       run: CommodoreRunStatus(phase: "idle", step: nil, reason: nil, nextWakeAt: nil),
-      last: nil
+      last: lastText.map { CommodoreLastMessage(at: lastAt, text: $0, from: "commodore") }
     )
+  }
+
+  // MARK: - Home roster invalidation
+
+  private func rosterSession(grade: ConsoleAccessGrade = .full) async throws
+    -> (ConsoleSessionViewModel, FakeTransportFactory, ConsoleSessionHandle) {
+    let origin = "https://127.0.0.1:44321"
+    let factory = FakeTransportFactory()
+    factory.nextJoinGrade = grade
+    factory.commodoresByOrigin[origin] = [
+      Self.makeCommodore(id: "a", label: "모바일", lastText: "삭제할 문장", lastAt: 500),
+      Self.makeCommodore(id: "b", label: "플랫폼", lastText: "다른 대화", lastAt: 400),
+    ]
+    factory.rosterByOrigin[origin] = [Self.makeCommodore(id: "a", label: "모바일")]
+    let vm = ConsoleSessionViewModel(store: FakeCredentialStore(), transportFactory: factory)
+    let link = try Self.makeJoinLink(endpoint: origin, token: String(repeating: "A", count: 24),
+                                    fingerprint: String(repeating: "B", count: 64), label: "Test")
+    await vm.connect(withRawLink: link)
+    return (vm, factory, try XCTUnwrap(vm.session))
+  }
+
+  func testLeaseValidationDistinguishesLoginAndRepeatedIdenticalOrEmptyResults() async throws {
+    let (vm, factory, session) = try await rosterSession()
+    var previous = try XCTUnwrap(vm.rosterValidation)
+    XCTAssertEqual(previous, RosterValidation(epoch: 0, phase: .verified))
+    for rows in [vm.commodores, [], []] {
+      factory.fetchCommodoresHandler = { _, _ in rows }
+      session.reportRosterEvent(.gap)
+      let gap = try XCTUnwrap(vm.rosterValidation)
+      XCTAssertEqual(gap.phase, .gap)
+      XCTAssertGreaterThan(gap.epoch, previous.epoch)
+      XCTAssertTrue(vm.commodores.allSatisfy { $0.last == nil })
+      let calls = factory.lastClient?.fetchCommodoresCallCount
+      await vm.refresh()
+      XCTAssertEqual(factory.lastClient?.fetchCommodoresCallCount, calls)
+      session.reportRosterEvent(.ready)
+      let verifying = try XCTUnwrap(vm.rosterValidation)
+      XCTAssertEqual(verifying.phase, .verifying)
+      XCTAssertGreaterThan(verifying.epoch, gap.epoch)
+      XCTAssertTrue(vm.commodores.allSatisfy { $0.last == nil })
+      await vm.refresh() // join the read queued by READY
+      let verified = try XCTUnwrap(vm.rosterValidation)
+      XCTAssertEqual(verified, RosterValidation(epoch: verifying.epoch, phase: .verified))
+      XCTAssertGreaterThan(verified.epoch, previous.epoch) // even if a scene skipped both intermediate updates
+      XCTAssertEqual(vm.commodores, rows)
+      previous = verified
+    }
+  }
+
+  func testPriorLoginCannotVerifyTheReplacementEvenForTheSameAccount() async throws {
+    let (vm, factory, old) = try await rosterSession()
+    let gate = AsyncGate()
+    let original = vm.commodores
+    factory.fetchCommodoresHandler = { _, call in
+      if call == 2 { await gate.wait(); return original }
+      return []
+    }
+    let slow = Task {
+      old.reportRosterEvent(.gap)
+      old.reportRosterEvent(.ready)
+      await vm.refresh()
+    }
+    await fulfillment(of: [gate.entered], timeout: 2)
+    await vm.reopenConsole(old.activeConsoleId)
+    let replacement = try XCTUnwrap(vm.session)
+    XCTAssertEqual(replacement.accountKey, old.accountKey)
+    XCTAssertNotEqual(replacement.sessionKey, old.sessionKey)
+    XCTAssertEqual(vm.rosterValidation?.phase, .verified)
+    replacement.reportRosterEvent(.gap)
+    let gap = try XCTUnwrap(vm.rosterValidation)
+    XCTAssertEqual(gap.phase, .gap)
+    gate.open()
+    await slow.value
+    old.reportRosterEvent(.ready)
+    XCTAssertTrue(vm.session === replacement)
+    XCTAssertEqual(vm.rosterValidation, gap)
+    XCTAssertTrue(vm.commodores.isEmpty)
+  }
+
+  func testClearInvalidatesOlderSuccessAndCoalescesChanges() async throws {
+    let (vm, factory, session) = try await rosterSession()
+    let client = try XCTUnwrap(factory.lastClient)
+    let original = vm.commodores
+    let fresh = Self.makeCommodore(id: "a", label: "모바일", lastText: "새 문장", lastAt: 700)
+    let staleGate = AsyncGate(), freshGate = AsyncGate(), lastGate = AsyncGate()
+    factory.fetchCommodoresHandler = { _, call in
+      switch call {
+      case 2: await staleGate.wait(); return original
+      case 3: await freshGate.wait(); return [fresh, original[1]]
+      default: await lastGate.wait(); return [fresh]
+      }
+    }
+    let home = MobileHomeStateStore()
+    home.openCommodore("a", isSplit: false)
+    home.homeScrollAnchorId = "b"
+    let request = Task { await vm.refresh() }
+    await fulfillment(of: [staleGate.entered], timeout: 2)
+    let validation = try XCTUnwrap(vm.rosterValidation)
+    session.reportRosterEvent(.cleared, commodoreId: "a")
+    XCTAssertEqual(vm.rosterValidation, validation)
+    XCTAssertNil(vm.commodores.first?.last)
+    XCTAssertEqual(vm.commodores.last, original.last)
+    XCTAssertEqual(MobileHomeFormatting.previewText(for: vm.commodores[0]), "아직 대화가 없습니다")
+    home.searchQuery = "삭제할"
+    XCTAssertTrue(home.filteredCommodores(from: vm.commodores).isEmpty)
+    XCTAssertEqual(recentActivityCommodores(vm.commodores).map(\.id), ["b"])
+    home.reconcileCommodores(vm.commodores)
+    XCTAssertEqual(home.selectedCommodoreId, "a")
+    XCTAssertEqual(home.homeScrollAnchorId, "b")
+    staleGate.open()
+    await fulfillment(of: [freshGate.entered], timeout: 2)
+    XCTAssertEqual(vm.rosterValidation, validation)
+    XCTAssertNil(vm.commodores.first?.last)
+    for _ in 0..<5 { session.reportRosterEvent(.changed, commodoreId: "a") }
+    freshGate.open()
+    await fulfillment(of: [lastGate.entered], timeout: 2)
+    XCTAssertEqual(vm.commodores, [fresh, original[1]])
+    lastGate.open()
+    await request.value
+    XCTAssertEqual(client.fetchCommodoresCallCount, 4)
+    XCTAssertEqual(vm.commodores, [fresh])
+    XCTAssertFalse(vm.isRefreshing)
+  }
+
+  func testScopedDenialsAndConfirmedRemovalAreDistinct() async throws {
+    let (vm, factory, session) = try await rosterSession()
+    let original = vm.commodores
+    let home = MobileHomeStateStore()
+    home.openCommodore("a", isSplit: false)
+    for event in [HomeRosterEvent.forbidden, .notFound] {
+      let verified = try XCTUnwrap(vm.rosterValidation)
+      XCTAssertEqual(verified.phase, .verified)
+      factory.fetchCommodoresHandler = { _, _ in throw ConsoleClientError.unreachable }
+      session.reportRosterEvent(event, commodoreId: "a")
+      XCTAssertEqual(vm.commodores.map(\.id), ["a", "b"])
+      XCTAssertNil(vm.commodores.first?.last)
+      XCTAssertEqual(vm.commodores.last, original.last)
+      await vm.refresh() // join the pending revalidation
+      XCTAssertNotNil(vm.listError)
+      XCTAssertEqual(vm.rosterValidation, verified)
+      XCTAssertNil(vm.commodores.first?.last)
+      XCTAssertEqual(vm.commodores.last, original.last)
+      factory.fetchCommodoresHandler = nil
+      await vm.refresh()
+      XCTAssertEqual(vm.commodores, original)
+    }
+    session.reportRosterEvent(.removed, commodoreId: "a")
+    XCTAssertEqual(vm.commodores, [original[1]])
+    home.reconcileCommodores(vm.commodores)
+    XCTAssertNil(home.selectedCommodoreId)
+    XCTAssertFalse(home.isConversationPresented)
+    await vm.refresh() // even a snapshot containing a removed row cannot revive it
+    XCTAssertEqual(vm.commodores, [original[1]])
+  }
+
+  func testGapBlocksBothLateOutcomesAndReadyWaitsForVerifiedList() async throws {
+    for lateFailure in [false, true] {
+      let (vm, factory, session) = try await rosterSession()
+      let original = vm.commodores
+      let previous = AsyncGate(), reconnected = AsyncGate(), retry = AsyncGate()
+      factory.fetchCommodoresHandler = { _, call in
+        switch call {
+        case 2:
+          await previous.wait()
+          if lateFailure { throw ConsoleClientError.sessionEnded }
+          return original
+        case 3: await reconnected.wait(); throw ConsoleClientError.unreachable
+        default: await retry.wait(); return [original[1]]
+        }
+      }
+      let request = Task { await vm.refresh() }
+      await fulfillment(of: [previous.entered], timeout: 2)
+      session.reportRosterEvent(.gap)
+      XCTAssertTrue(vm.commodores.allSatisfy { $0.last == nil })
+      session.reportRosterEvent(.changed, commodoreId: "b")
+      session.reportRosterEvent(.ready)
+      let verifying = try XCTUnwrap(vm.rosterValidation)
+      XCTAssertEqual(verifying.phase, .verifying)
+      previous.open()
+      await fulfillment(of: [reconnected.entered], timeout: 2)
+      XCTAssertEqual(vm.rosterValidation, verifying)
+      XCTAssertTrue(vm.session === session)
+      XCTAssertNil(vm.listError)
+      XCTAssertTrue(vm.commodores.allSatisfy { $0.last == nil })
+      reconnected.open()
+      await request.value
+      XCTAssertNotNil(vm.listError)
+      XCTAssertTrue(vm.commodores.allSatisfy { $0.last == nil })
+      XCTAssertFalse(vm.isRefreshing)
+      XCTAssertEqual(vm.rosterValidation, RosterValidation(epoch: verifying.epoch, phase: .failed))
+      let retryTask = Task { await vm.refresh() }
+      await fulfillment(of: [retry.entered], timeout: 2)
+      let retrying = try XCTUnwrap(vm.rosterValidation)
+      XCTAssertGreaterThan(retrying.epoch, verifying.epoch)
+      XCTAssertEqual(retrying.phase, .verifying)
+      XCTAssertTrue(vm.commodores.allSatisfy { $0.last == nil })
+      retry.open()
+      await retryTask.value
+      XCTAssertNil(vm.listError)
+      XCTAssertEqual(vm.rosterValidation, RosterValidation(epoch: retrying.epoch, phase: .verified))
+      XCTAssertEqual(vm.commodores, [original[1]])
+    }
+  }
+
+  func testInvalidIDsMonitoringAndStaleHandlesDoNotRefresh() async throws {
+    let (vm, factory, old) = try await rosterSession()
+    let original = vm.commodores
+    for event in [HomeRosterEvent.cleared, .removed, .forbidden, .notFound, .changed] {
+      old.reportRosterEvent(event)
+      old.reportRosterEvent(event, commodoreId: "   ")
+    }
+    old.reportRosterEvent(.gap, commodoreId: "a")
+    old.reportRosterEvent(.ready, commodoreId: "a")
+    XCTAssertEqual(vm.commodores, original)
+    XCTAssertEqual(factory.lastClient?.fetchCommodoresCallCount, 1)
+    await vm.reopenConsole(old.activeConsoleId)
+    XCTAssertFalse(old.isValid)
+    old.reportRosterEvent(.removed, commodoreId: "a")
+    old.reportRosterEvent(.gap)
+    XCTAssertEqual(vm.commodores, original)
+    factory.nextResumeGrade = .monitoring
+    await vm.reopenConsole(old.activeConsoleId)
+    let limited = try XCTUnwrap(vm.session)
+    let validation = try XCTUnwrap(vm.rosterValidation)
+    limited.reportRosterEvent(.removed, commodoreId: "a")
+    limited.reportRosterEvent(.gap)
+    limited.reportRosterEvent(.ready)
+    await Task.yield()
+    XCTAssertEqual(vm.rosterValidation, validation)
+    XCTAssertEqual(factory.lastClient?.fetchCommodoresCallCount, 0)
+    XCTAssertEqual(factory.lastClient?.fetchRosterCallCount, 1)
+    XCTAssertEqual(vm.commodores.map(\.id), ["a"])
+    XCTAssertNil(vm.commodores.first?.last)
   }
 
   private static func makeQRPNG(from text: String) -> Data? {
@@ -623,6 +863,7 @@ private final class FakeTransportFactory: ConsoleTransportFactory, @unchecked Se
   var commodoresByOrigin: [String: [CommodoreSummary]] = [:]
   var rosterByOrigin: [String: [CommodoreSummary]] = [:]
   var fetchGateByOrigin: [String: AsyncGate] = [:]
+  var fetchCommodoresHandler: (@Sendable (ConsoleEndpoint, Int) async throws -> [CommodoreSummary])? = nil
 
   var createdClients: [FakeTransportClient] = []
   var lastClient: FakeTransportClient? { createdClients.last }
@@ -682,6 +923,11 @@ private final class FakeTransportClient: ConsoleTransportClient, @unchecked Send
 
   func fetchCommodores(endpoint: ConsoleEndpoint) async throws -> CommodoreListResponse {
     fetchCommodoresCallCount += 1
+    let callIndex = fetchCommodoresCallCount
+    if let handler = factory.fetchCommodoresHandler {
+      let list = try await handler(endpoint, callIndex)
+      return CommodoreListResponse(commodores: list, order: nil)
+    }
     if let gate = factory.fetchGateByOrigin[endpoint.origin] {
       await gate.wait()
     }

@@ -1,0 +1,197 @@
+import Foundation
+import SwiftUI
+
+enum MobileHomeObjectiveTone: Int, Sendable {
+  case awaiting, running, idle
+
+  var dotColor: Color {
+    switch self {
+    case .awaiting: return .orange
+    case .running: return .green
+    case .idle: return .secondary
+    }
+  }
+
+  var koreanAccessibilityStatus: String {
+    switch self {
+    case .awaiting: return "확인 대기"
+    case .running: return "진행 중"
+    case .idle: return "대기"
+    }
+  }
+}
+
+struct MobileHomeActiveObjective: Equatable, Sendable, Identifiable {
+  let id: String
+  let commodoreId: String
+  let commodoreName: String
+  let title: String
+  let tone: MobileHomeObjectiveTone
+  let progress: String?
+  let activityAt: Double
+
+  static func sortOrder(_ lhs: Self, _ rhs: Self) -> Bool {
+    if lhs.tone != rhs.tone { return lhs.tone.rawValue < rhs.tone.rawValue }
+    if lhs.activityAt != rhs.activityAt { return lhs.activityAt > rhs.activityAt }
+    return lhs.id < rhs.id
+  }
+}
+
+// Decode only the board fields needed by the read-only overview. An owner's
+// conversation turn does not tell us whether their objectives have started.
+private struct ObjectiveList: Decodable {
+  let objectives: [Board]
+
+  struct Board: Decodable {
+    struct Marker: Decodable {}
+    struct Commander: Decodable { let started: Bool }
+    struct Mission: Decodable { let done: Bool }
+    struct Hold: Decodable {
+      let target: String
+      let settled: Marker?
+    }
+
+    let id: String
+    let commodoreId: String?
+    let title: String
+    let createdAt: Double
+    let boardUpdatedAt: Double?
+    let archived: Bool?
+    let hasSession: Bool?
+    let commander: Commander
+    let planning: Bool?
+    let commenced: Bool?
+    let stoppedAt: Double?
+    let awaitingHandoff: Bool?
+    let awaitingReview: Bool?
+    let done: Marker?
+    let removed: Marker?
+    let criteriaProposals: [Marker]?
+    let personHolds: [Hold]?
+    let missions: [Mission]?
+
+    func active(for owner: CommodoreSummary) -> MobileHomeActiveObjective? {
+      guard removed == nil, archived != true, done == nil,
+            commodoreId == nil || commodoreId == owner.id else { return nil }
+      // Match allActiveChips: a review or a live hand-off to the person takes
+      // precedence over the fresh glyph. An open follow-up requires review.
+      let criteriaHeld = personHolds?.first { $0.target == "criteria" }.map { hold in
+        hold.settled == nil && criteriaProposals?.isEmpty == false
+      } ?? false
+      let awaiting = awaitingReview == true || criteriaHeld
+      guard awaiting || commander.started || hasSession == true else { return nil }
+      let running = stoppedAt == nil && (planning == true || (commenced == true && awaitingHandoff != true))
+      let progress = missions.flatMap { rows in
+        rows.isEmpty ? nil : "\(rows.filter(\.done).count)/\(rows.count)"
+      }
+      return MobileHomeActiveObjective(
+        id: id, commodoreId: owner.id, commodoreName: owner.displayName, title: title,
+        tone: awaiting ? .awaiting : (running ? .running : .idle), progress: progress,
+        activityAt: boardUpdatedAt ?? createdAt
+      )
+    }
+  }
+}
+
+@MainActor
+final class MobileHomeObjectivesStore: ObservableObject {
+  enum State: Equatable {
+    case unavailable
+    case loading
+    case loaded([MobileHomeActiveObjective])
+    case failed(String)
+  }
+
+  @Published private(set) var state: State = .loading
+  @Published private(set) var partialError: String?
+  private let maxConcurrency: Int
+  private var generation: UInt64 = 0
+
+  init(maxConcurrency: Int = 3) {
+    self.maxConcurrency = max(1, maxConcurrency)
+  }
+
+  /// The overview's keyed task owns all child requests. Cancellation reaches
+  /// the transport through ConsoleSessionHandle; old generations cannot publish.
+  func reloadAndWait(
+    session: ConsoleSessionHandle,
+    commodores: [CommodoreSummary],
+    rosterError: String?,
+    isRosterRefreshing: Bool
+  ) async {
+    guard !Task.isCancelled else { return }
+    generation &+= 1
+    let attempt = generation
+    partialError = nil
+    guard session.isValid, session.accessGrade == .full else {
+      state = .unavailable
+      return
+    }
+    state = .loading
+    guard !isRosterRefreshing else { return }
+    if let rosterError {
+      state = .failed(rosterError)
+      return
+    }
+    var seen = Set<String>()
+    var owners = commodores.filter { seen.insert($0.id).inserted }.makeIterator()
+    var items = [String: MobileHomeActiveObjective]()
+    var failures = 0
+    var denied = false
+    await withTaskGroup(of: OwnerResult.self) { group in
+      for _ in 0..<min(maxConcurrency, commodores.count) {
+        guard let owner = owners.next() else { break }
+        group.addTask { await Self.fetch(owner, session: session) }
+      }
+      for await result in group {
+        guard !Task.isCancelled, generation == attempt, session.isValid else {
+          group.cancelAll()
+          return
+        }
+        switch result {
+        case .loaded(let rows):
+          for item in rows { items[item.id] = item }
+        case .failed: failures += 1
+        case .denied:
+          denied = true
+          group.cancelAll()
+          return
+        }
+        if let owner = owners.next() {
+          group.addTask { await Self.fetch(owner, session: session) }
+        }
+      }
+    }
+    guard !Task.isCancelled, generation == attempt, session.isValid else { return }
+    if denied {
+      state = .unavailable
+    } else if failures > 0 && items.isEmpty {
+      state = .failed("진행 중인 목표를 불러오지 못했습니다.")
+    } else {
+      if failures > 0 { partialError = "일부 사령관의 목표를 불러오지 못했습니다." }
+      state = .loaded(items.values.sorted(by: MobileHomeActiveObjective.sortOrder))
+    }
+  }
+
+  private enum OwnerResult: Sendable {
+    case loaded([MobileHomeActiveObjective])
+    case failed, denied
+  }
+
+  nonisolated private static func fetch(_ owner: CommodoreSummary, session: ConsoleSessionHandle) async -> OwnerResult {
+    do {
+      try Task.checkCancellation()
+      let body = try JSONEncoder().encode(["commodoreId": owner.id, "language": "ko"])
+      let response = try await session.post(.objectivesState, body: body)
+      try Task.checkCancellation()
+      if response.status == 403 { return .denied }
+      guard response.status == 200 else { return .failed }
+      let list = try JSONDecoder().decode(ObjectiveList.self, from: response.body)
+      return .loaded(list.objectives.compactMap { $0.active(for: owner) })
+    } catch ConsoleClientError.monitoringAccessDenied {
+      return .denied
+    } catch {
+      return .failed
+    }
+  }
+}

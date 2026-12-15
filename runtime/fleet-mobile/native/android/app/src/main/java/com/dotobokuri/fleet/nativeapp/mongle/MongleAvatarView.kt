@@ -11,8 +11,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +81,18 @@ private class SurfaceSlotBridge {
   var pendingHeight: Int = 0
 }
 
+private val LocalMongleGroup = compositionLocalOf<MongleRenderGroup?> { null }
+
+/** A visibility transition is one GL command, not a new effect for every avatar. */
+@Composable
+internal fun MongleVisibilityGroup(covered: Boolean, content: @Composable () -> Unit) {
+  val context = LocalContext.current
+  val renderer = remember(context) { MongleSharedRenderer.getInstance(context) }
+  val group = remember(renderer) { MongleRenderGroup(covered) }
+  LaunchedEffect(group, covered) { renderer.setCovered(group, covered) }
+  CompositionLocalProvider(LocalMongleGroup provides group, content = content)
+}
+
 @Composable
 fun MongleAvatarView(
   commodoreId: String,
@@ -112,8 +126,9 @@ fun MongleAvatarView(
   val bridge = remember(renderer, commodoreId) { SurfaceSlotBridge() }
   var hasRenderedFrame by remember(renderer, commodoreId) { mutableStateOf(false) }
 
-  DisposableEffect(renderer, commodoreId, bridge) {
-    val id = renderer.registerSlot(latestInput)
+  val group = LocalMongleGroup.current
+  DisposableEffect(renderer, commodoreId, bridge, group) {
+    val id = renderer.registerSlot(latestInput, group)
     bridge.slotId = id
     val pending = bridge.pendingSurface
     if (pending != null) {
@@ -128,10 +143,8 @@ fun MongleAvatarView(
     }
   }
 
-  LaunchedEffect(renderer, commodoreId, input) {
-    bridge.slotId?.let { id ->
-      renderer.updateSlot(id, input)
-    }
+  LaunchedEffect(renderer, commodoreId, input, group) {
+    bridge.slotId?.let { id -> renderer.updateSlot(id, input) }
   }
 
   Box(

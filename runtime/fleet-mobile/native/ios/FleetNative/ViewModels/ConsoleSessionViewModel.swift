@@ -1,6 +1,20 @@
 import SwiftUI
 import UIKit
 
+enum RosterValidationPhase: Equatable {
+  case gap, verifying, verified, failed
+}
+
+/// Compare only within the same live login. A scene may miss both intermediate phases.
+struct RosterValidation: Equatable {
+  let epoch: UInt64
+  let phase: RosterValidationPhase
+
+  fileprivate func next(_ phase: RosterValidationPhase) -> Self {
+    Self(epoch: epoch &+ 1, phase: phase)
+  }
+}
+
 @MainActor
 final class ConsoleSessionViewModel: ObservableObject {
   /// Publish a whole generation together. A newly selected title can never accompany the previous list.
@@ -9,10 +23,21 @@ final class ConsoleSessionViewModel: ObservableObject {
     let client: any ConsoleTransportClient
     var endpoint: ConsoleEndpoint
     var commodores: [CommodoreSummary]
+    // Live is created only after the login's list succeeds, before any foreground lease.
+    var validation = RosterValidation(epoch: 0, phase: .verified)
     var avatars: [String: MongleLook] = [:]
     var updatedAt = Date()
     var refreshing = false
     var error: String?
+  }
+
+  // A single-owner redaction invalidates an in-flight read without closing the
+  // public validation barrier for the other owners.
+  private struct RosterSync {
+    var epoch: UInt64 = 0
+    var removed: Set<String> = []
+    var task: Task<Void, Never>?
+    var pending = false
   }
 
   @Published private var live: Live?
@@ -31,6 +56,7 @@ final class ConsoleSessionViewModel: ObservableObject {
   var accessGrade: ConsoleAccessGrade? { session?.accessGrade }
   var connectedEndpoint: ConsoleEndpoint? { live?.endpoint }
   var commodores: [CommodoreSummary] { live?.commodores ?? [] }
+  var rosterValidation: RosterValidation? { live?.validation }
   var avatarBook: [String: MongleLook] { live?.avatars ?? [:] }
   var lastUpdatedAt: Date? { live?.updatedAt }
   var listError: String? { live?.error }
@@ -52,6 +78,7 @@ final class ConsoleSessionViewModel: ObservableObject {
   private var listGeneration = UUID()
   private var attachTask: Task<Void, Never>?
   private var avatarTask: Task<Void, Never>?
+  private var roster = RosterSync()
 
   init(store: any ConsoleCredentialStore = KeychainConsoleStore(),
        transportFactory: any ConsoleTransportFactory = PinnedConsoleTransportFactory(),
@@ -181,6 +208,8 @@ final class ConsoleSessionViewModel: ObservableObject {
     generation = UUID()
     attachTask?.cancel()
     avatarTask?.cancel()
+    roster.task?.cancel()
+    roster = RosterSync()
     live?.session.invalidate()
     live?.client.resetSession()
     live = nil
@@ -237,7 +266,10 @@ final class ConsoleSessionViewModel: ObservableObject {
       guard generation == attempt, let current = record(id), current.state == .ready else { return }
       let handle = ConsoleSessionHandle(
         activeConsoleId: id, accountKey: current.accountKey, sessionKey: attempt.uuidString,
-        accessGrade: grade, endpoint: current.endpoint, client: client
+        accessGrade: grade, endpoint: current.endpoint, client: client,
+        onRosterEvent: { [weak self] event, commodoreId in
+          self?.handleRosterEvent(event, commodoreId: commodoreId, generation: attempt)
+        }
       ) { [weak self] ended in
         guard let self, self.generation == attempt else { return }
         if ended { self.retire(id, state: .closed, message: self.strings.sessionEndedMessage) }
@@ -266,30 +298,120 @@ final class ConsoleSessionViewModel: ObservableObject {
   }
 
   func refresh() async {
-    guard let current = live, !current.refreshing else { return }
+    guard var current = live, current.validation.phase != .gap,
+          current.session.isValid, !current.refreshing else { return }
+    if current.validation.phase == .failed { current.validation = current.validation.next(.verifying) }
+    current.refreshing = true
+    current.error = nil
+    live = current
+    await requestRoster().value
+  }
+
+  private func handleRosterEvent(_ event: HomeRosterEvent, commodoreId: String?, generation attempt: UUID) {
+    guard generation == attempt, var current = live,
+          current.session.isValid, current.session.accessGrade == .full else { return }
+    switch event {
+    case .gap, .ready:
+      roster.pending = false
+      current.validation = current.validation.next(event == .gap ? .gap : .verifying)
+      current.error = nil
+      current.commodores = current.commodores.map { $0.clearingLast() }
+      current.refreshing = false
+    case .removed:
+      guard let id = commodoreId else { return }
+      roster.removed.insert(id)
+      current.commodores.removeAll { $0.id == id }
+      current.refreshing = false
+      current.error = nil
+    case .cleared, .forbidden, .notFound:
+      current.commodores = current.commodores.map { $0.id == commodoreId ? $0.clearingLast() : $0 }
+    case .changed:
+      // Appends coalesce without making a busy conversation starve the current read.
+      if current.validation.phase != .gap { requestRoster() }
+      return
+    }
+    // Dropping the actual last value redacts search, labels and timestamps too.
+    // READY can request a new list, never unmask the old one.
+    roster.epoch &+= 1
+    live = current
+    if current.validation.phase != .gap { requestRoster() }
+  }
+
+  @discardableResult
+  private func requestRoster() -> Task<Void, Never> {
+    if let task = roster.task {
+      roster.pending = true
+      return task
+    }
     let attempt = generation
-    let id = current.session.activeConsoleId
-    live?.refreshing = true
-    live?.error = nil
-    defer { if generation == attempt { live?.refreshing = false } }
-    do {
-      let rows = try await fetchList(current.client, current.endpoint, current.session.accessGrade)
-      guard generation == attempt, !Task.isCancelled else { return }
-      live?.commodores = rows
-      live?.updatedAt = Date()
-      loadAvatars(current.client, current.endpoint)
-    } catch {
-      guard generation == attempt, !Task.isCancelled else { return }
-      let failure = error as? ConsoleClientError ?? .unreachable
-      switch failure {
-      case .sessionEnded: retire(id, state: .closed, message: strings.sessionEndedMessage)
-      case .unauthorized, .monitoringAccessDenied:
-        if let record = record(id) { await authenticate(record, generation: begin(id)) }
-      case .hostMismatch, .pinMismatch, .certificateUnverified:
-        retire(id, state: .closed, message: strings.describe(failure))
-      default: live?.error = strings.describe(failure)
+    let task = Task { @MainActor [weak self] in
+      guard let self else { return }
+      await self.drainRosterRequests(generation: attempt)
+    }
+    roster.task = task
+    return task
+  }
+
+  private func drainRosterRequests(generation attempt: UUID) async {
+    defer {
+      if generation == attempt {
+        roster.task = nil
+        if live?.refreshing == true { live?.refreshing = false }
       }
     }
+    repeat {
+      guard generation == attempt, var source = live, source.session.isValid,
+            source.validation.phase != .gap else { return }
+      // A coalesced change can also retry a failed foreground validation.
+      if source.validation.phase == .failed {
+        source.validation = source.validation.next(.verifying)
+        source.error = nil
+        live = source
+      }
+      roster.pending = false
+      let epoch = roster.epoch
+      let result: Result<[CommodoreSummary], Error>
+      do {
+        result = .success(try await fetchList(source.client, source.endpoint, source.session.accessGrade))
+      } catch {
+        result = .failure(error)
+      }
+      guard generation == attempt, !Task.isCancelled, var current = live,
+            current.session === source.session, current.session.isValid else { return }
+      // A late 401 is as stale as a late success across a newer gap/clear.
+      guard roster.epoch == epoch, current.validation.phase != .gap else { continue }
+      switch result {
+      case .success(let rows):
+        current.commodores = rows.filter { !roster.removed.contains($0.id) }
+        let validation = current.validation
+        current.validation = validation.phase == .verified
+          ? validation.next(.verified) : RosterValidation(epoch: validation.epoch, phase: .verified)
+        current.updatedAt = Date()
+        current.error = nil
+        live = current
+        loadAvatars(current.client, current.endpoint)
+      case .failure(let error):
+        let id = current.session.activeConsoleId
+        let failure = error as? ConsoleClientError ?? .unreachable
+        switch failure {
+        case .sessionEnded: retire(id, state: .closed, message: strings.sessionEndedMessage)
+        case .unauthorized, .monitoringAccessDenied:
+          if let record = record(id) {
+            roster.task = nil // begin() must not cancel the task that will reauthenticate.
+            await authenticate(record, generation: begin(id))
+          }
+        case .hostMismatch, .pinMismatch, .certificateUnverified:
+          retire(id, state: .closed, message: strings.describe(failure))
+        default:
+          // Ordinary row updates keep unaffected previews available on failure.
+          if current.validation.phase == .verifying {
+            current.validation = RosterValidation(epoch: current.validation.epoch, phase: .failed)
+          }
+          current.error = strings.describe(failure)
+          live = current
+        }
+      }
+    } while generation == attempt && roster.pending
   }
 
   private func loadAvatars(_ client: any ConsoleTransportClient, _ endpoint: ConsoleEndpoint) {

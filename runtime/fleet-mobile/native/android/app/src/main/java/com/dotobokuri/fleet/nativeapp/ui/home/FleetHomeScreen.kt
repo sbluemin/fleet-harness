@@ -1,0 +1,957 @@
+package com.dotobokuri.fleet.nativeapp.ui.home
+
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.mongle.MongleVisibilityGroup
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FleetHomeScreen(
+  model: HomeUiModel,
+  session: ConsoleSessionHandle,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  onOpenConsoleManager: () -> Unit,
+  onRefresh: () -> Unit,
+  conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  modifier: Modifier = Modifier,
+  onRetry: () -> Unit = onRefresh,
+  navigationStore: HomeNavigationStore = rememberHomeNavigationStore(),
+) {
+  // Isolate transient motion, drawer, search, and transition state per (activeConsoleId, accountKey).
+  // Session refreshes with the same scopeKey preserve all state.
+  key(model.scopeKey) {
+    val scopeState = remember(navigationStore, model.scopeKey) {
+      navigationStore.scopeFor(model.scopeKey)
+    }
+    val reducedMotion = rememberReducedMotionEnabled()
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val palette = rememberHomePalette()
+    val coroutineScope = rememberCoroutineScope()
+    val drawerController = rememberHomeDrawerController()
+
+    val searchVisibility = remember { Animatable(if (scopeState.isSearchOpen) 1f else 0f) }
+    val conversationBackAnimatable = remember { Animatable(0f) }
+    var skipNextConversationPopAnim by remember { mutableStateOf(false) }
+    var showDrawerConversationHint by remember { mutableStateOf(false) }
+    val isSearchVisible by remember(scopeState) {
+      derivedStateOf { scopeState.isSearchOpen || searchVisibility.value > 0.001f }
+    }
+    val isSearchSettledOpen by remember(scopeState) {
+      derivedStateOf { scopeState.isSearchOpen && searchVisibility.value >= 1f }
+    }
+
+    LaunchedEffect(model.commodores, model.isLoading, model.errorMessage) {
+      scopeState.reconcileCommodores(
+        commodores = model.commodores,
+        isLoading = model.isLoading,
+        errorMessage = model.errorMessage,
+      )
+    }
+
+    LaunchedEffect(scopeState.activeTab) {
+      if (skipNextConversationPopAnim && scopeState.activeTab != HomeTab.CONVERSATION) {
+        skipNextConversationPopAnim = false
+      }
+    }
+
+    LaunchedEffect(drawerController.isVisible) {
+      if (!drawerController.isVisible && showDrawerConversationHint) {
+        showDrawerConversationHint = false
+      }
+    }
+
+    val clearFocusAndKeyboard: () -> Unit = {
+      keyboardController?.hide()
+      focusManager.clearFocus(force = true)
+    }
+
+    val openSearchAnimated: () -> Unit = {
+      scopeState.openSearch()
+      coroutineScope.launch {
+        val remaining = 1f - searchVisibility.value
+        searchVisibility.animateTo(
+          targetValue = 1f,
+          animationSpec = tween(
+            durationMillis = scaledMotionDurationMs(HomeMotionSpecs.PUSH_MS, remaining, reducedMotion),
+            easing = HomeMotionSpecs.EaseOut,
+          ),
+        )
+      }
+    }
+
+    val closeSearchAnimated: () -> Unit = {
+      clearFocusAndKeyboard()
+      coroutineScope.launch {
+        val remaining = searchVisibility.value
+        if (remaining > 0.001f) {
+          searchVisibility.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(
+              durationMillis = scaledMotionDurationMs(HomeMotionSpecs.POP_MS, remaining, reducedMotion),
+              easing = HomeMotionSpecs.EaseOut,
+            ),
+          )
+        } else {
+          searchVisibility.snapTo(0f)
+        }
+        scopeState.closeSearch()
+      }
+    }
+
+    val selectedCommodore = remember(model.commodores, scopeState.selectedCommodoreId) {
+      val id = scopeState.selectedCommodoreId ?: return@remember null
+      model.commodores.firstOrNull { it.id == id }
+    }
+
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val safePreKeyboardInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val systemGestureLeftPx = WindowInsets.systemGestures.getLeft(density, layoutDirection)
+    val systemGestureRightPx = WindowInsets.systemGestures.getRight(density, layoutDirection)
+    val osBackGuardLeftPx = remember(systemGestureLeftPx, density) {
+      resolveOsBackGuardPx(systemGestureEdgePx = systemGestureLeftPx, density = density)
+    }
+    val osBackGuardRightPx = remember(systemGestureRightPx, density) {
+      resolveOsBackGuardPx(systemGestureEdgePx = systemGestureRightPx, density = density)
+    }
+
+    BoxWithConstraints(
+      modifier = modifier
+        .fillMaxSize()
+        .background(palette.canvas),
+    ) {
+      val safeWidthDp = with(density) {
+        val insetHorizontal =
+          safePreKeyboardInsets.getLeft(density, layoutDirection) +
+            safePreKeyboardInsets.getRight(density, layoutDirection)
+        (constraints.maxWidth - insetHorizontal).coerceAtLeast(0).toDp().value
+      }
+      val safeHeightDp = with(density) {
+        val insetVertical =
+          safePreKeyboardInsets.getTop(density) +
+            safePreKeyboardInsets.getBottom(density)
+        (constraints.maxHeight - insetVertical).coerceAtLeast(0).toDp().value
+      }
+
+      val splitListWidthDp = resolveHomeSplitListWidthDp(
+        safeWidthDp = safeWidthDp,
+        safeHeightDp = safeHeightDp,
+      )
+      val isSplit = splitListWidthDp != null
+
+      val drawerWidthDp = resolveHomeDrawerWidthDp(maxWidth)
+      val drawerWidthPx = with(density) { drawerWidthDp.toPx() }
+      // Predictive back priority (single-pane & split-pane): Search -> Drawer -> Conversation -> More
+      PredictiveBackHandler(enabled = isSearchVisible) { progress ->
+        try {
+          progress.collect { event ->
+            searchVisibility.snapTo(1f - event.progress.coerceIn(0f, 1f))
+          }
+          clearFocusAndKeyboard()
+          val remaining = searchVisibility.value
+          if (remaining > 0.001f) {
+            searchVisibility.animateTo(
+              targetValue = 0f,
+              animationSpec = tween(
+                durationMillis = scaledMotionDurationMs(HomeMotionSpecs.POP_MS, remaining, reducedMotion),
+                easing = HomeMotionSpecs.EaseOut,
+              ),
+            )
+          } else {
+            searchVisibility.snapTo(0f)
+          }
+          scopeState.closeSearch()
+        } catch (_: CancellationException) {
+          val remaining = 1f - searchVisibility.value
+          searchVisibility.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+              durationMillis = scaledMotionDurationMs(180, remaining, reducedMotion),
+              easing = HomeMotionSpecs.EaseOut,
+            ),
+          )
+        }
+      }
+
+      PredictiveBackHandler(
+        enabled = !isSearchVisible && drawerController.isVisible,
+      ) { progress ->
+        try {
+          progress.collect { event ->
+            drawerController.updatePredictiveBack(event.progress)
+          }
+          drawerController.close(reducedMotion = reducedMotion)
+        } catch (_: CancellationException) {
+          drawerController.cancelPredictiveBack(reducedMotion = reducedMotion)
+        }
+      }
+
+      PredictiveBackHandler(
+        enabled = !isSearchVisible &&
+          !drawerController.isVisible &&
+          scopeState.activeTab == HomeTab.CONVERSATION,
+      ) { progress ->
+        try {
+          progress.collect { event ->
+            conversationBackAnimatable.snapTo(event.progress.coerceIn(0f, 1f))
+          }
+          clearFocusAndKeyboard()
+          val remaining = 1f - conversationBackAnimatable.value
+          if (remaining > 0.001f) {
+            conversationBackAnimatable.animateTo(
+              targetValue = 1f,
+              animationSpec = tween(
+                durationMillis = scaledMotionDurationMs(HomeMotionSpecs.POP_MS, remaining, reducedMotion),
+                easing = HomeMotionSpecs.EaseOut,
+              ),
+            )
+          }
+          skipNextConversationPopAnim = true
+          scopeState.returnToHome()
+          conversationBackAnimatable.snapTo(0f)
+        } catch (_: CancellationException) {
+          val current = conversationBackAnimatable.value
+          conversationBackAnimatable.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(
+              durationMillis = scaledMotionDurationMs(180, current, reducedMotion),
+              easing = HomeMotionSpecs.EaseOut,
+            ),
+          )
+        }
+      }
+
+      PredictiveBackHandler(
+        enabled = !isSearchVisible &&
+          !drawerController.isVisible &&
+          scopeState.activeTab == HomeTab.MORE,
+      ) { progress ->
+        try {
+          progress.collect { /* await commit */ }
+          scopeState.returnToHome()
+        } catch (_: CancellationException) {
+          // Cancelled back stays on More.
+        }
+      }
+
+      val handleOpenDrawer: () -> Unit = {
+        clearFocusAndKeyboard()
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        drawerController.open(reducedMotion = reducedMotion)
+      }
+
+      val handleSelectCommodore: (CommodoreItem) -> Unit = { commodore ->
+        clearFocusAndKeyboard()
+        showDrawerConversationHint = false
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        scopeState.openCommodoreConversation(commodore.id)
+        if (searchVisibility.value > 0f) {
+          coroutineScope.launch { searchVisibility.snapTo(0f) }
+        }
+        if (drawerController.isVisible) {
+          drawerController.close(reducedMotion = reducedMotion)
+        }
+      }
+
+      val handleSelectTab: (HomeTab) -> Unit = { tab ->
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        when (tab) {
+          HomeTab.HOME -> {
+            clearFocusAndKeyboard()
+            scopeState.selectTab(HomeTab.HOME)
+          }
+          HomeTab.CONVERSATION -> {
+            if (selectedCommodore != null) {
+              scopeState.selectTab(HomeTab.CONVERSATION)
+            } else {
+              clearFocusAndKeyboard()
+              showDrawerConversationHint = true
+              drawerController.open(reducedMotion = reducedMotion)
+            }
+          }
+          HomeTab.MORE -> {
+            clearFocusAndKeyboard()
+            scopeState.selectTab(HomeTab.MORE)
+          }
+        }
+      }
+
+      val baseHiddenFromA11y = isSearchVisible || drawerController.isVisible
+      // Common ancestor owns drawer swipe gesture so both interior open and
+      // dragging/catching/closing directly on top of the open drawer panel work seamlessly.
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .homeDrawerSwipeGesture(
+            enabled = !isSearchVisible,
+            allowInteriorOpen = !isSplit,
+            controller = drawerController,
+            drawerWidthPx = drawerWidthPx,
+            osBackGuardLeftPx = osBackGuardLeftPx,
+            osBackGuardRightPx = osBackGuardRightPx,
+            reducedMotion = reducedMotion,
+            onThresholdHaptic = {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            },
+            onDragStarted = clearFocusAndKeyboard,
+          ),
+      ) {
+        // A translucent drawer is not an occluder. Only a fully opaque search
+        // page can suspend the underlying slots. Reverse swipes unpause them.
+        MongleVisibilityGroup(covered = isSearchSettledOpen) {
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                // Skip drawing hidden base RenderNode while fully covered by opaque Search overlay.
+                alpha = if (isSearchSettledOpen) 0f else 1f
+              }
+              .let { m -> if (baseHiddenFromA11y) m.semantics { hideFromAccessibility() } else m },
+          ) {
+            if (splitListWidthDp != null) {
+              SplitHomeLayout(
+                model = model,
+                scopeState = scopeState,
+                selectedCommodore = selectedCommodore,
+                leftPaneWidthDp = splitListWidthDp,
+                reducedMotion = reducedMotion,
+                conversationBackProgress = { conversationBackAnimatable.value },
+                session = session,
+                commodoreAvatar = commodoreAvatar,
+                conversationContent = conversationContent,
+                onOpenDrawer = handleOpenDrawer,
+                onOpenConsoleManager = onOpenConsoleManager,
+                onOpenSearch = openSearchAnimated,
+                onRefresh = onRefresh,
+                onRetry = onRetry,
+                onSelectCommodore = handleSelectCommodore,
+                onSelectTab = handleSelectTab,
+                onReturnToHome = {
+                  clearFocusAndKeyboard()
+                  scopeState.returnToHome()
+                },
+              )
+            } else {
+              SinglePaneHomeLayout(
+                model = model,
+                scopeState = scopeState,
+                selectedCommodore = selectedCommodore,
+                reducedMotion = reducedMotion,
+                conversationBackProgress = { conversationBackAnimatable.value },
+                skipNextConversationPopAnim = skipNextConversationPopAnim,
+                commodoreAvatar = commodoreAvatar,
+                conversationContent = conversationContent,
+                onOpenDrawer = handleOpenDrawer,
+                onOpenConsoleManager = onOpenConsoleManager,
+                onOpenSearch = openSearchAnimated,
+                onRefresh = onRefresh,
+                onRetry = onRetry,
+                onSelectCommodore = handleSelectCommodore,
+                onSelectTab = handleSelectTab,
+                onReturnToHome = {
+                  clearFocusAndKeyboard()
+                  scopeState.returnToHome()
+                },
+              )
+            }
+          }
+        }
+
+        // Building the roster and its TextureViews on the first pointer event stalls
+        // both the swipe and the return. Keep the measured panel in this scope, but
+        // move the entire hit region offscreen and suspend its slots while closed.
+        val drawerVisible = drawerController.isVisible && !isSearchSettledOpen
+        val leftInset = safePreKeyboardInsets.getLeft(density, layoutDirection)
+        val avatarEdgePx = with(density) { 72.dp.toPx() } + leftInset
+        val avatarsOffscreen by remember(drawerController, drawerWidthPx, avatarEdgePx, reducedMotion, layoutDirection) {
+          derivedStateOf {
+            // The 32dp avatar ends 56dp from the leading edge. Resume one
+            // margin early; never pause a visible avatar, a fade or an RTL row.
+            !reducedMotion && layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr &&
+              drawerWidthPx * (1f - drawerController.progress) > avatarEdgePx
+          }
+        }
+        MongleVisibilityGroup(covered = !drawerVisible || avatarsOffscreen) {
+          HomeGlassDrawerOverlay(
+            modifier = Modifier
+              .graphicsLayer {
+                translationX = if (drawerVisible) 0f else -size.width
+                alpha = if (drawerVisible) 1f else 0f
+              }
+              .focusProperties { canFocus = drawerVisible }
+              .semantics { if (!drawerVisible) hideFromAccessibility() },
+            progress = { drawerController.progress },
+            drawerWidthDp = drawerWidthDp,
+            reducedMotion = reducedMotion,
+            activeTab = scopeState.activeTab,
+            selectedCommodoreId = scopeState.selectedCommodoreId,
+            showConversationPickHint = showDrawerConversationHint,
+            commodores = model.commodores,
+            drawerListState = scopeState.drawerListState,
+            commodoreAvatar = commodoreAvatar,
+            onClose = { drawerController.close(reducedMotion = reducedMotion) },
+            onSelectHome = {
+              scopeState.selectTab(HomeTab.HOME)
+              drawerController.close(reducedMotion = reducedMotion)
+            },
+            onSelectConversation = {
+              if (selectedCommodore != null) {
+                scopeState.selectTab(HomeTab.CONVERSATION)
+                drawerController.close(reducedMotion = reducedMotion)
+              } else {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                showDrawerConversationHint = true
+                coroutineScope.launch {
+                  scopeState.drawerListState.animateScrollToItem(0)
+                }
+              }
+            },
+            onSelectMore = {
+              scopeState.selectTab(HomeTab.MORE)
+              drawerController.close(reducedMotion = reducedMotion)
+            },
+            onSelectCommodore = handleSelectCommodore,
+            onOpenSearch = {
+              drawerController.close(reducedMotion = reducedMotion)
+              openSearchAnimated()
+            },
+            onOpenConsoleManager = {
+              drawerController.close(reducedMotion = reducedMotion)
+              onOpenConsoleManager()
+            },
+          )
+        }
+      }
+
+      if (isSearchVisible) {
+        HomeSearchOverlay(
+          query = scopeState.searchQuery,
+          commodores = model.commodores,
+          selectedCommodoreId = scopeState.selectedCommodoreId,
+          commodoreAvatar = commodoreAvatar,
+          onQueryChange = scopeState::updateSearchQuery,
+          onSelectCommodore = handleSelectCommodore,
+          onClose = closeSearchAnimated,
+          modifier = Modifier.graphicsLayer {
+            val searchProgress = searchVisibility.value.coerceIn(0f, 1f)
+            alpha = searchProgress
+            if (!reducedMotion) {
+              translationX = size.width * 0.18f * (1f - searchProgress)
+            }
+          },
+        )
+      }
+    }
+  }
+}
+
+private fun LazyListScope.homeCommodoreListItems(
+  model: HomeUiModel,
+  selectedCommodoreId: String?,
+  sectionTitle: String,
+  compact: Boolean,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  onSelectCommodore: (CommodoreItem) -> Unit,
+  onRefresh: () -> Unit,
+  onRetry: () -> Unit,
+) {
+  when {
+    model.isLoading && model.commodores.isEmpty() -> {
+      item(key = "__list_loading__") {
+        HomeLoadingState()
+      }
+    }
+    model.errorMessage != null && model.commodores.isEmpty() -> {
+      item(key = "__list_error_only__") {
+        HomeErrorBanner(
+          message = model.errorMessage,
+          onRetry = onRetry,
+        )
+      }
+    }
+    model.commodores.isEmpty() -> {
+      item(key = "__list_empty__") {
+        HomeEmptyState(onRefresh = onRefresh)
+      }
+    }
+    else -> {
+      if (model.errorMessage != null) {
+        item(key = "__list_error__") {
+          HomeErrorBanner(
+            message = model.errorMessage,
+            onRetry = onRetry,
+          )
+        }
+      }
+
+      item(key = "__list_section__") {
+        HomeSectionHeader(title = sectionTitle)
+      }
+
+      items(
+        items = model.commodores,
+        key = { it.id },
+      ) { commodore ->
+        HomeCommodoreRow(
+          commodore = commodore,
+          isSelected = commodore.id == selectedCommodoreId,
+          commodoreAvatar = commodoreAvatar,
+          onClick = { onSelectCommodore(commodore) },
+          compact = compact,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun HomeConversationPane(
+  consoleId: String,
+  commodore: CommodoreItem,
+  showBackButton: Boolean,
+  onBack: () -> Unit,
+  onOpenDrawer: (() -> Unit)?,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(modifier = modifier.fillMaxSize().background(rememberHomePalette().canvas)) {
+    HomeConversationHeader(
+      commodore = commodore,
+      commodoreAvatar = commodoreAvatar,
+      showBackButton = showBackButton,
+      onBack = onBack,
+      onOpenDrawer = onOpenDrawer,
+    )
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth(),
+    ) {
+      key(consoleId, commodore.id) {
+        conversationContent(consoleId, commodore.id, onBack)
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SinglePaneHomeLayout(
+  model: HomeUiModel,
+  scopeState: HomeScopeState,
+  selectedCommodore: CommodoreItem?,
+  reducedMotion: Boolean,
+  conversationBackProgress: () -> Float,
+  skipNextConversationPopAnim: Boolean,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  onOpenDrawer: () -> Unit,
+  onOpenConsoleManager: () -> Unit,
+  onOpenSearch: () -> Unit,
+  onRefresh: () -> Unit,
+  onRetry: () -> Unit,
+  onSelectCommodore: (CommodoreItem) -> Unit,
+  onSelectTab: (HomeTab) -> Unit,
+  onReturnToHome: () -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxSize(),
+  ) {
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth(),
+    ) {
+      AnimatedContent(
+        targetState = scopeState.activeTab,
+        transitionSpec = {
+          singlePaneTabTransition(
+            from = initialState,
+            to = targetState,
+            reducedMotion = reducedMotion,
+            skipPopAnimation = skipNextConversationPopAnim,
+          )
+        },
+        label = "singlePaneHomeTab",
+      ) { tab ->
+        when (tab) {
+          HomeTab.HOME -> {
+            Box(modifier = Modifier.fillMaxSize()) {
+              PullToRefreshBox(
+                isRefreshing = model.isRefreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier.fillMaxSize(),
+              ) {
+                LazyColumn(
+                  state = scopeState.homeListState,
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+                  contentPadding = PaddingValues(top = 64.dp, bottom = 24.dp),
+                ) {
+                  item(key = "__home_hero__") {
+                    HomeHeroHeader(
+                      consoleLabel = model.consoleLabel,
+                      commodoreCount = model.commodores.size,
+                      isLoading = model.isLoading,
+                      hasError = model.errorMessage != null,
+                      selectedCommodore = selectedCommodore,
+                      commodoreAvatar = commodoreAvatar,
+                      onResumeSelected = onSelectCommodore,
+                    )
+                  }
+
+                  homeCommodoreListItems(
+                    model = model,
+                    selectedCommodoreId = selectedCommodore?.id,
+                    sectionTitle = "사령관",
+                    compact = false,
+                    commodoreAvatar = commodoreAvatar,
+                    onSelectCommodore = onSelectCommodore,
+                    onRefresh = onRefresh,
+                    onRetry = onRetry,
+                  )
+                }
+              }
+
+              HomeFloatingTopBar(
+                consoleLabel = model.consoleLabel,
+                connectionStatus = model.connectionStatus,
+                onOpenDrawer = onOpenDrawer,
+                onOpenConsoleManager = onOpenConsoleManager,
+                modifier = Modifier.align(Alignment.TopCenter),
+              )
+            }
+          }
+
+          HomeTab.CONVERSATION -> {
+            val active = selectedCommodore
+            if (active != null) {
+              HomeConversationPane(
+                consoleId = model.activeConsoleId,
+                commodore = active,
+                showBackButton = true,
+                onBack = onReturnToHome,
+                onOpenDrawer = onOpenDrawer,
+                commodoreAvatar = commodoreAvatar,
+                conversationContent = conversationContent,
+                modifier = Modifier.graphicsLayer {
+                  val backProgress = conversationBackProgress()
+                  if (backProgress > 0f) {
+                    alpha = (1f - backProgress).coerceIn(0f, 1f)
+                    if (!reducedMotion) {
+                      translationX = size.width * 0.28f * backProgress
+                    }
+                  }
+                },
+              )
+            } else {
+              LaunchedEffect(Unit) {
+                onReturnToHome()
+              }
+            }
+          }
+
+          HomeTab.MORE -> {
+            HomeMorePane(
+              consoleLabel = model.consoleLabel,
+              connectionStatus = model.connectionStatus,
+              commodoreCount = model.commodores.size,
+              isRefreshing = model.isRefreshing,
+              errorMessage = model.errorMessage,
+              showMenuButton = true,
+              onOpenDrawer = onOpenDrawer,
+              onOpenSearch = onOpenSearch,
+              onOpenConsoleManager = onOpenConsoleManager,
+              onRefresh = onRefresh,
+            )
+          }
+        }
+      }
+    }
+
+    HomeBottomTabBar(
+      activeTab = scopeState.activeTab,
+      reducedMotion = reducedMotion,
+      onSelectTab = onSelectTab,
+      applyNavigationBarPadding = true,
+    )
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SplitHomeLayout(
+  model: HomeUiModel,
+  scopeState: HomeScopeState,
+  selectedCommodore: CommodoreItem?,
+  leftPaneWidthDp: Dp,
+  reducedMotion: Boolean,
+  conversationBackProgress: () -> Float,
+  session: ConsoleSessionHandle,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  onOpenDrawer: () -> Unit,
+  onOpenConsoleManager: () -> Unit,
+  onOpenSearch: () -> Unit,
+  onRefresh: () -> Unit,
+  onRetry: () -> Unit,
+  onSelectCommodore: (CommodoreItem) -> Unit,
+  onSelectTab: (HomeTab) -> Unit,
+  onReturnToHome: () -> Unit,
+) {
+  val palette = rememberHomePalette()
+
+  Row(
+    modifier = Modifier.fillMaxSize(),
+  ) {
+    Column(
+      modifier = Modifier
+        .width(leftPaneWidthDp)
+        .fillMaxHeight(),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .statusBarsPadding()
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        HomeConsolePill(
+          consoleLabel = model.consoleLabel,
+          connectionStatus = model.connectionStatus,
+          onClick = onOpenConsoleManager,
+          modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        HomeCircularIconButton(
+          onClick = onOpenSearch,
+          contentDescriptionText = "사령관 검색",
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = palette.primaryText,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+      }
+
+      PullToRefreshBox(
+        isRefreshing = model.isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth(),
+      ) {
+        LazyColumn(
+          state = scopeState.homeListState,
+          modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+        ) {
+          homeCommodoreListItems(
+            model = model,
+            selectedCommodoreId = selectedCommodore?.id,
+            sectionTitle = "전체 사령관",
+            compact = true,
+            commodoreAvatar = commodoreAvatar,
+            onSelectCommodore = onSelectCommodore,
+            onRefresh = onRefresh,
+            onRetry = onRetry,
+          )
+        }
+      }
+
+      HomeBottomTabBar(
+        activeTab = scopeState.activeTab,
+        reducedMotion = reducedMotion,
+        onSelectTab = onSelectTab,
+        applyNavigationBarPadding = true,
+      )
+    }
+
+    Box(
+      modifier = Modifier
+        .width(1.dp)
+        .fillMaxHeight()
+        .background(palette.hairline),
+    )
+
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxHeight(),
+    ) {
+      when {
+        scopeState.activeTab == HomeTab.MORE -> {
+          HomeMorePane(
+            consoleLabel = model.consoleLabel,
+            connectionStatus = model.connectionStatus,
+            commodoreCount = model.commodores.size,
+            isRefreshing = model.isRefreshing,
+            errorMessage = model.errorMessage,
+            showMenuButton = true,
+            onOpenDrawer = onOpenDrawer,
+            onOpenSearch = onOpenSearch,
+            onOpenConsoleManager = onOpenConsoleManager,
+            onRefresh = onRefresh,
+            modifier = Modifier.navigationBarsPadding(),
+          )
+        }
+        scopeState.activeTab == HomeTab.CONVERSATION && selectedCommodore != null -> {
+          HomeConversationPane(
+            consoleId = model.activeConsoleId,
+            commodore = selectedCommodore,
+            showBackButton = false,
+            onBack = onReturnToHome,
+            onOpenDrawer = onOpenDrawer,
+            commodoreAvatar = commodoreAvatar,
+            conversationContent = conversationContent,
+            modifier = Modifier
+              .navigationBarsPadding()
+              .graphicsLayer {
+                val backProgress = conversationBackProgress()
+                if (backProgress > 0f) {
+                  alpha = (1f - backProgress).coerceIn(0f, 1f)
+                }
+              },
+          )
+        }
+        else -> {
+          // Dispose the entire request scope when leaving the overview. Key only
+          // the loader, not the list: a refresh must not reset the scroll position.
+          var retry by remember { mutableIntStateOf(0) }
+          val activeObjectivesState = key(session, model.commodores, model.isRefreshing, model.isLoading, model.errorMessage, retry) {
+            val loader = remember { HomeActiveObjectivesLoader() }
+            val scope = rememberCoroutineScope()
+            DisposableEffect(loader) {
+              loader.load(scope, session, model.commodores, model.isLoading || model.isRefreshing, model.errorMessage)
+              onDispose { loader.cancel() }
+            }
+            loader.state.collectAsState().value
+          }
+          HomeSplitOverviewPane(
+            consoleLabel = model.consoleLabel,
+            connectionStatus = model.connectionStatus,
+            commodores = model.commodores,
+            isLoading = model.isLoading,
+            errorMessage = model.errorMessage,
+            activeObjectivesState = activeObjectivesState,
+            listState = scopeState.splitOverviewListState,
+            commodoreAvatar = commodoreAvatar,
+            onOpenDrawer = onOpenDrawer,
+            onSelectCommodore = onSelectCommodore,
+            onRetry = onRetry,
+            onRetryObjectives = if (model.errorMessage != null) onRetry else ({ retry += 1 }),
+          )
+        }
+      }
+    }
+  }
+}
+
+private fun singlePaneTabTransition(
+  from: HomeTab,
+  to: HomeTab,
+  reducedMotion: Boolean,
+  skipPopAnimation: Boolean,
+): ContentTransform {
+  val isPushToConversation = to == HomeTab.CONVERSATION && from != HomeTab.CONVERSATION
+  val isPopFromConversation = from == HomeTab.CONVERSATION && to != HomeTab.CONVERSATION
+
+  if (isPopFromConversation && skipPopAnimation) {
+    return EnterTransition.None togetherWith ExitTransition.None
+  }
+
+  if (reducedMotion) {
+    return fadeIn(tween(HomeMotionSpecs.REDUCED_FADE_MS)) togetherWith
+      fadeOut(tween(HomeMotionSpecs.REDUCED_FADE_MS))
+  }
+
+  return when {
+    isPushToConversation -> {
+      slideInHorizontally(tween(HomeMotionSpecs.PUSH_MS, easing = HomeMotionSpecs.EaseOut)) { it } togetherWith
+        slideOutHorizontally(tween(HomeMotionSpecs.PUSH_MS, easing = HomeMotionSpecs.EaseOut)) { -it / 6 }
+    }
+    isPopFromConversation -> {
+      (slideInHorizontally(tween(HomeMotionSpecs.POP_MS, easing = HomeMotionSpecs.EaseOut)) { -it / 6 } togetherWith
+        slideOutHorizontally(tween(HomeMotionSpecs.POP_MS, easing = HomeMotionSpecs.EaseOut)) { it })
+        .apply { targetContentZIndex = -1f }
+    }
+    else -> {
+      fadeIn(tween(HomeMotionSpecs.TAB_MS, easing = HomeMotionSpecs.EaseOut)) togetherWith
+        fadeOut(tween(HomeMotionSpecs.TAB_MS, easing = HomeMotionSpecs.EaseOut))
+    }
+  }
+}

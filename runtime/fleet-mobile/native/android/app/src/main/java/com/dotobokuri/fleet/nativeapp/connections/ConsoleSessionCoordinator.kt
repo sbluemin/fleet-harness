@@ -8,11 +8,17 @@ import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import com.dotobokuri.fleet.nativeapp.ui.FleetUiState
+import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.FAILED
+import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.GAP
+import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.VERIFIED
+import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.VERIFYING
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +51,13 @@ internal class ConsoleSessionCoordinator(
   private var switchGeneration: Long = 0L
   private var listGeneration: Long = 0L
   private var activeJob: Job? = null
+
+  // Invalidate individual in-flight reads independently of the public preview
+  // barrier: redacting one owner must not block every other owner.
+  private var rosterEpoch = 0L
+  private var rosterInFlight = false
+  private var rosterPending = false
+  private val removedIds = mutableSetOf<String>()
 
   private val _uiState = MutableStateFlow<FleetUiState>(FleetUiState.Disconnected())
   val uiState: StateFlow<FleetUiState> = _uiState.asStateFlow()
@@ -203,10 +216,9 @@ internal class ConsoleSessionCoordinator(
           records = candidate
           lastActiveConsoleId = updated.id
           commitConnectedLocked(gen, updated, joinResult.cookies, accessGrade, sessionKey)
-          updated
         }
 
-        loadInitialCommodores(gen, committed, joinResult.cookies, accessGrade)
+        loadRoster(committed)
       } catch (e: CancellationException) {
         throw e
       } catch (e: FleetException) {
@@ -269,15 +281,73 @@ internal class ConsoleSessionCoordinator(
   }
 
   fun refresh() {
-    val snap = synchronized(stateLock) {
-      val s = _uiState.value as? FleetUiState.Connected ?: return
-      if (s.isRefreshing) return
-      _uiState.value = s.copy(isRefreshing = true, errorMessage = null)
-      FetchTarget(switchGeneration, s.activeConsoleId, s.console, s.accessGrade, activeSessionCookies.toMap())
+    val request = synchronized(stateLock) {
+      requestRosterLocked(manualRefresh = true)
+    } ?: return
+    launchForGeneration(request.gen) { loadRoster(request) }
+  }
+
+  private fun handleRosterEvent(gen: Long, event: HomeRosterEvent, id: String?) {
+    val request = synchronized(stateLock) {
+      val current = _uiState.value as? FleetUiState.Connected ?: return
+      if (switchGeneration != gen || current.session !== activeSessionHandle ||
+        !current.session.isValid || current.isReadOnly) return
+
+      // Invalidate first. No request, including a failed one, may undo a newer
+      // privacy boundary. A normal append only queues a follow-up, avoiding starvation.
+      if (event != HomeRosterEvent.CHANGED) rosterEpoch++
+      when (event) {
+        HomeRosterEvent.GAP, HomeRosterEvent.READY -> {
+          val phase = if (event == HomeRosterEvent.GAP) GAP else VERIFYING
+          rosterPending = false
+          _uiState.value = current.copy(
+            commodores = current.commodores.map { it.copy(preview = null, lastAt = null) },
+            rosterValidation = current.rosterValidation.next(phase),
+            isRefreshing = false,
+            errorMessage = if (current.rosterValidation.phase == FAILED) null else current.errorMessage,
+          )
+        }
+        HomeRosterEvent.REMOVED -> {
+          removedIds.add(requireNotNull(id))
+          // An authoritative removal reconciles selection even during a failed/manual refresh.
+          _uiState.value = current.copy(
+            commodores = current.commodores.filterNot { it.id == id },
+            isRefreshing = false,
+            errorMessage = null,
+          )
+        }
+        HomeRosterEvent.CLEARED, HomeRosterEvent.FORBIDDEN, HomeRosterEvent.NOT_FOUND -> {
+          _uiState.value = current.copy(commodores = current.commodores.map {
+            if (it.id == id) it.copy(preview = null, lastAt = null) else it
+          })
+        }
+        HomeRosterEvent.CHANGED -> Unit
+      }
+      requestRosterLocked()
+    } ?: return
+    launchForGeneration(request.gen) { loadRoster(request) }
+  }
+
+  private fun requestRosterLocked(manualRefresh: Boolean = false): FetchTarget? {
+    val current = _uiState.value as? FleetUiState.Connected ?: return null
+    val validation = current.rosterValidation
+    if (validation.phase == GAP || !current.session.isValid) return null
+    if (manualRefresh && current.isRefreshing) return null
+    val retry = validation.phase == FAILED
+    if (manualRefresh || retry) {
+      _uiState.value = current.copy(
+        isRefreshing = manualRefresh,
+        errorMessage = null,
+        rosterValidation = if (retry) validation.next(VERIFYING) else validation,
+      )
     }
-    launchForGeneration(snap.gen) {
-      fetchCommodoresAndAvatars(snap, allowReauth = true)
+    if (rosterInFlight) {
+      rosterPending = true
+      return null
     }
+    rosterInFlight = true
+    return FetchTarget(switchGeneration, current.activeConsoleId, current.console, current.accessGrade,
+      activeSessionCookies.toMap(), rosterEpoch)
   }
 
   fun disconnect() = synchronized(stateLock) {
@@ -419,10 +489,9 @@ internal class ConsoleSessionCoordinator(
           records = candidate
           lastActiveConsoleId = updated.id
           commitConnectedLocked(gen, updated, joinResult.cookies, accessGrade, sessionKey)
-          updated
         }
 
-        loadInitialCommodores(gen, committed, joinResult.cookies, accessGrade)
+        loadRoster(committed)
       } catch (e: CancellationException) {
         throw e
       } catch (e: FleetException) {
@@ -433,17 +502,29 @@ internal class ConsoleSessionCoordinator(
     }
   }
 
-  private suspend fun loadInitialCommodores(
-    gen: Long,
-    record: PersistedConsoleRecord,
-    cookies: Map<String, String>,
-    accessGrade: String,
-  ) {
-    val snap = FetchTarget(gen, record.id, record.toSavedConsole(), accessGrade, cookies)
-    fetchCommodoresAndAvatars(snap, allowReauth = false)
+  private suspend fun loadRoster(first: FetchTarget) {
+    var request = first
+    while (true) {
+      fetchCommodoresAndAvatars(request)
+      request = synchronized(stateLock) {
+        if (switchGeneration != first.gen) return
+        rosterInFlight = false
+        if (!rosterPending) return
+        rosterPending = false
+        requestRosterLocked()
+      } ?: return
+    }
   }
 
-  private suspend fun fetchCommodoresAndAvatars(snap: FetchTarget, allowReauth: Boolean) {
+  private fun currentRosterLocked(snap: FetchTarget): FleetUiState.Connected? {
+    val current = _uiState.value as? FleetUiState.Connected ?: return null
+    if (switchGeneration != snap.gen || rosterEpoch != snap.epoch ||
+      current.session !== activeSessionHandle || !current.session.isValid ||
+      current.rosterValidation.phase == GAP) return null
+    return current
+  }
+
+  private suspend fun fetchCommodoresAndAvatars(snap: FetchTarget) {
     try {
       val result = withContext(ioDispatcher) {
         if (snap.accessGrade == ConsoleEntry.ACCESS_MONITORING) {
@@ -453,11 +534,13 @@ internal class ConsoleSessionCoordinator(
         }
       }
       val nextListGen = synchronized(stateLock) {
-        if (switchGeneration != snap.gen) return
+        val latest = currentRosterLocked(snap) ?: return
         activeSessionCookies = result.cookies
-        val latest = _uiState.value as? FleetUiState.Connected ?: return
+        val validation = latest.rosterValidation
         _uiState.value = latest.copy(
-          commodores = result.commodores,
+          commodores = result.commodores.filterNot { it.id in removedIds },
+          rosterValidation = if (validation.phase == VERIFIED) validation.next(VERIFIED)
+            else validation.copy(phase = VERIFIED),
           isRefreshing = false,
           errorMessage = null,
         )
@@ -471,18 +554,13 @@ internal class ConsoleSessionCoordinator(
         }
       }
     } catch (e: CancellationException) {
-      throw e
+      // A transport can cancel its own read; keep queued work unless the owner was cancelled.
+      currentCoroutineContext().ensureActive()
+      handleFetchError(snap, FleetException(FleetErrorCode.UNREACHABLE))
     } catch (e: FleetException) {
-      handleFetchError(snap, e, allowReauth)
+      handleFetchError(snap, e)
     } catch (_: Exception) {
-      synchronized(stateLock) {
-        if (switchGeneration != snap.gen) return
-        val latest = _uiState.value as? FleetUiState.Connected ?: return
-        _uiState.value = latest.copy(
-          isRefreshing = false,
-          errorMessage = stringsProvider().describeError(FleetException(FleetErrorCode.UNREACHABLE)),
-        )
-      }
+      handleFetchError(snap, FleetException(FleetErrorCode.UNREACHABLE))
     }
   }
 
@@ -501,11 +579,11 @@ internal class ConsoleSessionCoordinator(
     }
   }
 
-  private fun handleFetchError(snap: FetchTarget, error: FleetException, allowReauth: Boolean) {
+  private fun handleFetchError(snap: FetchTarget, error: FleetException) {
     val strings = stringsProvider()
     var reauthRecord: PersistedConsoleRecord? = null
     synchronized(stateLock) {
-      if (switchGeneration != snap.gen) return
+      val latest = currentRosterLocked(snap) ?: return
       when (error.code) {
         FleetErrorCode.SESSION_ENDED -> {
           tightenAndDisconnectLocked(snap.consoleId, ConsoleState.CLOSED, strings.describeError(error))
@@ -514,7 +592,7 @@ internal class ConsoleSessionCoordinator(
           tightenAndDisconnectLocked(snap.consoleId, ConsoleState.CLOSED, strings.describeError(error))
         }
         FleetErrorCode.UNAUTHORIZED, FleetErrorCode.ACCESS_DENIED -> {
-          val candidate = if (allowReauth) records.firstOrNull { it.id == snap.consoleId } else null
+          val candidate = if (snap.allowReauth) records.firstOrNull { it.id == snap.consoleId } else null
           if (candidate != null && !candidate.pairingCookie.isNullOrEmpty()) {
             // Immediately invalidate current session/generation and reuse attachConsole once.
             bumpGenerationAndClearSessionLocked()
@@ -524,8 +602,15 @@ internal class ConsoleSessionCoordinator(
           }
         }
         else -> {
-          val latest = _uiState.value as? FleetUiState.Connected ?: return
-          _uiState.value = latest.copy(isRefreshing = false, errorMessage = strings.describeError(error))
+          // A failed full read needs a retry. A background update of one
+          // redacted row must not hide the rest of an already verified list.
+          val validation = latest.rosterValidation
+          val fullRead = validation.phase == VERIFYING || latest.isRefreshing
+          _uiState.value = latest.copy(
+            rosterValidation = if (fullRead) validation.copy(phase = FAILED) else validation,
+            isRefreshing = false,
+            errorMessage = strings.describeError(error),
+          )
         }
       }
     }
@@ -558,7 +643,7 @@ internal class ConsoleSessionCoordinator(
     cookies: Map<String, String>,
     accessGrade: String,
     sessionKey: String,
-  ) {
+  ): FetchTarget {
     activeConsoleId = record.id
     activeSessionCookies = cookies
     activeSessionHandle?.invalidate()
@@ -570,11 +655,15 @@ internal class ConsoleSessionCoordinator(
       target = record.toSavedConsole(),
       client = transport,
       cookies = cookies.toMap(),
+      onRosterEvent = { event, id -> handleRosterEvent(gen, event, id) },
       onUnauthorized = { ended -> handleSessionHandleUnauthorized(gen, record.id, ended) },
     )
     activeSessionHandle = handle
+    // Reserve the initial read before observers can signal a gap on this handle.
+    val first = FetchTarget(gen, record.id, record.toSavedConsole(), accessGrade, cookies, rosterEpoch, allowReauth = false)
+    rosterInFlight = true
     _uiState.value = FleetUiState.Connected(
-      console = record.toSavedConsole(),
+      console = first.target,
       commodores = emptyList(),
       avatarLooks = emptyMap(),
       isRefreshing = true,
@@ -583,6 +672,7 @@ internal class ConsoleSessionCoordinator(
       session = handle,
       sessionId = gen,
     )
+    return first
   }
 
   private fun tightenAndDisconnect(consoleId: String, newState: ConsoleState, message: String) {
@@ -648,6 +738,10 @@ internal class ConsoleSessionCoordinator(
     activeSessionHandle?.invalidate()
     activeSessionHandle = null
     switchGeneration += 1
+    rosterEpoch = 0L
+    rosterInFlight = false
+    rosterPending = false
+    removedIds.clear()
     listGeneration += 1
     avatarBookSync.invalidate(switchGeneration, listGeneration)
     activeJob?.cancel()
@@ -703,6 +797,8 @@ internal class ConsoleSessionCoordinator(
     val target: SavedConsole,
     val accessGrade: String,
     val cookies: Map<String, String>,
+    val epoch: Long,
+    val allowReauth: Boolean = true,
   )
 
   companion object {

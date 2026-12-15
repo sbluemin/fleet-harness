@@ -18,6 +18,13 @@
 		A10000090000000000000001 /* ConsoleSessionViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000090000000000000001 /* ConsoleSessionViewModel.swift */; };
 		A100000A0000000000000001 /* ConnectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A0000000000000001 /* ConnectView.swift */; };
 		A100000B0000000000000001 /* CommodoreListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B0000000000000001 /* CommodoreListView.swift */; };
+		A50000000000000000000001 /* MobileHomeChromeComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000001 /* MobileHomeChromeComponents.swift */; };
+		A50000000000000000000002 /* MobileHomeContentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000002 /* MobileHomeContentViews.swift */; };
+		A50000000000000000000003 /* MobileHomeContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000003 /* MobileHomeContracts.swift */; };
+		A50000000000000000000004 /* MobileHomeOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000004 /* MobileHomeOverlays.swift */; };
+		A50000000000000000000005 /* MobileHomeRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000005 /* MobileHomeRootView.swift */; };
+		A50000000000000000000006 /* MobileHomeStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000006 /* MobileHomeStateStore.swift */; };
+		A50000000000000000000007 /* MobileHomeObjectives.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000007 /* MobileHomeObjectives.swift */; };
 		A100000C0000000000000001 /* MongleSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000D0000000000000001 /* MongleSpec.swift */; };
 		A100000D0000000000000001 /* MongleMetalEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000E0000000000000001 /* MongleMetalEngine.swift */; };
 		A100000E0000000000000001 /* MongleAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000F0000000000000001 /* MongleAvatarView.swift */; };
@@ -32,6 +39,8 @@
 		A40000000000000000000006 /* KeychainConsoleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000006 /* KeychainConsoleStore.swift */; };
 		A40000000000000000000007 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000007 /* QRScannerView.swift */; };
 		A40000000000000000000008 /* ConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000008 /* ConnectionTests.swift */; };
+		A50000000000000000000008 /* HomeNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000008 /* HomeNavigationTests.swift */; };
+		A50000000000000000000009 /* HomeObjectivesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000009 /* HomeObjectivesTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -56,6 +65,13 @@
 		B10000090000000000000001 /* ConsoleSessionViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleSessionViewModel.swift; sourceTree = "<group>"; };
 		B100000A0000000000000001 /* ConnectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectView.swift; sourceTree = "<group>"; };
 		B100000B0000000000000001 /* CommodoreListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreListView.swift; sourceTree = "<group>"; };
+		B50000000000000000000001 /* MobileHomeChromeComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeChromeComponents.swift; sourceTree = "<group>"; };
+		B50000000000000000000002 /* MobileHomeContentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeContentViews.swift; sourceTree = "<group>"; };
+		B50000000000000000000003 /* MobileHomeContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeContracts.swift; sourceTree = "<group>"; };
+		B50000000000000000000004 /* MobileHomeOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeOverlays.swift; sourceTree = "<group>"; };
+		B50000000000000000000005 /* MobileHomeRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeRootView.swift; sourceTree = "<group>"; };
+		B50000000000000000000006 /* MobileHomeStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeStateStore.swift; sourceTree = "<group>"; };
+		B50000000000000000000007 /* MobileHomeObjectives.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeObjectives.swift; sourceTree = "<group>"; };
 		B100000C0000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B100000D0000000000000001 /* MongleSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleSpec.swift; sourceTree = "<group>"; };
 		B100000E0000000000000001 /* MongleMetalEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleMetalEngine.swift; sourceTree = "<group>"; };
@@ -73,6 +89,8 @@
 		B40000000000000000000006 /* KeychainConsoleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainConsoleStore.swift; sourceTree = "<group>"; };
 		B40000000000000000000007 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
 		B40000000000000000000008 /* ConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionTests.swift; sourceTree = "<group>"; };
+		B50000000000000000000008 /* HomeNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeNavigationTests.swift; sourceTree = "<group>"; };
+		B50000000000000000000009 /* HomeObjectivesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeObjectivesTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -152,6 +170,13 @@
 			children = (
 				B100000A0000000000000001 /* ConnectView.swift */,
 				B100000B0000000000000001 /* CommodoreListView.swift */,
+				B50000000000000000000001 /* MobileHomeChromeComponents.swift */,
+				B50000000000000000000002 /* MobileHomeContentViews.swift */,
+				B50000000000000000000003 /* MobileHomeContracts.swift */,
+				B50000000000000000000004 /* MobileHomeOverlays.swift */,
+				B50000000000000000000005 /* MobileHomeRootView.swift */,
+				B50000000000000000000006 /* MobileHomeStateStore.swift */,
+				B50000000000000000000007 /* MobileHomeObjectives.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -160,6 +185,8 @@
 			isa = PBXGroup;
 			children = (
 				B40000000000000000000008 /* ConnectionTests.swift */,
+				B50000000000000000000008 /* HomeNavigationTests.swift */,
+				B50000000000000000000009 /* HomeObjectivesTests.swift */,
 				B20000010000000000000001 /* FleetNativeTests.swift */,
 			);
 			path = FleetNativeTests;
@@ -317,6 +344,13 @@
 				A40000000000000000000007 /* QRScannerView.swift in Sources */,
 				A100000A0000000000000001 /* ConnectView.swift in Sources */,
 				A100000B0000000000000001 /* CommodoreListView.swift in Sources */,
+				A50000000000000000000001 /* MobileHomeChromeComponents.swift in Sources */,
+				A50000000000000000000002 /* MobileHomeContentViews.swift in Sources */,
+				A50000000000000000000003 /* MobileHomeContracts.swift in Sources */,
+				A50000000000000000000004 /* MobileHomeOverlays.swift in Sources */,
+				A50000000000000000000005 /* MobileHomeRootView.swift in Sources */,
+				A50000000000000000000006 /* MobileHomeStateStore.swift in Sources */,
+				A50000000000000000000007 /* MobileHomeObjectives.swift in Sources */,
 				A100000C0000000000000001 /* MongleSpec.swift in Sources */,
 				A100000D0000000000000001 /* MongleMetalEngine.swift in Sources */,
 				A100000E0000000000000001 /* MongleAvatarView.swift in Sources */,
@@ -328,6 +362,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A40000000000000000000008 /* ConnectionTests.swift in Sources */,
+				A50000000000000000000008 /* HomeNavigationTests.swift in Sources */,
+				A50000000000000000000009 /* HomeObjectivesTests.swift in Sources */,
 				A20000010000000000000001 /* FleetNativeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

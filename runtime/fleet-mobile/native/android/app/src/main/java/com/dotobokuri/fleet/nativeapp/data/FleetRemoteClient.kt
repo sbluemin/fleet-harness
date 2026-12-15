@@ -506,7 +506,10 @@ internal class FleetRemoteClient(
           "off" -> CommodoreStatus.OFF
           else -> CommodoreStatus.UNKNOWN
         }
-        val preview = obj.optJSONObject("last")?.optString("text")?.trim()?.takeIf(String::isNotEmpty)
+        val lastObj = obj.optJSONObject("last")
+        val preview = lastObj?.optString("text")?.trim()?.takeIf(String::isNotEmpty)
+        val lastAt = (lastObj?.opt("at") as? Number)
+          ?.takeIf { it.toDouble().isFinite() }?.toLong()?.takeIf { it > 0L }
         val theaters = obj.optJSONArray("theaters")?.length()
         val item = CommodoreItem(
           id = id,
@@ -514,6 +517,7 @@ internal class FleetRemoteClient(
           status = status,
           active = active,
           preview = preview,
+          lastAt = lastAt,
           theaterCount = theaters,
           runPhase = phase,
           runStep = step,

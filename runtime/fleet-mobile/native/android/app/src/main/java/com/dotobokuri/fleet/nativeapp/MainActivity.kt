@@ -28,11 +28,7 @@ class MainActivity : ComponentActivity() {
             onLinkChange = viewModel::onLinkInputChange,
             onConnect = viewModel::connect,
           )
-          is FleetUiState.Connected -> CommodoresScreen(
-            state = state,
-            onRefresh = viewModel::refresh,
-            onDisconnect = viewModel::disconnect,
-          )
+          is FleetUiState.Connected -> CommodoresScreen(state, viewModel)
         }
       }
     }
