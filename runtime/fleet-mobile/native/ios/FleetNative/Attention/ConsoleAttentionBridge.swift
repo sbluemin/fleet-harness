@@ -8,14 +8,14 @@ import Foundation
 final class ConsoleSessionAttentionTransport: AttentionTaggedTransport, @unchecked Sendable {
   private enum PendingFetch {
     case approvals(Data)
-    case ownerDescription(ownerId: String, description: String)
+    case ownerDescription(ownerId: String, description: String?)
   }
 
   private weak var session: ConsoleSessionHandle?
   private let expectedScope: AttentionScope
   private let wireProvider: @MainActor () -> AttentionWire
   private let onApprovalsCommitted: @MainActor (Data) -> Void
-  private let onDescriptionCommitted: @MainActor (String, String) -> Void
+  private let onDescriptionCommitted: @MainActor (String, String?) -> Void
   private let now: @Sendable () -> Int64
   @MainActor private var pendingFetches: [UUID: PendingFetch] = [:]
 
@@ -24,7 +24,7 @@ final class ConsoleSessionAttentionTransport: AttentionTaggedTransport, @uncheck
     expectedScope: AttentionScope,
     wireProvider: @escaping @MainActor () -> AttentionWire,
     onApprovalsCommitted: @escaping @MainActor (Data) -> Void = { _ in },
-    onDescriptionCommitted: @escaping @MainActor (String, String) -> Void = { _, _ in },
+    onDescriptionCommitted: @escaping @MainActor (String, String?) -> Void = { _, _ in },
     now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
   ) {
     self.session = session
@@ -203,7 +203,8 @@ final class ConsoleSessionAttentionTransport: AttentionTaggedTransport, @uncheck
       switch response.status {
       case 200...299:
         let decoded = try AttentionWire.questions(response.body, ownerId: ownerId)
-        if let fetchId, let desc = Self.extractDescription(from: response.body) {
+        if let fetchId {
+          let desc = Self.extractDescription(from: response.body)
           await MainActor.run { pendingFetches[fetchId] = .ownerDescription(ownerId: ownerId, description: desc) }
         }
         return .loaded(decoded)
@@ -319,8 +320,9 @@ final class ConsoleSessionAttentionTransport: AttentionTaggedTransport, @uncheck
   static func extractDescription(from body: Data) -> String? {
     guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
           let state = json["state"] as? [String: Any],
-          let description = state["description"] as? String else { return nil }
-    return description
+          let description = state["description"] as? [String: Any],
+          let text = description["text"] as? String else { return nil }
+    return text
   }
 }
 
@@ -379,11 +381,7 @@ final class ConsoleAttentionHubBridge {
         context.lastUsageRawData = nil
       },
       onDescriptionCommitted: { ownerId, description in
-        let changed = context.descriptions[ownerId] != description
-        context.descriptions[ownerId] = description
-        if changed {
-          weakSelf?.reapplyCachedApprovals()
-        }
+        weakSelf?.updateDescription(description, for: ownerId)
       },
       now: now
     )
@@ -439,7 +437,7 @@ final class ConsoleAttentionHubBridge {
     reapplyCachedSnapshots()
   }
 
-  func updateDescription(_ description: String, for ownerId: String) {
+  func updateDescription(_ description: String?, for ownerId: String) {
     guard !isDetached, !ownerId.isEmpty else { return }
     guard wireContext.descriptions[ownerId] != description else { return }
     wireContext.descriptions[ownerId] = description
@@ -566,9 +564,7 @@ final class ConsoleAttentionHubBridge {
       store.receive(.resolutionNotice(notice))
 
     case let .commodoreState(commodoreId, change, data):
-      if let desc = ConsoleSessionAttentionTransport.extractDescription(from: data) {
-        updateDescription(desc, for: commodoreId)
-      }
+      updateDescription(ConsoleSessionAttentionTransport.extractDescription(from: data), for: commodoreId)
       if let questions = try? AttentionWire.questions(data, ownerId: commodoreId),
          (change == "asks" || hasAsksField(data)) {
         store.receive(.ownerQuestions(scope: scope, ownerId: commodoreId, requests: questions))

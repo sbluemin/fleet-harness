@@ -93,12 +93,21 @@ final class AttentionSessionBridgeTests: XCTestCase {
     let compSel = try XCTUnwrap(store.selection(kind: .computer, id: "req-1"))
     XCTAssertEqual(store.itemState(kind: .computer, id: "req-1")?.phase, .ready)
 
+    func emitDescription(_ description: Any) throws {
+      let frame = try JSONSerialization.data(withJSONObject: [
+        "event": "commodore",
+        "data": ["op": "state", "commodoreId": "cmd-1", "change": "description",
+                 "state": ["description": description]],
+      ])
+      for event in try CommodoreEnvelope.decodeEvents(frame) { emitFrame?(event) }
+    }
+
     // 2) Full roster sync fetches /api/v1/commodore/state for cmd-1:
-    //    populates BOTH initial ask-1 AND description ("before desc") so desc-1 becomes submittable!
+    //    populates BOTH initial ask-1 AND description.text ("before desc") so desc-1 becomes submittable!
     client.setResponse(for: .commodoreState, status: 200, json: [
       "commodoreId": "cmd-1",
       "state": [
-        "description": "before desc",
+        "description": ["text": "before desc", "rev": 2, "updatedAt": 1_700_000_000_000],
         "asks": [[
           "id": "ask-1",
           "reason": "Need input",
@@ -122,6 +131,19 @@ final class AttentionSessionBridgeTests: XCTestCase {
       XCTAssertEqual(after, "after desc")
     } else {
       XCTFail("Expected description payload")
+    }
+
+    // Clearing the text supplies a known blank, not a missing description.
+    try emitDescription(["text": "", "rev": 3, "updatedAt": 1_700_000_001_000])
+    let cleared = try XCTUnwrap(store.selection(kind: .description, id: "desc-1"))
+    XCTAssertEqual(cleared.request.payload, .description(proposerId: "agent-1", before: "", after: "after desc", replaced: false))
+    XCTAssertTrue(store.canSubmit(cleared, decision: .approve))
+    XCTAssertTrue(store.canSubmit(cleared, decision: .reject))
+
+    // An invalid update cannot keep a previously known description actionable.
+    for invalid: Any in ["plain desc", ["rev": 1], ["text": 123]] {
+      try emitDescription(invalid)
+      XCTAssertEqual(store.itemState(kind: .description, id: "desc-1")?.canSubmit, false)
     }
 
     // 3) Submit computer decision -> POST /api/v1/approvals/answer, clientSendId == nil
@@ -268,7 +290,7 @@ final class AttentionSessionBridgeTests: XCTestCase {
     client.setGate(for: .commodoreState, entered: stateEntered, release: stateGate)
     client.setResponse(for: .commodoreState, status: 200, json: [
       "commodoreId": "cmd-1",
-      "state": ["description": "old-desc", "asks": []],
+      "state": ["description": ["text": "old-desc", "rev": 1, "updatedAt": 1_700_000_000_000], "asks": []],
     ])
     let staleStateFetch = Task { await store.refreshOwnerQuestions(ownerId: "cmd-1") }
     await stateEntered.wait()

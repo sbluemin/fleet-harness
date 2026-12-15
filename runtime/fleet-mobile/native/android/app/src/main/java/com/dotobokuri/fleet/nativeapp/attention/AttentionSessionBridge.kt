@@ -238,7 +238,7 @@ internal fun parseApprovalNotice(
 
 private fun extractCommodoreDescription(rawJson: String?): String? = try {
   if (rawJson.isNullOrBlank()) null
-  else JSONObject(rawJson).optJSONObject("state")?.opt("description") as? String
+  else JSONObject(rawJson).optJSONObject("state")?.optJSONObject("description")?.opt("text") as? String
 } catch (_: Throwable) {
   null
 }
@@ -307,7 +307,12 @@ internal class AttentionSessionBinding(
     onOwnerQuestionsFetchAccepted = { acceptedScope, ownerId, rawJson ->
       if (acceptedScope == scope && !disposed) {
         val desc = extractCommodoreDescription(rawJson)
-        if (desc != null && descriptions.put(ownerId, desc) != desc) {
+        val changed = if (desc != null) {
+          descriptions.put(ownerId, desc) != desc
+        } else {
+          descriptions.remove(ownerId) != null
+        }
+        if (changed) {
           scheduleMetadataReapply()
         }
       }
