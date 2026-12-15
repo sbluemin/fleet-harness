@@ -2,12 +2,12 @@
 /**
  * Seed an owned, isolated Fleet Console with commodores, theaters and (optionally) objectives. Procedure: ../../references/seed.md
  *
- *   node seed.mjs --dir <FLEET_CONSOLE_DATA_DIR> --profile empty|basic|multi|objectives|activity|details|inbox|advanced|taskforce|ledger
+ *   node seed.mjs --dir <FLEET_CONSOLE_DATA_DIR> --profile empty|basic|multi|objectives|activity|details|inbox|advanced|taskforce|ledger|replies
  *        [--commodores N] [--theaters M] [--objectives K]
  *        [--root <dir for theater folders>]          default: <os tmpdir>/seed-theaters/<slot hash> (outside every repository)
  *        [--fake-claude-dir <FAKE_CLAUDE_DIR>]       required by objectives, inbox, taskforce, and ledger: the owned fake agent
  *        [--claude-config-dir <dir>]                ledger: owned isolated-env CLAUDE_CONFIG_DIR ($E2E_DIR/claude), not the console data dir
- *        [--offline]                                 advanced only: seed a data dir whose Console has NOT started (the only way to get "unset")
+ *        [--offline]                                 advanced or replies: seed a data dir whose Console has NOT started (the only way to get "unset")
  *
  * Prints one JSON object (the ids) on stdout and writes it to <dir>/seed-ids.json; progress goes to stderr.
  */
@@ -44,6 +44,8 @@ const count = (flag, fallback) => (typeof args.get(flag) === "string" ? Number(a
 const spec = { ...profile, commodores: count("commodores", profile.commodores), theaters: count("theaters", profile.theaters), objectives: count("objectives", profile.objectives) };
 for (const key of ["commodores", "theaters", "objectives"]) if (!Number.isInteger(spec[key]) || spec[key] < 0 || spec[key] > 20) fail(`${key} must be an integer 0..20`);
 const fakeDir = args.get("fake-claude-dir");
+const offline = args.get("offline") === true;
+if (spec.replies && (!offline || ["commodores", "theaters", "objectives"].some((key) => args.has(key)))) fail("replies needs --offline and does not take count overrides");
 if ((spec.objectives > 0 || spec.inbox || spec.taskforce || spec.ledger) && typeof fakeDir !== "string") fail("objectives, inbox, taskforce, and ledger need --fake-claude-dir (the owned fake agent)");
 if (spec.activity && spec.objectives < 1) fail("activity needs at least one objective (do not combine it with --objectives 0)");
 const needsBoard = spec.objectives > 0 || spec.inbox || spec.ledger;
@@ -54,8 +56,7 @@ if (spec.inbox && (spec.theaters < 1 || spec.commodores < 1)) fail("inbox needs 
 if (spec.taskforce && (spec.commodores !== 2 || spec.theaters !== 0 || spec.objectives !== 0)) fail("taskforce seeds exactly 2 commodores and no theaters or objectives");
 if (spec.ledger && (spec.commodores !== 1 || spec.theaters !== 1 || spec.objectives !== 0)) fail("ledger does not take --commodores, --theaters, or --objectives");
 
-const offline = args.get("offline") === true;
-if (offline && !spec.advanced) fail("--offline applies to the advanced profile only");
+if (offline && !spec.advanced && !spec.replies) fail("--offline applies to advanced or replies only");
 const states = spec.advanced ? ADVANCED_STATES.slice(0, spec.commodores) : [];
 if (spec.advanced && !offline && states.some((state) => Object.values(state).includes("unset"))) fail('a running Console cannot be seeded "unset" (creation already stored auto memory false and base prompt off): use --offline on a data dir before its Console starts, or --commodores 2 for on/off only');
 
@@ -65,15 +66,22 @@ if (offline) {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const root = path.resolve(here, "../../../../..");
     // Loading tsx directly avoids the CLI socket, which fails in long scratch paths.
+    const fixture = spec.replies ? ["--replies"] : ["--states", JSON.stringify(states.map((state, i) => ({ ...state, alias: `Seed ${i + 1}` })))];
     const out = execFileSync("pnpm", [
       "--dir", path.join(root, "runtime/fleet-core"), "exec", "node", "--import", "tsx", path.join(here, "offline.mts"),
-      "--dir", path.resolve(dir), "--states", JSON.stringify(states.map((state, i) => ({ ...state, alias: `Seed ${i + 1}` }))),
+      "--dir", path.resolve(dir), ...fixture,
     ], {
       env: { ...process.env, TSX_TSCONFIG_PATH: path.join(here, "offline.tsconfig.json") },
       encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
     });
     const made = JSON.parse(out.trim().split("\n").pop());
-    const ids = { profile: name, offline: true, commodores: made.map((row, i) => ({ commodoreId: row.commodoreId, theaters: [], objectives: [], advanced: { label: states[i].label, requested: states[i], stored: row.stored, effective: row.effective } })) };
+    const data = spec.replies ? made : {
+      commodores: made.map((row, i) => ({
+        commodoreId: row.commodoreId, theaters: [], objectives: [],
+        advanced: { label: states[i].label, requested: states[i], stored: row.stored, effective: row.effective },
+      })),
+    };
+    const ids = { profile: name, offline: true, ...data };
     writeIds(dir, ids);
     console.log(JSON.stringify(ids, null, 2));
     process.exit(0);
