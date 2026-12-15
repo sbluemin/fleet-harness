@@ -8,6 +8,7 @@ import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } 
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { BOARD_TOOL_NAMES, COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/commodore/shared/report-markers";
+import { upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 import type { CommodoreAsk, CommodoreLiveEvent, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { readCommodore } from "./commodore-state.js";
@@ -759,15 +760,14 @@ function mergeArchiveReport(
 ): CommodoreReport | undefined {
   const archived = tools.flatMap((tool) => tool.archived ?? []);
   if (!archived.length) return existing;
-  const seen = new Set((existing?.objectives ?? []).map((item) => item.id));
-  const missing: { readonly id: string; readonly title: string }[] = [];
+  const objectives = [...(existing?.objectives ?? [])];
   for (const item of archived) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
-    missing.push(item);
+    upsertReportObjective(
+      objectives,
+      { id: item.id, title: item.title, state: "archive" },
+      { create: (base) => base },
+    );
   }
-  if (!missing.length) return existing;
-  const objectives = [...(existing?.objectives ?? []), ...missing];
   return existing ? { ...existing, objectives } : { blockId: fallbackBlockId, objectives };
 }
 

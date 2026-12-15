@@ -3,9 +3,10 @@ import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@f
 import { ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workspace/shared/context-rail.js";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
-import type { ConversationParticipant, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
+import type { ConversationParticipant, ConversationReportObjectiveState, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../execution/shared/chat-renderer.js";
 import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_NAME, MAX_TASKFORCE_TOPIC, MAX_TASKFORCE_IMAGES, MAX_TASKFORCE_IMAGE_BYTES, TASKFORCE_ROUTE_NAMES, type TaskforceAction, type TaskforceLedgerEntry, type TaskforcePluginReference } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { removeReportObjective, reportObjectiveStateForAction, upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarBook, resolveMongleLook } from "../../../workspace/client/avatar-events.js";
@@ -640,23 +641,36 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
         : entry.mentions.map((id) => memberName(id, language)).join(", ");
       return [{ kind: "note", id: String(entry.seq), at: entry.at, text: t(`taskforce.system.${entry.speaker.code}`, { text: subject }), ...(entry.speaker.code === "chain-paused" ? { tone: "warn" as const } : {}) }];
     }
-    // 본문과 뒤따른 보드 행위는 원장 순으로 합친다. 같은 목표를 다시 다뤄도 첫 등장만 남긴다.
-    const objectives = new Map<string, { id: string; title: string; receivedAt?: number }>();
+    // 본문과 뒤따른 보드 행위는 원장 순으로 합쳐 사령관 1:1과 같은 대표 동작 1건으로 정리한다.
+    const objectives: { readonly id: string; readonly title: string; readonly state?: ConversationReportObjectiveState; readonly receivedAt?: number }[] = [];
     if (entry.speaker.kind === "commodore") {
       for (const source of [entry, ...(actionsByReply.get(entry.seq) ?? [])]) {
+        const receivedAt = source.receivedAt !== undefined && source.seq > lastSeenSeq ? source.receivedAt : undefined;
         for (const action of source.actions ?? []) {
-          if (objectives.has(action.objectiveId)) continue;
+          if (action.kind === "remove") {
+            removeReportObjective(objectives, action.objectiveId);
+            continue;
+          }
           const target = actionTarget(entry.speaker.commodoreId, action);
-          objectives.set(action.objectiveId, {
-            id: action.objectiveId, title: target.label ?? action.objectiveId,
-            ...(source.receivedAt !== undefined && source.seq > lastSeenSeq ? { receivedAt: source.receivedAt } : {}),
-          });
+          const state = reportObjectiveStateForAction(action.kind);
+          const hasPrev = objectives.some((item) => item.id === action.objectiveId);
+          upsertReportObjective(
+            objectives,
+            { id: action.objectiveId, title: target.label ?? (hasPrev ? undefined : action.objectiveId), ...(state ? { state } : {}) },
+            {
+              create: (base) => ({ ...base, ...(receivedAt !== undefined ? { receivedAt } : {}) }),
+              merge: (prev, base) => ({
+                ...base,
+                ...((prev.receivedAt ?? receivedAt) !== undefined ? { receivedAt: prev.receivedAt ?? receivedAt } : {}),
+              }),
+            },
+          );
         }
       }
     }
     return [{ kind: "message", id: String(entry.seq), at: entry.at, objectiveId: id, speaker: entry.speaker.kind === "person" ? { kind: "human", name: "" } : speaker(entry.speaker.commodoreId), text: entry.text, streaming: false,
       // 뒤늦은 목표 추가 전후로 같은 가상 행 키를 유지한다.
-      ...(entry.speaker.kind === "commodore" ? { report: { blockId: `${id}:${entry.seq}`, objectives: [...objectives.values()] } } : {}),
+      ...(entry.speaker.kind === "commodore" ? { report: { blockId: `${id}:${entry.seq}`, objectives } } : {}),
       ...(entry.images?.length ? {
         attachments: entry.images.map((image) => {
           const imagePath = `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`;

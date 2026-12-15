@@ -104,6 +104,11 @@
       "import": "./features/commodore/shared/report-markers.ts",
       "default": "./features/commodore/shared/report-markers.ts"
     },
+    "./features/commodore/shared/report-objectives": {
+      "types": "./features/commodore/shared/report-objectives.ts",
+      "import": "./features/commodore/shared/report-objectives.ts",
+      "default": "./features/commodore/shared/report-objectives.ts"
+    },
     "./features/*": {
       "types": "./features/*.ts",
       "import": "./features/*.ts",

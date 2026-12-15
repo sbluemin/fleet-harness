@@ -2798,7 +2798,10 @@ describe("commodore session", () => {
     expect(t1Tools[1]).toMatchObject({ action: "archive", ok: true, archived: [{ id: "o2", title: "플로우 이름과 글리프" }, { id: "o1", title: "agy 구성원 기동 방식" }] });
     expect(t1Texts[0]!.report).toEqual({
       blockId: expect.any(String),
-      objectives: [{ id: "o1", title: "agy 구성원 기동 방식" }, { id: "o2", title: "플로우 이름과 글리프" }],
+      objectives: [
+        { id: "o1", title: "agy 구성원 기동 방식", state: "archive" },
+        { id: "o2", title: "플로우 이름과 글리프", state: "archive" },
+      ],
     });
     expect(live.slice(0, 2).map((event) => event.report)).toEqual([t1Texts[0]!.report, t1Texts[0]!.report]);
     // 소비 뒤 같은 턴의 다음 텍스트에는 중복 부착하지 않는다.
@@ -2820,7 +2823,7 @@ describe("commodore session", () => {
     expect(mixedTool).toMatchObject({ objectiveId: "o3", title: "삭제 전용 목표", archived: [{ id: "o1", title: "agy 구성원 기동 방식" }], deletedCount: 1 });
     expect(failedTool).toMatchObject({ action: "archive", ok: false, error: "tidy_refused" });
     expect(failedTool).not.toHaveProperty("archived");
-    expect(mixedText!.report?.objectives).toEqual([{ id: "o1", title: "agy 구성원 기동 방식" }]);
+    expect(mixedText!.report?.objectives).toEqual([{ id: "o1", title: "agy 구성원 기동 방식", state: "archive" }]);
     expect(live[liveBefore2]!.report).toEqual(mixedText!.report);
 
     // 3. 실제 삭제만 된 건 -> report를 붙이지 않는다.
@@ -2850,8 +2853,8 @@ describe("commodore session", () => {
     const combinedText = after4.find((entry) => entry.kind === "text");
     expect(combinedText?.text).toBe("보고하고 보관까지 마쳤어.");
     expect(combinedText?.report?.objectives).toEqual([
-      { id: "o4", title: "보고 대상 목표" },
-      { id: "o1", title: "agy 구성원 기동 방식" },
+      { id: "o4", title: "보고 대상 목표", state: "archive" },
+      { id: "o1", title: "agy 구성원 기동 방식", state: "archive" },
     ]);
     expect(live[liveBefore4]!.report).toEqual(combinedText!.report);
 
@@ -2879,11 +2882,21 @@ describe("commodore session", () => {
     const objectives = new Map<string, { readonly id: string; readonly title: string }>([
       ["o-existing", { id: "o-existing", title: "기존 보고 목표" }],
       ["o-fail-only", { id: "o-fail-only", title: "단독 개시 실패 목표" }],
+      ["o-steer", { id: "o-steer", title: "스티어링 목표" }],
+      ["o-edit-only", { id: "o-edit-only", title: "편집 단독 목표" }],
+      ["o-edit-then-steer", { id: "o-edit-then-steer", title: "편집 후 스티어 목표" }],
+      ["o-done", { id: "o-done", title: "완료 목표" }],
+      ["o-restore-1", { id: "o-restore-1", title: "복원 목표 1" }],
+      ["o-restore-2", { id: "o-restore-2", title: "복원 목표 2" }],
+      ["o-merge-src", { id: "o-merge-src", title: "병합 원본 목표" }],
+      ["o-merge-into", { id: "o-merge-into", title: "병합 대상 목표" }],
     ]);
     let nextRunResult: Record<string, unknown> = {};
     let nextRunIsError = false;
     let nextManageResult: Record<string, unknown> = {};
     let nextManageIsError = false;
+    let nextReviewResult: Record<string, unknown> = {};
+    let nextReviewIsError = false;
     const runTool = {
       ...defineConsoleTool({
         name: "console_objective_run",
@@ -2892,6 +2905,8 @@ describe("commodore session", () => {
           add: { kind: "write", input: z.object({ title: z.string(), note: z.string().optional() }) },
           plan: { kind: "write", input: z.object({ objectiveId: z.string(), context: z.string().optional() }) },
           commence: { kind: "write", input: z.object({ objectiveId: z.string(), context: z.string().optional() }) },
+          steer: { kind: "write", input: z.object({ objectiveId: z.string(), context: z.string().optional() }) },
+          stop: { kind: "write", input: z.object({ objectiveId: z.string() }) },
         },
       }).plugin({
         execute: async (args) => {
@@ -2915,9 +2930,17 @@ describe("commodore session", () => {
         description: "manage",
         actions: {
           remove: { kind: "write", input: z.object({ objectiveIds: z.array(z.string()) }) },
+          edit: { kind: "write", input: z.object({ objectiveId: z.string(), title: z.string().optional() }) },
+          edit_title: { kind: "write", input: z.object({ objectiveId: z.string(), title: z.string() }) },
+          restore: { kind: "write", input: z.object({ objectiveIds: z.array(z.string()) }) },
+          merge: { kind: "write", input: z.object({ into: z.string(), from: z.array(z.string()) }) },
         },
       }).plugin({
-        execute: async () => {
+        execute: async (args) => {
+          const call = args as { action?: string; objectiveId?: string; title?: string };
+          if (!nextManageIsError && (call.action === "edit" || call.action === "edit_title") && call.objectiveId && call.title) {
+            objectives.set(call.objectiveId, { id: call.objectiveId, title: call.title });
+          }
           const deleted = Array.isArray(nextManageResult.deleted) ? nextManageResult.deleted as string[] : [];
           for (const id of deleted) objectives.delete(id);
           return {
@@ -2929,15 +2952,33 @@ describe("commodore session", () => {
       }),
       name: "objective_manage",
     };
+    const reviewTool = {
+      ...defineConsoleTool({
+        name: "console_objective_review",
+        description: "review",
+        actions: {
+          criteria_approve: { kind: "write", input: z.object({ objectiveId: z.string() }) },
+          complete: { kind: "write", input: z.object({ objectiveId: z.string() }) },
+          decision_update: { kind: "write", input: z.object({ objectiveId: z.string(), why: z.string().optional() }) },
+        },
+      }).plugin({
+        execute: async () => ({
+          content: [{ type: "text", text: JSON.stringify(nextReviewResult) }],
+          structuredContent: nextReviewResult,
+          ...(nextReviewIsError ? { isError: true } : {}),
+        }),
+      }),
+      name: "objective_review",
+    };
     const session = createCommodoreSession({
       commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir, agent: stub.agent, store: h.store,
-      coordinates: { model: "opus[1m]" }, boardTools: [runTool, manageTool],
+      coordinates: { model: "opus[1m]" }, boardTools: [runTool, manageTool, reviewTool],
       objective: (id) => objectives.get(id) ?? null,
       onLive: (event) => { if (event.kind === "text-delta") live.push(event); },
     });
     const runBoard = async (
       callId: string,
-      input: { action: "add" | "plan" | "commence"; title?: string; objectiveId?: string },
+      input: { action: "add" | "plan" | "commence" | "steer" | "stop"; title?: string; objectiveId?: string },
       result: Record<string, unknown>,
       opts: { isError?: boolean; eventIsError?: boolean; executeCallId?: string } = {},
     ) => {
@@ -2948,13 +2989,34 @@ describe("commodore session", () => {
       stub.emit({ kind: "tool-start", id: callId, name: "mcp__fleet-commodore__objective_run", input });
       stub.emit({ kind: "tool-end", id: callId, isError: opts.eventIsError ?? opts.isError ?? false });
     };
-    const runRemove = async (callId: string, objectiveIds: string[], result: Record<string, unknown>, isError = false) => {
+    const runManage = async (
+      callId: string,
+      input: Record<string, unknown>,
+      result: Record<string, unknown>,
+      isError = false,
+    ) => {
       nextManageResult = result;
       nextManageIsError = isError;
       const tool = stub.created[0]!.tools!.custom![0]!.tools.find((item) => item.name === "objective_manage")!;
-      await tool.execute({ action: "remove", objectiveIds }, { cwd: h.objectivesDir, toolCallId: callId });
-      stub.emit({ kind: "tool-start", id: callId, name: "mcp__fleet-commodore__objective_manage", input: { action: "remove", objectiveIds } });
+      await tool.execute(input, { cwd: h.objectivesDir, toolCallId: callId });
+      stub.emit({ kind: "tool-start", id: callId, name: "mcp__fleet-commodore__objective_manage", input });
       stub.emit({ kind: "tool-end", id: callId, isError });
+    };
+    const runReview = async (
+      callId: string,
+      input: { action: "criteria_approve" | "complete" | "decision_update"; objectiveId: string; why?: string },
+      result: Record<string, unknown>,
+      isError = false,
+    ) => {
+      nextReviewResult = result;
+      nextReviewIsError = isError;
+      const tool = stub.created[0]!.tools!.custom![0]!.tools.find((item) => item.name === "objective_review")!;
+      await tool.execute(input, { cwd: h.objectivesDir, toolCallId: callId });
+      stub.emit({ kind: "tool-start", id: callId, name: "mcp__fleet-commodore__objective_review", input });
+      stub.emit({ kind: "tool-end", id: callId, isError });
+    };
+    const runRemove = async (callId: string, objectiveIds: string[], result: Record<string, unknown>, isError = false) => {
+      await runManage(callId, { action: "remove", objectiveIds }, result, isError);
     };
 
     // 1. 여러 목표 동시 처리 + 호출 id 불일치(served MCP FIFO) + 시작 실패가 성공으로 보이지 않음 + 같은 턴 삭제는 링크 제외
@@ -3038,6 +3100,48 @@ describe("commodore session", () => {
     const nextTurnText = after3.find((entry) => entry.kind === "text");
     expect(nextTurnText?.text).toBe("목표 추가해서 시작했어!");
     expect(nextTurnText?.report).toBeUndefined();
+
+    // 4. 확장 보드 동작 집계 + 복수 동작 대표화(edit→steer, steer→edit_title, criteria_approve→complete, restore 다건, merge 흡수)
+    const countBefore4 = h.store.transcriptRead("t1").entries.length;
+    const liveBefore4 = live.length;
+    stub.setScript(async () => {
+      // steer 뒤 edit_title: 대표 동작 steer 유지 + 제목 갱신
+      await runBoard("c20", { action: "steer", objectiveId: "o-steer" }, { ok: true, objectiveId: "o-steer" });
+      await runManage("c21", { action: "edit_title", objectiveId: "o-steer", title: "스티어링 목표(수정)" }, { ok: true, objectiveId: "o-steer", stored: { title: "스티어링 목표(수정)" } });
+      // edit 단독: edit
+      await runManage("c22", { action: "edit", objectiveId: "o-edit-only" }, { ok: true, objectiveId: "o-edit-only" });
+      // edit 뒤 steer: 후행 실질 동작 steer로 승격
+      await runManage("c23", { action: "edit", objectiveId: "o-edit-then-steer" }, { ok: true, objectiveId: "o-edit-then-steer" });
+      await runBoard("c24", { action: "steer", objectiveId: "o-edit-then-steer" }, { ok: true, objectiveId: "o-edit-then-steer" });
+      // criteria_approve 뒤 complete: 최종 complete
+      await runReview("c25", { action: "criteria_approve", objectiveId: "o-done" }, { ok: true, objectiveId: "o-done" });
+      await runReview("c26", { action: "complete", objectiveId: "o-done" }, { ok: true, objectiveId: "o-done" });
+      // restore 다건
+      await runManage("c27", { action: "restore", objectiveIds: ["o-restore-1", "o-restore-2"] }, { ok: true, restored: ["o-restore-1", "o-restore-2"] });
+      // merge: 원본(o-merge-src)은 제거되고 대상(o-merge-into)이 merge로 표시
+      await runManage("c28", { action: "edit", objectiveId: "o-merge-src" }, { ok: true, objectiveId: "o-merge-src" });
+      await runManage("c29", { action: "merge", into: "o-merge-into", from: ["o-merge-src"] }, { ok: true, objectiveId: "o-merge-into", merged: ["o-merge-src"] });
+      stub.emit({ kind: "text", text: "스티어링·완료·복원·병합 모두 정리했어." });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"], messages: ["전반적으로 정리해줘"] });
+    const after4 = h.store.transcriptRead("t1").entries.slice(countBefore4);
+    const expandedText = after4.find((entry) => entry.kind === "text");
+    expect(expandedText?.report?.objectives).toEqual([
+      { id: "o-steer", title: "스티어링 목표(수정)", state: "steer" },
+      { id: "o-edit-only", title: "편집 단독 목표", state: "edit" },
+      { id: "o-edit-then-steer", title: "편집 후 스티어 목표", state: "steer" },
+      { id: "o-done", title: "완료 목표", state: "complete" },
+      { id: "o-restore-1", title: "복원 목표 1", state: "restore" },
+      { id: "o-restore-2", title: "복원 목표 2", state: "restore" },
+      { id: "o-merge-into", title: "병합 대상 목표", state: "merge" },
+    ]);
+    expect(live[liveBefore4]!.report).toEqual(expandedText!.report);
+    const reopenedExpanded = createCommodoreStore({ dirOf: (theaterId) => (theaterId === "t1" ? h.objectivesDir : null), emit: () => undefined });
+    expect(reopenedExpanded.transcriptRead("t1").entries.find((entry) => entry.seq === expandedText!.seq)).toMatchObject({
+      kind: "text",
+      report: expandedText!.report,
+    });
     await session.dispose();
   });
 

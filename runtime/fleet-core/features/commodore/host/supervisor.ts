@@ -1037,7 +1037,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     return parts.join(" ");
   };
 
-  /** 같은 턴의 성공한 보드 쓰기 — 기록의 이 턴 구간에서 action·objectiveId가 남은 tool 줄만 모은다. 새 쪽부터 걷는다. */
+  /** 같은 턴의 성공한 보드 쓰기 — 단건 `objectiveId`와 다건 `archived`/`restored`를 모두 모은다. 새 쪽부터 걷는다. */
   const collectTurnBoardWrites = (commodoreId: string, afterSeq: number): TaskforceAction[] => {
     const writes: TaskforceAction[] = [];
     let before: number | undefined;
@@ -1048,7 +1048,23 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       let done = false;
       for (const entry of [...page.entries].reverse()) {
         if (entry.seq <= afterSeq) { done = true; break; }
-        if (entry.kind === "tool" && entry.action && entry.objectiveId && entry.ok !== false && BOARD_WRITE_TOOL_NAMES.has(entry.name)) {
+        if (entry.kind !== "tool" || !entry.action || entry.ok === false || !BOARD_WRITE_TOOL_NAMES.has(entry.name)) continue;
+        if ((entry.action === "archive" || entry.action === "remove") && entry.archived?.length) {
+          if (entry.deletedCount && entry.objectiveId) {
+            writes.push({ kind: "remove", objectiveId: entry.objectiveId, title: entry.title ?? "" });
+          }
+          for (const item of [...entry.archived].reverse()) {
+            writes.push({ kind: "archive", objectiveId: item.id, title: item.title });
+          }
+          continue;
+        }
+        if (entry.action === "restore" && entry.restored?.length) {
+          for (const item of [...entry.restored].reverse()) {
+            writes.push({ kind: "restore", objectiveId: item.id, title: item.title });
+          }
+          continue;
+        }
+        if (entry.objectiveId) {
           writes.push({ kind: entry.action, objectiveId: entry.objectiveId, title: entry.title ?? "" });
         }
       }

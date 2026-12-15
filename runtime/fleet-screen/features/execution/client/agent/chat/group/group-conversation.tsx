@@ -7,6 +7,7 @@ import { useConversationDockHeight } from "../../../../../workspace/client/conve
 import { useConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
 import { useAvatarAccent, useAvatarToneOf } from "../../../../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { isActiveReportObjectiveState } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
@@ -2210,7 +2211,7 @@ function ReportGoal({ title, state, stateLabel, tone, index, receivedAt, onOpen 
       </span>
       <span className="group-chat-goal-label" style={delayStyle}>{title}</span>
       {state && stateLabel ? (
-        <span className={`group-chat-goal-state is-state-${state}`} style={delayStyle}>
+        <span className={`group-chat-goal-state is-state-${state}${isActiveReportObjectiveState(state) ? " is-state-active" : ""}`} style={delayStyle}>
           <span className="group-chat-goal-state-sep" aria-hidden="true">·</span>
           {" "}
           {stateLabel}

@@ -104,7 +104,31 @@ it("opens a reply tag in the reporting Commodore's objective panel without rerou
   const owner = "22222222-2222-4222-8222-222222222222";
   const { deps } = setupHarness("full", [
     { seq: 1, at: 1, speaker: { kind: "commodore", commodoreId: first }, mentions: [], text: "", actions: [{ kind: "add", objectiveId: "other", title: "Other" }] },
-    { seq: 2, at: 2, speaker: { kind: "commodore", commodoreId: owner }, mentions: [], text: "Ready", actions: [{ kind: "add", objectiveId: "goal", title: "Goal" }] },
+    {
+      seq: 2,
+      at: 2,
+      speaker: { kind: "commodore", commodoreId: owner },
+      mentions: [],
+      text: "Ready",
+      actions: [
+        { kind: "edit", objectiveId: "goal", title: "Goal" },
+        { kind: "complete", objectiveId: "done-goal", title: "Done Goal" },
+        { kind: "add", objectiveId: "removed-goal", title: "Removed Goal" },
+        { kind: "unknown_kind", objectiveId: "mention-goal", title: "Mention Goal" },
+      ],
+    },
+    {
+      seq: 3,
+      at: 3,
+      replyTo: 2,
+      speaker: { kind: "commodore", commodoreId: owner },
+      mentions: [],
+      text: "",
+      actions: [
+        { kind: "steer", objectiveId: "goal", title: "Goal" },
+        { kind: "remove", objectiveId: "removed-goal", title: "Removed Goal" },
+      ],
+    },
   ]);
   cleanups.push(installCommodoreState(deps), resetObjectivePanelStore);
   const open = vi.fn(() => true);
@@ -116,7 +140,21 @@ it("opens a reply tag in the reporting Commodore's objective panel without rerou
   act(() => mountNode!.querySelector<HTMLButtonElement>("button.group-chat-board")!.click());
   expect(onOpenBoardAction).toHaveBeenCalledWith(first, "other");
   expect(open).not.toHaveBeenCalled();
-  act(() => mountNode!.querySelector<HTMLButtonElement>("button.group-chat-goal-item")!.click());
+
+  // TF 응답 관련목표가 사령관 1:1과 동일한 대표 동작 1줄("목표명 · 동작")과 2단 색 클래스를 사용한다.
+  const goalButtons = [...mountNode!.querySelectorAll<HTMLButtonElement>("button.group-chat-goal-item")];
+  expect(goalButtons.map((btn) => ({
+    label: btn.querySelector(".group-chat-goal-label")?.textContent,
+    state: btn.getAttribute("data-goal-state"),
+    stateText: btn.querySelector(".group-chat-goal-state")?.textContent?.trim(),
+    active: btn.querySelector(".group-chat-goal-state")?.classList.contains("is-state-active") ?? false,
+  }))).toEqual([
+    { label: "Goal", state: "steer", stateText: "· 스티어링", active: true },
+    { label: "Done Goal", state: "complete", stateText: "· 완료", active: false },
+    { label: "Mention Goal", state: null, stateText: undefined, active: false },
+  ]);
+
+  act(() => goalButtons[0]!.click());
   expect(onOpenBoardAction).toHaveBeenCalledTimes(1);
   expect(open).toHaveBeenCalledWith("commodore", expect.objectContaining({ commodoreId: owner }));
   expect(isObjectivePanelVisible(owner, false, isCurrentObjectivePanelDrawerLayout())).toBe(true);

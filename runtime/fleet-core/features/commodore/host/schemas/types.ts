@@ -13,6 +13,7 @@ import { storedDecisionHeader } from "./questions.js";
 import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import {
   COMMODORE_EFFORTS,
+  COMMODORE_REPORT_OBJECTIVE_STATES,
   MAX_ASK_REASON,
   MAX_COMMODORE_REFERENCES,
   MAX_DESCRIPTION,
@@ -123,7 +124,7 @@ const turnSource = z.enum(["human", "wake", "mixed"]);
 const transcriptTurnMeta = { turnId: ids.optional(), source: turnSource.optional(), threadObjectiveId: ids.optional() };
 const text = z.string().max(MAX_TRANSCRIPT_TEXT);
 const scopeItem = z.object({ id: z.string().min(1).max(128), operator: z.enum(["commodore", "human"]).optional(), codes: z.array(z.string().max(32)).max(32) }).strict();
-const reportObjectiveState = z.enum(["added", "planning", "started"]);
+const reportObjectiveState = z.enum(COMMODORE_REPORT_OBJECTIVE_STATES);
 const reportObjective = z.object({ id: ids, title: z.string().min(1).max(200), state: reportObjectiveState.optional() }).strict();
 const archivedObjective = z.object({ id: ids, title: z.string().min(1).max(200) }).strict();
 export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
@@ -138,7 +139,7 @@ export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
   z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("thinking"), text }).strict(),
   // 보드 행위는 action·objectiveId·title 로 서랍이 「목표 X 를 완료」 한 줄로 그린다 — 도구 인자 전체는 싣지 않는다.
   // 거절은 코드 한 낱말만(`error`) — 도구 결과의 나머지(입력·힌트)는 싣지 않는다.
-  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("tool"), name: z.string().max(128), summary: z.string().max(1_000).optional(), ok: z.boolean().optional(), action: z.string().max(64).optional(), objectiveId: z.string().max(128).optional(), title: z.string().max(200).optional(), archived: z.array(archivedObjective).min(1).max(MAX_SCOPE_ITEMS).optional(), deletedCount: z.number().int().positive().optional(), commodoreId: ids.optional(), alias: z.string().max(200).optional(), error: z.string().max(64).optional() }).strict(),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("tool"), name: z.string().max(128), summary: z.string().max(1_000).optional(), ok: z.boolean().optional(), action: z.string().max(64).optional(), objectiveId: z.string().max(128).optional(), title: z.string().max(200).optional(), archived: z.array(archivedObjective).min(1).max(MAX_SCOPE_ITEMS).optional(), restored: z.array(archivedObjective).min(1).max(MAX_SCOPE_ITEMS).optional(), deletedCount: z.number().int().positive().optional(), commodoreId: ids.optional(), alias: z.string().max(200).optional(), error: z.string().max(64).optional() }).strict(),
   z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("result"), outcome: z.enum(["ok", "error", "cancelled"]), costUsd: z.number().nonnegative().optional(), inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(), error: z.string().max(200).optional(), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("session"), event: z.enum(["opened", "resumed", "replaced", "restarted", "stopped"]), reason: z.string().max(200).optional(), model: z.string().min(1).max(200).optional(), effort: z.string().min(1).max(32).optional() }).strict(),
   // 압축 — 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
