@@ -11,7 +11,6 @@ import { PopupLayerProvider, type PopupLayerController } from "@fleet-console/ui
 import {
   notifyRailStoreActiveServerChanged,
 } from "../core/client/src/chrome/rail/rail-store.js";
-import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
 import {
   bindActiveServerForTest,
   bindScreenStorageForTest,
@@ -680,11 +679,9 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(isCommandBoardOpen(storeA)).toBe(true);
   });
 
-  it("retains workspace:theater-inbox per server across desktop A -> B -> A while stripping focusRequest and disconnected opener, and clears stale desktop state on mobile switch", () => {
+  it("retains workspace:theater-inbox per server across A -> B -> A while stripping focusRequest and disconnected opener", () => {
     const storeA = makeServer("srv-a");
     const storeB = makeServer("srv-b");
-    const unbindDesktop = bindViewModeLayoutPolicy("wide");
-    cleanups.push(unbindDesktop);
 
     act(() => {
       bindActiveServerForTest(storeA);
@@ -745,21 +742,12 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(inboxProbe.current()?.focusRequest).toBeNull();
     expect(inboxProbe.current()?.opener).toBeNull();
 
-    // Switch A -> B (desktop): B's connected opener stays attached while focusRequest is stripped
+    // Switch A -> B: B's connected opener stays attached while focusRequest is stripped
     act(() => {
       switchTo(storeB);
     });
     expect(inboxProbe.current()?.theaterId).toBe("t-beta");
     expect(inboxProbe.current()?.focusRequest).toBeNull();
     expect(inboxProbe.current()?.opener).toBe(connectedOpener);
-
-    // Switch layout to mobile and return B -> A: mobile must NOT revive stale desktop Theater Inbox state
-    const unbindMobile = bindViewModeLayoutPolicy("compact");
-    cleanups.push(unbindMobile);
-    act(() => {
-      switchTo(storeA);
-    });
-    expect(inboxProbe.current()).toBeNull();
-    expect(readTheaterInbox()).toBeNull();
   });
 });

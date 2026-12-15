@@ -261,7 +261,7 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     cleanups.push(() => server.dispose());
     cleanups.push(bindActiveServerForTest(server));
 
-    // 1. Web/Mobile (`pages === null`): renders nothing, attaches no listeners, viewer shell is false.
+    // 1. Web (`pages === null`): renders nothing, attaches no listeners, viewer shell is false.
     const webFake = createFakeScreenSlots({ withPages: false });
     const unbindWebSlots = bindScreenSlotsForTest(webFake.slots);
     cleanups.push(unbindWebSlots);

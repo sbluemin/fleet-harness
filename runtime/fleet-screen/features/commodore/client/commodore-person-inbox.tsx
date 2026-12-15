@@ -16,7 +16,7 @@ import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/s
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { CommodoreInboxKind } from "../../objectives/shared/commodore-board-client.js";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { extendObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openObjectiveFromCluster, openObjectiveOnPhone, renderHandedFollowup, renderInboxDetail, renderInboxQuick, renderObjectiveAvatar, subscribeFinishedObjectivesStore, useObjectiveTheater } from "./board.js";
+import { extendObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openObjectiveFromCluster, renderHandedFollowup, renderInboxDetail, renderInboxQuick, renderObjectiveAvatar, subscribeFinishedObjectivesStore, useObjectiveTheater } from "./board.js";
 import { CommodoreAskCard } from "./commodore-ask.js";
 import { sendComposerText } from "./commodore-composer-bridge.js";
 import { getT } from "./i18n/index.js";
@@ -68,16 +68,14 @@ export interface CommodoreDecisionAskRequest {
 
 const EMPTY_IDS: readonly string[] = [];
 
-export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", language, phone = false, compactOpen = !phone, requestedAsk = null, leave, onEnded }: {
+export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", language, compactOpen = true, requestedAsk = null, onEnded }: {
   readonly theaterId: string;
   readonly contextTheaterId?: string;
   readonly language: "en" | "ko";
-  readonly phone?: boolean;
-  /** 펼친 상태에서 결정 줄을 「‹ n/n › · 접기」로 줄일지 여부. 데스크톱은 줄이고, 폰은 기존 배치를 유지한다. */
+  /** 펼친 상태에서 결정 줄을 「‹ n/n › · 접기」로 줄일지 여부. */
   readonly compactOpen?: boolean;
-  /** 데스크톱 메인 대화에서 보드가 지정한 질문을 요청 nonce당 한 번 펼친다. */
+  /** 메인 대화에서 보드가 지정한 질문을 요청 nonce당 한 번 펼친다. */
   readonly requestedAsk?: CommodoreDecisionAskRequest | null | undefined;
-  readonly leave?: (run: () => void) => void;
   readonly onEnded?: (error: unknown) => void;
 }): CommodoreDecisionDock | null {
   const t = getT(language);
@@ -189,12 +187,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
 
   const openObjective = (item: InboxItem) => {
     if (!item.objectiveId) return;
-    const run = () => {
-      if (phone) openObjectiveOnPhone(item.objectiveId!, item.theaterId);
-      else openObjectiveFromCluster(item.theaterId, item.objectiveId!);
-    };
-    if (phone && leave) leave(run);
-    else run();
+    openObjectiveFromCluster(item.theaterId, item.objectiveId);
   };
   const go = (step: number) => {
     if (items.length === 0) return;
@@ -250,7 +243,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
           : <span className="commodore-decision-title-text">{compact ? collapseLabel : title}</span>}
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
       </button>
-      {!open && !blockedTarget ? <QuickAnswer key={current.id} item={current} theaterId={theaterId} language={language} phone={phone} onAnswered={markAnswered} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
+      {!open && !blockedTarget ? <QuickAnswer key={current.id} item={current} theaterId={theaterId} language={language} onAnswered={markAnswered} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
       {!blockedTarget ? <ExtendAction key={`extend:${current.id}`} item={current} theaterId={theaterId} language={language} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
     </div>
   );
@@ -259,7 +252,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     <div className={`commodore-decision-detail${open ? " is-open" : ""}`} inert={!open} aria-hidden={!open || undefined}>
       <div className="commodore-decision-detail-in">
         {showCard ? (
-          <DecisionCard key={current.id} item={current} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} phone={phone} leave={leave} onEnded={onEnded} onAnswered={markAnswered} openObjective={() => openObjective(current)} />
+          <DecisionCard key={current.id} item={current} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} onEnded={onEnded} onAnswered={markAnswered} openObjective={() => openObjective(current)} />
         ) : null}
       </div>
     </div>
@@ -294,11 +287,10 @@ function CriteriaSummary({ title, reason }: Pick<InboxItem, "title" | "reason">)
  * 한 줄에 두는 빠른 답 — 한 번에 끝나는 경우에만. 그 밖은 아무것도 그리지 않고, 제목을 눌러 펼친 카드에서 지금 동작 그대로 답한다.
  * 질문 선택지는 임의 문구라 아이콘으로 줄일 수 없어, 좁은 폭에서는 접혀(`is-option`) 제목 칸을 돌려주고 펼친 카드에서 답한다.
  */
-function QuickAnswer({ item, theaterId, language, phone, onAnswered, onFailed }: {
+function QuickAnswer({ item, theaterId, language, onAnswered, onFailed }: {
   readonly item: InboxItem;
   readonly theaterId: string;
   readonly language: "en" | "ko";
-  readonly phone: boolean;
   readonly onAnswered: (id: string) => void;
   readonly onFailed: (error: unknown) => void;
 }) {
@@ -324,13 +316,13 @@ function QuickAnswer({ item, theaterId, language, phone, onAnswered, onFailed }:
     );
   }
   if (!item.objectiveId || item.kind === "followup") return null;
-  return <>{renderInboxQuick(item.objectiveId, item.kind, { language, phone, onFailed })}</>;
+  return <>{renderInboxQuick(item.objectiveId, item.kind, { language, onFailed })}</>;
 }
 
 /**
  * 넘긴 검토의 「범위 넓히기」 — 입력창(답 칸)에 쓴 글을 한마디로 목표를 넓히고 계속 진행을 전한다. 글이 비어 있으면 아무것도 보내지 않고
  * 입력창으로 초점만 옮긴다. 보내기가 끝나면 입력창을 비우고, 실패는 빠른 답과 같은 길(`onFailed`)로 알린다. 한 줄의 높이는 그대로고,
- * 좁은 폭에서는 제목이 읽히도록 아이콘만 남는다(이름은 `aria-label`·`title`). 아이콘은 폰 목표 화면의 범위 넓히기(`objectives/client/mobile.tsx` `ExtendIcon`)의 가운데 `+`만 쓴다 — 12px에서는 모서리 괄호까지 넣으면 획이 뭉친다.
+ * 좁은 폭에서는 제목이 읽히도록 아이콘만 남는다(이름은 `aria-label`·`title`). 아이콘은 12px에서 획이 뭉치지 않도록 가운데 `+`만 쓴다.
  */
 export function ExtendAction({ item, theaterId, language, onFailed }: {
   readonly item: Pick<InboxItem, "kind" | "objectiveId">;
@@ -357,13 +349,11 @@ export function ExtendAction({ item, theaterId, language, onFailed }: {
 }
 
 /** 제목을 눌러 펼친 내용 — 목표 연결 결정의 머리(아바타·목표 제목·목표 열기)와 그 결정의 처리 카드. 대화 영역 높이의 40%까지 자라고 그 안에서 스크롤한다. */
-function DecisionCard({ item, theaterId, contextTheaterId, language, phone, leave, onEnded, onAnswered, openObjective }: {
+function DecisionCard({ item, theaterId, contextTheaterId, language, onEnded, onAnswered, openObjective }: {
   readonly item: InboxItem;
   readonly theaterId: string;
   readonly contextTheaterId: string;
   readonly language: "en" | "ko";
-  readonly phone: boolean;
-  readonly leave: ((run: () => void) => void) | undefined;
   readonly onEnded: ((error: unknown) => void) | undefined;
   readonly onAnswered: (id: string) => void;
   readonly openObjective: () => void;
@@ -401,27 +391,25 @@ function DecisionCard({ item, theaterId, contextTheaterId, language, phone, leav
           <button type="button" className="group-chat-link commodore-person-inbox-open" onClick={openObjective}>{t("commodore.inbox.open")}</button>
         </div>
       ) : null}
-      <InboxBody item={item} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} phone={phone} leave={leave} onEnded={onEnded} onAnswered={onAnswered} openObjective={openObjective} />
+      <InboxBody item={item} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} onEnded={onEnded} onAnswered={onAnswered} openObjective={openObjective} />
     </div>
   );
 }
 
-function InboxBody({ item, theaterId, contextTheaterId, language, phone, leave, onEnded, onAnswered, openObjective }: {
+function InboxBody({ item, theaterId, contextTheaterId, language, onEnded, onAnswered, openObjective }: {
   readonly item: InboxItem;
   readonly theaterId: string;
   readonly contextTheaterId: string;
   readonly language: "en" | "ko";
-  readonly phone: boolean;
-  readonly leave: ((run: () => void) => void) | undefined;
   readonly onEnded: ((error: unknown) => void) | undefined;
   readonly onAnswered: (id: string) => void;
   readonly openObjective: () => void;
 }) {
   const t = getT(language);
   if (item.kind === "ask" && item.ask) {
-    return <CommodoreAskCard ask={item.ask} theaterId={theaterId} contextTheaterId={contextTheaterId} t={t} language={language} phone={phone} leave={leave} onEnded={onEnded} onAnswered={onAnswered} />;
+    return <CommodoreAskCard ask={item.ask} theaterId={theaterId} contextTheaterId={contextTheaterId} t={t} language={language} onEnded={onEnded} onAnswered={onAnswered} />;
   }
   if (!item.objectiveId || item.kind === "ask") return null;
-  if (item.kind === "followup") return <>{renderHandedFollowup(item.objectiveId, { language, phone, open: openObjective })}</>;
-  return <>{renderInboxDetail(item.objectiveId, item.kind, { language, phone })}</>;
+  if (item.kind === "followup") return <>{renderHandedFollowup(item.objectiveId, { language, open: openObjective })}</>;
+  return <>{renderInboxDetail(item.objectiveId, item.kind, { language })}</>;
 }

@@ -287,7 +287,7 @@ export function useCommodoreBrowserPreviews(commodoreId: string | null): readonl
     return browserPreviews.filter((item) => item.spaceId === spaceId);
   }, [browserPreviews, commodoreId]);
 }
-/** 지금 활성 서버가 이 로컬 관리 Desktop 이 직접 관리하는 연결인가(웹·모바일·원격은 false). */
+/** 지금 활성 서버가 이 로컬 관리 Desktop 이 직접 관리하는 연결인가(웹·원격은 false). */
 export function useManagedDesktopConnection(): boolean {
   return useContext(ManagedDesktopContext);
 }

@@ -1,11 +1,10 @@
 import { useId, useState } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
-import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import type { ProviderBlock, ProviderSpend } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { QuotaMessageKey } from "./i18n/index.js";
-import { clampPercent, displayPercent, isFinitePercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
+import { localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
 
 type T = Translate<QuotaMessageKey>;
 
@@ -65,7 +64,7 @@ const SPEND_LABELS = {
   readonly blocks: Readonly<Record<ProviderBlock["reason"], QuotaMessageKey>>;
 }>;
 
-/** 예산·지출 표면을 가진 공급자. Quota 카드와 폰 행이 이 표를 보고 그린다. */
+/** 예산·지출 표면을 가진 공급자. Quota 카드가 이 표를 보고 그린다. */
 export type SpendProvider = keyof typeof SPEND_LABELS;
 
 export function isSpendProvider(id: string): id is SpendProvider {
@@ -131,7 +130,7 @@ export interface BudgetEditor {
  * 실패는 입력 자리에서 말한다 — 카드 전체를 오류로 바꾸지 않는다.
  *
  * 데스크톱 카드는 머리줄의 「예산 설정」 단추와 폼이 같은 상태를 봐야 하므로, 이 훅을 카드가 소유하고
- * 폼에 넘긴다. 폰 행은 스스로 만든다.
+ * 폼에 넘긴다.
  */
 export function useBudgetEditor(budget: string | undefined, saveBudget: (usd: string | null) => Promise<boolean>): BudgetEditor {
   const [editing, setEditing] = useState(false);
@@ -173,7 +172,7 @@ export function useBudgetEditor(budget: string | undefined, saveBudget: (usd: st
   return { editing, draft, error, saving, begin, cancel, change, save, clear: () => submit(null) };
 }
 
-/** 데스크톱 카드와 폰 행이 같은 폼을 쓴다 — 저장 규칙과 오류 문구가 표면마다 갈리지 않게. */
+/** 예산 입력 폼 — 저장 규칙과 오류 문구를 한곳에 둔다. */
 function BudgetForm({ provider, editor, hasBudget, t }: {
   readonly provider: SpendProvider;
   readonly editor: BudgetEditor;
@@ -227,11 +226,7 @@ export interface SpendProps extends SpendCommon {
   readonly editor: BudgetEditor;
 }
 
-export interface SpendRowProps extends SpendCommon {
-  readonly saveBudget: (usd: string | null) => Promise<boolean>;
-}
-
-/** 예산이 있으면 「{spent} / {budget}」, 없으면 「{spent} 사용」 — 세 표면이 같은 요약을 쓴다. */
+/** 예산이 있으면 「{spent} / {budget}」, 없으면 「{spent} 사용」 — 모든 표면이 같은 요약을 쓴다. */
 export function formatSpendSummary(
   provider: SpendProvider,
   spend: ProviderSpend,
@@ -265,53 +260,6 @@ export function SpendSection(props: SpendProps) {
       ) : <div className="quota-meter"><span className="quota-meter__label">{amount}</span></div>}
       {editor.editing ? <BudgetForm provider={provider} editor={editor} hasBudget={spend.budget !== undefined} t={t} /> : null}
       {block !== undefined ? <div className="quota-strip quota-strip--error">{blockMessage(provider, block, t)}</div> : null}
-    </>
-  );
-}
-
-/** 폰의 「설정 › 사용량」 행 문법 — 같은 요약·같은 폼을 묶음 카드의 행으로 그린다. */
-export function SpendRows(props: SpendRowProps) {
-  const { provider, spend, block, locale, t, saveBudget } = props;
-  const labels = SPEND_LABELS[provider];
-  const editor = useBudgetEditor(spend.budget, saveBudget);
-  const percent = spend.budget === undefined ? undefined : spend.usedPercent;
-  const usedText = isFinitePercent(percent) ? t(labels.used, { pct: displayPercent(percent) }) : undefined;
-  const severity = percent === undefined ? "normal" : spendSeverity(percent);
-  return (
-    <>
-      <div className="quota-m-row">
-        <span className="quota-m-copy">
-          <span className="quota-m-amount">{formatSpendSummary(provider, spend, locale, t)}</span>
-          {isFinitePercent(percent) ? (
-            <>
-              <small>{usedText}</small>
-              <span
-                className="quota-m-bar"
-                role="progressbar"
-                aria-label={usedText}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={displayPercent(clampPercent(percent))}
-              >
-                <i className={`is-${severity}`} style={{ width: `${clampPercent(percent)}%` }} />
-              </span>
-            </>
-          ) : null}
-        </span>
-      </div>
-      {editor.editing ? (
-        <div className="quota-m-row">
-          <BudgetForm provider={provider} editor={editor} hasBudget={spend.budget !== undefined} t={t} />
-        </div>
-      ) : (
-        <button type="button" className="quota-m-row quota-m-action" onClick={editor.begin}>
-          <span className="quota-m-copy">{t(labels.set)}</span>
-          <ChevronGlyph direction="right" className="quota-m-caret" />
-        </button>
-      )}
-      {block !== undefined ? (
-        <div className="quota-m-row" role="alert"><span className="quota-m-copy">{blockMessage(provider, block, t)}</span></div>
-      ) : null}
     </>
   );
 }

@@ -1,7 +1,7 @@
 // Shared implementation of docs/arch-transition-contract.md sections 5, 6.1, 7.1 and 7.2.
 //
 // The connection decides when to attach again; the side that holds the credential sends the join.
-// No browser, desktop or mobile global is read here — every network call, credential and storage flag
+// No browser or desktop global is read here — every network call, credential and storage flag
 // crosses the injected `ConnectionTransport`.
 import {
   API_CONTRACT_PATH,

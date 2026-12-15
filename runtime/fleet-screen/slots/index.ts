@@ -115,7 +115,7 @@ export interface SocketLike {
 export interface ConnectionSlot {
   /** Every server this runtime is attached to. The list changes; a connection object for one server does not. */
   readonly all: SlotValue<readonly ServerConnection[]>;
-  /** The server on this device, or the one the browser got its document from. Null when there is none (Mobile). */
+  /** The server on this device, or the one the browser got its document from. Null when there is none. */
   readonly home: ServerConnection | null;
   /** Adding, pairing and forgetting servers. Null where the runtime has one fixed server (web). */
   readonly manage: ServerManagement | null;
@@ -162,18 +162,14 @@ export interface ServerManagement {
   forget(id: string): Promise<void>;
   /** Change the label the person sees. The connection's `label` value follows. */
   rename(id: string, label: string): Promise<void>;
-  /** Capture an access link with the device camera. Resolves null when the person cancels. Null where the runtime has no camera flow. */
-  readonly scanAccessLink: (() => Promise<string | null>) | null;
 }
 
 export interface ShellSlot {
   /** Version of the app carrying this screen, for the help menu. Null in a browser tab. */
   readonly appVersion: string | null;
-  /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
   readonly screenSource?: "served" | "bundled";
-  readonly layout: "auto" | "compact" | "wide";
   /**
-   * Path prefix under which this runtime serves the screen document: "/console" on the web and on Mobile, "" on Desktop, where
+   * Path prefix under which this runtime serves the screen document: "/console" on the web, "" on Desktop, where
    * the document sits at the root of the app origin. Either "" or a string that starts with "/" and does not end with "/". Constant
    * for one mount. The screen uses this value, and nothing else, as its router base and for every history write.
    */
@@ -182,17 +178,15 @@ export interface ShellSlot {
   readonly signalReady: (() => void) | null;
   /**
    * The language the screen is showing, as a BCP 47 tag ("en", "ko"). The screen calls it at mount and whenever it changes, so
-   * that what the runtime draws itself (fingerprint confirmation, QR capture, permission prompts, native menus) uses the same
+   * that what the runtime draws itself (fingerprint confirmation, permission prompts, native menus) uses the same
    * language. The runtime remembers the last value for what it draws before a mount. Every runtime implements it; web does nothing.
    */
   setLocale(locale: string): void;
-  /** Safe window on a flat, unfolded inner display, in dp before the keyboard. Absent or null on other displays. */
-  readonly foldWindow?: SlotValue<{ readonly width: number; readonly height: number } | null>;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
   /**
-   * Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind
-   * the tokens `SystemBars` names. Every colour (`background`, `foreground`, each `surfaces.*`) is sRGB hex, `#rrggbb` or
+   * Tell the shell which colours the screen is showing, so native surfaces can match. Every colour
+   * (`background`, `foreground`, each `surfaces.*`) is sRGB hex, `#rrggbb` or
    * `#rrggbbaa`: the screen computes it and passes it in that form, and the test double refuses anything else. A runtime that
    * still receives a value in another form keeps its last valid value for that colour and applies the rest of the call.
    */
@@ -202,10 +196,6 @@ export interface ShellSlot {
     readonly foreground: string;
     readonly surfaces?: { readonly bg: string; readonly bgDeep: string; readonly surface: string; readonly scrim: string };
   }): void;
-  /** System bars the screen draws behind. Null where there are none. */
-  readonly systemBars: SystemBars | null;
-  /** Preferences the runtime keeps for the device. Null where the screen keeps them itself in browser storage. */
-  readonly preferences: DevicePreferences | null;
   /** Device-level key-value storage that outlives a change of document origin. Null where browser storage already does. */
   readonly storage: DeviceStorage | null;
   /** Open a link outside the screen. */
@@ -214,8 +204,6 @@ export interface ShellSlot {
   readonly openLocalPath?: ((path: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | null;
   /** Window commands. Null where there is no window to command. */
   readonly window: WindowControls | null;
-  /** Hardware or gesture "back". Null where the platform has none. */
-  readonly back: BackNavigation | null;
   /** Start, restart and stop of a Console this runtime manages. Null elsewhere. */
   readonly managed: ManagedConsoleControls | null;
   /** Optional Desktop Companion controls (Desktop-only, experimental, off by default). Null/undefined outside Desktop. */
@@ -282,22 +270,6 @@ export interface TitleBar {
   readonly setBackdropTransparent: ((transparent: boolean) => void) | null;
 }
 
-export interface SystemBars {
-  /** Which screen surface sits behind each bar now. The runtime paints the bar with that token's colour from the last `setAppearance`. */
-  setSurfaces(surfaces: { readonly top: "bg" | "bg-deep" | "scrim"; readonly bottom: "bg" | "bg-deep" | "surface" | "scrim" }): void;
-  /** Draw the screen under the system bars. `insets` then reports the bar sizes. */
-  setEdgeToEdge(enabled: boolean): void;
-}
-
-export interface DevicePreferences {
-  readonly colorMode: SlotValue<"system" | "dark" | "light">;
-  setColorMode(mode: "system" | "dark" | "light"): void;
-  readonly textSize: SlotValue<"small" | "default" | "large">;
-  setTextSize(size: "small" | "default" | "large"): void;
-  /** The operating system's colour scheme as the runtime resolved it: what "system" means now. */
-  readonly systemScheme: SlotValue<"dark" | "light">;
-}
-
 export interface DeviceStorage {
   /** Synchronous: the runtime has loaded the stored values before it mounts the screen. */
   get(key: string): string | null;
@@ -306,11 +278,6 @@ export interface DeviceStorage {
    * a `set` over the cap throws, as `localStorage` does on quota, and is never dropped silently.
    */
   set(key: string, value: string | null): void;
-}
-
-export interface BackNavigation {
-  /** The handler returns true when it consumed the event. Later registrations run first. */
-  register(handler: () => boolean): () => void;
 }
 
 export interface ManagedServerState {
@@ -422,7 +389,7 @@ export interface FontSlot {
   listDeviceFonts(): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null>;
   /** Families the entry bundles and has already made loadable. */
   readonly bundled: readonly string[];
-  /** Font scale the operating system asks for (accessibility setting), 1 = default. The person's own text-size choice is `shell.preferences.textSize`. */
+  /** Font scale the operating system asks for (accessibility setting), 1 = default. */
   readonly scale: SlotValue<number>;
 }
 

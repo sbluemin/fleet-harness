@@ -42,7 +42,7 @@ export function useBrowserPluginAttach(): ((files: readonly File[]) => void) | n
 /**
  * 못 여는 까닭. `desktop_required` 는 관리 Desktop 이 없거나 그 연결이 끊긴 것이다.
  * 어느 화면인지는 `surfaceMode` 가 말한다. `native` 는 관리 Desktop, `remote` 는 원격 조작 자격이 있는 Desktop,
- * `viewer` 는 보기 전용이다. 웹·모바일에는 브라우저 뷰가 없다.
+ * `viewer` 는 보기 전용이다. 웹에는 브라우저 뷰가 없다.
  */
 export type BrowserUnavailableReason = "desktop_required";
 /** 표면 종류는 Desktop 프로토콜이 선언한 값을 그대로 쓴다 — Console 화면은 자기 사본을 두지 않는다. */
@@ -139,7 +139,7 @@ function isServerFetchable(server: { readonly connection: { readonly status: { r
 
 function askEngine(): void {
   syncEngineServerScope();
-  // 웹·모바일·원격도 서버의 surfaceMode 를 따른다 — 링크 안내와 지구본의 까닭이 그 값을 읽는다.
+  // 웹·원격도 서버의 surfaceMode 를 따른다 — 링크 안내와 지구본의 까닭이 그 값을 읽는다.
   const activeServer = getActiveServer();
   if (engineInflight || !isServerFetchable(activeServer) || activeServer === null) return;
   const requestServerId = activeServer.id;

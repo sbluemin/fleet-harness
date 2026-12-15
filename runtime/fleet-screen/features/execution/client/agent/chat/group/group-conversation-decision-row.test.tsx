@@ -2,7 +2,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { bindViewModeLayoutPolicy } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import type { ConversationSpeaker } from "../../../../shared/conversation/types.js";
 import { GroupConversation, type ConversationLogSnapshot } from "./group-conversation.js";
 
@@ -38,8 +37,7 @@ describe("GroupConversation decision row marker", () => {
     while (cleanups.length > 0) cleanups.pop()?.();
   });
 
-  function mount(layout: "wide" | "compact", withDecision: boolean): HTMLElement {
-    cleanups.push(bindViewModeLayoutPolicy(layout));
+  function mount(withDecision: boolean): HTMLElement {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root: Root = createRoot(host);
@@ -62,8 +60,8 @@ describe("GroupConversation decision row marker", () => {
     return host;
   }
 
-  it("marks the desktop conversation while the decision sits in the row above the input", () => {
-    const host = mount("wide", true);
+  it("marks the conversation while the decision sits in the row above the input", () => {
+    const host = mount(true);
     const chat = host.querySelector<HTMLElement>(".group-chat")!;
     expect(chat.hasAttribute("data-decision-row")).toBe(true);
     const row = chat.querySelector(".group-chat-dock > .conversation-composer-top.has-decision")!;
@@ -74,15 +72,7 @@ describe("GroupConversation decision row marker", () => {
   });
 
   it("leaves the conversation unmarked without a waiting decision", () => {
-    const host = mount("wide", false);
+    const host = mount(false);
     expect(host.querySelector(".group-chat")!.hasAttribute("data-decision-row")).toBe(false);
-  });
-
-  it("leaves the phone layout unmarked, with the decision line as its own dock row", () => {
-    const host = mount("compact", true);
-    const chat = host.querySelector<HTMLElement>(".group-chat")!;
-    expect(chat.hasAttribute("data-decision-row")).toBe(false);
-    expect(chat.querySelector(".group-chat-dock > .commodore-decision-line")).not.toBeNull();
-    expect(chat.querySelector(".has-decision")).toBeNull();
   });
 });

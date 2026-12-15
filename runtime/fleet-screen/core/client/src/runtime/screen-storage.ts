@@ -35,7 +35,6 @@ export const LEGACY_SERVER_STORAGE_KEYS = [
   "fleet-console.update-notice-dismissed",
   "fleet-console.commissioningSeen",
   "fleet.palette.recentCommands",
-  "fleet.mobile.commodore",
   "fleet-console.sidebar.commanderExpanded",
   "fleet-console.sidebar.commanderSections.collapsed",
   "fleet-console.contextRail.cards",
@@ -294,7 +293,7 @@ function safeBackendSet(backend: DeviceStorage, key: string, value: string | nul
   try {
     backend.set(key, value);
   } catch {
-    // 저장소 상한 초과(QuotaExceededError·모바일 상한) 또는 사생활 모드는 삼키고 메모리 값을 유지한다.
+    // 저장소 상한 초과(QuotaExceededError) 또는 사생활 모드는 삼키고 메모리 값을 유지한다.
   }
 }
 

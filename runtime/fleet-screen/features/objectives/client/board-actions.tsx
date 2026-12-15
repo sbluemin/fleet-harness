@@ -93,7 +93,7 @@ function choose(props: ChooseInput): { readonly primary: IntentKey | null; reado
   return objective.missions.length === 0 ? { primary: "plan", alts: ["start"] } : { primary: "start", alts: ["plan"] };
 }
 
-/** 지금 고를 수 있는 할 일 — 주행동·보조·후속 후보 고르기·메시지 가능 여부. 모바일 ⋮ 와 시작 화면도 같은 판정을 쓴다. */
+/** 지금 고를 수 있는 할 일 — 주행동·보조·후속 후보 고르기·메시지 가능 여부. 시작 화면도 같은 판정을 쓴다. */
 export function bandChoices(props: ChooseInput & { readonly commanderExists: boolean; readonly recipientCount: number }) {
   const { objective } = props;
   const { primary, alts: stateAlts, gated } = choose(props);
@@ -160,7 +160,6 @@ const request = <R,>(path: string, body: Record<string, unknown>): Promise<R> =>
 const failed = (error: unknown, talk: boolean): GroupBoardRunResult => ({ outcome: "failed", notice: {
   tone: "warn",
   text: (locale) => bandFailure(getT(locale), error, { message: false, talk }),
-  mobileText: (locale) => bandFailure(getT(locale, true), error, { message: false, talk }),
 } });
 /** 개시 응답의 failed — 띄우지 못한 구성원을 알린다(개시 자체는 이어졌다). */
 const started = (result: unknown): GroupBoardRunResult => {
@@ -304,7 +303,7 @@ function BoardPanel({ objectiveId, ctx }: { readonly objectiveId: string; readon
   const objective = useObjective(objectiveId);
   const followupOpen = useFollowupOpen(objectiveId);
   useSyncExternalStore(subscribeObjective, listedObjectiveSummaries, listedObjectiveSummaries);
-  const t = getT(ctx.language, ctx.layout === "mobile");
+  const t = getT(ctx.language);
   if (!objective) return null;
   if (followupOpen && choicesOf(objective, liveOf(objective)).followupAvailable) return <FollowupPanel key={objectiveId} objective={objective} t={t} settle={ctx.settle} />;
   return null;

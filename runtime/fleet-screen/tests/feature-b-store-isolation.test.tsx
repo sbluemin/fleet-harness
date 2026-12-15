@@ -75,7 +75,6 @@ import {
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
-import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
 import {
   bindActiveServerController,
@@ -104,14 +103,11 @@ import {
 import {
   commodoreListLoaded,
   readCommodoreList,
-  readMobileCommodoreId,
   readZoneCommodore,
   replaceCommodoreList,
   replaceSidebarOrder,
-  selectMobileCommodore,
   setZoneCommodore,
   useCommodoreList,
-  useMobileCommodoreSelection,
   useSidebarOrder,
 } from "../features/commodore/client/commodore-list.js";
 import { getT as getCommodoreT } from "../features/commodore/client/i18n/index.js";
@@ -819,7 +815,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(getConsoleState().activeTheme).toBe("dark");
   });
 
-  it("falls back to active server when home is null (mobile/standalone) and isolates per-server settings and in-flight saves", async () => {
+  it("falls back to active server when home is null (standalone) and isolates per-server settings and in-flight saves", async () => {
     const deferredPutA = createDeferred<Response>();
     const settingsA = makeGlobalSettings({
       theme: "light",
@@ -927,7 +923,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(getGlobalSettingsStoreState(storeA).state?.experiments.theWorld).toBe(true);
   });
 
-  it("retains commodore:list per server and stores fleet.mobile.commodore in per-server storage across A -> B -> A", () => {
+  it("retains commodore:list per server across A -> B -> A", () => {
     const storeA = makeServer("srv-a", () => new Response(null, { status: 404 }));
     const storeB = makeServer("srv-b", () => new Response(null, { status: 404 }));
 
@@ -940,7 +936,6 @@ describe("feature-b (다) store multi-server isolation", () => {
     const probe = mountProbe(() => ({
       list: useCommodoreList(),
       order: useSidebarOrder(),
-      mobile: useMobileCommodoreSelection(),
     }));
 
     // Populate Server A
@@ -949,34 +944,27 @@ describe("feature-b (다) store multi-server isolation", () => {
       replaceCommodoreList([makeCommodore("comm-a1", "Alpha One"), makeCommodore("comm-a2", "Alpha Two")]);
       replaceSidebarOrder(["comm-a2", "comm-a1"]);
       setZoneCommodore("comm-a2");
-      selectMobileCommodore("comm-a2");
     });
     expect(probe.current().list.map((c) => c.commodoreId)).toEqual(["comm-a1", "comm-a2"]);
     expect(probe.current().order).toEqual(["comm-a2", "comm-a1"]);
-    expect(probe.current().mobile).toBe("comm-a2");
-    expect(storeA.storage.get("fleet.mobile.commodore")).toBe("comm-a2");
 
-    // Switch A -> B: B starts empty and never sees A's commodores, order, zone, or mobile selection
+    // Switch A -> B: B starts empty and never sees A's commodores, order, or zone
     act(() => {
       switchTo(storeB);
     });
     expect(commodoreListLoaded()).toBe(false);
     expect(readCommodoreList()).toEqual([]);
     expect(readZoneCommodore()).toBeNull();
-    expect(readMobileCommodoreId()).toBeNull();
-    expect(probe.current()).toEqual({ list: [], order: [], mobile: null });
+    expect(probe.current()).toEqual({ list: [], order: [] });
 
-    // Populate Server B with its own list: B's forgetMissingMobileCommodore must NOT erase A's saved mobile selection
+    // Populate Server B with its own list
     act(() => {
       replaceCommodoreList([makeCommodore("comm-b1", "Beta One")]);
       replaceSidebarOrder(["comm-b1"]);
       setZoneCommodore("comm-b1");
-      selectMobileCommodore("comm-b1");
     });
-    expect(storeB.storage.get("fleet.mobile.commodore")).toBe("comm-b1");
-    expect(storeA.storage.get("fleet.mobile.commodore")).toBe("comm-a2");
 
-    // Switch B -> A: A's list, sidebar order, zone, and mobile selection return immediately
+    // Switch B -> A: A's list, sidebar order, and zone return immediately
     act(() => {
       switchTo(storeA);
     });
@@ -984,16 +972,6 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().list.map((c) => c.commodoreId)).toEqual(["comm-a1", "comm-a2"]);
     expect(probe.current().order).toEqual(["comm-a2", "comm-a1"]);
     expect(readZoneCommodore()).toBe("comm-a2");
-    expect(probe.current().mobile).toBe("comm-a2");
-
-    // Cold reload of Server A on the same ScreenStorage restores fleet.mobile.commodore from A's server storage
-    storeA.dispose();
-    const storeAReloaded = makeServer("srv-a", () => new Response(null, { status: 404 }));
-    act(() => {
-      switchTo(storeAReloaded);
-      replaceCommodoreList([makeCommodore("comm-a1", "Alpha One"), makeCommodore("comm-a2", "Alpha Two")]);
-    });
-    expect(readMobileCommodoreId()).toBe("comm-a2");
   });
 
   it("retains commodore:taskforces summaries and ledgers per server across A -> B -> A and blocks late A mutations", async () => {
@@ -1300,8 +1278,6 @@ describe("feature-b (다) store multi-server isolation", () => {
       screenStorage: testStorage!.storage,
     });
     cleanups.push(() => servers.disposeAll());
-    const layout = createLayoutPolicyStore(fake.slots.shell.layout, null);
-    cleanups.push(() => layout.dispose());
 
     const selectServer = (id: "srv-a" | "srv-b") => {
       servers.select(id);
@@ -1353,7 +1329,6 @@ describe("feature-b (다) store multi-server isolation", () => {
       subscribeObjectiveRecords: () => () => undefined,
       getViewedCommodoreId: () => null,
       getActiveObjectiveId: () => null,
-      isMobileLayout: () => false,
       isReducedMotion: () => true,
       isLowerUnfocusedFrameRate: () => true,
       getAvatarFuzz: () => 1,
@@ -1409,7 +1384,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     const WorldLayer = worldClient.Layer;
     act(() => {
       root.render(
-        <ScreenRuntimeProvider value={{ slots: fake.slots, storage: testStorage!.storage, servers, layout }}>
+        <ScreenRuntimeProvider value={{ slots: fake.slots, storage: testStorage!.storage, servers }}>
           <PopupLayerProvider slot={fake.slots.popups} screenRoot={host}>
             <WorldLayer />
           </PopupLayerProvider>
@@ -1557,7 +1532,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     });
 
     await import("../core/client/src/integration/feature-registry.js");
-    const { commodoreEntry, createCommodoreClient } = await import("../features/commodore/client/index.js");
+    const { createCommodoreClient } = await import("../features/commodore/client/index.js");
     const commodoreClient = createCommodoreClient(null);
     const makeSummary = (id: string, label: string): ConsoleCommodoreSummary => ({
       commodoreId: id,
@@ -1599,8 +1574,7 @@ describe("feature-b (다) store multi-server isolation", () => {
       beta: useCommodore("comm-beta"),
       alphaAsks: openAsks("comm-alpha"),
       alphaHostAsks: commodoreClient.host.read("comm-alpha").asks,
-      alphaBadgeCount: commodoreEntry.attention!.count("comm-alpha"),
-      betaBadgeCount: commodoreEntry.attention!.count("comm-beta"),
+      betaHostAsks: commodoreClient.host.read("comm-beta").asks,
     }));
 
     // Wait for Alpha's view (with 1 unsettled ask!), then load Alpha's transcript and memory
@@ -1611,7 +1585,6 @@ describe("feature-b (다) store multi-server isolation", () => {
     });
     expect(probe.current().alphaAsks).toHaveLength(1);
     expect(probe.current().alphaHostAsks).toHaveLength(1);
-    expect(probe.current().alphaBadgeCount).toBe(1);
     const alphaEntryBefore = readCommodore("comm-alpha").entries[0];
     expect(alphaEntryBefore?.kind === "text" ? alphaEntryBefore.text : null).toBe("Transcript for comm-alpha");
     expect(readCommodoreMemory("comm-alpha").entries).toHaveLength(1);
@@ -1634,8 +1607,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().alpha.view).toBeNull();
     expect(probe.current().alphaAsks).toEqual([]);
     expect(probe.current().alphaHostAsks).toEqual([]);
-    expect(probe.current().alphaBadgeCount).toBe(0);
-    expect(probe.current().betaBadgeCount).toBe(0);
+    expect(probe.current().betaHostAsks).toEqual([]);
     expect(commodoreBoardOf("comm-alpha").active).toBe(false);
 
     // Hydrate Beta's global settings (triggers offExperiments subscriber!) — MUST send 0 requests for comm-alpha to srv-b!
@@ -1655,8 +1627,8 @@ describe("feature-b (다) store multi-server isolation", () => {
     });
     await vi.waitFor(() => expect(probe.current().beta.view?.state.alias).toBe("Beta Admiral"));
     expect(betaStateRequestIds).toEqual(["comm-beta"]);
-    expect(probe.current().alphaBadgeCount).toBe(0);
-    expect(probe.current().betaBadgeCount).toBe(0);
+    expect(probe.current().alphaHostAsks).toEqual([]);
+    expect(probe.current().betaHostAsks).toEqual([]);
 
     // Late Alpha write settles after switch (pinned to originating Alpha bucket): never touches Beta
     deferredAlphaWrite.resolve(Response.json(makeCommodoreView("comm-alpha", "Alpha Admiral Updated", [
@@ -1665,7 +1637,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     await act(async () => { await writePromiseA; });
     expect(writeErrorA).toBeNull();
     expect(probe.current().alpha.view).toBeNull();
-    expect(probe.current().alphaBadgeCount).toBe(0);
+    expect(probe.current().alphaHostAsks).toEqual([]);
     expect(probe.current().beta.view?.state.alias).toBe("Beta Admiral");
 
     // Switch B -> A: Alpha's retained view (now carrying the completed Alpha write), transcript, memory, and (1) ask badge return immediately; Beta disappears
@@ -1677,7 +1649,6 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().alpha.view?.state.alias).toBe("Alpha Admiral Updated");
     expect(probe.current().alphaAsks).toHaveLength(1);
     expect(probe.current().alphaHostAsks).toHaveLength(1);
-    expect(probe.current().alphaBadgeCount).toBe(1);
     const alphaEntryAfter = readCommodore("comm-alpha").entries[0];
     expect(alphaEntryAfter?.kind === "text" ? alphaEntryAfter.text : null).toBe("Transcript for comm-alpha");
     expect(readCommodoreMemory("comm-alpha").entries).toHaveLength(1);

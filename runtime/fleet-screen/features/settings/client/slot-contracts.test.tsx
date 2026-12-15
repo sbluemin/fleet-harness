@@ -659,7 +659,7 @@ describe("settings slot contracts (B2)", () => {
     expect(companionCard!.autoShow(baseSettings, { companion: makeCompanion(true) })).toBe(false);
     expect(companionCard!.autoShow(baseSettings, { companion: null })).toBe(false);
 
-    // Web/mobile replay (no companion slot) renders safe desktop-only notice without requesting highlight.
+    // Web replay (no companion slot) renders safe desktop-only notice without requesting highlight.
     const webFake = createFakeScreenSlots();
     cleanups.push(bindScreenSlotsForTest(webFake.slots));
     container = document.createElement("div");
@@ -768,7 +768,6 @@ describe("settings slot contracts (B2)", () => {
     const bundle = createFakeScreenSlots({
       connections: [conn],
       home: conn,
-      layout: "wide",
       routeBase: "",
       withWindow: false,
       storageInitial: { [LOCALE_STORAGE_KEY]: "ko" },

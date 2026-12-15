@@ -3,7 +3,6 @@ import { Fragment, useMemo, type ReactNode } from "react";
 import { groupObjectiveCardRows } from "./commander-sort.js";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
-import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { openCommanderConversation } from "./commander-navigation.js";
 import { openCommanderRowMenu } from "../sidebar/commander-row-menu-store.js";
 import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
@@ -17,7 +16,7 @@ import { useObjectiveTheater } from "../../../commodore/client/board.js";
 import { isActiveSidebarRow, useCommanderRows } from "./commander-rows.js";
 import "./commander-list.css";
 
-/** 고스트 목록과 폰 시트가 같은 두 줄 행·고정 정렬을 쓴다. 작업 탭 목표 섹션도 이 목록을 빌려 쓴다(조립이 렌더러를 넘긴다). */
+/** 고스트 목록의 두 줄 행·고정 정렬. 작업 탭 목표 섹션도 이 목록을 빌려 쓴다(조립이 렌더러를 넘긴다). */
 export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, compactObjective = false, completedSection, heading }: {
   readonly commodoreId: string;
   readonly selectedId?: string | null;
@@ -39,7 +38,6 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly heading?: ReactNode;
 }) {
   const t = useT();
-  const desktop = useViewMode().effective !== "mobile";
   const { sorted } = useCommanderRows(commodoreId, selectedId);
   const dividerMode: "none" | "rule" | "label" = activeOnly
     ? "none"
@@ -53,7 +51,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
       <SideBarClusterRow item={item} selected={selected}
         compactObjective={compactObjective && objectiveId !== null}
         onFocus={(id) => { if (onSelect) onSelect(item); else openCommanderConversation(commodoreId, id); }}
-        onContextMenu={onRowMenu ?? (desktop ? (row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({ item: row, anchor, returnFocus, focusFirst }) : undefined)} />
+        onContextMenu={onRowMenu ?? ((row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({ item: row, anchor, returnFocus, focusFirst }))} />
     </Fragment>;
   });
 

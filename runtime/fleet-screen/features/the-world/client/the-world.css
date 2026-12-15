@@ -291,7 +291,7 @@
   user-select: none;
 }
 
-/* 프레임 없는 창(`titleBar !== null`) 상단 끌기 띠 — 웹·모바일에서는 비활성. */
+/* 프레임 없는 창(`titleBar !== null`) 상단 끌기 띠 — 웹에서는 비활성. */
 .the-world-desktop-drag-strip {
   display: none;
 }
@@ -367,7 +367,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .commodore-create-scrim,
   .commodore-create-machine-popup,
   .commodore-delete-scrim,
-  .commodore-palette-scrim,
   .commodore-settings-popover,
   .commodore-rail-tip,
   .commodore-routines-menu-host,
@@ -543,7 +542,6 @@ html[data-window-drag="true"] .the-world-root :is(
    Backdrop Root를 형성하므로 중첩 `backdrop-filter` 패스를 생략해 불필요한 RenderPass를 제거한다. */
 :root[data-the-world-open="true"] :is(
   .commodore-create-dialog,
-  .commodore-palette,
   .settings-modal,
   .keyboard-shortcuts-dialog
 ) {
@@ -5052,8 +5050,8 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-real-chat-host .taskforce-conversation .taskforce-foot {
   padding: 0 var(--space-3) var(--space-3);
 }
-:root:not([data-view-mode="mobile"]) .the-world-real-chat-host .group-chat-dock .objectives-commodore-foot,
-:root:not([data-view-mode="mobile"]) .the-world-real-chat-host .group-chat-dock .taskforce-foot {
+:root .the-world-real-chat-host .group-chat-dock .objectives-commodore-foot,
+:root .the-world-real-chat-host .group-chat-dock .taskforce-foot {
   padding-inline: 0;
 }
 
@@ -13889,7 +13887,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* 좌측 사이드바가 펼쳐진 데스크톱 레이아웃에서는 사령관 목록이 상시 노출되므로
  * 드로어 상단 사령관 전환 스트립을 숨겨 중복을 줄인다. (컴팩트 아이콘 레일에서만 표시)
  * 루트 `.console-shell:has(...)` 대신 형제 결합자를 사용해 전역 DOM 변경 시 `:has()` 무효화를 차단한다. */
-:root:not([data-view-mode="mobile"]) .console-body.is-conversation > .objective-records-side-bar:not(.is-compact) ~ .the-world-stage-host .the-world-drawer-switch-strip {
+:root .console-body.is-conversation > .objective-records-side-bar:not(.is-compact) ~ .the-world-stage-host .the-world-drawer-switch-strip {
   display: none;
 }
 
@@ -16935,7 +16933,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .commodore-create-scrim,
   .commodore-create-machine-popup,
   .commodore-delete-scrim,
-  .commodore-palette-scrim,
   .commodore-settings-popover,
   .commodore-rail-tip,
   .commodore-routines-menu-host,
@@ -17140,7 +17137,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .commodore-create-scrim,
   .commodore-create-machine-popup,
   .commodore-delete-scrim,
-  .commodore-palette-scrim,
   .commodore-settings-popover,
   .commodore-rail-tip,
   .commodore-routines-menu-host,
@@ -19580,7 +19576,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   box-shadow: 0 3px 14px oklch(12% 0.020 240 / 12%), inset 0 1px 0 var(--world-read-highlight);
 }
 
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .group-chat-bubble.is-human.is-pending {
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .group-chat-bubble.is-human.is-pending {
   opacity: 0.76;
   border: 1px dashed var(--world-read-bubble-human-border);
   background: var(--world-read-bubble-human-bg);
@@ -19789,7 +19785,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 /* 중앙 모달(.the-world-panel)도 낮·노을·밤 시간대 시맨틱 토큰을 그대로 상속 (하단 2-8~2-9에서 적응형 글래스 적용) */
 
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .fc-composer-capsule,
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .fc-composer-capsule,
 .the-world-root .the-world-real-chat-host .fc-composer-capsule {
   background: var(--world-read-field);
   border: 1px solid var(--world-read-border);
@@ -19798,13 +19794,13 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 /* T1: 서랍 컴포저 포커스는 일반 콘솔 문법대로 중립 외곽선만 강조하고 비상태 황색 링·헤일로를 제거한다. */
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .fc-composer-capsule:focus-within,
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .fc-composer-capsule:focus-within,
 .the-world-root .the-world-real-chat-host .fc-composer-capsule:focus-within {
   border-color: var(--hairline-strong);
   box-shadow: inset 0 1px 0 var(--world-read-highlight);
 }
 
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]),
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]),
 .the-world-root .the-world-real-chat-host .fc-composer-circle {
   background: var(--world-read-chip);
   border-color: var(--world-read-border-subtle);

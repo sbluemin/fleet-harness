@@ -22,17 +22,16 @@ export interface CommodoreDeleteFrame {
   readonly back: () => void;
 }
 
-/** 같은 확인 상태를 데스크톱 대화상자와 폰 시트에 싣는다. 프레임·history는 호스트가 가진다. */
+/** 삭제 확인 상태를 대화상자 프레임에 싣는다. 프레임은 호스트가 가진다. */
 export interface CommodoreDeleteAdapter {
   readonly preview: typeof previewCommodoreDeletion;
   readonly remove: typeof deleteCommodore;
   readonly avatar: ReactNode;
 }
-export function CommodoreDeleteFlow({ commodoreId, language, mobile = false, onClose, onComplete, renderFrame, onBackHandler, adapter }: {
+export function CommodoreDeleteFlow({ commodoreId, language, onClose, onComplete, renderFrame, onBackHandler, adapter }: {
   readonly adapter?: CommodoreDeleteAdapter;
   readonly commodoreId: string;
   readonly language: "en" | "ko";
-  readonly mobile?: boolean;
   readonly onClose: () => void;
   readonly onComplete: (notice: CommodoreDeletionNotice) => void;
   readonly renderFrame: (frame: CommodoreDeleteFrame) => ReactNode;
@@ -105,8 +104,8 @@ export function CommodoreDeleteFlow({ commodoreId, language, mobile = false, onC
   }), [commodoreId, finish, fetchPreview, adapter]);
   useLayoutEffect(() => {
     if (step === 2) input.current?.focus({ preventScroll: true });
-    else if (!mobile) cancel.current?.focus({ preventScroll: true });
-  }, [step, mobile]);
+    else cancel.current?.focus({ preventScroll: true });
+  }, [step]);
 
   const close = () => { if (!busyRef.current) onClose(); };
   const back = () => {
@@ -138,18 +137,18 @@ export function CommodoreDeleteFlow({ commodoreId, language, mobile = false, onC
       } else setError("failed");
     } finally { busyRef.current = false; if (mounted.current) setBusy(false); }
   };
-  const buttonClass = mobile ? "mobile-pill-secondary" : "fc-btn fc-btn--secondary commodore-create-button";
+  const buttonClass = "fc-btn fc-btn--secondary commodore-create-button";
   const footer = step === 1 ? <>
     <button ref={cancel} type="button" className={buttonClass} onClick={close}>{t("commodore.delete.cancel")}</button>
-    <button ref={next} type="button" className={`${buttonClass}${mobile ? " is-inverse" : ""}`} disabled={!preview || loading || loadFailed || blocked} onClick={() => { setValue(""); setError(null); setStep(2); }}>{t("commodore.delete.next")}</button>
+    <button ref={next} type="button" className={buttonClass} disabled={!preview || loading || loadFailed || blocked} onClick={() => { setValue(""); setError(null); setStep(2); }}>{t("commodore.delete.next")}</button>
   </> : <>
     <button type="button" className={buttonClass} onClick={back} disabled={busy}>{t("commodore.delete.back")}</button>
-    <button type="button" className={`${buttonClass}${mobile ? " is-danger" : " commodore-delete-confirm"}`} disabled={!matched || busy || blocked} aria-busy={busy} onClick={() => { void submit(); }}>{t(busy ? "commodore.delete.deleting" : "commodore.delete.confirm")}</button>
+    <button type="button" className={`${buttonClass} commodore-delete-confirm`} disabled={!matched || busy || blocked} aria-busy={busy} onClick={() => { void submit(); }}>{t(busy ? "commodore.delete.deleting" : "commodore.delete.confirm")}</button>
   </>;
   const [promptBefore, promptAfter = ""] = t("commodore.delete.prompt", { name: "\u0000" }).split("\u0000");
   const body = <>
     <div className="commodore-delete-who">
-      {adapter?.avatar ?? <CommodoreAvatar commodoreId={commodoreId} state="idle" size={mobile ? 44 : 40} label="" decorative />}
+      {adapter?.avatar ?? <CommodoreAvatar commodoreId={commodoreId} state="idle" size={40} label="" decorative />}
       <div><p className="commodore-delete-question" id={questionId}>{t("commodore.delete.question", { name })}</p>
         {step === 1 ? <p className="commodore-delete-lead">{t("commodore.delete.lead")}</p> : null}
         <p className="commodore-delete-lead commodore-delete-irreversible">{t("commodore.delete.irreversible")}</p>
@@ -159,7 +158,7 @@ export function CommodoreDeleteFlow({ commodoreId, language, mobile = false, onC
       {loading ? <><div className="commodore-delete-skeleton" aria-hidden="true"><i /><i /><i /></div><p className="commodore-delete-status" role="status">{t("commodore.delete.loading")}</p></> : loadFailed ? <div className="commodore-delete-failed" role="alert"><span>{t(blocked ? "commodore.delete.inProgress" : "commodore.delete.loadFailed")}</span>{!blocked ? <button type="button" onClick={() => { void fetchPreview(); }}>{t("commodore.delete.retry")}</button> : null}</div> : preview ? <CommodoreDeleteBody preview={preview.data} t={t} /> : null}
     </> : <>
       <p className="commodore-delete-prompt" id={promptId}>{promptBefore}<strong>{name}</strong>{promptAfter}</p>
-      <input ref={input} className={`${mobile ? "mobile-field" : "commodore-create-name"} commodore-delete-input`} value={value} placeholder={name} disabled={busy}
+      <input ref={input} className="commodore-create-name commodore-delete-input" value={value} placeholder={name} disabled={busy}
         aria-label={t("commodore.delete.inputAria")} aria-describedby={promptId} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
         onChange={(event) => setValue(event.target.value)} onCompositionStart={() => setComposing(true)} onCompositionEnd={(event) => { setComposing(false); setValue(event.currentTarget.value); }}
         onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (!composing && !event.nativeEvent.isComposing && event.keyCode !== 229) void submit(); } }} />

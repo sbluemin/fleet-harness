@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
 import { prefersReducedMotion } from "./motion.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
-import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -727,7 +726,6 @@ export function CommanderObjectivePanel({
   readonly language: "en" | "ko";
 }) {
   const t = getT(language);
-  const desktop = useViewMode().effective !== "mobile";
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
   const panelState = useCommanderObjectivePanelState();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -737,7 +735,7 @@ export function CommanderObjectivePanel({
   const accent = useAvatarAccent(
     resolvedCommodoreId ? commodoreAvatarKey(resolvedCommodoreId) : objectiveRecordAvatarKey(objectiveId),
   );
-  const visible = desktop && isCommanderObjectivePanelVisible(isDrawerViewport);
+  const visible = isCommanderObjectivePanelVisible(isDrawerViewport);
   const focus = panelState.detailFocus?.objectiveId === objectiveId ? panelState.detailFocus : undefined;
 
   const handleClosePanel = useCallback(() => {
@@ -817,7 +815,6 @@ export function CommodoreObjectivePanel({
   readonly language: "en" | "ko";
 }) {
   const t = getT(language);
-  const desktop = useViewMode().effective !== "mobile";
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
@@ -841,7 +838,7 @@ export function CommodoreObjectivePanel({
       latchInitialObjectivePanelDockedOpen(hasActiveSession);
     }
   }, [board.loaded, hasActiveSession]);
-  const visible = desktop && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
+  const visible = isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
 
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const split = useMemo(

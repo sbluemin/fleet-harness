@@ -25,7 +25,7 @@ import {
 export interface QuotaToolbarSetting {
   /** 기본 순서로 정렬된 집합 — 누가 켜져 있는지만 담는다. 표시 순서는 `providerOrder`다. */
   readonly toolbarProviders: readonly ProviderId[];
-  /** 레일·입력창 위 요약·모바일 목록이 따르는 순서. */
+  /** 레일·입력창 위 요약이 따르는 순서. */
   readonly providerOrder: readonly ProviderId[];
   /** 레일 기본값과 같은 순서를 직접 저장한 경우도 미설정과 구분한다. */
   readonly hasPersonalOrder: boolean;

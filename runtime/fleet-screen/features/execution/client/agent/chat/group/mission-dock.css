@@ -1,4 +1,4 @@
-/* 지휘관 채팅 상시 임무 그래프 도킹 분할 — 세로(우측 레일 왼쪽 전체 높이) · 가로(안내 줄·컴포저 위 전체 폭) · 모바일/좁은 폭 상시 스택.
+/* 지휘관 채팅 상시 임무 그래프 도킹 분할 — 세로(우측 레일 왼쪽 전체 높이) · 가로(안내 줄·컴포저 위 전체 폭) · 컴팩트/좁은 폭 상시 스택.
    색·활자·굵기·반경은 theme.css 토큰만 소비한다(다크·라이트 공통). */
 
 .mission-dock-split {
@@ -251,23 +251,20 @@
   border: 0;
 }
 
-/* ── 모바일 상시 스택 배치 (레일 없음 · 전체 폭 점유 · 겹침 없음) ────────── */
+/* ── 컴팩트 표면 상시 스택 배치 (레일 없음 · 전체 폭 점유 · 겹침 없음) ────────── */
 
-.mission-dock-split[data-compact="true"],
-:root[data-view-mode="mobile"] .mission-dock-split {
+.mission-dock-split[data-compact="true"] {
   padding-right: 0;
   padding-left: 0;
 }
 
-.mission-dock-split[data-compact="true"] > .mission-dock-resizer,
-:root[data-view-mode="mobile"] .mission-dock-split > .mission-dock-resizer {
+.mission-dock-split[data-compact="true"] > .mission-dock-resizer {
   height: 20px;
   margin-left: var(--space-4);
   margin-right: var(--space-4);
 }
 
-.mission-dock-split[data-compact="true"] > .mission-dock-panel,
-:root[data-view-mode="mobile"] .mission-dock-split > .mission-dock-panel {
+.mission-dock-split[data-compact="true"] > .mission-dock-panel {
   margin-left: var(--space-4);
   margin-right: var(--space-4);
 }

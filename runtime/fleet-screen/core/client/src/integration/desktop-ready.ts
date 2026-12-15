@@ -6,7 +6,7 @@ export interface AnnounceReadyOptions {
   /** 연결 0개·정지 상태처럼 첫 화면이 즉시 의미 있는 프레임인 경우 true. */
   readonly immediate?: boolean;
   /**
-   * 숨겨진 모바일 WebView(alpha=0f 등)에서 rAF가 멈추거나 지연될 때를 대비한
+   * 숨겨진 창에서 rAF가 멈추거나 지연될 때를 대비한
    * 상한 폴백 허용 여부. 데스크톱 일반 창은 기존 2-rAF 의미를 그대로 유지한다.
    */
   readonly allowHiddenFallback?: boolean;

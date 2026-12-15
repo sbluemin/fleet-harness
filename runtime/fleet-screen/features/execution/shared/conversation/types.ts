@@ -44,8 +44,8 @@ export interface ConversationHold {
   readonly createdAt: number;
   readonly handed: ConversationHanded;
   readonly route?: LocalizedText;
-  /** 표시 호스트가 폰 여부를 싣는다 — 공급자가 대화 칸과 폰 목적지 중 실제 이동 경로를 고른다. */
-  readonly reveal?: { readonly label: LocalizedText; readonly run: (options?: { readonly mobile: boolean }) => void };
+  /** 공급자가 대화 칸 목적지로 이동한다. */
+  readonly reveal?: { readonly label: LocalizedText; readonly run: () => void };
 }
 
 export interface ConversationDecision {
@@ -246,7 +246,7 @@ export interface GroupBoardAction {
  */
 export interface GroupBoardRunResult {
   readonly outcome: "done" | "held" | "failed";
-  readonly notice?: { readonly text: LocalizedText; readonly mobileText?: LocalizedText; readonly tone: "info" | "warn" };
+  readonly notice?: { readonly text: LocalizedText; readonly tone: "info" | "warn" };
   /**
    * 패널이 끝낸 동작의 id(`settle` 전용) — 입력창은 그 동작을 제출할 때 덧붙일 말로 넘긴 초안만 걷고, 그 뒤에 새로 쓴 말은 남긴다.
    * 없으면 초안을 건드리지 않는다. 덧붙일 말을 받지 않는 동작(완료·압축 등)은 초안과 무관하다.
@@ -257,8 +257,6 @@ export interface GroupBoardRunResult {
 /** 플러그인 패널이 받는 문맥 — 패널이 이어받은 동작을 끝내면 `settle` 로 입력창에 알린다. */
 export interface GroupBoardPanelContext {
   readonly language: "en" | "ko";
-  /** 생략하면 데스크톱으로 다룬다. */
-  readonly layout?: "mobile" | "desktop";
   readonly settle: (result: GroupBoardRunResult) => void;
 }
 

@@ -21,7 +21,6 @@ import "./agent-cli.css";
 import { BROWSER_COMPANION_ID, openBrowserCompanion } from "./browser-companion.js";
 import { ChatFileDialog } from "./chat-file-dialog.js";
 import { useObjectiveLinks } from "./objective-links.js";
-import { MobileSurfaceProvider, mobileObjectiveOf, useMobileSurface } from "./mobile-surface.js";
 import { clearComposerInbox, pushComposerInbox } from "./chat/composer-inbox.js";
 import { OBJECTIVE_REVEAL_EVENT_CHANNEL, clearObjectiveReveal, getObjectiveReveal, isObjectiveRevealEvent, recordObjectiveReveal, subscribeObjectiveReveals, type ObjectiveReveal } from "./experiments-api.js";
 import { getT } from "./i18n/index.js";
@@ -30,12 +29,12 @@ import { getT } from "./i18n/index.js";
 import { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-gateway/client/settings.js";
 import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
-import { installGroupTimeline, useGroupClusters, useGroupConversationStatus } from "./chat/group-timeline-store.js";
+import { installGroupTimeline, useGroupClusters } from "./chat/group-timeline-store.js";
 import { setCommanderLedger } from "./chat/group/commander-ledger.js";
 import { disposeGroupComposerDraft } from "./chat/group/group-composer.js";
-import { installGroupConversationSurface, MobileGroupConversation } from "./chat/group/index.js";
+import { installGroupConversationSurface } from "./chat/group/index.js";
 import { clearSessionActivity, startAgentConnection } from "./connection.js";
-import { removeSession, useAgentState } from "./store.js";
+import { removeSession } from "./store.js";
 
 export const agentObjectiveKind: ObjectiveKindDescriptor = ({
   ...AGENT_OBJECTIVE_KIND,
@@ -220,17 +219,7 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
   };
 }
 
-/**
- * 모바일 Objective 화면에서는 셸이 막대를 그리고 보기 전환 등 본문 크롬은 셸 계약에 따른다 — 캡션 선반을
- * 비워 막대 빈칸에 칩이 끼지 않게 한다. 창구의 유무는 한 마운트 동안 바뀌지 않지만, 훅 순서를 판정에
- * 걸지 않으려고 안쪽 컴포넌트로 가른다.
- */
 function AgentCaptionActions({ context }: { readonly context: ObjectiveRenderContext }) {
-  if (mobileObjectiveOf(context)) return null;
-  return <AgentCaptionActionsBody context={context} />;
-}
-
-function AgentCaptionActionsBody({ context }: { readonly context: ObjectiveRenderContext }) {
   const t = getT(context.language ?? "en");
 
   // 브라우저 문 — 대화 중심 화면에서는 이 Session 의 브라우저를 바로 연다. 허용은 패널 안에서 켠다.
@@ -318,26 +307,7 @@ function RevealBubble({ context, reveal }: { readonly context: ObjectiveRenderCo
   );
 }
 
-/**
- * 모바일 Objective 화면이면 본문 전체를 모바일 판정으로 감싸고(CSS는 `[data-mobile-surface]`만 읽는다)
- * ⋮ 항목을 셸에 올린다. 데스크톱은 감싸지 않아 DOM이 그대로다.
- */
 function AgentObjectiveView({ context }: { readonly context: ObjectiveRenderContext }) {
-  const mobile = mobileObjectiveOf(context);
-  if (!mobile) return <AgentObjectiveBody context={context} />;
-  return (
-    <MobileSurfaceProvider mobile>
-      <div className="agent-mobile-surface" data-mobile-surface="">
-        <AgentObjectiveBody context={context} />
-      </div>
-    </MobileSurfaceProvider>
-  );
-}
-
-function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderContext }) {
-  const mobileSurface = useMobileSurface();
-  const state = useAgentState();
-  const observed = state.sessions[context.objectiveId];
   // 주소를 누르면 어디서 열지 먼저 묻는다 — 떠 있는 터미널과 채팅이 같은 카드를 쓴다.
   // 수식 없는 왼클릭은 3행 카드, 수정키·중간 클릭은 카드를 건너뛰어 곧장 연다.
   // shared 중에는 카드 없이 내 브라우저로 열고 처음 한 번 안내한다(채팅·CLI 공통). 가운데 칸의 그룹 대화도 같은 길을 쓴다(objective-links).
@@ -348,19 +318,13 @@ function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderCont
     navigate: context.navigate,
     openCompanion: () => openBrowserCompanion(context),
   });
-  // 모바일의 살아 있는 그룹 채팅 루트는 1:1 원장 대신 그룹 대화를 세운다(데스크톱 가운데 칸과 같은 화면).
-  const groupStatus = useGroupConversationStatus(context.objectiveRecord);
   const openUIOpen = useGroupClusters().find((cluster) => cluster.conversation?.objectiveId === context.objectiveId)?.conversation?.openUIOpen;
   const chatView = (
     <OpenUINavigationContext.Provider value={openUIOpen ?? null}><AgentChatView context={context} models={installedModels} /></OpenUINavigationContext.Provider>
   );
   return (
     <MarkdownLinkBoundary className="agent-stream-host" onClick={links.onLinkClick} onAuxClick={links.onLinkClick} fleetLink="self" openUIChoose={links.choose} {...links.fileLinks}>
-      {mobileSurface && groupStatus === "unknown"
-        ? null
-        : mobileSurface && groupStatus === "group" && observed?.chatActive === true
-          ? <MobileGroupConversation root={context.objectiveRecord} language={context.language ?? "en"}>{chatView}</MobileGroupConversation>
-          : chatView}
+      {chatView}
       {links.card}
       {links.fileFeedback && <ChatFileDialog feedback={links.fileFeedback} language={context.language} dismiss={links.dismissFile} />}
     </MarkdownLinkBoundary>

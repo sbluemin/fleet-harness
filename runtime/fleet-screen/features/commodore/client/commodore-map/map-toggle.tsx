@@ -6,8 +6,8 @@ import { setCommodoreMapMode, useCommodoreMapMode } from "./map-mode.js";
 import { recordMapToggleOrigin } from "./map-morph.js";
 
 /**
- * 신경망 글리프 — 대화 전환 단추와 휴대폰 막대 동작이 함께 쓴다.
- * `size`를 주면 그 크기로 서고(휴대폰 막대 22), 없으면 단추 CSS가 정한다.
+ * 신경망 글리프 — 대화 전환 단추가 쓴다.
+ * `size`를 주면 그 크기로 서고, 없으면 단추 CSS가 정한다.
  */
 export function CommodoreMapGlyph({ size }: { readonly size?: number } = {}): React.JSX.Element {
   return (

@@ -2,12 +2,12 @@
 //
 // One implementation of docs/arch-transition-contract.md sections 7.1 and 7.2 lives in this package
 // (`createConnection`, exported from `@fleet-console/screen/connection`) and runs in the document of every runtime:
-// the browser tab, the Desktop renderer and the Mobile web view. A runtime supplies a `ConnectionTransport` and gets
+// the browser tab or the Desktop renderer. A runtime supplies a `ConnectionTransport` and gets
 // back the `ServerConnection` it puts in `ScreenSlots.connections`.
 //
 // The seam sits above every secret. Tickets, socket addresses, cookies, fingerprints and server origins stay on the
 // runtime's side of it: nothing in this file carries one, and the shared part never asks for one. The Desktop main
-// process and the Mobile gateway keep credentials, relay, and enforce `closed`; they do not decide connection status.
+// process keeps credentials, relays traffic and enforces `closed`; it does not decide connection status.
 // The connection decides when to attach again; the side that holds the credential sends the join.
 //
 // This file is types only.

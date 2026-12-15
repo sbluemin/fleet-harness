@@ -35,7 +35,7 @@ export const readCommodore = commodoreBoardOf;
 
 /**
  * 줄이 읽는 사령관 별칭 — 호스트가 준 스냅샷의 사령관 UUID 속성이다. 없거나 아직 읽지 않았으면 null.
- * 사이드바 줄·전환 목록·폰과 말풍선 머리가 이 하나로 별칭을 읽는다.
+ * 사이드바 줄·전환 목록과 말풍선 머리가 이 하나로 별칭을 읽는다.
  */
 export function commodoreAliasOf(commodoreId: string): string | null {
   return commodoreBoardOf(commodoreId).view?.state.alias ?? null;
@@ -48,7 +48,6 @@ export const isCommodoreConversationActive = () => host?.conversationActive() ??
 export const subscribeCommodoreConversationActive = (listener: () => void) => { conversationListeners.add(listener); return () => { conversationListeners.delete(listener); }; };
 export const openCommodoreConversation = (commodoreId: string, options?: Parameters<CommodoreClientHost["open"]>[1]) => host?.open(commodoreId, options) ?? false;
 export const openCommodoreLog = (commodoreId: string) => { host?.open(commodoreId, { tab: "log" }); };
-export const openCommodoreMobile = (tab: "log" | "info" | "settings" | "goals", commodoreId: string | null) => { if (commodoreId) host?.open(commodoreId, { tab, mobile: true }); };
 
 const boards = new Map<string, { readonly key: string; readonly value: { readonly active: boolean; readonly stalled: readonly string[] } }>();
 function boardSnapshot(commodoreId: string) {

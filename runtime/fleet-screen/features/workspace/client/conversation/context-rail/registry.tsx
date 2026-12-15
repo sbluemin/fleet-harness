@@ -21,7 +21,7 @@ export interface ContextRailOptions {
   readonly accent?: CSSProperties;
   /**
    * 참이면 모든 카드의 맨 아래(브라우저 칩 바로 아래)에 호스트 요약(`composerTopEntries`, 쿼터 링)을 세로로 이어 세운다. 레일이 넘치면
-   * 카드와 링이 한 스크롤 상자 안에서 한 흐름으로 스크롤한다. 데스크톱 대화만 — 폰은 레일 대신 지금 자리를 쓴다.
+   * 카드와 링이 한 스크롤 상자 안에서 한 흐름으로 스크롤한다.
    */
   readonly quota?: boolean;
 }

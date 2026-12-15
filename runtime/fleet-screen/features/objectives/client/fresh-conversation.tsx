@@ -204,7 +204,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
   const dueDate = objective.dueDate;
   const overdue = !!dueDate && !objective.done && dueDate < localTodayIso();
   const dueLabel = dueDate
-    ? t(overdue ? "objectives.mobile.overdueDate" : "objectives.mobile.dueDate", { date: dueShort(dueDate, language) })
+    ? t(overdue ? "objectives.overdueDate" : "objectives.dueDate", { date: dueShort(dueDate, language) })
     : null;
   const hasCriteriaSection = objective.criteria.length > 0 || objective.criteriaProposals.length > 0;
   const hasMembersSection = !objective.done || objective.members.length > 0;

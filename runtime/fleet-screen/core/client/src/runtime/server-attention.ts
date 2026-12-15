@@ -33,7 +33,7 @@ export interface ServerAttentionSnapshot {
   readonly unread: number;
   /** 현재 작업 중인 사령관·지휘관 수 (`run === "working"`) */
   readonly working: number;
-  /** 사이드바·모바일 홈 비활성 섹션에 그대로 그릴 경량 명부 */
+  /** 사이드바 비활성 섹션에 그대로 그릴 경량 명부 */
   readonly roster: ConsoleRosterSummary | null;
   readonly rosterStatus: "idle" | "ok" | "unsupported" | "unavailable";
 }

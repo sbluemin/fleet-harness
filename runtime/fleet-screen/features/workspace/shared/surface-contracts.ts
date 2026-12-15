@@ -45,8 +45,6 @@ export interface SidebarTopEntryDescriptor {
 
 /** 컴포저 부속 항목(쿼터 링 등) — 데스크톱 대화는 컨텍스트 레일 카드 맨 아래(브라우저 칩 아래)에 세로로 서고, 그 밖의 자리는 입력창 위 한 줄이다. 호스트가 명시적으로 켠 표면에만 서며 플러그인끼리 의존하지 않는다. */
 export interface ComposerTopEntryContext {
-  /** 생략하면 데스크톱으로 다룬다. */
-  readonly layout?: "mobile" | "desktop";
   /**
    * 서는 자리 — `"top"` 은 컴포저 위 한 줄(기본), `"capsule"` 은 입력 캡슐 안 오른쪽, `"rail"` 은 데스크톱 컨텍스트 레일 카드 맨 아래(브라우저 칩 아래)의
    * 58px 세로 열이다. 레일 자리의 상세 팝업은 레일 왼쪽으로 열린다.
@@ -76,11 +74,6 @@ export interface StageViewDescriptor {
 export interface PersistentComponentContext {
   readonly language?: ConsoleLocale;
   readonly theme?: ConsoleTheme;
-  /**
-   * 지금 콘솔이 서 있는 배치. 보기를 바꾸면 값이 바뀌고 상주 기여는 다시 그려진다. 폰 배치(`"mobile"`)에서는 데스크톱 전용
-   * 표면(포털 시트·서랍)을 그리지 않아야 한다. 구버전 호스트에는 없을 수 있다 — 없으면 `"desktop"`으로 다룬다.
-   */
-  readonly layout?: "mobile" | "desktop";
 }
 
 
@@ -155,12 +148,6 @@ export interface TheaterContribution {
    * travel and Escape reach them; call `onClose` before opening another surface.
    */
   readonly menu?: (context: TheaterMenuContext) => ReactNode;
-  /**
-   * 폰의 Theater 동작 시트(Theater 시트의 행을 길게 누르면 서는, 그 Theater 의 동작)에 서는 행 — 시스템 프롬프트 다음, 「새 그룹…」 앞.
-   * 활성이 아닌 Theater 에도 묻는다. 데스크톱은 이 필드를 읽지 않는다.
-   * 데스크톱 `menu`는 DOM을 그리지만 폰 시트는 호스트의 행 문법으로 그리므로, 플러그인은 글과 동작만 준다.
-   */
-  readonly mobileRow?: TheaterContributionMobileRow;
 }
 
 
@@ -177,13 +164,4 @@ export interface TheaterHeaderContribution {
    * to the next contribution, and finally to the host's system prompt page.
    */
   readonly landing?: (theaterId: string) => TheaterInboxAddress | null;
-}
-
-
-/** 폰 Theater 시트의 플러그인 행. `get`이 null이면 행이 없다(실험 기능이 꺼진 때). 호스트는 값(label)으로 비교한다. */
-export interface TheaterContributionMobileRow {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly get: (theaterId: string, language: "en" | "ko") => { readonly label: string; /** 24 격자·선 1.7·`currentColor` 아이콘. */ readonly icon: ReactNode } | null;
-  /** 행을 눌렀을 때 — 호스트가 시트를 모두 닫은 **뒤에** 부른다. */
-  readonly run: (theaterId: string) => void;
 }

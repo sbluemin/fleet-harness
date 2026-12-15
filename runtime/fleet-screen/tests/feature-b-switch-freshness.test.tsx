@@ -12,9 +12,8 @@ import {
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
-import { setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
-import { loadCommodore, openCommodoreMobile, readCommodore } from "../features/commodore/client/commodore-state.js";
+import { loadCommodore, readCommodore } from "../features/commodore/client/commodore-state.js";
 import { openTaskforce } from "../features/commodore/client/taskforce/taskforce.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -550,7 +549,7 @@ function makeDefaultPair(options: { readonly taskforceEnabled?: boolean } = {}) 
   return { serverA, serverB };
 }
 
-describe("Feature B switch freshness across real App (wide + mobile)", () => {
+describe("Feature B switch freshness across real App", () => {
   let root: HTMLDivElement;
   let activeHandle: ScreenTestMount | null = null;
   let restoreDom: (() => void) | null = null;
@@ -597,7 +596,6 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
   }
 
   async function mountPair(
-    layout: "wide" | "compact",
     options: { readonly taskforceEnabled?: boolean; readonly preferred?: "srv-a" | "srv-b" } = {},
   ) {
     const { serverA, serverB } = makeDefaultPair(options);
@@ -605,7 +603,6 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
       preferred: options.preferred ?? "srv-a",
-      layout,
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -615,31 +612,15 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     await flushUi(500);
 
     const selectServer = async (id: string) => {
-      if (layout === "wide") {
-        selectConsole(activeHandle, { id });
-        await flushUi(500);
-        return;
-      }
-      // Mobile: return to home first if on a sub-screen, then tap the inactive server's roster row (or switch button).
-      act(() => { setMobileDestination({ kind: "home" }); });
-      await flushUi(300);
-      const group = root.querySelector<HTMLElement>(`.mobile-console-group[data-console-id="${id}"]`);
-      expect(group, `Mobile server group for "${id}" should be present`).not.toBeNull();
-      const switchBtn = group!.querySelector<HTMLButtonElement>(`[data-server-switch="${id}"]`)
-        ?? group!.querySelector<HTMLButtonElement>("[data-roster-commodore]");
-      expect(switchBtn, `Mobile switch target for "${id}" should be present`).not.toBeNull();
-      act(() => { switchBtn!.click(); });
+      selectConsole(activeHandle, { id });
       await flushUi(500);
-      // After jumping via a roster commodore row, return to mobile home to inspect the active server's home list.
-      act(() => { setMobileDestination({ kind: "home" }); });
-      await flushUi(300);
     };
 
     return { serverA, serverB, bundle, selectServer };
   }
 
-  it("commodore-list switch freshness (wide): shows commodore created on inactive server B after switching A -> B", async () => {
-    const { serverB, selectServer } = await mountPair("wide");
+  it("commodore-list switch freshness: shows commodore created on inactive server B after switching A -> B", async () => {
+    const { serverB, selectServer } = await mountPair();
 
     // Visit B once so B's commodore-list bucket is hydrated with its initial commodore.
     await selectServer("srv-b");
@@ -665,34 +646,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(sidebar!.textContent).toContain("Beta Fresh Commodore");
   });
 
-  it("commodore-list switch freshness (mobile): shows commodore created on inactive server B after switching A -> B", async () => {
-    const { serverB, selectServer } = await mountPair("compact");
-
-    await selectServer("srv-b");
-    const activeGroupBefore = root.querySelector<HTMLElement>('.mobile-console-group.is-active[data-console-id="srv-b"]');
-    expect(activeGroupBefore).not.toBeNull();
-    expect(activeGroupBefore!.textContent).toContain("Beta Commodore One");
-
-    await selectServer("srv-a");
-    serverB.state.commodores.push({
-      commodoreId: BETA_COMMODORE_2_ID,
-      alias: "Beta Fresh Mobile Commodore",
-      theaterId: BETA_THEATER_2_ID,
-      theaterName: "Beta Pier Two",
-      description: "Created while B was inactive",
-      asks: [],
-      transcript: [],
-    });
-
-    await selectServer("srv-b");
-    const activeGroupAfter = root.querySelector<HTMLElement>('.mobile-console-group.is-active[data-console-id="srv-b"]');
-    expect(activeGroupAfter).not.toBeNull();
-    expect(activeGroupAfter!.textContent).toContain("Beta Commodore One");
-    expect(activeGroupAfter!.textContent).toContain("Beta Fresh Mobile Commodore");
-  });
-
-  it("commodore-state switch freshness (wide): refreshes cached commodore asks and transcript mutated on inactive server B", async () => {
-    const wide = await mountPair("wide");
+  it("commodore-state switch freshness: refreshes cached commodore asks and transcript mutated on inactive server B", async () => {
+    const wide = await mountPair();
     await wide.selectServer("srv-b");
     act(() => {
       expect(openCommodoreConversation(BETA_COMMODORE_1_ID)).toBe(true);
@@ -730,33 +685,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(root.textContent).toContain("Proceed with fresh beta deploy?");
   });
 
-  it("commodore-state switch freshness (mobile): refreshes cached commodore transcript mutated on inactive server B", async () => {
-    const mobile = await mountPair("compact");
-    await mobile.selectServer("srv-b");
-    act(() => {
-      openCommodoreMobile("log", BETA_COMMODORE_1_ID, true);
-    });
-    await flushUi(400);
-    expect(root.textContent).toContain("Initial Beta transcript line");
-
-    await mobile.selectServer("srv-a");
-    mobile.serverB.state.commodores[0]!.transcript.push({
-      seq: 2,
-      at: 2,
-      kind: "text",
-      text: "Fresh Mobile Beta Transcript Reply",
-    });
-
-    await mobile.selectServer("srv-b");
-    act(() => {
-      openCommodoreMobile("log", BETA_COMMODORE_1_ID, true);
-    });
-    await flushUi(400);
-    expect(root.textContent).toContain("Fresh Mobile Beta Transcript Reply");
-  });
-
-  it("global-plugins switch freshness (wide): reloads global plugin count after switching A -> B", async () => {
-    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
+  it("global-plugins switch freshness: reloads global plugin count after switching A -> B", async () => {
+    const { serverB, selectServer } = await mountPair({ preferred: "srv-b" });
 
     // B's initial global plugins pill loads cleanly with 1 installed plugin.
     const pillBefore = root.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
@@ -774,8 +704,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(pillAfter!.querySelector(".commodore-plugins-nav-count")?.textContent?.trim()).toBe("2");
   });
 
-  it("commodore-plugins catalog and detail cache switch freshness (wide): refreshes catalog and plugin detail after switching A -> B", async () => {
-    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-a" });
+  it("commodore-plugins catalog and detail cache switch freshness: refreshes catalog and plugin detail after switching A -> B", async () => {
+    const { serverB, selectServer } = await mountPair({ preferred: "srv-a" });
 
     // Open plugin palette on A so module-level catalog & detailCache hydrate with Server A's plugins.
     const pillOnA = root.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
@@ -821,8 +751,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(document.body.textContent).toContain("Beta Fresh Plugin Detail After Switch");
   });
 
-  it("browser-surface switch freshness (wide): refreshes browser driving state mutated on inactive server B", async () => {
-    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
+  it("browser-surface switch freshness: refreshes browser driving state mutated on inactive server B", async () => {
+    const { serverB, selectServer } = await mountPair({ preferred: "srv-b" });
 
     // Visit B while browser is idle: initial GET .../global/state completes and button is not driving.
     expect(serverB.requests).toContain("/api/v1/browser/objectives/global/state");
@@ -847,8 +777,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(browserBtnAfter!.querySelector(".context-rail-browser-live")).not.toBeNull();
   });
 
-  it("taskforce/state switch freshness (wide): shows taskforce created and ledger updated on inactive server B", async () => {
-    const wide = await mountPair("wide", { taskforceEnabled: true, preferred: "srv-b" });
+  it("taskforce/state switch freshness: shows taskforce created and ledger updated on inactive server B", async () => {
+    const wide = await mountPair({ taskforceEnabled: true, preferred: "srv-b" });
     expect(root.textContent).toContain("Beta Existing TF");
     act(() => { openTaskforce("tf-beta-1"); });
     await flushUi(400);
@@ -878,7 +808,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
   });
 
   it("sidebar TaskForce preview shows the last line as plain text without raw markdown backticks", async () => {
-    const wide = await mountPair("wide", { taskforceEnabled: true, preferred: "srv-a" });
+    const wide = await mountPair({ taskforceEnabled: true, preferred: "srv-a" });
     wide.serverB.state.taskforces.push({
       id: "tf-beta-md",
       name: "Beta Markdown TF",
@@ -902,27 +832,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(sidebar).not.toContain("**orbit-gateway**");
   });
 
-  it("taskforce/state switch freshness (mobile): shows taskforce created on inactive server B", async () => {
-    const mobile = await mountPair("compact", { taskforceEnabled: true, preferred: "srv-b" });
-    const mobileGroupBefore = root.querySelector<HTMLElement>('.mobile-console-group.is-active[data-console-id="srv-b"]');
-    expect(mobileGroupBefore?.textContent).toContain("Beta Existing TF");
-
-    await mobile.selectServer("srv-a");
-    mobile.serverB.state.taskforces.push({
-      id: "tf-beta-2",
-      name: "Beta Fresh Mobile TF",
-      topic: "Fresh Mobile TF Topic",
-      members: [BETA_COMMODORE_1_ID],
-      entries: [],
-    });
-
-    await mobile.selectServer("srv-b");
-    const mobileGroupAfter = root.querySelector<HTMLElement>('.mobile-console-group.is-active[data-console-id="srv-b"]');
-    expect(mobileGroupAfter?.textContent).toContain("Beta Fresh Mobile TF");
-  });
-
-  it("updates/update-progress-store switch freshness (wide): shows update curtain started on inactive server B", async () => {
-    const wide = await mountPair("wide");
+  it("updates/update-progress-store switch freshness: shows update curtain started on inactive server B", async () => {
+    const wide = await mountPair();
     await wide.selectServer("srv-b");
     expect(root.querySelector(".update-curtain")).toBeNull();
     expect(wide.serverB.requests).toContain("/api/v1/updates/progress");
@@ -942,29 +853,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(wideCurtain!.textContent).toContain("1.999.0");
   });
 
-  it("updates/update-progress-store switch freshness (mobile): shows mobile update curtain started on inactive server B", async () => {
-    const mobile = await mountPair("compact");
-    await mobile.selectServer("srv-b");
-    expect(root.querySelector(".mobile-update-screen")).toBeNull();
-    expect(mobile.serverB.requests).toContain("/api/v1/updates/progress");
-
-    await mobile.selectServer("srv-a");
-    mobile.serverB.state.updateProgress = {
-      state: "running",
-      fromVersion: "1.324.0",
-      targetVersion: "1.999.0",
-      startedAt: "2026-12-03T14:40:00Z",
-      phase: "installing",
-    };
-
-    await mobile.selectServer("srv-b");
-    const mobileCurtain = root.querySelector<HTMLElement>(".mobile-update-screen");
-    expect(mobileCurtain).not.toBeNull();
-    expect(mobileCurtain!.textContent).toContain("1.999.0");
-  });
-
-  it("quota toolbar-setting and summary-store switch freshness (wide): reloads toolbar setting and quota reading after switching A -> B", async () => {
-    const { serverB, selectServer } = await mountPair("wide");
+  it("quota toolbar-setting and summary-store switch freshness: reloads toolbar setting and quota reading after switching A -> B", async () => {
+    const { serverB, selectServer } = await mountPair();
 
     // First verify toolbar quota summary renders on home server A before any server switch.
     act(() => {
@@ -986,8 +876,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(quotaSummary!.textContent).toContain("87%");
   });
 
-  it("switch single-read budget (wide): marketplaces/list fires once per switch even when syncing or mounted before deferred reconnect, taskforce/list <= 1, and genuine reconnect still refreshes", async () => {
-    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-a" });
+  it("switch single-read budget: marketplaces/list fires once per switch even when syncing or mounted before deferred reconnect, taskforce/list <= 1, and genuine reconnect still refreshes", async () => {
+    const { serverB, selectServer } = await mountPair({ preferred: "srv-a" });
     serverB.state.marketplaceStatus = "syncing";
     serverB.state.taskforceUnavailable = true;
 
@@ -1027,8 +917,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(reconnectReqs.filter((r) => r.path === "/api/v1/commodore/marketplaces/list")).toHaveLength(1);
   });
 
-  it("mutated switch echo & deleted commodore (wide): 1 commodore/list, 1 commodore/state for new commodore despite language SSE echo, 0 state calls for deleted commodore, and real SSE events still apply", async () => {
-    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
+  it("mutated switch echo & deleted commodore: 1 commodore/list, 1 commodore/state for new commodore despite language SSE echo, 0 state calls for deleted commodore, and real SSE events still apply", async () => {
+    const { serverB, selectServer } = await mountPair({ preferred: "srv-b" });
 
     // Seed a second commodore on B, refresh via switch cycle so BOTH Beta 1 and Beta Delete Me are cached in B's commodore:state bucket.
     serverB.state.commodores.push({
@@ -1125,7 +1015,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
   });
 
   it("commodore-state coalesces multiple in-flight force reloads into one follow-up and prunes 404 unknown_commodore silently", async () => {
-    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
+    const { serverB, selectServer } = await mountPair({ preferred: "srv-b" });
 
     // Hold the first /commodore/state flight for a newly added commodore while 3 non-language SSE events arrive.
     serverB.state.commodores.push({

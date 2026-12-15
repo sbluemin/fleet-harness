@@ -630,7 +630,7 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
 
 /**
  * 카드 아래 줄 왼쪽의 '설정에서 켜기' — Fleet Desktop에서는 카드를 닫고 설정 › 실험의 데스크톱 컴패니언 행을 짚어 준다.
- * 웹/모바일 다시보기에서는 없는 행을 찾지 않고 Fleet Desktop 전용 안내를 안전하게 표시한다.
+ * 웹 다시보기에서는 없는 행을 찾지 않고 Fleet Desktop 전용 안내를 안전하게 표시한다.
  */
 export function DesktopCompanionIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX.Element {
   const copy = companionIntroCopy(useConsoleLocale());

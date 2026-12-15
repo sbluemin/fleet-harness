@@ -31,7 +31,7 @@ import { CommodoreMapScreen } from "./commodore-map/map-view.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-panel.js";
 import { readCommodoreMapMode, requestCommodoreMapEdit, setCommodoreMapMode, setCommodoreMapSelection, subscribeCommodoreMapMode, useCommodoreMapEditRequest, useCommodoreMapMode } from "./commodore-map/map-mode.js";
-import { COMMODORE_INBOX_SECTION_ID, openCommodoreMobile, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
+import { COMMODORE_INBOX_SECTION_ID, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { useCommandBoardAsk } from "../../workspace/client/command-board/command-board-store.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
@@ -273,7 +273,7 @@ export function resolveCommodoreShareSpeaker({
   return { kind: "commander", objectiveId: commanderId, name: commanderName };
 }
 
-/** 사령관 대화(데스크톱·모바일 공통)의 화면공유 미리보기 — 사령관 자신·소속 지휘관·구성원별 조작자 칩을 그린다. */
+/** 사령관 대화의 화면공유 미리보기 — 사령관 자신·소속 지휘관·구성원별 조작자 칩을 그린다. */
 export function CommodoreComputerScreenShare({
   commodoreId,
   language,
@@ -708,10 +708,5 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   theater: (ctx) => {
     const params = readParams(ctx.params);
     return params ? { theaterId: params.commodoreId, inboxSection: COMMODORE_INBOX_SECTION_ID } : null;
-  },
-  onLeaveDesktop: ({ params }) => {
-    const target = readParams(params);
-    if (!target || target.readOnly) return;
-    openCommodoreMobile("log", target.commodoreId, false);
   },
 };

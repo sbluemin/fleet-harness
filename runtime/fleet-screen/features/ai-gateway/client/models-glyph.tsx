@@ -14,7 +14,7 @@
  */
 
 /**
- * 사이드바·폰 설정 행·설정 안내에서 공유하는 모델 표식 — 큐브 세 개를 쌓은 Lucide Boxes.
+ * 사이드바·설정 안내에서 공유하는 모델 표식 — 큐브 세 개를 쌓은 Lucide Boxes.
  * 15px 사이드바에서 「플러그인」과 선 굵기가 같도록 24칸 기준 1.8로 맞춘다.
  */
 export function ModelsGlyph({ className }: { readonly className?: string }) {

@@ -21,7 +21,7 @@ describe("appearance-color (ShellSlot.setAppearance sRGB hex contract)", () => {
     expect(cssColorToHex("#112233FF")).toBe("#112233");
     expect(cssColorToHex("#000000b2")).toBe("#000000b2");
 
-    // rgb() & rgba() — legacy comma and CSS Color 4 space/slash (including mobile scrims from theme.css)
+    // rgb() & rgba() — legacy comma and CSS Color 4 space/slash
     expect(cssColorToHex("rgb(21, 21, 21)")).toBe("#151515");
     expect(cssColorToHex("rgba(255, 128, 0, 0.5)")).toBe("#ff800080");
     expect(cssColorToHex("rgb(0 0 0 / 69.7%)")).toBe("#000000b2");

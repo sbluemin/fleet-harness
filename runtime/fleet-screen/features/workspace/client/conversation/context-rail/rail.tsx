@@ -4,7 +4,6 @@ import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import type { ContextRowOrigin } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { ChevronGlyph, FeatureErrorBoundary } from "../../../../../foundation/ui/react.js";
-import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
 import { useComposerTopEntries } from "../composer-top-entries-context.js";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
 import { useContextRailProviders } from "./registry.js";
@@ -107,8 +106,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
   const [fade, setFade] = React.useState({ top: false, bottom: false });
   // 쿼터 링 열 — 데스크톱에서 제공자가 켜고 호스트가 요약을 주입했을 때만, 모든 카드의 맨 아래(브라우저 칩 바로 아래)에 이어 선다.
   const topEntries = useComposerTopEntries();
-  const desktop = useViewMode().effective !== "mobile";
-  const showQuota = quota && desktop && topEntries.length > 0;
+  const showQuota = quota && topEntries.length > 0;
   const quotaRef = React.useRef<HTMLDivElement | null>(null);
   const overId = React.useRef<string | null>(null);
   const focusId = React.useRef<string | null>(null);
@@ -373,7 +371,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
                 <div ref={quotaRef} className="context-rail-quota">
                   {topEntries.map((entry) => {
                     const Render = entry.render;
-                    return <FeatureErrorBoundary key={entry.id} fallback={null}><Render popoverAnchorRef={quotaRef} layout="desktop" placement="rail" /></FeatureErrorBoundary>;
+                    return <FeatureErrorBoundary key={entry.id} fallback={null}><Render popoverAnchorRef={quotaRef} placement="rail" /></FeatureErrorBoundary>;
                   })}
                 </div>
               </>
@@ -1232,7 +1230,7 @@ function toolLabel(name: string, server: string): string {
   return match ? match[1]! : name;
 }
 
-/** 원호 하나 — 눈금도 라벨도 없이 규모만 세운다. 모바일·인라인 칩이 쓴다. */
+/** 원호 하나 — 눈금도 라벨도 없이 규모만 세운다. 인라인 칩이 쓴다. */
 export function ContextArc({ ratio, size }: { readonly ratio: number; readonly size: number }) {
   const radius = 6;
   const circumference = 2 * Math.PI * radius;

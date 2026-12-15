@@ -23,8 +23,7 @@ import { openSettingsSurface } from "./settings-door.js";
  * 대화 중심 화면(/objectives)으로 갈아 끼운다(replace — Back이 유령 라우트를 다시 밟지 않도록).
  * 갈아 끼우기 전 한 프레임은 빈 셸이다 — 이 주소에는 따로 그리는 크롬이 없다.
  *
- * 폰은 이 어댑터를 타지 않는다. 폰에서는 목록-상세 페이지가 같은 섹션
- * 레지스트리의 모바일 표현으로 남는다(app.tsx의 라우트 분기).
+ * `/settings` 라우트 진입을 설정 모달로 옮겨 연다.
  */
 export function SettingsRouteAdapter() {
   const location = useLocation();

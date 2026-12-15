@@ -1,6 +1,6 @@
 import type { ServerEventStream, SlotValue } from "../../../../slots/index.js";
 
-/** 모든 서버를 합친 일반 HTTP 요청 동시 예산 (모바일 출처당 6 − 묶음 스트림 1 = 5. 상향 금지). */
+/** 모든 서버를 합친 일반 HTTP 요청 동시 예산 (출처당 6 − 묶음 스트림 1 = 5. 상향 금지). */
 export const REQUEST_GATE_TOTAL_BUDGET = 5;
 /** 보이지 않는 서버(뒤 부류) GET·HEAD 동시 실행 상한. */
 export const REQUEST_GATE_BACKGROUND_LIMIT = 2;

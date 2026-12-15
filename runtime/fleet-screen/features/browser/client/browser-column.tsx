@@ -905,7 +905,7 @@ export function BrowserColumn({
 
 /**
  * `App` 최상위 수평 분할에서 콘솔 본문 오른쪽에 프롭 없이 한 줄로 꽂는 호스트 컴포넌트(계약 6.4).
- * - `slots.pages === null`이거나 활성 서버가 없으면 아무것도 그리지 않고 어떤 리스너도 걸지 않는다(웹·모바일 0px).
+ * - `slots.pages === null`이거나 활성 서버가 없으면 아무것도 그리지 않고 어떤 리스너도 걸지 않는다(웹 0px).
  * - 표면 식별(`PageSurface`)은 `resolveActiveBrowserPageSurface()` 한 곳에서 활성 서버의 `connectionId`로 정한다.
  */
 export function BrowserColumnHost(): ReactElement | null {

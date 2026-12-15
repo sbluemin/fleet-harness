@@ -9,7 +9,6 @@ import {
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
-import { MobileSettingsHostContext } from "../features/settings/client/mobile-host.js";
 import { ComputerUseRow } from "../features/settings/client/computer-use-row.js";
 import type { ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
 
@@ -19,7 +18,7 @@ let testStorage: BoundTestStorage | null = null;
 beforeEach(() => { testStorage = bindTestStorage(); });
 afterEach(() => { for (const cleanup of mounted.splice(0)) cleanup(); testStorage?.unbind(); testStorage = null; vi.unstubAllGlobals(); });
 
-async function mount(status: ComputerUseSettingsStatus | "remote", mobile = false, stored = true, remotePreview = true) {
+async function mount(status: ComputerUseSettingsStatus | "remote", stored = true, remotePreview = true) {
   // 원격 화면에서는 상태 경로가 404다(루프백 전용).
   const fetch = vi.fn(async (path: string, _init?: RequestInit) => status === "remote" ? new Response(JSON.stringify({ error: "not_found" }), { status: 404 }) : new Response(JSON.stringify(path.endsWith("permission-request") ? { requested: ["accessibility"] } : status)));
   const conn = createFakeServerConnection({ id: "srv-cu-settings", kind: "home", status: "open", onRequest: (path, init) => fetch(path, init) });
@@ -31,8 +30,8 @@ async function mount(status: ComputerUseSettingsStatus | "remote", mobile = fals
   const root = createRoot(node);
   mounted.push(() => { act(() => root.unmount()); node.remove(); });
   const onRemotePreviewChange = vi.fn();
-  const row = createElement(ComputerUseRow, { enabled: stored, saving: false, onChange: vi.fn(), remotePreview, onRemotePreviewChange, mobile });
-  await act(async () => { root.render(mobile ? createElement(MobileSettingsHostContext.Provider, { value: { moreLabel: "More", openChoice: () => {} } }, row) : row); });
+  const row = createElement(ComputerUseRow, { enabled: stored, saving: false, onChange: vi.fn(), remotePreview, onRemotePreviewChange });
+  await act(async () => { root.render(row); });
   return { node, fetch, onRemotePreviewChange, toggle: node.querySelector<HTMLInputElement>('input[aria-label="Computer Use"]')!, remotePreviewToggle: node.querySelector<HTMLInputElement>('input[aria-label="Share window previews with remote devices"]') };
 }
 
@@ -41,14 +40,14 @@ it("locks a missing helper but preserves its saved opt-in; other platforms are e
   expect(absent.node.textContent).toContain("Available only when Console runs in the Fleet Console desktop app.");
   expect(absent.toggle.disabled).toBe(true);
   expect(absent.toggle.checked).toBe(true);
-  const unsupported = await mount({ ...ready, enabled: false, helperAvailable: false, supported: false, missingPermissions: null }, true);
+  const unsupported = await mount({ ...ready, enabled: false, helperAvailable: false, supported: false, missingPermissions: null });
   expect(unsupported.node.querySelector('[role="status"]')?.textContent).toContain("Available on macOS and Windows only for now.");
   expect(unsupported.toggle.disabled).toBe(true);
   expect(unsupported.toggle.checked).toBe(false);
 });
 
 it("names only the missing permission and keeps the toggle usable while requesting permissions", async () => {
-  const view = await mount({ ...ready, enabled: false, missingPermissions: ["accessibility"] }, false, false);
+  const view = await mount({ ...ready, enabled: false, missingPermissions: ["accessibility"] }, false);
   const notice = view.node.querySelector('[role="status"]')!;
   expect(notice.textContent).toContain("Fleet Console needs Accessibility permission.");
   expect(notice.textContent).not.toContain("Screen Recording");
@@ -73,12 +72,10 @@ it("shows the remote preview share switch only while Computer Use is on, on by d
   expect(on.remotePreviewToggle?.disabled).toBe(false);
   await act(async () => { on.remotePreviewToggle!.click(); });
   expect(on.onRemotePreviewChange).toHaveBeenCalledWith(false);
-  const stored = await mount(ready, false, true, false);
+  const stored = await mount(ready, true, false);
   expect(stored.remotePreviewToggle?.checked).toBe(false);
-  const off = await mount({ ...ready, enabled: false }, false, false);
+  const off = await mount({ ...ready, enabled: false }, false);
   expect(off.remotePreviewToggle).toBeNull();
-  const phone = await mount(ready, true);
-  expect(phone.remotePreviewToggle?.checked).toBe(true);
 });
 
 it("locks the remote preview share switch on a remote client and keeps the existing remote reason", async () => {
@@ -97,6 +94,4 @@ it("on Windows hides the permission rows, keeps the toggle usable and uses PC wo
   const paused = await mount({ ...ready, os: "win32", selfCheckFailed: true });
   expect(paused.node.querySelector('[role="status"]')?.textContent).toContain("Self-check failed on this Windows session");
   expect(paused.node.textContent).not.toContain("macOS");
-  const phone = await mount({ ...ready, os: "win32" }, true);
-  expect(phone.remotePreviewToggle?.checked).toBe(true);
 });

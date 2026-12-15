@@ -106,8 +106,6 @@ export interface TheaterInboxSectionDescriptor {
   subscribe(listener: () => void): () => void;
   /** Returns the section body. Hooks belong inside the component it returns, not in this callback. */
   render(context: TheaterInboxBodyContext): ReactNode;
-  /** The Console switched to the phone layout while this section was shown; hand the reader to the phone screen. */
-  onLeaveDesktop?(context: { readonly theater: ConsoleTheaterSummary; readonly pageId: string }): void;
   /**
    * The conversation layout shows a Theater in the side panel instead of the sheet. When a request opens this page
    * there, a section that has its own conversation for it may put that conversation in the center column and

@@ -35,7 +35,7 @@ import { useConsoleState } from "../hooks/use-store.js";
 import { createHostCapabilities } from "../integration/feature-capabilities.js";
 import { bindConsoleNavigate, notifyConsoleLocationChanged } from "../integration/console-location.js";
 import type { PaletteSearchPanel } from "../integration/objective-search.js";
-import { useDesktopRailEntries, useRailEntries } from "../chrome/pane/pane-registry.js";
+import { useDesktopRailEntries } from "../chrome/pane/pane-registry.js";
 import { useFeatureRegistry, useExpandedSurfaceDescriptors } from "../integration/feature-registry.js";
 import { SettingsRouteAdapter } from "../../../../features/settings/client/settings-route-adapter.js";
 import { syncSettingsSearchPlugins } from "../../../../features/settings/client/settings-pane.js";
@@ -67,13 +67,6 @@ import { resolveConsoleLanguage } from "../../../../features/updates/client/what
 import { setDeviceLocale } from "../i18n/index.js";
 import { abortReleaseNotesFetch, requestReleaseNotes } from "../../../../features/updates/client/whatsnew.js";
 import { subscribeObjectiveActivityTracking } from "../../../../features/workspace/client/sidebar/objective-records-side-bar-store.js";
-import { MobileFrame, MobileRouteStage } from "../chrome/mobile/mobile-frame.js";
-import { MobileArchiveOutcomeContext } from "../chrome/mobile/mobile-commander-actions.js";
-import { setMobileDestination } from "../chrome/mobile/mobile-store.js";
-import { MobileActionToast, recallArchivedTitle } from "../chrome/mobile/mobile-toast.js";
-import { MOBILE_QUIET_MS, MobileConnectionBand, useActiveSince, useHeldFor, useTappedSince } from "../chrome/mobile/mobile-connection-band.js";
-import { MobileSettingsPage } from "../chrome/mobile/mobile-settings-page.js";
-import { getViewModeSnapshot, useViewMode } from "../integration/view-mode-store.js";
 import { useConsoleLocale, useT, type CoreMessageKey } from "../i18n/index.js";
 import { resolveReleaseNotesLocale } from "../../../../features/updates/client/whatsnew-i18n.js";
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -88,6 +81,30 @@ import { isServerBootAuthorized } from "../runtime/server-boot.js";
 const UPDATE_STATUS_RECHECK_DELAY_MS = 6_000;
 const UNDO_WINDOW_MS = 8_000;
 const UNDO_NOTICE_AUTO_DISMISS_MS = 8_000;
+const RUNTIME_DEGRADED_QUIET_MS = 10_000;
+
+function useActiveSince(active: boolean, resetKey?: string): number | null {
+  const since = useRef<number | null>(null);
+  const prevKey = useRef(resetKey);
+  if (prevKey.current !== resetKey) {
+    prevKey.current = resetKey;
+    since.current = null;
+  }
+  if (!active) since.current = null;
+  else if (since.current === null) since.current = Date.now();
+  return since.current;
+}
+
+function useHeldFor(since: number | null, holdMs: number): boolean {
+  const [, wake] = useState(0);
+  const held = since !== null && Date.now() - since >= holdMs;
+  useEffect(() => {
+    if (since === null || held) return;
+    const timer = setTimeout(() => wake((n) => n + 1), Math.max(0, since + holdMs - Date.now()));
+    return () => clearTimeout(timer);
+  }, [since, held, holdMs]);
+  return held;
+}
 
 /**
  * 공용 화면이 `shell.routeBase` 아래에서 여는 모든 라우트 경로(계약 6절).
@@ -307,8 +324,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
 
   const pathname = location.pathname;
   const objectiveRecordsViewVisible = pathname.startsWith("/objectives");
-  const mobileLayout = useViewMode().effective === "mobile";
-  const desktopObjectiveRecordsVisible = !mobileLayout && objectiveRecordsViewVisible;
   const activeServerManaged = useManagedServer(activeServer);
   const activeServerLabel = useOptionalSlotValue(activeServer?.connection.label ?? null, null);
   const connectionDropped = state.connection !== "live" && state.connectionLostAt !== null && (!updateProgress.watching || updateProgress.minimized);
@@ -317,21 +332,9 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     && connectionDropped;
   const restartingConsoleLabel = activeServerLabel?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer");
   const linkDown = (activeServerManaged.displayState == null || activeServerManaged.displayState === "running") && connectionDropped;
-  const mobileLinkLostAt = mobileLayout && linkDown ? state.connectionLostAt : null;
-  const mobileLinkBandHeld = useHeldFor(mobileLinkLostAt, MOBILE_QUIET_MS);
-  const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt, activeServerKey);
-  const mobileLinkBandDue = mobileLinkBandHeld || mobileLinkBandTapped;
   const runtimeDegraded = state.connection === "live" && state.objectiveRecordRuntimeHydration === "degraded" && (!updateProgress.watching || updateProgress.minimized);
-  const runtimeDegradedDue = useHeldFor(useActiveSince(runtimeDegraded, activeServerKey), MOBILE_QUIET_MS);
+  const runtimeDegradedDue = useHeldFor(useActiveSince(runtimeDegraded, activeServerKey), RUNTIME_DEGRADED_QUIET_MS);
 
-  /*
-   * 모바일 여부는 폭만으로 정해지지 않는다 — Electron은 언제나 데스크톱이고, Fleet Mobile 셸은
-   * UA로 모바일이다. 그 판정을 루트에 실어야 포털로 body에 그려지는 표면처럼
-   * React 트리 밖에 놓인 CSS도 같은 답을 읽는다(미디어 쿼리는 거기서 어긋난다).
-   */
-  useEffect(() => {
-    document.documentElement.dataset.viewMode = mobileLayout ? "mobile" : "desktop";
-  }, [mobileLayout]);
   const navigate = useNavigate();
   // 플러그인과 코어 비-React 코드가 주소를 바꾸는 유일한 창구에 라우터를 맡긴다 —
   // history를 직접 밀면 popstate가 안 나서 라우터가 이동을 놓친다.
@@ -345,11 +348,10 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   // 이름은 엔트리가, 검색은 그 엔트리가 세우는 페인들이 말한다. 한 엔트리에 검색을 가진 페인이
   // 여럿이면 결과를 한 그룹으로 합친다 — 팔레트가 보는 단위는 여전히 "무엇을 여는가"다.
   const railBindings = useDesktopRailEntries();
-  const capabilityRailBindings = useRailEntries();
   // 설정 검색 공급자는 React 밖에서 불린다 — 플러그인 섹션 스냅샷을 여기서 실어 준다.
   useEffect(() => { syncSettingsSearchPlugins(registry.providers); }, [registry.providers]);
   const paletteRailPanels = useMemo<readonly PaletteSearchPanel[]>(
-    () => [...railBindings, ...capabilityRailBindings.filter((binding) => binding.entry.mobile?.desktop === false && binding.entry.search !== undefined)]
+    () => railBindings
       // 페인을 세우지 않는 엔트리도 찾을 것을 가질 수 있다 — 확대 표면을 여는 기여가 그렇다.
       .filter((binding) => binding.panes.length > 0 || binding.entry.search !== undefined || binding.entry.surfaceId !== undefined)
       .map((binding) => {
@@ -359,7 +361,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         ];
         return {
           id: binding.entry.id,
-          searchOnly: binding.entry.mobile?.desktop === false,
           fileReferences: binding.entry.handles?.openFile !== undefined,
           icon: binding.entry.icon,
           title: binding.entry.title,
@@ -374,7 +375,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             }),
         };
       }),
-    [railBindings, capabilityRailBindings],
+    [railBindings],
   );
 
   // 확대 표면의 닫힘 통보는 콘솔 수명에 묶는다. 표면 레이어는 /objectives 라우트에만
@@ -393,9 +394,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
   const serverBootAllowed = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
 
-  // 능력은 화면에 보이는 목록이 아니라 모든 목적지를 연다 — 폰 전용 엔트리도 params 를 받아야 한다.
-  const railBindingsRef = useRef(capabilityRailBindings);
-  railBindingsRef.current = capabilityRailBindings;
+  const railBindingsRef = useRef(railBindings);
+  railBindingsRef.current = railBindings;
   useEffect(() => {
     let cancelled = false;
     const cleanups: Array<() => void> = [];
@@ -610,9 +610,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     [],
   );
 
-  // 뷰 모드는 구독하지 않고 발화 시점에 읽는다 — 뷰포트가 바뀔 때마다 리스너를 재설치할 이유가 없다.
   const resolvePanelShortcut = useCallback(() => resolvePanelShortcutOutcome({
-    panelSurfacesReachable: getViewModeSnapshot().effective !== "mobile",
+    panelSurfacesReachable: true,
     objectiveRecordsViewVisible: objectiveRecordsViewVisibleRef.current,
   }), []);
 
@@ -669,9 +668,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     });
   }, [canUndoLastClose, consoleLocale, navigate, railBindings, registry.providers, resolvePanelShortcut, undoLastClose]);
 
-  // 데스크톱 전용 「더 월드」 포털 단축키(⌘⇧W / Ctrl+Shift+W). 실험 기능 꺼짐·모바일 배치에서는 비활성.
+  // 「더 월드」 포털 단축키(⌘⇧W / Ctrl+Shift+W). 실험 기능 꺼짐 시 비활성.
   useEffect(() => {
-    if (mobileLayout) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!registry.theWorld.isEnabled()) return;
       if (isKeyboardShortcutsModalOpen() || isShortcutRecording(document)) return;
@@ -683,7 +681,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [mobileLayout, registry.theWorld]);
+  }, [registry.theWorld]);
 
   const undoTitle = activeUndo === null
     ? ""
@@ -696,22 +694,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       : activeUndo.receipt.objectiveIds.length > 1
         ? t("chrome.toast.objectiveRecordsArchived", { count: activeUndo.receipt.objectiveIds.length })
         : t("chrome.toast.objectiveRecordArchived");
-  // 모바일 배치(S-33): 「「{제목}」을(를) 보관했습니다」 + 오른쪽 글자 버튼(되돌리기 · 보관함) — 데스크톱의 세 줄 토스트를 쓰지 않는다.
-  const mobileUndoText = activeUndo === null ? "" : activeUndo.kind === "archive" && activeUndo.receipt.objectiveIds.length <= 1
-    ? (() => { const title = recallArchivedTitle(activeUndo.receipt.targetId); return title ? t("mobile.toast.archived", { title }) : undoTitle; })()
-    : undoTitle;
   const deletionToast = (
     <>
-      {mobileLayout ? (
-        <MobileActionToast
-          open={activeUndo !== null}
-          text={mobileUndoText}
-          actions={[
-            { label: activeUndo?.kind === "archive" ? t("chrome.toast.archiveUndo") : t("chrome.toast.undo"), run: undoLastClose },
-            ...(activeUndo?.kind === "archive" ? [{ label: t("chrome.toast.openArchive"), run: () => { setMobileDestination({ kind: "archive" }); navigate("/objectives", { replace: true }); } }] : []),
-          ]}
-        />
-      ) : (
       <Toast
         open={activeUndo !== null}
         tone="undo"
@@ -723,7 +707,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         onSecondaryAction={activeUndo?.kind === "archive" ? openConsoleArchive : undefined}
         progress={activeUndo ? (activeUndo.expiresAt - undoClock) / UNDO_WINDOW_MS : undefined}
       />
-      )}
       <Toast open={visibleUndoNotice !== null} tone="warn" title={visibleUndoNotice ? t(visibleUndoNotice.key) : ""} onDismiss={() => setUndoNotice(null)} />
     </>
   );
@@ -734,13 +717,10 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           배너째 언마운트되어, 눌린 버튼의 피드백까지 함께 사라진다(실브라우저 재현). */}
       {/* 업데이트 중에는 링크 상실이 고장이 아니라 진행이다. 같은 순간에 두 가지 이야기를
           내보내면 사용자는 더 무서운 쪽을 믿는다 — 커튼이 떠 있는 동안 배너는 침묵한다. */}
-      {/* 모바일은 자동 재연결이 메우는 짧은 끊김을 말하지 않는다(`MOBILE_QUIET_MS`) — 사람이 탭하면 바로 말한다. */}
       {managedRestartingBanner ? (
         <div className="console-link-banner console-link-banner--info" role="status" aria-live="polite">
           <span>{t("chrome.link.restartingManaged", { label: restartingConsoleLabel })}</span>
         </div>
-      ) : linkDown && mobileLayout ? (
-        mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}>{stopOverlayOpen ? null : <ReconnectButton />}</MobileConnectionBand> : null
       ) : linkDown ? (
         <div className="console-link-banner" role="status" aria-live="polite">
           <span>{t(state.connection === "offline" ? "chrome.link.offline" : "chrome.link.reconnecting")}. {t("chrome.link.bannerDetail", { time: connectionLostTime })}</span>
@@ -787,49 +767,25 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     <ComputerScreenShareProvider managed={managed} connectionId={connectionId}>
       <div className="console-layout-frame">
         <div className="console-area" ref={bindConsoleAreaRef}>
-          <div className={`console-shell${desktopObjectiveRecordsVisible ? " is-objective-records-view" : ""}`}>
+          <div className={`console-shell${objectiveRecordsViewVisible ? " is-objective-records-view" : ""}`}>
             {/* 화면 없는 상주 기여 — 아무것도 그리지 않지만 콘솔 수명 동안 살아 있어야 한다. */}
             <PersistentPluginComponents />
             <ApprovalHost suppressPassivePopups={theWorldActive} />
-            {/* 상단 크롬은 없다 — 데스크톱은 대화 중심 화면이 찾기·새 Objective·호스트·사용량·도움말·설정을 사이드바 위·아래 줄로,
-                도구를 오른쪽 패널 머리의 글자 탭으로 든다(features/workspace/client/conversation). 모바일 셸은 자기 머리와 탭 막대를 쓴다.
+            {/* 상단 크롬은 없다 — 대화 중심 화면이 찾기·새 Objective·호스트·사용량·도움말·설정을 사이드바 위·아래 줄로,
+                도구를 오른쪽 패널 머리의 글자 탭으로 든다(features/workspace/client/conversation).
                 `/`·`/settings`처럼 /objectives로 갈아 끼우는 주소도 그 한 프레임 동안 빈 셸만 보인다. */}
             <FloatingWidgetLayer />
             {activeServer && <UpdateCurtain key={activeServer.id} store={activeServer} />}
-            {/* 흐름 바(연결·저하 배너)는 전부 이 한 자리에 모은다. 모바일 배치는 같은 자리를
-                상단 막대 아래에 놓는다. 상자는 만들지 않는다(display: contents). */}
-            {mobileLayout ? null : shellBars}
-            {(() => {
-              const normalizedPath = pathname.replace(/\/+$/, "") || "/";
-              const isSettingsRoute = normalizedPath === SCREEN_ROUTE_PATHS.settings;
-              const isKnownMobileRoute = isSettingsRoute || normalizedPath === SCREEN_ROUTE_PATHS.objectives;
-              const routeContent = (
-                <main className="console-route-content">
-                  {mobileLayout ? (
-                    isKnownMobileRoute ? (
-                      <MobileRouteStage
-                        isSettings={isSettingsRoute}
-                        activeServerKey={activeServerKey}
-                        objectives={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={null} />}
-                        settings={<MobileSettingsPage key={`settings:${activeServerKey}`} />}
-                      />
-                    ) : (
-                      <Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />
-                    )
-                  ) : (
-                    <Routes>
-                      <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-                      <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={stopOverlayOpen ? null : deletionToast} />} />
-                      <Route path={SCREEN_ROUTE_PATHS.settings} element={<SettingsRouteAdapter />} />
-                      <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-                    </Routes>
-                  )}
-                </main>
-              );
-              // The mobile frame sits outside the routes: the home's shortcut sheet reaches every destination,
-              // so a frame that unmounted with the objectiveRecords route would strand the way back.
-              return mobileLayout ? <MobileArchiveOutcomeContext.Provider value={enqueueArchive}><MobileFrame state={state} bands={shellBars}>{routeContent}</MobileFrame></MobileArchiveOutcomeContext.Provider> : routeContent;
-            })()}
+            {/* 흐름 바(연결·저하 배너)는 전부 이 한 자리에 모은다. 상자는 만들지 않는다(display: contents). */}
+            {shellBars}
+            <main className="console-route-content">
+              <Routes>
+                <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
+                <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={stopOverlayOpen ? null : deletionToast} />} />
+                <Route path={SCREEN_ROUTE_PATHS.settings} element={<SettingsRouteAdapter />} />
+                <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
+              </Routes>
+            </main>
             <ObjectiveSearch
               key={`search:${activeServerKey}`}
               state={state}
@@ -844,17 +800,16 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             {state.keyboardShortcutsOpen ? <KeyboardShortcutsDialog onClose={closeKeyboardShortcuts} /> : null}
             <CommodoreCreateModal />
             <CommodoreDeleteModal />
-            {/* 대화 중심 화면의 설정은 레일이 아니라 가운데 모달로 선다(settings-door.ts) — 배치가 바뀌면 열린 설정이 그릇을 갈아탄다. */}
-            <SettingsModalHost visible={desktopObjectiveRecordsVisible} mobile={mobileLayout} />
+            {/* 대화 중심 화면의 설정은 레일이 아니라 가운데 모달로 선다(settings-door.ts). */}
+            <SettingsModalHost visible={objectiveRecordsViewVisible} />
             <TheaterInboxHost key={`inbox:${activeServerKey}`} />
             <WhatsNewModal state={state} />
-            {mobileLayout ? null : <CommissioningOverlay state={state} />}
+            <CommissioningOverlay state={state} />
             <FleetAtAGlanceHost />
             <FeatureCardsHost />
             {stopOverlayOpen ? null : (
               <ToastHost>
                 <CommodoreDeletionHost key={`deletion:${activeServerKey}`} />
-                {mobileLayout ? deletionToast : null}
               </ToastHost>
             )}
           </div>

@@ -176,7 +176,7 @@ describe("ConversationProfilePopover", () => {
               theaterId: null,
               theaterLabel: "",
               commodoreId: null,
-              capabilities: { writable: true, desktop: false, mobile: false, browser: false },
+              capabilities: { writable: true, desktop: false, browser: false },
               api: {
                 fetch: async () => new Response("{}", { status: 200 }),
                 url: (path: string) => path,

@@ -1,10 +1,8 @@
 import { OpenUIPluginBoundary } from "../openui-boundary.js";
 import type { AgentLedgerProps } from "../../../shared/chat-renderer.js";
 import * as React from "react";
-import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
 import { getT } from "../i18n/index.js";
-import { useMobileSurface } from "../mobile-surface.js";
 import { ChatReferenceContext } from "./chat-reference.js";
 import { TranscriptLines, useTranscriptReveal } from "./chat-transcript.js";
 import { SessionCoordinate } from "./chat-view.js";
@@ -28,12 +26,6 @@ const FOLLOW_SLACK_PX = 48;
 export function AgentLedger({ speaker, commodoreId, language, onBack, entries, reveal = null, older = null, references, coordinates = null, openui = false, openUIOpen }: AgentLedgerProps) {
   const t = getT(language);
   const logRef = React.useRef<HTMLDivElement | null>(null);
-  const footRef = React.useRef<HTMLDivElement | null>(null);
-  // 모바일 화면이면 바닥 줄도 원장 위에 떠 있는 독이다 — 로그가 그 뒤까지 내려가고 바닥 줄 높이(`--m-dock-h`)만큼 아래를 비운다(chat.css).
-  // 이 원장의 값으로 적어 두어, 바깥 대화 면이 적은 독 높이를 물려받지 않는다.
-  const sectionRef = React.useRef<HTMLElement | null>(null);
-  const noTarget = React.useRef<HTMLElement | null>(null);
-  useChromeHeightProperty(footRef, useMobileSurface() ? sectionRef : noTarget, "--m-dock-h");
   const follow = React.useRef(true);
   // 역할 이름인 사령관은 화면 언어로, 별칭은 그대로 — 대화 화면(`useLocalizedSnapshot`)과 같은 이름이다.
   const groupT = getGroupT(language);
@@ -55,7 +47,6 @@ export function AgentLedger({ speaker, commodoreId, language, onBack, entries, r
       <GroupLedgerFrame speaker={shown} language={language} onBack={onBack}>
         <div className="agent-ledger-host">
           <section
-            ref={sectionRef}
             className="agent-chat agent-ledger"
             style={{ "--agent-chat-font": "var(--font-code)" } as React.CSSProperties}
             aria-label={t("terminal.chat.aria")}
@@ -76,7 +67,7 @@ export function AgentLedger({ speaker, commodoreId, language, onBack, entries, r
                   </div>
                 </ChatReferenceContext.Provider>
               </div>
-              <div className="agent-chat-member-foot" ref={footRef}>
+              <div className="agent-chat-member-foot">
                 <div className="agent-chat-composer-meta">
                   {session ? <SessionCoordinate coordinates={session} t={t} /> : <span aria-hidden="true" />}
                   <span className="agent-chat-composer-gap" aria-hidden="true" />

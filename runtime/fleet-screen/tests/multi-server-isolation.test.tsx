@@ -477,7 +477,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     const bundle = createFakeScreenSlots({
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -528,7 +527,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     const bundle = createFakeScreenSlots({
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -653,7 +651,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     const bundle = createFakeScreenSlots({
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -712,7 +709,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     const bundle = createFakeScreenSlots({
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -775,7 +771,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     const bundle = createFakeScreenSlots({
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -843,7 +838,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     const bundle = createFakeScreenSlots({
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -899,7 +893,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     const bundle = createFakeScreenSlots({
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });

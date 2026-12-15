@@ -278,7 +278,6 @@ export interface CommandBoardCardSheetProps {
   readonly objectiveId: string;
   readonly item?: CommandBoardCardItem;
   readonly language: "en" | "ko";
-  readonly phone?: boolean;
   readonly autoFocusClose?: boolean;
   readonly decisionTarget?: PersonHoldTarget;
   readonly focusMissionId?: string;
@@ -364,11 +363,11 @@ function ObjectiveConversation({ timeline, commodoreId, language, onOpenCommodor
 }
 
 function ObjectiveDetailBody({
-  objective, item, language, phone = false, autoFocusClose = false, decisionTarget, focusMissionId,
+  objective, item, language, autoFocusClose = false, decisionTarget, focusMissionId,
   section, focusNonce, timeline, hideBack = false, resolveTimeline = false, headerAction, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
-  const ot = useMemo(() => getT(language, phone), [language, phone]);
+  const ot = useMemo(() => getT(language), [language]);
   const ct = useMemo(() => getCommodoreT(language), [language]);
   const openBriefLink = useObjectiveBriefOpenLink();
   const activeServer = useOptionalActiveServerStore();
@@ -1348,7 +1347,7 @@ function ObjectiveDetailBody({
               ))}
               {reviewHold ? (
                 <div className="command-board-sheet-hold-inline" data-sheet-decision="review" tabIndex={-1}>
-                  <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} phone={phone} />
+                  <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} />
                 </div>
               ) : null}
             </div>
@@ -1518,7 +1517,7 @@ function ObjectiveDetailBody({
                       <LinkText text={criteriaHold.reason} />
                     </div>
                   ) : null}
-                  <HandedInboxDetail objectiveId={objective.id} kind="criteria" language={language} phone={phone} />
+                  <HandedInboxDetail objectiveId={objective.id} kind="criteria" language={language} />
                 </div>
               ) : criteriaProposals.length > 0 ? (
                 <div className="command-board-sheet-proposals">
@@ -1722,7 +1721,6 @@ function ObjectiveDetailBody({
                   <HandedFollowupCard
                     objectiveId={objective.id}
                     language={language}
-                    phone={phone}
                     open={openObjectiveAction}
                   />
                 </div>

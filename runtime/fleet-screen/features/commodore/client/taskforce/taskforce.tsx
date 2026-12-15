@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
+import { ConfirmDialog, PlusGlyph } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workspace/shared/context-rail.js";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationReportObjectiveState, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
@@ -15,16 +15,16 @@ import { GroupContextMenu } from "../../../workspace/client/sidebar/group-contex
 import { CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "../../../workspace/client/sidebar/commodore-sidebar-sections.js";
 import { TrashIcon } from "../../../workspace/client/sidebar/sidebar-menu-icons.js";
 import { useContextMenuKeyboard } from "../../../workspace/client/sidebar/context-menu-keyboard.js";
-import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
+import { useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
-import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openCommanderOnPhone, openOwnedObjectiveOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective } from "../board.js";
+import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, subscribeObjective } from "../board.js";
 import { getT as getCommodoreT } from "../i18n/index.js";
 import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreList } from "../commodore-list.js";
-import { openCommodoreConversation } from "../commodore-conversation.js";
+import { openCommodoreConversation } from "../commodore-conversation-nav.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
-import { commodoreFileTarget, commodoreConversationRenderer, openCommodoreMobile } from "../commodore-state.js";
+import { commodoreFileTarget, commodoreConversationRenderer } from "../commodore-state.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { openReferencedObjective } from "../commodore-reference-input.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
@@ -33,20 +33,11 @@ import { CONVERSATION_REFERENCE_MARK, MAX_COMPOSER_CONTEXT_REFERENCES } from "@f
 import { ComposerPluginIcon, InlineRefToken, pluginRefTone } from "../../../execution/client/composer-primitives/inline-ref-icons.js";
 import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
 import { useComposerPluginIconUrl } from "../installed-composer-plugins.js";
-import { MobileIcon } from "../../../../core/client/src/chrome/mobile/mobile-icons.js";
-import { openMobileDrawer } from "../../../../core/client/src/chrome/mobile/mobile-shortcut-sheet.js";
-import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination, useMobileSplitWidth } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
-import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sheet.js";
-import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../../core/client/src/chrome/mobile/mobile-motion.js";
-import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
-import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { getConsoleRouteBase } from "../../../../core/client/src/integration/console-location.js";
-import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
-import { MobileContextRail } from "../../../workspace/client/conversation/context-rail/mobile.js";
 import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow } from "./chain-limit.js";
@@ -74,21 +65,9 @@ export interface TaskforceCreateRequestOptions {
 let createRequest: TaskforceCreateRequestOptions | null = null;
 /** 삭제 확인 — 우클릭 메뉴는 항목을 누르면 먼저 닫히므로 확인 대화상자는 메뉴 밖 호스트가 띄운다. */
 let deleteRequest: string | null = null;
-let mobileId: string | null = null;
 const listeners = new Set<() => void>();
 const emit = () => { for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-/** 모바일 TF는 홈과 다른 목적지다. replace만 한다 — 루트 이동은 history를 늘리지 않는다. */
-function showMobileTaskforce(id: string): void {
-  mobileId = id;
-  setMobileDestination({ kind: "taskforce", id });
-  emit();
-}
-function releaseMobileTaskforce(): void {
-  if (mobileId !== null) mobileId = null;
-  if (getMobileDestination().kind === "taskforce") setMobileDestination({ kind: "home" });
-  emit();
-}
 export function connectTaskforceConversation(port: ClientConversationCapability | undefined): () => void {
   conversation = port;
   return () => { if (conversation === port) conversation = undefined; };
@@ -118,7 +97,7 @@ export function requestTaskforceCreate(
 }
 export function requestTaskforceDelete(id: string): void { deleteRequest = id; emit(); }
 export function openTaskforce(id: string, options: { readonly focusComposer?: boolean } = {}): void {
-  if (!conversation?.open(SURFACE, { taskforceId: id, ...options })) showMobileTaskforce(id);
+  conversation?.open(SURFACE, { taskforceId: id, ...options });
   void loadTaskforce(id);
 }
 /**
@@ -366,28 +345,13 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
 export function TaskforceHost() {
   const request = useSyncExternalStore(subscribe, () => createRequest);
   const deleting = useSyncExternalStore(subscribe, () => deleteRequest);
-  const mobile = useSyncExternalStore(subscribe, () => mobileId);
-  const destination = useMobileDestination();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const rows = useTaskforces();
   const selection = useConversationSurface();
-  // 모바일 화면이 열려 있는 채로 모바일 단계를 벗어나면 같은 TaskForce 의 데스크톱 대화로 넘어간다 — 그 폭의 레일과 컨텍스트 단추가 서는 자리다.
-  // 데스크톱 대화를 세울 수 없으면(open 이 거절) 모바일 화면이 그대로 남는다.
-  const viewMode = useViewMode().effective;
-  useEffect(() => {
-    if (!mobile || viewMode !== "desktop" || !conversation?.isActive()) return;
-    if (conversation.open(SURFACE, { taskforceId: mobile })) releaseMobileTaskforce();
-  }, [mobile, viewMode]);
-  // 브라우저 뒤로는 목적지만 홈으로 바꾼다. 화면은 그 주소를 따라 닫히고, ‹ 는 onClose가 mobileId를 비운다.
-  useEffect(() => {
-    if (destination.kind === "taskforce") { if (mobileId !== destination.id) { mobileId = destination.id; emit(); } }
-    else if (mobileId !== null) { mobileId = null; emit(); }
-  }, [destination]);
   useEffect(() => {
     if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) conversation?.close(SURFACE);
-    if (mobile && wasTaskforceRemoved(mobile)) releaseMobileTaskforce();
-  }, [rows, selection, mobile]);
-  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <DeleteDialog key={deleting} id={deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /> : null}{mobile ? <TaskforceMobileScreen id={mobile} language={language} onClose={() => releaseMobileTaskforce()} /> : null}</>;
+  }, [rows, selection]);
+  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <DeleteDialog key={deleting} id={deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /> : null}</>;
 }
 
 /**
@@ -487,110 +451,6 @@ function MentionText({ entry, language, speaker }: { readonly entry: TaskforceLe
     text = text.slice(match.at + match.token.length);
   }
   return <span className="taskforce-message-text">{parts}</span>;
-}
-
-// 폰 화면: 대화가 화면 전체를 쓰고, 머리(‹ · 중앙 초상(아바타 묶음 + 방명·인원 칩) · ⓘ/컨텍스트 칩)는 위에 떠 있으며, 개요·멤버 같은 상세는 시트가 연다.
-function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
-  const t = taskforceT(language);
-  const coreT = useT();
-  const splitWidth = useMobileSplitWidth();
-  const isSplit = splitWidth !== null;
-  const [details, setDetails] = useState(false);
-  const [card, setCard] = useState<TaskforceCard>("settings");
-  const [leaving, setLeaving] = useState(false);
-  const leaveTimerRef = useRef<number | null>(null);
-  const screenRef = useRef<HTMLDivElement | null>(null);
-  const headRef = useRef<HTMLElement | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const { state, judging } = useTaskforce(id);
-  const summary = useTaskforces().find((row) => row.id === id);
-  const members = state?.members ?? summary?.members ?? [];
-  const roomName = state?.name ?? summary?.name ?? t("taskforce.title");
-  const memberCount = members.length;
-  const countText = memberCount > 0
-    ? coreT(memberCount === 1 ? "conversation.pill.rosterCount_one" : "conversation.pill.rosterCount_other", { count: memberCount })
-    : null;
-  const portraitAria = countText
-    ? `${roomName} · ${countText}, ${t("taskforce.members")}`
-    : `${roomName}, ${t("taskforce.members")}`;
-  useChromeHeightProperty(headRef, screenRef, "--m-chrome-top");
-  useEffect(() => () => {
-    if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
-  }, []);
-  const requestClose = useCallback(() => {
-    if (leaveTimerRef.current !== null) return;
-    setLeaving(true);
-    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : MOBILE_MOTION_MS.pop;
-    leaveTimerRef.current = window.setTimeout(() => {
-      leaveTimerRef.current = null;
-      onCloseRef.current();
-    }, delay);
-  }, []);
-  // 하드웨어·브라우저 뒤로가 TaskForce 화면보다 ⓘ 상세 시트를 먼저 닫도록 열려 있는 동안만 뒤로 겹침과 history 항목을 올린다.
-  // 시트 자체는 MobileSheet(PopupPortal)가 .console-area-popup-root(z-index 92)로 올려 태스크포스 화면(z-index 89) 위에 그린다.
-  useEffect(() => {
-    if (!details) return;
-    let historyId: number | null = pushOverlayHistory(() => { historyId = null; setDetails(false); });
-    const releaseLayer = pushBackLayer(() => setDetails(false));
-    return () => {
-      releaseLayer();
-      if (historyId !== null) releaseOverlayHistory(historyId);
-    };
-  }, [details]);
-  return <div
-    ref={screenRef}
-    className={`taskforce-mobile-screen${leaving ? " is-leaving" : ""}`}
-    data-fold-split={isSplit ? "" : undefined}
-    style={isSplit ? { "--m-fold-list-width": `${splitWidth}px` } as CSSProperties : undefined}
-  >
-    <header ref={headRef}>
-      {isSplit ? (
-        <button type="button" className="mobile-bar-button" aria-label={coreT("mobile.list.shortcutsAria")} onClick={openMobileDrawer}><MobileIcon name="menu" /></button>
-      ) : (
-        <button type="button" className="mobile-bar-button" aria-label={t("taskforce.closeDialog")} onClick={requestClose}><MobileIcon name="back" /></button>
-      )}
-      <div className="mobile-portrait-slot">
-        <button
-          type="button"
-          className="mobile-portrait-trigger"
-          aria-haspopup="dialog"
-          aria-label={portraitAria}
-          onClick={() => { setCard("members"); setDetails(true); }}
-        >
-          <span className="mobile-portrait-av">
-            <TaskforceStack members={members} judging={judging} size={72} />
-          </span>
-          <span className="mobile-portrait-name">
-            <span className="mobile-portrait-name-text">{roomName}</span>
-            {countText ? <span className="taskforce-portrait-count" aria-hidden="true">· {countText}</span> : null}
-          </span>
-        </button>
-      </div>
-      <div className="taskforce-mobile-head-actions">
-        <button type="button" className="mobile-bar-button" aria-label={t("taskforce.overview")} aria-haspopup="dialog" onClick={() => { setCard("settings"); setDetails(true); }}><MobileIcon name="info" /></button>
-        <MobileContextRail scope={{ kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } }} />
-      </div>
-    </header>
-    <TaskforceBody key={id} id={id} language={language}
-      onOpenReportDetail={(owner, objectiveId) => {
-        setMobileReturnDestination({ kind: "taskforce", id });
-        openOwnedObjectiveOnPhone(owner, objectiveId);
-      }}
-      onOpenBoardAction={(owner, objectiveId) => {
-        setMobileReturnDestination({ kind: "taskforce", id });
-        openCommanderOnPhone(owner, objectiveId);
-      }}
-    />
-    {details ? <MobileSheet title={t("taskforce.overview")} onClose={() => setDetails(false)}>
-      <div className="taskforce-sheet-cards" role="group" aria-label={t("taskforce.overview")}>
-        {TASKFORCE_CARDS.map(({ key, label, icon }) => <button key={key} type="button" className="context-rail-chip is-extra" aria-pressed={card === key} onClick={() => setCard(key)}>
-          <span className="context-rail-extra-icon" aria-hidden="true">{icon}</span><span className="context-rail-extra-val">{t(label)}</span>
-        </button>)}
-      </div>
-      <TaskforceDetails key={`${id}:${card}`} id={id} tab={card} language={language} onOpenCommodore={(member) => openCommodoreMobile("log", member)} />
-    </MobileSheet> : null}
-  </div>;
 }
 
 export interface TaskforceBodyProps {
@@ -802,7 +662,7 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
   return <div className="taskforce-details">
     <div className="taskforce-overview">
       {tab !== "members" ? <section className="objectives-commodore-section objectives-commodore-panel-section"><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.topic")}</h3></div>{editingTopic ? <><textarea autoFocus className="objectives-commodore-input is-tall" aria-label={t("taskforce.topic")} maxLength={MAX_TASKFORCE_TOPIC} value={topic} readOnly={busy} onChange={(event) => setTopic(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); event.stopPropagation(); setTopic(state.topic); closeTopic(); setFailed(false); } }} /><div className="objectives-commodore-description-actions"><button type="button" className="objectives-btn" disabled={busy} onClick={() => { setTopic(state.topic); closeTopic(); setFailed(false); }}>{t("taskforce.cancel")}</button><button type="button" className="objectives-btn" disabled={busy || !topic.trim() || topic === state.topic} onClick={() => void run("update", { topic: topic.trim() })}>{t("taskforce.save")}</button></div></> : <button ref={topicPreview} type="button" className={state.topic ? "objectives-commodore-description-preview" : "commodore-theaters-add"} title={state.topic ? t("taskforce.editTopic") : undefined} onClick={() => { setTopic(state.topic); setFailed(false); setEditingTopic(true); }}>{state.topic || <><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.addTopic")}</span></>}</button>}</section> : null}
-      {tab !== "settings" ? <section className="objectives-commodore-section objectives-commodore-panel-section taskforce-members-section" aria-label={t("taskforce.members")}><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.members")}</h3></div><div className="taskforce-member-list">{state.members.map((member) => <div className="taskforce-member" key={member}><button type="button" className="taskforce-member-open" onClick={() => { if (onOpenCommodore) { onOpenCommodore(member); return; } if (!openCommodoreConversation(member)) return; if (mobileId) releaseMobileTaskforce(); }}><CommodoreAvatar commodoreId={member} state={judging.includes(member) ? "running" : "idle"} size={28} label="" decorative /><strong>{memberName(member, language)}</strong></button><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setRemoving(member)}>{t("taskforce.remove")}</button></div>)}</div><button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || state.members.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={adding} onClick={() => setAdding(!adding)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>{adding ? <MemberPicker anchor={addRef.current} candidates={commodores.filter((row) => !state.members.includes(row.commodoreId)).map((row) => ({ id: row.commodoreId, name: memberName(row.commodoreId, language) }))} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (busy || state.members.length >= MAX_TASKFORCE_MEMBERS) return; void run("addMembers", { commodoreIds: [id] }).finally(() => { window.requestAnimationFrame(() => { if (addRef.current?.isConnected) addRef.current.focus({ preventScroll: true }); }); }); }} onClose={() => setAdding(false)} /> : null}</section> : null}
+      {tab !== "settings" ? <section className="objectives-commodore-section objectives-commodore-panel-section taskforce-members-section" aria-label={t("taskforce.members")}><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.members")}</h3></div><div className="taskforce-member-list">{state.members.map((member) => <div className="taskforce-member" key={member}><button type="button" className="taskforce-member-open" onClick={() => { if (onOpenCommodore) { onOpenCommodore(member); return; } openCommodoreConversation(member); }}><CommodoreAvatar commodoreId={member} state={judging.includes(member) ? "running" : "idle"} size={28} label="" decorative /><strong>{memberName(member, language)}</strong></button><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setRemoving(member)}>{t("taskforce.remove")}</button></div>)}</div><button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || state.members.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={adding} onClick={() => setAdding(!adding)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>{adding ? <MemberPicker anchor={addRef.current} candidates={commodores.filter((row) => !state.members.includes(row.commodoreId)).map((row) => ({ id: row.commodoreId, name: memberName(row.commodoreId, language) }))} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (busy || state.members.length >= MAX_TASKFORCE_MEMBERS) return; void run("addMembers", { commodoreIds: [id] }).finally(() => { window.requestAnimationFrame(() => { if (addRef.current?.isConnected) addRef.current.focus({ preventScroll: true }); }); }); }} onClose={() => setAdding(false)} /> : null}</section> : null}
       {tab !== "members" ? <TaskforceChainLimitRow value={state.chain.limit} language={language} onChange={(chainLimit) => void run("update", { chainLimit })} /> : null}
     </div>
     {(tab === "overview" || tab === "settings") && snapshot.hasMore ? <button type="button" className="taskforce-link" disabled={busy} onClick={() => { setBusy(true); void loadTaskforce(id, true).finally(() => setBusy(false)); }}>{t("taskforce.older")}</button> : null}
@@ -813,8 +673,7 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
 
 function TaskforceSurfaceBody({ id, language }: { readonly id: string; readonly language: "ko" | "en" }) {
   const chatWidth = useCommodoreChatWidth();
-  const desktop = useViewMode().effective !== "mobile";
-  return <TaskforceBody key={id} id={id} language={language} chatWidth={desktop ? chatWidth : undefined} />;
+  return <TaskforceBody key={id} id={id} language={language} chatWidth={chatWidth} />;
 }
 
 function CurrentStack({ size = 32 }: { readonly size?: number }) {

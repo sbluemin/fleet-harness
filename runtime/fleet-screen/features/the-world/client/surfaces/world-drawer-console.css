@@ -1075,7 +1075,7 @@
 .the-world-root .the-world-real-chat-host .group-composer-wrap {
   padding: 0 var(--space-3) var(--space-3);
 }
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .group-chat-dock .group-composer-wrap {
+:root .the-world-root .the-world-real-chat-host .group-chat-dock .group-composer-wrap {
   padding-inline: 0;
 }
 
@@ -1083,7 +1083,7 @@
   padding-inline: var(--space-3);
   color: var(--wdc-ink);
 }
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .group-chat-dock .group-chat-working {
+:root .the-world-root .the-world-real-chat-host .group-chat-dock .group-chat-working {
   padding-inline: 0;
 }
 
@@ -1388,14 +1388,14 @@
 /* ── 7b. V9 · #9: 드로어 말풍선 · 화자명 · 헤더 스테퍼 · 1/18 피커 · 공급자 아이콘 · 원장 액션 3시간대 정렬 ── */
 
 /* V1: 낮 서랍 말풍선 카드 불투명도를 0.87(--world-read-card)로 보강해 3D 건물 비침 해소 (외곽 서랍 글래스 유지) */
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-chat-bubble.is-agent,
+:root:not([data-theme="light"]) .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-chat-bubble.is-agent,
 .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-chat-bubble.is-agent {
   background: var(--world-read-card, oklch(100% 0 none / 87%));
 }
 
 /* T1: 낮 사용자 발화 버블에서 비상태 노란(--warn) 테두리·배경을 제거하고 맑은 중립 화이트 크리스탈 유리로 정렬 */
 .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-chat-bubble.is-human,
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-chat-bubble.is-human.is-pending {
+:root[data-theme="light"] .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-chat-bubble.is-human.is-pending {
   background: oklch(100% 0 none / 94%);
   border-color: var(--wdc-border);
   color: var(--wdc-ink-strong);
@@ -1527,7 +1527,7 @@
 }
 
 .the-world-root[data-sky-phase] .the-world-drawer .the-world-real-chat-host .fc-composer-capsule .fc-composer-circle,
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root[data-sky-phase] .the-world-drawer .the-world-real-chat-host .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]) {
+:root[data-theme="light"] .the-world-root[data-sky-phase] .the-world-drawer .the-world-real-chat-host .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]) {
   border: 1px solid var(--wdc-border);
   background: var(--wdc-glass-chip);
   color: var(--wdc-ink);
@@ -1716,16 +1716,16 @@
 
 /* 셸의 면·테두리는 더 월드 캡슐(the-world.css `.fc-composer-capsule` — --world-read-field·--world-read-border)과 같다. 캡슐에 초점이 들면
    셸 전체 테두리가 함께 호박빛으로 바뀌고, 캡슐에만 서는 바깥 고리는 셸을 가르지 않게 걷는다. 둘 사이 헤어라인은 그대로다. */
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell) {
+:root .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell) {
   border-color: var(--world-read-border, var(--wdc-border));
   background: var(--world-read-field, var(--wdc-field));
   box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--wdc-highlight));
 }
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell):has(+ .fc-composer-capsule:focus-within) {
+:root .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell):has(+ .fc-composer-capsule:focus-within) {
   border-color: color-mix(in oklab, var(--world-ink-amber, var(--wdc-ink-amber)) 64%, var(--world-read-border, var(--wdc-border)));
 }
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell) + .fc-composer-capsule,
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell) + .fc-composer-capsule:focus-within {
+:root .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell) + .fc-composer-capsule,
+:root .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell) + .fc-composer-capsule:focus-within {
   border-top-color: var(--world-read-border-subtle, var(--wdc-border-subtle));
   box-shadow: none;
 }

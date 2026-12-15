@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { ExperimentalBadge, SettingsCard, SettingsRow, SettingsToggle } from "./preferences-context.js";
+import { ExperimentalBadge, SettingsToggle } from "./preferences-context.js";
 import {
   takeDesktopCompanionRowHighlight,
   takeTheWorldRowHighlight,
@@ -11,10 +11,7 @@ import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features
 
 import { ComputerUseRow } from "./computer-use-row.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";
-import { Select } from "./mobile-host.js";
-import "./settings-mobile.css";
-import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
-import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
+import { Select } from "./select.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
@@ -23,9 +20,6 @@ import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../c
 import type { DesktopCompanionControls } from "../../../slots/index.js";
 
 export function ExperimentsSection({ state, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
-  // The phone reads the same experiments through group rows and sheets (S-48): no boxed effort
-  // selector, no help chips, no desktop toggle.
-  if (useViewMode().effective === "mobile") return <MobileExperiments state={state} saving={saving} />;
   return <DesktopExperiments state={state} saving={saving} />;
 }
 
@@ -269,30 +263,3 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
 }
 
 const saveExperiments = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
-
-/**
- * The phone's experiments (S-48′). Built from the SDK settings parts, which the mobile settings host
- * draws in the mobile grammar: the card becomes a group with its badge, the switches description
- * toggle rows. Help that the desktop
- * keeps behind 「?」 is the row's description here.
- */
-function MobileExperiments({ state, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
-  const t = useT();
-  const experiments = state.experiments;
-  return (
-    <>
-    <SettingsCard title={<>{t("settings.experiments.aiCard")}<ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge></>}>
-      <ComputerUseRow mobile enabled={experiments.computerUse} saving={saving} onChange={(computerUse) => saveExperiments({ ...experiments, computerUse })} remotePreview={experiments.computerUseRemotePreview} onRemotePreviewChange={(computerUseRemotePreview) => saveExperiments({ ...experiments, computerUseRemotePreview })} />
-      <SettingsRow label={t("settings.theWorld.title")} hint={t("settings.theWorld.help")} icon={<MobileIcon name="layout" />}>
-        <SettingsToggle
-          checked={experiments.theWorld}
-          busy={saving}
-          disabled={saving}
-          ariaLabel={t("settings.theWorld.title")}
-          onChange={(next) => saveExperiments({ ...experiments, theWorld: next })}
-        />
-      </SettingsRow>
-    </SettingsCard>
-    </>
-  );
-}

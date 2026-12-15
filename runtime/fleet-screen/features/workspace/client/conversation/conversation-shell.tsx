@@ -18,7 +18,7 @@ import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../../
 import { selectNestedBody, setActiveObjective, toggleObjectiveSearch } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry, type ResolvedConversationSurface } from "../../../../core/client/src/integration/feature-registry.js";
 import { useHostCapabilities } from "../../../../core/client/src/integration/use-host-capabilities.js";
-import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../../../../core/client/src/chrome/mobile/objective-body-pool.js";
+import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../../../../core/client/src/chrome/pane/objective-body-pool.js";
 import { SidebarEmblemMenu } from "./conversation-dock.js";
 export { SideBarRosterFailureBar } from "./conversation-dock.js";
 import { MIN_PANEL_WIDTH, RightRail, RailToolIcons, type RailToolContext } from "../../../../core/client/src/chrome/rail/right-rail.js";
@@ -168,7 +168,7 @@ export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
   const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
   const activeServerBoot = useServerBootState(activeServer);
   const activeServerManaged = useManagedServer(activeServer);
-  const stageConnectionStopped = isNonHomeScopedRecoveryMode(slots, activeServer, false)
+  const stageConnectionStopped = isNonHomeScopedRecoveryMode(slots, activeServer)
     && isServerConnectionStoppedForStage(activeServerStatus, activeServerBoot, activeServerManaged.lifecycle);
   const surface = useConversationSurface();
   const { conversationSurfaces, stageViews } = useFeatureRegistry();
@@ -551,7 +551,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const stageSubject = subject;
   const server = useManagedServer(activeServer);
   const stageConnectionStopped = activeServer !== null
-    && isNonHomeScopedRecoveryMode(slots, activeServer, false)
+    && isNonHomeScopedRecoveryMode(slots, activeServer)
     && isServerConnectionStoppedForStage(activeServerStatus, activeServerBoot, server.lifecycle);
   useEffect(() => { publishConversationSubject(stageConnectionStopped || surfaceDescriptor ? null : stageSubject); }, [stageConnectionStopped, stageSubject, surfaceDescriptor]);
   // 플러그인 대화가 아직 서지 않은 Objective 을 대신하면(시작 전 목표) 가운데 목표 대화를 세운다 — 우측 패널은 같은 사령관을 유지한다.
@@ -902,7 +902,7 @@ export function ConversationWorldLayer({ insets }: { readonly insets: ArenaInset
   const activeServerBoot = useServerBootState(activeServer);
   const server = useManagedServer(activeServer);
   const stageConnectionStopped = activeServer !== null
-    && isNonHomeScopedRecoveryMode(slots, activeServer, false)
+    && isNonHomeScopedRecoveryMode(slots, activeServer)
     && isServerConnectionStoppedForStage(activeServerStatus, activeServerBoot, server.lifecycle);
   if (stageConnectionStopped) return null;
   const worldSidebarInset = insets.left > 0 ? insets.left : 0;

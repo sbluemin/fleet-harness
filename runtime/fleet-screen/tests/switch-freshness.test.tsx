@@ -260,7 +260,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
     const bundle = createFakeScreenSlots({
       connections: [serverA.conn, serverB.conn],
       home: serverA.conn,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -425,7 +424,6 @@ describe("multi-server switch freshness single core path (real App)", () => {
     const bundle = createFakeScreenSlots({
       connections: [serverA.conn, serverB.conn, serverC.conn],
       home: serverA.conn,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });

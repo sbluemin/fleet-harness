@@ -2,41 +2,22 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const view = vi.hoisted(() => ({ effective: "desktop" as "desktop" | "mobile" }));
 const closeSettingsModal = vi.hoisted(() => vi.fn());
-const openSettingsSurface = vi.hoisted(() => vi.fn());
 
-vi.mock("../../../core/client/src/integration/view-mode-store.js", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../../../core/client/src/integration/view-mode-store.js")>(),
-  getViewModeSnapshot: () => view,
-}));
-vi.mock("../../settings/client/settings-door.js", () => ({ closeSettingsModal, openSettingsSurface }));
+vi.mock("../../settings/client/settings-door.js", () => ({ closeSettingsModal }));
 
-const { getMobileSheetStack, pushMobileSheet } = await import("../../../core/client/src/chrome/mobile/mobile-store.js");
 const { getActiveStageViewId, closeStageView } = await import("../../workspace/client/conversation/stage-view-store.js");
-const { getRequestedModelsSection, installModelsPageNav, MODELS_SETTINGS_SECTION_ID, MODELS_STAGE_ID, OPEN_MODELS_PAGE_EVENT, openModelsPage } = await import("./models-page-nav.js");
+const { getRequestedModelsSection, installModelsPageNav, MODELS_STAGE_ID, OPEN_MODELS_PAGE_EVENT, openModelsPage } = await import("./models-page-nav.js");
 
 describe("openModelsPage", () => {
-  beforeEach(() => { view.effective = "desktop"; closeSettingsModal.mockReset(); openSettingsSurface.mockReset(); });
+  beforeEach(() => { closeSettingsModal.mockReset(); });
   afterEach(() => { closeStageView(); });
 
-  it("closes the settings modal and opens the models stage on desktop", () => {
+  it("closes the settings modal and opens the models stage", () => {
     openModelsPage("providers");
     expect(closeSettingsModal).toHaveBeenCalledOnce();
     expect(getActiveStageViewId()).toBe(MODELS_STAGE_ID);
     expect(getRequestedModelsSection().section).toBe("providers");
-    expect(openSettingsSurface).not.toHaveBeenCalled();
-  });
-
-  it("goes to Settings › Models on a phone, above any open sheet", () => {
-    view.effective = "mobile";
-    pushMobileSheet({ kind: "console" });
-    expect(getMobileSheetStack()).toHaveLength(1);
-    openModelsPage();
-    expect(getMobileSheetStack()).toHaveLength(0);
-    expect(openSettingsSurface).toHaveBeenCalledWith(MODELS_SETTINGS_SECTION_ID);
-    expect(getRequestedModelsSection().section).toBe("pool");
-    expect(getActiveStageViewId()).toBeNull();
   });
 
   it("answers the window event with its section, ignoring unknown sections", () => {

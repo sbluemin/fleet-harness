@@ -231,7 +231,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
                 try { await loadTranscript(commodoreId, { older: hasMore }); } finally { setLoadingOlder(false); }
               }}>{transcriptError ? t("commandBoard.chat.retry") : ct("commodore.log.older")}</button>}
           {!rows.length && <p className="command-board-chat-empty">{decisionsOnly ? t("commandBoard.chat.noDecisions")
-            : !transcriptLoaded ? ct("commodore.mobile.loading") : t("commandBoard.chat.empty")}</p>}
+            : !transcriptLoaded ? ct("commodore.transcript.loading") : t("commandBoard.chat.empty")}</p>}
           {activated && rows.map((item) => {
             if (item.kind === "date") return <div key={item.id} className="command-board-chat-date">
               {new Date(item.at).toDateString() === today ? t("archive.day.today") : date.format(item.at)}

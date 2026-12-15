@@ -28,7 +28,7 @@ export function QuotaSignInHost(): React.ReactElement | null {
   const labelId = useId();
   const screenDoc = popupLayer?.screenDocument ?? (typeof document !== "undefined" ? document : null);
   const locale: ConsoleLocale = screenDoc?.documentElement.lang === "ko" ? "ko" : "en";
-  const t = getT(locale, false);
+  const t = getT(locale);
 
   useEffect(() => {
     const win = screenDoc?.defaultView ?? (typeof window !== "undefined" ? window : null);

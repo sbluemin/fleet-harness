@@ -1,7 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { act } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,7 +31,7 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/app/app.js")>();
   const { useEffect } = await import("react");
   const { useConsoleState } = await import("../core/client/src/hooks/use-store.js");
-  const { useScreenViewMode, useOptionalServerRegistry } = await import("../core/client/src/runtime/screen-context.js");
+  const { useOptionalServerRegistry } = await import("../core/client/src/runtime/screen-context.js");
   return {
     ...actual,
     App: (props: { readonly managed?: unknown; readonly connectionId?: string | null; readonly stopOverlayOpen?: boolean }) => {
@@ -49,8 +46,6 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
       }
       const location = useLocation();
       const consoleState = useConsoleState();
-      const viewMode = useScreenViewMode();
-      const isMobile = viewMode.effective === "mobile";
       const linkDown = consoleState.connection !== "live" && consoleState.connectionLostAt !== null;
       return (
         <div
@@ -58,17 +53,7 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
           data-connection-id={props.connectionId ?? ""}
           data-pathname={location.pathname}
         >
-          {!isMobile && linkDown ? <div className="console-link-banner" role="status">reconnecting</div> : null}
-          {isMobile ? (
-            <div className="mobile-frame">
-              <div className="mobile-frame-head">
-                <span
-                  className="mobile-home-console-dot"
-                  data-state={consoleState.connection === "live" ? "live" : consoleState.connection === "offline" ? "failed" : "reconnecting"}
-                />
-              </div>
-            </div>
-          ) : null}
+          {linkDown ? <div className="console-link-banner" role="status">reconnecting</div> : null}
           <ul data-testid="objective-titles">
             {consoleState.objectiveRecords.map((rec) => <li key={rec.id}>{rec.title}</li>)}
           </ul>
@@ -123,9 +108,6 @@ import type { MountScreen, ServerManagement } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { ALL_SCREEN_ROUTE_PATHS } from "../core/client/src/app/app.js";
 import { BOOT_STATUS_REVEAL_DELAY_MS } from "../core/client/src/app/mount-screen.js";
-import { closeTopBackLayer } from "../core/client/src/chrome/mobile/mobile-back.js";
-import { openMobileSettings } from "../core/client/src/chrome/mobile/mobile-settings-page.js";
-import { getMobileDestination, getMobileSheetStack, setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-store.js";
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
@@ -237,14 +219,12 @@ describe("mountScreen thin vertical slice", () => {
       add: addMock,
       forget: async () => undefined,
       rename: async () => undefined,
-      scanAccessLink: null,
       onExternalAdd: null,
     };
     const bundle = createFakeScreenSlots({
       connections: [],
       home: null,
       manage,
-      layout: "compact",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "ko" },
     });
@@ -256,13 +236,12 @@ describe("mountScreen thin vertical slice", () => {
     expect(bundle.shell.getSignalReadyCalls()).toBeGreaterThanOrEqual(1);
     expect(root.querySelector('[data-screen-state="empty"]')).not.toBeNull();
     expect(root.textContent).toContain("연결된 Fleet Console이 없습니다");
-    expect(document.documentElement.dataset.viewMode).toBe("mobile");
 
     unmountActive();
   });
 
   it("opens the Models page when Desktop Companion asks the main window for it, and keeps commodore focus requests on conversations", async () => {
-    const bundle = createFakeScreenSlots({ layout: "wide" });
+    const bundle = createFakeScreenSlots();
     let focus: Parameters<NonNullable<NonNullable<typeof bundle.slots.shell.companion>["onFocusCommodore"]>>[0] | null = null;
     const companion: NonNullable<typeof bundle.slots.shell.companion> = {
       enabled: { get: () => true, subscribe: () => () => {} },
@@ -293,7 +272,6 @@ describe("mountScreen thin vertical slice", () => {
     // 0) When required tokens are unset/empty, setAppearance is NOT called (never sends empty strings)
     const emptyBundle = createFakeScreenSlots({
       connections: [],
-      layout: "compact",
       routeBase: "/console",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -303,55 +281,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(emptyBundle.shell.appearances).toEqual([]);
     unmountActive();
 
-    // 1) compact (mobile) converts --m-scrim rgb(0 0 0 / 69.7%) to #rrggbbaa (#000000b2)
-    docStyle.setProperty("--m-bg", "#151515");
-    docStyle.setProperty("--m-bg-deep", "#111111");
-    docStyle.setProperty("--m-surface", "#1f1f1f");
-    docStyle.setProperty("--m-scrim", "rgb(0 0 0 / 69.7%)");
-    docStyle.setProperty("--m-text", "whitesmoke");
-
-    const mobileBundle = createFakeScreenSlots({
-      connections: [],
-      layout: "compact",
-      routeBase: "/console",
-      storageInitial: { "fleet-console.locale": "en" },
-    });
-    window.history.replaceState(null, "", "/console/");
-    mount(mobileBundle.slots);
-    await flushUi();
-
-    const mobileAppearance = mobileBundle.shell.appearances.at(-1);
-    expect(mobileAppearance).toEqual({
-      scheme: "dark",
-      background: "#151515",
-      foreground: "#f5f5f5",
-      surfaces: {
-        bg: "#151515",
-        bgDeep: "#111111",
-        surface: "#1f1f1f",
-        scrim: "#000000b2",
-      },
-    });
-    unmountActive();
-
-    // 1b) If scrim is missing/empty while bg & foreground are valid, omit optional surfaces rather than passing invalid hex
-    docStyle.removeProperty("--m-scrim");
-    const partialBundle = createFakeScreenSlots({
-      connections: [],
-      layout: "compact",
-      routeBase: "/console",
-      storageInitial: { "fleet-console.locale": "en" },
-    });
-    mount(partialBundle.slots);
-    await flushUi();
-    expect(partialBundle.shell.appearances.at(-1)).toEqual({
-      scheme: "dark",
-      background: "#151515",
-      foreground: "#f5f5f5",
-    });
-    unmountActive();
-
-    // 2) wide (desktop) converts oklch() tokens (from theme.css) to #rrggbb / #rrggbbaa,
+    // 1) Converts oklch() tokens (from theme.css) to #rrggbb / #rrggbbaa,
     // mapping --canvas-abyss -> background/surfaces.bg and --ink-abyss -> surfaces.bgDeep.
     docStyle.setProperty("--ink-abyss", "oklch(15% 0 0)");
     docStyle.setProperty("--canvas-abyss", "oklch(18.2% 0 0)");
@@ -359,18 +289,17 @@ describe("mountScreen thin vertical slice", () => {
     docStyle.setProperty("--dialog-scrim", "oklch(6% 0 0 / 26%)");
     docStyle.setProperty("--text-primary", "oklch(97% 0 0)");
 
-    const wideBundle = createFakeScreenSlots({
+    const fullBundle = createFakeScreenSlots({
       connections: [],
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
     window.history.replaceState(null, "", "/");
-    mount(wideBundle.slots);
+    mount(fullBundle.slots);
     await flushUi();
 
-    const wideAppearance = wideBundle.shell.appearances.at(-1);
-    expect(wideAppearance).toEqual({
+    const fullAppearance = fullBundle.shell.appearances.at(-1);
+    expect(fullAppearance).toEqual({
       scheme: "dark",
       background: "#121212",
       foreground: "#f5f5f5",
@@ -380,6 +309,22 @@ describe("mountScreen thin vertical slice", () => {
         surface: "#1a1a1a",
         scrim: "#01010142",
       },
+    });
+    unmountActive();
+
+    // 2) If scrim is missing/empty while bg & foreground are valid, omit optional surfaces rather than passing invalid hex
+    docStyle.removeProperty("--dialog-scrim");
+    const partialBundle = createFakeScreenSlots({
+      connections: [],
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    mount(partialBundle.slots);
+    await flushUi();
+    expect(partialBundle.shell.appearances.at(-1)).toEqual({
+      scheme: "dark",
+      background: "#121212",
+      foreground: "#f5f5f5",
     });
     unmountActive();
   });
@@ -413,7 +358,6 @@ describe("mountScreen thin vertical slice", () => {
     });
     const bundle = createFakeScreenSlots({
       connections: [conn],
-      layout: "wide",
       routeBase: "",
       withWindow: false,
       storageInitial: {
@@ -468,7 +412,6 @@ describe("mountScreen thin vertical slice", () => {
     });
     const fastBundle = createFakeScreenSlots({
       connections: [fastConn],
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -492,7 +435,6 @@ describe("mountScreen thin vertical slice", () => {
     });
     const slowBundle = createFakeScreenSlots({
       connections: [slowConn],
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -522,7 +464,6 @@ describe("mountScreen thin vertical slice", () => {
     window.history.replaceState(null, "", "/");
     const rootBundle = createFakeScreenSlots({
       connections: [makeOpenConn()],
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -537,11 +478,10 @@ describe("mountScreen thin vertical slice", () => {
     expect(window.location.search).toBe("?section=general");
     unmountActive();
 
-    // 2) routeBase === "/console" (Web & Mobile)
+    // 2) routeBase === "/console" (Web)
     window.history.replaceState(null, "", "/console/objectives");
     const consoleBundle = createFakeScreenSlots({
       connections: [makeOpenConn()],
-      layout: "wide",
       routeBase: "/console",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -600,7 +540,6 @@ describe("mountScreen thin vertical slice", () => {
       add: addMock,
       forget: async () => undefined,
       rename: async () => undefined,
-      scanAccessLink: null,
       onExternalAdd: null,
     };
     const popupRoot = document.createElement("div");
@@ -609,7 +548,6 @@ describe("mountScreen thin vertical slice", () => {
       connections: [conn],
       home: null,
       manage,
-      layout: "wide",
       routeBase: "/console",
       withWindow: true,
       withManaged: true,
@@ -693,6 +631,7 @@ describe("mountScreen thin vertical slice", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     const mountedApp = root.querySelector('[data-testid="real-app-mount"]');
     expect(mountedApp).not.toBeNull();
+    expect(root.querySelector(".screen-server-bar")).toBeNull();
     expect(mountedApp?.getAttribute("data-connection-id")).toBe("srv-1");
     expect(mountedApp?.getAttribute("data-pathname")).toBe("/objectives");
     expect(appMock.renders.at(-1)).toEqual({ connectionId: "srv-1", hasManaged: true });
@@ -742,7 +681,6 @@ describe("mountScreen thin vertical slice", () => {
     const bundle = createFakeScreenSlots({
       connections: [connA, connB],
       home: connA,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -811,14 +749,12 @@ describe("mountScreen thin vertical slice", () => {
       },
       forget: async () => undefined,
       rename: async () => undefined,
-      scanAccessLink: null,
       onExternalAdd: null,
     };
     const bundle = createFakeScreenSlots({
       connections: [conn],
       home: null,
       manage,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -877,66 +813,57 @@ describe("mountScreen thin vertical slice", () => {
     unmountActive();
   });
 
-  it("keeps connection banner and status dot free of flicker on 200ms wake cycles in both wide and mobile layouts, and surfaces >2s outages", async () => {
+  it("keeps connection banner free of flicker on 200ms wake cycles and surfaces >2s outages", async () => {
     vi.useFakeTimers();
 
-    for (const layout of ["wide", "compact"] as const) {
-      const conn = createFakeServerConnection({
-        id: `srv-wake-${layout}`,
-        kind: "home",
-        label: `Wake ${layout}`,
-        status: "open",
-        onRequest: (path) => {
-          if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
-          return new Response(JSON.stringify({}), { status: 404 });
-        },
-      });
-      const bundle = createFakeScreenSlots({
-        connections: [conn],
-        layout,
-        routeBase: "",
-        storageInitial: { "fleet-console.locale": "en" },
-      });
+    const conn = createFakeServerConnection({
+      id: "srv-wake",
+      kind: "home",
+      label: "Wake",
+      status: "open",
+      onRequest: (path) => {
+        if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 404 });
+      },
+    });
+    const bundle = createFakeScreenSlots({
+      connections: [conn],
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
 
-      mount(bundle.slots);
-      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      const stream = [...conn.openStreams][0];
-      expect(stream).not.toBeUndefined();
-      expect(getState().connection).toBe("live");
+    mount(bundle.slots);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const stream = [...conn.openStreams][0];
+    expect(stream).not.toBeUndefined();
+    expect(getState().connection).toBe("live");
 
-      const flickers: string[] = [];
-      const observer = new MutationObserver(() => {
-        if (root.querySelector(".console-link-banner")) flickers.push("wide-banner");
-        const dot = root.querySelector(".mobile-home-console-dot");
-        if (dot && dot.getAttribute("data-state") !== "live") flickers.push(`dot:${dot.getAttribute("data-state")}`);
-      });
-      observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state"] });
+    const flickers: string[] = [];
+    const observer = new MutationObserver(() => {
+      if (root.querySelector(".console-link-banner")) flickers.push("banner");
+    });
+    observer.observe(root, { childList: true, subtree: true, attributes: true });
 
-      // Simulate wake: stream drops to connecting and reopens 200ms later
-      act(() => { stream!.state.set("connecting"); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
-      act(() => { stream!.state.set("open"); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    // Simulate wake: stream drops to connecting and reopens 200ms later
+    act(() => { stream!.state.set("connecting"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    act(() => { stream!.state.set("open"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
 
-      expect(flickers, `${layout}: 200ms wake must not flicker`).toEqual([]);
-      expect(getState().connection).toBe("live");
-      expect(getState().connectionLostAt).toBeNull();
-      observer.disconnect();
+    expect(flickers, "200ms wake must not flicker").toEqual([]);
+    expect(getState().connection).toBe("live");
+    expect(getState().connectionLostAt).toBeNull();
+    observer.disconnect();
 
-      // Prolonged drop (> 2s) DOES surface banner (wide) / non-live status dot (mobile) + connectionLostAt
-      act(() => { stream!.state.set("connecting"); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
-      expect(getState().connection).toBe("connecting");
-      expect(getState().connectionLostAt).not.toBeNull();
-      if (layout === "wide") {
-        expect(root.querySelector(".console-link-banner")).not.toBeNull();
-      } else {
-        expect(root.querySelector(".mobile-home-console-dot")?.getAttribute("data-state")).toBe("reconnecting");
-      }
+    // Prolonged drop (> 2s) DOES surface banner + connectionLostAt
+    act(() => { stream!.state.set("connecting"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    expect(getState().connection).toBe("connecting");
+    expect(getState().connectionLostAt).not.toBeNull();
+    expect(root.querySelector(".console-link-banner")).not.toBeNull();
 
-      unmountActive();
-      setState({ connection: "connecting", connectionLostAt: null, objectiveRecords: [] });
-    }
+    unmountActive();
+    setState({ connection: "connecting", connectionLostAt: null, objectiveRecords: [] });
   });
 
   it("boots real App through mountScreen, resolves bootstrapped after delayed global settings, fetches release notes once, and opens What's New from Help menu", async () => {
@@ -1022,7 +949,6 @@ describe("mountScreen thin vertical slice", () => {
     const bundle = createFakeScreenSlots({
       connections: [conn],
       home: conn,
-      layout: "wide",
       routeBase: "/console",
       popupRoot,
       storageInitial: { "fleet-console.locale": "ko" },
@@ -1134,7 +1060,6 @@ describe("mountScreen thin vertical slice", () => {
     const desktopBundle = createFakeScreenSlots({
       connections: [conn],
       home: conn,
-      layout: "wide",
       routeBase: "",
       withPages: true,
       popupRoot,
@@ -1167,161 +1092,6 @@ describe("mountScreen thin vertical slice", () => {
     if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
     else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
     popupRoot.remove();
-  });
-
-  it("hides the server bar for 1 server even with manage, applies safe-area insets without double-padding mobile-frame-head for 2+ servers, and keeps web (inset 0) unchanged", async () => {
-    const stylesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../core/client/src/styles");
-    const styleEl = document.createElement("style");
-    styleEl.textContent = [
-      readFileSync(path.join(stylesDir, "theme.css"), "utf8"),
-      readFileSync(path.join(stylesDir, "layout.css"), "utf8"),
-      readFileSync(path.join(stylesDir, "mobile.css"), "utf8"),
-    ].join("\n");
-    document.head.appendChild(styleEl);
-
-    // Resolve CSS var() / env(..., fallback) / calc(a + b + ...) from actual getComputedStyle on the element chain.
-    const resolveCustomProp = (el: Element, prop: string): string => {
-      for (let node: Element | null = el; node !== null; node = node.parentElement) {
-        const val = window.getComputedStyle(node).getPropertyValue(prop).trim();
-        if (val !== "") return val;
-      }
-      return "";
-    };
-    const splitTopLevelComma = (input: string): [string, string | null] => {
-      let depth = 0;
-      for (let i = 0; i < input.length; i += 1) {
-        const ch = input[i];
-        if (ch === "(") depth += 1;
-        else if (ch === ")") depth -= 1;
-        else if (ch === "," && depth === 0) return [input.slice(0, i).trim(), input.slice(i + 1).trim()];
-      }
-      return [input.trim(), null];
-    };
-    const expandCssExpr = (el: Element, raw: string, depth = 0): string => {
-      if (depth > 16) return raw;
-      let expr = raw.trim();
-      for (let guard = 0; guard < 32; guard += 1) {
-        const match = /\b(var|env)\(/.exec(expr);
-        const fn = match?.[1];
-        if (!match || !fn) break;
-        const start = match.index;
-        let paren = 0;
-        let end = -1;
-        for (let i = start + fn.length; i < expr.length; i += 1) {
-          if (expr[i] === "(") paren += 1;
-          else if (expr[i] === ")") {
-            paren -= 1;
-            if (paren === 0) { end = i; break; }
-          }
-        }
-        if (end === -1) break;
-        const inner = expr.slice(start + fn.length + 1, end);
-        const [name, fallback] = splitTopLevelComma(inner);
-        let replacement = "";
-        if (fn === "var") {
-          const resolved = resolveCustomProp(el, name);
-          replacement = resolved !== "" ? expandCssExpr(el, resolved, depth + 1) : (fallback !== null ? expandCssExpr(el, fallback, depth + 1) : "0px");
-        } else {
-          // env(safe-area-inset-*, fallback): jsdom has no hardware notch, so env() evaluates to its fallback (0px).
-          replacement = fallback !== null ? expandCssExpr(el, fallback, depth + 1) : "0px";
-        }
-        expr = expr.slice(0, start) + replacement + expr.slice(end + 1);
-      }
-      return expr;
-    };
-    const computePx = (el: Element, prop: "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight"): number => {
-      const raw = window.getComputedStyle(el)[prop];
-      const expanded = expandCssExpr(el, raw).replace(/^calc\((.*)\)$/u, "$1");
-      const terms = expanded.split("+").map((part) => part.trim()).filter(Boolean);
-      let total = 0;
-      for (const term of terms) {
-        const m = /^(-?\d+(?:\.\d+)?)(?:px)?$/u.exec(term);
-        if (!m) throw new Error(`Unable to compute px for ${prop}: raw="${raw}", expanded="${expanded}"`);
-        total += Number(m[1]);
-      }
-      return total;
-    };
-
-    const makeConn = (id: string, label: string) => createFakeServerConnection({
-      id,
-      kind: id === "srv-1" ? "home" : "remote",
-      label,
-      status: "open",
-      onRequest: (reqPath) => {
-        if (reqPath.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
-        return new Response(JSON.stringify({}), { status: 404 });
-      },
-    });
-
-    const manage: ServerManagement = {
-      add: async () => ({ ok: true, id: "srv-new" }),
-      forget: async () => undefined,
-      rename: async () => undefined,
-      scanAccessLink: null,
-      onExternalAdd: null,
-    };
-
-    try {
-      // (가) 1 server + manage present (mobile & desktop) -> NO temporary .screen-server-bar rendered
-      for (const layout of ["compact", "wide"] as const) {
-        const oneBundle = createFakeScreenSlots({
-          connections: [makeConn("srv-1", "Only Server")],
-          layout,
-          manage,
-          withSystemBars: layout === "compact",
-          routeBase: "",
-          storageInitial: { "fleet-console.locale": "en" },
-        });
-        if (layout === "compact") oneBundle.shell.insets.set({ top: 62, right: 0, bottom: 34, left: 0 });
-        mount(oneBundle.slots);
-        await flushUi();
-        expect(root.querySelector(".screen-server-bar")).toBeNull();
-        if (layout === "compact") {
-          const head = root.querySelector(".mobile-frame-head");
-          expect(head).not.toBeNull();
-          expect(computePx(head!, "paddingTop")).toBe(62);
-        }
-        unmountActive();
-      }
-
-      // (나) M2: 2 servers + mobile layout + inset top 62 -> NO temporary .screen-server-bar, mobile-frame-head owns single top inset (62px portrait / 24px landscape)
-      const mobileMulti = createFakeScreenSlots({
-        connections: [makeConn("srv-1", "Alpha"), makeConn("srv-2", "Beta")],
-        layout: "compact",
-        manage,
-        withSystemBars: true,
-        routeBase: "",
-        storageInitial: { "fleet-console.locale": "en" },
-      });
-      mobileMulti.shell.insets.set({ top: 62, right: 0, bottom: 34, left: 0 });
-      mount(mobileMulti.slots);
-      await flushUi();
-
-      const mobileHead = root.querySelector(".mobile-frame-head");
-      expect(root.querySelector(".screen-server-bar")).toBeNull();
-      expect(mobileHead).not.toBeNull();
-      expect(computePx(mobileHead!, "paddingTop")).toBe(62);
-
-      // Landscape safe-area top inset updates cleanly
-      act(() => { mobileMulti.shell.insets.set({ top: 24, right: 44, bottom: 21, left: 44 }); });
-      await flushUi();
-      expect(computePx(mobileHead!, "paddingTop")).toBe(24);
-      unmountActive();
-
-      // (다) M2: Web (wide, 2 servers) also renders zero temporary top .screen-server-bar (formal sidebar sections own switching)
-      const webMulti = createFakeScreenSlots({
-        connections: [makeConn("srv-1", "Alpha"), makeConn("srv-2", "Beta")],
-        layout: "wide",
-        routeBase: "",
-        storageInitial: { "fleet-console.locale": "en" },
-      });
-      mount(webMulti.slots);
-      await flushUi();
-      expect(root.querySelector(".screen-server-bar")).toBeNull();
-      unmountActive();
-    } finally {
-      styleEl.remove();
-    }
   });
 
   it("keeps App mounted (0 remounts) across A <-> B switch, closed/connecting/open, and unauthorized/open, and unmounts App on incompatible while preserving retained human drafts (M1-다)", async () => {
@@ -1360,7 +1130,6 @@ describe("mountScreen thin vertical slice", () => {
     const bundle = createFakeScreenSlots({
       connections: [connA, connB],
       home: connA,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -1468,194 +1237,10 @@ describe("mountScreen thin vertical slice", () => {
     unmountActive();
   });
 
-  it("opens full-screen mobile /settings with bottom search, steps back through detail to the original destination, and isolates server switches", async () => {
-    appMock.useRealApp = true;
-    window.history.replaceState(null, "", "/objectives");
-    const popupRoot = document.createElement("div");
-    document.body.appendChild(popupRoot);
-
-    const makeMobileServer = (id: string, label: string, kind: "home" | "remote") => createFakeServerConnection({
-      id,
-      kind,
-      label,
-      status: "open",
-      onRequest: async (reqPath) => {
-        if (reqPath === "/api/v1/settings/global") {
-          return new Response(JSON.stringify({
-            consolePortMode: "dynamic",
-            consoleStaticPort: null,
-            seenFeatureTours: ["commissioning"],
-            theme: "dark",
-            language: "ko",
-          }), { status: 200 });
-        }
-        if (reqPath === "/api/v1/commodore/list") {
-          return new Response(JSON.stringify({
-            commodores: [{ commodoreId: `${id}-comm`, label, theaters: [], run: { phase: "idle" } }],
-            order: [`${id}-comm`],
-          }), { status: 200 });
-        }
-        if (reqPath.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
-        if (reqPath.startsWith("/api/v1/status")) {
-          return new Response(JSON.stringify({
-            name: label,
-            workspaces: 1,
-            version: "1.324.0",
-            channel: "local",
-            updateAvailable: false,
-            port: 3000,
-            portMode: "dynamic",
-            requestedPort: null,
-            effectivePort: 3000,
-            portHonored: true,
-          }), { status: 200 });
-        }
-        if (reqPath.startsWith("/api/v1/updates/progress")) return new Response(JSON.stringify({ state: "idle" }), { status: 200 });
-        if (reqPath.startsWith("/api/v1/updates/release-notes")) return new Response(JSON.stringify({ notes: [], sourceRef: "main", fetchedAt: 0, stale: false }), { status: 200 });
-        if (reqPath.startsWith("/api/v1/models/roster")) return new Response(JSON.stringify({ roster: [] }), { status: 200 });
-        if (reqPath === "/api/v1/agent/state") return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
-        if (reqPath === "/api/v1/agent/sessions") return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
-        return new Response(JSON.stringify({}), { status: 404 });
-      },
-    });
-
-    const connA = makeMobileServer("srv-mobile-a", "Alpha Console", "home");
-    const connB = makeMobileServer("srv-mobile-b", "Beta Console", "remote");
-    const bundle = createFakeScreenSlots({
-      connections: [connA, connB],
-      home: connA,
-      layout: "compact",
-      routeBase: "",
-      popupRoot,
-      storageInitial: { "fleet-console.locale": "ko" },
-    });
-
-    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
-    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-      dispatchEvent: () => false,
-    }));
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-    vi.stubGlobal("EventSource", class {
-      readyState = 1;
-      onopen: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      addEventListener() {}
-      removeEventListener() {}
-      close() {}
-    });
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
-
-    try {
-      mount(bundle.slots);
-      await flushUi();
-      await flushUi();
-
-      expect(getActiveServer()?.id).toBe("srv-mobile-a");
-      expect(window.location.pathname).toBe("/objectives");
-      expect(getMobileSheetStack()).toHaveLength(0);
-
-      // Start from More (`plugins`) on Server A and enter full-screen /settings.
-      act(() => { setMobileDestination({ kind: "plugins" }); });
-      await flushUi();
-      expect(window.location.search).toBe("?dest=plugins");
-
-      const openSettingsDetail = async () => {
-        if (window.location.pathname !== "/settings") {
-          act(() => { openMobileSettings(); });
-          await flushUi();
-        }
-        expect(window.location.pathname).toBe("/settings");
-        expect(window.location.search).toBe("");
-        expect(getMobileSheetStack()).toHaveLength(0);
-        expect(root.querySelector(".mobile-sheet.is-profile")).toBeNull();
-        expect(root.querySelector('.mobile-settings-search-dock input[type="search"]')).not.toBeNull();
-        const helpRow = root.querySelector<HTMLButtonElement>("#mobile-settings-help");
-        expect(helpRow).not.toBeNull();
-        act(() => { helpRow!.click(); });
-        await flushUi();
-        expect(window.location.pathname).toBe("/settings");
-        expect(window.location.search).toBe("?section=help");
-      };
-
-      // Same server A: /settings detail -> back via back bridge and top-bar ‹ returns to /settings list, then back returns to More (`plugins`).
-      await openSettingsDetail();
-      act(() => { expect(closeTopBackLayer()).toBe(true); });
-      await flushUi();
-      expect(window.location.pathname).toBe("/settings");
-      expect(window.location.search).toBe("");
-      expect(getMobileDestination()).toEqual({ kind: "plugins" });
-
-      await openSettingsDetail();
-      const detailBackBtn = root.querySelector<HTMLButtonElement>(".mobile-frame-head button.mobile-bar-button");
-      expect(detailBackBtn).not.toBeNull();
-      act(() => { detailBackBtn!.click(); });
-      await flushUi();
-      expect(window.location.pathname).toBe("/settings");
-      expect(window.location.search).toBe("");
-
-      const listBackBtn = root.querySelector<HTMLButtonElement>(".mobile-frame-head button.mobile-bar-button");
-      expect(listBackBtn).not.toBeNull();
-      act(() => { listBackBtn!.click(); });
-      await flushUi();
-      expect(window.location.pathname).toBe("/objectives");
-      expect(window.location.search).toBe("?dest=plugins");
-      expect(getMobileDestination()).toEqual({ kind: "plugins" });
-
-      // Hardware back from /settings list also returns to the original More destination.
-      act(() => { openMobileSettings(); });
-      await flushUi();
-      expect(window.location.pathname).toBe("/settings");
-      act(() => { expect(closeTopBackLayer()).toBe(true); });
-      await flushUi();
-      expect(window.location.pathname).toBe("/objectives");
-      expect(window.location.search).toBe("?dest=plugins");
-      expect(getMobileDestination()).toEqual({ kind: "plugins" });
-
-      // Server switch A -> B while on /settings detail: Server B lands cleanly on its own home with 0 sheets and no leaked return search.
-      await openSettingsDetail();
-      act(() => { appMock.registry!.select("srv-mobile-b"); });
-      await flushUi();
-      await flushUi();
-      expect(getActiveServer()?.id).toBe("srv-mobile-b");
-      expect(window.location.pathname).toBe("/objectives");
-      expect(window.location.search).toBe("");
-      expect(getMobileDestination()).toEqual({ kind: "home" });
-      expect(getMobileSheetStack()).toHaveLength(0);
-      expect(root.querySelector(".mobile-sheet")).toBeNull();
-
-      // On Server B, full-screen /settings -> detail -> back -> list -> back returns cleanly to Server B home.
-      await openSettingsDetail();
-      act(() => { expect(closeTopBackLayer()).toBe(true); });
-      await flushUi();
-      expect(window.location.pathname).toBe("/settings");
-      expect(window.location.search).toBe("");
-      act(() => { expect(closeTopBackLayer()).toBe(true); });
-      await flushUi();
-      expect(getActiveServer()?.id).toBe("srv-mobile-b");
-      expect(window.location.pathname).toBe("/objectives");
-      expect(window.location.search).toBe("");
-      expect(getMobileDestination()).toEqual({ kind: "home" });
-      expect(getMobileSheetStack()).toHaveLength(0);
-    } finally {
-      unmountActive();
-      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
-      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
-      popupRoot.remove();
-    }
-  });
-
   it("disconnects the modal-open MutationObserver on unmount so detached hosts do not keep observing document.body", async () => {
     const bundle = createFakeScreenSlots({
       connections: [],
       home: null,
-      layout: "wide",
       routeBase: "",
     });
     mount(bundle.slots);

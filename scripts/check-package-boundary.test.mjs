@@ -43,9 +43,6 @@ const BASE_MANIFESTS = {
   "runtime/fleet-desktop/package.json": JSON.stringify({
     name: "@dotobokuri/fleet-desktop",
   }),
-  "runtime/fleet-mobile/package.json": JSON.stringify({
-    name: "@dotobokuri/fleet-mobile",
-  }),
   "runtime/fleet-console/package.json": JSON.stringify({
     name: "@dotobokuri/fleet-console",
     exports: { "./cli": "./dist/cli.mjs" },
@@ -102,7 +99,7 @@ test("R1: fleet-protocol fails on npm, non-Node-only Node built-in, outside work
   );
 });
 
-test("R2: fleet-core fails when importing fleet-screen via workspace specifier or relative path, and allows protocol and openui", () => {
+test("R2: fleet-core fails when importing fleet-screen or fleet-mobile via workspace specifier or relative path, and allows protocol and openui", () => {
   withFixture(
     {
       "runtime/fleet-core/index.ts": [
@@ -110,9 +107,11 @@ test("R2: fleet-core fails when importing fleet-screen via workspace specifier o
         'import { b } from "@fleet-console/openui/actions";',
         'import { c } from "@fleet-console/screen/entry";',
         'import { d } from "../fleet-screen/local.js";',
-        "export { a, b, c, d };",
+        'import { m } from "../fleet-mobile/local.js";',
+        "export { a, b, c, d, m };",
       ].join("\n"),
       "runtime/fleet-screen/local.ts": "export const d = 1;",
+      "runtime/fleet-mobile/local.ts": "export const m = 1;",
     },
     (root) => {
       const result = checkPackageBoundary({ rootDir: root, allowlist: [] });
@@ -120,6 +119,7 @@ test("R2: fleet-core fails when importing fleet-screen via workspace specifier o
       assert.deepEqual(
         result.unexpected.map(({ rule, from, to }) => ({ rule, from, to })),
         [
+          { rule: "R2", from: "runtime/fleet-core/index.ts", to: "runtime/fleet-mobile/local.ts" },
           { rule: "R2", from: "runtime/fleet-core/index.ts", to: "runtime/fleet-screen/entry.ts" },
           { rule: "R2", from: "runtime/fleet-core/index.ts", to: "runtime/fleet-screen/local.ts" },
         ],
@@ -128,7 +128,7 @@ test("R2: fleet-core fails when importing fleet-screen via workspace specifier o
   );
 });
 
-test("R3: fleet-screen fails when importing nested fleet-core package or fleet-console, and allows openui and pure protocol", () => {
+test("R3: fleet-screen fails when importing nested fleet-core package, fleet-console, or fleet-mobile, and allows openui and pure protocol", () => {
   withFixture(
     {
       "runtime/fleet-screen/entry.ts": [
@@ -136,8 +136,10 @@ test("R3: fleet-screen fails when importing nested fleet-core package or fleet-c
         'import { b } from "@fleet-console/openui/actions";',
         'import { c } from "@fleet-console/process";',
         'import { d } from "@dotobokuri/fleet-console/cli";',
-        "export { a, b, c, d };",
+        'import { m } from "../fleet-mobile/local.js";',
+        "export { a, b, c, d, m };",
       ].join("\n"),
+      "runtime/fleet-mobile/local.ts": "export const m = 1;",
     },
     (root) => {
       const result = checkPackageBoundary({ rootDir: root, allowlist: [] });
@@ -147,13 +149,14 @@ test("R3: fleet-screen fails when importing nested fleet-core package or fleet-c
         [
           { rule: "R3", from: "runtime/fleet-screen/entry.ts", to: "runtime/fleet-console/dist/cli.mjs" },
           { rule: "R3", from: "runtime/fleet-screen/entry.ts", to: "runtime/fleet-core/foundation/process/dist/index.js" },
+          { rule: "R3", from: "runtime/fleet-screen/entry.ts", to: "runtime/fleet-mobile/local.ts" },
         ],
       );
     },
   );
 });
 
-test("R4: entry points (fleet-web, desktop renderer, mobile web) allow screen/protocol/self and fail on core", () => {
+test("R4: entry points (fleet-web, desktop renderer) allow screen/protocol/self and fail on core", () => {
   withFixture(
     {
       "runtime/fleet-web/src/main.ts": [
@@ -167,11 +170,6 @@ test("R4: entry points (fleet-web, desktop renderer, mobile web) allow screen/pr
         'import { c } from "@fleet-console/process";',
         "export { a, c };",
       ].join("\n"),
-      "runtime/fleet-mobile/web/main.ts": [
-        'import { a } from "@fleet-console/screen/entry";',
-        'import { c } from "@fleet-console/core";',
-        "export { a, c };",
-      ].join("\n"),
     },
     (root) => {
       const result = checkPackageBoundary({ rootDir: root, allowlist: [] });
@@ -180,8 +178,44 @@ test("R4: entry points (fleet-web, desktop renderer, mobile web) allow screen/pr
         result.unexpected.map(({ rule, from, to }) => ({ rule, from, to })),
         [
           { rule: "R4", from: "runtime/fleet-desktop/screen/app.ts", to: "runtime/fleet-core/foundation/process/dist/index.js" },
-          { rule: "R4", from: "runtime/fleet-mobile/web/main.ts", to: "runtime/fleet-core/index.ts" },
           { rule: "R4", from: "runtime/fleet-web/src/main.ts", to: "runtime/fleet-core/index.ts" },
+        ],
+      );
+    },
+  );
+});
+
+test("fleet-mobile (including web/ and src/web/, without package.json) forbids screen, core, openui, Node-only protocol, and undeclared exports", () => {
+  withFixture(
+    {
+      "runtime/fleet-screen/local.ts": "export const local = 1;",
+      "runtime/fleet-mobile/web/main.ts": [
+        'import { ok } from "@fleet-console/protocol/api/contract";',
+        'import { screenEntry } from "@fleet-console/screen/entry";',
+        'import { local } from "../../fleet-screen/local.js";',
+        'import { core } from "@fleet-console/core";',
+        'import { openui } from "@fleet-console/openui/actions";',
+        'import { nodeProto } from "@fleet-console/protocol/desktop";',
+        'import { undeclared } from "@fleet-console/protocol/api/undeclared";',
+        "export { ok, screenEntry, local, core, openui, nodeProto, undeclared };",
+      ].join("\n"),
+      "runtime/fleet-mobile/src/web/entry.ts": 'import { a } from "@fleet-console/screen/entry"; export { a };',
+      "runtime/fleet-mobile/helper.ts": 'import { a } from "@fleet-console/screen/entry"; export { a };',
+    },
+    (root) => {
+      const result = checkPackageBoundary({ rootDir: root, allowlist: [] });
+      assert.equal(result.ok, false);
+      assert.deepEqual(
+        result.unexpected.map(({ rule, from, to }) => ({ rule, from, to })),
+        [
+          { rule: "exports", from: "runtime/fleet-mobile/web/main.ts", to: "runtime/fleet-protocol/api/undeclared" },
+          { rule: "R1", from: "runtime/fleet-mobile/web/main.ts", to: "runtime/fleet-protocol/desktop/index.ts" },
+          { rule: "R4", from: "runtime/fleet-mobile/helper.ts", to: "runtime/fleet-screen/entry.ts" },
+          { rule: "R4", from: "runtime/fleet-mobile/src/web/entry.ts", to: "runtime/fleet-screen/entry.ts" },
+          { rule: "R4", from: "runtime/fleet-mobile/web/main.ts", to: "runtime/fleet-core/index.ts" },
+          { rule: "R4", from: "runtime/fleet-mobile/web/main.ts", to: "runtime/fleet-screen/entry.ts" },
+          { rule: "R4", from: "runtime/fleet-mobile/web/main.ts", to: "runtime/fleet-screen/local.ts" },
+          { rule: "R6", from: "runtime/fleet-mobile/web/main.ts", to: "runtime/fleet-openui/actions.ts" },
         ],
       );
     },

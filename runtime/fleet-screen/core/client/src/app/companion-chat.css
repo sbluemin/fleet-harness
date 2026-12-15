@@ -464,7 +464,7 @@
 .companion-chat-body .objectives-commodore-foot {
   padding: 0 var(--space-3) var(--space-3);
 }
-:root:not([data-view-mode="mobile"]) .companion-chat-body .group-chat-dock .objectives-commodore-foot {
+.companion-chat-body .group-chat-dock .objectives-commodore-foot {
   padding-inline: 0;
 }
 

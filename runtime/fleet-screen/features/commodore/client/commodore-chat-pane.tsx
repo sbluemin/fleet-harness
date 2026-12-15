@@ -5,7 +5,6 @@ import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commod
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
-import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 
 import { useObjectiveTheater } from "./board.js";
 import { useCommodoreMongleActivity } from "./commodore-avatar.js";
@@ -24,7 +23,6 @@ import { projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.j
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
 import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreChatWidthButton } from "./commodore-chat-width.js";
-import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
 import { CommodoreClearButton, CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { readCommodoreList } from "./commodore-list.js";
 import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
@@ -158,13 +156,11 @@ export function CommodoreChatPane({
   const [localLedgerOpen, setLocalLedgerOpen] = useState(false);
   const [peerLedger, setPeerLedger] = useState<ConversationSpeaker | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     setLocalFailure(null);
     setLocalLedgerOpen(false);
     setPeerLedger(null);
-    setSettingsOpen(false);
   }, [commodoreId]);
 
   const setFailure = useCallback((next: string | null) => {
@@ -189,8 +185,7 @@ export function CommodoreChatPane({
     if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
   }, [autoLoad, commodoreId]);
 
-  const desktop = useViewMode().effective !== "mobile";
-  const splitActive = separateObjectives && desktop && !readOnly;
+  const splitActive = separateObjectives && !readOnly;
 
   const run = view?.run;
   const turning = run?.phase === "turn";
@@ -346,17 +341,16 @@ export function CommodoreChatPane({
     fillCommodoreComposerDraft(commodoreId, text);
   }, [commodoreId]);
 
-  // 데스크톱 대화 — 설정 묶음과 쿼터 링은 컨텍스트 레일이 싣고(입력창 위 줄은 일하는 동안의 진행 줄만 남는다), 결정은 입력창이 캡슐과 한 몸으로 세운다.
-  // 폰은 지금 배치(입력창 위 줄의 설정 칩, 독 흐름의 결정 줄)를 그대로 쓴다.
+  // 설정 묶음과 쿼터 링은 컨텍스트 레일이 싣고(입력창 위 줄은 일하는 동안의 진행 줄만 남는다), 결정은 입력창이 캡슐과 한 몸으로 세운다.
   const decision = useCommodoreDecisionDock({
     theaterId: commodoreId,
     language,
-    compactOpen: desktop,
-    requestedAsk: desktop && !readOnly ? boardAsk : null,
+    compactOpen: true,
+    requestedAsk: !readOnly ? boardAsk : null,
     onEnded: fail,
   });
   const dock = readOnly ? null : decision;
-  const decisionShell = desktop && Conversation !== undefined && Conversation !== null;
+  const decisionShell = Conversation !== undefined && Conversation !== null;
   // 레일의 설정 묶음이 저장에 실패하면 이 대화의 실패 줄이 말한다.
   useEffect(() => subscribeCommodoreSettingsOutcome((id, error) => {
     if (id !== commodoreId) return;
@@ -382,7 +376,7 @@ export function CommodoreChatPane({
             cliGate
             cliModel={view?.state.model}
             cliFailure={commodoreCliFailure(entries)}
-            trailingActions={composerActions && desktop && !readOnly ? (
+            trailingActions={composerActions && !readOnly ? (
               <>
                 <CommodoreClearButton t={t} theaterId={commodoreId} variant="composer" onFail={fail} onClear={clearFailure} />
                 <CommodoreChatWidthButton t={t} variant="composer" />
@@ -392,10 +386,6 @@ export function CommodoreChatPane({
         )}
     </footer>
   );
-
-  const settingsChips = composerSettings && !desktop && !readOnly && view
-    ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={clearFailure} onOpenChange={setSettingsOpen} />
-    : null;
 
   const mapMorph = useMorphPresence<ReactNode>({
     resetKey: commodoreId,
@@ -420,7 +410,7 @@ export function CommodoreChatPane({
   };
 
   const conversationNode = (
-    <div className="objectives-commodore-conversation" data-settings-open={composerSettings && settingsOpen ? "true" : undefined} data-chat-width={chatWidth}>
+    <div className="objectives-commodore-conversation" data-chat-width={chatWidth}>
       {(run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
         <div className="objectives-commodore-retry">
           <span>{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
@@ -512,7 +502,6 @@ export function CommodoreChatPane({
                     inlineWorking={inlineWorking}
                     workingCapsule="commodore"
                     composerTopEntries={composerTopEntries}
-                    composerLead={settingsChips}
                     {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
                   />
                 ) : renderComposer()}

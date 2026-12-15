@@ -6,8 +6,6 @@
 :root {
   --group-chat-radius-stop: 2px;
   --group-chat-radius-mark: 7px; /* 22px 발화자 표식 */
-  --group-chat-radius-mobile-ledger: 18px;
-  --group-chat-radius-mobile-card: 22px;
 }
 
 .group-chat {
@@ -29,16 +27,16 @@
   scrollbar-gutter: stable both-edges;
   /* 열은 채팅 칸(1열)을 채운다(Fit) — 좌우 여백(--group-chat-gutter, 기본 clamp(16px, 4cqi, 48px))만 칸 폭을 따라 넓어진다. */
   /* 위쪽은 대화 중심 화면의 투명 맨 위 줄(--conversation-overlay-top) 몫까지 비운다 — 첫 말이 pill 에 가리지 않고, 스크롤하면 그 밑으로 흘러 올라간다. */
-  /* 아래로는 독(진행 줄·요약 줄·입력 캡슐) 뒤까지 흐른다 — 대화가 잰 독 높이(--m-dock-h)만큼 상자를 아래로 늘리고 같은 몫을 안쪽 여백으로
+  /* 아래로는 독(진행 줄·요약 줄·입력 캡슐) 뒤까지 흐른다 — 대화가 잰 독 높이(--group-chat-dock-h)만큼 상자를 아래로 늘리고 같은 몫을 안쪽 여백으로
      되돌려, 맨 아래에서 마지막 말은 지금처럼 독 위에 서고 위로 읽는 동안에는 본문이 캡슐 바로 뒤까지 이어진다. */
-  margin-bottom: calc(-1 * var(--m-dock-h, 0px));
-  padding: calc(var(--space-4) + var(--conversation-overlay-top, 0px)) var(--group-chat-gutter, clamp(var(--space-4), 4cqi, 48px)) calc(var(--space-2) + var(--m-dock-h, 0px));
-  scroll-padding-bottom: var(--m-dock-h, 0px);
+  margin-bottom: calc(-1 * var(--group-chat-dock-h, 0px));
+  padding: calc(var(--space-4) + var(--conversation-overlay-top, 0px)) var(--group-chat-gutter, clamp(var(--space-4), 4cqi, 48px)) calc(var(--space-2) + var(--group-chat-dock-h, 0px));
+  scroll-padding-bottom: var(--group-chat-dock-h, 0px);
 }
 
 /* 데스크톱에서 카드 레일(2열)이 함께 서면 스크롤 영역의 오른쪽 가장자리만 레일 바깥쪽(오른쪽 끝)으로 확장한다.
    채팅 스크롤바는 카드 레일 오른쪽에 서고, 안쪽 말풍선 열은 1열 폭과 입력 독의 중심축에 그대로 맞춘다. */
-:root:not([data-view-mode="mobile"]) .conversation-main:has(> .context-rail-overlay) .group-chat > .group-chat-log {
+.conversation-main:has(> .context-rail-overlay) .group-chat > .group-chat-log {
   scrollbar-gutter: stable;
   margin-inline-end: calc(-1 * var(--conversation-rail-bleed, 0px));
   padding-inline-end: calc(var(--group-chat-gutter, clamp(var(--space-4), 4cqi, 48px)) + var(--conversation-rail-inner, 0px));
@@ -134,7 +132,7 @@
 .group-chat-name.is-tone-crimson { color: var(--id-crimson); }
 /*
  * 소속 칩 — 사령관·TF 대화가 준 사이드바 섹션 이름이 이름 앞(왼쪽)에 선다. 칩 자체 외양(.group-chat-section-tag)은
- * 호스트 components.css 가 사령관 1:1 헤더·모바일 초상 알약과 함께 공유한다.
+ * 호스트 components.css 가 사령관 1:1 헤더와 함께 공유한다.
  */
 .group-chat-name.has-section { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .group-chat-name-text { min-width: 0; }
@@ -179,7 +177,7 @@
   border-radius: var(--bubble-radius);
 }
 /* 대화 다크의 봇 말풍선은 바탕에서 한 단만 떠오른다(레퍼런스 #1b1b1b ≈ --surface-panel). 라이트는 위의 얹힌 면 그대로다. */
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .group-chat-bubble.is-agent { --group-chat-bubble-face: var(--surface-panel); }
+:root:not([data-theme="light"]) .group-chat-bubble.is-agent { --group-chat-bubble-face: var(--surface-panel); }
 /* 라이트만 반경 18·줄높이 22, 에이전트 0.5px 링. 사람 면(고유 색)은 그대로다. */
 :root[data-theme="light"] .group-chat-bubble { border-radius: var(--bubble-radius-light); line-height: 22px; }
 :root[data-theme="light"] .group-chat-bubble.is-agent {
@@ -238,8 +236,7 @@
 .group-chat-bubble.is-agent .group-chat-goal-item.is-tone-moss { --group-chat-goal-tone: var(--id-moss); --group-chat-goal-face: var(--mongle-moss); }
 .group-chat-bubble.is-agent .group-chat-goal-item.is-tone-rose { --group-chat-goal-tone: var(--id-rose); --group-chat-goal-face: var(--mongle-rose); }
 .group-chat-bubble.is-agent .group-chat-goal-item.is-tone-amber { --group-chat-goal-tone: var(--id-amber); --group-chat-goal-face: var(--mongle-amber); }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .group-chat-bubble.is-agent .group-chat-goal-item,
-:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-bubble.is-agent .group-chat-goal-item {
+:root[data-theme="light"] .group-chat-bubble.is-agent .group-chat-goal-item {
   --group-chat-goal-ink: color-mix(in oklch, var(--group-chat-goal-tone) 82%, var(--text-primary));
   --group-chat-goal-highlight: color-mix(in oklch, var(--group-chat-goal-tone) 13%, transparent);
 }
@@ -381,7 +378,7 @@
 /* 아직 집어가지 않은 말 — 같은 말풍선이되 흐리게. 처리가 시작되면 이 흐림만 걷힌다. */
 .group-chat-bubble.is-human.is-pending { opacity: 0.62; }
 /* 라이트의 흐림은 밝은 글자를 옅어진 면에 묻는다(1.8:1) — 면을 옅게 비우고 본문 잉크와 점선 테두리로 「아직」을 말한다. */
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .group-chat-bubble.is-human.is-pending {
+:root[data-theme="light"] .group-chat-bubble.is-human.is-pending {
   opacity: 1;
   border: 1px dashed var(--hairline-strong);
   background: color-mix(in oklab, var(--conversation-bubble-fill, var(--ink-veil)) 14%, transparent);
@@ -789,44 +786,43 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .group-chat-link:focus-visible { border-radius: var(--radius-xs); box-shadow: var(--focus-face); }
 .group-chat-link.is-danger { color: var(--coral-ink); }
 
-/* 진행 줄과 입력창의 감싸개 — 기록 위에 떠 있는 독이다(기록은 그 뒤까지 흐른다, 위 .group-chat-log). 폰 배치의 바탕·페이드는 아래 「폰 배치」
-   구역이 다시 세운다. */
+/* 진행 줄과 입력창의 감싸개 — 기록 위에 떠 있는 독이다(기록은 그 뒤까지 흐른다, 위 .group-chat-log). */
 .group-chat-dock { position: relative; z-index: 5; display: flex; flex: none; flex-direction: column; }
 /* 데스크톱 독은 면도 경계선도 바탕도 없다 — 캡슐 뒤에도 그라데이션 띠를 깔지 않아, 위로 읽는 동안 본문이 캡슐 둘레까지 그대로 보인다
    (캡슐은 제 면을 가진다). 독의 빈 자리(캡슐 둘레·숨은 줄 자리)는 눌림·휠을 뒤의 기록으로 흘려보내고, 독 안의 실제 부품(진행 줄·요약·결정 줄·
    캡슐·덱·메뉴)만 받는다. 독 자체가 말풍선 열과 같은 폭·좌우 여백(--group-chat-gutter)과 중심축을 한 번에 진다. */
-:root:not([data-view-mode="mobile"]) .group-chat-dock {
+.group-chat-dock {
   inline-size: min(var(--group-chat-column-max, 100%), calc(100% - 2 * var(--group-chat-gutter, clamp(var(--space-4), 4cqi, 48px))));
   max-inline-size: 100%;
   margin-inline: auto;
   pointer-events: none;
 }
-:root:not([data-view-mode="mobile"]) .group-chat-dock :is(.group-composer-wrap, .group-chat-working, .conversation-composer-top, .commander-flow-browser-notice) {
+.group-chat-dock :is(.group-composer-wrap, .group-chat-working, .conversation-composer-top, .commander-flow-browser-notice) {
   padding-inline: 0;
 }
-:root:not([data-view-mode="mobile"]) .group-chat-dock .group-composer-plus-menu {
+.group-chat-dock .group-composer-plus-menu {
   left: 0;
 }
-:root:not([data-view-mode="mobile"]) .group-chat-dock .group-composer-panel {
+.group-chat-dock .group-composer-panel {
   right: 0;
 }
-:root:not([data-view-mode="mobile"]) .group-chat-dock .fc-composer-deck.group-composer-deck {
+.group-chat-dock .fc-composer-deck.group-composer-deck {
   --group-deck-inset: 0px;
 }
-:root:not([data-view-mode="mobile"]) .group-chat-dock > * { pointer-events: none; }
-:root:not([data-view-mode="mobile"]) .group-chat-dock > :not(.group-chat-dock-composer) > * { pointer-events: auto; }
+.group-chat-dock > * { pointer-events: none; }
+.group-chat-dock > :not(.group-chat-dock-composer) > * { pointer-events: auto; }
 /* 플러그인 입력 자리(`composer` prop)의 슬롯 — 상자가 없어 배치는 그대로다. 그 안의 루트가 감싸개(사령관 footer 등)면 빈 여백은 통과시키고
    자식만 받는다. 루트가 곧 컨트롤(단추·입력·링크·역할을 단 요소)이거나 자식 없는 잎이면 루트 자체가 받는다 — 단추 하나만 넘긴 돌아가기 자리도 눌린다. */
 .group-chat-dock-composer { display: contents; }
-:root:not([data-view-mode="mobile"]) .group-chat-dock-composer > * > *,
-:root:not([data-view-mode="mobile"]) .group-chat-dock-composer > :is(button, a, input, textarea, select, label, summary, details, [role], [tabindex], [contenteditable], :not(:has(*))) { pointer-events: auto; }
-/* 캡슐은 독 안에서 진행·요약 줄보다 한 층 위다 — 위로 읽는 동안 그 줄이 캡슐 뒤로 내려가 숨는다(데스크톱·폰 배치 모두). */
+.group-chat-dock-composer > * > *,
+.group-chat-dock-composer > :is(button, a, input, textarea, select, label, summary, details, [role], [tabindex], [contenteditable], :not(:has(*))) { pointer-events: auto; }
+/* 캡슐은 독 안에서 진행·요약 줄보다 한 층 위다 — 위로 읽는 동안 그 줄이 캡슐 뒤로 내려가 숨는다. */
 .group-chat-dock .fc-composer-capsule { position: relative; z-index: 1; }
 /* 캡슐 바로 위 한 줄(진행 줄·제안 칩·쿼터 요약). 맨 아래를 따라가는 동안은 제자리에 서고, 따라가기를 풀고 위로 읽는 동안(.group-chat[data-reading],
    대화가 따라가기 판정과 함께 단다)에는 캡슐 뒤로 내려가 비켜난다 — 본문이 캡슐까지 막힘없이 이어진다. 맨 아래로 돌아오면 다시 선다.
-   키보드로 그 줄의 단추에 들어오면(:focus-within) 숨은 채 초점을 받지 않게 다시 선다. 데스크톱·폰 배치가 같은 움직임을 쓴다.
-   데스크톱의 이 줄에는 바탕을 깔지 않는다 — 일하는 이가 없어도 높이를 지키는 줄이라, 바탕이 있으면 캡슐 위에 빈 어두운 띠로 남는다
-   (콘솔 대화, 더 월드 글래스 드로어 모두). 폰 배치는 독 전체의 페이드와 진행 줄 바탕이 그 몫이다(아래 「폰 배치」 구역). */
+   키보드로 그 줄의 단추에 들어오면(:focus-within) 숨은 채 초점을 받지 않게 다시 선다.
+   이 줄에는 바탕을 깔지 않는다 — 일하는 이가 없어도 높이를 지키는 줄이라, 바탕이 있으면 캡슐 위에 빈 어두운 띠로 남는다
+   (콘솔 대화, 더 월드 글래스 드로어 모두). */
 .group-chat-dock .group-composer-top,
 .group-chat-dock > .conversation-composer-top,
 .group-chat-dock > .group-chat-working {
@@ -844,22 +840,6 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .group-chat[data-reading] .group-chat-dock > .conversation-composer-top:not(:focus-within) *,
 .group-chat[data-reading] .group-chat-dock > .group-chat-working:not(:focus-within),
 .group-chat[data-reading] .group-chat-dock > .group-chat-working:not(:focus-within) * { pointer-events: none; }
-/* 폰 배치에서 입력창을 잡고 있으면(화면 키보드가 떠 쓰는 중) 위로 읽는 중이어도 줄이 선다 — 보내기 전에 진행·쿼터를 본다.
-   폰 독은 빈 자리의 포인터를 막지 않으므로 줄과 그 단추의 눌림도 기본값으로 되돌린다.
-   독 자신의 :focus-within으로 판정한다 — :has(… :focus-within) 뒤에 `*`를 두면 Blink가 대화 어디서든 요소가 들고 날 때마다
-   대화 전체(약 1.9만 요소)를 다시 계산했다(데스크톱에서도 그렇다). */
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:focus-within .group-composer-top,
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:focus-within > .conversation-composer-top,
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:focus-within > .group-chat-working {
-  transform: none;
-  opacity: 1;
-}
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:focus-within .group-composer-top,
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:focus-within .group-composer-top *,
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:focus-within > .conversation-composer-top,
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:focus-within > .conversation-composer-top *,
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:focus-within > .group-chat-working,
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:focus-within > .group-chat-working * { pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
   .group-chat-dock .group-composer-top,
   .group-chat-dock > .conversation-composer-top,
@@ -1069,22 +1049,18 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .group-chat-working.is-capsule .group-chat-working-hit { min-width: 0; border-radius: var(--radius-pill); }
 /* 라이트 표면에서는 캡슐 바깥 2px 고리를 두르지 않는다(다크 표면 호버 링과 키보드 :focus-visible 은 유지). */
 :where(
-  :root[data-theme="light"]:not([data-view-mode="mobile"]),
-  :root[data-view-mode="mobile"][data-mobile-scheme="light"],
-  :root[data-view-mode="mobile"]:not([data-mobile-scheme="dark"])[data-theme="light"],
+  :root[data-theme="light"],
   .the-world-root[data-sky-phase="day"]
 ) .group-chat-working.is-capsule .group-chat-working-hit.is-mark:hover:not(:focus-visible) { box-shadow: none; }
 :where(.the-world-root[data-sky-phase]:not([data-sky-phase="day"])) .group-chat-working.is-capsule .group-chat-working-hit.is-mark:hover:not(:focus-visible) { box-shadow: 0 0 0 2px var(--control-wash-hover); }
-/* 사령관의 원장 단추와 입력창이 맞닿지 않게 한다. 폰과 태스크포스는 입력부 쪽에 이미 간격이 있다. */
-:root:not([data-view-mode="mobile"]) .group-chat-working.is-capsule > .group-chat-working-hit { margin-bottom: 6px; }
+/* 사령관의 원장 단추와 입력창이 맞닿지 않게 한다. */
+.group-chat-working.is-capsule > .group-chat-working-hit { margin-bottom: 6px; }
 .group-chat-working-canvas { display: block; width: 81px; height: 36px; max-width: 100%; object-fit: contain; }
-:root[data-view-mode="mobile"] .group-chat-working.is-inline.is-capsule { flex-basis: 90px; }
-:root[data-view-mode="mobile"] .group-chat-working-canvas { width: 90px; height: 40px; }
 /* 요약은 진행 줄 오른쪽 끝에 붙는다. 진행 줄은 왼쪽에서 시작한다. */
 .conversation-composer-top.is-unified > .conversation-composer-top-content { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow-x: auto; }
 /* 마지막 수단인 요약 스크롤도 같은 36px 안에서만 움직인다. OS 스크롤바가 줄 높이를 늘리지 않는다. */
 /* 사령관 대화만 — 설정 칩(start)이 선 줄은 세 칸이다: 왼쪽 끝 설정, 가운데 진행 줄, 오른쪽 끝 요약(쿼터 링). 양옆 칸이 같은 1fr이라 진행 줄이
-   줄 한가운데에 서고, 설정이 반을 넘게 펼쳐지면(마우스 올림) 그만큼 비켜난다. TaskForce·폰 대화는 start를 주지 않아 이 규칙을 타지 않고
+   줄 한가운데에 서고, 설정이 반을 넘게 펼쳐지면(마우스 올림) 그만큼 비켜난다. TaskForce 대화는 start를 주지 않아 이 규칙을 타지 않고
    진행 줄이 지금처럼 왼쪽에 선다. 좁은 대화(더 월드 서랍·컴패니언)는 양끝이 제 폭만큼 서고 가운데 진행 줄이 이름부터 줄인다. */
 .conversation-composer-top.has-start { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; column-gap: var(--space-3); }
 .conversation-composer-top-start { justify-self: start; display: flex; align-items: center; min-width: 0; }
@@ -1219,8 +1195,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 }
 /* 라이트의 파스텔 몸색은 흰 바탕과 대비가 1.6–2.0이다 — 채움 칩의 테두리는 짙은 정체성 잉크 쪽으로 세우고(바탕 대비 3:1 이상),
    옅은 면이 깔리는 hover 의 글자는 한 단계 짙게 섞어 4.5:1 을 지킨다. */
-:root[data-theme="light"] .group-composer-wrap,
-:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-composer-wrap {
+:root[data-theme="light"] .group-composer-wrap {
   --board-edge: color-mix(in oklab, var(--conversation-accent) 80%, var(--conversation-accent-body));
   --board-ink-hover: color-mix(in oklab, var(--conversation-accent) 72%, var(--text-primary));
 }
@@ -1531,7 +1506,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
    넘치는 말풍선만 가려진 가장자리를 바탕으로 흐리고 「전체 보기」를 단다. 흐림은 틀에 고정되어 본문을 굴려도 제자리다.
    흐림은 말풍선 면과 같은 토큰이다(대화 다크의 봇 말풍선은 한 단 낮은 면이라 그 면을 함께 받는다). */
 .group-chat-bubble.is-capped { position: relative; padding: 0; overflow: hidden; --group-chat-bubble-face: var(--surface-panel-raised); }
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .group-chat-bubble.is-capped { --group-chat-bubble-face: var(--surface-panel); }
+:root:not([data-theme="light"]) .group-chat-bubble.is-capped { --group-chat-bubble-face: var(--surface-panel); }
 .group-chat-bubble.is-capped > .group-chat-bubble-body { max-height: 320px; padding: 10px 14px; overflow: hidden; }
 /* 마우스 환경에서만 본문 칸을 그 자리에서 굴린다 — 터치 화면에서는 화면을 덮는 말풍선이 스와이프를 가두므로 지금처럼 「전체 보기」로 편다.
    overscroll-behavior 는 막지 않는다 — 위·아래 끝에 닿은 휠은 바깥 대화로 이어진다. 스크롤바는 전역의 얇은 스크롤바 그대로이고,
@@ -1607,127 +1582,6 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 /* 원장 머리 아래의 조작 상태와 중지 버튼. */
 .group-ledger-operators { flex: none; display: flex; align-items: center; gap: var(--space-2); max-width: 720px; width: 100%; margin: var(--space-2) auto 0; padding: 0 var(--space-3); box-sizing: border-box; font-family: var(--font-ui); font-size: var(--t-sm); color: var(--text-secondary); }
 
-/* ── 폰 배치의 말풍선(「모바일 대화 시안」 1번, 레퍼런스 첨부 2) ─────────────────────────────────────
-   폰 배치에서만 선다 — 데스크톱은 위 규칙 그대로다. 지휘관 그룹 대화·플러그인 대화(사령관)가 이 한 벌을 함께 입는다.
-   말풍선은 바탕보다 한 단 어두운 면(--m-chip)이고 테두리가 없다 — 흰 면이 종이 위에 뜨던 모양은 경계가 녹았다(대비비보다 밝기 방향이 시인성을 정한다).
-   본문은 고딕 16/24(라틴 읽기 세리프는 말풍선 없이 읽던 문법의 몫), 코드는 모노 그대로. 에이전트 말풍선은 열에서 표식 칸(28 + 8)과 오른쪽 여유 20을
-   뺀 폭까지 넓어진다. 사람 말은 오른쪽 반전 면(--m-inverse). 이름은 보조 글자, 표식은 묶음 마지막 말 옆이다. 색은 모바일 토큰만 쓴다. */
-/* 기록은 위로 상단 막대 뒤, 아래로 독 뒤까지 흐른다(셸의 --m-chrome-top, 이 대화가 잰 --m-dock-h). 독 몫만큼 상자를 아래로 늘리고 같은 몫을
-   안쪽 여백으로 되돌려, 스크롤 범위와 독 위에 보이는 줄은 그대로이고 끝의 첫·마지막 말이 막대·독에 가리지 않는다. */
-:root[data-view-mode="mobile"] .group-chat-log { contain: layout style; margin-bottom: calc(-1 * var(--m-dock-h, 0px)); padding: calc(12px + var(--m-chrome-top, 0px)) 16px calc(14px + var(--m-dock-h, 0px)); scroll-padding-block: var(--m-chrome-top, 0px) var(--m-dock-h, 0px); scrollbar-width: none; scrollbar-gutter: auto; }
-:root[data-view-mode="mobile"] .group-chat-column,
-:root[data-view-mode="mobile"] .group-chat-virtual-row { gap: 12px; }
-:root[data-view-mode="mobile"] .group-chat-time { margin: 12px 0 4px; font-family: var(--m-sans); font-size: var(--m-fs-caption); font-weight: var(--weight-medium); color: var(--m-text-muted); }
-/* 진행 줄과 입력창은 대화 위에 떠 있는 독이다 — 면 대신 아래(바탕색)에서 위(투명)로 옅어지는 페이드가 경계를 대신한다. 진행 줄이 말하는 동안에는
-   알약 면으로 받쳐 지나가는 말풍선 위에서도 도구·작업 상태가 또렷이 읽힌다. */
-:root[data-view-mode="mobile"] .group-chat-dock { position: relative; z-index: 1; display: flex; flex: none; flex-direction: column; padding-bottom: var(--m-safe-bottom, 0px); background: transparent; }
-:root[data-view-mode="mobile"] .group-chat-dock::before { content: ""; position: absolute; inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0; z-index: -1; pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
-:root[data-view-mode="mobile"] .group-chat-dock:has(> .group-chat-working.is-empty)::before,
-:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before { top: calc(36px - var(--m-bottom-fade-tail, 28px)); }
-:root[data-view-mode="mobile"] .group-composer-wrap { padding: 4px 16px 10px; }
-/* 원장 틀 — 폰 배치에서 머리 카드(「…의 원장 · 읽기 전용」 · 「대화로 돌아가기」)는 상단 막대 바로 아래에 떠 있는 카드다. 원장 본문(그 Objective 의
-   채팅 면은 틀 전체를 채운다)은 막대와 카드 뒤로 흐르고, 본문 안의 막대 몫(--m-chrome-top)을 「막대 + 간격 + 카드 높이」로 바꿔 첫 줄이 카드에
-   가리지 않는다(카드 높이 --group-ledger-head 는 틀이 잰다). 카드는 자기 면으로 읽히고 본문 위에 서서 눌린다. */
-:root[data-view-mode="mobile"] .group-ledger { position: relative; --group-ledger-inset: calc(var(--m-chrome-top, 0px) + var(--space-3) + var(--group-ledger-head, 0px)); }
-:root[data-view-mode="mobile"] .group-ledger-head { position: absolute; top: calc(var(--m-chrome-top, 0px) + var(--space-3)); right: 16px; left: 16px; z-index: 2; width: auto; margin: 0 auto; border-color: var(--m-hairline-strong); border-radius: var(--group-chat-radius-mobile-ledger); background: var(--m-surface); color: var(--m-text-muted); }
-:root[data-view-mode="mobile"] .group-ledger-body { --m-chrome-top: var(--group-ledger-inset); }
-/* 공유 화면 안내 줄(공유 중일 때만)도 막대 아래, 머리 카드 바로 밑에 선다 — 막대 자리에 서면 그 안의 「대화에서 보기」가 눌리지 않는다. 본문은
-   이 줄 아래에서 시작한다(틀 위로 흐르는 채팅 면 대신 흐름 안의 본문이 그 몫을 받는다). */
-:root[data-view-mode="mobile"] .group-ledger > .group-ledger-operators { position: relative; z-index: 2; margin-top: var(--group-ledger-inset); }
-:root[data-view-mode="mobile"] .group-ledger-operators > span { min-width: 0; }
-:root[data-view-mode="mobile"] .group-ledger:has(> .group-ledger-operators) > .group-ledger-body { position: relative; --m-chrome-top: 0px; }
-:root[data-view-mode="mobile"] .group-chat-working:where(:not(.is-capsule)) { min-height: 36px; padding: 4px 16px; }
-:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty, .is-capsule) { width: fit-content; max-width: calc(100% - 32px); margin: 0 16px 4px; padding: 6px 14px 6px 10px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-surface) 88%, var(--m-bg)); }
-:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-working:not(.is-empty, .is-capsule) { background: color-mix(in srgb, var(--m-text) 8%, var(--m-bg)); }
-:root[data-view-mode="mobile"] .group-chat-working.is-inline:not(.is-empty) { margin: 0; }
-/* 알약 안 자식은 바탕색만 지운다 — `background` 단축 속성은 진행 낱말(.agent-chat-live-text)의 물결 그림과 글자 클립까지 되돌려
-   `color: transparent` 글자가 통째로 사라진다. */
-:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty, .is-capsule) > * { border-radius: 0; background-color: transparent; }
-:root[data-view-mode="mobile"] .group-chat-log::-webkit-scrollbar { display: none; }
-:root[data-view-mode="mobile"] .group-chat-agent { grid-template-columns: 28px minmax(0, 1fr); gap: 8px; max-width: none; }
-:root[data-view-mode="mobile"] .group-chat-agent.is-continued { margin-top: -6px; }
-:root[data-view-mode="mobile"] .group-chat-agent.is-solo { grid-template-columns: minmax(0, 1fr); }
-:root[data-view-mode="mobile"] .group-chat-agent-box { align-items: flex-start; gap: 4px; padding-right: 28px; }
-:root[data-view-mode="mobile"] .group-chat-agent.is-solo .group-chat-agent-box { padding-right: 36px; }
-:root[data-view-mode="mobile"] .group-chat-agent-box:has(> .group-chat-bubble.is-agent .openui),
-:root[data-view-mode="mobile"] .group-chat-agent.is-solo .group-chat-agent-box:has(> .group-chat-bubble.is-agent .openui) { padding-right: 12px; }
-:root[data-view-mode="mobile"] .group-chat-agent-mark .group-chat-mark { width: 28px; height: 28px; }
-:root[data-view-mode="mobile"] .group-chat-agent-name,
-:root[data-view-mode="mobile"] .group-chat-agent-name .group-chat-name { color: var(--m-text-muted); font-size: var(--m-fs-caption); font-weight: var(--weight-regular); }
 /* 사령관·지휘관 이름표만 TF와 같은 잉크를 쓴다. 사람·구성원과 말풍선 면은 바꾸지 않는다. */
 :root :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone { --speaker-name-ink: var(--text-primary); --speaker-name-face: var(--text-primary); color: var(--speaker-name-ink); }
-:root:not([data-theme="light"]):not([data-view-mode="mobile"]) :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone,
-:root[data-view-mode="mobile"]:not([data-mobile-scheme="light"]) :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone { color: color-mix(in oklch, var(--speaker-name-ink) 25%, var(--speaker-name-face)); }
-:root[data-view-mode="mobile"][data-mobile-scheme="light"] :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone { color: var(--speaker-name-ink); }
-:root[data-view-mode="mobile"] .group-chat-bubble { max-width: 100%; padding: 12px 16px; border-radius: var(--bubble-radius); font-family: var(--m-sans); font-size: var(--m-fs-list); line-height: 1.5; }
-:root[data-view-mode="mobile"] .group-chat-bubble.is-capped { padding: 0; }
-:root[data-view-mode="mobile"] .group-chat-bubble.is-capped > .group-chat-bubble-body { padding: 12px 16px; }
-:root[data-view-mode="mobile"] .group-chat-bubble.is-agent { border-color: transparent; background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); color: var(--m-text); --group-chat-bubble-face: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); }
-:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-bubble.is-agent { background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); --group-chat-bubble-face: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); }
-:root[data-view-mode="mobile"] .group-chat-bubble.is-agent:has(.openui) { width: 100%; min-width: 0; max-width: 100%; }
-:root[data-view-mode="mobile"] .group-chat-bubble.is-human { max-width: min(82%, calc(100% - 48px)); padding: 11px 16px; border-color: transparent; background: var(--conversation-bubble-fill, var(--m-inverse)); color: var(--conversation-human-ink, var(--m-on-inverse)); }
-:root[data-view-mode="mobile"] .group-chat-pending { padding-right: 6px; font-family: var(--m-sans); font-size: var(--m-fs-caption); color: var(--m-text-muted); }
-/* 모바일 사령관 말풍선도 사람 말풍선과 같은 최대 폭으로 — 전체 폭이면 오른쪽에 선 것으로 보이지 않는다. */
-:root[data-view-mode="mobile"] .group-chat-bubble.is-commodore { max-width: min(82%, calc(100% - 48px)); }
-:root[data-view-mode="mobile"] .group-chat-notes { max-width: 100%; margin-left: 0; }
-:root[data-view-mode="mobile"] .group-chat-notes-chip { min-height: 36px; padding: 6px 12px; background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); color: var(--m-text-muted); }
-:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-notes-chip { background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); }
-:root[data-view-mode="mobile"] .group-card { width: 100%; margin-left: 0; border-color: var(--m-hairline-strong); border-radius: var(--group-chat-radius-mobile-card); background: var(--m-surface); }
-@media (orientation: landscape) and (max-height: 520px) {
-  :root[data-view-mode="mobile"] .group-chat-log { padding: calc(8px + var(--m-chrome-top, 0px)) 16px calc(10px + var(--m-dock-h, 0px)); }
-  :root[data-view-mode="mobile"] .group-composer-wrap { padding: 2px 16px 6px; }
-}
-/* 말풍선 안 본문 — 읽기 서체 변수를 이 상자 안에서만 고딕으로 다시 잡는다(루트의 모바일 대입은 그대로). */
-:root[data-view-mode="mobile"] .group-chat-bubble :is(.markdown-body, .agent-chat-dispatch-md, .agent-chat-dispatch-text) {
-  --font-content: var(--m-sans);
-  --font-content-size: var(--m-fs-list);
-  font-family: var(--m-sans);
-  font-size: var(--m-fs-list);
-  line-height: 24px;
-}
-:root[data-view-mode="mobile"] .group-chat-bubble.is-human :is(.agent-chat-dispatch-md, .agent-chat-dispatch-md :is(p, h1, h2, h3, h4, blockquote, th, a), .agent-chat-dispatch-text) { color: inherit; }
-/* 반전 면 위의 앞머리 멘션도 말풍선 글자색을 그대로 진다 — 본문색·톤 잉크는 일반 면 기준이라 반전 면에서는 대비가 무너진다. */
-:root[data-view-mode="mobile"] .group-chat-bubble.is-human :is(.fc-mention-chip, .fc-mention-chip-label, .fc-inline-ref, .fc-inline-ref-icon, .fc-inline-ref-label) { color: inherit; }
-/* 말풍선 안 코드·표는 바탕 면으로 한 단 내려 말풍선 면과 갈린다. */
-:root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body pre,
-:root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body table:not(.openui-table),
-:root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body :not(pre) > code { background: var(--m-bg); }
-
-/* 폰 배치의 전언 줄·대화 화면(「모바일」 시안) — 칩은 얹힌 면(--m-surface), 손가락 높이 44px. 대화 화면은 바탕 면을 덮고 뒤의 기록은
-   조금 더 밀린다. 말풍선은 위 폰 말풍선 규칙을 그대로 입는다. 색은 모바일 토큰만 쓴다. */
-:root[data-view-mode="mobile"] .group-relay-row { min-height: 44px; padding: 0 2px; }
-:root[data-view-mode="mobile"] .group-relay-from { font-size: var(--m-fs-meta); color: var(--m-text-muted); }
-:root[data-view-mode="mobile"] .group-relay-chip { padding: 4px 14px 4px 4px; background-color: var(--m-surface); }
-:root[data-view-mode="mobile"] button.group-relay-row:is(:hover, :active) .group-relay-chip { background-color: var(--m-selected); background-image: none; }
-:root[data-view-mode="mobile"] .group-relay-chip .group-chat-mark { width: 24px; height: 24px; }
-:root[data-view-mode="mobile"] .group-relay-chip-name { font-size: var(--m-fs-secondary); color: var(--m-text); }
-/* 떠 있는 상단 막대(.mobile-frame-head, z-index 2)는 대화 화면 위에 남아야 제목 pill 이 쌍으로 바뀌는 모습이 보인다 — 층은 그 아래(1)에
-   서고, 같은 1 인 아래 독(.group-chat-dock)보다는 문서 순서가 뒤라 그 위를 덮는다. */
-:root[data-view-mode="mobile"] .group-relay { z-index: 1; background: var(--m-bg); color: var(--m-text); font-family: var(--m-sans); }
-:root[data-view-mode="mobile"] .group-chat[data-relay] > :not(.group-relay) { z-index: 0; }
-:root[data-view-mode="mobile"] .group-chat[data-relay="open"] > :not(.group-relay) { transform: translateX(-22%); }
-/* 폰 배치의 상단 막대는 화면 위에 떠 있다(--m-chrome-top). 대화 화면은 그 뒤까지 차지만, 목록의 첫 줄과 대체 칩은 막대 몫만큼 내려 서서
-   막대·제목 pill 에 가리지 않는다 — 그룹 대화 기록(.group-chat-log)과 같은 규칙이다. 대체 칩이 서면 막대 몫은 칩이 진다. */
-:root[data-view-mode="mobile"] .group-relay-head { position: absolute; top: 0; right: 0; left: 0; z-index: 2; padding: calc(12px + var(--m-chrome-top, 0px)) 16px 6px; pointer-events: none; }
-:root[data-view-mode="mobile"] .group-relay-head > * { pointer-events: auto; }
-:root[data-view-mode="mobile"] .group-relay-pair { gap: 10px; padding: 5px 16px 5px 5px; border-color: var(--m-hairline); background: var(--m-surface); }
-:root[data-view-mode="mobile"] .group-relay-party { min-height: 36px; gap: 7px; font-size: var(--m-fs-secondary); color: var(--m-text); }
-:root[data-view-mode="mobile"] .group-relay-party .group-chat-mark.is-lg,
-:root[data-view-mode="mobile"] .group-relay-mark .group-chat-mark.is-lg { width: 28px; height: 28px; }
-:root[data-view-mode="mobile"] .group-relay-log { margin-bottom: calc(-1 * var(--m-dock-h, 0px)); padding: calc(12px + var(--m-chrome-top, 0px)) 16px calc(12px + var(--m-dock-h, 0px)); scroll-padding-top: var(--m-chrome-top, 0px); scroll-padding-bottom: var(--m-dock-h, 0px); scrollbar-width: none; }
-:root[data-view-mode="mobile"] .group-relay:has(> .group-relay-head) .group-relay-log { padding-top: calc(12px + var(--group-relay-head-h, var(--m-chrome-top, 0px))); scroll-padding-top: var(--group-relay-head-h, var(--m-chrome-top, 0px)); }
-:root[data-view-mode="mobile"] .group-relay-log::-webkit-scrollbar { display: none; }
-:root[data-view-mode="mobile"] .group-relay-time { margin: 18px 0 12px; font-size: var(--m-fs-caption); color: var(--m-text-muted); }
-:root[data-view-mode="mobile"] .group-relay-message:first-child .group-relay-time { margin-top: 0; }
-:root[data-view-mode="mobile"] .group-relay-name { padding-left: 36px; font-size: var(--m-fs-caption); color: var(--m-text-muted); }
-:root[data-view-mode="mobile"] .group-relay-row-body { grid-template-columns: 28px minmax(0, 1fr); gap: 8px; }
-:root[data-view-mode="mobile"] .group-relay-box { padding-right: 20px; }
-:root[data-view-mode="mobile"] .group-relay-bubble.group-chat-bubble { max-width: 100%; padding: 12px 16px; }
-:root[data-view-mode="mobile"] .group-relay-foot { position: relative; z-index: 1; padding: 12px 16px calc(12px + var(--m-safe-bottom, 0px)); background: transparent; }
-:root[data-view-mode="mobile"] .group-relay-foot::before { content: ""; position: absolute; inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0; z-index: -1; pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
-:root[data-view-mode="mobile"] .group-relay-close { height: 48px; padding: 0 24px; border: 1px solid var(--m-hairline-strong); background-color: var(--m-surface); box-shadow: var(--m-shadow); color: var(--m-text); font-size: var(--m-fs-list); }
-:root[data-view-mode="mobile"] .group-relay-close:is(:hover, :active) { background-image: linear-gradient(var(--m-selected), var(--m-selected)); }
-:root[data-view-mode="mobile"] .group-relay-pill { gap: 8px; max-width: 100%; }
-:root[data-view-mode="mobile"] .group-relay-pill-party { flex: 0 1 auto; gap: 10px; min-height: 36px; overflow: hidden; color: var(--m-text); font-size: var(--m-fs-secondary); font-weight: var(--weight-bold); line-height: 1.2; }
-:root[data-view-mode="mobile"] .group-relay-pill-party .group-chat-mark { flex: none; width: 36px; height: 36px; }
-:root[data-view-mode="mobile"] .group-relay-pill-party-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root:not([data-theme="light"]) :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone { color: color-mix(in oklch, var(--speaker-name-ink) 25%, var(--speaker-name-face)); }

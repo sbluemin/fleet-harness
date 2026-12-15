@@ -16,7 +16,6 @@ import { useComposerAttachmentInput } from "../../composer-primitives/attachment
 
 import { ENABLED_MENU_ITEM_SELECTOR } from "../../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
 import { getT } from "../i18n/index.js";
-import { MobileGlyph, useMobileSurface } from "../mobile-surface.js";
 import type { AgentChatCatalog, AgentChatQueueEntry } from "./chat-events.js";
 import { ChatComposerDeck, renderComposerSpans } from "./composer-deck-view.js";
 import { applyDeckPick, buildDeckSections, flattenDeckRows, readConsoleCommand, readDeckToken, readResolvedTokenRanges } from "./composer-deck.js";
@@ -466,9 +465,6 @@ export function AgentChatComposer({
     ? `${t("terminal.chat.composerHintQueue")} · ${t("terminal.chat.composerHintStop")} · ${t("terminal.chat.composerHintNewline")}`
     : `${t("terminal.chat.composerHintEnter")} · ${t("terminal.chat.composerHintNewline")}`;
 
-  // 모바일 독(impl-spec S-27): 좌표(모델·강도 알약)는 상자 안 아래 줄로 내려가고, 표시줄에는 알림과
-  // 작업 선반만 남는다(없으면 표시줄 자체가 서지 않는다). 채팅 폭 글리프는 폰에서 뜻이 없어 서지 않는다.
-  const mobileSurface = useMobileSurface();
   const attachmentEntry = (
     <span className="agent-chat-composer-plus-root" ref={plusRootRef}>
       {menuOpen ? (
@@ -491,15 +487,6 @@ export function AgentChatComposer({
   const ledgeNode = ledge !== undefined ? ledge(notice !== null) : null;
   return (
     <div className="agent-chat-composer" ref={composerRef}>
-      {mobileSurface ? (
-        notice !== null || ledgeNode !== null ? (
-          <div className="agent-chat-composer-meta">
-            {notice !== null ? <span className="agent-chat-composer-error" role="alert">{notice}</span> : null}
-            {ledgeNode}
-          </div>
-        ) : null
-      ) : (
-      <>
       {/* 표시줄 — 상자 밖 한 줄. 좌표(읽기 전용 표식)와 백그라운드 작업 선반이 선다; 오류 알림은
           좌표 자리를 잠시 빌린다. */}
       <div className="agent-chat-composer-meta">
@@ -508,8 +495,6 @@ export function AgentChatComposer({
         ) : coordinate}
         {ledgeNode ?? <span className="agent-chat-composer-gap" aria-hidden="true" />}
       </div>
-      </>
-      )}
       {cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       <div
         ref={frameRef}
@@ -584,7 +569,7 @@ export function AgentChatComposer({
           <ComposerQuoteTray store={draftState.quotes} t={ct} disabled={disabled || sending} onDone={() => inputRef.current?.focus()} />
           <ComposerAttachmentTray store={draftState.attachments} t={ct} disabled={disabled || sending} />
           <div className="agent-chat-composer-row">
-            {mobileSurface ? null : attachmentEntry}
+            {attachmentEntry}
             <span className="agent-chat-composer-input-wrap">
                 {highlightSpans.length > 0 ? (
                 <div className="agent-chat-composer-highlight" ref={highlightRef} aria-hidden="true">
@@ -641,7 +626,6 @@ export function AgentChatComposer({
                 onBlur={() => setFocused(false)}
               />
             </span>
-            {mobileSurface ? null : (
             <span className="agent-chat-composer-actions">
               {turnRunning ? (
                 // 중지와 다음 지시는 서로 배타적이지 않다. 현재 턴을 끊는 문과 그 뒤에 실행할 지시를
@@ -675,41 +659,7 @@ export function AgentChatComposer({
                 />
               )}
             </span>
-            )}
           </div>
-          {mobileSurface ? (
-            // 아래 줄: [+ 첨부] [모델·강도 알약] · · · [멈춤] [보내기]. 진행 중에는 멈춤이 서고, 그 사이 친
-            // 다음 지시는 보내기(예약)로 나간다 — 두 문은 서로 배타적이지 않다(데스크톱과 같은 계약).
-            <div className="agent-chat-composer-tools">
-              {attachmentEntry}
-              {coordinate}
-              <span className="agent-chat-composer-gap" aria-hidden="true" />
-              {turnRunning ? (
-                <button
-                  type="button"
-                  className="agent-chat-composer-stop"
-                  disabled={stopping}
-                  onClick={() => { void stop(); }}
-                  aria-label={t("terminal.mobile.stop")}
-                >
-                  <MobileGlyph name="stop" />
-                </button>
-              ) : null}
-              {!turnRunning || canSend ? (
-                <ComposerSubmitButton
-                  className={`agent-chat-composer-send${turnRunning ? " is-queue" : ""}${canSend ? " is-armed" : ""}`}
-                  // 보내기 원은 늘 반전 활성 모양이다(FD-19). 보낼 것이 없을 때 누르면 보내지 않고 입력칸으로
-                  // 초점을 옮긴다 — 손가락이 닿은 자리에서 바로 쓰기 시작하게.
-                  aria-disabled={!canSend || undefined}
-                  onClick={() => { if (canSend) void send(); else inputRef.current?.focus(); }}
-                  // 폰에는 Enter 키 안내가 뜻이 없다 — 명세 이름(「보내기」·「멈춤」)만 싣는다(FD-30 ①).
-                  aria-label={cliBlocked ? cliT("commodore.cli.gate.sendBlocked") : t(turnRunning ? "terminal.mobile.queue" : "terminal.mobile.send")}
-                >
-                  <MobileGlyph name="send" strokeWidth={2.2} />
-                </ComposerSubmitButton>
-              ) : null}
-            </div>
-          ) : null}
         </ComposerField>
       </div>
     </div>

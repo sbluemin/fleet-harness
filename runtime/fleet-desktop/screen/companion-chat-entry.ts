@@ -975,20 +975,16 @@ export function createCompanionChatSlots(
   const insets = createSlotValue({ top: 0, right: 0, bottom: 0, left: 0 });
   const shell: ShellSlot = {
     appVersion: null,
-    layout: "wide",
     routeBase: "",
     signalReady: null,
     setLocale: () => undefined,
     insets,
     setAppearance: () => undefined,
-    systemBars: null,
-    preferences: null,
     storage: createVolatileDeviceStorage(),
     openExternal: (url) => {
       options.openExternal?.(url);
     },
     window: null,
-    back: null,
     managed: null,
   };
 

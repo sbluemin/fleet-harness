@@ -130,13 +130,6 @@ export function RowIntelligence({ t, guide, row }: { readonly t: T; readonly gui
   );
 }
 
-/** 모바일 좌표 시트의 행 설명 — 막대 없이 배지 글자만. 추천이 없으면 아무것도 싣지 않는다. */
-export function mobileRowNote(t: T, guide: RoleGuide | null, row: ObjectiveLaunchVariantRow): string | null {
-  if (!guide) return null;
-  const pick = qualifying(rowScores(row), rowLadder(row), guide.threshold);
-  return pick ? t("commodore.intel.mobileNote", { effort: effortWord(pick.effort) }) : null;
-}
-
 /**
  * 고른 행 아래 한 줄 — 지금 강도의 점수와, 추천하는 가장 낮은 강도. 기준 아래여도 경고색·요구 없이 사실만 말한다.
  * `effort`가 null이면 「자동」 강도다.

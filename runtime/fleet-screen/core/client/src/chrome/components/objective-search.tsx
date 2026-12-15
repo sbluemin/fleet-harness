@@ -18,7 +18,7 @@ import type { TaskforceSummary } from "@fleet-console/protocol/features/commodor
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { openCommodoreConversation } from "../../../../../features/commodore/client/commodore-conversation.js";
 import { fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
-import { useCommodoreList, setZoneCommodore, selectMobileCommodore, useZoneCommodore, useCommodoreSidebarLayout } from "../../../../../features/commodore/client/commodore-list.js";
+import { useCommodoreList, setZoneCommodore, useZoneCommodore, useCommodoreSidebarLayout } from "../../../../../features/commodore/client/commodore-list.js";
 import { commodoreSectionName } from "../../../../../features/commodore/client/sidebar-sections.js";
 import { landPaneTarget } from "../pane/pane-target.js";
 import { createHostPaneTargetPorts } from "../../integration/feature-capabilities.js";
@@ -69,8 +69,6 @@ import {
 } from "../../integration/palette-commands.js";
 import { stashCommissioningReturnFocus, stashKeyboardShortcutsReturnFocus } from "../../integration/shortcuts.js";
 import { chordKeyLabels, resolveShortcutChords, shortcutCommandLabel, useShortcutOverrides } from "../../integration/shortcut-bindings.js";
-import { getViewModeSnapshot, useViewMode } from "../../integration/view-mode-store.js";
-import { setMobileDestination, setMobileListTheater } from "../mobile/mobile-store.js";
 import { presentRailPanel } from "../rail/rail-store.js";
 import { openConsoleArchive, openSettingsSurface } from "../../../../../features/settings/client/settings-door.js";
 import { requestSideBarObjectiveAction, type SideBarObjectiveAction } from "../../../../../features/workspace/client/sidebar/interaction.js";
@@ -126,7 +124,6 @@ export function ObjectiveSearch({
   const layerId = usePopupLayerId();
   const registry = useFeatureRegistry();
   const language = useConsoleLocale();
-  const desktopView = useViewMode().effective !== "mobile";
   const theWorldEnabled = useSyncExternalStore(
     registry.theWorld.subscribeEnabled,
     registry.theWorld.isEnabled,
@@ -213,17 +210,16 @@ export function ObjectiveSearch({
   );
   const ownedTheaters = useMemo(() => (commodore?.theaters ?? []).filter((row) => row.status === "available").map((row) => ({ id: row.theaterId, label: row.label })), [commodore]);
   useEffect(() => {
-    if (!state.objectiveRecordSearchOpen || !desktopView) return;
+    if (!state.objectiveRecordSearchOpen) return;
     const bump = () => setSectionVersion((version) => version + 1);
     const stops = theaterSections.map((section) => {
       try { return section.subscribe(bump); } catch { return () => {}; }
     });
     return () => { for (const stop of stops) stop(); };
-  }, [theaterSections, state.objectiveRecordSearchOpen, desktopView]);
-  // 섹션 행은 데스크톱 배치에서만 선다 — 폰은 사령관 목적지가 따로 있다.
+  }, [theaterSections, state.objectiveRecordSearchOpen]);
   const sectionEntries = useMemo(
-    () => state.objectiveRecordSearchOpen && desktopView ? buildTheaterSectionSearchEntries(ownedTheaters, theaterSections, language) : [],
-    [state.objectiveRecordSearchOpen, ownedTheaters, theaterSections, language, desktopView, sectionVersion], // eslint-disable-line react-hooks/exhaustive-deps
+    () => state.objectiveRecordSearchOpen ? buildTheaterSectionSearchEntries(ownedTheaters, theaterSections, language) : [],
+    [state.objectiveRecordSearchOpen, ownedTheaters, theaterSections, language, sectionVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const taskforces = useTaskforces();
   const taskforceRows = useMemo(() => taskforces
@@ -250,10 +246,10 @@ export function ObjectiveSearch({
       canUndoLastClose: undoAvailable,
       commodore,
       undoKind,
-      theWorldEnabled: theWorldEnabled && desktopView,
+      theWorldEnabled,
       theaterSections: sectionEntries.map((section) => ({ theaterId: section.theaterId, sectionId: section.sectionId, pageId: section.pageId, titles: section.titles, icon: section.icon })),
     }),
-    [state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled, desktopView],
+    [state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled],
   );
   const recentCommandIds = useMemo(() => readRecentCommandIds(), [state.objectiveRecordSearchOpen]);
   const commandSections = useMemo<readonly { readonly id: "recent" | PaletteCommandGroup | "matches"; readonly commands: readonly ScoredPaletteCommand[] }[]>(() => {
@@ -463,14 +459,6 @@ export function ObjectiveSearch({
     theWorld: registry.theWorld,
     openCommodoreInConsole: (commodoreId) => {
       setZoneCommodore(commodoreId);
-      selectMobileCommodore(commodoreId);
-      // 폰에는 데스크톱 Inbox 호스트가 없다 — 폰 홈이 사령관 행을 여는 길(mobile-home)과 같이 목적지를 바꾼다.
-      if (getViewModeSnapshot().effective === "mobile") {
-        const home = commodores.find((row) => row.commodoreId === commodoreId)?.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
-        if (home) setMobileListTheater({ commodoreId, theaterId: home });
-        setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
-        return;
-      }
       // 입력 가능한 대화로 바로 간다. Inbox 상세 패널이 아니라 컴포저가 포커스를 받는다.
       openCommodoreConversation(commodoreId, { focusComposer: true });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
@@ -478,7 +466,6 @@ export function ObjectiveSearch({
     reselectCommodoreInConsole: () => {},
     syncCommodoreInWorld: (commodoreId) => {
       setZoneCommodore(commodoreId);
-      selectMobileCommodore(commodoreId);
       openCommodoreConversation(commodoreId);
     },
     openObjectiveInConsole: (_commodoreId, objectiveId) => {
@@ -518,7 +505,7 @@ export function ObjectiveSearch({
       // 여기서 갈라 주지 않으면 팔레트로 고른 결과가 아무 데도 착지하지 않는다.
       const surfaceId = railPanels.find((panel) => panel.id === panelId)?.surfaceId;
       if (surfaceId) openExpandedSurface({ surfaceId });
-      else if (!railPanels.find((panel) => panel.id === panelId)?.searchOnly) presentRailPanel(panelId);
+      else presentRailPanel(panelId);
     }
     closeObjectiveSearch();
   };
@@ -533,11 +520,10 @@ export function ObjectiveSearch({
       case "switch-theater": {
         if (current) break;
         setZoneCommodore(action.commodoreId);
-        selectMobileCommodore(action.commodoreId);
         // Theater 전환은 대화 화면으로 포커스 문맥을 넘기므로 selectEntry처럼 이전 포커스 복원을 억제한다.
         previousFocusRef.current = null;
         closeConversationSurface();
-        // 사이드바 Theater 머리처럼 누르는 순간 기여의 첫 칸을 읽고, 없으면 폰에서도 시스템 프롬프트로 간다.
+        // 사이드바 Theater 머리처럼 누르는 순간 기여의 첫 칸을 읽고, 없으면 시스템 프롬프트로 간다.
         const landing = resolveTheaterInboxLanding(registry.theaterContributions, action.theaterId);
         openTheaterInbox({ theaterId: action.theaterId, ...(landing ?? { sectionId: "console:settings", pageId: "theaters" }) });
         navigate("/objectives");
@@ -610,13 +596,7 @@ export function ObjectiveSearch({
         break;
       }
       case "open-settings": {
-        // 폰의 설정은 /settings 페이지다.
-        if (getViewModeSnapshot().effective === "mobile") {
-          previousFocusRef.current = null;
-          navigate("/settings");
-          break;
-        }
-        // 데스크톱 설정은 라우트가 아니라 가운데 모달이다 — 모달이 마운트하며 포커스를 가져가므로 복원을 억제한다.
+        // 설정은 라우트가 아니라 가운데 모달이다 — 모달이 마운트하며 포커스를 가져가므로 복원을 억제한다.
         previousFocusRef.current = null;
         // 모달은 /objectives에만 선다. 주소 쿼리는 selectRailResult와 같은 이유로 지킨다.
         if (!location.pathname.startsWith("/objectives")) navigate({ pathname: "/objectives", search: window.location.search });
@@ -674,14 +654,10 @@ export function ObjectiveSearch({
     const actions: RowAction[] = [
       { id: "open", label: t("chrome.objectiveRecordSearch.actionOpen"), glyph: "objective-open", run: () => selectEntry(entry.commodoreId, entry.objectiveId) },
     ];
-    // 이름 변경은 사이드바가 소비하는 요청이다. 모바일 셸에는 사이드바가 없어 요청이 아무 데도
-    // 닿지 않고 나중에 데스크톱 사이드바가 서면 뒤늦게 재생되므로, 그 표면에서는 띠에 올리지 않는다.
-    if (getViewModeSnapshot().effective !== "mobile") {
-      actions.push(
-        { id: "rename", label: t("chrome.objectiveRecordSearch.actionRename"), glyph: "objective-rename", run: () => runAction({ kind: "rename-objectiveRecord", objectiveId: entry.objectiveId }, false) },
-      );
-    }
-    actions.push({ id: "archive", label: t("chrome.objectiveRecordSearch.actionArchive"), glyph: "objective-archive", run: () => runAction({ kind: "archive-objectiveRecord", objectiveId: entry.objectiveId }, false) });
+    actions.push(
+      { id: "rename", label: t("chrome.objectiveRecordSearch.actionRename"), glyph: "objective-rename", run: () => runAction({ kind: "rename-objectiveRecord", objectiveId: entry.objectiveId }, false) },
+      { id: "archive", label: t("chrome.objectiveRecordSearch.actionArchive"), glyph: "objective-archive", run: () => runAction({ kind: "archive-objectiveRecord", objectiveId: entry.objectiveId }, false) },
+    );
     return actions;
   };
 

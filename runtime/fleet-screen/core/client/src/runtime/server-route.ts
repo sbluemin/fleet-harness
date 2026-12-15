@@ -5,7 +5,7 @@ import type { ServerStore } from "./server-store.js";
  * 서버별 라우터 위치 버킷(`core:route`).
  *
  * `<App />`이 서버 전환 중에도 언마운트되지 않으므로(M1-다), 이전 서버의 목표 id(`?op=`),
- * 모바일 목적지(`?dest=`), 설정 섹션(`/settings?section=`), 플러그인 쿼리가 URL에 남은 채
+ * 설정 섹션(`/settings?section=`), 플러그인 쿼리가 URL에 남은 채
  * 다음 서버로 넘어가지 않도록 서버별 마지막 라우터 위치를 보존·복원한다.
  *
  * - 최초 진입 서버: 문서가 열린 초기 URL을 자기 위치로 인수한다(단일 서버 딥링크·새로고침 보존).

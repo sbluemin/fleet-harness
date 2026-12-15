@@ -20,15 +20,13 @@ import { getViewedTheaterId } from "../core/client/src/integration/viewed-theate
 import { replaceCommodoreList, setZoneCommodore } from "../features/commodore/client/commodore-list.js";
 import { isCommodoreConversationSelected } from "../features/commodore/client/commodore-conversation-nav.js";
 import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { __setViewportNarrowForTests } from "../core/client/src/integration/view-mode-store.js";
-import { getMobileDestination, registerMobileDestinationEntries, setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
 
 // 기존 팔레트·컴포저 검사는 외부 처리기의 Theater 착지와 재요청을 실행하지 않는다.
 // 이 대표 경로는 SDK 요청과 팔레트가 같은 저장소 경계에서 주소를 보존하는지 확인한다.
 // 파일을 읽으려는 요청이 대화를 닫거나 설정 포커스 요청을 남기지 않는지도 같은 경계에서 확인한다.
 let testStorage: BoundTestStorage | null = null;
 beforeEach(() => { testStorage = bindTestStorage(); });
-afterEach(() => { __resetPaneStoreForTests(); closeSettingsModal(); closeConversationSurface(); closeTheaterInbox(); registerMobileDestinationEntries(new Set()); setMobileDestination({ kind: "home" }); __setViewportNarrowForTests(false); replaceCommodoreList([]); setZoneCommodore(null); testStorage?.unbind(); testStorage = null; });
+afterEach(() => { __resetPaneStoreForTests(); closeSettingsModal(); closeConversationSurface(); closeTheaterInbox(); replaceCommodoreList([]); setZoneCommodore(null); testStorage?.unbind(); testStorage = null; });
 
 it("lands SDK and palette targets in the requested Theater with a fresh request id", async () => {
   const unbind = bindConsoleNavigate(() => undefined);
@@ -79,18 +77,6 @@ it("lands SDK and palette targets in the requested Theater with a fresh request 
     host.consoleState.viewTheater!("a");
     expect(readTheaterInboxState()).toMatchObject({ theaterId: "a", address: { sectionId: "console:settings", pageId: "theaters" } });
     expect(readTheaterInboxState()?.focusRequest).not.toBeNull();
-
-    // 데스크톱 착지 검사만으로는 폰 화면이 주소로 primary 를 다시 열 때 요청을 잃는 결함을 잡지 못한다.
-    const destinationPane = { ...pane, id: "destination-pane", role: "primary" as const };
-    const destinationHost = createHostCapabilities(undefined, { railBindings: [{ entry: { id: "destination", title: "Destination", icon: null, panes: [destinationPane.id], mobile: { destination: { order: 0 } } }, panes: [destinationPane] }] });
-    // 모바일 틀이 아직 목적지 목록을 등록하지 않은 배치 전환 순간에도 선언만으로 화면에 착지한다.
-    __setViewportNarrowForTests(true);
-    destinationHost.rail.open("destination", { theaterId: "b", page: "details" });
-    const address = getMobileDestination();
-    expect(address).toMatchObject({ kind: "plugin", entryId: "destination", params: { theaterId: "b", page: "details" } });
-    if (address.kind !== "plugin") throw new Error("destination not opened");
-    destinationHost.rail.open(address.entryId, address.params);
-    expect(getPaneStoreSnapshot().rail.find((instance) => instance.paneId === destinationPane.id)?.params).toMatchObject({ theaterId: "b", page: "details" });
   } finally { unbind(); }
 });
 
@@ -130,7 +116,6 @@ it("reads an unregistered objective theater as the owning commodore's registered
 // 기존 이동 검사는 삭제 뒤 늦게 실행되는 기본 선택이 다른 수신자를 활성화하는 경계를 지나지 않는다.
 it("keeps a deleted conversation's stage empty until an explicit conversation is opened", () => {
   const before = getState();
-  __setViewportNarrowForTests(false);
   try {
     setState({});
     openConversationSurface("commodore", { commodoreId: "deleted-owner" });

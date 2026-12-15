@@ -137,7 +137,7 @@ export function ComposerDeck({ id, label, listbox, contentKey, className, childr
 }
 
 /**
- * 묶음 머리 — 글자 + (보조 문구) + 오른쪽으로 이어지는 구분선. 머리만 따로 세울 때(모바일 시트 같은 덱 밖 목록) 쓴다.
+ * 묶음 머리 — 글자 + (보조 문구) + 오른쪽으로 이어지는 구분선. 머리만 따로 세울 때(덱 밖 목록) 쓴다.
  * 그림이라 aria-hidden 이고, 이름은 감싼 group 의 aria-label 이 진다.
  */
 export function ComposerDeckCategory({ label, note }: { readonly label: ReactNode; readonly note?: ReactNode }) {
@@ -153,7 +153,7 @@ export function ComposerDeckCategory({ label, note }: { readonly label: ReactNod
 /**
  * 묶음 — role=group 이고 상자를 만들지 않는다(display: contents). 행이 목록 격자의 직계 칸이어야 subgrid 가 열을 받는다.
  * 멘션·슬래시 덱은 한 목록이라 시각 머리를 세우지 않는다 — 구분은 행의 내용만 말하고, 이름은 group 의 aria-label 이 진다.
- * 머리 글자가 따로 필요한 자리(모바일 시트 같은 덱 밖 목록)는 `ComposerDeckCategory` 를 직접 쓴다.
+ * 머리 글자가 따로 필요한 자리(덱 밖 목록)는 `ComposerDeckCategory` 를 직접 쓴다.
  */
 export function ComposerDeckGroup({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (

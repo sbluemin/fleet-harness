@@ -245,7 +245,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [fixture.connection],
       home: fixture.connection,
       preferred: "home",
-      layout: "wide",
       withStorage: true,
     });
     const hostStorageSetSpy = vi.spyOn(bundle.storage, "set");
@@ -365,7 +364,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [fixture.connection],
       home: fixture.connection,
       preferred: "home",
-      layout: "wide",
       withStorage: false,
     });
     expect(slots.shell.storage).toBeNull();
@@ -403,7 +401,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [fixture.connection],
       home: fixture.connection,
       preferred: "home",
-      layout: "wide",
     });
 
     act(() => {
@@ -445,7 +442,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [fixture.connection],
       home: fixture.connection,
       preferred: "home",
-      layout: "wide",
     });
     const onClose = vi.fn();
 
@@ -540,7 +536,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [fixture.connection],
       home: fixture.connection,
       preferred: "home",
-      layout: "wide",
     });
 
     act(() => {
@@ -694,7 +689,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [connection],
       home: connection,
       preferred: "home",
-      layout: "wide",
     });
     const openExternalSpy = vi.spyOn(bundle.slots.shell, "openExternal");
     const onSelectCommodore = vi.fn();
@@ -925,7 +919,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [connection],
       home: connection,
       preferred: "home",
-      layout: "wide",
     });
     const openExternalSpy = vi.spyOn(bundle.slots.shell, "openExternal");
 
@@ -1139,7 +1132,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [homeConn, wslConn],
       home: homeConn,
       preferred: "home",
-      layout: "wide",
     });
 
     act(() => {
@@ -1359,7 +1351,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [connection],
       home: connection,
       preferred: "home",
-      layout: "wide",
     });
 
     act(() => {
@@ -1618,7 +1609,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [homeConn, remoteConn],
       home: homeConn,
       preferred: "home",
-      layout: "wide",
     });
 
     act(() => {
@@ -1893,7 +1883,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [conn],
       home: conn,
       preferred: "home",
-      layout: "wide",
     });
 
     act(() => {
@@ -2212,7 +2201,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [conn],
       home: conn,
       preferred: "home",
-      layout: "wide",
     });
 
     const onOpenMainWindow = vi.fn();
@@ -2655,7 +2643,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       connections: [conn],
       home: conn,
       preferred: "home",
-      layout: "wide",
     });
     act(() => {
       handle = mountCompanionChat(root, slots, {
@@ -2790,7 +2777,6 @@ describe("PortalDockEntry Desktop Companion hover entry chip", () => {
       subscribeObjectiveRecords: () => () => undefined,
       getViewedCommodoreId: () => null,
       getActiveObjectiveId: () => null,
-      isMobileLayout: () => false,
       isReducedMotion: () => true,
       isLowerUnfocusedFrameRate: () => false,
       getAvatarFuzz: () => 1,
@@ -3425,7 +3411,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
       connections: [homeConn, remoteConn],
       home: homeConn,
       preferred: "home",
-      layout: "wide",
       withStorage: true,
     });
     const slots: ScreenSlots = {
@@ -3474,7 +3459,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     const deps: TheWorldCoreDeps = {
       isEnabled: () => true,
       subscribeEnabled: () => () => undefined,
-      isMobileLayout: () => false,
       isReducedMotion: () => true,
       readCommodores: () => [],
       subscribeCommodores: () => () => undefined,
@@ -3571,7 +3555,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
         connections: [conn],
         home: conn,
         preferred: "home",
-        layout: "wide",
         withStorage: true,
       });
       const host = document.createElement("div");
@@ -3628,7 +3611,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
       connections: [homeFixture.connection, remoteConn],
       home: homeFixture.connection,
       preferred: "home",
-      layout: "wide",
       withStorage: true,
     });
     const host = document.createElement("div");

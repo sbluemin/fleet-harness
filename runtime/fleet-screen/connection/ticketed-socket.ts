@@ -1,4 +1,4 @@
-// Shared ticket-then-socket helper for runtimes whose document opens sockets directly (web and Mobile).
+// Shared ticket-then-socket helper for runtimes whose document opens sockets directly (web).
 // Desktop does not use this module: its tickets and socket URLs never leave the main process.
 // Implements docs/arch-transition-contract.md section 7.2 and section 6.1 pre-handler buffering.
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";

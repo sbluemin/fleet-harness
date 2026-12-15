@@ -25,17 +25,6 @@ export {
 } from "./core/client/src/runtime/screen-storage.js";
 
 export {
-  NARROW_VIEWPORT_QUERY,
-  WIDE_VIEWPORT_QUERY,
-  createLayoutPolicyStore,
-  resolveEffectiveViewMode,
-  type LayoutPolicy,
-  type LayoutPolicyStore,
-  type ResolvedViewMode,
-  type ViewModeSnapshot,
-} from "./core/client/src/runtime/layout-policy.js";
-
-export {
   ConnectionClosedError,
   ConnectionSwitchedError,
   ConnectionUnavailableError,
@@ -84,7 +73,6 @@ export {
   useScreenRuntime,
   useScreenSlots,
   useScreenStorage,
-  useScreenViewMode,
   useServerRegistry,
   useServerStores,
   useSlotValue,

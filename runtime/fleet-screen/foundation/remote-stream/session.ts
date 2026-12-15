@@ -7,7 +7,7 @@
  * or `connection` so detached `browser-window.html` stays strictly isolated.
  *
  * Both transports share the exact same `RemoteStreamTargetSession` state machine and renderer:
- * - WS viewers (Desktop Computer Use, Web, Mobile): `createRemoteStreamClient` multiplexes targets
+ * - WS viewers (Desktop Computer Use, Web): `createRemoteStreamClient` multiplexes targets
  *   over one authenticated `RemoteStreamSocketLike` opened by the host's closed-enum `socket("remote-stream")`.
  * - Desktop D1 browser viewer (docked + detached): `createRemoteStreamTargetSession` driven by
  *   `createRemoteStreamPacketSplitter` over `/chrome-frames/...` + enumerated `chrome.remoteStreamControl`.
@@ -418,7 +418,7 @@ function isFatalSocketOpenError(error: unknown): boolean {
 }
 
 /**
- * Multiplexed binary WebSocket receiver shared across Desktop, Web, and Mobile.
+ * Multiplexed binary WebSocket receiver shared across Desktop and Web.
  * Opens one WS lazily when the first target is acquired, routes incoming binary `FRS1`
  * frames strictly by `(channel, targetId)`, handles reconnect + resubscribe, and closes
  * the WS cleanly once the last target is released.

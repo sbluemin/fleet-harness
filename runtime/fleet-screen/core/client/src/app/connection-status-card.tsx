@@ -86,12 +86,6 @@ export function AddServerForm({
     }
   };
 
-  const scan = async (): Promise<void> => {
-    if (!manage.scanAccessLink || busy) return;
-    const scanned = await manage.scanAccessLink();
-    if (scanned) await submit(scanned);
-  };
-
   return (
     <form
       className="screen-server-add-form"
@@ -112,11 +106,6 @@ export function AddServerForm({
         <button type="submit" className="screen-server-btn is-primary" disabled={busy || link.trim().length === 0}>
           {submitLabel}
         </button>
-        {manage.scanAccessLink ? (
-          <button type="button" className="screen-server-btn" disabled={busy} onClick={() => { void scan(); }}>
-            {t("screen.servers.scanQr")}
-          </button>
-        ) : null}
       </div>
       {errorMessage ? <p className="screen-server-error" role="alert">{errorMessage}</p> : null}
     </form>

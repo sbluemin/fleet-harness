@@ -11,12 +11,11 @@ import type { CommodoreMessageKey } from "./i18n/index.js";
 
 type T = Translate<CommodoreMessageKey>;
 
-/** `inline`이면 고급 옵션을 펼친 채로 선다 — 데스크톱 입력창의 작전 구역 칸 아래가 쓴다. */
-export function CommodoreSessionSettings({ t, commodoreId, state, phone = false, inline = false }: {
+/** `inline`이면 고급 옵션을 펼친 채로 선다 — 입력창의 작전 구역 칸 아래가 쓴다. */
+export function CommodoreSessionSettings({ t, commodoreId, state, inline = false }: {
   readonly t: T;
   readonly commodoreId: string;
   readonly state: CommodoreState;
-  readonly phone?: boolean;
   readonly inline?: boolean;
 }) {
   const [memorySaving, setMemorySaving] = useState(false);
@@ -30,7 +29,7 @@ export function CommodoreSessionSettings({ t, commodoreId, state, phone = false,
   };
   const basePrompt = useCommodoreBasePrompt(commodoreId);
   const subagents = useCommanderSubagents(commodoreId);
-  const promptT = useConsoleT(phone);
+  const promptT = useConsoleT();
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
   const loading = basePrompt.state === "loading" || subagents.state === "loading";
@@ -43,14 +42,14 @@ export function CommodoreSessionSettings({ t, commodoreId, state, phone = false,
   if (!commodoreId) return null;
   const options = (
     <>
-      <CommodoreBasePromptSection controller={basePrompt} mobile={phone} />
+      <CommodoreBasePromptSection controller={basePrompt} />
       <div className="commodore-session-setting">
         <SettingsRow label={t("commodore.settings.autoMemory")} hint={t(autoMemoryEnabled ? "commodore.settings.autoMemoryOnHint" : "commodore.settings.autoMemoryOffHint")}>
           <SettingsToggle checked={autoMemoryEnabled} busy={memorySaving} ariaLabel={t("commodore.settings.autoMemoryAria")} onChange={changeMemory} />
         </SettingsRow>
         {memoryFailed ? <p className="commodore-session-setting-status is-error" role="alert">{promptT("sidebar.commodore.setting.saveFailed")}</p> : null}
       </div>
-      <CommanderSubagentsSection controller={subagents} mobile={phone} />
+      <CommanderSubagentsSection controller={subagents} />
     </>
   );
   if (inline) return <div className="objectives-commodore-advanced is-inline">{options}</div>;

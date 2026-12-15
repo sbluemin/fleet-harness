@@ -1,12 +1,11 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-import { getViewModeSnapshot, subscribeViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
-import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 /**
  * 가운데 칸에 선 플러그인 대화(예: 사령관). 없으면 칸은 Objective 대화를 보인다. 호스트 번들 안의 상태이고, 플러그인은
- * SDK 능력(`ctx.conversation`)으로만 여닫는다. 모바일로 바뀌면 걷힌다 — 데스크톱으로 돌아왔을 때 묵은 대화가 서지 않게.
+ * SDK 능력(`ctx.conversation`)으로만 여닫는다.
  * 서버별 `ServerStore.retain("workspace:conversation-surface")`로 분리되어 A→B→A 전환에서도 열린 대화가 유지된다.
  */
 export const CONVERSATION_SURFACE_RETAIN_KEY = "workspace:conversation-surface";
@@ -22,7 +21,6 @@ interface ConversationSurfaceBucket {
   selection: ConversationSurfaceSelection | null;
   emptyStage: boolean;
   nonce: number;
-  disposeLayoutWatch: (() => void) | null;
 }
 
 function createBucket(): ConversationSurfaceBucket {
@@ -30,13 +28,10 @@ function createBucket(): ConversationSurfaceBucket {
     selection: null,
     emptyStage: false,
     nonce: 0,
-    disposeLayoutWatch: null,
   };
 }
 
 function disposeBucket(bucket: ConversationSurfaceBucket): void {
-  bucket.disposeLayoutWatch?.();
-  bucket.disposeLayoutWatch = null;
   bucket.selection = null;
   bucket.emptyStage = false;
 }
@@ -49,13 +44,6 @@ const conversationSurfaceBucket = createServerBucket<ConversationSurfaceBucket>(
 
 function getBucket(targetStore?: ServerStore | null): ConversationSurfaceBucket {
   return conversationSurfaceBucket.current(targetStore);
-}
-
-let layoutPort: { readonly onLeaveDesktop: (surface: ConversationSurfaceSelection) => void } | null = null;
-
-/** 레지스트리와 활성 패널을 아는 호스트 합성이 배치 전환을 잇는다. 표면 저장소는 플러그인 구현을 조회하지 않는다. */
-export function bindConversationSurfaceLayout(port: NonNullable<typeof layoutPort>): void {
-  layoutPort = port;
 }
 
 const listeners = new Set<() => void>();
@@ -119,12 +107,10 @@ export function openConversationSurface(
   params: Readonly<Record<string, unknown>> = {},
   targetStore?: ServerStore | null,
 ): boolean {
-  if (getViewModeSnapshot().effective !== "desktop") return false;
-  const { server: resolvedStore, bucket } = conversationSurfaceBucket.resolve(targetStore);
+  const { bucket } = conversationSurfaceBucket.resolve(targetStore);
   bucket.emptyStage = false;
   bucket.nonce += 1;
   bucket.selection = { surfaceId, params, nonce: bucket.nonce };
-  watchLayout(bucket, resolvedStore);
   emit();
   return true;
 }
@@ -137,20 +123,5 @@ export function closeConversationSurface(surfaceId?: string, targetStore?: Serve
 
 function clearBucket(bucket: ConversationSurfaceBucket): void {
   bucket.selection = null;
-  bucket.disposeLayoutWatch?.();
-  bucket.disposeLayoutWatch = null;
   emit();
-}
-
-// 모바일로 바뀌면 선 대화를 걷는다. 대화가 서 있는 동안만 지켜본다 — 모듈을 읽는 것만으로 설정 저장소를 구독하지 않는다.
-function watchLayout(bucket: ConversationSurfaceBucket, ownerStore: ServerStore | null): void {
-  if (bucket.disposeLayoutWatch) return;
-  bucket.disposeLayoutWatch = subscribeViewMode(() => {
-    if (bucket.selection === null || getViewModeSnapshot().effective === "desktop") return;
-    if (ownerStore === null || ownerStore === getActiveServer()) {
-      try { layoutPort?.onLeaveDesktop(bucket.selection); }
-      catch { /* 플러그인 착지가 실패해도 데스크톱 표면은 걷는다. */ }
-    }
-    clearBucket(bucket);
-  });
 }

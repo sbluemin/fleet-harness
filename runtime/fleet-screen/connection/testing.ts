@@ -1,5 +1,5 @@
 // Reusable scripted fake `ConnectionTransport` and deterministic timers for connection tests
-// across `fleet-screen`, `fleet-web`, `fleet-desktop` and `fleet-mobile`.
+// across `fleet-screen`, `fleet-web` and `fleet-desktop`.
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 

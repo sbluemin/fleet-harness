@@ -97,9 +97,8 @@ export function useCommanderSubagents(commodoreId: string): CommodoreToggleContr
   );
 }
 
-function CommodoreToggleRow({ controller, mobile, label, ariaLabel, onHint, offHint, loadFailed, saveFailed }: {
+function CommodoreToggleRow({ controller, label, ariaLabel, onHint, offHint, loadFailed, saveFailed }: {
   readonly controller: CommodoreToggleController;
-  readonly mobile: boolean;
   readonly label: string;
   readonly ariaLabel: string;
   readonly onHint: string;
@@ -107,7 +106,7 @@ function CommodoreToggleRow({ controller, mobile, label, ariaLabel, onHint, offH
   readonly loadFailed: string;
   readonly saveFailed: string;
 }) {
-  const t = useT(mobile);
+  const t = useT();
   const { value, state, change } = controller;
   return (
     <div className="commodore-session-setting">
@@ -122,12 +121,11 @@ function CommodoreToggleRow({ controller, mobile, label, ariaLabel, onHint, offH
 }
 
 /** Claude Code 기본 시스템 지침 탑재 여부. 사령관의 지휘관·구성원 모두의 새 세션에 적용된다. */
-export function CommodoreBasePromptSection({ controller, mobile = false }: { readonly controller: CommodoreToggleController; readonly mobile?: boolean }) {
-  const t = useT(mobile);
+export function CommodoreBasePromptSection({ controller }: { readonly controller: CommodoreToggleController }) {
+  const t = useT();
   return (
     <CommodoreToggleRow
       controller={controller}
-      mobile={mobile}
       label={t("sidebar.commodore.basePrompt.toggle")}
       ariaLabel={t("sidebar.commodore.basePrompt.ariaLabel")}
       onHint={t("sidebar.commodore.basePrompt.onHint")}
@@ -138,12 +136,11 @@ export function CommodoreBasePromptSection({ controller, mobile = false }: { rea
   );
 }
 
-export function CommanderSubagentsSection({ controller, mobile = false }: { readonly controller: CommodoreToggleController; readonly mobile?: boolean }) {
-  const t = useT(mobile);
+export function CommanderSubagentsSection({ controller }: { readonly controller: CommodoreToggleController }) {
+  const t = useT();
   return (
     <CommodoreToggleRow
       controller={controller}
-      mobile={mobile}
       label={t("sidebar.commodore.commanderSubagents.toggle")}
       ariaLabel={t("sidebar.commodore.commanderSubagents.toggle")}
       onHint={t("sidebar.commodore.commanderSubagents.allowedHint")}

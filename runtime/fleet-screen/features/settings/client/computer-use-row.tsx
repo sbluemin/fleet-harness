@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { COMPUTER_USE_PERMISSION_REQUEST_PATH, type ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
-import { SettingsRow, SettingsToggle } from "./preferences-context.js";
-import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
+import { SettingsToggle } from "./preferences-context.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
@@ -49,14 +48,13 @@ function noticeFor(status: ReadStatus) {
   return status.selfCheckFailed ? "selfCheckFailed" : null;
 }
 
-export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRemotePreviewChange, mobile = false }: {
+export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRemotePreviewChange }: {
   readonly enabled: boolean;
   readonly saving: boolean;
   readonly onChange: (enabled: boolean) => void;
   /** 원격 기기와 창 미리보기 공유(결정 8cd1a62d). 컴퓨터 사용이 켜져 있을 때만 줄이 선다. */
   readonly remotePreview: boolean;
   readonly onRemotePreviewChange: (enabled: boolean) => void;
-  readonly mobile?: boolean;
 }) {
   const t = useT();
   const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
@@ -93,7 +91,7 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
   const title = t("settings.computerUse.title");
   const checked = key !== "unsupported" && key !== "unmanaged" && enabled;
   const switchControl = <SettingsToggle checked={checked} busy={saving} disabled={locked} ariaLabel={title} onChange={onChange} />;
-  const actionClass = mobile ? "settings-mobile-textlink" : "fc-settings-reset";
+  const actionClass = "fc-settings-reset";
   const notice = key ? <>
     {permissionMissing && typeof status === "object"
       // 권한은 헬퍼를 띄운 앱의 이름으로 판정된다(설치본 Fleet Console, pnpm dev Fleet Console Dev). 읽지 못하면 Fleet Console로 둔다.
@@ -112,10 +110,6 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
   const remotePreviewLocked = status === "remote";
   const remotePreviewControl = <SettingsToggle checked={remotePreview} busy={saving} disabled={saving || remotePreviewLocked} ariaLabel={remotePreviewTitle} onChange={onRemotePreviewChange} />;
   const showRemotePreview = checked;
-  if (mobile) return <>
-    <SettingsRow label={title} hint={t(helpKey)} helpTip={notice && <span className="fc-settings-row__hint" role="status">{notice}</span>} icon={<MobileIcon name="layout" />} disabled={locked}>{switchControl}</SettingsRow>
-    {showRemotePreview ? <SettingsRow label={remotePreviewTitle} hint={t(remotePreviewHelpKey)} icon={<MobileIcon name="layout" />} disabled={remotePreviewLocked}>{remotePreviewControl}</SettingsRow> : null}
-  </>;
   return <>
     <div className="global-settings-row experiments-row" data-settings-item="experiments-computer-use">
       <div className="global-settings-row-text">

@@ -27,7 +27,7 @@ export function commanderOwnerOf(clusters: readonly ObjectiveCluster[], objectiv
 }
 
 /**
- * 데스크톱과 폰의 지휘관 명단 — 시작 전·진행·검토·완료를 구역으로 나누지 않고
+ * 지휘관 명단 — 시작 전·진행·검토·완료를 구역으로 나누지 않고
  * 고정 정렬(답할 항목 우선 → 진행률 내림차순 → 최근 활동순) 하나의 목록으로 돌려준다.
  */
 export function useCommanderRows(commodoreId: string, selectedId: string | null) {

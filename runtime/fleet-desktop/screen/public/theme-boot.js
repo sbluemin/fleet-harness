@@ -20,7 +20,7 @@
     root.setAttribute("lang", bootstrap.locale);
   }
 
-  // Desktop is always wide desktop view-mode (matches Electron check in fleet-web/public/theme-boot.js).
+  // Keep the Desktop document marker in sync with the detached browser and popup documents.
   root.setAttribute("data-view-mode", "desktop");
 
   // Detached browser windows may receive an authoritative scheme pushed from shell.setAppearance.
@@ -43,15 +43,4 @@
       }
     }
   }
-
-  const isMode = (value) => value === "system" || value === "dark" || value === "light";
-  const isScale = (value) => value === "small" || value === "default" || value === "large";
-  const storedMode = readKey("fleet-console.mobile-color-mode");
-  const storedScale = readKey("fleet-console.mobile-font-scale");
-  const colorMode = isMode(storedMode) ? storedMode : "system";
-  const fontScale = isScale(storedScale) ? storedScale : "default";
-  const matches = (query) => typeof window.matchMedia === "function" && window.matchMedia(query).matches;
-  const systemScheme = matches("(prefers-color-scheme: light)") ? "light" : "dark";
-  root.setAttribute("data-mobile-scheme", colorMode === "system" ? systemScheme : colorMode);
-  root.setAttribute("data-mobile-font-scale", fontScale);
 })();

@@ -30,15 +30,11 @@ function advance(springs: Map<WorkingGlyph, Spring>, target: WorkingGlyph, dt: n
   }
 }
 
-/** 캔버스가 놓인 표면의 밝기 극성을 읽는다(더 월드 하늘 위상 → 모바일 팔레트 → 데스크톱 테마). */
+/** 캔버스가 놓인 표면의 밝기 극성을 읽는다(더 월드 하늘 위상 → 데스크톱 테마). */
 function isLightCapsuleSurface(canvas: HTMLCanvasElement): boolean {
   const worldRoot = canvas.closest<HTMLElement>(".the-world-root[data-sky-phase]");
   if (worldRoot) return worldRoot.getAttribute("data-sky-phase") === "day";
   const root = canvas.ownerDocument.documentElement;
-  if (root.getAttribute("data-view-mode") === "mobile") {
-    const scheme = root.getAttribute("data-mobile-scheme");
-    if (scheme === "light" || scheme === "dark") return scheme === "light";
-  }
   return root.getAttribute("data-theme") === "light";
 }
 
@@ -64,7 +60,7 @@ export function WorkingCapsule({ glyph }: { readonly glyph: WorkingGlyph }) {
     const root = canvas.ownerDocument.documentElement;
     const worldRoot = canvas.closest<HTMLElement>(".the-world-root[data-sky-phase]");
     const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(syncTheme) : null;
-    observer?.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-view-mode", "data-mobile-scheme"] });
+    observer?.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
     if (worldRoot) observer?.observe(worldRoot, { attributes: true, attributeFilter: ["data-sky-phase"] });
 
     let frame: number;

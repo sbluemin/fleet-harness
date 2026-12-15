@@ -554,11 +554,10 @@ it("keeps independent group journals alive across view closure, merges only conf
   expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
 });
 
-it("keeps group timeline sockets and dormant history closed until the conversation layout is active and a view demands the root, or a live mobile group is open", async () => {
+it("keeps group timeline sockets and dormant history closed until the conversation layout is active and a view demands the root", async () => {
   const previous = getState();
   const previousAgent = getAgentState();
   let active = false;
-  let subject: string | null = null;
   const listeners = new Set<() => void>();
   setState({ objectiveRecords: [{ id: "root", commodoreId: "c1", theaterId: "theater", title: "Commander",
     ts: { createdAt: 1, updatedAt: 1 }, sessions: [{ id: "archived", ts: { createdAt: 3, updatedAt: 3 } }] },
@@ -578,7 +577,7 @@ it("keeps group timeline sockets and dormant history closed until the conversati
   });
   const dispose = installGroupTimeline({
     experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} },
-    conversation: { isActive: () => active, subjectObjectiveId: () => subject, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
+    conversation: { isActive: () => active, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
   });
   function GroupProbe() { useGroupTimeline("root"); return null; }
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
@@ -597,19 +596,6 @@ it("keeps group timeline sockets and dormant history closed until the conversati
     expect(fakeConnection.sockets.some((entry) => entry.fields.objectiveId === "unviewed")).toBe(false);
     expect(httpFetches.some((entry) => entry.url.includes("/sessions/archived/chat-history"))).toBe(true);
     active = false;
-    act(() => { for (const listener of listeners) listener(); });
-    expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
-    // 모바일: 채팅 어댑터가 살아 있지 않으면 열린 그룹 루트여도 소켓을 열지 않는다.
-    act(() => { setAgentState({ sessions: { ...getAgentState().sessions, root: { ...session, chatActive: false } } }); });
-    subject = "root";
-    act(() => { for (const listener of listeners) listener(); });
-    await act(async () => { await Promise.resolve(); });
-    expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
-    // 살아 있는 그룹 채팅은 설정 없이 그 루트의 몫만 열고, 대화 목록(주인 없음)으로 돌아가면 닫는다.
-    act(() => { setAgentState({ sessions: { ...getAgentState().sessions, root: session } }); });
-    await act(async () => { await Promise.resolve(); });
-    expect(fakeConnection.sockets.filter((entry) => entry.socket.readyState !== 3).map((entry) => entry.fields.objectiveId === "root")).toEqual([true]);
-    subject = null;
     act(() => { for (const listener of listeners) listener(); });
     expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
   } finally {

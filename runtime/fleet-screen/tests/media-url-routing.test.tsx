@@ -72,7 +72,7 @@ function bindPrefixedServer(options: {
 }
 
 describe("document media URL routing through serverMediaUrl", () => {
-  it("renders commodore, taskforce, objectives, and agent chat attachments under prefixed mobile (/s/<id>/...) and app-scheme mediaUrl while rejecting untrusted URLs", () => {
+  it("renders commodore, taskforce, objectives, and agent chat attachments under prefixed relay (/s/<id>/...) and app-scheme mediaUrl while rejecting untrusted URLs", () => {
     // 1) Commodore transcript projection emits raw contract path, then ChatDispatchAttachments resolves mediaUrl once after allowlist check.
     const commodoreTranscript = commodoreChatEntries(
       ((key: string) => key) as never,
@@ -103,7 +103,7 @@ describe("document media URL routing through serverMediaUrl", () => {
     ];
 
     const scenarios = [
-      { id: "srv-mobile", format: (path: string) => `/s/srv-mobile${path}` },
+      { id: "srv-remote", format: (path: string) => `/s/srv-remote${path}` },
       { id: "srv-desktop", format: (path: string) => `fleet-media://srv-desktop${path}` },
     ];
 
@@ -158,8 +158,8 @@ describe("document media URL routing through serverMediaUrl", () => {
     ];
     const requestedPaths: string[] = [];
     bindPrefixedServer({
-      id: "srv-mobile",
-      mediaUrl: (path) => `/s/srv-mobile${path}`,
+      id: "srv-remote",
+      mediaUrl: (path) => `/s/srv-remote${path}`,
       onRequest: (path) => {
         requestedPaths.push(path);
         if (path.startsWith("/api/v1/objectives/shared/list")) {
@@ -200,7 +200,7 @@ describe("document media URL routing through serverMediaUrl", () => {
     });
     const attSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".media-viewer img")].map((img) => img.getAttribute("src"));
     expect(attSrcs).toEqual([
-      "/s/srv-mobile/api/v1/objectives/attachment/file?objectiveId=op-media-1&attachmentId=att-1",
+      "/s/srv-remote/api/v1/objectives/attachment/file?objectiveId=op-media-1&attachmentId=att-1",
     ]);
     expect(document.body.querySelector(".media-viewer-edit")).toBeNull();
 
@@ -208,15 +208,15 @@ describe("document media URL routing through serverMediaUrl", () => {
     act(() => { openSharedFolderViewer(objective.id, sharedEntries, "captures/ui.png"); });
     const sharedImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".media-viewer img")].map((img) => img.getAttribute("src"));
     expect(sharedImgSrcs).toEqual([
-      "/s/srv-mobile/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
-      "/s/srv-mobile/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
+      "/s/srv-remote/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
+      "/s/srv-remote/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
     ]);
 
     act(() => { openSharedFolderViewer(objective.id, sharedEntries, "bundle.zip"); });
     const downloadLinks = [...document.body.querySelectorAll<HTMLAnchorElement>(".media-viewer a[download]")];
     expect(downloadLinks).toHaveLength(1);
     for (const link of downloadLinks) {
-      expect(link.getAttribute("href")).toBe("/s/srv-mobile/api/v1/objectives/shared/file?objectiveId=op-media-1&path=bundle.zip&download=1");
+      expect(link.getAttribute("href")).toBe("/s/srv-remote/api/v1/objectives/shared/file?objectiveId=op-media-1&path=bundle.zip&download=1");
       expect(link.hasAttribute("download")).toBe(true);
     }
 
@@ -230,8 +230,8 @@ describe("document media URL routing through serverMediaUrl", () => {
     act(() => { openResultViewer(objective.id, "res-img", null, { onSelectResult }); });
     const resImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".media-viewer img")].map((img) => img.getAttribute("src"));
     expect(resImgSrcs).toEqual([
-      "/s/srv-mobile/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-img&v=ev-1",
-      "/s/srv-mobile/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-img&v=ev-1",
+      "/s/srv-remote/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-img&v=ev-1",
+      "/s/srv-remote/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-img&v=ev-1",
     ]);
 
     act(() => { document.querySelector(".media-viewer")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" })); });
@@ -265,7 +265,7 @@ describe("document media URL routing through serverMediaUrl", () => {
       expect(safeExternalResultUrl(bad), `expected reject for ${bad}`).toBeNull();
     }
 
-    bindPrefixedServer({ id: "srv-mobile", mediaUrl: (path) => `/s/srv-mobile${path}` });
+    bindPrefixedServer({ id: "srv-remote", mediaUrl: (path) => `/s/srv-remote${path}` });
     const objective: Objective = {
       id: "op-result-url-sec",
       commodoreId: "comm-1",

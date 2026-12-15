@@ -15,7 +15,7 @@ pnpm --filter @fleet-console/web exec vite build -c vite.dev-multi.config.ts && 
 
 ### `B_staleAfterSwitch` (Post-Switch Stale List Probe)
 
-Reproduces or verifies active-server commodore/objective list freshness across A→B and B→A switches after out-of-band API mutations (create commodore, create objective, rename commodore, delete commodore) in both wide sidebar (`1440×900`) and mobile home/console-sheet (`390×844`):
+Reproduces or verifies active-server commodore/objective list freshness across A→B and B→A switches after out-of-band API mutations (create commodore, create objective, rename commodore, delete commodore) in the unified sidebar at both wide (`1440×900`) and narrow (`390×844`) widths:
 
 ```sh
 pnpm --filter @fleet-console/web exec vite build -c vite.dev-multi.config.ts && \

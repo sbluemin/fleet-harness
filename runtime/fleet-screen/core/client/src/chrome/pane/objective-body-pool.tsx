@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { findAgentObjectiveKind } from "../../../../../features/execution/shared/objective-kind.js";
-import type { ClientMobileObjectiveCapability } from "../../../../../features/workspace/shared/mobile.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveKindDescriptor, ObjectiveRenderContext, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
 
@@ -31,8 +30,6 @@ export interface ObjectiveBodyConfig {
   readonly companionsOpen?: boolean;
   readonly hiddenCompanionPanelIds?: readonly string[];
   readonly onSetCompanionPanelVisible?: (companionPanelId: string, visible: boolean) => void;
-  /** 모바일 Objective 화면이 실어 주는 ⋮ 창구. 없으면 본문은 모바일 ⋮이 없는 호스트로 읽는다. */
-  readonly mobileObjective?: ClientMobileObjectiveCapability;
 }
 
 interface PoolRegistry {
@@ -143,7 +140,7 @@ export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capa
           if (!descriptor?.render) return null;
           const config = configsRef.current.get(objectiveRecord.id) ?? defaultConfig(objectiveRecord);
           const parked = !slotsRef.current.has(objectiveRecord.id);
-          // 데스크톱은 지금 슬롯에 선 본문만 둔다. 모바일 화면 사이 이동은 portal을 보존한다.
+          // 지금 슬롯에 선 본문만 둔다. releaseParkedBodies가 false일 때만 portal을 보존한다.
           if (releaseParkedBodies && parked) return null;
           const lastVisibleZoom = lastVisibleZoomsRef.current.get(objectiveRecord.id);
           const bodyConfig = parked && lastVisibleZoom !== undefined
@@ -191,7 +188,6 @@ function sameBodyConfig(previous: ObjectiveBodyConfig | undefined, next: Objecti
     && previous.companionsOpen === next.companionsOpen
     && previous.hiddenCompanionPanelIds === next.hiddenCompanionPanelIds
     && previous.onSetCompanionPanelVisible === next.onSetCompanionPanelVisible
-    && previous.mobileObjective === next.mobileObjective
     && previous.bodyLive === next.bodyLive;
 }
 
@@ -266,7 +262,6 @@ const PooledObjectiveBody = memo(function PooledObjectiveBody({ objectiveRecord,
     onRequestCompanions: current.onRequestCompanions === undefined
       ? undefined
       : (open: boolean) => configRef.current?.onRequestCompanions?.(open),
-    ...(current.mobileObjective === undefined ? {} : { mobileObjective: current.mobileObjective }),
     companionsOpen: current.companionsOpen,
     hiddenCompanionPanelIds: current.hiddenCompanionPanelIds,
     onSetCompanionPanelVisible: current.onSetCompanionPanelVisible === undefined

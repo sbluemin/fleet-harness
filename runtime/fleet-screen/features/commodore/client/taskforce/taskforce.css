@@ -1,5 +1,4 @@
-/* 반경 — 공용 어휘(theme.css)와 값이 다른 이 파일의 반경을 역할 이름으로 모은다. 값은 원래 리터럴 그대로다.
-   --radius-xs·md는 모바일에서 커지므로(6→8, 10→14) 데스크톱 값이 같아도 여기서 빌리지 않는다. */
+/* 반경 — 공용 어휘(theme.css)와 값이 다른 이 파일의 반경을 역할 이름으로 모은다. 값은 원래 리터럴 그대로다. */
 :root {
   --taskforce-radius-link: 3px;
   --taskforce-radius-text-button: 4px;
@@ -64,7 +63,7 @@
 .taskforce-picker-empty { display: flex; min-height: 46px; align-items: center; margin: 0; padding: 4px 11px; color: var(--text-tertiary); font-size: var(--t-sm); }
 .taskforce-close:hover { background: var(--wash-hover); }
 /* 더 월드(원탁 소집 등) 전용 크림 라이트 외관 — data-appearance="world-light"가 켜진 포털 인스턴스에만 적용해
-   콘솔 타 화면(사이드바·검색·모바일)의 기본 다크/테마 모달은 전혀 변경하지 않는다. */
+   콘솔 타 화면(사이드바·검색)의 기본 다크/테마 모달은 전혀 변경하지 않는다. */
 .taskforce-scrim[data-appearance="world-light"] {
   color-scheme: light;
   --dialog-scrim: oklch(24% 0.020 220 / 26%);
@@ -201,20 +200,12 @@
 /* 말풍선 속 지목은 공용 MentionChip(1:1과 같은 면)이라 이 파일에 자리를 두지 않는다. 사람 말풍선에서는 말풍선색을 이어받는다. */
 /* 다크 피드의 저채도 이름 잉크에 같은 사령관의 아바타 톤을 더한다. 라이트는 대비를 지키는 기본 identity ink를 쓴다. */
 :root:not([data-theme="light"]) .taskforce-conversation .group-chat-name[class*="is-tone-"] { --speaker-name-ink: var(--text-primary); --speaker-name-face: var(--text-primary); color: color-mix(in oklch, var(--speaker-name-ink) 25%, var(--speaker-name-face)); }
-/* 모바일 레이아웃 + 앱 테마 라이트 — 1:1 사령관 대화의 모바일 이름 규칙(`is-avatar-tone`)과 같은 식·같은 키
-   (`data-mobile-scheme`)로 톤을 되살린다. 이름 인라인 vars를 읽으므로 행 vars와 어긋나지 않는다.
-   1371의 모바일 회색(0,4,0)을 이기고, `.taskforce-conversation` 아래로만 둔다. */
-:root[data-theme="light"][data-view-mode="mobile"]:not([data-mobile-scheme="light"]) .taskforce-conversation .group-chat-name[class*="is-tone-"] { color: color-mix(in oklch, var(--speaker-name-ink) 25%, var(--speaker-name-face)); }
-:root[data-theme="light"][data-view-mode="mobile"][data-mobile-scheme="light"] .taskforce-conversation .group-chat-name[class*="is-tone-"] { color: var(--speaker-name-ink); }
 /* TF 사령관 말풍선 테두리(승인 B안, 설정에서 켰을 때만) — 같은 말 이름 글자색과 같다. 행 vars는 이름 인라인과 같은 단일 출처
    (`speakerNameStyle`)라 어긋나지 않는다. 면·반경·여백은 그대로, 테두리만 1px로 — 라이트의 0.5px 중립 링을 대신한다.
    `is-continued`를 포함한 모든 사령관 말풍선이 대상이다. 사람·시스템·사령관 via 말풍선은 건드리지 않는다. */
 :root[data-taskforce-bubble-color="on"] .taskforce-conversation .group-chat-agent[data-speaker-tone] > .group-chat-agent-box > .group-chat-bubble.is-agent { border-width: 1px; border-color: var(--speaker-name-ink); }
 /* 다크 이름과 같은 저채도 믹스 — 행 vars(인라인과 같은 값)로 같은 식을 읽는다. */
 :root[data-taskforce-bubble-color="on"]:not([data-theme="light"]) .taskforce-conversation .group-chat-agent[data-speaker-tone] > .group-chat-agent-box > .group-chat-bubble.is-agent { border-color: color-mix(in oklch, var(--speaker-name-ink) 25%, var(--speaker-name-face)); }
-/* 모바일 레이아웃 + 앱 테마 라이트의 테두리 — 위 이름과 같은 식을 행 vars(인라인과 같은 값)로 읽는다. */
-:root[data-taskforce-bubble-color="on"][data-theme="light"][data-view-mode="mobile"]:not([data-mobile-scheme="light"]) .taskforce-conversation .group-chat-agent[data-speaker-tone] > .group-chat-agent-box > .group-chat-bubble.is-agent { border-color: color-mix(in oklch, var(--speaker-name-ink) 25%, var(--speaker-name-face)); }
-:root[data-taskforce-bubble-color="on"][data-theme="light"][data-view-mode="mobile"][data-mobile-scheme="light"] .taskforce-conversation .group-chat-agent[data-speaker-tone] > .group-chat-agent-box > .group-chat-bubble.is-agent { border-color: var(--speaker-name-ink); }
 .taskforce-error { color: var(--coral); font-size: var(--t-sm); margin: 4px 0; }
 .taskforce-conversation { display: flex; flex-direction: column; flex: 1; height: 100%; min-width: 0; min-height: 0; container: commodore-conv / inline-size; }
 .conversation-pill-surface-mark:has(> .taskforce-stack) { width: 20px; height: 20px; flex: none; }
@@ -223,7 +214,7 @@
 .conversation-panel-identity-mark > .taskforce-stack { flex-basis: 64px; width: 64px; height: 64px; transform: none; }
 .taskforce-conversation > .group-chat { flex: 1; min-height: 0; }
 .taskforce-foot { width: 100%; padding: 8px var(--group-chat-gutter, clamp(16px, 4cqi, 48px)) 16px; }
-:root:not([data-view-mode="mobile"]) .taskforce-conversation .group-chat-dock .taskforce-foot { padding-inline: 0; }
+.taskforce-conversation .group-chat-dock .taskforce-foot { padding-inline: 0; }
 /* 사령관 1:1과 같이 입력 캡슐이 대화 열 너비를 다 쓴다. */
 .taskforce-foot .objectives-commodore-composer { width: 100%; max-width: none; box-sizing: border-box; }
 .taskforce-paused { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid color-mix(in oklch, var(--warn) 35%, transparent); border-radius: var(--taskforce-radius-notice); background: color-mix(in oklch, var(--warn) 9%, var(--surface-panel)); color: var(--text-primary); font-size: var(--t-md); }
@@ -253,171 +244,6 @@
 .taskforce-recipient-list { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: .5px solid var(--hairline); }
 .taskforce-recipient { display: inline-flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
 .taskforce-recipient-name { color: var(--text-secondary); font-size: var(--t-xs); overflow-wrap: anywhere; }
-/* 폰 화면 — 대화가 화면 전체를 쓰고(위로 머리 뒤, 아래로 입력 독 뒤까지) 머리는 위에 떠 있다. 로그·독은 그룹 대화의 폰 규칙(--m-chrome-top, --m-dock-h, --m-safe-bottom)이 그대로 맡는다.
-   모바일 층 순서(셸 안): 요청 배너(48)·부유 위젯(60)·결과 창 모바일(70) < 태스크포스 화면(89) < 팝업 뿌리(.console-area-popup-root, 92) < 업데이트 화면(95).
-   `.mobile-update-screen`(95)은 canary에서 태스크포스(100)에 가렸으나, 업데이트 중 화면이 위에 서는 쪽이 의도이므로 89로 두어 위에 서게 한다. */
-.taskforce-mobile-screen { --m-chrome-top: calc(108px + var(--m-safe-top, 0px)); position: fixed; inset: 0; z-index: 89; display: flex; flex-direction: column; overflow: hidden; background: var(--m-bg, var(--surface-panel)); animation: taskforce-mobile-in 260ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
-.taskforce-mobile-screen.is-leaving { animation: taskforce-mobile-out 230ms cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
-:root[data-view-mode="mobile"] .taskforce-mobile-screen[data-fold-split] {
-  left: var(--m-fold-list-width, 0px);
-  bottom: 0;
-  animation: taskforce-split-in 210ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-:root[data-mobile-settings-open] .taskforce-mobile-screen {
-  display: none;
-}
-:root[data-view-mode="mobile"] .taskforce-mobile-screen[data-fold-split] > header {
-  padding-left: 14px;
-}
-@keyframes taskforce-mobile-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
-@keyframes taskforce-mobile-out { from { transform: translateX(0); } to { transform: translateX(100%); } }
-@keyframes taskforce-split-in { from { transform: translate3d(14px, 0, 0); opacity: 0.72; } to { transform: translate3d(0, 0, 0); opacity: 1; } }
-@keyframes taskforce-mobile-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes taskforce-mobile-fade-out { from { opacity: 1; } to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .taskforce-mobile-screen,
-  :root[data-view-mode="mobile"] .taskforce-mobile-screen[data-fold-split] { animation: taskforce-mobile-fade-in 60ms linear; }
-  .taskforce-mobile-screen.is-leaving { animation: taskforce-mobile-fade-out 60ms linear forwards; }
-}
-:root[data-reduce-motion="on"] .taskforce-mobile-screen,
-:root[data-reduce-motion="on"][data-view-mode="mobile"] .taskforce-mobile-screen[data-fold-split] { animation: taskforce-mobile-fade-in 60ms linear; }
-:root[data-reduce-motion="on"] .taskforce-mobile-screen.is-leaving { animation: taskforce-mobile-fade-out 60ms linear forwards; }
-/* 머리는 중앙 초상(아바타 클러스터 + 방명·인원 칩)과 좌우 대칭 트랙으로 띄우고, ::before가 상태바~칩 아래까지 부드럽게 페이드된다. 단추·칩만 눌린다. */
-.taskforce-mobile-screen > header {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(44px, 1fr);
-  align-items: start;
-  gap: 8px;
-  box-sizing: border-box;
-  min-height: calc(108px + var(--m-safe-top, 0px));
-  padding: calc(var(--m-safe-top, 0px) + 12px) calc(14px + var(--m-safe-right, 0px)) 0 calc(14px + var(--m-safe-left, 0px));
-  background: transparent;
-  pointer-events: none;
-}
-.taskforce-mobile-screen > header:has(.context-rail-hchip) {
-  grid-template-columns: minmax(68px, 1fr) minmax(0, auto) minmax(68px, 1fr);
-}
-.taskforce-mobile-screen > header::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  z-index: -1;
-  height: var(--m-fade-top-portrait-h, calc(var(--m-safe-top, 0px) + 132px));
-  pointer-events: none;
-  background: var(--m-fade-top-portrait, var(--m-fade-top, var(--m-fade-down, var(--m-bg))));
-}
-.taskforce-mobile-screen > header > .mobile-bar-button {
-  justify-self: start;
-  pointer-events: auto;
-}
-.taskforce-mobile-screen > header > .mobile-portrait-slot {
-  display: flex;
-  justify-content: center;
-  min-width: 0;
-  max-width: 100%;
-  pointer-events: none;
-}
-.taskforce-mobile-screen .mobile-portrait-av > .taskforce-stack {
-  flex: none;
-  width: 100%;
-  height: 100%;
-}
-.taskforce-mobile-screen .taskforce-portrait-count {
-  flex: none;
-  color: var(--m-text-muted);
-  font-size: var(--m-fs-meta);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-}
-.taskforce-mobile-screen .taskforce-mobile-head-actions {
-  justify-self: end;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  pointer-events: none;
-}
-.taskforce-mobile-screen .taskforce-mobile-head-actions > * {
-  pointer-events: auto;
-}
-.taskforce-mobile-screen > header .mobile-bar-button { background: var(--m-surface); border: 1px solid var(--m-hairline-strong); border-radius: 50%; color: var(--m-text); }
-@media (orientation: landscape) and (max-height: 520px) {
-  .taskforce-mobile-screen {
-    --m-chrome-top: calc(52px + var(--m-safe-top, 0px));
-  }
-  .taskforce-mobile-screen > header {
-    align-items: center;
-    min-height: calc(52px + var(--m-safe-top, 0px));
-    padding-top: calc(var(--m-safe-top, 0px) + 4px);
-    padding-bottom: 4px;
-  }
-  .taskforce-mobile-screen > header::before {
-    height: var(--m-fade-top-portrait-compact-h, calc(var(--m-safe-top, 0px) + 72px));
-    background: var(--m-fade-top-portrait-compact, var(--m-fade-top-portrait, var(--m-fade-top, var(--m-fade-down, var(--m-bg)))));
-  }
-  .taskforce-mobile-screen > header:has(.context-rail-hchip) {
-    grid-template-columns: minmax(118px, 1fr) minmax(0, auto) minmax(118px, 1fr);
-  }
-  .taskforce-mobile-screen .mobile-portrait-trigger {
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    min-height: 44px;
-    padding: 3px 14px 3px 6px;
-    background: var(--m-surface);
-    border: 1px solid var(--m-hairline-strong);
-    border-radius: var(--radius-pill);
-  }
-  .taskforce-mobile-screen .mobile-portrait-trigger:active {
-    background: var(--m-selected);
-  }
-  .taskforce-mobile-screen .mobile-portrait-trigger:active .mobile-portrait-name {
-    background: transparent;
-  }
-  .taskforce-mobile-screen .mobile-portrait-trigger:focus-visible {
-    box-shadow: var(--focus-face);
-  }
-  .taskforce-mobile-screen .mobile-portrait-trigger:focus-visible .mobile-portrait-name {
-    box-shadow: none;
-  }
-  .taskforce-mobile-screen .mobile-portrait-av {
-    width: 34px;
-    height: 34px;
-    margin-top: 0;
-  }
-  .taskforce-mobile-screen .mobile-portrait-name {
-    min-width: 0;
-    min-height: 0;
-    margin-top: 0;
-    padding: 0;
-    font-size: var(--m-fs-meta);
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-  }
-  .taskforce-mobile-screen .taskforce-portrait-count {
-    font-size: var(--m-fs-caption);
-  }
-  .taskforce-mobile-screen .taskforce-mobile-head-actions {
-    flex-direction: row-reverse;
-    align-items: center;
-    gap: 6px;
-  }
-}
-.taskforce-mobile-screen .taskforce-conversation { flex: 1; height: auto; padding-top: 0; }
-/* MobileSheet는 .console-area-popup-root로 포털되므로 공개 호스트 속성(data-host-surface="mobile-sheet")으로 여백을 맞춘다. */
-[data-host-surface="mobile-sheet"] .taskforce-member-remove { visibility: visible; }
-.taskforce-sheet-cards { --context-rail-chip-width: 58px; display: flex; gap: var(--space-2); padding: 0 16px 16px; }
-.taskforce-sheet-cards .context-rail-chip[aria-pressed="true"] { background: var(--m-selected); }
-.taskforce-mobile-screen .taskforce-details, [data-host-surface="mobile-sheet"] .taskforce-details { padding: 0 16px 16px; }
-/* MobileSheet(z 51) 안에서 여는 턴 상한 선택 목록은 기본 --z-select-popover(40) 위에 서야 시트에 가려지지 않는다. */
 .fc-select__popup.taskforce-chain-limit-popup { z-index: calc(var(--z-overlay) + 1); }
 .taskforce-dialog button:focus-visible, .taskforce-conversation button:focus-visible, .taskforce-details button:focus-visible, .taskforce-picker button:focus-visible { box-shadow: var(--focus-face); outline: none; }
 .taskforce-dialog input:focus-visible, .taskforce-dialog textarea:focus-visible { box-shadow: var(--field-focus-edge); outline: none; }

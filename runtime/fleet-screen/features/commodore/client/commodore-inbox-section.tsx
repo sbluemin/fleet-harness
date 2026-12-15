@@ -1,5 +1,4 @@
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
-import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { ContextRailInlineChip } from "../../workspace/client/conversation/context-rail/inline.js";
 import { COMMODORE_SURFACE_ID, openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation-nav.js";
 import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
@@ -53,7 +52,6 @@ import {
   uploadCommodoreAttachment,
   discardCommodoreAttachment,
   noteCommodoreLanguage,
-  openCommodoreMobile,
   readCommodore,
   transcriptNeeded,
   readCommodoreExperiment,
@@ -157,11 +155,6 @@ export const commodoreInboxSection: TheaterInboxSectionDescriptor = {
   },
   subscribe: subscribeCommodore,
   render: (context) => <CommodoreInboxSection context={context} />,
-  // 폰 배치로 바뀌면 같은 구역의 폰 사령관 화면으로 넘긴다.
-  onLeaveDesktop: ({ theater, pageId }) => {
-    const commodoreId = inboxCommodore(theater.id);
-    if (commodoreId) openCommodoreMobile(commodoreTabOf(pageId) ?? "log", commodoreId, true);
-  },
   // 대화 중심 화면에서 기록을 여는 요청은 가운데 칸의 사령관 대화가 받는다 — 「활동」 칸은 그 대화의 오른쪽 사이드바가 대신한다.
   // 사령관 머리 착지는 이 칸을 연다. 주소가 사령관 UUID 가 아니면(Theater 해시) 대화를 세우지 않는다.
   // 「설정」 칸 요청은 대화 입력창의 설정 칸(작전 구역)이 받는다 — 대화 중심 화면의 오른쪽 사이드바에는 설정이 없다.
@@ -857,32 +850,13 @@ function subscribeCommodoreInbox(
   return () => { set.delete(listener); if (set.size === 0) bucket.inboxListeners.delete(theaterId); };
 }
 
-/** 폰 사령관 화면의 「보내는 중…」 말풍선 — 확정 줄이 오기 전까지 기록 맨 아래에 선다. 이미지는 보낸 썸네일 그대로다. */
-export interface CommodorePendingMessage {
-  readonly key: number;
-  readonly text: string;
-  readonly at: number;
-  readonly images: readonly { readonly key: string; readonly name: string; readonly url: string }[];
-}
-
-/**
- * 폰 사령관 화면(바로가기 목적지)에서 쓸 때만 싣는다. 데스크톱과 같은 캡슐·초안·첨부 길이고, 폰에서 달라지는 것만 여기서 받는다:
- * 연결이 끊기면 잠그고, 보내기 실패는 입력창 위 안내 줄이 말하고, 보내는 동안의 말풍선은 화면이 그린다.
- */
-export interface CommodoreComposerPhone {
-  readonly online: boolean;
-  readonly failure: string | null;
-  readonly onPending: (pending: CommodorePendingMessage | null) => void;
-}
-
 interface CommodoreComposerProps {
   readonly t: T;
   readonly theaterId: string;
   readonly active: boolean;
   readonly running?: boolean;
-  readonly phone?: CommodoreComposerPhone;
   /**
-   * 결정 한 줄의 조각 — 대화 독(`GroupConversation`)이 아닌 표면(기록 탭·폰 기록)이 입력창과 함께 세운다.
+   * 결정 한 줄의 조각 — 대화 독(`GroupConversation`)이 아닌 표면(기록 탭)이 입력창과 함께 세운다.
    * 한 줄은 위 요약 줄 자리에, 펼친 내용은 그 위에 선다. 대화 독이 조각을 세우는 표면은 이 값을 주지 않는다.
    */
   readonly decisionDock?: CommodoreDecisionDock | null;
@@ -920,9 +894,6 @@ interface CommodoreComposerProps {
   readonly trailingActions?: ReactNode;
 }
 
-/** 터치 기기의 화면 키보드에서는 Enter 가 줄바꿈이다 — 보내기는 원으로 한다. 하드웨어 키보드(정밀 포인터)는 Enter 로 보낸다. */
-const touchFirst = () => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
-
 export function CommodoreComposer(props: CommodoreComposerProps) {
   const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
   // Theater·활성 서버가 바뀌면 /clear 확인·메뉴·조합 상태도 새 대화의 것이 된다. 초안만 서버별 외부 메모리에서 복원한다.
@@ -934,7 +905,7 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
  * 입력창 위 한 줄 안내. 외형·첨부 문구는 SDK(`Execution composer primitives`)가 한 벌로 가진다. 「+」 메뉴의 둘째 행만 사령관의 것
  * (「지휘관 참조」)이다.
  */
-function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, phone, decisionDock, decisionShell = false, placeholder, onFail, onClear, surface: surfaceProp, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, decisionDock, decisionShell = false, placeholder, onFail, onClear, surface: surfaceProp, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
   const isTaskforce = surfaceProp === "taskforce" || allowedCommodoreIds !== undefined;
   const storageKey = draftKey ?? theaterId;
   const accent = useAvatarAccent(commodoreAvatarKey(theaterId));
@@ -972,7 +943,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const [menuOpen, setMenuOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const stop = () => {
-    if (!running || stopping || (phone && !phone.online)) return;
+    if (!running || stopping) return;
     onClear();
     setStopping(true);
     void stopCommodore(theaterId).catch((error) => { if (mounted.current) onFail(error); }).finally(() => { if (mounted.current) setStopping(false); });
@@ -982,12 +953,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const menuRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const menuId = `commodore-composer-menu-${storageKey}`;
-  // 폰은 연결이 끊기면 잠근다. 데스크톱은 /clear와 초안 편집을 위해 입력을 열어 둔다.
-  const usable = active && (phone ? phone.online : true);
-  // 실제 모바일 화면(사령관 phone 및 태스크포스 포함)에서는 전송 중 contentEditable 해제로 IME가 닫히지 않게 유지하고,
-  // 데스크톱은 기존 전송 중 입력 잠금을 그대로 보존한다.
-  const viewMode = useViewMode();
-  const mobileSurface = Boolean(phone) || viewMode.effective === "mobile";
+  const usable = active;
   const surface = useConversationSurface();
   const handledFocus = useRef(0);
   const focusRequest = surface?.params.focusComposer === true && (
@@ -996,10 +962,10 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   ) ? surface.nonce : 0;
   // 데이터가 늦게 와서 컴포저가 뒤늦게 서도 선택 요청을 소비한다. 같은 요청으로 초안을 다시 그릴 때는 포커스를 빼앗지 않는다.
   useLayoutEffect(() => {
-    if (phone || !focusRequest || handledFocus.current === focusRequest || sending || clear.busy || !inputRef.current) return;
+    if (!focusRequest || handledFocus.current === focusRequest || sending || clear.busy || !inputRef.current) return;
     inputRef.current.focus({ preventScroll: true });
     handledFocus.current = focusRequest;
-  }, [focusRequest, phone, sending, clear.busy]);
+  }, [focusRequest, sending, clear.busy]);
   const finishSentDraft = (sentKeys: readonly string[], sentRevision: number, discardSent: boolean, sentQuoteKeys: readonly string[] = []) => {
     const current = draft.read();
     draft.attachments.releaseSent(sentKeys, discardSent);
@@ -1049,28 +1015,27 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const files = drainCommodoreInbox(storageKey, server);
     if (files.length === 0) return;
     addFiles(files);
-    if (!phone) inputRef.current?.focus();
+    inputRef.current?.focus();
   };
   useEffect(() => subscribeCommodoreInbox(storageKey, () => takeInbox.current(), server), [storageKey, server]);
   useEffect(() => subscribeCommodoreDraftFocus(storageKey, () => {
-    if (phone) return;
     window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-  }, server), [storageKey, phone, server]);
+  }, server), [storageKey, server]);
   useEffect(() => {
-    if (!consumePendingCommodoreDraftFocus(storageKey, server) || phone) return;
+    if (!consumePendingCommodoreDraftFocus(storageKey, server)) return;
     const raf = window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
     return () => { window.cancelAnimationFrame(raf); };
-  }, [storageKey, phone, server]);
-  // 다른 표면이 인용을 붙이면 커서가 이 입력창으로 온다(폰은 화면 키보드를 올리지 않는다). 처음 서는 순간의 기존 칩은 초점을 가져가지 않는다.
+  }, [storageKey, server]);
+  // 다른 표면이 인용을 붙이면 커서가 이 입력창으로 온다. 처음 서는 순간의 기존 칩은 초점을 가져가지 않는다.
   const quoteCount = useRef(quotes.length);
   useEffect(() => {
-    if (quotes.length > quoteCount.current && !phone) inputRef.current?.focus();
+    if (quotes.length > quoteCount.current) inputRef.current?.focus();
     quoteCount.current = quotes.length;
-  }, [quotes.length, phone]);
+  }, [quotes.length]);
   useEffect(() => { takeInbox.current(); }, [usable, sending, clear.busy]);
   const uploading = attachments.some((item) => item.uploading);
-  // /clear 는 데스크톱 사령관 입력창만의 길이다 — 폰과 태스크포스에서는 사령관 /clear 로컬 분기를 상속하지 않는다.
-  const isClear = !phone && !isTaskforce && text.trim() === "/clear";
+  // /clear 는 사령관 입력창만의 길이다 — 태스크포스에서는 사령관 /clear 로컬 분기를 상속하지 않는다.
+  const isClear = !isTaskforce && text.trim() === "/clear";
   const armed = (usable || isClear) && (!!text.trim() || (!isClear && quotes.length > 0)) && !sending && !clear.busy && !uploading && !cliBlocked;
   // 그룹 채팅 입력창(`group-composer.tsx`)처럼 턴 진행 중이고 보낼 내용(글·첨부·인용)이 없을 때만 한 자리 버튼을 정지로 바꾼다.
   const stopMode = running && !text.trim() && attachments.length === 0 && quotes.length === 0 && !sending && !clear.busy;
@@ -1106,8 +1071,6 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const sentQuotes = draft.quotes.read();
     // 인용은 문면 끝 줄로 합성된다 — 사령관 기록은 그 줄을 떼어 칩으로 세운다(`commodore-chat.ts`).
     const message = composeQuotedPrompt(typed, composerQuoteValues(sentQuotes)).trim();
-    // 폰에서 빈 입력으로 원을 누르면 입력칸에 초점만 간다(FD-19).
-    if (phone && !message) { inputRef.current?.focus(); return; }
     if (draft.read().sending || uploading || clear.busy) return;
     const sent = draft.read();
     const sentItems = draft.attachments.read().items;
@@ -1123,14 +1086,6 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const { clientSendId, finish } = beginSend(capsuleRef.current);
     onClear(); setBudgetNotice(null); setMenuOpen(false);
     setSending(true);
-    // 전환을 맡은 화면에서는 접수 전까지 입력창이 초안과 첨부를 보여 준다.
-    // 임시 행까지 먼저 붙이면 목록이 두 번 움직인다. 독립 입력창만 기존 대기 행을 쓴다.
-    if (!clientSendId) phone?.onPending({
-      key: Date.now(),
-      text: referencePlainText(typed, sent.references.map(({ id, title }) => ({ id, label: title }))),
-      at: Date.now(),
-      images: sentItems.map((item) => ({ key: item.key, name: item.name, url: item.previewUrl })),
-    });
     const ids = draft.attachments.ids();
     const outgoingReferences: readonly CommodoreOutgoingReference[] = sent.references.map((reference) => {
       if (reference.kind === "commodore") return { kind: "commodore" as const, id: reference.id };
@@ -1149,14 +1104,11 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       else if (mounted.current) onFail(error);
     }).finally(() => {
       setSending(false);
-      if (!clientSendId) phone?.onPending(null);
-      // 폰은 화면 키보드를 다시 올리지 않는다 — 보낸 뒤 기록을 읽는 자리다.
-      if (mounted.current && !phone) inputRef.current?.focus({ preventScroll: true });
+      if (mounted.current) inputRef.current?.focus({ preventScroll: true });
     });
   };
-  const failure = phone?.failure ?? null;
   const capsule = (
-    <div ref={capsuleRef} className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${phone && !usable ? " is-disabled" : ""}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
+    <div ref={capsuleRef} className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
       <ComposerQuoteTray store={draft.quotes} t={ct} disabled={sending || clear.busy} onDone={() => inputRef.current?.focus()} />
       <ComposerAttachmentTray store={draft.attachments} t={ct} disabled={sending || clear.busy} />
       <div ref={plusRootRef} className="objectives-commodore-composer-plus-root">
@@ -1165,7 +1117,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
           <ComposerMenuItem glyph="@" keyHint="@" onClick={() => { setMenuOpen(false); inputRef.current?.openReferences(); }}>{t("commodore.reference.menu")}</ComposerMenuItem>
         </ComposerMenu> : null}
         <ComposerPlusButton ref={plusRef} aria-label={ct("composer.more")} title={ct("composer.more")} aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={!usable || sending || clear.busy} onClick={() => setMenuOpen((open) => !open)} onKeyDown={(event) => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setMenuOpen(true); } }} />
-        <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; if (!phone) inputRef.current?.focus(); }} />
+        <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; inputRef.current?.focus(); }} />
       </div>
       {/* 본문 속 지휘관 참조('@')를 품는 입력 — 높이는 CSS 가 내용만큼 자라게 하고(max-height 에서 멈춤), 맞춤법 밑줄은 채팅·새 세션
           입력처럼 끈다. 한글 조합 중 Enter 는 보내지 않는다(조합 상태는 이 컴포저도 따로 센다). */}
@@ -1174,16 +1126,15 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         t={t}
         theaterId={theaterId}
         surface={isTaskforce ? "taskforce" : "commodore"}
-        {...(phone ? { phone: true } : {})}
         {...(allowedCommodoreIds ? { allowedCommodoreIds } : {})}
         className="fc-composer-input objectives-commodore-composer-input"
         value={value}
-        disabled={clear.busy || (!mobileSurface && sending) || (phone ? !usable : false)}
+        disabled={clear.busy || sending}
         onFiles={addFiles}
         isFile={isComposerAttachmentCandidate}
         onAttachImage={() => fileRef.current?.click()}
         {...(!isTaskforce ? { onAttachQuote: attachQuoteFromClipboard } : {})}
-        {...(!phone && !isTaskforce ? { onPickSlashClear: () => clear.arm() } : {})}
+        {...(!isTaskforce ? { onPickSlashClear: () => clear.arm() } : {})}
         onSettingError={onFail}
         ariaDescribedBy={active ? undefined : `objectives-commodore-composer-idle-${theaterId}`}
         placeholder={cliBlocked ? t("commodore.cli.gate.placeholder") : placeholder ?? composerQuotePlaceholder(quotes.length, ct) ?? t("commodore.composer.placeholder")}
@@ -1193,7 +1144,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         onCompositionEnd={() => { composing.current = false; }}
         onKeyDown={(event) => {
           if (isClear && !clearKey.down(event)) return;
-          if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || (phone && touchFirst())) return;
+          if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
           if (!event.repeat) send();
         }}
@@ -1202,17 +1153,16 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       />
       {trailingActions ? <div className="objectives-commodore-composer-actions">{trailingActions}</div> : null}
       {stopMode ? (
-        <ComposerSendButton className="is-stop" aria-label={t("commodore.composer.stop")} title={t("commodore.composer.stop")} disabled={stopping || clear.busy || (phone ? !phone.online : false)} onClick={stop}>
+        <ComposerSendButton className="is-stop" aria-label={t("commodore.composer.stop")} title={t("commodore.composer.stop")} disabled={stopping || clear.busy} onClick={stop}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
         </ComposerSendButton>
       ) : (
-        /* 폰의 빈 원은 흐리지만 눌린다 — 누르면 입력칸으로 초점만 간다(FD-19). 올리는 중·보내는 중에는 잠긴다. */
         <ComposerSendButton
           className={armed ? undefined : "is-idle"}
           aria-busy={sending || undefined}
-          aria-label={phone && sending ? t("commodore.mobile.sending") : cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
+          aria-label={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
           title={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
-          disabled={cliBlocked || (phone ? !usable || sending || uploading || clear.busy : !armed)}
+          disabled={cliBlocked || !armed}
           onKeyDown={(event) => { if (isClear) clearKey.down(event); }}
           onKeyUp={clearKey.up}
           onClick={send}
@@ -1222,8 +1172,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   );
   return (
     <>
-    {failure ? <ComposerNotice tone="danger" text={failure} dismissLabel={ct("composer.notice.dismiss")} onDismiss={onClear} />
-      : (budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct)) ? <ComposerNotice tone="warn" text={budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { setBudgetNotice(null); draft.attachments.clearNotice(); inputRef.current?.focus(); }} /> : null}
+    {(budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct)) ? <ComposerNotice tone="warn" text={budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { setBudgetNotice(null); draft.attachments.clearNotice(); inputRef.current?.focus(); }} /> : null}
     {decisionShell ? null : decisionDock?.card}
     {decisionShell ? null : decisionDock?.line}
     {cliGate && cli.status ? <CommodoreCliGate t={t} status={cli.status} checking={cli.checking} recheck={cli.recheck} /> : null}
@@ -1267,7 +1216,7 @@ function saveDescriptionBoxHeight(height: number): void {
 /**
  * 데스크톱 신경망과 폰 정보 화면이 공유하는 사령관 설명 편집기. 여기서 설명을 바꾸면 개정이 오르고 사령관을 깨운다.
  */
-export function CommodoreDescription({ t, commodoreId, description, onFail, onClear, phone = false, online = true, autoEditKey }: { readonly t: T; readonly commodoreId: string; readonly description: { readonly text: string; readonly rev: number; readonly updatedAt: number }; readonly onFail: (error: unknown) => void; readonly onClear: () => void; readonly phone?: boolean; readonly online?: boolean; readonly autoEditKey?: number }) {
+export function CommodoreDescription({ t, commodoreId, description, onFail, onClear, online = true, autoEditKey }: { readonly t: T; readonly commodoreId: string; readonly description: { readonly text: string; readonly rev: number; readonly updatedAt: number }; readonly onFail: (error: unknown) => void; readonly onClear: () => void; readonly online?: boolean; readonly autoEditKey?: number }) {
   const [draft, setDraft] = useState(() => sheetDraft(commodoreId).description ?? description.text);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1287,7 +1236,6 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
     if (!node || !editing) return;
     node.focus({ preventScroll: true });
     node.setSelectionRange(node.value.length, node.value.length);
-    if (phone) return;
     const stored = readDescriptionBoxHeight();
     if (stored !== null) node.style.height = `${stored}px`;
     let lastInline = node.style.height;
@@ -1300,7 +1248,7 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [editing, phone]);
+  }, [editing]);
   // 다른 창의 수정은 깨끗한 입력만 갱신한다. 탭을 닫아도 저장 전 초안은 남는다.
   const base = useRef(description.text);
   useEffect(() => {
@@ -1317,8 +1265,8 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
     setSaving(true);
     void saveCommodoreDescription(commodoreId, draft).then(close).catch(onFail).finally(() => setSaving(false));
   };
-  const preview = <button ref={previewRef} type="button" className={description.text ? "objectives-commodore-description-preview" : phone ? "objectives-cm-gr commodore-theaters-phone-add" : "commodore-theaters-add"} title={description.text ? t("commodore.description.edit") : undefined} disabled={!online} onClick={() => { onClear(); setEditing(true); }}>
-    {description.text || <><span className={phone ? "objectives-cm-add-plus" : "objectives-row-ic objectives-plus"} aria-hidden="true"><PlusGlyph /></span><span className={phone ? "objectives-cm-gr-tx" : undefined}>{t("commodore.description.add")}</span></>}
+  const preview = <button ref={previewRef} type="button" className={description.text ? "objectives-commodore-description-preview" : "commodore-theaters-add"} title={description.text ? t("commodore.description.edit") : undefined} disabled={!online} onClick={() => { onClear(); setEditing(true); }}>
+    {description.text || <><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("commodore.description.add")}</span></>}
   </button>;
   return (
     <section className="objectives-commodore-section objectives-commodore-panel-section">
@@ -1327,12 +1275,12 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
         {description.text ? <span className="objectives-commodore-panel-meta">{t("commodore.description.rev", { rev: description.rev, time: clockTime(description.updatedAt) })}</span> : null}
       </div>
       {editing ? <>
-        <SyncedTextarea ref={fieldRef} id={fieldId} className={phone ? "objectives-cm-field is-tall" : "objectives-commodore-input is-tall"} value={draft} maxLength={8_000} readOnly={saving} placeholder={t("commodore.description.placeholder")} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !saving) { event.preventDefault(); event.stopPropagation(); cancel(); } }} />
+        <SyncedTextarea ref={fieldRef} id={fieldId} className="objectives-commodore-input is-tall" value={draft} maxLength={8_000} readOnly={saving} placeholder={t("commodore.description.placeholder")} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !saving) { event.preventDefault(); event.stopPropagation(); cancel(); } }} />
         <div className="objectives-commodore-description-actions">
-          <button type="button" className={phone ? "objectives-cm-pill" : "objectives-btn"} disabled={saving} onClick={cancel}>{t("commodore.description.cancel")}</button>
-          <button type="button" className={phone ? "objectives-cm-pill is-inverse" : "objectives-btn"} disabled={saving || !dirty || !online} onClick={save}>{t("commodore.description.save")}</button>
+          <button type="button" className="objectives-btn" disabled={saving} onClick={cancel}>{t("commodore.description.cancel")}</button>
+          <button type="button" className="objectives-btn" disabled={saving || !dirty || !online} onClick={save}>{t("commodore.description.save")}</button>
         </div>
-      </> : phone && !description.text ? <div className="objectives-cm-grp">{preview}</div> : preview}
+      </> : preview}
     </section>
   );
 }

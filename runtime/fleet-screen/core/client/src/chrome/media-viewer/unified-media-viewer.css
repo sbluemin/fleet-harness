@@ -11,7 +11,7 @@
   display: grid;
   grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
   box-sizing: border-box;
-  padding: calc(var(--viewer-pad-y) + var(--m-safe-top, 0px)) calc(var(--viewer-pad-x) + var(--m-safe-right, 0px)) calc(var(--viewer-pad-y) + var(--m-safe-bottom, 0px)) calc(var(--viewer-pad-x) + var(--m-safe-left, 0px));
+  padding: var(--viewer-pad-y) var(--viewer-pad-x);
   overflow: hidden;
   overscroll-behavior: contain;
   background: color-mix(in oklch, var(--viewer-dark) 84%, transparent);
@@ -23,13 +23,12 @@
   -webkit-app-region: no-drag;
 }
 /* Keep photographs on a dark surround in either appearance. Text follows the reading surface. */
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .media-viewer,
-:root[data-view-mode="mobile"][data-mobile-scheme="light"] .media-viewer { --viewer-dark: var(--text-primary); }
+:root[data-theme="light"] .media-viewer { --viewer-dark: var(--text-primary); }
 /* Native desktop titlebar cutouts: clear macOS traffic lights on the left and Windows caption buttons on the right
    while keeping the image frame, step arrows, caption, and thumbnail strip centered in the viewport.
    When Fleet Browser docks on the right, `.console-area` collapses `--titlebar-trailing-width` to 0px automatically. */
 :root:is([data-titlebar-leading="true"], [data-titlebar-trailing="true"]) .media-viewer {
-  padding-top: var(--m-safe-top, 0px);
+  padding-top: 0;
 }
 .media-viewer-header, .media-viewer-meta, .media-viewer-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .media-viewer-header {
@@ -181,20 +180,17 @@
   .media-viewer-actions :is(a, .media-viewer-close) { width: 44px; height: 44px; }
   .media-viewer-actions .media-viewer-close {
     position: absolute;
-    right: calc(var(--viewer-pad-x) + var(--m-safe-right, 0px) + var(--titlebar-trailing-width, 0px));
-    top: calc(var(--viewer-pad-y) + var(--m-safe-top, 0px));
+    right: calc(var(--viewer-pad-x) + var(--titlebar-trailing-width, 0px));
+    top: var(--viewer-pad-y);
   }
   :root:is([data-titlebar-leading="true"], [data-titlebar-trailing="true"]) .media-viewer-actions .media-viewer-close {
-    top: calc(var(--m-safe-top, 0px) + max(4px, (var(--titlebar-band-height, 52px) - 44px) / 2));
+    top: max(4px, (var(--titlebar-band-height, 52px) - 44px) / 2);
   }
   .media-viewer-actions > button { padding-inline: 12px; }
   .media-viewer[data-multiple="true"]:not([data-editing="true"]) .media-viewer-frame { margin-inline: 0; }
   .media-viewer-step { grid-area: 4 / 1; min-width: 44px; min-height: 44px; }
   .media-viewer-footer { margin-inline: 52px; }
 }
-:root[data-view-mode="mobile"] .media-viewer-actions > * { min-width: 44px; min-height: 44px; height: 44px; }
-:root[data-view-mode="mobile"] .media-viewer-actions :is(a, .media-viewer-close) { width: 44px; height: 44px; }
-:root[data-view-mode="mobile"] .media-viewer-step { min-width: 44px; min-height: 44px; }
 @media (max-height: 480px) {
   .media-viewer-footer { flex-direction: row; justify-content: center; padding-top: 4px; }
   .media-viewer-footer nav { min-width: 0; }

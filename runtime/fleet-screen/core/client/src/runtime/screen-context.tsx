@@ -1,6 +1,5 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { ScreenSlots, ServerConnection, SlotValue } from "../../../../slots/index.js";
-import type { LayoutPolicyStore, ViewModeSnapshot } from "./layout-policy.js";
 import {
   getOptionalScreenStorage,
   getScreenSlots,
@@ -15,7 +14,6 @@ export interface ScreenRuntimeValue {
   readonly storage: ScreenStorage;
   readonly servers: ServerStoreRegistry;
   readonly serverAccess?: ActiveServerAccess;
-  readonly layout: LayoutPolicyStore;
 }
 
 const ScreenRuntimeContext = createContext<ScreenRuntimeValue | null>(null);
@@ -99,11 +97,6 @@ export function useOptionalSlotValue<T>(slotValue: SlotValue<T> | null, fallback
     () => (slotValue ? slotValue.get() : fallback),
     () => fallback,
   );
-}
-
-export function useScreenViewMode(): ViewModeSnapshot {
-  const { layout } = useScreenRuntime();
-  return useSyncExternalStore(layout.subscribe, layout.get, layout.get);
 }
 
 export function useServerStores(): readonly ServerStore[] {

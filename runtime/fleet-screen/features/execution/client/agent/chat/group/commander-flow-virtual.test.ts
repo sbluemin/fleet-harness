@@ -419,7 +419,7 @@ describe("buildCommanderFlow closed-loop WeakMap cache & locale clock cache", ()
   });
 });
 
-describe("CommanderFlowConversation collapsed fallback note parity (canvas plate vs mobile thread)", () => {
+describe("CommanderFlowConversation collapsed fallback note parity (canvas plate vs compact thread)", () => {
   const cleanups: Array<() => void> = [];
 
   afterEach(() => {
@@ -521,7 +521,7 @@ describe("CommanderFlowConversation collapsed fallback note parity (canvas plate
     expect(plateOutcome!.textContent).toContain("지휘관 사전 계획 메모 본문");
   });
 
-  it("같은 과거 루프의 접힌 모바일 thread 화면에서 마지막 메모를 중복 렌더링하지 않는다", () => {
+  it("같은 과거 루프의 접힌 thread 화면에서 마지막 메모를 중복 렌더링하지 않는다", () => {
     const snap = buildPastNoteOnlySnapshot(1);
     const host = renderFlow({ snapshot: snap, language: "ko", variant: "thread" });
 

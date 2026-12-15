@@ -359,24 +359,22 @@ function TrailSectionRow({ t, language, group, open, onToggle, onOpenObjective, 
  * 최근 행위가 펼쳐진다(「목표 열기」 = 그 목표). 처음엔 최근 목표 몇 개만 서고 「더 보기」가 나머지를 같은 자리에 펼친다.
  * 높이는 미끄러지듯 바뀌고, 동작 줄이기면 바로 바뀐다.
  */
-export function CommodoreTrailSection({ t, language, theaterId, phone = false, onOpenObjective }: {
+export function CommodoreTrailSection({ t, language, theaterId, onOpenObjective }: {
   readonly t: T;
   readonly language: "en" | "ko";
   readonly theaterId: string;
-  readonly phone?: boolean;
   readonly onOpenObjective?: (objectiveId: string) => void;
 }) {
   const { objectives } = useObjectiveTheater(theaterId);
   const groups = useMemo(() => [...commodoreTrail(t, theaterId, objectives)].reverse(), [t, theaterId, objectives]);
-  return <ObjectiveTrailSection t={t} language={language} groups={groups} phone={phone} onOpenObjective={onOpenObjective} />;
+  return <ObjectiveTrailSection t={t} language={language} groups={groups} onOpenObjective={onOpenObjective} />;
 }
 
-/** 폰 사령관 정보 화면의 목표별 로그. 원천 데이터와 목표 이동은 호출자가 소유한다. */
-function ObjectiveTrailSection({ t, language, groups, phone = false, onOpenObjective }: {
+/** 목표별 로그. 원천 데이터와 목표 이동은 호출자가 소유한다. */
+function ObjectiveTrailSection({ t, language, groups, onOpenObjective }: {
   readonly t: T;
   readonly language: "en" | "ko";
   readonly groups: readonly CommodoreTrailGroup[];
-  readonly phone?: boolean;
   readonly onOpenObjective?: (objectiveId: string) => void;
 }) {
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -434,7 +432,7 @@ function ObjectiveTrailSection({ t, language, groups, phone = false, onOpenObjec
   });
 
   return (
-    <section ref={sectionRef} className={`objectives-commodore-section objectives-commodore-panel-section objectives-commodore-trail-section${phone ? " is-phone" : ""}`} aria-label={t("commodore.trail.section")}>
+    <section ref={sectionRef} className="objectives-commodore-section objectives-commodore-panel-section objectives-commodore-trail-section" aria-label={t("commodore.trail.section")}>
       <div className="objectives-commodore-panel-head">
         <h3 className="objectives-commodore-panel-title">{t("commodore.trail.section")}</h3>
         {groups.length > 0 ? <span className="objectives-commodore-panel-meta">{t("commodore.trail.count", { n: groups.length })}</span> : null}

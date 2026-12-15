@@ -259,7 +259,7 @@ export function memberNotes(member: ObjectiveMember, launched: boolean, t: Trans
 export const localized = (word: (t: Translate<ObjectiveMessageKey>) => string): LocalizedText => (locale) => word(getT(locale));
 
 /**
- * 활동 → 상태 낱말 — 데스크톱 명단·모바일 보드·대화 명부가 같은 낱말을 쓴다. 세션이 없으면(closed) 말하지 않는다.
+ * 활동 → 상태 낱말 — 명단과 대화 명부가 같은 낱말을 쓴다. 세션이 없으면(closed) 말하지 않는다.
  * 활동은 화면 활동(백그라운드를 작업 중으로 접은 값)으로 받는다 — 접기는 부르는 쪽이 한다.
  */
 export function memberActivityWord(state: string, t: Translate<ObjectiveMessageKey>): string | null {
@@ -301,8 +301,8 @@ interface MemberLaunchControlProps {
 }
 
 /**
- * 구성원 한 명의 기동 선택 — 데스크톱 명단과 모바일 보드가 같은 이 컨트롤을 쓴다. 띄운 구성원은 실행값과 모델 목록만 보인다
- * 띄우기 전에는 사람이 고른 값(없으면 「라우팅」)을 보인다. 폰에서는 그 선택기가 호스트의
+ * 구성원 한 명의 기동 선택 — 명단에서 쓰는 모델/실행 선택 컨트롤이다. 띄운 구성원은 실행값과 모델 목록만 보인다
+ * 띄우기 전에는 사람이 고른 값(없으면 「라우팅」)을 보인다.
  * 좌표 시트로 서고, 머리·사유 줄·서브에이전트 footer 는 메뉴 밖(보드의 행·묶음)이 맡는다.
  */
 export function MemberLaunchControl({ t, objective: _objective, member, state, rows, touchable, onPickLaunched, onPatchLaunch, onClearLaunch }: MemberLaunchControlProps) {
@@ -312,7 +312,7 @@ export function MemberLaunchControl({ t, objective: _objective, member, state, r
   const popover: ModelCoordinatePopoverHeader = { title: member.role, scope: t("objectives.members.modelScope") };
   const routing = [{ id: "member-routing", label: t("objectives.members.assigned"), hint: t("objectives.members.assignedHint"), icon: <CommodoreJudgmentMark />, active: member.launch === null, ...(touchable ? {} : { disabled: true }), onPick: onClearLaunch }];
   if (launched) {
-    // 띄운 구성원 — 행은 실행값이다. 고른 값은 곧바로 또는 이번 턴 뒤 바뀌고, 그 경과는 칩 곁 말풍선(폰은 행의 설명 줄)이 말한다.
+    // 띄운 구성원 — 행은 실행값이다. 고른 값은 곧바로 또는 이번 턴 뒤 바뀌고, 그 경과는 칩 곁 말풍선이 말한다.
     const reserved = member.next && !member.next.failed ? member.next : null;
     return (
       <LaunchControl t={t} model={reserved ? reserved.model : member.model} effort={reserved ? reserved.effort : member.effort} locked={!touchable} reconfirm triggerLabel={triggerLabel} popover={popover} extras={routing}
@@ -353,7 +353,7 @@ interface CommanderLaunchControlProps {
 }
 
 /**
- * 지휘관의 기동 선택 — 데스크톱 명단(임무 팝업·상세)과 모바일 보드가 공유한다.
+ * 지휘관의 기동 선택 — 명단(임무 팝업·상세)에서 공유한다.
  * 띄운 구성원과 같은 방식으로 칩은 현재 실행 모델을, 메뉴는 현재/예약 선택과 전환 시점 안내를 보인다.
  */
 export function CommanderLaunchControl({ t, commander, state, rows, touchable, onPick }: CommanderLaunchControlProps) {

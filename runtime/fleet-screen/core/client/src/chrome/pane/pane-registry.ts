@@ -192,12 +192,10 @@ export function useRailEntries(side: "right" = "right"): readonly RailEntryBindi
 }
 
 /**
- * 데스크톱 레일·팔레트가 읽는 엔트리 — `mobile.desktop === false`(폰 전용 엔트리)를 뺀 것. 페인 색인·호스트 능력·모바일 호스트는
- * 전체 목록(`useRailEntries`)을 그대로 읽는다.
+ * 데스크톱 레일·팔레트가 읽는 엔트리 목록.
  */
 export function useDesktopRailEntries(side: "right" = "right"): readonly RailEntryBinding[] {
-  const bindings = useRailEntries(side);
-  return useMemo(() => bindings.filter((binding) => binding.entry.mobile?.desktop !== false), [bindings]);
+  return useRailEntries(side);
 }
 
 /**

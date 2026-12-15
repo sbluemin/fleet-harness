@@ -403,7 +403,6 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
   const shell: ShellSlot = {
     appVersion: null,
     screenSource: "served",
-    layout: "wide",
     routeBase: "/console",
     signalReady: () => {
       if (readySignaled) return;
@@ -413,15 +412,12 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     setLocale: () => undefined,
     insets,
     setAppearance: () => undefined,
-    systemBars: null,
-    preferences: null,
     storage: null,
     openLocalPath: null,
     openExternal(url: string): void {
       openSafeExternalUrl(win, url);
     },
     window: null,
-    back: null,
     managed: null,
   };
 
