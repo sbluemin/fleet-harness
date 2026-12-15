@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -53,7 +54,6 @@ import com.dotobokuri.fleet.nativeapp.attention.AttentionRequestBanner
 import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.AttentionRow
 import com.dotobokuri.fleet.nativeapp.attention.AttentionSelection
-import com.dotobokuri.fleet.nativeapp.attention.AttentionStoreState
 import com.dotobokuri.fleet.nativeapp.attention.AttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.attention.rememberAttentionClockMillis
@@ -79,7 +79,9 @@ import kotlinx.coroutines.delay
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHomeEntry
 import com.dotobokuri.fleet.nativeapp.archivesearch.SearchableTheater
 import com.dotobokuri.fleet.nativeapp.archivesearch.rememberArchiveSearchHomeAssembly
-import com.dotobokuri.fleet.nativeapp.ui.home.HomeArchiveActions
+import com.dotobokuri.fleet.nativeapp.more.MoreHomePorts
+import com.dotobokuri.fleet.nativeapp.more.MoreNavigationController
+import com.dotobokuri.fleet.nativeapp.more.MoreSearchEntry
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeTab
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHomeCoordinator
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHostRoute
@@ -431,6 +433,7 @@ private fun ConnectedHome(
       overlayStateHolder.removeState(session.sessionKey)
     }
   }
+  val moreController = remember(session, state.sessionId, sharedBoardController) { MoreNavigationController() }
   var archiveEntry by remember(session, state.sessionId, sharedBoardController) { mutableStateOf<ArchiveSearchHomeEntry?>(null) }
   val theaterDirectory = remember(state.commodores) {
     state.commodores.associate { owner ->
@@ -441,13 +444,17 @@ private fun ConnectedHome(
     state = state,
     boardController = sharedBoardController,
     onReturnToDeparture = { target ->
+      moreController.consumeReturnTarget()
       focusManager.clearFocus(force = true)
       if (target == SearchReturnTarget.MORE && verified(null)) {
         homeNavigationStore.scopeFor(homeScopeKey).selectTab(HomeTab.MORE)
       }
     },
     onExitDestination = { focusManager.clearFocus(force = true) },
-    onClearReturnTarget = { focusManager.clearFocus(force = true) },
+    onClearReturnTarget = {
+      moreController.clearReturnTargetOnResultNavigation()
+      focusManager.clearFocus(force = true)
+    },
     onBindEntry = { archiveEntry = it },
     theatersByCommodore = theaterDirectory,
     theaterNames = remember(theaterDirectory) {
@@ -547,6 +554,20 @@ private fun ConnectedHome(
     state.commodores.none { it.id == archiveOwner }
   val archiveForeground = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED &&
     LocalWindowInfo.current.isWindowFocused && state.rosterValidation.phase == RosterValidationPhase.VERIFIED
+  val moreSearch = remember(archiveCoordinator) {
+    archiveCoordinator?.let { host ->
+      MoreSearchEntry(
+        controller = host.controller,
+        canOpen = { verified(null) && !isApprovalPanelOpen && !isAttentionFullListOpen && route == null },
+        hasRoute = { host.route != null },
+      )
+    }
+  }
+  // Only forward the provider's currently scoped entry. The Home coordinator owns visits.
+  DisposableEffect(moreSearch, archiveEntry) {
+    moreSearch?.onBindEntry(archiveEntry)
+    onDispose { moreSearch?.onBindEntry(null) }
+  }
   val archiveSearchMounted = matchedAssembly != null && archiveForeground &&
     archiveCoordinator != null &&
     archiveSearchRoute != null &&
@@ -586,10 +607,18 @@ private fun ConnectedHome(
           errorMessage = state.errorMessage,
         ),
         navigationStore = homeNavigationStore,
-        archiveActions = archiveEntry?.takeIf {
-          matchedAssembly != null && archiveForeground && !state.managerVisible && !state.isReadOnly &&
-            !isApprovalPanelOpen && !isAttentionFullListOpen && route == null
-        }?.let { HomeArchiveActions(it, archiveSharedState?.archiveBadgeCount ?: 0) },
+        moreController = moreController,
+        morePorts = MoreHomePorts(
+          sessionGeneration = state.sessionId,
+          isForeground = archiveForeground && !state.managerVisible,
+          hasWindowFocus = windowInfo.isWindowFocused,
+          archiveSearch = moreSearch?.port?.takeIf {
+            archiveEntry != null && matchedAssembly != null && archiveForeground && !state.managerVisible &&
+              !state.isReadOnly && !isApprovalPanelOpen && route == null
+          },
+        ),
+        archiveBadgeCount = archiveSharedState?.archiveBadgeCount ?: 0,
+        drawerOverArchive = archiveSearchMounted,
         onOpenConsoleManager = vm::openConsoleManager,
         onRefresh = {
           vm.refresh()
@@ -664,7 +693,7 @@ private fun ConnectedHome(
             }
           }
         },
-        objectiveOverlay = { pane, displayedTaskForces, handleOpenTaskForce ->
+        objectiveOverlay = { pane, displayedTaskForces, handleOpenTaskForce, openDrawer ->
           if (archiveSearchMounted && matchedAssembly != null && archiveCoordinator != null) key(session.sessionKey) {
             val background = MaterialTheme.colorScheme.background
             val windowInfo = LocalWindowInfo.current
@@ -683,6 +712,18 @@ private fun ConnectedHome(
                     if (focused && resumed && ready && verified(archiveOwner)) drawContent() else drawRect(background)
                   },
               ) {
+                // Embedded base screens omit Back. Capture this visit; nested search and results
+                // provide their own Back handlers in the destination host.
+                val embedded = moreSearch?.embedded == true
+                val departure = when (val current = archiveSearchRoute) {
+                  is ArchiveSearchHostRoute.Archive -> current.returnTarget
+                  is ArchiveSearchHostRoute.UnifiedSearch -> current.returnTarget
+                  else -> null
+                }
+                val visit = archiveCoordinator.activeVisit
+                if (embedded && departure != null && visit != null) {
+                  BackHandler { visit.boundCallbacks.onClose(departure) }
+                }
                 ArchiveSearchDestinationHost(
                   session = session,
                   coordinator = archiveCoordinator,
@@ -697,7 +738,8 @@ private fun ConnectedHome(
                   theaterNames = matchedAssembly.theaterNames(),
                   avatarLooks = state.avatarLooks,
                   onRetryArchive = matchedAssembly.onRetryArchive,
-                  onOpenDrawerMenu = matchedAssembly.onOpenDrawerMenu,
+                  embedded = embedded,
+                  onOpenDrawerMenu = matchedAssembly.onOpenDrawerMenu ?: openDrawer,
                   reducedMotionOverride = reducedMotion,
                 )
               }

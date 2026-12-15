@@ -36,7 +36,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -52,6 +54,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dotobokuri.fleet.nativeapp.attention.AttentionCountBadge
 import com.dotobokuri.fleet.nativeapp.attention.AttentionFullScreen
 import com.dotobokuri.fleet.nativeapp.attention.AttentionPhoneSummarySection
 import com.dotobokuri.fleet.nativeapp.attention.AttentionPorts
@@ -83,9 +87,20 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
-import com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleVisibilityGroup
+import com.dotobokuri.fleet.nativeapp.more.MoreAttentionEntry
+import com.dotobokuri.fleet.nativeapp.more.MoreDrawerFooterActions
+import com.dotobokuri.fleet.nativeapp.more.MoreDrawerShortcutFragment
+import com.dotobokuri.fleet.nativeapp.more.MoreHomePorts
+import com.dotobokuri.fleet.nativeapp.more.MoreHomePortsBridge
+import com.dotobokuri.fleet.nativeapp.more.MoreLiveCounts
+import com.dotobokuri.fleet.nativeapp.more.MoreNavigationController
+import com.dotobokuri.fleet.nativeapp.more.MorePhoneScreen
+import com.dotobokuri.fleet.nativeapp.more.MoreRegistrations
+import com.dotobokuri.fleet.nativeapp.more.MoreSessionSnapshot
+import com.dotobokuri.fleet.nativeapp.more.MoreSplitScreen
+import com.dotobokuri.fleet.nativeapp.more.MoreStrings
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceDirectoryState
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeRow
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceMemberInfo
@@ -212,7 +227,7 @@ internal fun FleetHomeScreen(
   modifier: Modifier = Modifier,
   onRetry: () -> Unit = onRefresh,
   navigationStore: HomeNavigationStore = rememberHomeNavigationStore(),
-  archiveActions: HomeArchiveActions? = null,
+  archiveBadgeCount: Int = 0,
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   taskForceState: TaskForceDirectoryState? = null,
   taskForceRoom: TaskForceRoomStore? = null,
@@ -228,7 +243,10 @@ internal fun FleetHomeScreen(
   isCoveredByOverlay: Boolean = false,
   isOverlaySettled: Boolean = isCoveredByOverlay,
   onDismissOverlay: (() -> Unit)? = null,
-  objectiveOverlay: (@Composable (Modifier, TaskForceDirectoryState?, (String, UUID) -> Boolean) -> Unit)? = null,
+  drawerOverArchive: Boolean = false,
+  objectiveOverlay: (@Composable (Modifier, TaskForceDirectoryState?, (String, UUID) -> Boolean, () -> Unit) -> Unit)? = null,
+  moreController: MoreNavigationController = remember { MoreNavigationController() },
+  morePorts: MoreHomePorts? = null,
 ) {
   // Isolate transient motion, drawer, search, and transition state per (activeConsoleId, accountKey).
   // Session refreshes with the same scopeKey preserve all state.
@@ -243,6 +261,82 @@ internal fun FleetHomeScreen(
     val palette = rememberHomePalette()
     val coroutineScope = rememberCoroutineScope()
     val drawerController = rememberHomeDrawerController()
+
+    val attentionBridge = LocalAttentionUiBridge.current
+    val providedAttentionPorts: AttentionPorts? = remember(attentionBridge) {
+      val bridge = attentionBridge ?: return@remember null
+      AttentionPorts(
+        rows = bridge.rows,
+        openList = { bridge.openFullList(AttentionReturnOrigin.MORE) },
+        openRow = { row ->
+          if (row in bridge.rows) bridge.openRow(row)
+        },
+        decide = bridge.submitDecision,
+      )
+    }
+
+    CompositionLocalProvider(LocalAttentionPorts provides providedAttentionPorts) {
+    val currentAttentionPorts = LocalAttentionPorts.current
+    val boundAttention = remember(currentAttentionPorts) {
+      currentAttentionPorts?.let { ports ->
+        MoreAttentionEntry(
+          count = ports.rows.size,
+          openList = ports.openList,
+          badgeContent = { count -> AttentionCountBadge(count = count) },
+          splitContent = { open -> HomeSplitAttentionRightPane(onOpenDrawer = open) },
+        )
+      }
+    }
+    val effectiveMorePorts = remember(morePorts, boundAttention) {
+      morePorts?.copy(attention = boundAttention)
+    }
+
+    val moreStrings = remember(effectiveMorePorts?.display?.locale) {
+      val locale = effectiveMorePorts?.display?.locale
+      if (locale != null) MoreStrings.forLocale(locale) else MoreStrings.forLocale()
+    }
+    val moreSession = remember(
+      model.activeConsoleId,
+      model.accountKey,
+      model.connectionStatus,
+      scopeState.selectedCommodoreId,
+      session.isValid,
+      session.accessGrade,
+      effectiveMorePorts?.sessionGeneration,
+      effectiveMorePorts?.isForeground,
+      effectiveMorePorts?.hasWindowFocus,
+      effectiveMorePorts?.theaterId,
+      effectiveMorePorts?.grantedPermissions,
+      effectiveMorePorts != null,
+    ) {
+      MoreHomePortsBridge.buildSessionSnapshot(
+        activeConsoleId = model.activeConsoleId,
+        accountKey = model.accountKey,
+        sessionValid = session.isValid,
+        accessGrade = session.accessGrade,
+        isLiveConnection = model.connectionStatus == HomeConnectionStatus.LIVE,
+        selectedCommodoreId = scopeState.selectedCommodoreId,
+        ports = effectiveMorePorts,
+      )
+    }
+    val moreRegistrations = remember(effectiveMorePorts, moreController) {
+      MoreHomePortsBridge.buildRegistrations(effectiveMorePorts, moreController)
+    }
+    val moreCounts = remember(
+      effectiveMorePorts?.attention?.count,
+      effectiveMorePorts?.archiveSearch != null,
+      archiveBadgeCount,
+    ) {
+      MoreHomePortsBridge.buildLiveCounts(effectiveMorePorts, archiveBadgeCount)
+    }
+    val liveMoreSession by rememberUpdatedState(moreSession)
+    val liveMoreRegistrations by rememberUpdatedState(moreRegistrations)
+    val liveMoreCounts by rememberUpdatedState(moreCounts)
+    val liveMoreStrings by rememberUpdatedState(moreStrings)
+
+    LaunchedEffect(moreSession, moreRegistrations) {
+      moreController.reconcile(moreSession, moreRegistrations)
+    }
 
     val searchVisibility = remember { Animatable(if (scopeState.isSearchOpen) 1f else 0f) }
     val conversationBackAnimatable = remember { Animatable(0f) }
@@ -269,10 +363,24 @@ internal fun FleetHomeScreen(
       }
     }
 
+    var wasDrawerVisible by remember { mutableStateOf(false) }
     LaunchedEffect(drawerController.isVisible) {
       if (!drawerController.isVisible && showDrawerConversationHint) {
         showDrawerConversationHint = false
       }
+      if (wasDrawerVisible && !drawerController.isVisible) {
+        moreController.onDrawerClosed(
+          liveSession = liveMoreSession,
+          liveRegistrations = liveMoreRegistrations,
+          liveCounts = liveMoreCounts,
+          strings = liveMoreStrings,
+          beforeNavigate = {
+            if (isCoveredByOverlay) onDismissOverlay?.invoke()
+            if (attentionBridge?.isFullListOpen == true) attentionBridge.closeFullList()
+          },
+        )
+      }
+      wasDrawerVisible = drawerController.isVisible
     }
 
     val clearFocusAndKeyboard: () -> Unit = {
@@ -398,19 +506,6 @@ internal fun FleetHomeScreen(
               easing = HomeMotionSpecs.EaseOut,
             ),
           )
-        }
-      }
-
-      PredictiveBackHandler(
-        enabled = !isCoveredByOverlay && !isSearchVisible && drawerController.isVisible,
-      ) { progress ->
-        try {
-          progress.collect { event ->
-            drawerController.updatePredictiveBack(event.progress)
-          }
-          drawerController.close(reducedMotion = reducedMotion)
-        } catch (_: CancellationException) {
-          drawerController.cancelPredictiveBack(reducedMotion = reducedMotion)
         }
       }
 
@@ -576,19 +671,6 @@ internal fun FleetHomeScreen(
         onConsumedPendingCommodore?.invoke()
       }
 
-      val attentionBridge = LocalAttentionUiBridge.current
-      val attentionPorts: AttentionPorts? = remember(attentionBridge) {
-        val bridge = attentionBridge ?: return@remember null
-        AttentionPorts(
-          rows = bridge.rows,
-          openList = { bridge.openFullList(AttentionReturnOrigin.MORE) },
-          openRow = { row ->
-            if (row in bridge.rows) bridge.openRow(row)
-          },
-          decide = bridge.submitDecision,
-        )
-      }
-
       val handleSelectTab: (HomeTab) -> Unit = { tab ->
         if (isCoveredByOverlay) onDismissOverlay?.invoke()
         if (attentionBridge?.isFullListOpen == true) attentionBridge.closeFullList()
@@ -621,7 +703,6 @@ internal fun FleetHomeScreen(
       val baseHiddenFromA11y = isSearchVisible || drawerController.isVisible
       // Common ancestor owns drawer swipe gesture so both interior open and
       // dragging/catching/closing directly on top of the open drawer panel work seamlessly.
-      CompositionLocalProvider(LocalAttentionPorts provides attentionPorts) {
       Box(
         modifier = Modifier
           .fillMaxSize()
@@ -654,58 +735,107 @@ internal fun FleetHomeScreen(
               .let { m -> if (baseHiddenFromA11y) m.semantics { hideFromAccessibility() } else m },
           ) {
             if (splitListWidthDp != null) {
-              SplitHomeLayout(
-                model = model,
-                scopeState = scopeState,
-                selectedCommodore = selectedCommodore,
-                leftPaneWidthDp = splitListWidthDp,
-                reducedMotion = reducedMotion,
-                conversationBackProgress = { conversationBackAnimatable.value },
-                activeObjectivesState = activeObjectivesState,
-                rightPaneCoveredByOverlay = isCoveredByOverlay,
-                rightPaneOverlaySettled = isOverlaySettled,
-                roomHandlesBack = !baseHiddenFromA11y && !isCoveredByOverlay,
-                commodoreAvatar = commodoreAvatar,
-                conversationContent = conversationContent,
-                taskForces = readyTaskForces,
-                activeTaskForceVisit = activeTaskForceVisit,
-                taskForceRoom = taskForceRoom,
-                taskForceUnavailable = taskForceState?.unavailable == true,
-                taskForceFailed = taskForceState?.phase == TaskForceDirectoryState.Phase.FAILED,
-                avatarLooks = avatarLooks,
-                tfMembersById = tfMembersById,
-                tfMemberName = tfMemberName,
-                tfStrings = tfStrings,
-                onSelectTaskForce = if (onOpenTaskForceById != null && tfGeneration != null) {
-                  { tf -> handleOpenTaskForce(tf.id, tfGeneration) }
-                } else null,
-                onCloseTaskForce = handleCloseTaskForce,
-                onRetryTaskForce = onRetryTaskForce,
-                onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
-                onOpenCommodoreFromTaskForce = handleOpenCommodoreFromTaskForce,
-                onOpenObjectiveFromTaskForce = onOpenObjective,
-                onOpenDrawer = handleOpenDrawer,
-                onOpenConsoleManager = handleOpenConsoleManager,
-                archiveActions = archiveActions,
-                onOpenSearch = openSearchAnimated,
-                onRefresh = onRefresh,
-                onRetry = onRetry,
-                onRetryObjectives = if (model.errorMessage != null) onRetry else ({ objectivesRefreshNonce += 1 }),
-                onSelectCommodore = handleSelectCommodore,
-                onSelectTab = handleSelectTab,
-                onOpenObjectives = handleOpenObjectivesFromHome,
-                onOpenObjective = handleOpenObjectiveFromHome,
-                onReturnToHome = {
-                  clearFocusAndKeyboard()
-                  scopeState.returnToHome()
-                },
-              )
+              if (scopeState.activeTab == HomeTab.MORE) {
+                MoreSplitScreen(
+                  session = moreSession,
+                  registrations = moreRegistrations,
+                  counts = moreCounts,
+                  controller = moreController,
+                  onOpenDrawer = handleOpenDrawer,
+                  railWidthDp = splitListWidthDp,
+                  railHeader = {
+                    MoreHomeHeader(model, moreStrings, handleOpenConsoleManager, openSearchAnimated, onRefresh)
+                  },
+                  railFooter = {
+                    val splitAttentionRows = attentionBridge?.rows.orEmpty()
+                    val splitAttentionUrgent = remember(splitAttentionRows) {
+                      splitAttentionRows.any { it.expiresAt != null }
+                    }
+                    HomeBottomTabBar(
+                      activeTab = scopeState.activeTab,
+                      reducedMotion = reducedMotion,
+                      onSelectTab = handleSelectTab,
+                      applyNavigationBarPadding = true,
+                      moreBadgeCount = splitAttentionRows.size,
+                      moreBadgeUrgent = splitAttentionUrgent,
+                    )
+                  },
+                  rightPaneModifier = Modifier.coveredByObjectives(isCoveredByOverlay),
+                  rightPaneOverride = if (attentionBridge?.isFullListOpen == true) {
+                    {
+                      MongleVisibilityGroup(covered = isOverlaySettled) {
+                        HomeSplitAttentionRightPane(onOpenDrawer = handleOpenDrawer)
+                      }
+                    }
+                  } else {
+                    null
+                  },
+                  searchVisitVisible = drawerOverArchive,
+                  onSplitItemSelected = { _, _ ->
+                    if (isCoveredByOverlay) onDismissOverlay?.invoke()
+                    if (attentionBridge?.isFullListOpen == true) attentionBridge.closeFullList()
+                  },
+                  strings = moreStrings,
+                )
+              } else {
+                SplitHomeLayout(
+                  model = model,
+                  scopeState = scopeState,
+                  selectedCommodore = selectedCommodore,
+                  leftPaneWidthDp = splitListWidthDp,
+                  reducedMotion = reducedMotion,
+                  conversationBackProgress = { conversationBackAnimatable.value },
+                  activeObjectivesState = activeObjectivesState,
+                  rightPaneCoveredByOverlay = isCoveredByOverlay,
+                  rightPaneOverlaySettled = isOverlaySettled,
+                  roomHandlesBack = !baseHiddenFromA11y && !isCoveredByOverlay,
+                  commodoreAvatar = commodoreAvatar,
+                  conversationContent = conversationContent,
+                  taskForces = readyTaskForces,
+                  activeTaskForceVisit = activeTaskForceVisit,
+                  taskForceRoom = taskForceRoom,
+                  taskForceUnavailable = taskForceState?.unavailable == true,
+                  taskForceFailed = taskForceState?.phase == TaskForceDirectoryState.Phase.FAILED,
+                  avatarLooks = avatarLooks,
+                  tfMembersById = tfMembersById,
+                  tfMemberName = tfMemberName,
+                  tfStrings = tfStrings,
+                  onSelectTaskForce = if (onOpenTaskForceById != null && tfGeneration != null) {
+                    { tf -> handleOpenTaskForce(tf.id, tfGeneration) }
+                  } else null,
+                  onCloseTaskForce = handleCloseTaskForce,
+                  onRetryTaskForce = onRetryTaskForce,
+                  onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
+                  onOpenCommodoreFromTaskForce = handleOpenCommodoreFromTaskForce,
+                  onOpenObjectiveFromTaskForce = onOpenObjective,
+                  onOpenDrawer = handleOpenDrawer,
+                  onOpenConsoleManager = handleOpenConsoleManager,
+                  onOpenSearch = openSearchAnimated,
+                  onRefresh = onRefresh,
+                  onRetry = onRetry,
+                  onRetryObjectives = if (model.errorMessage != null) onRetry else ({ objectivesRefreshNonce += 1 }),
+                  onSelectCommodore = handleSelectCommodore,
+                  onSelectTab = handleSelectTab,
+                  onOpenObjectives = handleOpenObjectivesFromHome,
+                  onOpenObjective = handleOpenObjectiveFromHome,
+                  onReturnToHome = {
+                    clearFocusAndKeyboard()
+                    scopeState.returnToHome()
+                  },
+                )
+              }
             } else {
               SinglePaneHomeLayout(
                 model = model,
                 scopeState = scopeState,
                 selectedCommodore = selectedCommodore,
                 reducedMotion = reducedMotion,
+                moreLightMotion = effectiveMorePorts?.display?.lightMotion,
+                moreSession = moreSession,
+                moreRegistrations = moreRegistrations,
+                moreCounts = moreCounts,
+                moreController = moreController,
+                moreStrings = moreStrings,
                 conversationBackProgress = { conversationBackAnimatable.value },
                 skipNextConversationPopAnim = skipNextConversationPopAnim,
                 activeObjectivesState = activeObjectivesState,
@@ -725,7 +855,6 @@ internal fun FleetHomeScreen(
                 onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
                 onOpenDrawer = handleOpenDrawer,
                 onOpenConsoleManager = onOpenConsoleManager,
-                archiveActions = archiveActions,
                 onOpenSearch = openSearchAnimated,
                 onRefresh = onRefresh,
                 onRetry = onRetry,
@@ -773,6 +902,28 @@ internal fun FleetHomeScreen(
           }
         }
 
+        // Keep a single destination below the drawer across split-width changes.
+        val leading = splitListWidthDp?.plus(1.dp) ?: 0.dp
+        objectiveOverlay?.invoke(
+          Modifier.fillMaxSize().padding(start = leading)
+            .let { m -> if (baseHiddenFromA11y) m.semantics { hideFromAccessibility() } else m },
+          taskForceState, handleOpenTaskForce, handleOpenDrawer,
+        )
+
+        PredictiveBackHandler(
+          enabled = (!isCoveredByOverlay || drawerOverArchive) && !isSearchVisible && drawerController.isVisible,
+        ) { progress ->
+          try {
+            progress.collect { event ->
+              drawerController.updatePredictiveBack(event.progress)
+            }
+            moreController.cancelPendingDrawerAction()
+            drawerController.close(reducedMotion = reducedMotion)
+          } catch (_: CancellationException) {
+            drawerController.cancelPredictiveBack(reducedMotion = reducedMotion)
+          }
+        }
+
         // Building the roster and its TextureViews on the first pointer event stalls
         // both the swipe and the return. Keep the measured panel in this scope, but
         // move the entire hit region offscreen and suspend its slots while closed.
@@ -805,13 +956,18 @@ internal fun FleetHomeScreen(
             commodores = model.commodores,
             drawerListState = scopeState.drawerListState,
             commodoreAvatar = commodoreAvatar,
-            onClose = { drawerController.close(reducedMotion = reducedMotion) },
+            onClose = {
+              moreController.cancelPendingDrawerAction()
+              drawerController.close(reducedMotion = reducedMotion)
+            },
             onSelectHome = {
+              moreController.cancelPendingDrawerAction()
               handleSelectTab(HomeTab.HOME)
               drawerController.close(reducedMotion = reducedMotion)
             },
             onSelectConversation = {
               if (activeTaskForceVisit != null || selectedCommodore != null) {
+                moreController.cancelPendingDrawerAction()
                 handleSelectTab(HomeTab.CONVERSATION)
                 drawerController.close(reducedMotion = reducedMotion)
               } else {
@@ -823,24 +979,53 @@ internal fun FleetHomeScreen(
               }
             },
             onSelectMore = {
+              moreController.cancelPendingDrawerAction()
               handleSelectTab(HomeTab.MORE)
               drawerController.close(reducedMotion = reducedMotion)
             },
-            onSelectCommodore = handleSelectCommodore,
+            onSelectCommodore = { commodore ->
+              moreController.cancelPendingDrawerAction()
+              handleSelectCommodore(commodore)
+            },
             onOpenSearch = {
+              moreController.cancelPendingDrawerAction()
               drawerController.close(reducedMotion = reducedMotion)
-              if (archiveActions == null) openSearchAnimated()
-              else archiveActions.entry.openUnifiedSearch(SearchReturnTarget.SHORTCUTS)
+              openSearchAnimated()
             },
             onOpenConsoleManager = {
+              moreController.cancelPendingDrawerAction()
               drawerController.close(reducedMotion = reducedMotion)
               onOpenConsoleManager()
             },
+            moreShortcutsContent = {
+              MoreDrawerShortcutFragment(
+                session = moreSession,
+                registrations = moreRegistrations,
+                counts = moreCounts,
+                controller = moreController,
+                onRequestCloseDrawer = { drawerController.close(reducedMotion = reducedMotion) },
+                strings = moreStrings,
+              )
+            },
+            moreFooterActions = {
+              MoreDrawerFooterActions(
+                session = moreSession,
+                registrations = moreRegistrations,
+                counts = moreCounts,
+                controller = moreController,
+                onRequestCloseDrawer = { drawerController.close(reducedMotion = reducedMotion) },
+                strings = moreStrings,
+              )
+            },
+            showRosterSearchInFooter = moreRegistrations.search?.onOpenGlobal == null,
             taskForces = readyTaskForces,
             selectedTaskForceId = activeTaskForceVisit?.id,
             avatarLooks = avatarLooks,
             onSelectTaskForce = if (onOpenTaskForceById != null && tfGeneration != null) {
-              { tf -> handleOpenTaskForce(tf.id, tfGeneration) }
+              { tf ->
+                moreController.cancelPendingDrawerAction()
+                if (handleOpenTaskForce(tf.id, tfGeneration) && isCoveredByOverlay) onDismissOverlay?.invoke()
+              }
             } else null,
           )
         }
@@ -865,13 +1050,49 @@ internal fun FleetHomeScreen(
         )
       }
 
-      // Use the same measured split width as the roster. The browser stays at one
-      // composition site across rotation, folding and window resizing.
-      val leading = splitListWidthDp?.plus(1.dp) ?: 0.dp
-      objectiveOverlay?.invoke(Modifier.fillMaxSize().padding(start = leading), taskForceState, handleOpenTaskForce)
+
       }
     }
   }
+}
+
+@Composable
+private fun MoreHomeHeader(
+  model: HomeUiModel,
+  strings: MoreStrings,
+  openConsoleManager: () -> Unit,
+  openRosterSearch: () -> Unit,
+  refresh: () -> Unit,
+) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    HomeConsolePill(
+      consoleLabel = model.consoleLabel,
+      connectionStatus = model.connectionStatus,
+      onClick = openConsoleManager,
+      modifier = Modifier.weight(1f),
+    )
+    IconButton(onClick = openRosterSearch) {
+      Icon(Icons.Rounded.Search, if (strings.isKorean) "사령관 검색" else "Search Commodores")
+    }
+    IconButton(enabled = !model.isRefreshing, onClick = refresh) {
+      Icon(Icons.Rounded.Refresh, if (strings.isKorean) "목록 새로고침" else "Refresh list")
+    }
+  }
+}
+
+@Composable
+private fun HomeSplitAttentionRightPane(
+  onOpenDrawer: () -> Unit,
+) {
+  val attention = LocalAttentionUiBridge.current ?: return
+  AttentionFullScreen(
+    rows = attention.rows,
+    embedded = true,
+    onOpenRow = attention.openRow,
+    onBack = { attention.closeFullList() },
+    onOpenMenu = onOpenDrawer,
+    clock = attention.clock,
+  )
 }
 
 private fun Modifier.coveredByObjectives(covered: Boolean): Modifier =
@@ -1025,6 +1246,12 @@ private fun SinglePaneHomeLayout(
   scopeState: HomeScopeState,
   selectedCommodore: CommodoreItem?,
   reducedMotion: Boolean,
+  moreLightMotion: Boolean?,
+  moreSession: MoreSessionSnapshot,
+  moreRegistrations: MoreRegistrations,
+  moreCounts: MoreLiveCounts,
+  moreController: MoreNavigationController,
+  moreStrings: MoreStrings,
   conversationBackProgress: () -> Float,
   skipNextConversationPopAnim: Boolean,
   activeObjectivesState: HomeActiveObjectivesState,
@@ -1042,7 +1269,6 @@ private fun SinglePaneHomeLayout(
   onDismissTaskForceUnavailable: (() -> Unit)?,
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
-  archiveActions: HomeArchiveActions?,
   onOpenSearch: () -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
@@ -1209,18 +1435,17 @@ private fun SinglePaneHomeLayout(
           }
 
           HomeTab.MORE -> {
-            HomeMorePane(
-              consoleLabel = model.consoleLabel,
-              connectionStatus = model.connectionStatus,
-              commodoreCount = model.commodores.size,
-              isRefreshing = model.isRefreshing,
-              errorMessage = model.errorMessage,
-              showMenuButton = true,
+            MorePhoneScreen(
+              session = moreSession,
+              registrations = moreRegistrations,
+              counts = moreCounts,
+              controller = moreController,
               onOpenDrawer = onOpenDrawer,
-              archiveActions = archiveActions,
-              onOpenSearch = onOpenSearch,
-              onOpenConsoleManager = onOpenConsoleManager,
-              onRefresh = onRefresh,
+              topBarCenter = {
+                MoreHomeHeader(model, moreStrings, onOpenConsoleManager, onOpenSearch, onRefresh)
+              },
+              strings = moreStrings,
+              reducedMotion = moreLightMotion,
             )
           }
         }
@@ -1270,7 +1495,6 @@ private fun SplitHomeLayout(
   onOpenObjectiveFromTaskForce: ((commodoreId: String, objectiveId: String) -> Boolean)?,
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
-  archiveActions: HomeArchiveActions?,
   onOpenSearch: () -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
@@ -1377,30 +1601,7 @@ private fun SplitHomeLayout(
       MongleVisibilityGroup(covered = rightPaneOverlaySettled) {
         when {
           attention?.isFullListOpen == true -> {
-            AttentionFullScreen(
-              rows = attentionRows,
-              embedded = true,
-              onOpenRow = attention.openRow,
-              onBack = { attention.closeFullList() },
-              onOpenMenu = onOpenDrawer,
-              clock = attention.clock,
-            )
-          }
-          scopeState.activeTab == HomeTab.MORE -> {
-            HomeMorePane(
-              consoleLabel = model.consoleLabel,
-              connectionStatus = model.connectionStatus,
-              commodoreCount = model.commodores.size,
-              isRefreshing = model.isRefreshing,
-              errorMessage = model.errorMessage,
-              showMenuButton = true,
-              onOpenDrawer = onOpenDrawer,
-              archiveActions = archiveActions,
-              onOpenSearch = onOpenSearch,
-              onOpenConsoleManager = onOpenConsoleManager,
-              onRefresh = onRefresh,
-              modifier = Modifier.navigationBarsPadding(),
-            )
+            HomeSplitAttentionRightPane(onOpenDrawer = onOpenDrawer)
           }
           activeTaskForceVisit != null && taskForceRoom != null -> {
             key(activeTaskForceVisit.token) {

@@ -30,14 +30,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -75,9 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHomeEntry
-import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchStrings
-import com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget
 import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.AttentionSplitSummarySection
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
@@ -112,6 +107,9 @@ internal fun HomeGlassDrawerOverlay(
   onSelectCommodore: (CommodoreItem) -> Unit,
   onOpenSearch: () -> Unit,
   onOpenConsoleManager: () -> Unit,
+  moreShortcutsContent: (@Composable () -> Unit)? = null,
+  moreFooterActions: (@Composable () -> Unit)? = null,
+  showRosterSearchInFooter: Boolean = true,
   taskForces: List<TaskForceSummary> = emptyList(),
   selectedTaskForceId: String? = null,
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
@@ -292,6 +290,13 @@ internal fun HomeGlassDrawerOverlay(
               }
             }
           }
+
+          if (moreShortcutsContent != null) {
+            item(key = "__drawer_more_shortcuts__") {
+              Spacer(modifier = Modifier.height(8.dp))
+              moreShortcutsContent()
+            }
+          }
         }
 
         // Footer with real actions only (Search & Console Manager)
@@ -308,36 +313,42 @@ internal fun HomeGlassDrawerOverlay(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Surface(
-            onClick = onOpenSearch,
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 44.dp),
-            shape = CircleShape,
-            color = palette.floatingSurface,
-            border = BorderStroke(1.dp, palette.hairline),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.Center,
+          if (showRosterSearchInFooter) {
+            Surface(
+              onClick = onOpenSearch,
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 44.dp),
+              shape = CircleShape,
+              color = palette.floatingSurface,
+              border = BorderStroke(1.dp, palette.hairline),
             ) {
-              Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                tint = palette.primaryText,
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text = "검색",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                color = palette.primaryText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Search,
+                  contentDescription = null,
+                  tint = palette.primaryText,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = "검색",
+                  style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                  color = palette.primaryText,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
             }
+          } else {
+            Spacer(modifier = Modifier.weight(1f))
           }
+
+          moreFooterActions?.invoke()
 
           HomeCircularIconButton(
             onClick = onOpenConsoleManager,
@@ -636,206 +647,6 @@ internal fun HomeSearchOverlay(
             )
           }
         }
-      }
-    }
-  }
-}
-
-internal data class HomeArchiveActions(val entry: ArchiveSearchHomeEntry, val badgeCount: Int)
-
-@Composable
-internal fun HomeMorePane(
-  consoleLabel: String,
-  connectionStatus: HomeConnectionStatus,
-  commodoreCount: Int,
-  isRefreshing: Boolean,
-  errorMessage: String?,
-  showMenuButton: Boolean,
-  archiveActions: HomeArchiveActions?,
-  onOpenDrawer: () -> Unit,
-  onOpenSearch: () -> Unit,
-  onOpenConsoleManager: () -> Unit,
-  onRefresh: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val palette = rememberHomePalette()
-
-  Column(
-    modifier = modifier
-      .fillMaxSize()
-      .background(palette.canvas),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .statusBarsPadding()
-        .padding(horizontal = 16.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      if (showMenuButton) {
-        HomeFloatingMenuButton(
-          onClick = onOpenDrawer,
-          contentDescriptionText = "탐색 서랍 열기",
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-      }
-      Text(
-        text = "더보기",
-        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-        color = palette.primaryText,
-        modifier = Modifier.semantics { heading() },
-      )
-    }
-
-    LazyColumn(
-      modifier = Modifier
-        .weight(1f)
-        .fillMaxWidth(),
-      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      if (errorMessage != null) {
-        item(key = "__more_error__") {
-          HomeErrorBanner(
-            message = errorMessage,
-            onRetry = onRefresh,
-            modifier = Modifier.padding(horizontal = 0.dp),
-          )
-        }
-      }
-
-      if (archiveActions != null) {
-        val strings = ArchiveSearchStrings.forLocale()
-        item(key = "__global_search__") {
-          MoreActionCard(
-            icon = Icons.Rounded.Search,
-            title = if (strings.isKorean) "전체 검색" else "Global search",
-            subtitle = if (strings.isKorean) "사령관, 태스크포스, 목표 찾기" else "Find Commodores, Task Forces and Objectives",
-            onClick = { archiveActions.entry.openUnifiedSearch(SearchReturnTarget.MORE) },
-          )
-        }
-        item(key = "__archive__") {
-          MoreActionCard(
-            icon = Icons.Outlined.Archive,
-            title = strings.archiveTitle,
-            subtitle = if (strings.isKorean) "보관한 목표 보기 및 복원" else "View and restore archived Objectives",
-            trailing = if (archiveActions.badgeCount > 0) {
-              { androidx.compose.material3.Badge { Text(archiveActions.badgeCount.toString()) } }
-            } else null,
-            onClick = { archiveActions.entry.openArchive(SearchReturnTarget.MORE) },
-          )
-        }
-      }
-      item(key = "__more_search__") {
-        MoreActionCard(
-          icon = Icons.Rounded.Search,
-          title = "사령관 검색",
-          subtitle = "이름이나 최근 대화로 빠르게 찾기",
-          onClick = onOpenSearch,
-        )
-      }
-
-      item(key = "__more_console__") {
-        MoreActionCard(
-          icon = Icons.Outlined.Dns,
-          title = "콘솔 관리",
-          subtitle = "${consoleLabel.ifBlank { "Fleet Console" }} · ${connectionStatus.labelKo}",
-          onClick = onOpenConsoleManager,
-        )
-      }
-
-      item(key = "__more_refresh__") {
-        MoreActionCard(
-          icon = Icons.Rounded.Refresh,
-          title = "사령관 목록 새로고침",
-          subtitle = if (isRefreshing) "새로고침하는 중..." else "현재 사령관 ${commodoreCount}명 동기화",
-          enabled = !isRefreshing,
-          trailing = if (isRefreshing) {
-            {
-              CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = palette.primaryText,
-              )
-            }
-          } else {
-            null
-          },
-          onClick = onRefresh,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun MoreActionCard(
-  icon: ImageVector,
-  title: String,
-  subtitle: String,
-  onClick: () -> Unit,
-  enabled: Boolean = true,
-  trailing: (@Composable () -> Unit)? = null,
-) {
-  val palette = rememberHomePalette()
-  Surface(
-    onClick = onClick,
-    enabled = enabled,
-    modifier = Modifier
-      .fillMaxWidth()
-      .heightIn(min = 68.dp),
-    shape = RoundedCornerShape(18.dp),
-    color = palette.floatingSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 14.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Box(
-        modifier = Modifier
-          .size(40.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(palette.subtleSurface),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = icon,
-          contentDescription = null,
-          tint = palette.primaryText,
-          modifier = Modifier.size(20.dp),
-        )
-      }
-      Spacer(modifier = Modifier.width(14.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-          color = palette.primaryText,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-          text = subtitle,
-          style = MaterialTheme.typography.bodySmall,
-          color = palette.mutedText,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      Spacer(modifier = Modifier.width(8.dp))
-      if (trailing != null) {
-        trailing()
-      } else {
-        Icon(
-          imageVector = Icons.Rounded.ChevronRight,
-          contentDescription = null,
-          tint = palette.mutedText,
-          modifier = Modifier.size(20.dp),
-        )
       }
     }
   }
