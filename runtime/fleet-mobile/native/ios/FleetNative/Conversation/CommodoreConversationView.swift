@@ -450,28 +450,40 @@ private struct ConversationBody: View {
                 emptyStateView
               } else {
                 ForEach(viewModel.rows) { row in
-                  ConversationRowView(
-                    row: row,
-                    accent: accent,
-                    availableWidth: min(columnMaxWidth, viewportGeo.size.width - (horizontalSizeClass == .regular ? 48 : 32)),
-                    strings: viewModel.strings,
-                    commodoreId: viewModel.scopeKey.commodoreId,
-                    commodoreName: viewModel.commodoreName,
-                    attachmentTransport: session,
-                    attachmentStrings: attachmentStrings,
-                    isRecentlySent: viewModel.recentlySentSeq == row.seq && row.item.isHumanBubble,
-                    onOpenObjective: openObjectiveAction,
-                    onQuote: viewModel.canSend ? { quote in viewModel.addQuote(quote) } : nil
-                  )
-                  .id(row.id)
-                  .background(
-                    GeometryReader { rowGeo in
-                      Color.clear.preference(
-                        key: ConversationVisibleRowPreferenceKey.self,
-                        value: [row.id: rowGeo.frame(in: .named(Self.scrollSpaceName))]
-                      )
+                  VStack(spacing: 8) {
+                    if let divider = row.timeDivider {
+                      Text(divider)
+                        .fleetFont(.caption1)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 4)
+                        .accessibilityAddTraits(.isHeader)
                     }
-                  )
+
+                    ConversationRowView(
+                      row: row,
+                      accent: accent,
+                      availableWidth: min(columnMaxWidth, viewportGeo.size.width - (horizontalSizeClass == .regular ? 48 : 32)),
+                      strings: viewModel.strings,
+                      commodoreId: viewModel.scopeKey.commodoreId,
+                      commodoreName: viewModel.commodoreName,
+                      attachmentTransport: session,
+                      attachmentStrings: attachmentStrings,
+                      isRecentlySent: viewModel.recentlySentSeq == row.seq && row.item.isHumanBubble,
+                      onOpenObjective: openObjectiveAction,
+                      onQuote: viewModel.canSend ? { quote in viewModel.addQuote(quote) } : nil
+                    )
+                    .id(row.id)
+                    .background(
+                      GeometryReader { rowGeo in
+                        Color.clear.preference(
+                          key: ConversationVisibleRowPreferenceKey.self,
+                          value: [row.id: rowGeo.frame(in: .named(Self.scrollSpaceName))]
+                        )
+                      }
+                    )
+                  }
                 }
               }
 
@@ -956,16 +968,6 @@ private struct ConversationRowView: View {
 
   var body: some View {
     VStack(spacing: 8) {
-      if let divider = row.timeDivider {
-        Text(divider)
-          .fleetFont(.caption1)
-          .monospacedDigit()
-          .foregroundStyle(.secondary)
-          .frame(maxWidth: .infinity, alignment: .center)
-          .padding(.top, 4)
-          .accessibilityAddTraits(.isHeader)
-      }
-
       switch row.item {
       case .humanMessage(_, _, let at, let text, let quotes, let references, let state, let note, let messageId, let attachmentsList, let attachments):
         let lead = references.first(where: \.isLeadObjective)

@@ -269,4 +269,31 @@ final class TaskForceRoomTests: XCTestCase {
       [Self.roomA, Self.cmA]
     )
   }
+
+  /// F11: TaskForce inline draft images are validated, preserved on send failure for retry,
+  /// and cleared when the room becomes non-current or unavailable (room/console isolation).
+  func testDraftImagesPreservedOnFailureAndClearedOnIsolation() async {
+    var current = true
+    let api = FakeAPI()
+    let vm = await makeLoadedVM(api: api, isCurrent: { current })
+
+    // Minimal valid 1x1 PNG bytes
+    let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQcGj4DwADRAHgMqq/hAAAAABJRU5ErkJggg=="
+    let pngData = Data(base64Encoded: pngBase64)!
+
+    vm.addDraftImages([(data: pngData, fileName: "shot.png")])
+    XCTAssertEqual(vm.draftImages.count, 1)
+    vm.draftText = "check image"
+
+    // First send fails: draft text + image are restored for retry.
+    await vm.send()
+    XCTAssertEqual(vm.draftImages.count, 1)
+    XCTAssertEqual(vm.draftText, "check image")
+
+    // Leaving room clears draft images (isolation).
+    current = false
+    vm.refreshVisibility()
+    XCTAssertTrue(vm.draftImages.isEmpty)
+    XCTAssertTrue(vm.draftText.isEmpty)
+  }
 }

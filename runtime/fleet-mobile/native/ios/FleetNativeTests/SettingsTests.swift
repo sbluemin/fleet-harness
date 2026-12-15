@@ -163,7 +163,7 @@ final class SettingsTests: XCTestCase {
     XCTAssertGreaterThan(intrinsicWidth(.accessibility5), enlarged)
   }
 
-  func testComposerUpdatesTextSizeOnceAndPreservesDraftSelection() throws {
+  func testComposerUpdatesTextSizeOnceAndPreservesDraftSelection() async throws {
     let settings = SettingsSessionEnvironment(appearanceStorage: InMemoryAppearanceStorage())
     let draft = String(repeating: "안녕하세요, 작업 중인 초안입니다.\n", count: 20)
     func composer(_ size: DynamicTypeSize) -> some View {
@@ -175,6 +175,8 @@ final class SettingsTests: XCTestCase {
       )
       .fleetDisplayEnvironment(settings)
       .dynamicTypeSize(size)
+      .frame(width: 320)
+      .fixedSize(horizontal: false, vertical: true)
     }
     func editor(in view: UIView) -> UITextView? {
       if let input = view as? UITextView { return input }
@@ -183,35 +185,104 @@ final class SettingsTests: XCTestCase {
       }
       return nil
     }
+    func drainMainQueueTurn() async {
+      await withCheckedContinuation { continuation in
+        DispatchQueue.main.async { continuation.resume() }
+      }
+    }
+    func waitForLayoutSettlement(
+      in host: UIViewController,
+      input: UITextView,
+      expectedPointSize: CGFloat,
+      label: String,
+      maxTurns: Int = 8,
+      file: StaticString = #filePath,
+      line: UInt = #line
+    ) async {
+      var previousHeight: CGFloat?
+      var stableTurns = 0
+      for _ in 0..<maxTurns {
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        await drainMainQueueTurn()
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let fontReady = input.font.map { abs($0.pointSize - expectedPointSize) <= 0.01 } ?? false
+        let currentHeight = input.bounds.height
+        if fontReady && currentHeight > 0 {
+          if let previousHeight, abs(currentHeight - previousHeight) <= 0.5 {
+            stableTurns += 1
+            if stableTurns >= 1 { return }
+          } else {
+            stableTurns = 0
+          }
+          previousHeight = currentHeight
+        } else {
+          previousHeight = nil
+          stableTurns = 0
+        }
+      }
+      XCTFail(
+        "Composer layout did not settle for \(label) within \(maxTurns) main-queue turns (font=\(input.font?.pointSize ?? -1), expected=\(expectedPointSize), boundsHeight=\(input.bounds.height))",
+        file: file,
+        line: line
+      )
+    }
 
     let host = UIHostingController(rootView: composer(.large))
-    host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+    let window: UIWindow
+    if let scene = UIApplication.shared.connectedScenes.first(where: { $0 is UIWindowScene }) as? UIWindowScene {
+      window = UIWindow(windowScene: scene)
+    } else {
+      window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+    }
+    window.windowLevel = .normal - 1
+    window.rootViewController = host
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+    host.view.setNeedsLayout()
     host.view.layoutIfNeeded()
     let input = try XCTUnwrap(editor(in: host.view))
+    let initialTraits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(DynamicTypeSize.large))
+    let initialSystem = UIFont.preferredFont(forTextStyle: .body, compatibleWith: initialTraits)
+    await waitForLayoutSettlement(
+      in: host, input: input,
+      expectedPointSize: initialSystem.pointSize,
+      label: "initial"
+    )
+
     let selection = NSRange(location: 42, length: 3)
     input.selectedRange = selection
     input.layoutIfNeeded()
     input.setContentOffset(CGPoint(x: 0, y: 24), animated: false)
     let initialOffset = input.contentOffset.y
     XCTAssertGreaterThan(initialOffset, 0)
-    func check(_ scale: SettingsFontScale, _ size: DynamicTypeSize, factor: CGFloat) throws {
+    func check(_ scale: SettingsFontScale, _ size: DynamicTypeSize, factor: CGFloat) async throws {
       settings.appearanceStore.setFontScale(scale)
       host.rootView = composer(size)
-      host.view.setNeedsLayout()
-      host.view.layoutIfNeeded()
       let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
       let system = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+      let expectedPointSize = system.pointSize * factor
+      await waitForLayoutSettlement(
+        in: host, input: input,
+        expectedPointSize: expectedPointSize,
+        label: "\(scale)/\(size)"
+      )
       XCTAssertTrue(editor(in: host.view) === input)
-      XCTAssertEqual(try XCTUnwrap(input.font).pointSize, system.pointSize * factor, accuracy: 0.01)
+      XCTAssertEqual(try XCTUnwrap(input.font).pointSize, expectedPointSize, accuracy: 0.01)
       XCTAssertEqual(input.text, draft)
       XCTAssertEqual(input.selectedRange, selection)
       XCTAssertTrue(input.isScrollEnabled)
+      XCTAssertGreaterThanOrEqual(input.contentSize.height - input.bounds.height, 24)
       XCTAssertEqual(input.contentOffset.y, initialOffset, accuracy: 1)
     }
-    try check(.large, .large, factor: 1.15)
-    try check(.small, .large, factor: 0.9)
-    try check(.large, .accessibility5, factor: 1.15)
-    try check(.default, .large, factor: 1)
+    try await check(.large, .large, factor: 1.15)
+    try await check(.small, .large, factor: 0.9)
+    try await check(.large, .accessibility5, factor: 1.15)
+    try await check(.default, .large, factor: 1)
   }
 
   func testLegacyMotionReadOnlyAndPartialRollbackRetry() async {
@@ -286,5 +357,47 @@ final class SettingsTests: XCTestCase {
     )
     XCTAssertEqual(coordinator.handleBack(), .exitedToOrigin(origin))
     XCTAssertEqual(coordinator.handleBack(), .noop)
+  }
+
+  /// F2: Only confirmed server language preferences persist; failed optimistic writes
+  /// never leak into UserDefaults, and `ConnectionStrings.current` / `MobileHomeTab` follow
+  /// the unified `FleetAppLanguage` source of truth.
+  func testUnifiedAppLanguagePersistsOnlyConfirmedPreference() async {
+    FleetAppLanguage.resetForTesting()
+    defer { FleetAppLanguage.resetForTesting() }
+
+    let transport = StubDisplayTransport()
+    transport.setHandlers(
+      get: { _ in
+        SettingsHTTPResponse(status: 200, body: Data("{\"language\":\"ko\",\"lightMotion\":false}".utf8))
+      },
+      put: { _, _ in
+        SettingsHTTPResponse(status: 500, body: Data("{\"error\":\"server_error\"}".utf8))
+      }
+    )
+
+    let store = DisplaySettingsStore(transport: transport)
+    store.syncOwner(homeRegistration: .unregistered, homeSession: nil, activeSession: makeSession(consoleId: "c1"))
+    await store.load()
+
+    XCTAssertEqual(FleetAppLanguage.persistedConfirmedPreference, .ko)
+    XCTAssertTrue(ConnectionStrings.current.isKorean)
+    XCTAssertEqual(MobileHomeTab.home.koreanTitle, "홈")
+
+    // Failed optimistic save to .en must NOT persist .en.
+    let failed = await store.setLanguage(.en)
+    XCTAssertFalse(failed)
+    XCTAssertEqual(FleetAppLanguage.persistedConfirmedPreference, .ko)
+    XCTAssertTrue(ConnectionStrings.current.isKorean)
+
+    // Confirmed save to .en updates persisted preference and unified strings.
+    transport.setHandlers(put: { _, _ in
+      SettingsHTTPResponse(status: 200, body: Data("{\"state\":{\"language\":\"en\",\"lightMotion\":false}}".utf8))
+    })
+    let ok = await store.setLanguage(.en)
+    XCTAssertTrue(ok)
+    XCTAssertEqual(FleetAppLanguage.persistedConfirmedPreference, .en)
+    XCTAssertFalse(ConnectionStrings.current.isKorean)
+    XCTAssertEqual(MobileHomeTab.home.koreanTitle, "Home")
   }
 }

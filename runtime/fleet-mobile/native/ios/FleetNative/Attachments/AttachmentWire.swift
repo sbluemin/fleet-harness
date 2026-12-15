@@ -37,6 +37,15 @@ enum AttachmentEndpoint: Equatable, Sendable {
       case .agent(let attachmentId):
         let encoded = AttachmentWire.encodePathSegment(attachmentId)
         return "/api/v1/agent/attachments/\(encoded)/preview"
+      case .taskForce(let taskforceId, let seq, let imageId):
+        var components = URLComponents()
+        components.path = "/api/v1/taskforce/image"
+        components.queryItems = [
+          URLQueryItem(name: "taskforceId", value: taskforceId),
+          URLQueryItem(name: "seq", value: String(seq)),
+          URLQueryItem(name: "imageId", value: imageId),
+        ]
+        return components.string ?? "/api/v1/taskforce/image"
       }
     }
   }

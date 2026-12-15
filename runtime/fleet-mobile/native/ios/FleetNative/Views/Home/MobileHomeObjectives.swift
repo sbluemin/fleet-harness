@@ -13,10 +13,11 @@ enum MobileHomeObjectiveTone: Int, Sendable {
   }
 
   var koreanAccessibilityStatus: String {
+    let ko = FleetAppLanguage.isKorean
     switch self {
-    case .awaiting: return "확인 대기"
-    case .running: return "진행 중"
-    case .idle: return "대기"
+    case .awaiting: return ko ? "확인 대기" : "Needs review"
+    case .running: return ko ? "진행 중" : "In progress"
+    case .idle: return ko ? "대기" : "Idle"
     }
   }
 }
@@ -335,9 +336,13 @@ final class MobileHomeObjectivesStore: ObservableObject {
     if denied {
       state = .unavailable
     } else if failures > 0 && items.isEmpty {
-      state = .failed("진행 중인 목표를 불러오지 못했습니다.")
+      state = .failed(FleetAppLanguage.isKorean ? "진행 중인 목표를 불러오지 못했습니다." : "Could not load active objectives.")
     } else {
-      if failures > 0 { partialError = "일부 사령관의 목표를 불러오지 못했습니다." }
+      if failures > 0 {
+        partialError = FleetAppLanguage.isKorean
+          ? "일부 사령관의 목표를 불러오지 못했습니다."
+          : "Could not load objectives for some Commodores."
+      }
       let loaded = items.values.sorted(by: MobileHomeActiveObjective.sortOrder)
       state = .loaded(loaded)
       watchActivity(loaded, session: session)

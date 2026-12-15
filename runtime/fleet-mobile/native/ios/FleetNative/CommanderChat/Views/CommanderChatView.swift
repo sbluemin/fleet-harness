@@ -147,6 +147,7 @@ struct CommanderChatView: View {
     .accessibilityAction(.escape) {
       handleBackAction()
     }
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("commanderChatRoot")
   }
 

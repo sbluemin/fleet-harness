@@ -360,6 +360,7 @@ private struct KoreanSafeComposerTextView: UIViewRepresentable {
     view.accessibilityIdentifier = inputAccessibilityIdentifier
     view.accessibilityLabel = accessibilityLabel
     view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
     view.onCommandReturn = { [weak coordinator = context.coordinator] in
       coordinator?.handleCommandReturn()
     }

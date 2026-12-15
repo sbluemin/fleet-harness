@@ -226,12 +226,52 @@ data class ObjectivesStrings(
   val returnHoldConfirmTitle: String get() = if (isKorean) "사령관에게 돌려줄까요?" else "Return to Commodore?"
   val returnHoldConfirmMessage: String
     get() = if (isKorean) "넘겨받은 항목을 사령관이 다시 처리하도록 돌려줍니다." else "Returns the held item so the Commodore can handle it."
+  val discardFollowupConfirmTitle: String
+    get() = if (isKorean) "후속 목표 후보를 폐기할까요?" else "Discard this follow-up candidate?"
+  fun discardFollowupConfirmMessage(title: String): String {
+    val label = title.trim().ifEmpty { if (isKorean) "이 후보" else "this candidate" }
+    return if (isKorean) {
+      "\"$label\" 후보를 폐기합니다. 폐기한 후보는 완료 시 후속 목표 선택 목록에서 제외됩니다."
+    } else {
+      "Discards \"$label\". Discarded candidates are excluded from completion follow-ups."
+    }
+  }
 
   fun personHoldTargetLabel(target: String): String = when (target) {
     "criteria" -> if (isKorean) "달성 기준 제안" else "Criteria proposals"
     "review" -> if (isKorean) "완료 검토" else "Completion review"
     "followup" -> if (isKorean) "후속 목표" else "Follow-ups"
     else -> target
+  }
+
+  val followupsSectionTitle: String get() = if (isKorean) "후속 목표 후보" else "Follow-up candidates"
+  val followupBatchesSectionTitle: String get() = if (isKorean) "후속 목표 처리 상태" else "Follow-up creation status"
+  val followupAdoptAction: String get() = if (isKorean) "후속 목표로 채택" else "Adopt"
+  val followupDiscardAction: String get() = if (isKorean) "폐기" else "Discard"
+  val followupRetryAction: String get() = if (isKorean) "재시도" else "Retry"
+  val completeFollowupsLabel: String
+    get() = if (isKorean) "완료하며 함께 만들 후속 후보" else "Create selected follow-ups on completion"
+
+  fun followupStateLabel(state: String): String = when (state) {
+    "open" -> if (isKorean) "검토 대기" else "Open"
+    "selected" -> if (isKorean) "채택됨" else "Selected"
+    "discarded" -> if (isKorean) "폐기됨" else "Discarded"
+    "creating" -> if (isKorean) "생성 중" else "Creating"
+    "confirming" -> if (isKorean) "확인 중" else "Confirming"
+    "created" -> if (isKorean) "생성됨" else "Created"
+    "failed" -> if (isKorean) "실패" else "Failed"
+    "deleted" -> if (isKorean) "삭제됨" else "Deleted"
+    "abandoned" -> if (isKorean) "중단됨" else "Abandoned"
+    else -> state
+  }
+
+  /** Maps known server follow-up batch error codes to localized copy; never exposes raw codes. */
+  fun followupBatchErrorLabel(code: String?): String? = when (code?.trim()) {
+    "record_failed" -> if (isKorean) "후속 목표 기록을 저장하지 못했어요." else "Couldn't save the follow-up objective."
+    "launch_failed" -> if (isKorean) "후속 목표를 만들지 못했어요." else "Couldn't create the follow-up objective."
+    "launch_unavailable" -> if (isKorean) "지금은 후속 목표를 만들 수 없어요." else "Follow-up creation is currently unavailable."
+    "request_timeout" -> if (isKorean) "요청 시간이 초과됐어요. 다시 확인해 주세요." else "The request timed out. Please re-check."
+    else -> null
   }
 
   fun commenceConfirmTitle(isResume: Boolean): String = if (isResume) {

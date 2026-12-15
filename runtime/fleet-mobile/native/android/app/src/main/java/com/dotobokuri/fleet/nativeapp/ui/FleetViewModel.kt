@@ -90,6 +90,7 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   private val objectivesBoardProvider = LoginScopedObjectivesBoardProvider(
     scope = viewModelScope,
     currentState = { uiState.value },
+    languageProvider = { settingsCoordinator.state.value.resolvedLanguage.code },
   )
 
   private val boundSettingsHandles = ConcurrentHashMap<Triple<String, String, String>, ConsoleSessionHandle>()

@@ -4,7 +4,7 @@ struct ProfileStrings: Sendable {
   let isKorean: Bool
 
   init(languageCode: String? = nil) {
-    let resolved = languageCode ?? Locale.preferredLanguages.first ?? Locale.current.identifier
+    let resolved = languageCode ?? FleetAppLanguage.resolvedLocaleIdentifier
     self.isKorean = resolved.lowercased().hasPrefix("ko")
   }
 

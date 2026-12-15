@@ -41,8 +41,21 @@ final class CommanderChatModel: ObservableObject {
   var isSessionUnavailable: Bool {
     unavailableFlag || !session.isValid || session.accessGrade != .full || !objective.isActiveListed
   }
+  struct ActiveSendContext: Equatable {
+    let objectiveId: String
+    let sessionKey: String
+    let lifetimeGeneration: UInt64
+  }
+
   @Published private(set) var availableRecipients: [CommanderChatRecipient] = []
-  @Published private(set) var selectedRecipient: CommanderChatRecipient = .commander
+  @Published private(set) var selectedRecipient: CommanderChatRecipient = .commander {
+    didSet {
+      if oldValue != selectedRecipient {
+        recipientGeneration &+= 1
+      }
+    }
+  }
+  private(set) var recipientGeneration: UInt64 = 0
   @Published private(set) var draftText = ""
   @Published private(set) var draftGeneration: UInt64 = 0
   @Published private(set) var isSending = false
@@ -63,6 +76,18 @@ final class CommanderChatModel: ObservableObject {
     isActive && sessionsLoaded && !isSessionUnavailable && !objective.hasLivePersonHold
       && !objective.isDone && objective.stoppedAt == nil
       && (objective.hasSession == true || objective.commander.started)
+  }
+
+  var attachmentTransport: (any AttachmentTransport)? {
+    session as? any AttachmentTransport
+  }
+  var activeSendContext: ActiveSendContext? {
+    guard isActive, !isSessionUnavailable else { return nil }
+    return ActiveSendContext(
+      objectiveId: objective.id,
+      sessionKey: session.sessionKey,
+      lifetimeGeneration: lifetimeGeneration
+    )
   }
   private var lifetimeGeneration: UInt64 = 0
   private var sessionsRequestToken: UUID?
@@ -308,9 +333,10 @@ final class CommanderChatModel: ObservableObject {
     }
   }
 
-  func sendDraft(attachmentIds: [String] = []) async {
+  @discardableResult
+  func sendDraft(attachmentIds: [String] = []) async -> Bool {
     let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty || !attachmentIds.isEmpty else { return }
+    guard !trimmed.isEmpty || !attachmentIds.isEmpty else { return false }
 
     let recipientSnapshot = selectedRecipient
     let availability = sendAvailability(for: recipientSnapshot, hasAttachments: !attachmentIds.isEmpty)
@@ -319,7 +345,7 @@ final class CommanderChatModel: ObservableObject {
         unavailableFlag = true
         recomputeAll()
       }
-      guard reason != .sending && reason != .stopping else { return }
+      guard reason != .sending && reason != .stopping else { return false }
       var skippedTargets: [CommanderChatTargetResult] = []
       if reason == .targetDormant || reason == .targetInactive || reason == .targetRemoved {
         switch recipientSnapshot {
@@ -340,7 +366,7 @@ final class CommanderChatModel: ObservableObject {
         errorMessage: reason.rawValue,
         blockReason: reason
       )
-      return
+      return false
     }
 
     let route: CommanderChatSendRoute
@@ -378,7 +404,7 @@ final class CommanderChatModel: ObservableObject {
             isCurrent(generation: sendLifetime, expectedRootId: objective.id, expectedSessionKey: expectedSessionKey),
             !objective.isDone,
             !objective.hasLivePersonHold else {
-        return
+        return false
       }
       activeSendToken = nil
       isSending = false
@@ -401,14 +427,16 @@ final class CommanderChatModel: ObservableObject {
         } else if persistence.draftGeneration(for: sendScope) == sendScopeGeneration {
           persistence.setDraft("", for: sendScope)
         }
+        return true
       }
+      return false
     } catch {
       guard activeSendToken == sendToken,
             isActive,
             isCurrent(generation: sendLifetime, expectedRootId: objective.id, expectedSessionKey: expectedSessionKey),
             !objective.isDone,
             !objective.hasLivePersonHold else {
-        return
+        return false
       }
       activeSendToken = nil
       isSending = false
@@ -420,6 +448,7 @@ final class CommanderChatModel: ObservableObject {
         commanderNotified: nil,
         errorMessage: error.localizedDescription
       )
+      return false
     }
   }
 

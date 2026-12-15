@@ -104,6 +104,7 @@ internal fun CommanderChatDestination(
         returnedMissionId = returned,
         onConsumedReturnedMission = { returned = null },
         onArchiveRecord = onArchiveRecord?.let { archive -> { archive(objective) } },
+        attachmentTransport = session,
       )
       if (inspecting) {
         inspector(selected, close)

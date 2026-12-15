@@ -4,9 +4,7 @@ struct ObjectiveStrings: Sendable {
   let isKorean: Bool
 
   static var current: ObjectiveStrings {
-    // These translations live in Swift, not in .lproj resources. Bundle fallback
-    // would therefore select the development language even for English users.
-    ObjectiveStrings(locale: Locale.preferredLanguages.first ?? Locale.current.identifier)
+    ObjectiveStrings(locale: FleetAppLanguage.resolvedLocaleIdentifier)
   }
 
   init(locale: String) {

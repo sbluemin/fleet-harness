@@ -1365,4 +1365,247 @@ final class CommanderChatTests: XCTestCase {
       XCTFail("Expected untouched human message")
     }
   }
+
+  /// F11: `sendDraft(attachmentIds:)` returns `true` only when the just-sent request has
+  /// `hasAnySuccess`, returning `false` on skipped/failed/broadcast-blocked sends so
+  /// attachments are never dropped; `clearSentItems(ids:)` removes only the sent IDs.
+  func testSendDraftReturnsSuccessOnlyForJustSentRequestAndPreservesUnrelatedAttachments() async {
+    let obj = makeObjective(id: "obj-att")
+    let session = FakeCommanderChatSession()
+    session.sessions = [
+      CommanderChatAgentSessionInfo(sessionId: "obj-att", status: "registered", turnState: "ended", chatActive: true, generation: "gen-1"),
+    ]
+    let model = CommanderChatModel(objective: obj, session: session, persistence: CommanderChatMemoryStore())
+    model.activate()
+    await settleTasks()
+
+    // 1. All-skipped response (hasAnySuccess == false) must return false and keep draft.
+    session.nextSendResult = .success(CommanderChatSendResponse(
+      targets: [CommanderChatTargetResult(targetId: "obj-att", outcome: .skipped, reason: "dormant")],
+      humanId: nil
+    ))
+    model.updateDraft("keep on skip")
+    let skippedOk = await model.sendDraft(attachmentIds: ["att-1"])
+    XCTAssertFalse(skippedOk)
+    XCTAssertEqual(model.draftText, "keep on skip")
+
+    // 2. Successful response (hasAnySuccess == true) returns true and clears draft.
+    session.nextSendResult = .success(CommanderChatSendResponse(
+      targets: [CommanderChatTargetResult(targetId: "obj-att", outcome: .sent)],
+      humanId: "h-1"
+    ))
+    let sentOk = await model.sendDraft(attachmentIds: ["att-1"])
+    XCTAssertTrue(sentOk)
+    XCTAssertEqual(model.draftText, "")
+
+    // 3. After a past success, a blocked broadcast with attachments must still return false.
+    model.selectRecipient(.all)
+    model.updateDraft("blocked broadcast")
+    let blockedOk = await model.sendDraft(attachmentIds: ["att-2"])
+    XCTAssertFalse(blockedOk)
+    XCTAssertEqual(model.lastSendResult?.blockReason, .broadcastAttachmentsNotAllowed)
+
+    // 4. `clearSentItems(ids:)` removes only the submitted draft item, keeping newer items.
+    let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQcGj4DwADRAHgMqq/hAAAAABJRU5ErkJggg=="
+    let pngData = Data(base64Encoded: pngBase64)!
+    let store = AttachmentComposerStore()
+    let first = store.addRawImages([(data: pngData, fileName: "first.png")])
+    let second = store.addRawImages([(data: pngData, fileName: "second.png")])
+    XCTAssertEqual(store.items.count, 2)
+    store.clearSentItems(ids: Set(first.map(\.id)))
+    XCTAssertEqual(store.items.map(\.id), second.map(\.id))
+  }
+
+  private final class FakeAttachmentTransport: AttachmentTransport, @unchecked Sendable {
+    @MainActor var holdUpload = false
+    @MainActor var uploadCalls = 0
+    @MainActor var uploadContinuations: [CheckedContinuation<String, Error>] = []
+    @MainActor var nextUploadResult: Result<String, Error> = .success("att-uploaded-1")
+
+    func uploadAttachment(data: Data, mimeType: String) async throws -> String {
+      let (shouldHold, immediate) = await MainActor.run { () -> (Bool, Result<String, Error>) in
+        uploadCalls += 1
+        return (holdUpload, nextUploadResult)
+      }
+      if shouldHold {
+        return try await withCheckedThrowingContinuation { continuation in
+          Task { @MainActor in
+            self.uploadContinuations.append(continuation)
+          }
+        }
+      }
+      return try immediate.get()
+    }
+
+    func discardAttachment(id: String) async throws {}
+
+    func fetchAttachmentPreview(_ target: AttachmentPreviewTarget) async throws -> AttachmentPreviewData {
+      throw AttachmentValidationError.transportUnavailable
+    }
+
+    @MainActor
+    func resolveNextUpload(_ result: Result<String, Error>) {
+      guard !uploadContinuations.isEmpty else { return }
+      uploadContinuations.removeFirst().resume(with: result)
+    }
+
+    @MainActor
+    func cancelAllPendingUploads() {
+      let pending = uploadContinuations
+      uploadContinuations.removeAll()
+      for cont in pending { cont.resume(throwing: CancellationError()) }
+    }
+  }
+
+  private struct DeterministicWaitTimeout: Error {}
+
+  private func waitUntil(
+    timeoutSeconds: TimeInterval = 2.0,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    _ condition: @MainActor () -> Bool
+  ) async throws {
+    let deadline = Date().addingTimeInterval(timeoutSeconds)
+    while Date() < deadline {
+      if condition() { return }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    XCTFail("Timed out after \(timeoutSeconds)s", file: file, line: line)
+    throw DeterministicWaitTimeout()
+  }
+
+  func testPreparedSendCancelsOnReuploadEditABAAndBroadcastBlocksBeforeUpload() async throws {
+    let pngData = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQcGj4DwADRAHgMqq/hAAAAABJRU5ErkJggg=="))
+    let obj = makeObjective(id: "obj-race-1")
+    let session = FakeCommanderChatSession()
+    session.sessions = [
+      CommanderChatAgentSessionInfo(sessionId: "obj-race-1", status: "registered", turnState: "ended", chatActive: true, generation: "gen-1"),
+    ]
+    let model = CommanderChatModel(objective: obj, session: session, persistence: CommanderChatMemoryStore())
+    model.activate()
+    await settleTasks()
+    XCTAssertTrue(model.canWrite)
+    XCTAssertEqual(model.sendAvailability(for: .commander, hasAttachments: true), .available)
+
+    let transport = FakeAttachmentTransport()
+    defer { transport.cancelAllPendingUploads() }
+    let store = AttachmentComposerStore()
+    store.setTransport(transport)
+
+    // Initial auto-upload fails immediately so subsequent re-upload is started solely by performPreparedSend.
+    transport.nextUploadResult = .failure(AttachmentValidationError.uploadFailed)
+    let itemA = try XCTUnwrap(store.addRawImages([(data: pngData, fileName: "a.png")]).first)
+    try await waitUntil { !store.isUploading && store.hasFailedUploads }
+
+    // 1A: Hold re-upload started by performPreparedSend, edit draft text, then resolve upload -> must cancel send.
+    transport.holdUpload = true
+    let snapEdit = try XCTUnwrap(
+      CommanderChatComposerView.captureSendSnapshot(finalized: "원본 문구", model: model, attachmentStore: store)
+    )
+    let editTask = Task {
+      await CommanderChatComposerView.performPreparedSend(snapshot: snapEdit, model: model, attachmentStore: store)
+    }
+    try await waitUntil { transport.uploadContinuations.count == 1 }
+    model.updateDraft("누른 뒤 바꾼 문구")
+    transport.resolveNextUpload(.success("srv-att-a"))
+    let editSent = await editTask.value
+    XCTAssertFalse(editSent)
+    XCTAssertTrue(session.sendCalls.isEmpty)
+    XCTAssertEqual(model.draftText, "누른 뒤 바꾼 문구")
+    XCTAssertEqual(store.items.map(\.id), [itemA.id])
+
+    // 1B: Fail auto-upload of item B, hold re-upload from performPreparedSend, ABA recipient (.commander -> .all -> .commander) -> must cancel send.
+    transport.holdUpload = false
+    transport.nextUploadResult = .failure(AttachmentValidationError.uploadFailed)
+    let itemB = try XCTUnwrap(store.addRawImages([(data: pngData, fileName: "b.png")]).first)
+    try await waitUntil { !store.isUploading && store.hasFailedUploads }
+
+    transport.holdUpload = true
+    let snapABA = try XCTUnwrap(
+      CommanderChatComposerView.captureSendSnapshot(finalized: "ABA 확인", model: model, attachmentStore: store)
+    )
+    let abaTask = Task {
+      await CommanderChatComposerView.performPreparedSend(snapshot: snapABA, model: model, attachmentStore: store)
+    }
+    try await waitUntil { transport.uploadContinuations.count == 1 }
+    model.selectRecipient(.all)
+    model.selectRecipient(.commander)
+    transport.resolveNextUpload(.success("srv-att-b"))
+    let abaSent = await abaTask.value
+    XCTAssertFalse(abaSent)
+    XCTAssertTrue(session.sendCalls.isEmpty)
+
+    // 1C: Broadcast with attachments must block before starting any upload (covers hardware-keyboard Enter).
+    transport.holdUpload = false
+    transport.nextUploadResult = .failure(AttachmentValidationError.uploadFailed)
+    let itemC = try XCTUnwrap(store.addRawImages([(data: pngData, fileName: "c.png")]).first)
+    try await waitUntil { !store.isUploading && store.hasFailedUploads }
+    let callsBeforeBroadcast = transport.uploadCalls
+    model.selectRecipient(.all)
+    let snapBroadcast = try XCTUnwrap(
+      CommanderChatComposerView.captureSendSnapshot(finalized: "전체 차단", model: model, attachmentStore: store)
+    )
+    let broadcastSent = await CommanderChatComposerView.performPreparedSend(
+      snapshot: snapBroadcast, model: model, attachmentStore: store
+    )
+    XCTAssertFalse(broadcastSent)
+    XCTAssertEqual(transport.uploadCalls, callsBeforeBroadcast)
+    XCTAssertTrue(session.sendCalls.isEmpty)
+    XCTAssertEqual(store.items.map(\.id), [itemA.id, itemB.id, itemC.id])
+  }
+
+  func testInFlightSendClearsOnlySubmittedAttachmentsWhenRecipientChangesAndNewAttachmentAdded() async throws {
+    let pngData = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQcGj4DwADRAHgMqq/hAAAAABJRU5ErkJggg=="))
+    let obj = makeObjective(id: "obj-race-2")
+    let session = FakeCommanderChatSession()
+    session.sessions = [
+      CommanderChatAgentSessionInfo(sessionId: "obj-race-2", status: "registered", turnState: "ended", chatActive: true, generation: "gen-1"),
+    ]
+    let model = CommanderChatModel(objective: obj, session: session, persistence: CommanderChatMemoryStore())
+    model.activate()
+    await settleTasks()
+    XCTAssertTrue(model.canWrite)
+    XCTAssertEqual(model.sendAvailability(for: .commander, hasAttachments: true), .available)
+
+    let transport = FakeAttachmentTransport()
+    transport.nextUploadResult = .success("srv-att-1")
+    let store = AttachmentComposerStore()
+    store.setTransport(transport)
+    let itemA = try XCTUnwrap(store.addRawImages([(data: pngData, fileName: "sent.png")]).first)
+    try await waitUntil { store.items.first?.uploadedId == "srv-att-1" }
+
+    session.holdSend = true
+    defer {
+      while !session.sendContinuations.isEmpty {
+        session.resolveNextSend(.failure(CancellationError()))
+      }
+    }
+    let snapshot = try XCTUnwrap(
+      CommanderChatComposerView.captureSendSnapshot(finalized: "지휘관 전송", model: model, attachmentStore: store)
+    )
+    let sendTask = Task {
+      await CommanderChatComposerView.performPreparedSend(snapshot: snapshot, model: model, attachmentStore: store)
+    }
+    try await waitUntil { session.sendContinuations.count == 1 }
+
+    // Mid-send: change recipient and attach new item B.
+    model.selectRecipient(.all)
+    transport.nextUploadResult = .success("srv-att-2")
+    let itemB = try XCTUnwrap(store.addRawImages([(data: pngData, fileName: "new.png")]).first)
+
+    session.resolveNextSend(.success(CommanderChatSendResponse(
+      targets: [CommanderChatTargetResult(targetId: "obj-race-2", outcome: .sent)],
+      humanId: "h-race-2"
+    )))
+    let didSucceed = await sendTask.value
+    XCTAssertTrue(didSucceed)
+    XCTAssertEqual(session.sendCalls.count, 1)
+    let sentCall = try XCTUnwrap(session.sendCalls.first)
+    XCTAssertEqual(
+      sentCall.route,
+      .commanderMessage(objectiveId: "obj-race-2", memberId: nil, text: "지휘관 전송", attachmentIds: ["srv-att-1"])
+    )
+    XCTAssertEqual(store.items.map(\.id), [itemB.id])
+    XCTAssertNotEqual(itemA.id, itemB.id)
+  }
 }

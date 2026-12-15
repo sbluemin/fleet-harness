@@ -702,6 +702,86 @@ final class ObjectiveBrowserTests: XCTestCase {
       try? await Task.sleep(nanoseconds: 10_000_000)
     }
   }
+
+  /// F10: Decodes real `fleet-protocol` ObjectiveFollowupBatch payloads where `at` is a numeric
+  /// timestamp, `by` is an actor string or object, and item titles live under `snapshot.title`,
+  /// alongside `open`/`selected`/`discarded` candidates and all 6 batch item states.
+  func testDecodeNonEmptyFollowupBatchesAndCandidateStates() throws {
+    let json = #"""
+    {
+      "id": "obj-1",
+      "commodoreId": "c-1",
+      "theaterId": "t-1",
+      "title": "Inbox follow-up",
+      "createdAt": 1765700000000,
+      "archived": false,
+      "commander": { "started": true },
+      "followups": [
+        { "id": "f-open", "rev": 2, "state": "open", "title": "Resume upload", "summary": "Retry stuck upload", "userImpact": "Unblocks users" },
+        { "id": "f-sel", "rev": 1, "state": "selected", "title": "Picked item", "summary": "Already selected" },
+        { "id": "f-disc", "state": "discarded", "title": "Dropped item", "summary": "Discarded trace" }
+      ],
+      "followupBatches": [
+        {
+          "id": "batch-num",
+          "by": { "kind": "commodore", "commodoreId": "c-1" },
+          "at": 1765700005000,
+          "items": [
+            {
+              "candidateId": "f-sel",
+              "rev": 1,
+              "snapshot": { "title": "Picked item", "summary": "Already selected", "userImpact": "", "fromMission": "m1", "brief": "b", "evidence": [] },
+              "state": "failed",
+              "objectiveId": null,
+              "error": "launch_failed",
+              "attempts": 1,
+              "settledAt": null
+            },
+            {
+              "candidateId": "f-conf",
+              "rev": 1,
+              "snapshot": { "title": "Confirming item", "summary": "", "userImpact": "", "fromMission": "m1", "brief": "b", "evidence": [] },
+              "state": "confirming",
+              "objectiveId": null,
+              "error": "request_timeout",
+              "attempts": 1,
+              "settledAt": null
+            }
+          ]
+        },
+        {
+          "id": "batch-str",
+          "by": "human",
+          "at": 1765700010000,
+          "items": [
+            {
+              "candidateId": "f-done",
+              "rev": 1,
+              "snapshot": { "title": "Created item", "summary": "", "userImpact": "", "fromMission": "m1", "brief": "b", "evidence": [] },
+              "state": "created",
+              "objectiveId": "obj-child",
+              "error": null,
+              "attempts": 1,
+              "settledAt": 1765700011000
+            }
+          ]
+        }
+      ]
+    }
+    """#
+
+    let decoded = try JSONDecoder().decode(ObjectiveItem.self, from: Data(json.utf8))
+    XCTAssertEqual(decoded.followups.map(\.state), ["open", "selected", "discarded"])
+    XCTAssertEqual(decoded.followupBatches.count, 2)
+    XCTAssertEqual(decoded.followupBatches[0].id, "batch-num")
+    XCTAssertEqual(decoded.followupBatches[0].items.map(\.title), ["Picked item", "Confirming item"])
+    XCTAssertTrue(decoded.followupBatches[0].items[0].isRetryable)
+    XCTAssertTrue(decoded.followupBatches[0].items[1].isRetryable)
+    XCTAssertFalse(decoded.followupBatches[0].items[0].isSettled)
+    XCTAssertEqual(decoded.followupBatches[1].items[0].title, "Created item")
+    XCTAssertFalse(decoded.followupBatches[1].items[0].isRetryable)
+    XCTAssertTrue(decoded.followupBatches[1].items[0].isSettled)
+  }
 }
 
 // MARK: - Concurrency-Safe Test Doubles

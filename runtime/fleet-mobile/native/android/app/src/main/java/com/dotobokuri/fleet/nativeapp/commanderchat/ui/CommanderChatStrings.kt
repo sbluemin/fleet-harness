@@ -279,7 +279,7 @@ data class CommanderChatStrings(
       recipientPickerAria = "Choose recipient",
       recipientToPrefix = { name -> "@$name" },
       recipientCommodoreNote = "Sends directly to this objective's owning Commodore",
-      recipientAllNoAttachNote = "Attachments are not allowed when broadcasting to all",
+      recipientAllNoAttachNote = "No attachments for Everyone",
       composerPlaceholder = { name -> "Message $name · @" },
       composerReadOnlyPlaceholder = "Read-only session",
       composerSessionlessPlaceholder = "Add a note before starting",

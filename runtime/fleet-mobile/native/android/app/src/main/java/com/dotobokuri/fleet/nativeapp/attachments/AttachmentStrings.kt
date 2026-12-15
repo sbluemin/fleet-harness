@@ -15,6 +15,8 @@ class AttachmentStrings(locale: Locale? = null) {
   val loadingPreviewLabel: String get() = if (isKo) "이미지 불러오는 중…" else "Loading image…"
   val dismissErrorLabel: String get() = if (isKo) "오류 닫기" else "Dismiss error"
   val imagePreviewTitle: String get() = if (isKo) "첨부 이미지" else "Attached image"
+  val pickerUnavailableMessage: String
+    get() = if (isKo) "사진 선택기를 열 수 없어요. 다시 시도해 주세요." else "Couldn't open the photo picker. Please try again."
 
   fun summaryText(count: Int, maxCount: Int, totalBytes: Int, maxTotalBytes: Int): String {
     val used = formatMegabytes(totalBytes)

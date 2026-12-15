@@ -94,8 +94,7 @@ internal fun ArchiveSearchDestinationHost(
 ) {
   val controller = coordinator.controller
   val scope = rememberCoroutineScope()
-  val configuration = LocalConfiguration.current
-  val locale = configuration.locales[0] ?: Locale.getDefault()
+  val locale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
   val searchStrings = remember(locale) { ArchiveSearchStrings.forLocale(locale) }
   val objectiveStrings = remember(locale) { ObjectivesStrings.forLocale(locale) }
   val reducedMotion = rememberArchiveReducedMotion(reducedMotionOverride)
@@ -370,7 +369,7 @@ internal fun CommodoreArchivedFinishedSectionHost(
   controller: ArchiveSearchStateController,
   api: ArchiveRecordsApi,
   onOpenReadOnly: (commodoreId: String, objectiveId: String, expectedGeneration: Long) -> Boolean,
-  strings: ArchiveSearchStrings = ArchiveSearchStrings.forLocale(),
+  strings: ArchiveSearchStrings = ArchiveSearchStrings.forLocale(com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()),
   avatarSlots: ArchiveSearchAvatarSlots = ArchiveSearchAvatarSlots.Default,
   reducedMotionOverride: Boolean? = null,
   modifier: Modifier = Modifier,

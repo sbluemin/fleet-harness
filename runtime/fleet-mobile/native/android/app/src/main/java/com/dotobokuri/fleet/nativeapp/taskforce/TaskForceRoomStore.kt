@@ -36,10 +36,13 @@ internal data class TaskForceRoomUiState(
   val hidden: Boolean,
   val unavailable: Boolean,
   val draftText: String,
+  val draftImages: List<TaskForcePostImage> = emptyList(),
   val selectedRecipientIds: List<String>,
   val staleRecipientIds: Set<String>,
   val sendStatus: TaskForceSendStatus,
   val activeSheetTab: TaskForceSheetTab?,
+  val confirmedSendNonce: Long = 0L,
+  val confirmedSentImageIds: List<String> = emptyList(),
 ) {
   val members: List<String> get() = room?.members.orEmpty()
   val isSending: Boolean get() = sendStatus is TaskForceSendStatus.Sending
@@ -63,6 +66,7 @@ internal class TaskForceRoomStore(
   private var stateEventVersion: Long = 0L
   private var earliestLoadedSeq: Long? = null
   private var inFlightSendId: UUID? = null
+  private var inFlightImageLocalIds: List<String> = emptyList()
   private var uncertainSendId: UUID? = null
   private var draftEditedSinceSubmit: Boolean = false
   private val confirmedSendSeqs = LinkedHashMap<UUID, Long>()
@@ -256,6 +260,24 @@ internal class TaskForceRoomStore(
     _state.value = current.copy(selectedRecipientIds = emptyList(), staleRecipientIds = emptySet())
   }
 
+  /**
+   * Atomically restores a previously selected recipient set (e.g. after returning from a
+   * transient system photo picker). Any member who departed in the meantime is retained in
+   * `selectedRecipientIds` and flagged in `staleRecipientIds` so sending stays blocked until
+   * the user explicitly updates recipients — never silently widening to "All".
+   */
+  fun restoreDraftRecipients(recipientIds: List<String>) {
+    if (!enforceCurrent()) return
+    val distinct = recipientIds.distinct()
+    if (distinct.isEmpty()) return
+    val current = _state.value
+    if (inFlightSendId != null || uncertainSendId != null) draftEditedSinceSubmit = true
+    _state.value = current.copy(
+      selectedRecipientIds = distinct,
+      staleRecipientIds = computeStaleRecipients(distinct, current.members),
+    )
+  }
+
   fun dismissSendNotice() {
     val s = _state.value.sendStatus
     if (s is TaskForceSendStatus.Failed || s is TaskForceSendStatus.Uncertain) {
@@ -281,12 +303,21 @@ internal class TaskForceRoomStore(
     return false
   }
 
+  fun setDraftImages(images: List<TaskForcePostImage>) {
+    if (!enforceCurrent()) return
+    val current = _state.value
+    if (current.draftImages == images) return
+    if (inFlightSendId != null || uncertainSendId != null) draftEditedSinceSubmit = true
+    _state.value = current.copy(draftImages = images)
+  }
+
   suspend fun send() {
     if (!enforceCurrent() || inFlightSendId != null) return
     val current = _state.value
     if (!current.loaded) return
     val room = current.room ?: return
     val trimmed = current.draftText.trim()
+    val imagesToSend = current.draftImages.toList()
     if (trimmed.isEmpty()) return
 
     val stale = computeStaleRecipients(current.selectedRecipientIds, room.members)
@@ -299,15 +330,17 @@ internal class TaskForceRoomStore(
     val clientSendId = idGenerator()
     val stateVerAtStart = stateEventVersion
     inFlightSendId = clientSendId
+    inFlightImageLocalIds = imagesToSend.mapNotNull { it.localId.takeIf(String::isNotEmpty) }
     uncertainSendId = null
     draftEditedSinceSubmit = false
     _state.value = current.copy(sendStatus = TaskForceSendStatus.Sending(clientSendId))
 
     val receipt = try {
-      api.post(roomId, trimmed, mentionsToSend, clientSendId)
+      api.post(roomId, trimmed, mentionsToSend, clientSendId, imagesToSend)
     } catch (e: CancellationException) {
       if (inFlightSendId == clientSendId) {
         inFlightSendId = null
+        inFlightImageLocalIds = emptyList()
         _state.value = _state.value.copy(sendStatus = TaskForceSendStatus.Idle)
       }
       throw e
@@ -371,6 +404,7 @@ internal class TaskForceRoomStore(
     inFlightSendId = null
     val status = if (reason == TaskForceFailure.INVALID) {
       uncertainSendId = null
+      inFlightImageLocalIds = emptyList()
       TaskForceSendStatus.Failed(TaskForceFailure.INVALID)
     } else {
       uncertainSendId = clientSendId
@@ -387,17 +421,35 @@ internal class TaskForceRoomStore(
     }
   }
 
-  private fun applySendConfirmed(current: TaskForceRoomUiState): TaskForceRoomUiState =
-    if (draftEditedSinceSubmit) {
-      current.copy(sendStatus = TaskForceSendStatus.Idle)
+  private fun applySendConfirmed(current: TaskForceRoomUiState): TaskForceRoomUiState {
+    val sentIds = inFlightImageLocalIds
+    inFlightImageLocalIds = emptyList()
+    val sentSet = sentIds.toSet()
+    val remainingImages = if (sentSet.isEmpty()) {
+      if (draftEditedSinceSubmit) current.draftImages else emptyList()
+    } else {
+      current.draftImages.filterNot { it.localId.isNotEmpty() && it.localId in sentSet }
+    }
+    val nextNonce = current.confirmedSendNonce + 1L
+    return if (draftEditedSinceSubmit) {
+      current.copy(
+        draftImages = remainingImages,
+        sendStatus = TaskForceSendStatus.Idle,
+        confirmedSendNonce = nextNonce,
+        confirmedSentImageIds = sentIds,
+      )
     } else {
       current.copy(
         draftText = "",
+        draftImages = remainingImages,
         selectedRecipientIds = emptyList(),
         staleRecipientIds = emptySet(),
         sendStatus = TaskForceSendStatus.Idle,
+        confirmedSendNonce = nextNonce,
+        confirmedSentImageIds = sentIds,
       )
     }
+  }
 
   private fun applyPage(
     page: TaskForcePage,
@@ -455,6 +507,7 @@ internal class TaskForceRoomStore(
 
   private fun clearRoom(unavailable: Boolean) {
     inFlightSendId = null
+    inFlightImageLocalIds = emptyList()
     uncertainSendId = null
     confirmedSendSeqs.clear()
     entriesBySeq.clear()

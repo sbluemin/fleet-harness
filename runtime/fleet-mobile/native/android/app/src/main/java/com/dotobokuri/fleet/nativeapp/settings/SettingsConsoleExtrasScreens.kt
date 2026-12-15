@@ -546,11 +546,16 @@ private fun providerStatusMessage(provider: SettingsQuotaProvider, strings: Sett
   if (provider.id == "antigravity" && provider.status == "not_connected") {
     return strings.usageAntigravityUnqueried
   }
+  val msg = provider.message?.trim()
+  if (msg != null && (msg == "antigravity_unavailable" || msg.matches(Regex("^[a-z0-9_]+$")))) {
+    return strings.usageUnavailable
+  }
   return when (provider.status) {
     "signed_out", "not_connected" -> strings.usageSignedOut
     "expired" -> strings.usageExpired
     "no_subscription" -> strings.usageNoSubscription
-    else -> provider.message ?: strings.usageUnavailable
+    "unavailable" -> strings.usageUnavailable
+    else -> msg ?: strings.usageUnavailable
   }
 }
 

@@ -49,6 +49,10 @@ interface DeviceAppearanceStore {
 enum class ResolvedLanguage(val code: String) {
   KO("ko"),
   EN("en"),
+  ;
+
+  val isKorean: Boolean get() = this == KO
+  fun toLocale(): java.util.Locale = if (this == KO) java.util.Locale.KOREAN else java.util.Locale.ENGLISH
 }
 
 enum class DisplayLanguagePreference(val wireValue: String) {

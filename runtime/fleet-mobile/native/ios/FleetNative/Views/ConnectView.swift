@@ -6,6 +6,7 @@ struct ConnectView: View {
   @FocusState private var isInputFocused: Bool
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.locale) private var locale
 
   @State private var showScanner = false
   @State private var showAddSheet = false
@@ -13,7 +14,7 @@ struct ConnectView: View {
   @State private var managedConsoleId: String? = nil
   @State private var cardAppeared = false
 
-  private let strings = ConnectionStrings.current
+  private var strings: ConnectionStrings { ConnectionStrings(locale: locale.identifier) }
 
   var body: some View {
     Group {

@@ -1339,4 +1339,127 @@ class CommanderChatTest {
     enController.dispose()
     scope.cancel()
   }
+
+  @Test
+  fun f11_attachmentAcceptedCallbackOnlyFiresOnConfirmedServerSuccessAndBroadcastRejectsExplicitly() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    val obj = sampleObjective(id = "obj-f11")
+    val session = FakeCommanderChatSession().apply {
+      sessionsProvider = {
+        listOf(AgentSessionSnapshot(obj.id, "running", turnState = "idle", chatActive = true))
+      }
+    }
+    val controller = CommanderChatController(
+      scope, session, obj, memoryStore = CommanderChatMemoryStore(), ioDispatcher = Dispatchers.Unconfined,
+    )
+    controller.setForeground(true)
+    controller.start()
+    waitUntil { controller.uiState.value.sessionsVerified }
+
+    // 1) Explicit broadcast attachment rejection surfaces broadcast_attachments_unsupported without sending.
+    controller.selectRecipient(CommanderSendTarget.All)
+    controller.rejectBroadcastAttachments()
+    assertEquals("broadcast_attachments_unsupported", controller.uiState.value.lastSendResult?.errorCode)
+    assertTrue(session.sentBroadcast.isEmpty())
+
+    // 2) Failed direct send must NOT invoke onAccepted (preserves draft attachments for retry).
+    controller.selectRecipient(CommanderSendTarget.Commander)
+    var acceptedCount = 0
+    session.directSendHandler = { _, _, _, _, _ ->
+      CommanderSendWireResult(listOf(CommanderTargetWriteResult(obj.id, CommanderTargetOutcome.FAILED, "busy")))
+    }
+    controller.updateDraft("retry me")
+    controller.send(attachmentIds = listOf("att-1"), onAccepted = { acceptedCount++ })
+    waitUntil { !controller.uiState.value.isSending && controller.uiState.value.lastSendResult?.allFailed == true }
+    assertEquals(0, acceptedCount)
+
+    // 3) Confirmed server success invokes onAccepted exactly once.
+    session.directSendHandler = { _, _, _, _, _ ->
+      CommanderSendWireResult(listOf(CommanderTargetWriteResult(obj.id, CommanderTargetOutcome.SENT)))
+    }
+    controller.send(attachmentIds = listOf("att-1"), onAccepted = { acceptedCount++ })
+    waitUntil { !controller.uiState.value.isSending && controller.uiState.value.lastSendResult?.anySucceeded == true }
+    assertEquals(1, acceptedCount)
+
+    controller.dispose()
+    scope.cancel()
+  }
+
+  @Test
+  fun f11_clearSentAttachmentsRemovesOnlyClaimedIdsPreservingNewerDrafts() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0)
+    val uploadCalls = AtomicInteger(0)
+    val secondStarted = CompletableDeferred<Unit>()
+    val secondGate = CompletableDeferred<Unit>()
+    val thirdStarted = CompletableDeferred<Unit>()
+    val thirdGate = CompletableDeferred<Unit>()
+    val discardedIds = CopyOnWriteArrayList<String>()
+    val transport = object : com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport {
+      override suspend fun uploadAttachment(bytes: ByteArray, mimeType: String): String {
+        return when (val n = uploadCalls.incrementAndGet()) {
+          1 -> "att-1"
+          2 -> {
+            secondStarted.complete(Unit)
+            secondGate.await()
+            "att-2"
+          }
+          3 -> {
+            thirdStarted.complete(Unit)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+              thirdGate.await()
+            }
+            "att-3-late"
+          }
+          else -> error("unexpected extra upload call #$n")
+        }
+      }
+      override suspend fun discardAttachment(id: String) {
+        discardedIds.add(id)
+      }
+      override suspend fun fetchAttachmentPreview(target: com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget) =
+        com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewData(png)
+    }
+    val composer = com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState(
+      scope = scope,
+      transport = transport,
+    )
+    try {
+      kotlinx.coroutines.withTimeout(5_000L) {
+        composer.addRawImages(listOf(png to "first.png"))
+        val firstPrepared = composer.prepareAttachmentIdsForSend()
+        assertEquals(listOf("att-1"), firstPrepared)
+
+        // Simulate a late-picked / newly added attachment in flight when clearSentAttachments runs.
+        composer.addRawImages(listOf(png to "second.png"))
+        assertEquals(2, composer.count)
+        secondStarted.await()
+
+        composer.clearSentAttachments(firstPrepared)
+        assertEquals(listOf("second.png"), composer.items.value.map { it.fileName })
+        secondGate.complete(Unit)
+        assertEquals(listOf("att-2"), composer.prepareAttachmentIdsForSend())
+        assertEquals(2, uploadCalls.get())
+        assertTrue(discardedIds.isEmpty())
+
+        // retryUpload on an already-uploaded draft must be a no-op.
+        composer.retryUpload(composer.items.value.single().id)
+        assertEquals(2, uploadCalls.get())
+
+        // Late completion after removal must not resurrect the removed draft or discard claimed IDs.
+        val third = composer.addRawImages(listOf(png to "third.png")).single()
+        thirdStarted.await()
+        composer.remove(third.id)
+        thirdGate.complete(Unit)
+        waitUntil { "att-3-late" in discardedIds }
+        assertEquals(listOf("second.png"), composer.items.value.map { it.fileName })
+        assertEquals(listOf("att-3-late"), discardedIds.toList())
+        assertEquals(3, uploadCalls.get())
+      }
+    } finally {
+      secondGate.complete(Unit)
+      thirdGate.complete(Unit)
+      scope.cancel()
+    }
+  }
 }

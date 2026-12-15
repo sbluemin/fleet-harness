@@ -117,7 +117,7 @@ struct MobileHomeConsolePill: View {
     MobileHomeChromeButton(
       action: action, identifier: "mobileHomeConsolePill",
       name: "\(console.displayLabel), \(console.status.koreanLabel)",
-      hint: "콘솔 관리를 엽니다"
+      hint: FleetAppLanguage.isKorean ? "콘솔 관리를 엽니다" : "Opens Console Manager"
     ) {
       HStack(spacing: compact ? 6 : 8) {
         Text(console.monogram)
@@ -128,9 +128,12 @@ struct MobileHomeConsolePill: View {
 
         Text(console.displayLabel)
           .fleetFont(.subheadline, weight: .semibold)
+          .dynamicTypeSize(...DynamicTypeSize.accessibility2)
           .foregroundStyle(.primary)
           .lineLimit(1)
+          .minimumScaleFactor(0.75)
           .truncationMode(.tail)
+          .layoutPriority(1)
 
         Circle()
           .fill(console.status.dotColor)
@@ -290,7 +293,7 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
     .padding(.horizontal, outerHorizontalPadding)
     .accessibilityElement(children: .combine)
     .accessibilityLabel(rowAccessibilityLabel(status: status.text, preview: preview))
-    .accessibilityHint("대화를 엽니다")
+    .accessibilityHint(FleetAppLanguage.isKorean ? "대화를 엽니다" : "Opens conversation")
     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     .accessibilityIdentifier("mobileHomeCommodoreRow_\(commodore.commodoreId)")
   }

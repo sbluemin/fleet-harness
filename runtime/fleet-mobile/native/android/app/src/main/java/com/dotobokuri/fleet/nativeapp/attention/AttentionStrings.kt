@@ -219,7 +219,9 @@ internal data class AttentionStrings(
 }
 
 @Composable
-internal fun rememberAttentionStrings(locale: Locale = Locale.getDefault()): AttentionStrings =
+internal fun rememberAttentionStrings(
+  locale: Locale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale(),
+): AttentionStrings =
   remember(locale.language) { AttentionStrings.forLocale(locale) }
 
 internal fun formatAttentionRemaining(remainingMillis: Long): String {

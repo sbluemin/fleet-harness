@@ -116,6 +116,16 @@ sealed interface AttachmentPreviewTarget {
     override val cacheKey: String
       get() = "agent:$attachmentId"
   }
+
+  data class TaskForce(
+    val taskforceId: String,
+    val seq: Long,
+    override val attachmentId: String,
+    val sessionKey: String = "",
+  ) : AttachmentPreviewTarget {
+    override val cacheKey: String
+      get() = "taskforce:$sessionKey:$taskforceId:$seq:$attachmentId"
+  }
 }
 
 data class AttachmentPreviewData(

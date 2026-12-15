@@ -31,18 +31,24 @@ data class HomeScopeKey(
   val accountKey: String,
 )
 
-enum class HomeConnectionStatus(val labelKo: String) {
-  LIVE("연결됨"),
-  CONNECTING("연결 중"),
-  RECONNECTING("재연결 중"),
-  OFFLINE("오프라인"),
-  FAILED("연결 오류"),
+enum class HomeConnectionStatus(val labelKo: String, val labelEn: String) {
+  LIVE("연결됨", "Connected"),
+  CONNECTING("연결 중", "Connecting"),
+  RECONNECTING("재연결 중", "Reconnecting"),
+  OFFLINE("오프라인", "Offline"),
+  FAILED("연결 오류", "Connection error"),
+  ;
+
+  fun label(isKorean: Boolean): String = if (isKorean) labelKo else labelEn
 }
 
-enum class HomeTab(val labelKo: String) {
-  HOME("홈"),
-  CONVERSATION("대화"),
-  MORE("더보기"),
+enum class HomeTab(val labelKo: String, val labelEn: String) {
+  HOME("홈", "Home"),
+  CONVERSATION("대화", "Chat"),
+  MORE("더보기", "More"),
+  ;
+
+  fun label(isKorean: Boolean): String = if (isKorean) labelKo else labelEn
 }
 
 @Immutable

@@ -780,6 +780,79 @@ final class ConversationEventHubTests: XCTestCase {
     }
     XCTAssertEqual(d.reports, ["forbidden:403", "notFound:404"])
   }
+
+  /// F7: When a realtime SSE entry (seq 101) arrives before the initial 100-entry page
+  /// response (`hasMore=true`), the first verified page must still retain `hasMore=true`,
+  /// allow loading older pages, and respect subsequent clear/revalidation.
+  func testRealtimeEntryBeforeFirstPagePreservesHasMoreAndOlderPaging() async throws {
+    let d = Driver()
+    let release = d.hub.acquireForeground()
+    defer { release() }
+    try await waitFor { d.callbacks.count == 1 }
+    d.callbacks[0](.opened)
+
+    let firstPageGate = AsyncGate()
+    var requestedBefore: [Int?] = []
+    let vm = d.model("a") { before, _ in
+      requestedBefore.append(before)
+      if before == nil {
+        await firstPageGate.wait()
+        let items = (2...101).map { seq in
+          #"{"seq":\#(seq),"at":\#(seq),"kind":"text","text":"m\#(seq)"}"#
+        }.joined(separator: ",")
+        return Data(#"{"commodoreId":"a","entries":[\#(items)],"hasMore":true,"clearedThrough":0}"#.utf8)
+      } else {
+        return Data(#"{"commodoreId":"a","entries":[{"seq":1,"at":1,"kind":"text","text":"older1"}],"hasMore":false,"clearedThrough":0}"#.utf8)
+      }
+    }
+    vm.setActive(true)
+    defer { vm.setActive(false) }
+
+    // Wait until the first page request is in flight, then deliver SSE seq=102 before it resolves.
+    try await waitFor { !requestedBefore.isEmpty }
+    try d.send(#"{"op":"transcript","commodoreId":"a","entry":{"seq":102,"at":102,"kind":"text","text":"live102"}}"#)
+
+    // Release the delayed first page (2...101, hasMore=true).
+    await firstPageGate.open()
+    try await waitFor { vm.rows.count == 101 }
+    XCTAssertTrue(vm.hasMore, "First verified page must keep hasMore=true even after SSE seq=102 arrived first")
+    XCTAssertEqual(vm.rows.first?.seq, 2)
+    XCTAssertEqual(vm.rows.last?.seq, 102)
+
+    // Record a live reading anchor before tapping loadOlder, and verify older page preserves anchor & offsetPt.
+    let topRow = try XCTUnwrap(vm.rows.first)
+    vm.recordViewportPosition(topItemId: topRow.id, topSeq: topRow.seq, topOffsetPt: 26.5, isAtBottom: false)
+    vm.loadOlder()
+    try await waitFor { vm.rows.count == 102 }
+    XCTAssertFalse(vm.hasMore)
+    XCTAssertEqual(requestedBefore.last ?? nil, 2)
+    XCTAssertEqual(vm.rows.first?.seq, 1)
+    if case .item(let targetId, let offsetPt, _) = vm.scrollTarget?.kind {
+      XCTAssertEqual(targetId, topRow.id)
+      XCTAssertEqual(offsetPt, 26.5, accuracy: 0.01)
+    } else {
+      XCTFail("Expected loadOlder to emit item scroll target preserving live reading anchor offset")
+    }
+  }
+}
+
+private actor AsyncGate {
+  private var opened = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    if opened { return }
+    await withCheckedContinuation { cont in
+      waiters.append(cont)
+    }
+  }
+
+  func open() {
+    opened = true
+    let pending = waiters
+    waiters.removeAll()
+    for cont in pending { cont.resume() }
+  }
 }
 
 final class ConversationObjectiveReferenceTests: XCTestCase {

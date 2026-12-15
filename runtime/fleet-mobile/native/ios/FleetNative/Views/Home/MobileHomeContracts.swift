@@ -23,12 +23,13 @@ enum MobileHomeConnectionStatus: String, Equatable, Sendable {
   case error
 
   var koreanLabel: String {
+    let ko = FleetAppLanguage.isKorean
     switch self {
-    case .connected: return "연결됨"
-    case .connecting: return "연결 중"
-    case .reconnecting: return "재연결 중"
-    case .disconnected: return "연결 끊김"
-    case .error: return "연결 오류"
+    case .connected: return ko ? "연결됨" : "Connected"
+    case .connecting: return ko ? "연결 중" : "Connecting"
+    case .reconnecting: return ko ? "재연결 중" : "Reconnecting"
+    case .disconnected: return ko ? "연결 끊김" : "Disconnected"
+    case .error: return ko ? "연결 오류" : "Connection error"
     }
   }
 
@@ -144,10 +145,11 @@ enum MobileHomeTab: String, CaseIterable, Hashable, Sendable, Identifiable {
   var id: String { rawValue }
 
   var koreanTitle: String {
+    let ko = FleetAppLanguage.isKorean
     switch self {
-    case .home: return "홈"
-    case .conversation: return "대화"
-    case .more: return "더보기"
+    case .home: return ko ? "홈" : "Home"
+    case .conversation: return ko ? "대화" : "Chat"
+    case .more: return ko ? "더보기" : "More"
     }
   }
 
@@ -329,6 +331,13 @@ enum MobileHomeFormatting {
     return formatter
   }()
 
+  private static let enTimeFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US")
+    formatter.dateFormat = "h:mm a"
+    return formatter
+  }()
+
   private static let shortDateFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "ko_KR")
@@ -336,27 +345,35 @@ enum MobileHomeFormatting {
     return formatter
   }()
 
+  private static let enShortDateFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US")
+    formatter.dateFormat = "MMM d"
+    return formatter
+  }()
+
   static func previewText(for commodore: CommodoreSummary) -> String {
     if let raw = commodore.last?.text.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
       return raw.replacingOccurrences(of: "\n", with: " ")
     }
-    return "아직 대화가 없습니다"
+    return FleetAppLanguage.isKorean ? "아직 대화가 없습니다" : "No messages yet"
   }
 
   static func relativeTimestamp(milliseconds: Double, now: Date = Date()) -> String {
+    let ko = FleetAppLanguage.isKorean
     let date = Date(timeIntervalSince1970: milliseconds / 1000.0)
     let calendar = Calendar.current
     if calendar.isDateInToday(date) {
-      return timeFormatter.string(from: date)
+      return (ko ? timeFormatter : enTimeFormatter).string(from: date)
     }
     if calendar.isDateInYesterday(date) {
-      return "어제"
+      return ko ? "어제" : "Yesterday"
     }
     let delta = now.timeIntervalSince(date)
     if delta < 0 {
-      return timeFormatter.string(from: date)
+      return (ko ? timeFormatter : enTimeFormatter).string(from: date)
     }
-    return shortDateFormatter.string(from: date)
+    return (ko ? shortDateFormatter : enShortDateFormatter).string(from: date)
   }
 
   static func toneColor(_ tone: CommodoreSummary.StatusTone) -> Color {

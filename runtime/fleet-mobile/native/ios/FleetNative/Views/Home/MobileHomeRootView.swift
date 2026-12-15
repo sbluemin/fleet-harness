@@ -233,18 +233,24 @@ private struct DrawerMotionLayer<Panel: View>: View {
 
   var body: some View {
     let progress = motion.drawerProgress
+    let isParkedHidden = progress <= 0.001
     ZStack(alignment: .leading) {
-      MobileHomePalette.scrim
-        .ignoresSafeArea()
-        .onTapGesture(perform: close)
-        .accessibilityHidden(true)
-        .opacity(Double(progress))
+      if !isParkedHidden {
+        MobileHomePalette.scrim
+          .ignoresSafeArea()
+          .onTapGesture(perform: close)
+          .accessibilityHidden(true)
+          .opacity(Double(progress))
+      }
       panel
         .environment(\.drawerPlaybackReady, allowPlayback && MobileHomeDrawerAvatarVisibility.isHorizontallyReady(
           progress: progress, drawerWidth: width, reduceMotion: reduceMotion
         ))
         .frame(width: width)
-        .offset(x: reduceMotion ? 0 : -width * (1 - progress))
+        // In Reduce Motion, fade in place while visible, but park off-screen when
+        // completely hidden (opacity 0) so mounted UIKit/Metal subviews never overlap
+        // home or conversation hit-testing / accessibility frames.
+        .offset(x: reduceMotion ? (isParkedHidden ? -width : 0) : -width * (1 - progress))
         .opacity(reduceMotion ? progress : 1)
     }
   }
@@ -266,6 +272,7 @@ private struct HomePagePair<Home: View, Conversation: View>: View {
     let progress = motion.conversationProgress
     let hideHome = parentOccluded || presented
     let hideConversation = parentOccluded || !presented
+    let conversationParkedHidden = !presented && progress <= 0.001
     ZStack {
       home
         .offset(x: reduceMotion ? 0 : -width * 0.22 * progress)
@@ -274,7 +281,9 @@ private struct HomePagePair<Home: View, Conversation: View>: View {
         .accessibilityElement(children: hideHome ? .ignore : .contain)
         .accessibilityHidden(hideHome)
       conversation
-        .offset(x: reduceMotion ? 0 : width * (1 - progress))
+        // In Reduce Motion, fade in place when presented, but park off-screen when
+        // completely hidden so mounted conversation views never occlude home hit-testing.
+        .offset(x: reduceMotion ? (conversationParkedHidden ? width : 0) : width * (1 - progress))
         .opacity(presented ? (reduceMotion ? progress : 1) : 0)
         .allowsHitTesting(presented)
         .environment(\.mobileHomeAccessibilityOccluded, hideConversation)
@@ -1363,12 +1372,18 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     return HStack(spacing: 4) {
       MobileHomeConsolePill(console: console, compact: true, action: { selectFromRail(openConsoleManager) })
       Button { selectFromRail { openSearchFromTrigger(.moreSearch) } } label: {
-        Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: 17, weight: .medium))
+          .foregroundStyle(.primary)
+          .frame(width: 44, height: 44)
       }
       .accessibilityLabel(isKorean ? "사령관 검색" : "Search Commodores")
       .accessibilityFocused($accessibilityFocus, equals: .moreSearch)
       Button { Task { await onRefresh() } } label: {
-        Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+        Image(systemName: "arrow.clockwise")
+          .font(.system(size: 17, weight: .medium))
+          .foregroundStyle(.primary)
+          .frame(width: 44, height: 44)
       }
       .disabled(isRefreshing)
       .accessibilityLabel(isKorean ? "목록 새로고침" : "Refresh list")

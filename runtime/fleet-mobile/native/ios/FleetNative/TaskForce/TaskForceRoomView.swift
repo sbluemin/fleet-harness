@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -68,6 +69,13 @@ struct TaskForceRoomView: View {
   @State private var isNearBottom = true
   @State private var scrollAnchorSeq: Int?
   @State private var scrollToBottomToken: UInt64 = 0
+  @State private var previewImage: TaskForceImagePreviewRequest?
+
+  private struct TaskForceImagePreviewRequest: Identifiable, Equatable {
+    let seq: Int
+    let image: TaskForceLedgerImage
+    var id: String { "\(seq):\(image.id)" }
+  }
 
   private var roomName: String { viewModel.room?.name ?? strings.title }
   private var members: [String] { viewModel.room?.members ?? [] }
@@ -90,7 +98,21 @@ struct TaskForceRoomView: View {
     .modifier(TaskForcePresentationModifier(isSplit: isSplit, enabled: useOwnTransition, leaving: leaving))
     .task(id: viewModel.roomId) { await viewModel.load() }
     .onChange(of: viewModel.isVisible) { _, visible in
-      if !visible { detailsSheetTab = nil; showMentionPicker = false }
+      if !visible {
+        detailsSheetTab = nil
+        showMentionPicker = false
+        previewImage = nil
+      }
+    }
+    .onChange(of: viewModel.roomId) { _, _ in
+      previewImage = nil
+    }
+    .sheet(item: $previewImage) { req in
+      TaskForceImagePreviewSheet(
+        title: req.image.name,
+        loadData: { await viewModel.loadImage(seq: req.seq, imageId: req.image.id) },
+        onClose: { previewImage = nil }
+      )
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { viewModel.refreshVisibility() }
@@ -340,9 +362,8 @@ struct TaskForceRoomView: View {
         if !entry.mentions.isEmpty { recipientTag(entry.mentions, trailing: true) }
         VStack(alignment: .leading, spacing: 6) {
           Text(verbatim: entry.text).fleetFont(.body).foregroundStyle(ink).textSelection(.enabled)
-          if !entry.imageNames.isEmpty {
-            Label(strings.attachmentsCount(entry.imageNames.count), systemImage: "photo")
-              .fleetFont(.caption1).foregroundStyle(ink.opacity(0.8))
+          if !entry.images.isEmpty {
+            taskForceEntryImages(entry, foreground: ink)
           }
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
@@ -376,9 +397,8 @@ struct TaskForceRoomView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        if !entry.imageNames.isEmpty {
-          Label(strings.attachmentsCount(entry.imageNames.count), systemImage: "photo")
-            .fleetFont(.caption1).foregroundStyle(.secondary)
+        if !entry.images.isEmpty {
+          taskForceEntryImages(entry, foreground: .secondary)
         }
         let others = Set(members).subtracting([speakerId])
         if !entry.mentions.isEmpty && Set(entry.mentions) != others {
@@ -450,6 +470,34 @@ struct TaskForceRoomView: View {
     .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
     .accessibilityIdentifier("taskforceJudgingCapsule")
   }
+
+  private func taskForceEntryImages(_ entry: TaskForceEntry, foreground: Color) -> some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 6) {
+        ForEach(entry.images) { img in
+          Button {
+            if !img.id.isEmpty, !img.id.hasPrefix("legacy-") {
+              previewImage = TaskForceImagePreviewRequest(seq: entry.seq, image: img)
+            }
+          } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "photo")
+                .font(.caption)
+              Text(img.name)
+                .fleetFont(.caption1)
+                .lineLimit(1)
+            }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(foreground.opacity(0.12), in: Capsule())
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("taskforceEntryImage_\(entry.seq)_\(img.id)")
+        }
+      }
+    }
+  }
 }
 
 private struct SheetTabItem: Identifiable {
@@ -466,6 +514,7 @@ struct TaskForceComposerView: View {
   let onDidSend: () -> Void
 
   @State private var expandFailedOriginal = false
+  @State private var pickedPhotoItems: [PhotosPickerItem] = []
 
   private var members: [String] { viewModel.currentMemberIds }
 
@@ -617,8 +666,67 @@ struct TaskForceComposerView: View {
   }
 
   private var inputRow: some View {
-    HStack(alignment: .bottom, spacing: 8) {
-      Button { showMentionPicker.toggle() } label: {
+    VStack(alignment: .leading, spacing: 6) {
+      if let imgErr = viewModel.imageError, !imgErr.isEmpty {
+        Text(imgErr)
+          .fleetFont(.caption1)
+          .foregroundStyle(.red)
+          .padding(.horizontal, 14)
+          .accessibilityIdentifier("taskforceImageError")
+      }
+      if !viewModel.draftImages.isEmpty {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(viewModel.draftImages) { item in
+              ZStack(alignment: .topTrailing) {
+                if let uiImage = UIImage(data: item.data) {
+                  Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                  RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemBackground))
+                    .frame(width: 56, height: 56)
+                    .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+                }
+                Button {
+                  viewModel.removeDraftImage(id: item.id)
+                } label: {
+                  Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.white, Color.black.opacity(0.65))
+                }
+                .offset(x: 4, y: -4)
+                .accessibilityLabel(FleetAppLanguage.isKorean ? "이미지 제거" : "Remove image")
+              }
+            }
+          }
+          .padding(.horizontal, 14)
+          .padding(.top, 4)
+        }
+        .accessibilityIdentifier("taskforceDraftImagesStrip")
+      }
+      HStack(alignment: .bottom, spacing: 8) {
+        if viewModel.canSendPermission {
+          let remaining = max(0, AttachmentLimits.default.maxCount - viewModel.draftImages.count)
+          PhotosPicker(
+            selection: $pickedPhotoItems,
+            maxSelectionCount: max(1, remaining),
+            matching: .images
+          ) {
+            Image(systemName: "photo.badge.plus")
+              .fleetFont(.body, weight: .semibold)
+              .frame(minWidth: 34, minHeight: 34)
+              .background(Color(uiColor: .secondarySystemBackground), in: Circle())
+          }
+          .disabled(remaining == 0 || viewModel.pendingSend != nil)
+          .accessibilityLabel(AttachmentStrings(isKorean: FleetAppLanguage.isKorean).addImageLabel)
+          .accessibilityIdentifier("taskforceAttachButton")
+        }
+
+        Button { showMentionPicker.toggle() } label: {
         Text("@")
           .fleetFont(.body, weight: .semibold)
           .frame(minWidth: 34, minHeight: 34)
@@ -664,9 +772,33 @@ struct TaskForceComposerView: View {
       .disabled(!viewModel.canSubmitDraft)
       .accessibilityLabel(strings.send)
       .accessibilityIdentifier("taskforceSendButton")
+      }
+      .padding(.horizontal, 12)
+      .padding(.bottom, 10)
     }
-    .padding(.horizontal, 12)
-    .padding(.bottom, 10)
+    .onChange(of: pickedPhotoItems) { _, newItems in
+      guard !newItems.isEmpty else { return }
+      let itemsToLoad = newItems
+      let expectedRoomId = viewModel.roomId
+      pickedPhotoItems = []
+      Task {
+        var loaded: [(data: Data, fileName: String?)] = []
+        for item in itemsToLoad {
+          if let data = try? await item.loadTransferable(type: Data.self) {
+            loaded.append((data: data, fileName: nil))
+          }
+        }
+        await MainActor.run {
+          guard viewModel.roomId == expectedRoomId,
+                viewModel.isVisible,
+                !viewModel.isUnavailable else { return }
+          viewModel.addDraftImages(loaded)
+        }
+      }
+    }
+    .onChange(of: viewModel.roomId) { _, _ in
+      pickedPhotoItems = []
+    }
   }
 }
 
@@ -749,6 +881,70 @@ struct TaskForceDetailsSheet: View {
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button(strings.close, action: onClose)
+        }
+      }
+    }
+  }
+}
+
+private struct TaskForceImagePreviewSheet: View {
+  let title: String
+  let loadData: @MainActor () async -> Data?
+  let onClose: () -> Void
+
+  @State private var decodedImage: UIImage?
+  @State private var failed = false
+  @Environment(\.locale) private var locale
+
+  private var isKorean: Bool { locale.identifier.lowercased().hasPrefix("ko") }
+
+  var body: some View {
+    NavigationStack {
+      ZStack {
+        Color(uiColor: .systemBackground).ignoresSafeArea()
+        if let uiImage = decodedImage {
+          Image(uiImage: uiImage)
+            .resizable()
+            .scaledToFit()
+            .padding()
+        } else if failed {
+          VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle")
+              .font(.largeTitle)
+              .foregroundStyle(.secondary)
+            Text(isKorean ? "이미지를 불러오지 못했어요." : "Couldn't load image.")
+              .fleetFont(.subheadline)
+              .foregroundStyle(.secondary)
+          }
+        } else {
+          ProgressView()
+        }
+      }
+      .navigationTitle(title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button(isKorean ? "닫기" : "Close", action: onClose)
+        }
+      }
+      .task {
+        let loaded = await loadData()
+        guard !Task.isCancelled else { return }
+        guard let loaded, !loaded.isEmpty else {
+          failed = true
+          return
+        }
+        let decoded = await Task.detached(priority: .userInitiated) {
+          AttachmentWire.decodeDownsampledImage(
+            from: loaded,
+            maxPixelSize: AttachmentWire.lightboxMaxPixelSize
+          )
+        }.value
+        guard !Task.isCancelled else { return }
+        if let decoded {
+          decodedImage = decoded
+        } else {
+          failed = true
         }
       }
     }

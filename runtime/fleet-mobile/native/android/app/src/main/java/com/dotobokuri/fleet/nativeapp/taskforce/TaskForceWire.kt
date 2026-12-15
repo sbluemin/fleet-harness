@@ -14,11 +14,26 @@ internal data class TaskForceSummary(
   val id: String, val name: String, val topic: String, val members: List<String>,
   val createdAt: Long, val lastSeq: Long, val judging: List<String>, val preview: TaskForcePreview?,
 )
+internal data class TaskForcePostImage(
+  val name: String,
+  val mime: String,
+  val dataBase64: String,
+  val localId: String = "",
+)
+internal data class TaskForceLedgerImage(
+  val id: String,
+  val mime: String,
+  val name: String,
+  val size: Long,
+)
 internal data class TaskForceAction(val objectiveId: String, val title: String)
 internal data class TaskForceEntry(
   val seq: Long, val at: Long, val kind: String, val commodoreId: String?, val code: String?,
-  val text: String, val mentions: List<String>, val actions: List<TaskForceAction>, val imageNames: List<String>,
-)
+  val text: String, val mentions: List<String>, val actions: List<TaskForceAction>,
+  val images: List<TaskForceLedgerImage> = emptyList(),
+) {
+  val imageNames: List<String> get() = images.map { it.name }
+}
 internal data class TaskForcePage(
   val room: TaskForceSummary, val entries: List<TaskForceEntry>, val hasMore: Boolean, val judgingAt: Long,
 )
@@ -30,7 +45,13 @@ internal class TaskForceException(val reason: TaskForceFailure) : Exception(reas
 internal interface TaskForceAPI {
   suspend fun list(): List<TaskForceSummary>
   suspend fun read(id: String, before: Long?): TaskForcePage
-  suspend fun post(id: String, text: String, mentions: List<String>, clientSendId: UUID): TaskForceReceipt
+  suspend fun post(
+    id: String,
+    text: String,
+    mentions: List<String>,
+    clientSendId: UUID,
+    images: List<TaskForcePostImage> = emptyList(),
+  ): TaskForceReceipt
 }
 
 private val roomId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -72,6 +93,30 @@ private fun JSONObject.room(): TaskForceSummary {
   )
 }
 
+private val ALLOWED_TF_IMAGE_MIMES = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
+private const val MAX_TF_IMAGES = 15
+private const val MAX_TF_IMAGE_BYTES = 10L * 1024L * 1024L
+
+private fun JSONObject.ledgerImages(): List<TaskForceLedgerImage> {
+  if (!has("images")) return emptyList()
+  val arr = getJSONArray("images")
+  if (arr.length() > MAX_TF_IMAGES) invalid()
+  val seenIds = HashSet<String>(arr.length())
+  return arr.objects { img ->
+    val id = img.string("id").trim()
+    if (id.isEmpty() || id.length > 128 || id.contains('/') || id.contains('\\') || id.contains("..") || !seenIds.add(id)) {
+      invalid()
+    }
+    val mime = img.string("mime")
+    if (mime !in ALLOWED_TF_IMAGE_MIMES) invalid()
+    val name = img.string("name").trim()
+    if (name.isEmpty()) invalid()
+    val size = img.number("size")
+    if (size > MAX_TF_IMAGE_BYTES) invalid()
+    TaskForceLedgerImage(id = id, mime = mime, name = name, size = size)
+  }
+}
+
 private fun JSONObject.entry(): TaskForceEntry {
   val speaker = getJSONObject("speaker")
   val kind = speaker.string("kind")
@@ -83,7 +128,7 @@ private fun JSONObject.entry(): TaskForceEntry {
     number("seq"), number("at"), kind, owner, code, string("text"),
     if (has("mentions")) ids("mentions") else emptyList(),
     if (has("actions")) getJSONArray("actions").objects { TaskForceAction(it.string("objectiveId"), it.string("title")) } else emptyList(),
-    if (has("images")) getJSONArray("images").objects { it.string("name") } else emptyList(),
+    ledgerImages(),
   )
 }
 
@@ -157,12 +202,32 @@ internal class TaskForceWire(
     }
   }
 
-  override suspend fun post(id: String, text: String, mentions: List<String>, clientSendId: UUID): TaskForceReceipt {
+  override suspend fun post(
+    id: String,
+    text: String,
+    mentions: List<String>,
+    clientSendId: UUID,
+    images: List<TaskForcePostImage>,
+  ): TaskForceReceipt {
     val body = text.trim()
-    if (body.length !in 1..16_000) invalid()
+    if (body.isEmpty() || body.length > 16_000) invalid()
+    if (images.size > MAX_TF_IMAGES) invalid()
     val recipients = mentions.toList().checkedIds()
     val message = JSONObject().put("taskforceId", id.checkedId()).put("text", body)
     if (recipients.isNotEmpty()) message.put("mentions", JSONArray(recipients))
+    if (images.isNotEmpty()) {
+      val imageArr = JSONArray()
+      for (img in images) {
+        if (img.name.isBlank() || img.mime !in ALLOWED_TF_IMAGE_MIMES || img.dataBase64.isBlank()) invalid()
+        imageArr.put(
+          JSONObject()
+            .put("name", img.name)
+            .put("mime", img.mime)
+            .put("dataBase64", img.dataBase64),
+        )
+      }
+      message.put("images", imageArr)
+    }
     return fetch(Route.POST, message, clientSendId) { reply ->
       val room = reply.getJSONObject("taskforce").room()
       val entry = reply.getJSONObject("entry").entry()

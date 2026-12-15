@@ -1233,9 +1233,11 @@ class ObjectivesBoardController(
     session: ConsoleSessionHandle,
     target: ObjectiveSelectionKey,
     undone: Boolean? = null,
+    batchId: String? = null,
+    followups: List<Pair<String, Int>> = emptyList(),
   ) {
     val language = synchronized(lock) { activeLanguage }
-    val body = ObjectivesResponseParser.buildCompleteBody(target.objectiveId, undone, language)
+    val body = ObjectivesResponseParser.buildCompleteBody(target.objectiveId, undone, language, batchId, followups)
     performWrite(session, ConsoleRoute.OBJECTIVE_COMPLETE, body, target.commodoreId)
   }
 
@@ -1301,12 +1303,38 @@ class ObjectivesBoardController(
     performWrite(session, ConsoleRoute.PERSON_HOLD_RETURN, body, target.commodoreId)
   }
 
+  suspend fun adoptFollowups(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    batchId: String,
+    followups: List<Pair<String, Int>>,
+  ) {
+    val language = synchronized(lock) { activeLanguage }
+    val body = ObjectivesResponseParser.buildFollowupAdoptBody(target.objectiveId, batchId, followups, language)
+    performWrite(session, ConsoleRoute.FOLLOWUP_ADOPT, body, target.commodoreId)
+  }
+
   suspend fun discardFollowup(
     session: ConsoleSessionHandle,
     target: ObjectiveSelectionKey,
     candidateId: String,
   ) {
-    val language = synchronized(lock) { activeLanguage }
+    val language = synchronized(lock) {
+      val currentObjective = (_state.value as? ObjectivesBoardUiState.Content)
+        ?.aggregate
+        ?.byCommodore
+        ?.get(target.commodoreId)
+        ?.objectives
+        ?.firstOrNull { it.id == target.objectiveId }
+      if (currentObjective != null) {
+        val stillOpen = !currentObjective.archived &&
+          currentObjective.followups.any { it.id == candidateId && it.state == "open" }
+        if (!stillOpen) {
+          throw ObjectiveActionException(cause = FleetException(FleetErrorCode.INVALID_RESPONSE))
+        }
+      }
+      activeLanguage
+    }
     val body = ObjectivesResponseParser.buildFollowupDiscardBody(target.objectiveId, candidateId, language)
     performWrite(session, ConsoleRoute.FOLLOWUP_DISCARD, body, target.commodoreId)
   }
@@ -1397,6 +1425,13 @@ class ObjectivesBoardController(
         503 -> throw ObjectiveActionException(cause = FleetException(FleetErrorCode.SERVER_BUSY))
         else -> {
           val serverCode = ObjectivesResponseParser.parseServerErrorCode(response.body)
+          if (serverCode == "followup_changed") {
+            triggerBatchFetch(
+              expectedGen = expectedGen,
+              targetCommodoreIds = listOf(commodoreId),
+              showRefreshing = false,
+            )
+          }
           if (serverCode != null) {
             throw ObjectiveActionException(serverCode = serverCode, httpStatus = response.status)
           }

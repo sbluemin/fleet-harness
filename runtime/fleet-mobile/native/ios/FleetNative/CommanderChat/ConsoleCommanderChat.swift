@@ -45,7 +45,7 @@ extension ConsoleSessionHandle: CommanderChatSession {
   }
 
   nonisolated func send(_ route: CommanderChatSendRoute, clientSendId: UUID?) async throws -> CommanderChatSendResponse {
-    let request = try route.request(language: Locale.preferredLanguages.first?.hasPrefix("ko") == true ? "ko" : "en")
+    let request = try route.request(language: FleetAppLanguage.isKorean ? "ko" : "en")
     let data = try await post(request.route, body: request.body, clientSendId: clientSendId).checkedChatData()
     return try route.result(from: data)
   }

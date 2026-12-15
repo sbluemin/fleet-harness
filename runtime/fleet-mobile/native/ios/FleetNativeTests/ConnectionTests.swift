@@ -883,6 +883,18 @@ private final class FakeTransportClient: ConsoleTransportClient, @unchecked Send
   var postGate: AsyncGate?
   func post(endpoint: ConsoleEndpoint, route: ConsoleRoute, body: Data, clientSendId: UUID?,
             request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    if route == .objectivesState {
+      return ConsoleJSONResponse(status: 200, body: Data("{\"objectives\":[]}".utf8))
+    }
+    if route == .commodoreState,
+       let payload = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+       let commodoreId = payload["commodoreId"] as? String, !commodoreId.isEmpty,
+       let responseBody = try? JSONSerialization.data(withJSONObject: [
+         "commodoreId": commodoreId,
+         "state": ["asks": []],
+       ]) {
+      return ConsoleJSONResponse(status: 200, body: responseBody)
+    }
     if let postGate { await postGate.wait() }
     throw ConsoleClientError.sessionEnded
   }

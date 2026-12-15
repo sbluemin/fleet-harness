@@ -180,6 +180,24 @@ data class ObjectiveHandoffItem(
   val fellShort: List<ObjectiveRetroPair>,
 )
 
+data class ObjectiveFollowupCandidate(
+  val id: String,
+  val rev: Int = 0,
+  val state: String,
+  val title: String,
+  val summary: String? = null,
+  val userImpact: String? = null,
+)
+
+data class ObjectiveFollowupBatchItem(
+  val batchId: String,
+  val candidateId: String,
+  val title: String,
+  val state: String,
+  val objectiveId: String? = null,
+  val error: String? = null,
+)
+
 data class ObjectiveItem(
   val id: String,
   val commodoreId: String,
@@ -220,6 +238,8 @@ data class ObjectiveItem(
   val editedKinds: List<String> = emptyList(),
   val planRequest: String? = null,
   val livePersonHoldTargets: List<String> = emptyList(),
+  val followups: List<ObjectiveFollowupCandidate> = emptyList(),
+  val followupBatchItems: List<ObjectiveFollowupBatchItem> = emptyList(),
 ) {
   val isDone: Boolean get() = doneAt != null
   val hasPendingEdits: Boolean get() = commanderStarted && editedKinds.isNotEmpty()
@@ -448,12 +468,15 @@ object ObjectivesResponseParser {
     val decisions = parseDecisions(obj.optJSONArray("decisions"))
     val results = parseResults(obj.optJSONArray("results"))
     val handoff = parseHandoff(obj.optJSONObject("handoff"))
+    val rawFollowups = obj.optJSONArray("followups")
+    val followups = parseFollowups(rawFollowups)
+    val followupBatchItems = parseFollowupBatchItems(obj.optJSONArray("followupBatches"))
     val livePersonHoldTargets = parseLivePersonHoldTargets(
       holds = obj.optJSONArray("personHolds"),
       hasCriteriaProposals = criteriaProposals.isNotEmpty(),
       awaitingReview = awaitingReview,
       isDone = doneAt != null,
-      followups = obj.optJSONArray("followups"),
+      followups = rawFollowups,
     )
     val hasLivePersonHold = livePersonHoldTargets.isNotEmpty()
     val editedKinds = parseStringList(obj.optJSONObject("edited")?.optJSONArray("kinds"))
@@ -499,6 +522,8 @@ object ObjectivesResponseParser {
       editedKinds = editedKinds,
       planRequest = planRequest,
       livePersonHoldTargets = livePersonHoldTargets,
+      followups = followups,
+      followupBatchItems = followupBatchItems,
     )
   }
 
@@ -899,12 +924,77 @@ object ObjectivesResponseParser {
     return obj.toString().toByteArray(Charsets.UTF_8)
   }
 
-  fun buildCompleteBody(objectiveId: String, undone: Boolean?, language: String): ByteArray {
+  private fun parseFollowups(arr: JSONArray?): List<ObjectiveFollowupCandidate> {
+    if (arr == null) return emptyList()
+    val out = ArrayList<ObjectiveFollowupCandidate>(arr.length())
+    for (i in 0 until arr.length()) {
+      val item = arr.optJSONObject(i) ?: continue
+      val id = item.optStringNonBlank("id") ?: continue
+      val title = item.optStringNonBlank("title") ?: continue
+      val state = item.optStringNonBlank("state") ?: "open"
+      out.add(
+        ObjectiveFollowupCandidate(
+          id = id,
+          rev = item.optInt("rev", 0),
+          state = state,
+          title = title,
+          summary = item.optStringNonBlank("summary"),
+          userImpact = item.optStringNonBlank("userImpact"),
+        ),
+      )
+    }
+    return out
+  }
+
+  private fun parseFollowupBatchItems(arr: JSONArray?): List<ObjectiveFollowupBatchItem> {
+    if (arr == null) return emptyList()
+    val out = ArrayList<ObjectiveFollowupBatchItem>()
+    for (i in 0 until arr.length()) {
+      val batch = arr.optJSONObject(i) ?: continue
+      val batchId = batch.optStringNonBlank("id") ?: continue
+      val items = batch.optJSONArray("items") ?: continue
+      for (j in 0 until items.length()) {
+        val entry = items.optJSONObject(j) ?: continue
+        val candidateId = entry.optStringNonBlank("candidateId") ?: continue
+        val title = entry.optStringNonBlank("title")
+          ?: entry.optJSONObject("snapshot")?.optStringNonBlank("title")
+          ?: candidateId
+        val state = entry.optStringNonBlank("state") ?: "unknown"
+        out.add(
+          ObjectiveFollowupBatchItem(
+            batchId = batchId,
+            candidateId = candidateId,
+            title = title,
+            state = state,
+            objectiveId = entry.optStringNonBlank("objectiveId"),
+            error = entry.optStringNonBlank("error"),
+          ),
+        )
+      }
+    }
+    return out
+  }
+
+  fun buildCompleteBody(
+    objectiveId: String,
+    undone: Boolean?,
+    language: String,
+    batchId: String? = null,
+    followups: List<Pair<String, Int>> = emptyList(),
+  ): ByteArray {
     val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
     val obj = JSONObject()
       .put("objectiveId", objectiveId)
       .put("language", normalizedLanguage)
     if (undone != null) obj.put("undone", undone)
+    if (followups.isNotEmpty()) {
+      if (!batchId.isNullOrBlank()) obj.put("batchId", batchId)
+      val arr = JSONArray()
+      for ((id, rev) in followups) {
+        arr.put(JSONObject().put("id", id).put("rev", rev))
+      }
+      obj.put("followups", arr)
+    }
     return obj.toString().toByteArray(Charsets.UTF_8)
   }
 
@@ -933,6 +1023,26 @@ object ObjectivesResponseParser {
     return JSONObject()
       .put("objectiveId", objectiveId)
       .put("target", target)
+      .put("language", normalizedLanguage)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildFollowupAdoptBody(
+    objectiveId: String,
+    batchId: String,
+    followups: List<Pair<String, Int>>,
+    language: String,
+  ): ByteArray {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    val arr = JSONArray()
+    for ((id, rev) in followups) {
+      arr.put(JSONObject().put("id", id).put("rev", rev))
+    }
+    return JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("batchId", batchId)
+      .put("followups", arr)
       .put("language", normalizedLanguage)
       .toString()
       .toByteArray(Charsets.UTF_8)

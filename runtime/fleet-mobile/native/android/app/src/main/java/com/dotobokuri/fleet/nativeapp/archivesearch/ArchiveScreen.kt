@@ -84,7 +84,7 @@ fun ArchiveScreen(
   onOpenDrawerMenu: (() -> Unit)? = null,
   returnTarget: SearchReturnTarget = SearchReturnTarget.HOME,
   embedded: Boolean = false,
-  strings: ArchiveSearchStrings = ArchiveSearchStrings.forLocale(),
+  strings: ArchiveSearchStrings = ArchiveSearchStrings.forLocale(com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()),
   avatarSlots: ArchiveSearchAvatarSlots = ArchiveSearchAvatarSlots.Default,
   reducedMotionOverride: Boolean? = null,
   modifier: Modifier = Modifier,
@@ -413,7 +413,7 @@ internal fun ArchiveRecordRow(
 @Composable
 fun ArchiveUndoToastBar(
   receipt: ArchiveUndoReceipt,
-  strings: ArchiveSearchStrings = ArchiveSearchStrings.forLocale(),
+  strings: ArchiveSearchStrings = ArchiveSearchStrings.forLocale(com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()),
   onUndo: () -> Unit,
   onOpenArchive: () -> Unit,
   modifier: Modifier = Modifier,
@@ -490,7 +490,7 @@ fun ArchivedFinishedSection(
   commodoreId: String,
   finishedState: ArchivedFinishedState?,
   onOpenReadOnly: (commodoreId: String, objectiveId: String) -> Unit,
-  strings: ArchiveSearchStrings = ArchiveSearchStrings.forLocale(),
+  strings: ArchiveSearchStrings = ArchiveSearchStrings.forLocale(com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()),
   avatarSlots: ArchiveSearchAvatarSlots = ArchiveSearchAvatarSlots.Default,
   reducedMotionOverride: Boolean? = null,
   modifier: Modifier = Modifier,

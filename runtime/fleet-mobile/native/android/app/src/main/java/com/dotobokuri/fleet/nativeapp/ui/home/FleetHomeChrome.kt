@@ -14,17 +14,24 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -269,7 +276,12 @@ internal fun HomeConsolePill(
   val palette = rememberHomePalette()
   val initial = consoleLabel.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F"
   val dotColor = connectionDotColor(connectionStatus, palette)
-  val a11yLabel = "콘솔 관리, $consoleLabel, ${connectionStatus.labelKo}"
+  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
+  val a11yLabel = if (isKorean) {
+    "콘솔 관리, $consoleLabel, ${connectionStatus.labelKo}"
+  } else {
+    "Manage consoles, $consoleLabel, ${connectionStatus.labelEn}"
+  }
 
   Surface(
     onClick = onClick,
@@ -289,9 +301,11 @@ internal fun HomeConsolePill(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+      val badgeSize = (28f * fontScale.coerceIn(1f, 1.55f)).dp
       Box(
         modifier = Modifier
-          .size(28.dp)
+          .size(badgeSize)
           .clip(CircleShape)
           .background(palette.monogramBg),
         contentAlignment = Alignment.Center,
@@ -360,9 +374,10 @@ internal fun HomeFloatingTopBar(
       .statusBarsPadding()
       .padding(horizontal = 16.dp, vertical = 10.dp),
   ) {
+    val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
     HomeFloatingMenuButton(
       onClick = onOpenDrawer,
-      contentDescriptionText = "탐색 서랍 열기",
+      contentDescriptionText = if (isKorean) "탐색 서랍 열기" else "Open navigation drawer",
       modifier = Modifier.align(Alignment.CenterStart),
     )
 
@@ -378,7 +393,7 @@ internal fun HomeFloatingTopBar(
     if (onOpenCreate != null) {
       HomeCircularIconButton(
         onClick = onOpenCreate,
-        contentDescriptionText = "새로 만들기",
+        contentDescriptionText = if (isKorean) "새로 만들기" else "Create new",
         modifier = Modifier.align(Alignment.CenterEnd),
       ) {
         Icon(
@@ -424,10 +439,11 @@ internal fun HomeHeroHeader(
         overflow = TextOverflow.Ellipsis,
       )
       Spacer(modifier = Modifier.height(6.dp))
+      val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
       val subtitle = when {
-        isLoading && commodoreCount == 0 -> "사령관 목록을 불러오는 중"
-        hasError && commodoreCount == 0 -> "사령관 목록을 불러오지 못했습니다"
-        else -> "사령관 · ${commodoreCount}명"
+        isLoading && commodoreCount == 0 -> if (isKorean) "사령관 목록을 불러오는 중" else "Loading Commodores"
+        hasError && commodoreCount == 0 -> if (isKorean) "사령관 목록을 불러오지 못했습니다" else "Could not load Commodores"
+        else -> if (isKorean) "사령관 · ${commodoreCount}명" else "Commodores · $commodoreCount"
       }
       Text(
         text = subtitle,
@@ -438,7 +454,7 @@ internal fun HomeHeroHeader(
         overflow = TextOverflow.Ellipsis,
       )
     } else {
-      val recentSummary = homePreviewText(selectedCommodore)
+      val recentSummary = homePreviewText(selectedCommodore, com.dotobokuri.fleet.nativeapp.settings.isAppKorean())
 
       Column(
         modifier = Modifier
@@ -532,7 +548,7 @@ internal fun HomeHeroHeader(
           Spacer(modifier = Modifier.width(8.dp))
           Icon(
             imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = "대화 이어가기",
+            contentDescription = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "대화 이어가기" else "Continue chat",
             tint = palette.mutedText,
             modifier = Modifier.size(20.dp),
           )
@@ -562,8 +578,8 @@ internal fun HomeSectionHeader(
 }
 
 // Both the rendered text and the merged accessibility label use this safe value.
-internal fun homePreviewText(commodore: CommodoreItem): String =
-  commodore.preview?.takeIf { it.isNotBlank() } ?: "아직 대화가 없습니다"
+internal fun homePreviewText(commodore: CommodoreItem, isKorean: Boolean = true): String =
+  commodore.preview?.takeIf { it.isNotBlank() } ?: if (isKorean) "아직 대화가 없습니다" else "No messages yet"
 
 @Composable
 internal fun HomeCommodoreRow(
@@ -577,7 +593,7 @@ internal fun HomeCommodoreRow(
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
 ) {
   val palette = rememberHomePalette()
-  val previewText = homePreviewText(commodore)
+  val previewText = homePreviewText(commodore, com.dotobokuri.fleet.nativeapp.settings.isAppKorean())
   val statusDot = commodoreStatusDotColor(commodore.status, palette)
   val horizontalOuterPadding = if (isSelected) 12.dp else 0.dp
   val horizontalInnerPadding = (if (compact) 16.dp else 24.dp) - horizontalOuterPadding
@@ -694,8 +710,7 @@ internal fun HomeFlowObjectivesCard(
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
-  val isKorean = (LocalConfiguration.current.locales[0] ?: Locale.getDefault())
-    .language.equals("ko", ignoreCase = true)
+  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
   val flowTitle = if (isKorean) "플로우" else "Flow"
   val allObjectivesLabel = if (isKorean) "전체 목표" else "All objectives"
   val readyItems = (activeObjectivesState as? HomeActiveObjectivesState.Ready)?.items.orEmpty()
@@ -790,8 +805,7 @@ internal fun HomeFlowObjectivesCard(
 private fun HomeCommodoreObjectiveChip(
   item: HomeActiveObjectiveItem,
   onClick: () -> Unit,
-  isKorean: Boolean = (LocalConfiguration.current.locales[0] ?: Locale.getDefault())
-    .language.equals("ko", ignoreCase = true),
+  isKorean: Boolean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean(),
   showOwnerName: Boolean = false,
 ) {
   val palette = rememberHomePalette()
@@ -886,14 +900,23 @@ internal fun HomeConversationHeader(
   val statusDot = commodoreStatusDotColor(commodore.status, palette)
 
   Box(
-    modifier = modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+    modifier = modifier
+      .fillMaxWidth()
+      .statusBarsPadding()
+      .windowInsetsPadding(
+        WindowInsets.navigationBars
+          .union(WindowInsets.displayCutout)
+          .only(WindowInsetsSides.Horizontal),
+      )
+      .padding(horizontal = 16.dp, vertical = 10.dp),
     contentAlignment = Alignment.TopCenter,
   ) {
+    val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
     if (showBackButton) {
-      HomeFloatingBackButton(onBack, "홈으로 돌아가기", Modifier.align(Alignment.TopStart))
+      HomeFloatingBackButton(onBack, if (isKorean) "홈으로 돌아가기" else "Back to Home", Modifier.align(Alignment.TopStart))
     }
     if (onOpenDrawer != null) {
-      HomeFloatingMenuButton(onOpenDrawer, "탐색 서랍 열기", Modifier.align(Alignment.TopEnd))
+      HomeFloatingMenuButton(onOpenDrawer, if (isKorean) "탐색 서랍 열기" else "Open navigation drawer", Modifier.align(Alignment.TopEnd))
     }
     CommodoreToolsMenu(profileSession, commodore.id, profileKorean, onRequest) {
       Column(
@@ -999,6 +1022,7 @@ internal fun HomeBottomTabBar(
         modifier = Modifier.fillMaxWidth().fillMaxHeight(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
         tabs.forEach { tab ->
           val isSelected = tab == activeTab
           val icon = when (tab) {
@@ -1013,7 +1037,7 @@ internal fun HomeBottomTabBar(
               .fillMaxHeight()
               .semantics {
                 selected = isSelected
-                contentDescription = tab.labelKo
+                contentDescription = tab.label(isKorean)
               }
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1079,7 +1103,7 @@ internal fun HomeErrorBanner(
       )
       TextButton(onClick = onRetry) {
         Text(
-          text = "다시 시도",
+          text = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "다시 시도" else "Retry",
           color = MaterialTheme.colorScheme.onErrorContainer,
           fontWeight = FontWeight.SemiBold,
         )
@@ -1107,7 +1131,7 @@ internal fun HomeLoadingState(
     )
     Spacer(modifier = Modifier.height(14.dp))
     Text(
-      text = "사령관 목록을 불러오는 중...",
+      text = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "사령관 목록을 불러오는 중..." else "Loading Commodores...",
       style = MaterialTheme.typography.bodyMedium,
       color = palette.mutedText,
     )
@@ -1128,7 +1152,7 @@ internal fun HomeEmptyState(
     verticalArrangement = Arrangement.Center,
   ) {
     Text(
-      text = "표시할 사령관이 없습니다.",
+      text = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "표시할 사령관이 없습니다." else "No Commodores to show.",
       style = MaterialTheme.typography.bodyLarge,
       color = palette.mutedText,
       textAlign = TextAlign.Center,
@@ -1140,7 +1164,7 @@ internal fun HomeEmptyState(
       border = BorderStroke(1.dp, palette.hairlineStrong),
     ) {
       Text(
-        text = "새로고침",
+        text = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "새로고침" else "Refresh",
         color = palette.primaryText,
       )
     }

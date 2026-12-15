@@ -386,6 +386,12 @@ final class PinnedHTTPClient: @unchecked Sendable {
             Self.isSafeAttachmentIdentifier(attachmentId) else {
         throw ConsoleClientError.invalidRequest
       }
+    case .taskForce(let taskforceId, let seq, let imageId):
+      guard seq >= 0,
+            Self.isSafeAttachmentIdentifier(taskforceId),
+            Self.isSafeAttachmentIdentifier(imageId) else {
+        throw ConsoleClientError.invalidRequest
+      }
     }
     let route = AttachmentEndpoint.preview(target)
     let response = try await performRequest(

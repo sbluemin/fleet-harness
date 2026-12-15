@@ -38,8 +38,8 @@ class TaskForceRoomTests {
     text: String = "msg-$seq",
     mentions: List<String> = emptyList(),
     actions: List<TaskForceAction> = emptyList(),
-    imageNames: List<String> = emptyList(),
-  ) = TaskForceEntry(seq, at, kind, commodoreId, code, text, mentions, actions, imageNames)
+    images: List<TaskForceLedgerImage> = emptyList(),
+  ) = TaskForceEntry(seq, at, kind, commodoreId, code, text, mentions, actions, images)
 
   private data class PostedCall(val id: String, val text: String, val mentions: List<String>, val clientSendId: UUID)
 
@@ -61,7 +61,13 @@ class TaskForceRoomTests {
       readBeforeArgs += before
       return readHandler(id, before)
     }
-    override suspend fun post(id: String, text: String, mentions: List<String>, clientSendId: UUID): TaskForceReceipt {
+    override suspend fun post(
+      id: String,
+      text: String,
+      mentions: List<String>,
+      clientSendId: UUID,
+      images: List<TaskForcePostImage>,
+    ): TaskForceReceipt {
       posted += PostedCall(id, text, mentions, clientSendId)
       return postHandler(id, text, mentions, clientSendId)
     }
@@ -293,7 +299,13 @@ class TaskForceRoomTests {
     val api = object : TaskForceAPI {
       override suspend fun list(): List<TaskForceSummary> = listOf(room)
       override suspend fun read(id: String, before: Long?): TaskForcePage = pageGate.await()
-      override suspend fun post(id: String, text: String, mentions: List<String>, clientSendId: UUID): TaskForceReceipt =
+      override suspend fun post(
+        id: String,
+        text: String,
+        mentions: List<String>,
+        clientSendId: UUID,
+        images: List<TaskForcePostImage>,
+      ): TaskForceReceipt =
         throw TaskForceException(TaskForceFailure.UNAVAILABLE)
     }
     val directory = TaskForceDirectory(api) { authorized }
@@ -349,5 +361,115 @@ class TaskForceRoomTests {
     )
     assertEquals(listOf(cmAlpha, topicOnly.id, withPreview.id), sortMixedByRosterOrder(mixed, listOf(cmAlpha, topicOnly.id)).map { it.rosterId })
     assertEquals(listOf(withPreview.id, cmAlpha, topicOnly.id), selectRecentMixedActivity(mixed, 8).map { it.rosterId })
+  }
+
+  @Test
+  fun inlineImageAttachmentPostsWithImagesAndClearsOnRoomHide() = runBlocking {
+    val room = summary(members = listOf(cmAlpha, cmBeta))
+    val receivedImages = mutableListOf<List<TaskForcePostImage>>()
+    var current = true
+    val api = object : TaskForceAPI {
+      override suspend fun list(): List<TaskForceSummary> = listOf(room)
+      override suspend fun read(id: String, before: Long?): TaskForcePage =
+        TaskForcePage(room, emptyList(), false, 10L)
+      override suspend fun post(
+        id: String,
+        text: String,
+        mentions: List<String>,
+        clientSendId: UUID,
+        images: List<TaskForcePostImage>,
+      ): TaskForceReceipt {
+        receivedImages += images
+        val postedEntry = entry(seq = 1L, kind = "person", text = text, mentions = mentions)
+        return TaskForceReceipt(room.copy(lastSeq = 1L), postedEntry)
+      }
+    }
+    val store = TaskForceRoomStore(room.id, api, isCurrent = { current }, initialSummary = room)
+    store.loadInitial()
+    val img = TaskForcePostImage(name = "shot.png", mime = "image/png", dataBase64 = "iVBORw0KGgo=")
+    store.setDraftImages(listOf(img))
+    // Server taskforcePostSchema requires text.trim().min(1): image-only send must remain disabled.
+    assertFalse(store.state.value.canSend)
+    store.updateDraft("check screenshot")
+    assertTrue(store.state.value.canSend)
+    store.send()
+    assertEquals(1, receivedImages.size)
+    assertEquals(listOf(img), receivedImages[0])
+    assertTrue(store.state.value.draftImages.isEmpty())
+
+    // Room hide / switch clears draft images so nothing leaks across rooms.
+    store.setDraftImages(listOf(img))
+    assertEquals(1, store.state.value.draftImages.size)
+    current = false
+    assertFalse(store.enforceCurrent())
+    assertTrue(store.state.value.draftImages.isEmpty())
+  }
+
+  @Test
+  fun hoistedPickCoordinatorIsolatesSessionRoomRequestAndSnapshotSendClearPreservesNewerImage() = runBlocking {
+    val coord = TaskForceAttachmentPickCoordinator()
+    val req1 = coord.beginPick("s1", "c1", "a1", "room-1", "draft", emptyList(), listOf(cmAlpha))
+    assertTrue(req1 != null && coord.isLaunchInFlight)
+    // Overlapping launch must be refused while OS picker is in flight.
+    assertNull(coord.beginPick("s1", "c1", "a1", "room-1", "draft2", emptyList(), listOf(cmBeta)))
+
+    // Clear (e.g., room close or session change) abandons in-flight launch so late OS callback is dropped.
+    coord.clear()
+    coord.onLauncherCallback(emptyList())
+    assertFalse(coord.isLaunchInFlight)
+    assertNull(coord.consumeIfMatching("s1", "c1", "a1", "room-1"))
+
+    // Mismatched session drops completed snapshot; matching session consumes exactly once.
+    val req2 = coord.beginPick("s1", "c1", "a1", "room-1", "draft2", emptyList(), listOf(cmBeta))
+    assertTrue(req2 != null)
+    coord.onLauncherCallback(emptyList())
+    assertNull(coord.consumeIfMatching("s2", "c1", "a1", "room-1"))
+    assertNull(coord.consumeIfMatching("s1", "c1", "a1", "room-1"))
+
+    val req3 = coord.beginPick("s1", "c1", "a1", "room-1", "keep text", emptyList(), listOf(cmAlpha))
+    assertTrue(req3 != null)
+    coord.onLauncherCallback(emptyList())
+    val matched = coord.consumeIfMatching("s1", "c1", "a1", "room-1")
+    assertEquals("keep text", matched?.savedDraftText)
+    assertNull(coord.consumeIfMatching("s1", "c1", "a1", "room-1"))
+
+    // Atomic recipient restore preserves departed member in staleRecipientIds & blocks send (no widening to All).
+    val room = summary(members = listOf(cmAlpha, cmBeta))
+    val gate = CompletableDeferred<TaskForceReceipt>()
+    var postCalls = 0
+    val api = object : TaskForceAPI {
+      override suspend fun list() = listOf(room)
+      override suspend fun read(id: String, before: Long?) = TaskForcePage(room, emptyList(), false, 10L)
+      override suspend fun post(
+        id: String, text: String, mentions: List<String>, clientSendId: UUID, images: List<TaskForcePostImage>,
+      ): TaskForceReceipt {
+        postCalls++
+        return gate.await()
+      }
+    }
+    val store = TaskForceRoomStore(room.id, api, isCurrent = { true }, initialSummary = room)
+    store.loadInitial()
+    store.updateDraft("hello")
+    store.restoreDraftRecipients(listOf(cmGamma))
+    assertEquals(listOf(cmGamma), store.state.value.selectedRecipientIds)
+    assertEquals(setOf(cmGamma), store.state.value.staleRecipientIds)
+    assertFalse(store.state.value.canSend)
+    store.send()
+    assertEquals(0, postCalls)
+
+    // Clearing stale recipients unblocks send; snapshot-scoped send clear removes only submitted localId.
+    store.clearRecipients()
+    val img1 = TaskForcePostImage("a.png", "image/png", "iVBORw0KGgo=", localId = "loc-1")
+    val img2 = TaskForcePostImage("b.png", "image/png", "iVBORw0KGgo=", localId = "loc-2")
+    store.setDraftImages(listOf(img1))
+    val sendJob = launch(start = CoroutineStart.UNDISPATCHED) { store.send() }
+    // User adds a second image while first send is still in flight.
+    store.setDraftImages(listOf(img1, img2))
+    gate.complete(TaskForceReceipt(room.copy(lastSeq = 1L), entry(seq = 1L, kind = "person", text = "hello")))
+    sendJob.join()
+    assertEquals(1, postCalls)
+    assertEquals(1L, store.state.value.confirmedSendNonce)
+    assertEquals(listOf("loc-1"), store.state.value.confirmedSentImageIds)
+    assertEquals(listOf(img2), store.state.value.draftImages)
   }
 }

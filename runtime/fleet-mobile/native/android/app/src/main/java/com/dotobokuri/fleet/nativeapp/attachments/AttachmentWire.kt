@@ -41,6 +41,14 @@ sealed interface AttachmentEndpoint {
         }
         is AttachmentPreviewTarget.Agent ->
           "/api/v1/agent/attachments/${AttachmentWire.encodeSegment(target.attachmentId)}/preview"
+        is AttachmentPreviewTarget.TaskForce -> buildString {
+          append("/api/v1/taskforce/image?taskforceId=")
+          append(AttachmentWire.encodeQuery(target.taskforceId))
+          append("&seq=")
+          append(target.seq)
+          append("&imageId=")
+          append(AttachmentWire.encodeQuery(target.attachmentId))
+        }
       }
   }
 }

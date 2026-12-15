@@ -1149,13 +1149,27 @@ final class ObjectiveBrowserStore: ObservableObject {
     _ = try await performWrite(route: .objectiveHandOff, body: payload, commodoreId: target.commodoreId)
   }
 
-  func completeObjective(target: ObjectiveTargetKey, undone: Bool? = nil) async throws {
+  func completeObjective(
+    target: ObjectiveTargetKey,
+    undone: Bool? = nil,
+    batchId: String? = nil,
+    followups: [ObjectiveFollowupSelection]? = nil
+  ) async throws {
     let payload = ObjectiveCompleteRequest(
       objectiveId: target.objectiveId,
       undone: undone,
+      batchId: batchId,
+      followups: followups,
       language: strings.languageCode
     )
-    _ = try await performWrite(route: .objectiveComplete, body: payload, commodoreId: target.commodoreId)
+    do {
+      _ = try await performWrite(route: .objectiveComplete, body: payload, commodoreId: target.commodoreId)
+    } catch let error as ObjectiveActionError {
+      if case .serverCode("followup_changed") = error {
+        refresh(reason: .manual)
+      }
+      throw error
+    }
   }
 
   func extendObjective(target: ObjectiveTargetKey, context: String) async throws {
@@ -1208,13 +1222,44 @@ final class ObjectiveBrowserStore: ObservableObject {
     _ = try await performWrite(route: .personHoldReturn, body: payload, commodoreId: target.commodoreId)
   }
 
+  func adoptFollowups(
+    target: ObjectiveTargetKey,
+    batchId: String,
+    followups: [ObjectiveFollowupSelection]
+  ) async throws {
+    guard !followups.isEmpty else {
+      throw ObjectiveActionError.invalidInput(strings.describeServerErrorCode("invalid_request"))
+    }
+    let payload = ObjectiveFollowupAdoptRequest(
+      objectiveId: target.objectiveId,
+      batchId: batchId,
+      followups: followups,
+      language: strings.languageCode
+    )
+    do {
+      _ = try await performWrite(route: .followupAdopt, body: payload, commodoreId: target.commodoreId)
+    } catch let error as ObjectiveActionError {
+      if case .serverCode("followup_changed") = error {
+        refresh(reason: .manual)
+      }
+      throw error
+    }
+  }
+
   func discardFollowup(target: ObjectiveTargetKey, candidateId: String) async throws {
     let payload = ObjectiveFollowupDiscardRequest(
       objectiveId: target.objectiveId,
       candidateId: candidateId,
       language: strings.languageCode
     )
-    _ = try await performWrite(route: .followupDiscard, body: payload, commodoreId: target.commodoreId)
+    do {
+      _ = try await performWrite(route: .followupDiscard, body: payload, commodoreId: target.commodoreId)
+    } catch let error as ObjectiveActionError {
+      if case .serverCode("followup_changed") = error {
+        refresh(reason: .manual)
+      }
+      throw error
+    }
   }
 
   func retryFollowup(target: ObjectiveTargetKey, batchId: String, candidateId: String) async throws {
@@ -1224,7 +1269,14 @@ final class ObjectiveBrowserStore: ObservableObject {
       candidateId: candidateId,
       language: strings.languageCode
     )
-    _ = try await performWrite(route: .followupRetry, body: payload, commodoreId: target.commodoreId)
+    do {
+      _ = try await performWrite(route: .followupRetry, body: payload, commodoreId: target.commodoreId)
+    } catch let error as ObjectiveActionError {
+      if case .serverCode("followup_changed") = error {
+        refresh(reason: .manual)
+      }
+      throw error
+    }
   }
 
   private func performWrite<Body: Encodable>(

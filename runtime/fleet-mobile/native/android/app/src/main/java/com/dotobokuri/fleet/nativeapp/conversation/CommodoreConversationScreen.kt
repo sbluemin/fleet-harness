@@ -34,8 +34,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -249,7 +253,7 @@ private fun CommodoreConversationBody(
   val accent = remember(tone, isDarkTheme) { conversationAccent(tone, isDarkTheme) }
   val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
 
-  val locale = remember(configuration) { configuration.locales.get(0) ?: Locale.getDefault() }
+  val locale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
   val strings = remember(locale) { ConversationStrings(locale) }
   val attachmentStrings = remember(locale) { AttachmentStrings(locale) }
   val memoryStore = ConversationMemoryStore.shared
@@ -499,6 +503,7 @@ private fun CommodoreConversationBody(
   val imeOverlapPx = (WindowInsets.ime.getBottom(density) - belowPanePx).coerceAtLeast(0)
   Column(
     modifier = modifier.fillMaxSize().background(if (isDarkTheme) Color(0xFF050505) else Color(0xFFFCFCFC))
+      .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
       .onGloballyPositioned { pane ->
         belowPanePx = (root.height - pane.positionInWindow().y.roundToInt() - pane.size.height).coerceAtLeast(0)
       }

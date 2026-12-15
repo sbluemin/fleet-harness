@@ -427,7 +427,17 @@ struct SettingsRootView: View {
 
   private func consoleCard(_ summary: SettingsConsoleSummary) -> some View {
     Button(action: onOpenConsoleManager) {
-      HStack(spacing: 12) {
+      let statusBadge = Text(strings.consoleStatusLabel(summary.status))
+        .settingsFont(12, weight: .medium, scale: appearanceStore.fontScale)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+
+      HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
         Text(summary.monogram)
           .font(.system(size: 14, weight: .semibold, design: .rounded))
           .foregroundStyle(.white)
@@ -435,27 +445,28 @@ struct SettingsRootView: View {
           .background(Self.monogramTone(summary.toneIndex).gradient, in: Circle())
           .accessibilityHidden(true)
 
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: dynamicTypeSize.isAccessibilitySize ? 6 : 2) {
           Text(summary.name)
             .settingsFont(16, weight: .semibold, scale: appearanceStore.fontScale)
             .foregroundStyle(.primary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.8 : 1.0)
+            .fixedSize(horizontal: false, vertical: true)
           if let detail = summary.detail, !detail.isEmpty {
             Text(detail)
               .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
               .foregroundStyle(.secondary)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
           }
+          if dynamicTypeSize.isAccessibilitySize {
+            statusBadge
+          }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
 
-        Spacer(minLength: 4)
-
-        Text(strings.consoleStatusLabel(summary.status))
-          .settingsFont(12, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-          .background(Color.primary.opacity(0.06), in: Capsule())
+        if !dynamicTypeSize.isAccessibilitySize {
+          statusBadge
+        }
 
         Image(systemName: "chevron.forward")
           .font(.system(size: 13, weight: .semibold))

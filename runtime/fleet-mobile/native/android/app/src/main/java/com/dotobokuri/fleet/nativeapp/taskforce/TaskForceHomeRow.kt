@@ -38,7 +38,7 @@ internal fun TaskForceHomeRow(
   onClick: () -> Unit,
   selected: Boolean = false,
   showSelectedDot: Boolean = false,
-  strings: TaskForceStrings = TaskForceStrings.forLocale(),
+  strings: TaskForceStrings = TaskForceStrings.forLocale(com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()),
   modifier: Modifier = Modifier,
 ) {
   val subtitle = taskForceRowPreview(summary, strings.noMessage)

@@ -72,13 +72,13 @@ class RosterWindowTest {
       draw()
       live = it
       assertNull(window.phase(turn, original))
-      frames.removeFirst()()
+      frames.removeAt(0)()
       assertFalse(opened)
     }
     live = original
     draw()
     original.session.invalidate()
-    frames.removeFirst()()
+    frames.removeAt(0)()
     draw()
     assertTrue(frames.isEmpty())
     assertFalse(opened)
@@ -126,17 +126,17 @@ class RosterWindowTest {
     draw()
     live = before.copy(commodores = listOf(owner.copy(preview = null, lastAt = null), other))
     assertNull(window.phase(turn, before))
-    frames.removeFirst()()
+    frames.removeAt(0)()
     assertFalse(opened)
     assertEquals(VERIFIED, window.phase(turn, state))
     val redacted = state
     draw()
     publish(15L, VERIFIED)
-    frames.removeFirst()()
+    frames.removeAt(0)()
     assertFalse(opened)
     live = state.copy(commodores = listOf(owner.copy(preview = "95812746", lastAt = 20L), other))
     draw()
-    frames.removeFirst()()
+    frames.removeAt(0)()
     assertTrue(opened)
     val rosters = listOf(before, redacted, state).map { it.commodores }
     fun hits(term: String) = rosters.map { filterHomeCommodores(it, term).map { item -> item.id } }
@@ -175,10 +175,10 @@ class RosterWindowTest {
     b.resume(); b.resume()
     assertNotSame(old, b.foreground)
     assertEquals(old?.floor, b.foreground?.floor)
-    frames.removeFirst()()
+    frames.removeAt(0)()
     assertFalse(opened)
     b.afterDraw(b.foreground, state, VERIFIED, { frames.add(it) }) { opened = true }
-    frames.removeFirst()()
+    frames.removeAt(0)()
     assertTrue(opened)
     assertEquals(1, connections)
     a.pause()

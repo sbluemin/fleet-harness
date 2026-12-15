@@ -4,9 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -26,6 +26,30 @@ class AttachmentComposerState(
   transport: AttachmentTransport? = null,
   private val strings: AttachmentStrings = AttachmentStrings(),
 ) {
+  private data class ActiveUpload(
+    val attemptId: Long,
+    val deferred: Deferred<String>,
+  )
+
+  private sealed interface PreparedInput {
+    data class Valid(
+      val bytes: ByteArray,
+      val format: AttachmentImageFormat,
+      val fileName: String?,
+    ) : PreparedInput
+
+    data class Invalid(val error: AttachmentValidationError) : PreparedInput
+  }
+
+  private sealed interface PrepareStep {
+    data class AlreadyUploaded(val uploadedId: String) : PrepareStep
+    data class AwaitExisting(val deferred: Deferred<String>) : PrepareStep
+    data class StartAndAwait(val deferred: Deferred<String>) : PrepareStep
+    data class Fail(val error: AttachmentValidationError) : PrepareStep
+  }
+
+  private val stateLock = Any()
+
   private val _items = MutableStateFlow<List<AttachmentDraftItem>>(emptyList())
   val items: StateFlow<List<AttachmentDraftItem>> = _items.asStateFlow()
 
@@ -34,7 +58,9 @@ class AttachmentComposerState(
 
   @Volatile
   private var transport: AttachmentTransport? = transport
-  private val uploadJobs = ConcurrentHashMap<String, Deferred<String>>()
+  private val uploadJobs = HashMap<String, ActiveUpload>()
+  private var nextAttemptId = 0L
+  private val pickerGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
   val count: Int get() = _items.value.size
   val isEmpty: Boolean get() = _items.value.isEmpty()
@@ -54,6 +80,10 @@ class AttachmentComposerState(
     _errorMessage.value = null
   }
 
+  fun reportError(message: String) {
+    _errorMessage.value = message
+  }
+
   /**
    * Reads picked Android content URIs off the main thread with a bounded stream cap to avoid OOM,
    * then validates and appends them.
@@ -71,6 +101,7 @@ class AttachmentComposerState(
     val boundedUris = uris.take(slots)
     val appContext = context.applicationContext
     val maxReadBytes = AttachmentLimits.MAX_PICKER_INPUT_BYTES
+    val expectedGen = pickerGeneration.get()
     scope.launch {
       val loaded = withContext(Dispatchers.IO) {
         boundedUris.mapNotNull { uri ->
@@ -79,95 +110,148 @@ class AttachmentComposerState(
         }
       }
       if (loaded.isEmpty()) {
-        _errorMessage.value = strings.errorMessage(
-          AttachmentValidationError.ByteBudgetExceeded(limits.maxTotalBytes),
-        )
-      } else {
-        addRawImages(loaded)
-        if (exceededCount && _errorMessage.value == null) {
-          _errorMessage.value = strings.errorMessage(
-            AttachmentValidationError.CountLimitExceeded(limits.maxCount),
-          )
+        synchronized(stateLock) {
+          if (pickerGeneration.get() == expectedGen) {
+            _errorMessage.value = strings.errorMessage(
+              AttachmentValidationError.ByteBudgetExceeded(limits.maxTotalBytes),
+            )
+          }
         }
+      } else {
+        addRawImagesInternal(loaded, expectedPickerGeneration = expectedGen, exceededCount = exceededCount)
       }
     }
   }
 
-  fun addRawImages(images: List<Pair<ByteArray, String?>>): List<AttachmentDraftItem> {
+  fun addRawImages(images: List<Pair<ByteArray, String?>>): List<AttachmentDraftItem> =
+    addRawImagesInternal(images, expectedPickerGeneration = null, exceededCount = false)
+
+  private fun addRawImagesInternal(
+    images: List<Pair<ByteArray, String?>>,
+    expectedPickerGeneration: Long?,
+    exceededCount: Boolean,
+  ): List<AttachmentDraftItem> {
     if (images.isEmpty()) return emptyList()
-    _errorMessage.value = null
 
-    val current = _items.value.toMutableList()
-    val added = mutableListOf<AttachmentDraftItem>()
-    var firstError: AttachmentValidationError? = null
-    var runningCount = current.size
-    var runningBytes = current.sumOf { it.byteCount }
-
-    for ((rawBytes, fileName) in images) {
-      if (runningCount >= limits.maxCount) {
-        firstError = firstError ?: AttachmentValidationError.CountLimitExceeded(limits.maxCount)
-        break
-      }
+    // Normalize and validate image bytes outside stateLock so decoding/transcoding never blocks state updates.
+    val prepared = images.map { (rawBytes, fileName) ->
       if (rawBytes.isEmpty()) {
-        firstError = firstError ?: AttachmentValidationError.EmptyData
-        continue
-      }
-      val normalized = AttachmentWire.normalizePickerImageBytes(rawBytes, limits.maxSingleImageBytes)
-      if (normalized == null) {
-        val err = if (rawBytes.size > limits.maxSingleImageBytes) {
-          AttachmentValidationError.ByteBudgetExceeded(limits.maxTotalBytes)
+        PreparedInput.Invalid(AttachmentValidationError.EmptyData)
+      } else {
+        val normalized = AttachmentWire.normalizePickerImageBytes(rawBytes, limits.maxSingleImageBytes)
+        if (normalized == null) {
+          val err = if (rawBytes.size > limits.maxSingleImageBytes) {
+            AttachmentValidationError.ByteBudgetExceeded(limits.maxTotalBytes)
+          } else {
+            AttachmentValidationError.UnsupportedFormat
+          }
+          PreparedInput.Invalid(err)
         } else {
-          AttachmentValidationError.UnsupportedFormat
+          PreparedInput.Valid(normalized.first, normalized.second, fileName)
         }
-        firstError = firstError ?: err
-        continue
       }
-      val (bytes, format) = normalized
-      if (runningBytes + bytes.size > limits.maxTotalBytes) {
-        firstError = firstError ?: AttachmentValidationError.ByteBudgetExceeded(limits.maxTotalBytes)
-        continue
-      }
-      val draft = AttachmentDraftItem(
-        bytes = bytes,
-        format = format,
-        fileName = fileName,
-        state = AttachmentUploadState.Ready,
-      )
-      current.add(draft)
-      added.add(draft)
-      runningCount += 1
-      runningBytes += bytes.size
     }
 
-    if (added.isNotEmpty()) {
-      _items.value = current
-      if (transport != null) {
-        added.forEach { startUpload(it.id) }
+    val added = mutableListOf<AttachmentDraftItem>()
+    val toStart = mutableListOf<Deferred<String>>()
+    synchronized(stateLock) {
+      if (expectedPickerGeneration != null && pickerGeneration.get() != expectedPickerGeneration) {
+        return emptyList()
+      }
+      _errorMessage.value = null
+      val current = _items.value.toMutableList()
+      val activeTransport = transport
+      var firstError: AttachmentValidationError? = null
+      var runningCount = current.size
+      var runningBytes = current.sumOf { it.byteCount }
+
+      for (entry in prepared) {
+        if (runningCount >= limits.maxCount) {
+          firstError = firstError ?: AttachmentValidationError.CountLimitExceeded(limits.maxCount)
+          break
+        }
+        when (entry) {
+          is PreparedInput.Invalid -> {
+            firstError = firstError ?: entry.error
+          }
+          is PreparedInput.Valid -> {
+            if (runningBytes + entry.bytes.size > limits.maxTotalBytes) {
+              firstError = firstError ?: AttachmentValidationError.ByteBudgetExceeded(limits.maxTotalBytes)
+              continue
+            }
+            val draft = AttachmentDraftItem(
+              bytes = entry.bytes,
+              format = entry.format,
+              fileName = entry.fileName,
+              state = if (activeTransport != null) AttachmentUploadState.Uploading else AttachmentUploadState.Ready,
+            )
+            current.add(draft)
+            added.add(draft)
+            runningCount += 1
+            runningBytes += entry.bytes.size
+          }
+        }
+      }
+
+      if (added.isNotEmpty()) {
+        _items.value = current
+        if (activeTransport != null) {
+          for (draft in added) {
+            toStart.add(registerUploadLocked(draft, activeTransport).deferred)
+          }
+        }
+      }
+      val effectiveError = firstError ?: if (exceededCount) {
+        AttachmentValidationError.CountLimitExceeded(limits.maxCount)
+      } else {
+        null
+      }
+      if (effectiveError != null) {
+        _errorMessage.value = strings.errorMessage(effectiveError)
       }
     }
-    if (firstError != null) {
-      _errorMessage.value = strings.errorMessage(firstError)
-    }
+
+    toStart.forEach { it.start() }
     return added
   }
 
   fun remove(id: String) {
-    uploadJobs.remove(id)?.cancel()
-    val current = _items.value
-    val removed = current.firstOrNull { it.id == id } ?: return
-    _items.value = current.filterNot { it.id == id }
-    val uploadedId = removed.uploadedId
-    val activeTransport = transport
-    if (uploadedId != null && activeTransport != null) {
+    val jobToCancel: Deferred<String>?
+    val uploadedIdToDiscard: String?
+    val activeTransport: AttachmentTransport?
+    synchronized(stateLock) {
+      val current = _items.value
+      val removed = current.firstOrNull { it.id == id } ?: return
+      jobToCancel = uploadJobs.remove(id)?.deferred
+      _items.value = current.filterNot { it.id == id }
+      uploadedIdToDiscard = removed.uploadedId
+      activeTransport = transport
+    }
+    jobToCancel?.cancel()
+    if (uploadedIdToDiscard != null && activeTransport != null) {
       scope.launch(Dispatchers.IO) {
-        runCatching { activeTransport.discardAttachment(uploadedId) }
+        runCatching { activeTransport.discardAttachment(uploadedIdToDiscard) }
       }
     }
   }
 
   fun retryUpload(id: String) {
-    _errorMessage.value = null
-    startUpload(id)
+    val startedJob = synchronized(stateLock) {
+      val item = _items.value.firstOrNull { it.id == id } ?: return
+      if (item.state.failure == null || uploadJobs.containsKey(id)) return
+      _errorMessage.value = null
+      val activeTransport = transport
+      if (activeTransport == null) {
+        val err = AttachmentValidationError.TransportUnavailable
+        updateStateLocked(id, AttachmentUploadState.Failed(err))
+        _errorMessage.value = strings.errorMessage(err)
+        null
+      } else {
+        updateStateLocked(id, AttachmentUploadState.Uploading)
+        registerUploadLocked(item, activeTransport).deferred
+      }
+    }
+    startedJob?.start()
   }
 
   /**
@@ -175,22 +259,78 @@ class AttachmentComposerState(
    * Does not issue `DELETE` because the server has already claimed these IDs.
    */
   fun clearAfterSend() {
-    uploadJobs.values.forEach { it.cancel() }
-    uploadJobs.clear()
-    _items.value = emptyList()
-    _errorMessage.value = null
+    val jobsToCancel: List<Deferred<String>>
+    synchronized(stateLock) {
+      pickerGeneration.incrementAndGet()
+      jobsToCancel = uploadJobs.values.map { it.deferred }
+      uploadJobs.clear()
+      _items.value = emptyList()
+      _errorMessage.value = null
+    }
+    jobsToCancel.forEach { it.cancel() }
+  }
+
+  /**
+   * Removes only the specific server-claimed attachment IDs after a send is accepted,
+   * preserving any newly picked or in-flight draft attachments added while the send was running.
+   */
+  fun clearSentAttachments(sentUploadedIds: Collection<String>) {
+    val claimed = sentUploadedIds.toSet()
+    if (claimed.isEmpty()) return
+    val jobsToCancel: List<Deferred<String>>
+    synchronized(stateLock) {
+      val current = _items.value
+      val toRemove = current.filter { it.uploadedId != null && it.uploadedId in claimed }
+      if (toRemove.isEmpty()) return
+      val removedItemIds = toRemove.map { it.id }.toSet()
+      jobsToCancel = removedItemIds.mapNotNull { uploadJobs.remove(it)?.deferred }
+      val remaining = current.filterNot { it.id in removedItemIds }
+      _items.value = remaining
+      if (remaining.none { it.state.failure != null }) {
+        _errorMessage.value = null
+      }
+    }
+    jobsToCancel.forEach { it.cancel() }
+  }
+
+  /**
+   * Removes only the specific local draft item IDs that were included in a confirmed send
+   * (used by local inline-attachment flows such as TaskForce), preserving any newer drafts.
+   */
+  fun clearSentLocalItems(localItemIds: Collection<String>) {
+    val claimed = localItemIds.toSet()
+    if (claimed.isEmpty()) return
+    val jobsToCancel: List<Deferred<String>>
+    synchronized(stateLock) {
+      val current = _items.value
+      val remaining = current.filterNot { it.id in claimed }
+      if (remaining.size == current.size) return
+      jobsToCancel = claimed.mapNotNull { uploadJobs.remove(it)?.deferred }
+      _items.value = remaining
+      if (remaining.none { it.state.failure != null }) {
+        _errorMessage.value = null
+      }
+    }
+    jobsToCancel.forEach { it.cancel() }
   }
 
   /**
    * Cancels in-flight uploads and best-effort discards any already-uploaded IDs on the server.
    */
   fun discardAll() {
-    uploadJobs.values.forEach { it.cancel() }
-    uploadJobs.clear()
-    val idsToDiscard = uploadedIds
-    _items.value = emptyList()
-    _errorMessage.value = null
-    val activeTransport = transport
+    val jobsToCancel: List<Deferred<String>>
+    val idsToDiscard: List<String>
+    val activeTransport: AttachmentTransport?
+    synchronized(stateLock) {
+      pickerGeneration.incrementAndGet()
+      jobsToCancel = uploadJobs.values.map { it.deferred }
+      uploadJobs.clear()
+      idsToDiscard = _items.value.mapNotNull { it.uploadedId }
+      _items.value = emptyList()
+      _errorMessage.value = null
+      activeTransport = transport
+    }
+    jobsToCancel.forEach { it.cancel() }
     if (idsToDiscard.isNotEmpty() && activeTransport != null) {
       scope.launch(Dispatchers.IO) {
         idsToDiscard.forEach { id ->
@@ -204,95 +344,147 @@ class AttachmentComposerState(
    * Ensures every draft attachment is uploaded and returns ordered server attachment IDs.
    */
   suspend fun prepareAttachmentIdsForSend(): List<String> {
-    val snapshot = _items.value
-    if (snapshot.isEmpty()) return emptyList()
-    if (transport == null) {
-      val err = AttachmentValidationError.TransportUnavailable
-      _errorMessage.value = strings.errorMessage(err)
-      throw err
-    }
-
-    val resolved = ArrayList<String>(snapshot.size)
-    for (item in snapshot) {
-      val existingId = item.uploadedId
-      if (existingId != null) {
-        resolved.add(existingId)
-        continue
-      }
-      val job = uploadJobs[item.id] ?: startUpload(item.id)
-      if (job == null) {
-        val err = AttachmentValidationError.UploadFailed
+    val snapshotIds = synchronized(stateLock) {
+      val current = _items.value
+      if (current.isEmpty()) return emptyList()
+      if (transport == null) {
+        val err = AttachmentValidationError.TransportUnavailable
         _errorMessage.value = strings.errorMessage(err)
         throw err
       }
-      try {
-        resolved.add(job.await())
-      } catch (cancel: CancellationException) {
-        throw cancel
-      } catch (t: Throwable) {
-        val mapped = mapError(t)
-        _errorMessage.value = strings.errorMessage(mapped)
-        throw mapped
+      current.map { it.id }
+    }
+
+    val resolved = ArrayList<String>(snapshotIds.size)
+    for (itemId in snapshotIds) {
+      val step = synchronized(stateLock) {
+        val currentItem = _items.value.firstOrNull { it.id == itemId }
+        val existingId = currentItem?.uploadedId
+        val active = uploadJobs[itemId]
+        val activeTransport = transport
+        when {
+          currentItem == null -> {
+            val err = AttachmentValidationError.UploadFailed
+            _errorMessage.value = strings.errorMessage(err)
+            PrepareStep.Fail(err)
+          }
+          existingId != null -> PrepareStep.AlreadyUploaded(existingId)
+          active != null -> PrepareStep.AwaitExisting(active.deferred)
+          activeTransport == null -> {
+            val err = AttachmentValidationError.TransportUnavailable
+            updateStateLocked(itemId, AttachmentUploadState.Failed(err))
+            _errorMessage.value = strings.errorMessage(err)
+            PrepareStep.Fail(err)
+          }
+          else -> {
+            updateStateLocked(itemId, AttachmentUploadState.Uploading)
+            PrepareStep.StartAndAwait(registerUploadLocked(currentItem, activeTransport).deferred)
+          }
+        }
+      }
+
+      when (step) {
+        is PrepareStep.AlreadyUploaded -> resolved.add(step.uploadedId)
+        is PrepareStep.Fail -> throw step.error
+        is PrepareStep.AwaitExisting -> resolved.add(awaitUpload(step.deferred))
+        is PrepareStep.StartAndAwait -> {
+          step.deferred.start()
+          resolved.add(awaitUpload(step.deferred))
+        }
       }
     }
     return resolved
   }
 
-  private fun startUpload(itemId: String): Deferred<String>? {
-    val item = _items.value.firstOrNull { it.id == itemId } ?: return null
-    val activeTransport = transport
-    if (activeTransport == null) {
-      val err = AttachmentValidationError.TransportUnavailable
-      updateState(itemId, AttachmentUploadState.Failed(err))
-      _errorMessage.value = strings.errorMessage(err)
-      return null
+  private suspend fun awaitUpload(deferred: Deferred<String>): String =
+    try {
+      deferred.await()
+    } catch (cancel: CancellationException) {
+      throw cancel
+    } catch (t: Throwable) {
+      throw mapError(t)
     }
 
-    updateState(itemId, AttachmentUploadState.Uploading)
-    uploadJobs.remove(itemId)?.cancel()
-
-    val deferred = scope.async(Dispatchers.IO) {
+  /**
+   * Caller must hold [stateLock]. Creates a lazy upload job bound to a unique attempt token
+   * and registers it in [uploadJobs]; caller starts the returned deferred outside [stateLock].
+   */
+  private fun registerUploadLocked(
+    item: AttachmentDraftItem,
+    activeTransport: AttachmentTransport,
+  ): ActiveUpload {
+    val itemId = item.id
+    val attemptId = ++nextAttemptId
+    val deferred = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
       try {
         val uploadedId = activeTransport.uploadAttachment(item.bytes, item.format.mimeType)
-        finishUploadSuccess(itemId, uploadedId, activeTransport)
+        finishUploadSuccess(itemId, attemptId, uploadedId, activeTransport)
         uploadedId
       } catch (cancel: CancellationException) {
+        clearCancelledJob(itemId, attemptId)
         throw cancel
       } catch (t: Throwable) {
         val mapped = mapError(t)
-        finishUploadFailure(itemId, mapped)
+        finishUploadFailure(itemId, attemptId, mapped)
         throw mapped
       }
     }
-    uploadJobs[itemId] = deferred
-    return deferred
+    val active = ActiveUpload(attemptId = attemptId, deferred = deferred)
+    uploadJobs[itemId] = active
+    return active
+  }
+
+  private fun clearCancelledJob(itemId: String, attemptId: Long) {
+    synchronized(stateLock) {
+      if (uploadJobs[itemId]?.attemptId == attemptId) {
+        uploadJobs.remove(itemId)
+      }
+    }
   }
 
   private fun finishUploadSuccess(
     itemId: String,
+    attemptId: Long,
     uploadedId: String,
     activeTransport: AttachmentTransport,
   ) {
-    uploadJobs.remove(itemId)
-    val stillPresent = _items.value.any { it.id == itemId }
-    if (!stillPresent) {
+    // Only unclaimed uploads can reach the stale/removed branch because each server upload mints
+    // a unique ID and this completion runs before prepareAttachmentIdsForSend() can observe it.
+    val shouldDiscard = synchronized(stateLock) {
+      val active = uploadJobs[itemId]
+      val stillPresent = _items.value.any { it.id == itemId }
+      if (active == null || active.attemptId != attemptId || !stillPresent) {
+        true
+      } else {
+        uploadJobs.remove(itemId)
+        updateStateLocked(itemId, AttachmentUploadState.Uploaded(uploadedId))
+        false
+      }
+    }
+    if (shouldDiscard) {
       scope.launch(Dispatchers.IO) {
         runCatching { activeTransport.discardAttachment(uploadedId) }
       }
-      return
-    }
-    updateState(itemId, AttachmentUploadState.Uploaded(uploadedId))
-  }
-
-  private fun finishUploadFailure(itemId: String, error: AttachmentValidationError) {
-    uploadJobs.remove(itemId)
-    if (_items.value.any { it.id == itemId }) {
-      updateState(itemId, AttachmentUploadState.Failed(error))
-      _errorMessage.value = strings.errorMessage(error)
     }
   }
 
-  private fun updateState(itemId: String, newState: AttachmentUploadState) {
+  private fun finishUploadFailure(
+    itemId: String,
+    attemptId: Long,
+    error: AttachmentValidationError,
+  ) {
+    synchronized(stateLock) {
+      val active = uploadJobs[itemId]
+      if (active == null || active.attemptId != attemptId) return
+      uploadJobs.remove(itemId)
+      if (_items.value.any { it.id == itemId }) {
+        updateStateLocked(itemId, AttachmentUploadState.Failed(error))
+        _errorMessage.value = strings.errorMessage(error)
+      }
+    }
+  }
+
+  private fun updateStateLocked(itemId: String, newState: AttachmentUploadState) {
     _items.value = _items.value.map { current ->
       if (current.id == itemId) current.copy(state = newState) else current
     }

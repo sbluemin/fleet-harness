@@ -340,17 +340,29 @@ struct ObjectiveFollowupSummary: Decodable, Equatable, Sendable {
   let title: String?
   let summary: String?
   let rev: Int?
+  let userImpact: String?
+  let brief: String?
 
   private enum CodingKeys: String, CodingKey {
-    case id, state, title, summary, rev
+    case id, state, title, summary, rev, userImpact, brief
   }
 
-  init(id: String? = nil, state: String, title: String? = nil, summary: String? = nil, rev: Int? = nil) {
+  init(
+    id: String? = nil,
+    state: String,
+    title: String? = nil,
+    summary: String? = nil,
+    rev: Int? = nil,
+    userImpact: String? = nil,
+    brief: String? = nil
+  ) {
     self.id = id
     self.state = state
     self.title = title
     self.summary = summary
     self.rev = rev
+    self.userImpact = userImpact
+    self.brief = brief
   }
 
   init(from decoder: Decoder) throws {
@@ -360,6 +372,80 @@ struct ObjectiveFollowupSummary: Decodable, Equatable, Sendable {
     title = try container.decodeIfPresent(String.self, forKey: .title)
     summary = try container.decodeIfPresent(String.self, forKey: .summary)
     rev = try container.decodeIfPresent(Int.self, forKey: .rev)
+    userImpact = try container.decodeIfPresent(String.self, forKey: .userImpact)
+    brief = try container.decodeIfPresent(String.self, forKey: .brief)
+  }
+}
+
+struct ObjectiveFollowupBatchItem: Decodable, Equatable, Sendable, Identifiable {
+  struct Snapshot: Decodable, Equatable, Sendable {
+    let title: String?
+  }
+
+  let candidateId: String
+  let title: String
+  let state: String
+  let objectiveId: String?
+  let error: String?
+
+  var id: String { candidateId }
+
+  private enum CodingKeys: String, CodingKey {
+    case candidateId, title, snapshot, state, objectiveId, error
+  }
+
+  init(
+    candidateId: String,
+    title: String,
+    state: String,
+    objectiveId: String? = nil,
+    error: String? = nil
+  ) {
+    self.candidateId = candidateId
+    self.title = title
+    self.state = state
+    self.objectiveId = objectiveId
+    self.error = error
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    candidateId = try container.decode(String.self, forKey: .candidateId)
+    let snapshot = try container.decodeIfPresent(Snapshot.self, forKey: .snapshot)
+    let flatTitle = try container.decodeIfPresent(String.self, forKey: .title)
+    let resolved = (snapshot?.title ?? flatTitle)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    title = (resolved?.isEmpty == false ? resolved! : candidateId)
+    state = try container.decode(String.self, forKey: .state)
+    objectiveId = try container.decodeIfPresent(String.self, forKey: .objectiveId)
+    error = try container.decodeIfPresent(String.self, forKey: .error)
+  }
+
+  var isRetryable: Bool {
+    state == "failed" || state == "confirming"
+  }
+
+  var isSettled: Bool {
+    state == "created" || state == "deleted" || state == "abandoned"
+  }
+}
+
+struct ObjectiveFollowupBatch: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let items: [ObjectiveFollowupBatchItem]
+
+  private enum CodingKeys: String, CodingKey {
+    case id, items
+  }
+
+  init(id: String, items: [ObjectiveFollowupBatchItem] = []) {
+    self.id = id
+    self.items = items
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    items = try container.decodeIfPresent([ObjectiveFollowupBatchItem].self, forKey: .items) ?? []
   }
 }
 
@@ -536,6 +622,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let results: [ObjectiveResultItem]
   let personHolds: [ObjectivePersonHold]
   let followups: [ObjectiveFollowupSummary]
+  let followupBatches: [ObjectiveFollowupBatch]
   let removed: ObjectiveRemoved?
   let actions: [CommanderChatBoardActionRecord]
   let actionCounts: [String: Int]
@@ -549,7 +636,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
     case commenced, planning, note, commander, done, awaitingHandoff, awaitingReview
     case handoff, dueDate, today, boardUpdatedAt, stoppedAt, criteria, criteriaProposals
-    case members, missions, decisions, results, personHolds, followups, removed
+    case members, missions, decisions, results, personHolds, followups, followupBatches, removed
     case actions, actionCounts, memberHistory, consultations, addedBy, edited, planRequest
   }
 
@@ -565,6 +652,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
        members: [ObjectiveMember] = [], missions: [ObjectiveMission] = [],
        decisions: [ObjectiveDecision] = [], results: [ObjectiveResultItem] = [],
        personHolds: [ObjectivePersonHold] = [], followups: [ObjectiveFollowupSummary] = [],
+       followupBatches: [ObjectiveFollowupBatch] = [],
        removed: ObjectiveRemoved? = nil,
        actions: [CommanderChatBoardActionRecord] = [],
        actionCounts: [String: Int] = [:],
@@ -601,6 +689,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     self.results = results
     self.personHolds = personHolds
     self.followups = followups
+    self.followupBatches = followupBatches
     self.removed = removed
     self.actions = actions
     self.actionCounts = actionCounts
@@ -641,6 +730,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     results = try container.decodeIfPresent([ObjectiveResultItem].self, forKey: .results) ?? []
     personHolds = try container.decodeIfPresent([ObjectivePersonHold].self, forKey: .personHolds) ?? []
     followups = try container.decodeIfPresent([ObjectiveFollowupSummary].self, forKey: .followups) ?? []
+    followupBatches = try container.decodeIfPresent([ObjectiveFollowupBatch].self, forKey: .followupBatches) ?? []
     removed = try container.decodeIfPresent(ObjectiveRemoved.self, forKey: .removed)
     actions = try container.decodeIfPresent([CommanderChatBoardActionRecord].self, forKey: .actions) ?? []
     actionCounts = try container.decodeIfPresent([String: Int].self, forKey: .actionCounts) ?? [:]
@@ -986,14 +1076,29 @@ struct ObjectiveExtendRequest: Encodable, Sendable {
   }
 }
 
+struct ObjectiveFollowupSelection: Encodable, Equatable, Sendable {
+  let id: String
+  let rev: Int
+}
+
 struct ObjectiveCompleteRequest: Encodable, Sendable {
   let objectiveId: String
   let undone: Bool?
+  let batchId: String?
+  let followups: [ObjectiveFollowupSelection]?
   let language: String
 
-  init(objectiveId: String, undone: Bool? = nil, language: String) {
+  init(
+    objectiveId: String,
+    undone: Bool? = nil,
+    batchId: String? = nil,
+    followups: [ObjectiveFollowupSelection]? = nil,
+    language: String
+  ) {
     self.objectiveId = objectiveId
     self.undone = undone
+    self.batchId = batchId
+    self.followups = followups
     self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
   }
 }
@@ -1030,6 +1135,20 @@ struct ObjectivePersonHoldReturnRequest: Encodable, Sendable {
   init(objectiveId: String, target: String, language: String) {
     self.objectiveId = objectiveId
     self.target = target
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveFollowupAdoptRequest: Encodable, Sendable {
+  let objectiveId: String
+  let batchId: String
+  let followups: [ObjectiveFollowupSelection]
+  let language: String
+
+  init(objectiveId: String, batchId: String, followups: [ObjectiveFollowupSelection], language: String) {
+    self.objectiveId = objectiveId
+    self.batchId = batchId
+    self.followups = followups
     self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
   }
 }

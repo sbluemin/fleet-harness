@@ -251,7 +251,21 @@ class CommanderChatController(
     memoryStore.saveReadingAnchor(scope, anchor)
   }
 
-  fun send(attachmentIds: List<String> = emptyList()) {
+  fun rejectBroadcastAttachments() {
+    if (disposed || !isForeground) return
+    _uiState.update {
+      it.copy(
+        lastSendResult = CommanderSendResult(
+          clientSendId = "",
+          target = CommanderSendTarget.All,
+          targets = emptyList(),
+          errorCode = "broadcast_attachments_unsupported",
+        ),
+      )
+    }
+  }
+
+  fun send(attachmentIds: List<String> = emptyList(), onAccepted: (() -> Unit)? = null) {
     val snapshot = _uiState.value
     if (disposed || !isForeground || !snapshot.canCompose || snapshot.isSending || !session.isValid) return
     val target = snapshot.selectedRecipient
@@ -334,6 +348,9 @@ class CommanderChatController(
         memoryStore.saveDraft(sendScope, "")
         nextOriginGen = currentScopeGen + 1L
         editGenerationByScope[sendScope] = nextOriginGen
+      }
+      if (result.anySucceeded && result.clientSendId == clientSendId && result.errorCode == null) {
+        onAccepted?.invoke()
       }
       _uiState.update { current ->
         val clearActive = shouldClearOriginDraft && current.activeScope == sendScope

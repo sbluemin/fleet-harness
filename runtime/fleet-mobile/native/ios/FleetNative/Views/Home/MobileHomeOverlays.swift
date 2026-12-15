@@ -124,7 +124,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
           MobileHomeChromeButton(
             action: onClose,
-            drawer: .init(identifier: "mobileHomeDrawerCloseButton", label: "메뉴 닫기", onEscape: onClose)
+            drawer: .init(identifier: "mobileHomeDrawerCloseButton", label: FleetAppLanguage.isKorean ? "메뉴 닫기" : "Close menu", onEscape: onClose)
           ) {
             Image(systemName: "xmark")
               .font(.system(size: 16, weight: .medium))
@@ -184,13 +184,13 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
           VStack(alignment: .leading, spacing: 4) {
             if !commodores.isEmpty {
               HStack(spacing: 8) {
-                Text("사령관")
+                Text(FleetAppLanguage.isKorean ? "사령관" : "Commodores")
                   .fleetFont(.footnote, weight: .semibold)
                   .foregroundStyle(.secondary)
                   .accessibilityAddTraits(.isHeader)
 
                 if guidesToConversationSelection {
-                  Text("대화할 사령관을 선택하세요")
+                  Text(FleetAppLanguage.isKorean ? "대화할 사령관을 선택하세요" : "Select a Commodore to chat with")
                     .fleetFont(.caption1, weight: .medium)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -241,7 +241,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                   .buttonStyle(MobileHomeRowPressStyle())
                   .padding(.horizontal, 10)
                   .accessibilityLabel(commodore.displayName)
-                  .accessibilityHint("대화를 엽니다")
+                  .accessibilityHint(FleetAppLanguage.isKorean ? "대화를 엽니다" : "Opens conversation")
                   .accessibilityAction(.escape, onClose)
                   .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                   .accessibilityFocused(accessibilityFocus, equals: .drawerCommodore(commodore.commodoreId))
@@ -270,7 +270,11 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                 .padding(.top, 4)
               }
             } else {
-              Text(guidesToConversationSelection ? "대화할 사령관이 아직 없습니다" : "등록된 사령관이 없습니다")
+              Text(
+            guidesToConversationSelection
+              ? (FleetAppLanguage.isKorean ? "대화할 사령관이 아직 없습니다" : "No Commodores available to chat")
+              : (FleetAppLanguage.isKorean ? "등록된 사령관이 없습니다" : "No registered Commodores")
+          )
                 .fleetFont(.subheadline)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 22)
@@ -321,7 +325,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
         MobileHomeChromeButton(
           action: onOpenConsoleManager,
-          drawer: .init(identifier: "mobileHomeDrawerConsoleButton", label: "콘솔 관리", onEscape: onClose)
+          drawer: .init(identifier: "mobileHomeDrawerConsoleButton", label: FleetAppLanguage.isKorean ? "콘솔 관리" : "Manage consoles", onEscape: onClose)
         ) {
           Image(systemName: "server.rack")
             .font(.system(size: 16, weight: .medium))
@@ -422,7 +426,7 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
             .foregroundStyle(.secondary)
             .accessibilityHidden(true)
 
-          TextField("사령관 이름이나 최근 대화 검색", text: $query)
+          TextField(FleetAppLanguage.isKorean ? "사령관 이름이나 최근 대화 검색" : "Search Commodores or recent messages", text: $query)
             .fleetFont(.body)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -440,7 +444,7 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
                 .foregroundStyle(.tertiary)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("검색어 지우기")
+            .accessibilityLabel(FleetAppLanguage.isKorean ? "검색어 지우기" : "Clear search")
           }
         }
         .padding(.horizontal, 14)
@@ -452,7 +456,7 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
             .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
         )
 
-        Button("취소", action: onClose)
+        Button(FleetAppLanguage.isKorean ? "취소" : "Cancel", action: onClose)
           .fleetFont(.body, weight: .medium)
           .foregroundStyle(.primary)
           .padding(.horizontal, 4)
@@ -472,10 +476,10 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
           Image(systemName: "magnifyingglass")
             .font(.system(size: 28, weight: .light))
             .foregroundStyle(.tertiary)
-          Text("검색 결과가 없습니다")
+          Text(FleetAppLanguage.isKorean ? "검색 결과가 없습니다" : "No results")
             .fleetFont(.headline)
             .foregroundStyle(.primary)
-          Text("다른 검색어를 입력해 보세요.")
+          Text(FleetAppLanguage.isKorean ? "다른 검색어를 입력해 보세요." : "Try a different search query.")
             .fleetFont(.subheadline)
             .foregroundStyle(.secondary)
         }

@@ -161,6 +161,19 @@ final class AttachmentComposerStore: ObservableObject {
     errorMessage = nil
   }
 
+  /// Clears only the specific draft items that were included in a confirmed send,
+  /// preserving any newly added items if the user edited attachments concurrently.
+  func clearSentItems(ids sentIds: Set<UUID>) {
+    guard !sentIds.isEmpty else { return }
+    for id in sentIds {
+      uploadTasks.removeValue(forKey: id)?.cancel()
+    }
+    items.removeAll { sentIds.contains($0.id) }
+    if items.isEmpty {
+      errorMessage = nil
+    }
+  }
+
   /// Cancels in-flight uploads and best-effort discards any already-uploaded IDs on the server.
   func discardAll() {
     for task in uploadTasks.values {

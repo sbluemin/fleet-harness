@@ -106,6 +106,14 @@ data class FleetDisplayEnvironment(
 
 val LocalFleetDisplayEnvironment = staticCompositionLocalOf { FleetDisplayEnvironment() }
 
+@Composable
+fun rememberAppLocale(): java.util.Locale =
+  LocalFleetDisplayEnvironment.current.resolvedLanguage.toLocale()
+
+@Composable
+fun isAppKorean(): Boolean =
+  LocalFleetDisplayEnvironment.current.resolvedLanguage.isKorean
+
 /**
  * Shared appearance environment applying device-local `colorMode` and `fontScale`
  * (multiplying the system accessibility font scale rather than overriding it),
@@ -690,6 +698,7 @@ private fun SettingsRowItem(
 ) {
   when (row) {
     is ProjectedSettingsRow.ChoiceRow -> {
+      val stackValue = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
       Column(modifier = Modifier.fillMaxWidth()) {
         Row(
           modifier = Modifier
@@ -708,25 +717,51 @@ private fun SettingsRowItem(
             modifier = Modifier.size(20.dp),
           )
           Spacer(modifier = Modifier.width(14.dp))
-          Text(
-            text = row.title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-          )
-          if (row.busy) {
-            CircularProgressIndicator(
-              modifier = Modifier.size(16.dp),
-              strokeWidth = 2.dp,
-            )
-          } else if (row.valueText != null) {
+          if (stackValue) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = row.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              if (!row.busy && row.valueText != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                  text = row.valueText,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            if (row.busy) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+              )
+            }
+          } else {
             Text(
-              text = row.valueText,
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+              text = row.title,
+              style = MaterialTheme.typography.bodyLarge,
+              color = MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.weight(1f),
             )
+            if (row.busy) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+              )
+            } else if (row.valueText != null) {
+              Text(
+                text = row.valueText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
           Spacer(modifier = Modifier.width(4.dp))
           Icon(

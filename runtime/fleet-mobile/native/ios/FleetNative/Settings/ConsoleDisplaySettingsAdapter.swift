@@ -484,7 +484,7 @@ final class SettingsSessionEnvironment: ObservableObject {
         id: "quota:usage",
         title: MoreLocalizedText(ko: "사용량", en: "Usage"),
         subtitle: MoreLocalizedText(ko: "구독 한도 요약", en: "Subscription usage summary"),
-        iconName: "chart",
+        iconName: "chart.bar",
         hasMobilePluginRow: true,
         isModelsSection: false,
         requiresFullAccess: true
@@ -493,7 +493,7 @@ final class SettingsSessionEnvironment: ObservableObject {
         id: "commodore:models",
         title: MoreLocalizedText(ko: "모델", en: "Models"),
         subtitle: MoreLocalizedText(ko: "사용 가능한 모델 로스터", en: "Available model roster"),
-        iconName: "models",
+        iconName: "cpu",
         hasMobilePluginRow: false,
         isModelsSection: true,
         requiresFullAccess: true
