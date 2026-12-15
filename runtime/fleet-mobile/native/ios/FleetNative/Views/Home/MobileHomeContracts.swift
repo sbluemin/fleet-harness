@@ -68,7 +68,8 @@ struct MobileHomeConsoleInfo: Equatable, Sendable {
 
   var displayLabel: String {
     let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? "Fleet 콘솔" : trimmed
+    if !trimmed.isEmpty { return trimmed }
+    return FleetAppLanguage.isKorean ? "Fleet 콘솔" : "Fleet Console"
   }
 
   var monogram: String {

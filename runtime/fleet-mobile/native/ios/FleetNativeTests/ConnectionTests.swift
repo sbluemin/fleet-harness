@@ -648,6 +648,7 @@ final class ConnectionTests: XCTestCase {
     let validation = try XCTUnwrap(vm.rosterValidation)
     session.reportRosterEvent(.cleared, commodoreId: "a")
     XCTAssertEqual(vm.rosterValidation, validation)
+    XCTAssertEqual(vm.commodores.first, original[0].clearingLast())
     XCTAssertNil(vm.commodores.first?.last)
     XCTAssertEqual(vm.commodores.last, original.last)
     let clearedPreview = MobileHomeFormatting.previewText(for: vm.commodores[0])
