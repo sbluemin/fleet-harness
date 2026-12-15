@@ -66,7 +66,7 @@ function makeTreeWritable(root: string): boolean {
         changed = true;
       }
       for (const entry of fs.readdirSync(target, { withFileTypes: true })) visit(path.join(target, entry.name));
-    } else if (stat.isFile()) {
+    } else if (process.platform === "win32" && stat.isFile() && stat.nlink <= 1) {
       const mode = stat.mode & 0o777;
       if ((mode & 0o200) === 0) {
         fs.chmodSync(target, mode | 0o200);

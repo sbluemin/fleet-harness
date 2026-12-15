@@ -544,6 +544,11 @@ describe("Objective archive persistence and deletion", () => {
       fs.writeFileSync(path.join(outsideDir, "keep.txt"), "outside");
       fs.symlinkSync(outsideDir, path.join(objectiveRoot, "shared", "external-link"));
 
+      const outsideHardlink = path.join(directory, "outside-hardlink.txt");
+      fs.writeFileSync(outsideHardlink, "shared-inode");
+      fs.chmodSync(outsideHardlink, 0o444);
+      fs.linkSync(outsideHardlink, path.join(readonlyDir, "hardlinked.txt"));
+
       fs.chmodSync(path.join(readonlyDir, "entry.txt"), 0o444);
       fs.chmodSync(lockedNested, 0o000);
       fs.chmodSync(readonlyDir, 0o555);
@@ -558,9 +563,13 @@ describe("Objective archive persistence and deletion", () => {
         expect(fs.existsSync(objectiveRoot)).toBe(false);
         expect(h.events.filter((event) => event.channel === "objective:purged").map((event) => event.objectiveId)).toEqual(["readonly-old"]);
         expect(fs.readFileSync(path.join(outsideDir, "keep.txt"), "utf8")).toBe("outside");
-        if (process.platform !== "win32") expect(fs.statSync(outsideDir).mode & 0o777).toBe(0o555);
+        expect(fs.readFileSync(outsideHardlink, "utf8")).toBe("shared-inode");
+        if (process.platform !== "win32") {
+          expect(fs.statSync(outsideDir).mode & 0o777).toBe(0o555);
+          expect(fs.statSync(outsideHardlink).mode & 0o777).toBe(0o444);
+        }
       } finally {
-        for (const target of [outsideDir, readonlyDir, lockedNested]) {
+        for (const target of [outsideDir, outsideHardlink, readonlyDir, lockedNested]) {
           try { fs.chmodSync(target, 0o700); } catch { /* 이미 지워졌으면 건너뛴다. */ }
         }
       }
