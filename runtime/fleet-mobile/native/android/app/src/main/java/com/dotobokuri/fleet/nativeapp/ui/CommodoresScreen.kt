@@ -308,6 +308,21 @@ private fun ConnectedHome(
       isAuthorized = { verified(null) },
     )
   }
+  val tfPickCoordinator = remember {
+    com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator()
+  }
+  val tfMultiPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+    contract = androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(
+      maxItems = com.dotobokuri.fleet.nativeapp.attachments.AttachmentLimits.MAX_COMMODORE_IMAGES,
+    ),
+  ) { uris ->
+    tfPickCoordinator.onLauncherCallback(uris)
+  }
+  val tfSinglePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+    contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    tfPickCoordinator.onLauncherCallback(listOfNotNull(uri))
+  }
   val taskForceState by key(taskForceConnection) { taskForceConnection.snapshot.collectAsState() }
   val taskForceRoom by key(taskForceConnection) { taskForceConnection.room.collectAsState() }
 
@@ -321,6 +336,23 @@ private fun ConnectedHome(
 
   LaunchedEffect(taskForceConnection, taskForceActive) {
     taskForceConnection.setActive(taskForceActive)
+  }
+  LaunchedEffect(tfPickCoordinator, session.sessionKey, state.activeConsoleId, state.accountKey) {
+    tfPickCoordinator.clear()
+  }
+  LaunchedEffect(tfPickCoordinator, state.isReadOnly, state.managerVisible, session.isValid) {
+    if (state.isReadOnly || state.managerVisible || !session.isValid) {
+      tfPickCoordinator.clear()
+    }
+  }
+  LaunchedEffect(tfPickCoordinator, taskForceState.phase, taskForceState.visit?.id, taskForceState.unavailable) {
+    val pending = tfPickCoordinator.pending.value ?: return@LaunchedEffect
+    if (taskForceState.unavailable ||
+      (taskForceState.phase == com.dotobokuri.fleet.nativeapp.taskforce.TaskForceDirectoryState.Phase.READY &&
+        taskForceState.visit?.id != pending.roomId)
+    ) {
+      tfPickCoordinator.clear()
+    }
   }
 
   val sharedBoardController = vm.objectiveBoardFor(state)
@@ -443,6 +475,9 @@ private fun ConnectedHome(
   // Single ID-entry method shared by Home/Split/Drawer lists and subsequent Search injection.
   fun openTaskForceById(taskForceId: String, generation: UUID): Boolean {
     if (isApprovalPanelOpen || taskForceId.isBlank() || !verified(null)) return false
+    if (tfPickCoordinator.pending.value?.roomId != taskForceId) {
+      tfPickCoordinator.clear()
+    }
     val opened = taskForceConnection.onOpenTaskForce(taskForceId, generation)
     if (!opened) return false
     focusManager.clearFocus(force = true)
@@ -548,6 +583,7 @@ private fun ConnectedHome(
         route = null
         currentArchiveCoordinator?.dismiss()
         taskForceConnection.setActive(false)
+        tfPickCoordinator.clear()
         isApprovalPanelOpen = false
         isAttentionFullListOpen = false
         attentionReturnOrigin = null
@@ -559,6 +595,7 @@ private fun ConnectedHome(
     onDispose {
       detach()
       taskForceConnection.setActive(false)
+      tfPickCoordinator.clear()
     }
   }
   LaunchedEffect(session, mounted, leaving, reducedMotion) {
@@ -683,7 +720,7 @@ private fun ConnectedHome(
         model = HomeUiModel(
           activeConsoleId = state.activeConsoleId,
           accountKey = state.accountKey,
-          consoleLabel = if (state.isReadOnly) "$label · ${ConnectionsStrings.forLocale().readOnly}" else label,
+          consoleLabel = if (state.isReadOnly) "$label · ${ConnectionsStrings.forLocale(com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()).readOnly}" else label,
           connectionStatus = if (state.errorMessage == null) HomeConnectionStatus.LIVE else HomeConnectionStatus.FAILED,
           commodores = state.commodores,
           isLoading = state.isRefreshing && state.commodores.isEmpty(),
@@ -712,8 +749,51 @@ private fun ConnectedHome(
         avatarLooks = state.avatarLooks,
         taskForceState = if (taskForceActive) taskForceState else null,
         taskForceRoom = if (taskForceActive) taskForceRoom else null,
+        taskForcePickCoordinator = tfPickCoordinator,
+        onLaunchTaskForcePicker = if (state.isReadOnly) null else launchPicker@{ roomId, remainingSlots, draftText, draftImages, recipientIds ->
+          if (!(taskForceActive && session.isValid && !state.isReadOnly && !state.managerVisible &&
+            taskForceState.visit?.id == roomId && remainingSlots > 0 && !tfPickCoordinator.isLaunchInFlight)
+          ) {
+            return@launchPicker true
+          }
+          val reqId = tfPickCoordinator.beginPick(
+            sessionKey = session.sessionKey,
+            consoleId = session.activeConsoleId,
+            accountKey = session.accountKey,
+            roomId = roomId,
+            draftText = draftText,
+            draftImages = draftImages,
+            recipientIds = recipientIds,
+          ) ?: return@launchPicker true
+          val request = androidx.activity.result.PickVisualMediaRequest(
+            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+          )
+          try {
+            if (remainingSlots == 1) {
+              tfSinglePicker.launch(request)
+            } else {
+              tfMultiPicker.launch(request)
+            }
+            true
+          } catch (e: kotlinx.coroutines.CancellationException) {
+            tfPickCoordinator.onLaunchFailed(reqId)
+            throw e
+          } catch (_: android.content.ActivityNotFoundException) {
+            tfPickCoordinator.onLaunchFailed(reqId)
+            false
+          } catch (_: SecurityException) {
+            tfPickCoordinator.onLaunchFailed(reqId)
+            false
+          } catch (_: IllegalStateException) {
+            tfPickCoordinator.onLaunchFailed(reqId)
+            false
+          }
+        },
         onOpenTaskForceById = if (state.isReadOnly) null else ::openTaskForceById,
-        onCloseTaskForce = taskForceConnection::close,
+        onCloseTaskForce = { visit ->
+          tfPickCoordinator.clear()
+          taskForceConnection.close(visit)
+        },
         onRetryTaskForce = taskForceConnection::retry,
         onDismissTaskForceUnavailable = taskForceConnection::dismissUnavailable,
         onOpenObjectives = if (state.isReadOnly) null else ({ open() }),
@@ -992,7 +1072,7 @@ private fun ConnectedHome(
       } else if (toast != null && verified(null) && !isApprovalPanelOpen && !isAttentionFullListOpen &&
         !settingsOverlayVisible && archiveSharedState?.authority?.canReadSensitiveData == true
       ) {
-        val strings = ArchiveSearchStrings.forLocale()
+        val strings = ArchiveSearchStrings.forLocale(com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale())
         val text = when (toast.kind) {
           ArchiveToastKind.RESTORED -> strings.toastRestored
           ArchiveToastKind.RESTORE_FAILED -> strings.archiveRestoreFailed

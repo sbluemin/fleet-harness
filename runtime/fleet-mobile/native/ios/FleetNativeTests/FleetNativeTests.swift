@@ -165,9 +165,9 @@ final class FleetNativeTests: XCTestCase {
     let ordered = decoded.orderedCommodores
     XCTAssertEqual(ordered.map(\.commodoreId), ["c2", "c1"])
     XCTAssertEqual(ordered[0].displayName, "라벨2")
-    XCTAssertEqual(ordered[0].statusDisplay.text, "판단 중")
+    XCTAssertEqual(ordered[0].statusDisplay.tone, .working)
     XCTAssertEqual(ordered[1].displayName, "라벨1")
-    XCTAssertEqual(ordered[1].statusDisplay.text, "대기")
+    XCTAssertEqual(ordered[1].statusDisplay.tone, .active)
   }
 
   // MARK: - Minimal DER builder for unit tests

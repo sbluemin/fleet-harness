@@ -35,11 +35,26 @@ jobs:
       - name: Run FleetNativeTests on a dedicated simulator
         run: |
           # 기존 시뮬레이터와 그 데이터를 쓰지 않고 이 잡에서 만든 것만 회수한다.
-          runtime=$(xcrun simctl list runtimes available -j | python3 -c '
+          # 같은 iOS 버전에도 특정 기기만 지원하는 런타임이 있을 수 있다.
+          pair=$(xcrun simctl list runtimes available -j | python3 -c '
           import json, sys
-          runtimes = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and ".SimRuntime.iOS-" in r["identifier"]]
-          print(max(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))["identifier"])')
-          udid=$(xcrun simctl create "Fleet-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")
+          preferred = "com.apple.CoreSimulator.SimDeviceType.iPhone-16"
+          candidates = []
+          for runtime in json.load(sys.stdin)["runtimes"]:
+              if not runtime["isAvailable"] or ".SimRuntime.iOS-" not in runtime["identifier"]:
+                  continue
+              version = tuple(map(int, runtime["version"].split(".")))
+              for device in runtime.get("supportedDeviceTypes", []):
+                  if device.get("productFamily") == "iPhone":
+                      identifier = device["identifier"]
+                      candidates.append((identifier == preferred, version, runtime["identifier"], identifier))
+          if not candidates:
+              sys.exit("No available iOS runtime supports an iPhone simulator")
+          _, _, runtime_id, device_id = max(candidates, key=lambda pair: pair[:2])
+          print(runtime_id, device_id)')
+          read -r runtime device <<< "$pair"
+          printf 'Testing %s on %s\n' "$device" "$runtime"
+          udid=$(xcrun simctl create "Fleet-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$device" "$runtime")
           test -n "$udid"
           trap 'xcrun simctl delete "$udid"' EXIT
           xcodebuild -project FleetNative.xcodeproj -scheme FleetNative -configuration Debug \

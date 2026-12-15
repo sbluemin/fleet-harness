@@ -914,4 +914,54 @@ class ObjectivesBrowserTest {
       scope.cancel()
     }
   }
+
+  @Test
+  fun followupCandidatesAndBatchItemsParseExactStatesAndBuildAdoptCompleteBodies() {
+    val objJson = objectiveJson("obj-fu", commodoreId = "c1", awaitingReview = true)
+      .put(
+        "followups",
+        JSONArray()
+          .put(JSONObject().put("id", "cand-1").put("rev", 3).put("state", "open").put("title", "Resume upload").put("summary", "Retry failed step"))
+          .put(JSONObject().put("id", "cand-2").put("rev", 1).put("state", "selected").put("title", "Already picked"))
+          .put(JSONObject().put("id", "cand-3").put("state", "discarded").put("title", "Dropped")),
+      )
+      .put(
+        "followupBatches",
+        JSONArray().put(
+          JSONObject().put("id", "batch-1").put(
+            "items",
+            JSONArray()
+              .put(JSONObject().put("candidateId", "cand-2").put("title", "Already picked").put("state", "failed").put("error", "timeout"))
+              .put(JSONObject().put("candidateId", "cand-x").put("snapshot", JSONObject().put("title", "Unknown state item"))),
+          ),
+        ),
+      )
+    val parsed = ObjectivesResponseParser.parseStateResponse(
+      stateResponse(objJson).body,
+      "c1",
+    )
+    val item = parsed.objectives.single()
+    assertEquals(listOf("open", "selected", "discarded"), item.followups.map { it.state })
+    assertEquals(3, item.followups[0].rev)
+    assertEquals(2, item.followupBatchItems.size)
+    assertEquals("failed", item.followupBatchItems[0].state)
+    // Missing/unknown batch item state must NOT default to "confirming".
+    assertEquals("unknown", item.followupBatchItems[1].state)
+    assertEquals("Unknown state item", item.followupBatchItems[1].title)
+
+    val adoptJson = JSONObject(
+      ObjectivesResponseParser.buildFollowupAdoptBody("obj-fu", "batch-9", listOf("cand-1" to 3), "en")
+        .toString(Charsets.UTF_8),
+    )
+    assertEquals("batch-9", adoptJson.getString("batchId"))
+    assertEquals("cand-1", adoptJson.getJSONArray("followups").getJSONObject(0).getString("id"))
+    assertEquals(3, adoptJson.getJSONArray("followups").getJSONObject(0).getInt("rev"))
+
+    val completeJson = JSONObject(
+      ObjectivesResponseParser.buildCompleteBody("obj-fu", null, "ko", "batch-10", listOf("cand-1" to 3))
+        .toString(Charsets.UTF_8),
+    )
+    assertEquals("batch-10", completeJson.getString("batchId"))
+    assertEquals(1, completeJson.getJSONArray("followups").length())
+  }
 }

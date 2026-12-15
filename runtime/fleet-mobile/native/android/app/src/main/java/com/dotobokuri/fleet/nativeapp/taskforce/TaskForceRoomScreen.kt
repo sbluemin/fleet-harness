@@ -122,15 +122,75 @@ internal fun TaskForceRoomScreen(
   onOpenCommodore: (String) -> Unit = {},
   onOpenObjectiveDetail: (commodoreId: String, objectiveId: String) -> Unit = { _, _ -> },
   formatTime: (Long) -> String = DefaultTimeFormatter,
-  strings: TaskForceStrings = TaskForceStrings.forLocale(),
+  strings: TaskForceStrings = TaskForceStrings.forLocale(com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()),
   reducedMotionOverride: Boolean? = null,
   enableTransition: Boolean = true,
   modifier: Modifier = Modifier,
   handlesBack: Boolean = true,
+  attachmentTransport: com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport? = null,
+  previewSessionKey: String = "",
+  sessionConsoleId: String = "",
+  sessionAccountKey: String = "",
+  pickCoordinator: TaskForceAttachmentPickCoordinator? = null,
+  onLaunchHoistedPicker: ((roomId: String, remainingSlots: Int, draftText: String, draftImages: List<Pair<ByteArray, String?>>, recipientIds: List<String>) -> Boolean)? = null,
 ) {
   val state by store.state.collectAsState()
   val scope = rememberCoroutineScope()
+  val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
+  val attachmentStrings = remember(appLocale) { com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings(appLocale) }
+  val attachmentComposer = remember(store.roomId, appLocale) {
+    com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState(
+      scope = scope,
+      transport = null,
+      strings = attachmentStrings,
+    )
+  }
+  val draftAttachmentItems by attachmentComposer.items.collectAsState()
+  androidx.compose.runtime.DisposableEffect(store.roomId, attachmentComposer) {
+    onDispose { attachmentComposer.discardAll() }
+  }
+  LaunchedEffect(draftAttachmentItems, store, state.roomId, state.hidden, state.unavailable) {
+    if (store.roomId != state.roomId || state.hidden || state.unavailable) return@LaunchedEffect
+    val encoded = draftAttachmentItems.map { item ->
+      TaskForcePostImage(
+        name = item.fileName?.takeIf { it.isNotBlank() } ?: "image.${item.format.extension}",
+        mime = item.format.mimeType,
+        dataBase64 = android.util.Base64.encodeToString(item.bytes, android.util.Base64.NO_WRAP),
+        localId = item.id,
+      )
+    }
+    store.setDraftImages(encoded)
+  }
+  LaunchedEffect(state.confirmedSendNonce) {
+    if (state.confirmedSendNonce > 0L && state.confirmedSentImageIds.isNotEmpty()) {
+      attachmentComposer.clearSentLocalItems(state.confirmedSentImageIds)
+    }
+  }
   val context = LocalContext.current
+  val pendingPick by (pickCoordinator?.pending?.collectAsState() ?: remember { mutableStateOf<TaskForcePickSnapshot?>(null) })
+  LaunchedEffect(pendingPick, store, previewSessionKey, sessionConsoleId, sessionAccountKey, state.roomId, state.hidden, state.unavailable) {
+    if (pickCoordinator == null || state.hidden || state.unavailable || store.roomId != state.roomId) return@LaunchedEffect
+    if (!store.enforceCurrent()) return@LaunchedEffect
+    val matched = pickCoordinator.consumeIfMatching(
+      sessionKey = previewSessionKey,
+      consoleId = sessionConsoleId,
+      accountKey = sessionAccountKey,
+      roomId = state.roomId,
+    ) ?: return@LaunchedEffect
+    if (matched.savedDraftText.isNotEmpty() && store.state.value.draftText.isEmpty()) {
+      store.updateDraft(matched.savedDraftText)
+    }
+    if (matched.savedRecipientIds.isNotEmpty() && store.state.value.selectedRecipientIds.isEmpty()) {
+      store.restoreDraftRecipients(matched.savedRecipientIds)
+    }
+    if (matched.savedDraftImages.isNotEmpty() && attachmentComposer.isEmpty) {
+      attachmentComposer.addRawImages(matched.savedDraftImages)
+    }
+    val uris = matched.returnedUris.orEmpty()
+    if (uris.isNotEmpty()) {
+      attachmentComposer.addContentUris(context, uris)
+    }
+  }
   val density = LocalDensity.current
   val reducedMotion = reducedMotionOverride ?: remember(context) { isSystemReducedMotion(context) }
 
@@ -332,8 +392,23 @@ internal fun TaskForceRoomScreen(
                   }
                 }
               }
+              val activePreviewTransport = attachmentTransport?.takeIf {
+                !state.hidden && !state.unavailable && store.roomId == state.roomId
+              }
               items(state.entries, key = { it.seq }) { entry ->
-                TaskForceLedgerItem(entry, state.members, avatarLooks, memberLabel, formatTime, strings, onOpenObjectiveDetail)
+                TaskForceLedgerItem(
+                  entry = entry,
+                  roomId = state.roomId,
+                  previewSessionKey = previewSessionKey,
+                  attachmentTransport = activePreviewTransport,
+                  attachmentStrings = attachmentStrings,
+                  roomMembers = state.members,
+                  avatarLooks = avatarLooks,
+                  memberLabel = memberLabel,
+                  formatTime = formatTime,
+                  strings = strings,
+                  onOpenObjectiveDetail = onOpenObjectiveDetail,
+                )
               }
             }
           }
@@ -358,6 +433,17 @@ internal fun TaskForceRoomScreen(
         onDismissNotice = store::dismissSendNotice,
         onRetryLoad = { scope.launch { store.loadInitial() } },
         onSend = { recipientPickerOpen = false; scope.launch { store.send() } },
+        attachmentComposer = attachmentComposer,
+        attachmentStrings = attachmentStrings,
+        onLaunchPicker = onLaunchHoistedPicker?.let { launcher ->
+          { remainingSlots ->
+            val currentItems = attachmentComposer.items.value.map { it.bytes to it.fileName }
+            val launched = launcher(state.roomId, remainingSlots, state.draftText, currentItems, state.selectedRecipientIds)
+            if (!launched) {
+              attachmentComposer.reportError(attachmentStrings.pickerUnavailableMessage)
+            }
+          }
+        },
       )
     }
 
@@ -486,6 +572,10 @@ private fun TaskForceTopBar(
 @Composable
 private fun TaskForceLedgerItem(
   entry: TaskForceEntry,
+  roomId: String,
+  previewSessionKey: String,
+  attachmentTransport: com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport?,
+  attachmentStrings: com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings,
   roomMembers: List<String>,
   avatarLooks: Map<String, AvatarLook>,
   memberLabel: (String) -> String,
@@ -493,6 +583,16 @@ private fun TaskForceLedgerItem(
   strings: TaskForceStrings,
   onOpenObjectiveDetail: (String, String) -> Unit,
 ) {
+  val previewTargets = remember(roomId, previewSessionKey, entry.seq, entry.images) {
+    entry.images.map { img ->
+      com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget.TaskForce(
+        taskforceId = roomId,
+        seq = entry.seq,
+        attachmentId = img.id,
+        sessionKey = previewSessionKey,
+      )
+    }
+  }
   when (entry.kind) {
     "system" -> {
       val isWarn = entry.code == "chain-paused"
@@ -535,8 +635,12 @@ private fun TaskForceLedgerItem(
             if (entry.text.isNotBlank()) {
               Text(entry.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
-            if (entry.imageNames.isNotEmpty()) {
-              Text(entry.imageNames.joinToString(", "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (previewTargets.isNotEmpty()) {
+              com.dotobokuri.fleet.nativeapp.attachments.AttachmentMessageStrip(
+                targets = previewTargets,
+                transport = attachmentTransport,
+                strings = attachmentStrings,
+              )
             }
           }
         }
@@ -573,6 +677,13 @@ private fun TaskForceLedgerItem(
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
               Text(entry.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
             }
+          }
+          if (previewTargets.isNotEmpty()) {
+            com.dotobokuri.fleet.nativeapp.attachments.AttachmentMessageStrip(
+              targets = previewTargets,
+              transport = attachmentTransport,
+              strings = attachmentStrings,
+            )
           }
           if (entry.actions.isNotEmpty() && speakerId != null) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -651,6 +762,9 @@ private fun TaskForceComposer(
   onDismissNotice: () -> Unit,
   onRetryLoad: () -> Unit,
   onSend: () -> Unit,
+  attachmentComposer: com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState? = null,
+  attachmentStrings: com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings = com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings(),
+  onLaunchPicker: ((remainingSlots: Int) -> Unit)? = null,
 ) {
   val placeholder = remember(state.members, memberLabel) { taskForceComposerPlaceholder(state.members, memberLabel) }
 
@@ -730,7 +844,22 @@ private fun TaskForceComposer(
       }
     }
 
+    if (attachmentComposer != null) {
+      com.dotobokuri.fleet.nativeapp.attachments.AttachmentDraftStrip(
+        state = attachmentComposer,
+        strings = attachmentStrings,
+      )
+    }
+
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (attachmentComposer != null) {
+        com.dotobokuri.fleet.nativeapp.attachments.AttachmentPickerButton(
+          state = attachmentComposer,
+          enabled = !state.hidden && !state.unavailable && !state.isSending,
+          strings = attachmentStrings,
+          onLaunchPicker = onLaunchPicker,
+        )
+      }
       OutlinedTextField(
         value = state.draftText,
         onValueChange = onDraftChange,

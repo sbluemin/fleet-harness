@@ -52,23 +52,27 @@ struct CommodoreSummary: Decodable, Equatable, Sendable, Identifiable {
   }
 
   var statusDisplay: (text: String, tone: StatusTone) {
+    let ko = FleetAppLanguage.isKorean
+    let idle = ko ? "대기" : "Idle"
+    let off = ko ? "꺼짐" : "Off"
     switch run.phase {
     case "turn":
-      return ("판단 중", .working)
+      return (ko ? "판단 중" : "Thinking", .working)
     case "error":
-      return ("오류", .error)
+      return (ko ? "오류" : "Error", .error)
     case "retrying":
       if let nextWakeAt = run.nextWakeAt {
         let date = Date(timeIntervalSince1970: nextWakeAt / 1000.0)
-        return ("\(Self.timeFormatter.string(from: date)) 재시도", .warning)
+        let time = Self.timeFormatter.string(from: date)
+        return (ko ? "\(time) 재시도" : "Retry at \(time)", .warning)
       }
-      return ("재시도 대기", .warning)
+      return (ko ? "재시도 대기" : "Awaiting retry", .warning)
     case "idle":
-      return ("대기", active ? .active : .inactive)
+      return (idle, active ? .active : .inactive)
     case "off":
-      return ("꺼짐", .inactive)
+      return (off, .inactive)
     default:
-      return active ? ("대기", .active) : ("꺼짐", .inactive)
+      return active ? (idle, .active) : (off, .inactive)
     }
   }
 

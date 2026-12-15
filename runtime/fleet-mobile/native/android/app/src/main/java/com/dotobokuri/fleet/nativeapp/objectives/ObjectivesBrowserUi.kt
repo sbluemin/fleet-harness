@@ -173,8 +173,7 @@ internal fun ObjectivesBrowserScreen(
   onArchiveStandalone: ((ObjectiveItem) -> Unit)? = null,
   onArchiveRecord: ((ObjectiveItem) -> Unit)? = null,
 ) {
-  val configuration = LocalConfiguration.current
-  val locale = configuration.locales[0] ?: Locale.getDefault()
+  val locale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
   val strings = remember(locale) { ObjectivesStrings.forLocale(locale) }
   val reducedMotion = rememberReducedMotion(reduceMotion)
   val controller = boardController
@@ -1074,6 +1073,7 @@ private enum class DetailConfirmKind {
   REOPEN,
   ARCHIVE,
   RETURN_HOLD,
+  DISCARD_FOLLOWUP,
 }
 
 private enum class DetailInputKind {
@@ -1119,8 +1119,22 @@ internal fun ObjectiveDetailScreen(
   var actionNotice by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var pendingConfirm by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailConfirmKind?>(null) }
   var pendingReturnHoldTarget by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
+  var pendingDiscardFollowup by remember(sessionKey, foundObjective?.id) { mutableStateOf<ObjectiveFollowupCandidate?>(null) }
   var activeInputDialog by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailInputKind?>(null) }
   val coroutineScope = rememberCoroutineScope()
+
+  LaunchedEffect(foundObjective?.id, foundObjective?.archived, foundObjective?.followups, canMutate) {
+    if (pendingConfirm == DetailConfirmKind.DISCARD_FOLLOWUP) {
+      val target = pendingDiscardFollowup
+      val stillOpen = canMutate &&
+        target != null &&
+        foundObjective?.followups?.any { it.id == target.id && it.state == "open" } == true
+      if (!stillOpen) {
+        pendingConfirm = null
+        pendingDiscardFollowup = null
+      }
+    }
+  }
 
   fun runMutation(block: suspend () -> Unit) {
     if (isMutating || session == null || boardController == null) return
@@ -1423,6 +1437,44 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
+            if (objective.followups.isNotEmpty() || objective.followupBatchItems.isNotEmpty()) {
+              item(key = "followups_section") {
+                DetailFollowupsSection(
+                  objective = objective,
+                  canMutate = canMutate,
+                  isMutating = isMutating,
+                  strings = strings,
+                  onAdopt = { candidate ->
+                    runMutation {
+                      val batchId = java.util.UUID.randomUUID().toString()
+                      boardController!!.adoptFollowups(
+                        session!!,
+                        objective.selectionKey,
+                        batchId = batchId,
+                        followups = listOf(candidate.id to candidate.rev),
+                      )
+                    }
+                  },
+                  onDiscard = { candidate ->
+                    if (canMutate && !isMutating && candidate.state == "open") {
+                      pendingDiscardFollowup = candidate
+                      pendingConfirm = DetailConfirmKind.DISCARD_FOLLOWUP
+                    }
+                  },
+                  onRetry = { batchItem ->
+                    runMutation {
+                      boardController!!.retryFollowup(
+                        session!!,
+                        objective.selectionKey,
+                        batchId = batchItem.batchId,
+                        candidateId = batchItem.candidateId,
+                      )
+                    }
+                  },
+                )
+              }
+            }
+
             if (objective.note.isNotBlank() || objective.criteriaTotalCount > 0) {
               item(key = "overview") {
                 DetailOverviewSection(
@@ -1580,15 +1632,83 @@ internal fun ObjectiveDetailScreen(
         strings.returnToCommodoreAction,
         false,
       )
+      DetailConfirmKind.DISCARD_FOLLOWUP -> Quad(
+        strings.discardFollowupConfirmTitle,
+        strings.discardFollowupConfirmMessage(pendingDiscardFollowup?.title.orEmpty()),
+        strings.followupDiscardAction,
+        true,
+      )
+    }
+    val openFollowups = remember(foundObjective.id, foundObjective.followups) {
+      foundObjective.followups.filter { it.state == "open" }
+    }
+    var selectedFollowupIds by remember(pendingConfirm, foundObjective.id) {
+      mutableStateOf(emptySet<String>())
     }
     AlertDialog(
-      onDismissRequest = { pendingConfirm = null },
+      onDismissRequest = {
+        pendingConfirm = null
+        pendingDiscardFollowup = null
+      },
       title = { Text(dialogTitle) },
-      text = { Text(dialogBody) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(dialogBody)
+          if (pendingConfirm == DetailConfirmKind.COMPLETE && openFollowups.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text = strings.completeFollowupsLabel,
+              style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            openFollowups.forEach { candidate ->
+              val checked = selectedFollowupIds.contains(candidate.id)
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    selectedFollowupIds = if (checked) {
+                      selectedFollowupIds - candidate.id
+                    } else {
+                      selectedFollowupIds + candidate.id
+                    }
+                  }
+                  .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                androidx.compose.material3.Checkbox(
+                  checked = checked,
+                  onCheckedChange = { isChecked ->
+                    selectedFollowupIds = if (isChecked) {
+                      selectedFollowupIds + candidate.id
+                    } else {
+                      selectedFollowupIds - candidate.id
+                    }
+                  },
+                )
+                Text(
+                  text = candidate.title,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+            }
+          }
+        }
+      },
       confirmButton = {
         TextButton(
           onClick = {
             val kind = pendingConfirm
+            val chosenFollowups = if (kind == DetailConfirmKind.COMPLETE) {
+              openFollowups
+                .filter { selectedFollowupIds.contains(it.id) }
+                .map { it.id to it.rev }
+            } else {
+              emptyList()
+            }
             pendingConfirm = null
             when (kind) {
               DetailConfirmKind.COMMENCE -> runMutation {
@@ -1604,7 +1724,13 @@ internal fun ObjectiveDetailScreen(
                 boardController!!.handOffObjective(session!!, foundObjective.selectionKey)
               }
               DetailConfirmKind.COMPLETE -> runMutation {
-                boardController!!.completeObjective(session!!, foundObjective.selectionKey)
+                val batchId = if (chosenFollowups.isNotEmpty()) java.util.UUID.randomUUID().toString() else null
+                boardController!!.completeObjective(
+                  session!!,
+                  foundObjective.selectionKey,
+                  batchId = batchId,
+                  followups = chosenFollowups,
+                )
               }
               DetailConfirmKind.REOPEN -> runMutation {
                 boardController!!.completeObjective(session!!, foundObjective.selectionKey, undone = true)
@@ -1628,6 +1754,26 @@ internal fun ObjectiveDetailScreen(
                   }
                 }
               }
+              DetailConfirmKind.DISCARD_FOLLOWUP -> {
+                val candidate = pendingDiscardFollowup
+                pendingDiscardFollowup = null
+                val stillOpen = canMutate &&
+                  candidate != null &&
+                  session != null &&
+                  boardController != null &&
+                  boardController.canWrite(session) &&
+                  !foundObjective.archived &&
+                  foundObjective.followups.any { it.id == candidate.id && it.state == "open" }
+                if (stillOpen && candidate != null) {
+                  runMutation {
+                    boardController!!.discardFollowup(
+                      session!!,
+                      foundObjective.selectionKey,
+                      candidateId = candidate.id,
+                    )
+                  }
+                }
+              }
               null -> Unit
             }
           },
@@ -1639,7 +1785,12 @@ internal fun ObjectiveDetailScreen(
         }
       },
       dismissButton = {
-        TextButton(onClick = { pendingConfirm = null }) {
+        TextButton(
+          onClick = {
+            pendingConfirm = null
+            pendingDiscardFollowup = null
+          },
+        ) {
           Text(strings.cancelButton)
         }
       },
@@ -2641,6 +2792,138 @@ private fun DetailActionBar(
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+      }
+    }
+  }
+}
+
+@Composable
+private fun DetailFollowupsSection(
+  objective: ObjectiveItem,
+  canMutate: Boolean,
+  isMutating: Boolean,
+  strings: ObjectivesStrings,
+  onAdopt: (ObjectiveFollowupCandidate) -> Unit,
+  onDiscard: (ObjectiveFollowupCandidate) -> Unit,
+  onRetry: (ObjectiveFollowupBatchItem) -> Unit,
+) {
+  val canAdoptState = objective.awaitingReview || objective.isDone
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+    shape = RoundedCornerShape(10.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      if (objective.followups.isNotEmpty()) {
+        Text(
+          text = "${strings.followupsSectionTitle} (${objective.followups.size})",
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        objective.followups.forEach { candidate ->
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(8.dp))
+              .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = candidate.title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = strings.followupStateLabel(candidate.state),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            candidate.summary?.let { summary ->
+              Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            if (canMutate && candidate.state == "open") {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                if (canAdoptState) {
+                  OutlinedButton(
+                    onClick = { onAdopt(candidate) },
+                    enabled = !isMutating,
+                  ) {
+                    Text(strings.followupAdoptAction)
+                  }
+                }
+                TextButton(
+                  onClick = { onDiscard(candidate) },
+                  enabled = !isMutating,
+                ) {
+                  Text(strings.followupDiscardAction)
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (objective.followupBatchItems.isNotEmpty()) {
+        Text(
+          text = strings.followupBatchesSectionTitle,
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        objective.followupBatchItems.forEach { item ->
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(8.dp))
+              .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = item.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              val batchErrorText = strings.followupBatchErrorLabel(item.error)
+              Text(
+                text = batchErrorText?.let { "${strings.followupStateLabel(item.state)} · $it" }
+                  ?: strings.followupStateLabel(item.state),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (item.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            if (canMutate && (item.state == "failed" || item.state == "confirming")) {
+              OutlinedButton(
+                onClick = { onRetry(item) },
+                enabled = !isMutating,
+              ) {
+                Text(strings.followupRetryAction)
+              }
+            }
+          }
+        }
       }
     }
   }

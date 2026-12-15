@@ -26,15 +26,22 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -186,6 +193,7 @@ fun CommanderChatScreen(
   returnedMissionId: String? = null,
   onConsumedReturnedMission: (() -> Unit)? = null,
   onArchiveRecord: (() -> Unit)? = null,
+  attachmentTransport: com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport? = null,
 ) {
   val uiState by controller.uiState.collectAsState()
 
@@ -205,6 +213,7 @@ fun CommanderChatScreen(
       returnedMissionId = returnedMissionId,
       onConsumedReturnedMission = onConsumedReturnedMission,
       onArchiveRecord = onArchiveRecord,
+      attachmentTransport = attachmentTransport,
       modifier = modifier,
     )
   }
@@ -224,6 +233,7 @@ private fun CommanderChatBody(
   returnedMissionId: String?,
   onConsumedReturnedMission: (() -> Unit)?,
   onArchiveRecord: (() -> Unit)? = null,
+  attachmentTransport: com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport? = null,
   modifier: Modifier,
 ) {
   val context = LocalContext.current
@@ -232,10 +242,27 @@ private fun CommanderChatBody(
   val isDark = isSystemInDarkTheme()
   val accent = remember(tone, isDark) { commanderAccent(tone, isDark) }
   val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
-  val locale = remember(configuration) { configuration.locales.get(0) ?: Locale.getDefault() }
+  val locale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
   val strings = remember(locale) { CommanderChatStrings.forLocale(locale) }
   val timeFormat = remember(locale) { SimpleDateFormat("HH:mm", locale) }
   val coroutineScope = rememberCoroutineScope()
+  val attachmentStrings = remember(locale) { com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings(locale) }
+  val attachmentComposer = remember(uiState.rootScope, uiState.sessionKey, attachmentTransport, locale) {
+    attachmentTransport?.let { transport ->
+      com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState(
+        scope = coroutineScope,
+        transport = transport,
+        strings = attachmentStrings,
+      )
+    }
+  }
+  var isPreparingAttachments by remember(uiState.rootScope, uiState.sessionKey) { mutableStateOf(false) }
+  androidx.compose.runtime.DisposableEffect(uiState.rootScope, uiState.sessionKey, attachmentComposer) {
+    onDispose {
+      isPreparingAttachments = false
+      attachmentComposer?.discardAll()
+    }
+  }
 
   // Local overlay state (plain remember only; never rememberSaveable).
   var recipientPickerOpen by remember(uiState.activeScope) { mutableStateOf(false) }
@@ -398,21 +425,29 @@ private fun CommanderChatBody(
     }
   }
 
-  // Compute exact IME overlap for this pane (works on phones, split screen, and foldables).
+  // Compute exact bottom inset (max of IME and navigation bar overlapping this pane) plus status/horizontal nav bars.
   val rootView = LocalView.current.rootView
   var belowPanePx by remember { mutableIntStateOf(0) }
-  val imeOverlapPx = (WindowInsets.ime.getBottom(density) - belowPanePx).coerceAtLeast(0)
+  val bottomSystemPx = maxOf(
+    WindowInsets.ime.getBottom(density),
+    WindowInsets.navigationBars.getBottom(density),
+  )
+  val bottomOverlapPx = (bottomSystemPx - belowPanePx).coerceAtLeast(0)
   val bgColor = if (isDark) Color(0xFF050505) else Color(0xFFFCFCFC)
 
   Box(
     modifier = modifier
       .fillMaxSize()
       .background(bgColor)
+      .statusBarsPadding()
+      .windowInsetsPadding(
+        WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+      )
       .onGloballyPositioned { pane ->
         belowPanePx = (rootView.height - pane.positionInWindow().y.roundToInt() - pane.size.height)
           .coerceAtLeast(0)
       }
-      .padding(bottom = with(density) { imeOverlapPx.toDp() }),
+      .padding(bottom = with(density) { bottomOverlapPx.toDp() }),
   ) {
     Column(modifier = Modifier.fillMaxSize()) {
       // Top header matching original.png center & iphone-baseline-detail.png.
@@ -651,10 +686,59 @@ private fun CommanderChatBody(
           },
           onSelectRecipient = controller::selectRecipient,
           onSend = {
+            if (isPreparingAttachments) return@CommanderChatComposerArea
             val current = controller.uiState.value
+            val hasAttachments = attachmentComposer != null && !attachmentComposer.isEmpty
             if (current.activeScope == uiState.activeScope && current.selectedRecipient == uiState.selectedRecipient &&
-              current.draftText == textFieldValue.text && current.canSendNow) {
-              controller.send()
+              current.draftText == textFieldValue.text && (current.canSendNow || hasAttachments)) {
+              if (!hasAttachments) {
+                controller.send()
+              } else if (current.selectedRecipient is com.dotobokuri.fleet.nativeapp.commanderchat.CommanderSendTarget.All) {
+                controller.rejectBroadcastAttachments()
+              } else {
+                val expectedScope = current.activeScope
+                val expectedRecipient = current.selectedRecipient
+                val expectedSessionKey = current.sessionKey
+                val expectedDraftGen = current.draftEditGeneration
+                val expectedComposer = attachmentComposer!!
+                isPreparingAttachments = true
+                coroutineScope.launch {
+                  try {
+                    val ids = expectedComposer.prepareAttachmentIdsForSend()
+                    val latest = controller.uiState.value
+                    if (
+                      latest.activeScope != expectedScope ||
+                      latest.selectedRecipient != expectedRecipient ||
+                      latest.sessionKey != expectedSessionKey ||
+                      latest.draftEditGeneration != expectedDraftGen ||
+                      latest.isRevoked ||
+                      latest.isSending ||
+                      latest.selectedRecipient is com.dotobokuri.fleet.nativeapp.commanderchat.CommanderSendTarget.All
+                    ) {
+                      return@launch
+                    }
+                    controller.send(
+                      attachmentIds = ids,
+                      onAccepted = {
+                        val acceptedState = controller.uiState.value
+                        // The composer belongs to the root conversation, not its current timeline filter.
+                        if (
+                          acceptedState.rootScope == current.rootScope &&
+                          acceptedState.sessionKey == expectedSessionKey && !acceptedState.isRevoked
+                        ) {
+                          expectedComposer.clearSentAttachments(ids)
+                        }
+                      },
+                    )
+                  } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                  } catch (_: Throwable) {
+                    // AttachmentComposerState records upload failure for user retry.
+                  } finally {
+                    isPreparingAttachments = false
+                  }
+                }
+              }
             }
           },
           onStopAll = controller::stopAll,
@@ -666,6 +750,8 @@ private fun CommanderChatBody(
           accentButton = accent.button,
           accentIcon = accent.icon,
           strings = strings,
+          attachmentComposer = attachmentComposer,
+          attachmentStrings = attachmentStrings,
         )
       }
     }

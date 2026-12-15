@@ -25,6 +25,7 @@ struct ObjectiveDetailView: View {
   @State private var actionError: String?
   @State private var actionNotice: String?
   @State private var pendingConfirmation: DetailConfirmation?
+  @State private var adoptBatchKeys: [String: String] = [:]
   @State private var activeSheet: DetailActionSheet?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -39,6 +40,7 @@ struct ObjectiveDetailView: View {
     case reopen
     case archive
     case returnHold(target: String)
+    case discardFollowup(candidateId: String, title: String)
 
     var id: String {
       switch self {
@@ -49,6 +51,7 @@ struct ObjectiveDetailView: View {
       case .reopen: return "reopen"
       case .archive: return "archive"
       case .returnHold(let target): return "returnHold-\(target)"
+      case .discardFollowup(let candidateId, _): return "discardFollowup-\(candidateId)"
       }
     }
   }
@@ -355,6 +358,11 @@ struct ObjectiveDetailView: View {
           if canMutateObjective, !objective.livePersonHoldTargets.isEmpty {
             sectionDivider
             personHoldSection(objective)
+          }
+
+          if !objective.followups.isEmpty || !objective.followupBatches.isEmpty {
+            sectionDivider
+            followupsSection(objective)
           }
 
           if !isReadOnlyArchivedMode, let inlineError = store.inlineError {
@@ -1225,6 +1233,179 @@ struct ObjectiveDetailView: View {
     .padding(.vertical, 10)
   }
 
+  private func followupsSection(_ objective: ObjectiveItem) -> some View {
+    let ko = strings.isKorean
+    let openCount = objective.followups.filter { $0.state == "open" }.count
+    let canActOnFollowups = canMutateObjective && (objective.awaitingReview || objective.isDone)
+    return VStack(alignment: .leading, spacing: 10) {
+      sectionHeader(
+        title: ko ? "후속 목표 후보" : "Follow-up candidates",
+        countText: openCount > 0
+          ? (ko ? "열림 \(openCount)" : "\(openCount) open")
+          : "\(objective.followups.count)"
+      )
+
+      ForEach(Array(objective.followups.enumerated()), id: \.offset) { index, candidate in
+        let title = (candidate.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+          ?? (ko ? "후속 후보 \(index + 1)" : "Follow-up \(index + 1)")
+        let stateLabel: String = {
+          switch candidate.state {
+          case "open": return ko ? "열림" : "Open"
+          case "selected": return ko ? "채택됨" : "Selected"
+          case "discarded": return ko ? "폐기됨" : "Discarded"
+          default: return ko ? "확인됨" : "Recorded"
+          }
+        }()
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+              .fleetFont(.subheadline, weight: .semibold)
+              .foregroundStyle(candidate.state == "discarded" ? .secondary : .primary)
+              .strikethrough(candidate.state == "discarded")
+            Spacer(minLength: 4)
+            Text(stateLabel)
+              .fleetFont(.caption2, weight: .semibold)
+              .foregroundStyle(candidate.state == "open" ? Color.accentColor : .secondary)
+          }
+
+          if let summary = candidate.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            Text(summary)
+              .fleetFont(.caption1)
+              .foregroundStyle(.secondary)
+          }
+
+          if let impact = candidate.userImpact?.trimmingCharacters(in: .whitespacesAndNewlines), !impact.isEmpty {
+            Text(impact)
+              .fleetFont(.caption2)
+              .foregroundStyle(.secondary)
+          }
+
+          if canActOnFollowups, candidate.state == "open", let candidateId = candidate.id {
+            HStack(spacing: 8) {
+              if let rev = candidate.rev {
+                Button(ko ? "후속 목표로 채택" : "Adopt") {
+                  let key = "\(objective.id):\(candidateId):\(rev)"
+                  let batchId = adoptBatchKeys[key] ?? UUID().uuidString
+                  adoptBatchKeys[key] = batchId
+                  runMutation {
+                    do {
+                      try await store.adoptFollowups(
+                        target: target,
+                        batchId: batchId,
+                        followups: [ObjectiveFollowupSelection(id: candidateId, rev: rev)]
+                      )
+                      adoptBatchKeys.removeValue(forKey: key)
+                    } catch let error as ObjectiveActionError {
+                      if case .serverCode("followup_changed") = error {
+                        adoptBatchKeys.removeValue(forKey: key)
+                      }
+                      throw error
+                    }
+                  }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(store.isMutating)
+                .accessibilityIdentifier("objectiveFollowupAdopt_\(candidateId)")
+              }
+
+              Button(ko ? "폐기" : "Discard") {
+                pendingConfirmation = .discardFollowup(candidateId: candidateId, title: title)
+              }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+              .disabled(store.isMutating)
+              .accessibilityIdentifier("objectiveFollowupDiscard_\(candidateId)")
+            }
+            .padding(.top, 2)
+          }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(Color(uiColor: .secondarySystemBackground))
+        )
+        .accessibilityIdentifier("objectiveFollowupCard_\(candidate.id ?? "\(index)")")
+      }
+
+      if !objective.followupBatches.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+          Text(ko ? "후속 생성 상태" : "Follow-up creation status")
+            .fleetFont(.caption1, weight: .semibold)
+            .foregroundStyle(.secondary)
+
+          ForEach(objective.followupBatches) { batch in
+            ForEach(batch.items) { item in
+              HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(item.title)
+                    .fleetFont(.footnote, weight: .medium)
+                    .foregroundStyle(.primary)
+                  let itemState: String = {
+                    switch item.state {
+                    case "creating": return ko ? "생성 중" : "Creating"
+                    case "created": return ko ? "생성 완료" : "Created"
+                    case "failed": return ko ? "생성 실패" : "Failed"
+                    case "confirming": return ko ? "상태 확인 중" : "Confirming"
+                    case "deleted": return ko ? "삭제됨" : "Deleted"
+                    case "abandoned": return ko ? "중단됨" : "Abandoned"
+                    default: return ko ? "처리 중" : "In progress"
+                    }
+                  }()
+                  let friendlyError = Self.localizedFollowupBatchError(item.error, isKorean: ko)
+                  Text(friendlyError.map { "\(itemState) · \($0)" } ?? itemState)
+                    .fleetFont(.caption2)
+                    .foregroundStyle(item.state == "failed" ? .red : .secondary)
+                }
+                Spacer(minLength: 4)
+                if canMutateObjective && item.isRetryable {
+                  Button(item.state == "confirming" ? (ko ? "다시 확인" : "Re-check") : (ko ? "재시도" : "Retry")) {
+                    runMutation {
+                      try await store.retryFollowup(
+                        target: target,
+                        batchId: batch.id,
+                        candidateId: item.candidateId
+                      )
+                    }
+                  }
+                  .buttonStyle(.bordered)
+                  .controlSize(.small)
+                  .disabled(store.isMutating)
+                  .accessibilityIdentifier("objectiveFollowupRetry_\(batch.id)_\(item.candidateId)")
+                }
+              }
+              .padding(10)
+              .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                  .fill(Color(uiColor: .secondarySystemBackground))
+              )
+            }
+          }
+        }
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityIdentifier("objectiveFollowupsSection")
+  }
+
+  /// Maps known server batch error codes to human-friendly copy; never exposes raw codes.
+  private static func localizedFollowupBatchError(_ code: String?, isKorean: Bool) -> String? {
+    guard let code else { return nil }
+    switch code {
+    case "launch_failed":
+      return isKorean ? "후속 목표를 만들지 못했어요." : "Couldn't create the follow-up objective."
+    case "launch_unavailable":
+      return isKorean ? "지금은 후속 목표를 만들 수 없어요." : "Follow-up creation is currently unavailable."
+    case "request_timeout":
+      return isKorean ? "요청 시간이 초과됐어요. 다시 확인해 주세요." : "The request timed out. Please re-check."
+    default:
+      return nil
+    }
+  }
+
   private func personHoldSection(_ objective: ObjectiveItem) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(strings.personHoldBannerTitle)
@@ -1287,9 +1468,15 @@ struct ObjectiveDetailView: View {
         secondaryButton: .cancel(Text(strings.cancelButton))
       )
     case .complete:
+      let openCount = objective?.followups.filter { $0.state == "open" }.count ?? 0
+      let completeMsg: String = openCount > 0
+        ? (strings.isKorean
+          ? "\(strings.completeConfirmMessage)\n열린 후속 후보 \(openCount)건은 상세 화면에서 채택하거나 폐기할 수 있습니다."
+          : "\(strings.completeConfirmMessage)\n\(openCount) open follow-up candidate(s) can be adopted or discarded in details.")
+        : strings.completeConfirmMessage
       return Alert(
         title: Text(strings.completeConfirmTitle),
-        message: Text(strings.completeConfirmMessage),
+        message: Text(completeMsg),
         primaryButton: .default(Text(strings.completeAction)) {
           runMutation { try await store.completeObjective(target: target) }
         },
@@ -1319,6 +1506,19 @@ struct ObjectiveDetailView: View {
         message: Text(strings.returnHoldConfirmMessage),
         primaryButton: .default(Text(strings.returnToCommodoreAction)) {
           runMutation { try await store.returnPersonHold(target: target, holdTarget: holdTarget) }
+        },
+        secondaryButton: .cancel(Text(strings.cancelButton))
+      )
+    case .discardFollowup(let candidateId, let title):
+      return Alert(
+        title: Text(strings.isKorean ? "후속 후보를 폐기할까요?" : "Discard follow-up candidate?"),
+        message: Text(
+          strings.isKorean
+            ? "\"\(title)\" 후보를 폐기합니다. 제목과 요약 흔적만 남습니다."
+            : "Discard \"\(title)\"? Only its title and summary remain as a trace."
+        ),
+        primaryButton: .destructive(Text(strings.isKorean ? "폐기" : "Discard")) {
+          runMutation { try await store.discardFollowup(target: target, candidateId: candidateId) }
         },
         secondaryButton: .cancel(Text(strings.cancelButton))
       )

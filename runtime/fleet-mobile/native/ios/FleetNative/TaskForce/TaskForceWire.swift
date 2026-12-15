@@ -21,6 +21,36 @@ struct TaskForceAction: Equatable, Sendable, Decodable {
   let title: String
 }
 
+struct TaskForcePostImage: Encodable, Equatable, Sendable {
+  let name: String
+  let mime: String
+  let dataBase64: String
+}
+
+struct TaskForceLedgerImage: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let mime: String
+  let name: String
+  let size: Int
+
+  private enum CodingKeys: String, CodingKey { case id, mime, name, size }
+
+  init(id: String, mime: String, name: String, size: Int) {
+    self.id = id
+    self.mime = mime
+    self.name = name
+    self.size = size
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+    mime = try container.decodeIfPresent(String.self, forKey: .mime) ?? "image/png"
+    name = try container.decode(String.self, forKey: .name)
+    size = try container.decodeIfPresent(Int.self, forKey: .size) ?? 0
+  }
+}
+
 struct TaskForceEntry: Identifiable, Equatable, Sendable {
   let seq: Int
   let at: Int
@@ -30,8 +60,38 @@ struct TaskForceEntry: Identifiable, Equatable, Sendable {
   let text: String
   let mentions: [String]
   let actions: [TaskForceAction]
-  let imageNames: [String]
+  let images: [TaskForceLedgerImage]
+  var imageNames: [String] { images.map(\.name) }
   var id: Int { seq }
+
+  init(
+    seq: Int,
+    at: Int,
+    kind: String,
+    commodoreId: String?,
+    code: String?,
+    text: String,
+    mentions: [String],
+    actions: [TaskForceAction],
+    imageNames: [String] = [],
+    images: [TaskForceLedgerImage]? = nil
+  ) {
+    self.seq = seq
+    self.at = at
+    self.kind = kind
+    self.commodoreId = commodoreId
+    self.code = code
+    self.text = text
+    self.mentions = mentions
+    self.actions = actions
+    if let images {
+      self.images = images
+    } else {
+      self.images = imageNames.enumerated().map { idx, name in
+        TaskForceLedgerImage(id: "legacy-\(idx)", mime: "image/png", name: name, size: 0)
+      }
+    }
+  }
 }
 
 struct TaskForcePage: Equatable, Sendable {
@@ -59,6 +119,30 @@ protocol TaskForceAPI: Sendable {
   func list() async throws -> [TaskForceSummary]
   func read(id: String, before: Int?) async throws -> TaskForcePage
   func post(id: String, text: String, mentions: [String], clientSendId: UUID) async throws -> TaskForceReceipt
+  func post(
+    id: String,
+    text: String,
+    mentions: [String],
+    images: [TaskForcePostImage],
+    clientSendId: UUID
+  ) async throws -> TaskForceReceipt
+  func loadImage(taskforceId: String, seq: Int, imageId: String) async throws -> Data
+}
+
+extension TaskForceAPI {
+  func post(
+    id: String,
+    text: String,
+    mentions: [String],
+    images: [TaskForcePostImage],
+    clientSendId: UUID
+  ) async throws -> TaskForceReceipt {
+    try await post(id: id, text: text, mentions: mentions, clientSendId: clientSendId)
+  }
+
+  func loadImage(taskforceId: String, seq: Int, imageId: String) async throws -> Data {
+    throw TaskForceFailure.unavailable
+  }
 }
 
 private func validID(_ id: String) -> Bool {
@@ -100,7 +184,6 @@ extension TaskForceSummary: Decodable {
 
 extension TaskForceEntry: Decodable {
   private struct Speaker: Decodable { let kind: String; let commodoreId: String?; let code: String? }
-  private struct Image: Decodable { let name: String }
   private enum Key: CodingKey { case seq, at, speaker, text, mentions, actions, images }
 
   init(from decoder: Decoder) throws {
@@ -111,7 +194,7 @@ extension TaskForceEntry: Decodable {
     text = try row.decode(String.self, forKey: .text)
     mentions = try row.decodeIfPresent([String].self, forKey: .mentions) ?? []
     actions = try row.decodeIfPresent([TaskForceAction].self, forKey: .actions) ?? []
-    imageNames = try row.decodeIfPresent([Image].self, forKey: .images)?.map(\.name) ?? []
+    images = try row.decodeIfPresent([TaskForceLedgerImage].self, forKey: .images) ?? []
     kind = speaker.kind
     commodoreId = speaker.commodoreId
     code = speaker.code
@@ -156,6 +239,15 @@ struct TaskForceWire: TaskForceAPI {
   enum Route: Sendable { case list, read, post }
   // Bound to a single pinned login. The send UUID correlates echoes, not retries.
   let request: @Sendable (Route, Data, UUID?) async throws -> (status: Int, body: Data)
+  let imageFetcher: (@Sendable (String, Int, String) async throws -> Data)?
+
+  init(
+    request: @escaping @Sendable (Route, Data, UUID?) async throws -> (status: Int, body: Data),
+    imageFetcher: (@Sendable (String, Int, String) async throws -> Data)? = nil
+  ) {
+    self.request = request
+    self.imageFetcher = imageFetcher
+  }
 
   private func fetch<T: Decodable>(_ route: Route, _ input: some Encodable, send: UUID? = nil) async throws -> T {
     try Task.checkCancellation()
@@ -201,16 +293,43 @@ struct TaskForceWire: TaskForceAPI {
   }
 
   func post(id: String, text: String, mentions: [String], clientSendId: UUID) async throws -> TaskForceReceipt {
-    struct Message: Encodable { let taskforceId: String; let text: String; let mentions: [String]? }
+    try await post(id: id, text: text, mentions: mentions, images: [], clientSendId: clientSendId)
+  }
+
+  func post(
+    id: String,
+    text: String,
+    mentions: [String],
+    images: [TaskForcePostImage],
+    clientSendId: UUID
+  ) async throws -> TaskForceReceipt {
+    struct Message: Encodable {
+      let taskforceId: String
+      let text: String
+      let mentions: [String]?
+      let images: [TaskForcePostImage]?
+    }
     struct Reply: Decodable { let taskforce: TaskForceSummary; let entry: TaskForceEntry }
     let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard validID(id), !body.isEmpty, body.utf16.count <= 16_000, validIDs(mentions)
+    guard validID(id), !body.isEmpty, body.utf16.count <= 16_000, validIDs(mentions), images.count <= 15
     else { throw TaskForceFailure.invalid }
-    let message = Message(taskforceId: id, text: body, mentions: mentions.isEmpty ? nil : mentions)
+    let message = Message(
+      taskforceId: id,
+      text: body,
+      mentions: mentions.isEmpty ? nil : mentions,
+      images: images.isEmpty ? nil : images
+    )
     let reply: Reply = try await fetch(.post, message, send: clientSendId)
     guard reply.taskforce.id == id, reply.entry.kind == "person", reply.entry.text == body,
           reply.entry.seq == reply.taskforce.lastSeq, reply.entry.mentions == mentions,
           Set(mentions).isSubset(of: reply.taskforce.members) else { throw TaskForceFailure.invalid }
     return TaskForceReceipt(room: reply.taskforce, entry: reply.entry)
+  }
+
+  func loadImage(taskforceId: String, seq: Int, imageId: String) async throws -> Data {
+    guard validID(taskforceId), seq >= 0, !imageId.isEmpty, let imageFetcher else {
+      throw TaskForceFailure.unavailable
+    }
+    return try await imageFetcher(taskforceId, seq, imageId)
   }
 }

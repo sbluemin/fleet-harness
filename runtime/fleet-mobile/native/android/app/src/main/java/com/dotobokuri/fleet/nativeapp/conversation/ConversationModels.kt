@@ -595,25 +595,41 @@ internal object ConversationTimelineProjector {
 
     val delivered = HashSet<Long>()
     val undelivered = HashSet<Long>()
+    val requeued = HashSet<Long>()
     val skipped = HashSet<Long>()
     var lastWakeSeq = -1L
 
     for (e in entries) {
       when (e) {
-        is TranscriptEntry.Wake -> if (e.seq > lastWakeSeq) lastWakeSeq = e.seq
+        is TranscriptEntry.Wake -> {
+          if (e.seq > lastWakeSeq) lastWakeSeq = e.seq
+          requeued.clear()
+        }
         is TranscriptEntry.DeliveryMarker -> when (e.kind) {
-          "delivered" -> delivered.addAll(e.seqs)
-          "undelivered" -> undelivered.addAll(e.seqs)
-          "skipped" -> skipped.addAll(e.seqs)
+          "delivered" -> for (s in e.seqs) {
+            delivered.add(s)
+            undelivered.remove(s)
+            requeued.remove(s)
+          }
+          "undelivered" -> for (s in e.seqs) {
+            undelivered.add(s)
+            delivered.remove(s)
+            requeued.remove(s)
+          }
+          "requeued" -> for (s in e.seqs) {
+            requeued.add(s)
+            undelivered.remove(s)
+            delivered.remove(s)
+          }
+          "skipped" -> for (s in e.seqs) {
+            skipped.add(s)
+            undelivered.remove(s)
+            requeued.remove(s)
+          }
         }
         else -> Unit
       }
     }
-    val requeued = entries.asSequence()
-      .filterIsInstance<TranscriptEntry.DeliveryMarker>()
-      .filter { it.kind == "requeued" && it.seq > lastWakeSeq }
-      .flatMap { it.seqs.asSequence() }
-      .toHashSet()
 
     val raw = ArrayList<ConversationTimelineItem>(entries.size)
     var lastHuman: Boolean? = null

@@ -153,11 +153,7 @@ struct RoutinesStrings: Sendable, Equatable {
   let isKorean: Bool
 
   static var current: RoutinesStrings {
-    let locale = Locale.preferredLanguages.first
-      ?? Bundle.main.preferredLocalizations.first
-      ?? Bundle.main.developmentLocalization
-      ?? "ko"
-    return RoutinesStrings(isKorean: locale.lowercased().hasPrefix("ko"))
+    RoutinesStrings(isKorean: FleetAppLanguage.isKorean)
   }
 
   var locale: Locale {

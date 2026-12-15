@@ -83,6 +83,7 @@ enum class ConsoleRoute(internal val path: String) {
   CRITERION_APPROVE_ALL("/api/v1/objectives/criterion/approve-all"),
   CRITERION_REJECT("/api/v1/objectives/criterion/reject"),
   PERSON_HOLD_RETURN("/api/v1/objectives/person-hold/return"),
+  FOLLOWUP_ADOPT("/api/v1/objectives/followup/adopt"),
   FOLLOWUP_DISCARD("/api/v1/objectives/followup/discard"),
   FOLLOWUP_RETRY("/api/v1/objectives/followup/retry"),
   QUOTA_ANTIGRAVITY_REFRESH("/api/v1/quota/antigravity/refresh"),

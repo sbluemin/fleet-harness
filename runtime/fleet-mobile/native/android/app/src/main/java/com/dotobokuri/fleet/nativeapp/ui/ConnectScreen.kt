@@ -103,7 +103,8 @@ private val MonogramTones = listOf(
 @Composable
 fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
   if (!state.managerVisible) return
-  val strings = ConnectionsStrings.forLocale()
+  val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
+  val strings = remember(appLocale) { ConnectionsStrings.forLocale(appLocale) }
   var selected by remember(state.sessionKey) { mutableStateOf<String?>(null) }
   var adding by remember(state.sessionKey) { mutableStateOf(false) }
   var scanning by remember(state.sessionKey) { mutableStateOf(false) }
@@ -174,7 +175,8 @@ fun ConnectScreen(
   onConnect: () -> Unit,
 ) {
   val vm: FleetViewModel = viewModel()
-  val strings = remember { ConnectionsStrings.forLocale() }
+  val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
+  val strings = remember(appLocale) { ConnectionsStrings.forLocale(appLocale) }
   val isDark = isSystemInDarkTheme()
 
   var showScanner by remember { mutableStateOf(false) }

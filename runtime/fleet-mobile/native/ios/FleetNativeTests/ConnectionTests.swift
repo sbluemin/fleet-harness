@@ -648,9 +648,13 @@ final class ConnectionTests: XCTestCase {
     let validation = try XCTUnwrap(vm.rosterValidation)
     session.reportRosterEvent(.cleared, commodoreId: "a")
     XCTAssertEqual(vm.rosterValidation, validation)
+    XCTAssertEqual(vm.commodores.first, original[0].clearingLast())
     XCTAssertNil(vm.commodores.first?.last)
     XCTAssertEqual(vm.commodores.last, original.last)
-    XCTAssertEqual(MobileHomeFormatting.previewText(for: vm.commodores[0]), "아직 대화가 없습니다")
+    let clearedPreview = MobileHomeFormatting.previewText(for: vm.commodores[0])
+    let deletedText = try XCTUnwrap(original[0].last?.text)
+    XCTAssertFalse(clearedPreview.isEmpty)
+    XCTAssertFalse(clearedPreview.contains(deletedText))
     home.searchQuery = "삭제할"
     XCTAssertTrue(home.filteredCommodores(from: vm.commodores).isEmpty)
     XCTAssertEqual(recentActivityCommodores(vm.commodores).map(\.id), ["b"])
@@ -883,6 +887,18 @@ private final class FakeTransportClient: ConsoleTransportClient, @unchecked Send
   var postGate: AsyncGate?
   func post(endpoint: ConsoleEndpoint, route: ConsoleRoute, body: Data, clientSendId: UUID?,
             request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    if route == .objectivesState {
+      return ConsoleJSONResponse(status: 200, body: Data("{\"objectives\":[]}".utf8))
+    }
+    if route == .commodoreState,
+       let payload = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+       let commodoreId = payload["commodoreId"] as? String, !commodoreId.isEmpty,
+       let responseBody = try? JSONSerialization.data(withJSONObject: [
+         "commodoreId": commodoreId,
+         "state": ["asks": []],
+       ]) {
+      return ConsoleJSONResponse(status: 200, body: responseBody)
+    }
     if let postGate { await postGate.wait() }
     throw ConsoleClientError.sessionEnded
   }

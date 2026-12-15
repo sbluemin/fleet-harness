@@ -7,6 +7,19 @@ struct TaskForceChannel {
   let isReady: @MainActor () -> Bool
   let observe: @MainActor (@escaping @MainActor (TaskForceEvent?) -> Void) -> () -> Void
   let request: @MainActor (TaskForceWire.Route, Data, UUID?) async throws -> (Int, Data)
+  let fetchImage: (@MainActor (String, Int, String) async throws -> Data)?
+
+  init(
+    isReady: @escaping @MainActor () -> Bool,
+    observe: @escaping @MainActor (@escaping @MainActor (TaskForceEvent?) -> Void) -> () -> Void,
+    request: @escaping @MainActor (TaskForceWire.Route, Data, UUID?) async throws -> (Int, Data),
+    fetchImage: (@MainActor (String, Int, String) async throws -> Data)? = nil
+  ) {
+    self.isReady = isReady
+    self.observe = observe
+    self.request = request
+    self.fetchImage = fetchImage
+  }
 }
 
 @MainActor
@@ -28,10 +41,25 @@ final class TaskForceConnection: ObservableObject {
   // Validate again on Main immediately before dispatch. A pending callback from an
   // earlier visit to this same room must not be able to use its replacement's session.
   private func api(for visit: TaskForceVisit?) -> TaskForceWire {
-    TaskForceWire { [weak self] route, body, sendID in
-      guard let self else { throw CancellationError() }
-      return try await self.dispatch(route, body, sendID, visit: visit)
+    TaskForceWire(
+      request: { [weak self] route, body, sendID in
+        guard let self else { throw CancellationError() }
+        return try await self.dispatch(route, body, sendID, visit: visit)
+      },
+      imageFetcher: { [weak self] taskforceId, seq, imageId in
+        guard let self else { throw CancellationError() }
+        return try await self.dispatchImage(taskforceId: taskforceId, seq: seq, imageId: imageId, visit: visit)
+      }
+    )
+  }
+
+  private func dispatchImage(taskforceId: String, seq: Int, imageId: String, visit: TaskForceVisit?) async throws -> Data {
+    guard permitted, !Task.isCancelled else { throw CancellationError() }
+    if let visit {
+      guard directory.isCurrent(visit) else { throw CancellationError() }
     }
+    guard let fetchImage = channel.fetchImage else { throw TaskForceFailure.unavailable }
+    return try await fetchImage(taskforceId, seq, imageId)
   }
 
   private func dispatch(_ route: TaskForceWire.Route, _ body: Data, _ sendID: UUID?,
@@ -139,6 +167,12 @@ extension TaskForceConnection {
         }
         let result = try await session.post(route, body: body, clientSendId: sendID)
         return (result.status, result.body)
+      },
+      fetchImage: { taskforceId, seq, imageId in
+        let preview = try await session.fetchAttachmentPreview(
+          .taskForce(taskforceId: taskforceId, seq: seq, imageId: imageId)
+        )
+        return preview.data
       }))
   }
 }

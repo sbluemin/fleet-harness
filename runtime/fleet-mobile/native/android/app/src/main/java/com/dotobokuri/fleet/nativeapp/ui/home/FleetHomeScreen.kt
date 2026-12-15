@@ -234,6 +234,8 @@ internal fun FleetHomeScreen(
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   taskForceState: TaskForceDirectoryState? = null,
   taskForceRoom: TaskForceRoomStore? = null,
+  taskForcePickCoordinator: com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator? = null,
+  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int, draftText: String, draftImages: List<Pair<ByteArray, String?>>, recipientIds: List<String>) -> Boolean)? = null,
   onOpenTaskForceById: ((taskForceId: String, generation: UUID) -> Boolean)? = null,
   onCloseTaskForce: ((TaskForceVisit) -> Boolean)? = null,
   onRetryTaskForce: (() -> Unit)? = null,
@@ -430,7 +432,8 @@ internal fun FleetHomeScreen(
       val id = scopeState.selectedCommodoreId ?: return@remember null
       model.commodores.firstOrNull { it.id == id }
     }
-    val tfStrings = remember { TaskForceStrings.forLocale() }
+    val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
+    val tfStrings = remember(appLocale) { TaskForceStrings.forLocale(appLocale) }
     val readyTaskForces = remember(taskForceState) {
       if (taskForceState?.phase == TaskForceDirectoryState.Phase.READY) taskForceState.rows else emptyList()
     }
@@ -839,11 +842,14 @@ internal fun FleetHomeScreen(
                   roomHandlesBack = !baseHiddenFromA11y && !isCoveredByOverlay,
                   commodoreAvatar = commodoreAvatar,
                   profileSession = session.takeIf { profileEnabled && it.isValid && it.accessGrade == ConsoleEntry.ACCESS_FULL },
+                  attachmentSession = session.takeIf { it.isValid && it.accessGrade == ConsoleEntry.ACCESS_FULL },
                   profileKorean = moreStrings.isKorean,
                   conversationContent = conversationContent,
                   taskForces = readyTaskForces,
                   activeTaskForceVisit = activeTaskForceVisit,
                   taskForceRoom = taskForceRoom,
+                  taskForcePickCoordinator = taskForcePickCoordinator,
+                  onLaunchTaskForcePicker = onLaunchTaskForcePicker,
                   taskForceUnavailable = taskForceState?.unavailable == true,
                   taskForceFailed = taskForceState?.phase == TaskForceDirectoryState.Phase.FAILED,
                   avatarLooks = avatarLooks,
@@ -950,6 +956,12 @@ internal fun FleetHomeScreen(
                   strings = tfStrings,
                   reducedMotionOverride = reducedMotion,
                   enableTransition = true,
+                  attachmentTransport = session.takeIf { it.isValid && it.accessGrade == ConsoleEntry.ACCESS_FULL },
+                  previewSessionKey = session.sessionKey,
+                  sessionConsoleId = session.activeConsoleId,
+                  sessionAccountKey = session.accountKey,
+                  pickCoordinator = taskForcePickCoordinator,
+                  onLaunchHoistedPicker = onLaunchTaskForcePicker,
                 )
               }
             }
@@ -1142,6 +1154,7 @@ private fun MoreHomeHeader(
   openRosterSearch: () -> Unit,
   refresh: () -> Unit,
 ) {
+  val palette = rememberHomePalette()
   Row(verticalAlignment = Alignment.CenterVertically) {
     HomeConsolePill(
       consoleLabel = model.consoleLabel,
@@ -1150,10 +1163,18 @@ private fun MoreHomeHeader(
       modifier = Modifier.weight(1f),
     )
     IconButton(onClick = openRosterSearch) {
-      Icon(Icons.Rounded.Search, if (strings.isKorean) "사령관 검색" else "Search Commodores")
+      Icon(
+        Icons.Rounded.Search,
+        if (strings.isKorean) "사령관 검색" else "Search Commodores",
+        tint = palette.primaryText,
+      )
     }
     IconButton(enabled = !model.isRefreshing, onClick = refresh) {
-      Icon(Icons.Rounded.Refresh, if (strings.isKorean) "목록 새로고침" else "Refresh list")
+      Icon(
+        Icons.Rounded.Refresh,
+        if (strings.isKorean) "목록 새로고침" else "Refresh list",
+        tint = palette.primaryText,
+      )
     }
   }
 }
@@ -1295,6 +1316,7 @@ private fun HomeConversationPane(
   onOpenDrawer: (() -> Unit)?,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   profileSession: ConsoleSessionHandle?,
+  attachmentSession: ConsoleSessionHandle? = null,
   profileKorean: Boolean,
   conversationContent: @Composable (String, String, () -> Unit, MutableState<OwnerConversationRequest?>) -> Unit,
   modifier: Modifier = Modifier,
@@ -1341,6 +1363,7 @@ private fun SinglePaneHomeLayout(
   activeObjectivesState: HomeActiveObjectivesState,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   profileSession: ConsoleSessionHandle?,
+  attachmentSession: ConsoleSessionHandle? = null,
   profileKorean: Boolean,
   conversationContent: @Composable (String, String, () -> Unit, MutableState<OwnerConversationRequest?>) -> Unit,
   taskForces: List<TaskForceSummary>,
@@ -1461,7 +1484,7 @@ private fun SinglePaneHomeLayout(
                   homeCommodoreListItems(
                     model = model,
                     selectedCommodoreId = selectedCommodore?.id,
-                    sectionTitle = "사령관",
+                    sectionTitle = if (tfStrings.isKorean) "사령관" else "Commodores",
                     compact = false,
                     commodoreAvatar = commodoreAvatar,
                     onSelectCommodore = onSelectCommodore,
@@ -1568,11 +1591,14 @@ private fun SplitHomeLayout(
   roomHandlesBack: Boolean,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   profileSession: ConsoleSessionHandle?,
+  attachmentSession: ConsoleSessionHandle? = null,
   profileKorean: Boolean,
   conversationContent: @Composable (String, String, () -> Unit, MutableState<OwnerConversationRequest?>) -> Unit,
   taskForces: List<TaskForceSummary>,
   activeTaskForceVisit: TaskForceVisit?,
   taskForceRoom: TaskForceRoomStore?,
+  taskForcePickCoordinator: com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator? = null,
+  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int, draftText: String, draftImages: List<Pair<ByteArray, String?>>, recipientIds: List<String>) -> Boolean)? = null,
   taskForceUnavailable: Boolean,
   taskForceFailed: Boolean,
   avatarLooks: Map<String, AvatarLook>,
@@ -1628,7 +1654,7 @@ private fun SplitHomeLayout(
           Spacer(modifier = Modifier.width(8.dp))
           HomeCircularIconButton(
             onClick = onOpenCreate,
-            contentDescriptionText = "새로 만들기",
+            contentDescriptionText = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "새로 만들기" else "Create new",
           ) {
             Icon(
               imageVector = Icons.Rounded.Add,
@@ -1641,7 +1667,7 @@ private fun SplitHomeLayout(
         Spacer(modifier = Modifier.width(8.dp))
         HomeCircularIconButton(
           onClick = onOpenSearch,
-          contentDescriptionText = "사령관 검색",
+          contentDescriptionText = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "사령관 검색" else "Search Commodores",
         ) {
           Icon(
             imageVector = Icons.Rounded.Search,
@@ -1667,7 +1693,7 @@ private fun SplitHomeLayout(
           homeCommodoreListItems(
             model = model,
             selectedCommodoreId = selectedCommodore?.id,
-            sectionTitle = "전체 사령관",
+            sectionTitle = if (tfStrings.isKorean) "전체 사령관" else "All Commodores",
             compact = true,
             commodoreAvatar = commodoreAvatar,
             onSelectCommodore = onSelectCommodore,
@@ -1728,6 +1754,12 @@ private fun SplitHomeLayout(
                 strings = tfStrings,
                 reducedMotionOverride = reducedMotion,
                 enableTransition = true,
+                attachmentTransport = attachmentSession?.takeIf { it.isValid && it.accessGrade == ConsoleEntry.ACCESS_FULL },
+                previewSessionKey = attachmentSession?.sessionKey.orEmpty(),
+                sessionConsoleId = attachmentSession?.activeConsoleId.orEmpty(),
+                sessionAccountKey = attachmentSession?.accountKey.orEmpty(),
+                pickCoordinator = taskForcePickCoordinator,
+                onLaunchHoistedPicker = onLaunchTaskForcePicker,
               )
             }
           }

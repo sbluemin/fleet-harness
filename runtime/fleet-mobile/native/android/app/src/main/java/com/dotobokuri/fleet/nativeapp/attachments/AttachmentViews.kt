@@ -78,6 +78,7 @@ fun AttachmentPickerButton(
   enabled: Boolean = true,
   strings: AttachmentStrings = AttachmentStrings(),
   modifier: Modifier = Modifier,
+  onLaunchPicker: ((remainingSlots: Int) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val items by state.items.collectAsState()
@@ -103,11 +104,15 @@ fun AttachmentPickerButton(
 
   IconButton(
     onClick = {
-      val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-      if (remainingSlots == 1) {
-        singlePicker.launch(request)
+      if (onLaunchPicker != null) {
+        onLaunchPicker(remainingSlots)
       } else {
-        multiPicker.launch(request)
+        val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        if (remainingSlots == 1) {
+          singlePicker.launch(request)
+        } else {
+          multiPicker.launch(request)
+        }
       }
     },
     enabled = active,

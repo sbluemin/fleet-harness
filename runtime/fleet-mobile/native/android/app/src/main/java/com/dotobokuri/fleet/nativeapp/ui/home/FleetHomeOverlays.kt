@@ -140,7 +140,9 @@ internal fun HomeGlassDrawerOverlay(
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
-  val tfStrings = remember { TaskForceStrings.forLocale() }
+  val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
+  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
+  val tfStrings = remember(appLocale) { TaskForceStrings.forLocale(appLocale) }
   val memberNameById = remember(commodores) { commodores.associate { it.id to it.name } }
   val memberName: (String) -> String = { id -> memberNameById[id] ?: tfStrings.commodoreFallback }
   val density = LocalDensity.current
@@ -159,7 +161,7 @@ internal fun HomeGlassDrawerOverlay(
         .clickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClickLabel = "탐색 서랍 닫기",
+          onClickLabel = if (isKorean) "탐색 서랍 닫기" else "Close navigation drawer",
           onClick = onClose,
         ),
     )
@@ -203,7 +205,7 @@ internal fun HomeGlassDrawerOverlay(
           ) {
             DrawerPrimaryRow(
               icon = Icons.Outlined.Home,
-              label = HomeTab.HOME.labelKo,
+              label = HomeTab.HOME.label(isKorean),
               isSelected = activeTab == HomeTab.HOME,
               onClick = onSelectHome,
               modifier = Modifier.weight(1f),
@@ -211,7 +213,7 @@ internal fun HomeGlassDrawerOverlay(
             IconButton(
               onClick = onClose,
               modifier = Modifier.semantics {
-                contentDescription = "탐색 서랍 닫기"
+                contentDescription = if (isKorean) "탐색 서랍 닫기" else "Close navigation drawer"
               },
             ) {
               Icon(
@@ -225,14 +227,14 @@ internal fun HomeGlassDrawerOverlay(
 
           DrawerPrimaryRow(
             icon = Icons.Outlined.ChatBubbleOutline,
-            label = HomeTab.CONVERSATION.labelKo,
+            label = HomeTab.CONVERSATION.label(isKorean),
             isSelected = activeTab == HomeTab.CONVERSATION,
             onClick = onSelectConversation,
           )
 
           DrawerPrimaryRow(
             icon = Icons.Outlined.GridView,
-            label = HomeTab.MORE.labelKo,
+            label = HomeTab.MORE.label(isKorean),
             isSelected = activeTab == HomeTab.MORE,
             onClick = onSelectMore,
           )
@@ -262,7 +264,7 @@ internal fun HomeGlassDrawerOverlay(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                  text = if (Locale.getDefault().language.equals("ko", ignoreCase = true)) "새로 만들기" else "New",
+                  text = if (isKorean) "새로 만들기" else "New",
                   style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                   color = palette.primaryText,
                   maxLines = 1,
@@ -307,7 +309,7 @@ internal fun HomeGlassDrawerOverlay(
           if (commodores.isNotEmpty()) {
             item(key = "__drawer_commodores_heading__") {
               Text(
-                text = "사령관",
+                text = if (isKorean) "사령관" else "Commodores",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                 color = palette.mutedText,
                 modifier = Modifier
@@ -394,7 +396,7 @@ internal fun HomeGlassDrawerOverlay(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                  text = "검색",
+                  text = if (isKorean) "검색" else "Search",
                   style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                   color = palette.primaryText,
                   maxLines = 1,
@@ -410,7 +412,7 @@ internal fun HomeGlassDrawerOverlay(
 
           HomeCircularIconButton(
             onClick = onOpenConsoleManager,
-            contentDescriptionText = "콘솔 관리",
+            contentDescriptionText = if (isKorean) "콘솔 관리" else "Manage consoles",
           ) {
             Icon(
               imageVector = Icons.Outlined.Dns,
@@ -546,6 +548,7 @@ internal fun HomeSearchOverlay(
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
+  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
   val focusRequester = remember { FocusRequester() }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -587,7 +590,7 @@ internal fun HomeSearchOverlay(
             keyboardController?.hide()
             onClose()
           },
-          contentDescriptionText = "검색 닫기",
+          contentDescriptionText = if (isKorean) "검색 닫기" else "Close search",
         )
 
         Surface(
@@ -619,7 +622,7 @@ internal fun HomeSearchOverlay(
             ) {
               if (query.isEmpty()) {
                 Text(
-                  text = "사령관 이름 또는 최근 대화 검색",
+                  text = if (isKorean) "사령관 이름 또는 최근 대화 검색" else "Search Commodores or recent chats",
                   style = MaterialTheme.typography.bodyMedium,
                   color = palette.mutedText,
                   maxLines = 1,
@@ -646,7 +649,7 @@ internal fun HomeSearchOverlay(
                 onClick = { onQueryChange("") },
                 modifier = Modifier
                   .size(36.dp)
-                  .semantics { contentDescription = "검색어 지우기" },
+                  .semantics { contentDescription = if (isKorean) "검색어 지우기" else "Clear search" },
               ) {
                 Icon(
                   imageVector = Icons.Rounded.Close,
@@ -675,7 +678,11 @@ internal fun HomeSearchOverlay(
           contentAlignment = Alignment.Center,
         ) {
           Text(
-            text = if (query.isBlank()) "표시할 사령관이 없습니다." else "일치하는 사령관이 없습니다.",
+            text = if (query.isBlank()) {
+              if (isKorean) "표시할 사령관이 없습니다." else "No Commodores to show."
+            } else {
+              if (isKorean) "일치하는 사령관이 없습니다." else "No matching Commodores."
+            },
             style = MaterialTheme.typography.bodyLarge,
             color = palette.mutedText,
           )
@@ -687,7 +694,11 @@ internal fun HomeSearchOverlay(
         ) {
           item(key = "__search_count__") {
             HomeSectionHeader(
-              title = if (query.isBlank()) "전체 사령관 · ${filtered.size}명" else "검색 결과 · ${filtered.size}명",
+              title = if (query.isBlank()) {
+                if (isKorean) "전체 사령관 · ${filtered.size}명" else "All Commodores · ${filtered.size}"
+              } else {
+                if (isKorean) "검색 결과 · ${filtered.size}명" else "Search results · ${filtered.size}"
+              },
             )
           }
           items(
@@ -742,7 +753,9 @@ internal fun HomeSplitOverviewPane(
 ) {
   val palette = rememberHomePalette()
   val attention = LocalAttentionUiBridge.current
-  val tfStrings = remember { TaskForceStrings.forLocale() }
+  val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
+  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
+  val tfStrings = remember(appLocale) { TaskForceStrings.forLocale(appLocale) }
   val memberNameById = remember(commodores) { commodores.associate { it.id to it.name } }
   val memberName: (String) -> String = { id -> memberNameById[id] ?: tfStrings.commodoreFallback }
   val workingItems = remember(commodores) {
@@ -971,8 +984,7 @@ private fun SplitActiveObjectivesSection(
       }
       Spacer(modifier = Modifier.weight(1f))
       if (onOpenObjectives != null && state != HomeActiveObjectivesState.Unavailable) {
-        val isKorean = (LocalConfiguration.current.locales[0] ?: Locale.getDefault())
-          .language.equals("ko", ignoreCase = true)
+        val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
         val allLabel = if (isKorean) "전체 목표" else "All objectives"
         TextButton(
           onClick = onOpenObjectives,
@@ -1321,7 +1333,7 @@ internal fun HomeCreateSheet(
   val palette = rememberHomePalette()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val coroutineScope = rememberCoroutineScope()
-  val isKorean = remember { Locale.getDefault().language.equals("ko", ignoreCase = true) }
+  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
 
   var selectedKind by remember { mutableStateOf(HomeCreateKind.COMMODORE) }
   var commodoreAlias by remember { mutableStateOf("") }

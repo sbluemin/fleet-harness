@@ -6,7 +6,7 @@ struct MemoryStrings: Sendable {
   let isKorean: Bool
 
   static var current: MemoryStrings {
-    MemoryStrings(locale: Locale.preferredLanguages.first ?? Locale.current.identifier)
+    MemoryStrings(locale: FleetAppLanguage.resolvedLocaleIdentifier)
   }
 
   init(locale: String) {

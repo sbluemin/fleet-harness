@@ -4,9 +4,7 @@ struct AttentionStrings: Sendable, Equatable {
   let isKorean: Bool
 
   static var current: AttentionStrings {
-    AttentionStrings(
-      locale: Bundle.main.preferredLocalizations.first ?? Bundle.main.developmentLocalization ?? "ko"
-    )
+    AttentionStrings(locale: FleetAppLanguage.resolvedLocaleIdentifier)
   }
 
   init(locale: String) {

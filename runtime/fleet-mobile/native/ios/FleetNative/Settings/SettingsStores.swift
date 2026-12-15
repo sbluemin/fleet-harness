@@ -138,7 +138,9 @@ final class DisplaySettingsStore: ObservableObject {
   }
 
   func resolvedLanguage(deviceLocaleIdentifier: String) -> ResolvedSettingsLanguage {
-    let preference = (loadStatus == .ready && languageProvided) ? (state?.language ?? .auto) : .auto
+    let preference = (loadStatus == .ready && languageProvided)
+      ? (state?.language ?? .auto)
+      : FleetAppLanguage.persistedConfirmedPreference
     return ResolvedSettingsLanguage.resolve(
       preference: preference,
       deviceLocaleIdentifier: deviceLocaleIdentifier
@@ -225,6 +227,9 @@ final class DisplaySettingsStore: ObservableObject {
         self.state = decoded.value
         self.languageProvided = decoded.languageProvided
         self.lightMotionProvided = decoded.lightMotionProvided
+        if decoded.languageProvided {
+          FleetAppLanguage.recordConfirmedPreference(decoded.value.language)
+        }
         self.fieldErrors = [:]
         self.retryablePayloads = [:]
         self.loadError = nil
@@ -328,7 +333,9 @@ final class DisplaySettingsStore: ObservableObject {
         self.saveTasks.removeValue(forKey: field)
         if var merged = self.state {
           switch confirmed {
-          case .language(let confirmedLanguage): merged.language = confirmedLanguage
+          case .language(let confirmedLanguage):
+            merged.language = confirmedLanguage
+            FleetAppLanguage.recordConfirmedPreference(confirmedLanguage)
           case .lightMotion(let confirmedLightMotion): merged.lightMotion = confirmedLightMotion
           }
           self.state = merged
@@ -379,6 +386,7 @@ final class DisplaySettingsStore: ObservableObject {
     state = nil
     languageProvided = false
     lightMotionProvided = false
+    FleetAppLanguage.clearSessionPreference()
     savingFields = []
     fieldErrors = [:]
     retryablePayloads = [:]

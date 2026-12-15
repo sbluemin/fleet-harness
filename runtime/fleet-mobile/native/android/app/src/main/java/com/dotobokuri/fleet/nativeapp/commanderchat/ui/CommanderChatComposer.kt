@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +97,8 @@ internal fun CommanderChatComposerArea(
   accentButton: Color,
   accentIcon: Color,
   strings: CommanderChatStrings,
+  attachmentComposer: com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState? = null,
+  attachmentStrings: com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings = com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings(),
   modifier: Modifier = Modifier,
 ) {
   val isSessionless = !objective.hasSession && !objective.commanderStarted
@@ -103,7 +106,12 @@ internal fun CommanderChatComposerArea(
   val composerAllowed = uiState.canCompose && !objective.archived && !isSessionless
   val canWrite = composerAllowed && uiState.sessionsVerified && uiState.loadError == null &&
     !objective.hasLivePersonHold && !objective.isDone && objective.stoppedAt == null && !uiState.isStopping
-  val canSend = canWrite && uiState.canSendNow
+  val draftAttachments = attachmentComposer?.items?.collectAsState()?.value ?: emptyList()
+  val isBroadcast = uiState.selectedRecipient is CommanderSendTarget.All
+  val singleTargetAttachmentsAllowed = attachmentComposer != null && canWrite && !isBroadcast
+  val broadcastBlockedByAttachments = isBroadcast && draftAttachments.isNotEmpty()
+  val canSend = canWrite && !broadcastBlockedByAttachments &&
+    (uiState.canSendNow || (singleTargetAttachmentsAllowed && draftAttachments.isNotEmpty() && !uiState.isSending))
 
   Column(
     modifier = modifier
@@ -277,7 +285,7 @@ internal fun CommanderChatComposerArea(
             text = strings.recipientAllNoAttachNote,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
@@ -336,6 +344,13 @@ internal fun CommanderChatComposerArea(
       else -> strings.composerPlaceholder(recipientLabel)
     }
 
+    if (attachmentComposer != null && (draftAttachments.isNotEmpty() || attachmentComposer.errorMessage.collectAsState().value != null)) {
+      com.dotobokuri.fleet.nativeapp.attachments.AttachmentDraftStrip(
+        state = attachmentComposer,
+        strings = attachmentStrings,
+      )
+    }
+
     Surface(
       modifier = Modifier.fillMaxWidth(),
       color = if (dark) Color(0xFF2C2C2C) else Color.White,
@@ -348,9 +363,16 @@ internal fun CommanderChatComposerArea(
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(start = 16.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+          .padding(start = if (singleTargetAttachmentsAllowed) 6.dp else 16.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        if (singleTargetAttachmentsAllowed && attachmentComposer != null) {
+          com.dotobokuri.fleet.nativeapp.attachments.AttachmentPickerButton(
+            state = attachmentComposer,
+            enabled = canWrite && !uiState.isSending,
+            strings = attachmentStrings,
+          )
+        }
         Box(
           modifier = Modifier
             .weight(1f)

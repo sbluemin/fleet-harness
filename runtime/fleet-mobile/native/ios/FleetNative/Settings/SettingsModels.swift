@@ -68,6 +68,65 @@ enum ResolvedSettingsLanguage: String, Equatable, Hashable, Sendable {
   }
 }
 
+/// Single source of truth for the active app UI language across strings, errors, and API requests.
+/// Only confirmed server preferences are persisted to `UserDefaults`; optimistic in-flight edits
+/// are never persisted, and `.auto` always resolves live against the current device locale.
+enum FleetAppLanguage {
+  private static let lock = NSLock()
+  private static let defaultsKey = "fleet.mobile.display.confirmedLanguagePreference"
+  private static var sessionConfirmedPreference: SettingsLanguagePreference?
+
+  static var persistedConfirmedPreference: SettingsLanguagePreference {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+          let pref = SettingsLanguagePreference(rawValue: raw) else {
+      return .auto
+    }
+    return pref
+  }
+
+  static func recordConfirmedPreference(_ preference: SettingsLanguagePreference) {
+    lock.lock()
+    defer { lock.unlock() }
+    sessionConfirmedPreference = preference
+    UserDefaults.standard.set(preference.rawValue, forKey: defaultsKey)
+  }
+
+  static func clearSessionPreference() {
+    lock.lock()
+    defer { lock.unlock() }
+    sessionConfirmedPreference = nil
+  }
+
+  static func resetForTesting() {
+    lock.lock()
+    defer { lock.unlock() }
+    sessionConfirmedPreference = nil
+    UserDefaults.standard.removeObject(forKey: defaultsKey)
+  }
+
+  static var effectivePreference: SettingsLanguagePreference {
+    lock.lock()
+    let session = sessionConfirmedPreference
+    lock.unlock()
+    return session ?? persistedConfirmedPreference
+  }
+
+  static var resolved: ResolvedSettingsLanguage {
+    let device = Locale.preferredLanguages.first ?? Locale.autoupdatingCurrent.identifier
+    return ResolvedSettingsLanguage.resolve(preference: effectivePreference, deviceLocaleIdentifier: device)
+  }
+
+  static var resolvedLocaleIdentifier: String {
+    resolved == .ko ? "ko" : "en"
+  }
+
+  static var isKorean: Bool {
+    resolved == .ko
+  }
+}
+
 enum DisplaySettingsField: String, CaseIterable, Equatable, Hashable, Sendable {
   case language
   case lightMotion

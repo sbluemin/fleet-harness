@@ -538,7 +538,10 @@ final class CommodoreConversationViewModel: ObservableObject {
   func loadOlder() {
     guard !isLoadingOlder, hasMore, let oldestSeq = entries.first?.seq else { return }
     isLoadingOlder = true
-    let preserveAnchor = pendingRestoreAnchor
+    let preserveAnchor: ConversationReadingAnchor? = pendingRestoreAnchor ?? {
+      guard let saved = store.readingAnchor(for: scopeKey), !saved.isAtBottom else { return nil }
+      return saved
+    }()
     let fallbackId = rows.first?.id
     let fetcher = transcriptFetcher
     let expectedCommodoreId = scopeKey.commodoreId
@@ -563,8 +566,12 @@ final class CommodoreConversationViewModel: ObservableObject {
         }
         guard oldestSeq == self.entries.first?.seq, page.clearedThrough == self.clearedThrough else { return }
         self.mergeEntries(page.entries, clearedThrough: page.clearedThrough, isOlderPage: true, pageHasMore: page.hasMore)
-        if let id = preserveAnchor?.anchorItemId ?? fallbackId {
-          self.emitScrollTarget(.item(id: id, offsetPt: preserveAnchor?.offsetPt ?? 0, animated: false))
+        if let anchorId = preserveAnchor?.anchorItemId,
+           self.rows.contains(where: { $0.id == anchorId }) {
+          self.emitScrollTarget(.item(id: anchorId, offsetPt: preserveAnchor?.offsetPt ?? 0, animated: false))
+        } else if let fallbackId,
+                  self.rows.contains(where: { $0.id == fallbackId }) {
+          self.emitScrollTarget(.item(id: fallbackId, offsetPt: 0, animated: false))
         }
       } catch {
         guard !Task.isCancelled, !self.denied(error) else { return }
@@ -1011,7 +1018,8 @@ final class CommodoreConversationViewModel: ObservableObject {
         if let clear = page.clearedThrough, clear > self.clearedThrough, self.hasAppliedInitialRestore {
           self.applyClear(through: clear)
         }
-        if !self.historyVerified { self.verifiedWindow = requestWindow }
+        let wasHistoryVerified = self.historyVerified
+        if !wasHistoryVerified { self.verifiedWindow = requestWindow }
         // A snapshot cannot overwrite a confirmation received while it was in flight.
         combined.removeAll { self.confirmedDuringRead.contains($0.seq) }
         self.consecutiveReconcileFailures = 0
@@ -1043,8 +1051,16 @@ final class CommodoreConversationViewModel: ObservableObject {
           self.entries.removeAll { $0.seq < oldestReached }
           self.hasMore = true
         }
-        let pageHasMore: Bool? = self.entries.isEmpty ? remainingHasMore : nil
-        self.mergeEntries(combined, clearedThrough: page.clearedThrough, isOlderPage: false, pageHasMore: pageHasMore)
+        let isInitialPage = !wasHistoryVerified || targetContiguousCeiling == nil
+        let clearsExisting = (page.clearedThrough ?? 0) > self.clearedThrough
+        let pageHasMore: Bool? = (isInitialPage || self.entries.isEmpty || clearsExisting) ? remainingHasMore : nil
+        self.mergeEntries(
+          combined,
+          clearedThrough: page.clearedThrough,
+          isOlderPage: false,
+          isInitialPage: isInitialPage,
+          pageHasMore: pageHasMore
+        )
         if let latest = page.entries.last?.seq {
           self.contiguousMaxSeq = max(self.contiguousMaxSeq ?? latest, latest)
         }
@@ -1162,6 +1178,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     _ incoming: [ConversationTranscriptEntry],
     clearedThrough incomingCleared: Int?,
     isOlderPage: Bool,
+    isInitialPage: Bool = false,
     pageHasMore: Bool?
   ) {
     if let incomingCleared, incomingCleared > clearedThrough {
@@ -1172,7 +1189,7 @@ final class CommodoreConversationViewModel: ObservableObject {
         contiguousMaxSeq = nil
       }
     }
-    if let pageHasMore, (isOlderPage || entries.isEmpty) {
+    if let pageHasMore, (isOlderPage || isInitialPage || entries.isEmpty) {
       hasMore = pageHasMore
     }
     if !incoming.isEmpty {

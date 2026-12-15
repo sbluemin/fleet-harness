@@ -73,12 +73,14 @@ final class TaskForceRoomViewModel: ObservableObject {
     let clientSendId: UUID
     let text: String
     let mentions: [String]
+    let images: [AttachmentDraftItem]
   }
 
   struct FailedSend: Equatable, Sendable, Identifiable {
     let id: UUID
     let text: String
     let mentions: [String]
+    let images: [AttachmentDraftItem]
     let uncertain: Bool
   }
 
@@ -103,9 +105,17 @@ final class TaskForceRoomViewModel: ObservableObject {
 
   @Published var draftText = ""
   @Published private(set) var selectedMentionIds: [String] = []
+  @Published private(set) var draftImages: [AttachmentDraftItem] = []
+  @Published var imageError: String? = nil
   @Published private(set) var pendingSend: PendingSend?
   @Published private(set) var failedSend: FailedSend?
   @Published private(set) var sendError: SendError?
+
+  private var imageCache: [String: Data] = [:]
+  private var imageCacheOrder: [String] = []
+  private var imageCacheBytes = 0
+  private static let maxCachedImages = 24
+  private static let maxCachedImageBytes = 24 * 1024 * 1024
 
   private let api: any TaskForceAPI
   private let isCurrent: @MainActor () -> Bool
@@ -167,11 +177,84 @@ final class TaskForceRoomViewModel: ObservableObject {
     hasMore = false
     draftText = ""
     selectedMentionIds = []
+    draftImages = []
+    imageError = nil
+    imageCache.removeAll()
+    imageCacheOrder.removeAll()
+    imageCacheBytes = 0
     pendingSend = nil
     failedSend = nil
     restoredDraftSource = nil
     activeLoadTask?.cancel(); activeLoadTask = nil
     activeOlderTask?.cancel(); activeOlderTask = nil
+  }
+
+  func addDraftImages(_ rawImages: [(data: Data, fileName: String?)]) {
+    guard canSendPermission, isVisible, isCurrent() else { return }
+    imageError = nil
+    let limits = AttachmentLimits.default
+    var runningBytes = draftImages.reduce(0) { $0 + $1.byteCount }
+    for entry in rawImages {
+      if draftImages.count >= limits.maxCount {
+        imageError = AttachmentStrings(isKorean: FleetAppLanguage.isKorean)
+          .errorMessage(for: .countLimitExceeded(max: limits.maxCount))
+        break
+      }
+      guard !entry.data.isEmpty else { continue }
+      guard let normalized = AttachmentWire.normalizePickerImageData(entry.data, maxBytes: limits.maxSingleImageBytes) else {
+        let err: AttachmentValidationError = entry.data.count > limits.maxSingleImageBytes
+          ? .byteBudgetExceeded(maxBytes: limits.maxTotalBytes)
+          : .unsupportedFormat
+        imageError = AttachmentStrings(isKorean: FleetAppLanguage.isKorean).errorMessage(for: err)
+        continue
+      }
+      if runningBytes + normalized.data.count > limits.maxTotalBytes {
+        imageError = AttachmentStrings(isKorean: FleetAppLanguage.isKorean)
+          .errorMessage(for: .byteBudgetExceeded(maxBytes: limits.maxTotalBytes))
+        continue
+      }
+      draftImages.append(AttachmentDraftItem(
+        data: normalized.data,
+        format: normalized.format,
+        fileName: entry.fileName,
+        state: .ready
+      ))
+      runningBytes += normalized.data.count
+    }
+  }
+
+  func removeDraftImage(id: UUID) {
+    draftImages.removeAll { $0.id == id }
+    if draftImages.isEmpty { imageError = nil }
+  }
+
+  func loadImage(seq: Int, imageId: String) async -> Data? {
+    let expectedRoomId = roomId
+    guard isCurrent(), isVisible, !isUnavailable, !imageId.isEmpty else { return nil }
+    let key = "\(expectedRoomId):\(seq):\(imageId)"
+    if let cached = imageCache[key] { return cached }
+    do {
+      let data = try await api.loadImage(taskforceId: expectedRoomId, seq: seq, imageId: imageId)
+      guard isCurrent(), isVisible, !isUnavailable, roomId == expectedRoomId else { return nil }
+      if data.count <= Self.maxCachedImageBytes {
+        if let existing = imageCache.removeValue(forKey: key) {
+          imageCacheBytes -= existing.count
+          imageCacheOrder.removeAll { $0 == key }
+        }
+        while !imageCacheOrder.isEmpty && (imageCacheOrder.count >= Self.maxCachedImages || imageCacheBytes + data.count > Self.maxCachedImageBytes) {
+          let oldest = imageCacheOrder.removeFirst()
+          if let evicted = imageCache.removeValue(forKey: oldest) {
+            imageCacheBytes -= evicted.count
+          }
+        }
+        imageCache[key] = data
+        imageCacheOrder.append(key)
+        imageCacheBytes += data.count
+      }
+      return data
+    } catch {
+      return nil
+    }
   }
 
   private func hideAsNonCurrent() {
@@ -296,13 +379,20 @@ final class TaskForceRoomViewModel: ObservableObject {
     let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
 
-    let submission = PendingSend(clientSendId: UUID(), text: trimmed, mentions: selectedMentionIds)
+    let submission = PendingSend(
+      clientSendId: UUID(),
+      text: trimmed,
+      mentions: selectedMentionIds,
+      images: draftImages
+    )
     pendingSend = submission
     sendError = nil
+    imageError = nil
     failedSend = nil
     restoredDraftSource = nil
     draftText = ""
     selectedMentionIds = []
+    draftImages = []
     await dispatchSend(submission)
   }
 
@@ -316,7 +406,12 @@ final class TaskForceRoomViewModel: ObservableObject {
     let stale = failed.mentions.filter { !active.contains($0) }
     if !stale.isEmpty { sendError = .staleRecipients(stale); return }
 
-    let submission = PendingSend(clientSendId: UUID(), text: failed.text, mentions: failed.mentions)
+    let submission = PendingSend(
+      clientSendId: UUID(),
+      text: failed.text,
+      mentions: failed.mentions,
+      images: failed.images
+    )
     failedSend = nil
     sendError = nil
     restoredDraftSource = nil
@@ -334,9 +429,22 @@ final class TaskForceRoomViewModel: ObservableObject {
 
   private func dispatchSend(_ submission: PendingSend) async {
     let startStateRev = stateRevision
+    let wireImages: [TaskForcePostImage] = submission.images.enumerated().map { idx, item in
+      let baseName = item.fileName?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let name = (baseName?.isEmpty == false ? baseName! : "image-\(idx + 1).\(item.format.fileExtension)")
+      return TaskForcePostImage(
+        name: String(name.prefix(128)),
+        mime: item.format.mimeType,
+        dataBase64: item.data.base64EncodedString()
+      )
+    }
     do {
       let receipt = try await api.post(
-        id: roomId, text: submission.text, mentions: submission.mentions, clientSendId: submission.clientSendId
+        id: roomId,
+        text: submission.text,
+        mentions: submission.mentions,
+        images: wireImages,
+        clientSendId: submission.clientSendId
       )
       guard isCurrent() else { hideAsNonCurrent(); return }
       guard !isUnavailable else { return }
@@ -380,15 +488,21 @@ final class TaskForceRoomViewModel: ObservableObject {
     sendError = reason
     let userEditedDraft = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || !selectedMentionIds.isEmpty
+      || !draftImages.isEmpty
     if !userEditedDraft {
       draftText = submission.text
       selectedMentionIds = submission.mentions
+      draftImages = submission.images
       restoredDraftSource = submission
       failedSend = nil
     } else {
       restoredDraftSource = nil
       failedSend = FailedSend(
-        id: submission.clientSendId, text: submission.text, mentions: submission.mentions, uncertain: uncertain
+        id: submission.clientSendId,
+        text: submission.text,
+        mentions: submission.mentions,
+        images: submission.images,
+        uncertain: uncertain
       )
     }
   }

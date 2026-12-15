@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -14,6 +15,23 @@ struct CommanderChatComposerView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @State private var commitToken: UInt64 = 0
+  @State private var composerGeneration: UInt64 = 0
+  @State private var isPreparingSend = false
+  @StateObject private var attachmentStore = AttachmentComposerStore()
+  @State private var pickedPhotoItems: [PhotosPickerItem] = []
+
+  private var isSendBusy: Bool {
+    isPreparingSend || model.isSending
+  }
+
+  private var isBroadcastRecipient: Bool {
+    if case .all = model.selectedRecipient { return true }
+    return false
+  }
+
+  private var effectiveSendAvailability: CommanderChatSendAvailability {
+    model.sendAvailability(for: model.selectedRecipient, hasAttachments: !attachmentStore.isEmpty)
+  }
 
   private var isPreSession: Bool {
     !objective.commander.started && objective.hasSession != true
@@ -24,8 +42,13 @@ struct CommanderChatComposerView: View {
   }
 
   private var isSendArmed: Bool {
-    isInputAllowed && model.currentSendAvailability.isAvailable
-      && !model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let hasText = !model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let hasAttachments = !attachmentStore.isEmpty
+    return isInputAllowed
+      && !isSendBusy
+      && effectiveSendAvailability.isAvailable
+      && !attachmentStore.isUploading
+      && (hasText || hasAttachments)
   }
 
   private var hasWorkingSpeakers: Bool {
@@ -79,6 +102,121 @@ struct CommanderChatComposerView: View {
     .animation(CommanderChatMotion.standardTransition(reduceMotion: reduceMotion), value: showRecipientPicker)
     .animation(CommanderChatMotion.standardTransition(reduceMotion: reduceMotion), value: model.lastSendResult)
     .animation(CommanderChatMotion.standardTransition(reduceMotion: reduceMotion), value: model.lastStopResult)
+    .onAppear {
+      attachmentStore.setTransport(model.attachmentTransport)
+    }
+    .onChange(of: objective.id) { _, _ in
+      composerGeneration &+= 1
+      pickedPhotoItems = []
+      attachmentStore.discardAll()
+      attachmentStore.setTransport(model.attachmentTransport)
+    }
+    .onChange(of: model.isSessionUnavailable) { _, unavailable in
+      if unavailable {
+        composerGeneration &+= 1
+        pickedPhotoItems = []
+        attachmentStore.clearAfterSend()
+      }
+    }
+    .onChange(of: model.selectedRecipient) { _, _ in
+      composerGeneration &+= 1
+    }
+    .onChange(of: pickedPhotoItems) { _, newItems in
+      guard !newItems.isEmpty else { return }
+      let itemsToLoad = newItems
+      let startObjectiveId = objective.id
+      let startRecipient = model.selectedRecipient
+      let startGeneration = composerGeneration
+      pickedPhotoItems = []
+      Task {
+        var loaded: [(data: Data, fileName: String?)] = []
+        for item in itemsToLoad {
+          if let data = try? await item.loadTransferable(type: Data.self) {
+            loaded.append((data: data, fileName: nil))
+          }
+        }
+        await MainActor.run {
+          guard objective.id == startObjectiveId,
+                composerGeneration == startGeneration,
+                !model.isSessionUnavailable,
+                !isBroadcastRecipient,
+                model.selectedRecipient == startRecipient else { return }
+          attachmentStore.setTransport(model.attachmentTransport)
+          attachmentStore.addRawImages(loaded)
+        }
+      }
+    }
+  }
+
+  struct PreparedSendSnapshot: Equatable {
+    let context: CommanderChatModel.ActiveSendContext
+    let recipient: CommanderChatRecipient
+    let recipientGeneration: UInt64
+    let draftGeneration: UInt64
+    let orderedItemIds: [UUID]
+
+    @MainActor
+    func matchesPreSendState(
+      model: CommanderChatModel,
+      attachmentStore: AttachmentComposerStore
+    ) -> Bool {
+      model.activeSendContext == context
+        && model.selectedRecipient == recipient
+        && model.recipientGeneration == recipientGeneration
+        && model.draftGeneration == draftGeneration
+        && attachmentStore.items.map(\.id) == orderedItemIds
+    }
+  }
+
+  /// Synchronously commits `finalized` into `model` and captures the pre-send snapshot
+  /// before any async suspension begins.
+  @MainActor
+  static func captureSendSnapshot(
+    finalized: String,
+    model: CommanderChatModel,
+    attachmentStore: AttachmentComposerStore
+  ) -> PreparedSendSnapshot? {
+    if finalized != model.draftText {
+      model.updateDraft(finalized)
+    }
+    guard let context = model.activeSendContext else { return nil }
+    return PreparedSendSnapshot(
+      context: context,
+      recipient: model.selectedRecipient,
+      recipientGeneration: model.recipientGeneration,
+      draftGeneration: model.draftGeneration,
+      orderedItemIds: attachmentStore.items.map(\.id)
+    )
+  }
+
+  @MainActor
+  @discardableResult
+  static func performPreparedSend(
+    snapshot: PreparedSendSnapshot,
+    model: CommanderChatModel,
+    attachmentStore: AttachmentComposerStore
+  ) async -> Bool {
+    guard snapshot.matchesPreSendState(model: model, attachmentStore: attachmentStore) else {
+      return false
+    }
+    if case .all = snapshot.recipient, !snapshot.orderedItemIds.isEmpty {
+      return false
+    }
+    do {
+      let ids = snapshot.orderedItemIds.isEmpty
+        ? []
+        : try await attachmentStore.prepareAttachmentIdsForSend()
+      guard snapshot.matchesPreSendState(model: model, attachmentStore: attachmentStore) else {
+        return false
+      }
+      let didSucceed = await model.sendDraft(attachmentIds: ids)
+      if didSucceed, model.activeSendContext == snapshot.context {
+        attachmentStore.clearSentItems(ids: Set(snapshot.orderedItemIds))
+      }
+      return didSucceed
+    } catch {
+      return false
+    }
   }
 
   // MARK: - Active Composer Row
@@ -88,11 +226,11 @@ struct CommanderChatComposerView: View {
       HStack(spacing: 6) {
         recipientChip
 
-        if let reason = model.currentSendAvailability.blockReason,
+        if let reason = effectiveSendAvailability.blockReason,
            reason != .sending, reason != .stopping {
           Text(strings.blockLabel(reason))
             .fleetFont(.caption1)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(reason == .broadcastAttachmentsNotAllowed ? CommanderChatPalette.accentError : Color.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
 
@@ -115,7 +253,37 @@ struct CommanderChatComposerView: View {
         }
       }
 
+      if let err = attachmentStore.errorMessage, !err.isEmpty {
+        Text(err)
+          .fleetFont(.caption1)
+          .foregroundStyle(CommanderChatPalette.accentError)
+          .accessibilityIdentifier("commanderAttachmentError")
+      }
+
+      if !attachmentStore.isEmpty {
+        attachmentStripView
+      }
+
       HStack(alignment: .bottom, spacing: 6) {
+        if !isBroadcastRecipient && model.attachmentTransport != nil {
+          PhotosPicker(
+            selection: $pickedPhotoItems,
+            maxSelectionCount: max(1, attachmentStore.remainingSlots),
+            matching: .images
+          ) {
+            Image(systemName: "photo.badge.plus")
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 34, height: 34)
+              .frame(minWidth: 38, minHeight: 40)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(!isInputAllowed || !attachmentStore.canAddMore || isSendBusy)
+          .accessibilityLabel(AttachmentStrings(isKorean: FleetAppLanguage.isKorean).addImageLabel)
+          .accessibilityIdentifier("commanderAttachButton")
+        }
+
         Button {
           withAnimation(CommanderChatMotion.standardTransition(reduceMotion: reduceMotion)) {
             showRecipientPicker.toggle()
@@ -145,11 +313,24 @@ struct CommanderChatComposerView: View {
           inputAccessibilityIdentifier: "commanderComposerInput",
           dismissAccessibilityIdentifier: "commanderDismissKeyboard",
           onSend: { finalized in
-            if finalized != model.draftText {
-              model.updateDraft(finalized)
+            guard !isSendBusy,
+                  let snapshot = Self.captureSendSnapshot(
+                    finalized: finalized,
+                    model: model,
+                    attachmentStore: attachmentStore
+                  ) else {
+              return
             }
             showRecipientPicker = false
-            Task { await model.sendDraft() }
+            isPreparingSend = true
+            Task {
+              defer { isPreparingSend = false }
+              _ = await Self.performPreparedSend(
+                snapshot: snapshot,
+                model: model,
+                attachmentStore: attachmentStore
+              )
+            }
           }
         )
         .frame(maxWidth: .infinity)
@@ -190,6 +371,53 @@ struct CommanderChatComposerView: View {
           .strokeBorder(capsuleBorder, lineWidth: 1)
       )
     }
+  }
+
+  private var attachmentStripView: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(attachmentStore.items) { item in
+          ZStack(alignment: .topTrailing) {
+            if let uiImage = UIImage(data: item.data) {
+              Image(uiImage: uiImage)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                  if item.state.isUploading {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                      .fill(Color.black.opacity(0.35))
+                    ProgressView().tint(.white).controlSize(.small)
+                  } else if item.state.failure != nil {
+                    Button {
+                      attachmentStore.retryUpload(id: item.id)
+                    } label: {
+                      RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.red.opacity(0.45))
+                        .overlay(Image(systemName: "arrow.clockwise").foregroundStyle(.white))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSendBusy)
+                  }
+                }
+            }
+            Button {
+              attachmentStore.remove(id: item.id)
+            } label: {
+              Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 16))
+                .foregroundStyle(.white, Color.black.opacity(0.65))
+            }
+            .disabled(isSendBusy)
+            .offset(x: 4, y: -4)
+            .accessibilityLabel(FleetAppLanguage.isKorean ? "첨부 제거" : "Remove attachment")
+          }
+        }
+      }
+      .padding(.vertical, 2)
+    }
+    .accessibilityIdentifier("commanderAttachmentStrip")
   }
 
   private var recipientChip: some View {

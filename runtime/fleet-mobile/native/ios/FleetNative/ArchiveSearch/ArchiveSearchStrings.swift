@@ -4,7 +4,7 @@ struct ArchiveSearchStrings: Sendable, Equatable {
   let isKorean: Bool
 
   static var current: ArchiveSearchStrings {
-    ArchiveSearchStrings(locale: Locale.preferredLanguages.first ?? Locale.current.identifier)
+    ArchiveSearchStrings(locale: FleetAppLanguage.resolvedLocaleIdentifier)
   }
 
   init(locale: String) {

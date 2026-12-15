@@ -933,4 +933,39 @@ class ConversationSendBoundaryTest {
     hub.invalidate()
     cs.cancel()
   }
+
+  @Test
+  fun redeliveredSequenceClearsUndeliveredWhileKeepingOtherUndeliveredIndependent() {
+    val strings = ConversationStrings(Locale.KOREAN)
+    val baseEntries = listOf<TranscriptEntry>(
+      TranscriptEntry.HumanMessage(seq = 19L, at = 1_000L, text = "F8-A"),
+      TranscriptEntry.HumanMessage(seq = 21L, at = 2_000L, text = "F8-B"),
+      TranscriptEntry.DeliveryMarker(
+        seq = 22L, at = 3_000L, kind = "undelivered", seqs = listOf(19L, 21L), code = null, detail = null,
+      ),
+    )
+    fun stateOf(entries: List<TranscriptEntry>, seq: Long): MessageDeliveryState =
+      ConversationTimelineProjector.project(entries, strings, Locale.KOREAN)
+        .filterIsInstance<ConversationTimelineItem.MessageBubble>()
+        .single { it.seq == seq }
+        .deliveryState
+
+    // Step 1: both 19 and 21 are undelivered.
+    assertEquals(MessageDeliveryState.UNDELIVERED, stateOf(baseEntries, 19L))
+    assertEquals(MessageDeliveryState.UNDELIVERED, stateOf(baseEntries, 21L))
+
+    // Step 2: 19 is requeued -> 19 transitions to PENDING, 21 stays UNDELIVERED.
+    val afterRequeue = baseEntries + TranscriptEntry.DeliveryMarker(
+      seq = 23L, at = 4_000L, kind = "requeued", seqs = listOf(19L), code = null, detail = null,
+    )
+    assertEquals(MessageDeliveryState.PENDING, stateOf(afterRequeue, 19L))
+    assertEquals(MessageDeliveryState.UNDELIVERED, stateOf(afterRequeue, 21L))
+
+    // Step 3: 19 is delivered -> 19 transitions to NORMAL (clears failure), 21 stays UNDELIVERED.
+    val afterDelivered = afterRequeue + TranscriptEntry.DeliveryMarker(
+      seq = 24L, at = 5_000L, kind = "delivered", seqs = listOf(19L), code = null, detail = null,
+    )
+    assertEquals(MessageDeliveryState.NORMAL, stateOf(afterDelivered, 19L))
+    assertEquals(MessageDeliveryState.UNDELIVERED, stateOf(afterDelivered, 21L))
+  }
 }

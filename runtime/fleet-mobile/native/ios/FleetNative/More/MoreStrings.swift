@@ -5,10 +5,7 @@ struct MoreStrings: Sendable, Equatable {
   let language: MoreLanguage
 
   static var current: MoreStrings {
-    let locale = Bundle.main.preferredLocalizations.first
-      ?? Bundle.main.developmentLocalization
-      ?? "ko"
-    return MoreStrings(language: MoreLanguage(localeIdentifier: locale))
+    MoreStrings(language: MoreLanguage(localeIdentifier: FleetAppLanguage.resolvedLocaleIdentifier))
   }
 
   var isKorean: Bool { language == .ko }
