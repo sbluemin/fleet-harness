@@ -6,6 +6,8 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceEvent
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +40,13 @@ internal fun ConsoleJSONResponse.checkedMessageBody(): String {
   return checkedBody()
 }
 
+internal data class TaskForceFrame(val event: TaskForceEvent) : ConversationEvent
+
+internal fun commodoreFrame(data: JSONObject): ConversationEvent? {
+  if (!data.optString("op").startsWith("taskforce-")) return ConversationEvent.Data(data.toString())
+  return try { TaskForceFrame(TaskForceEvent.decode(data)) } catch (_: TaskForceException) { null }
+}
+
 // The session hub is the only collector. Every attempt requires a new ticket.
 internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = flow {
   if (accessGrade != "full") throw FleetException(FleetErrorCode.ACCESS_DENIED)
@@ -50,7 +59,7 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
       is ConsoleEventFrame.Text -> {
         val envelope = JSONObject(frame.value)
         when (envelope.optString("event")) {
-          "commodore" -> emit(ConversationEvent.Data(envelope.getJSONObject("data").toString()))
+          "commodore" -> commodoreFrame(envelope.getJSONObject("data"))?.let { emit(it) }
           "session:updated", "session:attention" -> {
             val id = envelope.optJSONObject("data")?.optJSONObject("session")?.opt("sessionId") as? String
             if (!id.isNullOrBlank()) emit(ConversationEvent.AgentChanged(id))

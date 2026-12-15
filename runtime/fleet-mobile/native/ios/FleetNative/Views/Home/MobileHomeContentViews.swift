@@ -22,6 +22,14 @@ struct MobileHomeFeedView<Avatar: View>: View {
   var attentionRows: [AttentionRow] = []
   var onSelectAttentionRow: ((AttentionRow) -> Void)? = nil
   var onOpenAllAttention: (() -> Void)? = nil
+  var taskForces: [TaskForceSummary] = []
+  var taskForceGeneration: UUID = UUID()
+  var taskForcePhase: TaskForceDirectoryState.Phase = .hidden
+  var taskForceUnavailable: Bool = false
+  var avatarBook: [String: MongleLook] = [:]
+  var onSelectTaskForce: ((_ id: String, _ generation: UUID) -> Void)? = nil
+  var onRetryTaskForces: (() -> Void)? = nil
+  var onDismissTaskForceUnavailable: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -70,6 +78,24 @@ struct MobileHomeFeedView<Avatar: View>: View {
             errorBanner(message: errorMessage)
               .padding(.horizontal, 16)
               .padding(.bottom, 16)
+          }
+
+          if taskForceUnavailable {
+            taskForceNoticeBanner(
+              message: TaskForceStrings().unavailableRoom,
+              actionTitle: TaskForceStrings().close,
+              action: { onDismissTaskForceUnavailable?() }
+            )
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+          } else if taskForcePhase == .failed {
+            taskForceNoticeBanner(
+              message: TaskForceStrings().loadFailed,
+              actionTitle: TaskForceStrings().retry,
+              action: { onRetryTaskForces?() }
+            )
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
           }
 
           sectionHeader
@@ -263,7 +289,14 @@ struct MobileHomeFeedView<Avatar: View>: View {
 
   @ViewBuilder
   private var rosterBody: some View {
-    if isLoading && commodores.isEmpty {
+    let faces = TaskForceHomeOrdering.mixedList(
+      commodores: commodores,
+      taskForces: taskForces,
+      order: commodores.map(\.commodoreId)
+    )
+    let tfStrings = TaskForceStrings()
+    let boundGeneration = taskForceGeneration
+    if isLoading && faces.isEmpty {
       VStack(spacing: 12) {
         ProgressView()
         Text("사령관 목록을 불러오는 중...")
@@ -272,7 +305,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
       }
       .frame(maxWidth: .infinity)
       .padding(.vertical, 48)
-    } else if commodores.isEmpty {
+    } else if faces.isEmpty {
       VStack(spacing: 12) {
         Image(systemName: "person.2")
           .font(.system(size: 28, weight: .light))
@@ -305,29 +338,60 @@ struct MobileHomeFeedView<Avatar: View>: View {
     } else {
       let chipsByOwner = activeObjectivesByCommodore
       LazyVStack(spacing: 2) {
-        ForEach(commodores) { commodore in
-          VStack(alignment: .leading, spacing: 6) {
-            MobileHomeCommodoreRow(
-              commodore: commodore,
-              isSelected: selectedCommodore?.commodoreId == commodore.commodoreId,
-              style: .fullBleed,
-              avatar: avatar
-            ) {
-              onSelectCommodore(commodore)
-            }
-            .accessibilityFocused(accessibilityFocus, equals: .commodoreRow(commodore.commodoreId))
+        ForEach(faces) { face in
+          switch face {
+          case .commodore(let commodore):
+            VStack(alignment: .leading, spacing: 6) {
+              MobileHomeCommodoreRow(
+                commodore: commodore,
+                isSelected: selectedCommodore?.commodoreId == commodore.commodoreId,
+                style: .fullBleed,
+                avatar: avatar
+              ) {
+                onSelectCommodore(commodore)
+              }
+              .accessibilityFocused(accessibilityFocus, equals: .commodoreRow(commodore.commodoreId))
 
-            if canBrowseObjectives,
-               let ownerChips = chipsByOwner[commodore.commodoreId],
-               !ownerChips.isEmpty {
-              commodoreObjectiveChips(Array(ownerChips.prefix(maxChipsPerCommodore)))
+              if canBrowseObjectives,
+                 let ownerChips = chipsByOwner[commodore.commodoreId],
+                 !ownerChips.isEmpty {
+                commodoreObjectiveChips(Array(ownerChips.prefix(maxChipsPerCommodore)))
+              }
             }
+            .id(face.id)
+          case .taskForce(let room):
+            TaskForceHomeRow(
+              room: room,
+              avatarBook: avatarBook,
+              isSelected: false,
+              strings: tfStrings,
+              onOpen: { id in onSelectTaskForce?(id, boundGeneration) }
+            )
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            .id(face.id)
           }
-          .id(commodore.commodoreId)
         }
       }
       .scrollTargetLayout()
     }
+  }
+
+  private func taskForceNoticeBanner(message: String, actionTitle: String, action: @escaping () -> Void) -> some View {
+    HStack(spacing: 10) {
+      Text(message)
+        .font(.footnote)
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button(actionTitle, action: action)
+        .font(.footnote.weight(.semibold))
+    }
+    .padding(12)
+    .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+    )
   }
 
   private func errorBanner(message: String) -> some View {
@@ -497,6 +561,15 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
   let onSelectCommodore: (CommodoreSummary) -> Void
   let onSelectTab: (MobileHomeTab) -> Void
   let onRefresh: @MainActor () async -> Void
+  var taskForces: [TaskForceSummary] = []
+  var taskForceGeneration: UUID = UUID()
+  var selectedTaskForceId: String? = nil
+  var taskForcePhase: TaskForceDirectoryState.Phase = .hidden
+  var taskForceUnavailable: Bool = false
+  var avatarBook: [String: MongleLook] = [:]
+  var onSelectTaskForce: ((_ id: String, _ generation: UUID) -> Void)? = nil
+  var onRetryTaskForces: (() -> Void)? = nil
+  var onDismissTaskForceUnavailable: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   var body: some View {
@@ -559,11 +632,40 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
             .padding(.bottom, 8)
           }
 
-          if isLoading && commodores.isEmpty {
+          if taskForceUnavailable {
+            HStack(spacing: 8) {
+              Text(TaskForceStrings().unavailableRoom).font(.caption).foregroundStyle(.primary)
+              Spacer(minLength: 4)
+              Button(TaskForceStrings().close) { onDismissTaskForceUnavailable?() }.font(.caption.weight(.semibold))
+            }
+            .padding(10)
+            .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+          } else if taskForcePhase == .failed {
+            HStack(spacing: 8) {
+              Text(TaskForceStrings().loadFailed).font(.caption).foregroundStyle(.primary)
+              Spacer(minLength: 4)
+              Button(TaskForceStrings().retry) { onRetryTaskForces?() }.font(.caption.weight(.semibold))
+            }
+            .padding(10)
+            .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+          }
+
+          let faces = TaskForceHomeOrdering.mixedList(
+            commodores: commodores,
+            taskForces: taskForces,
+            order: commodores.map(\.commodoreId)
+          )
+          let tfStrings = TaskForceStrings()
+          let boundGeneration = taskForceGeneration
+          if isLoading && faces.isEmpty {
             ProgressView()
               .frame(maxWidth: .infinity)
               .padding(.vertical, 36)
-          } else if commodores.isEmpty {
+          } else if faces.isEmpty {
             VStack(spacing: 8) {
               Text("사령관이 없습니다")
                 .font(.subheadline.weight(.medium))
@@ -577,17 +679,31 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
             .padding(.vertical, 36)
           } else {
             LazyVStack(spacing: 2) {
-              ForEach(commodores) { commodore in
-                MobileHomeCommodoreRow(
-                  commodore: commodore,
-                  isSelected: selectedCommodoreId == commodore.commodoreId,
-                  style: .splitPane,
-                  avatar: avatar
-                ) {
-                  onSelectCommodore(commodore)
+              ForEach(faces) { face in
+                switch face {
+                case .commodore(let commodore):
+                  MobileHomeCommodoreRow(
+                    commodore: commodore,
+                    isSelected: selectedTaskForceId == nil && selectedCommodoreId == commodore.commodoreId,
+                    style: .splitPane,
+                    avatar: avatar
+                  ) {
+                    onSelectCommodore(commodore)
+                  }
+                  .id(face.id)
+                  .accessibilityFocused(accessibilityFocus, equals: .commodoreRow(commodore.commodoreId))
+                case .taskForce(let room):
+                  TaskForceHomeRow(
+                    room: room,
+                    avatarBook: avatarBook,
+                    isSelected: selectedTaskForceId == room.id,
+                    strings: tfStrings,
+                    onOpen: { id in onSelectTaskForce?(id, boundGeneration) }
+                  )
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 2)
+                  .id(face.id)
                 }
-                .id(commodore.commodoreId)
-                .accessibilityFocused(accessibilityFocus, equals: .commodoreRow(commodore.commodoreId))
               }
             }
             .scrollTargetLayout()
@@ -636,6 +752,10 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
   var attentionRows: [AttentionRow] = []
   var onSelectAttentionRow: ((AttentionRow) -> Void)? = nil
   var onOpenAllAttention: (() -> Void)? = nil
+  var taskForces: [TaskForceSummary] = []
+  var taskForceGeneration: UUID = UUID()
+  var avatarBook: [String: MongleLook] = [:]
+  var onSelectTaskForce: ((_ id: String, _ generation: UUID) -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   private var attentionCommodores: [CommodoreSummary] {
@@ -701,12 +821,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
 
           activeObjectivesSection
 
-          overviewSection(
-            title: "최근 활동",
-            dotColor: nil,
-            items: recentActivityCommodores(commodores),
-            emptyMessage: "최근 대화가 없습니다."
-          )
+          recentMixedSection
         }
         .padding(.horizontal, 24)
         .padding(.top, 12)
@@ -885,6 +1000,54 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
       parts.append("진척 \(progress)")
     }
     return parts.joined(separator: ", ")
+  }
+
+  private var recentMixedSection: some View {
+    let recent = TaskForceHomeOrdering.recentMixed(commodores: commodores, taskForces: taskForces)
+    let tfStrings = TaskForceStrings()
+    let boundGeneration = taskForceGeneration
+    return VStack(alignment: .leading, spacing: 10) {
+      Text("최근 활동")
+        .font(.subheadline.weight(.bold))
+        .foregroundStyle(.primary)
+        .accessibilityAddTraits(.isHeader)
+
+      Divider()
+        .overlay(MobileHomePalette.hairline)
+
+      if recent.isEmpty {
+        Text("최근 대화가 없습니다.")
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+          .padding(.vertical, 6)
+      } else {
+        VStack(spacing: 4) {
+          ForEach(recent) { face in
+            switch face {
+            case .commodore(let commodore):
+              MobileHomeCommodoreRow(
+                commodore: commodore,
+                isSelected: false,
+                style: .splitPane,
+                avatar: avatar
+              ) {
+                onSelectCommodore(commodore)
+              }
+            case .taskForce(let room):
+              TaskForceHomeRow(
+                room: room,
+                avatarBook: avatarBook,
+                isSelected: false,
+                strings: tfStrings,
+                onOpen: { id in onSelectTaskForce?(id, boundGeneration) }
+              )
+              .padding(.horizontal, 8)
+            }
+          }
+        }
+        .padding(.horizontal, -8)
+      }
+    }
   }
 
   private func overviewSection(

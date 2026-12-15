@@ -471,7 +471,7 @@ final class CommodoreConversationViewModel: ObservableObject {
 
   private func handleStreamEvent(_ event: ConversationEvent) {
     switch event {
-    case .objective, .agentChanged, .attention: break
+    case .objective, .agentChanged, .attention, .taskForce: break
     case .gap:
       handleStreamDisconnected()
     case .opened:

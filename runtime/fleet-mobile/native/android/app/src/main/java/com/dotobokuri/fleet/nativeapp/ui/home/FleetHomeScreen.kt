@@ -82,8 +82,19 @@ import com.dotobokuri.fleet.nativeapp.commanderchat.ConsoleCommanderChat
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleVisibilityGroup
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceDirectoryState
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeRow
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceMemberInfo
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceRoomScreen
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceRoomStore
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceStrings
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceSummary
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceVisit
+import com.dotobokuri.fleet.nativeapp.taskforce.taskForceRowTimestamp
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -190,7 +201,7 @@ private fun homeObjectives(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FleetHomeScreen(
+internal fun FleetHomeScreen(
   model: HomeUiModel,
   session: ConsoleSessionHandle,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
@@ -200,6 +211,13 @@ fun FleetHomeScreen(
   modifier: Modifier = Modifier,
   onRetry: () -> Unit = onRefresh,
   navigationStore: HomeNavigationStore = rememberHomeNavigationStore(),
+  avatarLooks: Map<String, AvatarLook> = emptyMap(),
+  taskForceState: TaskForceDirectoryState? = null,
+  taskForceRoom: TaskForceRoomStore? = null,
+  onOpenTaskForceById: ((taskForceId: String, generation: UUID) -> Boolean)? = null,
+  onCloseTaskForce: ((TaskForceVisit) -> Boolean)? = null,
+  onRetryTaskForce: (() -> Unit)? = null,
+  onDismissTaskForceUnavailable: (() -> Unit)? = null,
   onOpenObjectives: (() -> Unit)? = null,
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Boolean)? = null,
   onActiveObjectivesChanged: ((List<HomeActiveObjectiveItem>) -> Unit)? = null,
@@ -298,6 +316,18 @@ fun FleetHomeScreen(
       val id = scopeState.selectedCommodoreId ?: return@remember null
       model.commodores.firstOrNull { it.id == id }
     }
+    val tfStrings = remember { TaskForceStrings.forLocale() }
+    val readyTaskForces = remember(taskForceState) {
+      if (taskForceState?.phase == TaskForceDirectoryState.Phase.READY) taskForceState.rows else emptyList()
+    }
+    val tfGeneration = taskForceState?.generation
+    val activeTaskForceVisit = taskForceState?.visit?.takeIf {
+      taskForceState.phase == TaskForceDirectoryState.Phase.READY && taskForceRoom?.roomId == it.id
+    }
+    val tfMembersById = remember(model.commodores) {
+      model.commodores.associate { it.id to TaskForceMemberInfo(it.id, it.name, it.runPhase, it.runStep) }
+    }
+    val tfMemberName: (String) -> String = { id -> tfMembersById[id]?.name ?: tfStrings.commodoreFallback }
 
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -386,6 +416,7 @@ fun FleetHomeScreen(
         enabled = !isCoveredByOverlay &&
           !isSearchVisible &&
           !drawerController.isVisible &&
+          (isSplit || activeTaskForceVisit == null) &&
           scopeState.activeTab == HomeTab.CONVERSATION,
       ) { progress ->
         try {
@@ -422,6 +453,7 @@ fun FleetHomeScreen(
         enabled = !isCoveredByOverlay &&
           !isSearchVisible &&
           !drawerController.isVisible &&
+          (isSplit || activeTaskForceVisit == null) &&
           scopeState.activeTab == HomeTab.MORE,
       ) { progress ->
         try {
@@ -443,7 +475,34 @@ fun FleetHomeScreen(
         drawerController.open(reducedMotion = reducedMotion)
       }
 
-      val handleSelectCommodore: (CommodoreItem) -> Unit = { commodore ->
+      val handleOpenTaskForce: (String, UUID) -> Boolean = { taskForceId, generation ->
+        val opened = onOpenTaskForceById?.invoke(taskForceId, generation) == true
+        if (opened) {
+          clearFocusAndKeyboard()
+          scopeState.closeSearch()
+          // Never expose the previous DM or the More pane if the room is removed.
+          scopeState.returnToHome()
+          showDrawerConversationHint = false
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          if (searchVisibility.value > 0f) {
+            coroutineScope.launch { searchVisibility.snapTo(0f) }
+          }
+          if (drawerController.isVisible) {
+            drawerController.close(reducedMotion = reducedMotion)
+          }
+        }
+        opened
+      }
+
+      val handleCloseTaskForce: (TaskForceVisit) -> Unit = { visit ->
+        if (onCloseTaskForce?.invoke(visit) == true) {
+          clearFocusAndKeyboard()
+          scopeState.returnToHome()
+        }
+      }
+
+      val handleSelectCommodore: (CommodoreItem) -> Unit = select@{ commodore ->
+        if (activeTaskForceVisit != null && onCloseTaskForce?.invoke(activeTaskForceVisit) != true) return@select
         if (isCoveredByOverlay) onDismissOverlay?.invoke()
         clearFocusAndKeyboard()
         showDrawerConversationHint = false
@@ -454,6 +513,12 @@ fun FleetHomeScreen(
         }
         if (drawerController.isVisible) {
           drawerController.close(reducedMotion = reducedMotion)
+        }
+      }
+
+      val handleOpenCommodoreFromTaskForce: (TaskForceVisit, String) -> Unit = { visit, commodoreId ->
+        model.commodores.firstOrNull { it.id == commodoreId }?.let { owner ->
+          if (visit == activeTaskForceVisit) handleSelectCommodore(owner)
         }
       }
 
@@ -528,11 +593,14 @@ fun FleetHomeScreen(
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         when (tab) {
           HomeTab.HOME -> {
+            activeTaskForceVisit?.let { onCloseTaskForce?.invoke(it) }
             clearFocusAndKeyboard()
             scopeState.selectTab(HomeTab.HOME)
           }
           HomeTab.CONVERSATION -> {
-            if (selectedCommodore != null) {
+            if (activeTaskForceVisit != null) {
+              // Keep active TaskForce room visible when tapping Conversation tab.
+            } else if (selectedCommodore != null) {
               scopeState.selectTab(HomeTab.CONVERSATION)
             } else {
               clearFocusAndKeyboard()
@@ -541,6 +609,7 @@ fun FleetHomeScreen(
             }
           }
           HomeTab.MORE -> {
+            activeTaskForceVisit?.let { onCloseTaskForce?.invoke(it) }
             clearFocusAndKeyboard()
             scopeState.selectTab(HomeTab.MORE)
           }
@@ -556,7 +625,7 @@ fun FleetHomeScreen(
           .fillMaxSize()
           .homeDrawerSwipeGesture(
             enabled = !isSearchVisible && !isCoveredByOverlay,
-            allowInteriorOpen = !isSplit,
+            allowInteriorOpen = !isSplit && activeTaskForceVisit == null,
             controller = drawerController,
             drawerWidthPx = drawerWidthPx,
             osBackGuardLeftPx = osBackGuardLeftPx,
@@ -570,7 +639,8 @@ fun FleetHomeScreen(
       ) {
         // A translucent drawer is not an occluder. Only a fully opaque search
         // page can suspend the underlying slots. Reverse swipes unpause them.
-        MongleVisibilityGroup(covered = isSearchSettledOpen || (!isSplit && isOverlaySettled)) {
+        val narrowTaskForceActive = !isSplit && activeTaskForceVisit != null && taskForceRoom != null
+        MongleVisibilityGroup(covered = isSearchSettledOpen || narrowTaskForceActive || (!isSplit && isOverlaySettled)) {
           Box(
             modifier = Modifier
               .fillMaxSize()
@@ -578,7 +648,7 @@ fun FleetHomeScreen(
                 // Skip drawing hidden base RenderNode while fully covered by opaque Search overlay.
                 alpha = if (isSearchSettledOpen) 0f else 1f
               }
-              .coveredByObjectives(!isSplit && isCoveredByOverlay)
+              .coveredByObjectives(!isSplit && (isCoveredByOverlay || narrowTaskForceActive))
               .let { m -> if (baseHiddenFromA11y) m.semantics { hideFromAccessibility() } else m },
           ) {
             if (splitListWidthDp != null) {
@@ -592,8 +662,26 @@ fun FleetHomeScreen(
                 activeObjectivesState = activeObjectivesState,
                 rightPaneCoveredByOverlay = isCoveredByOverlay,
                 rightPaneOverlaySettled = isOverlaySettled,
+                roomHandlesBack = !baseHiddenFromA11y && !isCoveredByOverlay,
                 commodoreAvatar = commodoreAvatar,
                 conversationContent = conversationContent,
+                taskForces = readyTaskForces,
+                activeTaskForceVisit = activeTaskForceVisit,
+                taskForceRoom = taskForceRoom,
+                taskForceUnavailable = taskForceState?.unavailable == true,
+                taskForceFailed = taskForceState?.phase == TaskForceDirectoryState.Phase.FAILED,
+                avatarLooks = avatarLooks,
+                tfMembersById = tfMembersById,
+                tfMemberName = tfMemberName,
+                tfStrings = tfStrings,
+                onSelectTaskForce = if (onOpenTaskForceById != null && tfGeneration != null) {
+                  { tf -> handleOpenTaskForce(tf.id, tfGeneration) }
+                } else null,
+                onCloseTaskForce = handleCloseTaskForce,
+                onRetryTaskForce = onRetryTaskForce,
+                onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
+                onOpenCommodoreFromTaskForce = handleOpenCommodoreFromTaskForce,
+                onOpenObjectiveFromTaskForce = onOpenObjective,
                 onOpenDrawer = handleOpenDrawer,
                 onOpenConsoleManager = handleOpenConsoleManager,
                 onOpenSearch = openSearchAnimated,
@@ -620,6 +708,18 @@ fun FleetHomeScreen(
                 activeObjectivesState = activeObjectivesState,
                 commodoreAvatar = commodoreAvatar,
                 conversationContent = conversationContent,
+                taskForces = readyTaskForces,
+                selectedTaskForceId = activeTaskForceVisit?.id,
+                taskForceUnavailable = taskForceState?.unavailable == true,
+                taskForceFailed = taskForceState?.phase == TaskForceDirectoryState.Phase.FAILED,
+                avatarLooks = avatarLooks,
+                tfMemberName = tfMemberName,
+                tfStrings = tfStrings,
+                onSelectTaskForce = if (onOpenTaskForceById != null && tfGeneration != null) {
+                  { tf -> handleOpenTaskForce(tf.id, tfGeneration) }
+                } else null,
+                onRetryTaskForce = onRetryTaskForce,
+                onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
                 onOpenDrawer = handleOpenDrawer,
                 onOpenConsoleManager = onOpenConsoleManager,
                 onOpenSearch = openSearchAnimated,
@@ -634,6 +734,37 @@ fun FleetHomeScreen(
                   scopeState.returnToHome()
                 },
               )
+            }
+          }
+        }
+
+        if (narrowTaskForceActive) {
+          MongleVisibilityGroup(covered = isSearchSettledOpen || isOverlaySettled) {
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .coveredByObjectives(isCoveredByOverlay)
+                .let { m -> if (baseHiddenFromA11y) m.semantics { hideFromAccessibility() } else m },
+            ) {
+              key(activeTaskForceVisit.token) {
+                TaskForceRoomScreen(
+                  store = taskForceRoom,
+                  membersById = tfMembersById,
+                  avatarLooks = avatarLooks,
+                  isSplitLayout = false,
+                  onCloseToHome = { handleCloseTaskForce(activeTaskForceVisit) },
+                  onOpenMenu = handleOpenDrawer,
+                  onOpenCommodore = { id -> handleOpenCommodoreFromTaskForce(activeTaskForceVisit, id) },
+                  handlesBack = !baseHiddenFromA11y && !isCoveredByOverlay,
+                  onOpenObjectiveDetail = { cid, oid ->
+                    if (taskForceRoom.enforceCurrent()) onOpenObjective?.invoke(cid, oid)
+                  },
+                  formatTime = ::formatHomeTaskForceTime,
+                  strings = tfStrings,
+                  reducedMotionOverride = reducedMotion,
+                  enableTransition = true,
+                )
+              }
             }
           }
         }
@@ -672,12 +803,12 @@ fun FleetHomeScreen(
             commodoreAvatar = commodoreAvatar,
             onClose = { drawerController.close(reducedMotion = reducedMotion) },
             onSelectHome = {
-              scopeState.selectTab(HomeTab.HOME)
+              handleSelectTab(HomeTab.HOME)
               drawerController.close(reducedMotion = reducedMotion)
             },
             onSelectConversation = {
-              if (selectedCommodore != null) {
-                scopeState.selectTab(HomeTab.CONVERSATION)
+              if (activeTaskForceVisit != null || selectedCommodore != null) {
+                handleSelectTab(HomeTab.CONVERSATION)
                 drawerController.close(reducedMotion = reducedMotion)
               } else {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -688,7 +819,7 @@ fun FleetHomeScreen(
               }
             },
             onSelectMore = {
-              scopeState.selectTab(HomeTab.MORE)
+              handleSelectTab(HomeTab.MORE)
               drawerController.close(reducedMotion = reducedMotion)
             },
             onSelectCommodore = handleSelectCommodore,
@@ -700,6 +831,12 @@ fun FleetHomeScreen(
               drawerController.close(reducedMotion = reducedMotion)
               onOpenConsoleManager()
             },
+            taskForces = readyTaskForces,
+            selectedTaskForceId = activeTaskForceVisit?.id,
+            avatarLooks = avatarLooks,
+            onSelectTaskForce = if (onOpenTaskForceById != null && tfGeneration != null) {
+              { tf -> handleOpenTaskForce(tf.id, tfGeneration) }
+            } else null,
           )
         }
       }
@@ -748,14 +885,24 @@ private fun LazyListScope.homeCommodoreListItems(
   onRetry: () -> Unit,
   chipsByCommodore: Map<String, List<HomeActiveObjectiveItem>> = emptyMap(),
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
+  taskForces: List<TaskForceSummary> = emptyList(),
+  selectedTaskForceId: String? = null,
+  taskForceUnavailable: Boolean = false,
+  taskForceFailed: Boolean = false,
+  avatarLooks: Map<String, AvatarLook> = emptyMap(),
+  tfMemberName: (String) -> String = { it },
+  tfStrings: TaskForceStrings = TaskForceStrings.forLocale(),
+  onSelectTaskForce: ((TaskForceSummary) -> Unit)? = null,
+  onRetryTaskForce: (() -> Unit)? = null,
+  onDismissTaskForceUnavailable: (() -> Unit)? = null,
 ) {
   when {
-    model.isLoading && model.commodores.isEmpty() -> {
+    model.isLoading && model.commodores.isEmpty() && taskForces.isEmpty() -> {
       item(key = "__list_loading__") {
         HomeLoadingState()
       }
     }
-    model.errorMessage != null && model.commodores.isEmpty() -> {
+    model.errorMessage != null && model.commodores.isEmpty() && taskForces.isEmpty() -> {
       item(key = "__list_error_only__") {
         HomeErrorBanner(
           message = model.errorMessage,
@@ -763,7 +910,7 @@ private fun LazyListScope.homeCommodoreListItems(
         )
       }
     }
-    model.commodores.isEmpty() -> {
+    model.commodores.isEmpty() && taskForces.isEmpty() -> {
       item(key = "__list_empty__") {
         HomeEmptyState(onRefresh = onRefresh)
       }
@@ -774,6 +921,22 @@ private fun LazyListScope.homeCommodoreListItems(
           HomeErrorBanner(
             message = model.errorMessage,
             onRetry = onRetry,
+          )
+        }
+      }
+      if (taskForceUnavailable && onDismissTaskForceUnavailable != null) {
+        item(key = "__tf_unavailable__") {
+          HomeErrorBanner(
+            message = tfStrings.roomUnavailableTitle,
+            onRetry = onDismissTaskForceUnavailable,
+          )
+        }
+      }
+      if (taskForceFailed && onRetryTaskForce != null) {
+        item(key = "__tf_failed__") {
+          HomeErrorBanner(
+            message = tfStrings.loadFailed,
+            onRetry = onRetryTaskForce,
           )
         }
       }
@@ -788,13 +951,32 @@ private fun LazyListScope.homeCommodoreListItems(
       ) { commodore ->
         HomeCommodoreRow(
           commodore = commodore,
-          isSelected = commodore.id == selectedCommodoreId,
+          isSelected = selectedTaskForceId == null && commodore.id == selectedCommodoreId,
           commodoreAvatar = commodoreAvatar,
           onClick = { onSelectCommodore(commodore) },
           compact = compact,
           objectiveChips = if (compact) emptyList() else chipsByCommodore[commodore.id].orEmpty(),
           onOpenObjective = if (compact) null else onOpenObjective,
         )
+      }
+
+      if (taskForces.isNotEmpty() && onSelectTaskForce != null) {
+        items(
+          items = taskForces,
+          key = { "tf:${it.id}" },
+        ) { tf ->
+          TaskForceHomeRow(
+            summary = tf,
+            avatarLooks = avatarLooks,
+            memberName = tfMemberName,
+            timeLabel = formatHomeTaskForceTime(taskForceRowTimestamp(tf)),
+            onClick = { onSelectTaskForce(tf) },
+            selected = tf.id == selectedTaskForceId,
+            showSelectedDot = compact,
+            strings = tfStrings,
+            modifier = Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 2.dp),
+          )
+        }
       }
     }
   }
@@ -843,6 +1025,16 @@ private fun SinglePaneHomeLayout(
   activeObjectivesState: HomeActiveObjectivesState,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  taskForces: List<TaskForceSummary>,
+  selectedTaskForceId: String?,
+  taskForceUnavailable: Boolean,
+  taskForceFailed: Boolean,
+  avatarLooks: Map<String, AvatarLook>,
+  tfMemberName: (String) -> String,
+  tfStrings: TaskForceStrings,
+  onSelectTaskForce: ((TaskForceSummary) -> Unit)?,
+  onRetryTaskForce: (() -> Unit)?,
+  onDismissTaskForceUnavailable: (() -> Unit)?,
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
   onOpenSearch: () -> Unit,
@@ -958,6 +1150,16 @@ private fun SinglePaneHomeLayout(
                     onRetry = onRetry,
                     chipsByCommodore = chipsByCommodore,
                     onOpenObjective = onOpenObjective,
+                    taskForces = taskForces,
+                    selectedTaskForceId = selectedTaskForceId,
+                    taskForceUnavailable = taskForceUnavailable,
+                    taskForceFailed = taskForceFailed,
+                    avatarLooks = avatarLooks,
+                    tfMemberName = tfMemberName,
+                    tfStrings = tfStrings,
+                    onSelectTaskForce = onSelectTaskForce,
+                    onRetryTaskForce = onRetryTaskForce,
+                    onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
                   )
                 }
               }
@@ -1041,8 +1243,24 @@ private fun SplitHomeLayout(
   activeObjectivesState: HomeActiveObjectivesState,
   rightPaneCoveredByOverlay: Boolean,
   rightPaneOverlaySettled: Boolean,
+  roomHandlesBack: Boolean,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
+  taskForces: List<TaskForceSummary>,
+  activeTaskForceVisit: TaskForceVisit?,
+  taskForceRoom: TaskForceRoomStore?,
+  taskForceUnavailable: Boolean,
+  taskForceFailed: Boolean,
+  avatarLooks: Map<String, AvatarLook>,
+  tfMembersById: Map<String, TaskForceMemberInfo>,
+  tfMemberName: (String) -> String,
+  tfStrings: TaskForceStrings,
+  onSelectTaskForce: ((TaskForceSummary) -> Unit)?,
+  onCloseTaskForce: (TaskForceVisit) -> Unit,
+  onRetryTaskForce: (() -> Unit)?,
+  onDismissTaskForceUnavailable: (() -> Unit)?,
+  onOpenCommodoreFromTaskForce: (TaskForceVisit, String) -> Unit,
+  onOpenObjectiveFromTaskForce: ((commodoreId: String, objectiveId: String) -> Boolean)?,
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
   onOpenSearch: () -> Unit,
@@ -1116,6 +1334,16 @@ private fun SplitHomeLayout(
             onSelectCommodore = onSelectCommodore,
             onRefresh = onRefresh,
             onRetry = onRetry,
+            taskForces = taskForces,
+            selectedTaskForceId = activeTaskForceVisit?.id,
+            taskForceUnavailable = taskForceUnavailable,
+            taskForceFailed = taskForceFailed,
+            avatarLooks = avatarLooks,
+            tfMemberName = tfMemberName,
+            tfStrings = tfStrings,
+            onSelectTaskForce = onSelectTaskForce,
+            onRetryTaskForce = onRetryTaskForce,
+            onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
           )
         }
       }
@@ -1165,6 +1393,27 @@ private fun SplitHomeLayout(
               modifier = Modifier.navigationBarsPadding(),
             )
           }
+          activeTaskForceVisit != null && taskForceRoom != null -> {
+            key(activeTaskForceVisit.token) {
+              TaskForceRoomScreen(
+                store = taskForceRoom,
+                membersById = tfMembersById,
+                avatarLooks = avatarLooks,
+                isSplitLayout = true,
+                onCloseToHome = { onCloseTaskForce(activeTaskForceVisit) },
+                onOpenMenu = onOpenDrawer,
+                onOpenCommodore = { id -> onOpenCommodoreFromTaskForce(activeTaskForceVisit, id) },
+                handlesBack = roomHandlesBack,
+                onOpenObjectiveDetail = { cid, oid ->
+                  if (taskForceRoom.enforceCurrent()) onOpenObjectiveFromTaskForce?.invoke(cid, oid)
+                },
+                formatTime = ::formatHomeTaskForceTime,
+                strings = tfStrings,
+                reducedMotionOverride = reducedMotion,
+                enableTransition = true,
+              )
+            }
+          }
           scopeState.activeTab == HomeTab.CONVERSATION && selectedCommodore != null -> {
             HomeConversationPane(
               consoleId = model.activeConsoleId,
@@ -1200,6 +1449,10 @@ private fun SplitHomeLayout(
               onRetryObjectives = onRetryObjectives,
               onOpenObjectives = onOpenObjectives,
               onOpenObjective = onOpenObjective,
+              taskForces = taskForces,
+              selectedTaskForceId = activeTaskForceVisit?.id,
+              avatarLooks = avatarLooks,
+              onSelectTaskForce = onSelectTaskForce,
             )
           }
         }
