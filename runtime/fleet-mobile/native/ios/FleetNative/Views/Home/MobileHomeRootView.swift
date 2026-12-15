@@ -383,6 +383,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @ObservedObject var taskForce: TaskForceConnection
   let onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)?
   let morePorts: MoreHomePorts?
+  let settingsHomeBridge: SettingsHomeBridge?
+  let settingsCallbackVersion: UInt64
   let avatar: (CommodoreSummary) -> Avatar
   let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
 
@@ -411,7 +413,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @State private var bannerPresentation: AttentionBannerPresentation? = nil
   @State private var pendingObjectiveAttentionDestination: AttentionDestination? = nil
   @State private var motion = MobileHomeMotionDriver()
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.fleetAppLightMotion) private var appLightMotion
+  private var reduceMotion: Bool { systemReduceMotion || appLightMotion }
   @Environment(\.scenePhase) private var scenePhase
 
   // Pre-keyboard safe area size used for split layout decisions.
@@ -447,6 +451,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     morePorts: MoreHomePorts? = nil,
     taskForce: TaskForceConnection,
     onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)? = nil,
+    settingsHomeBridge: SettingsHomeBridge? = nil,
+    settingsCallbackVersion: UInt64 = 0,
     openConsoleManager: @escaping () -> Void,
     onRefresh: @escaping @MainActor () async -> Void,
     @ViewBuilder avatar: @escaping (CommodoreSummary) -> Avatar,
@@ -466,6 +472,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     self.morePorts = morePorts
     self.taskForce = taskForce
     self.onOpenObjective = onOpenObjective
+    self.settingsHomeBridge = settingsHomeBridge
+    self.settingsCallbackVersion = settingsCallbackVersion
     self.openConsoleManager = openConsoleManager
     self.onRefresh = onRefresh
     self.avatar = avatar
@@ -974,6 +982,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       focusCoordinator.cancelPending(clearReturnTarget: true)
       homeObjectivesStore.stopFeed()
       moreCoordinator.cancelPendingDrawerAction()
+      settingsHomeBridge?.clear()
       moreCoordinator.updateCallbacks(MoreHostCallbacks(onNavigate: { _ in }))
     }
     .onChange(of: scopeKey) { _, newScope in
@@ -1005,6 +1014,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     .onChange(of: moreSyncKey) { _, _ in
       configureMoreCallbacks()
       syncMoreCoordinator()
+    }
+    .onChange(of: settingsCallbackVersion) { _, _ in
+      // Re-bind fresh Settings entry closures across open->close->reopen without bumping registrationVersion.
+      configureMoreCallbacks()
     }
     .onChange(of: commodores) { _, _ in
       reconcileRosterState()
@@ -1270,18 +1283,19 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   // MARK: - Two-Pane Split Layout
 
   private var moreHeader: some View {
-    HStack(spacing: 4) {
+    let isKorean = (morePorts?.display.language ?? MoreStrings.current.language) == .ko
+    return HStack(spacing: 4) {
       MobileHomeConsolePill(console: console, compact: true, action: { selectFromRail(openConsoleManager) })
       Button { selectFromRail { openSearchFromTrigger(.moreSearch) } } label: {
         Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
       }
-      .accessibilityLabel(MoreStrings.current.isKorean ? "사령관 검색" : "Search Commodores")
+      .accessibilityLabel(isKorean ? "사령관 검색" : "Search Commodores")
       .accessibilityFocused($accessibilityFocus, equals: .moreSearch)
       Button { Task { await onRefresh() } } label: {
         Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
       }
       .disabled(isRefreshing)
-      .accessibilityLabel(MoreStrings.current.isKorean ? "목록 새로고침" : "Refresh list")
+      .accessibilityLabel(isKorean ? "목록 새로고침" : "Refresh list")
     }
     .buttonStyle(.plain)
   }
@@ -2269,6 +2283,45 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       archiveSearchStore: effectiveStore
     )
     moreCoordinator.syncInput(snapshot)
+    bindSettingsHomeBridge()
+  }
+
+  private func bindSettingsHomeBridge() {
+    guard let settingsHomeBridge else { return }
+    if settingsHomeBridge.isSplit != isSplit { settingsHomeBridge.isSplit = isSplit }
+    settingsHomeBridge.captureOrigin = { [weak store, weak moreCoordinator, weak liveArchiveSearchAssembler] generation in
+      let tabId = store?.activeTab.rawValue
+      let surfaceId: String?
+      if let assembler = liveArchiveSearchAssembler {
+        if assembler.searchStore.isArchiveSearchOpen {
+          surfaceId = "archiveSearch"
+        } else if let active = assembler.activeSurface {
+          switch active {
+          case .archive: surfaceId = "archive"
+          case .globalSearch: surfaceId = "globalSearch"
+          case .archivedFinished(let commodoreId): surfaceId = "archivedFinished:\(commodoreId)"
+          }
+        } else {
+          surfaceId = nil
+        }
+      } else {
+        surfaceId = nil
+      }
+      let destinationId = surfaceId ?? store?.selectedCommodoreId
+      let splitSelectionId = moreCoordinator?.highlightedSplitRailKey
+      let originId = surfaceId ?? tabId ?? "home"
+      return SettingsReturnOrigin(
+        id: originId,
+        tabId: tabId,
+        destinationId: destinationId,
+        splitSelectionId: splitSelectionId,
+        focusId: nil,
+        visitGeneration: generation
+      )
+    }
+    settingsHomeBridge.returnToSplitMenu = {
+      openDrawerFromTrigger(.menuButton)
+    }
   }
 
   private func syncSplitArchiveSearchVisit(selection: MoreSelectionKey?) {

@@ -63,6 +63,22 @@ enum MoreTonePalette {
   }
 }
 
+// Apply the device preference after Dynamic Type, without overriding the user's accessibility category.
+private struct MoreTextScale: ViewModifier {
+  @Environment(\.fleetFontScale) private var scale
+  @ScaledMetric private var size: CGFloat
+  let weight: Font.Weight
+
+  init(_ base: CGFloat, relativeTo style: Font.TextStyle, weight: Font.Weight = .regular) {
+    _size = ScaledMetric(wrappedValue: base, relativeTo: style)
+    self.weight = weight
+  }
+
+  func body(content: Content) -> some View {
+    content.font(.system(size: size * scale.multiplier, weight: weight))
+  }
+}
+
 // MARK: - Default Badge Views
 
 struct MoreBadgePillView: View {
@@ -71,7 +87,7 @@ struct MoreBadgePillView: View {
 
   var body: some View {
     Text(badge.text)
-      .font(.caption2.weight(.bold))
+      .modifier(MoreTextScale(11, relativeTo: .caption2, weight: .bold))
       .monospacedDigit()
       .lineLimit(1)
       .padding(.horizontal, 7)
@@ -623,7 +639,7 @@ private struct MoreGridCardButton<AttentionBadgeView: View>: View {
         VStack(alignment: .leading, spacing: 4) {
           HStack(alignment: .top, spacing: 8) {
             Text(card.title)
-              .font(.body.weight(.semibold))
+              .modifier(MoreTextScale(17, relativeTo: .body, weight: .semibold))
               .foregroundStyle(.primary)
               .multilineTextAlignment(.leading)
               .lineLimit(2)
@@ -634,7 +650,7 @@ private struct MoreGridCardButton<AttentionBadgeView: View>: View {
 
           if let subtitle = card.subtitle, !subtitle.isEmpty {
             Text(subtitle)
-              .font(.footnote)
+              .modifier(MoreTextScale(13, relativeTo: .footnote))
               .foregroundStyle(.secondary)
               .multilineTextAlignment(.leading)
               .lineLimit(2)
@@ -723,15 +739,15 @@ private struct MoreSplitRailRowButton<AttentionBadgeView: View>: View {
 
         VStack(alignment: .leading, spacing: 2) {
           Text(card.title)
-            .font(.subheadline.weight(isSelected ? .semibold : .medium))
+            .modifier(MoreTextScale(15, relativeTo: .subheadline, weight: isSelected ? .semibold : .medium))
             .foregroundStyle(.primary)
-            .lineLimit(1)
+            .lineLimit(2)
 
           if let subtitle = card.subtitle, !subtitle.isEmpty {
             Text(subtitle)
-              .font(.caption)
+              .modifier(MoreTextScale(12, relativeTo: .caption))
               .foregroundStyle(.secondary)
-              .lineLimit(1)
+              .lineLimit(2)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -789,7 +805,7 @@ private struct MoreFloatingSearchDock: View {
             .accessibilityHidden(true)
 
           Text(strings.searchTitle)
-            .font(.body)
+            .modifier(MoreTextScale(17, relativeTo: .body))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.trailing, 20)

@@ -131,6 +131,12 @@ object ConsoleIdentity {
   }
 }
 
+/** Fixed route on the current login. A null patch is a read, never a default write. */
+internal interface ConsoleDisplayTransport {
+  fun displaySettings(target: SavedConsole, cookies: Map<String, String>, patch: String?,
+                      request: RequestLifetime): ConsoleJSONResponse
+}
+
 /**
  * Transport boundary for remote console authentication and commodore listing.
  */

@@ -6,11 +6,22 @@ struct FleetNativeApp: App {
 
   var body: some Scene {
     WindowGroup {
-      if viewModel.isConnected {
-        CommodoreListView(viewModel: viewModel)
-      } else {
-        ConnectView(viewModel: viewModel)
+      Group {
+        if viewModel.isConnected {
+          CommodoreListView(
+            viewModel: viewModel,
+            morePortsForSession: { handle in
+              viewModel.settingsEnvironment.moreHomePorts(
+                for: handle,
+                currentSession: viewModel.session
+              )
+            }
+          )
+        } else {
+          ConnectView(viewModel: viewModel)
+        }
       }
+      .fleetDisplayEnvironment(viewModel.settingsEnvironment)
     }
   }
 }

@@ -7,9 +7,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dotobokuri.fleet.nativeapp.settings.FleetSettingsEnvironment
 import com.dotobokuri.fleet.nativeapp.ui.CommodoresScreen
 import com.dotobokuri.fleet.nativeapp.ui.ConnectScreen
-import com.dotobokuri.fleet.nativeapp.ui.FleetTheme
 import com.dotobokuri.fleet.nativeapp.ui.FleetUiState
 import com.dotobokuri.fleet.nativeapp.ui.FleetViewModel
 
@@ -20,7 +20,12 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     setContent {
-      FleetTheme {
+      val settingsState by viewModel.settingsCoordinator.state.collectAsStateWithLifecycle()
+      FleetSettingsEnvironment(
+        appearance = settingsState.deviceAppearance,
+        resolvedLanguage = settingsState.resolvedLanguage,
+        appLightMotionRequest = settingsState.appLightMotionRequest,
+      ) {
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         when (val state = uiState) {
           is FleetUiState.Disconnected -> ConnectScreen(

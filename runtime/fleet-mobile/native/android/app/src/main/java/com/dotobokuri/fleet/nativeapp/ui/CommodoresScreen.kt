@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
@@ -37,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -66,6 +69,11 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBrowserScreen
+import com.dotobokuri.fleet.nativeapp.settings.SettingsMoreProvider
+import com.dotobokuri.fleet.nativeapp.settings.SettingsPhoneHost
+import com.dotobokuri.fleet.nativeapp.settings.SettingsReturnOrigin
+import com.dotobokuri.fleet.nativeapp.settings.resolveEffectiveReducedMotion
+import com.dotobokuri.fleet.nativeapp.settings.toSettingsSessionBinding
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveAuthorityContext
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchDestinationHost
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchSharedState
@@ -95,6 +103,7 @@ import com.dotobokuri.fleet.nativeapp.ui.home.HomeConnectionStatus
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeMotionSpecs
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeUiModel
 import com.dotobokuri.fleet.nativeapp.ui.home.rememberReducedMotionEnabled
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.launch
 
@@ -141,6 +150,11 @@ private data class ObjectivesRoute(
   }
 }
 
+private class SettingsHomeActionBridge {
+  var captureReturnOrigin: () -> SettingsReturnOrigin? = { null }
+  var openDrawer: (() -> Unit)? = null
+}
+
 @Composable
 fun CommodoresScreen(state: FleetUiState.Connected, vm: FleetViewModel) {
   BindMongleRendererLifecycle()
@@ -161,7 +175,27 @@ private fun ConnectedHome(
   val windowInfo = LocalWindowInfo.current
   val view = LocalView.current
   val focusManager = LocalFocusManager.current
-  val reducedMotion = rememberReducedMotionEnabled()
+  val systemReducedMotion = rememberReducedMotionEnabled()
+  val settingsState by vm.settingsCoordinator.state.collectAsState()
+  val actionBridge = remember(session, state.sessionId) { SettingsHomeActionBridge() }
+  val settingsProvider = remember(vm.settingsCoordinator, actionBridge) {
+    SettingsMoreProvider(
+      coordinator = vm.settingsCoordinator,
+      captureReturnOrigin = { actionBridge.captureReturnOrigin() },
+      onReturnToSplitMenu = { actionBridge.openDrawer?.invoke() },
+    )
+  }
+  val activeSettingsBinding = remember(session, state.errorMessage, session.isValid) {
+    session.toSettingsSessionBinding(isConnected = state.errorMessage == null && session.isValid)
+  }
+  val reducedMotion = resolveEffectiveReducedMotion(
+    appLightMotionRequest = settingsState.appLightMotionRequest,
+    systemReducedMotion = systemReducedMotion,
+  )
+  val deviceLocaleTag = Locale.getDefault().toLanguageTag()
+  LaunchedEffect(deviceLocaleTag) {
+    vm.settingsCoordinator.updateDeviceLocaleTag(deviceLocaleTag)
+  }
   val homeNavigationStore = rememberHomeNavigationStore()
   val homeScopeKey = remember(state.activeConsoleId, state.accountKey) {
     HomeScopeKey(state.activeConsoleId, state.accountKey)
@@ -593,8 +627,57 @@ private fun ConnectedHome(
     }
   }
 
+  val supplied = remember(settingsProvider, settingsState, session, state.sessionId, activeSettingsBinding) {
+    settingsProvider.buildPortsForSession(
+      expectedSessionKey = session.sessionKey,
+      expectedSessionId = state.sessionId,
+      requestedSessionKey = session.sessionKey,
+      requestedSessionId = state.sessionId,
+      activeSession = activeSettingsBinding,
+      uiState = settingsState,
+    )
+  }?.takeIf { it.sessionGeneration == state.sessionId }
+
+  val latestArchiveSearchMounted by rememberUpdatedState(archiveSearchMounted)
+  val latestObjectivesMounted by rememberUpdatedState(mounted)
+  val latestReadOnly by rememberUpdatedState(state.isReadOnly)
+  val settingsOverlayVisible = settingsState.isPhoneOpen &&
+    settingsState.registry.rootEnabled &&
+    session.isValid &&
+    !state.isReadOnly
+  LaunchedEffect(settingsOverlayVisible) {
+    if (settingsOverlayVisible) focusManager.clearFocus(force = true)
+  }
+  DisposableEffect(actionBridge, session, homeNavigationStore, homeScopeKey) {
+    actionBridge.captureReturnOrigin = {
+      val originId = when {
+        latestArchiveSearchMounted -> "archive-search"
+        latestObjectivesMounted -> "objectives"
+        homeNavigationStore.scopeFor(homeScopeKey).activeTab == HomeTab.MORE -> "more"
+        else -> "home"
+      }
+      SettingsReturnOrigin(
+        originId = originId,
+        consoleId = session.activeConsoleId,
+        accountKey = session.accountKey,
+        sessionGeneration = session.sessionKey,
+        isStillValid = {
+          session.isValid && !latestReadOnly && when (originId) {
+            "archive-search" -> latestArchiveSearchMounted
+            "objectives" -> latestObjectivesMounted
+            else -> true
+          }
+        },
+      )
+    }
+    onDispose {
+      actionBridge.captureReturnOrigin = { null }
+      actionBridge.openDrawer = null
+    }
+  }
+
   CompositionLocalProvider(LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly }) {
-    Box(Modifier.fillMaxSize()) {
+    SettingsHost(vm, settingsOverlayVisible) {
       FleetHomeScreen(
         model = HomeUiModel(
           activeConsoleId = state.activeConsoleId,
@@ -608,8 +691,8 @@ private fun ConnectedHome(
         ),
         navigationStore = homeNavigationStore,
         moreController = moreController,
-        morePorts = MoreHomePorts(
-          sessionGeneration = state.sessionId,
+        onBindOpenDrawer = { actionBridge.openDrawer = it },
+        morePorts = (supplied ?: MoreHomePorts(sessionGeneration = state.sessionId)).copy(
           isForeground = archiveForeground && !state.managerVisible,
           hasWindowFocus = windowInfo.isWindowFocused,
           archiveSearch = moreSearch?.port?.takeIf {
@@ -618,7 +701,7 @@ private fun ConnectedHome(
           },
         ),
         archiveBadgeCount = archiveSharedState?.archiveBadgeCount ?: 0,
-        drawerOverArchive = archiveSearchMounted,
+        drawerOverArchive = archiveSearchMounted && !settingsOverlayVisible && !isApprovalPanelOpen,
         onOpenConsoleManager = vm::openConsoleManager,
         onRefresh = {
           vm.refresh()
@@ -637,8 +720,8 @@ private fun ConnectedHome(
         onActiveObjectivesChanged = { activeObjectives = it },
         pendingOpenCommodoreId = pendingOpenCommodoreId,
         onConsumedPendingCommodore = { pendingOpenCommodoreId = null },
-        isCoveredByOverlay = mounted || isApprovalPanelOpen || archiveSearchMounted,
-        isOverlaySettled = (mounted && covered) || archiveSearchMounted,
+        isCoveredByOverlay = mounted || isApprovalPanelOpen || archiveSearchMounted || settingsOverlayVisible,
+        isOverlaySettled = (mounted && covered) || archiveSearchMounted || settingsOverlayVisible,
         onDismissOverlay = {
           archiveCoordinator?.dismiss()
           leaving = false
@@ -785,7 +868,7 @@ private fun ConnectedHome(
                         val gen = assembly.controller.captureGeneration()
                         val action: (ObjectiveItem) -> Unit = { obj ->
                           val auth = assembly.controller.state.authority
-                          if (route === targetDestination && !isApprovalPanelOpen && !isAttentionFullListOpen &&
+                          if (route === targetDestination && !isApprovalPanelOpen && !isAttentionFullListOpen && !settingsOverlayVisible &&
                             verified(obj.commodoreId) && auth != null && auth.canMutate && auth.ownsCommodore(obj.commodoreId)
                           ) {
                             coroutineScope.launch {
@@ -806,7 +889,7 @@ private fun ConnectedHome(
                         val gen = assembly.controller.captureGeneration()
                         val action: (ObjectiveItem) -> Unit = { obj ->
                           val auth = assembly.controller.state.authority
-                          if (route === targetDestination && !isApprovalPanelOpen && !isAttentionFullListOpen &&
+                          if (route === targetDestination && !isApprovalPanelOpen && !isAttentionFullListOpen && !settingsOverlayVisible &&
                             verified(obj.commodoreId) && auth != null && auth.canMutate && auth.ownsCommodore(obj.commodoreId)
                           ) {
                             coroutineScope.launch {
@@ -833,7 +916,7 @@ private fun ConnectedHome(
       )
 
       AttentionRequestBanner(
-        banner = bannerModel.takeIf { sessionReadyForBanner && !isApprovalPanelOpen },
+        banner = bannerModel.takeIf { sessionReadyForBanner && !isApprovalPanelOpen && !settingsOverlayVisible },
         onOpen = {
           if (!currentAttention()) return@AttentionRequestBanner
           bannerModel?.let { bannerState.dismiss(it.id) }
@@ -852,7 +935,7 @@ private fun ConnectedHome(
 
       AttentionApprovalPanel(
         state = AttentionPanelUiState(
-          isOpen = isApprovalPanelOpen && foreground && projection != null,
+          isOpen = isApprovalPanelOpen && foreground && projection != null && !settingsOverlayVisible,
           entries = if (foreground) attentionBridge.panelEntries else emptyList(),
           readOnly = attentionBridge.readOnly,
         ),
@@ -873,6 +956,7 @@ private fun ConnectedHome(
           !archiveSearchMounted &&
           !isApprovalPanelOpen &&
           !isAttentionFullListOpen &&
+          !settingsOverlayVisible &&
           archiveSharedState?.authority?.canMutate == true &&
           !state.isReadOnly &&
           !state.managerVisible &&
@@ -904,7 +988,7 @@ private fun ConnectedHome(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         )
       } else if (toast != null && verified(null) && !isApprovalPanelOpen && !isAttentionFullListOpen &&
-        archiveSharedState?.authority?.canReadSensitiveData == true
+        !settingsOverlayVisible && archiveSharedState?.authority?.canReadSensitiveData == true
       ) {
         val strings = ArchiveSearchStrings.forLocale()
         val text = when (toast.kind) {
@@ -921,6 +1005,30 @@ private fun ConnectedHome(
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
           ) { androidx.compose.material3.Text(text) }
         }
+      }
+    }
+  }
+}
+
+// Keep the actual search/board visit mounted, but hide its actions while Settings covers it.
+@Composable
+private fun SettingsHost(
+  vm: FleetViewModel,
+  visible: Boolean,
+  home: @Composable BoxScope.() -> Unit,
+) {
+  Box(Modifier.fillMaxSize()) {
+    Box(
+      modifier = Modifier.fillMaxSize().semantics { if (visible) hideFromAccessibility() },
+      content = home,
+    )
+    if (visible) {
+      Box(
+        modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+          awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+        },
+      ) {
+        SettingsPhoneHost(coordinator = vm.settingsCoordinator, onLeaveSettings = { _ -> })
       }
     }
   }

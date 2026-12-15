@@ -39,7 +39,8 @@ data class CommodoreListResult(
 
 internal class FleetRemoteClient(
   private val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
-) : com.dotobokuri.fleet.nativeapp.connections.ConsoleTransport {
+) : com.dotobokuri.fleet.nativeapp.connections.ConsoleTransport,
+    com.dotobokuri.fleet.nativeapp.connections.ConsoleDisplayTransport {
   override fun join(
     target: SavedConsole,
     token: String?,
@@ -106,6 +107,14 @@ internal class FleetRemoteClient(
                      request: RequestLifetime): ConsoleJSONResponse {
     val response = execute(target, target.origin + call.path, call.method, call.body,
       cookies, includeOrigin = true, request = request)
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+  }
+
+  override fun displaySettings(target: SavedConsole, cookies: Map<String, String>, patch: String?,
+                               request: RequestLifetime): ConsoleJSONResponse {
+    val response = execute(target, target.origin + "/api/v1/settings/global", if (patch == null) "GET" else "PUT",
+      patch, cookies, includeOrigin = true, request = request)
     if (response.code == 401) throw FleetException(response.authError(), 401)
     return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
   }
