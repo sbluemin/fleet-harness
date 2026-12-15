@@ -48,6 +48,53 @@ interface Scope { owner: ObjectiveOwner; documents: Map<string, ObjectiveDocumen
 const emptyArchive = (): Archive => ({ revision: 0, entries: [], deletions: [], events: [] });
 const failure = () => new ObjectiveArchiveError(503, "archive_recovery_required");
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
+function retryableRemoveError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "EACCES" || code === "EPERM" || code === "ENOTEMPTY";
+}
+/** 심볼릭 링크를 따라가지 않고 대상 트리 내부의 소유자 쓰기·탐색 권한만 복구한다. */
+function makeTreeWritable(root: string): boolean {
+  let changed = false;
+  const visit = (target: string): void => {
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(target); } catch (error) { if (missing(error)) return; throw error; }
+    if (stat.isSymbolicLink()) return;
+    if (stat.isDirectory()) {
+      const mode = stat.mode & 0o777;
+      if ((mode & 0o700) !== 0o700) {
+        fs.chmodSync(target, mode | 0o700);
+        changed = true;
+      }
+      for (const entry of fs.readdirSync(target, { withFileTypes: true })) visit(path.join(target, entry.name));
+    } else if (stat.isFile()) {
+      const mode = stat.mode & 0o777;
+      if ((mode & 0o200) === 0) {
+        fs.chmodSync(target, mode | 0o200);
+        changed = true;
+      }
+    }
+  };
+  visit(root);
+  return changed;
+}
+function removeDirectoryTree(dir: string): void {
+  try { fs.rmSync(dir, { recursive: true, force: true }); }
+  catch (error) {
+    if (!retryableRemoveError(error)) throw error;
+    let changed = false;
+    try { changed = makeTreeWritable(dir); } catch { /* 권한 복구가 막혀도 원래 오류를 유지한다. */ }
+    if (!changed) throw error;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+class PurgeDocumentError extends Error {
+  readonly cause: unknown;
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "PurgeDocumentError";
+    this.cause = cause;
+  }
+}
 function exists(file: string): boolean {
   try { fs.lstatSync(file); return true; } catch (error) { if (missing(error)) return false; throw error; }
 }
@@ -175,7 +222,9 @@ export function createObjectiveStorage(deps: {
   /** 복구한 명부의 별칭을 소유 저장소에 커밋한다. 커밋하지 못한 별칭은 명부에 남기고, 기동은 중단하지 않는다. 반환은 명부에서 거둬도 되는 theaterId. */
   migrateRegistrationAliases?: (entries: readonly LegacyTheaterAlias[]) => readonly string[] | void;
   createStore?: typeof createDurableJsonStore;
+  now?: () => number;
 }) {
+  const now = deps.now ?? Date.now;
   const scopes = new Map<string, Scope>();
   // 저장한 문서는 바꾸지 않고 교체한다. 같은 문서의 깊은 정규화와 cwd 판정을 조회마다 반복하지 않는다.
   const decoded = new WeakMap<ObjectiveDocument, { readonly owner: ObjectiveOwner; readonly record: ObjectiveRecord }>();
@@ -213,7 +262,7 @@ export function createObjectiveStorage(deps: {
     }
   }
   function purgeDocuments(scope: Scope, purgeIds: readonly string[]): void {
-    for (const id of purgeIds) fs.rmSync(objectiveDir(scope, id), { recursive: true, force: true });
+    for (const id of purgeIds) removeDirectoryTree(objectiveDir(scope, id));
   }
   function prepare(scope: Scope, transaction: Transaction): string {
     const id = randomUUID();
@@ -224,7 +273,8 @@ export function createObjectiveStorage(deps: {
   function apply(scope: Scope, tx: Transaction, id: string): void {
     writeDocuments(scope, tx.documents);
     // 누락 문서를 추측해 지우지 않는다. 준비 저널이 지정한 영구 삭제만 재실행한다.
-    purgeDocuments(scope, tx.purgeIds);
+    try { purgeDocuments(scope, tx.purgeIds); }
+    catch (error) { throw new PurgeDocumentError(error); }
     archiveStore(scope).save(tx.archive);
     scope.documents = new Map(tx.documents.map((doc) => [doc.id, doc])); scope.archive = tx.archive;
     fs.rmSync(journalPath(scope, id), { force: true });
@@ -249,10 +299,13 @@ export function createObjectiveStorage(deps: {
     if (referenced.some((ref) => !archive.unavailable?.includes(ref) && !documentIds.has(ref))
       || tx.purgeIds.some((purgeId) => documentIds.has(purgeId) || referenced.includes(purgeId) || archive.unavailable?.includes(purgeId))) throw failure();
     // state의 저장 모양은 등록만이다. readRegistrations가 만든 본문 뷰를 다시 쓰지 않는다.
-    deps.stateStore.save(value.state as DurableConsoleState);
-    // 본문 적용이 뒤에서 보류되어도 이미 확정한 등록 after-image를 옛 명부로 덮지 않는다.
-    previousRaw = value.state as Record<string, unknown>;
-    state = tx.state;
+    // 실행 중 재시도에서는 이미 기동·이전 저장이 확정한 전역 state.json을 옛 스냅샷으로 덮지 않는다.
+    if (!ready) {
+      deps.stateStore.save(value.state as DurableConsoleState);
+      // 본문 적용이 뒤에서 보류되어도 이미 확정한 등록 after-image를 옛 명부로 덮지 않는다.
+      previousRaw = value.state as Record<string, unknown>;
+      state = tx.state;
+    }
     apply(scope, tx, id);
   }
   function dropReadHold(scope: Scope, id: string, clearUnavailable: boolean): void {
@@ -504,7 +557,7 @@ export function createObjectiveStorage(deps: {
       } catch { continue; }
       for (const entry of entries) {
         if (!entry.isDirectory() || !ledger.ids.has(entry.name) || !(readable.has(entry.name) || (allLoaded && !known.has(entry.name)))) continue;
-        try { fs.rmSync(path.join(objectives, entry.name), { recursive: true, force: true }); }
+        try { removeDirectoryTree(path.join(objectives, entry.name)); }
         catch (error) { console.warn(`[objectives] ${entry.name}: ${error instanceof Error ? error.message : "legacy_prune_failed"}; original preserved`); }
       }
       try { if (!fs.readdirSync(objectives).length) fs.rmdirSync(objectives); } catch { /* 다음 기동이 다시 정리한다. */ }
@@ -584,8 +637,12 @@ export function createObjectiveStorage(deps: {
       holdIds(scope, [...purgeConflict], "purge_conflict", "0".repeat(64));
       scope.archive = { ...scope.archive, events: scope.archive.events.filter((row) => !purgeConflict.has(row.objectiveId)) };
     }
-    purgeDocuments(scope, purgeIds.filter((id) => !purgeConflict.has(id)));
-    for (const id of purgeIds) if (!purgeConflict.has(id)) scope.documents.delete(id);
+    for (const id of purgeIds) {
+      if (purgeConflict.has(id)) continue;
+      try { purgeDocuments(scope, [id]); }
+      catch (error) { console.warn(`[objectives] ${id}: ${error instanceof Error ? error.message : "purge_failed"}; original preserved`); }
+      scope.documents.delete(id);
+    }
     readDocuments(scope, persistentHolds(scope));
     for (const id of [...scope.archive.entries.map((row) => row.objectiveId), ...scope.archive.deletions.flatMap((row) => row.objectiveIds)]) {
       if (!scope.documents.has(id) && !scope.unreadable.has(id)) scope.archive = { ...scope.archive, unavailable: [...new Set([...scope.archive.unavailable ?? [], id])] };
@@ -602,7 +659,7 @@ export function createObjectiveStorage(deps: {
       if (pendingRename.has(id)) continue;
       if (!scope.archive.entries.some((row) => row.objectiveId === id) && !scope.archive.deletions.some((row) => row.objectiveIds.includes(id))) holdIds(scope, [id], "index_missing", "0".repeat(64));
     }
-    if (persistArchive) {
+    if (persistArchive && !scope.journalDeferred) {
       // 읽은 색인과 같으면 다시 쓰지 않는다. 키 순서만 다른 정규화가 재시작마다 archive.json을 바꾸면 안 된다.
       if (!loadedArchive || !isDeepStrictEqual(loadedArchive, scope.archive)) archiveStore(scope).save(scope.archive);
       if (touched.length) rememberImported(owner.directory, touched);
@@ -621,28 +678,57 @@ export function createObjectiveStorage(deps: {
   const retryAfterMs = 30_000;
   const failedAtLoad = new Set<string>();
   function held(scope: Scope): boolean { return scope.indexUnread === true || scope.journalDeferred === true || scope.unmerged === true; }
-  function scopeOf(commodoreId: string): Scope {
+  function activeIdsOf(scope: Scope): readonly string[] {
+    const hidden = inactive(scope);
+    return [...scope.documents.values()].filter((doc) => !doc.pending && !hidden.has(doc.id)).map((doc) => doc.id).sort();
+  }
+  function deletionSignatureOf(scope: Scope): readonly { readonly deletionId: string; readonly kind: Deletion["kind"]; readonly targetId: string; readonly objectiveIds: readonly string[] }[] {
+    return scope.archive.deletions
+      .filter((row) => !row.objectiveIds.some((id) => unavailable(scope, id)))
+      .map((row) => ({ deletionId: row.deletionId, kind: row.kind, targetId: row.targetId, objectiveIds: [...row.objectiveIds].sort() }))
+      .sort((a, b) => a.deletionId.localeCompare(b.deletionId));
+  }
+  function sameActiveAndDeletions(before: Scope, after: Scope): boolean {
+    return isDeepStrictEqual(activeIdsOf(before), activeIdsOf(after))
+      && isDeepStrictEqual(deletionSignatureOf(before), deletionSignatureOf(after));
+  }
+  function scopeOf(commodoreId: string, allowRetry = true): Scope {
     assertReady();
     if (unavailableOwners.has(commodoreId)) throw new ObjectiveArchiveError(503, "objective_owner_unavailable");
     const existing = scopes.get(commodoreId);
     const owner = deps.owners().find((entry) => entry.commodoreId === commodoreId);
     if (!owner) throw new ObjectiveArchiveError(503, "objective_owner_unavailable");
-    // 일시적 읽기 실패는 재시작까지 붙잡아 두지 않는다. 간격이 지난 접근에서만 다시 읽고, 실패해도 디스크는 쓰지 않는다.
-    if (existing && !(existing.indexUnread && Date.now() >= (retryNotBefore.get(commodoreId) ?? 0))) return existing;
+    // 일시적 읽기·저널 복구 실패는 재시작까지 붙잡아 두지 않는다. 간격이 지난 접근에서만 다시 시도한다.
+    const retriable = allowRetry && existing && (existing.indexUnread || existing.journalDeferred) && now() >= (retryNotBefore.get(commodoreId) ?? 0);
+    if (existing && !retriable) return existing;
     try {
       const scope = readScope(owner);
-      // 기동 스냅샷에 없던 owner를 저장 계획에 넣으면 레지스트리가 모르는 활성 목표가 purge된다. 재시작 전까지 읽기만 한다.
-      if (failedAtLoad.has(commodoreId)) scope.unmerged = true;
+      if (scope.journalDeferred) {
+        retryNotBefore.set(commodoreId, now() + retryAfterMs);
+        if (existing?.journalDeferred) return existing;
+        scopes.set(commodoreId, scope);
+        return scope;
+      }
+      // 기동 스냅샷과 활성·삭제 집합이 달라진 복구만 읽기 전용으로 둔다. 보관 영구 삭제처럼 집합이 같으면 바로 쓰기를 푼다.
+      if (failedAtLoad.has(commodoreId) || (existing?.journalDeferred && !sameActiveAndDeletions(existing, scope))) scope.unmerged = true;
       scopes.set(commodoreId, scope);
+      deferredAliasOwners.delete(commodoreId);
       retryNotBefore.delete(commodoreId);
       return scope;
     } catch (error) {
       console.warn(`[objectives] owner ${commodoreId}: ${error instanceof Error ? error.message : "archive_recovery_required"}; original preserved`);
-      retryNotBefore.set(commodoreId, Date.now() + retryAfterMs);
-      if (existing?.indexUnread) return existing;
+      retryNotBefore.set(commodoreId, now() + retryAfterMs);
+      if (existing?.indexUnread || existing?.journalDeferred) return existing;
       const scope = holdDirectory(owner);
       scopes.set(commodoreId, scope);
       return scope;
+    }
+  }
+  function retryDeferredScopes(): void {
+    for (const [commodoreId, scope] of [...scopes]) {
+      if ((scope.indexUnread || scope.journalDeferred) && now() >= (retryNotBefore.get(commodoreId) ?? 0)) {
+        try { scopeOf(commodoreId); } catch { /* 소유자가 사라졌거나 아직 보류 중이다. */ }
+      }
     }
   }
   function encodeDeletion(row: DurableDeletionTombstone, commodoreId: string): Deletion {
@@ -749,10 +835,12 @@ export function createObjectiveStorage(deps: {
   }
   function entries(): readonly ArchivedObjective[] {
     assertReady();
+    retryDeferredScopes();
     return [...scopes.values()].flatMap((scope) => scope.archive.entries.filter((row) => !unavailable(scope, row.objectiveId)).map(({ objectiveId, ...rest }) => ({ ...rest, objectiveRecord: recordOf(scope, document(scope, objectiveId)) })));
   }
   function entry(id: string): ArchivedObjective | null {
     assertReady();
+    retryDeferredScopes();
     for (const scope of scopes.values()) {
       let lookup = archiveLookups.get(scope);
       if (lookup?.documents !== scope.documents || lookup.entries !== scope.archive.entries) {
@@ -778,6 +866,7 @@ export function createObjectiveStorage(deps: {
   }
   function events(): readonly ArchiveLifecycleEvent[] {
     assertReady();
+    retryDeferredScopes();
     return [...scopes.values()].flatMap((scope) => scope.archive.events.filter((row) => !unavailable(scope, row.objectiveId)).map((row) => {
       const doc = scope.documents.get(row.objectiveId);
       return { ...row, commodoreId: scope.owner.commodoreId, theaterId: row.theaterId ?? (doc ? scope.owner.theaterIdOf(doc.cwd as string) : scope.owner.legacyTheaterId),
@@ -796,7 +885,7 @@ export function createObjectiveStorage(deps: {
         throw new ObjectiveArchiveError(409, "objective_owner_recovery_required");
       }
     }
-    for (const id of new Set([...next.objectiveRecords.map((node) => node.commodoreId), ...archived.map((entry) => entry.objectiveRecord.commodoreId), ...(next.deletionTombstones ?? []).flatMap((row) => [...deletionObjectiveRecords(row).map((node) => node.commodoreId), ...(row.kind === "theater" ? [ownerOfTheater(row.targetId)].filter((id): id is string => !!id) : [])])])) scopeOf(id);
+    for (const id of new Set([...next.objectiveRecords.map((node) => node.commodoreId), ...archived.map((entry) => entry.objectiveRecord.commodoreId), ...(next.deletionTombstones ?? []).flatMap((row) => [...deletionObjectiveRecords(row).map((node) => node.commodoreId), ...(row.kind === "theater" ? [ownerOfTheater(row.targetId)].filter((id): id is string => !!id) : [])])])) scopeOf(id, false);
     const registration = registrationState(next);
     for (const scope of scopes.values()) if (held(scope) && (next.objectiveRecords.some((node) => node.commodoreId === scope.owner.commodoreId) || archived.some((entry) => entry.objectiveRecord.commodoreId === scope.owner.commodoreId) || (next.deletionTombstones ?? []).some((row) => row.kind === "theater" ? row.targetId === scope.owner.legacyTheaterId || deletionObjectiveRecords(row).some((node) => node.commodoreId === scope.owner.commodoreId) : row.objectiveRecord.commodoreId === scope.owner.commodoreId))) console.warn(`[objectives] owner ${scope.owner.commodoreId}: objective_owner_recovery_required; original preserved`);
     const plans = [...scopes.values()].filter((scope) => !held(scope)).map((scope) => {
@@ -837,14 +926,33 @@ export function createObjectiveStorage(deps: {
       return transaction.purgeIds.length > 0 || !isDeepStrictEqual(previous, new Map(transaction.documents.map((doc) => [doc.id, doc])))
         || !isDeepStrictEqual(scope.archive, transaction.archive);
     });
+    let purgeFailure: unknown = null;
     try {
       // owner별 prepare → 등록 → apply → finalize 의미는 유지한다. 본문은 별도 일시 저널에만 담는다.
       for (const plan of plans) plan.id = prepare(plan.scope, plan.transaction);
       deps.stateStore.save(registration);
-      for (const { scope, transaction, id } of plans) apply(scope, transaction, id);
-      state = next;
-      baseline = next;
+      for (const { scope, transaction, id } of plans) {
+        try {
+          apply(scope, transaction, id);
+        } catch (error) {
+          if (!(error instanceof PurgeDocumentError)) throw error;
+          // 한 소유자의 폴더 삭제 실패는 전역 blocked로 번지지 않게 그 소유자 저널만 보류한다.
+          scope.archive = { ...scope.archive, transaction: id };
+          scope.journalDeferred = true;
+          deferredAliasOwners.add(scope.owner.commodoreId);
+          retryNotBefore.set(scope.owner.commodoreId, now() + retryAfterMs);
+          console.warn(`[objectives] owner ${scope.owner.commodoreId}: ${error.message}; original preserved`);
+          purgeFailure ??= error.cause;
+        }
+      }
+      if (!purgeFailure) {
+        state = next;
+        baseline = next;
+      } else {
+        baseline = snapshot();
+      }
     } catch (error) { blocked = true; throw error; }
+    if (purgeFailure) throw purgeFailure;
   }
   function acknowledgeEvents(ids: readonly string[]): void {
     assertReady(); const consumed = new Set(ids);
@@ -894,7 +1002,11 @@ export function createObjectiveStorage(deps: {
         const owner = deps.owners().find((candidate) => !visitedOwners.has(candidate.commodoreId));
         if (!owner) break;
         visitedOwners.add(owner.commodoreId);
-        try { const scope = readScope(owner); scopes.set(owner.commodoreId, scope); }
+        try {
+          const scope = readScope(owner);
+          scopes.set(owner.commodoreId, scope);
+          if (scope.journalDeferred) retryNotBefore.set(owner.commodoreId, now() + retryAfterMs);
+        }
         catch (error) {
           failedOwners.add(owner.commodoreId);
           failedAtLoad.add(owner.commodoreId);

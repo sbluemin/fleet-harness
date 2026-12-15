@@ -188,8 +188,13 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       }
     }
   };
+  const warnBoard = (phase: string, error: unknown) => {
+    console.warn(`[objectives] commodore board ${phase} skipped: ${error instanceof Error ? error.message : String(error)}`);
+  };
   cleanups.push(deps.subscribeObjectives((event) => {
-    if (!disposed && sink.automatic() && event.commodoreId === commodoreId) boardChanged(runner);
+    if (!disposed && sink.automatic() && event.commodoreId === commodoreId) {
+      try { boardChanged(runner); } catch (error) { warnBoard("changed", error); }
+    }
   }));
 
   // 그룹 대화의 대기 중 — 열린 목표에서 지휘관과 띄운 구성원이 모두 멈춰 `SETTLE_MS` 이어지면 들어선 것이다.
@@ -252,13 +257,17 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     for (const reason of [...heardReasons]) if (!standing.has(reason)) heardReasons.delete(reason);
     if (!heardReasons.size) runner.blockedHeard.delete(objective.id);
   };
-  const settleTimer = setInterval(() => settle(runner, false), SETTLE_CHECK_MS);
+  const settleTimer = setInterval(() => {
+    try { settle(runner, false); } catch (error) { warnBoard("settle", error); }
+  }, SETTLE_CHECK_MS);
   settleTimer.unref?.();
   cleanups.push(() => clearInterval(settleTimer));
   queueMicrotask(() => {
     if (disposed || !sink.automatic()) return;
-    waitingChanged(runner, deps.objectives(runner.commodoreId));
-    settle(runner, true);
+    try {
+      waitingChanged(runner, deps.objectives(runner.commodoreId));
+      settle(runner, true);
+    } catch (error) { warnBoard("init", error); }
   });
 
   /** 이번 턴의 보드 요약 — 깨운 목표의 지금 자리와 지난 턴 뒤 이동, 그리고 깨우지 않은 목표의 이동. 이동 기록은 여기서 비운다. */
@@ -381,7 +390,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   // 모두 쉰다. 새로 정체된 목표만 한 번 깨우고, 움직이거나 보드에서 사라지면 표시를 거둔다.
   const stallTimer = setInterval(() => {
     if (disposed || !sink.automatic() || !deps.observe) return;
-    {
+    try {
       const objectives = deps.objectives(runner.commodoreId);
       const stalled = new Set(stalledObjectives(objectives, deps.observe, now()));
       let changed = false;
@@ -404,7 +413,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
         if (episode !== null) runner.notifiedStall.set(id, episode);
       }
       if (changed) publish(runner);
-    }
+    } catch (error) { warnBoard("stall", error); }
   }, STALL_CHECK_MS);
   stallTimer.unref?.();
   cleanups.push(() => clearInterval(stallTimer));
