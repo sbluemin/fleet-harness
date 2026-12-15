@@ -2,7 +2,7 @@
 
 A narrow browser still ran the desktop layout. Test the SwiftUI or Compose app on a fresh simulator or emulator. The apps build independently of the Console web bundle. Run the examples from the target checkout root and stop on failure.
 
-**Mobile Native Verify** (`.github/workflows/mobile-ios-verify.yml`) runs only on `workflow_dispatch`. Neither PR checks nor a `canary` push runs it. Check the manual run for the exact commit or report the native checks you ran locally.
+**Mobile Native Verify** (`.github/workflows/mobile-ios-verify.yml`) runs both apps’ checks on PRs that change files under `runtime/fleet-mobile/native/ios/` or `runtime/fleet-mobile/native/android/`. It also supports `workflow_dispatch` but does not run on a `canary` push. Check the run for the exact commit or report the native checks you ran locally.
 
 ## Pair the right device
 

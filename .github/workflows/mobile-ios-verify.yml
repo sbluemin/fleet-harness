@@ -2,6 +2,10 @@ name: Mobile Native Verify
 
 # 각 앱을 독립 프로젝트로 검증한다. 배포용 서명·업로드는 하지 않는다.
 on:
+  pull_request:
+    paths:
+      - 'runtime/fleet-mobile/native/ios/**'
+      - 'runtime/fleet-mobile/native/android/**'
   workflow_dispatch:
 
 permissions:
