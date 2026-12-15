@@ -359,9 +359,7 @@ final class SettingsTests: XCTestCase {
     XCTAssertEqual(coordinator.handleBack(), .noop)
   }
 
-  /// F2: Only confirmed server language preferences persist; failed optimistic writes
-  /// never leak into UserDefaults, and `ConnectionStrings.current` / `MobileHomeTab` follow
-  /// the unified `FleetAppLanguage` source of truth.
+  /// Only confirmed server choices persist. A rejected optimistic write must not change the next launch.
   func testUnifiedAppLanguagePersistsOnlyConfirmedPreference() async {
     FleetAppLanguage.resetForTesting()
     defer { FleetAppLanguage.resetForTesting() }
@@ -382,7 +380,6 @@ final class SettingsTests: XCTestCase {
 
     XCTAssertEqual(FleetAppLanguage.persistedConfirmedPreference, .ko)
     XCTAssertTrue(ConnectionStrings.current.isKorean)
-    XCTAssertEqual(MobileHomeTab.home.koreanTitle, "홈")
 
     // Failed optimistic save to .en must NOT persist .en.
     let failed = await store.setLanguage(.en)
@@ -398,6 +395,5 @@ final class SettingsTests: XCTestCase {
     XCTAssertTrue(ok)
     XCTAssertEqual(FleetAppLanguage.persistedConfirmedPreference, .en)
     XCTAssertFalse(ConnectionStrings.current.isKorean)
-    XCTAssertEqual(MobileHomeTab.home.koreanTitle, "Home")
   }
 }

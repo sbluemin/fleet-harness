@@ -721,9 +721,10 @@ private fun CommanderChatBody(
                       attachmentIds = ids,
                       onAccepted = {
                         val acceptedState = controller.uiState.value
+                        // The composer belongs to the root conversation, not its current timeline filter.
                         if (
-                          acceptedState.activeScope == expectedScope &&
-                          acceptedState.sessionKey == expectedSessionKey
+                          acceptedState.rootScope == current.rootScope &&
+                          acceptedState.sessionKey == expectedSessionKey && !acceptedState.isRevoked
                         ) {
                           expectedComposer.clearSentAttachments(ids)
                         }
