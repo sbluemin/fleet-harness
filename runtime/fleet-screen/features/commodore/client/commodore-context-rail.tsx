@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
-import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
@@ -15,7 +14,7 @@ import { CommodoreAvatar } from "./commodore-avatar.js";
 import { commodoreConsultationCutoff } from "./commodore-chat.js";
 import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
 import { reportCommodoreSettingsOutcome } from "./commodore-settings-outcome.js";
-import { COMMODORE_SURFACE_ID, openCommodoreConversation } from "./commodore-conversation.js";
+import { COMMODORE_SURFACE_ID, openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
@@ -73,7 +72,6 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const name = useCommodoreName(commodoreId ?? "", t);
   const accent = useAvatarAccent(commodoreId ? commodoreAvatarKey(commodoreId) : null);
   const tasks = commodoreTasksList();
-  const desktop = useViewMode().effective !== "mobile";
   const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
   const panelState = useObjectivePanelState(commodoreId);
   // 일반 보드에는 보관되지 않은 목표가 있다. finishedObjectives는 보관함용이다.
@@ -81,7 +79,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const onOpenObjective = scope.kind === "surface" && typeof scope.params.onOpenObjective === "function"
     ? (scope.params.onOpenObjective as (ownerCommodoreId: string, objectiveId: string) => void)
     : null;
-  const usesObjectivePanel = desktop && nav === null && onOpenObjective === null;
+  const usesObjectivePanel = nav === null && onOpenObjective === null;
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const hasPanelUnread = useMemo(() => {
     if (!usesObjectivePanel || commodoreId === null) return false;
@@ -232,8 +230,8 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   }], extras, {
     accent,
     control: <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" />,
-    // 데스크톱은 입력창 위 줄 대신 레일이 이 사령관의 설정 묶음과 공급자별 쿼터 링(브라우저 칩 아래)을 싣는다. 폰은 지금 자리를 쓴다.
-    ...(desktop && view ? {
+    // 레일이 이 사령관의 설정 묶음과 공급자별 쿼터 링(브라우저 칩 아래)을 싣는다.
+    ...(view ? {
       settings: (
         <CommodoreComposerSettings
           t={t}
@@ -245,7 +243,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
         />
       ),
     } : {}),
-    quota: desktop,
+    quota: true,
   })}</>;
 };
 
@@ -256,7 +254,6 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
 const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   const chromeT = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
-  const desktop = useViewMode().effective !== "mobile";
   const taskforceId = scope.kind === "surface" && scope.surfaceId === TASKFORCE_SURFACE_ID && typeof scope.params.taskforceId === "string" ? scope.params.taskforceId : null;
   const { state } = useTaskforce(taskforceId ?? "");
   const members = state?.members;
@@ -289,7 +286,7 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   }, [members, revision, language, onOpenCommodore, chromeT]);
   if (taskforceId === null || !state) return null;
   // TaskForce에는 설정 묶음이 없고 공급자별 쿼터 링만 브라우저 칩 아래에 선다(데스크톱).
-  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore }), { quota: desktop })}</>;
+  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore }), { quota: true })}</>;
 };
 
 let commodoreRevision = 0;

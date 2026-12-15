@@ -5,7 +5,7 @@ import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.
 import { refreshCommodoreList, replaceCommodoreList, replaceCommodoreSidebarLayout, replaceSidebarOrder, useCommodoreSidebarLayout } from "./commodore-list.js";
 import { updateCommodoreSidebar } from "./theaters-api.js";
 
-/** 데스크톱과 모바일이 같은 응답·SSE 합류 규칙으로 섹션 명령을 실행한다. */
+/** 공통 응답·SSE 합류 규칙으로 섹션 명령을 실행한다. */
 export function useCommodoreSidebarCommands() {
   const layout = useCommodoreSidebarLayout();
   const [error, setError] = useState(false);

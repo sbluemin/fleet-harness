@@ -81,7 +81,7 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
   const activeId = filtered.length ? `${baseId}-option-${filtered[clamped]!.id}` : undefined;
 
   // 자리는 실측으로 정한다 — 카드 폭은 고정, 높이는 후보 수에 따라 달라진다.
-  // 모바일 시트가 스크롤되면 트리거가 움직이므로 같은 측정을 다시 돌린다(아래 dismissOnScroll).
+  // 트리거 위치가 바뀌면 같은 측정을 다시 돌린다.
   const place = useRef<() => void>(() => {});
   place.current = () => {
     if (!anchor) return;
@@ -125,18 +125,6 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
   const anchorRefs = useMemo(() => [anchorRef] as const, []);
   const shouldDismissOnScroll = useCallback((event: Event) => {
     if (event.target instanceof Node && rootRef.current?.contains(event.target)) return false;
-    const target = event.target;
-    const currentAnchor = anchorRef.current;
-    if (target instanceof Element && target.closest('[data-host-surface="mobile-sheet"]')) {
-      // 시트 안 스크롤은 닫지 않고 트리거를 따라간다 — 트리거가 스크롤 영역 밖으로 나가면 닫는다.
-      if (!currentAnchor?.isConnected) return true;
-      if (!target.contains(currentAnchor)) return false;
-      const viewport = target.getBoundingClientRect();
-      const rect = currentAnchor.getBoundingClientRect();
-      if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) return true;
-      place.current();
-      return false;
-    }
     return true;
   }, []);
 

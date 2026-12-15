@@ -126,7 +126,7 @@ export function selectBrowserSpaceForSurface(
 }
 
 /**
- * 비네이티브 표현 보존 판정: `pages === null`(웹·모바일)이면 엔진 응답과 무관하게 항상 `"viewer"`다.
+ * 비네이티브 표현 보존 판정: `pages === null`(웹)이면 엔진 응답과 무관하게 항상 `"viewer"`다.
  */
 export function resolveBrowserSurfaceMode(
   pages: PageSlot | null,

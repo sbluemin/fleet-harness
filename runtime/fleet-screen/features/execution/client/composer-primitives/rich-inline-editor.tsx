@@ -653,7 +653,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       if (disabled) emitTrigger(null);
     }, [disabled, emitTrigger]);
 
-    // 모바일 Enter·문단 삽입·서식 단축키를 가로채 명시적 <br data-nl="1"> 규약을 지킨다.
+    // 소프트 키보드 Enter·문단 삽입·서식 단축키를 가로채 명시적 <br data-nl="1"> 규약을 지킨다.
     useEffect(() => {
       const root = rootRef.current;
       if (!root) return;

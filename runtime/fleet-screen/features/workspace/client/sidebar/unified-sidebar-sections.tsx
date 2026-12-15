@@ -110,7 +110,7 @@ export interface UnifiedStandingFrame {
 
 /**
  * 통합 사이드바 — 머신 머리글과 머신별 섹션 반복 없이, 배치 한 벌에 모든 머신의 사령관을 그린다.
- * 슬롯 기반 단일 경로만 유지하며, 브라우저·모바일은 호출자가 로컬 섹션 경로를 그린다.
+ * 슬롯 기반 단일 경로만 유지하며, 브라우저는 호출자가 로컬 섹션 경로를 그린다.
  */
 export function UnifiedSidebarList({ list, unified, standingCommodores, commodoresLoaded = true, owningCommodoreId, onOpenHomeCommodore, standingMenu }: {
   readonly standingCommodores: readonly SidebarCommodore[];

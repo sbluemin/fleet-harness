@@ -37,7 +37,7 @@ import { isMonitoringReadOnlyError, type ServerStore } from "../../../../core/cl
  * - 슬롯 기반 단일 경로: `isScreenUnifiedSidebar(slots, serverCount)`가 참일 때 `homeStore`에 유지되는
  *   화면 컨트롤러가 모든 연결 서버의 `core:attention` 명부로 스냅숏을 만들고, 집 연결 `UNIFIED_SIDEBAR_PATH`로
  *   배치를 읽고 직렬 저장한다.
- * - 브라우저(`manage: null`, 1대)·모바일(`home: null`, `layout` 무관): `active`가 거짓이고 각 호스트 기존 경로를 유지한다.
+ * - 브라우저(`manage: null`, 1대)·홈 없음(`home: null`): `active`가 거짓이고 각 호스트 기존 경로를 유지한다.
  */
 
 const SCREEN_UNIFIED_RETAIN_KEY = "workspace:unified-sidebar";
@@ -54,11 +54,10 @@ const EMPTY_EPHEMERAL_LAYOUT: UnifiedSidebarLayout = {
  * 자리 값만으로 화면 관리 통합 사이드바 활성 여부를 판정한다(플랫폼·UA 판별 없음).
  * - Desktop(1·2대+): `wide` + `home!=null` + (`manage!=null` || `serverCount > 1`) → true
  * - 브라우저(`auto`, `manage:null`, 1대) → false
- * - 모바일(`home:null`, `layout` 무관) → false
+ * - 홈 없음(`home:null`) → false
  */
 export function isScreenUnifiedSidebar(slots: ScreenSlots | null, serverCount: number): boolean {
   if (slots === null) return false;
-  if (slots.shell.layout === "compact") return false;
   if (slots.connections.home === null) return false;
   return slots.connections.manage !== null || serverCount > 1;
 }

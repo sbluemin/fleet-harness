@@ -310,7 +310,6 @@ export interface UnifiedComposerDeckProps {
   readonly controller: UnifiedDeckController;
   readonly note?: ReactNode;
   readonly emptyText?: string;
-  readonly phone?: boolean;
   readonly className?: string;
 }
 
@@ -321,7 +320,6 @@ export function UnifiedComposerDeck({
   controller,
   note,
   emptyText,
-  phone = false,
   className,
 }: UnifiedComposerDeckProps) {
   const deckRef = useRef<HTMLDivElement | null>(null);
@@ -354,7 +352,6 @@ export function UnifiedComposerDeck({
         "fc-unified-deck",
         hasSubmenu ? "has-submenu" : null,
         below ? "is-below" : null,
-        phone ? "is-phone" : null,
         className,
       ].filter(Boolean).join(" ")}
       {...(hasRows ? { role: "listbox", "aria-label": t("composer.deck.aria") } : {})}

@@ -108,7 +108,6 @@ export interface DecisionPacketProps {
   /** 사령관 id -> 표시 이름 맵. */
   readonly commodoreNames: ReadonlyMap<string, string>;
   readonly language: ConsoleLocale;
-  readonly phone?: boolean;
   /** 특정 목표 카드에서 바로 패킷으로 진입할 때 초기 포커스할 목표 id. */
   readonly focusObjectiveId?: string | null;
   /** 같은 목표 id로 재진입할 때도 포커스를 갱신하기 위한 증가 카운터. */
@@ -244,12 +243,11 @@ async function objectivePost(objectiveId: string, language: ConsoleLocale, path:
 }
 
 /** hold 없이 criteriaProposals만 대기 중일 때 기존 /criterion/* 서버 액션으로 제자리 처리. */
-function DirectCriteriaAction({ objective, language, phone }: {
+function DirectCriteriaAction({ objective, language }: {
   readonly objective: Objective;
   readonly language: ConsoleLocale;
-  readonly phone: boolean;
 }) {
-  const t = getT(language, phone);
+  const t = getT(language);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noteId, setNoteId] = useState<string | null>(null);
@@ -343,12 +341,11 @@ function DirectCriteriaAction({ objective, language, phone }: {
 }
 
 /** hold 없이 awaitingReview만 켜진 목표를 실제 /objective/complete · /followup/discard 계약으로 완료. */
-function DirectReviewAction({ objective, language, phone }: {
+function DirectReviewAction({ objective, language }: {
   readonly objective: Objective;
   readonly language: ConsoleLocale;
-  readonly phone: boolean;
 }) {
-  const t = getT(language, phone);
+  const t = getT(language);
   const candidates = openFollowups(objective);
   const selectable = isFollowupSelectable(objective);
   const [picks, setPicks] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -436,7 +433,6 @@ export function DecisionPacket({
   commodoreIds,
   commodoreNames,
   language,
-  phone = false,
   focusObjectiveId = null,
   focusNonce = 0,
   resume,
@@ -449,7 +445,7 @@ export function DecisionPacket({
   onStepChange,
   closing = false,
 }: DecisionPacketProps) {
-  const t = useMemo(() => getT(language, phone), [language, phone]);
+  const t = useMemo(() => getT(language), [language]);
   const now = useNow();
   const objectiveSummaries = useObjectiveSummaries();
 
@@ -1381,7 +1377,7 @@ export function DecisionPacket({
                   <span className="objectives-packet-badge is-warn">{t("objectives.packet.kind.criteria")}</span>
                 </div>
               ) : null}
-              <HandedInboxDetail objectiveId={objective.id} kind="criteria" language={language} phone={phone} />
+              <HandedInboxDetail objectiveId={objective.id} kind="criteria" language={language} />
             </div>
           ) : null}
 
@@ -1392,7 +1388,7 @@ export function DecisionPacket({
                   <span className="objectives-packet-badge is-review">{t("objectives.packet.kind.review")}</span>
                 </div>
               ) : null}
-              <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} phone={phone} />
+              <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} />
             </div>
           ) : null}
 
@@ -1406,7 +1402,6 @@ export function DecisionPacket({
               <HandedFollowupCard
                 objectiveId={objective.id}
                 language={language}
-                phone={phone}
                 inline
                 hideReason
               />
@@ -1415,13 +1410,13 @@ export function DecisionPacket({
 
           {hasDirectCriteriaAction && objective ? (
             <div className="objectives-packet-action-block">
-              <DirectCriteriaAction objective={objective} language={language} phone={phone} />
+              <DirectCriteriaAction objective={objective} language={language} />
             </div>
           ) : null}
 
           {hasDirectReviewAction && objective ? (
             <div className="objectives-packet-action-block">
-              <DirectReviewAction objective={objective} language={language} phone={phone} />
+              <DirectReviewAction objective={objective} language={language} />
             </div>
           ) : null}
 

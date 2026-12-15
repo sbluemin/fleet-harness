@@ -11,7 +11,7 @@ import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/feature
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
-import { getState, setState } from "../core/client/src/integration/store.js";
+import { getState, setActiveObjective, setState } from "../core/client/src/integration/store.js";
 import { subscribeConsoleReconnect } from "../core/client/src/integration/objective-records-sse.js";
 import {
   createFakeScreenSlots,
@@ -24,11 +24,9 @@ import { getModelAuthStoreState } from "../features/ai-gateway/client/model-auth
 import { loadModelRoster, readModelRoster, refreshModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
 import { openModelsPage } from "../features/ai-gateway/client/models-page-nav.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
-import { selectMobileCommodore } from "../features/commodore/client/commodore-list.js";
 import { getAgentState } from "../features/execution/client/agent/store.js";
 import { fetchAgentCliStatus } from "../features/execution/client/agent/api.js";
 import { approvalItems } from "../features/execution/client/approval/store.js";
-import { subscribeFinishedObjectives } from "../features/objectives/client/mobile.js";
 import {
   ensureFinishedObjectives,
   finishedObjectives,
@@ -659,7 +657,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     alphaOverrides: Partial<MutableServerState> = {},
     betaOverrides: Partial<MutableServerState> = {},
     storageExtra: Readonly<Record<string, string>> = {},
-    alphaServerOptions: { readonly autoOpenOnReopen?: boolean; readonly rejectWhileConnecting?: boolean; readonly layout?: "wide" | "compact" } = {},
+    alphaServerOptions: { readonly autoOpenOnReopen?: boolean; readonly rejectWhileConnecting?: boolean } = {},
   ) {
     const serverA = makeMutableFakeServer(createDefaultAlphaState(alphaOverrides), alphaServerOptions);
     const serverB = makeMutableFakeServer(createDefaultBetaState(betaOverrides));
@@ -667,7 +665,6 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
       withManage: true,
-      layout: alphaServerOptions.layout ?? "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en", ...storageExtra },
     });
@@ -1235,7 +1232,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(countAvatarPuts(serverA.requests, alphaCreateSwitchStart)).toBe(1);
   });
 
-  it("switch freshness — execution:agent checks each pooled composer against its own session on server switch", async () => {
+  it("switch freshness — execution:agent checks each objective composer against its own session on server switch", async () => {
     const BETA_OBJECTIVE_2_ID = "f2222222-2222-4222-8222-222222222222";
     const { serverA, serverB, bundle, shell } = await mountTwoServers(
       {
@@ -1266,8 +1263,6 @@ describe("feature-a switch freshness across inactive server mutations", () => {
           { sessionId: BETA_OBJECTIVE_2_ID, cwdLabel: "beta-2", live: true },
         ],
       },
-      {},
-      { layout: "compact" },
     );
 
     const selectServer = (id: string) => {
@@ -1276,7 +1271,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     const cliTargets = (requests: ReadonlyArray<{ readonly method: string; readonly path: string }>, from: number) =>
       requests.slice(from).filter((r) => r.method === "GET" && r.path.startsWith("/api/v1/agent/cli-status?")).map((r) => new URL(r.path, "http://localhost").searchParams.get("objectiveId"));
 
-    // Hold GET /api/v1/agent/cli-status in flight while mobile ObjectiveBodyPool mounts 2 pooled composers on B
+    // Hold GET /api/v1/agent/cli-status in flight while switching to B and opening both B objectives
     const betaResolvers: Array<() => void> = [];
     serverB.state.interceptRequest = (reqPath) => {
       if (!reqPath.startsWith("/api/v1/agent/cli-status?")) return null;
@@ -1287,13 +1282,15 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     const betaStart = serverB.requests.length;
     selectServer("srv-b");
     await flushUi(150);
+    act(() => { setActiveObjective(BETA_OBJECTIVE_2_ID); });
+    await flushUi(150);
     expect(root.querySelector(".console-shell")).toBe(shell);
     serverB.state.interceptRequest = undefined;
     for (const release of betaResolvers.splice(0)) release();
     await flushUi(300);
     expect(new Set(cliTargets(serverB.requests, betaStart))).toEqual(new Set([BETA_OBJECTIVE_ID, BETA_OBJECTIVE_2_ID]));
 
-    // Return switch B -> A with 2 pooled composers on A: each session gets its own status
+    // Return switch B -> A and open both A objectives: each session gets its own status
     const alphaResolvers: Array<() => void> = [];
     serverA.state.interceptRequest = (reqPath) => {
       if (!reqPath.startsWith("/api/v1/agent/cli-status?")) return null;
@@ -1303,6 +1300,8 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     };
     const alphaStart = serverA.requests.length;
     selectServer("srv-a");
+    await flushUi(150);
+    act(() => { setActiveObjective(ALPHA_OBJECTIVE_NEW_ID); });
     await flushUi(150);
     expect(root.querySelector(".console-shell")).toBe(shell);
     serverA.state.interceptRequest = undefined;
@@ -1463,59 +1462,6 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       if (req.path !== "/api/v1/objectives/state") return false;
       try { return (JSON.parse(req.body) as { commodoreId?: string }).commodoreId === ALPHA_DELETED_COMMODORE_ID; } catch { return false; }
     })).toHaveLength(1);
-  });
-
-  it("switch freshness (mobile) — deleted active mobile commodore fires 0 objectives/state and 0 objectives/finished on switch back", async () => {
-    const { serverA, bundle, shell } = await mountTwoServers(
-      { extraCommodores: [{ id: ALPHA_DELETED_COMMODORE_ID, name: "Alpha Mobile Delete Me" }] },
-      {},
-      {},
-      { layout: "compact" },
-    );
-    const selectServer = (id: string) => {
-      act(() => { bundle.manage!.emitExternalAdd({ ok: true, id }); });
-    };
-    // Subscribe mobile archived-finished follower (as MobileArchivedFinished does) while viewing the soon-to-be-deleted commodore
-    const offMobileFinished = subscribeFinishedObjectives(() => {});
-    try {
-      act(() => {
-        selectMobileCommodore(ALPHA_DELETED_COMMODORE_ID);
-        ensureFinishedObjectives(ALPHA_COMMODORE_ID);
-      });
-      await flushUi(300);
-      expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(true);
-      expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(true);
-
-      // Switch A -> B on mobile, select Beta's commodore so global state would diverge if not per-server bucketed
-      selectServer("srv-b");
-      await flushUi(500);
-      expect(root.querySelector(".console-shell")).toBe(shell);
-      act(() => { selectMobileCommodore(BETA_COMMODORE_ID); });
-      await flushUi(200);
-
-      // Delete ALPHA_DELETED_COMMODORE_ID on Server A while inactive
-      serverA.state.extraCommodores = [];
-
-      const switchStart = serverA.requests.length;
-      selectServer("srv-a");
-      await flushUi(500);
-      expect(root.querySelector(".console-shell")).toBe(shell);
-
-      const countObjectivesReq = (path: string, commodoreId: string) =>
-        serverA.requests.slice(switchStart).filter((req) => {
-          if (req.path !== path) return false;
-          try { return (JSON.parse(req.body) as { commodoreId?: string }).commodoreId === commodoreId; } catch { return false; }
-        }).length;
-
-      expect(countObjectivesReq("/api/v1/objectives/state", ALPHA_DELETED_COMMODORE_ID)).toBe(0);
-      expect(countObjectivesReq("/api/v1/objectives/finished", ALPHA_DELETED_COMMODORE_ID)).toBe(0);
-      expect(countObjectivesReq("/api/v1/objectives/state", ALPHA_COMMODORE_ID)).toBe(1);
-      expect(countObjectivesReq("/api/v1/objectives/finished", ALPHA_COMMODORE_ID)).toBe(1);
-      expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(false);
-      expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(false);
-    } finally {
-      offMobileFinished();
-    }
   });
 
   it("first-visit switch (sw1) to a specific remote Objective opens 0 Objective session sockets and lands directly on the owning Commodore's Objective detail, and revisit stays intact", async () => {

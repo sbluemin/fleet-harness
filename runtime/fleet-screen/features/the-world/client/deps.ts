@@ -46,7 +46,6 @@ export interface TheWorldCoreDeps {
   readonly subscribeObjectiveRecords: (listener: () => void) => () => void;
   readonly getViewedCommodoreId: () => string | null;
   readonly getActiveObjectiveId: () => string | null;
-  readonly isMobileLayout: () => boolean;
   readonly isReducedMotion: () => boolean;
   readonly isLowerUnfocusedFrameRate: () => boolean;
   readonly getAvatarFuzz: () => number;

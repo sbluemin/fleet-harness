@@ -64,10 +64,6 @@ export const quotaEn = {
   "quota.meter.used": "{pct}% used",
   "quota.meter.usedUnknown": "Usage unknown",
   "quota.meter.resets": "Resets in {t}",
-  "mobile.usage.title": "Usage",
-  "mobile.usage.reset": "resets in {t}",
-  "mobile.usage.session": "5-hour limit",
-  "mobile.usage.weekly": "Weekly limit",
   "quota.meter.resets.at": "Resets in {t} · {at}",
   "quota.meter.pace": "{n}× the pace this window refills",
   "quota.meter.exhausts": "Out in {t}",
@@ -170,7 +166,6 @@ export const quotaEn = {
   "quota.privacy": "Reads usage with your Console sign-ins and local CLI sign-ins. Requests go only to each provider; nothing else leaves this machine.",
   "quota.loading.title": "Reading provider usage",
   "quota.loading.body": "Querying each provider with your Console and local CLI sign-ins. Nothing else leaves this machine.",
-  "mobile.usage.subtitle": "Subscription limits summary",
 } as const;
 
 export const quotaKo: Record<keyof typeof quotaEn, string> = {
@@ -239,10 +234,6 @@ export const quotaKo: Record<keyof typeof quotaEn, string> = {
   "quota.meter.used": "{pct}% 사용",
   "quota.meter.usedUnknown": "사용량 모름",
   "quota.meter.resets": "리셋까지 {t}",
-  "mobile.usage.title": "사용량",
-  "mobile.usage.reset": "{t} 뒤 초기화",
-  "mobile.usage.session": "5시간 한도",
-  "mobile.usage.weekly": "주간 한도",
   "quota.meter.resets.at": "리셋까지 {t} · {at}",
   "quota.meter.pace": "회복 속도의 {n}배로 소진 중",
   "quota.meter.exhausts": "{t} 후 소진",
@@ -345,7 +336,6 @@ export const quotaKo: Record<keyof typeof quotaEn, string> = {
   "quota.privacy": "Console 로그인과 로컬 CLI 로그인 정보로 사용량을 조회해요. 요청은 각 공급자에게만 가고, 그 외에는 이 기기 밖으로 나가지 않아요.",
   "quota.loading.title": "사용량을 읽는 중",
   "quota.loading.body": "Console 로그인과 로컬 CLI 로그인 정보로 각 공급자에서 사용량을 조회해요. 그 외에는 이 기기 밖으로 나가지 않아요.",
-  "mobile.usage.subtitle": "구독 한도 요약",
 };
 
 export const QUOTA_MESSAGES = { en: quotaEn, ko: quotaKo } as const;

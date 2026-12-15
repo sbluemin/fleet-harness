@@ -40,7 +40,7 @@ const reasonText = (t: T, code: string): string => (REASONS[code] ? t(REASONS[co
 /** 거절 코드를 띠와 같은 사유 문구로 — 띠 밖의 표면(사령관 대화의 후속 후보 카드)도 같은 말을 쓴다. */
 export const bandReason = (t: T, error: unknown): string => reasonText(t, codeOf(error));
 
-/** 실패 코드를 사유 한 줄로 — 메시지의 거절은 받는 이의 사정이 먼저다. 입력창·모바일 ⋮·시작 화면이 같은 문구를 쓴다. */
+/** 실패 코드를 사유 한 줄로 — 메시지의 거절은 받는 이의 사정이 먼저다. 입력창과 시작 화면이 같은 문구를 쓴다. */
 export function bandFailure(t: T, error: unknown, options: { readonly message: boolean; readonly talk: boolean }): string {
   const code = codeOf(error);
   const reasonKey = options.message ? MESSAGE_REASONS[code] ?? REASONS[code] : REASONS[code];

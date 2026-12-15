@@ -4,7 +4,7 @@ import type { CommodoreState } from "@fleet-console/protocol/features/commodore/
 
 /**
  * 지도 그래프 모델 — 순수 TS. `commodore/state` 한 건과 `commodore/memory` 목록을
- * 노드·연결로 펼친다. 렌더러(three.js·궤도)가 함께 읽는 계약이다.
+ * 노드·연결로 펼친다. WebGL 렌더러가 읽는 계약이다.
  *
  * 보드 결정 반영:
  * - d9c36b41: 기억은 links·같은 목표로만 잇는다.

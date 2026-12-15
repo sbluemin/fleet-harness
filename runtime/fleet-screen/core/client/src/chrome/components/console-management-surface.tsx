@@ -14,7 +14,7 @@ interface Props {
   onSwitch?: () => void;
 }
 
-/** 넓은 화면과 모바일 시트에서 같은 연결에 묶이는 관리 본문. */
+/** 같은 연결에 묶이는 콘솔 관리 본문. */
 export function ConsoleManagementSurface({ store, onClose, onPair, onSwitch }: Props) {
   const t = useT();
   const { active, saved, local, managed, forget, select } = useConsoleActions(store);

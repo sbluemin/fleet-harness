@@ -104,7 +104,7 @@ describe("unified @ and / composer contracts", () => {
   });
 
   it("shows replace-recipient hint and swaps recipient token in GroupComposer without blocking non-recipient refs", async () => {
-    const { slots } = createFakeScreenSlots({ layout: "wide", storageInitial: { "fleet-console.locale": "en" } });
+    const { slots } = createFakeScreenSlots({ storageInitial: { "fleet-console.locale": "en" } });
     const storage = createScreenStorage({ backend: slots.shell.storage });
     const unbindStorage = bindScreenStorageForTest(storage);
     cleanups.push(() => { unbindStorage(); storage.dispose(); });
@@ -215,7 +215,7 @@ describe("unified @ and / composer contracts", () => {
   });
 
   it("isolates Taskforce composer from Commodore /clear confirmation and omits file items from @ deck", async () => {
-    const { slots } = createFakeScreenSlots({ layout: "wide", storageInitial: { "fleet-console.locale": "en" } });
+    const { slots } = createFakeScreenSlots({ storageInitial: { "fleet-console.locale": "en" } });
     const storage = createScreenStorage({ backend: slots.shell.storage });
     const unbindStorage = bindScreenStorageForTest(storage);
     cleanups.push(() => { unbindStorage(); storage.dispose(); });

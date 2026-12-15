@@ -143,7 +143,7 @@ export function commodoreMongleState(view: CommodoreView, objectives: readonly O
 export type CommodoreMetaPart = { readonly key: string; readonly text: string; readonly tone?: "on" | "warn" };
 
 /**
- * 사령관의 지금을 말하는 짧은 조각들 — 사이드바 머리 표식의 툴팁과 모바일 바로가기·화면이 같은 말을 쓴다.
+ * 사령관의 지금을 말하는 짧은 조각들 — 사이드바 머리 표식의 툴팁과 화면이 같은 말을 쓴다.
  * 자동 운영 여부와 지금 턴의 진행·오류를 구분한다. 다음 루틴과 오류 사유는 따로 돌려준다.
  */
 export function commodoreSummary(t: ReturnType<typeof getT>, view: CommodoreView, objectives: readonly Objective[]): { readonly on: boolean; readonly meta: readonly CommodoreMetaPart[]; readonly routine: string | null; readonly errorReason: string | null } {

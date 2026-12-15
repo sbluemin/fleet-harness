@@ -174,7 +174,7 @@ export function PortalDockEntry({
   readonly locale?: ConsoleLocale | undefined;
 }) {
   const enabled = useSyncExternalStore(deps.subscribeEnabled, deps.isEnabled, deps.isEnabled);
-  if (!enabled || deps.isMobileLayout()) return null;
+  if (!enabled) return null;
   return <PortalDockEntryContent deps={deps} compact={compact} locale={locale} />;
 }
 

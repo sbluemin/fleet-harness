@@ -35,7 +35,7 @@ export function openOtherSurfaceLink(url: string, _gesture: OpenLinkGesture): bo
   if (!isRoutableLink(url, typeof window !== "undefined" ? window.location.origin : undefined)) return false;
   const availability = readOtherLinkAvailability();
   if (availability.viewOnly || !availability.canOffer) return false;
-  // 원격 Desktop 은 플릿 브라우저로 연다. 웹·모바일은 위에서 떨어지고, viewer 는 viewOnly 로 막힌다.
+  // 원격 Desktop 은 플릿 브라우저로 연다. 웹은 위에서 떨어지고, viewer 는 viewOnly 로 막힌다.
   if (getBrowserEngineSnapshot()?.surfaceMode === "remote") {
     void openBrowserLink(url);
     return true;

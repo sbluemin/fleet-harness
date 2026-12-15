@@ -358,7 +358,6 @@ export function createShellSlot(
   const slot: ShellSlot = {
     appVersion: bootstrap.appVersion,
     screenSource: "bundled",
-    layout: "wide",
     routeBase: DESKTOP_ROUTE_BASE,
     signalReady,
     setLocale(locale) {
@@ -369,15 +368,12 @@ export function createShellSlot(
     setAppearance(appearance) {
       void bridge.shell.setAppearance(appearance);
     },
-    systemBars: null,
-    preferences: null,
     storage,
     openLocalPath: (path) => bridge.shell.openLocalPath({ path }),
     openExternal(url) {
       void bridge.shell.openExternal({ url });
     },
     window: windowControls,
-    back: null,
     managed,
     companion,
   };

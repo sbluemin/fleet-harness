@@ -13,7 +13,6 @@ import {
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStoreRegistry } from "../../../core/client/src/runtime/server-store.js";
 import { ScreenRuntimeProvider } from "../../../core/client/src/runtime/screen-context.js";
-import { createLayoutPolicyStore } from "../../../core/client/src/runtime/layout-policy.js";
 import { UpdateNoticeBubble } from "../../../core/client/src/chrome/components/update-notice-bubble.js";
 import { getServerUpdateStore } from "./update-progress-store.js";
 
@@ -52,8 +51,7 @@ describe("target-bound console update actions", () => {
     const fake = createFakeScreenSlots({ connections: [wsl, other], withManaged: true });
     fake.managed!.targets.set([wsl.id]);
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage.storage });
-    const layout = createLayoutPolicyStore(fake.slots.shell.layout, null);
-    cleanups.push(() => servers.disposeAll(), () => layout.dispose());
+    cleanups.push(() => servers.disposeAll());
     for (const store of servers.all.get()) {
       markServerSettingsBooted(store);
       setServerConsoleState(store, { version: "1.0.0", channel: "stable", updateAvailable: true, latestVersion: "1.1.0",
@@ -66,7 +64,7 @@ describe("target-bound console update actions", () => {
     root = createRoot(container);
     const show = (id: string) => act(() => {
       servers.select(id);
-      root!.render(<ScreenRuntimeProvider value={{ slots: fake.slots, servers, layout, storage: storage.storage }}>
+      root!.render(<ScreenRuntimeProvider value={{ slots: fake.slots, servers, storage: storage.storage }}>
         <UpdateNoticeBubble store={servers.get(id)!} onDismiss={() => {}} onEscape={() => {}} />
       </ScreenRuntimeProvider>);
     });

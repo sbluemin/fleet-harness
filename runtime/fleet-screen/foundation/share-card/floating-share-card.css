@@ -87,7 +87,7 @@
 /* 우측 상단 앵커 — 상단 헤더/아바타 pill(--conversation-overlay-top) 아래·우측 컨텍스트 레일 왼쪽 여유 공간에 안착한다. */
 .fc-share-stack-anchor {
   position: absolute;
-  top: calc(max(var(--conversation-overlay-top, var(--conversation-top-row, 52px)), var(--m-chrome-top, 0px)) + 8px);
+  top: calc(var(--conversation-overlay-top, var(--conversation-top-row, 52px)) + 8px);
   right: 12px;
   width: 276px;
   max-width: calc(100% - 24px);
@@ -599,7 +599,7 @@ button.fc-share-stack-caption-main:focus-visible {
   position: absolute;
   left: 50%;
   top: max(
-    calc(var(--m-chrome-top, 0px) + 12px),
+    12px,
     calc(50% + 20px - min(512px, calc(100% - 116px)) / 2 - 38px)
   );
   width: min(820px, calc(100% - 48px));

@@ -17,7 +17,7 @@ import { SpeakerMark } from "./speaker-mark.js";
  * 닿고, 누르고 있는 Enter·Space 의 반복으로는 확정되지 않는다.
  *
  * 결정 카드의 글(질문·넘긴 이유·선택지 설명)은 대화 말풍선과 같은 마크다운 렌더(사이트 링크)로 그린다. 링크를 여는 길은 따로 두지
- * 않는다 — 말풍선의 앵커와 같은 자리에 서므로 그 표면의 링크 길(데스크톱 가운데 칸은 문서 링크 라우터, 폰 Objective 본문은 채팅 링크
+ * 않는다 — 말풍선의 앵커와 같은 자리에 서므로 그 표면의 링크 길(가운데 칸 문서 링크 라우터)을 그대로 탄다.
  * 경계)이 그대로 연다. 앵커는 단추 안에 두지 않는다: 선택지 이름은 단추 안 평문이고, 설명은 단추 밖 같은 줄 안에 선다.
  */
 
@@ -25,13 +25,11 @@ import { SpeakerMark } from "./speaker-mark.js";
  * 사령관 질문 카드 — 질문마다 선택지와 직접 답하기. 모든 질문에 답해야 계약의 `decision.answer`로 보낸다.
  * 실패하면 고른 것과 쓴 답을 지키고 사유 한 줄을 보인다.
  */
-export function DecisionCard({ decision, asker, language, phone = false, onAnswered }: {
+export function DecisionCard({ decision, asker, language, onAnswered }: {
   readonly decision: ConversationDecision;
   readonly actions: GroupConversationActions | null;
   readonly asker: ConversationSpeaker | null;
   readonly language: ConsoleLocale | undefined;
-  /** 폰 그룹 대화 — 폰에는 보드가 없고 링크는 그 대화의 목표 탭으로 가므로 링크 이름을 바꾼다. */
-  readonly phone?: boolean;
   /** 답이 받아들여졌다 — 답 자체는 보드가 결정으로 남긴 대화 줄(`decision-answer`)로 그 시각 자리에 선다. */
   readonly onAnswered: (decisionId: string) => void;
 }) {
@@ -93,7 +91,7 @@ export function DecisionCard({ decision, asker, language, phone = false, onAnswe
         {asker ? <SpeakerMark speaker={asker} size="sm" /> : null}
         <span className="group-card-who">{asker ? `${asker.name} · ${t("group.decision.badge")}` : t("group.decision.badge")}</span>
         {decision.handler && !handed ? <span className="group-card-handler">{text(decision.handler)}</span> : null}
-        {decision.open ? <button type="button" className="group-chat-link" onClick={decision.open}>{t(phone ? "group.decision.openPhone" : "group.decision.open")}</button> : null}
+        {decision.open ? <button type="button" className="group-chat-link" onClick={decision.open}>{t("group.decision.open")}</button> : null}
       </div>
       {handed ? (
         <div className="group-card-handed"><span className="group-card-handed-label">{text(handed.label)}</span><CardMarkdown text={handed.reason} language={locale} lead /></div>

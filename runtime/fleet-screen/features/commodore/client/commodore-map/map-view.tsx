@@ -24,8 +24,6 @@ import { MapPanel, mapDisplayLabels, type MapPanelEditors, type MapPanelFacts } 
 import { setCommodoreMapSelection, useCommodoreMapSelection } from "./map-mode.js";
 import { layoutMapGraph } from "./map-layout.js";
 import {
-  chooseMapRendererKind,
-  detectMapRendererEnv,
   mountMapRenderer,
   type MapRenderer,
   type MapRendererKind,
@@ -52,7 +50,7 @@ function nodeAria(t: T, node: MapNode, branchName: (branch: MemoryBranch) => str
   }
 }
 
-/** 돋보기 — 지도 안 검색의 자리표이자 휴대폰 폭에서 입력을 펴는 단추. */
+/** 돋보기 — 지도 안 검색의 자리표. */
 function SearchGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" aria-hidden="true">
@@ -153,7 +151,7 @@ function branchChipLabel(t: T, branch: MapBranchKey): string {
 
 /**
  * 사령관 지도 화면 — 대화 영역 전체를 차지한다. 그리기·고르기·화면 좌표는
- * MapRenderer 계약에만 기대고, 종류는 환경(모바일·동작 줄이기·WebGL2)으로 고른다.
+ * MapRenderer 계약에만 기대고, WebGL 렌더러로 그린다.
  * 렌더러 로드·mount 실패는 안내를 둔다. 닫히면 dispose로 반납한다.
  */
 export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNodeActivate, onQuickEdit, showPanel, floatingPanel, editors, onPanelClear, failureLine, onRequestReview, onOpenObjective }: {
@@ -166,7 +164,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   readonly onNodeActivate?: () => void;
   /** 빈 상태 안내의 「+ 설명 추가」에서 한 번에 편집까지 연다. */
   readonly onQuickEdit?: (target: "desc") => void;
-  /** 모바일처럼 레일이 없으면 상세 패널을 무대 아래에 둔다. 기본은 두지 않는다. */
+  /** 레일이 없으면 상세 패널을 무대 아래에 둔다. 기본은 두지 않는다. */
   readonly showPanel?: boolean;
   /** 데스크톱 대화 화면 — 상세·편집 패널을 무대 우측 안쪽에 접기 가능한 글래스 시트로 띄운다. */
   readonly floatingPanel?: boolean;
@@ -202,7 +200,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   const [query, setQuery] = useState("");
   const [activeSearchId, setActiveSearchId] = useState<string | null>(null);
   const [searchDetailOpen, setSearchDetailOpen] = useState(false);
-  // 휴대폰 폭에서는 돋보기만 두고 누르면 입력을 편다(질의가 있으면 늘 펴 둔다).
+  // 좁은 폭에서는 돋보기만 두고 누르면 입력을 편다(질의가 있으면 늘 펴 둔다).
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const wasNarrowRef = useRef<boolean | null>(null);
@@ -247,12 +245,9 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
-  // (a) D4 DOM 라벨 층은 WebGL일 때만 — 궤도는 캔버스에 직접 그린다.
+  // (a) D4 DOM 라벨 층은 WebGL 렌더러 위에 올린다.
   const [rendererKind, setRendererKind] = useState<MapRendererKind | null>(null);
   const [paletteTick, setPaletteTick] = useState(0);
-  const [isMobile, setIsMobile] = useState(
-    () => typeof document !== "undefined" && document.documentElement.dataset.viewMode === "mobile",
-  );
   const trackRaf = useRef(0);
   const trackTail = useRef(0);
   const reduced = useMapReducedMotion();
@@ -1024,14 +1019,13 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     hoverRafRef.current = 0;
   }, [stopTracking]);
 
-  // 테마·보기 방식 전환 — 토큰을 다시 읽어 렌더러에 갈아끼우고, 모바일 전환 시 렌더러를 바꾼다.
+  // 테마 전환 — 토큰을 다시 읽어 렌더러에 갈아끼운다.
   useEffect(() => {
     const root = document.documentElement;
     const observer = new MutationObserver(() => {
       setPaletteTick((tick) => tick + 1);
-      setIsMobile(root.dataset.viewMode === "mobile");
     });
-    observer.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-mobile-scheme", "data-view-mode"] });
+    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
     return () => observer.disconnect();
   }, []);
 
@@ -1102,11 +1096,10 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     let cancelled = false;
     let owned: MapRenderer | null = null;
     let offView: (() => void) | null = null;
-    const want = chooseMapRendererKind(detectMapRendererEnv());
     setLoadError(null);
     const mountedModel = modelRef.current;
     const mountedPalette = paletteRef.current;
-    mountMapRenderer(want, host, mountedModel, mountedPalette)
+    mountMapRenderer(host, mountedModel, mountedPalette)
       .then(({ renderer, kind }) => {
         if (cancelled) {
           try { renderer.dispose(); } catch { /* 버려진 마운트는 조용히 걷는다 */ }
@@ -1146,7 +1139,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       tagRefs.current.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMobile, retryToken, memory.loaded, memory.failed]);
+  }, [retryToken, memory.loaded, memory.failed]);
 
   useEffect(() => {
     rendererRef.current?.setReducedMotion?.(reduced);
@@ -1170,7 +1163,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     }
   }, [model, palette, visible, syncPositions]);
 
-  // 키보드 정지점·강조만 바뀌면 DOM만 맞춘다. 궤도 모델을 다시 맞추면 진행 중인 카메라 이동이 취소된다.
+  // 키보드 정지점·강조만 바뀌면 DOM만 맞춘다 — 모델을 다시 맞추면 진행 중인 카메라 이동이 취소된다.
   useEffect(() => {
     syncPositions();
   }, [rovingId, activeFocusId, focusSet, focusLabelSet, searchHighlightId, orderedTopicIds, floatingVisible, syncPositions]);
@@ -1364,8 +1357,6 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     applyHover(null);
   };
 
-  // 휴대폰 폭에서 접힌 검색은 돋보기만 보인다 — 그때는 돋보기가 키보드 정지점이다. 보기 방식 바뀜은 위 관찰자가 다시 그리게 한다.
-  const searchCollapsed = document.documentElement.dataset.viewMode === "mobile" && !searchOpen && !searching;
   const panelNode = searching && !searchDetailOpen ? null : (selected?.node ?? null);
 
   const detailResetKey = `${commodoreId}:${floatingPanel === true ? 1 : 0}`;
@@ -1536,7 +1527,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                 <div className="commodore-map-search" role="search" data-open={searchOpen || searching ? "true" : undefined}>
                   <button
                     type="button"
-                    tabIndex={searchCollapsed ? 0 : -1}
+                    tabIndex={-1}
                     className="commodore-map-search-glyph"
                     aria-label={t("commodore.map.search")}
                     title={t("commodore.map.search")}
@@ -1674,7 +1665,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                 ><FitGlyph /></button>
               </div>
               </div>
-              {/* 끌기·휠 조작은 WebGL만 받는다 — 휴대폰 궤도는 좁은 화면이라 시안대로 숨긴다. */}
+              {/* 끌기·휠 조작은 WebGL 캔버스가 받는다. */}
               {rendererKind === "webgl" ? <div className="commodore-map-hint" aria-hidden="true">{t("commodore.map.hint")}</div> : null}
               </div>
               {(searching && visibleMatchCount === 0) || (statusFilter !== null && visibleMemoryCount === 0 && !isEmpty) ? (

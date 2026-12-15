@@ -2,7 +2,7 @@
 // Verification-only multi-server harness branch (`B_staleAfterSwitch`) for `dev-multi`.
 // Reproduces / verifies stale-list behavior when switching active servers after out-of-band
 // mutations (commodore create, objective create, commodore rename, commodore delete) on both
-// wide sidebar (1440x900) and mobile home/console-sheet (390x844), in both A->B and B->A.
+// wide (1440x900) and narrow (390x844) unified sidebars, in both A->B and B->A.
 // Safety: launches isolated loopback Consoles under os.tmpdir() with fake-claude.mjs (0 paid calls),
 // stops only its own verified PIDs and `fleet-console-e2e-stale-*` browser sessions on exit.
 
@@ -403,7 +403,7 @@ async function applyOutOfBandMutations(seeded, fakeClaudeDir) {
     folderGrantId,
     claudeTrustConsent: true,
   });
-  // 2. Create + commence one new objective under the new commodore (renders in wide sidebar & mobile home chips).
+  // 2. Create + commence one new objective under the new commodore (renders in the unified sidebar).
   const oobCreatedObjId = await createAndCommenceObjective(api, fakeClaudeDir, {
     commodoreId: oobCreatedCommId,
     theaterId: oobTheaterId,
@@ -443,15 +443,14 @@ async function applyOutOfBandMutations(seeded, fakeClaudeDir) {
   };
 }
 
-function evaluateListObservation(sectionSnapshot, names, isMobile) {
+function evaluateListObservation(sectionSnapshot, names, narrow) {
   const commNames = sectionSnapshot?.commodoreNames ?? [];
   const objTitles = sectionSnapshot?.objectiveTitles ?? [];
-  const text = sectionSnapshot?.rawText ?? "";
-  const newCommodoreVisible = commNames.includes(names.oobCreatedCommName) || text.includes(names.oobCreatedCommName);
-  const newObjectiveVisible = objTitles.includes(names.oobCreatedObjTitle) || text.includes(names.oobCreatedObjTitle);
-  const renamedAliasVisible = commNames.includes(names.oobRenamedCommName) || text.includes(names.oobRenamedCommName);
-  const oldRenameNameStillShown = commNames.includes(names.renameOldName) || text.includes(names.renameOldName);
-  const deletedCommodoreStillShown = commNames.includes(names.deleteTargetName) || text.includes(names.deleteTargetName);
+  const newCommodoreVisible = commNames.includes(names.oobCreatedCommName);
+  const newObjectiveVisible = objTitles.some((title) => title.includes(names.oobCreatedObjTitle));
+  const renamedAliasVisible = commNames.includes(names.oobRenamedCommName);
+  const oldRenameNameStillShown = commNames.includes(names.renameOldName);
+  const deletedCommodoreStillShown = commNames.includes(names.deleteTargetName);
   return {
     newCommodoreVisible,
     newObjectiveVisible,
@@ -463,13 +462,13 @@ function evaluateListObservation(sectionSnapshot, names, isMobile) {
       || !renamedAliasVisible
       || oldRenameNameStillShown
       || deletedCommodoreStillShown
-      || (!isMobile && !newObjectiveVisible),
+      || (!narrow && !newObjectiveVisible),
     allFresh:
       newCommodoreVisible
       && renamedAliasVisible
       && !oldRenameNameStillShown
       && !deletedCommodoreStillShown
-      && (isMobile || newObjectiveVisible),
+      && (narrow || newObjectiveVisible),
   };
 }
 
@@ -483,31 +482,22 @@ async function installErrorCollectors(abEval) {
   })()`);
 }
 
-async function readWideState(abEval) {
+async function readSidebar(abEval) {
   return await abEval(`(() => {
-    const activeHead = document.querySelector(".side-console-head.is-active");
-    const activeServerId = activeHead?.getAttribute("data-server-id") ?? null;
+    const activeServerId = localStorage.getItem("fleet-console.active-connection") ?? "home";
     const sections = {};
-    for (const sec of document.querySelectorAll("li.side-console[data-server-section]")) {
-      const id = sec.getAttribute("data-server-section");
-      if (!id) continue;
-      const head = sec.querySelector(".side-console-head");
-      const isActive = Boolean(head?.classList.contains("is-active"));
-      const commodoreNames = [...sec.querySelectorAll(".side-bar-theater-name")]
-        .map((el) => (el.textContent || "").trim())
-        .filter(Boolean);
-      const objectiveTitles = [...sec.querySelectorAll(".side-bar-commander-list .commander-tab-row-title, .side-bar-commander-list .commander-tab-title, .side-bar-commander-list button, .side-bar-commander-list a")]
-        .map((el) => (el.textContent || "").replace(/\\s+/g, " ").trim())
-        .filter(Boolean);
-      sections[id] = {
-        isActive,
-        commodoreNames,
-        objectiveTitles,
-        rawText: (sec.innerText || "").replace(/\\s+/g, " ").trim(),
-      };
+    for (const row of document.querySelectorAll("li[data-commodore-id][data-server-id]")) {
+      const id = row.dataset.serverId;
+      const section = sections[id] ??= { isActive: id === activeServerId, commodoreNames: [], objectiveTitles: [] };
+      const name = row.querySelector(".side-bar-theater-name")?.textContent?.trim()
+        || row.querySelector(".unified-compact-row, .side-bar-theater-activate")?.getAttribute("aria-label");
+      if (name) section.commodoreNames.push(name);
+      for (const item of row.querySelectorAll(".side-bar-commander-list button, .side-bar-commander-list a")) {
+        section.objectiveTitles.push((item.textContent || "").trim());
+      }
     }
     return {
-      viewMode: document.documentElement.getAttribute("data-view-mode"),
+      width: window.innerWidth,
       activeServerId,
       sections,
       errors: window.__staleErrors || [],
@@ -516,111 +506,19 @@ async function readWideState(abEval) {
   })()`);
 }
 
-async function switchWideServer(abEval, targetServerId) {
-  const direct = await abEval(`(() => {
-    const btn = document.querySelector('button[data-server-switch="${targetServerId}"]');
-    if (!btn) return false;
-    btn.click();
-    return true;
+async function openCommodore(browser, id, commodoreId) {
+  const row = `li[data-server-id="${id}"][data-commodore-id="${commodoreId}"]`;
+  const target = await browser.abEval(`(() => {
+    const row = document.querySelector('${row}');
+    return [".unified-compact-row", ".side-bar-theater-name", ".objectives-commodore-mark", ".side-bar-theater-activate"]
+      .find((selector) => row?.querySelector(selector)?.getBoundingClientRect().width > 0);
   })()`);
-  if (direct) return { ok: true, via: "direct-switch-button" };
-
-  const menuOpened = await abEval(`(() => {
-    const btn = document.querySelector('.side-console-head[data-server-id="${targetServerId}"] button.side-console-edit');
-    if (!btn) return false;
-    btn.click();
-    return true;
-  })()`);
-  if (!menuOpened) throw new Error(`Could not find wide server menu button for ${targetServerId}`);
-  await sleep(150);
-  const clicked = await abEval(`(() => {
-    const items = [...document.querySelectorAll('[role="menu"] button, .side-server-menu button')];
-    const target = items.find((b) => /이 콘솔로 전환|switch to this console/i.test((b.textContent || "").trim()));
-    if (!target) return { ok: false, labels: items.map((b) => (b.textContent || "").trim()) };
-    target.click();
-    return { ok: true, label: (target.textContent || "").trim() };
-  })()`);
-  if (!clicked?.ok) {
-    throw new Error(`Could not click wide switch menu item for ${targetServerId}: ${JSON.stringify(clicked)}`);
-  }
-  return { ok: true, via: "console-head-menu", label: clicked.label };
-}
-
-async function readMobileHomeState(abEval) {
-  return await abEval(`(() => {
-    const pill = (document.querySelector(".mobile-home-console")?.textContent || "").replace(/\\s+/g, " ").trim();
-    const activeGroup = document.querySelector("section.mobile-console-group.is-active");
-    const activeServerId = activeGroup?.getAttribute("data-console-id") ?? null;
-    const sections = {};
-    for (const sec of document.querySelectorAll("section.mobile-console-group[data-console-id]")) {
-      const id = sec.getAttribute("data-console-id");
-      if (!id) continue;
-      const isActive = sec.classList.contains("is-active");
-      const commodoreNames = [...sec.querySelectorAll(".mobile-conv-row.is-commodore .mobile-conv-row-title")]
-        .map((el) => (el.textContent || "").trim())
-        .filter(Boolean);
-      sections[id] = {
-        isActive,
-        commodoreNames,
-        rawText: (sec.innerText || "").replace(/\\s+/g, " ").trim(),
-      };
-    }
-    return {
-      viewMode: document.documentElement.getAttribute("data-view-mode"),
-      consolePill: pill,
-      activeServerId,
-      sections,
-      errors: window.__staleErrors || [],
-      rejections: window.__staleRejections || [],
-    };
-  })()`);
-}
-
-async function readMobileConsoleSheet(abEval) {
-  return await abEval(`(() => {
-    const sheet = document.querySelector(".mobile-sheet");
-    if (!sheet) return null;
-    const rows = [...sheet.querySelectorAll(".mobile-server-sheet-row")].map((row) => ({
-      serverId: row.getAttribute("data-server-id"),
-      status: row.getAttribute("data-status"),
-      isCurrent: Boolean(row.querySelector('[aria-current="true"]')),
-      text: (row.innerText || "").replace(/\\s+/g, " ").trim(),
-    }));
-    return {
-      title: (sheet.querySelector(".mobile-sheet-title")?.textContent || "").replace(/\\s+/g, " ").trim(),
-      rows,
-    };
-  })()`);
-}
-
-async function openMobileConsoleSheet(abEval) {
-  const opened = await abEval(`(() => {
-    const pill = document.querySelector("button.mobile-home-console");
-    if (!pill) return false;
-    pill.click();
-    return true;
-  })()`);
-  if (!opened) throw new Error("Mobile home console pill not found");
-  await waitUntil(() => abEval(`Boolean(document.querySelector(".mobile-sheet .mobile-server-sheet-row"))`), 10_000, "mobile console sheet");
-  await sleep(250);
-}
-
-async function switchMobileViaConsoleSheet(abEval, targetServerId, screenshotBeforeSwitch) {
-  await openMobileConsoleSheet(abEval);
-  const sheetSnapshot = await readMobileConsoleSheet(abEval);
-  if (screenshotBeforeSwitch) await screenshotBeforeSwitch();
-  const clicked = await abEval(`(() => {
-    const btn = document.querySelector('.mobile-server-sheet-row[data-server-id="${targetServerId}"] button.mobile-sheet-row-main');
-    if (!btn) return false;
-    btn.click();
-    return true;
-  })()`);
-  if (!clicked) throw new Error(`Mobile console sheet row for ${targetServerId} not found`);
+  if (!target) throw new Error(`No visible commodore row for ${id}`);
+  await browser.ab("click", `${row} ${target}`);
   await waitUntil(async () => {
-    const state = await readMobileHomeState(abEval);
-    return state.activeServerId === targetServerId;
-  }, 15_000, `mobile activeServerId=${targetServerId}`);
-  return sheetSnapshot;
+    const state = await readSidebar(browser.abEval);
+    return state.activeServerId === id && await browser.abEval(`Boolean(document.querySelector('${row}.side-bar-theater-section--active'))`);
+  }, 15_000, `active server ${id} and selected commodore`);
 }
 
 async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ownedConsoles }) {
@@ -661,22 +559,15 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
     const browser = makeBrowserHelper(sessionName, profileDir);
     const { ab, abEval } = browser;
     close = browser.close;
-    const isMobile = mode === "mobile";
-    await ab("set", "viewport", isMobile ? "390" : "1440", isMobile ? "844" : "900");
+    const narrow = mode === "narrow";
+    await ab("set", "viewport", narrow ? "390" : "1440", narrow ? "844" : "900");
     proxy.setPhase(`${mode}-boot`);
     await ab("open", proxy.url);
 
     // Wait for initial boot on Alpha (`home`) + both sections present.
     await waitUntil(async () => {
-      if (isMobile) {
-        const s = await readMobileHomeState(abEval);
-        return s.viewMode === "mobile"
-          && s.activeServerId === "home"
-          && s.sections.home?.commodoreNames.includes(seedA.names.baseName)
-          && s.sections["srv-b"]?.commodoreNames.includes(seedB.names.baseName);
-      }
-      const s = await readWideState(abEval);
-      return s.viewMode === "desktop"
+      const s = await readSidebar(abEval);
+      return s.width === (narrow ? 390 : 1440)
         && s.activeServerId === "home"
         && s.sections.home?.commodoreNames.includes(seedA.names.baseName)
         && s.sections["srv-b"]?.commodoreNames.includes(seedB.names.baseName);
@@ -690,13 +581,9 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
     // Warmup visit: A -> B -> A so BOTH A and B have populated active `commodore:list` buckets
     // ("마지막으로 보던 때" baseline).
     proxy.setPhase(`${mode}-warmup-AtoB`);
-    if (isMobile) {
-      await switchMobileViaConsoleSheet(abEval, "srv-b");
-    } else {
-      await switchWideServer(abEval, "srv-b");
-    }
+    await openCommodore(browser, "srv-b", seedB.baseCommId);
     await waitUntil(async () => {
-      const s = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
+      const s = await readSidebar(abEval);
       const sec = s.sections["srv-b"];
       return s.activeServerId === "srv-b"
         && sec?.isActive
@@ -707,13 +594,9 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
     await sleep(600);
 
     proxy.setPhase(`${mode}-warmup-BtoA`);
-    if (isMobile) {
-      await switchMobileViaConsoleSheet(abEval, "home");
-    } else {
-      await switchWideServer(abEval, "home");
-    }
+    await openCommodore(browser, "home", seedA.baseCommId);
     await waitUntil(async () => {
-      const s = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
+      const s = await readSidebar(abEval);
       const sec = s.sections.home;
       return s.activeServerId === "home"
         && sec?.isActive
@@ -730,37 +613,23 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
     const mutationsOnB = await applyOutOfBandMutations(seedB, consoleB.fakeClaudeDir);
     // Allow inactive server-attention roster debounce (500ms) + fetch to settle while still on A.
     await sleep(1600);
-    const beforeAtoB = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
+    const beforeAtoB = await readSidebar(abEval);
     await ab("screenshot", path.join(outDir, `${prefix}-${mode}-before-AtoB.png`));
-    const inactiveBBeforeSwitch = evaluateListObservation(beforeAtoB.sections["srv-b"], seedB.names, isMobile);
+    const inactiveBBeforeSwitch = evaluateListObservation(beforeAtoB.sections["srv-b"], seedB.names, narrow);
 
     proxy.setPhase(`${mode}-after-AtoB`);
-    let consoleSheetBeforeAtoB = null;
-    if (isMobile) {
-      consoleSheetBeforeAtoB = await switchMobileViaConsoleSheet(abEval, "srv-b", async () => {
-        await ab("screenshot", path.join(outDir, `${prefix}-mobile-console-sheet-AtoB.png`));
-      });
-    } else {
-      await switchWideServer(abEval, "srv-b");
-      await waitUntil(async () => (await readWideState(abEval)).activeServerId === "srv-b", 15_000, "wide active srv-b");
-    }
+    await openCommodore(browser, "srv-b", seedB.baseCommId);
     await sleep(300);
-    const afterAtoBImmediate = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
+    const afterAtoBImmediate = await readSidebar(abEval);
+    // The unified sidebar expands a commander's list when its owner is selected.
+    // Inspect the same owner after the switch, not the collapsed row of an unrelated conversation.
+    await openCommodore(browser, "srv-b", mutationsOnB.oobCreatedCommId);
     await sleep(1500);
-    const afterAtoBSettled = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
+    const afterAtoBSettled = await readSidebar(abEval);
     await ab("screenshot", path.join(outDir, `${prefix}-${mode}-after-AtoB.png`));
     const postSwitchReadsToB = proxy.summarizePhaseForServer(`${mode}-after-AtoB`, "srv-b");
-    const activeBAfterSwitchImmediate = evaluateListObservation(afterAtoBImmediate.sections["srv-b"], seedB.names, isMobile);
-    const activeBAfterSwitchSettled = evaluateListObservation(afterAtoBSettled.sections["srv-b"], seedB.names, isMobile);
-
-    let consoleSheetAfterAtoB = null;
-    if (isMobile) {
-      proxy.setPhase(`${mode}-inspect-sheet-after-AtoB`);
-      await openMobileConsoleSheet(abEval);
-      consoleSheetAfterAtoB = await readMobileConsoleSheet(abEval);
-      await ab("press", "Escape");
-      await sleep(300);
-    }
+    const activeBAfterSwitchImmediate = evaluateListObservation(afterAtoBImmediate.sections["srv-b"], seedB.names, narrow);
+    const activeBAfterSwitchSettled = evaluateListObservation(afterAtoBSettled.sections["srv-b"], seedB.names, narrow);
 
     // -----------------------------------------------------------------------
     // DIRECTION 2 (REVERSE): Viewing B -> Mutate A out-of-band -> Switch B -> A
@@ -768,26 +637,23 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
     proxy.setPhase(`${mode}-mutate-A-while-on-B`);
     const mutationsOnA = await applyOutOfBandMutations(seedA, consoleA.fakeClaudeDir);
     await sleep(1600);
-    const beforeBtoA = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
+    const beforeBtoA = await readSidebar(abEval);
     await ab("screenshot", path.join(outDir, `${prefix}-${mode}-before-BtoA.png`));
-    const inactiveABeforeSwitch = evaluateListObservation(beforeBtoA.sections.home, seedA.names, isMobile);
+    const inactiveABeforeSwitch = evaluateListObservation(beforeBtoA.sections.home, seedA.names, narrow);
 
     proxy.setPhase(`${mode}-after-BtoA`);
-    let consoleSheetBeforeBtoA = null;
-    if (isMobile) {
-      consoleSheetBeforeBtoA = await switchMobileViaConsoleSheet(abEval, "home");
-    } else {
-      await switchWideServer(abEval, "home");
-      await waitUntil(async () => (await readWideState(abEval)).activeServerId === "home", 15_000, "wide active home");
-    }
+    await openCommodore(browser, "home", seedA.baseCommId);
     await sleep(300);
-    const afterBtoAImmediate = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
+    const afterBtoAImmediate = await readSidebar(abEval);
+    // The unified sidebar expands a commander's list when its owner is selected.
+    // Inspect the same owner after the switch, not the collapsed row of an unrelated conversation.
+    await openCommodore(browser, "home", mutationsOnA.oobCreatedCommId);
     await sleep(1500);
-    const afterBtoASettled = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
+    const afterBtoASettled = await readSidebar(abEval);
     await ab("screenshot", path.join(outDir, `${prefix}-${mode}-after-BtoA.png`));
     const postSwitchReadsToA = proxy.summarizePhaseForServer(`${mode}-after-BtoA`, "home");
-    const activeAAfterSwitchImmediate = evaluateListObservation(afterBtoAImmediate.sections.home, seedA.names, isMobile);
-    const activeAAfterSwitchSettled = evaluateListObservation(afterBtoASettled.sections.home, seedA.names, isMobile);
+    const activeAAfterSwitchImmediate = evaluateListObservation(afterBtoAImmediate.sections.home, seedA.names, narrow);
+    const activeAAfterSwitchSettled = evaluateListObservation(afterBtoASettled.sections.home, seedA.names, narrow);
 
     const relayDiag = await (await fetch(`${relay.origin}/_multi/diagnostics`)).json();
 
@@ -800,7 +666,6 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
           objectiveTitles: beforeAtoB.sections["srv-b"]?.objectiveTitles ?? [],
           check: inactiveBBeforeSwitch,
         },
-        ...(isMobile ? { consoleSheetBeforeSwitch: consoleSheetBeforeAtoB, consoleSheetAfterSwitch: consoleSheetAfterAtoB } : {}),
         activeSectionAfterSwitchImmediate: {
           commodoreNames: afterAtoBImmediate.sections["srv-b"]?.commodoreNames ?? [],
           objectiveTitles: afterAtoBImmediate.sections["srv-b"]?.objectiveTitles ?? [],
@@ -820,7 +685,6 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
           objectiveTitles: beforeBtoA.sections.home?.objectiveTitles ?? [],
           check: inactiveABeforeSwitch,
         },
-        ...(isMobile ? { consoleSheetBeforeSwitch: consoleSheetBeforeBtoA } : {}),
         activeSectionAfterSwitchImmediate: {
           commodoreNames: afterBtoAImmediate.sections.home?.commodoreNames ?? [],
           objectiveTitles: afterBtoAImmediate.sections.home?.objectiveTitles ?? [],
@@ -891,15 +755,15 @@ async function main() {
       errorsCount: wide.errorsCount,
     }));
 
-    const mobile = await runViewportScenario({ mode: "mobile", distDir, outDir, prefix, tempRoot, ownedConsoles });
-    console.log("STALE_SWITCH_MOBILE", JSON.stringify({
-      AtoB_stale: mobile.AtoB.activeSectionAfterSwitchSettled.check.staleReproduced,
-      AtoB_fresh: mobile.AtoB.activeSectionAfterSwitchSettled.check.allFresh,
-      AtoB_reads: mobile.AtoB.postSwitchReadsToB.commodoreListReadCount,
-      BtoA_stale: mobile.BtoA.activeSectionAfterSwitchSettled.check.staleReproduced,
-      BtoA_fresh: mobile.BtoA.activeSectionAfterSwitchSettled.check.allFresh,
-      BtoA_reads: mobile.BtoA.postSwitchReadsToA.commodoreListReadCount,
-      errorsCount: mobile.errorsCount,
+    const narrow = await runViewportScenario({ mode: "narrow", distDir, outDir, prefix, tempRoot, ownedConsoles });
+    console.log("STALE_SWITCH_NARROW", JSON.stringify({
+      AtoB_stale: narrow.AtoB.activeSectionAfterSwitchSettled.check.staleReproduced,
+      AtoB_fresh: narrow.AtoB.activeSectionAfterSwitchSettled.check.allFresh,
+      AtoB_reads: narrow.AtoB.postSwitchReadsToB.commodoreListReadCount,
+      BtoA_stale: narrow.BtoA.activeSectionAfterSwitchSettled.check.staleReproduced,
+      BtoA_fresh: narrow.BtoA.activeSectionAfterSwitchSettled.check.allFresh,
+      BtoA_reads: narrow.BtoA.postSwitchReadsToA.commodoreListReadCount,
+      errorsCount: narrow.errorsCount,
     }));
 
     const survivingPids = [...new Set(ownedConsoles.map((c) => c.pid))].filter(isPidAlive);
@@ -909,19 +773,19 @@ async function main() {
       distDevMultiBundle,
       B_staleAfterSwitch: {
         wide,
-        mobile,
+        narrow,
         verdict: {
           staleReproducedWideAtoB: wide.AtoB.activeSectionAfterSwitchSettled.check.staleReproduced,
           staleReproducedWideBtoA: wide.BtoA.activeSectionAfterSwitchSettled.check.staleReproduced,
-          staleReproducedMobileAtoB: mobile.AtoB.activeSectionAfterSwitchSettled.check.staleReproduced,
-          staleReproducedMobileBtoA: mobile.BtoA.activeSectionAfterSwitchSettled.check.staleReproduced,
+          staleReproducedNarrowAtoB: narrow.AtoB.activeSectionAfterSwitchSettled.check.staleReproduced,
+          staleReproducedNarrowBtoA: narrow.BtoA.activeSectionAfterSwitchSettled.check.staleReproduced,
           allFreshWideAtoB: wide.AtoB.activeSectionAfterSwitchSettled.check.allFresh,
           allFreshWideBtoA: wide.BtoA.activeSectionAfterSwitchSettled.check.allFresh,
-          allFreshMobileAtoB: mobile.AtoB.activeSectionAfterSwitchSettled.check.allFresh,
-          allFreshMobileBtoA: mobile.BtoA.activeSectionAfterSwitchSettled.check.allFresh,
-          rootBypass404Count: wide.relayDiagnostics.rootBypass404Count + mobile.relayDiagnostics.rootBypass404Count,
-          rule6RefusalCount: wide.relayDiagnostics.rule6RefusalCount + mobile.relayDiagnostics.rule6RefusalCount,
-          errorsCount: wide.errorsCount + mobile.errorsCount,
+          allFreshNarrowAtoB: narrow.AtoB.activeSectionAfterSwitchSettled.check.allFresh,
+          allFreshNarrowBtoA: narrow.BtoA.activeSectionAfterSwitchSettled.check.allFresh,
+          rootBypass404Count: wide.relayDiagnostics.rootBypass404Count + narrow.relayDiagnostics.rootBypass404Count,
+          rule6RefusalCount: wide.relayDiagnostics.rule6RefusalCount + narrow.relayDiagnostics.rule6RefusalCount,
+          errorsCount: wide.errorsCount + narrow.errorsCount,
         },
       },
       survivingPids,

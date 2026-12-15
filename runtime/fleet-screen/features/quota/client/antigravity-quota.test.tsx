@@ -9,7 +9,6 @@ import type { ProviderDto, QuotaSummaryDto } from "@fleet-console/protocol/featu
 import { PROVIDER_ORDER_DEFAULT } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
 import { CliAuthControls, QuotaPanel } from "./quota-panel.js";
-import { quotaSettingsSection } from "./mobile-settings.js";
 import { CodexAccounts } from "./codex-accounts.js";
 import { getT } from "./i18n/index.js";
 import * as events from "../../../core/client/src/integration/objective-records-sse.js";
@@ -71,7 +70,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     vi.useRealTimers();
   });
 
-  it("rounds fractional usage in settings and the panel without rounding the store", async () => {
+  it("rounds fractional usage in the panel without rounding the store", async () => {
     const windows = [
       { id: "weekly", usedPercent: 13.703924417495728 },
       { id: "session", usedPercent: 52.19876766204834 },
@@ -90,12 +89,11 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     };
     const disconnect = connectQuotaSummaryApi(api);
     try {
-      const mounted = mount(<>{quotaSettingsSection.render?.()}<QuotaPanel api={api} locale="en" labelId="quota" /></>);
+      const mounted = mount(<QuotaPanel api={api} locale="en" labelId="quota" />);
       root = mounted.root;
       await flushMicrotasks();
-      expect(quotaSettingsSection.mobile?.summary?.("ko")).toContain("52%");
       const sections = mounted.host.querySelectorAll('[data-provider="antigravity"]');
-      expect(sections).toHaveLength(2);
+      expect(sections).toHaveLength(1);
       for (const section of sections) {
         expect(section.textContent).toContain("14%");
         expect(section.textContent).toContain("52%");
@@ -103,12 +101,12 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
         expect(bars.map((bar) => bar.getAttribute("aria-valuenow")).sort()).toEqual(["14", "52"]);
       }
       const budgets = mounted.host.querySelectorAll('[data-provider="gemini"]');
-      expect(budgets).toHaveLength(2);
+      expect(budgets).toHaveLength(1);
       for (const budget of budgets) {
         expect(budget.textContent).toContain("124%");
         expect(budget.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
       }
-      expect(budgets[1]?.querySelector(".quota-meter__percent")?.getAttribute("title")).toContain("0% left");
+      expect(budgets[0]?.querySelector(".quota-meter__percent")?.getAttribute("title")).toContain("0% left");
       expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.map((w) => w.usedPercent))
         .toEqual([13.703924417495728, 52.19876766204834]);
     } finally {
@@ -662,142 +660,5 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(mounted.host.textContent).not.toContain("claude-user@example.test");
     await flushMicrotasks();
     expect(mounted.host.textContent).not.toContain("claude-user@example.test");
-  });
-
-  it("renders read-only per-account Codex quota comparison in mobile settings and preserves login when disconnected", async () => {
-    const t0 = Date.now();
-    const codexPrimary: ProviderDto = {
-      status: "ok",
-      plan: "Codex Pro 20x",
-      windows: [
-        { id: "session", usedPercent: 18, resetsAt: t0 + 2 * 3_600_000 },
-        { id: "weekly", usedPercent: 64, resetsAt: t0 + 5 * 86_400_000 },
-      ],
-      creditBalance: { unlimited: false, balance: "345.22" },
-    };
-    const multiSummary: QuotaSummaryDto = {
-      providers: {
-        ...baseSummary().providers,
-        codex: codexPrimary,
-      },
-      codexAccounts: {
-        revision: 1,
-        selectedId: "acct-1",
-        rows: [
-          { id: "acct-1", primary: true, shortTag: "A1B2", email: "dup@example.test", workspace: "Studio", quota: codexPrimary },
-          {
-            id: "acct-2",
-            primary: false,
-            shortTag: "C3D4",
-            email: "dup@example.test",
-            workspace: "Studio",
-            quota: {
-              status: "ok",
-              plan: "Plus",
-              windows: [{ id: "weekly", label: "Weekly" }],
-              creditBalance: { unlimited: true },
-            },
-          },
-          {
-            id: "acct-3",
-            primary: false,
-            shortTag: "E5F6",
-            quota: { status: "expired" },
-          },
-        ],
-      },
-    };
-    const disconnectedSummary: QuotaSummaryDto = {
-      providers: {
-        ...baseSummary().providers,
-        codex: { status: "not_connected" },
-      },
-    };
-    let currentSummary = multiSummary;
-    const api: ClientApiCapability = {
-      fetch: vi.fn(async () => jsonResponse(currentSummary)),
-      subscribe: vi.fn(() => () => {}),
-      resync: vi.fn(),
-    };
-    const disconnect = connectQuotaSummaryApi(api);
-    try {
-      const mounted = mount(quotaSettingsSection.render?.());
-      root = mounted.root;
-      await flushMicrotasks();
-
-      const codex = () => mounted.host.querySelector<HTMLElement>('[data-provider="codex"]')!;
-      expect(codex().querySelectorAll("button")).toHaveLength(0);
-      const cards = [...codex().querySelectorAll<HTMLElement>(".quota-m-account")];
-      expect(cards).toHaveLength(3);
-
-      // Account 1: active, disambiguated with shortTag, plan stripped of provider prefix, both windows + credits.
-      expect(cards[0]!.dataset.selected).toBe("true");
-      expect(cards[0]!.textContent).toContain("dup@example.test");
-      expect(cards[0]!.textContent).toContain("Studio · A1B2");
-      expect(cards[0]!.textContent).toContain("Pro 20x");
-      expect(cards[0]!.textContent).toContain("In use");
-      expect(cards[0]!.textContent).toContain("18%");
-      expect(cards[0]!.textContent).toContain("64%");
-      expect(cards[0]!.textContent).toContain("345.22");
-      expect(cards[0]!.querySelectorAll('[role="progressbar"]')).toHaveLength(2);
-
-      // Account 2: not selected, disambiguated with C3D4, unmeasured window shows – without progressbar, unlimited credits.
-      expect(cards[1]!.dataset.selected).toBeUndefined();
-      expect(cards[1]!.textContent).toContain("Studio · C3D4");
-      expect(cards[1]!.textContent).toContain("Plus");
-      expect(cards[1]!.textContent).not.toContain("In use");
-      expect(cards[1]!.textContent).toContain("Unlimited credits");
-      expect(cards[1]!.querySelectorAll('[role="progressbar"]')).toHaveLength(0);
-
-      // Account 3: email-less shortTag fallback, read-only expired notice, no buttons.
-      expect(cards[2]!.textContent).toContain("Account E5F6");
-      expect(cards[2]!.textContent).toContain("expired");
-
-      // Selected primary account expired with rows present: preserves legacy LoginRows alongside per-account list.
-      currentSummary = {
-        providers: { ...baseSummary().providers, codex: { status: "expired" } },
-        codexAccounts: {
-          revision: 2,
-          selectedId: "acct-1",
-          rows: [
-            { id: "acct-1", primary: true, shortTag: "A1B2", email: "primary@example.test", quota: { status: "expired" } },
-            { id: "acct-2", primary: false, shortTag: "C3D4", email: "second@example.test", quota: codexPrimary },
-          ],
-        },
-      };
-      act(() => { resetUnmigratedStoresForConnectionSwitch(); });
-      act(() => { mounted.root.render(<div key="expired-primary">{quotaSettingsSection.render?.()}</div>); });
-      await flushMicrotasks();
-      expect(codex().querySelectorAll(".quota-m-account")).toHaveLength(2);
-      expect(codex().querySelectorAll("button").length).toBeGreaterThan(0);
-
-      // No active account (selectedId: null): mobile read-only notice without action buttons or legacy LoginRows.
-      currentSummary = {
-        providers: { ...baseSummary().providers, codex: { status: "not_connected" } },
-        codexAccounts: {
-          revision: 3,
-          selectedId: null,
-          rows: [
-            { id: "acct-1", primary: true, shortTag: "A1B2", quota: codexPrimary },
-          ],
-        },
-      };
-      act(() => { resetUnmigratedStoresForConnectionSwitch(); });
-      act(() => { mounted.root.render(<div key="unselected">{quotaSettingsSection.render?.()}</div>); });
-      await flushMicrotasks();
-      expect(codex().querySelectorAll("button")).toHaveLength(0);
-      expect(codex().textContent).toContain("No account is currently in use.");
-      expect(codex().textContent).not.toContain("Select an account to use Codex.");
-
-      // Disconnected without codexAccounts preserves existing Codex login action.
-      currentSummary = disconnectedSummary;
-      act(() => { resetUnmigratedStoresForConnectionSwitch(); });
-      act(() => { mounted.root.render(<div key="disconnected">{quotaSettingsSection.render?.()}</div>); });
-      await flushMicrotasks();
-      expect(codex().querySelectorAll(".quota-m-account")).toHaveLength(0);
-      expect(codex().querySelectorAll("button").length).toBeGreaterThan(0);
-    } finally {
-      disconnect();
-    }
   });
 });

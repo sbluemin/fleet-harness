@@ -24,14 +24,14 @@
 }
 
 /* 라이트 사이드바만 대화보다 한 단 어둡게(#f5f5f5 = --ink-abyss). 말풍선 면(--ink-deep)과는 묶지 않는다. */
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .console-shell.is-objective-records-view {
+:root[data-theme="light"] .console-shell.is-objective-records-view {
   --conversation-side: var(--ink-abyss);
 }
 
-/* 라이트 데스크톱 캡슐만 흰 알약(높이 44·원 32·0.5px 12% 링). 「+」만 6%. 보내기는 고유 색. 다크·모바일은 공유 캡슐 그대로다.
+/* 라이트 모드 캡슐만 흰 알약(높이 44·원 32·0.5px 12% 링). 「+」만 6%. 보내기는 고유 색. 다크는 공유 캡슐 그대로다.
    반경은 공유 캡슐의 고정값(원/2+8 = 24px)을 쓴다 — 한 줄 높이에선 알약으로 줄어들고, 첨부·여러 줄로 커지면 다크처럼 모서리만 둥글다.
    pill(999px)로 두면 높아질 때 양끝이 반원이 되어 썸네일·원 버튼이 테두리 곡선에 잘린다. */
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .fc-composer-capsule {
+:root[data-theme="light"] .fc-composer-capsule {
   --fc-composer-circle: 32px;
   min-height: 44px;
   padding: 5.5px;
@@ -39,69 +39,69 @@
   border-color: var(--surface-capsule-rim);
   background: var(--surface-capsule);
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .fc-composer-capsule:focus-within { border-color: var(--hairline-strong); }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]) {
+:root[data-theme="light"] .fc-composer-capsule:focus-within { border-color: var(--hairline-strong); }
+:root[data-theme="light"] .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]) {
   background: color-mix(in srgb, var(--ink-pearl) 6%, var(--surface-capsule));
 }
 /* 라이트 데스크톱 입력 셸(결정 요청·목표 동작 줄)도 --surface-capsule/--surface-capsule-rim 토큰을 공유하고 0.5px·24px 반경으로 캡슐과 한 몸을 이룬다(더 월드 제외). */
-:root[data-theme="light"]:not([data-view-mode="mobile"]) :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *) {
+:root[data-theme="light"] :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *) {
   border-width: 0.5px;
   border-bottom-width: 0;
   border-radius: 24px 24px 0 0;
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *):has(+ .fc-composer-capsule:focus-within) {
+:root[data-theme="light"] :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *):has(+ .fc-composer-capsule:focus-within) {
   border-color: var(--hairline-strong);
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *) + .fc-composer-capsule,
-:root[data-theme="light"]:not([data-view-mode="mobile"]) :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *) + .fc-composer-capsule:focus-within {
+:root[data-theme="light"] :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *) + .fc-composer-capsule,
+:root[data-theme="light"] :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *) + .fc-composer-capsule:focus-within {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   border-top-color: color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-capsule));
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .commodore-decision-line.is-open {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .commodore-decision-line.is-open {
   border-top: 0.5px solid color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-capsule));
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .commodore-decision-quick.is-primary,
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .group-composer-top.is-shell:not(.the-world-root *) .group-composer-action:is(.is-primary, [aria-pressed="true"]):not(.is-armed):not(.is-review) {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .commodore-decision-quick.is-primary,
+:root[data-theme="light"] .group-composer-top.is-shell:not(.the-world-root *) .group-composer-action:is(.is-primary, [aria-pressed="true"]):not(.is-armed):not(.is-review) {
   background: color-mix(in srgb, var(--ink-pearl) 8%, var(--surface-capsule));
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ink-pearl) 12%, transparent);
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .commodore-decision-quick.is-primary:hover:not(:disabled),
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .group-composer-top.is-shell:not(.the-world-root *) .group-composer-action:is(.is-primary, [aria-pressed="true"]):not(.is-armed):not(.is-review):not([aria-disabled="true"]):is(:hover, :focus-visible) {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .commodore-decision-quick.is-primary:hover:not(:disabled),
+:root[data-theme="light"] .group-composer-top.is-shell:not(.the-world-root *) .group-composer-action:is(.is-primary, [aria-pressed="true"]):not(.is-armed):not(.is-review):not([aria-disabled="true"]):is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--ink-pearl) 13%, var(--surface-capsule));
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ink-pearl) 12%, transparent);
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .group-card-choice {
   border-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-round-control));
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice:hover:not(.is-disabled) {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .group-card-choice:hover:not(.is-disabled) {
   background: color-mix(in srgb, var(--ink-pearl) 4.5%, var(--surface-round-control));
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice.is-on {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .group-card-choice.is-on {
   border-color: var(--brass);
   background: color-mix(in srgb, var(--ink-pearl) 6.5%, var(--surface-round-control));
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-key {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .group-card-key {
   border-color: color-mix(in srgb, var(--ink-pearl) 16%, var(--surface-round-control));
   background: color-mix(in srgb, var(--ink-pearl) 4%, var(--surface-round-control));
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice.is-on .group-card-key {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .group-card-choice.is-on .group-card-key {
   border-color: var(--brass);
   background: var(--brass);
   color: var(--text-on-brass);
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-own {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .group-card-own {
   border-color: color-mix(in srgb, var(--ink-pearl) 14%, var(--surface-round-control));
   background: color-mix(in srgb, var(--ink-pearl) 3%, var(--surface-round-control));
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-own:focus {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .group-card-own:focus {
   border-color: var(--hairline-strong);
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-send:not(.is-quiet) {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .group-card-send:not(.is-quiet) {
   background: var(--brass);
   color: var(--text-on-brass);
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-send:not(.is-quiet):hover:not(:disabled) {
+:root[data-theme="light"] .commodore-decision-shell:not(.the-world-root *) .group-card-send:not(.is-quiet):hover:not(:disabled) {
   background: color-mix(in srgb, var(--brass) 86%, var(--surface-round-control));
   color: var(--text-on-brass);
 }
@@ -159,7 +159,7 @@
 .console-body.is-conversation .objective-records-side-bar {
   border-right: 1px solid var(--hairline-column);
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .console-body.is-conversation .objective-records-side-bar {
+:root[data-theme="light"] .console-body.is-conversation .objective-records-side-bar {
   border-right-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--canvas-abyss));
 }
 
@@ -234,7 +234,7 @@
 .console-body.is-conversation .right-rail.is-open {
   border-left: 1px solid var(--hairline-column);
 }
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .console-body.is-conversation .right-rail.is-open {
+:root[data-theme="light"] .console-body.is-conversation .right-rail.is-open {
   border-left-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--canvas-abyss));
 }
 
@@ -251,7 +251,7 @@
   --glass-panel-face: transparent;
 }
 
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .console-body.is-conversation .right-rail-panel-slot {
+:root:not([data-theme="light"]) .console-body.is-conversation .right-rail-panel-slot {
   --surface-panel-raised: var(--surface-panel);
 }
 
@@ -384,7 +384,7 @@
   align-self: center;
 }
 
-/* 데스크톱·브라우저 낮은 아바타 헤더 — 모바일 초상 헤더(.mobile-portrait-*)와 같은 시각 어휘:
+/* 데스크톱·브라우저 낮은 아바타 헤더 — 초상 헤더 시각 어휘:
    독립 아바타가 위로 서고 아래 둥근 이름 알약이 아바타 밑과 살짝 겹쳐 선다. */
 .conversation-avatar-header {
   position: relative;
@@ -820,7 +820,7 @@ html[data-window-drag="true"] .conversation-roster-popover {
 
 /* 대화 다크의 제목 pill 은 입력 캡슐과 같은 불투명 캡슐이다(레퍼런스 #1f1f1f). 유리 면·테두리 토큰을 캡슐 값으로 다시 꽂아,
    기본·hover 규칙을 그대로 쓴다. */
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .conversation-pill {
+:root:not([data-theme="light"]) .conversation-pill {
   --surface-glass-strong: var(--surface-capsule);
   --surface-rim-strong: var(--surface-capsule-rim);
 }
@@ -859,7 +859,7 @@ html[data-window-drag="true"] .conversation-roster-popover {
   transition: color var(--duration-fast), box-shadow var(--duration-fast);
 }
 
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .conversation-board-return-chip {
+:root:not([data-theme="light"]) .conversation-board-return-chip {
   --surface-glass-strong: var(--surface-capsule);
   --surface-rim-strong: var(--surface-capsule-rim);
 }
@@ -1315,8 +1315,8 @@ button.conversation-pill-details {
    --text-secondary 는 레퍼런스 보조 글자 실측(#a7a7a7, L 72.8%)이라 응답 전체가 흐린 회색으로 보였다(문단·목록 항목은 공용
    `.markdown-body p, li` 가 다시 --text-secondary 를 준다). 가운데 칸의 응답(1:1·그룹·사령관
    기록)만 --text-primary(L 97%)로 올린다. 인라인 코드는 본문보다 물러난 회색이다(chat.css 의 대화 다크 인라인 코드 규칙). 라이트·토글 끔은 그대로다. */
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .conversation-body .markdown-body,
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .conversation-body .markdown-body :is(p, li) {
+:root:not([data-theme="light"]) .conversation-body .markdown-body,
+:root:not([data-theme="light"]) .conversation-body .markdown-body :is(p, li) {
   color: var(--text-primary);
 }
 
@@ -1713,7 +1713,7 @@ button.conversation-pill-details {
 }
 
 /* 탭 머리 아래 본문 — 오른쪽 사이드바의 탭 줄과 본문 첫 요소 사이만 좁힌다. 머리 없는 패널과
-   폰(레일 슬롯을 쓰지 않는다)은 그대로다. */
+   레일 슬롯 밖에서는 그대로다. */
 .right-rail-panel-slot.has-header .conversation-panel-frame[data-layout="read"] {
   padding-top: var(--space-2);
 }
@@ -2082,7 +2082,7 @@ button.conversation-pill-details {
 
 /* 대화 다크의 켜진 탭은 봇 말풍선과 같은 한 단 밝은 면이다(레퍼런스 #1b1b1b ≈ --surface-panel). 흰 알파 워시는 새 바탕 위에서
    그보다 밝게 떴다. */
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .conversation-panel-tabs .right-rail-ico.is-text.is-active {
+:root:not([data-theme="light"]) .conversation-panel-tabs .right-rail-ico.is-text.is-active {
   background: var(--surface-panel);
 }
 :root[data-theme="light"] .conversation-panel-tabs .right-rail-ico.is-text.is-active {
@@ -2419,7 +2419,7 @@ html[data-titlebar-trailing="true"] .console-body.is-conversation:not(:has(.righ
 }
 
 /* 프레임 없는 창에서는 대화 중심 화면 밖(설정 등)의 밴드도 `titleBar`의 상단 띠 높이에 맞춘다. */
-html[data-window-drag="true"][data-view-mode="desktop"] {
+html[data-window-drag="true"] {
   --chrome-band-height: var(--titlebar-band-height);
 }
 
@@ -2506,7 +2506,7 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
 
 /* 기본(밤) 리퀴드 글래스 사이드바 — 3D 초원·하늘이 은은히 비치면서도 선명한 원색 신호·글자·선택지 대비를 유지한다. */
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"],
-:root[data-theme="light"]:not([data-view-mode="mobile"]) .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
+:root[data-theme="light"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
   color-scheme: dark;
   --conversation-side: transparent;
   --world-sidebar-glass: linear-gradient(180deg, oklch(15% 0.024 256 / 54%), oklch(12% 0.022 258 / 48%));

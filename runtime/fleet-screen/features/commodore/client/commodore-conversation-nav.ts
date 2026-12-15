@@ -4,7 +4,6 @@ import type { ClientConversationCapability } from "../../workspace/shared/conver
 import type { ClientTheaterInboxCapability } from "../../workspace/shared/theater-inbox.js";
 
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { registerObjectiveDetailOpener } from "../../objectives/client/unified-detail-nav.js";
 import {
   focusCommanderObjectivePanel,
@@ -17,7 +16,6 @@ import { setCommodoreMapMode, setCommodoreMapSelection } from "./commodore-map/m
 import { loadCommodore, loadTranscript, transcriptNeeded } from "./commodore-state.js";
 import { getConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { getConversationSubject } from "../../workspace/client/conversation/conversation-slots.js";
-import { revealContextExtra } from "../../workspace/client/conversation/context-rail/store.js";
 import { getState } from "../../../core/client/src/integration/store.js";
 import { readCommodoreList } from "./commodore-list.js";
 
@@ -226,7 +224,7 @@ export function useCommodoreConversationActive(): boolean {
 
 /**
  * 빈 상태의 「Theater 추가」·만들기 창 착지·옛 설정 주소가 간다 — 사령관 대화를 세우고 그 입력창의 설정 칸을 연다(기본은 작전 구역 칸).
- * 대화 배치 밖(모바일 등)에서는 대화가 서지 않아 false를 돌려준다.
+ * 대화 배치 밖에서는 대화가 서지 않아 false를 돌려준다.
  */
 export function openCommodoreTheaterSettings(commodoreId: string, section: CommodoreComposerSettingsSection = "theaters"): boolean {
   if (!isCommodoreConversationOpen(commodoreId) && !openCommodoreConversation(commodoreId)) return false;
@@ -258,11 +256,7 @@ export function openCommodoreConversation(commodoreId: string, options: Commodor
  */
 export function openCommodoreTasksPanel(commodoreId: string): void {
   if (!isCommodoreConversationOpen(commodoreId) && !openCommodoreConversation(commodoreId)) return;
-  if (getViewModeSnapshot().effective !== "mobile") {
-    setObjectivePanelOpen(commodoreId, true, isCurrentObjectivePanelDrawerLayout(), { persist: false });
-    return;
-  }
-  revealContextExtra("goals");
+  setObjectivePanelOpen(commodoreId, true, isCurrentObjectivePanelDrawerLayout(), { persist: false });
 }
 
 /**

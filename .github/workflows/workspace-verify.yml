@@ -60,7 +60,6 @@ jobs:
             runtime/fleet-core/foundation/process/dist
             runtime/fleet-core/foundation/infra/dist
             runtime/fleet-core/features/ai-gateway/runtime/dist
-            runtime/fleet-mobile/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
           restore-keys: |
             workspace-dist-${{ runner.os }}-node22-
@@ -79,15 +78,12 @@ jobs:
             runtime/fleet-core/foundation/process/dist
             runtime/fleet-core/foundation/infra/dist
             runtime/fleet-core/features/ai-gateway/runtime/dist
-            runtime/fleet-mobile/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
       # 게이트는 검증 안에서 돌아야 게이트다 — 정의만 해 두면 새 위반이 그대로 통과한다.
       - name: Check localized user-facing attributes
         run: pnpm check:localized-attributes
-      - name: Build and boot-check Desktop screen and Mobile web bundles
-        run: |
-          pnpm --filter @dotobokuri/fleet-desktop build:screen
-          pnpm --filter @dotobokuri/fleet-mobile web:build
+      - name: Build and boot-check Desktop screen bundle
+        run: pnpm --filter @dotobokuri/fleet-desktop build:screen
       - name: Restore TypeScript incremental state
         id: tsc-cache
         uses: actions/cache/restore@v4
@@ -136,7 +132,6 @@ jobs:
             runtime/fleet-core/foundation/process/dist
             runtime/fleet-core/foundation/infra/dist
             runtime/fleet-core/features/ai-gateway/runtime/dist
-            runtime/fleet-mobile/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
           restore-keys: |
             workspace-dist-${{ runner.os }}-node22-
@@ -155,7 +150,6 @@ jobs:
             runtime/fleet-core/foundation/process/dist
             runtime/fleet-core/foundation/infra/dist
             runtime/fleet-core/features/ai-gateway/runtime/dist
-            runtime/fleet-mobile/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
       # 파일 안의 케이스는 한 러너에서 직렬이다 —
       # ps 프로세스 테이블 조회가 형제 케이스와 겹치면 안전하지 않다. -t 필터는 이름이 바뀌면 0건으로

@@ -50,7 +50,7 @@ export interface ConversationHeaderRosterConfig {
   readonly triggerMode?: "chip" | "pill";
 }
 
-/** 모바일 초상 헤더 어휘를 공유하는 데스크톱 아바타 헤더 구성(독립 아바타 + 아래 둥근 이름 알약). */
+/** 초상 헤더 어휘를 쓰는 아바타 헤더 구성(독립 아바타 + 아래 둥근 이름 알약). */
 export interface ConversationAvatarHeaderConfig {
   /** 이 세션의 컨텍스트는 우측 칩 대신 대표 아바타와 이름표에서 연다. */
   readonly context?: import("./context-rail.js").ContextRailSession | undefined;
@@ -127,8 +127,6 @@ export interface ConversationSurfaceDescriptor {
    * 채팅으로 돌아오면 그대로 다시 선다. 없거나 false 면 그대로 둔다.
    */
   readonly hideContextRail?: (ctx: ConversationSurfaceContext) => boolean;
-  /** 데스크톱 배치를 떠나 표면을 걷기 직전 한 번 부른다. tabId 는 활성 오른쪽 패널 id 이며, 없으면 null 이다. 폰 착지는 플러그인이 정한다. */
-  readonly onLeaveDesktop?: (context: { readonly params: Readonly<Record<string, unknown>>; readonly tabId: string | null }) => void;
   /**
    * 이 대화가 대신하는 Theater 와 그 Theater Inbox 섹션(플러그인 자기 섹션 id). 대화 중심 화면은 Inbox 시트 대신 오른쪽 패널에
    * Theater 를 세우는데, 이 대화가 가운데 칸에 선 동안 그 섹션은 대화가 대신한다.
@@ -168,8 +166,8 @@ export interface ClientConversationCapability {
   /** 지금 가운데 칸에 선 플러그인 대화. 없으면 null — 같은 값이면 같은 참조를 돌려준다. */
   current(): { readonly surfaceId: string; readonly params: Readonly<Record<string, unknown>> } | null;
   /**
-   * 지금 화면에 선 Objective 대화의 주인 id — 대화 중심 화면의 가운데 칸, 모바일이면 열린 Objective 화면. 없으면 null.
-   * 대화 중심 화면이 꺼진 호스트(모바일)에서도 그 대화를 실제로 볼 때만 여는 연결이 읽는다. subscribe 가 바뀜을 깨운다.
+   * 지금 화면에 선 Objective 대화의 주인 id — 대화 중심 화면의 가운데 칸. 없으면 null.
+   * 그 대화를 실제로 볼 때만 여는 연결이 읽는다. subscribe 가 바뀜을 깨운다.
    */
   subjectObjectiveId?(): string | null;
   /**

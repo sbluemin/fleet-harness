@@ -952,7 +952,6 @@ function DiagnosticApp({
       data-bridge-domain-sources={JSON.stringify(domainSources)}
       data-ready-signaled={String(readySignaled)}
       data-app-version={slots.shell.appVersion ?? ""}
-      data-layout={slots.shell.layout}
       data-route-base={DESKTOP_ROUTE_BASE}
       data-pathname={typeof window !== "undefined" ? window.location.pathname : ""}
       data-connection-count={String(connections.length)}
@@ -983,7 +982,6 @@ function DiagnosticApp({
             </>
           )}
           <span className="diag-badge" data-testid="badge-version">v{slots.shell.appVersion ?? "null"}</span>
-          <span className="diag-badge" data-testid="badge-layout">layout:{slots.shell.layout}</span>
           <span className="diag-badge" data-testid="badge-theme">theme:{theme}</span>
           <span className="diag-badge" data-testid="badge-ready">ready:{String(readySignaled)}</span>
           <span className={`diag-badge is-${lastResult.status}`} data-testid="badge-last-result">
@@ -1151,7 +1149,6 @@ function DiagnosticApp({
             {JSON.stringify(
               {
                 appVersion: slots.shell.appVersion,
-                layout: slots.shell.layout,
                 routeBase: DESKTOP_ROUTE_BASE,
                 pathname: typeof window !== "undefined" ? window.location.pathname : "",
                 insets,

@@ -1,20 +1,13 @@
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
 import { openTheaterInbox, setTheaterInboxContext } from "../../../../features/workspace/client/theater-inbox/store.js";
-import { setMobileListTheater } from "../chrome/mobile/mobile-store.js";
-import { commodoreSectionLabel, readCommodoreList, selectMobileCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
+import { readCommodoreList, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { isKnownTheater, resolveTheaterOwner } from "../../../../features/commodore/client/theater-owner.js";
 import { getViewedCommodoreId, getViewedTheaterId, subscribeViewedTheater } from "./viewed-theater.js";
 import type { PaneTarget } from "../../../../features/workspace/shared/pane.js";
 import type { ExpandedSurfaceOpenRequest } from "../../../../features/workspace/shared/expanded-surface.js";
-import { conversationTabId, getMobileDestination, requestMobileConversationTab, setMobileDestination, setMobileTool } from "../chrome/mobile/mobile-store.js";
-import { closeMobileObjective, readMobileObjectiveId } from "../chrome/mobile/mobile-objective-url.js";
-import { openMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
-import { getT } from "../i18n/index.js";
-import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
 import { landPaneTarget, type PaneTargetBinding, type PaneTargetPorts } from "../chrome/pane/pane-target.js";
 import { openPane } from "../chrome/pane/pane-store.js";
-import { getViewModeSnapshot, subscribeViewMode } from "./view-mode-store.js";
 import { SETTINGS_PANE_ID } from "../../../../features/settings/client/settings-entry.js";
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { createClientCapabilities } from "./http-capabilities.js";
@@ -23,7 +16,7 @@ import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { getBoundActiveServerAccess, type ActiveServerAccess } from "../runtime/server-bucket.js";
 
 import { loadModelRoster, readModelRoster, refreshModelRoster, rosterModelOptions, subscribeModelRoster } from "../../../../features/ai-gateway/client/model-roster-store.js";
-import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
+import { getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { applySearchParams, navigateConsoleRoute, subscribeConsoleLocation } from "./console-location.js";
 import { closeExpandedSurface, closeExpandedSurfacesOf, isExpandedSurfaceShown, openExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { resolveObjectiveRuntimeActivity } from "../../../../features/execution/client/objective-activity.js";
@@ -54,41 +47,16 @@ function landingOwner(theaterId: string, commodoreId: string | null): string | n
 }
 
 /**
- * 주인을 정하지 못한 폰 착지 — 그 폴더를 가진 사령관들을 보여 주고 사람이 고르게 한다. 고르면 `land` 가 그 사령관으로 착지를 잇는다.
- * 폰이 아니거나 고를 사령관이 둘 이상이 아니면 열지 않고 false. 데스크톱은 사이드바에서 사령관을 고르면 보류된 착지가 이어진다.
- */
-function chooseLandingCommodore(theaterId: string, land: (commodoreId: string) => void): boolean {
-  const owners = theaterOwners(theaterId);
-  if (getViewModeSnapshot().effective !== "mobile" || owners.length < 2) return false;
-  const t = getT(resolveConsoleLanguage(getDisplaySettingsStoreState().state?.language ?? "auto"), true);
-  openMobileChoice({
-    title: t("chrome.landing.chooseCommodore"),
-    value: "",
-    options: owners.map((row) => ({ value: row.commodoreId, label: commodoreSectionLabel(row, t("chrome.landing.unnamedCommodore")) })),
-    onSelect: land,
-  });
-  return true;
-}
-
-/**
- * Theater 의 Inbox 로 착지한다. 주인 사령관을 화면 문맥으로 함께 세운다 — 폰은 고른 사령관, 데스크톱은 작전 구역 사령관.
- * 데스크톱에서 그 사령관을 세우지 않으면 보이는 Theater 가 비어, 그 Theater 로 옮겨 달라는 쪽(위키 링크)이 같은 요청을 끝없이 되풀이한다.
- * 주인을 정하지 못하면 폰은 사람에게 고르게 하고, 데스크톱은 그대로 둔다(사이드바에서 고르면 이어진다). 처리했으면 true.
+ * Theater 의 Inbox 로 착지한다. 주인 사령관을 작전 구역 사령관으로 함께 세운다.
+ * 그 사령관을 세우지 않으면 보이는 Theater 가 비어, 그 Theater 로 옮겨 달라는 쪽(위키 링크)이 같은 요청을 끝없이 되풀이한다.
+ * 주인을 정하지 못하면 그대로 둔다(사이드바에서 고르면 이어진다). 처리했으면 true.
  */
 function viewTheaterInbox(theaterId: string, commodoreId: string | null = null): boolean {
   const owner = landingOwner(theaterId, commodoreId);
-  if (!owner) return chooseLandingCommodore(theaterId, (chosen) => { viewTheaterInbox(theaterId, chosen); });
+  if (!owner) return false;
   setZoneCommodore(owner);
-  if (getViewModeSnapshot().effective === "mobile") {
-    selectMobileCommodore(owner);
-    setMobileListTheater({ commodoreId: owner, theaterId });
-    closeMobileObjective(false);
-    setMobileDestination({ kind: "home" });
-  }
-  else {
-    closeConversationSurface();
-    openTheaterInbox({ theaterId, sectionId: "console:settings", pageId: "theaters" });
-  }
+  closeConversationSurface();
+  openTheaterInbox({ theaterId, sectionId: "console:settings", pageId: "theaters" });
   navigateConsoleRoute("/objectives");
   return true;
 }
@@ -106,59 +74,18 @@ export interface HostCapabilityDependencies {
 
 function revealRailPanel(entryId: string): void {
   openRailPanel(entryId);
-  if (getViewModeSnapshot().effective === "mobile") {
-    setMobileTool({ kind: "rail", id: entryId }, { theaterId: getViewedTheaterId(), commodoreId: getViewedCommodoreId() });
-    navigateConsoleRoute("/objectives");
-  }
-}
-
-/**
- * 폰에서 엔트리의 대화 탭(`mobile.conversationPane`)으로 착지한다 — 그 대화를 열고 정보 화면의 그 탭을 세운다. `objectiveId`가 null이면
- * 지금 열린 대화(대화 화면·정보 화면이 서 있을 때)다. 대화가 없거나, 그 대화에 탭이 서지 않거나, 폰이 아니면 false — 부른 쪽이 기존 경로로 간다.
- */
-function revealMobileConversationTab(binding: PaneTargetBinding | undefined, objectiveId: string | null): boolean {
-  const pane = binding?.entry.mobile?.conversationPane;
-  if (!binding || !pane || binding.entry.conversationTab !== true || getViewModeSnapshot().effective !== "mobile") return false;
-  const destination = getMobileDestination().kind;
-  const requested = objectiveId ?? (destination === "home" || destination === "info" ? readMobileObjectiveId() : null);
-  if (requested === null) return false;
-  // 구성원을 가리키면 대화 주인은 그 묶음의 부모다 — 정보 화면은 주인의 것이고, 포커스도 부모로 옮겨 간다.
-  const state = getState();
-  const owner = state.nestedObjectiveRecords.find((node) => node.id === requested)?.parentObjectiveId ?? requested;
-  if (!state.objectiveRecords.some((objectiveRecord) => objectiveRecord.id === owner)) return false;
-  if (pane.shown?.get(owner) === false) return false;
-  const tab = conversationTabId(binding.entry.id);
-  navigateConsoleRoute("/objectives");
-  // 이미 열린 대화면 보던 본문(구성원)을 그대로 두고 정보 화면만 세운다.
-  if (readMobileObjectiveId() === owner) {
-    setMobileDestination({ kind: "info", tab });
-    return true;
-  }
-  requestMobileConversationTab(owner, tab);
-  focusObjective(owner);
-  return true;
 }
 
 function revealExpandedSurface(request: ExpandedSurfaceOpenRequest): string {
-  const instanceId = openExpandedSurface(request);
-  if (getViewModeSnapshot().effective === "mobile") {
-    setMobileTool({ kind: "surface", instanceId });
-    navigateConsoleRoute("/objectives");
-  }
-  return instanceId;
+  return openExpandedSurface(request);
 }
 
 export function createHostPaneTargetPorts(bindings: readonly PaneTargetBinding[]): PaneTargetPorts {
   return {
     bindings,
-    activateTheater: (theaterId, commodoreId, retry) => {
+    activateTheater: (theaterId, commodoreId) => {
       if (!isKnownTheater(theaterId)) return false;
-      if (getViewModeSnapshot().effective === "mobile") {
-        // 폰은 주인 사령관의 목록으로 옮겨야 착지한다. 주인을 정하지 못하면 옮긴 척하지 않고 사람에게 고르게 한다.
-        const owner = landingOwner(theaterId, commodoreId);
-        if (!owner) return chooseLandingCommodore(theaterId, retry) ? "choosing" : false;
-        viewTheaterInbox(theaterId, owner);
-      } else if (getViewedTheaterId() !== theaterId) {
+      if (getViewedTheaterId() !== theaterId) {
         const owner = landingOwner(theaterId, commodoreId);
         if (owner) setZoneCommodore(owner);
         // 페인 착지는 Theater 설정을 여는 요청이 아니다. 같은 Theater면 대화를 그대로 두고,
@@ -173,25 +100,11 @@ export function createHostPaneTargetPorts(bindings: readonly PaneTargetBinding[]
     openExpanded: revealExpandedSurface,
     requestId: () => crypto.randomUUID(),
     showTarget: (target) => {
-      // 설정은 레일 페인이 아니라 설정의 문이다(데스크톱 모달, 폰 /settings) — 팔레트 검색 결과·플러그인의 설정 목표도 같은 문으로 든다.
+      // 설정은 레일 페인이 아니라 설정의 문이다 — 팔레트 검색 결과·플러그인의 설정 목표도 같은 문으로 든다.
       if (target.paneId === SETTINGS_PANE_ID) {
-        if (getViewModeSnapshot().effective !== "mobile") navigateConsoleRoute("/objectives");
+        navigateConsoleRoute("/objectives");
         openSettingsSurface(target.params?.section);
         return true;
-      }
-      if (getViewModeSnapshot().effective === "mobile") {
-        const owner = bindings.find((binding) => binding.panes.some((pane) => pane.id === target.paneId));
-        if (owner?.panes.find((pane) => pane.id === target.paneId)?.mounts.includes("rail")) {
-          // 배치 전환 중에는 모바일 틀이 목적지 목록을 등록하기 전일 수 있다. 선언으로 화면을 열고, 마운트가 다시 읽을 params 도 함께 싣는다.
-          if (owner.entry.mobile?.destination) {
-            setMobileTool(null);
-            openRailPanel(owner.entry.id);
-            setMobileDestination({ kind: "plugin", entryId: owner.entry.id, ...(target.params ? { params: target.params } : {}) });
-            navigateConsoleRoute("/objectives");
-          } else revealRailPanel(owner.entry.id);
-          openPane({ paneId: target.paneId, params: target.params, mount: "rail" });
-          return true;
-        }
       }
       navigateConsoleRoute("/objectives");
       return false;
@@ -329,8 +242,7 @@ export function createHostCapabilities(
       subscribe: (listener) => subscribeConsoleLocation(listener),
     },
     surfaces: {
-      // 폰에서 대화 탭을 선언한 엔트리의 확대 표면은 지금 열린 대화의 그 탭으로 선다(`RailEntryMobile.conversationPane`).
-      open: (request) => (revealMobileConversationTab(readBindings().find((binding) => binding.entry.surfaceId === request.surfaceId), null) ? "" : revealExpandedSurface(request)),
+      open: (request) => revealExpandedSurface(request),
       close: (instanceId) => closeExpandedSurface(instanceId),
       closeSurface: (surfaceId) => closeExpandedSurfacesOf(surfaceId),
       isOpen: (surfaceId) => isExpandedSurfaceShown(surfaceId),
@@ -338,16 +250,11 @@ export function createHostCapabilities(
     rail: {
       open: (panelId, params) => {
         const binding = readBindings().find((item) => item.entry.id === panelId);
-        // 폰에서 대화를 가리킨 열기는 그 대화 정보 화면의 탭으로 선다(`RailEntryMobile.conversationPane`).
-        if (params?.objectiveId && revealMobileConversationTab(binding, params.objectiveId)) return;
         const primary = binding?.panes.find((pane) => pane.role === "primary");
         if (params && primary) land({ paneId: primary.id, params });
         else revealRailPanel(panelId);
       },
       close: (panelId) => {
-        // 폰에서 지금 보이는 목적지 화면을 그 엔트리가 닫으면(보던 대상이 사라짐 등) 빈 화면 대신 홈으로 돌아간다.
-        const destination = getMobileDestination();
-        if (getViewModeSnapshot().effective === "mobile" && destination.kind === "plugin" && destination.entryId === panelId) setMobileDestination({ kind: "home" });
         closeRailPanel(panelId);
       },
       isOpen: (panelId) => isRailPanelOpen(panelId),
@@ -358,14 +265,13 @@ export function createHostCapabilities(
     },
     chat: { Transcript: AgentChatTranscript, Conversation: AgentConversation, DecisionCard: AgentDecisionCard, Ledger: AgentLedger },
     theaterInbox: theaterInboxCapability,
-    // 대화 중심 화면 — 켜짐 여부와 가운데 칸의 플러그인 대화. 꺼져 있으면 open 은 아무것도 세우지 않는다.
+    // 대화 중심 화면 — 가운데 칸의 플러그인 대화.
     conversation: {
-      isActive: () => (getViewModeSnapshot().effective === "desktop"),
+      isActive: () => true,
       subscribe: (listener) => {
-        const disposeLayout = subscribeViewMode(listener);
         const disposeSurface = subscribeConversationSurface(listener);
         const disposeSubject = subscribeConversationSubject(listener);
-        return () => { disposeLayout(); disposeSurface(); disposeSubject(); };
+        return () => { disposeSurface(); disposeSubject(); };
       },
       open: (surfaceId, params) => {
         const opened = openConversationSurface(surfaceId, params);
@@ -374,7 +280,7 @@ export function createHostCapabilities(
       },
       close: (surfaceId) => closeConversationSurface(surfaceId),
       current: () => publicSurface(getConversationSurface()),
-      // 대화 중심 화면의 셸과 모바일 셸이 같은 자리(conversation-slots)에 지금 선 대화의 주인을 싣는다.
+      // 대화 중심 화면의 셸이 conversation-slots에 지금 선 대화의 주인을 싣는다.
       subjectObjectiveId: () => getConversationSubject()?.id ?? null,
       ledgerObjectiveId: (rootObjectiveId) => ledgerObjectiveId(rootObjectiveId),
       openLedger: (rootObjectiveId, objectiveId) => openLedger(rootObjectiveId, objectiveId),

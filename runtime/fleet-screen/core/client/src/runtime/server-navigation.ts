@@ -1,22 +1,16 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { ConsoleManagedLifecycle } from "@fleet-console/protocol/lifecycle/management";
 import type { ConnectionStatus, ScreenSlots, ServerAddResult } from "../../../../slots/index.js";
 import type { CoreMessageKey } from "../i18n/index.js";
 import { createListenerSet } from "../integration/listener-set.js";
-import {
-  getServerAttentionSnapshot,
-  startServerAttention,
-  subscribeServerAttention,
-  type ServerAttentionSnapshot,
-} from "./server-attention.js";
+import type { ServerAttentionSnapshot } from "./server-attention.js";
 import type { ServerBootSnapshot } from "./server-boot.js";
 import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
 
 /**
- * 다중 서버 심리스 전환·도착 이동·서버 추가 다이얼로그·비활성 서버 주의 집계 유틸리티(M2).
+ * 다중 서버 심리스 전환·도착 이동·서버 추가 다이얼로그 유틸리티(M2).
  *
  * - 기기 범위 일시 UI 조정 상태만 보관한다(서버 데이터 없음).
- * - 서버가 1대뿐이면 비활성 주의 구독과 요청을 일절 시작하지 않는다.
  */
 
 export interface PendingServerJump {
@@ -73,9 +67,8 @@ export function subscribeServerAddNotice(listener: (result: ServerAddNoticeFailu
 export function isNonHomeScopedRecoveryMode(
   slots: ScreenSlots | null,
   activeStore: ServerStore | null,
-  isMobileLayout: boolean,
 ): boolean {
-  if (isMobileLayout || slots === null || slots.connections.home === null || activeStore === null) return false;
+  if (slots === null || slots.connections.home === null || activeStore === null) return false;
   return activeStore.id !== slots.connections.home.id;
 }
 
@@ -192,77 +185,4 @@ export function serverStatusMessageKey(status: ConnectionStatus): CoreMessageKey
     case "unauthorized": return "screen.status.unauthorized";
     case "incompatible": return "screen.status.incompatible";
   }
-}
-
-export interface OtherServersAttentionSummary {
-  readonly urgentCount: number;
-  readonly unreadCount: number;
-  readonly workingCount: number;
-}
-
-const ZERO_SUMMARY: OtherServersAttentionSummary = { urgentCount: 0, unreadCount: 0, workingCount: 0 };
-
-/**
- * 현재 보이지 않는(비활성) 서버들의 주의 표시 합계를 구독한다.
- * 서버가 1대뿐이면 구독과 네트워크 요청을 0건으로 유지한다.
- */
-export function useOtherServersAttentionSummary(
-  stores: readonly ServerStore[],
-  activeId: string | null,
-): OtherServersAttentionSummary {
-  const inactiveStores = stores.length > 1
-    ? stores.filter((store) => store.id !== activeId)
-    : [];
-  const inactiveKey = inactiveStores.map((store) => store.id).join("\0");
-  const storesRef = useRef<readonly ServerStore[]>(inactiveStores);
-  storesRef.current = inactiveStores;
-
-  useEffect(() => {
-    const current = storesRef.current;
-    if (current.length === 0) return undefined;
-    const cleanups = current.map((store) => startServerAttention(store));
-    return () => {
-      for (const stop of cleanups) stop();
-    };
-  }, [inactiveKey]);
-
-  const cachedRef = useRef<OtherServersAttentionSummary>(ZERO_SUMMARY);
-  const readSummary = (): OtherServersAttentionSummary => {
-    const current = storesRef.current;
-    if (current.length === 0) return ZERO_SUMMARY;
-    let urgentCount = 0;
-    let unreadCount = 0;
-    let workingCount = 0;
-    for (const store of current) {
-      if (store.connection.status.get() !== "open") continue;
-      const snap = getServerAttentionSnapshot(store);
-      urgentCount += serverUrgentCount(snap);
-      unreadCount += snap.unread;
-      workingCount += snap.working;
-    }
-    const prev = cachedRef.current;
-    if (prev.urgentCount === urgentCount && prev.unreadCount === unreadCount && prev.workingCount === workingCount) {
-      return prev;
-    }
-    const next: OtherServersAttentionSummary = { urgentCount, unreadCount, workingCount };
-    cachedRef.current = next;
-    return next;
-  };
-
-  return useSyncExternalStore(
-    (listener) => {
-      const current = storesRef.current;
-      if (current.length === 0) return () => undefined;
-      const unsubs = current.map((store) => {
-        const offAtt = subscribeServerAttention(store, listener);
-        const offStatus = store.connection.status.subscribe(listener);
-        return () => { offAtt(); offStatus(); };
-      });
-      return () => {
-        for (const off of unsubs) off();
-      };
-    },
-    readSummary,
-    () => ZERO_SUMMARY,
-  );
 }

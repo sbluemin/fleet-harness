@@ -8,7 +8,6 @@ import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-vie
 import { useConsoleLocale } from "../i18n/index.js";
 import { useFeatureRegistry } from "./feature-registry.js";
 import { getState, subscribe } from "./store.js";
-import { useViewMode } from "./view-mode-store.js";
 
 /**
  * 플러그인의 화면 없는 상주 기여를 마운트해 두는 자리.
@@ -27,12 +26,12 @@ export function PersistentPluginComponents() {
   useLocation();
   const language = useConsoleLocale();
   const theme = useSyncExternalStore(subscribe, () => getState().activeTheme, () => "dark" as const);
-  const layout = useViewMode().effective === "mobile" ? "mobile" : "desktop";
-  const context = useMemo<PersistentComponentContext>(() => ({ language, theme, layout }), [language, theme, layout]);
+  const layout = "desktop" as const;
+  const context = useMemo<PersistentComponentContext>(() => ({ language, theme, layout }), [language, theme]);
 
   return (
     <>
-      <UnifiedMediaViewerHost language={language} mobile={layout === "mobile"} />
+      <UnifiedMediaViewerHost language={language} />
       {persistentComponents.map((descriptor) => (
         <FeatureErrorBoundary key={descriptor.id}>
           <PersistentComponent render={descriptor.render} context={context} />

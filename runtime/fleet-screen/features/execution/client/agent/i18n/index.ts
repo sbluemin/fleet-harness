@@ -6,7 +6,6 @@ import { createTranslator } from "@fleet-console/i18n/translate";
 import * as React from "react";
 import { LOCALE_STORAGE_KEY, type SubscribableKeyValueStore } from "../../../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../../../core/client/src/runtime/screen-runtime.js";
-import { MOBILE_MESSAGES } from "./mobile-messages.js";
 
 
 export const terminalEn = {
@@ -412,17 +411,6 @@ export const terminalEn = {
   "terminal.settings.aiGatewayTransportOauth": "OAuth API",
   "terminal.settings.aiGatewayTransportApiKey": "API key",
   "terminal.settings.aiGatewayTransportCli": "Agent Client Protocol (ACP)",
-  "terminal.mobile.endNote": "AI can make mistakes. Check important changes.",
-  "terminal.mobile.copy": "Copy",
-  "terminal.mobile.copied": "Copied",
-  "terminal.mobile.copyFailed": "Copy failed",
-  "terminal.mobile.retry": "Retry",
-  "terminal.mobile.send": "Send",
-  "terminal.mobile.queue": "Send into this turn",
-  "terminal.mobile.stop": "Stop",
-  "terminal.mobile.answered": "Answer: {value}",
-  "terminal.mobile.ownAnswer": "Answer in my own words",
-  "terminal.mobile.multiHint": "You can pick more than one",
   // 실패 화법: 무슨 일(title) · 왜와 지금 할 일(cause). 재연결 루프가 계속 돌므로 대부분의
   // 문장은 버튼 대신 "무엇을 하면 저절로 이어지는지"를 말한다.
 } as const;
@@ -821,17 +809,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.settings.aiGatewayTransportOauth": "OAuth API",
   "terminal.settings.aiGatewayTransportApiKey": "API 키",
   "terminal.settings.aiGatewayTransportCli": "Agent Client Protocol (ACP)",
-  "terminal.mobile.endNote": "AI는 실수할 수 있어요. 중요한 변경은 확인해 주세요.",
-  "terminal.mobile.copy": "복사",
-  "terminal.mobile.copied": "복사했어요",
-  "terminal.mobile.copyFailed": "복사하지 못했어요",
-  "terminal.mobile.retry": "다시 시도",
-  "terminal.mobile.send": "보내기",
-  "terminal.mobile.queue": "이 턴에 보내기",
-  "terminal.mobile.stop": "멈춤",
-  "terminal.mobile.answered": "답: {value}",
-  "terminal.mobile.ownAnswer": "내 의견으로 답하기",
-  "terminal.mobile.multiHint": "여러 개 고를 수 있어요",
 };
 
 export const TERMINAL_MESSAGES = { en: terminalEn, ko: terminalKo } as const;
@@ -842,17 +819,8 @@ const translators: Record<ConsoleLocale, Translate<TerminalMessageKey>> = {
   ko: createTranslator(TERMINAL_MESSAGES, "ko"),
 };
 
-const mobileMessages = {
-  en: { ...terminalEn, ...MOBILE_MESSAGES.en },
-  ko: { ...terminalKo, ...MOBILE_MESSAGES.ko },
-};
-const mobileTranslators: Record<ConsoleLocale, Translate<TerminalMessageKey>> = {
-  en: createTranslator(mobileMessages, "en"),
-  ko: createTranslator(mobileMessages, "ko"),
-};
-
-export function getT(locale: ConsoleLocale | undefined, mobile = false): Translate<TerminalMessageKey> {
-  return (mobile ? mobileTranslators : translators)[locale ?? "en"];
+export function getT(locale: ConsoleLocale | undefined): Translate<TerminalMessageKey> {
+  return translators[locale ?? "en"];
 }
 
 /** core `resolveConsoleLanguage` 와 동일 규칙 — auto 는 navigator 언어를 따른다. */

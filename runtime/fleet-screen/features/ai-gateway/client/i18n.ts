@@ -44,9 +44,6 @@ const MODELS_EN = {
   "models.providersNote": "Only models from signed-in providers can go into the pool.",
   "models.providersUsage": "Usage limits can be checked from the quota popover.",
   "models.helpOpen": "How routing works",
-  "models.mobileRow": "Models",
-  "models.mobilePoolCount": "{n} in the pool",
-  "models.mobilePoolEmpty": "Pool empty",
   "models.movedNotice": "Provider sign-in and the routing pool moved to Models.",
   "models.movedOpen": "Open Models",
 } as const;
@@ -95,9 +92,6 @@ const MODELS_KO: Record<ModelsMessageKey, string> = {
   "models.providersNote": "로그인한 공급자의 모델만 풀에 담을 수 있어요.",
   "models.providersUsage": "사용 한도는 쿼터 팝오버에서 확인할 수 있어요.",
   "models.helpOpen": "라우팅이 동작하는 방식",
-  "models.mobileRow": "모델",
-  "models.mobilePoolCount": "풀 {n}개",
-  "models.mobilePoolEmpty": "풀 비어 있음",
   "models.movedNotice": "공급자 로그인과 라우팅 풀은 모델로 옮겼어요.",
   "models.movedOpen": "모델 열기",
 };

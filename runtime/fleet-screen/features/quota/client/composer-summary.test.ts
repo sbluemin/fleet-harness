@@ -12,15 +12,9 @@ import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/s
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const view = vi.hoisted(() => ({ effective: "desktop" as "desktop" | "mobile" }));
 const closeSettingsModal = vi.hoisted(() => vi.fn());
-const openSettingsSurface = vi.hoisted(() => vi.fn());
 
-vi.mock("../../../core/client/src/integration/view-mode-store.js", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../../../core/client/src/integration/view-mode-store.js")>(),
-  getViewModeSnapshot: () => view,
-}));
-vi.mock("../../settings/client/settings-door.js", () => ({ closeSettingsModal, openSettingsSurface }));
+vi.mock("../../settings/client/settings-door.js", () => ({ closeSettingsModal }));
 
 const {
   placePopover,
@@ -98,7 +92,7 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe("composer quota summary", () => {
-  beforeEach(() => { vi.useFakeTimers(); view.effective = "desktop"; closeSettingsModal.mockReset(); openSettingsSurface.mockReset(); });
+  beforeEach(() => { vi.useFakeTimers(); closeSettingsModal.mockReset(); });
   afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
 
   it("registers above the chat composer, not in the sidebar", () => {
@@ -138,13 +132,6 @@ describe("composer quota summary", () => {
     expect(onPanel).toHaveBeenCalledOnce();
   });
 
-  it("goes to Settings › Usage on a phone", () => {
-    view.effective = "mobile";
-    requestQuotaPanelOpen();
-    expect(openSettingsSurface).toHaveBeenCalledOnce();
-    expect(closeSettingsModal).not.toHaveBeenCalled();
-  });
-
   it("opens upward from the composer row's right edge", () => {
     const placed = placePopover({ left: 900, width: 300, top: 760, bottom: 796 }, { width: 1440, height: 900 }, "end");
     expect(placed.left! + placed.width).toBe(1200);
@@ -160,7 +147,6 @@ describe("rail quota ring percent and reorder contracts", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    view.effective = "desktop";
     delete document.documentElement.dataset.stateMotion;
     resetUnmigratedStoresForConnectionSwitch();
   });
@@ -338,7 +324,6 @@ describe("rail quota ring percent and reorder contracts", () => {
     act(() => {
       root!.render(createElement(QuotaToolbarSummary, {
         popoverAnchorRef: anchorRef,
-        layout: "desktop",
         placement: "rail",
       }));
     });

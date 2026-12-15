@@ -4,7 +4,6 @@ import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/works
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import { selectNestedBody } from "../../../../../../core/client/src/integration/store.js";
 import { useConsoleLocale, useT } from "../../../../../../core/client/src/i18n/index.js";
-import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
 import { ObjectiveAvatar, objectiveRecordMongleState } from "../../../../../workspace/client/avatars.js";
 import { useConversationClusters } from "../../../../../workspace/client/conversation/conversation-slots.js";
@@ -47,7 +46,6 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   const ct = getCommodoreT(language);
   const state = useConsoleState();
   const faceClusters = useConversationClusters();
-  const desktop = useViewMode().effective !== "mobile";
   const clusters = useGroupClusters();
   const root = scope.kind === "objective" ? scope.objectiveId : null;
   const accent = useAvatarAccent(root ? objectiveRecordAvatarKey(root) : null);
@@ -137,7 +135,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
     });
   }
   const extras: ContextRailExtraItem[] = [];
-  if (desktop && (board !== undefined || liveObjective !== null)) {
+  if (board !== undefined || liveObjective !== null) {
     const panelOpen = isCommanderObjectivePanelVisible(isDrawerViewport);
     const missions = liveObjective?.missions ?? [];
     const doneMissions = missions.filter((mission) => mission.done !== null).length;
@@ -164,8 +162,8 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
       render: () => null,
     });
   }
-  // 기록된 목표의 데스크톱 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 카드 맨 아래(브라우저 칩 아래)에 세운다.
-  return <>{children(sessions, extras.length > 0 ? extras : undefined, { accent, quota: desktop && board?.recordedObjective === true })}</>;
+  // 기록된 목표의 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 카드 맨 아래(브라우저 칩 아래)에 세운다.
+  return <>{children(sessions, extras.length > 0 ? extras : undefined, { accent, quota: board?.recordedObjective === true })}</>;
 };
 
 /** 원장의 문맥 상태를 레일 카드의 측정으로 옮긴다. 한 턴도 측정되지 않았으면(내역이 비고 총량이 없다) 측정 전이다. */

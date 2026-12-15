@@ -15,16 +15,6 @@ import {
   resetExpandedSurfacesForTest,
 } from "../core/client/src/chrome/expanded-surface/store.js";
 import {
-  getMobileDestination,
-  getMobileListTheater,
-  getMobileSheetStack,
-  notifyMobileStoreActiveServerChanged,
-  pushMobileSheet,
-  resetMobileStoreSession,
-  setMobileDestination,
-  setMobileListTheater,
-} from "../core/client/src/chrome/mobile/mobile-store.js";
-import {
   __resetPaneStoreForTests,
   getPaneStoreSnapshot,
   notifyPaneStoreActiveServerChanged,
@@ -99,7 +89,6 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     resetExpandedSurfacesForTest();
     __resetPaneStoreForTests();
     resetRailStoreHydration();
-    resetMobileStoreSession();
     bindActiveServerForTest(null);
     bindScreenStorageForTest(null);
     vi.useRealTimers();
@@ -328,7 +317,6 @@ describe("client store classification table and per-server core isolation (M1-ë‚
       notifyRailStoreActiveServerChanged();
       notifyPaneStoreActiveServerChanged();
       notifyExpandedSurfacesActiveServerChanged();
-      notifyMobileStoreActiveServerChanged();
     };
 
     // Populate Server A across every core (ê°€) store
@@ -345,9 +333,6 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     openRailPanel("git");
     openPane({ paneId: "pane-alpha", params: { file: "a.ts" } });
     openExpandedSurface({ surfaceId: "shell-alpha", params: { cwd: "/alpha" } });
-    setMobileDestination({ kind: "archive" });
-    setMobileListTheater({ commodoreId: "c-a", theaterId: "t-a" });
-    pushMobileSheet({ kind: "console" });
     getServerScrollMemory(storeA).save("chat:obj-a1", { scrollTop: 340, following: false, bottomDistance: 120 });
     ensureServerSseConnected(storeA);
     ensureServerObjectiveArchiveInstalled(storeA);
@@ -361,15 +346,12 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     // Switch to Server B: transient sheet & (ë‹¤) reset run; all core (ê°€) stores show B's clean state
     switchTo(storeB);
     expect(unmigratedResetCalls).toEqual(["cleared"]);
-    expect(getMobileSheetStack()).toEqual([]);
     expect(getState().objectiveRecords).toEqual([]);
     expect(getState().activeObjectiveId).toBeNull();
     expect(recentObjectiveRank("obj-a1")).toBe(Number.MAX_SAFE_INTEGER);
     expect(getRailStoreSnapshot().activePanelId).toBeNull();
     expect(getPaneStoreSnapshot().rail).toEqual([]);
     expect(getExpandedSurfaceState().instances).toEqual([]);
-    expect(getMobileDestination()).toEqual({ kind: "home" });
-    expect(getMobileListTheater()).toBeNull();
     expect(getServerScrollMemory(storeB).read("chat:obj-a1")).toBeNull();
     expect(getApiCatalogStoreState().state).toBeNull();
     expect(getObjectiveArchiveState().total).toBe(0);
@@ -390,7 +372,6 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     openRailPanel("objectives");
     openPane({ paneId: "pane-beta", params: { file: "b.ts" } });
     openExpandedSurface({ surfaceId: "shell-beta", params: { cwd: "/beta" } });
-    setMobileDestination({ kind: "attention" });
     getServerScrollMemory(storeB).save("chat:obj-b1", { scrollTop: 90, following: true, bottomDistance: 0 });
     ensureServerSseConnected(storeB);
     ensureServerObjectiveArchiveInstalled(storeB);
@@ -408,8 +389,6 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     expect(getRailStoreSnapshot().activePanelId).toBe("git");
     expect(getPaneStoreSnapshot().rail.map((p) => p.paneId)).toEqual(["pane-alpha"]);
     expect(getExpandedSurfaceState().instances.map((i) => i.surfaceId)).toEqual(["shell-alpha"]);
-    expect(getMobileDestination()).toEqual({ kind: "archive" });
-    expect(getMobileListTheater()).toEqual({ commodoreId: "c-a", theaterId: "t-a" });
     expect(getServerScrollMemory(storeA).read("chat:obj-a1")?.scrollTop).toBe(340);
     expect(getApiCatalogStoreState().state?.[0]?.path).toBe("/api/v1/alpha");
     expect(getObjectiveArchiveState().total).toBe(3);

@@ -71,7 +71,7 @@ export function subscribeLedger(listener: () => void): () => void {
   return () => { offConsole(); offCommander(); };
 }
 
-/** 이 채팅 루트의 가운데 칸이 그룹 대화인가 — 목표 대화의 뿌리이거나 구성원을 가진 채팅. 모바일 본문도 같은 판정을 쓴다. */
+/** 이 채팅 루트의 가운데 칸이 그룹 대화인가 — 목표 대화의 뿌리이거나 구성원을 가진 채팅. */
 export function isGroupConversationObjective(objectiveRecord: ObjectiveRecord, hasNested: boolean): boolean {
   return hasNested || isGroupConversationRoot(objectiveRecord.id);
 }
@@ -97,28 +97,18 @@ function GroupConversationBody({ context }: { readonly context: ConversationBody
   return <RootBody root={context.objectiveRecord} language={context.language} links={links}>{context.defaultBody}</RootBody>;
 }
 
-/**
- * 모바일 Objective 화면의 그룹 대화 — 살아 있는 그룹 채팅 루트에서 본문이 1:1 원장 대신 이 자리를 세운다. 데스크톱 가운데 칸의
- * 루트 자리와 같은 화면이다: 평소에는 그룹 대화, 「구성원」 탭에서 지휘관을 고르면 지휘관 원장(children = 기존 채팅 본문)을 틀에 넣는다.
- * 기존 본문은 원장일 때만 그려지므로 그 동안만 자기 소켓을 연다. 그룹 소켓은 호스트가 실은 대화 주인(`subjectObjectiveId`)으로
- * 실행 기능의 집계가 연다.
- */
-export function MobileGroupConversation({ root, language, children }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly children: React.ReactNode }) {
-  return <RootBody root={root} language={language} phone>{children}</RootBody>;
-}
-
 /** 가운데 칸이 기본 본문 대신 그룹 대화를 세울 때 넘겨받는 링크 창구 — 기본 본문(루트 Objective 본문)이 받는 것과 같은 자리다. */
 interface GroupLinkPorts {
   readonly navigate: ConversationBodyContext["navigate"];
   readonly openObjectiveBrowser?: () => void;
 }
 
-function RootBody({ root, language, phone = false, links, children }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly phone?: boolean; readonly links?: GroupLinkPorts; readonly children: React.ReactNode }) {
+function RootBody({ root, language, links, children }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly links?: GroupLinkPorts; readonly children: React.ReactNode }) {
   const commanderLedger = useCommanderLedgerChosen(root.id);
   if (commanderLedger) return <MemberLedger root={root} member={root} language={language}>{children}</MemberLedger>;
   return links
-    ? <GroupLinkBoundary root={root} language={language} ports={links}><RootConversation root={root} language={language} phone={phone} /></GroupLinkBoundary>
-    : <RootConversation root={root} language={language} phone={phone} />;
+    ? <GroupLinkBoundary root={root} language={language} ports={links}><RootConversation root={root} language={language} /></GroupLinkBoundary>
+    : <RootConversation root={root} language={language} />;
 }
 
 /**
@@ -159,7 +149,7 @@ function useGroupUseRequests(rootObjectiveId: string | null): readonly Objective
   }, [rootObjectiveId, state.nestedObjectiveRecords, requests]);
 }
 
-function RootConversation({ root, language, phone = false }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly phone?: boolean; }) {
+function RootConversation({ root, language }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko" }) {
   const snapshot = useLocalizedSnapshot(useGroupTimeline(root.id), language);
   const actions = useGroupConversationActions(root.id);
   const useRequests = useGroupUseRequests(root.id);
@@ -185,7 +175,6 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
           actions={actions}
           asker={commander}
           language={language}
-          phone={phone}
           onAnswered={(id) => setAnswered((current) => (current.includes(id) ? current : [...current, id]))}
         />
       ) : null}
@@ -224,7 +213,7 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
       <CommanderFlowConversation
         snapshot={snapshot}
         language={language}
-        variant={phone ? "thread" : "canvas"}
+        variant="canvas"
         awaitingCheckpoint={Boolean(decision) || useRequests.length > 0}
         onOpenLedger={openMemberLedger}
         cards={cards}

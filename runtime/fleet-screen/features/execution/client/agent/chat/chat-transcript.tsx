@@ -2,7 +2,6 @@ import { OpenUIPluginBoundary } from "../openui-boundary.js";
 import * as React from "react";
 import type { AgentChatTranscriptEntry, AgentChatTranscriptEvent, AgentChatTranscriptProps } from "../../../shared/chat-renderer.js";
 
-import { MobileSurfaceProvider } from "../mobile-surface.js";
 import { initialAgentChatLogState, reduceAgentChatLog, type AgentChatClockedEvent, type AgentChatJob, type AgentChatStreamEvent, type AgentChatTurn } from "./chat-events.js";
 import { ChatReferenceContext } from "./chat-reference.js";
 import { ChatTurn } from "./chat-view.js";
@@ -160,16 +159,16 @@ export function TranscriptLines({ entries, language, openui = false, onOpenUISen
   );
 }
 
-export function AgentChatTranscript({ entries, language, mobile = false, reveal = null, references, openui = false, onOpenUISend, onOpenUIDraft, openUIOpen }: AgentChatTranscriptProps) {
+export function AgentChatTranscript({ entries, language, reveal = null, references, openui = false, onOpenUISend, onOpenUIDraft, openUIOpen }: AgentChatTranscriptProps) {
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   useTranscriptReveal(rootRef, reveal);
   return (
-    <OpenUIPluginBoundary port={openUIOpen} language={language}><MobileSurfaceProvider mobile={mobile}>
+    <OpenUIPluginBoundary port={openUIOpen} language={language}>
       <ChatReferenceContext.Provider value={references ?? null}>
-      <div ref={rootRef} className="agent-chat agent-chat-transcript" {...(mobile ? { "data-mobile-surface": "" } : {})}>
+      <div ref={rootRef} className="agent-chat agent-chat-transcript">
         <TranscriptLines entries={entries} language={language} openui={openui} {...(onOpenUISend ? { onOpenUISend } : {})} {...(onOpenUIDraft ? { onOpenUIDraft } : {})} />
       </div>
       </ChatReferenceContext.Provider>
-    </MobileSurfaceProvider></OpenUIPluginBoundary>
+    </OpenUIPluginBoundary>
   );
 }

@@ -1,6 +1,4 @@
 import { useCallback, useSyncExternalStore } from "react";
-
-import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
@@ -384,7 +382,6 @@ export function openCommandBoard(
   targetServer?: ServerStore | null,
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
-  if (getViewModeSnapshot().effective === "mobile") return false;
   const bucket = resolveBucket(server);
   closeStageView();
   setContextFlyout(null, server);
@@ -418,7 +415,6 @@ export function closeCommandBoard(targetServer?: ServerStore | null): void {
 
 export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
-  if (getViewModeSnapshot().effective === "mobile") return false;
   const bucket = resolveBucket(server);
   if (bucket.open) {
     closeCommandBoard(server);

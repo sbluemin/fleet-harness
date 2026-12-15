@@ -8,7 +8,7 @@ import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } fr
 import { bindScreenSlotsForTest } from "../../../core/client/src/runtime/screen-runtime.js";
 import { bindActiveServerController, createActiveServerController } from "../../../core/client/src/runtime/server-bucket.js";
 import { createServerStoreRegistry } from "../../../core/client/src/runtime/server-store.js";
-import { GlobalPluginsHost, MobileGlobalPluginsRow, safePluginAuthUrl } from "./commodore-plugins.js";
+import { GlobalPluginsStage, safePluginAuthUrl } from "./commodore-plugins.js";
 import { installCommodoreState } from "./commodore-state.js";
 import type { CommodoreClientDeps } from "./deps.js";
 import { installGlobalPlugins } from "./global-plugins.js";
@@ -43,7 +43,6 @@ async function flush() {
 
 function mountPluginsAuthHost(options: {
   readonly appVersion: string | null;
-  readonly layout: "auto" | "compact" | "wide";
   readonly startResponse: () => { readonly authUrl?: string; readonly view: unknown };
 }) {
   const testStorage = bindTestStorage();
@@ -72,6 +71,16 @@ function mountPluginsAuthHost(options: {
           }],
         });
       }
+      if (path.endsWith("/commodore/plugins/detail")) {
+        return Response.json({
+          id: "oauth-demo@official",
+          name: "oauth-demo",
+          displayName: "OAuth Demo",
+          marketplace: "official",
+          description: "Demo",
+          contents: { agents: [], skills: [], commands: [], hooks: [], mcpServers: ["mcp"], lspServers: [] },
+        });
+      }
       if (path.endsWith("/commodore/plugins/auth/action")) {
         return Response.json(options.startResponse());
       }
@@ -82,7 +91,6 @@ function mountPluginsAuthHost(options: {
   const fake = createFakeScreenSlots({
     connections: [conn],
     appVersion: options.appVersion,
-    layout: options.layout,
   });
   const openExternal = vi.spyOn(fake.slots.shell, "openExternal");
   cleanups.push(bindScreenSlotsForTest(fake.slots));
@@ -130,21 +138,20 @@ function mountPluginsAuthHost(options: {
     cleanups.push(installGlobalPlugins(consoleEvents));
     root!.render(
       <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
-        <MobileGlobalPluginsRow />
-        <GlobalPluginsHost />
+        <GlobalPluginsStage />
       </PopupLayerProvider>,
     );
   });
 
-  return { openExternal, hostContainer: popupHost };
+  return { openExternal, hostContainer: mountNode };
 }
 
-async function openPaletteAndClickSignIn(hostContainer: HTMLElement): Promise<void> {
+async function openStageAndClickSignIn(hostContainer: HTMLElement): Promise<void> {
   await flush();
-  const trigger = mountNode!.querySelector<HTMLButtonElement>(".mobile-group-row");
-  expect(trigger).not.toBeNull();
+  const pluginRow = hostContainer.querySelector<HTMLButtonElement>('[data-plugin-id="oauth-demo@official"]');
+  expect(pluginRow).not.toBeNull();
   await act(async () => {
-    trigger!.click();
+    pluginRow!.click();
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -213,7 +220,6 @@ describe("commodore MCP OAuth authUrl defense-in-depth (Relay Rule 6)", () => {
 
       const { openExternal, hostContainer } = mountPluginsAuthHost({
         appVersion: null,
-        layout: "auto",
         startResponse: () => ({
           authUrl: badUrl,
           view: {
@@ -226,7 +232,7 @@ describe("commodore MCP OAuth authUrl defense-in-depth (Relay Rule 6)", () => {
         }),
       });
 
-      await openPaletteAndClickSignIn(hostContainer);
+      await openStageAndClickSignIn(hostContainer);
 
       // Only the initial blank placeholder tab was opened, then immediately closed without navigation.
       expect(openSpy).toHaveBeenCalledTimes(1);
@@ -245,7 +251,7 @@ describe("commodore MCP OAuth authUrl defense-in-depth (Relay Rule 6)", () => {
     }
   });
 
-  it("navigates the pre-opened tab on valid https authUrl in web mode and enforces the same gate in native desktop/mobile shells", async () => {
+  it("navigates the pre-opened tab on valid https authUrl in web mode and enforces the same gate in native desktop shell", async () => {
     // 1) Web mode valid https -> navigates pre-opened placeholder without closing it
     const close = vi.fn();
     const locationState = { href: "about:blank" };
@@ -254,7 +260,6 @@ describe("commodore MCP OAuth authUrl defense-in-depth (Relay Rule 6)", () => {
 
     const web = mountPluginsAuthHost({
       appVersion: null,
-      layout: "auto",
       startResponse: () => ({
         authUrl: "https://auth.example.com/oauth?state=ok",
         view: {
@@ -266,7 +271,7 @@ describe("commodore MCP OAuth authUrl defense-in-depth (Relay Rule 6)", () => {
         },
       }),
     });
-    await openPaletteAndClickSignIn(web.hostContainer);
+    await openStageAndClickSignIn(web.hostContainer);
     expect(close).not.toHaveBeenCalled();
     expect(placeholder.opener).toBeNull();
     expect(locationState.href).toBe("https://auth.example.com/oauth?state=ok");
@@ -274,10 +279,9 @@ describe("commodore MCP OAuth authUrl defense-in-depth (Relay Rule 6)", () => {
 
     cleanupMount();
 
-    // 2) Desktop native shell (wide + appVersion) rejects unsafe URL before shell.openExternal
+    // 2) Desktop native shell rejects unsafe URL before shell.openExternal
     const desktop = mountPluginsAuthHost({
       appVersion: "0.49.2",
-      layout: "wide",
       startResponse: () => ({
         authUrl: "http://evil.example/oauth",
         view: {
@@ -289,30 +293,9 @@ describe("commodore MCP OAuth authUrl defense-in-depth (Relay Rule 6)", () => {
         },
       }),
     });
-    await openPaletteAndClickSignIn(desktop.hostContainer);
+    await openStageAndClickSignIn(desktop.hostContainer);
     expect(desktop.openExternal).not.toHaveBeenCalled();
+    expect(desktop.hostContainer.querySelector(".commodore-plugins-text.is-go")).toBeNull();
     expect(desktop.hostContainer.querySelector('[role="alert"]')).not.toBeNull();
-
-    cleanupMount();
-
-    // 3) Mobile native shell (compact + appVersion) rejects unsafe URL and shows no Open in browser button
-    const mobile = mountPluginsAuthHost({
-      appVersion: "0.11.0",
-      layout: "compact",
-      startResponse: () => ({
-        authUrl: "javascript:alert(1)",
-        view: {
-          checked: true,
-          plugins: [{
-            pluginId: "oauth-demo@official",
-            servers: [{ server: "mcp", mode: "oauth", state: "pending", authUrl: "javascript:alert(1)" }],
-          }],
-        },
-      }),
-    });
-    await openPaletteAndClickSignIn(mobile.hostContainer);
-    expect(mobile.openExternal).not.toHaveBeenCalled();
-    expect(mobile.hostContainer.querySelector(".commodore-plugins-text.is-go")).toBeNull();
-    expect(mobile.hostContainer.querySelector('[role="alert"]')).not.toBeNull();
   });
 });

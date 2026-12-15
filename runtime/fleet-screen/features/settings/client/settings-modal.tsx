@@ -57,31 +57,26 @@ import "./settings-modal.css";
  * 독립 스크롤 본문이다. 항목 검색에서 Enter·클릭하면 해당 섹션으로 옮기고 접힌 영역을 펼친 뒤, 대상 항목이
  * 추가 스크롤 없이 즉시 가시 영역에 들어오도록 scrollTop을 맞추고 강조 펄스를 준다.
  */
-export function SettingsModalHost({ visible, mobile }: {
-  /** 대화 중심 화면이 지금 그려져 있는가(데스크톱 + ObjectiveRecords 화면). */
+export function SettingsModalHost({ visible }: {
+  /** 대화 중심 화면이 지금 그려져 있는가(ObjectiveRecords 화면). */
   readonly visible: boolean;
-  readonly mobile: boolean;
 }) {
   const modal = useSettingsModal();
   const railActive = useRailActivePanelId();
   const lastPanelRef = useRef<string | null>(null);
   if (railActive !== null && railActive !== SETTINGS_RAIL_ENTRY_ID) lastPanelRef.current = railActive;
 
-  // 모바일로 바뀌면 모달을 닫는다. 설정의 문은 레일을 열지 않지만, 이전 릴리스가 저장한 레일 활성 패널(localStorage)이나
-  // 플러그인의 rail.open("settings")이 레일에 설정을 세우면 데스크톱에서 같은 섹션의 모달로 옮겨 선다.
+  // 설정의 문은 레일을 열지 않지만, 이전 릴리스가 저장한 레일 활성 패널(localStorage)이나
+  // 플러그인의 rail.open("settings")이 레일에 설정을 세우면 같은 섹션의 모달로 옮겨 선다.
   useLayoutEffect(() => {
-    if (mobile && modal.open) {
-      closeSettingsModal();
-      return;
-    }
-    if (!mobile && railActive === SETTINGS_RAIL_ENTRY_ID) {
+    if (railActive === SETTINGS_RAIL_ENTRY_ID) {
       const section = getPaneStoreSnapshot().rail.find((instance) => instance.paneId === SETTINGS_PANE_ID)?.params.section;
       closeRailPanel(SETTINGS_RAIL_ENTRY_ID);
       // 레일은 독점 슬롯이라 설정이 서며 앞의 패널을 내렸다 — 모달은 패널을 밀어내지 않으므로 그 패널을 되세운다.
       if (lastPanelRef.current !== null) openRailPanel(lastPanelRef.current);
       openSettingsModal(section ?? null);
     }
-  }, [mobile, modal.open, railActive]);
+  }, [railActive]);
 
   return visible && modal.open ? <SettingsModal section={modal.section} /> : null;
 }

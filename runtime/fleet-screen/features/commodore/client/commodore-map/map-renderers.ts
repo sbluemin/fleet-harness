@@ -3,7 +3,7 @@ import type { MapLayout } from "./map-layout.js";
 import type { MapPalette } from "./map-palette.js";
 
 /**
- * 렌더러 계약 — three.js(WebGL)·궤도(휴대폰)가 함께 지킨다.
+ * 렌더러 계약 — three.js(WebGL) 렌더러가 지킨다.
  */
 
 export interface PositionedMapModel {
@@ -104,58 +104,33 @@ export interface MapRenderer {
   dispose(): void;
 }
 
-export type MapRendererKind = "webgl" | "orbit";
-
-export interface MapRendererEnv {
-  readonly mobile: boolean;
-}
-
-/**
- * 렌더러 고르기 — 휴대폰→궤도, 그 외 WebGL.
- * 렌더러를 import하지 않는 순수 함수다.
- */
-export function chooseMapRendererKind(env: MapRendererEnv): MapRendererKind {
-  return env.mobile ? "orbit" : "webgl";
-}
-
-/**
- * 지금 환경 읽기 — 휴대폰은 루트 `data-view-mode="mobile"`로만 본다(폭·포인터로 추측하지 않음).
- */
-export function detectMapRendererEnv(): MapRendererEnv {
-  const mobile = typeof document !== "undefined"
-    && document.documentElement.getAttribute("data-view-mode") === "mobile";
-  return { mobile };
-}
+export type MapRendererKind = "webgl";
 
 export interface MapRendererModule {
   readonly createMapRenderer: () => MapRenderer;
 }
 
 /**
- * 고른 렌더러를 지연 청크로 받아 만든다. 리터럴 경로라 각 렌더러가 자기 청크에 실린다.
+ * WebGL 렌더러를 지연 청크로 받아 만든다.
  */
-export async function loadMapRenderer(kind: MapRendererKind): Promise<MapRenderer> {
-  switch (kind) {
-    case "webgl": return (await import("./webgl/map-webgl-renderer.js") as MapRendererModule).createMapRenderer();
-    case "orbit": return (await import("./orbit/map-orbit-renderer.js") as MapRendererModule).createMapRenderer();
-  }
+export async function loadMapRenderer(): Promise<MapRenderer> {
+  return (await import("./webgl/map-webgl-renderer.js") as MapRendererModule).createMapRenderer();
 }
 
 /**
  * 생성+mount를 묶은 진입점 — mount가 실패하면 뒷정리 후 throw한다(화면은 안내만 둔다).
  */
 export async function mountMapRenderer(
-  kind: MapRendererKind,
   container: HTMLElement,
   model: PositionedMapModel,
   palette: MapPalette,
 ): Promise<{ readonly renderer: MapRenderer; readonly kind: MapRendererKind }> {
-  const renderer = await loadMapRenderer(kind);
+  const renderer = await loadMapRenderer();
   try {
     renderer.mount(container, model, palette);
   } catch (mountError) {
     try { renderer.dispose(); } catch { /* 실패한 mount의 뒷정리도 실패하면 버린다 */ }
     throw mountError;
   }
-  return { renderer, kind };
+  return { renderer, kind: "webgl" };
 }

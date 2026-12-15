@@ -47,8 +47,6 @@ export const DESKTOP_BROWSER_WINDOW_URL = `${DESKTOP_APP_ORIGIN}/browser-window.
 export const DETACHED_THEME_STORAGE_KEYS: readonly string[] = Object.freeze([
   "fleet-console.theme-hint",
   "fleet-console.last-dark-theme",
-  "fleet-console.mobile-color-mode",
-  "fleet-console.mobile-font-scale",
 ]);
 
 export function pickDetachedThemeStorageEntries(

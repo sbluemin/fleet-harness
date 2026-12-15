@@ -11,7 +11,6 @@ import type { CodexAccountsDto, ProviderDto } from "@fleet-console/protocol/feat
 import { startLogin, getLoginStates, logoutQuotaProvider, subscribeLogins } from "../../quota/client/provider-login.js";
 import { CliAuthControls, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
 import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, quotaServerGeneration, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
-import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { SettingsGroup } from "../../settings/client/preferences-context.js";
 import {
   loadSystemPromptSettings,
@@ -62,9 +61,8 @@ function ProviderMark({ provider }: { readonly provider: LaunchProviderGlyphId }
 /** 모델 페이지 「공급자 연결」 — OAuth 로그인과 API 키 입력 모두 해당 공급자 행에서 진행한다. */
 export function AiGatewayProviderList({ title, note, stageSearch }: { readonly stageSearch?: string; readonly title?: string; readonly note?: string } = {}): React.ReactElement {
   const activeServer = useOptionalActiveServerStore();
-  const mobile = useMobileSettingsHost() !== null;
   const locale = useTerminalLocale();
-  const t = getT(locale, mobile);
+  const t = getT(locale);
   React.useEffect(() => holdQuotaSummary(), [activeServer]);
   const settings = useSystemPromptSettingsStore();
   const auth = useModelAuthStore();
@@ -79,7 +77,7 @@ export function AiGatewayProviderList({ title, note, stageSearch }: { readonly s
   }, [activeServer]);
 
   const heading = title ?? t("terminal.settings.aiGatewayProviders");
-  const flat = !mobile && stageSearch !== undefined;
+  const flat = stageSearch !== undefined;
   if (!state) {
     if (flat) return <p className="models-note">{settings.loading ? t("terminal.settings.loading") : t("terminal.settings.unavailable")}</p>;
     return (
@@ -103,7 +101,7 @@ export function AiGatewayProviderList({ title, note, stageSearch }: { readonly s
   // Keep login forms and account transitions mounted while searching.
   const content = (
     <>
-      {!mobile && note ? <p className="global-settings-help ai-gateway-providers-note">{note}</p> : null}
+      {note ? <p className="global-settings-help ai-gateway-providers-note">{note}</p> : null}
       {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
       {auth.error ? <p className="global-settings-error" role="alert">{auth.error}</p> : null}
       {providers.map((provider) => (
@@ -124,14 +122,14 @@ export function AiGatewayProviderList({ title, note, stageSearch }: { readonly s
   );
   return (
     <div className="ai-gateway-models">
-      {flat ? content : <SettingsGroup ariaLabel={heading} title={heading} {...(mobile && note ? { note } : {})}>{content}</SettingsGroup>}
+      {flat ? content : <SettingsGroup ariaLabel={heading} title={heading}>{content}</SettingsGroup>}
     </div>
   );
 }
 
 /**
  * 설정 › 모델 게이트웨이의 머리 — 공급자 로그인과 라우팅 풀은 사이드바 「모델」로 옮겼다는 안내와 그 페이지로 가는 단추.
- * 단추는 설정 모달을 닫고 모델 페이지의 「공급자 연결」을 연다(폰은 설정 › 모델).
+ * 단추는 설정 모달을 닫고 모델 페이지의 「공급자 연결」을 연다.
  */
 export function AiGatewayCompactCard(): React.ReactElement {
   const locale = useTerminalLocale();
@@ -161,9 +159,8 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
   readonly busy: boolean;
 }): React.ReactElement {
   const locale = useTerminalLocale();
-  const mobile = useMobileSettingsHost() !== null;
-  const t = getT(locale, mobile);
-  const quotaT = getQuotaT(locale, mobile);
+  const t = getT(locale);
+  const quotaT = getQuotaT(locale);
   const quotaApi = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
   const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
   const active = provider.id === "codex" && logins.codex.phase !== "idle";
@@ -255,8 +252,7 @@ function CodexSignOutControl(): React.ReactElement {
   const mountedRef = React.useRef(true);
   React.useEffect(() => () => { mountedRef.current = false; }, []);
   const locale = useTerminalLocale();
-  const mobile = useMobileSettingsHost() !== null;
-  const t = getT(locale, mobile);
+  const t = getT(locale);
   const [busy, setBusy] = React.useState(false);
   return (
     <button
@@ -292,8 +288,7 @@ function ApiKeyLoginControl({ credential, name, busy }: {
   const activeServer = useOptionalActiveServerStore();
   const activeServerRef = React.useRef(activeServer);
   activeServerRef.current = activeServer;
-  const mobile = useMobileSettingsHost() !== null;
-  const t = getT(useTerminalLocale(), mobile);
+  const t = getT(useTerminalLocale());
   const [apiKey, setApiKey] = React.useState("");
   const afterChange = (originServer: typeof activeServer) => (ok: boolean): void => {
     if (!ok || activeServerRef.current !== originServer) return;

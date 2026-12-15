@@ -1,6 +1,5 @@
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
-import { findAnyObjective, loadObjective, openObjectiveOnPhone } from "./objectives-state.js";
+import { findAnyObjective, loadObjective } from "./objectives-state.js";
 
 export interface OpenObjectiveDetailRequest {
   readonly objectiveId: string;
@@ -28,14 +27,10 @@ export function registerObjectiveDetailOpener(opener: ObjectiveDetailOpener): ()
 
 /**
  * 어느 진입점(좌측 사이드바·세션 상시 임무 그래프·컨텍스트 레일·OpenUI 링크·보드 액션)에서든
- * 대상 목표의 공용 상세(데스크톱: 사령관 우측 목표 패널 직행, 모바일: 폰 상세)로 이동한다.
+ * 대상 목표의 공용 상세(사령관 우측 목표 패널 직행)로 이동한다.
  */
 export function openObjectiveDetail(request: OpenObjectiveDetailRequest): void {
   const ticket = ++navigation;
-  if (getViewModeSnapshot().effective === "mobile") {
-    openObjectiveOnPhone(request.objectiveId);
-    return;
-  }
   const open = registeredOpener;
   if (!open) return;
   const commodoreId = request.commodoreId ?? findAnyObjective(request.objectiveId)?.commodoreId;

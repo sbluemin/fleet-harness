@@ -2,13 +2,11 @@
 // and `@fleet-console/protocol/api/contract`).
 export type {
   AppUpdateState,
-  BackNavigation,
   ConnectionSlot,
   ConnectionStatus,
   DesktopCompanionControls,
   DesktopCompanionShortcutState,
   DesktopCompanionShortcutStatus,
-  DevicePreferences,
   DeviceStorage,
   FontSlot,
   ManagedComputerStreamTarget,
@@ -30,7 +28,6 @@ export type {
   SocketKind,
   SocketLike,
   SocketOpenError,
-  SystemBars,
   TitleBar,
   UpdateSlot,
   WindowControls,

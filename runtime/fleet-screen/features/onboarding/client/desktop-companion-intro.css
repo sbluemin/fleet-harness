@@ -353,7 +353,7 @@
   color: var(--positive);
 }
 
-/* 웹/모바일 다시보기 하단 안내 문구 */
+/* 웹 다시보기 하단 안내 문구 */
 .dci-desktop-only-note {
   color: var(--text-secondary);
   font-size: var(--t-sm);

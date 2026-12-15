@@ -9,7 +9,6 @@ import { connectCommodoreConversation } from "../commodore-conversation-nav.js";
 import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, readObjectivePanelState, resetObjectivePanelStore } from "../commodore-objective-panel-store.js";
 import { installCommodoreState } from "../commodore-state.js";
 import type { GlobalSettingsState } from "../../../../core/client/src/integration/types.js";
-import { bindViewModeLayoutPolicy } from "../../../../core/client/src/integration/view-mode-store.js";
 import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { hydrateGlobalSettings } from "../../../settings/client/global-settings-store.js";
@@ -79,7 +78,6 @@ function setupHarness(initialWidth: GlobalSettingsState["commodoreChatWidth"] = 
     chat: { Conversation: AgentConversation },
   } as unknown as CommodoreClientDeps;
   cleanups.push(installTaskforces(deps));
-  cleanups.push(bindViewModeLayoutPolicy("wide"));
   hydrateGlobalSettings(settings);
 
   mountNode = document.createElement("div");
@@ -162,7 +160,7 @@ it("opens a reply tag in the reporting Commodore's objective panel without rerou
 });
 
 describe("taskforce chat width", () => {
-  it("controls shared commodoreChatWidth from the main Console TF composer only on desktop", async () => {
+  it("controls shared commodoreChatWidth from the main Console TF composer", async () => {
     const { getSettings } = setupHarness("full");
     const ctx: ConversationSurfaceContext = {
       params: { taskforceId: "tf-1" },
@@ -208,13 +206,9 @@ describe("taskforce chat width", () => {
     expect(getSettings().commodoreChatWidth).toBe("full");
     expect(conv!.getAttribute("data-chat-width")).toBe("full");
     expect(widthBtn!.getAttribute("data-width")).toBe("full");
-
-    act(() => { cleanups.push(bindViewModeLayoutPolicy("compact")); });
-    expect(mountNode!.querySelector(".fc-composer-capsule")).not.toBeNull();
-    expect(mountNode!.querySelector(".commodore-chat-width")).toBeNull();
   });
 
-  it("omits data-chat-width when TaskforceBody is rendered directly (e.g. The World drawer or mobile)", async () => {
+  it("omits data-chat-width when TaskforceBody is rendered directly (e.g. The World drawer)", async () => {
     setupHarness("narrow");
 
     await act(async () => {

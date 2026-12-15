@@ -1,6 +1,5 @@
 export const screenEn = {
   "screen.servers.navLabel": "Consoles",
-  "screen.servers.scanQr": "QR",
   "screen.servers.reconnect": "Reconnect",
   "screen.servers.current": "Current",
   "screen.servers.readOnly": "Read-only",
@@ -41,7 +40,7 @@ export const screenEn = {
   "screen.status.unauthorized": "Re-pair required",
   "screen.status.incompatible": "Update required",
   "screen.empty.title": "No Fleet Consoles connected",
-  "screen.empty.body": "Enter an access link or scan a QR code to connect a console.",
+  "screen.empty.body": "Enter an access link to connect a console.",
   "screen.empty.addSubmit": "Add console",
   "screen.empty.addPlaceholder": "Paste access link",
   "screen.status.closedBody": "Disconnected by the console. Click Reconnect to attach again.",
@@ -76,7 +75,6 @@ export const screenEn = {
 
 export const screenKo: Record<keyof typeof screenEn, string> = {
   "screen.servers.navLabel": "콘솔 목록",
-  "screen.servers.scanQr": "QR",
   "screen.servers.reconnect": "다시 연결",
   "screen.servers.current": "현재",
   "screen.servers.readOnly": "읽기 전용",
@@ -117,7 +115,7 @@ export const screenKo: Record<keyof typeof screenEn, string> = {
   "screen.status.unauthorized": "다시 페어링 필요",
   "screen.status.incompatible": "업데이트 필요",
   "screen.empty.title": "연결된 Fleet Console이 없습니다",
-  "screen.empty.body": "액세스 링크를 입력하거나 QR을 스캔해 콘솔을 추가하세요.",
+  "screen.empty.body": "액세스 링크를 입력해 콘솔을 추가하세요.",
   "screen.empty.addSubmit": "콘솔 추가",
   "screen.empty.addPlaceholder": "액세스 링크 붙여넣기",
   "screen.status.closedBody": "콘솔에서 연결을 끊었습니다. 다시 연결을 누르면 새로 붙습니다.",

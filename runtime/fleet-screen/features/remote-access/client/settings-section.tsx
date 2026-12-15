@@ -1,7 +1,5 @@
 import "@fleet-console/font-picker/styles.css";
 import type { Translate } from "@fleet-console/i18n";
-import { SettingsGroup, SettingsRow, SettingsSubScreenRow, SettingsToggle } from "../../settings/client/preferences-context.js";
-import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { ConfirmDialog } from "@fleet-console/ui/react";
@@ -17,9 +15,8 @@ import { REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, buildRemoteEndpointPresenta
 import { PairDeviceDialog } from "./pair-device-dialog.js";
 import { forgetRemoteHost, probeRemoteHost, refreshRemoteHosts, renameRemoteHost, useRemoteHosts, type RemoteHost, type RemoteHostReach } from "./remote-hosts.js";
 import { createRemoteAccessLink, fetchRemoteAccessStatus, revokeRemoteAccessDevice, revokeRemoteAccessLink, revokeRemoteAccessSession, rotateRemoteIdentity } from "../../settings/client/global-settings-api.js";
-import { setGlobalSettingsField, useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { setGlobalSettingsField } from "../../settings/client/global-settings-store.js";
 import { useSettingsRevealKey } from "../../settings/client/settings-search-index.js";
-import { pushMobileSheet } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 
 type T = Translate<CoreMessageKey>;
 type RemoteSubTab = "share" | "connect";
@@ -53,9 +50,6 @@ function remoteHostStatusKey(status: ConnectionStatus): CoreMessageKey {
 }
 
 export function RemoteAccessSection({ remote, saving }: { readonly remote: RemoteAccessState; readonly saving: boolean }) {
-  // 폰은 SDK 설정 키트로 읽는다: 토글 행 + 「세부 설정」 하위 화면 행(요약 줄이 수신 상태, 화면은 아래 데스크톱 섹션 그대로).
-  // 렌더만 갈린다 — 상태 읽기·저장·발급·해지는 두 배치가 같은 함수를 쓴다.
-  if (useMobileSettingsHost()) return <MobileRemoteAccess remote={remote} saving={saving} />;
   return <DesktopRemoteAccess remote={remote} saving={saving} />;
 }
 
@@ -243,51 +237,6 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
       ) : null}
     </>
   );
-}
-
-/**
- * 폰의 원격 접속(설정 목록의 「원격 접속」 상세 맨 위 토글 행). 토글은 데스크톱 카드의 「시작」·「중지」와 같은 저장이고,
- * 수신 중일 때 끄기는 데스크톱과 같은 「수신을 중지할까요?」 확인을 거친다. 켜기는 주소가 준비됐을 때만 된다.
- * 리스너·신원·링크·기기 해지는 「세부 설정 ›」가 연 전체 높이 시트에 데스크톱 카드 그대로 선다.
- * (원격 세션에는 서버가 이 설정을 보내지 않고 쓰기도 거절한다 — 이 화면은 이 컴퓨터에서만 선다.)
- */
-function MobileRemoteAccess({ remote, saving }: { readonly remote: RemoteAccessState; readonly saving: boolean }) {
-  const t = useT();
-  const { status } = useRemoteAccessStatus(remote);
-  const listening = status?.listener.listening === true;
-  const ready = buildRemoteEndpointPresentation(remote).ready;
-  const save = (next: RemoteAccessState) => void setGlobalSettingsField("remoteAccess", next);
-  const state: CoreMessageKey = status === null ? "settings.remote.status.checking"
-    : listening ? "settings.remote.status.listening"
-      : status.listener.lastError ? "settings.remote.status.failed"
-        : ready ? "settings.remote.status.stopped" : "settings.remote.status.setupRequired";
-  const toggle = (next: boolean) => {
-    if (next) { if (ready) save({ ...remote, enabled: true }); return; }
-    if (!listening) { save({ ...remote, enabled: false }); return; }
-    pushMobileSheet({
-      kind: "confirm",
-      spec: { question: t("settings.remote.stop.question"), cancelLabel: t("settings.remote.cancel"), confirmLabel: t("settings.remote.action.stop"), danger: true },
-      resolve: (confirmed) => { if (confirmed) save({ ...remote, enabled: false }); },
-    });
-  };
-  const blocked = !remote.enabled && !ready;
-  const detail = listening ? status?.listener.origin : status?.listener.lastError;
-  return (
-    <SettingsGroup ariaLabel={t("settings.remote.title")}>
-      <SettingsRow label={t("settings.remote.title")} hint={t("settings.remote.lede")} disabled={blocked}>
-        <SettingsToggle checked={remote.enabled} busy={saving} disabled={blocked} ariaLabel={t("settings.remote.title")} onChange={toggle} />
-      </SettingsRow>
-      {/* 수신 상태는 세부 설정 행의 요약 줄이다 — 열지 않고도 지금 상태(와 수신 주소·실패 사유)를 읽는다. */}
-      <SettingsSubScreenRow label={t("settings.remote.mobile.details")} summary={detail ? `${t(state)} · ${detail}` : t(state)} render={() => <RemoteDetailScreen />} />
-    </SettingsGroup>
-  );
-}
-
-/** 세부 설정 하위 화면 — 데스크톱 카드 그대로. 스토어를 읽으므로 저장이 곧바로 보인다. */
-function RemoteDetailScreen() {
-  const store = useGlobalSettingsStore();
-  const remote = store.state?.remoteAccess;
-  return remote === undefined ? null : <DesktopRemoteAccess remote={remote} saving={store.savingFields.has("remoteAccess")} />;
 }
 
 /**

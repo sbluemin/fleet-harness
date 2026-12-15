@@ -14,10 +14,7 @@ import {
   usePopupDismiss,
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
-import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
-import { openSettingsSurface, closeSettingsModal } from "../../settings/client/settings-door.js";
-import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";
-import { QUOTA_PLUGIN_ID, QUOTA_USAGE_SECTION_ID } from "./section-id.js";
+import { closeSettingsModal } from "../../settings/client/settings-door.js";
 import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
@@ -341,10 +338,9 @@ function ringArcOffset(percent: number): number {
 function readingAriaLabel(
   reading: QuotaToolbarReading,
   data: QuotaSummaryDto | null,
-  mobile: boolean,
   t: T,
 ): string {
-  const name = reading.account?.name ?? providerName(reading.id, mobile);
+  const name = reading.account?.name ?? providerName(reading.id);
   if (data === null) return `${name} · ${t("quota.toolbar.empty")}`;
   if (isUnqueriedHostProvider(reading.id, providerDtoOf(data, reading.id))) {
     return `${name} · ${t("quota.toolbar.antigravity.unqueried")}`;
@@ -367,12 +363,8 @@ function openProviderConnections(win: Window): void {
   win.dispatchEvent(new CustomEvent("fleet:open-models-page", { detail: { section: "providers" } }));
 }
 
-/** 채팅에서 시작한 로그인은 공급자 연결에서 이어간다. 폰은 사용량 설정, 요약이 없는 창은 상주 로그인 패널을 쓴다. */
+/** 채팅에서 시작한 로그인은 공급자 연결에서 이어간다. 요약이 없는 창은 상주 로그인 패널을 쓴다. */
 export function requestQuotaPanelOpen(): void {
-  if (getViewModeSnapshot().effective === "mobile") {
-    openSettingsSurface(pluginSettingsSectionId(QUOTA_PLUGIN_ID, QUOTA_USAGE_SECTION_ID));
-    return;
-  }
   closeSettingsModal();
   window.setTimeout(() => {
     const visible = (element: HTMLElement | null): element is HTMLElement => element !== null && element.getClientRects().length > 0;
@@ -389,15 +381,12 @@ export function requestQuotaPanelOpen(): void {
 export type QuotaSummaryPlacement = "top" | "capsule" | "rail";
 
 export interface QuotaToolbarSummaryProps {
-  /** 생략하면 데스크톱으로 다룬다. */
-  readonly layout?: "mobile" | "desktop";
   readonly placement?: QuotaSummaryPlacement;
   /** 상세 팝업을 여는 닻 요소. 버튼 포커스는 요약이 소유한다. */
   readonly popoverAnchorRef: RefObject<HTMLElement | null>;
 }
 
-export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top" }: QuotaToolbarSummaryProps) {
-  const mobile = layout === "mobile";
+export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: QuotaToolbarSummaryProps) {
   const inCapsule = placement === "capsule";
   // 레일 자리는 링 모양 그대로 세로로 서고, 공급자 사이에 짧은 디바이더를 둔다. 상세 카드·팝업은 레일 왼쪽으로 열린다.
   const inRail = placement === "rail";
@@ -708,7 +697,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
   // 저장값을 읽기 전에는 그리지 않는다 — 전부(기본)로 그렸다가 저장된 선택으로 줄어드는 깜빡임을 막는다.
   if (!loaded) return null;
   const locale = currentLocale();
-  const t = getT(locale, mobile);
+  const t = getT(locale);
   // 저장된 선호는 그대로 두고, 지원하는 공급자만 표시한다.
   const glyphOnly = shown.length === 0;
 
@@ -840,7 +829,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
     ? t("quota.panel.title")
     : snapshot.data === null
       ? t("quota.toolbar.empty")
-      : readings.map((reading) => readingAriaLabel(reading, snapshot.data, mobile, t)).join(" / ");
+      : readings.map((reading) => readingAriaLabel(reading, snapshot.data, t)).join(" / ");
 
   // 계정은 공급자 한 칸으로 함께 이동하지만 링·말풍선·사용 한도 진입점은 같은 계정의 자료를 쓴다.
   const accounts = inRail ? snapshot.data?.codexAccounts : undefined;
@@ -851,7 +840,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           const selected = row.id === accounts?.selectedId;
           const identity = accountLabels(row, t, rows).name;
           const state = selected ? t("quota.accounts.using") : !accounts?.selectedId ? t("quota.accounts.none") : null;
-          const name = [providerName("codex", mobile), identity, state].filter(Boolean).join(" · ");
+          const name = [providerName("codex"), identity, state].filter(Boolean).join(" · ");
           return {
             id: "codex", account: { id: row.id, name, quota: row.quota, selected },
             lines: summaryLines(readableWindows(row.quota)),
@@ -869,13 +858,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
   });
   const presentations = groups.flatMap((group) => group.entries);
   const activeHoverReading = presentations.find((entry) => entry.key === cardState?.ringKey)?.reading ?? null;
-  const peakEntry = presentations
-    .filter(({ ring }) => !ring.disconnected && !ring.loading && ring.percent !== null)
-    .sort((a, b) => (SEVERITY_RANK[b.ring.severity] - SEVERITY_RANK[a.ring.severity]) || ((b.ring.percent ?? 0) - (a.ring.percent ?? 0)))[0] ?? null;
-
-  // 모바일 390px 폭에서는 7개 링이 컴포저 동작 칩과 충돌해 잘린다 — 단일 요약 알약으로 접고 누르면 전체 사용량 팝오버를 연다.
-  const mobileCompact = mobile && !glyphOnly;
-  const mobilePeak = mobileCompact ? peakEntry?.ring ?? null : null;
 
   const renderDial = (id: ProviderId, ring: RingPresentation) => {
     const showArc = !ring.disconnected && !ring.loading && ring.percent !== null && ring.percent > 0;
@@ -915,21 +897,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
   return (
     <>
       {glyphOnly ? null : <QuotaSummaryHold />}
-      {mobileCompact ? (
-        <button
-          ref={(node) => { summaryRef.current = node; }}
-          type="button"
-          className={`quota-toolbar-summary quota-toolbar-summary--mobile-pill${placementClass}${mobilePeak ? ` quota-toolbar-summary--${mobilePeak.severity}` : ""}`}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          aria-controls={open ? popoverId : undefined}
-          aria-label={fullSummaryLabel}
-          onClick={(event) => togglePopoverFor(null, event.currentTarget)}
-        >
-          <QuotaBarsGlyph />
-          {mobilePeak && mobilePeak.percent !== null ? <span className="quota-toolbar-summary__mobile-pct">{displayPercent(mobilePeak.percent)}%</span> : null}
-        </button>
-      ) : glyphOnly ? (
+      {glyphOnly ? (
         <button
           ref={(node) => { summaryRef.current = node; }}
           type="button"
@@ -969,7 +937,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
               else ringRefs.current.delete(id);
             };
             const buttons = entries.map(({ key, reading, ring }) => {
-              const ariaLabel = readingAriaLabel(reading, snapshot.data, mobile, t);
+              const ariaLabel = readingAriaLabel(reading, snapshot.data, t);
               const hovered = hoveredId === key;
               const ringClassName = [
                 "quota-toolbar-summary__ring",
@@ -1065,7 +1033,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           reading={activeHoverReading}
           data={snapshot.data}
           locale={locale}
-          mobile={mobile}
           t={t}
           side={inRail}
         />
@@ -1080,7 +1047,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           railRef={inRail ? surfaceRef : null}
           open={open}
           locale={locale}
-          mobile={mobile}
           spotlightProvider={popup.value.providerId}
           spotlightAccount={popup.value.accountId}
           onClose={(restoreFocus) => {
@@ -1109,7 +1075,6 @@ function QuotaHoverCard({
   reading,
   data,
   locale,
-  mobile,
   t,
   side = false,
 }: {
@@ -1120,7 +1085,6 @@ function QuotaHoverCard({
   readonly reading: QuotaToolbarReading;
   readonly data: QuotaSummaryDto | null;
   readonly locale: ConsoleLocale;
-  readonly mobile: boolean;
   readonly t: T;
   /** 레일 자리 — 카드가 링 위가 아니라 레일 왼쪽, 링 높이에 뜬다. */
   readonly side?: boolean;
@@ -1131,7 +1095,7 @@ function QuotaHoverCard({
   const [now, setNow] = useState(Date.now());
   const ring = ringPresentationOf(reading, data);
   const provider = ring.provider;
-  const name = reading.account?.name ?? providerName(reading.id, mobile);
+  const name = reading.account?.name ?? providerName(reading.id);
 
   useEffect(() => {
     setNow(Date.now());
@@ -1373,7 +1337,7 @@ function measurePopoverAnchor(anchor: HTMLElement, inCapsule: boolean): { readon
  * 자리는 호스트가 준 요약 줄의 화면 좌표로 잡고, 창 크기나 닻 상자가 바뀌면 다시 잡는다.
  * Console 어디든(팝업과 요약 자신은 빼고) 누르면 닫히고, Esc로 닫으면 포커스가 버튼으로 돌아간다.
  */
-function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railRef, open, locale, mobile, spotlightProvider, spotlightAccount, onClose }: {
+function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railRef, open, locale, spotlightProvider, spotlightAccount, onClose }: {
   readonly api: NonNullable<ReturnType<typeof getQuotaApi>>;
   readonly id: string;
   readonly anchorRef: RefObject<HTMLElement | null>;
@@ -1383,7 +1347,6 @@ function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railR
   readonly railRef: RefObject<HTMLDivElement | null> | null;
   readonly open: boolean;
   readonly locale: ConsoleLocale;
-  readonly mobile: boolean;
   readonly spotlightProvider: ProviderId | null;
   readonly spotlightAccount: string | null;
   readonly onClose: (restoreFocus: boolean) => void;
@@ -1466,7 +1429,6 @@ function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railR
       api={api}
       locale={locale}
       labelId={labelId}
-      mobile={mobile}
       spotlightProvider={spotlightProvider}
       spotlightAccount={spotlightAccount}
       onOpenProviderModels={openProviderModels}

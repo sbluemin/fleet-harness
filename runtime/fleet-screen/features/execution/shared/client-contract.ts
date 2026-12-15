@@ -8,7 +8,6 @@ import type { ClientRailCapability } from "../../workspace/shared/navigation-por
 import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientNotificationsCapability } from "./notification-ports.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
-import type { ClientMobileObjectiveCapability } from "../../workspace/shared/mobile.js";
 import type { ObjectiveActivity, ObjectiveLifecycle, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
 
 export type { ObjectiveActivity, ObjectiveLifecycle, ObjectiveRuntimeHydration, ObjectiveRuntimeState };
@@ -171,10 +170,6 @@ export interface ObjectiveMenuContext {
 
 
 export interface ObjectiveRenderContext extends ObjectiveContext {
-  /**
-   * 모바일 Objective 화면에서만 실린다. 없다는 것이 「호스트가 ⋮을 그려 주지 않는다」는 말이다(데스크톱 대화 화면·확대 표면).
-   */
-  readonly mobileObjective?: ClientMobileObjectiveCapability;
   readonly navigate: ClientNavigateCapability;
   readonly rail: ClientRailCapability;
   readonly active: boolean;

@@ -3,7 +3,7 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useEffect, useRef, useState } from "react";
 
 import { useConsoleUpdateAction } from "./console-update-action.js";
-import { fetchPublicGithubStars, isGithubStarCacheFresh, isPublicReadDisabledForLayout, readCachedGithubStars, writeCachedGithubStars } from "../../runtime/public-read.js";
+import { fetchPublicGithubStars, isGithubStarCacheFresh, readCachedGithubStars, writeCachedGithubStars } from "../../runtime/public-read.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../runtime/screen-context.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useUpdateSignals } from "./update-notice-bubble.js";
@@ -249,7 +249,7 @@ function useGithubStars(): GithubStarsState {
   });
 
   useEffect(() => {
-    if (isPublicReadDisabledForLayout() || isGithubStarCacheFresh()) return;
+    if (isGithubStarCacheFresh()) return;
     let cancelled = false;
     setState((previous) => (previous.status === "ready" ? previous : { ...previous, status: "loading" }));
     void fetchPublicGithubStars().then((count) => {

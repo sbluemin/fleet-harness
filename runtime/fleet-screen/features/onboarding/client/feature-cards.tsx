@@ -6,7 +6,6 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { closeFeatureCardsReplay, COMMISSIONING_SEEN_KEY, readStoredCommissioningSeen } from "../../../core/client/src/integration/store.js";
-import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import type { DesktopCompanionControls } from "../../../slots/index.js";
@@ -86,7 +85,7 @@ export const FEATURE_CARDS: readonly FeatureCard[] = [
   },
   {
     seenKey: DESKTOP_COMPANION_INTRO_SEEN_KEY,
-    // Fleet Desktop에서 컴패니언이 꺼져 있을 때만 첫 실행 자동 노출한다(웹·모바일·이미 켠 사용자는 조용히 본 기록만 남긴다).
+    // Fleet Desktop에서 컴패니언이 꺼져 있을 때만 첫 실행 자동 노출한다(웹·이미 켠 사용자는 조용히 본 기록만 남긴다).
     autoShow: (_settings, context) => context.companion !== null && context.companion.enabled.get() !== true,
     Content: DesktopCompanionIntroCard,
     Link: DesktopCompanionIntroLink,
@@ -222,8 +221,6 @@ export function FeatureCardsHost(): React.JSX.Element | null {
   const settings = useGlobalSettingsStore();
   const slots = useOptionalScreenSlots();
   const companion = slots?.shell.companion ?? null;
-  // 모바일 레이아웃에는 띄우지 않고 본 기록만 남긴다 — 닫으면 다시 열 길이 없어서다.
-  const mobileLayout = useViewMode().effective === "mobile";
   const [autoCards, setAutoCards] = useState<readonly FeatureCard[] | null>(null);
   // 이 세션에 이미 띄웠거나(닫힘 포함) 조용히 기록했으면 다시 판단하지 않는다.
   const settledRef = useRef(false);
@@ -253,10 +250,10 @@ export function FeatureCardsHost(): React.JSX.Element | null {
     }
     const current = settings.state;
     const autoShowContext: FeatureCardAutoShowContext = { companion };
-    const shown = classifiedRef.current === "fresh" || mobileLayout
+    const shown = classifiedRef.current === "fresh"
       ? []
       : unseen.filter((card) => card.autoShow(current, autoShowContext));
-    // 처음 설치한 사람·모바일 화면·조건에 맞지 않는 카드는 띄우지 않고 본 기록만 조용히 남긴다.
+    // 처음 설치한 사람·조건에 맞지 않는 카드는 띄우지 않고 본 기록만 조용히 남긴다.
     const silent = unseen.filter((card) => !shown.includes(card));
     if (silent.length > 0) rememberSeen(silent.map((card) => card.seenKey));
     if (shown.length === 0) {
@@ -270,7 +267,6 @@ export function FeatureCardsHost(): React.JSX.Element | null {
   }, [
     autoCards,
     companion,
-    mobileLayout,
     state.bootstrapped,
     state.featureCardsReplayOpen,
     state.fleetAtAGlanceOpen,

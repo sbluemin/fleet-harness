@@ -265,7 +265,6 @@ export function createConnectionSlot(
     async rename(id, label) {
       await bridge.connections.rename({ id, label });
     },
-    scanAccessLink: null,
   };
 
   const win = options.targetWindow !== undefined

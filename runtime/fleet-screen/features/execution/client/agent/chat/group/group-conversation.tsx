@@ -12,7 +12,6 @@ import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.j
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import { ComposerTopEntries } from "../composer-top-entries.js";
-import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 
@@ -222,10 +221,10 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const entriesLengthRef = React.useRef(entries.length);
   entriesLengthRef.current = entries.length;
   const logRef = React.useRef<HTMLDivElement | null>(null);
-  // 진행 줄과 입력창은 대화 위에 떠 있는 독 하나다(데스크톱·폰 배치 모두) — 기록이 독 뒤까지 내려가고 독 높이(`--m-dock-h`)만큼 아래를 비운다.
+  // 진행 줄과 입력창은 대화 위에 떠 있는 독 하나다 — 기록이 독 뒤까지 내려가고 독 높이(`--group-chat-dock-h`)만큼 아래를 비운다.
   const chatRef = React.useRef<HTMLDivElement | null>(null);
   const dockRef = React.useRef<HTMLDivElement | null>(null);
-  useChromeHeightProperty(dockRef, chatRef, "--m-dock-h");
+  useChromeHeightProperty(dockRef, chatRef, "--group-chat-dock-h");
   useConversationDockHeight(dockRef);
   const nearBottomRef = React.useRef(true);
   const programmaticTop = React.useRef<number | null>(null);
@@ -1197,21 +1196,19 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const renderedComposer = composer;
   const inlineWorking = Boolean(renderComposerWithWorking || (inlineWorkingRow && renderedComposer));
   const workingLine = <GroupWorkingLine working={snapshot.working} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} computerActor={computerActor} inline={inlineWorking} workingCapsule={workingCapsule} commodoreActivity={commodoreActivity} />;
-  // 데스크톱 입력창 위 줄이 서는 대화면 결정 줄과 펼친 내용이 그 줄 가운데 칸에 함께 선다. 위 줄은 결정 전후로 같은 자리에 남아
-  // 설정 칩·쿼터 링이 다시 그려지지 않는다. 폰은 이 줄에 설정·요약이 없어 지금처럼 결정 줄이 독의 한 줄이다.
+  // 입력창 위 줄이 서는 대화면 결정 줄과 펼친 내용이 그 줄 가운데 칸에 함께 선다. 위 줄은 결정 전후로 같은 자리에 남아
+  // 설정 칩·쿼터 링이 다시 그려지지 않는다.
   // 그동안 대화 칸은 `data-decision-row`를 단다 — 기록이 독 뒤로 흐르지 않고 독 윗선에서 끝나며, 위로 읽어도 결정 묶음은 선다(group-chat.css).
-  const dockLayout = useViewMode().effective;
-  const desktopDock = dockLayout !== "mobile";
-  // 데스크톱은 결정을 입력 셸(입력창이 캡슐과 한 몸으로 세운다) 안에 둔다 — 이 칸은 그리지 않고 진행 줄 자리만 내준다.
-  const decisionInShell = decision !== null && decisionInComposer && desktopDock;
-  const decisionInTop = decision !== null && !decisionInShell && !renderComposerWithWorking && inlineWorking && desktopDock;
-  // 데스크톱 쿼터 링은 컨텍스트 레일 맨 아래에 선다 — 입력창 위 줄에는 세우지 않는다(폰은 원래 이 줄에 요약을 세우지 않는다).
-  const topEntriesHere = composerTopEntries && !desktopDock;
+  // 결정을 입력 셸(입력창이 캡슐과 한 몸으로 세운다) 안에 둔다 — 이 칸은 그리지 않고 진행 줄 자리만 내준다.
+  const decisionInShell = decision !== null && decisionInComposer;
+  const decisionInTop = decision !== null && !decisionInShell && !renderComposerWithWorking && inlineWorking;
+  // 쿼터 링은 컨텍스트 레일 맨 아래에 선다 — 입력창 위 줄에는 세우지 않는다.
+  const topEntriesHere = false;
   // 사령관 작업 칩은 읽는 동안에도, 입력 셸에 결정이 들어와도 같은 독 자리를 지킨다.
-  const keepWorkingChip = desktopDock && inlineWorking && inlineWorkingRow === "persistent"
+  const keepWorkingChip = inlineWorking && inlineWorkingRow === "persistent"
     && workingCapsule === "commodore" && snapshot.working.length > 0 && !decisionInTop;
-  // 데스크톱 진행 줄은 일하는 이가 있을 때만 선다 — 쉬는 동안 입력창 위에 빈 높이를 남기지 않는다.
-  const topRowHere = !desktopDock || composerLead !== null || snapshot.working.length > 0;
+  // 진행 줄은 일하는 이가 있을 때만 선다 — 쉬는 동안 입력창 위에 빈 높이를 남기지 않는다.
+  const topRowHere = composerLead !== null || snapshot.working.length > 0;
 
   const renderItemAt = (index: number): React.ReactNode => {
     const item = items[index]!;
@@ -1546,7 +1543,7 @@ export function GroupLedgerFrame({ speaker, language, onBack, notice, children }
   readonly children: React.ReactNode;
 }) {
   const t = getGroupT(language);
-  // 폰 배치에서 머리 카드는 상단 막대 아래에 떠 있다 — 본문이 막대와 이 카드 뒤로 흐르고, 카드 높이(`--group-ledger-head`)만큼 위를 비운다.
+  // 머리 카드 높이(`--group-ledger-head`)를 측정해 본문 위 여백에 반영한다.
   const ledgerRef = React.useRef<HTMLDivElement | null>(null);
   const headRef = React.useRef<HTMLDivElement | null>(null);
   const backRef = React.useRef<HTMLButtonElement | null>(null);
@@ -1618,7 +1615,7 @@ function bubbleRunTails(entries: readonly (AgentConversationEntry | null)[], bre
 const NOTE_MAX_CHARS = 200;
 
 /**
- * 턴 접기 — 1:1 채팅·모바일 원장의 「최종 답 하나 + 작업 접힘」 문법을 구성원 턴에 옮긴다. 구성원이 아닌 말(지휘관·보드 없는 루트·사령관)은 대상이 아니다.
+ * 턴 접기 — 1:1 채팅 원장의 「최종 답 하나 + 작업 접힘」 문법을 구성원 턴에 옮긴다. 구성원이 아닌 말(지휘관·보드 없는 루트·사령관)은 대상이 아니다.
  *
  * - 구성원 한 명의 한 턴(`turn`)에서 뒤에 말이 더 이어지는 200자 미만의 말은 칩 하나로 모인다. 칩은 그 턴의 가장 최근 접힌 말(흐르는
  *   말이 있으면 그 말) 자리에 서서 진행을 따라 내려온다 — 오래 도는 턴에서도 지금 진행이 대화 바닥 근처에 보인다. 그 사이에 완성된

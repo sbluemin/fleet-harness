@@ -2,7 +2,7 @@
  * 기기의 OS 키보드 관례(명령 키 ⌘/Ctrl, Windows 터미널 선택 복사)만 읽는 유일한 모듈.
  *
  * 계약 6절(v0.20)과 성공 기준 1의 단일 예외다. `navigator.platform`만 읽으며,
- * 런타임(Desktop·Mobile·웹) 판별이나 UA 문자열 읽기는 하지 않는다.
+ * 런타임(Desktop·웹) 판별이나 UA 문자열 읽기는 하지 않는다.
  */
 
 export type KeyboardConvention = "apple" | "windows" | "other";

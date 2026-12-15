@@ -1,22 +1,18 @@
 import type { ObjectivesClientDeps } from "./deps.js";
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
-import type { PaneDescriptor } from "../../workspace/shared/pane.js";
 import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
 
-import { installCommodoreHost, isCommodoreConversationActive, subscribeCommodoreConversationActive } from "./board-commodore.js";
+import { installCommodoreHost } from "./board-commodore.js";
 import { objectivesClusterSource } from "./clusters.js";
 import { installLaunchRoster } from "./launch-control.js";
 import { connectFreshConversation, freshConversationSurface, goToObjective } from "./fresh-conversation.js";
 import { getT } from "./i18n/index.js";
-import { objectiveMobileConversationTabs } from "./head-tabs.js";
-import { decisionAttentionItems, finishedObjectiveItems, subscribeFinishedObjectives, MobileConversationObjective, MobileObjectiveScreen, objectiveOfObjective, OBJECTIVE_MOBILE_DETAIL_PANE, personTurnCount, subscribeDecisionAttention } from "./mobile.js";
 import { resetEvidenceViewer } from "./evidence-viewer.js";
-import { viewedCommodoreId, installObjectiveState, loadBoard, objectivesApi, subscribeObjective } from "./objectives-state.js";
+import { viewedCommodoreId, installObjectiveState, loadBoard, objectivesApi } from "./objectives-state.js";
 import "./objectives.css";
 
 const OBJECTIVES_ENTRY_ID = "objectives";
-export const OBJECTIVE_SURFACE_ID = "objectives";
 
 const ObjectiveIcon = () => (
   <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -24,59 +20,12 @@ const ObjectiveIcon = () => (
   </svg>
 );
 
-/** 폰의 목표 목적지 — 데스크톱에는 목표 보드가 없다. */
-export const objectivesPane: PaneDescriptor = {
-  id: OBJECTIVE_SURFACE_ID,
-  role: "primary",
-  mounts: ["rail"],
-  title: (ctx) => getT(ctx.language)("objectives.panel.title"),
-  widthClass: "standard",
-  render: (ctx) => ctx.mobileBar ? <MobileObjectiveScreen ctx={ctx} /> : null,
-};
-
-/**
- * 폰 대화 정보 화면의 「목표」 탭 본문 — 호스트가 `mobile.conversationPane` 으로 대화 주인 Objective(`params.objectiveId`)을 실어 세운다.
- */
-export const objectivesMobileDetailPane: PaneDescriptor = {
-  id: OBJECTIVE_MOBILE_DETAIL_PANE,
-  role: "detail",
-  mounts: ["rail"],
-  title: (ctx) => objectiveOfObjective(ctx.params.objectiveId ?? "")?.title ?? getT(ctx.language)("objectives.panel.title"),
-  // 머리는 호스트의 정보 화면이 그린다 — 페인 캡션을 겹쳐 세우지 않는다.
-  hideCaption: true,
-  render: (ctx) => <MobileConversationObjective ctx={ctx} />,
-};
-
 export const objectivesEntry: RailEntryDescriptor = {
   id: OBJECTIVES_ENTRY_ID,
   title: (locale) => getT(locale)("objectives.panel.title"),
   icon: () => <ObjectiveIcon />,
   scope: "theater",
   opensWithoutTheater: true,
-  panes: [OBJECTIVE_SURFACE_ID, OBJECTIVE_MOBILE_DETAIL_PANE],
-  conversationTab: true,
-  attention: {
-    // 사령관 상태도 「확인 필요」 행의 메모(사령관이 답하는 중)를 바꾼다. 대화 배치가 바뀌면 배지 수도 다시 읽는다.
-    subscribe: (listener) => {
-      const offAttention = subscribeDecisionAttention(listener);
-      const offLayout = subscribeCommodoreConversationActive(listener);
-      return () => { offAttention(); offLayout(); };
-    },
-    count: (theaterId) => (isCommodoreConversationActive() ? 0 : personTurnCount(theaterId)),
-    label: (count, locale) => getT(locale)("objectives.requests.badge", { count }),
-    // 모바일 「확인 필요」 — 사람에게 넘긴 항목과 사령관 질문마다 한 행, 누르면 그 목표의 대화 「목표」 탭(지휘관 Objective 이 없으면 목표 화면).
-    items: decisionAttentionItems,
-  },
-  // 폰에는 목표 보드(목록)를 따로 두지 않는다 — 홈 칩 없이(`chip: false`) 목적지 화면만 남아 착지한 목표 하나를 세우고(시작 전 목표 등),
-  // 목표의 내용·동작은 그 대화의 정보 화면 「목표」 탭이 받는다(`conversationPane`, 목표에 속한 대화에만 선다).
-  mobile: {
-    desktop: false,
-    destination: { order: 10, label: (locale) => getT(locale)("objectives.panel.title"), chip: false },
-    conversationPane: { paneId: OBJECTIVE_MOBILE_DETAIL_PANE, tabs: objectiveMobileConversationTabs, shown: { subscribe: subscribeObjective, get: (objectiveId) => objectiveOfObjective(objectiveId) !== null } },
-    // 「보관한 완료 N」 — 사람이 보관한 완료 목표. 시작 전과 보관하지 않은 완료 목표는 지휘관 정렬 목록에 선다.
-    finished: { subscribe: subscribeFinishedObjectives, items: finishedObjectiveItems },
-    icon: () => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r=".8" fill="currentColor" /></svg>,
-  },
   search: async ({ query, theaterId, limit, language }) => {
     const api = objectivesApi();
     if (!api) return [];
@@ -114,7 +63,6 @@ export function createObjectivesClient(commodore: CommodoreClientHost) {
     id: "objectives",
 
     railEntries: [objectivesEntry],
-    panes: [objectivesPane, objectivesMobileDetailPane],
     persistentComponents: [],
     // 지휘관과 담당 Objective은 한 묶음이다 — 호스트는 이 서술자로 지휘관 패널의 구성원·임무 줄을 그린다.
     objectiveRecordClusters: objectivesClusterSource,

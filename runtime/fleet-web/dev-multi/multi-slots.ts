@@ -183,7 +183,7 @@ function parseJoinOutcome(body: Record<string, unknown> | null): JoinOutcome {
 
 /**
  * `/s/<connectionId>/api/v1/...` 단일 출처 중계용 `ConnectionTransport`.
- * 실제 Desktop(`/s/<id>/` 메인 중계)·Mobile(네이티브 게이트웨이)과 동일한 경로 규약을 탄다.
+ * 실제 Desktop(`/s/<id>/` 메인 중계)과 동일한 경로 규약을 탄다.
  */
 export function createMultiServerTransport(
   options: CreateMultiServerTransportOptions,
@@ -581,7 +581,6 @@ export function createMultiServerSlots(
       target.labelFixed = true;
       target.label.set(trimmed);
     },
-    scanAccessLink: null,
   };
 
   const connections: ConnectionSlot = {
@@ -597,7 +596,6 @@ export function createMultiServerSlots(
 
   const shell: ShellSlot = {
     appVersion: null,
-    layout: "auto",
     routeBase: "/console",
     signalReady: () => {
       if (readySignaled) return;
@@ -607,14 +605,11 @@ export function createMultiServerSlots(
     setLocale: () => undefined,
     insets,
     setAppearance: () => undefined,
-    systemBars: null,
-    preferences: null,
     storage: null,
     openExternal(url: string): void {
       openSafeExternalUrl(win, url, { blockedSameOriginPrefixes: ["/_multi"] });
     },
     window: null,
-    back: null,
     managed: null,
   };
 

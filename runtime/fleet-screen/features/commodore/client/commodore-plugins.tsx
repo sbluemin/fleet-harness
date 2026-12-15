@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type Ref } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import { StagePopup } from "./stage-popup.js";
-import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import type { Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
 import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
@@ -10,12 +10,10 @@ import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { openStageView, useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
-import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
+import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import { marketplaceIconPath, pluginIconPath, splitPluginId, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { postCommodorePlugins, useCommodoreEnabled } from "./commodore-state.js";
 import { loadGlobalPlugins, setGlobalPlugin, setGlobalPluginReach, useGlobalPlugins } from "./global-plugins.js";
@@ -386,14 +384,6 @@ const COMPONENT_KEYS: readonly (readonly [keyof PluginComponents, CommodoreMessa
   ["mcp", "commodore.plugins.comp.mcp"],
 ];
 
-/** 구성 요소 칩 — 무엇이 실리는지 설치 전·후에 공개한다. 받기 전이라 모르면 아무것도 세우지 않는다. */
-function Components({ t, components }: { readonly t: T; readonly components: PluginComponents | undefined }) {
-  if (!components) return null;
-  const parts = COMPONENT_KEYS.filter(([key]) => components[key] > 0);
-  if (!parts.length) return null;
-  return <>{parts.map(([key, label]) => <span key={key} className={`commodore-plugins-comp${key === "mcp" ? " is-mcp" : ""}`}>{t(label, { n: components[key] })}</span>)}</>;
-}
-
 /* ── 머리 타일 ────────────────────────────────────────────────────────── */
 
 /** 이니셜에서 빼는 낱말 — 마켓플레이스·플러그인 이름에 흔해 구별을 주지 못한다. */
@@ -473,7 +463,7 @@ function openExternalAuthUrl(url: string): boolean {
  * 마켓플레이스·플러그인 머리 타일 — 아이콘이 없으면(대부분이다) 무채색 이니셜, 플러그인이 낸 아이콘이 있으면 같은 자리·같은 모서리의
  * 그림이다. 그림을 읽지 못하면 이니셜로 돌아간다. 이름은 옆 글자가 말하므로 타일은 장식이다.
  */
-function PluginTile({ name, iconId, size }: { readonly name: string; readonly iconId?: string | undefined; readonly size: "row" | "card" | "market" | "phone" | "detail" }) {
+function PluginTile({ name, iconId, size }: { readonly name: string; readonly iconId?: string | undefined; readonly size: "row" | "card" | "market" | "detail" }) {
   const [broken, setBroken] = useState<string | null>(null);
   if (iconId && broken !== iconId) {
     return (
@@ -487,55 +477,7 @@ function PluginTile({ name, iconId, size }: { readonly name: string; readonly ic
 
 const titleOf = (entry: PluginCatalogEntry | undefined, fallback: string): string => entry?.displayName ?? fallback;
 
-function GlobalPluginMark() {
-  return <svg className="commodore-global-mark" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 2.2 14 5.3 8 8.4 2 5.3Z" /><path d="M2.4 8.2 8 11.1l5.6-2.9M2.4 11 8 13.9l5.6-2.9" /></svg>;
-}
-
 const GLOBAL_PLUGINS_STAGE_ID = "global-plugins";
-
-let globalTrigger: HTMLElement | null = null;
-const globalPaletteListeners = new Set<() => void>();
-const subscribeGlobalPalette = (listener: () => void) => { globalPaletteListeners.add(listener); return () => { globalPaletteListeners.delete(listener); }; };
-const useGlobalPalette = () => useSyncExternalStore(subscribeGlobalPalette, () => globalTrigger !== null, () => false);
-function openGlobalPalette(trigger: HTMLElement): void {
-  globalTrigger = trigger;
-  for (const listener of globalPaletteListeners) listener();
-}
-function dismissGlobalPalette(): void {
-  if (globalTrigger === null) return;
-  globalTrigger = null;
-  for (const listener of globalPaletteListeners) listener();
-}
-registerConnectionSwitchReset("commodore:global-plugins-palette", () => {
-  dismissGlobalPalette();
-});
-function closeGlobalPalette(): void {
-  const trigger = globalTrigger;
-  globalTrigger = null;
-  for (const listener of globalPaletteListeners) listener();
-  if (trigger?.isConnected) {
-    getOwnerWindow(trigger)?.focus?.();
-    trigger.focus({ preventScroll: true });
-  }
-}
-
-/** 팔레트는 탐색 행·사령관 설정의 수명과 독립적으로 한 번만 선다. */
-export function GlobalPluginsHost() {
-  const t = getT(useConsoleLocale());
-  const open = useGlobalPalette();
-  const phone = useViewMode().effective === "mobile";
-  useLiveCatalog(open);
-  return open ? <PluginPalette t={t} phone={phone} onClose={closeGlobalPalette} /> : null;
-}
-
-/** 휴대폰 설정(프로필 시트)의 전역 플러그인 행 — 상단 탐색 행이 없는 레이아웃의 진입점. 같은 팔레트를 연다. */
-export function MobileGlobalPluginsRow() {
-  const t = getT(useConsoleLocale());
-  return <button type="button" className="mobile-group-row" onClick={(event) => openGlobalPalette(event.currentTarget)}>
-    <span className="mobile-group-row-icon" aria-hidden="true"><GlobalPluginMark /></span>
-    <span className="mobile-group-row-copy">{t("commodore.plugins.global.title")}</span>
-  </button>;
-}
 
 export function GlobalPluginsEntry() {
   const t = getT(useConsoleLocale());
@@ -547,7 +489,7 @@ export function GlobalPluginsEntry() {
   const label = t("commodore.plugins.global.countAria", { n: plugins.length });
   const showTip = () => setTip(trigger.current?.closest(".is-compact") ? trigger.current.getBoundingClientRect() : null);
   return <>
-    <button ref={trigger} type="button" className={`commodore-plugins-nav${open ? " is-active" : ""}`} aria-label={label} aria-current={open ? "page" : undefined} onClick={() => { setTip(null); dismissGlobalPalette(); openStageView(GLOBAL_PLUGINS_STAGE_ID); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
+    <button ref={trigger} type="button" className={`commodore-plugins-nav${open ? " is-active" : ""}`} aria-label={label} aria-current={open ? "page" : undefined} onClick={() => { setTip(null); openStageView(GLOBAL_PLUGINS_STAGE_ID); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
       <svg className="commodore-plugins-nav-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><path d="M14 11.2v5.6M11.2 14h5.6" strokeLinecap="round" /></svg>
       <span className="commodore-plugins-nav-label">{t("commodore.plugins.global.title")}</span>
       <span className="commodore-plugins-nav-count" aria-hidden="true">{plugins.length}</span>
@@ -559,7 +501,7 @@ export function GlobalPluginsEntry() {
 }
 
 /** 마켓플레이스 시각 타일 — 켜기/끄기는 카드 우측의 SettingsToggle 이 맡고 타일은 순수 식별 표식이다. */
-function MarketplaceTile({ marketplace, size }: { readonly marketplace: MarketplaceView; readonly size: "market" | "phone" }) {
+function MarketplaceTile({ marketplace, size }: { readonly marketplace: MarketplaceView; readonly size: "market" }) {
   const [broken, setBroken] = useState<string | null>(null);
   const showIcon = Boolean(marketplace.icon) && broken !== marketplace.name;
   return (
@@ -575,15 +517,14 @@ function MarketplaceTile({ marketplace, size }: { readonly marketplace: Marketpl
 
 function MarketplaceSettings({ onBrowseMarketplace, stage }: {
   readonly onBrowseMarketplace: (name: string) => void;
-  readonly stage?: { readonly query: string; readonly adding: boolean; readonly onCancel: () => void };
+  readonly stage: { readonly query: string; readonly adding: boolean; readonly onCancel: () => void };
 }) {
   const t = getT(useConsoleLocale());
   const enabled = useCommodoreEnabled();
   const { view, loading, error } = useLiveCatalog(enabled);
   const { refreshing, refresh } = useMarketplaceRefresh();
   const [failure, setFailure] = useState<string | null>(null);
-  const [mobileQuery, setQuery] = useState("");
-  const query = stage?.query ?? mobileQuery;
+  const { query } = stage;
   if (!enabled) return <p className="global-settings-help">{t("commodore.marketplaces.disabled")}</p>;
   if (!view) {
     return error ? <p className="global-settings-error" role="alert">{errorWord(t, error)}</p>
@@ -596,7 +537,6 @@ function MarketplaceSettings({ onBrowseMarketplace, stage }: {
   const customs = view.marketplaces.filter((marketplace) => !marketplace.preset && matches(marketplace));
   const allPresetsCount = view.marketplaces.filter((marketplace) => marketplace.preset).length;
   const enabledPresetsCount = view.marketplaces.filter((marketplace) => marketplace.preset && marketplace.enabled).length;
-  const anySyncing = view.marketplaces.some((marketplace) => marketplace.status === "syncing" || refreshing.includes(marketplace.name));
   const list = (items: readonly MarketplaceView[]) => (
     <div className="commodore-market-list">
       {items.map((marketplace) => <MarketplaceRow key={marketplace.name} t={t} marketplace={marketplace} act={act} refreshing={refreshing} onRefresh={refresh} onBrowse={onBrowseMarketplace} />)}
@@ -604,25 +544,7 @@ function MarketplaceSettings({ onBrowseMarketplace, stage }: {
   );
   return (
     <div className="commodore-marketplaces">
-      {stage ? (stage.adding ? <MarketplaceAdd t={t} onCancel={stage.onCancel} /> : null) : (
-        <div className="commodore-market-toolbar">
-          <div className="commodore-palette-search is-inline">
-            <SearchGlyph />
-            <input
-              type="search"
-              className="commodore-palette-input"
-              value={query}
-              placeholder={t("commodore.marketplaces.search")}
-              aria-label={t("commodore.marketplaces.search")}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            {query ? <button type="button" className="commodore-search-clear" aria-label={t("commodore.plugins.palette.clearSearch")} onClick={() => setQuery("")}><CloseGlyph /></button> : null}
-          </div>
-          <button type="button" className="fc-btn fc-btn--secondary" disabled={anySyncing} onClick={() => act(() => refresh())}>{t("commodore.marketplaces.updateAll")}</button>
-        </div>
-      )}
+      {stage.adding ? <MarketplaceAdd t={t} onCancel={stage.onCancel} /> : null}
       {failure ? <p className="global-settings-error" role="alert">{failure}</p> : null}
       {needle && presets.length === 0 && customs.length === 0 ? (
         <p className="commodore-plugins-empty">{t("commodore.marketplaces.searchEmpty", { query: query.trim() })}</p>
@@ -639,7 +561,6 @@ function MarketplaceSettings({ onBrowseMarketplace, stage }: {
           {customs.length ? list(customs) : <p className="global-settings-help">{t("commodore.marketplaces.customEmpty")}</p>}
         </section>
       ) : null}
-      {!stage ? <MarketplaceAdd t={t} /> : null}
     </div>
   );
 }
@@ -832,7 +753,7 @@ function serverNeedsAttention(server: ServerAuth): boolean {
 
 /**
  * 브라우저는 응답을 기다린 뒤의 `window.open`을 팝업으로 막는다 — 누른 순간 빈 탭을 먼저 열어 두고 주소가 오면 그리로 보낸다.
- * Desktop·Mobile 셸은 http(s) 가 아닌 창을 거절하므로(null) 받은 주소를 외부 열기 헬퍼로 넘긴다(셸이 기본 브라우저로 연다).
+ * Desktop 셸은 http(s) 가 아닌 창을 거절하므로(null) 받은 주소를 외부 열기 헬퍼로 넘긴다(셸이 기본 브라우저로 연다).
  */
 function prepareExternalWindow(): (url: string | null) => boolean {
   let placeholder: Window | null = null;
@@ -865,7 +786,6 @@ function usePluginAuthController(t: T, installedKey: string) {
   const [busyPlugin, setBusyPlugin] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [form, setForm] = useState<AuthInlineForm | null>(null);
-  const [ready, setReady] = useState<{ readonly pluginId: string; readonly server: string; readonly url: string } | null>(null);
   const authOf = useMemo(() => new Map(auth.view?.plugins.map((plugin) => [plugin.pluginId, plugin.servers]) ?? []), [auth.view]);
   const pendingCount = useMemo(
     () => (auth.view?.plugins ?? []).filter((plugin) => plugin.servers.some(serverNeedsAttention)).length,
@@ -879,40 +799,32 @@ function usePluginAuthController(t: T, installedKey: string) {
   const startAuth = (pluginId: string, server: string) => {
     if (busyPlugin) return;
     const shellSlot = getScreenSlots()?.shell ?? null;
-    // 네이티브 모바일 앱(compact + appVersion)에서는 빈 탭 선점 없이 단추를 세우고,
-    // 네이티브 데스크톱(wide + appVersion)은 `shell.openExternal`로, 웹 탭은 팝업 차단 회피용 선점 창으로 연다.
-    const compactNative = shellSlot !== null && shellSlot.appVersion !== null && shellSlot.layout === "compact";
-    const open = compactNative
-      ? null
-      : shellSlot !== null && shellSlot.appVersion !== null
-        ? (url: string | null): boolean => {
-          const safe = safePluginAuthUrl(url);
-          if (safe === null) return false;
-          shellSlot.openExternal(safe);
-          return true;
-        }
-        : prepareExternalWindow();
-    setBusyPlugin(pluginId); setFailure(null); setReady(null);
+    // 네이티브 데스크톱(`appVersion`)은 `shell.openExternal`로, 웹 탭은 팝업 차단 회피용 선점 창으로 연다.
+    const open = shellSlot !== null && shellSlot.appVersion !== null
+      ? (url: string | null): boolean => {
+        const safe = safePluginAuthUrl(url);
+        if (safe === null) return false;
+        shellSlot.openExternal(safe);
+        return true;
+      }
+      : prepareExternalWindow();
+    setBusyPlugin(pluginId); setFailure(null);
     const apply = auth.track();
     void postCommodorePlugins<{ readonly authUrl?: string; readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { pluginId, server, action: "start" })
       .then(({ authUrl, view: next }) => {
         apply(next);
         if (authUrl === undefined) {
-          open?.(null);
+          open(null);
           return;
         }
         const safe = safePluginAuthUrl(authUrl);
         if (safe === null) {
-          open?.(null);
+          open(null);
           setFailure(t("commodore.plugins.auth.invalidUrl"));
           return;
         }
-        if (open) {
-          if (!open(safe)) setFailure(t("commodore.plugins.auth.invalidUrl"));
-        } else {
-          setReady({ pluginId, server, url: safe });
-        }
-      }, (error) => { open?.(null); setFailure(errorWord(t, codeOf(error))); })
+        if (!open(safe)) setFailure(t("commodore.plugins.auth.invalidUrl"));
+      }, (error) => { open(null); setFailure(errorWord(t, codeOf(error))); })
       .finally(() => setBusyPlugin(null));
   };
   const authAction = (pluginId: string, server: string, action: "cancel" | "clear") => run(pluginId, async () => {
@@ -945,7 +857,6 @@ function usePluginAuthController(t: T, installedKey: string) {
     const keyNeeded = keyed.some((server) => server.state === "key-needed");
     const keyFailed = keyed.find((server) => server.state === "failed");
     const keySet = keyed.length > 0 && !keyNeeded && !keyFailed;
-    const readyHit = ready?.pluginId === pluginId && servers.some((row) => row.server === ready.server && row.state === "pending") ? ready : null;
     return (
       <span className="commodore-auth-controls" onClick={(event) => event.stopPropagation()}>
         {oauth.map((server) => {
@@ -961,12 +872,7 @@ function usePluginAuthController(t: T, installedKey: string) {
             return (
               <Fragment key={server.server}>
                 <span className="commodore-plugins-state is-syncing" role="status"><span className="commodore-market-spin" aria-hidden="true" />{t("commodore.plugins.auth.pending")}</span>
-                {readyHit?.server === server.server ? (
-                  <button type="button" className="commodore-plugins-text is-go" onClick={() => {
-                    if (!openExternalAuthUrl(readyHit.url)) setFailure(t("commodore.plugins.auth.invalidUrl"));
-                    setReady(null);
-                  }}>{t("commodore.plugins.auth.openBrowser")}</button>
-                ) : safeReopenUrl ? (
+                {safeReopenUrl ? (
                   <button type="button" className="commodore-plugins-text" onClick={() => {
                     if (!openExternalAuthUrl(safeReopenUrl)) setFailure(t("commodore.plugins.auth.invalidUrl"));
                   }}>{t("commodore.plugins.auth.reopen")}</button>
@@ -1021,11 +927,11 @@ function usePluginAuthController(t: T, installedKey: string) {
       </span>
     );
   };
-  const renderInlineForm = (pluginId: string, title: string, phone: boolean): ReactNode => {
+  const renderInlineForm = (pluginId: string, title: string): ReactNode => {
     if (form?.pluginId !== pluginId) return null;
     return form.kind === "key"
-      ? <KeyForm key={`key:${pluginId}`} t={t} plugin={title} names={form.names} busy={busyPlugin !== null} phone={phone} onCancel={() => setForm(null)} onSave={(values) => setKeys(pluginId, values)} />
-      : <CallbackForm key={`callback:${pluginId}:${form.server}`} t={t} server={form.server} busy={busyPlugin !== null} phone={phone} onCancel={() => setForm(null)} onSave={(url) => submitCallback(pluginId, form.server, url)} />;
+      ? <KeyForm key={`key:${pluginId}`} t={t} plugin={title} names={form.names} busy={busyPlugin !== null} onCancel={() => setForm(null)} onSave={(values) => setKeys(pluginId, values)} />
+      : <CallbackForm key={`callback:${pluginId}:${form.server}`} t={t} server={form.server} busy={busyPlugin !== null} onCancel={() => setForm(null)} onSave={(url) => submitCallback(pluginId, form.server, url)} />;
   };
   return { authOf, pendingCount, busy: busyPlugin !== null, failure, form, setForm, renderControls, renderInlineForm };
 }
@@ -1112,13 +1018,13 @@ function ObjectiveReachButton({ t, on, locked, label, onToggle }: { readonly t: 
 }
 
 /** 행 안 키 입력 — 선언이 받는 `${VAR}` 마다 password 칸 하나. 빈 칸은 그대로 둔다. 값은 저장한 뒤 화면에 다시 오지 않는다. */
-function KeyForm({ t, plugin, names, busy, phone, onCancel, onSave }: { readonly t: T; readonly plugin: string; readonly names: readonly string[]; readonly busy: boolean; readonly phone: boolean; readonly onCancel: () => void; readonly onSave: (values: readonly (readonly [string, string])[]) => void }) {
+function KeyForm({ t, plugin, names, busy, onCancel, onSave }: { readonly t: T; readonly plugin: string; readonly names: readonly string[]; readonly busy: boolean; readonly onCancel: () => void; readonly onSave: (values: readonly (readonly [string, string])[]) => void }) {
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const first = useRef<HTMLInputElement | null>(null);
   useEffect(() => { first.current?.focus({ preventScroll: true }); }, []);
   const filled = names.flatMap((name) => (values[name]?.trim() ? [[name, values[name]!.trim()] as const] : []));
   const submit = (event: FormEvent) => { event.preventDefault(); if (filled.length && !busy) onSave(filled); };
-  return <form className={`commodore-plugins-inline${phone ? " is-phone" : ""}`} onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
+  return <form className="commodore-plugins-inline" onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
     {names.map((name, index) => <input key={name} ref={index === 0 ? first : undefined} className="commodore-plugins-field" type="password" autoComplete="off" spellCheck={false} placeholder={name} aria-label={t("commodore.plugins.key.aria", { plugin, name })} value={values[name] ?? ""} disabled={busy} onChange={(event) => setValues({ ...values, [name]: event.target.value })} />)}
     <span className="commodore-plugins-inline-actions">
       <button type="button" className="commodore-plugins-text" onClick={onCancel}>{t("commodore.plugins.removeCancel")}</button>
@@ -1128,12 +1034,12 @@ function KeyForm({ t, plugin, names, busy, phone, onCancel, onSave }: { readonly
 }
 
 /** 원격 기기에서 — 브라우저가 Console 컴퓨터의 loopback 으로 돌아가다 멈춘 주소를 옮겨 붙인다. */
-function CallbackForm({ t, server, busy, phone, onCancel, onSave }: { readonly t: T; readonly server: string; readonly busy: boolean; readonly phone: boolean; readonly onCancel: () => void; readonly onSave: (url: string) => void }) {
+function CallbackForm({ t, server, busy, onCancel, onSave }: { readonly t: T; readonly server: string; readonly busy: boolean; readonly onCancel: () => void; readonly onSave: (url: string) => void }) {
   const [value, setValue] = useState("");
   const input = useRef<HTMLInputElement | null>(null);
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const submit = (event: FormEvent) => { event.preventDefault(); if (value.trim() && !busy) onSave(value.trim()); };
-  return <form className={`commodore-plugins-inline${phone ? " is-phone" : ""}`} onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
+  return <form className="commodore-plugins-inline" onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
     <p className="commodore-plugins-inline-hint">{t("commodore.plugins.auth.pasteHint")}</p>
     <input ref={input} className="commodore-plugins-field" type="url" autoComplete="off" spellCheck={false} placeholder="http://localhost:…/callback?…" aria-label={t("commodore.plugins.auth.pasteAria", { server })} value={value} disabled={busy} onChange={(event) => setValue(event.target.value)} />
     <span className="commodore-plugins-inline-actions">
@@ -1155,7 +1061,6 @@ function PluginsTabs({
   enabledMarketplaces,
   totalMarketplaces,
   pendingAuthCount,
-  phone = false,
 }: {
   readonly t: T;
   readonly tab: PluginsTopTab;
@@ -1164,7 +1069,6 @@ function PluginsTabs({
   readonly enabledMarketplaces: number;
   readonly totalMarketplaces: number;
   readonly pendingAuthCount: number;
-  readonly phone?: boolean;
 }) {
   const tabs: readonly { readonly id: PluginsTopTab; readonly label: string; readonly count?: string; readonly attn?: boolean }[] = [
     { id: "plugins", label: t("commodore.plugins.title"), attn: pendingAuthCount > 0 },
@@ -1172,7 +1076,7 @@ function PluginsTabs({
   ];
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   return (
-    <div className={`commodore-plugins-tabs${phone ? " is-phone" : ""}`} role="tablist" aria-label={t("commodore.plugins.tabsAria")}>
+    <div className="commodore-plugins-tabs" role="tablist" aria-label={t("commodore.plugins.tabsAria")}>
       {tabs.map((item, index) => (
         <button
           key={item.id}
@@ -1208,440 +1112,11 @@ function PluginsTabs({
   );
 }
 
-/* ── 추가 팔레트 (모바일 전역 플러그인 · 마켓플레이스) ──────────────────── */
-
 interface RowState {
   readonly pluginId: string;
   readonly phase: "checking" | "trust" | "saving" | "failed";
   readonly entry?: PluginCatalogEntry;
   readonly code?: string;
-}
-
-type PaletteViewTab = "all" | "installed" | "catalog";
-
-/**
- * 전역 플러그인 관리 팔레트 — 상단 2-탭(플러그인 · 마켓플레이스)으로 전환하고,
- * 인라인 MCP OAuth·API 키 인증, 지휘관·구성원 적용 토글, 상세 보기, 마켓별 점진 확장을 제공한다.
- */
-function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly phone?: boolean; readonly onClose: () => void }) {
-  const { view, error } = usePluginCatalog();
-  const global = useGlobalPlugins();
-  const [tab, setTab] = useState<PluginsTopTab>("plugins");
-  const [viewTab, setViewTab] = useState<PaletteViewTab>("all");
-  const marketTab = tab === "marketplaces";
-  const installed = global.view?.plugins ?? [];
-  const globalExcluded = global.view?.objectiveExcluded ?? [];
-  const [armed, setArmed] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<string | null>(null);
-  const [expandedCounts, setExpandedCounts] = useState<Readonly<Record<string, number>>>({});
-  const [row, setRow] = useState<RowState | null>(null);
-  const pluginUpdates = usePluginUpdates();
-  const detailEpoch = useDetailGeneration();
-  const authKey = installed.length ? `${installed.join("\n")}\n${detailEpoch}` : "";
-  const auth = usePluginAuthController(t, authKey);
-  const busy = pluginUpdates.busy || auth.busy || row?.phase === "checking" || row?.phase === "saving";
-  const [openedId, setOpenedId] = useState<string | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  /** 상세 조회 실패 뒤 「다시 시도」 — 같은 플러그인의 조회 효과를 다시 돌린다. */
-  const [detailRetry, setDetailRetry] = useState(0);
-  const searchRef = useRef<HTMLInputElement | null>(null);
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  const layerId = usePopupLayerId();
-  const scrollTop = useRef(0);
-  const returnFocusId = useRef<string | null>(null);
-  /** 상세의 제거 확인이 열려 있으면 Esc 가 그것만 닫게 한다. */
-  const dismissConfirm = useRef<() => boolean>(() => false);
-  const idBase = useId();
-  const titleId = `${idBase}-title`;
-  const detailTitleId = `${idBase}-detail-title`;
-  const holdFocus = () => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const active = getOwnerDocument(dialog)?.activeElement ?? document.activeElement;
-    if (active instanceof Node && dialog.contains(active)) return;
-    dialog.focus();
-  };
-  useEffect(() => { holdFocus(); });
-  useEffect(() => {
-    if (!openedId) return;
-    const id = openedId;
-    if (readCachedPluginDetail(id) !== undefined) { setDetailLoading(false); setDetailError(null); return; }
-    let cancelled = false;
-    setDetailLoading(true);
-    setDetailError(null);
-    void loadPluginDetail(id).then(
-      () => { if (!cancelled) setDetailLoading(false); },
-      (reason) => { if (!cancelled) { setDetailLoading(false); setDetailError(codeOf(reason)); } },
-    );
-    return () => { cancelled = true; };
-  }, [openedId, detailEpoch, detailRetry]);
-  useEffect(() => {
-    if (openedId) return;
-    const id = returnFocusId.current;
-    const list = listRef.current;
-    if (!list || !id) return;
-    list.scrollTop = scrollTop.current;
-    list.querySelector<HTMLElement>(`[data-plugin-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
-  }, [openedId]);
-  const enabled = useMemo(() => view?.marketplaces.filter((marketplace) => marketplace.enabled) ?? [], [view]);
-  useEffect(() => {
-    if (filter && !enabled.some((marketplace) => marketplace.name === filter)) setFilter(null);
-  }, [enabled, filter]);
-  const total = enabled.reduce((sum, marketplace) => sum + marketplace.pluginCount, 0);
-  const installedSet = new Set(installed);
-  const needle = query.trim().toLowerCase();
-  const matches = (entry: PluginCatalogEntry) => !needle || [entry.name, entry.displayName, entry.description, entry.category, entry.author, entry.marketplace, entry.license, entry.keywords?.join(" ")].some((value) => value?.toLowerCase().includes(needle) ?? false);
-  const openDetail = (id: string) => {
-    scrollTop.current = listRef.current?.scrollTop ?? 0;
-    returnFocusId.current = id;
-    setDetailError(null);
-    setDetailLoading(readCachedPluginDetail(id) === undefined);
-    setOpenedId(id);
-  };
-  const backToList = () => setOpenedId(null);
-  const filtering = Boolean(needle) || filter !== null;
-  const pool = (view?.plugins ?? []).filter((entry) =>
-    (filter === null || entry.marketplace === filter)
-    && matches(entry),
-  );
-  const hideInstalledInPreview = viewTab === "all" && !filtering;
-  const groups = enabled.map((marketplace) => {
-    const allForMarket = pool.filter((entry) => entry.marketplace === marketplace.name && (!hideInstalledInPreview || !installedSet.has(entry.id)));
-    const defaultCap = filtering ? MAX_RESULTS : PREVIEW_PER_MARKETPLACE;
-    const cap = expandedCounts[marketplace.name] ?? defaultCap;
-    const items = allForMarket.slice(0, cap);
-    const remaining = Math.max(0, allForMarket.length - items.length);
-    return { marketplace, items, totalMatched: allForMarket.length, remaining };
-  }).filter((group) => group.items.length > 0);
-  const expandMarketplace = (marketplaceName: string, fullCount: number) => {
-    setExpandedCounts((current) => {
-      const prev = current[marketplaceName] ?? (filtering ? MAX_RESULTS : PREVIEW_PER_MARKETPLACE);
-      return { ...current, [marketplaceName]: Math.min(fullCount, prev + EXPAND_STEP) };
-    });
-  };
-  const resetCatalogFilters = () => { setQuery(""); setFilter(null); };
-
-  const save = (pluginId: string, trusted: boolean, entry?: PluginCatalogEntry) => {
-    setRow({ pluginId, phase: "saving", ...(entry ? { entry } : {}) });
-    void setGlobalPlugin(pluginId, true, trusted).then(() => setRow(null), (reason) => {
-      const code = codeOf(reason);
-      // 서버가 신뢰 확인을 요구하면(받은 뒤 실행 명령이 생겼다) 원문을 다시 받아 확인 칸을 세운다.
-      if (code === "trust_required") { void inspectPlugin(pluginId).then((fresh) => setRow({ pluginId, phase: "trust", entry: fresh }), (again) => setRow({ pluginId, phase: "failed", code: codeOf(again) })); return; }
-      setRow({ pluginId, phase: "failed", code, ...(entry ? { entry } : {}) });
-    });
-  };
-  const install = (entry: PluginCatalogEntry) => {
-    if (!global.view || busy) return;
-    setRow({ pluginId: entry.id, phase: "checking" });
-    void inspectPlugin(entry.id).then((fresh) => {
-      if (fresh.runs?.length) setRow({ pluginId: entry.id, phase: "trust", entry: fresh });
-      else save(entry.id, false, fresh);
-    }, (reason) => setRow({ pluginId: entry.id, phase: "failed", code: codeOf(reason) }));
-  };
-  const removeInstalled = (pluginId: string) => {
-    if (busy) return;
-    pluginUpdates.setTrust(null);
-    setRow({ pluginId, phase: "saving" });
-    void setGlobalPlugin(pluginId, false).then(() => { setArmed(null); setRow(null); }, (reason) => setRow({ pluginId, phase: "failed", code: codeOf(reason) }));
-  };
-  const toggleReach = (pluginId: string, nextOn: boolean) => {
-    void setGlobalPluginReach(pluginId, nextOn).catch((reason) => setRow({ pluginId, phase: "failed", code: codeOf(reason) }));
-  };
-  usePopupDismiss({
-    open: true,
-    layerId,
-    surfaceRef: dialogRef,
-    outsidePolicy: "topmost",
-    onDismiss: (reason) => {
-      // 서버 전환·정지 덮개의 일괄 닫기("blur")에서도 팔레트를 내려 이전 서버 상세가 남지 않게 한다.
-      if (reason === "outside" || reason === "blur") {
-        onClose();
-        return;
-      }
-      if (reason === "escape") {
-        if (dismissConfirm.current()) return;
-        if (auth.form) { auth.setForm(null); return; }
-        if (pluginUpdates.trust) { pluginUpdates.setTrust(null); return; }
-        if (row?.phase === "trust") { setRow(null); return; }
-        if (openedId) { backToList(); return; }
-        if (marketTab) {
-          const activeEl = getOwnerDocument(dialogRef.current)?.activeElement ?? document.activeElement;
-          if (!(activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement)) {
-            setTab("plugins");
-            return;
-          }
-        }
-        onClose();
-      }
-    },
-  });
-  usePopupFocus({
-    open: true,
-    layerId,
-    containerRef: dialogRef,
-    initialFocusRef: dialogRef,
-    trapTab: true,
-    restoreFocus: false,
-  });
-  const opened = openedId ? view?.plugins.find((entry) => entry.id === openedId) ?? (installedSet.has(openedId) ? { id: openedId, name: splitPluginId(openedId).plugin, marketplace: splitPluginId(openedId).marketplace } : null) : null;
-  const openedDetail = openedId ? readCachedPluginDetail(openedId) : undefined;
-  const renderUpdate = (entry: PluginCatalogEntry, visible: boolean): ReactNode => {
-    if (!installedSet.has(entry.id)) return null;
-    const state = pluginUpdates.updates[entry.id];
-    const trust = visible && pluginUpdates.trust?.pluginId === entry.id ? pluginUpdates.trust : null;
-    const available = Boolean(entry.latestVersion || state?.kind === "failed");
-    if (!available && !state) return null;
-    return <>
-      <div className="commodore-palette-update">
-        <PluginUpdateMark t={t} entry={entry} state={state} />
-        {available && !trust ? <button type="button" className="fc-btn fc-btn--secondary" disabled={busy} onClick={() => {
-          if (busy) return;
-          setArmed(null); setRow(null);
-          if (entry.latestVersion && entry.latestRuns?.length) pluginUpdates.setTrust({ pluginId: entry.id, version: entry.latestVersion, runs: entry.latestRuns });
-          else void pluginUpdates.update(entry.id);
-        }}>{t(state?.kind === "failed" ? "commodore.plugins.update.retry" : "commodore.plugins.update.action")}</button> : null}
-      </div>
-      {trust ? <PluginUpdateTrust t={t} trust={trust} busy={busy} onCancel={() => pluginUpdates.setTrust(null)} onUpdate={() => { if (!busy) void pluginUpdates.update(entry.id, trust); }} /> : null}
-    </>;
-  };
-
-  const catalogBody = !view ? <p className="commodore-plugins-empty" role={error ? "alert" : "status"}>{error ? errorWord(t, error) : t("commodore.plugins.loading")}</p>
-    : enabled.length === 0 ? <p className="commodore-plugins-empty">{t("commodore.plugins.palette.none")}</p>
-      : groups.length === 0 ? (
-        <div className="commodore-plugins-empty-box">
-          <p className="commodore-plugins-empty">{t("commodore.plugins.palette.empty", { query: query.trim() })}</p>
-          {filtering ? <button type="button" className="fc-btn fc-btn--secondary" onClick={resetCatalogFilters}>{t("commodore.plugins.palette.resetFilters")}</button> : null}
-        </div>
-      ) : groups.map(({ marketplace, items, totalMatched, remaining }) => {
-        const rows = (
-          <>
-            {items.map((entry) => (
-              <PaletteRow
-                key={entry.id}
-                card={!phone}
-                t={t}
-                entry={entry}
-                installed={installedSet.has(entry.id)}
-                disabled={!global.view || busy}
-                row={row?.pluginId === entry.id ? row : null}
-                showTrust={openedId === null}
-                onOpen={() => openDetail(entry.id)}
-                onInstall={() => install(entry)}
-                onTrust={(fresh) => save(entry.id, true, fresh)}
-                onCancel={() => setRow(null)}
-              />
-            ))}
-            {remaining > 0 ? (
-              <button type="button" className="commodore-palette-more" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>
-                {t("commodore.plugins.palette.showMore", { marketplace: marketplace.name, n: remaining })}
-              </button>
-            ) : null}
-          </>
-        );
-        const title = (
-          <span className="commodore-marketplaces-head">
-            <span>{marketplace.name} <span className="commodore-palette-group-count">{filtering ? t("commodore.plugins.palette.found", { n: totalMatched }) : t("commodore.marketplaces.count", { n: marketplace.pluginCount })}</span></span>
-            {remaining > 0 ? <button type="button" className="commodore-plugins-text" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>{t("commodore.plugins.palette.showAll", { n: totalMatched })}</button> : null}
-          </span>
-        );
-        return phone
-          ? <section key={marketplace.name} className="fc-settings-card is-mobile" aria-label={marketplace.name}><h3 className="fc-settings-card__title">{title}</h3><div className="fc-settings-card__body">{rows}</div></section>
-          : <SettingsGroup key={marketplace.name} ariaLabel={marketplace.name} title={title}>{rows}</SettingsGroup>;
-      });
-
-  const selectTab = (next: PluginsTopTab) => { setTab(next); setArmed(null); };
-  const browseFromMarketplace = (marketplaceName: string) => {
-    setTab("plugins");
-    setViewTab("catalog");
-    setFilter(marketplaceName);
-    setQuery("");
-  };
-  const marketCount = view?.marketplaces.length ?? 0;
-  const lede = marketTab ? t("commodore.marketplaces.lede") : t("commodore.plugins.global.lede");
-  const topTabs = (
-    <PluginsTabs
-      t={t}
-      tab={tab}
-      onTab={selectTab}
-      idBase={idBase}
-      enabledMarketplaces={enabled.length}
-      totalMarketplaces={marketCount}
-      pendingAuthCount={auth.pendingCount}
-      phone={phone}
-    />
-  );
-  const subtabs = !marketTab ? (
-    <div className={`commodore-palette-subtabs${phone ? " is-phone" : ""}`} role="tablist" aria-label={t("commodore.plugins.title")}>
-      <button type="button" role="tab" aria-selected={viewTab === "all"} onClick={() => setViewTab("all")}>{t("commodore.plugins.palette.viewAll")}</button>
-      <button type="button" role="tab" aria-selected={viewTab === "installed"} onClick={() => setViewTab("installed")}>{t("commodore.plugins.palette.viewInstalled", { n: installed.length })}</button>
-      <button type="button" role="tab" aria-selected={viewTab === "catalog"} onClick={() => setViewTab("catalog")}>{t("commodore.plugins.palette.viewCatalog", { n: total })}</button>
-    </div>
-  ) : null;
-  const catalogToolbar = (
-    <div className={`commodore-catalog-toolbar${phone ? " is-phone" : ""}`}>
-      <div className="commodore-catalog-toolbar-row">
-        <div className="commodore-palette-search is-inline">
-          <SearchGlyph />
-          <input
-            ref={searchRef}
-            type="search"
-            className="commodore-palette-input"
-            value={query}
-            placeholder={t("commodore.plugins.palette.search", { n: total })}
-            aria-label={t("commodore.plugins.palette.searchAria")}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {query ? <button type="button" className="commodore-search-clear" aria-label={t("commodore.plugins.palette.clearSearch")} onClick={() => setQuery("")}><CloseGlyph /></button> : null}
-        </div>
-      </div>
-      {enabled.length > 0 ? (
-        <div className="commodore-palette-filters" role="group" aria-label={t("commodore.plugins.palette.filterAria")}>
-          <button type="button" className="commodore-palette-chip" aria-pressed={filter === null} onClick={() => setFilter(null)}>{t("commodore.plugins.palette.all")} <span>{total}</span></button>
-          {enabled.map((marketplace) => <button key={marketplace.name} type="button" className="commodore-palette-chip" aria-pressed={filter === marketplace.name} onClick={() => setFilter(marketplace.name)}>{marketplace.name} <span>{marketplace.pluginCount}</span></button>)}
-        </div>
-      ) : null}
-    </div>
-  );
-
-  return (
-    <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className={`commodore-palette-scrim${phone ? " is-phone" : " settings-modal-scrim"}`} role="presentation">
-        <div
-          ref={dialogRef}
-          className={`commodore-palette${phone ? " is-phone" : " settings-modal"}`}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={opened ? detailTitleId : titleId}
-          tabIndex={-1}
-        >
-        {opened ? (
-          <PluginDetailView
-            t={t}
-            titleId={detailTitleId}
-            entry={opened}
-            detail={openedDetail}
-            loading={detailLoading && !openedDetail}
-            error={detailError}
-            installed={installedSet.has(opened.id)}
-            reachOn={pluginReachOn(globalExcluded, opened.id)}
-            disabled={!global.view || busy}
-            row={row?.pluginId === opened.id ? row : null}
-            update={renderUpdate(opened, true)}
-            authServers={auth.authOf.get(opened.id)}
-            authControls={auth.renderControls(opened.id, false)}
-            authInlineForm={auth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name), phone)}
-            authFailure={auth.failure}
-            dismissConfirm={dismissConfirm}
-            onFocusFallback={holdFocus}
-            onBack={backToList}
-            onClose={onClose}
-            onInstall={() => install(opened)}
-            onRemove={() => removeInstalled(opened.id)}
-            onToggleReach={(nextOn) => toggleReach(opened.id, nextOn)}
-            onRetry={() => setDetailRetry((n) => n + 1)}
-            onTrust={(fresh) => save(opened.id, true, fresh)}
-            onCancel={() => setRow(null)}
-          />
-        ) : (
-          <>
-            {phone ? (
-              <header className="commodore-palette-phone-bar">
-                <h2 id={titleId} className="commodore-palette-phone-title">{t("commodore.plugins.title")}</h2>
-                <div className="commodore-palette-tools is-phone"><button type="button" className="commodore-palette-icon" aria-label={t("commodore.plugins.palette.close")} title={t("commodore.plugins.palette.close")} onClick={onClose}><CloseGlyph /></button></div>
-              </header>
-            ) : null}
-            <section className={phone ? "commodore-palette-main" : "settings-modal-main"}>
-              {phone ? null : <div className="commodore-palette-tools"><button type="button" className="settings-modal-close" aria-label={t("commodore.plugins.palette.close")} title={t("commodore.plugins.palette.close")} onClick={onClose}><CloseGlyph /></button></div>}
-              <div className={phone ? "commodore-palette-main" : "settings-modal-scroll"}>
-                {!phone ? (
-                  <header className="settings-modal-head">
-                    <div className="commodore-palette-head-row">
-                      <h2 id={titleId} className="settings-modal-title">{t("commodore.plugins.title")}</h2>
-                      {subtabs}
-                    </div>
-                    <p className="commodore-global-lede">{lede}</p>
-                    {topTabs}
-                  </header>
-                ) : (
-                  <>
-                    <div className="commodore-palette-tabs-wrap">{topTabs}</div>
-                    <p className="commodore-global-lede">{lede}</p>
-                    {subtabs}
-                  </>
-                )}
-                <div
-                  role="tabpanel"
-                  id={`${idBase}-panel-${tab}`}
-                  aria-labelledby={`${idBase}-tab-${tab}`}
-                  className={phone ? "commodore-palette-list" : "settings-pane settings-modal-sections"}
-                  ref={listRef}
-                >
-                  {!marketTab && auth.pendingCount > 0 ? (
-                    <div className="commodore-auth-banner" role="status">{t("commodore.plugins.auth.banner", { n: auth.pendingCount })}</div>
-                  ) : null}
-                  {marketTab ? <MarketplaceSettings onBrowseMarketplace={browseFromMarketplace} /> : null}
-                  {!marketTab && global.error ? <p className="commodore-plugins-empty" role="alert">{errorWord(t, global.error)} <button type="button" className="commodore-plugins-text" onClick={() => { void loadGlobalPlugins(); }}>{t("commodore.plugins.detail.retry")}</button></p> : null}
-                  {!marketTab && auth.failure ? <p className="global-settings-error" role="alert">{auth.failure}</p> : null}
-                  {!marketTab && viewTab !== "catalog" ? (
-                    <SettingsGroup
-                      ariaLabel={t("commodore.plugins.palette.installedCount", { n: installed.length })}
-                      title={<span className="commodore-marketplaces-head"><span>{t("commodore.plugins.palette.installedCount", { n: installed.length })}</span>{installed.length > 0 ? <span className="commodore-palette-group-hint">{t("commodore.plugins.palette.installedHint")}</span> : null}</span>}
-                    >
-                      {global.view ? installed.length ? installed.map((pluginId) => {
-                        const parts = splitPluginId(pluginId);
-                        const entry = view?.plugins.find((plugin) => plugin.id === pluginId) ?? { id: pluginId, name: parts.plugin, marketplace: parts.marketplace };
-                        const title = titleOf(entry, parts.plugin);
-                        const on = pluginReachOn(globalExcluded, pluginId);
-                        const label = t(on ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off");
-                        const reach = (
-                          <ObjectiveReachButton t={t} on={on} locked={busy} label={label} onToggle={() => toggleReach(pluginId, !on)} />
-                        );
-                        return (
-                          <PaletteRow
-                            key={pluginId}
-                            card={!phone}
-                            t={t}
-                            entry={entry}
-                            installed
-                            showMarketplace
-                            disabled={busy}
-                            authControls={auth.renderControls(pluginId, false)}
-                            inlineForm={auth.renderInlineForm(pluginId, title, phone)}
-                            reach={reach}
-                            update={renderUpdate(entry, openedId === null)}
-                            row={row?.pluginId === pluginId ? row : null}
-                            showTrust
-                            onOpen={() => openDetail(pluginId)}
-                            onInstall={() => {}}
-                            onTrust={(fresh) => save(pluginId, true, fresh)}
-                            onCancel={() => setRow(null)}
-                            onRemove={() => { if (armed === pluginId) removeInstalled(pluginId); else setArmed(pluginId); }}
-                            removeArmed={armed === pluginId}
-                          />
-                        );
-                      }) : <p className="commodore-plugins-empty">{t("commodore.plugins.empty")}</p> : <p className="commodore-plugins-empty" role="status">{t("commodore.plugins.loading")}</p>}
-                    </SettingsGroup>
-                  ) : null}
-                  {!marketTab && viewTab !== "installed" ? (
-                    <>
-                      {catalogToolbar}
-                      {catalogBody}
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            </section>
-          </>
-        )}
-        </div>
-      </div>
-    </PopupPortal>
-  );
 }
 
 function TrustPanel({ t, entry, onTrust, onCancel, trustRef }: {
@@ -1669,62 +1144,6 @@ function TrustPanel({ t, entry, onTrust, onCancel, trustRef }: {
   );
 }
 
-/**
- * 팔레트 행 — 마켓플레이스 묶음의 둥근 카드 안에 한 줄씩 선다. 설치 단추를 제외한 행은 상세를 연다. Enter 는 그 단추의 기본 동작이다.
- * 둘째 줄은 설명 한 줄(없으면 버전·만든 이)이고, 나머지 사실은 상세의 정보 카드가 맡는다. 신뢰 확인이 필요하면 행 아래로 펼친다.
- */
-function PaletteRow({ t, entry, installed, disabled = false, showMarketplace = false, card = false, onRemove, removeArmed = false, authControls, inlineForm, update, reach, row, showTrust, onOpen, onInstall, onTrust, onCancel }: {
-  readonly t: T;
-  readonly entry: PluginCatalogEntry;
-  readonly installed: boolean;
-  readonly disabled?: boolean;
-  readonly showMarketplace?: boolean;
-  readonly card?: boolean;
-  readonly authControls?: ReactNode;
-  readonly inlineForm?: ReactNode;
-  readonly update?: ReactNode;
-  readonly reach?: ReactNode;
-  readonly row: RowState | null;
-  readonly showTrust: boolean;
-  readonly onRemove?: () => void;
-  readonly removeArmed?: boolean;
-  readonly onOpen: () => void;
-  readonly onInstall: () => void;
-  readonly onTrust: (entry: PluginCatalogEntry) => void;
-  readonly onCancel: () => void;
-}) {
-  const shown = row?.entry ?? entry;
-  const working = row?.phase === "checking" || row?.phase === "saving";
-  const trusting = showTrust && row?.phase === "trust" && Boolean(shown.runs?.length);
-  const trustRef = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => { if (trusting) trustRef.current?.focus({ preventScroll: false }); }, [trusting]);
-  const title = titleOf(shown, entry.name);
-  const byline = [shown.version ? `v${shown.version}` : null, shown.author ? t("commodore.plugins.byAuthor", { name: shown.author }) : null].filter(Boolean).join(" · ");
-  const sub = shown.description ?? (byline || null);
-  return (
-    <article className={`${card ? "global-settings-row " : ""}commodore-palette-row${reach || authControls ? " is-reach" : ""}${trusting ? " is-open" : ""}`}>
-      <button type="button" className="commodore-palette-open" data-plugin-id={entry.id} aria-label={t("commodore.plugins.detail.openAria", { plugin: title })} onClick={() => { if (!working && row?.phase !== "trust") onOpen(); }}>
-        <PluginTile name={title} iconId={shown.icon ? entry.id : undefined} size="card" />
-        <span className="commodore-palette-row-main">
-          <span className="commodore-palette-name">{title}{showMarketplace ? <span className="commodore-plugins-at">@{shown.marketplace}</span> : null}<Components t={t} components={shown.components} /></span>
-          {sub ? <span className={`commodore-palette-desc${trusting ? "" : " is-clamped"}`}>{sub}</span> : null}
-        </span>
-      </button>
-      <span className="commodore-palette-action">
-        {authControls}
-        {reach}
-        {installed ? onRemove ? <button type="button" className={`fc-btn fc-btn--secondary commodore-palette-install${removeArmed ? " is-danger" : ""}`} disabled={working || disabled} onClick={onRemove}>{t(removeArmed ? "commodore.plugins.removeArmed" : "commodore.plugins.remove")}</button> : <span className="commodore-plugins-state is-done">{t("commodore.plugins.palette.installed")}</span>
-          : row?.phase === "trust" ? null
-            : <button type="button" className="fc-btn fc-btn--secondary commodore-palette-install" disabled={working || disabled} aria-label={t("commodore.plugins.palette.installAria", { plugin: title })} onClick={onInstall}>{working ? t("commodore.plugins.palette.checking") : t("commodore.plugins.palette.install")}</button>}
-      </span>
-      {update}
-      {inlineForm}
-      {row?.phase === "failed" && showTrust ? <span className="commodore-plugins-state is-failed" role="alert">{errorWord(t, row.code ?? "failed")}</span> : null}
-      {trusting ? <TrustPanel t={t} entry={shown} onTrust={onTrust} onCancel={onCancel} trustRef={trustRef} /> : null}
-    </article>
-  );
-}
-
 const DETAIL_PARTS: readonly (readonly [keyof PluginContents, CommodoreMessageKey])[] = [
   ["skills", "commodore.plugins.detail.skills"],
   ["commands", "commodore.plugins.detail.commands"],
@@ -1732,34 +1151,6 @@ const DETAIL_PARTS: readonly (readonly [keyof PluginContents, CommodoreMessageKe
   ["hooks", "commodore.plugins.detail.hooks"],
   ["mcp", "commodore.plugins.detail.mcp"],
 ];
-
-/**
- * 팔레트 상단 바 — 목록과 상세가 같은 바를 써서 닫기(오른쪽)·뒤로(왼쪽) 아이콘이 두 화면에서 같은 자리에 선다.
- * 목록은 왼쪽 칸을 비워 두고 제목을 싣는다. 상세는 큰 이름이 스크롤로 가려질 때만 가운데에 이름을 보인다(그때도 읽는 이름은 본문 h2 다).
- */
-function PaletteBar({ t, title, titleId, pinned, backRef, onBack, onClose }: {
-  readonly t: T;
-  readonly title: string;
-  readonly titleId?: string;
-  readonly pinned?: boolean;
-  readonly backRef?: Ref<HTMLButtonElement>;
-  readonly onBack?: () => void;
-  readonly onClose: () => void;
-}) {
-  return (
-    <div className={`commodore-palette-bar${onBack ? " is-detail" : ""}${pinned ? " is-pinned" : ""}`}>
-      {onBack ? (
-        <button ref={backRef} type="button" className="commodore-palette-icon" aria-label={t("commodore.plugins.detail.back")} title={t("commodore.plugins.detail.back")} onClick={onBack}>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </button>
-      ) : null}
-      {titleId ? <h2 id={titleId} className="commodore-palette-title">{title}</h2> : <p className="commodore-palette-title" aria-hidden="true">{title}</p>}
-      <button type="button" className="commodore-palette-icon" aria-label={t("commodore.plugins.palette.close")} title={t("commodore.plugins.palette.close")} onClick={onClose}>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-      </button>
-    </div>
-  );
-}
 
 /** 섹션마다 먼저 보이는 행 수 — 넘으면 「모두 보기」로 펼친다. */
 const DETAIL_PREVIEW_ROWS = 5;
@@ -1816,172 +1207,6 @@ function DetailSection({ t, partKey, label, rows }: { readonly t: T; readonly pa
 
 /** 링크 칸에 보일 글자 — 프로토콜과 끝 빗금을 뗀 주소. */
 const linkText = (url: string): string => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
-
-/**
- * 팔레트 안의 상세. 카탈로그 필드는 바로 보이고, 구성 이름·실행 명령·README 는 상세 응답이 오면 채워진다.
- * 조회가 실패해도 카탈로그 필드는 남는다. README 는 정화된 markdown 이다 — 그 표현은 공용 markdown 스타일이 맡고 여기서는 자리만 둔다.
- */
-function PluginDetailView({ t, titleId, entry, detail, loading, error, installed, reachOn, disabled = false, update, authServers, authControls, authInlineForm, authFailure, row, dismissConfirm, onFocusFallback, onBack, onClose, onInstall, onRemove, onToggleReach, onRetry, onTrust, onCancel }: {
-  readonly t: T;
-  readonly titleId: string;
-  readonly entry: PluginCatalogEntry;
-  readonly detail: PluginDetail | undefined;
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly installed: boolean;
-  readonly reachOn: boolean;
-  readonly disabled?: boolean;
-  readonly update?: ReactNode;
-  readonly authServers?: readonly ServerAuth[] | undefined;
-  readonly authControls?: ReactNode;
-  readonly authInlineForm?: ReactNode;
-  readonly authFailure?: string | null;
-  readonly row: RowState | null;
-  readonly dismissConfirm: { current: () => boolean };
-  readonly onFocusFallback: () => void;
-  readonly onBack: () => void;
-  readonly onClose: () => void;
-  readonly onInstall: () => void;
-  readonly onRemove: () => void;
-  readonly onToggleReach: (on: boolean) => void;
-  readonly onRetry: () => void;
-  readonly onTrust: (entry: PluginCatalogEntry) => void;
-  readonly onCancel: () => void;
-}) {
-  const backRef = useRef<HTMLButtonElement | null>(null);
-  const trustRef = useRef<HTMLButtonElement | null>(null);
-  const cancelRemoveRef = useRef<HTMLButtonElement | null>(null);
-  const removeRef = useRef<HTMLButtonElement | null>(null);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const nameRef = useRef<HTMLHeadingElement | null>(null);
-  const confirmWasOpen = useRef(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
-  const [pinned, setPinned] = useState(false);
-  const shown = detail ? { ...entry, ...detail } : row?.entry ? { ...entry, ...row.entry } : entry;
-  const title = titleOf(shown, entry.name);
-  const working = row?.phase === "checking" || row?.phase === "saving";
-  const trusting = row?.phase === "trust" && Boolean((row.entry ?? shown).runs?.length);
-  const trustEntry = row?.entry ?? shown;
-  const readme = detail?.readme ?? "";
-  const readmeHtml = useMemo(() => (readme ? pluginReadmeHtml(readme) : ""), [readme]);
-  const runs = detail?.runs ?? entry.runs;
-  const sections = trusting ? [] : detailSections(detail?.contents, runs);
-  const homepage = shown.homepage ? httpUrl(shown.homepage) : null;
-  const repository = shown.repository ? httpUrl(shown.repository) : null;
-  const facts: (readonly [CommodoreMessageKey, ReactNode])[] = [];
-  if (shown.version) facts.push(["commodore.plugins.detail.version", `v${shown.version}`]);
-  if (shown.author) facts.push(["commodore.plugins.detail.author", shown.author]);
-  if (shown.category) facts.push(["commodore.plugins.detail.category", shown.category]);
-  facts.push(["commodore.plugins.detail.marketplace", shown.marketplace]);
-  if (shown.license) facts.push(["commodore.plugins.detail.license", shown.license]);
-  if (homepage) facts.push(["commodore.plugins.homepage", <a href={homepage} target="_blank" rel="noopener noreferrer">{linkText(homepage)}</a>]);
-  if (repository) facts.push(["commodore.plugins.detail.repository", <a href={repository} target="_blank" rel="noopener noreferrer">{linkText(repository)}</a>]);
-  if (shown.keywords?.length) facts.push(["commodore.plugins.detail.keywords", shown.keywords.join(", ")]);
-  useEffect(() => { backRef.current?.focus(); }, []);
-  useEffect(() => { if (trusting) trustRef.current?.focus({ preventScroll: false }); }, [trusting]);
-  useEffect(() => {
-    const root = scrollRef.current;
-    const name = nameRef.current;
-    if (!root || !name || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([seen]) => setPinned(!seen?.isIntersecting), { root, threshold: 0 });
-    observer.observe(name);
-    return () => observer.disconnect();
-  }, []);
-  useEffect(() => {
-    dismissConfirm.current = () => {
-      if (!confirmRemove) return false;
-      setConfirmRemove(false);
-      return true;
-    };
-    return () => { dismissConfirm.current = () => false; };
-  }, [confirmRemove, dismissConfirm]);
-  useEffect(() => {
-    if (confirmRemove) {
-      confirmWasOpen.current = true;
-      cancelRemoveRef.current?.focus();
-      return;
-    }
-    if (!confirmWasOpen.current) return;
-    confirmWasOpen.current = false;
-    if (removeRef.current) removeRef.current.focus();
-    else onFocusFallback();
-  }, [confirmRemove, onFocusFallback]);
-  return (
-    <div className="commodore-plugin-detail">
-      <PaletteBar t={t} title={title} pinned={pinned} backRef={backRef} onBack={onBack} onClose={onClose} />
-      <div ref={scrollRef} className="commodore-plugin-detail-scroll">
-        <header className="commodore-plugin-detail-hero">
-          <PluginTile name={title} iconId={shown.icon ? entry.id : undefined} size="detail" />
-          <span className="commodore-plugin-detail-heading">
-            <h2 ref={nameRef} id={titleId} className="commodore-plugin-detail-name">{title}</h2>
-            <p className="commodore-plugin-detail-meta">{installed ? `${shown.marketplace} · ${t("commodore.plugins.palette.installed")}` : shown.marketplace}</p>
-          </span>
-          <span className="commodore-plugin-detail-action">
-            {trusting ? null : installed ? (
-              <>
-                <ObjectiveReachButton
-                  t={t}
-                  on={reachOn}
-                  locked={working || disabled}
-                  label={t(reachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off")}
-                  onToggle={() => onToggleReach(!reachOn)}
-                />
-                <button ref={removeRef} type="button" className="fc-btn fc-btn--secondary" disabled={confirmRemove || working || disabled} onClick={() => setConfirmRemove(true)}>{t("commodore.plugins.detail.remove")}</button>
-              </>
-            ) : (
-              <button type="button" className="fc-btn fc-btn--primary" disabled={working || disabled} aria-label={t("commodore.plugins.palette.installAria", { plugin: title })} onClick={onInstall}>{working ? t("commodore.plugins.palette.checking") : t("commodore.plugins.palette.install")}</button>
-            )}
-          </span>
-        </header>
-        {shown.description ? <p className="commodore-plugin-detail-desc">{shown.description}</p> : null}
-        {installed && authServers?.length ? (
-          <section className="commodore-plugin-detail-section" aria-labelledby={`${titleId}-auth`}>
-            <h3 id={`${titleId}-auth`} className="commodore-plugin-detail-head">{t("commodore.plugins.auth.section")}</h3>
-            <div className="commodore-plugin-detail-auth">
-              <p className="commodore-plugin-detail-auth-hint">{t("commodore.plugins.auth.sharedHint")}</p>
-              <div className="commodore-plugin-detail-auth-controls">{authControls}</div>
-              {authFailure ? <p className="commodore-plugin-detail-status is-failed" role="alert">{authFailure}</p> : null}
-              {authInlineForm}
-            </div>
-          </section>
-        ) : null}
-        {confirmRemove ? null : update}
-        {confirmRemove ? (
-          <div className="commodore-plugin-detail-notice" role="alert">
-            <p>{t("commodore.plugins.removeConfirm", { plugin: title })}</p>
-            <div className="commodore-plugin-detail-notice-actions">
-              <button ref={cancelRemoveRef} type="button" className="fc-btn fc-btn--secondary" onClick={() => setConfirmRemove(false)}>{t("commodore.plugins.removeCancel")}</button>
-              <button type="button" className="fc-btn fc-btn--secondary is-danger" disabled={working} onClick={() => { setConfirmRemove(false); onRemove(); }}>{t("commodore.plugins.detail.remove")}</button>
-            </div>
-          </div>
-        ) : null}
-        {loading ? <p className="commodore-plugin-detail-status" role="status">{t("commodore.plugins.detail.loading")}</p> : null}
-        {error ? (
-          <p className="commodore-plugin-detail-status is-failed" role="alert">
-            <span>{t("commodore.plugins.detail.failed")}</span>
-            <button type="button" className="commodore-plugins-text" onClick={onRetry}>{t("commodore.plugins.detail.retry")}</button>
-          </p>
-        ) : null}
-        {row?.phase === "failed" ? <p className="commodore-plugin-detail-status is-failed" role="alert">{errorWord(t, row.code ?? "failed")}</p> : null}
-        {trusting ? <TrustPanel t={t} entry={trustEntry} onTrust={onTrust} onCancel={onCancel} trustRef={trustRef} /> : null}
-        {sections.map(([key, label, rows]) => <DetailSection key={key} t={t} partKey={key} label={label} rows={rows} />)}
-        <section className="commodore-plugin-detail-section" aria-labelledby={`${titleId}-about`}>
-          <h3 id={`${titleId}-about`} className="commodore-plugin-detail-head">{t("commodore.plugins.detail.about")}</h3>
-          <dl className="commodore-plugin-detail-info">
-            {facts.map(([label, value]) => <div key={label} className="commodore-plugin-detail-fact"><dt>{t(label)}</dt><dd>{value}</dd></div>)}
-          </dl>
-        </section>
-        {readmeHtml ? (
-          <section className="commodore-plugin-detail-readme" aria-label={t("commodore.plugins.detail.readme")}>
-            <h3 className="commodore-plugin-detail-head">{t("commodore.plugins.detail.readme")}</h3>
-            {detail?.readmeTruncated ? <p className="commodore-plugin-detail-status">{t("commodore.plugins.detail.readmeTruncated")}</p> : null}
-            <div className="markdown-body" dangerouslySetInnerHTML={{ __html: readmeHtml }} />
-          </section>
-        ) : null}
-      </div>
-    </div>
-  );
-}
 
 const SearchGlyph = () => (
   <svg className="commodore-palette-search-glyph" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" aria-hidden="true">
@@ -2934,7 +2159,7 @@ export function GlobalPluginsStage(): ReactNode {
               </> : null}
               authServers={auth.authOf.get(opened.id)}
               authControls={auth.renderControls(opened.id, false)}
-              authInlineForm={auth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name), false)}
+              authInlineForm={auth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name))}
               authFailure={auth.failure}
               dismissConfirm={dismissConfirm}
               onBack={backToList}

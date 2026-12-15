@@ -205,8 +205,6 @@ import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { createClientCapabilities } from "../integration/http-capabilities.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { hydrateServerObjectiveRecords, setActiveTheme } from "../integration/store.js";
-import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
-import { createLayoutPolicyStore } from "../runtime/layout-policy.js";
 import { ScreenRuntimeProvider, useActiveServerStore, useScreenRuntime, useSlotValue } from "../runtime/screen-context.js";
 import { bindScreenRuntimeHost } from "../runtime/screen-runtime.js";
 import { createScreenStorage } from "../runtime/screen-storage.js";
@@ -5883,7 +5881,6 @@ export function mountCompanionChat(
     backend: createWriteFreeStorageBackend(slots.shell.storage),
     sessionBackend: createWriteFreeStorageBackend(null),
   });
-  const layoutPolicy = createLayoutPolicyStore(slots.shell.layout);
   const serverRegistry = createServerStoreRegistry({
     connections: slots.connections,
     screenStorage: storage,
@@ -5940,7 +5937,6 @@ export function mountCompanionChat(
   setPopupLayerFallbackWarning(true);
   cleanups.push(() => setPopupLayerFallbackWarning(false));
   cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));
-  cleanups.push(bindViewModeLayoutPolicy(slots.shell.layout));
 
   // Keep activeServerController synced when serverRegistry falls back on connection removal.
   cleanups.push(
@@ -6328,7 +6324,6 @@ export function mountCompanionChat(
     ...objectivesCommodoreBoard,
     openObjective: (objectiveId) => openObjectiveInDrawer(objectiveId),
     openObjectiveFromCluster: (_theaterId, objectiveId) => openObjectiveInDrawer(objectiveId),
-    openObjectiveOnPhone: (objectiveId) => openObjectiveInDrawer(objectiveId),
     revealObjective: ({ objectiveId }) => openObjectiveInDrawer(objectiveId),
   };
 
@@ -6360,7 +6355,6 @@ export function mountCompanionChat(
     storage,
     servers: serverRegistry,
     serverAccess: activeServerController,
-    layout: layoutPolicy,
   };
 
   const reactRoot: Root = createRoot(root);
@@ -6420,7 +6414,6 @@ export function mountCompanionChat(
         try { cleanups[i]!(); } catch { /* ignore */ }
       }
       serverRegistry.disposeAll();
-      layoutPolicy.dispose();
       storage.dispose();
     },
   };

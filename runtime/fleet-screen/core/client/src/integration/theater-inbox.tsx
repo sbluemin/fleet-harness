@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import type { TheaterInboxAddress } from "../../../../features/workspace/shared/theater-inbox.js";
 
 import { useConsoleLocale } from "../i18n/index.js";
 import { useTheaterLabel } from "../hooks/use-store.js";
 import { useFeatureRegistry } from "./feature-registry.js";
-import { useViewMode } from "./view-mode-store.js";
 import { createTheaterSettingsInboxSection, THEATER_MEMBERSHIP_PAGE_ID, THEATER_SETTINGS_SECTION_ID } from "../../../../features/settings/client/theater-settings-inbox.js";
-import { readZoneCommodore, useCommodoreList, useZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
-import { openCommodoreMobile, useCommodoreEnabled } from "../../../../features/commodore/client/commodore-state.js";
-import { closeTheaterInbox, readTheaterInboxState, selectTheaterInboxPage, theaterInboxCapability, useTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
+import { useCommodoreList, useZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
+import { useCommodoreEnabled } from "../../../../features/commodore/client/commodore-state.js";
+import { selectTheaterInboxPage, theaterInboxCapability, useTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
 import { TheaterInboxPanel } from "../../../../features/workspace/client/theater-inbox/theater-inbox-panel.js";
 import { TheaterGlyph } from "../../../../features/workspace/client/components/theater-glyph.js";
 import type { ResolvedTheaterInboxSection } from "../../../../features/workspace/client/theater-inbox/section-states.js";
@@ -25,14 +24,11 @@ const COMMODORE_SETTINGS_ADDRESS: TheaterInboxAddress = { sectionId: "commodore:
 
 /**
  * Theater Inbox 의 합성 — 시트 틀(workspace feature), 호스트의 「Theater 설정」(settings feature), 플러그인 섹션(registry)을
- * 한 자리에서 잇는다.
- * 데스크톱은 섹션을 오른쪽 패널의 탭으로 세운다(TheaterInboxPanel).
- * 폰 배치로 바뀌면 보던 섹션을 폰 화면에 넘기고 닫는다.
+ * 한 자리에서 잇는다. 섹션을 오른쪽 패널의 탭으로 세운다(TheaterInboxPanel).
  */
 export function TheaterInboxHost() {
   const { theaterInboxSections } = useFeatureRegistry();
   const language = useConsoleLocale();
-  const mobile = useViewMode().effective === "mobile";
   const open = useTheaterInboxState();
   // 사령관 섹션이 서면 작전 구역 섹션을 따로 세우지 않는다 — 오른쪽 패널에 [사령관 | 작전 구역] 두 줄이 서지 않고, 그 주소는 폴백이 사령관 설정으로 잇는다.
   const commodoreOwnsTheaters = useCommodoreEnabled() && theaterInboxSections.some((descriptor) => descriptor.id === COMMODORE_SETTINGS_ADDRESS.sectionId);
@@ -51,23 +47,7 @@ export function TheaterInboxHost() {
   const theaterLabel = open ? (label ?? (lastLabel.current?.id === open.theaterId ? lastLabel.current.label : "")) : "";
   const theater = useMemo(() => open ? { id: open.theaterId, label: theaterLabel } : null, [open?.theaterId, theaterLabel]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 데스크톱에서 연 채 폰 배치로 바뀌면 — 보던 섹션의 폰 화면으로 넘기고 시트를 닫는다(언마운트가 대기 저장을 확정한다).
-  useEffect(() => {
-    if (!mobile) return;
-    const current = readTheaterInboxState();
-    if (!current) return;
-    const summary = { id: current.theaterId, label: lastLabel.current?.id === current.theaterId ? lastLabel.current.label : "" };
-    closeTheaterInbox();
-    if (current.address.sectionId === SETTINGS_SECTION.id) {
-      const commodoreId = readZoneCommodore();
-      if (commodoreId) openCommodoreMobile("settings", commodoreId, true);
-      return;
-    }
-    const section = sections.find((candidate) => candidate.id === current.address.sectionId);
-    section?.descriptor.onLeaveDesktop?.({ theater: summary, pageId: current.address.pageId });
-  }, [mobile, sections]);
-
-  if (!open || !theater || mobile) return null;
+  if (!open || !theater) return null;
   return (
     <TheaterInboxPanel
       open={open}

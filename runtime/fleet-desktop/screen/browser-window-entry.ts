@@ -68,8 +68,8 @@ export interface DetachedBrowserWindowBootstrapData {
   /** Authoritative theme scheme pushed from the main screen's `shell.setAppearance`. */
   readonly theme: "dark" | "light";
   /**
-   * Theme-only subset of storage keys (`fleet-console.theme-hint`, `fleet-console.last-dark-theme`,
-   * `fleet-console.mobile-color-mode`, `fleet-console.mobile-font-scale`) so `theme-boot.js`
+   * Theme-only subset of storage keys (`fleet-console.theme-hint`, `fleet-console.last-dark-theme`)
+   * so `theme-boot.js`
    * runs unchanged without exposing unrelated screen storage keys.
    */
   readonly storage: {

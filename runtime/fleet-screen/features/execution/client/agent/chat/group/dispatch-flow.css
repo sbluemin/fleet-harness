@@ -2,7 +2,7 @@
    지휘관 Inner Loop Flow(commander-flow.css)와 같은 토큰·표면 문법을 공유한다:
    - 색·활자·굵기·반경은 theme.css 토큰만 소비한다.
    - 왼쪽 띠(border-left)는 쓰지 않고 균일한 1px 전체 둘레와 정숙한 면 틴트로 상태를 구분한다.
-   - 실행 알림과 전달 오류 문구는 모바일을 포함해 절대 잘리지 않도록 줄바꿈을 허용한다. */
+   - 실행 알림과 전달 오류 문구는 좁은 폭에서도 절대 잘리지 않도록 줄바꿈을 허용한다. */
 
 @keyframes dispatch-flow-enter {
   from {
@@ -64,10 +64,6 @@
   --flow-accent-glow: color-mix(in oklab, var(--flow-accent) 22%, transparent);
   --flow-accent-rim: color-mix(in oklab, var(--flow-accent) 38%, var(--hairline-column));
   --flow-accent-wire: color-mix(in oklab, var(--flow-accent) 52%, var(--hairline-strong));
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow {
-  max-width: 100%;
 }
 
 .dispatch-flow.is-revealed .dispatch-flow-ribbon,
@@ -804,10 +800,6 @@ button.dispatch-flow-step:focus-visible {
   font-size: var(--t-xs);
 }
 
-:root[data-view-mode="mobile"] .dispatch-alert {
-  max-width: 100%;
-}
-
 .dispatch-alert.is-warn {
   border-color: color-mix(in oklab, var(--warn) 40%, var(--hairline));
   background: color-mix(in oklab, var(--warn-glow) 65%, var(--surface-capsule));
@@ -858,10 +850,6 @@ button.dispatch-flow-step:focus-visible {
   background: var(--surface-panel);
   font-size: var(--t-xs);
   animation: dispatch-flow-enter var(--duration-fast) var(--ease-glide) both;
-}
-
-:root[data-view-mode="mobile"] .dispatch-exchange {
-  max-width: 100%;
 }
 
 .dispatch-exchange.is-live {
@@ -960,7 +948,7 @@ button.dispatch-flow-step:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* ── 좁은 폭 / 모바일 수직 스택 적응 ───────────────────────────────────── */
+/* ── 좁은 폭 수직 스택 적응 ───────────────────────────────────── */
 
 @container dispatch-flow (max-width: 520px) {
   .dispatch-flow-ribbon {
@@ -1035,92 +1023,6 @@ button.dispatch-flow-step:focus-visible {
   .dispatch-flow-wires {
     display: none;
   }
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-graph {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-2);
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-hub {
-  flex-direction: row;
-  justify-content: flex-start;
-  width: 100%;
-  padding: var(--space-1) var(--space-2);
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-wires {
-  display: none;
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-2);
-  border-radius: var(--radius-lg);
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-chain {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-  overflow: visible;
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-single {
-  flex-wrap: wrap;
-  overflow: visible;
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-trail {
-  white-space: normal;
-  flex-wrap: wrap;
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-nodes {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-1);
-  overflow: visible;
-  width: 100%;
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-nodes > .dispatch-flow-ribbon-arrow {
-  display: none;
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-node {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  max-width: 100%;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-md);
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-title {
-  flex: 1 1 auto;
-  white-space: normal;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-  line-height: 1.35;
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-state {
-  white-space: nowrap;
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-meta {
-  width: 100%;
-  justify-content: flex-start;
-}
-
-:root[data-view-mode="mobile"] .dispatch-flow-ribbon-chev {
-  margin-left: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {

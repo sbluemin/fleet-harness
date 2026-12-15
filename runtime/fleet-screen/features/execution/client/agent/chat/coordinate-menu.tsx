@@ -17,9 +17,7 @@ import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromMod
 import { EffortTrack, resolveRowEffort } from "../../composer-primitives/effort-track.js";
 import { cancelAgentChatCoordinates, changeAgentChatCoordinates } from "../api.js";
 import { getT } from "../i18n/index.js";
-import { useMobileSurface } from "../mobile-surface.js";
 import type { AgentChatCoordinatePair } from "./chat-events.js";
-import { MobileCoordinateSheet } from "./mobile-coordinate-sheet.js";
 import { readAgentChatSessionCoordinates, type AgentChatSessionCoordinates } from "./session-coordinates.js";
 
 /** `/model`은 모델 목록부터, `/effort`와 좌표 클릭은 지금 모델의 강도 트랙부터 연다. */
@@ -88,8 +86,6 @@ export function SessionCoordinateMenu({
   const activeServerRef = React.useRef(activeServer);
   activeServerRef.current = activeServer;
   const t = getT(language);
-  // 모바일 표면에서는 같은 좌표·같은 적용 경로를 S-11b 모델 시트로 연다(데스크톱 포털 메뉴 대신).
-  const mobile = useMobileSurface();
   const [open, setOpen] = React.useState(false);
   const [stage, setStage] = React.useState<CoordinateMenuStage>("effort");
   const [groups, setGroups] = React.useState<readonly LaunchGroup[] | null>(null);
@@ -178,7 +174,7 @@ export function SessionCoordinateMenu({
   // 메뉴는 body 포털의 고정 위치다 — 패널은 확대 표면의 transform 조상 안에 있어 그 안의 fixed는 갇히고 잘린다.
   // 좌표는 패널 바닥에 앉으므로 아래 자리가 모자라면 위로 연다.
   React.useLayoutEffect(() => {
-    if (!open || mobile || !triggerRef.current || !menuRef.current) return;
+    if (!open || !triggerRef.current || !menuRef.current) return;
     const area = getConsoleAreaRect();
     const origin = getFixedOrigin(menuRef.current);
     const rect = triggerRef.current.getBoundingClientRect();
@@ -188,18 +184,18 @@ export function SessionCoordinateMenu({
     const height = menuRef.current?.offsetHeight ?? 320;
     const top = (below + height > area.bottom - MENU_MARGIN ? Math.max(area.top + MENU_MARGIN, rect.top - height - 6) : below) - origin.y;
     setPos({ left, top });
-  }, [open, mobile, stage, groups, pending, failed, working]);
+  }, [open, stage, groups, pending, failed, working]);
 
   React.useLayoutEffect(() => {
-    if (!open || mobile || !focusOnOpen.current || !menuRef.current) return;
+    if (!open || !focusOnOpen.current || !menuRef.current) return;
     focusOnOpen.current = false;
     menuItems(menuRef.current)[0]?.focus();
-  }, [open, mobile, stage, groups]);
+  }, [open, stage, groups]);
 
   const layerId = usePopupLayerId();
   const triggerAnchorRefs = React.useMemo(() => [triggerRef] as const, []);
   usePopupDismiss({
-    open: open && !mobile,
+    open,
     layerId,
     surfaceRef: menuRef,
     anchorRefs: triggerAnchorRefs,
@@ -213,7 +209,7 @@ export function SessionCoordinateMenu({
   });
 
   React.useEffect(() => {
-    if (!open || mobile) return;
+    if (!open) return;
     const ownerDoc = getOwnerDocument(menuRef.current) ?? document;
     const onKeyDown = (event: KeyboardEvent) => {
       const menu = menuRef.current;
@@ -239,7 +235,7 @@ export function SessionCoordinateMenu({
     return () => {
       ownerDoc.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, mobile]);
+  }, [open]);
 
   const apply = React.useCallback(async (next: AgentChatCoordinatePair) => {
     if (busy) return;
@@ -278,7 +274,7 @@ export function SessionCoordinateMenu({
         ref={triggerRef}
         type="button"
         className="agent-chat-coord is-control"
-        aria-haspopup={mobile ? "dialog" : "menu"}
+        aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("terminal.chat.coordMenuAria", { model, effort })}
         {...(coordinates.title ? { title: coordinates.title } : {})}
@@ -311,22 +307,7 @@ export function SessionCoordinateMenu({
           </button>
         </span>
       ) : null}
-      {open && mobile ? (
-        <MobileCoordinateSheet
-          groups={groups}
-          target={target}
-          current={current}
-          occupied={occupied}
-          working={working}
-          failed={failed}
-          language={language}
-          formatTokens={formatTokens}
-          onApply={(next) => { void apply(next); }}
-          onCompact={onCompact}
-          onClose={() => setOpen(false)}
-        />
-      ) : null}
-      <PopupPortal open={open && !mobile} layerId={layerId} mode="modal">
+      <PopupPortal open={open} layerId={layerId} mode="modal">
         <div
           ref={menuRef}
           className={`agent-chat-coord-pop${showEffort ? " is-focused" : ""}`}

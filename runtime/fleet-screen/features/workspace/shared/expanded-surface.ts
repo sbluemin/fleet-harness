@@ -27,7 +27,7 @@ import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/sha
  * 폭은 `paneWidth`로 통보만 받는다(컨테이너 쿼리로 스스로 열화하라는 뜻이다).
  *
  * 어디에 서는지는 호스트가 정한다. 데스크톱 대화 화면은 표면 하나를 지금 대화의 도구 칸(대화 옆 분할 영역 또는 대화
- * 아래 줄)으로 세우고, 그 대화의 배치로 기억한다. 폰 배치는 도구 시트·목적지 화면으로 세운다. 어느 자리든 이 계약의
+ * 아래 줄)으로 세우고, 그 대화의 배치로 기억한다. 어느 자리든 이 계약의
  * 필드(render·title·tools·aside·onClose·minPaneWidth)와 컨텍스트는 같다.
  */
 export interface ExpandedSurfaceDescriptor {
@@ -126,7 +126,7 @@ export interface ExpandedSurfaceContext {
    */
   readonly openLink?: OpenLinkHandler;
   /**
-   * 호스트 좌측 사이드바(Theater 그룹 트리)가 지금 보이는가. 접혔거나 모바일이면 false다 — 사이드바에
+   * 호스트 좌측 사이드바(Theater 그룹 트리)가 지금 보이는가. 접혔으면 false다 — 사이드바에
    * 묶음 줄(`ObjectiveCluster.row`)을 세운 플러그인은 이때 자기 화면 안에 같은 목록으로 가는 길을 둔다.
    * 모르는 호스트는 싣지 않는다(생략 = 알 수 없음).
    */

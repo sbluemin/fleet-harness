@@ -13,12 +13,11 @@ import { getRailStoreSnapshot, openRailPanel, resetRailStoreHydration } from "..
 import { FeatureRegistryProvider, useFeatureRegistry, type FeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { closeObjectiveSearch, getState, openObjectiveSearch, setState } from "../core/client/src/integration/store.js";
 import { replaceCommodoreList, setZoneCommodore } from "../features/commodore/client/commodore-list.js";
-import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
 import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { bindScreenSlotsForTest } from "../core/client/src/runtime/screen-runtime.js";
 import { bindActiveServerController, bindActiveServerForTest, createActiveServerController } from "../core/client/src/runtime/server-bucket.js";
 import { createServerStore, createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
-import { GlobalPluginsEntry, GlobalPluginsHost, MobileGlobalPluginsRow } from "../features/commodore/client/commodore-plugins.js";
+import { GlobalPluginsEntry } from "../features/commodore/client/commodore-plugins.js";
 import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
 import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
 import { installGlobalPlugins } from "../features/commodore/client/global-plugins.js";
@@ -67,7 +66,6 @@ afterEach(() => {
   __resetCommandBoardStoreForTests();
   resetWorkbenchForTest();
   resetRailStoreHydration();
-  bindViewModeLayoutPolicy("auto");
   vi.restoreAllMocks();
 });
 
@@ -169,7 +167,7 @@ function setupShellHarness() {
       return Response.json({});
     },
   });
-  const fake = createFakeScreenSlots({ connections: [conn], layout: "wide" });
+  const fake = createFakeScreenSlots({ connections: [conn] });
   cleanups.push(bindScreenSlotsForTest(fake.slots));
 
   const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
@@ -238,8 +236,6 @@ function setupShellHarness() {
           <div className="side-bar-nav-wrap">
             <GlobalPluginsEntry />
           </div>
-          <MobileGlobalPluginsRow />
-          <GlobalPluginsHost />
           <ConversationStage
             state={getState()}
             insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
@@ -430,7 +426,7 @@ describe("plugin stage shell integration", () => {
     expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
   });
 
-  it("closes Plugins stage on server switch and desktop-to-mobile switch while preserving MobileGlobalPluginsRow palette", async () => {
+  it("closes Plugins stage on server switch", () => {
     const testStorage = bindTestStorage();
     cleanups.push(() => testStorage.unbind());
 
@@ -446,7 +442,7 @@ describe("plugin stage shell integration", () => {
       status: "open",
       onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [] }),
     });
-    const fake = createFakeScreenSlots({ connections: [connA, connB], layout: "wide" });
+    const fake = createFakeScreenSlots({ connections: [connA, connB] });
     cleanups.push(bindScreenSlotsForTest(fake.slots));
 
     const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
@@ -478,8 +474,6 @@ describe("plugin stage shell integration", () => {
       root!.render(
         <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
           <GlobalPluginsEntry />
-          <MobileGlobalPluginsRow />
-          <GlobalPluginsHost />
         </PopupLayerProvider>,
       );
     });
@@ -493,22 +487,6 @@ describe("plugin stage shell integration", () => {
       controller.commitSwitch(storeB);
     });
     expect(isStageViewOpen("global-plugins")).toBe(false);
-
-    // Desktop -> mobile switch closes the stage and refuses desktop stage open, while mobile settings row still opens PluginPalette.
-    act(() => { expect(openStageView("global-plugins")).toBe(true); });
-    expect(isStageViewOpen("global-plugins")).toBe(true);
-
-    act(() => { cleanups.push(bindViewModeLayoutPolicy("compact")); });
-    expect(isStageViewOpen("global-plugins")).toBe(false);
-    expect(openStageView("global-plugins")).toBe(false);
-
-    const mobileRow = mountNode!.querySelector<HTMLButtonElement>(".mobile-group-row")!;
-    await act(async () => {
-      mobileRow.click();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(popupHost!.querySelector(".commodore-palette")).not.toBeNull();
   });
 
   it("dispatches sidebar commodore/objective/taskforce actions strictly by foreground context across world -> suspend -> console -> world re-entry", () => {
@@ -583,7 +561,7 @@ describe("plugin stage shell integration", () => {
       status: "open",
       onRequest: () => Response.json({}),
     });
-    const fake = createFakeScreenSlots({ connections: [conn], layout: "wide" });
+    const fake = createFakeScreenSlots({ connections: [conn] });
     cleanups.push(bindScreenSlotsForTest(fake.slots));
 
     const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });

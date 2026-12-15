@@ -8,7 +8,7 @@ const ANGLE_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)?$
 
 /**
  * 표준 CSS Color 4 이름 색(148개) + `transparent`.
- * 브라우저 DOM에 기대지 않고 Node/jsdom/WebView 어디서나 동일하게 sRGB 16진수로 바꾼다.
+ * 브라우저 DOM에 기대지 않고 Node/jsdom 어디서나 동일하게 sRGB 16진수로 바꾼다.
  */
 const CSS_NAMED_COLORS: Readonly<Record<string, string>> = {
   transparent: "#00000000",
@@ -628,7 +628,7 @@ function resolveColorViaDocumentProbe(raw: string, root: HTMLElement): string | 
 }
 
 /**
- * 문서 루트(`<html>`)의 CSS 토큰(`--m-bg`, `--dialog-scrim` 등)을 읽어
+ * 문서 루트(`<html>`)의 CSS 토큰(`--canvas-abyss`, `--dialog-scrim` 등)을 읽어
  * 계약 6.2의 sRGB 16진수(`#rrggbb` 또는 `#rrggbbaa`)로 돌려준다.
  * 토큰이 없거나 빈 문자열이거나 유효한 색이 아니면 `null`.
  */

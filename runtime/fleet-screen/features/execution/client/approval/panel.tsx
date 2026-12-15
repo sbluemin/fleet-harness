@@ -176,7 +176,7 @@ export function ApprovalHost({ suppressPassivePopups = false }: { readonly suppr
 
 /**
  * 데스크톱에서 새 긴급(컴퓨터 사용) 요청이 도착했을 때 시선 사각지대를 메우는 비침습 피크 칩.
- * 초점을 빼앗지 않고 5.5초 뒤 자동으로 물러나며, 사이드바 진입점이 없는 모바일에서는 뜨지 않는다.
+ * 초점을 빼앗지 않고 5.5초 뒤 자동으로 물러나며, 420px 이하 좁은 폭에서는 뜨지 않는다.
  */
 function ApprovalPeekChip() {
   const t = useT();
@@ -203,8 +203,8 @@ function ApprovalPeekChip() {
       const screenDoc = popupLayer?.screenDocument ?? (typeof document !== "undefined" ? document : null);
       const screenWin = screenDoc?.defaultView ?? null;
       const areaWidth = getConsoleAreaWidth(screenWin);
-      const isMobile = areaWidth > 0 && areaWidth <= MOBILE_LAYOUT_MAX_WIDTH_PX;
-      if (freshUrgent && !open && !isMobile && visibleApprovalEntry(screenDoc) !== null) {
+      const isNarrow = areaWidth > 0 && areaWidth <= NARROW_LAYOUT_MAX_WIDTH_PX;
+      if (freshUrgent && !open && !isNarrow && visibleApprovalEntry(screenDoc) !== null) {
         setPeekId(freshUrgent.id);
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setPeekId(null), PEEK_DURATION_MS);
@@ -396,7 +396,7 @@ const ANCHOR_EDGE = 8;
 const SIDE_ANCHOR_GAP = 10;
 const NIB = 10;
 const NIB_MIN_INSET = 14;
-const MOBILE_LAYOUT_MAX_WIDTH_PX = 420;
+const NARROW_LAYOUT_MAX_WIDTH_PX = 420;
 
 /**
  * 보이는 `.approval-entry` 중 Console 영역과 가장 많이 겹치는 버튼.
@@ -434,7 +434,7 @@ function clearAnchor(panel: HTMLElement, nib: HTMLElement): void {
  * 좌측 사이드바의 승인 진입점 오른쪽 바깥에 팝오버를 붙인다.
  * Console 영역이 좁아 오른쪽이 모자라면 영역 안쪽으로 밀고, 겹칠 때는 꼬리를 숨긴다.
  * 사이드바 폭 전환과 Console 영역 크기 변화는 열린 동안 매 프레임 다시 읽는다.
- * 420px 이하(모바일 레이아웃)는 손대지 않는다.
+ * 420px 이하 좁은 폭에서는 손대지 않는다.
  */
 function useAnchoredApprovalSurface(panelRef: RefObject<HTMLDivElement | null>, nibRef: RefObject<HTMLSpanElement | null>): void {
   const popupLayer = usePopupLayer();
@@ -449,8 +449,8 @@ function useAnchoredApprovalSurface(panelRef: RefObject<HTMLDivElement | null>, 
     const place = (): void => {
       frame = win.requestAnimationFrame(place);
       const area = getConsoleAreaRect(win);
-      const isMobile = area.width > 0 && area.width <= MOBILE_LAYOUT_MAX_WIDTH_PX;
-      const anchor = isMobile ? null : visibleApprovalEntry(screenDoc);
+      const isNarrow = area.width > 0 && area.width <= NARROW_LAYOUT_MAX_WIDTH_PX;
+      const anchor = isNarrow ? null : visibleApprovalEntry(screenDoc);
       if (!anchor) {
         if (panel.classList.contains("is-anchored") || panel.style.top !== "" || panel.style.left !== "") clearAnchor(panel, nib);
         return;

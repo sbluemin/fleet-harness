@@ -233,7 +233,7 @@ export function followupGate(objective: Objective): "steer" | "criteria" | null 
 
 /**
  * 사령관이 넘긴 후속 후보를 지금 고를 수 없을 때의 안내 — 완료 뒤면 남은 후보, 그 밖에는 무엇이 고르기를 막는지.
- * 데스크톱 대화의 넘김 카드와 폰의 넘김 카드가 같은 판정을 쓴다. 고를 수 있을 때의 문구는 각 화면이 정한다.
+ * 대화의 넘김 카드들이 같은 판정을 쓴다. 고를 수 있을 때의 문구는 각 화면이 정한다.
  */
 export function followupHoldRoute(objective: Objective): ObjectiveMessageKey {
   if (objective.done) return "objectives.hold.route.followupDone";

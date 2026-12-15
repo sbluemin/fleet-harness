@@ -16,18 +16,17 @@ import { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
 import { applyObjectiveResponse, findAnyObjective, objectivesApi, post, returnPersonHold, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
-export function HandedInboxDetail({ objectiveId, kind, language, phone }: {
+export function HandedInboxDetail({ objectiveId, kind, language }: {
   readonly objectiveId: string;
   readonly kind: Exclude<PersonHoldTarget, "followup">;
   readonly language: ConsoleLocale;
-  readonly phone: boolean;
 }) {
   const read = () => findAnyObjective(objectiveId);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
   if (!objective || objective.removed || !livePersonHold(objective, kind)) return null;
   return kind === "criteria"
-    ? <CriteriaDetail objective={objective} language={language} phone={phone} />
-    : <ReviewDetail objective={objective} language={language} phone={phone} />;
+    ? <CriteriaDetail objective={objective} language={language} />
+    : <ReviewDetail objective={objective} language={language} />;
 }
 
 async function holdPost(objectiveId: string, language: ConsoleLocale, path: string, body: Record<string, unknown>): Promise<void> {
@@ -42,16 +41,15 @@ async function holdPost(objectiveId: string, language: ConsoleLocale, path: stri
  * 막힘이 없을 때의 완료다. 개별 승인·거절·메모·돌려주기와 후속 고르기는 펼친 카드(`HandedInboxDetail`)가 맡는다.
  * 좁은 폭에서는 제목이 읽히도록 체크 아이콘만 남는다(이름은 `aria-label`·`title`).
  */
-export function HandedInboxQuick({ objectiveId, kind, language, phone, onFailed }: {
+export function HandedInboxQuick({ objectiveId, kind, language, onFailed }: {
   readonly objectiveId: string;
   readonly kind: Exclude<PersonHoldTarget, "followup">;
   readonly language: ConsoleLocale;
-  readonly phone: boolean;
   readonly onFailed: (error: unknown) => void;
 }) {
   const read = () => findAnyObjective(objectiveId);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
-  const t = getT(language, phone);
+  const t = getT(language);
   const [busy, setBusy] = useState(false);
   if (!objective || objective.removed || !livePersonHold(objective, kind)) return null;
   let label: string;
@@ -81,8 +79,8 @@ export function HandedInboxQuick({ objectiveId, kind, language, phone, onFailed 
   );
 }
 
-function useHoldActions(objectiveId: string, language: ConsoleLocale, phone: boolean, target: Exclude<PersonHoldTarget, "followup">) {
-  const t = getT(language, phone);
+function useHoldActions(objectiveId: string, language: ConsoleLocale, target: Exclude<PersonHoldTarget, "followup">) {
+  const t = getT(language);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { setError(null); }, [objectiveId, target]);
@@ -110,8 +108,8 @@ function GiveBack({ objectiveId, target, busy, label, onRun }: {
   return <button type="button" className="group-card-send is-quiet" disabled={busy} onClick={() => onRun(() => returnPersonHold(objectiveId, target))}>{label}</button>;
 }
 
-function CriteriaDetail({ objective, language, phone }: { readonly objective: Objective; readonly language: ConsoleLocale; readonly phone: boolean }) {
-  const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, phone, "criteria");
+function CriteriaDetail({ objective, language }: { readonly objective: Objective; readonly language: ConsoleLocale }) {
+  const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, "criteria");
   const [noteId, setNoteId] = useState<string | null>(null);
   const proposals = objective.criteriaProposals;
   const touchable = !objective.done;
@@ -162,8 +160,8 @@ function CriteriaDetail({ objective, language, phone }: { readonly objective: Ob
   );
 }
 
-function ReviewDetail({ objective, language, phone }: { readonly objective: Objective; readonly language: ConsoleLocale; readonly phone: boolean }) {
-  const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, phone, "review");
+function ReviewDetail({ objective, language }: { readonly objective: Objective; readonly language: ConsoleLocale }) {
+  const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, "review");
   const candidates = openFollowups(objective);
   const selectable = isFollowupSelectable(objective);
   const [picks, setPicks] = useState<ReadonlyMap<string, number>>(new Map());

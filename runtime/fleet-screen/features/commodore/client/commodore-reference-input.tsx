@@ -55,7 +55,6 @@ import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjec
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { useCommodoreList, commodoreSectionLabel } from "./commodore-list.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
-import { openCommodoreMobile } from "./commodore-state.js";
 
 type T = Translate<CommodoreMessageKey>;
 
@@ -88,7 +87,7 @@ export const EMPTY_REFERENCE_VALUE: CommodoreReferenceValue = { text: "", refere
 
 export interface CommodoreReferenceInputHandle {
   focus: (options?: FocusOptions) => void;
-  /** + 메뉴 「지휘관 참조」·모바일 @ 원 — 커서 자리에 '@' 를 넣어 목록을 연다. */
+  /** + 메뉴 「지휘관 참조」 — 커서 자리에 '@' 를 넣어 목록을 연다. */
   openReferences: () => void;
 }
 
@@ -102,8 +101,6 @@ export interface CommodoreReferenceInputProps {
   readonly placeholder: string;
   readonly ariaLabel: string;
   readonly ariaDescribedBy?: string;
-  /** 폰 화면 — 목록 행이 엄지 높이(44px)가 된다. */
-  readonly phone?: boolean;
   /** 표면 구분 — 태스크포스는 인용·사령관 /clear·모델·패널 제어를 제외한다. */
   readonly surface?: "commodore" | "taskforce";
   /** 목록이 열려 있지 않을 때의 키 — 보내기·/clear 확인. 처리했으면 preventDefault 한다. */
@@ -270,7 +267,6 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     placeholder,
     ariaLabel,
     ariaDescribedBy,
-    phone = false,
     surface,
     allowedCommodoreIds,
     onAttachImage,
@@ -410,7 +406,6 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
           value={value}
           deckId={deckId}
           trigger={trigger}
-          phone={phone}
           isTaskforce={isTaskforce}
           allowedCommodoreIds={allowedCommodoreIds}
           onAttachImage={onAttachImage}
@@ -437,7 +432,6 @@ function CommodoreReferenceDeck({
   value,
   deckId,
   trigger,
-  phone,
   isTaskforce,
   allowedCommodoreIds,
   onAttachImage,
@@ -457,7 +451,6 @@ function CommodoreReferenceDeck({
   readonly value: CommodoreReferenceValue;
   readonly deckId: string;
   readonly trigger: ComposerDeckTrigger;
-  readonly phone: boolean;
   readonly isTaskforce: boolean;
   readonly allowedCommodoreIds?: readonly string[] | undefined;
   readonly onAttachImage?: (() => void) | undefined;
@@ -718,8 +711,8 @@ function CommodoreReferenceDeck({
     if (!slashOpen) return [];
     const sections: UnifiedDeckSection[] = [];
 
-    // 1. 명령 — 데스크톱 사령관만 `/clear` (태스크포스에는 절대 노출하지 않음!)
-    if (!isTaskforce && !phone) {
+    // 1. 명령 — 사령관만 `/clear` (태스크포스에는 절대 노출하지 않음!)
+    if (!isTaskforce) {
       sections.push({
         id: "commands",
         title: ct("composer.deck.section.commands"),
@@ -811,42 +804,40 @@ function CommodoreReferenceDeck({
       }
     }
 
-    if (!phone) {
-      settingItems.push({
-        id: "set:width",
-        label: "/width",
-        searchText: "width wide narrow",
-        desc: ct("composer.deck.setting.width"),
-        value: chatWidth === "narrow" ? ct("composer.deck.setting.widthNarrow") : ct("composer.deck.setting.widthWide"),
-        icon: <ComposerRefIcon name="sliders" />,
-        children: [
-          {
-            id: "width:full",
-            label: ct("composer.deck.setting.widthWide"),
-            desc: ct("composer.deck.setting.widthWideDesc"),
-            icon: <ComposerRefIcon name="desktop" />,
-            checked: chatWidth === "full",
-            onSelect: () => {
-              clearTriggerRange();
-              void setGlobalSettingsField("commodoreChatWidth", "full");
-            },
+    settingItems.push({
+      id: "set:width",
+      label: "/width",
+      searchText: "width wide narrow",
+      desc: ct("composer.deck.setting.width"),
+      value: chatWidth === "narrow" ? ct("composer.deck.setting.widthNarrow") : ct("composer.deck.setting.widthWide"),
+      icon: <ComposerRefIcon name="sliders" />,
+      children: [
+        {
+          id: "width:full",
+          label: ct("composer.deck.setting.widthWide"),
+          desc: ct("composer.deck.setting.widthWideDesc"),
+          icon: <ComposerRefIcon name="desktop" />,
+          checked: chatWidth === "full",
+          onSelect: () => {
+            clearTriggerRange();
+            void setGlobalSettingsField("commodoreChatWidth", "full");
           },
-          {
-            id: "width:narrow",
-            label: ct("composer.deck.setting.widthNarrow"),
-            desc: ct("composer.deck.setting.widthNarrowDesc"),
-            icon: <ComposerRefIcon name="desktop" />,
-            checked: chatWidth === "narrow",
-            onSelect: () => {
-              clearTriggerRange();
-              void setGlobalSettingsField("commodoreChatWidth", "narrow");
-            },
+        },
+        {
+          id: "width:narrow",
+          label: ct("composer.deck.setting.widthNarrow"),
+          desc: ct("composer.deck.setting.widthNarrowDesc"),
+          icon: <ComposerRefIcon name="desktop" />,
+          checked: chatWidth === "narrow",
+          onSelect: () => {
+            clearTriggerRange();
+            void setGlobalSettingsField("commodoreChatWidth", "narrow");
           },
-        ],
-      });
-    }
+        },
+      ],
+    });
 
-    if (!isTaskforce && !phone) {
+    if (!isTaskforce) {
       const hasActive = hasActiveCommanderSession(objectives);
       const panelOpen = isObjectivePanelVisible(theaterId, hasActive, panelIsDrawer);
       settingItems.push({
@@ -923,7 +914,6 @@ function CommodoreReferenceDeck({
   }, [
     slashOpen,
     isTaskforce,
-    phone,
     commodoreView,
     rawRoster,
     theaterId,
@@ -979,7 +969,6 @@ function CommodoreReferenceDeck({
       query={query}
       controller={deckController}
       note={limitNote}
-      phone={phone}
       className="objectives-commodore-ref-list"
     />
   );
@@ -1014,19 +1003,18 @@ export function openReferencedObjective(commodoreId: string, objectiveId: string
 /**
  * 기록 말풍선의 참조 토큰 — 표식은 지휘관 얼굴·플러그인 아이콘·파일 아이콘이고, 목표·사령관 토큰은 누르면 연다.
  */
-export function useCommodoreReferenceHost(t: T, theaterId: string, openOnPhone?: (objectiveId: string) => void): AgentChatReferenceHost {
+export function useCommodoreReferenceHost(t: T, theaterId: string): AgentChatReferenceHost {
   useEffect(() => { if (!finishedObjectivesLoaded(theaterId)) loadFinishedObjectives(theaterId); }, [theaterId]);
   return useMemo(() => ({
     open: (id: string) => {
       if (id.startsWith("plugin:") || id.startsWith("file:")) return;
       if (id.startsWith("commodore:")) {
-        const peerId = id.slice("commodore:".length);
-        if (openOnPhone) openCommodoreMobile("log", peerId); else openCommodoreConversation(peerId);
+        openCommodoreConversation(id.slice("commodore:".length));
         return;
       }
-      if (openOnPhone) openOnPhone(id); else openReferencedObjective(theaterId, id);
+      openReferencedObjective(theaterId, id);
     },
     mark: (id: string) => <ReferenceMark theaterId={theaterId} objectiveId={id} size={16} />,
     describe: (reference: { readonly label: string }) => t("commodore.reference.open", { title: reference.label }),
-  }), [t, theaterId, openOnPhone]);
+  }), [t, theaterId]);
 }

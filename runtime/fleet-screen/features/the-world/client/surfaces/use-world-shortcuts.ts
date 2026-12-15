@@ -205,7 +205,6 @@ const EXTERNAL_CONSOLE_SURFACE_SELECTOR = [
   ".commodore-routines-scrim:not([hidden])",
   ".commodore-create-scrim:not([hidden])",
   ".commodore-delete-scrim:not([hidden])",
-  ".commodore-palette-scrim:not([hidden])",
   ".agent-chat-coord-pop:not([hidden])",
   ".directory-browser-overlay:not([hidden])",
   ".fc-confirm-scrim:not([hidden])",

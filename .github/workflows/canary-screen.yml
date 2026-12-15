@@ -14,7 +14,6 @@ on:
       - 'runtime/fleet-core/**'
       - 'runtime/fleet-desktop/screen/**'
       - 'runtime/fleet-desktop/vite.screen.config.ts'
-      - 'runtime/fleet-mobile/web/**'
       - 'runtime/fleet-screen/**'
       - 'runtime/fleet-web/**'
       - 'runtime/fleet-protocol/**'
@@ -46,10 +45,8 @@ jobs:
           cache: pnpm
       # postinstall builds the workspace: the check serves the built Console (dist/cli.mjs and dist/client).
       - run: pnpm install --frozen-lockfile
-      - name: Build and boot-check Desktop screen and Mobile web bundles
-        run: |
-          pnpm --filter @dotobokuri/fleet-desktop build:screen
-          pnpm --filter @dotobokuri/fleet-mobile web:build
+      - name: Build and boot-check Desktop screen bundle
+        run: pnpm --filter @dotobokuri/fleet-desktop build:screen
       # ubuntu-latest ships google-chrome; CHROME_BIN pins it so the check never downloads a browser.
       - name: Default screen of the built Console
         env:

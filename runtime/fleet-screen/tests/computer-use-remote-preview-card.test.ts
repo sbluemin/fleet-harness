@@ -898,7 +898,7 @@ it("sidebar stops only the clicked operator without focusing the row", async () 
   }
 });
 
-it("renders multiple distinct cards per commodore with safe per-card stop controls, surviving video nodes, and mobile actor chips without local operators", async () => {
+it("renders multiple distinct cards per commodore with safe per-card stop controls, surviving video nodes, and narrow-width actor chips without local operators", async () => {
   HTMLMediaElement.prototype.play = () => Promise.resolve();
   fetchMock.mockImplementation(async (input: string) => {
     const path = String(input);
@@ -1045,12 +1045,12 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   expect(capCommander.stream.getVideoTracks()[0]!.stop).not.toHaveBeenCalled();
   expect(captureWindow).toHaveBeenCalledTimes(available.length);
 
-  // 4. Narrow mobile container with remote streams and empty computerOperators: stacked vertically with distinct actor chips.
-  const mobileHost = document.createElement("div");
-  Object.defineProperties(mobileHost, { clientWidth: { value: 390, configurable: true }, clientHeight: { value: 844, configurable: true } });
-  document.body.append(mobileHost);
-  const mobileRoot = createRoot(mobileHost);
-  mounted.push(() => { act(() => mobileRoot.unmount()); mobileHost.remove(); });
+  // 4. Narrow container with remote streams and empty computerOperators: stacked vertically with distinct actor chips.
+  const narrowHost = document.createElement("div");
+  Object.defineProperties(narrowHost, { clientWidth: { value: 390, configurable: true }, clientHeight: { value: 844, configurable: true } });
+  document.body.append(narrowHost);
+  const narrowRoot = createRoot(narrowHost);
+  mounted.push(() => { act(() => narrowRoot.unmount()); narrowHost.remove(); });
   const sessSelf = createRemoteStreamTargetSession({ capabilities: { codecs: [], jpeg: true } });
   const sessMember = createRemoteStreamTargetSession({ capabilities: { codecs: [], jpeg: true } });
   mounted.push(() => { sessSelf.dispose(); sessMember.dispose(); });
@@ -1067,7 +1067,7 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
     remote: { session: sessMember, hasFrame: true, lastFrameAt: Date.now(), waitingSince: Date.now(), off: false },
   };
   await act(async () => {
-    mobileRoot.render(createElement(
+    narrowRoot.render(createElement(
       ComputerScreenShareProvider,
       {
         children: createElement(ComputerScreenShareCards, {
@@ -1080,15 +1080,15 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
     ));
   });
   await flush(0);
-  const mobileCards = [...mobileHost.querySelectorAll<HTMLElement>(".computer-screen-share.is-remote")];
-  expect(mobileCards).toHaveLength(2);
-  expect(mobileCards[0]!.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
-  expect(mobileCards[1]!.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
-  expect(mobileHost.querySelector(".fc-share-stack-caption .group-share-actor")?.textContent).toBe("Bori operating");
-  expect(mobileHost.querySelector(".fc-share-stack-caption .computer-use-stop-button")).toBeNull();
-  await act(async () => { mobileCards[1]!.click(); });
-  expect(mobileHost.querySelector(".fc-share-stack-caption .group-share-actor")?.textContent).toBe("Member · mem-un operating");
-  expect(mobileHost.querySelector(".fc-share-stack-caption .computer-use-stop-button")).toBeNull();
+  const narrowCards = [...narrowHost.querySelectorAll<HTMLElement>(".computer-screen-share.is-remote")];
+  expect(narrowCards).toHaveLength(2);
+  expect(narrowCards[0]!.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
+  expect(narrowCards[1]!.querySelector("canvas.computer-screen-share-still:not(.is-empty)")).not.toBeNull();
+  expect(narrowHost.querySelector(".fc-share-stack-caption .group-share-actor")?.textContent).toBe("Bori operating");
+  expect(narrowHost.querySelector(".fc-share-stack-caption .computer-use-stop-button")).toBeNull();
+  await act(async () => { narrowCards[1]!.click(); });
+  expect(narrowHost.querySelector(".fc-share-stack-caption .group-share-actor")?.textContent).toBe("Member · mem-un operating");
+  expect(narrowHost.querySelector(".fc-share-stack-caption .computer-use-stop-button")).toBeNull();
 });
 
 it("useRemoteCaptures isolates per-target WS sessions, minimized/revocation/end cleanup, and SSE-over-GET precedence", async () => {

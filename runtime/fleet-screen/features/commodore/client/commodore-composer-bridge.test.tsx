@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerComposerDraft, sendComposerText, type ComposerDraftHandle } from "./commodore-composer-bridge.js";
 import { bindScreenStorageForTest, createFakeScreenSlots } from "../../../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
-import { bindViewModeLayoutPolicy } from "../../../core/client/src/integration/view-mode-store.js";
 
 const extendObjective = vi.hoisted(() => vi.fn<(objectiveId: string, language: "en" | "ko", context: string) => Promise<void>>());
 const clearCommodore = vi.hoisted(() => vi.fn<(theaterId: string) => Promise<void>>());
@@ -191,7 +190,7 @@ describe("CommodoreComposer draftKey isolation", () => {
     expect(menus).toHaveLength(2);
     expect(menus[0]?.id).toBe("commodore-composer-menu-comm-dk-1");
     expect(menus[1]?.id).toBe("commodore-composer-menu-card:obj-1");
-    // trailingActions를 넘기지 않은 컴포저(컴패니언·모바일·인박스·카드 모달)에는 비우기/폭 단추가 붙지 않는다.
+    // trailingActions를 넘기지 않은 컴포저(컴패니언·인박스·카드 모달)에는 비우기/폭 단추가 붙지 않는다.
     expect(host.querySelector(".objectives-commodore-composer-actions")).toBeNull();
   });
 
@@ -240,11 +239,9 @@ describe("CommodoreComposer draftKey isolation", () => {
     expect(clearBtn.classList.contains("is-armed")).toBe(false);
   });
 
-  it("locks editing during delayed desktop send while keeping mobile Taskforce editable for consecutive sends", async () => {
+  it("locks editing during delayed send and recovers after completion", async () => {
     const t = getCommodoreT("ko");
 
-    // 1) 데스크톱(wide): 지연 응답 중 contentEditable 잠금 + 중복 전송 차단 + 응답 후 복구
-    const releaseWide = bindViewModeLayoutPolicy("wide");
     try {
       let resolveFirst: (() => void) | null = null;
       const desktopSender = vi.fn(() => new Promise<{ entryId: string }>((resolve) => {
@@ -263,7 +260,7 @@ describe("CommodoreComposer draftKey isolation", () => {
           }),
         );
       });
-      act(() => { fillCommodoreComposerDraft("tf-lock-desk", "데스크톱 지연 전송"); });
+      act(() => { fillCommodoreComposerDraft("tf-lock-desk", "지연 전송"); });
       const input = host.querySelector<HTMLElement>(".objectives-commodore-composer-input")!;
       const sendBtn = host.querySelector<HTMLButtonElement>(".fc-composer-send")!;
       expect(input.getAttribute("contenteditable")).toBe("true");
@@ -284,69 +281,6 @@ describe("CommodoreComposer draftKey isolation", () => {
       expect(input.textContent).toBe("");
     } finally {
       disposeCommodoreDraft("tf-lock-desk");
-      releaseWide();
-    }
-
-    // 2) 모바일 태스크포스(compact, phone prop 없음): 지연 응답 중 contentEditable 유지(IME 보존) + 중복 차단 + 편집 유지 후 연속 전송
-    const releaseCompact = bindViewModeLayoutPolicy("compact");
-    try {
-      const resolvers: Array<() => void> = [];
-      const mobileSender = vi.fn(({ text }: { readonly text: string }) => new Promise<{ entryId: string }>((resolve) => {
-        resolvers.push(() => resolve({ entryId: `entry-mob-${resolvers.length}` }));
-        void text;
-      }));
-      act(() => {
-        root.render(
-          createElement(CommodoreComposer, {
-            t,
-            theaterId: "tf-lock-mob",
-            surface: "taskforce",
-            active: true,
-            onFail: vi.fn(),
-            onClear: vi.fn(),
-            sender: mobileSender,
-          }),
-        );
-      });
-      act(() => { fillCommodoreComposerDraft("tf-lock-mob", "모바일 1차 전송"); });
-      const input = host.querySelector<HTMLElement>(".objectives-commodore-composer-input")!;
-      const sendBtn = host.querySelector<HTMLButtonElement>(".fc-composer-send")!;
-
-      act(() => { sendBtn.click(); });
-      expect(mobileSender).toHaveBeenCalledTimes(1);
-      expect(input.getAttribute("contenteditable")).toBe("true");
-      expect(sendBtn.disabled).toBe(true);
-
-      // 전송 중 한글 IME 조합으로 다음 초안을 입력해도(compositionend 전 응답 완료 포함)
-      // 첫 조합 입력에서 revision이 갱신되어 1차 응답 완료 시 새 조합 문자가 지워지지 않는다.
-      act(() => {
-        input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-        input.textContent = "모바일 2차 연";
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.textContent = "모바일 2차 연속";
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      act(() => {
-        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      });
-      expect(mobileSender).toHaveBeenCalledTimes(1);
-
-      await act(async () => { resolvers.shift()?.(); await Promise.resolve(); });
-      expect(input.textContent).toBe("모바일 2차 연속");
-      act(() => {
-        input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-      });
-      expect(input.textContent).toBe("모바일 2차 연속");
-      expect(sendBtn.disabled).toBe(false);
-
-      act(() => { sendBtn.click(); });
-      expect(mobileSender).toHaveBeenCalledTimes(2);
-      expect(mobileSender.mock.calls[1]?.[0]).toMatchObject({ text: "모바일 2차 연속" });
-      await act(async () => { resolvers.shift()?.(); await Promise.resolve(); });
-      expect(input.textContent).toBe("");
-    } finally {
-      disposeCommodoreDraft("tf-lock-mob");
-      releaseCompact();
     }
   });
 });

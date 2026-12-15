@@ -90,7 +90,7 @@ export function safeExternalUrl(value: unknown): string | null {
   }
 }
 
-/** 새 탭(브라우저) 또는 시스템 브라우저(Desktop·Mobile)로 연다. */
+/** 새 탭(브라우저) 또는 시스템 브라우저(Desktop)로 연다. */
 export function openExternal(url: string): void {
   const safe = safeExternalUrl(url);
   if (safe === null) return;

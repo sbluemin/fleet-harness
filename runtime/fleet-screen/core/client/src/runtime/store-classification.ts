@@ -52,7 +52,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/chrome/rail/rail-store.ts", category: "per-server", owner: "skeleton", retainKey: "core:rail" },
   { path: "core/client/src/chrome/pane/pane-store.ts", category: "per-server", owner: "skeleton", retainKey: "core:pane" },
   { path: "core/client/src/chrome/expanded-surface/store.ts", category: "per-server", owner: "skeleton", retainKey: "core:expanded-surface" },
-  { path: "core/client/src/chrome/mobile/mobile-store.ts", category: "per-server", owner: "skeleton", retainKey: "core:mobile-nav" },
   { path: "core/client/src/integration/palette-recent.ts", category: "per-server", owner: "skeleton", retainKey: "core:palette-recent" },
   { path: "core/client/src/runtime/scroll-memory.ts", category: "per-server", owner: "skeleton", retainKey: "core:scroll-memory" },
   { path: "core/client/src/runtime/server-attention.ts", category: "per-server", owner: "skeleton", retainKey: "core:attention" },
@@ -94,20 +93,14 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workspace/client/theater-inbox/store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:theater-inbox" },
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
-  { path: "core/client/src/runtime/layout-policy.ts", category: "device", owner: "skeleton", note: "slots.shell.layout 반응형 배치 정책" },
   { path: "core/client/src/runtime/screen-runtime.ts", category: "device", owner: "skeleton", note: "mountScreen 소유 호스트 포트(ScreenSlots·ScreenStorage) 정식 접근자" },
   { path: "core/client/src/runtime/server-navigation.ts", category: "device", owner: "skeleton", note: "다중 서버 도착 이동·서버 추가 모달 일시 UI 상태" },
   { path: "core/client/src/runtime/server-store.ts", category: "device", owner: "skeleton", note: "ServerStoreRegistry (모든 서버 인스턴스의 컨테이너)" },
-  { path: "core/client/src/integration/view-mode-store.ts", category: "device", owner: "skeleton", note: "wide/mobile 배치 모드" },
-  { path: "core/client/src/integration/mobile-appearance-store.ts", category: "device", owner: "skeleton", note: "모바일 색상·글자 배율·안전 영역" },
   { path: "core/client/src/integration/desktop-shell.ts", category: "device", owner: "skeleton", note: "slots.shell.appVersion·window 어댑터" },
   { path: "core/client/src/integration/desktop-shell-update.ts", category: "device", owner: "skeleton", note: "slots.updates 앱 업데이트 상태" },
   { path: "core/client/src/integration/shortcut-bindings.ts", category: "device", owner: "skeleton", note: "기기 단축키 등록부" },
   { path: "core/client/src/chrome/pane/pane-width-store.ts", category: "device", owner: "skeleton", note: "기기 창 기준 페인 폭(storage.device)" },
   { path: "core/client/src/chrome/rail/objective-tabs.ts", category: "device", owner: "skeleton", note: "현재 마운트된 대화 화면의 레일 탭 등록부" },
-  { path: "core/client/src/chrome/mobile/mobile-choice-store.ts", category: "device", owner: "skeleton", note: "일시적 설정 선택 팝업(전환 시 닫음)" },
-  { path: "core/client/src/chrome/mobile/mobile-motion.ts", category: "device", owner: "skeleton", note: "일시적 좌측 드로어 가장자리 드래그 추종 상태(기기 화면 제스처)" },
-  { path: "core/client/src/chrome/mobile/mobile-subscreen-store.ts", category: "device", owner: "skeleton", note: "일시적 설정 하위 화면 스택(전환 시 비움)" },
   { path: "core/client/src/chrome/media-viewer/unified-media-viewer-store.ts", category: "device", owner: "skeleton", note: "일시적 공용 전체 확대 뷰어 상태(전환 시 닫음)" },
   { path: "core/client/src/i18n/index.ts", category: "device", owner: "skeleton", note: "기기 언어(storage.device)" },
   { path: "features/objectives/client/commodore-host.ts", category: "device", owner: "feature-a", note: "화면이 설치한 사령관 호스트 어댑터와 구독" },
@@ -117,7 +110,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/settings/client/taskforce-highlight.ts", category: "device", owner: "feature-b", note: "일시적 설정 행 강조 신호" },
   { path: "features/workspace/client/conversation/arena-insets.ts", category: "device", owner: "feature-a", note: "현재 창의 레이아웃 인셋 측정치" },
   { path: "features/ai-gateway/client/models-page-nav.ts", category: "device", owner: "feature-a", note: "모델 페이지가 열 탭(라우팅 풀·공급자 연결) 요청 — 일시적 화면 이동 상태" },
-  { path: "features/workspace/client/conversation/stage-view-store.ts", category: "device", owner: "feature-a", note: "일시적 독립 본문 스테이지 전환 상태(서버·모바일·대화 전환 시 닫음)" },
+  { path: "features/workspace/client/conversation/stage-view-store.ts", category: "device", owner: "feature-a", note: "일시적 독립 본문 스테이지 전환 상태(서버·대화 전환 시 닫음)" },
   { path: "features/workspace/client/sidebar/commander-row-menu-store.ts", category: "device", owner: "feature-a", note: "일시적 사이드바 행 팝오버 메뉴(전환 시 닫음)" },
 
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 A 소유, M3·M4 이관 예정) ──
@@ -130,7 +123,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/quota/client/summary-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:summary') 등록" },
   { path: "features/quota/client/toolbar-setting.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:toolbar-setting') 등록" },
   { path: "features/workspace/client/avatar-events.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:avatar-book') 등록" },
-  { path: "features/workspace/client/conversation/context-rail/mobile.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:mobile-context-rail') 등록" },
   { path: "features/workspace/client/conversation/conversation-slots.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:conversation-slots') 등록(거울 3종만 초기화)" },
   { path: "features/workspace/client/sidebar/unified-sidebar.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:unified-sidebar", note: "homeStore.retain('workspace:unified-sidebar') 다중 서버 통합 배치 컨트롤러" },
 

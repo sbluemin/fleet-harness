@@ -43,7 +43,6 @@ import { getState, subscribe as subscribeConsole } from "../../../../../../core/
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
-import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import { revealContextCard } from "../../../../../workspace/client/conversation/context-rail/store.js";
 import { useDeviceDisplaySettingsStore } from "../../../../../settings/client/global-settings-store.js";
 import { selectConsoleTheme } from "../../../../../settings/client/sections.js";
@@ -77,7 +76,7 @@ type Candidate =
   | { readonly kind: "all" }
   | { readonly kind: "commodore" };
 
-type Notice = { readonly tone: "info" | "warn"; readonly text: string; readonly mobileText?: string };
+type Notice = { readonly tone: "info" | "warn"; readonly text: string };
 
 export interface GroupComposerProps {
   readonly rootObjectiveId: string;
@@ -385,7 +384,6 @@ interface GroupDeckBridge {
 
 export function GroupComposer({ rootObjectiveId, snapshot, actions, language, topEntries, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
   const activeServer = useOptionalActiveServerStore();
-  const phone = useViewMode().effective === "mobile";
   const accent = useAvatarAccent(objectiveRecordAvatarKey(rootObjectiveId));
   const t = getGroupT(language);
   const cliT = getCommodoreT(language);
@@ -470,12 +468,11 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   }, activeServer ?? undefined), [rootObjectiveId, draft, ct, activeServer]);
 
   React.useEffect(() => subscribeGroupDraftFocus(rootObjectiveId, () => {
-    if (phone) return;
     window.requestAnimationFrame(() => {
       editorRef.current?.focus({ preventScroll: true });
       editorRef.current?.placeCaretAtEnd();
     });
-  }, activeServer ?? undefined), [rootObjectiveId, phone, activeServer]);
+  }, activeServer ?? undefined), [rootObjectiveId, activeServer]);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
   const plusRootRef = React.useRef<HTMLSpanElement | null>(null);
@@ -702,7 +699,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       ...(done && current.textRevision === consumed.revision ? { text: "", nodes: [] } : {}),
       ...(done && current.mode === consumed.mode ? { mode: null } : {}),
       held: result.outcome === "held" ? consumed ?? current.held : consumed !== null && current.held?.mode === consumed.mode ? null : current.held,
-      notice: result.notice ? { tone: result.notice.tone, text: local(result.notice.text), ...(result.notice.mobileText !== undefined ? { mobileText: local(result.notice.mobileText) } : {}) } : null,
+      notice: result.notice ? { tone: result.notice.tone, text: local(result.notice.text) } : null,
     });
   };
 
@@ -938,18 +935,18 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       : board?.actionsOnly ? t("group.board.placeholder")
         : composerQuotePlaceholder(quotes.length, ct) ?? (target ? t("group.composer.placeholderTo", { name: targetName(target) })
           : commanderOnly ? t("group.composer.placeholderTo", { name: commander?.name ?? t("group.commander") })
-            : t(phone ? "group.composer.placeholderMobile" : "group.composer.placeholder"));
+            : t("group.composer.placeholder"));
   const chips = board ? board.suggestions : [];
   const note = board?.note ?? null;
   const showHint = !!board?.hint && chips.length > 0;
   const suggest = note !== null || chips.length > 0 || showHint;
   const chipClass = (action: GroupBoardAction) => `group-composer-action${action.emphasis === "primary" ? " is-primary" : action.emphasis === "review" ? " is-review" : ""}${armed === action.id ? " is-armed" : ""}`;
-  const panel = board?.renderPanel ? board.renderPanel({ language: language === "ko" ? "ko" : "en", layout: phone ? "mobile" : "desktop", settle: settlePanel }) : null;
+  const panel = board?.renderPanel ? board.renderPanel({ language: language === "ko" ? "ko" : "en", settle: settlePanel }) : null;
   const more = board ? board.more ?? [] : [];
 
   return (
     <div ref={wrapRef} className="group-composer-wrap" style={accent}>
-      {notice ? <ComposerNotice tone={notice.tone} text={phone ? notice.mobileText ?? notice.text : notice.text} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => setNotice(null)} />
+      {notice ? <ComposerNotice tone={notice.tone} text={notice.text} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => setNotice(null)} />
         : composerAttachmentNoticeText(attachmentSnap.notice, ct) ? <ComposerNotice tone="warn" text={composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { draft.attachments.clearNotice(); editorRef.current?.focus(); }} /> : null}
       {stopMenuOpen ? (
         <div ref={stopMenuRef} className="group-composer-pop is-stop" role="menu" aria-label={t("group.stop.heading")}>
@@ -1008,9 +1005,9 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         </ComposerMenu>
       ) : null}
       {panel !== null ? <div className="group-composer-panel">{panel}</div> : null}
-      {!phone && cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
+      {cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       {suggest || topEntries || workingLine ? (
-        <div className={`group-composer-top${workingLine ? " is-unified" : ""}${!phone && suggest && !topEntries && !workingLine ? " is-shell" : ""}`}>
+        <div className={`group-composer-top${workingLine ? " is-unified" : ""}${suggest && !topEntries && !workingLine ? " is-shell" : ""}`}>
           {workingLine}
           {suggest ? (
             <div className="group-composer-suggest">
@@ -1046,7 +1043,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
           {topEntries ? <div className="group-composer-top-summary">{topEntries}</div> : null}
         </div>
       ) : null}
-      {phone && cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       <div
         ref={capsuleRef}
         className={`fc-composer-capsule group-composer${!actions ? " is-disabled" : ""}${cliBlocked ? " is-cli-blocked" : ""}${attachments.length > 0 ? " has-attachments" : ""}${attachmentInput.dragOver ? " is-dragover" : ""}`}
@@ -1060,7 +1056,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             deckId={deckId}
             trigger={trigger}
             rootObjectiveId={rootObjectiveId}
-            phone={phone}
             busy={busy}
             cliModel={cliModel}
             commanderOnly={commanderOnly}
@@ -1164,7 +1159,6 @@ function GroupComposerDeck({
   deckId,
   trigger,
   rootObjectiveId,
-  phone,
   busy,
   cliModel,
   commanderOnly,
@@ -1193,7 +1187,6 @@ function GroupComposerDeck({
   readonly deckId: string;
   readonly trigger: ComposerDeckTrigger;
   readonly rootObjectiveId: string;
-  readonly phone: boolean;
   readonly busy: boolean;
   readonly cliModel: string | undefined;
   readonly commanderOnly: boolean;
@@ -1631,7 +1624,6 @@ function GroupComposerDeck({
       t={ct}
       query={query}
       controller={deckController}
-      phone={phone}
       className="group-composer-deck"
     />
   );

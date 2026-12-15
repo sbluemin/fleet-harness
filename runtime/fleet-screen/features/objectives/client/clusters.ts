@@ -146,7 +146,7 @@ function rowNotes(objective: Objective, board: CommodoreBoard, stalled: boolean)
 }
 
 /**
- * 사람 차례 구역 — 사령관이 넘긴 기준·검토·후속은 폰·전환 목록·레일과 같은 시각 판정으로 세운다.
+ * 사람 차례 구역 — 사령관이 넘긴 기준·검토·후속은 전환 목록·레일과 같은 시각 판정으로 세운다.
  */
 function personZoneOf(objective: Objective): Pick<ObjectiveClusterRow, "personTurnAt" | "personItems" | "personNote"> {
   const holds = livePersonHolds(objective);

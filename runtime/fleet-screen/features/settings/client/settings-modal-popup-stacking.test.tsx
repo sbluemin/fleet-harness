@@ -158,10 +158,10 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
 
       const tree = withProvider ? (
         <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
-          <SettingsModalHost visible mobile={false} />
+          <SettingsModalHost visible />
         </PopupLayerProvider>
       ) : (
-        <SettingsModalHost visible mobile={false} />
+        <SettingsModalHost visible />
       );
 
       act(() => { openSettingsModal("appearance"); });

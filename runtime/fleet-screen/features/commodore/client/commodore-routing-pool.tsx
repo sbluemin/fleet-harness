@@ -474,13 +474,12 @@ export function RoutingPoolHelpButton({ pressed, label, title, onClick }: {
   );
 }
 
-export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProviders, mobile = false }: {
+export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProviders }: {
   readonly t: T;
   readonly pool: RoutingPoolData;
   readonly showHelp: boolean;
   readonly onCloseHelp: () => void;
   readonly onOpenProviders: () => void;
-  readonly mobile?: boolean;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -543,7 +542,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProvide
 
   if (showHelp) {
     return (
-      <div className={`commodore-pool-view${mobile ? " is-mobile" : ""}`}>
+      <div className="commodore-pool-view">
         <button type="button" className="commodore-pool-ex-back" onClick={onCloseHelp}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5" /></svg>
           {t("commodore.pool.helpBack")}
@@ -558,7 +557,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProvide
 
   if (pool.loading) {
     return (
-      <div className={`commodore-pool-view${mobile ? " is-mobile" : ""}`}>
+      <div className="commodore-pool-view">
         <p className="commodore-composer-panel-note">{t("commodore.pool.loading")}</p>
       </div>
     );
@@ -566,7 +565,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProvide
 
   if (pool.unavailable) {
     return (
-      <div className={`commodore-pool-view${mobile ? " is-mobile" : ""}`}>
+      <div className="commodore-pool-view">
         <p className="commodore-composer-panel-note">{t("commodore.pool.unavailable")}</p>
       </div>
     );
@@ -587,7 +586,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProvide
   const anyVisibleGroups = catalogGroups.some((group) => group.models.some((model) => matchesModel(group.id, model)));
 
   return (
-    <div className={`commodore-pool-view${mobile ? " is-mobile" : ""}`}>
+    <div className="commodore-pool-view">
       {pool.error ? <p className="commodore-composer-panel-note" role="alert">{pool.error}</p> : null}
 
       <div className="commodore-pool-sum">
@@ -658,7 +657,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProvide
           t={t}
           entries={pool.entries}
           leadThreshold={pool.thresholds.lead}
-          showSpread={!mobile}
+          showSpread
         />
       ) : null}
 

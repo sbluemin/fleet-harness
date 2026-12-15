@@ -88,17 +88,6 @@ export function useGroupConversationStatus(
 }
 
 /**
- * 모바일 Objective 화면이 이 루트를 그룹 대화로 세우는가 — 살아 있는 채팅 루트이며, 그룹 대화가 서는 대화다.
- * 채팅 본문(`MobileGroupConversation` 을 고르는 자리)과 아래 소켓 수명이 같은 판정을 읽는다. 「지금 그 화면이 열려 있는가」는
- * 호스트가 실은 대화 주인(`conversation.subjectObjectiveId`)이 따로 말한다.
- */
-export function showsMobileGroupConversation(objectiveId: string): boolean {
-  if (getAgentState().sessions[objectiveId]?.chatActive !== true) return false;
-  const objectiveRecord = getState().objectiveRecords.find((candidate) => candidate.id === objectiveId);
-  return !!objectiveRecord && hasGroupConversation(objectiveId);
-}
-
-/**
  * `history`는 휴면 참여자의 저장된 지난 대화를 한 번 읽은 상태다(읽기 전용 투영, 재개 없음). live 소켓이 서면
  * 그 스냅숏이 통째로 갈아 끼운다. `trimmed`는 비활성 유예 만료로 꼬리만 남긴 상태이며 재진입 시 전체 원장을 다시 채운다.
  */
@@ -276,7 +265,7 @@ const getRevision = () => revision;
  * execution 설치 수명이 소유한다. UI 구독자 수·선택 그룹·패널 접힘은 연결 수명에 참여하지 않는다.
  * 소켓과 휴면 이력은 대화 중심 화면이 서 있고 그 화면이 루트를 본 뒤에만 연다(`demanded`). 판정은 호스트가 주입한 `conversation.isActive()`이고,
  * 그 subscribe가 레이아웃을 깨운다. 능력이 없는 호스트는 대화 중심 화면으로 본다.
- * 대화 중심 화면이 아닌 호스트(모바일)는 살아 있는 그룹 채팅 루트를 실제로 열었을 때만 그 루트의 참여자 몫을 연다 — 열린 대화의
+ * 대화 중심 화면이 활성화된 동안만 그룹 루트의 참여자 몫을 연다 — 열린 대화의
  * 주인은 호스트가 실은 `conversation.subjectObjectiveId()` 이고, 목록 홈에서는 null 이라 아무것도 열지 않는다.
  */
 export function installGroupTimeline(ctx: {
@@ -292,9 +281,7 @@ export function installGroupTimeline(ctx: {
     const roots = new Set(state.objectiveRecords.map((objectiveRecord) => objectiveRecord.id));
     const ids = new Set(all.map((objectiveRecord) => objectiveRecord.id));
     const layout = ctx.conversation ? ctx.conversation.isActive() : true;
-    const subject = layout ? null : ctx.conversation?.subjectObjectiveId?.() ?? null;
-    const mobileRoot = subject !== null && showsMobileGroupConversation(subject) ? subject : null;
-    const enabledFor = (rootId: string) => layout || rootId === mobileRoot;
+    const enabledFor = (_rootId: string) => layout;
     const sessions = getAgentState().sessions;
     const runtime = ownObjectiveRuntime();
     for (const [id, record] of held) {

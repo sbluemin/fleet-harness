@@ -13,7 +13,7 @@ import { ledgerTarget, speakerKey } from "./speaker-mark.js";
 
 /**
  * 지휘관 Inner Loop Flow 투영 모델 — `GroupTimelineSnapshot` 을 n8n 스타일 노드·베지어 와이어 그래프와
- * 모바일용 Quiet Thread 스텝으로 결정론적 투영한다.
+ * 컴팩트 스레드(Quiet Thread) 스텝으로 결정론적 투영한다.
  *
  * - 백엔드 저장/전송 계약을 건드리지 않고 기존 스냅숏에서 순수 계산한다.
  * - `member-joined`·`member-left`·5분 시각선·단순 보드 메타 줄 등 IM 잡음은 걷어낸다.

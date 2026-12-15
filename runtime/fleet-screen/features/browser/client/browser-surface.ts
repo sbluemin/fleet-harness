@@ -34,7 +34,7 @@ import {
  *
  * - 표면 표시(`attached` · `detached` · `none`), 창 포커스, 스페이스 선택은 `slots.pages`(`PageSlot`) 단일 경계를 탄다.
  * - 에이전트 구동 여부(`driving`), 활성 탭(`activeTabId`), 핸드오프 대기(`handoffs`)는 서버의 `browser:state` 채널과 `GET .../state`로 서버별로 유지한다.
- * - `slots.pages === null`(웹·모바일)이면 표면은 항상 `null`이고 네이티브 열기·포커스 동작은 실행되지 않는다.
+ * - `slots.pages === null`(웹)이면 표면은 항상 `null`이고 네이티브 열기·포커스 동작은 실행되지 않는다.
  */
 
 const endpoint = `/api/v1/browser/objectives/${encodeURIComponent(BROWSER_GLOBAL_ID)}`;

@@ -2,7 +2,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createLayoutPolicyStore } from "../../../../../../core/client/src/runtime/layout-policy.js";
 
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -641,13 +640,11 @@ describe("GroupConversation mount-window integration contracts", () => {
     const fake = createFakeScreenSlots({ connections: [connA] });
     const storage = createScreenStorage({ backend: fake.storage });
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
-    const layoutPolicy = createLayoutPolicyStore(fake.slots.shell.layout);
-    const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers, layout: layoutPolicy };
+    const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers };
     const serverA = servers.get("srv-a")!;
     const unbind = bindActiveServerForTest(serverA);
     cleanups.push(() => {
       unbind();
-      layoutPolicy.dispose();
       servers.disposeAll();
       storage.dispose();
     });

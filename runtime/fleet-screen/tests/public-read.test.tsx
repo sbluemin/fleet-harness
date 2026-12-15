@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PUBLIC_READ_ADDRESSES } from "@fleet-console/protocol/api/public-addresses";
 import { ConsoleHelpMenu } from "../core/client/src/chrome/components/command-band-system-cluster.js";
 import { bindScreenSlotsForTest, bindScreenStorageForTest, createFakeScreenSlots } from "../core/client/src/runtime/fake-slots.js";
-import { fetchPublicGithubStars } from "../core/client/src/runtime/public-read.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -36,8 +35,8 @@ describe("public-read GitHub stars contract", () => {
     vi.restoreAllMocks();
   });
 
-  function mountHelpMenu(layout: "compact" | "wide") {
-    const bundle = createFakeScreenSlots({ layout });
+  function mountHelpMenu() {
+    const bundle = createFakeScreenSlots();
     const storage = createScreenStorage({ backend: bundle.slots.shell.storage });
     bindScreenSlotsForTest(bundle.slots);
     bindScreenStorageForTest(storage);
@@ -51,24 +50,7 @@ describe("public-read GitHub stars contract", () => {
     return { bundle, storage };
   }
 
-  it("issues zero GET requests in compact (mobile) layout even if the help menu opens or fetchPublicGithubStars is called", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
-      throw new Error("unexpected fetch in compact layout");
-    });
-
-    mountHelpMenu("compact");
-    const trigger = container?.querySelector<HTMLButtonElement>(".command-band-help");
-    expect(trigger).not.toBeNull();
-    act(() => { trigger?.click(); });
-    await flushUi();
-
-    expect(container?.querySelector(".command-band-github-stars")).not.toBeNull();
-    expect(container?.querySelector(".command-band-github-stars-count")).toBeNull();
-    expect(await fetchPublicGithubStars()).toBeNull();
-    expect(fetchSpy).toHaveBeenCalledTimes(0);
-  });
-
-  it("performs a single credential-free GET to PUBLIC_READ_ADDRESSES[0] in wide layout and serves subsequent opens from device cache", async () => {
+  it("performs a single credential-free GET to PUBLIC_READ_ADDRESSES[0] and serves subsequent opens from device cache", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ stargazers_count: 1520 }), {
         status: 200,
@@ -76,7 +58,7 @@ describe("public-read GitHub stars contract", () => {
       }),
     );
 
-    const { storage } = mountHelpMenu("wide");
+    const { storage } = mountHelpMenu();
     const trigger = container?.querySelector<HTMLButtonElement>(".command-band-help");
     expect(trigger).not.toBeNull();
 

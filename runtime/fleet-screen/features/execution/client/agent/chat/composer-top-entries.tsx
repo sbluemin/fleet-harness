@@ -1,6 +1,5 @@
 import { useRef, type ReactNode } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
 import { useComposerTopEntries } from "../../../../workspace/client/conversation/composer-top-entries-context.js";
 
 export { ComposerTopEntriesProvider } from "../../../../workspace/client/conversation/composer-top-entries-context.js";
@@ -21,15 +20,14 @@ export function ComposerTopEntries({ leading, start, omitEntries = false, decisi
   readonly decision?: boolean;
 }) {
   const entries = useComposerTopEntries();
-  const layout = useViewMode().effective;
   const popoverAnchorRef = useRef<HTMLSpanElement>(null);
-  const showEntries = !omitEntries && layout !== "mobile" && entries.length > 0;
+  const showEntries = !omitEntries && entries.length > 0;
   if (!showEntries && !leading && !start) return null;
   const content = showEntries ? (
     <span className="conversation-composer-top-content" ref={popoverAnchorRef}>
       {entries.map((entry) => {
         const Render = entry.render;
-        return <FeatureErrorBoundary key={entry.id} fallback={null}><Render popoverAnchorRef={popoverAnchorRef} layout={layout} placement="top" /></FeatureErrorBoundary>;
+        return <FeatureErrorBoundary key={entry.id} fallback={null}><Render popoverAnchorRef={popoverAnchorRef} placement="top" /></FeatureErrorBoundary>;
       })}
     </span>
   ) : null;

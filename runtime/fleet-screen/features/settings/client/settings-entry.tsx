@@ -10,7 +10,7 @@ export const SETTINGS_RAIL_ENTRY_ID = "settings";
 export const SETTINGS_PANE_ID = "settings";
 
 /**
- * 플러그인(코어 실행 기능 포함)이 등록한 설정 섹션의 주소 id — 데스크톱 패널의 칩과 폰의 `/settings?section=`이 같은 값을
+ * 플러그인(코어 실행 기능 포함)이 등록한 설정 섹션의 주소 id — 설정 모달과 `/settings?section=`이 같은 값을
  * 쓴다. 섹션을 여는 링크는 이 함수로 만든다; 섹션 자신의 id만 넘기면 닿지 못한 id로 읽혀 기본 섹션이 열린다.
  * 실행 기능처럼 플러그인 id가 없는 공급자는 `agent` 아래에 선다.
  */

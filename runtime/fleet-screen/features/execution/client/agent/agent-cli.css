@@ -205,11 +205,6 @@
   user-select: none;
 }
 
-/* 폰 바텀시트의 덮개 — 데스크톱에서는 서지 않는다(mobile.css가 폰에서 세운다). */
-.ai-gateway-palette-scrim {
-  display: none;
-}
-
 /* 크기 손잡이 — 오른쪽 변은 폭, 아래 변은 목록 높이, 모서리는 둘 다. 변은 보이지 않는 띠이고
    모서리만 빗금 둘로 자리를 말한다. 끄는 동안 잡은 손잡이는 잉크 워시로 답한다. */
 .ai-gateway-palette-resize {
@@ -855,116 +850,6 @@
 }
 .use-request-stack > * { pointer-events: auto; }
 
-/* 모바일 판정 감싸개 — 상자를 만들지 않는다. 본문 루트(.agent-stream-host)가 데스크톱과 같은 자리·크기로 서고,
-   이 요소는 [data-mobile-surface] 범위 표식으로만 남는다. */
-.agent-mobile-surface { display: contents; }
-
-/* ── 모바일 상태 글리프(impl-spec S-01) — 대기: 12dp 원 + 가운데 점 + 맥동 후광. 사람을 부르는 유일한 움직임. */
-.agent-status-glyph {
-  position: relative;
-  display: inline-block;
-  flex: none;
-  box-sizing: border-box;
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid var(--m-text-faint);
-  border-radius: var(--radius-pill);
-}
-
-.agent-status-glyph.is-awaiting {
-  border-color: var(--m-awaiting);
-}
-
-/* 바깥 링만 합성으로 맥동하고 원과 가운데 점은 고정한다. */
-.agent-status-glyph.is-awaiting::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 12px;
-  height: 12px;
-  margin: -6px;
-  border-radius: inherit;
-  box-shadow: 0 0 0 3px var(--m-awaiting-glow);
-  pointer-events: none;
-  animation: agent-status-await 1.8s ease-in-out infinite;
-}
-
-.agent-status-glyph.is-awaiting::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: 4px;
-  height: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--m-awaiting);
-}
-
-@keyframes agent-status-await {
-  50% { opacity: 0; }
-}
-
-/* ── 모바일 허용 요청 카드(impl-spec S-28·D25) — 입력창 바로 위, 입력과 간격 8. */
-[data-mobile-surface] .use-request-stack {
-  left: 16px;
-  right: 16px;
-  bottom: 8px;
-  gap: 8px;
-}
-
-/* ── 모바일 휴면 화면(D23) — 현행 재개 카드를 모바일 문법으로: 화면 가운데, 광륜 없이, 재개는 주 알약(반전).
-   카드 전체가 누르는 자리라는 계약은 그대로 둔다(같은 버튼). */
-[data-mobile-surface] .objective-dormant {
-  position: absolute;
-  inset: 0;
-  height: auto;
-  gap: 8px;
-  /* 화면은 떠 있는 상단 막대 뒤까지 닿는다 — 카드가 막대 아래 남은 자리의 가운데에 서도록 막대 몫(--m-chrome-top)을 위에 비운다. */
-  padding: calc(24px + var(--m-chrome-top, 0px)) 24px 24px;
-  background: var(--m-bg);
-  color: var(--m-text);
-}
-
-[data-mobile-surface] .objective-dormant-status {
-  color: var(--m-text-faint);
-  font-family: var(--m-sans);
-  font-size: var(--m-fs-caption);
-  font-weight: var(--weight-regular);
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-[data-mobile-surface] .objective-dormant-body,
-[data-mobile-surface] .objective-dormant-error {
-  color: var(--m-text-muted);
-  font-family: var(--m-sans);
-  font-size: var(--m-fs-secondary);
-}
-
-[data-mobile-surface] .objective-dormant-action {
-  justify-self: center;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 48px;
-  margin-top: 8px;
-  padding: 0 22px;
-  border: 0;
-  border-radius: 24px;
-  background: var(--m-inverse);
-  color: var(--m-on-inverse);
-  font-family: var(--m-sans);
-  font-size: var(--m-fs-list);
-  font-weight: var(--weight-bold);
-  box-shadow: none;
-}
-
-[data-mobile-surface] .objective-dormant-action--ghost {
-  background: var(--m-chip);
-  color: var(--m-text);
-}
-
 /* ── 캡션 말풍선 — console_reveal 사유 ────────────────────────────────────────
    캡션 이름표(.fleet-caption-tip)와 같은 문법의 부유면이되, 겨눔이 아니라 도착으로 뜨고 누름·입력으로
    진다. 클래스 이름의 `session-watch`는 예전 이름이 그대로 남은 것이다. */
@@ -983,13 +868,13 @@
   --agw-fill-hover: color-mix(in oklab, var(--text-primary) 14%, transparent);
   --agw-fill-on: color-mix(in oklab, var(--text-primary) 20%, transparent);
 }
-/* 공급자 로그인 행 — [박스 없는 글리프] 이름 … 상태. SettingsItem의 icon 슬롯은 데스크톱에
-   서지 않아 직접 행을 그린다 — 데스크톱·모바일 모두 같은 결로 선다. */
+/* 공급자 로그인 행 — [박스 없는 글리프] 이름 … 상태. SettingsItem의 icon 슬롯은
+   서지 않아 직접 행을 그린다. */
 .ai-gateway-login-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; min-height: 48px; padding: 8px 2px; }
 .ai-gateway-login-row + .ai-gateway-login-row { border-top: 1px solid var(--hairline); }
 /* 이름 · 연결 방식(ACP / OAuth API / API 키) · 필요할 때만 「?」 — 한 줄 머리로 묶어 남는 폭을 차지한다. */
 .ai-gateway-provider-heading { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; }
-.ai-gateway-login-row > .settings-help-line { flex: 1 0 100%; box-sizing: border-box; margin: -4px 0 0; padding-left: 24px; color: var(--m-text-muted, var(--text-secondary)); font-size: var(--m-fs-secondary, var(--t-sm)); line-height: 1.45; }
+.ai-gateway-login-row > .settings-help-line { flex: 1 0 100%; box-sizing: border-box; margin: -4px 0 0; padding-left: 24px; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.45; }
 .ai-gateway-transport { flex: none; color: var(--text-tertiary); font-family: var(--font-ui); font-size: var(--t-xs); white-space: nowrap; }
 .ai-gateway-login-control { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; min-width: 0; }
 /* 키 입력 폼은 내용 폭(최대 260px 입력)이 아니라 작은 기준 폭으로 줄 바꿈을 판단하고, 남는 폭만큼 다시 자란다. */

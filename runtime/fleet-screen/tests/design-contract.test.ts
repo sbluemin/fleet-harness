@@ -157,16 +157,6 @@ function source(path: string): string {
   return fs.readFileSync(new URL(path, CLIENT_ROOT), "utf8").replace(/\r\n/g, "\n");
 }
 
-/* theme.css의 모바일 팔레트 구역은 Console 테마가 아니라 모바일 배치의 루트 오버레이다. 테마 사이의
-   토큰 분화 수를 세는 단언은 그 앞(데스크톱 테마 구역)만 본다 — 모바일 구역은 자기 계약이 고정한다. */
-const MOBILE_PALETTE_MARKER = "/* ── 모바일 팔레트";
-
-function desktopThemeSource(): string {
-  const theme = source("styles/theme.css");
-  const start = theme.indexOf(MOBILE_PALETTE_MARKER);
-  return start < 0 ? theme : theme.slice(0, start);
-}
-
 /* 선언 스캔용 — 콜론을 담은 주석 한 줄이 팔레트 선언으로 오독되는 것을 막는다. */
 function stripComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -516,12 +506,12 @@ describe("Console core design contract", () => {
 
   it("leaves no band behind the group chat composer, the decision line, or the row above them", () => {
     // 그 줄은 일하는 이가 없어도 높이를 지킨다. 바탕을 깔면 콘솔·더 월드 드로어 입력창 위에 빈 어두운 띠로 남는다.
-    // 데스크톱 독 자체와 독 안의 결정 줄도 바탕이 없다 — 그라데이션을 깔면 캡슐 뒤·결정 줄 뒤에 어두운 띠로 남는다. 폰 배치의 페이드는 그 배치 규칙의 몫이다.
+    // 데스크톱 독 자체와 독 안의 결정 줄도 바탕이 없다 — 그라데이션을 깔면 캡슐 뒤·결정 줄 뒤에 어두운 띠로 남는다.
     const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
     const css = [read("../features/execution/client/agent/chat/group/group-chat.css"), read("../features/commodore/client/commodore.css")].join("\n");
     const dockRules = [...css.matchAll(/(^[^{}\n][^{}]*)\{([^}]*)\}/gm)]
       .map(([, selector = "", body = ""]) => [selector, body] as const)
-      .filter(([selector]) => /\.group-chat-dock(?:\s*>?\s*\.(?:conversation-composer-top|group-composer-top|group-chat-working|commodore-decision-line)\b|\s*$)/.test(selector) && !/data-view-mode="mobile"\]\s/.test(selector.replace(/:root:not\(\[data-view-mode="mobile"\]\)/g, "")));
+      .filter(([selector]) => /\.group-chat-dock(?:\s*>?\s*\.(?:conversation-composer-top|group-composer-top|group-chat-working|commodore-decision-line)\b|\s*$)/.test(selector));
 
     expect(dockRules.some(([selector]) => /\.group-chat-dock\s*$/.test(selector))).toBe(true);
     for (const [selector, body] of dockRules) expect(body, selector.trim()).not.toMatch(/background(?:-image)?\s*:/);
@@ -779,11 +769,6 @@ describe("Console core design contract", () => {
   // 사다리 최대가 22px이므로 24px 이상은 디스플레이 영역으로 사다리 밖에 둔다.
   it("keeps product font size on the type-scale token ladder", () => {
     const violations: string[] = [];
-    // 모바일 사다리의 단 이름은 theme.css 모바일 구역의 정의에서 읽는다 — 단을 하나 더해도 이 목록을 따로
-    // 고칠 일이 없고, 정의되지 않은 이름은 여전히 거부된다.
-    const mobileSteps = [...source("styles/theme.css").matchAll(/^\s*--m-fs-([a-z]+)\s*:/gm)].map((match) => match[1]!);
-    expect(mobileSteps.length).toBeGreaterThan(0);
-    const MOBILE_TYPE_STEP = new RegExp(`var\\(\\s*--m-fs-(?:${[...new Set(mobileSteps)].join("|")})\\s*\\)`);
     for (const file of listProductCssFiles()) {
       const css = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
       const masked = maskFontFaceBlocks(css);
@@ -798,11 +783,8 @@ describe("Console core design contract", () => {
       // 관여하지 않고, 계산 함수는 그 안의 px만 본다.
       const offLadder = (value: string): boolean => {
         if (/var\(\s*--t-(?:2xs|xs|sm|md|base|lg|xl)\s*\)/.test(value)) return false;
-        // 메뉴 크기는 데스크톱 md·모바일 base 사다리의 별칭이다.
+        // 메뉴 크기는 md 사다리의 별칭이다.
         if (/var\(\s*--popover-font-size\s*\)/.test(value)) return false;
-        // 모바일 배치는 Console과 다른 자기 사다리를 갖는다(시안 크기 이름, theme.css 모바일 팔레트
-        // 구역에서만 정의). 데스크톱에서는 정의되지 않으므로 모바일 전용 선택자 아래에서만 의미가 있다.
-        if (MOBILE_TYPE_STEP.test(value)) return false;
         if (/var\(\s*--font-(?:body|ui|content|code)-size\s*\)/.test(value)) return false;
         // Codex 서브앱이 자기 --font-size-* 스케일을 갖고 있고, 공유 마크다운과 코어 일부가
         // 그 토큰을 함께 소비한다(총 113곳). 두 어휘를 합칠지는 이 사다리와 별개의 결정이라
@@ -835,7 +817,7 @@ describe("Console core design contract", () => {
     expect(violations).toEqual([]);
   });
 
-  // 라운드 어휘는 컨트롤(xs)·면(md)·떠 있는 판(lg 팝업 · xl 대화상자 · sheet 모바일 시트)·pill 여섯뿐이다.
+  // 라운드 어휘는 컨트롤(xs)·면(md)·떠 있는 판(lg 팝업 · xl 대화상자)·pill뿐이다.
   // raw 999px가 살아 있으면 같은 캡슐을 두 이름으로 부르게 되고, 퇴역한 sm이 되살아나면 이름이 다시 값보다 많아진다.
   it("keeps border radius on the named vocabulary", () => {
     const violations: string[] = [];
@@ -1339,7 +1321,7 @@ describe("Console core design contract", () => {
     // 팝업은 공통 팝업 면(--popover-face) 한 장을 칠한다. 이 채널은 다크 유리 게이트와 투명도 축소
     // 폴백 어느 쪽도 덮어쓰지 않으므로 모든 테마에서 불투명이다 — 상주 크롬·패널만 --glass-underlay로 비친다.
     // 옛 바탕층 이름(--float-underlay)은 아직 옮기지 않은 소비처를 위한 별칭으로만 남는다.
-    const theme = desktopThemeSource();
+    const theme = source("styles/theme.css");
     expect(theme).toContain("--popover-face: oklch(23.9% 0 0);");
     expect(theme).toContain("--float-underlay: var(--popover-face);");
     const gates = theme.slice(theme.indexOf(':root:not([data-theme="light"]) {'));
@@ -1387,7 +1369,6 @@ describe("Console core design contract", () => {
       "--popover-row: 32px;",
       "--popover-row-radius: 6px;",
       "--popover-font-size: var(--t-md);",
-      "--popover-font-size: var(--t-base);",
       "--popover-icon: 16px;",
     ]) expect(theme).toContain(declaration);
     const rule = (css: string, selector: string) => {
@@ -1527,55 +1508,9 @@ describe("Console core design contract", () => {
     expect(components).toMatch(/\.whatsnew-card button:focus-visible \{[^}]*box-shadow: var\(--focus-face\);/);
   });
 
-  it("keeps the mobile palette a complete root overlay that no Console theme can leak into", () => {
-    // 모바일 배치는 Console 테마와 독립된 다크/라이트를 루트 속성 쌍으로 얹는다. 데스크톱은
-    // data-view-mode가 "mobile"이 아니므로 매치되지 않고, 속성 셋(0,3,0)이라 테마 블록·유리 게이트를
-    // 순서와 무관하게 이긴다. 어느 Console 테마가 다시 조율하는 토큰을 빠뜨리면 그 테마 값이 모바일
-    // 화면에 섞이므로, 덮음 자체가 계약이다.
-    const theme = stripComments(source("styles/theme.css"));
-    const declared = (block: string) => new Set([...block.matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)].map((match) => match[1]!));
-    const blocksFor = (selectorPattern: RegExp) => [...theme.matchAll(selectorPattern)].map((match) => match[1]!);
-    const mobileRule = /^(:root\[data-view-mode="mobile"\]\[data-mobile-scheme="(?:dark|light)"\](?:,\n:root\[data-view-mode="mobile"\]\[data-mobile-scheme="(?:dark|light)"\])*) \{\n([\s\S]*?)\n\}/gm;
-    const schemeTokens = { dark: new Set<string>(), light: new Set<string>() };
-    const mTokens = { dark: new Set<string>(), light: new Set<string>() };
-    for (const match of theme.matchAll(mobileRule)) {
-      const tokens = declared(match[2]!);
-      for (const scheme of ["dark", "light"] as const) {
-        if (!match[1]!.includes(`[data-mobile-scheme="${scheme}"]`)) continue;
-        for (const token of tokens) schemeTokens[scheme].add(token);
-        if (!match[1]!.includes(",")) {
-          expect(match[2]).toContain(`color-scheme: ${scheme};`);
-          for (const token of tokens) if (token.startsWith("--m-")) mTokens[scheme].add(token);
-        }
-      }
-    }
-    expect(mTokens.dark.size).toBeGreaterThan(0);
-    // 모바일 고유 토큰은 두 극성이 같은 이름 한 벌이다 — 한쪽에만 있으면 다른 극성에서 값이 비어 소비처가 무효가 된다.
-    expect([...mTokens.light].sort()).toEqual([...mTokens.dark].sort());
-
-    const themeTuned = new Set<string>();
-    for (const block of blocksFor(/^:root\[data-theme="[a-z]+"\](?:,\n:root\[data-theme="[a-z]+"\])* \{\n([\s\S]*?)\n\}/gm)) {
-      for (const token of declared(block)) themeTuned.add(token);
-    }
-    for (const block of blocksFor(/^\s*:root:not\(\[data-theme="light"\]\) \{\n([\s\S]*?)\n\s*\}/gm)) {
-      for (const token of declared(block)) themeTuned.add(token);
-    }
-    // [doctrine] 유리 재료(--glass-on-*)는 게이트를 거쳐서만 화면에 닿고, 모바일은
-    // 틴트 채널을 불투명 면에 직접 실어 게이트를 건너뛴다.
-    const exempt = (token: string) => /^--glass-on-/.test(token);
-    for (const scheme of ["dark", "light"] as const) {
-      const missing = [...themeTuned].filter((token) => !exempt(token) && !schemeTokens[scheme].has(token));
-      expect(missing, `mobile ${scheme} leaves Console-theme tokens undefined`).toEqual([]);
-    }
-    // 유리는 모바일에서 닫힌다 — 패널 면이 transparent면 터미널이 유리 경로(투명 필드)를 탄다.
-    const panelFace = theme.match(/data-mobile-scheme="light"\] \{[\s\S]*?--glass-panel-face: ([^;]+);/)?.[1] ?? "";
-    expect(panelFace).not.toBe("");
-    expect(panelFace).not.toBe("transparent");
-  });
-
   it("hands Desktop's browser chrome the theme tokens exactly as theme.css resolves them", () => {
     // Desktop 이 그리는 플릿 브라우저 크롬은 Console 의 CSS 를 가져오지 않는다. 그 대신 Console 이 보내는 토큰 값이 theme.css 의 대화 중심 화면 값과 같아야 한다.
-    const theme = stripComments(desktopThemeSource());
+    const theme = stripComments(source("styles/theme.css"));
     const blockAt = (selector: string): Record<string, string> => {
       const start = theme.indexOf(selector);
       expect(start, selector).toBeGreaterThanOrEqual(0);
@@ -1586,7 +1521,7 @@ describe("Console core design contract", () => {
       for (const match of theme.slice(open + 1, end).matchAll(/^\s+--([a-z0-9-]+):\s*([^;]+);/gm)) out[match[1]!] = match[2]!.trim();
       return out;
     };
-    const dark = { ...blockAt(":root {"), ...blockAt(':root[data-theme="dark"]'), ...blockAt(':root[data-view-mode="desktop"]:not([data-theme="light"])'), ...blockAt(":root:not([data-theme=\"light\"]) {") };
+    const dark = { ...blockAt(":root {"), ...blockAt(':root[data-theme="dark"]'), ...blockAt(":root:not([data-theme=\"light\"]) {") };
     const light = { ...blockAt(":root {"), ...blockAt(':root[data-theme="light"]') };
     const resolve = (env: Record<string, string>, name: string): string => {
       let value = env[name] ?? "";
@@ -1610,7 +1545,7 @@ describe("Console core design contract", () => {
   });
 
   it("keeps the dark base tokens and selector while blocking palette escapes", () => {
-    const theme = desktopThemeSource();
+    const theme = source("styles/theme.css");
     const base = theme.slice(0, theme.indexOf(':root[data-theme="'));
     expect(theme).toContain(':root[data-theme="dark"]');
     expect(base).toContain("--ink-abyss: oklch(13% 0.014 245);");
@@ -2352,7 +2287,8 @@ describe("Effort track interaction grammar", () => {
 
     const themeBlocks = [theme.slice(0, theme.indexOf(':root[data-theme="'))];
     for (const name of ["light"]) {
-      const start = theme.lastIndexOf(`:root[data-theme="${name}"] {`);
+      const start = theme.indexOf(`\n:root[data-theme="${name}"] {`);
+      expect(start).toBeGreaterThanOrEqual(0);
       themeBlocks.push(theme.slice(start, theme.indexOf("\n}", start)));
     }
     for (const block of themeBlocks) {
@@ -2379,7 +2315,7 @@ describe("Effort track interaction grammar", () => {
   it("pins the gauge weight channel so light never inherits the dark lightness order", () => {
     const components = source("styles/components.css");
     const quota = externalSource(QUOTA_CSS_PATH).replace(/\r\n/g, "\n");
-    const theme = desktopThemeSource();
+    const theme = source("styles/theme.css");
     const base = theme.slice(0, theme.indexOf(':root[data-theme="'));
     const whites = theme.slice(theme.indexOf(':root[data-theme="light"]'));
 

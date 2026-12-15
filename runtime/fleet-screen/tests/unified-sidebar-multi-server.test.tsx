@@ -414,7 +414,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const bundle = createFakeScreenSlots({
       connections: [homeServer.connection, remoteServer.connection, wslServer.connection],
       home: homeServer.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       withManaged: true,
@@ -501,7 +500,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const bundle = createFakeScreenSlots({
       connections: [homeServer.connection, remoteServer.connection],
       home: homeServer.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       popupRoot: document.body,
@@ -670,7 +668,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const bundle = createFakeScreenSlots({
       connections: [homeServer.connection, stoppedWsl.connection],
       home: homeServer.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       withManaged: true,
@@ -767,7 +764,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const cardBundle = createFakeScreenSlots({
       connections: [homeWithWsl.connection, runningWsl.connection],
       home: homeWithWsl.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       withManaged: true,
@@ -813,7 +809,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(wslMenu.querySelector('[data-action="return-home"]')).not.toBeNull();
   });
 
-  it("keeps 1-server Desktop unified while leaving Browser and Mobile (home:null regardless of layout) unchanged", async () => {
+  it("keeps 1-server Desktop unified while leaving Browser and remote-only (home:null) unchanged", async () => {
     const homeLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -835,7 +831,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const desktopBundle = createFakeScreenSlots({
       connections: [desktopHome.connection],
       home: desktopHome.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       popupRoot: document.body,
@@ -848,7 +843,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector('[data-sidebar-section="sec-fleet"]')).not.toBeNull();
     act(() => { activeHandle!.unmount(); activeHandle = null; });
 
-    // (2) Browser (auto, manage: null, 1 server) -> 0 unified-sidebar calls, local commodoreSidebar path
+    // (2) Browser (manage: null, 1 server) -> 0 unified-sidebar calls, local commodoreSidebar path
     const browserHome = makeFakeServer({
       id: "local",
       kind: "home",
@@ -859,7 +854,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const browserBundle = createFakeScreenSlots({
       connections: [browserHome.connection],
       home: browserHome.connection,
-      layout: "auto",
       withWindow: false,
       withManage: false,
       popupRoot: document.body,
@@ -873,38 +867,35 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector(`[data-theater-id="${HOME_COMMODORE_ID}"]`)).not.toBeNull();
     act(() => { activeHandle!.unmount(); activeHandle = null; });
 
-    // (3) Mobile (home: null) -> OFF regardless of layout ("compact" AND "wide")
-    for (const mobileLayout of ["compact", "wide"] as const) {
-      const mobA = makeFakeServer({
-        id: "mob-a",
-        kind: "remote",
-        label: "Mobile A",
-        commodores: [{ id: HOME_COMMODORE_ID, name: "모바일 A", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
-        supportUnifiedEndpoint: true,
-        initialUnifiedLayout: homeLayout,
-      });
-      const mobB = makeFakeServer({
-        id: "mob-b",
-        kind: "remote",
-        label: "Mobile B",
-        commodores: [{ id: REMOTE_COMMODORE_ID, name: "모바일 B", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
-      });
-      const mobileBundle = createFakeScreenSlots({
-        connections: [mobA.connection, mobB.connection],
-        home: null,
-        layout: mobileLayout,
-        withWindow: false,
-        withManage: true,
-        popupRoot: document.body,
-        routeBase: "",
-        storageInitial: { "fleet-console.locale": "en" },
-      });
-      act(() => { activeHandle = mountScreen(root, mobileBundle.slots); });
-      await flushUi(500);
-      expect(mobA.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH), `mobile layout=${mobileLayout} must not fetch unified-sidebar`).toHaveLength(0);
-      expect(root.querySelector('[data-sidebar-section="sec-fleet"]'), `mobile layout=${mobileLayout} must keep unified sidebar off`).toBeNull();
-      act(() => { activeHandle!.unmount(); activeHandle = null; });
-    }
+    // (3) Remote-only (home: null) -> OFF
+    const remoteA = makeFakeServer({
+      id: "rem-a",
+      kind: "remote",
+      label: "Remote A",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "원격 A", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      supportUnifiedEndpoint: true,
+      initialUnifiedLayout: homeLayout,
+    });
+    const remoteB = makeFakeServer({
+      id: "rem-b",
+      kind: "remote",
+      label: "Remote B",
+      commodores: [{ id: REMOTE_COMMODORE_ID, name: "원격 B", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
+    });
+    const remoteOnlyBundle = createFakeScreenSlots({
+      connections: [remoteA.connection, remoteB.connection],
+      home: null,
+      withWindow: false,
+      withManage: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    act(() => { activeHandle = mountScreen(root, remoteOnlyBundle.slots); });
+    await flushUi(500);
+    expect(remoteA.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH), "home:null must not fetch unified-sidebar").toHaveLength(0);
+    expect(root.querySelector('[data-sidebar-section="sec-fleet"]'), "home:null must keep unified sidebar off").toBeNull();
+    act(() => { activeHandle!.unmount(); activeHandle = null; });
   });
 
   it("flushes unsaved unified sidebar edits in one POST after home reconnects from closed", async () => {
@@ -945,7 +936,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const bundle = createFakeScreenSlots({
       connections: [home.connection, remote.connection],
       home: home.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       popupRoot: document.body,
@@ -1046,7 +1036,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const bundle = createFakeScreenSlots({
       connections: [home.connection, remote.connection],
       home: home.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       popupRoot: document.body,
@@ -1088,7 +1077,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const oldBundle = createFakeScreenSlots({
       connections: [oldHome.connection, remote.connection],
       home: oldHome.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       popupRoot: document.body,
@@ -1136,7 +1124,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const bundle = createFakeScreenSlots({
       connections: [home.connection, wsl.connection, remote.connection],
       home: home.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       withManaged: true,
@@ -1262,7 +1249,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
         remoteLive.connection,
       ],
       home: home.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       withManaged: true,
@@ -1385,7 +1371,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const bundle = createFakeScreenSlots({
       connections: [home.connection, wsl.connection, remote.connection],
       home: home.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       withManaged: true,
@@ -1507,7 +1492,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const macBundle = createFakeScreenSlots({
       connections: [home.connection],
       home: home.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       withManaged: true,
@@ -1533,7 +1517,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const browserBundle = createFakeScreenSlots({
       connections: [home.connection],
       home: null,
-      layout: "wide",
       withWindow: false,
       withManage: false,
       withManaged: false,
@@ -1572,7 +1555,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const bundle = createFakeScreenSlots({
       connections: [home.connection, wsl.connection],
       home: home.connection,
-      layout: "wide",
       withWindow: true,
       withManage: true,
       withManaged: true,

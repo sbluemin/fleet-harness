@@ -1,5 +1,5 @@
 /* 콘솔 본문(Console 영역)과 오른쪽 Fleet Browser 칸의 최상위 수평 분할 틀(계약 6.4·v0.42 6.3 규칙 1).
-   웹·모바일(`pages === null`)에서는 `.browser-column-split`이 그려지지 않아 `.console-area`·`.console-shell`이 100% 폭을 그대로 차지한다. */
+   웹(`pages === null`)에서는 `.browser-column-split`이 그려지지 않아 `.console-area`·`.console-shell`이 100% 폭을 그대로 차지한다. */
 .console-layout-frame {
   display: flex;
   flex: 1 1 auto;
@@ -390,8 +390,7 @@
   background: var(--ink-abyss);
 }
 
-.screen-workspace-body[data-stop-overlay-open="true"] .app-toast-host,
-.screen-workspace-body[data-stop-overlay-open="true"] .mobile-toast-host {
+.screen-workspace-body[data-stop-overlay-open="true"] .app-toast-host {
   display: none;
 }
 

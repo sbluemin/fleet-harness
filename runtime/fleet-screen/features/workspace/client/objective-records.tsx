@@ -10,10 +10,7 @@ import { useFeatureRegistry } from "../../../core/client/src/integration/feature
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { consumeObjectiveFocus, hydrateObjectiveRecords, requestObjectiveKeyboardFocus, revealObjectiveStage, setActiveObjective } from "../../../core/client/src/integration/store.js";
 import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
-import { MobileShell } from "../../../core/client/src/chrome/mobile/mobile-shell.js";
-import { setMobileDestination, takeMobileConversationDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
-import { ObjectiveBodyPool, type ObjectiveBodyConfig } from "../../../core/client/src/chrome/mobile/objective-body-pool.js";
-import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
+import { ObjectiveBodyPool, type ObjectiveBodyConfig } from "../../../core/client/src/chrome/pane/objective-body-pool.js";
 import { resolveConsoleLanguage } from "../../updates/client/whatsnew-i18n.js";
 import { closeCommandBoard } from "./command-board/command-board-store.js";
 import { closeConversationSurface } from "./conversation/conversation-surface-store.js";
@@ -28,7 +25,7 @@ type DesktopComponent = ComponentType<ObjectiveRecordsDesktopProps>;
 let desktopPromise: Promise<DesktopComponent> | null = null;
 let loadedDesktopComponent: DesktopComponent | null = null;
 
-/** 데스크톱·와이드 배치에서만 사이드바·대화 셸·오른쪽 레일 청크를 선로드한다(모바일 compact 초기 청크 제외). */
+/** 사이드바·대화 셸·오른쪽 레일 청크를 선로드한다. */
 export function preloadObjectiveRecordsDesktop(): Promise<DesktopComponent> {
   if (loadedDesktopComponent) return Promise.resolve(loadedDesktopComponent);
   desktopPromise ??= import("./objective-records-desktop.js")
@@ -57,7 +54,6 @@ interface ObjectiveRecordsProps {
 export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast }: ObjectiveRecordsProps) {
   const viewedTheaterId = useViewedTheaterId();
   const registry = useFeatureRegistry();
-  const viewMode = useViewMode();
   const displaySettings = useDeviceDisplaySettingsStore();
   const language = resolveConsoleLanguage(displaySettings.state?.language ?? "auto");
   const [mutationError, setMutationError] = useState<{ readonly retry: () => void } | null>(null);
@@ -66,29 +62,11 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
   useEffect(() => {
     const objectiveId = state.pendingObjectiveFocus;
     if (objectiveId === null) return;
-    if (viewMode.effective === "mobile") {
-      const objectiveRecord = state.objectiveRecords.find((candidate) => candidate.id === objectiveId);
-      if (objectiveRecord) {
-        // 플러그인 화면(목표 상세 등)에서 세션 행을 눌러 온 요청이면 그 화면 대신 Objective이 서야 한다.
-        // 대화 탭으로 착지하라는 요청(`mobile.conversationPane`)이 이 대화에 걸려 있으면 그 정보 화면이 선다.
-        setMobileDestination(takeMobileConversationDestination(objectiveId));
-        const url = new URL(window.location.href);
-        url.searchParams.set("op", objectiveId);
-        // Objective끼리의 이동은 history를 늘리지 않는다 — 뒤로는 홈(대화 목록)이 받는다(S-51).
-        if (new URL(window.location.href).searchParams.get("op") !== objectiveId) {
-          window.history.replaceState({ ...window.history.state, fleetMobileObjective: true }, "", url);
-        }
-        window.dispatchEvent(new Event("popstate"));
-      }
-      consumeObjectiveFocus();
-      return;
-    }
     const objectiveRecord = state.objectiveRecords.find((candidate) => candidate.id === objectiveId);
     if (objectiveRecord) focusConversationObjective(objectiveRecord);
     consumeObjectiveFocus();
-  }, [viewedTheaterId, state.objectiveRecords, state.pendingObjectiveFocus, viewMode.effective]);
+  }, [viewedTheaterId, state.objectiveRecords, state.pendingObjectiveFocus]);
 
-  const theaterObjectiveRecords = state.objectiveRecords;
   const pooledObjectiveRecords = useMemo(() => [...state.objectiveRecords, ...state.nestedObjectiveRecords], [state.objectiveRecords, state.nestedObjectiveRecords]);
 
   const runMutation = useCallback((task: () => Promise<void>, rollback: () => Promise<void>) => {
@@ -152,21 +130,7 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
     refreshObjectiveRecords,
     onClose: handleClose,
   };
-  const shell = viewMode.effective === "mobile" ? (
-    <MobileShell
-      objectiveRecords={theaterObjectiveRecords}
-      activeObjectiveId={state.activeObjectiveId}
-      objectiveRecordRuntime={state.objectiveRecordRuntime}
-      objectiveRecordRuntimeHydration={state.objectiveRecordRuntimeHydration}
-      objectiveRecordNotifications={state.objectiveRecordNotifications}
-      theme={state.activeTheme}
-      language={language}
-      objectiveRecordKinds={registry.objectiveRecordKinds}
-      capabilities={poolCapabilities}
-      onSelectObjective={setActiveObjective}
-      onCloseObjective={handleClose}
-    />
-  ) : LoadedDesktop ? (
+  const shell = LoadedDesktop ? (
     <LoadedDesktop {...desktopProps} />
   ) : (
     <Suspense fallback={null}>
@@ -175,7 +139,7 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
   );
   return (
     <ObjectiveBodyPool
-      releaseParkedBodies={viewMode.effective !== "mobile"}
+      releaseParkedBodies
       objectiveRecords={pooledObjectiveRecords}
       objectiveRecordKinds={registry.objectiveRecordKinds}
       capabilities={poolCapabilities}

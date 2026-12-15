@@ -1,7 +1,6 @@
 import { AiGatewayCompactCard as GatewayCompactCard } from "./gateway-models-card.js";
 import * as React from "react";
 import { SettingsGroup, SettingsHelpTip, SettingsItem, SettingsSegments, SettingsToggle, defineSettingsSection } from "../../settings/client/preferences-context.js";
-import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
 import { getModelsT } from "./i18n.js";
 import { loadSystemPromptSettings, setSystemPromptSettingsField, useSystemPromptSettingsStore, type CompactCeiling } from "../../settings/client/execution-settings.js";
@@ -45,7 +44,7 @@ export const aiGatewaySettingsSection = defineSettingsSection({
 
 function AiGatewaySection() {
   useLoadSystemPromptSettings();
-  // 모바일도 데스크톱과 같은 구성(모델 페이지로 옮긴 안내 + 압축 시점 + 진단)을 그린다. 공급자 로그인·라우팅 풀은 모델 페이지가 맡는다.
+  // 모델 페이지로 옮긴 안내 + 압축 시점 + 진단을 그린다. 공급자 로그인·라우팅 풀은 모델 페이지가 맡는다.
   return <><GatewayCompactCard /><AiGatewayCompactTimingCard /><AiGatewayDiagnosticsCard /></>;
 }
 
@@ -106,11 +105,10 @@ const COMPACT_VALUE_KEYS = new Set([
 ]);
 
 function AiGatewayCompactTimingCard() {
-  const t = getT(useTerminalLocale(), useMobileSettingsHost() !== null);
+  const t = getT(useTerminalLocale());
   const settings = useSystemPromptSettingsStore();
   const state = settings.state;
   const saving = settings.savingFields.has("compactCeiling");
-  const mobile = useMobileSettingsHost() !== null;
   const [previewId, setPreviewId] = React.useState<string>("");
   const previewRoster = useModelRoster("agent");
   // 끌리는 동안의 값은 화면에만 싣고, 손을 뗄 때(pointerup·값을 움직인 keyup·blur) 한 번 저장한다 —
@@ -201,8 +199,7 @@ function AiGatewayCompactTimingCard() {
             { value: "auto" as const, label: t("terminal.settings.compactTimingAuto") },
             { value: "early" as const, label: t("terminal.settings.compactTimingEarly") },
             { value: "late" as const, label: t("terminal.settings.compactTimingLate") },
-            // 폰에는 직접 고르는 트랙이 없다 — 데스크톱에서 정해 둔 「직접」일 때만 옵션이 남는다.
-            ...(mobile && policy !== "custom" ? [] : [{ value: "custom" as const, label: t("terminal.settings.compactTimingCustom") }]),
+            { value: "custom" as const, label: t("terminal.settings.compactTimingCustom") },
           ]}
           onChange={savePolicy}
         />
@@ -225,8 +222,7 @@ function AiGatewayCompactTimingCard() {
         </SettingsItem>
       ) : null}
       {/* 트랙·수치·안내는 행 하나로 묶어 같은 면에 잇는다 — 카드 형제로 두면 면 밖에 떠 따로 읽힌다. */}
-      {mobile ? null : (
-        <div className="global-settings-row is-stack compact-timing-body">
+      <div className="global-settings-row is-stack compact-timing-body">
       <div className="compact-timing-track-wrap">
         {/* 보이는 range 하나가 트랙이다 — 숨긴 range와 따로 그린 손잡이를 겹치면 포커스 링이 트랙 래퍼
             전체에 서서 카드 가장자리에서 잘린다. 손잡이와 포커스 링은 공유 `.fleet-slider`가 그리고, 막대와
@@ -285,14 +281,13 @@ function AiGatewayCompactTimingCard() {
             })}
         </p>
       ) : null}
-        </div>
-      )}
+      </div>
     </SettingsGroup>
   );
 }
 
 function AiGatewayDiagnosticsCard() {
-  const t = getT(useTerminalLocale(), useMobileSettingsHost() !== null);
+  const t = getT(useTerminalLocale());
   const settings = useSystemPromptSettingsStore();
   const state = settings.state;
   const saving = settings.savingFields;
@@ -326,7 +321,7 @@ function SettingsHelp({ title, id, children }: {
   readonly id?: string;
   readonly children: React.ReactNode;
 }) {
-  const t = getT(useTerminalLocale(), useMobileSettingsHost() !== null);
+  const t = getT(useTerminalLocale());
   return (
     <SettingsHelpTip ariaLabel={t("terminal.settings.helpTipAria", { title })} id={id}>
       {children}

@@ -53,8 +53,8 @@ const REMAINING_DOCUMENT_API_URL_FILES = new Set<string>([]);
 const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
   // 단일 팝업 포털 관문(`PopupPortal`) — 모든 팝업·모달·시트·툴팁이 통과하는 유일한 `createPortal` 출구.
   "foundation/ui/popup-layer.tsx",
-  // 팝업 아님: 모바일 Objective 본문(터미널·대화)을 언마운트 없이 DOM에 주차하는 풀.
-  "core/client/src/chrome/mobile/objective-body-pool.tsx",
+  // 팝업 아님: Objective 본문을 언마운트하지 않고 대화 슬롯과 대기 영역 사이에서 옮긴다.
+  "core/client/src/chrome/pane/objective-body-pool.tsx",
   // 팝업 아님: 공용 `contenteditable` 리치 입력창의 토큰 노드에 인라인 아이콘을 꽂음.
   "features/execution/client/composer-primitives/rich-inline-editor.tsx",
   // 팝업 아님: 대화 화면 상단 알약 도구를 헤더 띠 슬롯에 꽂음.

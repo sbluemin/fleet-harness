@@ -63,8 +63,8 @@ export const PROVIDER_NAME: Readonly<Record<ProviderId, string>> = {
   gemini: "Gemini",
 };
 
-export function providerName(id: ProviderId, mobile = false): string {
-  return mobile && id === "claude" ? "Claude" : PROVIDER_NAME[id];
+export function providerName(id: ProviderId): string {
+  return PROVIDER_NAME[id];
 }
 
 /**
@@ -888,7 +888,6 @@ export function CliAuthControls({ provider, api, status, quota, layout = "inline
 
 function ProviderCard({
   id,
-  mobile,
   provider,
   spotlight,
   now,
@@ -900,7 +899,6 @@ function ProviderCard({
   onOpenProviderModels,
 }: {
   readonly id: ProviderId;
-  readonly mobile: boolean;
   readonly provider: ProviderDto;
   readonly spotlight: boolean;
   readonly now: number;
@@ -911,7 +909,7 @@ function ProviderCard({
   readonly manualRefreshing?: boolean;
   readonly onOpenProviderModels?: () => void;
 }) {
-  const name = id === "claude" ? "Claude" : providerName(id, mobile);
+  const name = id === "claude" ? "Claude" : providerName(id);
   const cli = id === "claude" || id === "antigravity";
   const hostRead = isHostQuotaProvider(id);
   const readable = hasReadableWindows(provider);
@@ -1036,7 +1034,7 @@ function QuotaReadings({ provider, now, locale, t }: {
 type SummaryResponse = QuotaSummaryDto & { readonly revalidating?: boolean };
 
 /**
- * 사용 한도 요약의 읽기 상태 — 팝업 패널(데스크톱)과 폰의 설정 상세가 같은 원천·같은 폴링을 쓴다.
+ * 사용 한도 요약의 읽기 상태 — 팝업 패널이 원천과 폴링을 공유한다.
  * 마운트되어 있는 동안 폴링은 이 훅의 소유자 몫이다(holdQuotaPanel).
  * 마지막으로 그린 요약은 `summary-store`에 남아 재열기 시 즉시 복원되고, 서버 전환 시 동기적으로 비워진다.
  */
@@ -1223,11 +1221,10 @@ export function useQuotaData(api: ClientApiCapability) {
  */
 const SPOTLIGHT_DURATION_MS = 900;
 
-export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProvider = null, spotlightAccount = null, onOpenProviderModels, onClose }: {
+export function QuotaPanel({ api, locale, labelId, spotlightProvider = null, spotlightAccount = null, onOpenProviderModels, onClose }: {
   readonly api: ClientApiCapability;
   readonly locale: ConsoleLocale;
   readonly labelId: string;
-  readonly mobile?: boolean;
   /** 상단 요약 링 클릭으로 열렸을 때 해당 공급자 구역으로 부드럽게 스크롤하고 은은히 강조한다. */
   readonly spotlightProvider?: ProviderId | null;
   readonly spotlightAccount?: string | null;
@@ -1235,7 +1232,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
   /** Codex 계정 관리와 API 키 입력은 공급자 탭에서 한다. */
   readonly onOpenProviderModels?: () => void;
 }) {
-  const t = useMemo(() => getT(locale, mobile), [locale, mobile]);
+  const t = useMemo(() => getT(locale), [locale]);
   const { data, checkedAt, now, requestError, refresh, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData(api);
   const { providerOrder, hasPersonalOrder } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
   const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
@@ -1306,7 +1303,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
             onClick={() => setAccountsOpen(!accountsOpen)}>
             <span className="quota-account-toggle__top">
               <span className="quota-provider__mark quota-provider__mark--codex">{providerGlyph(id)}</span>
-              <span className="quota-account-toggle__name">{providerName(id, mobile)}</span>
+              <span className="quota-account-toggle__name">{providerName(id)}</span>
               <span className="quota-plan">{t(accounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: accounts.rows.length })}</span>
               <span aria-hidden="true" className="quota-account-chevron" />
             </span>
@@ -1330,7 +1327,6 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
     <ProviderCard
       key={id}
       id={id}
-      mobile={mobile}
       provider={providerFor(id)}
       spotlight={activeSpotlight === id}
       now={now}

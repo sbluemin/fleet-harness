@@ -1,10 +1,8 @@
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import type {
   AppUpdateState,
-  BackNavigation,
   ConnectionSlot,
   ConnectionStatus,
-  DevicePreferences,
   DeviceStorage,
   FontSlot,
   ManagedConsoleControls,
@@ -23,7 +21,6 @@ import type {
   SocketKind,
   SocketLike,
   SocketOpenError,
-  SystemBars,
   TitleBar,
   UpdateSlot,
   WindowControls,
@@ -565,7 +562,6 @@ export interface FakeServerManagementOptions {
   readonly onAdd?: (accessLink: string) => ServerAddResult | Promise<ServerAddResult>;
   readonly onForget?: (id: string) => void | Promise<void>;
   readonly onRename?: (id: string, label: string) => void | Promise<void>;
-  readonly scanAccessLink?: (() => Promise<string | null>) | null;
   /** false이면 `onExternalAdd`를 `null`로 둔다(기본값 true). */
   readonly supportExternalAdd?: boolean;
 }
@@ -620,7 +616,6 @@ export function createFakeServerManagement(options: FakeServerManagementOptions 
       renameCalls.push({ id, label });
       await options.onRename?.(id, label);
     },
-    scanAccessLink: options.scanAccessLink !== undefined ? options.scanAccessLink : null,
     emitExternalAdd(result: ServerAddResult): void {
       if (!supportExternalAdd) return;
       if (listeners.size === 0) {
@@ -670,16 +665,12 @@ export interface CreateFakeScreenSlotsOptions {
   /** true이면 `createFakeServerManagement()`를 생성해 `slots.connections.manage`와 `bundle.manage`에 꽂는다. */
   readonly withManage?: boolean | FakeServerManagementOptions;
   readonly screenSource?: ShellSlot["screenSource"];
-  readonly layout?: ShellSlot["layout"];
   readonly appVersion?: string | null;
-  /** 기본값 `""`(앱 출처 뿌리). 웹·모바일을 흉내 낼 때는 `"/console"`. */
+  /** 기본값 `""`(앱 출처 뿌리). 웹을 흉내 낼 때는 `"/console"`. */
   readonly routeBase?: string;
   readonly withWindow?: boolean;
-  readonly withSystemBars?: boolean;
-  readonly withPreferences?: boolean;
   readonly withStorage?: boolean;
   readonly storageInitial?: Readonly<Record<string, string>>;
-  readonly withBack?: boolean;
   readonly withManaged?: boolean;
   readonly withPages?: boolean;
   readonly withUpdates?: boolean;
@@ -724,38 +715,6 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
         toggleMaximize: () => undefined,
         close: () => undefined,
         titleBar,
-      }
-    : null;
-
-  const systemBars: SystemBars | null = options.withSystemBars
-    ? { setSurfaces: () => undefined, setEdgeToEdge: () => undefined }
-    : null;
-
-  const preferences: DevicePreferences | null = options.withPreferences
-    ? (() => {
-        const colorMode = createFakeSlotValue<"system" | "dark" | "light">("system");
-        const textSize = createFakeSlotValue<"small" | "default" | "large">("default");
-        const systemScheme = createFakeSlotValue<"dark" | "light">("dark");
-        return {
-          colorMode,
-          setColorMode: (mode) => colorMode.set(mode),
-          textSize,
-          setTextSize: (size) => textSize.set(size),
-          systemScheme,
-        };
-      })()
-    : null;
-
-  const backHandlers: Array<() => boolean> = [];
-  const back: BackNavigation | null = options.withBack
-    ? {
-        register(handler) {
-          backHandlers.push(handler);
-          return () => {
-            const idx = backHandlers.lastIndexOf(handler);
-            if (idx >= 0) backHandlers.splice(idx, 1);
-          };
-        },
       }
     : null;
 
@@ -817,7 +776,6 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
     appVersion: options.appVersion ?? null,
     routeBase: options.routeBase ?? "",
     screenSource: options.screenSource,
-    layout: options.layout ?? "auto",
     signalReady: () => { signalReadyCalls += 1; },
     setLocale: (locale) => { locales.push(locale); },
     insets,
@@ -825,12 +783,9 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
       assertValidAppearanceColors(appearance);
       appearances.push(appearance);
     },
-    systemBars,
-    preferences,
     storage: options.withStorage === false ? null : storage,
     openExternal: (url) => { openedExternal.push(url); },
     window: windowControls,
-    back,
     managed,
   };
 

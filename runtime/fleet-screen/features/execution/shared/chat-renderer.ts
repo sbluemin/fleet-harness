@@ -83,8 +83,6 @@ export interface AgentChatTranscriptEntry {
 export interface AgentChatTranscriptProps {
   readonly entries: readonly AgentChatTranscriptEntry[];
   readonly language: "en" | "ko";
-  /** Phone layout — answer actions and spacing follow the mobile chat surface. */
-  readonly mobile?: boolean;
   /**
    * Bring the turn that was running at this time into view and mark it briefly. A new `nonce` repeats the request for the
    * same time.
@@ -186,7 +184,7 @@ export interface AgentConversationProps {
   /**
    * The surface's composer seats `decision` itself, joined to its capsule as one composer shell (desktop). The conversation then
    * draws neither part; it only ends the log at the dock's top edge while a decision waits and lets the decision take the place of the
-   * working line. Phones ignore it.
+   * working line.
    */
   readonly decisionInComposer?: boolean;
   /** Optional domain-owned inline content and footer; omitted parts keep the standard message renderer. */
@@ -234,8 +232,6 @@ export interface AgentDecisionCardProps {
   readonly language: "en" | "ko";
   /** The commodore UUID whose face a `commodore` asker's mark shows — the same face as the card and list. */
   readonly commodoreId?: string;
-  /** Phone layout — the open link reads as the phone's objective view. */
-  readonly mobile?: boolean;
   /** The answer was accepted — the plugin takes the card down. */
   readonly onAnswered: (decisionId: string) => void;
 }

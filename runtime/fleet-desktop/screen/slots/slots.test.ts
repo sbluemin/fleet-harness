@@ -101,7 +101,6 @@ describe("ConnectionSlot", () => {
       expect(home.detail.get()).toBeNull();
       expect(home.mark.get()).toBeNull();
       expect(slot.preferred).toBe("home");
-      expect(slot.manage?.scanAccessLink).toBeNull();
 
       let labelChanges = 0;
       const offLabel = home.label.subscribe(() => {
@@ -821,7 +820,6 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
 
     // Composite assembly check.
     const assembled = createDesktopScreenSlots(fake.bridge);
-    expect(assembled.slots.shell.layout).toBe("wide");
     expect(assembled.slots.connections.home?.id).toBe("home");
     assembled.dispose();
   });

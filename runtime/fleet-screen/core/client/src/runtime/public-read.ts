@@ -7,19 +7,11 @@
  */
 
 import { PUBLIC_READ_ADDRESSES } from "@fleet-console/protocol/api/public-addresses";
-import { getScreenSlots, getScreenStorage } from "./screen-runtime.js";
+import { getScreenStorage } from "./screen-runtime.js";
 
 const GITHUB_STARS_API_URL = PUBLIC_READ_ADDRESSES[0];
 const GITHUB_STARS_CACHE_KEY = "fleet-console.github-stars";
 const GITHUB_STARS_TTL_MS = 6 * 60 * 60 * 1000;
-
-/**
- * 계약 7절 규칙 2: 모바일(`layout === "compact"`) 문서는 `connect-src`를 앱 출처 하나로
- * 고정하므로 공개 읽기 GET을 발행하지 않는다.
- */
-export function isPublicReadDisabledForLayout(): boolean {
-  return getScreenSlots()?.shell.layout === "compact";
-}
 
 /** 기기 저장소 캐시에서 마지막으로 기록한 GitHub 별 수를 읽는다. 없거나 손상됐으면 null. */
 export function readCachedGithubStars(): number | null {
@@ -59,7 +51,6 @@ export function writeCachedGithubStars(count: number, now = Date.now()): void {
  * 실패하거나 숫자가 아니면 null을 돌려준다(계약 7절: 실패는 "값 없음" 취급).
  */
 export async function fetchPublicGithubStars(): Promise<number | null> {
-  if (isPublicReadDisabledForLayout()) return null;
   try {
     const response = await fetch(GITHUB_STARS_API_URL, {
       method: "GET",

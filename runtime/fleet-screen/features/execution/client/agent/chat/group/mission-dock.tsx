@@ -153,24 +153,6 @@ function writePrefs(storage: ScreenStorage | null, prefs: MissionDockPrefs): voi
   }
 }
 
-function isMobileDocument(): boolean {
-  return typeof document !== "undefined" && document.documentElement.dataset.viewMode === "mobile";
-}
-
-function useMobileDocument(): boolean {
-  const [mobile, setMobile] = React.useState(isMobileDocument);
-  React.useEffect(() => {
-    if (typeof document === "undefined") return;
-    const sync = () => setMobile(isMobileDocument());
-    sync();
-    if (typeof MutationObserver === "undefined") return;
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-view-mode"] });
-    return () => observer.disconnect();
-  }, []);
-  return mobile;
-}
-
 export function MissionDockSplit({
   children,
   renderMissionGraph,
@@ -181,7 +163,6 @@ export function MissionDockSplit({
 }: MissionDockSplitProps) {
   const t = translators[language ?? "en"];
   const storage = useOptionalScreenStorage();
-  const docMobile = useMobileDocument();
   const trackDrag = usePointerDrag();
 
   const splitRef = React.useRef<HTMLDivElement | null>(null);
@@ -223,17 +204,17 @@ export function MissionDockSplit({
     return () => observer.disconnect();
   }, []);
 
-  const isPhone = compact || docMobile;
+  const isCompact = compact;
   const isNarrow = size.width > 0 && size.width < LIMITS.minChatWidth + LIMITS.minVerticalWidth + LIMITS.separatorAllowance;
-  // 폰·좁은 서랍처럼 폭이 하단 도킹을 정하는 자리에서는 좌우/상하 분할을 고를 수 없다 — 분할 전환 버튼 2개를 그래프 머리에서 뺀다.
+  // 컴팩트 표면·좁은 서랍처럼 폭이 하단 도킹을 정하는 자리에서는 좌우/상하 분할을 고를 수 없다 — 분할 전환 버튼 2개를 그래프 머리에서 뺀다.
   // 그래프 방향은 넓은 자리에서 고른 값을 그대로 따른다.
-  const dockLocked = isPhone || isNarrow;
+  const dockLocked = isCompact || isNarrow;
   const placement: "side" | "bottom" = dockLocked || prefs.direction === "horizontal" ? "bottom" : "side";
-  // 데스크톱 좁은 창에서 자동 스택돼도 실제 우측 레일은 보이므로 칩 영역을 계속 비운다.
-  const effectiveReserveRail = !isPhone && reserveRail;
+  // 좁은 창에서 자동 스택돼도 실제 우측 레일은 보이므로 칩 영역을 계속 비운다.
+  const effectiveReserveRail = !isCompact && reserveRail;
 
   const sideBounds = axisBounds("side", size.width, size.height, false);
-  const bottomBounds = axisBounds("bottom", size.width, size.height, isPhone);
+  const bottomBounds = axisBounds("bottom", size.width, size.height, isCompact);
   const effectiveWidth = clamp(prefs.verticalWidth, sideBounds.min, sideBounds.max);
   const effectiveHeight = clamp(prefs.horizontalHeight, bottomBounds.min, bottomBounds.max);
   const activeBounds = placement === "side" ? sideBounds : bottomBounds;
@@ -270,7 +251,7 @@ export function MissionDockSplit({
 
   const onResizerPointerDown = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
-    const liveBounds = axisBounds(placement, size.width, size.height, isPhone);
+    const liveBounds = axisBounds(placement, size.width, size.height, isCompact);
     const snapshot = prefsRef.current;
     const startVal = placement === "side"
       ? clamp(snapshot.verticalWidth, liveBounds.min, liveBounds.max)
@@ -306,7 +287,7 @@ export function MissionDockSplit({
         setAnnouncement(t(placement === "side" ? "dock.announce.width" : "dock.announce.height", { px: latest }));
       },
     });
-  }, [isPhone, persistPrefs, placement, size.height, size.width, t, trackDrag]);
+  }, [isCompact, persistPrefs, placement, size.height, size.width, t, trackDrag]);
 
   const onResizerKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? LIMITS.shiftStepPx : LIMITS.stepPx;
@@ -388,7 +369,7 @@ export function MissionDockSplit({
       className={className ? `mission-dock-split ${className}` : "mission-dock-split"}
       data-layout-mode={prefs.direction}
       data-dock-placement={placement}
-      data-compact={isPhone ? "true" : "false"}
+      data-compact={isCompact ? "true" : "false"}
       data-rail-reserve={effectiveReserveRail ? "true" : "false"}
       data-resizing={dragging ? "true" : undefined}
       style={splitStyle}

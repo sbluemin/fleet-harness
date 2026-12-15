@@ -21,8 +21,8 @@ export function consoleId(mount: ScreenTestMount | null, target: { id: string } 
 
 /**
  * Switch-contract fixtures select the active console through the mount's own server registry, the runtime call
- * every product switch path ends in. Tests of the switching UI itself click the real control (a commodore row,
- * the stopped-screen switcher, the mobile console list) instead.
+ * every product switch path ends in. Tests of the switching UI itself click the real control (a commodore row or
+ * the stopped-screen switcher) instead.
  */
 export function selectConsole(mount: ScreenTestMount | null, target: { id: string } | { label: string }): void {
   const id = consoleId(mount, target);

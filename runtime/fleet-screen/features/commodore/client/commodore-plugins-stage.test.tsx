@@ -169,7 +169,7 @@ function mountStage(inspectGate?: Promise<void>) {
   });
 
   popupHost = document.createElement("div");
-  const fake = createFakeScreenSlots({ popupRoot: popupHost, connections: [conn], appVersion: "1.0.0", layout: "wide" });
+  const fake = createFakeScreenSlots({ popupRoot: popupHost, connections: [conn], appVersion: "1.0.0" });
   cleanups.push(bindScreenSlotsForTest(fake.slots));
 
   const registry = createServerStoreRegistry({
@@ -429,7 +429,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       },
     });
 
-    const fake = createFakeScreenSlots({ connections: [connA, connB], appVersion: "1.0.0", layout: "wide" });
+    const fake = createFakeScreenSlots({ connections: [connA, connB], appVersion: "1.0.0" });
     cleanups.push(bindScreenSlotsForTest(fake.slots));
 
     const registry = createServerStoreRegistry({

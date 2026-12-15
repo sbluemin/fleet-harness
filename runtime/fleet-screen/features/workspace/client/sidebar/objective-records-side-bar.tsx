@@ -185,7 +185,7 @@ export function ObjectiveRecordsSideBar({
   const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
   const activeServerManaged = useManagedServer(activeServerStore);
   const pendingJump = usePendingServerJump(activeServerStore?.id ?? null);
-  // Desktop 다중 서버 길이 통합 배치를 활성화하면 서버 머리글 없이 한 벌로 그린다. 브라우저·모바일은 아래 로컬 경로 그대로다.
+  // Desktop 다중 서버 길이 통합 배치를 활성화하면 서버 머리글 없이 한 벌로 그린다. 브라우저는 아래 로컬 경로 그대로다.
   const unifiedReady = unified.active && unified.layout !== null;
   const sidebarSectionsRef = useRef(sidebarSections);
   const { objectiveRecordRuntime, objectiveRecordsHydrated, pendingSideBarAddTheater, activeObjectiveId } = useConsoleState();

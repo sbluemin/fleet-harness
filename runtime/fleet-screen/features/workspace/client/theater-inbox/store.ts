@@ -1,6 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
@@ -14,7 +13,6 @@ import type { ClientTheaterInboxCapability, TheaterInboxAddress, TheaterInboxFoc
  *
  * 데스크톱에서는 오른쪽 패널 탭 자리를 차지하므로 서버별 `ServerStore.retain("workspace:theater-inbox")`에 보존하되,
  * 서버 전환 시 포커스 강탈·분리된 DOM 참조를 막기 위해 `focusRequest`와 `!isConnected` 상태의 `opener`는 걷는다.
- * 모바일에서는 시트/서브 화면이 전환 시 닫히므로 모바일 배치로 돌아올 때 묵은 데스크톱 상태를 자동으로 열지 않는다.
  */
 export const THEATER_INBOX_RETAIN_KEY = "workspace:theater-inbox";
 
@@ -62,11 +60,6 @@ function emit(): void {
 function sanitizeBucketForSwitch(bucket: TheaterInboxBucket): void {
   const current = bucket.state;
   if (!current) return;
-  if (getViewModeSnapshot().effective === "mobile") {
-    bucket.state = null;
-    bucket.snapshot = null;
-    return;
-  }
   const nextOpener = current.opener && current.opener.isConnected ? current.opener : null;
   if (current.focusRequest === null && current.opener === nextOpener) return;
   bucket.state = {

@@ -27,8 +27,6 @@ import { createComposerAttachments } from "../features/execution/client/composer
 import { GroupComposer } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { UnifiedMediaViewerHost } from "../core/client/src/chrome/media-viewer/unified-media-viewer.js";
 import { resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
-import { closeTopBackLayer } from "../core/client/src/chrome/mobile/mobile-back.js";
-import { hasActiveOverlayHistory } from "../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { ChatFileDialog } from "../features/execution/client/agent/chat-file-dialog.js";
 import { openResultViewer, resetEvidenceViewer } from "../features/objectives/client/evidence-viewer.js";
 import { SidebarEmblemMenu } from "../features/workspace/client/conversation/conversation-dock.js";
@@ -87,7 +85,7 @@ vi.mock("../features/workspace/client/command-board/command-board-data.js", asyn
   };
 });
 
-import { CommandBoardStage, MobileCommandBoard } from "../features/workspace/client/command-board/command-board.js";
+import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -487,43 +485,33 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     act(() => { host.getController().dismissAllLayers(); });
     expect(host.popupHost.querySelector(".media-viewer")).toBeNull();
 
-    // Mobile Back (hardware back layer + browser popstate) routes through the unsaved-edit guard and preserves history
-    host.render(
-      <>
-        <ComposerAttachmentTray store={attachments} t={composerT("en")} />
-        <UnifiedMediaViewerHost language="en" mobile />
-      </>,
-    );
-    const mobileThumb = host.mountNode.querySelector<HTMLButtonElement>(".fc-composer-attachment__open")!;
-    act(() => { mobileThumb.click(); });
-    expect(hasActiveOverlayHistory()).toBe(true);
+    // Reopen from the composer and verify both choices of the unsaved-edit guard.
+    act(() => { openThumb.click(); });
     await act(async () => {
       host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-edit")!.click();
       await Promise.resolve();
     });
-    const mobileCanvas = host.popupHost.querySelector<HTMLCanvasElement>(".fc-composer-editor__canvas")!;
+    const discardCanvas = host.popupHost.querySelector<HTMLCanvasElement>(".fc-composer-editor__canvas")!;
     act(() => {
-      mobileCanvas.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 30, clientY: 30 }));
+      discardCanvas.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 30, clientY: 30 }));
     });
-    // Hardware Back while dirty opens unsaved confirm bar without unmounting viewer
-    act(() => { expect(closeTopBackLayer()).toBe(true); });
+    // Escape while dirty opens unsaved confirm bar without unmounting viewer
+    pressEscape();
     expect(host.popupHost.querySelector(".media-viewer-confirm")).not.toBeNull();
     expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
     // Clicking Keep editing dismisses confirm and preserves edit mode
     act(() => { host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-confirm button.is-primary")!.click(); });
     expect(host.popupHost.querySelector(".media-viewer-confirm")).toBeNull();
     expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
-    // Browser back gesture (popstate) while dirty shows confirm bar AND re-registers overlay history
-    window.history.replaceState({}, "");
-    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    // A second attempt to leave still guards the dirty draft.
+    pressEscape();
     expect(host.popupHost.querySelector(".media-viewer-confirm")).not.toBeNull();
     expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).not.toBeNull();
-    expect(hasActiveOverlayHistory()).toBe(true);
-    // Discard exits edit mode, then next hardware Back closes the viewer
+    // Discard exits edit mode, then the next Escape closes the viewer
     act(() => { host.popupHost.querySelector<HTMLButtonElement>(".media-viewer-confirm button:not(.is-primary)")!.click(); });
     expect(host.popupHost.querySelector('.media-viewer[data-editing="true"]')).toBeNull();
     expect(host.popupHost.querySelector(".media-viewer")).not.toBeNull();
-    act(() => { expect(closeTopBackLayer()).toBe(true); });
+    pressEscape();
     expect(host.popupHost.querySelector(".media-viewer")).toBeNull();
     expect(document.activeElement).toBe(openThumb);
   });
@@ -646,7 +634,7 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     expect(host.mountNode.querySelector('#sidebar-emblem-menu[role="menu"]')).toBeNull();
   });
 
-  it("CommandBoardStage and MobileCommandBoard register card inspector and popovers for LIFO Escape and dismissAllLayers", () => {
+  it("CommandBoardStage registers card inspector and popovers for LIFO Escape and dismissAllLayers", () => {
     const host = setupHost();
 
     let setModalOpenRef: ((open: boolean) => void) | null = null;
@@ -750,18 +738,5 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
 
     pressEscape(quickAddTextarea);
     expect(host.mountNode.querySelector(".command-board-quick-add-box")).toBeNull();
-
-    // 4) MobileCommandBoard card inspector modal closes on Escape and dismissAllLayers
-    host.render(<MobileCommandBoard />);
-    const mobileCard = host.mountNode.querySelector<HTMLElement>(".command-board-card")!;
-    act(() => { mobileCard.click(); });
-    expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
-    pressEscape();
-    expect(host.mountNode.querySelector("[data-command-board-sheet]")).toBeNull();
-
-    act(() => { mobileCard.click(); });
-    expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
-    act(() => { host.getController().dismissAllLayers(); });
-    expect(host.mountNode.querySelector("[data-command-board-sheet]")).toBeNull();
   });
 });

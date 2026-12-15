@@ -21,7 +21,6 @@ import {
   ConnectionUnavailableError,
   MonitoringReadOnlyError,
   ScreenStorageNotBoundError,
-  createLayoutPolicyStore,
   createScreenStorage,
   createServerStore,
   createServerStoreRegistry,
@@ -430,20 +429,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(winListeners.get("storage")?.size ?? 0).toBe(0);
   });
 
-  it("resolves layout policy without UA sniffing and falls back server mark deterministically", () => {
-    const wide = createLayoutPolicyStore("wide", null);
-    wide.__setViewportNarrowForTests(true);
-    expect(wide.get().effective).toBe("desktop");
-
-    const compact = createLayoutPolicyStore("compact", null);
-    compact.__setViewportNarrowForTests(false);
-    expect(compact.get().effective).toBe("mobile");
-
-    const auto = createLayoutPolicyStore("auto", null);
-    expect(auto.get().effective).toBe("desktop");
-    auto.__setViewportNarrowForTests(true);
-    expect(auto.get().effective).toBe("mobile");
-
+  it("falls back to a deterministic server mark", () => {
     const withMark = createFakeServerConnection({ id: "s1", label: "Workstation", mark: { letters: "WS", tone: "teal" } });
     expect(resolveServerMark(withMark)).toEqual({ letters: "WS", tone: "teal" });
 
@@ -474,9 +460,6 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     bundle.slots.shell.setLocale("ko");
     expect(bundle.shell.locales).toEqual(["ko"]);
 
-    wide.dispose();
-    compact.dispose();
-    auto.dispose();
   });
 
   it("allows user reopenByUser() from both closed and incompatible, and throws when transitional storage is accessed before binding", () => {
@@ -522,7 +505,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       ["fleet-console.theme-hint", "dark"],
       [BROWSER_COLUMN_WIDTH_KEY, "560"],
       // Unprefixed server keys (static + dynamic prefixes)
-      ["fleet.mobile.commodore", "cmd-42"],
+      ["fleet-console.rail.pinnedPanels", '["files"]'],
       ["fleet-console.rail.activePanelId", "objectives"],
       ["fleet-console.update.seen", "1.320.0"],
       ["fleet-console.canvas.theater-1", "{\"objectiveRecordOrder\":[\"a\",\"b\"]}"],
@@ -530,7 +513,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       ["fleet-console.conversation.lastPanel", "taskforce-overview"],
       ["fleet-console.conversation.taskforce.lastTab", "taskforce-overview"],
       // Pre-existing scoped value (must NOT be overwritten!)
-      [serverStorageKey("rem-mobile", "fleet-console.rail.activePanelId"), "files"],
+      [serverStorageKey("remote-a", "fleet-console.rail.activePanelId"), "files"],
     ]);
     const fakeWebStorage: Storage = {
       get length() { return backing.size; },
@@ -541,40 +524,40 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       setItem(key: string, value: string) { backing.set(key, value); },
     };
 
-    expect(isLegacyServerStorageKey("fleet.mobile.commodore")).toBe(true);
+    expect(isLegacyServerStorageKey("fleet-console.rail.pinnedPanels")).toBe(true);
     expect(isLegacyServerStorageKey("fleet-console.canvas.theater-1")).toBe(true);
     expect(isLegacyServerStorageKey("fleet-console.locale")).toBe(false);
     expect(isLegacyServerStorageKey("fleet-console.conversation.lastPanel")).toBe(false);
     expect(isLegacyServerStorageKey("fleet-console.conversation.taskforce.lastTab")).toBe(false);
-    expect(isLegacyServerStorageKey("c:rem-mobile:fleet.mobile.commodore")).toBe(false);
+    expect(isLegacyServerStorageKey("c:remote-a:fleet-console.rail.pinnedPanels")).toBe(false);
 
-    const first = migrateLegacyServerStorage("rem-mobile", { storage: fakeWebStorage });
+    const first = migrateLegacyServerStorage("remote-a", { storage: fakeWebStorage });
     expect(first.skipped).toBe(false);
     expect(first.migratedKeys).toEqual(expect.arrayContaining([
-      "fleet.mobile.commodore",
+      "fleet-console.rail.pinnedPanels",
       "fleet-console.update.seen",
       "fleet-console.canvas.theater-1",
     ]));
     expect(first.migratedKeys).not.toContain("fleet-console.conversation.lastPanel");
     expect(first.migratedKeys).not.toContain("fleet-console.conversation.taskforce.lastTab");
     // Existing scoped value was NOT overwritten, and legacy unprefixed keys were NOT deleted
-    expect(backing.get(serverStorageKey("rem-mobile", "fleet-console.rail.activePanelId"))).toBe("files");
-    expect(backing.get(serverStorageKey("rem-mobile", "fleet.mobile.commodore"))).toBe("cmd-42");
-    expect(backing.get(serverStorageKey("rem-mobile", "fleet-console.canvas.theater-1"))).toBe("{\"objectiveRecordOrder\":[\"a\",\"b\"]}");
-    expect(backing.has(serverStorageKey("rem-mobile", "fleet-console.conversation.lastPanel"))).toBe(false);
-    expect(backing.has(serverStorageKey("rem-mobile", "fleet-console.conversation.taskforce.lastTab"))).toBe(false);
-    expect(backing.get("fleet.mobile.commodore")).toBe("cmd-42");
+    expect(backing.get(serverStorageKey("remote-a", "fleet-console.rail.activePanelId"))).toBe("files");
+    expect(backing.get(serverStorageKey("remote-a", "fleet-console.rail.pinnedPanels"))).toBe('["files"]');
+    expect(backing.get(serverStorageKey("remote-a", "fleet-console.canvas.theater-1"))).toBe("{\"objectiveRecordOrder\":[\"a\",\"b\"]}");
+    expect(backing.has(serverStorageKey("remote-a", "fleet-console.conversation.lastPanel"))).toBe(false);
+    expect(backing.has(serverStorageKey("remote-a", "fleet-console.conversation.taskforce.lastTab"))).toBe(false);
+    expect(backing.get("fleet-console.rail.pinnedPanels")).toBe('["files"]');
     // Device keys were NOT copied into server scope
-    expect(backing.has(serverStorageKey("rem-mobile", "fleet-console.locale"))).toBe(false);
-    expect(backing.has(serverStorageKey("rem-mobile", BROWSER_COLUMN_WIDTH_KEY))).toBe(false);
+    expect(backing.has(serverStorageKey("remote-a", "fleet-console.locale"))).toBe(false);
+    expect(backing.has(serverStorageKey("remote-a", BROWSER_COLUMN_WIDTH_KEY))).toBe(false);
     // One-time marker written
-    expect(backing.get(serverStorageKey("rem-mobile", LEGACY_SERVER_STORAGE_MIGRATED_KEY))).toBe("1");
+    expect(backing.get(serverStorageKey("remote-a", LEGACY_SERVER_STORAGE_MIGRATED_KEY))).toBe("1");
 
     // Second call is a one-time no-op even if the user later deletes a migrated key
-    backing.delete(serverStorageKey("rem-mobile", "fleet.mobile.commodore"));
-    const second = migrateLegacyServerStorage("rem-mobile", { storage: fakeWebStorage });
+    backing.delete(serverStorageKey("remote-a", "fleet-console.rail.pinnedPanels"));
+    const second = migrateLegacyServerStorage("remote-a", { storage: fakeWebStorage });
     expect(second).toEqual({ skipped: true, migratedKeys: [] });
-    expect(backing.has(serverStorageKey("rem-mobile", "fleet.mobile.commodore"))).toBe(false);
+    expect(backing.has(serverStorageKey("remote-a", "fleet-console.rail.pinnedPanels"))).toBe(false);
   });
 
   it("evicts locally and remotely closed sockets immediately from ServerStore tracking without waiting for next open", async () => {

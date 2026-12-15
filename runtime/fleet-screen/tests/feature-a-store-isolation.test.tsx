@@ -18,7 +18,6 @@ import {
   notifyActiveServerSwitchForTest,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
-import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStore, createServerStoreRegistry, type ServerStore } from "../core/client/src/runtime/server-store.js";
@@ -95,7 +94,6 @@ import {
   getCommandBoardState,
   toggleCommandBoardCommodoreFilter,
 } from "../features/workspace/client/command-board/command-board-store.js";
-import "../features/workspace/client/conversation/context-rail/mobile.js";
 import { setContextFlyout, toggleContextDetail } from "../features/workspace/client/conversation/context-rail/store.js";
 import {
   getConversationStandIn,
@@ -140,7 +138,6 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "quota:toolbar-setting",
   "workspace:avatar-book",
   "workspace:conversation-slots",
-  "workspace:mobile-context-rail",
 ] as const;
 
 const PROMOTED_RETAINED_KEYS = [
@@ -455,10 +452,8 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     const fake = createFakeScreenSlots({ connections: [connA, connB] });
     const storage = createScreenStorage({ backend: fake.storage });
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
-    const layout = createLayoutPolicyStore(fake.slots.shell.layout);
-    const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers, layout };
+    const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers };
     cleanups.push(() => {
-      layout.dispose();
       servers.disposeAll();
       storage.dispose();
     });
@@ -665,11 +660,9 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     const storage = createScreenStorage({ backend: fake.storage });
     const unbindStorage = bindScreenStorageForTest(storage);
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
-    const layout = createLayoutPolicyStore(fake.slots.shell.layout);
-    const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers, layout };
+    const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers };
     cleanups.push(() => {
       resetGroupTimelineStore();
-      layout.dispose();
       servers.disposeAll();
       unbindStorage();
       storage.dispose();
@@ -1114,21 +1107,18 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     const bundle = createFakeScreenSlots({
       connections: [connA, connB],
       home: connA,
-      layout: "wide",
       routeBase: "",
     });
     const registry = createServerStoreRegistry({
       connections: bundle.slots.connections,
       screenStorage: testStorage.storage,
     });
-    const layout = createLayoutPolicyStore(bundle.slots.shell.layout);
     const serverA = registry.get("srv-a")!;
     const serverB = registry.get("srv-b")!;
     const runtimeValue: ScreenRuntimeValue = {
       slots: bundle.slots,
       storage: testStorage.storage,
       servers: registry,
-      layout,
     };
 
     const container = document.createElement("div");
@@ -1244,7 +1234,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       act(() => { root.unmount(); });
       container.remove();
       registry.disposeAll();
-      layout.dispose();
       vi.unstubAllGlobals();
     }
   });

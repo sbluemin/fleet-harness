@@ -508,7 +508,7 @@ export function createPopupLayerController(
 }
 
 /**
- * 웹·모바일·단위 테스트용 인라인 슬롯 생성기(같은 문서의 요소를 포털 대상으로 삼고 `hold`/`show`는 no-op).
+ * 웹·단위 테스트용 인라인 슬롯 생성기(같은 문서의 요소를 포털 대상으로 삼고 `hold`/`show`는 no-op).
  */
 export function createInlinePopupLayerSlot(container: HTMLElement): PopupLayerSlot {
   return {
@@ -614,7 +614,7 @@ const VISUALLY_HIDDEN_BRIDGE_STYLE: React.CSSProperties = {
 
 /**
  * 화면 문서의 Tab 순서 끝에 서는 감시 요소(Desktop 등 팝업 층이 별도 문서일 때만 마운트).
- * - 웹·모바일(`popupDoc === screenDoc`)에서는 `popups.root` 자체가 문서 끝 Tab 순서에 있으므로
+ * - 웹(`popupDoc === screenDoc`)에서는 `popups.root` 자체가 문서 끝 Tab 순서에 있으므로
  *   이 감시 요소를 그리지 않아 여분의 Tab 정지점이 생기지 않는다.
  * - Desktop(`popupDoc !== screenDoc`)에서는 사용자가 Tab으로 화면 끝을 넘어가려 할 때 이 요소가
  *   포커스를 받아 `show()` 팝업을 임시 `hold()`로 승격하고 토스트 "되돌리기"·승인 미리보기 단추로

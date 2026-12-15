@@ -25,7 +25,6 @@ import {
 } from "../core/client/src/integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
 import { bindScreenStorageForTest, createFakeScreenSlots } from "../core/client/src/runtime/fake-slots.js";
-import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
@@ -84,10 +83,8 @@ function createScreenRuntime(initialPopupRoot: HTMLElement | null) {
   const fake = createFakeScreenSlots({ popupRoot: initialPopupRoot });
   const storage = createScreenStorage({ backend: fake.storage });
   const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
-  const layout = createLayoutPolicyStore(fake.slots.shell.layout);
-  const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers, layout };
+  const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers };
   cleanups.push(() => {
-    layout.dispose();
     servers.disposeAll();
     storage.dispose();
   });
@@ -861,7 +858,7 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
       const { harness, popupDoc, popupRoot } = mountWithMode(() => (
         <>
           <button type="button" data-testid="outside-surface">바깥</button>
-          <QuotaToolbarSummary layout="desktop" popoverAnchorRef={anchorRef} />
+          <QuotaToolbarSummary popoverAnchorRef={anchorRef} />
         </>
       ));
 

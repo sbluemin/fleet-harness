@@ -1,5 +1,7 @@
 # Privacy Policy — Fleet Console mobile app
 
+> This policy covers the previously distributed beta. Distribution is paused; see [distribution status](DISTRIBUTION.md).
+
 _Last updated: 2026-12-03_
 
 Fleet Console for iPhone, iPad, and Android is a client for a **Fleet Console you run yourself**, on
@@ -60,6 +62,8 @@ Questions about this policy: open an issue at <https://github.com/sbluemin/fleet
 ---
 
 # 개인정보 처리방침 — Fleet Console 모바일 앱
+
+> 이 방침은 기존 배포 베타 앱에 적용됩니다. 신규 배포는 중단되어 있습니다. [배포 상태](DISTRIBUTION.md)를 참고하세요.
 
 _최종 수정: 2026-12-03_
 

@@ -70,7 +70,6 @@ const MAP_FALLBACKS: Record<keyof MapPalette, string> = {
 
 function isLightRoot(root: Element | null, inkCss: string): boolean {
   if (root instanceof HTMLElement) {
-    if (root.dataset.viewMode === "mobile") return root.dataset.mobileScheme === "light";
     if (root.dataset.theme === "light") return true;
     if (root.dataset.theme === "dark") return false;
   }

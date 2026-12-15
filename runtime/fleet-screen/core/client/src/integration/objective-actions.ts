@@ -28,7 +28,7 @@ function archivingKey(objectiveId: string, serverId: string | null = getActiveSe
 }
 
 // 사람이 Objective을 치우는 단일 경로: Core 보관 → 화면 정리 → 재수화.
-// 캔버스 캡션·사이드바 칩·우클릭 메뉴·트리아지·모바일·플러그인 본문의 onClose와 ⌘K가 이 함수를 공유한다.
+// 캔버스 캡션·사이드바 칩·우클릭 메뉴·트리아지·플러그인 본문의 onClose와 ⌘K가 이 함수를 공유한다.
 // plugin.closeObjective은 부르지 않는다 — 그 훅은 세션과 첨부를 지우는 파괴적 정리였고, 보관의 실행 종료는
 // 서버가 비파괴로 맡는다. 보관은 하위 Objective까지 함께 치우므로 receipt의 objectiveIds가 토스트의 개수다.
 // 이미 진행 중인 같은 요청은 null을 돌려준다(호출자는 아무것도 하지 않는다).

@@ -290,26 +290,6 @@ export function AddHostDialog({
       });
   };
 
-  const scanQr = () => {
-    if (!manage?.scanAccessLink || busy) return;
-    setBusy(true);
-    setError(null);
-    void manage.scanAccessLink()
-      .then((scanned) => {
-        if (!aliveRef.current) return;
-        setBusy(false);
-        if (scanned && scanned.trim().length > 0) {
-          updateLink(scanned);
-          submitValue(scanned);
-        }
-      })
-      .catch(() => {
-        if (!aliveRef.current) return;
-        setError({ kind: "slotGeneric" });
-        setBusy(false);
-      });
-  };
-
   const openManagedFlow = () => {
     if (!managed?.openAddManaged || busy) return;
     const onBack = onReopenFromManaged;
@@ -441,11 +421,6 @@ export function AddHostDialog({
                 <p className="add-host-note">{t("screen.addDialog.linkHint")}</p>
               </form>
               <div className="add-host-foot">
-                {manage?.scanAccessLink ? (
-                  <button type="button" className="add-host-cancel add-host-qr" disabled={busy} onClick={scanQr}>
-                    {t("screen.servers.scanQr")}
-                  </button>
-                ) : null}
                 <button type="button" className="add-host-cancel" onClick={onClose}>
                   {t("common.cancel")}
                 </button>

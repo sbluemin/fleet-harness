@@ -245,7 +245,7 @@ export function useClusterRowActivity(item: SideBarRowItem, disabled = false): M
   return activities.find((activity) => activity !== null && activity !== "background") ?? activities.find((activity) => activity !== null) ?? null;
 }
 
-/** 데스크톱과 폰 지휘관 행이 같은 상태 문구를 읽는다. 일하는 줄은 `activity`(지금 하는 일의 계열)를 낱말로 말한다. */
+/** 지휘관 행의 상태 문구. 일하는 줄은 `activity`(지금 하는 일의 계열)를 낱말로 말한다. */
 export function clusterRowSummary(item: SideBarRowItem, locale: ConsoleLocale, t: ReturnType<typeof useT>, activity: MongleActivity | null = null, override?: ObjectiveClusterRowGlyph | ObjectiveMarkVisual) {
   const { row, anchor } = item;
   const state = override ?? rowGlyphState(item);
@@ -693,7 +693,7 @@ function ClusterRowAvatarSidebar({ item, rowState, label, decorative = false, si
   const { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime } = useConsoleState();
   const foldMarks = new Map(item.fold.map((entry) => [entry.objectiveRecord.id, entry.mark ?? entry.status ?? "idle"] as const));
   const working = clusterWorkingMembers(layout.cluster, anchor?.objectiveRecord?.id ?? layout.cluster.root, { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime }, foldMarks);
-  // 폰도 같은 얼굴·구성원을 쓰되 행 크기에 맞춰 키운다.
+  // 같은 얼굴·구성원을 행 크기에 맞춰 그린다.
   const size = working.length > 0 ? Math.round(full * 26 / 30) : full;
   // 사령관이 직접 묻는 줄은 그 Theater 사령관의 얼굴로 선다 — 지휘관 묶음이 아니다.
   const commander = row.commodore && !anchor && layout.cluster.commodoreId

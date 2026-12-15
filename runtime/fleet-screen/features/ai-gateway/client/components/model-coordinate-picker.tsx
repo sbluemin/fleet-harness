@@ -1,7 +1,6 @@
 import * as React from "react";
 
-import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { findRosterRow, type ModelRoster, type ModelRosterRow } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import type { ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import {
   PopupPortal,
@@ -12,7 +11,6 @@ import {
 } from "@fleet-console/ui/popup-layer";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import type { RoleGuide } from "../../../commodore/client/commodore-intelligence.js";
-import { useMobileSettingsHost, MobileSettingsRowLabelContext, type MobileCoordinateChoiceProps } from "../../../settings/client/mobile-host.js";
 import { launchProviderGlyph, type LaunchProviderGlyphId } from "./launch-provider-glyphs.js";
 import {
   ModelCoordinateList,
@@ -34,7 +32,7 @@ import {
  *
  * 원천은 모델 로스터(`ctx.models.read(target)`) 하나다. 데스크톱에서는 사령관/지휘관 모델 선택기와 동일한
  * `ModelCoordinateList` + `.commodore-settings-popover` 팝오버를 공유해 공급자 묶음·인라인 강도/속도 트랙·지능 안내를
- * 한 문법으로 펼친다. 모바일에서는 호스트의 좌표 시트(`MobileCoordinateChoice`)를 띄운다.
+ * 한 문법으로 펼친다.
  */
 
 export {
@@ -48,7 +46,7 @@ export {
   type ModelCoordinateValue,
 };
 
-/** 속도 지원 모델의 일반·Fast·Ultrafast. 데스크톱은 인라인 속도 트랙을 열고, 모바일은 상위 등급 행을 펼친다. */
+/** 속도 지원 모델의 일반·Fast·Ultrafast. 활성 행의 인라인 속도 트랙을 연다. */
 export interface ModelCoordinateSpeed {
   /** Fast 행에 붙는 낱말(「Fast」). */
   readonly fastLabel: string;
@@ -79,7 +77,7 @@ export interface ModelCoordinatePickerProps {
   readonly onChange: (next: { readonly model?: string; readonly effort?: string; readonly speed?: ModelCoordinateSpeedValue }) => void;
   /**
    * 켜면 속도 지원 모델(`fastSupported`·`ultrafastSupported` 행)에서 속도 선택을 허용한다.
-   * 데스크톱은 활성 행의 인라인 속도 트랙을 열고, 모바일은 상위 등급 행을 펼쳐 `{ model, speed }`로 되돌린다.
+   * 활성 행의 인라인 속도 트랙을 열어 `{ model, speed }`로 되돌린다.
    */
   readonly speed?: ModelCoordinateSpeed;
   /** 값이 비었을 때 서는 좌표 — 표시에만 쓰고 저장하지 않는다. */
@@ -123,11 +121,7 @@ export interface ModelCoordinatePickerProps {
   /** 팝오버 최대 폭(px). 기본 520px. */
   readonly menuWidth?: number;
   readonly menuClassName?: string;
-  /** 폰 좌표 시트의 모델 행 아래 설명 한 줄(예: 「사령관 추천 · MED부터」). 데스크톱 팝오버는 `guide`를 쓴다. */
-  readonly rowNote?: (row: ModelRosterRow) => string | null;
 }
-
-export type { MobileCoordinateChoiceProps as ModelCoordinateMobileProps } from "../../../settings/client/mobile-host.js";
 
 const POPOVER_MAX_WIDTH = 520;
 const POPOVER_GAP = 6;
@@ -185,84 +179,7 @@ function ProviderMark({ provider, className }: { readonly provider: LaunchProvid
 }
 
 export function ModelCoordinatePicker(props: ModelCoordinatePickerProps): React.ReactElement | null {
-  const mobileHost = useMobileSettingsHost();
-  if (mobileHost?.CoordinateChoice && !props.trigger?.node) {
-    return <MobileCoordinateTriggerWithSpeed {...props} Sheet={mobileHost.CoordinateChoice} />;
-  }
   return <DesktopCoordinatePicker {...props} />;
-}
-
-/** 모바일 시트에서만 쓰는 상위 속도 행의 모델 표기 — 저장·실행 id가 아니다. 모델 id에는 `#`이 없다. */
-const FAST_ROW_SUFFIX = "#fast";
-const ULTRAFAST_ROW_SUFFIX = "#ultrafast";
-
-function withSpeedRows(roster: ModelRoster | null, speed: ModelCoordinateSpeed): ModelRoster | null {
-  if (!roster) return roster;
-  return roster.map((group) => ({
-    ...group,
-    rows: group.rows.flatMap((row): ObjectiveLaunchVariantRow[] => {
-      if (row.fastSupported !== true && (row.ultrafastSupported !== true || speed.ultrafastLabel === undefined)) return [row];
-      const { fastSupported: _fast, ultrafastSupported: _ultrafast, ...rest } = row;
-      const model = row.launch.model ?? row.id;
-      const rows: ObjectiveLaunchVariantRow[] = [row];
-      if (row.fastSupported === true) {
-        rows.push({
-          ...rest,
-          id: `${row.id}${FAST_ROW_SUFFIX}`,
-          label: `${row.label} · ${speed.fastLabel}`,
-          launch: { ...row.launch, model: `${model}${FAST_ROW_SUFFIX}` },
-          ...(row.chips ? { chips: row.chips.map((chip) => ({ ...chip, launch: { ...chip.launch, ...(chip.launch.model ? { model: `${chip.launch.model}${FAST_ROW_SUFFIX}` } : {}) } })) } : {}),
-        });
-      }
-      if (row.ultrafastSupported === true && speed.ultrafastLabel !== undefined) {
-        rows.push({
-          ...rest,
-          id: `${row.id}${ULTRAFAST_ROW_SUFFIX}`,
-          label: `${row.label} · ${speed.ultrafastLabel}`,
-          launch: { ...row.launch, model: `${model}${ULTRAFAST_ROW_SUFFIX}` },
-          ...(row.chips ? { chips: row.chips.map((chip) => ({ ...chip, launch: { ...chip.launch, ...(chip.launch.model ? { model: `${chip.launch.model}${ULTRAFAST_ROW_SUFFIX}` } : {}) } })) } : {}),
-        });
-      }
-      return rows;
-    }),
-  }));
-}
-
-function useSpeedRows(props: ModelCoordinatePickerProps): ModelCoordinatePickerProps {
-  const { roster, speed, value, onChange } = props;
-  const fastLabel = speed?.fastLabel;
-  const ultraLabel = speed?.ultrafastLabel;
-  const rows = React.useMemo(
-    () => (fastLabel === undefined ? roster : withSpeedRows(roster, { fastLabel, ...(ultraLabel !== undefined ? { ultrafastLabel: ultraLabel } : {}) })),
-    [roster, fastLabel, ultraLabel],
-  );
-  if (fastLabel === undefined) return props;
-  const fastCapable = (model: string | undefined) => !!model && findRosterRow(roster, model)?.fastSupported === true;
-  const ultraCapable = (model: string | undefined) => ultraLabel !== undefined && !!model && findRosterRow(roster, model)?.ultrafastSupported === true;
-  const { speed: stored, ...plain } = value;
-  const rowModel = plain.model === undefined
-    ? undefined
-    : stored === "ultrafast" && ultraCapable(plain.model)
-      ? `${plain.model}${ULTRAFAST_ROW_SUFFIX}`
-      : stored === "fast" && fastCapable(plain.model)
-        ? `${plain.model}${FAST_ROW_SUFFIX}`
-        : plain.model;
-  return {
-    ...props,
-    roster: rows,
-    value: rowModel === undefined ? plain : { ...plain, model: rowModel },
-    onChange: (next) => {
-      if (next.model?.endsWith(ULTRAFAST_ROW_SUFFIX)) {
-        onChange({ ...next, model: next.model.slice(0, -ULTRAFAST_ROW_SUFFIX.length), speed: "ultrafast" });
-        return;
-      }
-      if (next.model?.endsWith(FAST_ROW_SUFFIX)) {
-        onChange({ ...next, model: next.model.slice(0, -FAST_ROW_SUFFIX.length), speed: "fast" });
-        return;
-      }
-      onChange(fastCapable(next.model) || ultraCapable(next.model) ? { ...next, speed: "standard" } : next);
-    },
-  };
 }
 
 function useDisplay(props: ModelCoordinatePickerProps): ModelCoordinateDisplay {
@@ -498,64 +415,6 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
           </div>
         ) : null}
       </PopupPortal>
-    </>
-  );
-}
-
-function MobileCoordinateTriggerWithSpeed(props: ModelCoordinatePickerProps & { readonly Sheet: React.ComponentType<MobileCoordinateChoiceProps> }): React.ReactElement | null {
-  const inner = useSpeedRows(props);
-  return <MobileCoordinateTrigger {...inner} Sheet={props.Sheet} />;
-}
-
-/** 폰: 값 줄(「{모델} · {강도}」 + 표식)만 서고, 누르면 호스트의 좌표 시트가 선다. */
-function MobileCoordinateTrigger(props: ModelCoordinatePickerProps & { readonly Sheet: React.ComponentType<MobileCoordinateChoiceProps> }): React.ReactElement | null {
-  const { roster, value, onChange, labels, extras, reset, locked = false, disabled = false, Sheet } = props;
-  const display = useDisplay(props);
-  const rowLabel = React.useContext(MobileSettingsRowLabelContext);
-  const [open, setOpen] = React.useState(false);
-  // 데스크톱과 같은 확정 규칙 — 시트가 「확정」으로 알린 선택(강도 탭, 강도 없는 모델)은 한 번 알리고 시트는 스스로 닫힌다.
-  // 모델 탭은 강도 단계로 넘어가는 초안일 뿐이고, 그 상태로 시트를 닫으면(뒤로·바깥) 고른 모델로 한 번 확정한다.
-  const draftRef = React.useRef<{ readonly model: string; readonly effort?: string } | null>(null);
-  const [draft, setDraft] = React.useState<{ readonly model: string; readonly effort?: string } | null>(null);
-  const keepDraft = (next: { readonly model: string; readonly effort?: string } | null) => { draftRef.current = next; setDraft(next); };
-  const notify = (next: { readonly model: string; readonly effort?: string } | null) => {
-    if (next && (props.reconfirm || next.model !== value.model || (next.effort ?? "") !== (value.effort ?? ""))) onChange(next);
-  };
-  const closeSheet = () => {
-    setOpen(false);
-    const last = draftRef.current;
-    keepDraft(null);
-    notify(last);
-  };
-  // 모바일 트리거는 글자 한 줄이다. 제거된 공급자는 좁은 구성원 행처럼 공급자 이름과 표식만 말한다 — 모델 이름은 시트가 보인다.
-  const text = props.trigger?.text ?? [display.struck && display.removedProvider ? display.removedProvider : display.words.model, display.words.effort, display.badge].filter(Boolean).join(" · ");
-  if (locked) return <span className="fc-select__trigger fc-select--mobile fc-coord-trigger is-locked"><span className="fc-select__value">{text}</span></span>;
-  return (
-    <>
-      <button type="button" className={["fc-select__trigger", "fc-select--mobile", "fc-coord-trigger", "is-mobile", props.trigger?.className ?? ""].filter(Boolean).join(" ")} disabled={disabled} aria-haspopup="dialog" aria-label={labels.menu} onClick={() => setOpen(true)}>
-        <span className="fc-select__value">{text}</span>
-      </button>
-      {open ? (
-        <Sheet
-          title={rowLabel ?? labels.menu}
-          roster={roster}
-          value={draft ?? (value.model ? value : display.shown)}
-          onSelect={(next, meta) => {
-            if (meta?.final) { keepDraft(null); notify(next); return; }
-            keepDraft(next);
-          }}
-          effort={props.effort ?? "track"}
-          effortLabel={labels.effort}
-          {...(labels.off ? { offLabel: labels.off } : {})}
-          {...(labels.providerRemoved ? { providerRemovedLabel: labels.providerRemoved } : {})}
-          {...(labels.chooseAnotherModel ? { chooseAnotherModelLabel: labels.chooseAnotherModel } : {})}
-          // 모델을 고른 초안이 있으면 선택 방식은 선택으로 서지 않는다 — 데스크톱 팝오버처럼 고른 모델과 그 강도 탭이 선다.
-          {...(extras ? { extras: extras.map((extra) => ({ ...extra, active: draft ? false : extra.active, onPick: () => { keepDraft(null); extra.onPick(); } })) } : {})}
-          {...(reset ? { reset: { ...reset, onSelect: () => { keepDraft(null); reset.onSelect(); } } } : {})}
-          {...(props.rowNote ? { rowNote: props.rowNote } : {})}
-          onClose={closeSheet}
-        />
-      ) : null}
     </>
   );
 }

@@ -1261,66 +1261,6 @@
   gap: 6px;
 }
 
-/* 휴대폰 — 레일이 없어 패널이 무대 아래에 선다. 시안 900px 이하처럼 세로로 쌓고 무대는 64vh(최소 440px). */
-/* 상단 막대는 본문 위에 떠 있다 — 무대가 그 뒤에 깔리지 않게 막대 몫(--m-chrome-top)만 비운다. 지도 몫의 머리 줄은 없다. */
-:root[data-view-mode="mobile"] .commodore-map-screen {
-  margin-top: 0;
-  padding-top: calc(var(--m-chrome-top, 0px) + 8px);
-}
-
-/* 좁은 폭에서는 돋보기만 두고 누르면 입력을 편다. */
-:root[data-view-mode="mobile"] .commodore-map-search:not([data-open="true"]) {
-  padding: 0;
-  width: 26px;
-  justify-content: center;
-}
-
-:root[data-view-mode="mobile"] .commodore-map-search:not([data-open="true"]) input,
-:root[data-view-mode="mobile"] .commodore-map-search:not([data-open="true"]) .commodore-map-search-count,
-:root[data-view-mode="mobile"] .commodore-map-search:not([data-open="true"]) .commodore-map-search-clear {
-  display: none;
-}
-
-:root[data-view-mode="mobile"] .commodore-map-search:not([data-open="true"]) .commodore-map-search-glyph {
-  cursor: pointer;
-}
-
-:root[data-view-mode="mobile"] .commodore-map-search[data-open="true"] {
-  max-width: min(210px, 58vw);
-}
-
-:root[data-view-mode="mobile"] .commodore-map-search[data-open="true"] input {
-  width: 6.5em;
-}
-
-:root[data-view-mode="mobile"] .commodore-map-body {
-  flex-direction: column;
-  overflow-y: auto;
-}
-
-:root[data-view-mode="mobile"] .commodore-map-stage {
-  flex: none;
-  height: clamp(340px, 54vh, 460px);
-  min-height: 340px;
-  margin: 0 12px;
-}
-
-:root[data-view-mode="mobile"] .commodore-map-panel {
-  flex: none;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
-  margin: 10px 12px calc(16px + env(safe-area-inset-bottom, 0px));
-  padding: 14px 14px 18px;
-  background: color-mix(in oklch, var(--popover-face) 78%, transparent);
-  overflow-y: visible;
-}
-
-:root[data-view-mode="mobile"] .commodore-map-notice {
-  left: 12px;
-  transform: none;
-  max-width: calc(100% - 108px);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .commodore-map-node,
   .commodore-map-tag,

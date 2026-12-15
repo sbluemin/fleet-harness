@@ -35,7 +35,7 @@ describe("board actions at review", () => {
     expect(board.suggestions.map((action) => action.id)).toEqual(["steer", "extend"]);
   });
 
-  it("chooses extend for review and finished objectives only (the phone menu uses the same choice)", () => {
+  it("chooses extend for review and finished objectives only", () => {
     const choose = (objective: Objective, working = false) => bandChoices({ ...input(objective), working });
     expect(choose(reviewObjective())).toMatchObject({ primary: "complete", alts: ["extend", "message"] });
     expect(choose(reviewObjective({ personHolds: [heldReview] })).alts).toContain("extend");

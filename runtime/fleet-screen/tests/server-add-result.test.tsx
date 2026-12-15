@@ -159,7 +159,6 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
       connections: [connHome, connRemote],
       home: connHome,
       manage,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "ko" },
     });
@@ -224,7 +223,6 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
       withManage: {
         onAdd: () => nextBehavior(),
       },
-      layout: "compact",
       routeBase: "/console",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -305,13 +303,12 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
   };
 
   it("shows path choice only when openAddManaged exists, supports WSL onBack focus restore, link/back navigation, and direct link mode for re-pair", async () => {
-    // 1) Without openAddManaged (macOS/web/mobile) -> opens directly in link view, title '콘솔 추가', no back button
+    // 1) Without openAddManaged (macOS/web) -> opens directly in link view, title '콘솔 추가', no back button
     const connMac = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
     const macBundle = createFakeScreenSlots({
       connections: [connMac],
       home: connMac,
       withManage: true,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "ko" },
     });
@@ -343,7 +340,6 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
       connections: [connWeb],
       home: connWeb,
       withManage: false,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "ko" },
     });
@@ -366,7 +362,6 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
       home: connWin,
       withManage: true,
       withManaged: true,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "ko" },
     });
@@ -430,7 +425,6 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
       connections: [conn],
       home: conn,
       manage,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "ko" },
     });
@@ -502,7 +496,6 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
       home: conn,
       withManage: true,
       withManaged: true,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "ko" },
     });

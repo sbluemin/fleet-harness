@@ -1,5 +1,5 @@
-import type { CommodoreClientDeps, CommodoreMobileActions, CommodoreMobileSessions, CommodoreTasksList } from "./deps.js";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
+import type { CommodoreClientDeps, CommodoreTasksList } from "./deps.js";
+import { useCallback, useEffect, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { uploadComposerAttachment, discardComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
@@ -41,8 +41,6 @@ export function commodoreTabOf(page: string | undefined): CommodoreTab | null {
   if (page === "directive" || page === "memory" || page === "info") return "info";
   return page === "log" || page === "routines" || page === "settings" ? page : null;
 }
-/** 폰 화면의 구역 — 데스크톱 시트는 기록 곁 칸에 두는 「목표」가 폰에서는 구역 하나다. 「지휘관 세션」(`sessions`)은 폰에만 있는 맨 앞 구역이다. */
-export type CommodoreMobileTab = CommodoreTab | "sessions";
 
 interface TheaterCommodore {
   readonly view: CommodoreStateView | null;
@@ -152,10 +150,6 @@ interface CommodoreStateBucket {
   language: "en" | "ko" | null;
   /** 사람이 글리프에 머무는 사령관 — 그동안 사이드바의 사령관 표식이 함께 밝아진다. */
   peekCommodore: string | null;
-  /** 폰 사령관 화면의 고른 구역 — 기본은 「지휘관 세션」이다. */
-  mobileTab: CommodoreMobileTab;
-  mobilePanelSequence: number;
-  mobilePanelRequest: string | null;
   reconnectGeneration: number;
   reconnectedSwitchEpoch: number;
   lastRegisteredIds: string;
@@ -178,9 +172,6 @@ function createCommodoreStateBucket(): CommodoreStateBucket {
     experimentsKnown: false,
     language: null,
     peekCommodore: null,
-    mobileTab: "sessions",
-    mobilePanelSequence: 0,
-    mobilePanelRequest: null,
     reconnectGeneration: 0,
     reconnectedSwitchEpoch: -1,
     lastRegisteredIds: "",
@@ -200,7 +191,6 @@ function clearBucketData(bucket: CommodoreStateBucket): void {
   bucket.openAskMemo.clear();
   bucket.loadedTranscriptLru.length = 0;
   bucket.peekCommodore = null;
-  bucket.mobilePanelRequest = null;
   bucket.reconnectGeneration += 1;
   bucket.reconnectedSwitchEpoch = -1;
   bucket.lastRegisteredIds = "";
@@ -213,7 +203,6 @@ function disposeCommodoreStateBucket(bucket: CommodoreStateBucket): void {
   bucket.enabledSnapshot = false;
   bucket.experimentsKnown = false;
   bucket.language = null;
-  bucket.mobileTab = "sessions";
   bucket.listeners.clear();
 }
 
@@ -394,19 +383,6 @@ function readEnabled(): boolean {
 function readExperimentsKnown(): boolean {
   return (installed?.experiments.read() ?? null) !== null;
 }
-
-/**
- * 모바일 바로가기 「사령관」 목적지의 보임 — 실험 기능 「자율 운영」이 켜져 있을 때만 선다(Theater 가 아직 안 읽힌 부팅 직후에도 판정은 같다).
- * 전역 설정을 아직 읽지 못한 부팅 직후에는 둔다: 이때 false 를 돌려주면 사령관 화면을 보던 새로고침이 홈으로 튕긴다.
- * 칩이 부팅 직후 잠깐 서는 일이 없도록 판정을 처음부터 같게 둔다.
- */
-export const commodoreDestinationShown = {
-  subscribe: (listener: () => void) => subscribeCommodore(listener),
-  get: (_commodoreId: string | null): boolean => {
-    const { bucket } = resolveBucket();
-    return !bucket.experimentsKnown || bucket.enabledSnapshot;
-  },
-};
 
 export function subscribeCommodore(listener: () => void): () => void {
   ensureConsoleSwitchWatcher();
@@ -654,7 +630,6 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
     clearBucketData(buckets.unbound);
     buckets.unbound.enabledSnapshot = false;
     buckets.unbound.experimentsKnown = false;
-    buckets.unbound.mobileTab = "sessions";
   };
 }
 
@@ -839,21 +814,9 @@ export function commodoreDecisionCardRenderer(): ComponentType<AgentDecisionCard
   return installed?.chat.DecisionCard ?? null;
 }
 
-/** 폰 「지휘관 세션」 탭의 본문과 확인 필요 수(호스트 `mobileSessions`). 설치 전이거나 호스트가 주지 않으면 null — 탭이 서지 않는다. */
-export function commodoreMobileSessions(): CommodoreMobileSessions | null {
-  return installed?.mobileSessions ?? null;
-}
-
 /** 작업 탭 「목표」 섹션의 목록 렌더러(조립 `tasksList`). 없으면 목표 섹션이 서지 않는다. */
 export function commodoreTasksList(): CommodoreTasksList | null {
   return installed?.tasksList ?? null;
-}
-
-
-
-/** 폰 사령관 세부의 호스트 동작(호스트 `mobileActions`). 설치 전이거나 호스트가 주지 않으면 null — 그 동작이 서지 않는다. */
-export function commodoreMobileActions(): CommodoreMobileActions | null {
-  return installed?.mobileActions ?? null;
 }
 
 const EMPTY_VIEW_SNAPSHOT: TheaterCommodore = EMPTY;
@@ -1059,7 +1022,6 @@ export function readCommodoreExperiment(): { readonly known: boolean; readonly e
 
 const selectEnabledSnapshot = (bucket: CommodoreStateBucket): boolean => bucket.enabledSnapshot;
 const selectExperimentsKnown = (bucket: CommodoreStateBucket): boolean => bucket.experimentsKnown;
-const selectMobileTab = (bucket: CommodoreStateBucket): CommodoreMobileTab => bucket.mobileTab;
 
 /** 실험 기능 「자율 운영」 — 꺼져 있으면 머리 글리프·메뉴가 서지 않고, Theater Inbox 의 사령관 섹션은 안내 한 줄만 남는다. */
 export function useCommodoreEnabled(): boolean {
@@ -1099,50 +1061,8 @@ export function useCommodoreName(commodoreId: string, t: ReturnType<typeof getT>
   return useCommodoreSelector(select);
 }
 
-/* ── 폰 사령관 화면 ──────────────────────────────────────────────────── */
-
-export const COMMODORE_ENTRY_ID = "commodore";
-
 /** Theater Inbox 의 사령관 섹션 id(플러그인 로컬) — 정준 id 의 접두는 호스트가 붙인다. 섹션과 사이드바 줄이 같이 쓴다. */
 export const COMMODORE_INBOX_SECTION_ID = "commodore";
-
-/**
- * 폰 사령관 화면의 고른 구역 — 기본은 「지휘관 세션」이다. 대화 머리의 알약으로 세부를 열면 늘 그 구역에서 시작하고, 데스크톱 Theater Inbox 에서
- * 넘어올 때·Theater 시트 행은 여기에 구역을 남겨 그 구역으로 연다.
- */
-export function setCommodoreMobileTab(tab: CommodoreMobileTab): void {
-  const { bucket, server } = resolveBucket();
-  if (bucket.mobileTab === tab) return;
-  bucket.mobileTab = tab;
-  emitBucket(bucket, server);
-}
-
-export function useCommodoreMobileTab(): CommodoreMobileTab {
-  return useCommodoreSelector(selectMobileTab);
-}
-
-/** 데스크톱 전환 요청을 실은 페인만 한 번 받는다 — 다른 바로가기·딥링크에는 묵은 요청을 적용하지 않는다. */
-export function useCommodoreMobilePanelRequest(request: string | undefined, onOpen: () => void): void {
-  useEffect(() => {
-    const { bucket } = resolveBucket();
-    if (!request || request !== bucket.mobilePanelRequest) return;
-    bucket.mobilePanelRequest = null;
-    onOpen();
-  }, [request, onOpen]);
-}
-
-/** 폰 사령관 화면을 고른 구역으로 연다 — 모바일 호스트는 목적지로 선언된 엔트리의 `rail.open`을 화면으로 연다. */
-export function openCommodoreMobile(tab: CommodoreMobileTab, commodoreId: string | null, panel = false): void {
-  setCommodoreMobileTab(tab);
-  const { bucket } = resolveBucket();
-  bucket.mobilePanelRequest = panel ? String(++bucket.mobilePanelSequence) : null;
-  // 폰 화면은 사령관 UUID 를 읽는다. 없으면 기기에 기억한 선택을 쓰고, 고른 적 없으면 비워 둔다.
-  const target: Record<string, string> = commodoreId ? { commodoreId } : {};
-  installed?.rail.open(COMMODORE_ENTRY_ID, {
-    ...target,
-    ...(bucket.mobilePanelRequest ? { commodorePanel: bucket.mobilePanelRequest } : {}),
-  });
-}
 
 /* ── 사람의 행위 ─────────────────────────────────────────────────────── */
 

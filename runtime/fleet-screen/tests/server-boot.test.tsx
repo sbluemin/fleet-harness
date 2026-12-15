@@ -8,8 +8,6 @@ import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app
 import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import { getT } from "../core/client/src/i18n/index.js";
 import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
-import { showMobileToast } from "../core/client/src/chrome/mobile/mobile-toast.js";
-import { getMobileDestination, pushMobileSheet, setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
 import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
 import { getServerConsoleState, getState, openKeyboardShortcuts, setState } from "../core/client/src/integration/store.js";
@@ -194,7 +192,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const coldBundle = createFakeScreenSlots({
       connections: [coldClosed],
       home: null,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -222,7 +219,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const multiBundle = createFakeScreenSlots({
       connections: [connA, connB],
       home: connA,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -361,7 +357,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const bundle = createFakeScreenSlots({
       connections: [connA, connB],
       home: connA,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -491,7 +486,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       connections: [connA, connB],
       home: connA,
       withManaged: true,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -527,7 +521,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         await vi.advanceTimersByTimeAsync(200);
       });
 
-      // Open PopupPortal Help menu + KeyboardShortcuts modal + mobile toast before connection stops
+      // Open PopupPortal Help menu + KeyboardShortcuts modal + toast host before connection stops
       const helpBtn = root.querySelector<HTMLButtonElement>("button.command-band-help");
       expect(helpBtn).not.toBeNull();
       act(() => { helpBtn!.click(); });
@@ -535,7 +529,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(root.querySelector('[role="menu"]')).not.toBeNull();
       act(() => {
         openKeyboardShortcuts();
-        showMobileToast("Pending toast");
       });
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
       expect(getState().keyboardShortcutsOpen).toBe(true);
@@ -764,11 +757,11 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       },
     });
 
-    // Server A starts at a deep-link URL containing Server A's objective ID under routeBase="/console"
+    // Server A starts at a deep-link URL containing Server A's objective ID and route query under routeBase="/console"
     window.history.replaceState(
       null,
       "",
-      "/console/objectives?op=obj-alpha-secret",
+      "/console/objectives?op=obj-alpha-secret&focus=alpha-view",
     );
 
     // Register a (다) reset callback that synchronously fires transitional HTTP requests (mimicking
@@ -789,7 +782,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const bundle = createFakeScreenSlots({
       connections: [connA, connB],
       home: connA,
-      layout: "compact",
       routeBase: "/console",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -823,44 +815,23 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
       const initialShell = root.querySelector(".console-shell");
       expect(initialShell).not.toBeNull();
+      // Shared desktop path consumes one-shot `?op=obj-alpha-secret` into Server A's active objective
+      // while keeping Server A's remaining route query (`?focus=alpha-view`).
+      expect(getState().activeObjectiveId).toBe("obj-alpha-secret");
       expect(window.location.pathname).toBe("/console/objectives");
-      expect(window.location.search).toContain("obj-alpha-secret");
+      expect(window.location.search).toBe("?focus=alpha-view");
 
-      // Switch via M2 Mobile ConsoleSheet (uses visible [data-mobile-console-switcher] pill/card on Home & Settings, or ConsoleSheet directly when deep-linked)
-      const pickServerInSheet = async (serverId: string, expectVisibleTrigger: boolean) => {
-        const trigger = root.querySelector<HTMLButtonElement>("[data-mobile-console-switcher]");
-        if (expectVisibleTrigger) {
-          expect(trigger).not.toBeNull();
-          act(() => { trigger!.click(); });
-        } else {
-          act(() => { pushMobileSheet({ kind: "console" }); });
-        }
-        await act(async () => { await vi.advanceTimersByTimeAsync(20); });
-        const rowBtn = root.querySelector<HTMLButtonElement>(`[data-server-id="${serverId}"] .mobile-sheet-row-main`);
-        expect(rowBtn).not.toBeNull();
-        act(() => { rowBtn!.click(); });
-        await act(async () => { await vi.advanceTimersByTimeAsync(450); });
-      };
-
-      await pickServerInSheet("srv-route-b", false);
+      // Switch Alpha -> Beta through the shared mount runtime
+      selectConsole(activeHandle, { id: "srv-route-b" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(450); });
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toBe("");
 
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
       expect(getActiveServer()?.id).toBe("srv-route-b");
+      expect(getState().activeObjectiveId).not.toBe("obj-alpha-secret");
       // <App /> stays mounted (0 remounts)
       expect(root.querySelector(".console-shell")).toBe(initialShell);
-
-      // The combined roster has one board entry, scoped to the active server, not a single Commodore.
-      const boardLinks = root.querySelectorAll<HTMLButtonElement>(".mobile-home-all-objectives");
-      expect(boardLinks).toHaveLength(1);
-      act(() => { boardLinks[0]!.click(); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
-      expect(getActiveServer()?.id).toBe("srv-route-b");
-      expect(getMobileDestination()).toEqual({ kind: "command-board" });
-      expect(root.querySelector(".command-board-mobile .command-board-pill:first-child.is-active")).not.toBeNull();
-      act(() => { setMobileDestination({ kind: "home" }); });
-      expect(root.querySelectorAll(".mobile-home-all-objectives")).toHaveLength(1);
 
       // CRITICAL: ZERO requests on Server B may mention Server A's objective/commodore/attachment IDs
       const leakedRequestsToB = connB.requests.filter((req) => {
@@ -876,43 +847,27 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(resetErrors.length).toBeGreaterThanOrEqual(2);
       expect(resetErrors.every((err) => isNoActiveConnectionError(err))).toBe(true);
 
-      // Verify MobileHome (.mobile-home-console) and MobileSettingsPage (.mobile-console-card) both expose
-      // [data-mobile-console-switcher] and open ConsoleSheet when clicked
-      const homePill = root.querySelector<HTMLButtonElement>(".mobile-home-console[data-mobile-console-switcher]");
-      expect(homePill).not.toBeNull();
-      act(() => { homePill!.click(); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
-      expect(root.querySelector('[data-server-id="srv-route-a"] .mobile-sheet-row-main')).not.toBeNull();
-      act(() => { root.querySelector<HTMLButtonElement>(".mobile-sheet-close")?.click(); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
-
-      act(() => { navigateConsoleRoute("/settings", ""); });
+      // Navigate Server B to a distinct objectives query route
+      act(() => { navigateConsoleRoute("/objectives", "?tab=beta-view"); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      const settingsCard = root.querySelector<HTMLButtonElement>(".mobile-console-card[data-mobile-console-switcher]");
-      expect(settingsCard).not.toBeNull();
-      act(() => { settingsCard!.click(); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
-      expect(root.querySelector('[data-server-id="srv-route-b"] .mobile-sheet-row-main')).not.toBeNull();
-      act(() => { root.querySelector<HTMLButtonElement>(".mobile-sheet-close")?.click(); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
-
-      // Navigate Server B to /settings?section=advanced
-      act(() => { navigateConsoleRoute("/settings", "?section=advanced"); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      expect(window.location.pathname).toBe("/console/settings");
-      expect(window.location.search).toBe("?section=advanced");
-
-      // Return to Server A via ConsoleSheet -> restores A's saved route (including A's query params)
-      await pickServerInSheet("srv-route-a", false);
       expect(window.location.pathname).toBe("/console/objectives");
-      expect(window.location.search).toContain("obj-alpha-secret");
+      expect(window.location.search).toBe("?tab=beta-view");
+
+      // Return to Server A -> restores A's saved route and focused objective
+      selectConsole(activeHandle, { id: "srv-route-a" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+      expect(window.location.pathname).toBe("/console/objectives");
+      expect(window.location.search).toBe("?focus=alpha-view");
+      expect(getState().activeObjectiveId).toBe("obj-alpha-secret");
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
       expect(root.querySelector(".console-shell")).toBe(initialShell);
 
-      // Switch back to Server B -> restores B's saved /settings?section=advanced route
-      await pickServerInSheet("srv-route-b", false);
-      expect(window.location.pathname).toBe("/console/settings");
-      expect(window.location.search).toBe("?section=advanced");
+      // Switch back to Server B -> restores B's saved /objectives?tab=beta-view route without leaking A's objective
+      selectConsole(activeHandle, { id: "srv-route-b" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+      expect(window.location.pathname).toBe("/console/objectives");
+      expect(window.location.search).toBe("?tab=beta-view");
+      expect(getState().activeObjectiveId).not.toBe("obj-alpha-secret");
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
       expect(root.querySelector(".console-shell")).toBe(initialShell);
     } finally {
@@ -1028,7 +983,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const bundle = createFakeScreenSlots({
       connections: [connA, connB],
       home: connA,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
@@ -1178,10 +1132,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const tKo = getT("ko");
     const tEn = getT("en");
 
-    // 1) Canary keys remain verbatim in both ko and en (1-console parity),
-    //    except ko mobile.sheet.console.title unified to "콘솔" alongside "콘솔 추가" in the same sheet
-    expect(tKo("mobile.sheet.console.title")).toBe("콘솔");
-    expect(tEn("mobile.sheet.console.title")).toBe("Console");
+    // 1) Canary keys remain verbatim in both ko and en (1-console parity)
     expect(tKo("settings.remote.tab.connect")).toBe("다른 Console에 접속");
     expect(tEn("settings.remote.tab.connect")).toBe("Connect to other consoles");
     expect(tKo("chrome.hosts.add")).toBe("콘솔 추가...");
@@ -1230,7 +1181,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       connections: [connA, connB],
       home: connA,
       withManage: true,
-      layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "ko" },
     });
@@ -1298,20 +1248,20 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(isScreenStorageNotBoundError(error)).toBe(true);
     }
 
-    const slotsA = createFakeScreenSlots({ connections: [], layout: "wide" }).slots;
-    const slotsB = createFakeScreenSlots({ connections: [], layout: "compact" }).slots;
-    const slotsTest = createFakeScreenSlots({ connections: [], layout: "auto" }).slots;
+    const slotsA = createFakeScreenSlots({ connections: [], routeBase: "/a" }).slots;
+    const slotsB = createFakeScreenSlots({ connections: [], routeBase: "/b" }).slots;
+    const slotsTest = createFakeScreenSlots({ connections: [], routeBase: "/test" }).slots;
     const storageA = createScreenStorage({ backend: createFakeDeviceStorage({ host: "a" }) });
     const storageB = createScreenStorage({ backend: createFakeDeviceStorage({ host: "b" }) });
     const storageTest = createScreenStorage({ backend: createFakeDeviceStorage({ host: "test" }) });
 
     // Standalone React hook reactivity outside ScreenRuntimeProvider
-    let observedLayout: string | null = null;
+    let observedRouteBase: string | null = null;
     let observedHost: string | null = null;
     function Probe() {
       const s = useOptionalScreenSlots();
       const st = useOptionalScreenStorage();
-      observedLayout = s?.shell.layout ?? null;
+      observedRouteBase = s?.shell.routeBase ?? null;
       observedHost = st?.device.get("host") ?? null;
       return null;
     }
@@ -1319,7 +1269,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const probeRoot = createRoot(root);
     try {
       act(() => { probeRoot.render(<Probe />); });
-      expect(observedLayout).toBeNull();
+      expect(observedRouteBase).toBeNull();
       expect(observedHost).toBeNull();
 
       // 1) Standalone test fallback binds and notifies React hooks
@@ -1332,7 +1282,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(getScreenSlots()).toBe(slotsTest);
       expect(getScreenStorage()).toBe(storageTest);
       expect(hasScreenStorage()).toBe(true);
-      expect(observedLayout).toBe("auto");
+      expect(observedRouteBase).toBe("/test");
       expect(observedHost).toBe("test");
 
       // 2) Mounted host takes priority over standalone test fallbacks
@@ -1342,7 +1292,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       });
       expect(getScreenSlots()).toBe(slotsA);
       expect(getScreenStorage()).toBe(storageA);
-      expect(observedLayout).toBe("wide");
+      expect(observedRouteBase).toBe("/a");
       expect(observedHost).toBe("a");
 
       // 3) Nested mount B overrides A; out-of-order release of A does NOT clobber active B
@@ -1352,7 +1302,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       });
       expect(getScreenSlots()).toBe(slotsB);
       expect(getScreenStorage()).toBe(storageB);
-      expect(observedLayout).toBe("compact");
+      expect(observedRouteBase).toBe("/b");
       expect(observedHost).toBe("b");
 
       act(() => { unbindHostA(); });
@@ -1366,7 +1316,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       act(() => { unbindHostA(); });
       expect(getScreenSlots()).toBe(slotsTest);
       expect(getScreenStorage()).toBe(storageTest);
-      expect(observedLayout).toBe("auto");
+      expect(observedRouteBase).toBe("/test");
       expect(observedHost).toBe("test");
 
       // 4) Releasing standalone test fallbacks restores unbound state
@@ -1377,7 +1327,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(getScreenSlots()).toBeNull();
       expect(hasScreenStorage()).toBe(false);
       expect(() => getScreenStorage()).toThrow(ScreenStorageNotBoundError);
-      expect(observedLayout).toBeNull();
+      expect(observedRouteBase).toBeNull();
       expect(observedHost).toBeNull();
     } finally {
       act(() => { probeRoot.unmount(); });

@@ -7,7 +7,7 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import { MAX_DECISION_ANSWER_INPUT } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
 import { answerCommodoreAsk, askObjectiveTitle, commodoreDecisionCardRenderer, useCommodore, useCommodoreName } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
-import { openObjectiveFromCluster, openObjectiveOnPhone, useObjectiveTheater } from "./board.js";
+import { openObjectiveFromCluster, useObjectiveTheater } from "./board.js";
 
 type T = Translate<CommodoreMessageKey>;
 
@@ -21,14 +21,12 @@ export const ENDED_ASK_CODES: ReadonlySet<string> = new Set(["ask_withdrawn", "a
  * 사령관의 질문 한 장 — 대기함이 펼친 행 안에 세운다. 카드는 그룹 대화의 결정 카드(호스트 `ctx.chat.DecisionCard`)다.
  * 보내는 길은 사령관 질문 답하기 하나다. `onEnded`는 이미 끝난 질문의 거절을 카드 밖에 남긴다.
  */
-export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, language, phone = false, leave, onEnded, onAnswered }: {
+export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, language, onEnded, onAnswered }: {
   readonly ask: CommodoreAsk;
   readonly theaterId: string;
   readonly contextTheaterId?: string;
   readonly t: T;
   readonly language: "en" | "ko";
-  readonly phone?: boolean;
-  readonly leave?: (run: () => void) => void;
   readonly onEnded?: (error: unknown) => void;
   readonly onAnswered?: (id: string) => void;
 }) {
@@ -41,23 +39,20 @@ export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, lan
   const titleOf = (objectiveId: string) => askObjectiveTitle(board, view?.asks?.objectives, objectiveId);
   return (
     <Card
-      decision={askDecision(ask, { theaterId, contextTheaterId: board.objectives.find((row) => row.id === ask.objectiveId)?.theaterId ?? contextTheaterId, t, phone, leave, onEnded, objectiveOnBoard: ask.objectiveId ? titleOf(ask.objectiveId) !== null : false })}
+      decision={askDecision(ask, { theaterId, contextTheaterId: board.objectives.find((row) => row.id === ask.objectiveId)?.theaterId ?? contextTheaterId, t, onEnded, objectiveOnBoard: ask.objectiveId ? titleOf(ask.objectiveId) !== null : false })}
       asker={asker}
       language={language}
       commodoreId={theaterId}
-      mobile={phone}
       onAnswered={(id) => onAnswered?.(id)}
     />
   );
 }
 
 /** 사령관의 질문 → 그룹 대화 결정 카드의 계약. 질문·선택지는 그대로 옮기고, 이미 끝난 질문의 거절만 카드 밖으로 돌린다. */
-function askDecision(ask: CommodoreAsk, { theaterId, contextTheaterId, t, phone, leave, onEnded, objectiveOnBoard }: {
+function askDecision(ask: CommodoreAsk, { theaterId, contextTheaterId, t, onEnded, objectiveOnBoard }: {
   readonly theaterId: string;
   readonly contextTheaterId: string;
   readonly t: T;
-  readonly phone: boolean;
-  readonly leave: ((run: () => void) => void) | undefined;
   readonly onEnded: ((error: unknown) => void) | undefined;
   readonly objectiveOnBoard: boolean;
 }): ConversationDecision {
@@ -77,7 +72,6 @@ function askDecision(ask: CommodoreAsk, { theaterId, contextTheaterId, t, phone,
     handed: { label: t("commodore.board.ask.reason"), reason: ask.reason },
     ...(objectiveId && objectiveOnBoard ? {
       open: () => {
-        if (phone) { const open = () => openObjectiveOnPhone(objectiveId, contextTheaterId); if (leave) leave(open); else open(); return; }
         openObjectiveFromCluster(contextTheaterId, objectiveId);
       },
     } : {}),

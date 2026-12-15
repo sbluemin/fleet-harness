@@ -191,13 +191,14 @@ export function useRailEntries(side: "right" = "right"): readonly RailEntryBindi
   }, [objectiveRecordTabs, panes, railEntries, railPanels, side]);
 }
 
-/**
- * 데스크톱 레일·팔레트가 읽는 엔트리 — `mobile.desktop === false`(폰 전용 엔트리)를 뺀 것. 페인 색인·호스트 능력·모바일 호스트는
- * 전체 목록(`useRailEntries`)을 그대로 읽는다.
- */
+/** 검색 결과가 직접 이동하는 엔트리는 열 패널도, 레일 버튼도 없다. */
+export function isSearchOnlyEntry({ entry, panes }: RailEntryBinding): boolean {
+  return entry.search !== undefined && panes.length === 0 && !entry.activate && !entry.surfaceId;
+}
+
 export function useDesktopRailEntries(side: "right" = "right"): readonly RailEntryBinding[] {
   const bindings = useRailEntries(side);
-  return useMemo(() => bindings.filter((binding) => binding.entry.mobile?.desktop !== false), [bindings]);
+  return useMemo(() => bindings.filter((binding) => !isSearchOnlyEntry(binding)), [bindings]);
 }
 
 /**
