@@ -2,12 +2,11 @@
 
 ## Predict app jobs before promotion
 
-Read `stable-release.yml` and the reusable app workflows **at the candidate SHA**. Compare the highest three-part remote tags separately for `v*`, `desktop-v*` and `mobile-v*` (`git ls-remote --tags --refs --sort=-version:refname origin`). `git describe` only sees reachable tags. Verify local markers match before using their history.
+Read `stable-release.yml` and `desktop-release.yml` **at the candidate SHA**. Compare the highest three-part remote tags separately for `v*` and `desktop-v*` (`git ls-remote --tags --refs --sort=-version:refname origin`). `git describe` only sees reachable tags. Verify local markers match before using their history.
 
-For each shell inspect non-release commits, not just the final diff: `git log --format=%B --invert-grep --grep='^chore(release):' <marker>..<candidate> -- <shell> runtime/fleet-screen runtime/fleet-protocol runtime/fleet-openui`. Include shared changes even if the shell directory looks untouched.
+**Desktop:** compare the `runtime/fleet-desktop/package.json` version with `desktop-v*`. A missing marker or mismatch builds the file version. If they match, inspect non-release commits, not just the final diff: `git log --format=%B --invert-grep --grep='^chore(release):' <marker>..<candidate> -- runtime/fleet-desktop runtime/fleet-screen runtime/fleet-protocol runtime/fleet-openui`. Relevant commits (including shared changes) trigger a bump and build; otherwise carry from the previous **`v*` release**, not the desktop tag.
 
-- **Desktop:** compare `runtime/fleet-desktop/package.json` version with `desktop-v*`. Missing marker or mismatch builds the file version. Matching version plus relevant commits bumps and builds; otherwise carry from the previous **`v*` release**, not the desktop tag.
-- **Mobile:** compare `runtime/fleet-mobile/app.json` → `expo.version` with `mobile-v*`. Android and iOS use separate `FLEET_MOBILE_DISTRIBUTION` and `FLEET_MOBILE_IOS_DISTRIBUTION` flags (`true`). If neither is enabled, skip; if unknown, state the conditional prediction. With distribution enabled, a mismatched marker builds the file version, a match bumps only for relevant commits, and a missing marker bumps even without matching commits (previous `v*` or full history determines minor vs patch). A bump advances Android and iOS build numbers. The two counters are `android.versionCode` and `ios.buildNumber`. There is no Mobile carry.
+**Mobile:** `stable-release.yml` does not version, sign, distribute or tag mobile apps. There are no mobile jobs to predict.
 
 ## Promote
 
@@ -23,7 +22,7 @@ Use `gh run watch <id> --exit-status` and inspect that attempt's jobs and steps,
 
 - Look for run success plus successful `resolve`, `release`, `console-assets` and `publish-release`. Verify may reuse same-SHA Workspace Verify. A skipped release can leave a green run with no assets.
 - Exactly one Desktop path succeeds: Windows x64 and macOS arm64 build, package and upload, **or** `desktop-carry` copies installers and available update metadata. Check warnings for missing metadata. `desktop-tag` marks a build, not an installation. A skipped build alone doesn't show carry.
-- Check Android APK build and Firebase distribution separately, likewise iOS IPA and TestFlight. `publish-release` doesn't wait for Mobile; `mobile-tag` isn't device delivery. Distinguish skipped, failed and unknown.
+- A manual run of `mobile-release.yml` explains that the old signing and distribution paths were removed and exits with an error. When a native release workflow becomes available, update this guidance from that workflow.
 - Fetch main and tags. Match `chore(release): vX.Y.Z` and its tag. Check `gh release view vX.Y.Z --json isDraft,publishedAt,tagName,url,assets` for a published release with `fleet-console-X.Y.Z.tgz`, `fleet-console.tgz`, `fleet-console-release.json` and `fleet-console-SHA256SUMS.txt`. Check `version` in the latest release's `fleet-console-release.json` at `https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console-release.json` too. A tag alone doesn't update clients.
 
 ## Bring the release back to canary
