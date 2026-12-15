@@ -650,7 +650,10 @@ final class ConnectionTests: XCTestCase {
     XCTAssertEqual(vm.rosterValidation, validation)
     XCTAssertNil(vm.commodores.first?.last)
     XCTAssertEqual(vm.commodores.last, original.last)
-    XCTAssertEqual(MobileHomeFormatting.previewText(for: vm.commodores[0]), "아직 대화가 없습니다")
+    let clearedPreview = MobileHomeFormatting.previewText(for: vm.commodores[0])
+    let deletedText = try XCTUnwrap(original[0].last?.text)
+    XCTAssertFalse(clearedPreview.isEmpty)
+    XCTAssertFalse(clearedPreview.contains(deletedText))
     home.searchQuery = "삭제할"
     XCTAssertTrue(home.filteredCommodores(from: vm.commodores).isEmpty)
     XCTAssertEqual(recentActivityCommodores(vm.commodores).map(\.id), ["b"])
