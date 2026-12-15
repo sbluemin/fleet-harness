@@ -29,7 +29,7 @@ function formatTime(at: number | null, language: ConsoleLocale | undefined): str
   return at === null ? null : TIME_FORMATS[language ?? "en"].format(new Date(at));
 }
 
-function formatTimeRange(startedAt: number | null, endedAt: number | null, language: ConsoleLocale | undefined): string | null {
+export function formatTimeRange(startedAt: number | null, endedAt: number | null, language: ConsoleLocale | undefined): string | null {
   if (startedAt === null) return formatTime(endedAt, language);
   if (endedAt === null || startedAt === endedAt) return formatTime(startedAt, language);
   const fmt = TIME_FORMATS[language ?? "en"];
@@ -87,6 +87,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   revealedNonce,
   rowKey,
   onStickyStateChange,
+  embedded = false,
 }: {
   readonly group: DispatchFlowGroup;
   readonly language: ConsoleLocale | undefined;
@@ -96,6 +97,12 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   readonly revealedNonce?: number | null | undefined;
   readonly rowKey?: string | undefined;
   readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
+  /**
+   * opt-in: 다른 표면(목표 상세 하단 흐름 줄)이 머리·접기·외곽선을 맡을 때 본문만 그린다.
+   * 대상마다 컴팩트 본문(제목·단계·이유 인스펙터)을 쌓고, 현재 상태는 바깥 머리가 말하므로 생략한다.
+   * 기본값(false)의 메인 대화 렌더는 바뀌지 않는다.
+   */
+  readonly embedded?: boolean | undefined;
 }) {
   const t = getGroupT(language);
   const references = React.useContext(ChatReferenceContext);
@@ -156,7 +163,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
 
   const targetKeysSig = group.targets.map((target) => `${target.key}:${target.steps.length}`).join("|");
   React.useLayoutEffect(() => {
-    if (!expanded || !isMultiTarget) {
+    if (!expanded || !isMultiTarget || embedded) {
       setWireGeometry(null);
       return;
     }
@@ -201,9 +208,9 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
       if (node) observer.observe(node);
     }
     return () => observer.disconnect();
-  }, [expanded, isMultiTarget, group.targets.length, targetKeysSig, selectedStepId, expandedStepTargets]);
+  }, [expanded, isMultiTarget, embedded, group.targets.length, targetKeysSig, selectedStepId, expandedStepTargets]);
 
-  if (!expanded) {
+  if (!expanded && !embedded) {
     const visibleTargets = group.targets.slice(0, 2);
     const hiddenCount = group.targets.length - visibleTargets.length;
     const singleTarget = group.targets.length === 1 ? group.targets[0]! : null;
@@ -286,7 +293,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
     );
   }
 
-  const renderTargetBody = (target: DispatchObjectiveNode) => {
+  const renderTargetBody = (target: DispatchObjectiveNode, hideLiveStatus = false) => {
     const mark = target.targetId && references?.mark ? references.mark(target.targetId) : null;
     const openTarget = openEntry(onOpenRecord, target.openableEntry);
     const liveStatus = target.liveStatus;
@@ -319,7 +326,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
               <span className="dispatch-flow-node-title">{target.title}</span>
             </span>
           )}
-          {liveStatus ? (
+          {liveStatus && !hideLiveStatus ? (
             <span className={`dispatch-flow-live-status is-${liveStatus.tone}`}>
               <span className="dispatch-flow-live-status-dot" aria-hidden="true" />
               <span>{t("group.dispatch.liveStatusNow", { status: liveStatus.text })}</span>
@@ -400,6 +407,20 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
       </div>
     ) : null
   );
+
+  // 바깥 표면이 머리·접기를 맡는 임베드: 대상마다 컴팩트 본문만 쌓는다.
+  if (embedded) {
+    return (
+      <div className="dispatch-flow" data-entry-ids={group.entryIds.join(" ")} aria-label={t("group.dispatch.aria")} role="group">
+        {group.targets.map((target) => (
+          <div key={target.key} className="dispatch-flow-compact-body">
+            {renderTargetBody(target, true)}
+          </div>
+        ))}
+        {renderStepDetails()}
+      </div>
+    );
+  }
 
   // 단일 목표(1개): 허브·와이어·도트 그리드 없이 컴팩트 카드로 표시한다.
   if (!isMultiTarget) {
