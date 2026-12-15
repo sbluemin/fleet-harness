@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -59,9 +59,11 @@ function DecisionRow({ item, objective, language, time, expanded, toggle }: {
   </div>;
 }
 
-export function CommandBoardConversationDrawer({ objective, language, onDispatch, boundaryRef }: {
+export function CommandBoardConversationDrawer({ objective, language, onDispatch, boundaryRef, flow }: {
   objective: Objective; language: "en" | "ko"; onDispatch?: (text: string) => Promise<void>;
   boundaryRef?: RefObject<HTMLElement | null>;
+  /** 입력창 바로 위에 고정되는 목표 흐름 줄. 서랍은 스크롤 영역만 덮으므로 흐름 줄과 입력창은 제자리에 남는다. */
+  flow?: ReactNode;
 }) {
   const t = useT();
   const ct = getCommodoreT(language);
@@ -263,15 +265,15 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       </section>
     </div>
     <ConversationComposer draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
-      panelId={panelId} hasMessages={items.length > 0} pending={pending} error={error} send={send} />
+      panelId={panelId} hasMessages={items.length > 0} pending={pending} error={error} send={send} flow={flow} />
   </>;
 }
 
 /** 빠른 지시와 초안은 공유하되, 한 글자마다 대화 목록 전체를 다시 그리지는 않는다. */
-function ConversationComposer({ draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send }: {
+function ConversationComposer({ draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send, flow }: {
   draft: ReturnType<typeof getQuickDraft>; open: boolean; seen: boolean; language: "en" | "ko"; panelId: string;
   footer: RefObject<HTMLElement | null>; input: RefObject<HTMLInputElement | null>; list: RefObject<HTMLDivElement | null>; trigger: RefObject<HTMLButtonElement | null>;
-  hasMessages: boolean; pending: boolean; error: string | null; send: () => Promise<void>;
+  hasMessages: boolean; pending: boolean; error: string | null; send: () => Promise<void>; flow?: ReactNode;
 }) {
   const t = useT();
   const ct = getCommodoreT(language);
@@ -281,6 +283,7 @@ function ConversationComposer({ draft, open, seen, footer, input, list, trigger,
   return (
     <footer ref={footer} className="command-board-sheet-footer">
       {error && <p className="command-board-error" role="alert">{error}</p>}
+      {flow}
       <form className="command-board-sheet-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         {showDot && <span className="command-board-chat-dot" data-pending={pending} title={pending ? ot("objectives.consultations.unanswered") : t("commandBoard.chat.title")} />}
         <input type="text" ref={input} className="command-board-sheet-input" value={text} autoComplete="off"
@@ -289,7 +292,7 @@ function ConversationComposer({ draft, open, seen, footer, input, list, trigger,
           onFocus={() => { if (!open) draft.drawer.setOpen(true); }} onClick={() => { if (!open) draft.drawer.setOpen(true); }}
           onChange={(event) => draft.edit(event.target.value.replaceAll(CONVERSATION_REFERENCE_MARK, ""))}
           onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
-        <button type="button" ref={trigger} className="command-board-chat-toggle" hidden={open} aria-controls={panelId} aria-expanded={open}
+        <button type="button" ref={trigger} className="command-board-chat-toggle" hidden={open || text.trim() !== ""} aria-controls={panelId} aria-expanded={open}
           aria-label={t("commandBoard.chat.open")} onClick={() => { draft.drawer.setOpen(true); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); }}>
           <ChevronGlyph direction="up" />
         </button>

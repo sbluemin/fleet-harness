@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import {
+  bindActiveServerForTest,
+  bindTestStorage,
+  createFakeServerConnection,
+  type BoundTestStorage,
+} from "../core/client/src/runtime/fake-slots.js";
+import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
+import { CommandBoardCardSheet } from "../features/workspace/client/command-board/command-board-card-sheet.js";
+import type { CommandBoardCardItem } from "../features/workspace/client/command-board/command-board-data.js";
+import {
+  OBJECTIVE_DETAIL_FOLD_KEY,
+  foldEntryKey,
+  readFoldOverrides,
+} from "../features/workspace/client/command-board/command-board-detail-fold.js";
+
+const COMMODORE = "cmd-fold";
+
+function mission(id: string, title: string, done = false) {
+  return {
+    id, title, text: `${title} body`, done, prerequisites: [], why: {}, member: null,
+    objectiveId: null, sessionName: null, records: [], seen: 0,
+  };
+}
+
+function makeObjective(id: string, patch: Partial<Record<string, unknown>> = {}): Objective {
+  return {
+    id,
+    commodoreId: COMMODORE,
+    theaterId: "th-fold",
+    title: `Objective ${id}`,
+    note: "Short brief.",
+    recorded: true,
+    attachments: [],
+    results: [],
+    planning: false,
+    criteriaOpen: false,
+    archived: false,
+    hasSession: true,
+    removed: null,
+    done: null,
+    commenced: true,
+    stoppedAt: null,
+    dueDate: null,
+    today: false,
+    addedBy: null,
+    requestSource: null,
+    awaitingReview: false,
+    awaitingHandoff: false,
+    handoff: null,
+    extensions: [],
+    extensionActive: false,
+    commander: { started: true, sessionName: `cmd-${id}` },
+    members: [],
+    criteria: [],
+    criteriaProposals: [],
+    missions: [mission("m1", "First mission"), mission("m2", "Second mission")],
+    decisions: [],
+    consultations: [],
+    personHolds: [],
+    followups: [],
+    followupBatches: [],
+    followupHistory: null,
+    origin: null,
+    merged: [],
+    createdAt: 1,
+    boardUpdatedAt: 1,
+    ...patch,
+  } as unknown as Objective;
+}
+
+let testStorage: BoundTestStorage | null = null;
+let server: ServerStore | null = null;
+const cleanups: (() => void)[] = [];
+
+beforeEach(() => {
+  testStorage = bindTestStorage();
+  const conn = createFakeServerConnection({
+    id: "srv-fold", kind: "home", status: "open",
+    onRequest: async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }),
+  });
+  server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+  const unbind = bindActiveServerForTest(server);
+  cleanups.push(() => { unbind(); server?.dispose(); server = null; });
+});
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  testStorage?.unbind();
+  testStorage = null;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function render(objective: Objective, column: CommandBoardCardItem["column"], props: Record<string, unknown> = {}) {
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  cleanups.push(() => { act(() => root.unmount()); node.remove(); });
+  const item = { objective, column, commodoreId: COMMODORE, note: objective.note, due: null } as unknown as CommandBoardCardItem;
+  const draw = (extra: Record<string, unknown>) => act(() => {
+    root.render(createElement(CommandBoardCardSheet, {
+      objectiveId: objective.id, item, language: "en", onClose: () => {}, ...props, ...extra,
+    }));
+  });
+  draw({});
+  return { node, rerender: draw };
+}
+
+function section(node: HTMLElement, name: string) {
+  return node.querySelector<HTMLElement>(`[data-sheet-section="${name}"]`)!;
+}
+
+function sectionToggle(node: HTMLElement, name: string) {
+  return section(node, name).querySelector<HTMLButtonElement>(".command-board-sheet-sec-toggle")!;
+}
+
+// 목표 상세 접힘의 저장 무결성: 사람이 바꾼 것만 저장하고, 딥링크 강제 펼침은 저장하지 않는다.
+describe("objective detail fold storage", () => {
+  it("writes the person's toggle per objective to server storage and lets status defaults keep following", () => {
+    const objective = makeObjective("obj-persist", { criteria: [{ id: "c1", text: "Criterion", by: "human" }] });
+    const view = render(objective, "active");
+    const entry = foldEntryKey(COMMODORE, objective.id);
+
+    act(() => { sectionToggle(view.node, "missions").click(); });
+    expect(section(view.node, "missions").dataset.fold).toBe("closed");
+    expect(readFoldOverrides(entry, server)).toEqual({ "s:missions": false });
+    const stored = JSON.parse(server!.storage.get(OBJECTIVE_DETAIL_FOLD_KEY) ?? "[]") as [string, string][];
+    expect(stored).toEqual([[entry, JSON.stringify({ "s:missions": false })]]);
+
+    // 기본값으로 되돌리면 저장 항목이 사라진다.
+    act(() => { sectionToggle(view.node, "missions").click(); });
+    expect(readFoldOverrides(entry, server)).toEqual({});
+    expect(server!.storage.get(OBJECTIVE_DETAIL_FOLD_KEY)).toBeNull();
+
+    // 건드리지 않은 구역은 상태가 바뀌면 새 기본값을 따른다.
+    expect(section(view.node, "criteria").dataset.fold).toBe("closed");
+    view.rerender({ item: { objective, column: "review", commodoreId: COMMODORE, note: objective.note, due: null } });
+    expect(section(view.node, "criteria").dataset.fold).toBe("open");
+  });
+
+  it("force-opens a deep-link target over a stored override without persisting it", () => {
+    const objective = makeObjective("obj-deep");
+    const entry = foldEntryKey(COMMODORE, objective.id);
+    const view = render(objective, "active");
+
+    // 사람이 임무 구역을 접어 두었다(덮어쓰기 저장).
+    act(() => { sectionToggle(view.node, "missions").click(); });
+    expect(section(view.node, "missions").dataset.fold).toBe("closed");
+    expect(readFoldOverrides(entry, server)).toEqual({ "s:missions": false });
+
+    // 딥링크는 구역과 대상 임무를 강제로 펼치되 저장값은 건드리지 않는다.
+    view.rerender({ focusMissionId: "m2", focusNonce: 1 });
+    expect(section(view.node, "missions").dataset.fold).toBe("open");
+    expect(view.node.querySelector('[data-mission-id="m2"] .command-board-sheet-mission-top')!.getAttribute("aria-expanded")).toBe("true");
+    expect(readFoldOverrides(entry, server)).toEqual({ "s:missions": false });
+    expect(JSON.parse(server!.storage.get(OBJECTIVE_DETAIL_FOLD_KEY) ?? "[]")).toEqual([[entry, JSON.stringify({ "s:missions": false })]]);
+
+    // 딥링크가 바뀌면 사람의 선택으로 돌아간다.
+    view.rerender({ focusMissionId: undefined, section: "evidence", focusNonce: 2 });
+    expect(section(view.node, "missions").dataset.fold).toBe("closed");
+  });
+});

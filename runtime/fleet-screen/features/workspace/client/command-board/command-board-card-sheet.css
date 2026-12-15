@@ -19,6 +19,10 @@
   color: var(--text-primary);
   container: objective-detail / inline-size;
   min-width: 0;
+  /* 브리핑 축약 높이(약 5.5줄)와 끝 흐림 높이 — 본문 글자 크기를 따라간다. */
+  --brief-line: calc(var(--t-md) * 1.62);
+  --brief-clip: calc(var(--brief-line) * 5.5);
+  --brief-fade: calc(var(--brief-line) * 2.33);
 }
 
 .command-board-sheet-topbar {
@@ -80,8 +84,8 @@
   overflow-wrap: anywhere;
 }
 .command-board-sheet-context { display: contents; }
-.command-board-sheet-summary { gap: 12px; }
-.command-board-sheet-main { gap: 18px; }
+.command-board-sheet-summary { gap: 12px; padding-bottom: 0; }
+.command-board-sheet-main { gap: 18px; padding-bottom: 24px; }
 .command-board-sheet-context .dispatch-flow { max-width: 100%; }
 .command-board-sheet .objectives-members { padding: 0; border-top: 0; }
 .command-board-sheet .objectives-member {
@@ -110,6 +114,7 @@
   .command-board-sheet-main { grid-area: 1 / 1 / 3 / 2; border-right: 1px solid var(--hairline); }
   .command-board-sheet-main > * + * { margin-top: 18px; }
   .command-board-sheet-context { grid-area: 1 / 2; }
+  .command-board-sheet-summary { padding-bottom: 14px; }
   .command-board-sheet-footer { grid-area: 2 / 2; }
 }
 .command-board-sheet-context-head {
@@ -543,16 +548,41 @@
 
 .command-board-sheet-criterion {
   display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 한 줄 행: 번호 상자 · 문구(말줄임) · 상태. 보조 내용(근거·제안자)이 있는 행만 버튼이 되어 펼친다. */
+.command-board-sheet-criterion-row {
+  display: flex;
   align-items: flex-start;
   gap: 10px;
+  width: calc(100% + 16px);
+  box-sizing: border-box;
   padding: 7px 8px;
   margin: 0 -8px;
+  border: 0;
   border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   transition: background var(--duration-fast);
 }
 
-.command-board-sheet-criterion:hover {
+.command-board-sheet-criterion-row[role="button"] {
+  cursor: pointer;
+}
+
+.command-board-sheet-criterion-row[role="button"]:hover {
   background: var(--wash-hover);
+}
+
+.command-board-sheet-criterion-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 0 6px 28px;
 }
 
 .command-board-sheet-criterion-num {
@@ -592,11 +622,19 @@
 }
 
 .command-board-sheet-criterion-text {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: var(--t-sm);
   color: var(--text-primary);
   line-height: 1.48;
   overflow-wrap: anywhere;
+}
+
+.command-board-sheet-criterion:not(.is-open) .command-board-sheet-criterion-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .command-board-sheet-criterion.is-met .command-board-sheet-criterion-text {
@@ -615,7 +653,7 @@
   font-size: var(--t-2xs);
   color: var(--text-tertiary);
   white-space: nowrap;
-  padding-top: 2px;
+  line-height: calc(var(--t-sm) * 1.48);
   flex: none;
 }
 
@@ -702,25 +740,49 @@
 .command-board-sheet-mission {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 9px 8px;
-  margin: 0 -8px;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-fast);
+  min-width: 0;
 }
 
 .command-board-sheet-mission + .command-board-sheet-mission {
   border-top: 1px solid color-mix(in oklab, var(--hairline-column) 65%, transparent);
 }
 
-.command-board-sheet-mission:hover {
-  background: var(--wash-hover);
-}
-
+/* 한 줄 행: 번호 원 · 제목(말줄임) · 상태. 행 전체가 펼침 버튼이다. */
 .command-board-sheet-mission-top {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: calc(100% + 16px);
+  box-sizing: border-box;
+  padding: 9px 8px;
+  margin: 0 -8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast);
+}
+
+.command-board-sheet-mission-top:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-sheet-mission.is-open .command-board-sheet-mission-top {
+  padding-bottom: 5px;
+}
+
+.command-board-sheet-mission-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 0 9px 28px;
+}
+
+.command-board-sheet-mission-detail :is(.command-board-sheet-mission-body, .command-board-sheet-mission-meta, .command-board-sheet-records-wrap) {
+  padding-left: 0;
 }
 
 .command-board-sheet-mission-check {
@@ -756,6 +818,12 @@
   font-weight: var(--weight-medium);
   color: var(--text-primary);
   overflow-wrap: anywhere;
+}
+
+.command-board-sheet-mission:not(.is-open) .command-board-sheet-mission-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .command-board-sheet-mission.is-done .command-board-sheet-mission-title {
@@ -1382,13 +1450,27 @@
 .command-board-sheet-btn:focus-visible,
 .command-board-sheet-records-toggle:focus-visible,
 .command-board-sheet-file-main:focus-visible,
+.command-board-sheet-mission-top:focus-visible,
+.command-board-sheet-criterion-row:focus-visible,
+.command-board-sheet-more:focus-visible,
+.command-board-sheet-flow-head:focus-visible,
+.command-board-sheet-sec-head:has(.command-board-sheet-sec-toggle:focus-visible),
 .command-board-sheet [data-sheet-decision]:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
 
+.command-board-sheet-sec-toggle:focus-visible {
+  outline: none;
+}
+
 @media (forced-colors: active) {
   .command-board-sheet-btn:focus-visible,
+  .command-board-sheet-sec-toggle:focus-visible,
+  .command-board-sheet-mission-top:focus-visible,
+  .command-board-sheet-criterion-row:focus-visible,
+  .command-board-sheet-more:focus-visible,
+  .command-board-sheet-flow-head:focus-visible,
   .command-board-sheet-records-toggle:focus-visible,
   .command-board-sheet-file-main:focus-visible,
   .command-board-sheet-file-thumb-btn:focus-visible,
@@ -1396,5 +1478,292 @@
   .command-board-sheet [data-sheet-decision]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;
+  }
+}
+
+/* ── 접힘: 구역 제목 줄 · 꺾쇠 · 접히는 본문 ── */
+.command-board-sheet-sec-head.is-toggle,
+.command-board-sheet-sec-head.is-static {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.command-board-sheet-sec-head.is-toggle {
+  position: relative;
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: background var(--duration-fast);
+}
+
+.command-board-sheet-sec-head.is-toggle:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-sheet-sec-head.is-static {
+  margin: -4px 0;
+  padding: 4px 0;
+}
+
+.command-board-sheet-sec-head .command-board-sheet-sec-title {
+  min-width: 0;
+}
+
+.command-board-sheet-sec-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* 제목 줄 전체를 누름 영역으로 넓힌다. 머리의 다른 버튼(모두 승인·별도 창)은 그 위에 남는다. */
+.command-board-sheet-sec-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.command-board-sheet-sec-head .command-board-sheet-sec-tools {
+  position: relative;
+  z-index: 1;
+}
+
+.command-board-sheet-sec-fill {
+  flex: 1;
+  min-width: 0;
+}
+
+.command-board-sheet-sec-none {
+  font-size: var(--t-sm);
+  color: var(--text-tertiary);
+}
+
+.command-board-sheet-fold-chev {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  color: var(--text-tertiary);
+}
+
+[aria-expanded="true"] > .command-board-sheet-fold-chev,
+.command-board-sheet-sec-head:has(> h4 > [aria-expanded="true"]) > .command-board-sheet-fold-chev {
+  transform: rotate(180deg);
+}
+
+.command-board-sheet-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  min-width: 0;
+}
+
+.command-board-sheet-fold[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+/* 행 워시가 -8px 밖으로 나가므로 잘림 상자를 양옆으로 8px 넓힌다. */
+.command-board-sheet-fold-inner {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+
+/* ── 증거·공유 폴더: 3개 + 외 N개 ── */
+.command-board-sheet-sec-body.is-evidence {
+  gap: 14px;
+}
+
+.command-board-sheet-limited {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.command-board-sheet-evidence-list.is-rest {
+  padding-top: 4px;
+}
+
+.command-board-sheet-more {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast);
+}
+
+.command-board-sheet-more:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-sheet-subhead.is-none {
+  display: flex;
+  gap: 8px;
+}
+
+.command-board-sheet-subhead-none {
+  font-weight: var(--weight-regular);
+}
+
+/* ── 브리핑 축약 ── */
+.command-board-sheet-sec[data-sheet-section="brief"] {
+  position: relative;
+}
+
+.command-board-sheet-brief-clip {
+  position: relative;
+  min-width: 0;
+}
+
+.command-board-sheet-brief-clip.is-clipped {
+  overflow: hidden;
+}
+
+.command-board-sheet-brief-clip.is-clipped:not(.is-open) {
+  max-height: var(--brief-clip);
+  mask-image: linear-gradient(black calc(100% - var(--brief-fade)), transparent);
+}
+
+.command-board-sheet-brief-tail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--brief-fade);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.command-board-sheet-brief-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: var(--brief-clip);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ── 입력창 바로 위 목표 흐름 한 줄 (펼치면 위로 열린다) ── */
+.command-board-sheet-flow {
+  /* 흐름 화면과 같은 아바타 강조 채널(--flow-accent*). 상태 신호 색은 바꾸지 않는다. */
+  --flow-accent: var(--conversation-accent-body, var(--aurora));
+  --flow-accent-ink: var(--conversation-accent, var(--aurora-ink));
+  --flow-accent-glow: color-mix(in oklab, var(--flow-accent) 26%, transparent);
+  --flow-accent-rim: color-mix(in oklab, var(--flow-accent) 34%, var(--hairline-column));
+  --flow-accent-wire: color-mix(in oklab, var(--flow-accent) 44%, var(--hairline-strong));
+  margin: 10px 14px 0;
+  border: 1px solid var(--flow-accent-rim);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+}
+
+:root[data-theme="light"] .command-board-sheet-flow {
+  --flow-accent: var(--conversation-accent, var(--aurora));
+  --flow-accent-ink: var(--conversation-accent, var(--aurora-ink));
+  --flow-accent-glow: color-mix(in oklab, var(--flow-accent) 22%, transparent);
+  --flow-accent-rim: color-mix(in oklab, var(--flow-accent) 38%, var(--hairline-column));
+  --flow-accent-wire: color-mix(in oklab, var(--flow-accent) 52%, var(--hairline-strong));
+}
+
+.command-board-sheet-flow-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: min(45vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 12px 12px 0;
+}
+
+.command-board-sheet-flow .dispatch-flow {
+  max-width: 100%;
+  animation: none;
+}
+
+.command-board-sheet-flow .dispatch-flow + .dispatch-flow {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--surface-rule-soft);
+}
+
+.command-board-sheet-flow-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-board-sheet-flow-title {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.command-board-sheet-flow-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.command-board-sheet-flow-fill {
+  flex: 1;
+  min-width: 0;
+}
+
+.command-board-sheet-flow-head .command-board-sheet-fold-chev {
+  margin-left: 6px;
+}
+
+/* 접힘·펼침 움직임은 상태 전이 게이트(동작 줄이기·가벼운 동작·비활성 창) 안에서만 흐른다. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) {
+    .command-board-sheet-fold {
+      transition: grid-template-rows 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+    }
+    .command-board-sheet-fold[data-open="true"] {
+      transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+    }
+    .command-board-sheet-fold-chev {
+      transition: transform var(--duration-fast) var(--ease-spring);
+    }
+    .command-board-sheet-brief-clip.is-clipped {
+      transition: max-height 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .command-board-sheet-mission-top {
+      transition: background var(--duration-fast), padding-bottom 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
   }
 }
