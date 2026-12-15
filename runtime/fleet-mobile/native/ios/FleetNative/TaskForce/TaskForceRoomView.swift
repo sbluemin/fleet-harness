@@ -914,7 +914,7 @@ private struct TaskForceImagePreviewSheet: View {
               .foregroundStyle(.secondary)
             Text(isKorean ? "이미지를 불러오지 못했어요." : "Couldn't load image.")
               .fleetFont(.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(.primary)
           }
         } else {
           ProgressView()
