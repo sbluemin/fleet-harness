@@ -247,6 +247,7 @@ internal fun FleetHomeScreen(
   objectiveOverlay: (@Composable (Modifier, TaskForceDirectoryState?, (String, UUID) -> Boolean, () -> Unit) -> Unit)? = null,
   moreController: MoreNavigationController = remember { MoreNavigationController() },
   morePorts: MoreHomePorts? = null,
+  onBindOpenDrawer: (((() -> Unit)?) -> Unit)? = null,
 ) {
   // Isolate transient motion, drawer, search, and transition state per (activeConsoleId, accountKey).
   // Session refreshes with the same scopeKey preserve all state.
@@ -254,7 +255,7 @@ internal fun FleetHomeScreen(
     val scopeState = remember(navigationStore, model.scopeKey) {
       navigationStore.scopeFor(model.scopeKey)
     }
-    val reducedMotion = rememberReducedMotionEnabled()
+    val reducedMotion = rememberReducedMotionEnabled() || (morePorts?.display?.lightMotion == true)
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -570,6 +571,10 @@ internal fun FleetHomeScreen(
         clearFocusAndKeyboard()
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         drawerController.open(reducedMotion = reducedMotion)
+      }
+      DisposableEffect(onBindOpenDrawer, drawerController, reducedMotion) {
+        onBindOpenDrawer?.invoke(handleOpenDrawer)
+        onDispose { onBindOpenDrawer?.invoke(null) }
       }
 
       val handleOpenTaskForce: (String, UUID) -> Boolean = { taskForceId, generation ->

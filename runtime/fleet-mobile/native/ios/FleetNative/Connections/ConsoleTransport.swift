@@ -14,6 +14,12 @@ protocol ConsoleTransportClient: AnyObject, Sendable {
   func resetSession()
 }
 
+/// Only the two display preferences may be written through this capability.
+protocol ConsoleDisplayTransport: Sendable {
+  func displaySettings(endpoint: ConsoleEndpoint, change: DisplaySettingsMutationPayload?,
+                       request: RequestLifetime) async throws -> ConsoleJSONResponse
+}
+
 /// Monitoring can read only the minimized roster, not the POST-only full list.
 struct ConsoleRoster: Decodable {
   private struct Row: Decodable {
@@ -41,7 +47,7 @@ struct ConsoleRoster: Decodable {
   }
 }
 
-extension PinnedHTTPClient: ConsoleTransportClient {
+extension PinnedHTTPClient: ConsoleTransportClient, ConsoleDisplayTransport {
   var pairingSecret: String? { cookieStore.pairingSecret }
   func restorePairing(_ secret: String) throws { try cookieStore.restorePairing(secret) }
 }

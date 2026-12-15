@@ -44,6 +44,7 @@ final class ConsoleSessionViewModel: ObservableObject {
 
   @Published private var live: Live?
   @Published private(set) var attentionStore: AttentionStore?
+  let settingsEnvironment: SettingsSessionEnvironment
   @Published private var snapshot = ConsoleSnapshot()
   @Published private var pendingId: String?
   @Published private(set) var isConnecting = false
@@ -101,10 +102,12 @@ final class ConsoleSessionViewModel: ObservableObject {
   init(store: any ConsoleCredentialStore = KeychainConsoleStore(),
        transportFactory: any ConsoleTransportFactory = PinnedConsoleTransportFactory(),
        strings: ConnectionStrings = .current,
+       appearanceStorage: any DeviceAppearanceStorage = UserDefaultsDeviceAppearanceStorage(defaults: .standard),
        deviceNameProvider: @escaping @MainActor () -> String = { UIDevice.current.name }) {
     self.store = store
     self.transportFactory = transportFactory
     self.strings = strings
+    self.settingsEnvironment = SettingsSessionEnvironment(appearanceStorage: appearanceStorage)
     self.deviceNameProvider = deviceNameProvider
     loadIfNeeded()
   }
@@ -235,6 +238,7 @@ final class ConsoleSessionViewModel: ObservableObject {
     live?.session.invalidate()
     live?.client.resetSession()
     live = nil
+    settingsEnvironment.syncSession(activeHandle: nil, homeRegistration: .unregistered)
     pendingId = nil
     isConnecting = false
     connectError = nil
@@ -322,6 +326,7 @@ final class ConsoleSessionViewModel: ObservableObject {
       )
       attentionStore = attentionBridge.store
       syncObjectiveStoreGate()
+      settingsEnvironment.syncSession(activeHandle: handle, homeRegistration: .unregistered)
       isConsoleManagerPresented = false
       loadAvatars(client, current.endpoint)
     } catch {

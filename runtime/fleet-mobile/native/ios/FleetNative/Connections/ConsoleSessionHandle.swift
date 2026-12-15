@@ -71,7 +71,7 @@ final class ConsoleSessionHandle: Sendable {
     onRosterEvent(event, commodoreId)
   }
 
-  var isValid: Bool { lifetime.isValid }
+  nonisolated var isValid: Bool { lifetime.isValid }
 
   func onInvalidate(_ cancel: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
     lifetime.register(cancel)
@@ -120,6 +120,23 @@ final class ConsoleSessionHandle: Sendable {
     guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
     return try await perform { request in
       try await pinned.archiveRecords(endpoint: endpoint, call: call, request: request)
+    }
+  }
+
+  func readDisplaySettings() async throws -> ConsoleJSONResponse {
+    try await displaySettings(change: nil)
+  }
+
+  func writeDisplaySetting(_ payload: DisplaySettingsMutationPayload) async throws -> ConsoleJSONResponse {
+    try await displaySettings(change: payload)
+  }
+
+  private func displaySettings(change: DisplaySettingsMutationPayload?) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let transport = client as? any ConsoleDisplayTransport else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await transport.displaySettings(endpoint: endpoint, change: change, request: request)
     }
   }
 

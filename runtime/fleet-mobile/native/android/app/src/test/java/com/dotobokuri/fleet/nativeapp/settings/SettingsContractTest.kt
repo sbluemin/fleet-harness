@@ -1,0 +1,351 @@
+package com.dotobokuri.fleet.nativeapp.settings
+
+import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SettingsContractTest {
+  private class FakeAppearanceStore(
+    private var prefs: DeviceAppearancePreferences = DeviceAppearancePreferences(),
+  ) : DeviceAppearanceStore {
+    var saveCount: Int = 0
+      private set
+
+    override fun load(): DeviceAppearancePreferences = prefs
+
+    override fun save(preferences: DeviceAppearancePreferences) {
+      prefs = preferences
+      saveCount += 1
+    }
+  }
+
+  private data class RecordedPut(val consoleId: String, val generation: String, val bodyJson: String)
+
+  private inner class ScriptedDisplayPort : DisplaySettingsPort {
+    val puts = mutableListOf<RecordedPut>()
+    var getHandler: suspend (SettingsSessionBinding) -> DisplaySettingsHttpResponse = {
+      okJson("""{"language":"ko","lightMotion":false}""")
+    }
+    var putHandler: suspend (SettingsSessionBinding, String) -> DisplaySettingsHttpResponse = { _, body ->
+      okJson("""{"state":$body}""")
+    }
+
+    override suspend fun getGlobalSettings(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+      getHandler(session)
+
+    override suspend fun putGlobalSettings(
+      session: SettingsSessionBinding,
+      body: ByteArray,
+    ): DisplaySettingsHttpResponse {
+      val json = body.toString(StandardCharsets.UTF_8)
+      puts.add(RecordedPut(session.consoleId, session.sessionGeneration, json))
+      return putHandler(session, json)
+    }
+  }
+
+  private fun okJson(json: String) =
+    DisplaySettingsHttpResponse(200, json.toByteArray(StandardCharsets.UTF_8))
+
+  private fun session(
+    id: String,
+    account: String = "red",
+    gen: String = "1",
+    grade: String = "full",
+    connected: Boolean = true,
+    readOnly: Boolean = false,
+    valid: () -> Boolean = { true },
+  ) = SettingsSessionBinding(
+    consoleId = id,
+    accountKey = account,
+    sessionGeneration = gen,
+    accessGrade = grade,
+    isConnected = connected,
+    isReadOnly = readOnly,
+    isValid = valid,
+  )
+
+  @Test
+  fun deviceAppearancePersistsLocallyOnlyAndNeverWritesServer() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val store = FakeAppearanceStore()
+      val port = ScriptedDisplayPort()
+      val home = session("A")
+      val active = session("B")
+      val coordinator = SettingsCoordinator(
+        scope = scope,
+        appearanceStore = store,
+        displaySettingsPort = port,
+        initialOwnerContext = DisplaySettingsOwnerContext(
+          homeRegistration = HomeRegistrationState.RegisteredHome("A"),
+          activeSession = active,
+          registeredHomeSession = home,
+        ),
+      )
+      coordinator.loadDisplaySettings()?.join()
+
+      coordinator.setColorMode(DeviceColorMode.DARK)
+      coordinator.setFontScale(DeviceFontScale.LARGE)
+
+      assertEquals(DeviceColorMode.DARK, store.load().colorMode)
+      assertEquals(DeviceFontScale.LARGE, store.load().fontScale)
+      assertEquals(2, store.saveCount)
+      assertTrue(port.puts.isEmpty())
+      assertEquals(0.9f, resolveEffectiveFontScale(1.0f, DeviceFontScale.SMALL), 0.001f)
+      assertEquals(1.3f * 1.15f, resolveEffectiveFontScale(1.3f, DeviceFontScale.LARGE), 0.001f)
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun ownerResolutionNeverFallsBackWhenRegisteredHomeIsUnavailableOrUnresolved() {
+    val active = session("B")
+
+    // Default context must fail closed to Unresolved
+    val defaultCtx = DisplaySettingsOwnerContext(activeSession = active)
+    assertEquals(
+      DisplayOwnerResolution.Unavailable(DisplayOwnerUnavailableReason.HOME_REGISTRATION_UNRESOLVED),
+      defaultCtx.resolveOwner(),
+    )
+
+    // Registered home missing handle -> must NOT fall back to active B
+    val missingHome = DisplaySettingsOwnerContext(
+      homeRegistration = HomeRegistrationState.RegisteredHome("A"),
+      activeSession = active,
+      registeredHomeSession = null,
+    )
+    assertEquals(
+      DisplayOwnerResolution.Unavailable(DisplayOwnerUnavailableReason.REGISTERED_HOME_UNAVAILABLE),
+      missingHome.resolveOwner(),
+    )
+
+    // Registered home mismatched handle -> must NOT fall back to active B
+    val mismatched = DisplaySettingsOwnerContext(
+      homeRegistration = HomeRegistrationState.RegisteredHome("A"),
+      activeSession = active,
+      registeredHomeSession = active,
+    )
+    assertEquals(
+      DisplayOwnerResolution.Unavailable(DisplayOwnerUnavailableReason.REGISTERED_HOME_UNAVAILABLE),
+      mismatched.resolveOwner(),
+    )
+
+    // Registered home offline / monitoring -> must NOT fall back to active B
+    assertEquals(
+      DisplayOwnerResolution.Unavailable(DisplayOwnerUnavailableReason.REGISTERED_HOME_OFFLINE),
+      DisplaySettingsOwnerContext(
+        homeRegistration = HomeRegistrationState.RegisteredHome("A"),
+        activeSession = active,
+        registeredHomeSession = session("A", connected = false),
+      ).resolveOwner(),
+    )
+    assertEquals(
+      DisplayOwnerResolution.Unavailable(DisplayOwnerUnavailableReason.INSUFFICIENT_ACCESS),
+      DisplaySettingsOwnerContext(
+        homeRegistration = HomeRegistrationState.RegisteredHome("A"),
+        activeSession = active,
+        registeredHomeSession = session("A", grade = "monitoring"),
+      ).resolveOwner(),
+    )
+
+    // Explicit NoHomeRegistered -> uses active B
+    val activeOnly = DisplaySettingsOwnerContext(
+      homeRegistration = HomeRegistrationState.NoHomeRegistered,
+      activeSession = active,
+    )
+    val resolved = activeOnly.resolveOwner() as DisplayOwnerResolution.Resolved
+    assertEquals("B", resolved.session.consoleId)
+    assertFalse(resolved.isRegisteredHome)
+  }
+
+  @Test
+  fun legacyMotionAndMissingFieldsBlockWritesIndependentlyAndSingleFieldAckSucceeds() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val port = ScriptedDisplayPort()
+      val active = session("A")
+      val coordinator = SettingsCoordinator(
+        scope = scope,
+        appearanceStore = FakeAppearanceStore(),
+        displaySettingsPort = port,
+        initialOwnerContext = DisplaySettingsOwnerContext(
+          homeRegistration = HomeRegistrationState.NoHomeRegistered,
+          activeSession = active,
+        ),
+      )
+
+      // 1) Legacy reduceMotion/calmAvatars: read-compat only, lightMotion NOT writable, language IS writable
+      port.getHandler = { okJson("""{"language":"ko","reduceMotion":false,"calmAvatars":true}""") }
+      coordinator.loadDisplaySettings()?.join()
+      assertEquals(true, coordinator.state.value.appLightMotionRequest)
+      assertFalse(coordinator.setLightMotion(false))
+      assertTrue(port.puts.isEmpty())
+
+      // 2) Missing language: displays auto, language NOT writable, valid lightMotion IS writable with single-field ack
+      port.getHandler = { okJson("""{"lightMotion":false}""") }
+      port.putHandler = { _, _ -> okJson("""{"state":{"lightMotion":true}}""") }
+      coordinator.loadDisplaySettings()?.join()
+      assertEquals(DisplayLanguagePreference.AUTO, coordinator.state.value.serverDisplaySettings?.language)
+      assertFalse(coordinator.setLanguage(DisplayLanguagePreference.EN))
+      assertTrue(coordinator.setLightMotion(true))
+      assertEquals(true, coordinator.state.value.serverDisplaySettings?.lightMotion)
+      assertEquals(1, port.puts.size)
+      assertEquals("""{"lightMotion":true}""", port.puts.single().bodyJson)
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun perFieldConcurrencyDuplicateBlockPartialCommitRollbackRetryAndRevokeInvalidation() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val port = ScriptedDisplayPort()
+      var valid = true
+      val a1 = session("A", account = "red", gen = "1", valid = { valid })
+      val langGate = CompletableDeferred<DisplaySettingsHttpResponse>()
+      val motionGate = CompletableDeferred<DisplaySettingsHttpResponse>()
+      port.getHandler = { okJson("""{"language":"ko","lightMotion":false}""") }
+      port.putHandler = { _, body ->
+        if (body.contains("language")) langGate.await() else motionGate.await()
+      }
+
+      val coordinator = SettingsCoordinator(
+        scope = scope,
+        appearanceStore = FakeAppearanceStore(),
+        displaySettingsPort = port,
+        initialOwnerContext = DisplaySettingsOwnerContext(
+          homeRegistration = HomeRegistrationState.NoHomeRegistered,
+          activeSession = a1,
+        ),
+      )
+      coordinator.loadDisplaySettings()?.join()
+
+      // Start language save, block duplicate language save, allow concurrent lightMotion save
+      assertTrue(coordinator.setLanguage(DisplayLanguagePreference.EN))
+      assertFalse(coordinator.setLanguage(DisplayLanguagePreference.AUTO))
+      assertTrue(coordinator.setLightMotion(true))
+      assertEquals(2, port.puts.size)
+
+      // lightMotion succeeds with stale language="ko" in server response -> must NOT overwrite in-flight language="en"
+      motionGate.complete(okJson("""{"state":{"language":"ko","lightMotion":true}}"""))
+      assertEquals(DisplayLanguagePreference.EN, coordinator.state.value.serverDisplaySettings?.language)
+      assertEquals(true, coordinator.state.value.serverDisplaySettings?.lightMotion)
+      assertEquals(setOf(DisplaySettingsField.LANGUAGE), coordinator.state.value.savingFields)
+
+      // language fails -> rolls back ONLY language to "ko", preserves lightMotion=true, allows retry
+      langGate.complete(DisplaySettingsHttpResponse(503, """{"error":"busy"}""".toByteArray()))
+      assertEquals(DisplayLanguagePreference.KO, coordinator.state.value.serverDisplaySettings?.language)
+      assertEquals(true, coordinator.state.value.serverDisplaySettings?.lightMotion)
+      assertTrue(DisplaySettingsField.LANGUAGE in coordinator.state.value.retryableFields)
+
+      // Retry succeeds with stale lightMotion=false in response -> commits ONLY language="en", keeps lightMotion=true
+      port.putHandler = { _, _ -> okJson("""{"state":{"language":"en","lightMotion":false}}""") }
+      assertTrue(coordinator.retryField(DisplaySettingsField.LANGUAGE))
+      assertEquals(DisplayLanguagePreference.EN, coordinator.state.value.serverDisplaySettings?.language)
+      assertEquals(true, coordinator.state.value.serverDisplaySettings?.lightMotion)
+
+      // Revoke and restore same session key -> old in-flight completion MUST be discarded
+      val staleGate = CompletableDeferred<DisplaySettingsHttpResponse>()
+      port.putHandler = { _, _ -> staleGate.await() }
+      assertTrue(coordinator.setLanguage(DisplayLanguagePreference.AUTO))
+      valid = false
+      coordinator.syncOwnerContext(
+        DisplaySettingsOwnerContext(
+          homeRegistration = HomeRegistrationState.NoHomeRegistered,
+          activeSession = a1,
+        ),
+      )
+      assertFalse(coordinator.setLanguage(DisplayLanguagePreference.KO))
+      valid = true
+      coordinator.syncOwnerContext(
+        DisplaySettingsOwnerContext(
+          homeRegistration = HomeRegistrationState.NoHomeRegistered,
+          activeSession = a1,
+        ),
+      )
+      coordinator.loadDisplaySettings()?.join()
+      staleGate.complete(okJson("""{"state":{"language":"auto","lightMotion":true}}"""))
+      assertEquals(DisplayLanguagePreference.KO, coordinator.state.value.serverDisplaySettings?.language)
+      assertEquals(false, coordinator.state.value.serverDisplaySettings?.lightMotion)
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun navigationRegistrationContainmentPhoneBackChainAndSplitIsolation() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val active = session("A")
+      val usageSection = SettingsSectionDestination(
+        id = "quota:usage",
+        group = SettingsGroupPlacement.USE,
+        title = { if (it == ResolvedLanguage.KO) "사용량" else "Usage" },
+        phoneContent = { _ -> },
+        splitContent = { _ -> },
+      )
+      val phoneOnlyNoContent = SettingsSectionDestination(
+        id = "commodore:models",
+        group = SettingsGroupPlacement.AGENT,
+        title = { "Models" },
+        phoneContent = null,
+        splitContent = null,
+      )
+      val registry = SettingsRegistry(
+        registrationVersion = 1L,
+        sections = listOf(usageSection, phoneOnlyNoContent),
+      )
+      val coordinator = SettingsCoordinator(
+        scope = scope,
+        appearanceStore = FakeAppearanceStore(),
+        displaySettingsPort = ScriptedDisplayPort(),
+        initialOwnerContext = DisplaySettingsOwnerContext(
+          homeRegistration = HomeRegistrationState.NoHomeRegistered,
+          activeSession = active,
+        ),
+        initialRegistry = registry,
+      )
+
+      // Content-less / unregistered sections are hidden & rejected; settings: prefix rejected
+      assertFalse(coordinator.openSettingsSection("commodore:models"))
+      assertFalse(coordinator.openSettingsSection("settings:quota:usage"))
+      assertTrue(coordinator.projectList().groups.flatMap { it.rows }.none { it.id == "commodore:models" })
+
+      // Direct detail entry on phone: sub-screen -> detail -> list -> first valid origin once
+      val origin = SettingsReturnOrigin(originId = "more-tab", consoleId = "A", accountKey = "red", sessionGeneration = "1")
+      assertTrue(coordinator.openSettingsSection("quota:usage", origin = origin, openedFromList = false))
+      assertTrue(coordinator.pushPhoneSubScreen(SettingsSubScreenEntry("sub1", { "Sub" })))
+      assertEquals(SettingsBackOutcome.PoppedSubScreen, coordinator.navigateBackPhone())
+      assertEquals(SettingsBackOutcome.ReturnedToList, coordinator.navigateBackPhone())
+      assertNull(coordinator.state.value.phoneActiveSectionId)
+      assertTrue(coordinator.state.value.isPhoneOpen)
+      val left = coordinator.navigateBackPhone() as SettingsBackOutcome.LeftSettings
+      assertNotNull(left.returnOrigin)
+      assertEquals("more-tab", left.returnOrigin?.originId)
+      assertEquals(SettingsBackOutcome.Ignored, coordinator.navigateBackPhone())
+
+      // Split right pane opens independently without opening phone settings
+      assertTrue(coordinator.openSplitSection("quota:usage"))
+      assertFalse(coordinator.state.value.isPhoneOpen)
+      assertEquals("quota:usage", coordinator.state.value.splitActiveSectionId)
+      assertTrue(coordinator.pushSplitSubScreen(SettingsSubScreenEntry("split-sub", { "SplitSub" })))
+      assertEquals(SettingsBackOutcome.PoppedSubScreen, coordinator.navigateBackSplit())
+      assertEquals(SettingsBackOutcome.ReturnedToSplitMenu, coordinator.navigateBackSplit())
+      assertNull(coordinator.state.value.splitActiveSectionId)
+    } finally {
+      scope.cancel()
+    }
+  }
+}

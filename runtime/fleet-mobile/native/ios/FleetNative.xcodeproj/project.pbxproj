@@ -111,6 +111,14 @@
 		DC3C2E06D71F9167A5BC58CA /* MoreStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08F4E7799ECFC38EA76831C5 /* MoreStrings.swift */; };
 		05722BD3A7067A5E567F6951 /* MoreViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F02361A22A51CC66C1CF093 /* MoreViews.swift */; };
 		E147B8422D895CB8B2692151 /* MoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1534DFB9ABD534BC92F1ADB /* MoreTests.swift */; };
+		F8B2BF239FF19760A892FE52 /* ConsoleDisplaySettingsAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5EBC37AB72EA239A63B064E /* ConsoleDisplaySettingsAdapter.swift */; };
+		DAB416BFF8D89F0E8623E19F /* SettingsCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 682EB7B23D8DAB2D29630125 /* SettingsCoordinator.swift */; };
+		324407760686D41A5EE837C8 /* SettingsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AF410CC43E97B06A64A22CF /* SettingsModels.swift */; };
+		DB2EA99AD238AE166D14EB1E /* SettingsMoreProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F415DB648A5F7F2479083234 /* SettingsMoreProvider.swift */; };
+		0A8EE130BF218924559CE8DD /* SettingsStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303268D77862E05F625D7A5 /* SettingsStores.swift */; };
+		C1E9E82A23BCA06ECA1B72B9 /* SettingsStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C978F26EA09BE92C98465B29 /* SettingsStrings.swift */; };
+		E56852C41E79F783750D4049 /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 881917671E2861D6960690BE /* SettingsViews.swift */; };
+		1983ECF1EE889A670EFC659D /* SettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DB3570BB8A76E6E6022F5ED /* SettingsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -231,6 +239,14 @@
 		08F4E7799ECFC38EA76831C5 /* MoreStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoreStrings.swift; sourceTree = "<group>"; };
 		6F02361A22A51CC66C1CF093 /* MoreViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoreViews.swift; sourceTree = "<group>"; };
 		B1534DFB9ABD534BC92F1ADB /* MoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoreTests.swift; sourceTree = "<group>"; };
+		A5EBC37AB72EA239A63B064E /* ConsoleDisplaySettingsAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleDisplaySettingsAdapter.swift; sourceTree = "<group>"; };
+		682EB7B23D8DAB2D29630125 /* SettingsCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCoordinator.swift; sourceTree = "<group>"; };
+		6AF410CC43E97B06A64A22CF /* SettingsModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModels.swift; sourceTree = "<group>"; };
+		F415DB648A5F7F2479083234 /* SettingsMoreProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsMoreProvider.swift; sourceTree = "<group>"; };
+		F303268D77862E05F625D7A5 /* SettingsStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStores.swift; sourceTree = "<group>"; };
+		C978F26EA09BE92C98465B29 /* SettingsStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStrings.swift; sourceTree = "<group>"; };
+		881917671E2861D6960690BE /* SettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViews.swift; sourceTree = "<group>"; };
+		9DB3570BB8A76E6E6022F5ED /* SettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -277,6 +293,7 @@
 				3ED901569E4AC7582E41134C /* ArchiveSearch */,
 				D9FBB0010000000000000001 /* TaskForce */,
 				AA440B7C54C26BE27F5C0224 /* More */,
+				A831140B35E1506F01529703 /* Settings */,
 				G10000050000000000000001 /* ViewModels */,
 				G10000060000000000000001 /* Views */,
 			);
@@ -374,6 +391,7 @@
 				B99FBBB0000000000000000A /* TaskForceRoomTests.swift */,
 				B70000000000000000000006 /* ObjectiveBrowserTests.swift */,
 				B1534DFB9ABD534BC92F1ADB /* MoreTests.swift */,
+				9DB3570BB8A76E6E6022F5ED /* SettingsTests.swift */,
 				B20000010000000000000001 /* FleetNativeTests.swift */,
 			);
 			path = FleetNativeTests;
@@ -516,6 +534,20 @@
 			path = More;
 			sourceTree = "<group>";
 		};
+		A831140B35E1506F01529703 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				A5EBC37AB72EA239A63B064E /* ConsoleDisplaySettingsAdapter.swift */,
+				682EB7B23D8DAB2D29630125 /* SettingsCoordinator.swift */,
+				6AF410CC43E97B06A64A22CF /* SettingsModels.swift */,
+				F415DB648A5F7F2479083234 /* SettingsMoreProvider.swift */,
+				F303268D77862E05F625D7A5 /* SettingsStores.swift */,
+				C978F26EA09BE92C98465B29 /* SettingsStrings.swift */,
+				881917671E2861D6960690BE /* SettingsViews.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -606,6 +638,13 @@
 				932400B8F7B5A34B08AD1C0A /* MoreProjection.swift in Sources */,
 				DC3C2E06D71F9167A5BC58CA /* MoreStrings.swift in Sources */,
 				05722BD3A7067A5E567F6951 /* MoreViews.swift in Sources */,
+				F8B2BF239FF19760A892FE52 /* ConsoleDisplaySettingsAdapter.swift in Sources */,
+				DAB416BFF8D89F0E8623E19F /* SettingsCoordinator.swift in Sources */,
+				324407760686D41A5EE837C8 /* SettingsModels.swift in Sources */,
+				DB2EA99AD238AE166D14EB1E /* SettingsMoreProvider.swift in Sources */,
+				0A8EE130BF218924559CE8DD /* SettingsStores.swift in Sources */,
+				C1E9E82A23BCA06ECA1B72B9 /* SettingsStrings.swift in Sources */,
+				E56852C41E79F783750D4049 /* SettingsViews.swift in Sources */,
 				A10000010000000000000001 /* FleetNativeApp.swift in Sources */,
 				A10000020000000000000001 /* AccessTarget.swift in Sources */,
 				A10000030000000000000001 /* CommodoreModels.swift in Sources */,
@@ -708,6 +747,7 @@
 				A99FBBB0000000000000000A /* TaskForceRoomTests.swift in Sources */,
 				A70000000000000000000006 /* ObjectiveBrowserTests.swift in Sources */,
 				E147B8422D895CB8B2692151 /* MoreTests.swift in Sources */,
+				1983ECF1EE889A670EFC659D /* SettingsTests.swift in Sources */,
 				A20000010000000000000001 /* FleetNativeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

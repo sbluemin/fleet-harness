@@ -39,6 +39,11 @@ enum class ConsoleRoute(internal val path: String) {
 
 class ConsoleJSONResponse(val status: Int, val body: ByteArray)
 
+private val displayPatches = setOf(
+  """{"language":"auto"}""", """{"language":"ko"}""", """{"language":"en"}""",
+  """{"lightMotion":true}""", """{"lightMotion":false}""",
+)
+
 /** Notifications carry no transcript content. Only GAP and READY are session-wide. */
 internal enum class HomeRosterEvent { CLEARED, REMOVED, FORBIDDEN, NOT_FOUND, CHANGED, GAP, READY }
 
@@ -115,6 +120,22 @@ class ConsoleSessionHandle internal constructor(
     if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
     return perform { request -> pinned.archiveRecords(target, credentials, call, request) }
+  }
+
+  internal suspend fun readDisplaySettings(): ConsoleJSONResponse = displaySettings(null)
+
+  internal suspend fun writeDisplaySetting(body: ByteArray): ConsoleJSONResponse {
+    // The endpoint also controls unrelated console settings. Only accept our five canonical patches.
+    val patch = body.decodeToString(throwOnInvalidSequence = true)
+    require(patch in displayPatches) { "Invalid display preference" }
+    return displaySettings(patch)
+  }
+
+  private suspend fun displaySettings(patch: String?): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val transport = client as? ConsoleDisplayTransport ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> transport.displaySettings(target, credentials, patch, request) }
   }
 
   internal suspend fun agentRead(route: AgentReadRoute): ConsoleJSONResponse {

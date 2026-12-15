@@ -2,13 +2,15 @@ import SwiftUI
 
 struct CommodoreListView: View {
   @ObservedObject var viewModel: ConsoleSessionViewModel
+  var morePortsForSession: (@MainActor (ConsoleSessionHandle) -> MoreHomePorts?)? = nil
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.fleetAppLightMotion) private var appLightMotion
   @StateObject private var objectiveRouter = ObjectiveOverlayRouter()
 
   private var objectivePushAnimation: Animation {
-    reduceMotion
+    (reduceMotion || appLightMotion)
       ? .linear(duration: MobileHomeMotionSpec.reducedFadeDuration)
       : .timingCurve(0.22, 1, 0.36, 1, duration: MobileHomeMotionSpec.pushDuration)
   }
@@ -37,6 +39,7 @@ struct CommodoreListView: View {
         viewModel: viewModel,
         session: session,
         objectiveRouter: objectiveRouter,
+        morePortsForSession: morePortsForSession,
         openObjective: { commodoreId, objectiveId in
           openObjective(commodoreId: commodoreId, objectiveId: objectiveId, session: session)
         }
@@ -59,6 +62,7 @@ struct CommodoreListView: View {
                                        validation: viewModel.rosterValidation, rows: viewModel.commodores))
       .sheet(isPresented: $viewModel.isConsoleManagerPresented) {
         ConnectView(viewModel: viewModel, isManagerSheet: true)
+          .fleetDisplayEnvironment(viewModel.settingsEnvironment)
           .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(360), .large])
           .presentationDragIndicator(.visible)
       }
@@ -91,22 +95,34 @@ private struct CommodoreSessionShell: View {
   @ObservedObject var viewModel: ConsoleSessionViewModel
   let session: ConsoleSessionHandle
   @ObservedObject var objectiveRouter: ObjectiveOverlayRouter
+  let morePortsForSession: (@MainActor (ConsoleSessionHandle) -> MoreHomePorts?)?
   let openObjective: (_ commodoreId: String, _ objectiveId: String) -> Void
 
   @Environment(\.scenePhase) private var scenePhase
   @State private var windowFocused = false
   @StateObject private var taskForce: TaskForceConnection
+  @ObservedObject private var settingsEnvironment: SettingsSessionEnvironment
+  @ObservedObject private var rootCoordinator: SettingsCoordinator
+  @ObservedObject private var displayStore: DisplaySettingsStore
+  @ObservedObject private var homeBridge: SettingsHomeBridge
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
   init(
     viewModel: ConsoleSessionViewModel,
     session: ConsoleSessionHandle,
     objectiveRouter: ObjectiveOverlayRouter,
+    morePortsForSession: (@MainActor (ConsoleSessionHandle) -> MoreHomePorts?)?,
     openObjective: @escaping (_ commodoreId: String, _ objectiveId: String) -> Void
   ) {
     self.viewModel = viewModel
     self.session = session
     self.objectiveRouter = objectiveRouter
+    self.morePortsForSession = morePortsForSession
     self.openObjective = openObjective
+    self.settingsEnvironment = viewModel.settingsEnvironment
+    self.rootCoordinator = viewModel.settingsEnvironment.rootCoordinator
+    self.displayStore = viewModel.settingsEnvironment.displayStore
+    self.homeBridge = viewModel.settingsEnvironment.homeBridge
     _taskForce = StateObject(
       wrappedValue: TaskForceConnection(
         session: session,
@@ -120,6 +136,21 @@ private struct CommodoreSessionShell: View {
             && !viewModel.isConsoleManagerPresented
         }
       )
+    )
+  }
+
+  private func settingsConsoleSummary(_ console: MobileHomeConsoleInfo) -> SettingsConsoleSummary {
+    let entry = viewModel.consoles.first { $0.id == session.activeConsoleId }
+    let status: SettingsConsoleStatus = (console.status == .connected) ? .connected : .reconnecting
+    let grade: SettingsAccessGrade? = console.accessGrade.map { $0 == .full ? .full : .monitoring }
+    return SettingsConsoleSummary(
+      id: session.activeConsoleId,
+      name: console.label,
+      detail: nil,
+      monogram: entry?.monogram,
+      toneIndex: entry?.toneIndex ?? 0,
+      status: status,
+      accessGrade: grade
     )
   }
 
@@ -143,6 +174,7 @@ private struct CommodoreSessionShell: View {
       accessGrade: viewModel.accessGrade,
       lastUpdatedAt: viewModel.lastUpdatedAt
     )
+    let isReducedMotion = displayStore.motionState(systemReduceMotion: systemReduceMotion).isReducedMotion
     ArchiveSearchSessionHost(
       viewModel: viewModel,
       objectiveStore: viewModel.objectiveStore,
@@ -162,8 +194,11 @@ private struct CommodoreSessionShell: View {
         objectiveRouter: objectiveRouter,
         archiveSearchAssembler: assembler,
         attentionStore: viewModel.attentionStore,
+        morePorts: morePortsForSession?(session),
         taskForce: taskForce,
         onOpenObjective: openObjective,
+        settingsHomeBridge: homeBridge,
+        settingsCallbackVersion: rootCoordinator.visitVersion,
         openConsoleManager: viewModel.openConsoleManager,
         onRefresh: { await viewModel.refresh() },
         avatar: { commodore in
@@ -187,6 +222,20 @@ private struct CommodoreSessionShell: View {
           }
         }
       )
+      .disabled(rootCoordinator.isOpen)
+      .allowsHitTesting(!rootCoordinator.isOpen)
+      .accessibilityHidden(rootCoordinator.isOpen)
+      .overlay {
+        if rootCoordinator.isOpen {
+          settingsEnvironment.moreProvider.makeRootView(
+            consoleSummary: settingsConsoleSummary(console),
+            onOpenConsoleManager: viewModel.openConsoleManager,
+            onExitSettings: { _ in }
+          )
+          .transition(isReducedMotion ? .identity : .move(edge: .trailing))
+        }
+      }
+      .animation(isReducedMotion ? nil : .snappy(duration: 0.24), value: rootCoordinator.isOpen)
     }
     .background(ArchiveWindowFocus(focused: $windowFocused))
     .id(scope)

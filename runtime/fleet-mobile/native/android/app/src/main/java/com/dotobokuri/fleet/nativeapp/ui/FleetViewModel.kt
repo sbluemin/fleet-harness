@@ -19,6 +19,15 @@ import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBoardController
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBoardUiState
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
+import com.dotobokuri.fleet.nativeapp.settings.ConsoleSessionDisplaySettingsPort
+import com.dotobokuri.fleet.nativeapp.settings.DisplaySettingsOwnerContext
+import com.dotobokuri.fleet.nativeapp.settings.HomeRegistrationState
+import com.dotobokuri.fleet.nativeapp.settings.SettingsConsoleCardSummary
+import com.dotobokuri.fleet.nativeapp.settings.SettingsCoordinator
+import com.dotobokuri.fleet.nativeapp.settings.SettingsRegistry
+import com.dotobokuri.fleet.nativeapp.settings.SharedPreferencesDeviceAppearanceStore
+import com.dotobokuri.fleet.nativeapp.settings.buildMobileDisplayOwnerContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -83,6 +92,29 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
     currentState = { uiState.value },
   )
 
+  private val boundSettingsHandles = ConcurrentHashMap<Triple<String, String, String>, ConsoleSessionHandle>()
+  private var observedSettingsSession: ConsoleSessionHandle? = null
+  private var detachSettingsSessionInvalidate: (() -> Unit)? = null
+  private var settingsRegistrationVersion: Long = 0L
+
+  val settingsCoordinator: SettingsCoordinator = SettingsCoordinator(
+    scope = viewModelScope,
+    appearanceStore = SharedPreferencesDeviceAppearanceStore.create(application),
+    displaySettingsPort = ConsoleSessionDisplaySettingsPort(
+      resolveBoundHandle = { binding ->
+        boundSettingsHandles[Triple(binding.consoleId, binding.accountKey, binding.sessionGeneration)]
+      },
+    ),
+    initialOwnerContext = DisplaySettingsOwnerContext(
+      homeRegistration = HomeRegistrationState.Unresolved,
+    ),
+    initialRegistry = SettingsRegistry(
+      registrationVersion = 0L,
+      rootEnabled = false,
+      onOpenConsoleManager = ::openConsoleManager,
+    ),
+  )
+
   init {
     viewModelScope.launch {
       uiState.collect { state ->
@@ -98,12 +130,84 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
             connected.commodores.map { it.id },
           )
         }
+        syncSettingsForState(connected)
       }
     }
     coordinator.initialize()
     objectivesBoardProvider.onUiStateChanged(uiState.value)
     viewModelScope.launch {
       uiState.collect(objectivesBoardProvider::onUiStateChanged)
+    }
+  }
+
+  private fun syncSettingsForState(connected: FleetUiState.Connected?) {
+    val session = connected?.session
+    if (session !== observedSettingsSession) {
+      detachSettingsSessionInvalidate?.invoke()
+      detachSettingsSessionInvalidate = null
+      boundSettingsHandles.clear()
+      observedSettingsSession = session
+      if (session != null) {
+        val key = Triple(session.activeConsoleId, session.accountKey, session.sessionKey)
+        boundSettingsHandles[key] = session
+        detachSettingsSessionInvalidate = session.onInvalidate {
+          onSessionInvalidated(session)
+        }
+      }
+    }
+
+    val isLive = connected != null && connected.errorMessage == null && session?.isValid == true
+    val ownerContext = buildMobileDisplayOwnerContext(
+      // Native mobile currently has no registered home console slot; never assume consoles.first() is home.
+      homeRegistration = HomeRegistrationState.NoHomeRegistered,
+      activeHandle = session,
+      activeConnected = isLive,
+    )
+    settingsCoordinator.syncOwnerContext(ownerContext, autoLoad = true)
+
+    settingsCoordinator.updateConsoleCard(
+      connected?.let {
+        SettingsConsoleCardSummary(
+          consoleId = it.activeConsoleId,
+          name = it.console.label,
+          isConnected = isLive,
+        )
+      },
+    )
+
+    val rootEnabled = connected != null && !connected.isReadOnly && session?.isValid == true
+    if (settingsCoordinator.state.value.registry.rootEnabled != rootEnabled) {
+      settingsRegistrationVersion += 1L
+      settingsCoordinator.syncRegistry(
+        SettingsRegistry(
+          registrationVersion = settingsRegistrationVersion,
+          rootEnabled = rootEnabled,
+          onOpenConsoleManager = ::openConsoleManager,
+        ),
+      )
+    }
+  }
+
+  internal fun onSessionInvalidated(session: ConsoleSessionHandle) {
+    val key = Triple(session.activeConsoleId, session.accountKey, session.sessionKey)
+    boundSettingsHandles.remove(key, session)
+    if (observedSettingsSession === session) {
+      val ownerContext = buildMobileDisplayOwnerContext(
+        homeRegistration = HomeRegistrationState.NoHomeRegistered,
+        activeHandle = session,
+        activeConnected = false,
+      )
+      settingsCoordinator.syncOwnerContext(ownerContext, autoLoad = false)
+      if (settingsCoordinator.state.value.registry.rootEnabled) {
+        settingsRegistrationVersion += 1L
+        settingsCoordinator.syncRegistry(
+          SettingsRegistry(
+            registrationVersion = settingsRegistrationVersion,
+            rootEnabled = false,
+            onOpenConsoleManager = ::openConsoleManager,
+          ),
+        )
+      }
     }
   }
 
@@ -153,6 +257,14 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   fun dismissStorageNotice() = coordinator.dismissStorageNotice()
 
   override fun onCleared() {
+    detachSettingsSessionInvalidate?.invoke()
+    detachSettingsSessionInvalidate = null
+    boundSettingsHandles.clear()
+    observedSettingsSession = null
+    settingsCoordinator.syncOwnerContext(
+      DisplaySettingsOwnerContext(homeRegistration = HomeRegistrationState.Unresolved),
+      autoLoad = false,
+    )
     attentionRegistry.clear()
     objectivesBoardProvider.clear()
     coordinator.clear()

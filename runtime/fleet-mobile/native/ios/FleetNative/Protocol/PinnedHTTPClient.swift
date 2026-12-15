@@ -164,6 +164,15 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
 
+  func displaySettings(endpoint: ConsoleEndpoint, change: DisplaySettingsMutationPayload?,
+                       request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    let body = try change?.encodeSingleFieldJSON()
+    let response = try await performRequest(endpoint: endpoint, method: body == nil ? "GET" : "PUT",
+      path: "/api/v1/settings/global", includeOrigin: true, body: body, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
   func agentRead(endpoint: ConsoleEndpoint, route: AgentReadRoute, request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let response = try await performRequest(endpoint: endpoint, method: "GET", path: route.path,
       includeOrigin: true, body: nil, request: request)
