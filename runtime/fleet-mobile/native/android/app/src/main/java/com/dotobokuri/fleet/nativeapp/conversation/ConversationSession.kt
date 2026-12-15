@@ -49,13 +49,26 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
       ConsoleEventFrame.Opened -> emit(ConversationEvent.Opened)
       is ConsoleEventFrame.Text -> {
         val envelope = JSONObject(frame.value)
-        if (envelope.optString("event") == "commodore") {
-          emit(ConversationEvent.Data(envelope.getJSONObject("data").toString()))
+        when (envelope.optString("event")) {
+          "commodore" -> emit(ConversationEvent.Data(envelope.getJSONObject("data").toString()))
+          "objectives:objective" -> objectiveChange(envelope.getJSONObject("data"))?.let { emit(it) }
         }
       }
     }
   }
 }.flowOn(Dispatchers.Default)
+
+// Only route invalidations. The owner-scoped snapshot remains the source of content.
+internal fun objectiveChange(data: JSONObject): ConversationEvent.Objective? {
+  val owner = (data.opt("commodoreId") as? String)?.takeIf { it.isNotBlank() } ?: return null
+  val id = (data.opt("objectiveId") as? String)?.takeIf { it.isNotBlank() } ?: return null
+  val row = data.optJSONObject("objective")
+  val visible = data.opt("op") == "upsert" && row != null &&
+    row.opt("id") == id && row.opt("commodoreId") == owner && row.isNull("removed") &&
+    (row.isNull("archived") || row.opt("archived") == false) &&
+    (row.isNull("recorded") || row.opt("recorded") == true)
+  return ConversationEvent.Objective(owner, id, hidden = !visible)
+}
 
 private fun ConsoleJSONResponse.checkedBody(): String {
   return when (status) {

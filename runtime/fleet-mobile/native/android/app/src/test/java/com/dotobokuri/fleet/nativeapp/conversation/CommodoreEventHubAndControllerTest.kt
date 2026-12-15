@@ -63,7 +63,16 @@ class CommodoreEventHubAndControllerTest {
     val release = hub.acquireForegroundLease()
     waitUntil { attempts.get() == 1 }
 
+    val changes = mutableListOf<HubSignal.Objective>()
+    val detach = hub.subscribe("a") { if (it is HubSignal.Objective) changes += it }
+    fun sendChange(json: String) {
+      channel.trySend(requireNotNull(objectiveChange(org.json.JSONObject(json))))
+    }
     channel.trySend(ConversationEvent.Opened)
+    sendChange("""{"op":"remove","commodoreId":"b","objectiveId":"other"}""")
+    sendChange("""{"op":"upsert","commodoreId":"a","objectiveId":"one","objective":{"id":"one","commodoreId":"a"}}""")
+    sendChange("""{"op":"upsert","commodoreId":"a","objectiveId":"one","objective":{"id":"one","commodoreId":"a","removed":{}}}""")
+    sendChange("""{"op":"remove","commodoreId":"a","objectiveId":"two"}""")
     channel.trySend(ConversationEvent.Data("""{"op":"transcript","commodoreId":"a","entry":{"seq":1,"at":1000,"kind":"message","text":"hi"}}"""))
     channel.trySend(ConversationEvent.Data("""{"op":"transcript","commodoreId":"a","entry":{"seq":2,"at":1500,"kind":"wake","reasons":["human"]}}"""))
     channel.trySend(ConversationEvent.Data("""{"op":"live","commodoreId":"a","live":{"kind":"text-delta","text":"delta"}}"""))
@@ -80,6 +89,11 @@ class CommodoreEventHubAndControllerTest {
     channel.trySend(ConversationEvent.Data("""{"op":"removed","commodoreId":"b"}"""))
 
     waitUntil { reported.size >= 10 }
+    detach()
+    assertEquals(
+      listOf(HubSignal.Objective("one", false), HubSignal.Objective("one", true), HubSignal.Objective("two", true)),
+      changes,
+    )
     assertEquals(
       listOf(
         HomeRosterEvent.GAP to null,

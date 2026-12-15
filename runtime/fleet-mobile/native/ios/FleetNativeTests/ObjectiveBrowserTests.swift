@@ -1,0 +1,725 @@
+import Foundation
+import XCTest
+@testable import FleetNative
+
+@MainActor
+final class ObjectiveBrowserTests: XCTestCase {
+
+  // MARK: - 1. Wire Contract Decoding, Filtering & Flow Column Classification
+
+  func testDecodeStateFiltersArchivedRemovedUnrecordedAndClassifiesFlowColumns() async throws {
+    let json = """
+    {
+      "objectives": [
+        {
+          "id": "obj-fresh",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Fresh Objective",
+          "createdAt": 1700000000000,
+          "hasSession": false,
+          "commenced": false,
+          "planning": false,
+          "note": "Brief summary for fresh objective.",
+          "commander": { "sessionName": null, "started": false },
+          "done": null,
+          "awaitingHandoff": false,
+          "awaitingReview": false,
+          "handoff": null,
+          "dueDate": "2026-12-20",
+          "today": true,
+          "criteria": [
+            { "id": "cr1", "text": "Criterion A", "met": "Verified in logs" },
+            { "id": "cr2", "text": "Criterion B" }
+          ],
+          "criteriaProposals": [],
+          "members": [{ "id": "m1", "role": "Implementer", "sessionName": "s-m1" }],
+          "missions": [
+            { "id": "ms1", "title": "First", "text": "Do first", "done": true, "prerequisites": [], "member": "m1", "records": [{ "id": "r1", "at": 1700000001000, "lines": ["Done"] }], "seen": 1 },
+            { "id": "ms2", "text": "Do second", "done": false, "prerequisites": ["ms1"], "member": null, "records": [], "seen": 0 }
+          ],
+          "decisions": [
+            {
+              "id": "d1",
+              "question": { "header": "Scope", "text": "Ship read-only first?", "options": [{ "id": "o1", "label": "Yes" }], "multiSelect": false },
+              "answer": { "selectedOptionIds": ["o1"], "text": "Confirmed" },
+              "at": 1700000002000
+            }
+          ],
+          "results": [
+            {
+              "kind": "pr", "id": "res-pr", "createdAt": 1, "updatedAt": 1,
+              "url": "https://github.com/org/repo/pull/42", "host": "github.com",
+              "owner": "org", "repo": "repo", "number": 42,
+              "observation": { "state": "open", "checkedAt": 2, "stale": false, "title": "Add browser" }
+            },
+            {
+              "kind": "evidence", "id": "res-ev", "createdAt": 1, "updatedAt": 1,
+              "evidenceId": "ev1", "name": "screen.png", "mediaType": "image/png", "bytes": 2048, "sha256": "abc", "capturedAt": 1
+            },
+            {
+              "kind": "artifact", "id": "res-art", "createdAt": 1, "updatedAt": 1,
+              "label": "Spec", "url": "https://example.com/spec"
+            }
+          ],
+          "personHolds": [],
+          "followups": [],
+          "removed": null
+        },
+        {
+          "id": "obj-active",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Active Objective",
+          "createdAt": 1700000001000,
+          "hasSession": true,
+          "commenced": true,
+          "planning": false,
+          "note": "",
+          "commander": { "sessionName": "cmd", "started": true },
+          "done": null,
+          "awaitingHandoff": false,
+          "awaitingReview": false,
+          "handoff": null,
+          "today": false,
+          "criteria": [],
+          "criteriaProposals": [],
+          "members": [],
+          "missions": [],
+          "decisions": [],
+          "results": [],
+          "personHolds": [],
+          "followups": [],
+          "removed": null
+        },
+        {
+          "id": "obj-review-hold",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Review Objective",
+          "createdAt": 1700000002000,
+          "hasSession": true,
+          "commenced": true,
+          "planning": false,
+          "note": "",
+          "commander": { "sessionName": "cmd2", "started": true },
+          "done": null,
+          "awaitingHandoff": false,
+          "awaitingReview": false,
+          "handoff": null,
+          "today": false,
+          "criteria": [],
+          "criteriaProposals": [{ "id": "p1", "kind": "add", "text": "Check" }],
+          "members": [],
+          "missions": [],
+          "decisions": [],
+          "results": [],
+          "personHolds": [{ "target": "criteria", "reason": "Approve criteria", "at": 1700000002500, "settled": null }],
+          "followups": [],
+          "removed": null
+        },
+        {
+          "id": "obj-done",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Done Objective",
+          "createdAt": 1700000003000,
+          "hasSession": true,
+          "commenced": true,
+          "planning": false,
+          "note": "",
+          "commander": { "sessionName": "cmd3", "started": true },
+          "done": { "at": 1700000004000 },
+          "awaitingHandoff": false,
+          "awaitingReview": false,
+          "handoff": {
+            "at": 1700000003900,
+            "retrospective": {
+              "wentWell": [{ "point": "Clean split", "because": "Clear contracts" }],
+              "fellShort": [{ "point": "Late check", "ifOnly": "Earlier parse" }]
+            }
+          },
+          "today": false,
+          "criteria": [],
+          "criteriaProposals": [],
+          "members": [],
+          "missions": [],
+          "decisions": [],
+          "results": [],
+          "personHolds": [],
+          "followups": [],
+          "removed": null
+        },
+        {
+          "id": "obj-archived",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Archived",
+          "createdAt": 1,
+          "archived": true,
+          "commenced": true,
+          "planning": false,
+          "note": "",
+          "commander": { "sessionName": null, "started": true },
+          "done": { "at": 2 },
+          "awaitingHandoff": false,
+          "awaitingReview": false,
+          "handoff": null,
+          "today": false,
+          "criteria": [],
+          "criteriaProposals": [],
+          "members": [],
+          "missions": [],
+          "decisions": [],
+          "results": [],
+          "personHolds": [],
+          "followups": [],
+          "removed": null
+        },
+        {
+          "id": "obj-removed",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Removed",
+          "createdAt": 1,
+          "commenced": false,
+          "planning": false,
+          "note": "",
+          "commander": { "sessionName": null, "started": false },
+          "done": null,
+          "awaitingHandoff": false,
+          "awaitingReview": false,
+          "handoff": null,
+          "today": false,
+          "criteria": [],
+          "criteriaProposals": [],
+          "members": [],
+          "missions": [],
+          "decisions": [],
+          "results": [],
+          "personHolds": [],
+          "followups": [],
+          "removed": { "at": 5 }
+        },
+        {
+          "id": "obj-unrecorded",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Standalone Session",
+          "createdAt": 1,
+          "recorded": false,
+          "commenced": false,
+          "planning": false,
+          "note": "",
+          "commander": { "sessionName": null, "started": false },
+          "done": null,
+          "awaitingHandoff": false,
+          "awaitingReview": false,
+          "handoff": null,
+          "today": false,
+          "criteria": [],
+          "criteriaProposals": [],
+          "members": [],
+          "missions": [],
+          "decisions": [],
+          "results": [],
+          "personHolds": [],
+          "followups": [],
+          "removed": null
+        }
+      ],
+      "launch": { "available": true }
+    }
+    """
+
+    let decoded = try ObjectiveStateTransport.decode(ConsoleJSONResponse(status: 200, body: Data(json.utf8)))
+    let scope = Self.makeScope(sessionKey: "s1", commodores: [Self.makeCommodore(id: "c1", label: "Alpha")])
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+
+    store.rebind(scope: scope, fetcher: { _, _ in decoded })
+    await Self.waitUntil { store.phase == .loaded }
+
+    XCTAssertEqual(store.activeTab, .fresh)
+    XCTAssertEqual(store.allObjectives.map(\.id), ["obj-fresh", "obj-active", "obj-review-hold", "obj-done"])
+    XCTAssertEqual(store.count(in: .fresh), 1)
+    XCTAssertEqual(store.count(in: .active), 1)
+    XCTAssertEqual(store.count(in: .review), 1)
+    XCTAssertEqual(store.count(in: .done), 1)
+
+    let fresh = try XCTUnwrap(store.objective(for: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-fresh")))
+    XCTAssertEqual(fresh.missionProgressText, "1/2")
+    XCTAssertEqual(fresh.metCriteriaCount, 1)
+    XCTAssertEqual(fresh.decisions.first?.formattedAnswer(declinedLabel: "결정 안 함"), "Yes\nConfirmed")
+    XCTAssertEqual(fresh.results.count, 3)
+
+    // Cross-owner lookup with same objective ID must never resolve.
+    XCTAssertNil(store.objective(for: ObjectiveTargetKey(commodoreId: "c2", objectiveId: "obj-fresh")))
+  }
+
+  // MARK: - 2. Immediate Block on Monitoring, 401/403, Foreign Commodore, and Session Replacement
+
+  func testImmediateBlockOnMonitoring401403ForeignCommodoreAndSessionReplacement() async throws {
+    var authBlockedReasons: [ObjectiveBlockReason] = []
+    let store = ObjectiveBrowserStore(
+      strings: ObjectiveStrings(isKorean: false),
+      coalesceDelayNanoseconds: 0,
+      onAuthBlocked: { authBlockedReasons.append($0) }
+    )
+
+    let fixture = ObjectiveFetchFixture()
+
+    // Monitoring grade fails closed immediately without issuing a request.
+    let monitorScope = Self.makeScope(
+      sessionKey: "s-mon",
+      accessGrade: .monitoring,
+      commodores: [Self.makeCommodore(id: "c1", label: "Alpha")]
+    )
+    store.rebind(scope: monitorScope, fetcher: fixture.makeFetcher())
+    XCTAssertEqual(store.phase, .blocked(.forbidden))
+    XCTAssertEqual(fixture.fetchCount(for: "c1"), 0)
+    XCTAssertEqual(authBlockedReasons, [.forbidden])
+
+    // Foreign commodoreId in payload fails closed and exposes zero items.
+    fixture.setBoard("c1", [Self.makeObjective(id: "o1", commodoreId: "c-foreign", title: "Foreign")])
+    let fullScope = Self.makeScope(sessionKey: "s-full", commodores: [Self.makeCommodore(id: "c1", label: "Alpha")])
+    store.rebind(scope: fullScope, fetcher: fixture.makeFetcher())
+    await Self.waitUntil { store.phase == .blocked(.commodoreMismatch) }
+    XCTAssertTrue(store.allObjectives.isEmpty)
+
+    // A direct reference must not subscribe to a non-roster owner, even on a full session.
+    let absent = ObjectiveBrowserStore(
+      initialTarget: ObjectiveTargetKey(commodoreId: "c-foreign", objectiveId: "o1"),
+      strings: ObjectiveStrings(isKorean: false)
+    )
+    let directFeed = FakeObjectiveFeed(isReady: true)
+    absent.rebind(scope: fullScope, fetcher: fixture.makeFetcher(), eventFeed: directFeed.asEventFeed())
+    XCTAssertEqual(absent.phase, .blocked(.commodoreRemoved))
+    XCTAssertEqual(directFeed.activeSubscriptionCount, 0)
+    XCTAssertEqual(fixture.fetchCount(for: "c-foreign"), 0)
+
+    // Load valid data, open detail, then hit 401 on refresh -> immediate clear & block.
+    fixture.setBoard("c1", [Self.makeObjective(id: "o1", commodoreId: "c1", title: "Valid")])
+    let validScope = Self.makeScope(sessionKey: "s-valid", commodores: [Self.makeCommodore(id: "c1", label: "Alpha")])
+    store.rebind(scope: validScope, fetcher: fixture.makeFetcher())
+    await Self.waitUntil { store.phase == .loaded }
+    let target = ObjectiveTargetKey(commodoreId: "c1", objectiveId: "o1")
+    store.openObjective(target)
+    XCTAssertNotNil(store.selectedObjective)
+
+    fixture.setError("c1", .unauthorized)
+    store.refresh(reason: .manual)
+    await Self.waitUntil { store.phase == .blocked(.unauthorized) }
+    XCTAssertTrue(store.allObjectives.isEmpty)
+    XCTAssertNil(store.selectedObjective)
+    XCTAssertEqual(store.detailUnavailableReason, .unauthorized)
+    XCTAssertEqual(authBlockedReasons, [.forbidden, .unauthorized])
+
+    // Session replacement synchronously clears board, selection, and unsubscribes feed.
+    fixture.setError("c1", nil)
+    fixture.setBoard("c1", [Self.makeObjective(id: "oA", commodoreId: "c1", title: "A")])
+    let feed = FakeObjectiveFeed(isReady: true)
+    let sessionA = Self.makeScope(sessionKey: "s-a", commodores: [Self.makeCommodore(id: "c1", label: "Alpha")])
+    store.rebind(scope: sessionA, fetcher: fixture.makeFetcher(), eventFeed: feed.asEventFeed())
+    await Self.waitUntil { store.phase == .loaded }
+    XCTAssertEqual(feed.activeSubscriptionCount, 1)
+
+    store.invalidateSession()
+    XCTAssertEqual(store.phase, .blocked(.sessionReplaced))
+    XCTAssertTrue(store.allObjectives.isEmpty)
+    XCTAssertEqual(feed.activeSubscriptionCount, 0)
+  }
+
+  // MARK: - 3. Stale Response Races (Session & Board vs Single-Owner), Partial Failure & Retry
+
+  func testStaleResponseDroppedHiddenPreservesOtherOwnersAndPartialFailureRecovers() async throws {
+    let gateC1 = ObjectiveAsyncGate()
+    let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
+    let c2 = Self.makeCommodore(id: "c2", label: "Beta")
+
+    let fixtureA = ObjectiveFetchFixture()
+    fixtureA.setBoard("c1", [Self.makeObjective(id: "stale-c1", commodoreId: "c1", title: "Stale C1")])
+    fixtureA.setBoard("c2", [Self.makeObjective(id: "stale-c2", commodoreId: "c2", title: "Stale C2")])
+    fixtureA.setGate("c1", gateC1)
+
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), maxConcurrency: 2, coalesceDelayNanoseconds: 0)
+
+    // Session 1 hangs on c1; before it finishes, replace session with Session 2.
+    store.rebind(scope: Self.makeScope(sessionKey: "s-1", commodores: [c1, c2]), fetcher: fixtureA.makeFetcher())
+    await fulfillment(of: [gateC1.entered], timeout: 2)
+
+    let fixtureB = ObjectiveFetchFixture()
+    fixtureB.setBoard("c1", [Self.makeObjective(id: "live-c1", commodoreId: "c1", title: "Live C1")])
+    fixtureB.setBoard("c2", [Self.makeObjective(id: "live-c2", commodoreId: "c2", title: "Live C2")])
+    fixtureB.setFailOnce("c2", .client(.unreachable))
+
+    store.rebind(scope: Self.makeScope(sessionKey: "s-2", commodores: [c1, c2]), fetcher: fixtureB.makeFetcher())
+    await Self.waitUntil { store.phase == .loaded }
+
+    // Release delayed Session 1 response; it must be completely ignored.
+    gateC1.open()
+    try await Task.sleep(nanoseconds: 30_000_000)
+
+    XCTAssertEqual(store.allObjectives.map(\.id), ["live-c1"])
+    XCTAssertEqual(store.failedCommodoreIds, ["c2"])
+    XCTAssertNotNil(store.partialError)
+
+    // Retry recovers only the failed commodore and clears partial error.
+    store.retry()
+    await Self.waitUntil { store.failedCommodoreIds.isEmpty && store.allObjectives.count == 2 }
+    XCTAssertNil(store.partialError)
+    XCTAssertEqual(Set(store.allObjectives.map(\.id)), ["live-c1", "live-c2"])
+
+    // Verify race between an in-flight board-wide fetch and a newer single-owner `.objective(hidden: true)`:
+    // c1's stale board result must be discarded, while c2 from the same board fetch must NOT be lost.
+    let boardGateC1 = ObjectiveAsyncGate()
+    let boardGateC2 = ObjectiveAsyncGate()
+    let raceFeed = FakeObjectiveFeed(isReady: true)
+    let raceFixture = ObjectiveFetchFixture()
+    raceFixture.setBoard("c1", [
+      Self.makeObjective(id: "o1-old", commodoreId: "c1", title: "Old"),
+      Self.makeObjective(id: "o1-keep", commodoreId: "c1", title: "Keep"),
+    ])
+    raceFixture.setBoard("c2", [Self.makeObjective(id: "o2-init", commodoreId: "c2", title: "C2 Init")])
+    raceFixture.setGate("c1", boardGateC1)
+    raceFixture.setGate("c2", boardGateC2)
+
+    let raceStore = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), maxConcurrency: 2, coalesceDelayNanoseconds: 0)
+    raceStore.rebind(
+      scope: Self.makeScope(sessionKey: "s-race", commodores: [c1, c2]),
+      fetcher: raceFixture.makeFetcher(),
+      eventFeed: raceFeed.asEventFeed()
+    )
+    await fulfillment(of: [boardGateC1.entered, boardGateC2.entered], timeout: 2)
+
+    // Update c1 server state (o1-old deleted) and clear c1's gate for the targeted refresh, then emit hidden.
+    raceFixture.setGate("c1", nil)
+    raceFixture.setBoard("c1", [Self.makeObjective(id: "o1-keep", commodoreId: "c1", title: "Keep")])
+    raceFeed.emit(.objective(commodoreId: "c1", objectiveId: "o1-old", hidden: true), to: "c1")
+    await Self.waitUntil { raceStore.allObjectives.map(\.id) == ["o1-keep"] }
+
+    // Now release the earlier board fetch for both c1 (stale) and c2 (valid initial load).
+    boardGateC1.open()
+    boardGateC2.open()
+    await Self.waitUntil { Set(raceStore.allObjectives.map(\.id)) == ["o1-keep", "o2-init"] }
+    XCTAssertFalse(raceStore.allObjectives.contains { $0.id == "o1-old" })
+  }
+
+  // MARK: - 4. Feed Dedup, Gap Clears Cache, Commodore Removal & Return Preservation
+
+  func testFeedDedupGapClearsStaleCacheRemovalPreservesOthersAndReturnPreservesState() async throws {
+    let feed = FakeObjectiveFeed(isReady: false)
+    let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
+    let c2 = Self.makeCommodore(id: "c2", label: "Beta")
+    let scope = Self.makeScope(sessionKey: "s-live", commodores: [c1, c2])
+
+    let fixture = ObjectiveFetchFixture()
+    fixture.setBoard("c1", [
+      Self.makeObjective(id: "o1", commodoreId: "c1", title: "One", started: true),
+      Self.makeObjective(id: "o2", commodoreId: "c1", title: "Two", started: true),
+    ])
+    fixture.setBoard("c2", [
+      Self.makeObjective(id: "o3", commodoreId: "c2", title: "Three", started: true),
+    ])
+
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+    store.rebind(scope: scope, fetcher: fixture.makeFetcher(), eventFeed: feed.asEventFeed())
+
+    // Initial subscription sees isReady == false -> hides content in reconnecting state.
+    XCTAssertEqual(store.phase, .reconnecting)
+    XCTAssertTrue(store.isContentHidden)
+
+    // Hub broadcasts `.opened` to ALL subscriptions; deduplication ensures only ONE fetch per owner.
+    feed.isReady = true
+    feed.broadcast(.opened)
+    await Self.waitUntil { store.phase == .loaded && store.allObjectives.count == 3 }
+    XCTAssertEqual(fixture.fetchCount(for: "c1"), 1)
+    XCTAssertEqual(fixture.fetchCount(for: "c2"), 1)
+
+    // Switch tab & filter, open detail, then return -> tab, filter, scroll, and focus are preserved.
+    store.selectTab(.active)
+    store.selectCommodoreFilter("c1")
+    let target = ObjectiveTargetKey(commodoreId: "c1", objectiveId: "o2")
+    store.openObjective(target)
+    XCTAssertEqual(store.selectedTarget, target)
+
+    store.returnToList()
+    XCTAssertNil(store.selectedTarget)
+    XCTAssertEqual(store.activeTab, .active)
+    XCTAssertEqual(store.selectedCommodoreFilterId, "c1")
+    XCTAssertEqual(store.scrollAnchorKey, target)
+    XCTAssertEqual(store.consumeFocusReturnKey(), target)
+
+    // Privacy cover hides content & clears cache while preserving tab, filter, and scroll anchor until recovery fetch.
+    store.handlePrivacyCover()
+    XCTAssertTrue(store.isContentHidden)
+    XCTAssertTrue(store.objectivesByCommodore.isEmpty)
+    XCTAssertEqual(store.activeTab, .active)
+    XCTAssertEqual(store.selectedCommodoreFilterId, "c1")
+    XCTAssertEqual(store.scrollAnchorKey, target)
+    store.handleResume()
+    await Self.waitUntil { store.phase == .loaded && store.allObjectives.count == 3 }
+    XCTAssertEqual(store.activeTab, .active)
+    XCTAssertEqual(store.selectedCommodoreFilterId, "c1")
+    XCTAssertEqual(store.scrollAnchorKey, target)
+
+    // `.gap` broadcast clears cached data immediately so a failed owner on reconnect never leaks pre-gap data.
+    feed.isReady = false
+    feed.broadcast(.gap)
+    XCTAssertEqual(store.phase, .reconnecting)
+    XCTAssertTrue(store.isContentHidden)
+    XCTAssertTrue(store.objectivesByCommodore.isEmpty)
+    store.refresh()
+    store.retry()
+    XCTAssertEqual(store.phase, .reconnecting)
+    XCTAssertFalse(store.isRefreshing)
+
+    fixture.setError("c2", .client(.unreachable))
+    feed.isReady = true
+    feed.broadcast(.opened)
+    await Self.waitUntil { store.phase == .loaded }
+    XCTAssertEqual(Set(store.allObjectives.map(\.id)), ["o1", "o2"])
+    XCTAssertEqual(store.failedCommodoreIds, ["c2"])
+    XCTAssertNil(store.objective(for: ObjectiveTargetKey(commodoreId: "c2", objectiveId: "o3")))
+
+    // Recover c2, open detail for c2, then remove c2 via `.data(removed)`:
+    // c1's data stays intact, c2's detail is blocked with `.commodoreRemoved`, and filter resets if needed.
+    fixture.setError("c2", nil)
+    store.retry()
+    await Self.waitUntil { store.allObjectives.count == 3 }
+
+    let c2Target = ObjectiveTargetKey(commodoreId: "c2", objectiveId: "o3")
+    store.selectCommodoreFilter("c2")
+    store.openObjective(c2Target)
+    XCTAssertNotNil(store.selectedObjective)
+
+    let removedWire = try JSONDecoder().decode(
+      ConversationWireEvent.self,
+      from: Data(#"{"op":"removed","commodoreId":"c2"}"#.utf8)
+    )
+    feed.emit(.data(removedWire), to: "c2")
+    XCTAssertEqual(Set(store.allObjectives.map(\.id)), ["o1", "o2"])
+    XCTAssertNil(store.selectedObjective)
+    XCTAssertEqual(store.detailUnavailableReason, .commodoreRemoved)
+    XCTAssertNil(store.selectedCommodoreFilterId)
+
+    // Direct-detail mode blocks immediately when its target commodore is removed.
+    fixture.setBoard("c2", [Self.makeObjective(id: "o3", commodoreId: "c2", title: "Three")])
+    let directFeed = FakeObjectiveFeed(isReady: true)
+    let directStore = ObjectiveBrowserStore(
+      initialTarget: c2Target,
+      strings: ObjectiveStrings(isKorean: true),
+      coalesceDelayNanoseconds: 0
+    )
+    directStore.rebind(scope: scope, fetcher: fixture.makeFetcher(), eventFeed: directFeed.asEventFeed())
+    await Self.waitUntil { directStore.phase == .loaded }
+    XCTAssertEqual(directStore.selectedObjective?.id, "o3")
+
+    // A reference can resolve before it has a Home chip. A namesake cannot replace it on archive.
+    XCTAssertEqual(directStore.selectedObjective?.flowColumn, .fresh)
+    let namesake = Self.makeObjective(id: "other", commodoreId: "c2", title: "Three")
+    fixture.setBoard("c2", [namesake])
+    directFeed.emit(.objective(commodoreId: "c2", objectiveId: "o3", hidden: true), to: "c2")
+    XCTAssertNil(directStore.selectedObjective)
+    await Self.waitUntil { directStore.allObjectives.map(\.id) == ["other"] }
+    XCTAssertEqual(directStore.allObjectives.map(\.id), ["other"])
+    XCTAssertEqual(directStore.selectedTarget, c2Target)
+    XCTAssertNil(directStore.selectedObjective)
+    // The real restore endpoint can recreate a session without starting the commander.
+    let restored = ObjectiveItem(
+      id: "o3", commodoreId: "c2", theaterId: "t1", title: "Three", createdAt: 1700000000000,
+      hasSession: true, commenced: false, commander: ObjectiveCommanderInfo(started: false)
+    )
+    fixture.setBoard("c2", [namesake, restored])
+    directFeed.emit(.objective(commodoreId: "c2", objectiveId: "o3", hidden: false), to: "c2")
+    await Self.waitUntil { directStore.selectedObjective?.targetKey == c2Target }
+    XCTAssertEqual(directStore.selectedObjective?.targetKey, c2Target)
+    XCTAssertEqual(directStore.selectedObjective?.flowColumn, .active)
+    XCTAssertEqual(directStore.selectedObjective?.commander.started, false)
+    XCTAssertNil(directStore.detailUnavailableReason)
+
+    directFeed.emit(.data(removedWire), to: "c2")
+    XCTAssertEqual(directStore.phase, .blocked(.commodoreRemoved))
+    XCTAssertNil(directStore.selectedObjective)
+
+    store.teardown()
+    directStore.teardown()
+    XCTAssertEqual(feed.activeSubscriptionCount, 0)
+    XCTAssertEqual(directFeed.activeSubscriptionCount, 0)
+  }
+
+  // MARK: - Nonisolated Test Helpers
+
+  private nonisolated static func makeCommodore(id: String, label: String) -> CommodoreSummary {
+    CommodoreSummary(
+      commodoreId: id,
+      alias: nil,
+      label: label,
+      theaters: [CommodoreTheaterSummary(theaterId: "t1", label: "Main", status: "available")],
+      active: true,
+      run: CommodoreRunStatus(phase: "idle", step: nil, reason: nil, nextWakeAt: nil),
+      last: nil
+    )
+  }
+
+  private nonisolated static func makeScope(
+    sessionKey: String,
+    accessGrade: ConsoleAccessGrade = .full,
+    commodores: [CommodoreSummary]
+  ) -> ObjectiveSessionScope {
+    ObjectiveSessionScope(
+      activeConsoleId: "console-1",
+      accountKey: "acct-1",
+      sessionKey: sessionKey,
+      accessGrade: accessGrade,
+      commodores: commodores
+    )
+  }
+
+  private nonisolated static func makeObjective(
+    id: String,
+    commodoreId: String,
+    title: String,
+    started: Bool = false
+  ) -> ObjectiveItem {
+    ObjectiveItem(
+      id: id,
+      commodoreId: commodoreId,
+      theaterId: "t1",
+      title: title,
+      createdAt: 1700000000000,
+      hasSession: started,
+      commenced: started,
+      commander: ObjectiveCommanderInfo(started: started)
+    )
+  }
+
+  private static func waitUntil(
+    timeoutSeconds: TimeInterval = 2.0,
+    condition: @MainActor () -> Bool
+  ) async {
+    let deadline = Date().addingTimeInterval(timeoutSeconds)
+    while !condition() && Date() < deadline {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+  }
+}
+
+// MARK: - Concurrency-Safe Test Doubles
+
+private final class ObjectiveFetchFixture: @unchecked Sendable {
+  private let lock = NSLock()
+  private var boards: [String: [ObjectiveItem]] = [:]
+  private var errors: [String: ObjectiveLoadError] = [:]
+  private var failOnceErrors: [String: ObjectiveLoadError] = [:]
+  private var gates: [String: ObjectiveAsyncGate] = [:]
+  private var counts: [String: Int] = [:]
+
+  func setBoard(_ commodoreId: String, _ items: [ObjectiveItem]) {
+    lock.withLock { boards[commodoreId] = items }
+  }
+
+  func setError(_ commodoreId: String, _ error: ObjectiveLoadError?) {
+    lock.withLock { errors[commodoreId] = error }
+  }
+
+  func setFailOnce(_ commodoreId: String, _ error: ObjectiveLoadError) {
+    lock.withLock { failOnceErrors[commodoreId] = error }
+  }
+
+  func setGate(_ commodoreId: String, _ gate: ObjectiveAsyncGate?) {
+    lock.withLock { gates[commodoreId] = gate }
+  }
+
+  func fetchCount(for commodoreId: String) -> Int {
+    lock.withLock { counts[commodoreId] ?? 0 }
+  }
+
+  func makeFetcher() -> ObjectiveStateFetcher {
+    { [self] commodoreId, _ in
+      let (gate, error, failOnce, items) = lock.withLock {
+        counts[commodoreId, default: 0] += 1
+        let once = failOnceErrors.removeValue(forKey: commodoreId)
+        return (gates[commodoreId], errors[commodoreId], once, boards[commodoreId] ?? [])
+      }
+      if let gate {
+        await gate.wait()
+      }
+      if let failOnce {
+        throw failOnce
+      }
+      if let error {
+        throw error
+      }
+      return ObjectiveBoardResponse(objectives: items, launch: ObjectiveLaunchAvailability(available: true))
+    }
+  }
+}
+
+@MainActor
+private final class FakeObjectiveFeed {
+  var isReady: Bool
+  private var listeners: [UUID: (commodoreId: String, receive: @MainActor @Sendable (ConversationEvent) -> Void)] = [:]
+
+  var activeSubscriptionCount: Int { listeners.count }
+
+  init(isReady: Bool) {
+    self.isReady = isReady
+  }
+
+  func asEventFeed() -> ObjectiveEventFeed {
+    ObjectiveEventFeed(
+      isReady: { [weak self] in self?.isReady ?? false },
+      subscribe: { [weak self] commodoreId, receive in
+        let token = UUID()
+        self?.listeners[token] = (commodoreId, receive)
+        return { [weak self] in
+          self?.listeners.removeValue(forKey: token)
+        }
+      }
+    )
+  }
+
+  func emit(_ event: ConversationEvent, to commodoreId: String) {
+    for listener in listeners.values where listener.commodoreId == commodoreId {
+      listener.receive(event)
+    }
+  }
+
+  func broadcast(_ event: ConversationEvent) {
+    for listener in Array(listeners.values) {
+      listener.receive(event)
+    }
+  }
+}
+
+private final class ObjectiveAsyncGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var isOpen = false
+  private var continuations: [CheckedContinuation<Void, Never>] = []
+  let entered = XCTestExpectation(description: "objective fetch started")
+
+  func wait() async {
+    entered.fulfill()
+    await withCheckedContinuation { continuation in
+      lock.lock()
+      if isOpen {
+        lock.unlock()
+        continuation.resume()
+      } else {
+        continuations.append(continuation)
+        lock.unlock()
+      }
+    }
+  }
+
+  func open() {
+    lock.lock()
+    isOpen = true
+    let pending = continuations
+    continuations.removeAll()
+    lock.unlock()
+    for continuation in pending {
+      continuation.resume()
+    }
+  }
+}

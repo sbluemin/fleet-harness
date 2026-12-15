@@ -1,0 +1,982 @@
+package com.dotobokuri.fleet.nativeapp.objectives
+
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreStreamEvent
+import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
+import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
+import com.dotobokuri.fleet.nativeapp.data.FleetException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Per-session lookup abstraction for `POST /api/v1/objectives/state`.
+ *
+ * Production callers reuse [ConsoleSessionHandle.post] with [ConsoleRoute.OBJECTIVES_STATE]
+ * via [ObjectivesBoardFetcher.forSession]; tests can inject a deterministic fake without
+ * opening sockets or touching shared session code.
+ */
+fun interface ObjectivesBoardFetcher {
+  suspend fun fetchObjectivesState(
+    commodoreId: String,
+    requestBody: ByteArray,
+  ): ConsoleJSONResponse
+
+  companion object {
+    fun forSession(session: ConsoleSessionHandle): ObjectivesBoardFetcher =
+      ObjectivesBoardFetcher { _, body ->
+        session.post(ConsoleRoute.OBJECTIVES_STATE, body)
+      }
+  }
+}
+
+/**
+ * Minimal session identity and lifetime contract bound to [ObjectivesBoardController].
+ * Production callers construct this from [ConsoleSessionHandle] via [from].
+ */
+interface ObjectivesSessionBinding {
+  val activeConsoleId: String
+  val accountKey: String
+  val sessionKey: String
+  val accessGrade: String
+  val isValid: Boolean
+  fun onInvalidate(cancel: () -> Unit): () -> Unit
+
+  companion object {
+    fun from(session: ConsoleSessionHandle): ObjectivesSessionBinding = object : ObjectivesSessionBinding {
+      override val activeConsoleId: String get() = session.activeConsoleId
+      override val accountKey: String get() = session.accountKey
+      override val sessionKey: String get() = session.sessionKey
+      override val accessGrade: String get() = session.accessGrade
+      override val isValid: Boolean get() = session.isValid
+      override fun onInvalidate(cancel: () -> Unit): () -> Unit = session.onInvalidate(cancel)
+    }
+  }
+}
+
+/**
+ * Minimal subscription adapter over [CommodoreEventHub] so [ObjectivesBoardController]
+ * shares the session's existing event stream without opening any separate socket or timer.
+ */
+internal interface ObjectivesHubBinding {
+  val isReady: Boolean
+  fun subscribe(commodoreId: String, receive: (HubSignal) -> Unit): () -> Unit
+
+  companion object {
+    fun from(hub: CommodoreEventHub): ObjectivesHubBinding = object : ObjectivesHubBinding {
+      override val isReady: Boolean get() = hub.isReady
+      override fun subscribe(commodoreId: String, receive: (HubSignal) -> Unit): () -> Unit =
+        hub.subscribe(commodoreId, receive)
+    }
+  }
+}
+
+enum class ObjectivesBlockReason {
+  UNAUTHORIZED,
+  SESSION_ENDED,
+  SESSION_INVALIDATED,
+  ACCESS_DENIED,
+  COMMODORE_DELETED,
+}
+
+sealed interface ObjectivesBoardUiState {
+  val sessionKey: String?
+
+  data class Loading(
+    override val sessionKey: String,
+  ) : ObjectivesBoardUiState
+
+  data class Empty(
+    override val sessionKey: String,
+    val isRefreshing: Boolean = false,
+    val inlineError: Throwable? = null,
+  ) : ObjectivesBoardUiState
+
+  data class Content(
+    override val sessionKey: String,
+    val aggregate: ObjectivesBoardAggregate,
+    val isRefreshing: Boolean = false,
+    val inlineError: Throwable? = null,
+  ) : ObjectivesBoardUiState
+
+  data class Error(
+    override val sessionKey: String,
+    val cause: Throwable,
+  ) : ObjectivesBoardUiState
+
+  data class Blocked(
+    override val sessionKey: String?,
+    val reason: ObjectivesBlockReason,
+  ) : ObjectivesBoardUiState
+}
+
+/**
+ * Resolution of an objective detail view against the CURRENT board only.
+ * Detail always queries by `(commodoreId, objectiveId)` pair and never renders a detached object.
+ */
+sealed interface ObjectiveDetailResolution {
+  data object None : ObjectiveDetailResolution
+  data object Loading : ObjectiveDetailResolution
+  data class Found(val objective: ObjectiveItem) : ObjectiveDetailResolution
+  data object Missing : ObjectiveDetailResolution
+  data class Error(val cause: Throwable) : ObjectiveDetailResolution
+  data class Blocked(val reason: ObjectivesBlockReason) : ObjectiveDetailResolution
+}
+
+/**
+ * Lifecycle- and security-hardened state controller for reading active objectives across
+ * either the full Commodore roster (All Objectives board) or a single Commodore (direct detail).
+ *
+ * Invariants:
+ * - Reuses `session.post(ConsoleRoute.OBJECTIVES_STATE, {"commodoreId", "language"})` and the `full` access gate.
+ * - Fetches per-commodore `/state` with bounded concurrency ([maxConcurrency]) and supports partial failure + retry.
+ * - Subscribes to `session.conversationEvents` (`HubSignal`) without creating any separate socket or timer:
+ *   - Initial bind checks `hub.isReady` (Ready is not re-emitted automatically).
+ *   - `HubSignal.Objective`: if `hidden`, immediately removes `(commodoreId, objectiveId)` from board/detail
+ *     and invalidates only that commodore's in-flight sequence (never cancelling other commodores' fetches);
+ *     coalesces all objective changes briefly into per-commodore `/state` re-fetches.
+ *   - `HubSignal.Gap`: cancels all in-flight requests and immediately hides content.
+ *   - `HubSignal.Ready`: deduplicated via `awaitingHubReady` so a broadcast across N subscriptions triggers one fetch.
+ *   - `HubSignal.Event`: evicts/blocks on `Removed`/`Removing`, ignores all other stream events.
+ * - Immediately clears all cached data and cancels in-flight work on session switch, session invalidation,
+ *   401/403 responses, or single-owner deletion.
+ * - Rejects stale/out-of-order responses via monotonic `(generation, commodoreSeq[commodoreId])` tokens.
+ * - Resolves detail strictly by `(commodoreId, objectiveId)` from the current board aggregate.
+ */
+class ObjectivesBoardController(
+  private val scope: CoroutineScope,
+  private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+  private val maxConcurrency: Int = DEFAULT_MAX_CONCURRENCY,
+  private val coalesceDelayMs: Long = DEFAULT_COALESCE_DELAY_MS,
+  private val onAuthBlocked: (ObjectivesBlockReason) -> Unit = {},
+) {
+  private val lock = Any()
+  private var activeBinding: ObjectivesSessionBinding? = null
+  private var activeFetcher: ObjectivesBoardFetcher? = null
+  private var activeHub: ObjectivesHubBinding? = null
+  private var activeCommodoreIds: List<String> = emptyList()
+  private var singleOwnerMode: Boolean = false
+  private var activeLanguage: String = "ko"
+  private var detachInvalidation: (() -> Unit)? = null
+  private val hubSubscriptions = LinkedHashMap<String, () -> Unit>()
+  private var batchJob: Job? = null
+  private val perCommodoreJobs = LinkedHashMap<String, Job>()
+  private var coalesceJob: Job? = null
+  private val pendingCoalescedCommodores = LinkedHashSet<String>()
+  private var generation: Long = 0L
+  private val commodoreSeq = LinkedHashMap<String, Long>()
+  private var blockedReason: ObjectivesBlockReason? = null
+  private var awaitingHubReady: Boolean = false
+
+  private val _state = MutableStateFlow<ObjectivesBoardUiState>(
+    ObjectivesBoardUiState.Blocked(
+      sessionKey = null,
+      reason = ObjectivesBlockReason.SESSION_INVALIDATED,
+    ),
+  )
+  val state: StateFlow<ObjectivesBoardUiState> = _state.asStateFlow()
+
+  fun bind(
+    session: ConsoleSessionHandle,
+    commodoreIds: List<String>,
+    language: String,
+    singleOwner: Boolean = false,
+    fetcher: ObjectivesBoardFetcher = ObjectivesBoardFetcher.forSession(session),
+  ) {
+    bindInternal(
+      binding = ObjectivesSessionBinding.from(session),
+      commodoreIds = commodoreIds,
+      language = language,
+      singleOwner = singleOwner,
+      fetcher = fetcher,
+      hub = session.conversationEvents?.let(ObjectivesHubBinding::from),
+    )
+  }
+
+  internal fun bindForTest(
+    binding: ObjectivesSessionBinding,
+    commodoreIds: List<String>,
+    language: String,
+    fetcher: ObjectivesBoardFetcher,
+    singleOwner: Boolean = false,
+    hub: ObjectivesHubBinding? = null,
+  ) {
+    bindInternal(binding, commodoreIds, language, singleOwner, fetcher, hub)
+  }
+
+  private fun bindInternal(
+    binding: ObjectivesSessionBinding,
+    commodoreIds: List<String>,
+    language: String,
+    singleOwner: Boolean,
+    fetcher: ObjectivesBoardFetcher,
+    hub: ObjectivesHubBinding?,
+  ) {
+    val normalizedLanguage = if (language.equals("ko", ignoreCase = true)) "ko" else "en"
+    val normalizedIds = commodoreIds.map(String::trim).filter(String::isNotEmpty).distinct()
+
+    val needsFullBind: Boolean
+    val boundGen: Long
+    var immediateBlock: ObjectivesBlockReason? = null
+
+    synchronized(lock) {
+      val sameSession = activeBinding?.sessionKey == binding.sessionKey &&
+        activeBinding?.activeConsoleId == binding.activeConsoleId &&
+        activeBinding?.accountKey == binding.accountKey
+      val sameScope = sameSession &&
+        activeCommodoreIds == normalizedIds &&
+        singleOwnerMode == singleOwner &&
+        blockedReason == null
+
+      if (sameScope) {
+        activeLanguage = normalizedLanguage
+        activeFetcher = fetcher
+        needsFullBind = false
+        boundGen = generation
+      } else {
+        teardownLocked()
+        generation += 1L
+        boundGen = generation
+        activeBinding = binding
+        activeFetcher = fetcher
+        activeHub = hub
+        activeCommodoreIds = normalizedIds
+        singleOwnerMode = singleOwner
+        activeLanguage = normalizedLanguage
+        needsFullBind = true
+
+        immediateBlock = when {
+          !binding.isValid -> ObjectivesBlockReason.SESSION_INVALIDATED
+          binding.accessGrade != ConsoleEntry.ACCESS_FULL -> ObjectivesBlockReason.ACCESS_DENIED
+          singleOwner && normalizedIds.isEmpty() -> ObjectivesBlockReason.COMMODORE_DELETED
+          else -> null
+        }
+
+        val block = immediateBlock
+        if (block != null) {
+          blockedReason = block
+          _state.value = ObjectivesBoardUiState.Blocked(
+            sessionKey = binding.sessionKey,
+            reason = block,
+          )
+        } else if (normalizedIds.isEmpty()) {
+          blockedReason = null
+          awaitingHubReady = false
+          _state.value = ObjectivesBoardUiState.Empty(sessionKey = binding.sessionKey)
+        } else {
+          blockedReason = null
+          awaitingHubReady = hub != null && !hub.isReady
+          _state.value = ObjectivesBoardUiState.Loading(sessionKey = binding.sessionKey)
+        }
+      }
+    }
+
+    if (!needsFullBind) return
+
+    val block = immediateBlock
+    if (block != null) {
+      if (block == ObjectivesBlockReason.ACCESS_DENIED ||
+        block == ObjectivesBlockReason.SESSION_INVALIDATED
+      ) {
+        onAuthBlocked(block)
+      }
+      return
+    }
+
+    val unregisterInvalidation = binding.onInvalidate {
+      handleSessionInvalidated(boundGen)
+    }
+
+    val newHubSubs = LinkedHashMap<String, () -> Unit>()
+    if (hub != null) {
+      for (cId in normalizedIds) {
+        newHubSubs[cId] = hub.subscribe(cId) { signal ->
+          handleHubSignal(boundGen, cId, signal)
+        }
+      }
+    }
+
+    var shouldFetchNow = false
+    var stillCurrent = false
+    synchronized(lock) {
+      if (generation == boundGen && activeBinding === binding && blockedReason == null && binding.isValid) {
+        detachInvalidation = unregisterInvalidation
+        hubSubscriptions.putAll(newHubSubs)
+        stillCurrent = true
+        shouldFetchNow = normalizedIds.isNotEmpty() && (hub == null || hub.isReady)
+        awaitingHubReady = hub != null && !hub.isReady
+      }
+    }
+
+    if (!stillCurrent) {
+      newHubSubs.values.forEach { it() }
+      unregisterInvalidation()
+      return
+    }
+
+    if (shouldFetchNow) {
+      triggerBatchFetch(expectedGen = boundGen, targetCommodoreIds = null, showRefreshing = false)
+    }
+  }
+
+  private fun handleHubSignal(expectedGen: Long, commodoreId: String, signal: HubSignal) {
+    when (signal) {
+      is HubSignal.Objective -> {
+        var shouldCoalesce = false
+        synchronized(lock) {
+          if (generation != expectedGen || blockedReason != null || activeBinding?.isValid != true) return
+          if (commodoreId !in activeCommodoreIds) return
+          if (signal.hidden) {
+            // Invalidate ONLY this commodore's in-flight sequence so other commodores'
+            // in-flight results in a concurrent board refresh are never cancelled or lost.
+            perCommodoreJobs.remove(commodoreId)?.cancel()
+            nextCommodoreSeqLocked(commodoreId)
+            evictObjectiveLocked(commodoreId, signal.objectiveId)
+          }
+          pendingCoalescedCommodores.add(commodoreId)
+          shouldCoalesce = true
+        }
+        if (shouldCoalesce) {
+          scheduleCoalescedRefresh(expectedGen)
+        }
+      }
+      HubSignal.Gap -> {
+        synchronized(lock) {
+          if (generation != expectedGen || blockedReason != null) return
+          val binding = activeBinding ?: return
+          cancelAllJobsLocked()
+          pendingCoalescedCommodores.clear()
+          for (cId in activeCommodoreIds) {
+            nextCommodoreSeqLocked(cId)
+          }
+          awaitingHubReady = true
+          _state.value = ObjectivesBoardUiState.Loading(binding.sessionKey)
+        }
+      }
+      HubSignal.Ready -> {
+        val shouldFetch = synchronized(lock) {
+          if (generation != expectedGen || blockedReason != null || activeBinding?.isValid != true) {
+            return@synchronized false
+          }
+          // Deduplicate Ready broadcast across per-commodore subscriptions strictly via awaitingHubReady.
+          if (!awaitingHubReady) return@synchronized false
+          awaitingHubReady = false
+          activeCommodoreIds.isNotEmpty()
+        }
+        if (shouldFetch) {
+          triggerBatchFetch(expectedGen = expectedGen, targetCommodoreIds = null, showRefreshing = false)
+        }
+      }
+      is HubSignal.Event -> {
+        if (signal.event is CommodoreStreamEvent.Removed || signal.event is CommodoreStreamEvent.Removing) {
+          onCommodoreRemoved(commodoreId)
+        }
+      }
+    }
+  }
+
+  private fun evictObjectiveLocked(commodoreId: String, objectiveId: String) {
+    val cur = _state.value as? ObjectivesBoardUiState.Content ?: return
+    val existing = cur.aggregate.byCommodore[commodoreId] ?: return
+    val remaining = existing.objectives.filterNot { it.id == objectiveId }
+    if (remaining.size == existing.objectives.size) return
+    val updatedMap = LinkedHashMap(cur.aggregate.byCommodore)
+    updatedMap[commodoreId] = existing.copy(objectives = remaining)
+    val updatedAggregate = cur.aggregate.copy(byCommodore = updatedMap)
+    _state.value = if (updatedAggregate.allObjectives.isEmpty() && updatedAggregate.failedCommodoreIds.isEmpty()) {
+      ObjectivesBoardUiState.Empty(
+        sessionKey = cur.sessionKey,
+        isRefreshing = false,
+        inlineError = null,
+      )
+    } else {
+      cur.copy(aggregate = updatedAggregate, isRefreshing = false)
+    }
+  }
+
+  private fun scheduleCoalescedRefresh(expectedGen: Long) {
+    val job = scope.launch {
+      if (coalesceDelayMs > 0L) {
+        delay(coalesceDelayMs)
+      }
+      val targets = synchronized(lock) {
+        if (generation != expectedGen || blockedReason != null || activeBinding?.isValid != true) {
+          return@synchronized emptyList<String>()
+        }
+        val copy = pendingCoalescedCommodores.filter { it in activeCommodoreIds }
+        pendingCoalescedCommodores.clear()
+        copy
+      }
+      for (cId in targets) {
+        triggerSingleCommodoreRefresh(expectedGen = expectedGen, commodoreId = cId)
+      }
+    }
+    synchronized(lock) {
+      if (generation == expectedGen && blockedReason == null && activeBinding?.isValid == true) {
+        coalesceJob?.cancel()
+        coalesceJob = job
+      } else {
+        job.cancel()
+      }
+    }
+  }
+
+  fun refresh() {
+    val gen = synchronized(lock) {
+      if (blockedReason != null || activeBinding?.isValid != true) return
+      if (activeHub != null && activeHub?.isReady != true) return
+      if (activeCommodoreIds.isEmpty()) return
+      generation
+    }
+    triggerBatchFetch(expectedGen = gen, targetCommodoreIds = null, showRefreshing = true)
+  }
+
+  fun retry() {
+    val (gen, targets) = synchronized(lock) {
+      if (blockedReason != null || activeBinding?.isValid != true || awaitingHubReady) return
+      val binding = activeBinding ?: return
+      if (activeCommodoreIds.isEmpty()) return
+      val cur = _state.value
+      val failedOnly = (cur as? ObjectivesBoardUiState.Content)
+        ?.aggregate
+        ?.failedCommodoreIds
+        ?.filter { it in activeCommodoreIds }
+        ?.takeIf { it.isNotEmpty() }
+      if (cur is ObjectivesBoardUiState.Error) {
+        _state.value = ObjectivesBoardUiState.Loading(binding.sessionKey)
+      }
+      generation to failedOnly
+    }
+    triggerBatchFetch(expectedGen = gen, targetCommodoreIds = targets, showRefreshing = targets != null)
+  }
+
+  /**
+   * Called when the screen resumes from background or returns from privacy cover (`RosterPrivacy`).
+   * Re-fetches `/state` if the session is valid and (when a hub is attached) ready.
+   */
+  fun onResume() {
+    val gen = synchronized(lock) {
+      if (blockedReason != null || activeBinding?.isValid != true) return
+      if (activeHub != null && activeHub?.isReady != true) return
+      if (activeCommodoreIds.isEmpty()) return
+      generation
+    }
+    triggerBatchFetch(expectedGen = gen, targetCommodoreIds = null, showRefreshing = false)
+  }
+
+  /** Immediately evicts a deleted commodore; blocks the screen if single-owner. */
+  fun onCommodoreRemoved(removedCommodoreId: String) {
+    synchronized(lock) {
+      if (removedCommodoreId !in activeCommodoreIds) return
+      hubSubscriptions.remove(removedCommodoreId)?.invoke()
+      perCommodoreJobs.remove(removedCommodoreId)?.cancel()
+      nextCommodoreSeqLocked(removedCommodoreId)
+      pendingCoalescedCommodores.remove(removedCommodoreId)
+      activeCommodoreIds = activeCommodoreIds.filterNot { it == removedCommodoreId }
+      if (singleOwnerMode) {
+        blockLocked(ObjectivesBlockReason.COMMODORE_DELETED)
+        return
+      }
+      val cur = _state.value as? ObjectivesBoardUiState.Content ?: return
+      val updatedMap = LinkedHashMap(cur.aggregate.byCommodore).apply { remove(removedCommodoreId) }
+      val updatedFailed = cur.aggregate.failedCommodoreIds - removedCommodoreId
+      val updatedAggregate = ObjectivesBoardAggregate(byCommodore = updatedMap, failedCommodoreIds = updatedFailed)
+      _state.value = if (updatedAggregate.allObjectives.isEmpty() && updatedFailed.isEmpty()) {
+        ObjectivesBoardUiState.Empty(sessionKey = cur.sessionKey)
+      } else {
+        cur.copy(aggregate = updatedAggregate)
+      }
+    }
+  }
+
+  /** Reconciles against the latest known commodore roster. */
+  fun syncValidCommodoreIds(validCommodoreIds: Set<String>) {
+    val removed = synchronized(lock) {
+      activeCommodoreIds.filter { it !in validCommodoreIds }
+    }
+    removed.forEach(::onCommodoreRemoved)
+  }
+
+  /** Resolves detail strictly by `(commodoreId, objectiveId)` from the current board state. */
+  fun resolveDetail(selection: ObjectiveSelectionKey?): ObjectiveDetailResolution =
+    resolveDetailFromState(_state.value, selection)
+
+  fun clear() {
+    synchronized(lock) {
+      teardownLocked()
+      generation += 1L
+      blockedReason = ObjectivesBlockReason.SESSION_INVALIDATED
+      _state.value = ObjectivesBoardUiState.Blocked(
+        sessionKey = null,
+        reason = ObjectivesBlockReason.SESSION_INVALIDATED,
+      )
+    }
+  }
+
+  private fun handleSessionInvalidated(expectedGen: Long) {
+    val notified = synchronized(lock) {
+      if (generation != expectedGen) return@synchronized false
+      blockLocked(ObjectivesBlockReason.SESSION_INVALIDATED)
+      true
+    }
+    if (notified) {
+      onAuthBlocked(ObjectivesBlockReason.SESSION_INVALIDATED)
+    }
+  }
+
+  private sealed interface SingleFetchOutcome {
+    data class Success(val commodoreId: String, val snapshot: ObjectivesBoardSnapshot) : SingleFetchOutcome
+    data class Deleted(val commodoreId: String) : SingleFetchOutcome
+    data class TransientFailure(val commodoreId: String, val cause: Throwable) : SingleFetchOutcome
+    data class AuthBlock(val reason: ObjectivesBlockReason) : SingleFetchOutcome
+  }
+
+  private fun triggerSingleCommodoreRefresh(expectedGen: Long, commodoreId: String) {
+    val binding: ObjectivesSessionBinding
+    val fetcher: ObjectivesBoardFetcher
+    val language: String
+    val seq: Long
+
+    synchronized(lock) {
+      if (generation != expectedGen || blockedReason != null) return
+      val b = activeBinding ?: return
+      val f = activeFetcher ?: return
+      if (!b.isValid) {
+        blockLocked(ObjectivesBlockReason.SESSION_INVALIDATED)
+        return
+      }
+      if (b.accessGrade != ConsoleEntry.ACCESS_FULL) {
+        blockLocked(ObjectivesBlockReason.ACCESS_DENIED)
+        return
+      }
+      if (commodoreId !in activeCommodoreIds) return
+      perCommodoreJobs.remove(commodoreId)?.cancel()
+      seq = nextCommodoreSeqLocked(commodoreId)
+      binding = b
+      fetcher = f
+      language = activeLanguage
+    }
+
+    val job = scope.launch {
+      // The session hub's subscriber set belongs to Main. Only I/O and decoding leave this scope.
+      val outcome = withContext(workDispatcher) { fetchOne(fetcher, commodoreId, language) }
+      when (outcome) {
+        is SingleFetchOutcome.AuthBlock -> {
+          applyImmediateBlock(expectedGen, binding, outcome.reason)
+        }
+        is SingleFetchOutcome.Success -> publishOutcomes(
+          expectedGen = expectedGen,
+          binding = binding,
+          expectedSeqs = mapOf(commodoreId to seq),
+          isPartialUpdate = true,
+          fetchedSnapshots = mapOf(commodoreId to outcome.snapshot),
+          deletedIds = emptySet(),
+          failedIds = emptySet(),
+          firstTransientError = null,
+        )
+        is SingleFetchOutcome.Deleted -> publishOutcomes(
+          expectedGen = expectedGen,
+          binding = binding,
+          expectedSeqs = mapOf(commodoreId to seq),
+          isPartialUpdate = true,
+          fetchedSnapshots = emptyMap(),
+          deletedIds = setOf(commodoreId),
+          failedIds = emptySet(),
+          firstTransientError = null,
+        )
+        is SingleFetchOutcome.TransientFailure -> publishOutcomes(
+          expectedGen = expectedGen,
+          binding = binding,
+          expectedSeqs = mapOf(commodoreId to seq),
+          isPartialUpdate = true,
+          fetchedSnapshots = emptyMap(),
+          deletedIds = emptySet(),
+          failedIds = setOf(commodoreId),
+          firstTransientError = outcome.cause,
+        )
+      }
+    }
+
+    synchronized(lock) {
+      if (generation == expectedGen && commodoreSeq[commodoreId] == seq && blockedReason == null) {
+        perCommodoreJobs[commodoreId] = job
+      } else {
+        job.cancel()
+      }
+    }
+  }
+
+  private fun triggerBatchFetch(
+    expectedGen: Long,
+    targetCommodoreIds: List<String>?,
+    showRefreshing: Boolean,
+  ) {
+    val binding: ObjectivesSessionBinding
+    val fetcher: ObjectivesBoardFetcher
+    val targets: List<String>
+    val expectedSeqs: Map<String, Long>
+    val isPartialUpdate: Boolean
+    val language: String
+
+    synchronized(lock) {
+      if (generation != expectedGen || blockedReason != null) return
+      val b = activeBinding ?: return
+      val f = activeFetcher ?: return
+      if (!b.isValid) {
+        blockLocked(ObjectivesBlockReason.SESSION_INVALIDATED)
+        return
+      }
+      if (b.accessGrade != ConsoleEntry.ACCESS_FULL) {
+        blockLocked(ObjectivesBlockReason.ACCESS_DENIED)
+        return
+      }
+      val resolvedTargets = (targetCommodoreIds ?: activeCommodoreIds).filter { it in activeCommodoreIds }.distinct()
+      if (resolvedTargets.isEmpty()) return
+
+      batchJob?.cancel()
+      if (targetCommodoreIds == null) {
+        coalesceJob?.cancel()
+        coalesceJob = null
+        pendingCoalescedCommodores.clear()
+        perCommodoreJobs.values.forEach { it.cancel() }
+        perCommodoreJobs.clear()
+      } else {
+        for (cId in resolvedTargets) {
+          perCommodoreJobs.remove(cId)?.cancel()
+        }
+      }
+      val seqMap = LinkedHashMap<String, Long>(resolvedTargets.size)
+      for (cId in resolvedTargets) {
+        seqMap[cId] = nextCommodoreSeqLocked(cId)
+      }
+      expectedSeqs = seqMap
+      binding = b
+      fetcher = f
+      targets = resolvedTargets
+      isPartialUpdate = targetCommodoreIds != null
+      language = activeLanguage
+
+      if (showRefreshing) {
+        when (val cur = _state.value) {
+          is ObjectivesBoardUiState.Content ->
+            _state.value = cur.copy(isRefreshing = true, inlineError = null)
+          is ObjectivesBoardUiState.Empty ->
+            _state.value = cur.copy(isRefreshing = true, inlineError = null)
+          is ObjectivesBoardUiState.Error ->
+            _state.value = ObjectivesBoardUiState.Loading(b.sessionKey)
+          else -> Unit
+        }
+      }
+    }
+
+    val job = scope.launch {
+      val fetchedSnapshots = LinkedHashMap<String, ObjectivesBoardSnapshot>()
+      val deletedIds = LinkedHashSet<String>()
+      val failedIds = LinkedHashSet<String>()
+      var firstTransientError: Throwable? = null
+
+      val chunkSize = maxConcurrency.coerceAtLeast(1)
+      for (batch in targets.chunked(chunkSize)) {
+        ensureActive()
+        if (!binding.isValid) return@launch
+        val outcomes = coroutineScope {
+          batch.map { cId ->
+            async(workDispatcher) { fetchOne(fetcher, cId, language) }
+          }.awaitAll()
+        }
+        for (outcome in outcomes) {
+          when (outcome) {
+            is SingleFetchOutcome.AuthBlock -> {
+              applyImmediateBlock(expectedGen, binding, outcome.reason)
+              return@launch
+            }
+            is SingleFetchOutcome.Success -> fetchedSnapshots[outcome.commodoreId] = outcome.snapshot
+            is SingleFetchOutcome.Deleted -> deletedIds.add(outcome.commodoreId)
+            is SingleFetchOutcome.TransientFailure -> {
+              failedIds.add(outcome.commodoreId)
+              if (firstTransientError == null) firstTransientError = outcome.cause
+            }
+          }
+        }
+      }
+
+      publishOutcomes(
+        expectedGen = expectedGen,
+        binding = binding,
+        expectedSeqs = expectedSeqs,
+        isPartialUpdate = isPartialUpdate,
+        fetchedSnapshots = fetchedSnapshots,
+        deletedIds = deletedIds,
+        failedIds = failedIds,
+        firstTransientError = firstTransientError,
+      )
+    }
+
+    synchronized(lock) {
+      if (generation == expectedGen && blockedReason == null) {
+        batchJob = job
+      } else {
+        job.cancel()
+      }
+    }
+  }
+
+  private suspend fun fetchOne(
+    fetcher: ObjectivesBoardFetcher,
+    commodoreId: String,
+    language: String,
+  ): SingleFetchOutcome {
+    val requestBody = ObjectivesResponseParser.buildStateRequestBody(commodoreId, language)
+    val response = try {
+      fetcher.fetchObjectivesState(commodoreId, requestBody)
+    } catch (cancel: CancellationException) {
+      throw cancel
+    } catch (failure: FleetException) {
+      return when (failure.code) {
+        FleetErrorCode.UNAUTHORIZED -> SingleFetchOutcome.AuthBlock(ObjectivesBlockReason.UNAUTHORIZED)
+        FleetErrorCode.SESSION_ENDED -> SingleFetchOutcome.AuthBlock(ObjectivesBlockReason.SESSION_ENDED)
+        FleetErrorCode.ACCESS_DENIED -> SingleFetchOutcome.AuthBlock(ObjectivesBlockReason.ACCESS_DENIED)
+        else -> SingleFetchOutcome.TransientFailure(commodoreId, failure)
+      }
+    } catch (failure: Throwable) {
+      return SingleFetchOutcome.TransientFailure(commodoreId, failure)
+    }
+
+    return when (response.status) {
+      in 200..299 -> try {
+        SingleFetchOutcome.Success(
+          commodoreId = commodoreId,
+          snapshot = ObjectivesResponseParser.parseStateResponse(response.body, commodoreId),
+        )
+      } catch (parseError: Throwable) {
+        SingleFetchOutcome.TransientFailure(commodoreId, parseError)
+      }
+      401 -> SingleFetchOutcome.AuthBlock(ObjectivesBlockReason.UNAUTHORIZED)
+      403 -> SingleFetchOutcome.AuthBlock(ObjectivesBlockReason.ACCESS_DENIED)
+      404 -> SingleFetchOutcome.Deleted(commodoreId)
+      429 -> SingleFetchOutcome.TransientFailure(
+        commodoreId,
+        FleetException(FleetErrorCode.TOO_MANY_ATTEMPTS, httpStatus = 429),
+      )
+      503 -> SingleFetchOutcome.TransientFailure(
+        commodoreId,
+        FleetException(FleetErrorCode.SERVER_BUSY, httpStatus = 503),
+      )
+      else -> SingleFetchOutcome.TransientFailure(
+        commodoreId,
+        FleetException(FleetErrorCode.INVALID_RESPONSE, httpStatus = response.status),
+      )
+    }
+  }
+
+  private fun publishOutcomes(
+    expectedGen: Long,
+    binding: ObjectivesSessionBinding,
+    expectedSeqs: Map<String, Long>,
+    isPartialUpdate: Boolean,
+    fetchedSnapshots: Map<String, ObjectivesBoardSnapshot>,
+    deletedIds: Set<String>,
+    failedIds: Set<String>,
+    firstTransientError: Throwable?,
+  ) {
+    synchronized(lock) {
+      if (!isCurrentGenerationLocked(expectedGen, binding)) return
+
+      // Filter outcomes strictly to commodores whose sequence token is still current.
+      val validDeleted = deletedIds.filter { isCurrentCommodoreSeqLocked(it, expectedSeqs[it]) }
+      val validFetched = fetchedSnapshots.filterKeys { isCurrentCommodoreSeqLocked(it, expectedSeqs[it]) }
+      val validFailed = failedIds.filter { isCurrentCommodoreSeqLocked(it, expectedSeqs[it]) }
+
+      if (validDeleted.isEmpty() && validFetched.isEmpty() && validFailed.isEmpty()) return
+
+      if (validDeleted.isNotEmpty()) {
+        for (dId in validDeleted) {
+          hubSubscriptions.remove(dId)?.invoke()
+          perCommodoreJobs.remove(dId)?.cancel()
+        }
+        activeCommodoreIds = activeCommodoreIds.filterNot { it in validDeleted }
+        if (singleOwnerMode) {
+          blockLocked(ObjectivesBlockReason.COMMODORE_DELETED)
+          return
+        }
+      }
+
+      val previousAggregate = (_state.value as? ObjectivesBoardUiState.Content)?.aggregate
+      val mergedMap = LinkedHashMap<String, ObjectivesBoardSnapshot>()
+      val mergedFailed = LinkedHashSet<String>()
+
+      // Always preserve already-loaded snapshots for commodores not superseded by this publish
+      // (including when a single-commodore refresh completes while a full batch is in flight).
+      if (previousAggregate != null) {
+        for ((cId, snap) in previousAggregate.byCommodore) {
+          if (cId in activeCommodoreIds) mergedMap[cId] = snap
+        }
+        for (cId in previousAggregate.failedCommodoreIds) {
+          if (cId in activeCommodoreIds) mergedFailed.add(cId)
+        }
+      }
+
+      for ((cId, snap) in validFetched) {
+        if (cId in activeCommodoreIds) {
+          mergedMap[cId] = snap
+          mergedFailed.remove(cId)
+        }
+      }
+      for (cId in validFailed) {
+        if (cId in activeCommodoreIds) {
+          mergedFailed.add(cId)
+        }
+      }
+
+      if (mergedMap.isEmpty() && firstTransientError != null && !isPartialUpdate) {
+        _state.value = ObjectivesBoardUiState.Error(
+          sessionKey = binding.sessionKey,
+          cause = firstTransientError,
+        )
+        return
+      }
+      if (mergedMap.isEmpty() && firstTransientError != null && previousAggregate == null) {
+        _state.value = ObjectivesBoardUiState.Error(
+          sessionKey = binding.sessionKey,
+          cause = firstTransientError,
+        )
+        return
+      }
+
+      val aggregate = ObjectivesBoardAggregate(
+        byCommodore = mergedMap,
+        failedCommodoreIds = mergedFailed,
+      )
+      _state.value = if (aggregate.allObjectives.isEmpty() && mergedFailed.isEmpty()) {
+        ObjectivesBoardUiState.Empty(
+          sessionKey = binding.sessionKey,
+          isRefreshing = false,
+          inlineError = firstTransientError,
+        )
+      } else {
+        ObjectivesBoardUiState.Content(
+          sessionKey = binding.sessionKey,
+          aggregate = aggregate,
+          isRefreshing = false,
+          inlineError = firstTransientError,
+        )
+      }
+    }
+  }
+
+  private fun applyImmediateBlock(
+    expectedGen: Long,
+    binding: ObjectivesSessionBinding,
+    reason: ObjectivesBlockReason,
+  ) {
+    val blocked = synchronized(lock) {
+      if (!isCurrentGenerationLocked(expectedGen, binding)) return@synchronized false
+      blockLocked(reason)
+      true
+    }
+    if (blocked && reason != ObjectivesBlockReason.COMMODORE_DELETED) {
+      onAuthBlocked(reason)
+    }
+  }
+
+  private fun nextCommodoreSeqLocked(commodoreId: String): Long {
+    val next = (commodoreSeq[commodoreId] ?: 0L) + 1L
+    commodoreSeq[commodoreId] = next
+    return next
+  }
+
+  private fun isCurrentGenerationLocked(
+    expectedGen: Long,
+    binding: ObjectivesSessionBinding,
+  ): Boolean = generation == expectedGen &&
+    blockedReason == null &&
+    activeBinding === binding &&
+    binding.isValid
+
+  private fun isCurrentCommodoreSeqLocked(commodoreId: String, expectedSeq: Long?): Boolean =
+    expectedSeq != null && commodoreSeq[commodoreId] == expectedSeq
+
+  private fun cancelAllJobsLocked() {
+    batchJob?.cancel()
+    batchJob = null
+    coalesceJob?.cancel()
+    coalesceJob = null
+    perCommodoreJobs.values.forEach { it.cancel() }
+    perCommodoreJobs.clear()
+  }
+
+  private fun blockLocked(reason: ObjectivesBlockReason) {
+    val sessionKey = activeBinding?.sessionKey
+    cancelAllJobsLocked()
+    pendingCoalescedCommodores.clear()
+    hubSubscriptions.values.forEach { it() }
+    hubSubscriptions.clear()
+    blockedReason = reason
+    _state.value = ObjectivesBoardUiState.Blocked(
+      sessionKey = sessionKey,
+      reason = reason,
+    )
+  }
+
+  private fun teardownLocked() {
+    cancelAllJobsLocked()
+    pendingCoalescedCommodores.clear()
+    hubSubscriptions.values.forEach { it() }
+    hubSubscriptions.clear()
+    commodoreSeq.clear()
+    detachInvalidation?.invoke()
+    detachInvalidation = null
+    activeBinding = null
+    activeFetcher = null
+    activeHub = null
+    activeCommodoreIds = emptyList()
+    awaitingHubReady = false
+  }
+
+  companion object {
+    const val DEFAULT_MAX_CONCURRENCY: Int = 3
+    const val DEFAULT_COALESCE_DELAY_MS: Long = 80L
+
+    fun resolveDetailFromState(
+      state: ObjectivesBoardUiState,
+      selection: ObjectiveSelectionKey?,
+    ): ObjectiveDetailResolution {
+      if (selection == null || selection.commodoreId.isBlank() || selection.objectiveId.isBlank()) {
+        return ObjectiveDetailResolution.None
+      }
+      return when (state) {
+        is ObjectivesBoardUiState.Blocked -> ObjectiveDetailResolution.Blocked(state.reason)
+        is ObjectivesBoardUiState.Loading -> ObjectiveDetailResolution.Loading
+        is ObjectivesBoardUiState.Error -> ObjectiveDetailResolution.Error(state.cause)
+        is ObjectivesBoardUiState.Empty -> ObjectiveDetailResolution.Missing
+        is ObjectivesBoardUiState.Content -> {
+          val found = state.aggregate.find(selection)
+          when {
+            found != null -> ObjectiveDetailResolution.Found(found)
+            selection.commodoreId in state.aggregate.failedCommodoreIds ->
+              ObjectiveDetailResolution.Error(
+                state.inlineError ?: FleetException(FleetErrorCode.UNREACHABLE),
+              )
+            else -> ObjectiveDetailResolution.Missing
+          }
+        }
+      }
+    }
+  }
+}

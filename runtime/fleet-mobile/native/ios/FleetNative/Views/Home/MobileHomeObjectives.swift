@@ -58,6 +58,7 @@ private struct ObjectiveList: Decodable {
     let boardUpdatedAt: Double?
     let archived: Bool?
     let hasSession: Bool?
+    let recorded: Bool?
     let commander: Commander
     let planning: Bool?
     let commenced: Bool?
@@ -71,7 +72,7 @@ private struct ObjectiveList: Decodable {
     let missions: [Mission]?
 
     func active(for owner: CommodoreSummary) -> MobileHomeActiveObjective? {
-      guard removed == nil, archived != true, done == nil,
+      guard removed == nil, recorded != false, archived != true, done == nil,
             commodoreId == nil || commodoreId == owner.id else { return nil }
       // Match allActiveChips: a review or a live hand-off to the person takes
       // precedence over the fresh glyph. An open follow-up requires review.
@@ -106,9 +107,121 @@ final class MobileHomeObjectivesStore: ObservableObject {
   @Published private(set) var partialError: String?
   private let maxConcurrency: Int
   private var generation: UInt64 = 0
+  private var feedSubscriptions: [String: () -> Void] = [:]
+  private var feedSessionKey: String?
+  private var feedCoalesceTask: Task<Void, Never>?
+  private var feedConnected = false
 
   init(maxConcurrency: Int = 3) {
     self.maxConcurrency = max(1, maxConcurrency)
+  }
+
+  deinit {
+    feedCoalesceTask?.cancel()
+  }
+
+  /// Immediately removes a hidden/removed objective from Home chips and split rows.
+  func removeHidden(commodoreId: String, objectiveId: String) {
+    guard case .loaded(let items) = state else { return }
+    let filtered = items.filter { !($0.commodoreId == commodoreId && $0.id == objectiveId) }
+    if filtered.count != items.count {
+      state = .loaded(filtered)
+    }
+  }
+
+  /// Immediately removes all active objectives for a removed commodore.
+  func removeCommodore(_ commodoreId: String) {
+    guard case .loaded(let items) = state else { return }
+    let filtered = items.filter { $0.commodoreId != commodoreId }
+    if filtered.count != items.count {
+      state = .loaded(filtered)
+    }
+  }
+
+  /// Subscribes to existing `session.conversationEvents` ONLY while Home is visible,
+  /// immediately hiding removed objectives and coalescing consecutive changes into a single refresh.
+  func syncFeed(
+    visible: Bool,
+    session: ConsoleSessionHandle,
+    commodores: [CommodoreSummary],
+    coalesceDelayNanoseconds: UInt64 = 150_000_000,
+    onCoalescedRefresh: @escaping @MainActor () -> Void
+  ) {
+    guard visible, session.isValid, session.accessGrade == .full else {
+      stopFeed()
+      return
+    }
+    if feedSessionKey != session.sessionKey {
+      stopFeed()
+      feedSessionKey = session.sessionKey
+      feedConnected = session.conversationEvents.isReady
+    }
+
+    let desiredIds = Set(commodores.map(\.commodoreId))
+    let existingIds = Set(feedSubscriptions.keys)
+    for removed in existingIds.subtracting(desiredIds) {
+      feedSubscriptions.removeValue(forKey: removed)?()
+    }
+    let expectedKey = session.sessionKey
+    for added in desiredIds.subtracting(existingIds) {
+      feedSubscriptions[added] = session.conversationEvents.subscribe(added) { [weak self] event in
+        guard let self, self.feedSessionKey == expectedKey else { return }
+        switch event {
+        case .objective(let commodoreId, let objectiveId, let hidden):
+          if hidden {
+            self.removeHidden(commodoreId: commodoreId, objectiveId: objectiveId)
+          }
+          self.scheduleCoalescedRefresh(
+            expectedSessionKey: expectedKey,
+            delayNanoseconds: coalesceDelayNanoseconds,
+            action: onCoalescedRefresh
+          )
+        case .data(let wire):
+          if wire.op == "removed" || wire.op == "removing" {
+            self.removeCommodore(wire.commodoreId)
+          }
+        case .gap:
+          guard self.feedConnected else { return }
+          self.feedConnected = false
+          self.feedCoalesceTask?.cancel()
+          self.feedCoalesceTask = nil
+        case .opened:
+          guard !self.feedConnected else { return }
+          self.feedConnected = true
+          self.scheduleCoalescedRefresh(
+            expectedSessionKey: expectedKey,
+            delayNanoseconds: coalesceDelayNanoseconds,
+            action: onCoalescedRefresh
+          )
+        }
+      }
+    }
+  }
+
+  func stopFeed() {
+    feedCoalesceTask?.cancel()
+    feedCoalesceTask = nil
+    let subs = feedSubscriptions
+    feedSubscriptions.removeAll()
+    subs.values.forEach { $0() }
+    feedSessionKey = nil
+    feedConnected = false
+  }
+
+  private func scheduleCoalescedRefresh(
+    expectedSessionKey: String,
+    delayNanoseconds: UInt64,
+    action: @escaping @MainActor () -> Void
+  ) {
+    feedCoalesceTask?.cancel()
+    feedCoalesceTask = Task { [weak self] in
+      if delayNanoseconds > 0 {
+        try? await Task.sleep(nanoseconds: delayNanoseconds)
+      }
+      guard !Task.isCancelled, let self, self.feedSessionKey == expectedSessionKey else { return }
+      self.feedCoalesceTask = nil
+      action()
+    }
   }
 
   /// The overview's keyed task owns all child requests. Cancellation reaches

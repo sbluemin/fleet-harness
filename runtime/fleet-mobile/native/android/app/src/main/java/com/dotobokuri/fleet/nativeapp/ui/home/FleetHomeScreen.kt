@@ -57,20 +57,107 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleVisibilityGroup
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** Phone and split Home share one snapshot. Chat previews and typing activity are not board revisions. */
+@Composable
+private fun homeObjectives(
+  session: ConsoleSessionHandle,
+  model: HomeUiModel,
+  retry: Int,
+): HomeActiveObjectivesState {
+  val hub = session.conversationEvents ?: return HomeActiveObjectivesState.Unavailable
+  val owners = remember(model.commodores) { model.commodores.map { it.id to it.name } }
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val scope = rememberCoroutineScope()
+  var epoch by remember(session) { mutableIntStateOf(0) }
+  val loader = remember(session, owners, epoch) { HomeActiveObjectivesLoader() }
+  val current by key(loader) { loader.state.collectAsState() }
+  var previous by remember(loader) { mutableStateOf<HomeActiveObjectivesState.Ready?>(null) }
+  var hidden by remember(loader) { mutableStateOf(emptySet<Pair<String, String>>()) }
+  var ready by remember(loader) { mutableStateOf(hub.isReady) }
+  var revision by remember(loader) { mutableIntStateOf(0) }
+
+  DisposableEffect(loader, lifecycle) {
+    var pending: Job? = null
+    val stops = owners.map { (id, _) ->
+      hub.subscribe(id) { signal ->
+        when (signal) {
+          is HubSignal.Objective -> {
+            if (signal.hidden) hidden = hidden + (id to signal.objectiveId)
+            if (pending?.isActive != true) pending = scope.launch {
+              delay(150)
+              revision++
+            }
+          }
+          HubSignal.Gap -> if (ready) {
+            ready = false
+            epoch++
+            previous = null
+            pending?.cancel()
+            loader.cancel()
+          }
+          HubSignal.Ready -> if (!ready) {
+            ready = true
+            revision++
+          }
+          is HubSignal.Event -> Unit
+        }
+      }
+    }
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) revision++
+    }
+    lifecycle.addObserver(observer)
+    onDispose {
+      lifecycle.removeObserver(observer)
+      stops.forEach { it() }
+      pending?.cancel()
+      loader.cancel()
+    }
+  }
+  // A new loader after a gap prevents a retained StateFlow value from surfacing on reconnect.
+  if (!ready) return HomeActiveObjectivesState.Loading
+  LaunchedEffect(loader, revision, retry, model.isRefreshing, model.isLoading, model.errorMessage) {
+    loader.load(scope, session, model.commodores, model.isLoading || model.isRefreshing, model.errorMessage)
+  }
+  LaunchedEffect(current) {
+    when (val loaded = current) {
+      is HomeActiveObjectivesState.Ready -> {
+        previous = loaded
+        hidden = hidden.intersect(loaded.items.map { it.commodoreId to it.id }.toSet())
+      }
+      HomeActiveObjectivesState.Loading -> Unit
+      else -> previous = null
+    }
+  }
+  val display = if (current == HomeActiveObjectivesState.Loading) previous ?: current else current
+  return if (display is HomeActiveObjectivesState.Ready && hidden.isNotEmpty()) {
+    display.copy(items = display.items.filterNot { (it.commodoreId to it.id) in hidden })
+  } else display
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,6 +171,12 @@ fun FleetHomeScreen(
   modifier: Modifier = Modifier,
   onRetry: () -> Unit = onRefresh,
   navigationStore: HomeNavigationStore = rememberHomeNavigationStore(),
+  onOpenObjectives: (() -> Unit)? = null,
+  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Boolean)? = null,
+  isCoveredByOverlay: Boolean = false,
+  isOverlaySettled: Boolean = isCoveredByOverlay,
+  onDismissOverlay: (() -> Unit)? = null,
+  objectiveOverlay: (@Composable (Modifier) -> Unit)? = null,
 ) {
   // Isolate transient motion, drawer, search, and transition state per (activeConsoleId, accountKey).
   // Session refreshes with the same scopeKey preserve all state.
@@ -136,6 +229,7 @@ fun FleetHomeScreen(
     }
 
     val openSearchAnimated: () -> Unit = {
+      if (isCoveredByOverlay) onDismissOverlay?.invoke()
       scopeState.openSearch()
       coroutineScope.launch {
         val remaining = 1f - searchVisibility.value
@@ -211,8 +305,8 @@ fun FleetHomeScreen(
 
       val drawerWidthDp = resolveHomeDrawerWidthDp(maxWidth)
       val drawerWidthPx = with(density) { drawerWidthDp.toPx() }
-      // Predictive back priority (single-pane & split-pane): Search -> Drawer -> Conversation -> More
-      PredictiveBackHandler(enabled = isSearchVisible) { progress ->
+      // Predictive back priority (single-pane & split-pane): Overlay -> Search -> Drawer -> Conversation -> More
+      PredictiveBackHandler(enabled = !isCoveredByOverlay && isSearchVisible) { progress ->
         try {
           progress.collect { event ->
             searchVisibility.snapTo(1f - event.progress.coerceIn(0f, 1f))
@@ -244,7 +338,7 @@ fun FleetHomeScreen(
       }
 
       PredictiveBackHandler(
-        enabled = !isSearchVisible && drawerController.isVisible,
+        enabled = !isCoveredByOverlay && !isSearchVisible && drawerController.isVisible,
       ) { progress ->
         try {
           progress.collect { event ->
@@ -257,7 +351,8 @@ fun FleetHomeScreen(
       }
 
       PredictiveBackHandler(
-        enabled = !isSearchVisible &&
+        enabled = !isCoveredByOverlay &&
+          !isSearchVisible &&
           !drawerController.isVisible &&
           scopeState.activeTab == HomeTab.CONVERSATION,
       ) { progress ->
@@ -292,7 +387,8 @@ fun FleetHomeScreen(
       }
 
       PredictiveBackHandler(
-        enabled = !isSearchVisible &&
+        enabled = !isCoveredByOverlay &&
+          !isSearchVisible &&
           !drawerController.isVisible &&
           scopeState.activeTab == HomeTab.MORE,
       ) { progress ->
@@ -304,6 +400,11 @@ fun FleetHomeScreen(
         }
       }
 
+      val handleOpenConsoleManager: () -> Unit = {
+        if (isCoveredByOverlay) onDismissOverlay?.invoke()
+        onOpenConsoleManager()
+      }
+
       val handleOpenDrawer: () -> Unit = {
         clearFocusAndKeyboard()
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -311,6 +412,7 @@ fun FleetHomeScreen(
       }
 
       val handleSelectCommodore: (CommodoreItem) -> Unit = { commodore ->
+        if (isCoveredByOverlay) onDismissOverlay?.invoke()
         clearFocusAndKeyboard()
         showDrawerConversationHint = false
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -323,7 +425,46 @@ fun FleetHomeScreen(
         }
       }
 
+      val handleOpenObjectivesFromHome: (() -> Unit)? = onOpenObjectives?.takeIf {
+        session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL
+      }?.let { open ->
+        {
+          clearFocusAndKeyboard()
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          if (drawerController.isVisible) {
+            drawerController.close(reducedMotion = reducedMotion)
+          }
+          open()
+        }
+      }
+
+      val handleOpenObjectiveFromHome: ((commodoreId: String, objectiveId: String) -> Unit)? = onOpenObjective?.takeIf {
+        session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL
+      }?.let { open ->
+        { commodoreId, objectiveId ->
+          // Only select the owner's conversation if root live-session verification accepts opening detail.
+          if (open(commodoreId, objectiveId)) {
+            clearFocusAndKeyboard()
+            showDrawerConversationHint = false
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            scopeState.openCommodoreConversation(commodoreId)
+            if (searchVisibility.value > 0f) {
+              coroutineScope.launch { searchVisibility.snapTo(0f) }
+            }
+            if (drawerController.isVisible) {
+              drawerController.close(reducedMotion = reducedMotion)
+            }
+          }
+        }
+      }
+
+      var objectivesRefreshNonce by remember(session) { mutableIntStateOf(0) }
+      val activeObjectivesState = if (scopeState.activeTab == HomeTab.HOME) {
+        homeObjectives(session, model, objectivesRefreshNonce)
+      } else HomeActiveObjectivesState.Unavailable
+
       val handleSelectTab: (HomeTab) -> Unit = { tab ->
+        if (isCoveredByOverlay) onDismissOverlay?.invoke()
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         when (tab) {
           HomeTab.HOME -> {
@@ -353,7 +494,7 @@ fun FleetHomeScreen(
         modifier = Modifier
           .fillMaxSize()
           .homeDrawerSwipeGesture(
-            enabled = !isSearchVisible,
+            enabled = !isSearchVisible && !isCoveredByOverlay,
             allowInteriorOpen = !isSplit,
             controller = drawerController,
             drawerWidthPx = drawerWidthPx,
@@ -368,7 +509,7 @@ fun FleetHomeScreen(
       ) {
         // A translucent drawer is not an occluder. Only a fully opaque search
         // page can suspend the underlying slots. Reverse swipes unpause them.
-        MongleVisibilityGroup(covered = isSearchSettledOpen) {
+        MongleVisibilityGroup(covered = isSearchSettledOpen || (!isSplit && isOverlaySettled)) {
           Box(
             modifier = Modifier
               .fillMaxSize()
@@ -376,6 +517,7 @@ fun FleetHomeScreen(
                 // Skip drawing hidden base RenderNode while fully covered by opaque Search overlay.
                 alpha = if (isSearchSettledOpen) 0f else 1f
               }
+              .coveredByObjectives(!isSplit && isCoveredByOverlay)
               .let { m -> if (baseHiddenFromA11y) m.semantics { hideFromAccessibility() } else m },
           ) {
             if (splitListWidthDp != null) {
@@ -386,16 +528,21 @@ fun FleetHomeScreen(
                 leftPaneWidthDp = splitListWidthDp,
                 reducedMotion = reducedMotion,
                 conversationBackProgress = { conversationBackAnimatable.value },
-                session = session,
+                activeObjectivesState = activeObjectivesState,
+                rightPaneCoveredByOverlay = isCoveredByOverlay,
+                rightPaneOverlaySettled = isOverlaySettled,
                 commodoreAvatar = commodoreAvatar,
                 conversationContent = conversationContent,
                 onOpenDrawer = handleOpenDrawer,
-                onOpenConsoleManager = onOpenConsoleManager,
+                onOpenConsoleManager = handleOpenConsoleManager,
                 onOpenSearch = openSearchAnimated,
                 onRefresh = onRefresh,
                 onRetry = onRetry,
+                onRetryObjectives = if (model.errorMessage != null) onRetry else ({ objectivesRefreshNonce += 1 }),
                 onSelectCommodore = handleSelectCommodore,
                 onSelectTab = handleSelectTab,
+                onOpenObjectives = handleOpenObjectivesFromHome,
+                onOpenObjective = handleOpenObjectiveFromHome,
                 onReturnToHome = {
                   clearFocusAndKeyboard()
                   scopeState.returnToHome()
@@ -409,6 +556,7 @@ fun FleetHomeScreen(
                 reducedMotion = reducedMotion,
                 conversationBackProgress = { conversationBackAnimatable.value },
                 skipNextConversationPopAnim = skipNextConversationPopAnim,
+                activeObjectivesState = activeObjectivesState,
                 commodoreAvatar = commodoreAvatar,
                 conversationContent = conversationContent,
                 onOpenDrawer = handleOpenDrawer,
@@ -418,6 +566,8 @@ fun FleetHomeScreen(
                 onRetry = onRetry,
                 onSelectCommodore = handleSelectCommodore,
                 onSelectTab = handleSelectTab,
+                onOpenObjectives = handleOpenObjectivesFromHome,
+                onOpenObjective = handleOpenObjectiveFromHome,
                 onReturnToHome = {
                   clearFocusAndKeyboard()
                   scopeState.returnToHome()
@@ -511,9 +661,19 @@ fun FleetHomeScreen(
           },
         )
       }
+
+      // Use the same measured split width as the roster. The browser stays at one
+      // composition site across rotation, folding and window resizing.
+      val leading = splitListWidthDp?.plus(1.dp) ?: 0.dp
+      objectiveOverlay?.invoke(Modifier.fillMaxSize().padding(start = leading))
     }
   }
 }
+
+private fun Modifier.coveredByObjectives(covered: Boolean): Modifier =
+  if (!covered) this else clearAndSetSemantics { hideFromAccessibility() }
+    .focusProperties { canFocus = false }
+    .onPreviewKeyEvent { true }
 
 private fun LazyListScope.homeCommodoreListItems(
   model: HomeUiModel,
@@ -524,6 +684,8 @@ private fun LazyListScope.homeCommodoreListItems(
   onSelectCommodore: (CommodoreItem) -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
+  chipsByCommodore: Map<String, List<HomeActiveObjectiveItem>> = emptyMap(),
+  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
 ) {
   when {
     model.isLoading && model.commodores.isEmpty() -> {
@@ -568,6 +730,8 @@ private fun LazyListScope.homeCommodoreListItems(
           commodoreAvatar = commodoreAvatar,
           onClick = { onSelectCommodore(commodore) },
           compact = compact,
+          objectiveChips = if (compact) emptyList() else chipsByCommodore[commodore.id].orEmpty(),
+          onOpenObjective = if (compact) null else onOpenObjective,
         )
       }
     }
@@ -614,6 +778,7 @@ private fun SinglePaneHomeLayout(
   reducedMotion: Boolean,
   conversationBackProgress: () -> Float,
   skipNextConversationPopAnim: Boolean,
+  activeObjectivesState: HomeActiveObjectivesState,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
   onOpenDrawer: () -> Unit,
@@ -623,8 +788,16 @@ private fun SinglePaneHomeLayout(
   onRetry: () -> Unit,
   onSelectCommodore: (CommodoreItem) -> Unit,
   onSelectTab: (HomeTab) -> Unit,
+  onOpenObjectives: (() -> Unit)?,
+  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)?,
   onReturnToHome: () -> Unit,
 ) {
+  val chipsByCommodore = remember(activeObjectivesState) {
+    (activeObjectivesState as? HomeActiveObjectivesState.Ready)
+      ?.items
+      ?.groupBy { it.commodoreId }
+      .orEmpty()
+  }
   Column(
     modifier = Modifier.fillMaxSize(),
   ) {
@@ -672,6 +845,16 @@ private fun SinglePaneHomeLayout(
                     )
                   }
 
+                  if (onOpenObjectives != null && activeObjectivesState != HomeActiveObjectivesState.Unavailable) {
+                    item(key = "__home_flow_objectives__") {
+                      HomeFlowObjectivesCard(
+                        activeObjectivesState = activeObjectivesState,
+                        onOpenObjectives = onOpenObjectives,
+                        onOpenObjective = onOpenObjective,
+                      )
+                    }
+                  }
+
                   homeCommodoreListItems(
                     model = model,
                     selectedCommodoreId = selectedCommodore?.id,
@@ -681,6 +864,8 @@ private fun SinglePaneHomeLayout(
                     onSelectCommodore = onSelectCommodore,
                     onRefresh = onRefresh,
                     onRetry = onRetry,
+                    chipsByCommodore = chipsByCommodore,
+                    onOpenObjective = onOpenObjective,
                   )
                 }
               }
@@ -759,7 +944,9 @@ private fun SplitHomeLayout(
   leftPaneWidthDp: Dp,
   reducedMotion: Boolean,
   conversationBackProgress: () -> Float,
-  session: ConsoleSessionHandle,
+  activeObjectivesState: HomeActiveObjectivesState,
+  rightPaneCoveredByOverlay: Boolean,
+  rightPaneOverlaySettled: Boolean,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   conversationContent: @Composable (consoleId: String, commodoreId: String, onBack: () -> Unit) -> Unit,
   onOpenDrawer: () -> Unit,
@@ -767,8 +954,11 @@ private fun SplitHomeLayout(
   onOpenSearch: () -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
+  onRetryObjectives: () -> Unit,
   onSelectCommodore: (CommodoreItem) -> Unit,
   onSelectTab: (HomeTab) -> Unit,
+  onOpenObjectives: (() -> Unit)?,
+  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)?,
   onReturnToHome: () -> Unit,
 ) {
   val palette = rememberHomePalette()
@@ -848,73 +1038,61 @@ private fun SplitHomeLayout(
         .background(palette.hairline),
     )
 
-    Box(
-      modifier = Modifier
-        .weight(1f)
-        .fillMaxHeight(),
-    ) {
-      when {
-        scopeState.activeTab == HomeTab.MORE -> {
-          HomeMorePane(
-            consoleLabel = model.consoleLabel,
-            connectionStatus = model.connectionStatus,
-            commodoreCount = model.commodores.size,
-            isRefreshing = model.isRefreshing,
-            errorMessage = model.errorMessage,
-            showMenuButton = true,
-            onOpenDrawer = onOpenDrawer,
-            onOpenSearch = onOpenSearch,
-            onOpenConsoleManager = onOpenConsoleManager,
-            onRefresh = onRefresh,
-            modifier = Modifier.navigationBarsPadding(),
-          )
-        }
-        scopeState.activeTab == HomeTab.CONVERSATION && selectedCommodore != null -> {
-          HomeConversationPane(
-            consoleId = model.activeConsoleId,
-            commodore = selectedCommodore,
-            showBackButton = false,
-            onBack = onReturnToHome,
-            onOpenDrawer = onOpenDrawer,
-            commodoreAvatar = commodoreAvatar,
-            conversationContent = conversationContent,
-            modifier = Modifier
-              .navigationBarsPadding()
-              .graphicsLayer {
-                val backProgress = conversationBackProgress()
-                if (backProgress > 0f) {
-                  alpha = (1f - backProgress).coerceIn(0f, 1f)
-                }
-              },
-          )
-        }
-        else -> {
-          // Dispose the entire request scope when leaving the overview. Key only
-          // the loader, not the list: a refresh must not reset the scroll position.
-          var retry by remember { mutableIntStateOf(0) }
-          val activeObjectivesState = key(session, model.commodores, model.isRefreshing, model.isLoading, model.errorMessage, retry) {
-            val loader = remember { HomeActiveObjectivesLoader() }
-            val scope = rememberCoroutineScope()
-            DisposableEffect(loader) {
-              loader.load(scope, session, model.commodores, model.isLoading || model.isRefreshing, model.errorMessage)
-              onDispose { loader.cancel() }
-            }
-            loader.state.collectAsState().value
+    Box(Modifier.weight(1f).fillMaxHeight().coveredByObjectives(rightPaneCoveredByOverlay)) {
+      MongleVisibilityGroup(covered = rightPaneOverlaySettled) {
+        when {
+          scopeState.activeTab == HomeTab.MORE -> {
+            HomeMorePane(
+              consoleLabel = model.consoleLabel,
+              connectionStatus = model.connectionStatus,
+              commodoreCount = model.commodores.size,
+              isRefreshing = model.isRefreshing,
+              errorMessage = model.errorMessage,
+              showMenuButton = true,
+              onOpenDrawer = onOpenDrawer,
+              onOpenSearch = onOpenSearch,
+              onOpenConsoleManager = onOpenConsoleManager,
+              onRefresh = onRefresh,
+              modifier = Modifier.navigationBarsPadding(),
+            )
           }
-          HomeSplitOverviewPane(
-            consoleLabel = model.consoleLabel,
-            connectionStatus = model.connectionStatus,
-            commodores = model.commodores,
-            isLoading = model.isLoading,
-            errorMessage = model.errorMessage,
-            activeObjectivesState = activeObjectivesState,
-            listState = scopeState.splitOverviewListState,
-            commodoreAvatar = commodoreAvatar,
-            onOpenDrawer = onOpenDrawer,
-            onSelectCommodore = onSelectCommodore,
-            onRetry = onRetry,
-            onRetryObjectives = if (model.errorMessage != null) onRetry else ({ retry += 1 }),
-          )
+          scopeState.activeTab == HomeTab.CONVERSATION && selectedCommodore != null -> {
+            HomeConversationPane(
+              consoleId = model.activeConsoleId,
+              commodore = selectedCommodore,
+              showBackButton = false,
+              onBack = onReturnToHome,
+              onOpenDrawer = onOpenDrawer,
+              commodoreAvatar = commodoreAvatar,
+              conversationContent = conversationContent,
+              modifier = Modifier
+                .navigationBarsPadding()
+                .graphicsLayer {
+                  val backProgress = conversationBackProgress()
+                  if (backProgress > 0f) {
+                    alpha = (1f - backProgress).coerceIn(0f, 1f)
+                  }
+                },
+            )
+          }
+          else -> {
+            HomeSplitOverviewPane(
+              consoleLabel = model.consoleLabel,
+              connectionStatus = model.connectionStatus,
+              commodores = model.commodores,
+              isLoading = model.isLoading,
+              errorMessage = model.errorMessage,
+              activeObjectivesState = activeObjectivesState,
+              listState = scopeState.splitOverviewListState,
+              commodoreAvatar = commodoreAvatar,
+              onOpenDrawer = onOpenDrawer,
+              onSelectCommodore = onSelectCommodore,
+              onRetry = onRetry,
+              onRetryObjectives = onRetryObjectives,
+              onOpenObjectives = onOpenObjectives,
+              onOpenObjective = onOpenObjective,
+            )
+          }
         }
       }
     }

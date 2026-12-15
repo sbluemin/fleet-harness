@@ -36,10 +36,10 @@ final class ConversationEventHubTests: XCTestCase {
       for await _ in source.stream {}
     }, retry: { _ in await Task.yield() })
 
-    func send(_ json: String) throws {
-      let envelope = Data(#"{"event":"commodore","data":\#(json)}"#.utf8)
+    func send(_ json: String, channel: String = "commodore") throws {
+      let envelope = Data(#"{"event":"\#(channel)","data":\#(json)}"#.utf8)
       let wire = try JSONDecoder().decode(CommodoreEnvelope.self, from: envelope)
-      if let data = wire.event { try XCTUnwrap(callbacks.last)(.data(data)) }
+      if let event = wire.event { try XCTUnwrap(callbacks.last)(event) }
     }
 
     func model(_ id: String = "a", store: ConversationMemoryStore? = nil,
@@ -376,7 +376,15 @@ final class ConversationEventHubTests: XCTestCase {
     var received: [String] = []
     let stop = d.hub.subscribe("a") { event in
       if case .data(let value) = event { received.append(value.op + ":" + (d.reports.last ?? "")) }
+      if case .objective(_, let id, let hidden) = event { received.append("\(id):\(hidden)") }
     }
+    let channel = "objectives:objective"
+    try d.send(#"{"op":"remove","commodoreId":"b","objectiveId":"other"}"#, channel: channel)
+    try d.send(#"{"op":"upsert","commodoreId":"a","objectiveId":"one","objective":{"id":"one","commodoreId":"a"}}"#, channel: channel)
+    try d.send(#"{"op":"upsert","commodoreId":"a","objectiveId":"one","objective":{"id":"one","commodoreId":"a","removed":{}}}"#, channel: channel)
+    try d.send(#"{"op":"remove","commodoreId":"a","objectiveId":"two"}"#, channel: channel)
+    XCTAssertEqual(received, ["one:false", "one:true", "two:true"])
+    received.removeAll()
     try d.send(#"{"op":"state","change":"alias","commodoreId":"c"}"#)
     try d.send(#"{"op":"transcript","commodoreId":"a","entry":{"seq":3,"at":1,"kind":"text","text":"new"}}"#)
     try d.send(#"{"op":"live","commodoreId":"a","live":{"kind":"text-delta","text":"active"}}"#)

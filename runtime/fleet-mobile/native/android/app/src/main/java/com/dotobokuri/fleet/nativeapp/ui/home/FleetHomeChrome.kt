@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -71,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Immutable
@@ -552,6 +555,8 @@ internal fun HomeCommodoreRow(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   compact: Boolean = false,
+  objectiveChips: List<HomeActiveObjectiveItem> = emptyList(),
+  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
 ) {
   val palette = rememberHomePalette()
   val previewText = homePreviewText(commodore)
@@ -564,61 +569,83 @@ internal fun HomeCommodoreRow(
     .padding(horizontal = horizontalOuterPadding, vertical = if (isSelected) 2.dp else 0.dp)
 
   val rowContent: @Composable () -> Unit = {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = if (compact) 64.dp else 76.dp)
-        .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = ripple(),
-          role = Role.Button,
-          onClick = onClick,
-        )
-        .padding(horizontal = horizontalInnerPadding, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Box(
-        modifier = Modifier.size(44.dp),
-        contentAlignment = Alignment.Center,
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = if (compact) 64.dp else 76.dp)
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = ripple(),
+            role = Role.Button,
+            onClick = onClick,
+          )
+          .padding(horizontal = horizontalInnerPadding, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        commodoreAvatar(commodore)
-      }
-
-      Spacer(modifier = Modifier.width(14.dp))
-
-      Column(modifier = Modifier.weight(1f)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Box(
+          modifier = Modifier.size(44.dp),
+          contentAlignment = Alignment.Center,
         ) {
+          commodoreAvatar(commodore)
+        }
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = commodore.name,
+              style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+              ),
+              color = palette.primaryText,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            if (statusDot != null) {
+              Box(
+                modifier = Modifier
+                  .size(7.dp)
+                  .clip(CircleShape)
+                  .background(statusDot),
+              )
+            }
+          }
+          Spacer(modifier = Modifier.height(2.dp))
           Text(
-            text = commodore.name,
-            style = MaterialTheme.typography.titleMedium.copy(
-              fontWeight = FontWeight.SemiBold,
-              fontSize = 16.sp,
-            ),
-            color = palette.primaryText,
+            text = previewText,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+            color = palette.mutedText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
           )
-          if (statusDot != null) {
-            Box(
-              modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(statusDot),
+        }
+      }
+
+      if (!compact && objectiveChips.isNotEmpty() && onOpenObjective != null) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+              start = horizontalInnerPadding + 58.dp,
+              end = horizontalInnerPadding,
+              bottom = 10.dp,
+            ),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          objectiveChips.take(HOME_OBJECTIVE_CHIP_LIMIT).forEach { chip ->
+            HomeCommodoreObjectiveChip(
+              item = chip,
+              onClick = { onOpenObjective(chip.commodoreId, chip.id) },
             )
           }
         }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-          text = previewText,
-          style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-          color = palette.mutedText,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
       }
     }
   }
@@ -635,6 +662,192 @@ internal fun HomeCommodoreRow(
   } else {
     Box(modifier = containerModifier) {
       rowContent()
+    }
+  }
+}
+
+private const val HOME_OBJECTIVE_CHIP_LIMIT = 3
+
+@Composable
+internal fun HomeFlowObjectivesCard(
+  activeObjectivesState: HomeActiveObjectivesState,
+  onOpenObjectives: () -> Unit,
+  onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberHomePalette()
+  val isKorean = (LocalConfiguration.current.locales[0] ?: Locale.getDefault())
+    .language.equals("ko", ignoreCase = true)
+  val flowTitle = if (isKorean) "플로우" else "Flow"
+  val allObjectivesLabel = if (isKorean) "전체 목표" else "All objectives"
+  val readyItems = (activeObjectivesState as? HomeActiveObjectivesState.Ready)?.items.orEmpty()
+  val subtitle = when (activeObjectivesState) {
+    HomeActiveObjectivesState.Loading ->
+      if (isKorean) "진행 중인 목표를 확인하는 중…" else "Checking active objectives…"
+    is HomeActiveObjectivesState.Error -> allObjectivesLabel
+    is HomeActiveObjectivesState.Ready -> when {
+      readyItems.isEmpty() -> allObjectivesLabel
+      isKorean -> "진행 중 ${readyItems.size}건 · $allObjectivesLabel"
+      else -> "${readyItems.size} active · $allObjectivesLabel"
+    }
+    HomeActiveObjectivesState.Unavailable -> allObjectivesLabel
+  }
+
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(horizontal = 20.dp, vertical = 6.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Surface(
+      onClick = onOpenObjectives,
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 56.dp)
+        .semantics { contentDescription = allObjectivesLabel },
+      shape = RoundedCornerShape(18.dp),
+      color = palette.floatingSurface,
+      border = BorderStroke(1.dp, palette.hairline),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.subtleSurface),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.TrackChanges,
+            contentDescription = null,
+            tint = palette.primaryText,
+            modifier = Modifier.size(19.dp),
+          )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = flowTitle,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = palette.primaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.mutedText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Icon(
+          imageVector = Icons.Rounded.ChevronRight,
+          contentDescription = null,
+          tint = palette.mutedText,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+    }
+
+    if (readyItems.isNotEmpty() && onOpenObjective != null) {
+      readyItems.take(HOME_OBJECTIVE_CHIP_LIMIT).forEach { item ->
+        HomeCommodoreObjectiveChip(
+          item = item,
+          isKorean = isKorean,
+          showOwnerName = true,
+          onClick = { onOpenObjective(item.commodoreId, item.id) },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun HomeCommodoreObjectiveChip(
+  item: HomeActiveObjectiveItem,
+  onClick: () -> Unit,
+  isKorean: Boolean = (LocalConfiguration.current.locales[0] ?: Locale.getDefault())
+    .language.equals("ko", ignoreCase = true),
+  showOwnerName: Boolean = false,
+) {
+  val palette = rememberHomePalette()
+  val dotColor = when (item.tone) {
+    HomeObjectiveTone.AWAITING -> palette.statusWaiting
+    HomeObjectiveTone.RUNNING -> palette.statusLive
+    HomeObjectiveTone.IDLE -> palette.statusOffline
+  }
+  val toneLabel = when (item.tone) {
+    HomeObjectiveTone.AWAITING -> if (isKorean) "확인 대기" else "Needs attention"
+    HomeObjectiveTone.RUNNING -> if (isKorean) "진행 중" else "In progress"
+    HomeObjectiveTone.IDLE -> if (isKorean) "대기" else "Idle"
+  }
+  val a11yText = buildList {
+    add(item.title)
+    if (showOwnerName) add(item.commodoreName)
+    add(toneLabel)
+    item.progressLabel?.takeIf(String::isNotBlank)?.let(::add)
+  }.joinToString(", ")
+
+  Surface(
+    onClick = onClick,
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 44.dp)
+      .semantics { contentDescription = a11yText },
+    shape = RoundedCornerShape(12.dp),
+    color = palette.subtleSurface,
+    border = BorderStroke(0.5.dp, palette.hairline),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 9.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(7.dp)
+          .clip(CircleShape)
+          .background(dotColor),
+      )
+      Text(
+        text = item.title,
+        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+        color = palette.primaryText,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      if (showOwnerName) {
+        Text(
+          text = item.commodoreName,
+          style = MaterialTheme.typography.labelSmall,
+          color = palette.mutedText,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (!item.progressLabel.isNullOrBlank()) {
+        Text(
+          text = item.progressLabel,
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+          color = palette.secondaryText,
+          maxLines = 1,
+        )
+      }
+      Icon(
+        imageVector = Icons.Rounded.ChevronRight,
+        contentDescription = null,
+        tint = palette.mutedText,
+        modifier = Modifier.size(16.dp),
+      )
     }
   }
 }

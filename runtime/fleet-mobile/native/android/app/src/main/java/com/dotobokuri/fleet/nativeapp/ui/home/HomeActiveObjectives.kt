@@ -89,7 +89,8 @@ internal object HomeActiveObjectivesCodec {
         throw FleetException(FleetErrorCode.INVALID_RESPONSE)
       }
       if (!obj.isNull("commodoreId") && obj.optString("commodoreId") != commodoreId) continue
-      if (!obj.isNull("removed") || obj.optBoolean("archived", false) || !obj.isNull("done")) continue
+      if (!obj.isNull("removed") || obj.optBoolean("archived", false) || !obj.isNull("done") ||
+        !obj.optBoolean("recorded", true)) continue
 
       val awaitingReview = obj.optBoolean("awaitingReview", false)
       val commander = obj.optJSONObject("commander")
