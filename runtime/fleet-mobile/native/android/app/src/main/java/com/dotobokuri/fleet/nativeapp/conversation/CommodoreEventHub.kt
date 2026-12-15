@@ -30,6 +30,17 @@ internal sealed interface HubSignal {
   data class Objective(val objectiveId: String, val hidden: Boolean) : HubSignal
 }
 
+internal sealed interface AttentionHubSignal {
+  data object Ready : AttentionHubSignal
+  data object Gap : AttentionHubSignal
+  data class ApprovalState(val json: String) : AttentionHubSignal
+  data class ObjectiveUseState(val json: String) : AttentionHubSignal
+  data class ApprovalNotice(val json: String) : AttentionHubSignal
+  data class CommodoreAsksChanged(val commodoreId: String) : AttentionHubSignal
+  data class CommodoreDescriptionChanged(val commodoreId: String) : AttentionHubSignal
+  data class ObjectiveOwnerHint(val commodoreId: String, val objectiveId: String, val hidden: Boolean) : AttentionHubSignal
+}
+
 /**
  * One login, one foreground connection. Like the conversation controller, all
  * lifecycle, roster and subscriber mutations run on Main. The transport and JSON
@@ -72,6 +83,7 @@ internal class CommodoreEventHub(
   }
 
   private val subscribers = mutableSetOf<Subscriber>()
+  private val attentionSubscribers = mutableSetOf<(AttentionHubSignal) -> Unit>()
   private val leases = mutableSetOf<Any>()
   private val cleared = mutableMapOf<String, Long>()
   private val changed = mutableMapOf<String, Long>()
@@ -117,6 +129,7 @@ internal class CommodoreEventHub(
                   backoff = initialReconnectDelayMs
                   reportRoster(HomeRosterEvent.READY, null)
                   notifySubscribers(HubSignal.Ready)
+                  notifyAttention(AttentionHubSignal.Ready)
                 }
                 is ConversationEvent.AgentChanged -> if (isReady) {
                   for (observer in observers.toList()) {
@@ -125,12 +138,23 @@ internal class CommodoreEventHub(
                 }
                 is ConversationEvent.Objective -> if (ready) {
                   notifySubscribers(HubSignal.Objective(frame.objectiveId, frame.hidden), frame.commodoreId)
+                  notifyAttention(AttentionHubSignal.ObjectiveOwnerHint(frame.commodoreId, frame.objectiveId, frame.hidden))
+                }
+                is ConversationEvent.ApprovalState -> if (ready) {
+                  notifyAttention(AttentionHubSignal.ApprovalState(frame.json))
+                }
+                is ConversationEvent.ObjectiveUseState -> if (ready) {
+                  notifyAttention(AttentionHubSignal.ObjectiveUseState(frame.json))
+                }
+                is ConversationEvent.ApprovalNotice -> if (ready) {
+                  notifyAttention(AttentionHubSignal.ApprovalNotice(frame.json))
                 }
                 is ConversationEvent.Data -> if (ready) {
                   val event = withContext(ioDispatcher) { ConversationJsonParser.parseStreamEvent(frame.json) }
                   if (event != null && valid && attempt === current) {
                     reportBeforeFiltering(event)
                     notifySubscribers(HubSignal.Event(event), event.commodoreId)
+                    notifyAttentionFromCommodoreEvent(event)
                     finishOffscreen(event)
                   }
                 }
@@ -169,12 +193,38 @@ internal class CommodoreEventHub(
     return { subscribers.remove(subscriber) }
   }
 
+  fun subscribeAttention(receive: (AttentionHubSignal) -> Unit): () -> Unit {
+    if (!valid) return {}
+    attentionSubscribers.add(receive)
+    if (isReady) receive(AttentionHubSignal.Ready)
+    return { attentionSubscribers.remove(receive) }
+  }
+
   private fun gap() {
     attempt = null
     ready = false
     if (!valid) return
     reportRoster(HomeRosterEvent.GAP, null)
     notifySubscribers(HubSignal.Gap)
+    notifyAttention(AttentionHubSignal.Gap)
+  }
+
+  private fun notifyAttention(signal: AttentionHubSignal) {
+    for (sub in attentionSubscribers.toList()) {
+      if (valid && sub in attentionSubscribers) sub(signal)
+    }
+  }
+
+  private fun notifyAttentionFromCommodoreEvent(event: CommodoreStreamEvent) {
+    when (event) {
+      is CommodoreStreamEvent.StateUpdated -> when (event.change) {
+        "asks" -> notifyAttention(AttentionHubSignal.CommodoreAsksChanged(event.commodoreId))
+        "description" -> notifyAttention(AttentionHubSignal.CommodoreDescriptionChanged(event.commodoreId))
+      }
+      is CommodoreStreamEvent.Removing, is CommodoreStreamEvent.Removed ->
+        notifyAttention(AttentionHubSignal.CommodoreAsksChanged(event.commodoreId))
+      else -> Unit
+    }
   }
 
   private fun notifySubscribers(signal: HubSignal, id: String? = null) {
@@ -268,6 +318,7 @@ internal class CommodoreEventHub(
     scope.cancel()
     detach()
     subscribers.clear()
+    attentionSubscribers.clear()
     observers.clear()
     leases.clear()
     clearPending()

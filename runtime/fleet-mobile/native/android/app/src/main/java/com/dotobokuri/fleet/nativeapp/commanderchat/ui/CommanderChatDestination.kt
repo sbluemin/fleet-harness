@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderChatController
+import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderTimelineFilter
 import com.dotobokuri.fleet.nativeapp.commanderchat.ConsoleCommanderChat
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
@@ -35,6 +36,7 @@ internal fun CommanderChatDestination(
   avatarLooks: Map<String, AvatarLook>,
   language: String,
   onBack: () -> Unit,
+  initialFilter: CommanderTimelineFilter? = null,
   inspector: @Composable (missionId: String?, close: () -> Unit) -> Unit,
 ) {
   if (!session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL) return
@@ -55,10 +57,16 @@ internal fun CommanderChatDestination(
       inspecting = false
     }
     DisposableEffect(controller) { onDispose { controller.dispose() } }
+    var appliedEntry by remember(controller) { mutableStateOf(false) }
     DisposableEffect(lifecycle, controller) {
       val observer = LifecycleEventObserver { _, event ->
         when (event) {
           Lifecycle.Event.ON_RESUME -> {
+            if (!appliedEntry && initialFilter != null && session.isValid && hub.isReady &&
+              session.accessGrade == ConsoleEntry.ACCESS_FULL) {
+              appliedEntry = true
+              controller.selectFilter(initialFilter)
+            }
             controller.setForeground(true)
             controller.start()
           }

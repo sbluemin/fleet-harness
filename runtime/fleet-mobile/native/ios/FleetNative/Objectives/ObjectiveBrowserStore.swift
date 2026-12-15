@@ -504,7 +504,7 @@ final class ObjectiveBrowserStore: ObservableObject {
       guard wire.op == "removed" || wire.op == "removing" else { return }
       handleCommodoreRemoved(wire.commodoreId)
 
-    case .agentChanged: break
+    case .agentChanged, .attention: break
     case .objective(let commodoreId, let objectiveId, let hidden):
       let allowed = Set(targetCommodoreIds(for: scope))
       guard allowed.contains(commodoreId) else { return }

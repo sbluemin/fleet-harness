@@ -4,6 +4,8 @@ import android.app.Application
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.dotobokuri.fleet.nativeapp.attention.AttentionSessionRegistry
+import com.dotobokuri.fleet.nativeapp.attention.AttentionStore
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionCoordinator
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
@@ -13,6 +15,7 @@ import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 enum class RosterValidationPhase { GAP, VERIFYING, VERIFIED, FAILED }
 
@@ -67,9 +70,31 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   )
 
   val uiState: StateFlow<FleetUiState> = coordinator.uiState
+  private val attentionRegistry = AttentionSessionRegistry()
+  internal val attentionStore: StateFlow<AttentionStore?> = attentionRegistry.attentionStore
 
   init {
+    viewModelScope.launch {
+      uiState.collect { state ->
+        val connected = state as? FleetUiState.Connected
+        attentionRegistry.syncSession(connected?.session)
+        if (
+          connected != null &&
+          connected.session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+          connected.rosterValidation.phase == RosterValidationPhase.VERIFIED
+        ) {
+          attentionRegistry.syncVerifiedRosterOwners(
+            connected.session,
+            connected.commodores.map { it.id },
+          )
+        }
+      }
+    }
     coordinator.initialize()
+  }
+
+  internal fun updateAttentionObjectives(session: ConsoleSessionHandle, owners: Map<String, String>) {
+    attentionRegistry.updateObjectiveOwners(session, owners)
   }
 
   fun onLinkInputChange(value: String) = coordinator.onLinkInputChange(value)
@@ -105,6 +130,7 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   fun dismissStorageNotice() = coordinator.dismissStorageNotice()
 
   override fun onCleared() {
+    attentionRegistry.clear()
     coordinator.clear()
     super.onCleared()
   }

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -229,6 +230,8 @@ struct CommodoreConversationView: View {
   var tone: String? = nil
   var isActive = true
   var onOpenObjective: (@MainActor (_ objectiveId: String) -> Void)? = nil
+  var attentionStore: AttentionStore? = nil
+  var focusedAskId: String? = nil
 
   var body: some View {
     if session.isValid && session.activeConsoleId == consoleId {
@@ -239,7 +242,9 @@ struct CommodoreConversationView: View {
         commodoreName: commodoreName,
         tone: tone,
         isActive: isActive,
-        onOpenObjective: onOpenObjective
+        onOpenObjective: onOpenObjective,
+        attentionStore: attentionStore,
+        focusedAskId: focusedAskId
       )
       .id([consoleId, session.accountKey, commodoreId, session.sessionKey])
     }
@@ -254,7 +259,10 @@ private struct ConversationBody: View {
   let canSend: Bool
   let isActive: Bool
   let onOpenObjective: (@MainActor (_ objectiveId: String) -> Void)?
+  let attentionStore: AttentionStore?
+  let explicitFocusedAskId: String?
   @Environment(\.locale) private var locale
+  @Environment(\.attentionFocusedAskId) private var envFocusedAskId
 
   @StateObject private var viewModel: CommodoreConversationViewModel
   @Environment(\.scenePhase) private var scenePhase
@@ -266,6 +274,9 @@ private struct ConversationBody: View {
   @State private var isVisible: Bool = false
   @State private var viewportHeight: CGFloat = 0
   @State private var restoringRow: (id: String, offset: CGFloat)?
+  @State private var lastFocusedAsk: String?
+  @State private var attentionItems: [AttentionItemState] = []
+  @State private var attentionAccess: AttentionAccess? = nil
 
   private static let bottomAnchorId = "__conversation_bottom_anchor__"
   private static let bottomThreshold: CGFloat = 32.0
@@ -278,7 +289,9 @@ private struct ConversationBody: View {
     commodoreName: String?,
     tone: String?,
     isActive: Bool,
-    onOpenObjective: (@MainActor (_ objectiveId: String) -> Void)?
+    onOpenObjective: (@MainActor (_ objectiveId: String) -> Void)?,
+    attentionStore: AttentionStore? = nil,
+    focusedAskId: String? = nil
   ) {
     self.session = session
     self.consoleId = consoleId
@@ -287,6 +300,10 @@ private struct ConversationBody: View {
     self.canSend = session.accessGrade == .full
     self.isActive = isActive
     self.onOpenObjective = onOpenObjective
+    self.attentionStore = attentionStore
+    self.explicitFocusedAskId = focusedAskId
+    _attentionItems = State(initialValue: attentionStore?.items ?? [])
+    _attentionAccess = State(initialValue: attentionStore?.access)
     let scope = ConversationScopeKey(consoleKey: session.activeConsoleId, accountKey: session.accountKey,
                                     commodoreId: commodoreId)
     _viewModel = StateObject(wrappedValue: CommodoreConversationViewModel(
@@ -325,6 +342,61 @@ private struct ConversationBody: View {
       callback(objectiveId)
     }
   }
+  private var effectiveFocusedAskId: String? {
+    explicitFocusedAskId ?? envFocusedAskId
+  }
+
+  private var ownerQuestionItems: [AttentionItemState] {
+    let ownerId = viewModel.scopeKey.commodoreId
+    guard let attentionStore, attentionStore.isSessionValid, session.isValid,
+          attentionStore.scope?.sessionKey == session.sessionKey, session.conversationEvents.isReady else { return [] }
+    let matching = attentionItems.filter { item in
+      item.selection.request.kind == .ask
+        && item.selection.request.ownerId == ownerId
+        && item.selection.scope.consoleId == session.activeConsoleId
+        && item.selection.scope.accountKey == session.accountKey
+        && item.selection.scope.sessionKey == session.sessionKey
+    }
+    guard let focused = effectiveFocusedAskId else { return matching }
+    return matching.sorted { lhs, rhs in
+      let lFocus = lhs.selection.request.id == focused
+      let rFocus = rhs.selection.request.id == focused
+      if lFocus != rFocus { return lFocus }
+      return false
+    }
+  }
+
+  private func questionCardState(for item: AttentionItemState) -> AttentionCardState {
+    let isBusy = item.phase == .submitting || item.phase == .reconciling || item.phase == .conflicted
+    let readOnly = !canSend || session.accessGrade != .full || attentionAccess != .full
+    let status: String?
+    switch item.phase {
+    case .reconciling:
+      status = resolvedLanguage == .ko ? "상태 대조 중..." : "Reconciling..."
+    case .conflicted:
+      status = resolvedLanguage == .ko ? "상태 확인 중..." : "Checking latest state..."
+    case .expired:
+      status = resolvedLanguage == .ko ? "만료된 요청" : "Expired"
+    case .resolved:
+      status = resolvedLanguage == .ko ? "이미 종료된 질문" : "Already closed"
+    case .ready, .submitting:
+      status = nil
+    }
+    return AttentionCardState(
+      isSubmitting: isBusy,
+      isReadOnly: readOnly,
+      statusMessage: status
+    )
+  }
+
+  private var attentionItemsPublisher: AnyPublisher<[AttentionItemState], Never> {
+    attentionStore?.$items.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
+  }
+
+  private var attentionAccessPublisher: AnyPublisher<AttentionAccess?, Never> {
+    attentionStore?.$access.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
+  }
+
   private var resolvedLanguage: ConversationLanguage { .resolved(from: locale) }
   private var columnMaxWidth: CGFloat { horizontalSizeClass == .regular ? 740 : .infinity }
 
@@ -367,6 +439,27 @@ private struct ConversationBody: View {
                 }
               }
 
+              if showHistory && !ownerQuestionItems.isEmpty {
+                let askStrings = AttentionStrings(isKorean: resolvedLanguage == .ko)
+                ForEach(ownerQuestionItems, id: \.selection) { item in
+                  AttentionQuestionCardView(
+                    selection: item.selection,
+                    cardState: questionCardState(for: item),
+                    strings: askStrings,
+                    onDecision: { selection, decision in
+                      guard let attentionStore, showHistory, session.isValid, session.accessGrade == .full,
+                            attentionStore.scope == selection.scope, attentionStore.access == .full,
+                            selection.request.ownerId == viewModel.scopeKey.commodoreId else { return }
+                      Task { @MainActor in
+                        guard showHistory, session.isValid, session.conversationEvents.isReady else { return }
+                        _ = await attentionStore.submit(selection, decision: decision)
+                      }
+                    }
+                  )
+                  .id(item.selection)
+                }
+              }
+
               Color.clear
                 .frame(height: 1)
                 .id(Self.bottomAnchorId)
@@ -387,6 +480,15 @@ private struct ConversationBody: View {
             }
           })
           .onAppear { viewportHeight = viewportGeo.size.height }
+          .task(id: showHistory ? ownerQuestionItems.first(where: { $0.selection.request.id == effectiveFocusedAskId })?.selection : nil) {
+            guard showHistory, let requested = effectiveFocusedAskId, requested != lastFocusedAsk,
+                  let target = ownerQuestionItems.first(where: { $0.selection.request.id == requested }) else { return }
+            await Task.yield()
+            guard !Task.isCancelled, showHistory, session.isValid else { return }
+            lastFocusedAsk = requested
+            viewModel.interruptInitialBottom()
+            proxy.scrollTo(target.selection, anchor: .top)
+          }
           .onChange(of: viewportGeo.size.height) { _, h in
             viewportHeight = h
             if viewModel.isFollowingBottom && !viewModel.rows.isEmpty {
@@ -468,7 +570,17 @@ private struct ConversationBody: View {
     }
     .onAppear {
       isVisible = true
+      if let attentionStore {
+        attentionItems = attentionStore.items
+        attentionAccess = attentionStore.access
+      }
       syncHostState()
+    }
+    .onReceive(attentionItemsPublisher) { items in
+      attentionItems = items
+    }
+    .onReceive(attentionAccessPublisher) { access in
+      attentionAccess = access
     }
     .onDisappear {
       isVisible = false

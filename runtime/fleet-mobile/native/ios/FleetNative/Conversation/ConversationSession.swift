@@ -23,7 +23,7 @@ extension ConsoleSessionHandle {
       switch frame {
       case .opened: await emit(.opened)
       case .text(let bytes):
-        if let event = try JSONDecoder().decode(CommodoreEnvelope.self, from: bytes).event {
+        for event in try CommodoreEnvelope.decodeEvents(bytes) {
           await emit(event)
         }
       }
@@ -71,6 +71,54 @@ struct CommodoreEnvelope: Decodable {
       event = .objective(commodoreId: owner, objectiveId: id, hidden: !visible)
     default: event = nil
     }
+  }
+
+  /// Decodes one WebSocket text frame into zero or more hub events without adding a second socket.
+  static func decodeEvents(_ bytes: Data) throws -> [ConversationEvent] {
+    var events: [ConversationEvent] = []
+    if let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+       let name = root["event"] as? String,
+       let dataObject = root["data"] {
+      switch name {
+      case "approval:state":
+        if JSONSerialization.isValidJSONObject(dataObject),
+           let payload = try? JSONSerialization.data(withJSONObject: dataObject) {
+          return [.attention(.approvalState(payload))]
+        }
+        return []
+      case "objective-use:state":
+        if JSONSerialization.isValidJSONObject(dataObject),
+           let payload = try? JSONSerialization.data(withJSONObject: dataObject) {
+          return [.attention(.objectiveUseState(payload))]
+        }
+        return []
+      case "approval:notice":
+        if JSONSerialization.isValidJSONObject(dataObject),
+           let payload = try? JSONSerialization.data(withJSONObject: dataObject) {
+          return [.attention(.approvalNotice(payload))]
+        }
+        return []
+      case "commodore":
+        if let decoded = try JSONDecoder().decode(CommodoreEnvelope.self, from: bytes).event {
+          events.append(decoded)
+        }
+        if let dict = dataObject as? [String: Any],
+           let op = dict["op"] as? String, op == "state",
+           let commodoreId = dict["commodoreId"] as? String, !commodoreId.isEmpty,
+           JSONSerialization.isValidJSONObject(dict),
+           let payload = try? JSONSerialization.data(withJSONObject: dict) {
+          let change = dict["change"] as? String
+          events.append(.attention(.commodoreState(commodoreId: commodoreId, change: change, data: payload)))
+        }
+        return events
+      default:
+        break
+      }
+    }
+    if let event = try JSONDecoder().decode(CommodoreEnvelope.self, from: bytes).event {
+      events.append(event)
+    }
+    return events
   }
 }
 
@@ -168,6 +216,7 @@ final class CommodoreEventHub {
   }
 
   private var subscribers: [UUID: (id: String, receive: Emit)] = [:]
+  private var attentionSubscribers: [UUID: Emit] = [:]
   private var loop: Task<Void, Never>?
   private var reconnectDelay: Task<Void, Error>?
   private var attempt: UUID?
@@ -224,6 +273,7 @@ final class CommodoreEventHub {
     loop?.cancel()
     leases.removeAll()
     subscribers.removeAll()
+    attentionSubscribers.removeAll()
     agentObservers.removeAll()
     outbox.removeAll()
   }
@@ -233,6 +283,13 @@ final class CommodoreEventHub {
     let token = UUID()
     subscribers[token] = (id, receive)
     return { [weak self] in self?.subscribers[token] = nil }
+  }
+
+  func subscribeAttention(_ receive: @escaping Emit) -> () -> Void {
+    guard allowed else { return {} }
+    let token = UUID()
+    attentionSubscribers[token] = receive
+    return { [weak self] in self?.attentionSubscribers[token] = nil }
   }
 
   private func run() async {
@@ -273,6 +330,7 @@ final class CommodoreEventHub {
     ready = false
     session?.reportRosterEvent(.gap)
     for sub in subscribers.values { sub.receive(.gap) }
+    for sub in attentionSubscribers.values { sub(.gap) }
   }
 
   private func consume(_ event: ConversationEvent) {
@@ -282,21 +340,29 @@ final class CommodoreEventHub {
       ready = true
       session?.reportRosterEvent(.ready)
       for sub in subscribers.values { sub.receive(.opened) }
+      for sub in attentionSubscribers.values { sub(.opened) }
     case .agentChanged(let id):
       guard isReady else { return }
       for observer in agentObservers.values where observer.ids.contains(id) { observer.refresh() }
     case .objective(let owner, _, _):
       guard ready else { return }
       for sub in subscribers.values where sub.id == owner { sub.receive(event) }
+      for sub in attentionSubscribers.values { sub(event) }
     case .data(let wire):
       guard ready, !wire.commodoreId.isEmpty else { return }
       report(wire)
       for sub in subscribers.values where sub.id == wire.commodoreId { sub.receive(event) }
+      if wire.op == "removing" || wire.op == "removed" {
+        for sub in attentionSubscribers.values { sub(event) }
+      }
       // The original conversation may have left the screen before the echo arrived.
       if wire.op == "transcript", let entry = wire.entry, entry.kind == "message",
          entry.seq > clearBoundary(for: wire.commodoreId), let raw = wire.clientSendId, let id = UUID(uuidString: raw) {
         outbox.confirm(id, owner: wire.commodoreId)
       }
+    case .attention:
+      guard ready else { return }
+      for sub in attentionSubscribers.values { sub(event) }
     case .gap: gap()
     }
   }

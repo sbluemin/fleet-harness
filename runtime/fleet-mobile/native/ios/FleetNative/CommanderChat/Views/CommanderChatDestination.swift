@@ -7,18 +7,24 @@ struct CommanderChatDestination: View {
   let target: ObjectiveTargetKey
   let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
+  var attentionDestination: AttentionDestination? = nil
   let close: () -> Void
   @Environment(\.scenePhase) private var phase
 
   var body: some View {
     Group {
       if phase == .active, let session = store.chatSession(for: target), let objective = store.objective(for: target) {
-        CommanderChatWindow(
-          store: store, session: session, objective: objective, avatarBook: avatarBook,
-          strings: strings, back: close
-        )
-        .id(session.sessionKey + ":" + target.id)
-      } else if phase != .active || store.phase == .reconnecting || store.phase == .loading {
+        let entry = attentionDestination?.ledgerScope(on: objective)
+        if attentionDestination != nil && entry == nil {
+          ObjectiveBlockedStateView(reason: .objectiveRemoved, strings: strings, onReturn: close)
+        } else {
+          CommanderChatWindow(
+            store: store, session: session, objective: objective, avatarBook: avatarBook,
+            strings: strings, entry: entry, back: close
+          )
+          .id(session.sessionKey + ":" + target.id)
+        }
+      } else if phase != .active || store.phase == .idle || store.phase == .reconnecting || store.phase == .loading {
         ProgressView()
       } else {
         ObjectiveBlockedStateView(
@@ -39,7 +45,9 @@ private struct CommanderChatWindow: View {
   let objective: ObjectiveItem
   let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
+  let entry: CommanderChatLedgerScope?
   let back: () -> Void
+  @State private var appliedEntry = false
   @StateObject private var model: CommanderChatModel
   @State private var inspector: Inspector?
   @State private var activityRevision = 0
@@ -51,7 +59,8 @@ private struct CommanderChatWindow: View {
   }
 
   init(store: ObjectiveBrowserStore, session: ConsoleSessionHandle, objective: ObjectiveItem,
-       avatarBook: [String: MongleLook], strings: ObjectiveStrings, back: @escaping () -> Void) {
+       avatarBook: [String: MongleLook], strings: ObjectiveStrings, entry: CommanderChatLedgerScope?, back: @escaping () -> Void) {
+    self.entry = entry
     self.store = store
     self.session = session
     self.objective = objective
@@ -72,6 +81,11 @@ private struct CommanderChatWindow: View {
       inspector = Inspector(missionId: missionId)
     }, avatarBook: avatarBook, inspecting: inspector != nil)
     .onAppear {
+      guard store.chatSession(for: objective.targetKey) === session else { return }
+      if !appliedEntry, let entry {
+        appliedEntry = true
+        model.selectScope(entry)
+      }
       model.activate()
       watchParticipants()
     }

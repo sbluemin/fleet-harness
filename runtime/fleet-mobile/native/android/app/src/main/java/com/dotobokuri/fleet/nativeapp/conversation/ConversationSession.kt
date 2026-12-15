@@ -56,6 +56,9 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
             if (!id.isNullOrBlank()) emit(ConversationEvent.AgentChanged(id))
           }
           "objectives:objective" -> objectiveChange(envelope.getJSONObject("data"))?.let { emit(it) }
+          "approval:state" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ApprovalState(it.toString())) }
+          "objective-use:state" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ObjectiveUseState(it.toString())) }
+          "approval:notice" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ApprovalNotice(it.toString())) }
         }
       }
     }

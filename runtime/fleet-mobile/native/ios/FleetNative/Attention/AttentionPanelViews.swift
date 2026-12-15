@@ -1,0 +1,1054 @@
+import SwiftUI
+
+// MARK: - Approval Panel Overlay (Preserves Underlying Screen)
+
+/// Displays pending computer-use and commodore description approvals over the underlying screen.
+/// Completed items drop out while remaining items or the empty state stay visible until closed.
+/// Every action submits the exact rendered `AttentionSelection` without re-binding by ID.
+struct AttentionApprovalPanelView: View {
+  let selections: [AttentionSelection]
+  var stateForSelection: (AttentionSelection) -> AttentionCardState = { _ in AttentionCardState() }
+  var isReadOnly: Bool = false
+  var toasts: [AttentionToastMessage] = []
+  var strings: AttentionStrings = .current
+  var nowMs: Int64? = nil
+  let onDecision: (AttentionSelection, AttentionDecision) -> Void
+  let onClose: () -> Void
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  private var computerSelections: [AttentionSelection] {
+    selections.filter { $0.request.kind == .computer }
+  }
+
+  private var descriptionSelections: [AttentionSelection] {
+    selections.filter { $0.request.kind == .description }
+  }
+
+  private var totalApprovalCount: Int {
+    computerSelections.count + descriptionSelections.count
+  }
+
+  private var hasTimedItems: Bool {
+    !computerSelections.isEmpty
+  }
+
+  var body: some View {
+    ZStack {
+      AttentionPalette.scrim
+        .ignoresSafeArea()
+        .onTapGesture(perform: onClose)
+        .accessibilityHidden(true)
+
+      VStack(spacing: 0) {
+        panelHeader
+
+        if isReadOnly {
+          readOnlyBanner
+        }
+
+        if !toasts.isEmpty {
+          toastStrip
+        }
+
+        AttentionClockScope(active: hasTimedItems && nowMs == nil, overrideNowMs: nowMs) { currentNowMs in
+          ScrollView {
+            if totalApprovalCount == 0 {
+              emptyState
+            } else {
+              VStack(alignment: .leading, spacing: 18) {
+                if !computerSelections.isEmpty {
+                  sectionHeader(
+                    title: strings.approvalNowSection,
+                    note: strings.approvalNowNote
+                  )
+
+                  ForEach(computerSelections, id: \.self) { selection in
+                    AttentionComputerCardView(
+                      selection: selection,
+                      cardState: effectiveState(for: selection),
+                      nowMs: currentNowMs,
+                      strings: strings,
+                      onDecision: onDecision
+                    )
+                  }
+                }
+
+                if !descriptionSelections.isEmpty {
+                  sectionHeader(
+                    title: strings.approvalWaitingSection,
+                    note: strings.approvalWaitingNote
+                  )
+
+                  ForEach(descriptionSelections, id: \.self) { selection in
+                    AttentionDescriptionCardView(
+                      selection: selection,
+                      cardState: effectiveState(for: selection),
+                      nowMs: currentNowMs,
+                      strings: strings,
+                      onDecision: onDecision
+                    )
+                  }
+                }
+              }
+              .padding(.horizontal, 16)
+              .padding(.top, 12)
+              .padding(.bottom, 24)
+            }
+          }
+        }
+      }
+      .frame(maxWidth: 560, maxHeight: 680)
+      .background(
+        AttentionPalette.canvas,
+        in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 24, style: .continuous)
+          .strokeBorder(AttentionPalette.strongHairline, lineWidth: 1)
+      )
+      .shadow(color: AttentionPalette.floatingShadow, radius: 22, x: 0, y: 10)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 24)
+      .transition(
+        reduceMotion
+          ? .opacity
+          : .scale(scale: 0.96).combined(with: .opacity)
+      )
+    }
+    .accessibilityAction(.escape, onClose)
+    .accessibilityIdentifier("attentionApprovalPanel")
+  }
+
+  private func effectiveState(for selection: AttentionSelection) -> AttentionCardState {
+    var state = stateForSelection(selection)
+    if isReadOnly {
+      state.isReadOnly = true
+    }
+    return state
+  }
+
+  private var panelHeader: some View {
+    HStack(spacing: 10) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(strings.approvalTitle)
+          .font(.headline)
+          .foregroundStyle(.primary)
+          .accessibilityAddTraits(.isHeader)
+
+        Text(totalApprovalCount > 0 ? strings.approvalHeadCount(totalApprovalCount) : strings.approvalEmpty)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+
+      Spacer(minLength: 8)
+
+      Button(action: onClose) {
+        Image(systemName: "xmark")
+          .font(.system(size: 13, weight: .bold))
+          .foregroundStyle(.primary)
+          .frame(width: 36, height: 36)
+          .background(AttentionPalette.subtleFill, in: Circle())
+      }
+      .buttonStyle(AttentionPressScaleStyle())
+      .accessibilityLabel(strings.approvalClose)
+      .accessibilityIdentifier("attentionApprovalPanelCloseButton")
+    }
+    .padding(.horizontal, 18)
+    .padding(.vertical, 14)
+    .overlay(alignment: .bottom) {
+      Divider().overlay(AttentionPalette.hairline)
+    }
+  }
+
+  private var readOnlyBanner: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "eye")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(AttentionPalette.awaitingForeground)
+        .accessibilityHidden(true)
+
+      Text(strings.readOnlyNotice)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
+    .background(AttentionPalette.awaitingBackground.opacity(0.6))
+    .accessibilityIdentifier("attentionApprovalReadOnlyNotice")
+  }
+
+  private var toastStrip: some View {
+    VStack(spacing: 6) {
+      ForEach(toasts) { toast in
+        Text(toast.text)
+          .font(.caption.weight(.medium))
+          .foregroundStyle(toast.isWarning ? AttentionPalette.urgentForeground : .primary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
+          .background(
+            toast.isWarning ? AttentionPalette.urgentBackground : AttentionPalette.subtleFill,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+          )
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.top, 10)
+  }
+
+  private var emptyState: some View {
+    VStack(spacing: 10) {
+      Image(systemName: "checkmark.shield")
+        .font(.system(size: 32, weight: .light))
+        .foregroundStyle(.secondary)
+        .accessibilityHidden(true)
+
+      Text(strings.approvalEmpty)
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.primary)
+        .multilineTextAlignment(.center)
+
+      Text(strings.approvalEmptyMore)
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 300)
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.horizontal, 24)
+    .padding(.vertical, 52)
+    .accessibilityIdentifier("attentionApprovalPanelEmpty")
+  }
+
+  private func sectionHeader(title: String, note: String) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(title)
+        .font(.footnote.weight(.bold))
+        .foregroundStyle(.primary)
+        .accessibilityAddTraits(.isHeader)
+
+      Text(note)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+    .padding(.horizontal, 2)
+  }
+}
+
+// MARK: - Computer Use Approval Card
+
+struct AttentionComputerCardView: View {
+  let selection: AttentionSelection
+  let cardState: AttentionCardState
+  let nowMs: Int64
+  var strings: AttentionStrings = .current
+  let onDecision: (AttentionSelection, AttentionDecision) -> Void
+
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  private static let holdSeconds = 120.0
+  private static let lowThresholdSeconds = 30
+
+  var body: some View {
+    if case let .computer(_, tools, requestedBy, expiresAt) = selection.request.payload {
+      let secondsLeft = AttentionStrings.secondsLeft(expiresAt: expiresAt, nowMs: nowMs)
+      let isExpired = expiresAt <= nowMs
+      let isLow = !isExpired && secondsLeft <= Self.lowThresholdSeconds
+      let verifiedObjective = trimmedNonEmpty(cardState.objectiveTitle)
+      let verifiedRequesters = resolveVerifiedNames(for: requestedBy, map: cardState.requesterNames)
+      let isTargetVerified = verifiedObjective != nil && verifiedRequesters != nil
+      let canAlways = isTargetVerified && !cardState.isSubmitting && !cardState.isReadOnly
+        && selection.request.accepts(.always, now: nowMs)
+      let canDecline = isTargetVerified && !cardState.isSubmitting && !cardState.isReadOnly
+        && selection.request.accepts(.declined, now: nowMs)
+
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(alignment: .top, spacing: 10) {
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(isExpired || isLow ? AttentionPalette.urgentBackground : AttentionPalette.awaitingBackground)
+            .frame(width: 34, height: 34)
+            .overlay {
+              Image(systemName: "desktopcomputer")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(
+                  isExpired || isLow ? AttentionPalette.urgentForeground : AttentionPalette.awaitingForeground
+                )
+            }
+            .accessibilityHidden(true)
+
+          VStack(alignment: .leading, spacing: 2) {
+            Text(strings.computerTitle)
+              .font(.subheadline.weight(.bold))
+              .foregroundStyle(.primary)
+              .fixedSize(horizontal: false, vertical: true)
+
+            Text(
+              verifiedObjective.map { strings.computerFrom($0) }
+                ?? (cardState.isLoadingDisplay ? strings.targetLoadingLabel : strings.targetUnverifiedLabel)
+            )
+            .font(.caption)
+            .foregroundStyle(verifiedObjective != nil ? .secondary : AttentionPalette.awaitingForeground)
+            .fixedSize(horizontal: false, vertical: true)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+
+          countdownBadge(secondsLeft: secondsLeft, isExpired: isExpired, isLow: isLow)
+        }
+
+        Text(strings.computerLead)
+          .font(.footnote)
+          .foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
+
+        metadataRow(label: strings.toolsLabel, values: tools)
+
+        if let verifiedRequesters {
+          metadataRow(label: strings.requestedByLabel, values: verifiedRequesters)
+        } else {
+          unverifiedTargetBanner(
+            isLoading: cardState.isLoadingDisplay,
+            strings: strings,
+            identifier: "attentionComputerUnverified_\(selection.request.id)"
+          )
+        }
+
+        if verifiedRequesters != nil && verifiedObjective == nil {
+          unverifiedTargetBanner(
+            isLoading: cardState.isLoadingDisplay,
+            strings: strings,
+            identifier: "attentionComputerUnverified_\(selection.request.id)"
+          )
+        }
+
+        if let status = cardState.statusMessage, !status.isEmpty {
+          Text(status)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+
+        if let error = cardState.errorMessage, !error.isEmpty {
+          Text(error)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(AttentionPalette.urgentForeground)
+        }
+
+        Text(strings.computerEffect)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+
+        actionButtons(
+          secondaryTitle: strings.deny,
+          primaryTitle: cardState.isSubmitting ? strings.submittingLabel : strings.alwaysAllow,
+          secondaryEnabled: canDecline,
+          primaryEnabled: canAlways,
+          onSecondary: { onDecision(selection, .declined) },
+          onPrimary: { onDecision(selection, .always) },
+          secondaryId: "attentionComputerDecline_\(selection.request.id)",
+          primaryId: "attentionComputerAlways_\(selection.request.id)"
+        )
+      }
+      .padding(14)
+      .background(
+        AttentionPalette.elevatedSurface,
+        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+          .strokeBorder(
+            isExpired || isLow ? AttentionPalette.urgentForeground.opacity(0.45) : AttentionPalette.hairline,
+            lineWidth: 1
+          )
+      )
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("attentionComputerCard_\(selection.request.id)")
+      .id(selection)
+    }
+  }
+
+  private func countdownBadge(secondsLeft: Int, isExpired: Bool, isLow: Bool) -> some View {
+    let progress = isExpired ? 0.0 : min(1.0, max(0.0, Double(secondsLeft) / Self.holdSeconds))
+
+    return HStack(spacing: 5) {
+      ZStack {
+        Circle()
+          .stroke(AttentionPalette.hairline, lineWidth: 2)
+        Circle()
+          .trim(from: 0, to: progress)
+          .stroke(
+            isExpired || isLow ? AttentionPalette.urgentForeground : AttentionPalette.awaitingForeground,
+            style: StrokeStyle(lineWidth: 2, lineCap: .round)
+          )
+          .rotationEffect(.degrees(-90))
+      }
+      .frame(width: 14, height: 14)
+      .accessibilityHidden(true)
+
+      Text(isExpired ? strings.expiredLabel : strings.remainingCompact(secondsLeft))
+        .font(.caption.monospacedDigit().weight(.semibold))
+        .foregroundStyle(
+          isExpired || isLow ? AttentionPalette.urgentForeground : AttentionPalette.awaitingForeground
+        )
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 5)
+    .background(
+      isExpired || isLow ? AttentionPalette.urgentBackground : AttentionPalette.awaitingBackground,
+      in: Capsule()
+    )
+  }
+
+  private func metadataRow(label: String, values: [String]) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(label)
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(.secondary)
+
+      Text(values.joined(separator: ", "))
+        .font(.caption)
+        .foregroundStyle(.primary)
+        .lineLimit(nil)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 8)
+    .background(AttentionPalette.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+}
+
+// MARK: - Description Proposal Approval Card
+
+struct AttentionDescriptionCardView: View {
+  let selection: AttentionSelection
+  let cardState: AttentionCardState
+  let nowMs: Int64
+  var strings: AttentionStrings = .current
+  let onDecision: (AttentionSelection, AttentionDecision) -> Void
+
+  var body: some View {
+    if case let .description(_, before, after, replaced) = selection.request.payload {
+      let isLoadingBefore = before == nil
+      let verifiedProposer = trimmedNonEmpty(cardState.proposerName)
+      let verifiedTarget = trimmedNonEmpty(cardState.targetName)
+      let isTargetVerified = verifiedProposer != nil && verifiedTarget != nil
+      let canApprove = isTargetVerified && !cardState.isSubmitting && !cardState.isReadOnly
+        && selection.request.accepts(.approve, now: nowMs)
+      let canReject = isTargetVerified && !cardState.isSubmitting && !cardState.isReadOnly
+        && selection.request.accepts(.reject, now: nowMs)
+
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(alignment: .top, spacing: 10) {
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(AttentionPalette.subtleFill)
+            .frame(width: 34, height: 34)
+            .overlay {
+              Image(systemName: "doc.text.magnifyingglass")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+            }
+            .accessibilityHidden(true)
+
+          VStack(alignment: .leading, spacing: 2) {
+            Text(strings.descriptionTitle)
+              .font(.subheadline.weight(.bold))
+              .foregroundStyle(.primary)
+              .fixedSize(horizontal: false, vertical: true)
+
+            if let verifiedProposer, let verifiedTarget {
+              Text(strings.proposerTo(from: verifiedProposer, to: verifiedTarget))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+              Text(cardState.isLoadingDisplay ? strings.targetLoadingLabel : strings.targetUnverifiedLabel)
+                .font(.caption)
+                .foregroundStyle(AttentionPalette.awaitingForeground)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        if !isTargetVerified {
+          unverifiedTargetBanner(
+            isLoading: cardState.isLoadingDisplay,
+            strings: strings,
+            identifier: "attentionDescriptionUnverified_\(selection.request.id)"
+          )
+        }
+
+        if replaced {
+          Text(strings.descriptionReplaced)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(AttentionPalette.awaitingForeground)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(AttentionPalette.awaitingBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+
+        if isLoadingBefore {
+          HStack(spacing: 8) {
+            ProgressView()
+              .controlSize(.small)
+            Text(strings.descriptionLoading)
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(12)
+          .background(AttentionPalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .accessibilityIdentifier("attentionDescriptionLoading_\(selection.request.id)")
+        } else if let before {
+          VStack(alignment: .leading, spacing: 8) {
+            descriptionBlock(
+              label: strings.descriptionNowLabel,
+              text: before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? strings.descriptionNone : before,
+              isAfter: false
+            )
+            descriptionBlock(
+              label: strings.descriptionAfterLabel,
+              text: after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? strings.descriptionNone : after,
+              isAfter: true
+            )
+          }
+        }
+
+        if let status = cardState.statusMessage, !status.isEmpty {
+          Text(status)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+
+        if let error = cardState.errorMessage, !error.isEmpty {
+          Text(error)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(AttentionPalette.urgentForeground)
+        }
+
+        actionButtons(
+          secondaryTitle: strings.reject,
+          primaryTitle: cardState.isSubmitting ? strings.submittingLabel : strings.approve,
+          secondaryEnabled: canReject,
+          primaryEnabled: canApprove,
+          onSecondary: { onDecision(selection, .reject) },
+          onPrimary: { onDecision(selection, .approve) },
+          secondaryId: "attentionDescriptionReject_\(selection.request.id)",
+          primaryId: "attentionDescriptionApprove_\(selection.request.id)"
+        )
+      }
+      .padding(14)
+      .background(
+        AttentionPalette.elevatedSurface,
+        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+          .strokeBorder(AttentionPalette.hairline, lineWidth: 1)
+      )
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("attentionDescriptionCard_\(selection.request.id)")
+      .id(selection)
+    }
+  }
+
+  private func descriptionBlock(label: String, text: String, isAfter: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(label)
+        .font(.caption2.weight(.bold))
+        .foregroundStyle(isAfter ? AttentionPalette.positiveForeground : .secondary)
+
+      Text(text)
+        .font(.footnote)
+        .foregroundStyle(.primary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(10)
+    .background(
+      isAfter ? AttentionPalette.positiveBackground.opacity(0.55) : AttentionPalette.subtleFill,
+      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+    )
+  }
+}
+
+// MARK: - Commodore Question Card
+
+/// Owner-scoped question card that collects answers for all questions (1...4) and submits them once
+/// with the exact rendered `AttentionSelection`. Drafts stay strictly in-memory and reset synchronously
+/// on any selection or revision change via `.id(selection)` plus a synchronous selection guard.
+struct AttentionQuestionCardView: View {
+  let selection: AttentionSelection
+  var cardState: AttentionCardState = AttentionCardState()
+  var strings: AttentionStrings = .current
+  var nowMs: Int64? = nil
+  let onDecision: (AttentionSelection, AttentionDecision) -> Void
+  var onOpenObjective: (() -> Void)? = nil
+
+  var body: some View {
+    AttentionQuestionCardBody(
+      selection: selection,
+      cardState: cardState,
+      strings: strings,
+      nowMs: nowMs,
+      onDecision: onDecision,
+      onOpenObjective: onOpenObjective
+    )
+    .id(selection)
+  }
+
+  static func clampUTF16(_ value: String, limit: Int) -> String {
+    guard value.utf16.count > limit else { return value }
+    var result = ""
+    var count = 0
+    for character in value {
+      let units = character.utf16.count
+      if count + units > limit { break }
+      result.append(character)
+      count += units
+    }
+    return result
+  }
+}
+
+private struct AttentionQuestionCardBody: View {
+  let selection: AttentionSelection
+  let cardState: AttentionCardState
+  let strings: AttentionStrings
+  let nowMs: Int64?
+  let onDecision: (AttentionSelection, AttentionDecision) -> Void
+  let onOpenObjective: (() -> Void)?
+
+  @State private var draftSelection: AttentionSelection
+  @State private var selectedOptionIds: [String: [String]] = [:]
+  @State private var customTexts: [String: String] = [:]
+
+  private static let maxOptionsPerQuestion = 4
+  private static let maxAnswerUTF16Length = 150
+
+  init(
+    selection: AttentionSelection,
+    cardState: AttentionCardState,
+    strings: AttentionStrings,
+    nowMs: Int64?,
+    onDecision: @escaping (AttentionSelection, AttentionDecision) -> Void,
+    onOpenObjective: (() -> Void)?
+  ) {
+    self.selection = selection
+    self.cardState = cardState
+    self.strings = strings
+    self.nowMs = nowMs
+    self.onDecision = onDecision
+    self.onOpenObjective = onOpenObjective
+    _draftSelection = State(initialValue: selection)
+  }
+
+  private var activeSelectedOptionIds: [String: [String]] {
+    draftSelection == selection ? selectedOptionIds : [:]
+  }
+
+  private var activeCustomTexts: [String: String] {
+    draftSelection == selection ? customTexts : [:]
+  }
+
+  var body: some View {
+    if case let .ask(reason, questions) = selection.request.payload {
+      let currentNowMs = nowMs ?? Int64(Date().timeIntervalSince1970 * 1000)
+      let answers = buildAnswers(for: questions)
+      let answeredCount = questions.indices.filter { index in
+        let answer = answers[index]
+        return !answer.selectedOptionIds.isEmpty
+          || !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      }.count
+      let canSubmit = !cardState.isSubmitting
+        && !cardState.isReadOnly
+        && selection.request.accepts(.answers(answers), now: currentNowMs)
+
+      VStack(alignment: .leading, spacing: 14) {
+        HStack(alignment: .top, spacing: 10) {
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(AttentionPalette.awaitingBackground)
+            .frame(width: 34, height: 34)
+            .overlay {
+              Image(systemName: "questionmark.bubble")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(AttentionPalette.awaitingForeground)
+            }
+            .accessibilityHidden(true)
+
+          VStack(alignment: .leading, spacing: 2) {
+            Text(strings.questionCardTitle)
+              .font(.subheadline.weight(.bold))
+              .foregroundStyle(.primary)
+              .accessibilityAddTraits(.isHeader)
+
+            if !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              Text("\(strings.questionReasonLabel): \(reason)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+
+          if let onOpenObjective {
+            Button(action: onOpenObjective) {
+              Text(strings.questionOpenObjective)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(AttentionPalette.subtleFill, in: Capsule())
+            }
+            .buttonStyle(AttentionPressScaleStyle())
+            .accessibilityIdentifier("attentionQuestionOpenObjectiveButton")
+          }
+        }
+
+        if cardState.isReadOnly {
+          Text(strings.readOnlyNotice)
+            .font(.caption)
+            .foregroundStyle(AttentionPalette.awaitingForeground)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AttentionPalette.awaitingBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+
+        ForEach(Array(questions.enumerated()), id: \.element.id) { index, question in
+          questionBlock(question: question, index: index, total: questions.count)
+        }
+
+        if let status = cardState.statusMessage, !status.isEmpty {
+          Text(status)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+
+        if let error = cardState.errorMessage, !error.isEmpty {
+          Text(error)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(AttentionPalette.urgentForeground)
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
+          HStack {
+            Text(strings.questionProgress(answered: answeredCount, total: questions.count))
+              .font(.caption.monospacedDigit())
+              .foregroundStyle(.secondary)
+
+            Spacer()
+          }
+
+          if !canSubmit && !cardState.isSubmitting && !cardState.isReadOnly {
+            Text(strings.questionIncompleteHint)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+
+          Button {
+            onDecision(selection, .answers(answers))
+          } label: {
+            Text(cardState.isSubmitting ? strings.submittingLabel : strings.questionSubmitAll)
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(canSubmit ? AttentionPalette.primaryActionText : .secondary)
+              .frame(maxWidth: .infinity)
+              .frame(minHeight: 44)
+              .background(
+                canSubmit ? AttentionPalette.primaryActionFill : AttentionPalette.subtleFill,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+              )
+          }
+          .buttonStyle(AttentionPressScaleStyle())
+          .disabled(!canSubmit)
+          .accessibilityIdentifier("attentionQuestionSubmitButton_\(selection.request.id)")
+        }
+      }
+      .padding(16)
+      .background(
+        AttentionPalette.elevatedSurface,
+        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+          .strokeBorder(AttentionPalette.strongHairline, lineWidth: 1)
+      )
+      .onChange(of: selection) { _, newSelection in
+        draftSelection = newSelection
+        selectedOptionIds = [:]
+        customTexts = [:]
+      }
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("attentionQuestionCard_\(selection.request.id)")
+    }
+  }
+
+  private func questionBlock(question: AttentionQuestion, index: Int, total: Int) -> some View {
+    let picked = activeSelectedOptionIds[question.id] ?? []
+    let textBinding = Binding<String>(
+      get: { activeCustomTexts[question.id] ?? "" },
+      set: { newValue in
+        if draftSelection != selection {
+          draftSelection = selection
+          selectedOptionIds = [:]
+          customTexts = [:]
+        }
+        customTexts[question.id] = AttentionQuestionCardView.clampUTF16(
+          newValue,
+          limit: Self.maxAnswerUTF16Length
+        )
+      }
+    )
+    let utf16Count = (activeCustomTexts[question.id] ?? "").utf16.count
+    let isDisabled = cardState.isSubmitting || cardState.isReadOnly
+
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 6) {
+        if let header = question.header, !header.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          Text(header)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(AttentionPalette.awaitingForeground)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(AttentionPalette.awaitingBackground, in: Capsule())
+        }
+
+        if total > 1 {
+          Text("\(index + 1)/\(total)")
+            .font(.caption2.monospacedDigit().weight(.semibold))
+            .foregroundStyle(.secondary)
+        }
+
+        Spacer()
+
+        if !question.options.isEmpty {
+          Text(question.multiSelect ? strings.questionMultiHint : strings.questionSingleHint)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+      }
+
+      Text(question.text)
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.primary)
+        .fixedSize(horizontal: false, vertical: true)
+
+      if !question.options.isEmpty {
+        VStack(spacing: 6) {
+          ForEach(question.options, id: \.id) { option in
+            let isSelected = picked.contains(option.id)
+            Button {
+              toggleOption(optionId: option.id, for: question)
+            } label: {
+              HStack(alignment: .top, spacing: 10) {
+                Image(
+                  systemName: question.multiSelect
+                    ? (isSelected ? "checkmark.square.fill" : "square")
+                    : (isSelected ? "largecircle.fill.circle" : "circle")
+                )
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(isSelected ? AttentionPalette.primaryActionFill : .secondary)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(option.label)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                  if let desc = option.description, !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(desc)
+                      .font(.caption)
+                      .foregroundStyle(.secondary)
+                      .fixedSize(horizontal: false, vertical: true)
+                  }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .padding(.horizontal, 12)
+              .padding(.vertical, 10)
+              .frame(minHeight: 44)
+              .background(
+                isSelected ? AttentionPalette.awaitingBackground.opacity(0.65) : AttentionPalette.subtleFill,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                  .strokeBorder(
+                    isSelected ? AttentionPalette.awaitingForeground.opacity(0.55) : Color.clear,
+                    lineWidth: 1
+                  )
+              )
+            }
+            .buttonStyle(AttentionPressScaleStyle())
+            .disabled(isDisabled)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier("attentionQuestionOption_\(question.id)_\(option.id)")
+          }
+        }
+      }
+
+      VStack(alignment: .trailing, spacing: 4) {
+        TextField(strings.questionCustomPlaceholder, text: textBinding, axis: .vertical)
+          .font(.footnote)
+          .lineLimit(1...3)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 10)
+          .background(AttentionPalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+              .strokeBorder(AttentionPalette.hairline, lineWidth: 1)
+          )
+          .disabled(isDisabled)
+          .accessibilityIdentifier("attentionQuestionInput_\(question.id)")
+
+        if utf16Count >= Self.maxAnswerUTF16Length - 30 {
+          Text(strings.characterCount(utf16Count, limit: Self.maxAnswerUTF16Length))
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(utf16Count >= Self.maxAnswerUTF16Length ? AttentionPalette.urgentForeground : .secondary)
+        }
+      }
+    }
+    .padding(12)
+    .background(AttentionPalette.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(AttentionPalette.hairline, lineWidth: 1)
+    )
+  }
+
+  private func toggleOption(optionId: String, for question: AttentionQuestion) {
+    if draftSelection != selection {
+      draftSelection = selection
+      selectedOptionIds = [:]
+      customTexts = [:]
+    }
+    var current = selectedOptionIds[question.id] ?? []
+    if question.multiSelect {
+      if let existingIndex = current.firstIndex(of: optionId) {
+        current.remove(at: existingIndex)
+      } else if current.count < Self.maxOptionsPerQuestion {
+        current.append(optionId)
+      }
+    } else {
+      current = current == [optionId] ? [] : [optionId]
+    }
+    selectedOptionIds[question.id] = current
+  }
+
+  private func buildAnswers(for questions: [AttentionQuestion]) -> [AttentionAnswer] {
+    let optionsByQuestion = activeSelectedOptionIds
+    let textsByQuestion = activeCustomTexts
+    return questions.map { question in
+      AttentionAnswer(
+        questionId: question.id,
+        selectedOptionIds: optionsByQuestion[question.id] ?? [],
+        text: AttentionQuestionCardView.clampUTF16(
+          textsByQuestion[question.id] ?? "",
+          limit: Self.maxAnswerUTF16Length
+        )
+      )
+    }
+  }
+}
+
+// MARK: - Verified Display Helpers & Shared Action Bar
+
+private func trimmedNonEmpty(_ value: String?) -> String? {
+  guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+    return nil
+  }
+  return trimmed
+}
+
+private func resolveVerifiedNames(for ids: [String], map: [String: String]) -> [String]? {
+  guard !ids.isEmpty else { return nil }
+  var resolved: [String] = []
+  resolved.reserveCapacity(ids.count)
+  for id in ids {
+    guard let name = trimmedNonEmpty(map[id]) else { return nil }
+    resolved.append(name)
+  }
+  return resolved
+}
+
+@ViewBuilder
+private func unverifiedTargetBanner(
+  isLoading: Bool,
+  strings: AttentionStrings,
+  identifier: String
+) -> some View {
+  HStack(alignment: .top, spacing: 8) {
+    if isLoading {
+      ProgressView()
+        .controlSize(.small)
+    } else {
+      Image(systemName: "exclamationmark.triangle")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(AttentionPalette.awaitingForeground)
+        .accessibilityHidden(true)
+    }
+
+    Text(isLoading ? strings.targetLoadingNotice : strings.targetUnverifiedNotice)
+      .font(.caption)
+      .foregroundStyle(isLoading ? .secondary : AttentionPalette.awaitingForeground)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+  .padding(.horizontal, 10)
+  .padding(.vertical, 8)
+  .background(
+    isLoading ? AttentionPalette.subtleFill : AttentionPalette.awaitingBackground,
+    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+  )
+  .accessibilityIdentifier(identifier)
+}
+
+@ViewBuilder
+private func actionButtons(
+  secondaryTitle: String,
+  primaryTitle: String,
+  secondaryEnabled: Bool,
+  primaryEnabled: Bool,
+  onSecondary: @escaping () -> Void,
+  onPrimary: @escaping () -> Void,
+  secondaryId: String,
+  primaryId: String
+) -> some View {
+  HStack(spacing: 10) {
+    Button(action: onSecondary) {
+      Text(secondaryTitle)
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(secondaryEnabled ? .primary : .secondary)
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 44)
+        .background(AttentionPalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(AttentionPalette.hairline, lineWidth: 1)
+        )
+    }
+    .buttonStyle(AttentionPressScaleStyle())
+    .disabled(!secondaryEnabled)
+    .accessibilityIdentifier(secondaryId)
+
+    Button(action: onPrimary) {
+      Text(primaryTitle)
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(primaryEnabled ? AttentionPalette.primaryActionText : .secondary)
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 44)
+        .background(
+          primaryEnabled ? AttentionPalette.primaryActionFill : AttentionPalette.subtleFill,
+          in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+    }
+    .buttonStyle(AttentionPressScaleStyle())
+    .disabled(!primaryEnabled)
+    .accessibilityIdentifier(primaryId)
+  }
+}

@@ -99,6 +99,7 @@ final class ObjectiveOverlayRouter: ObservableObject {
 /// - `initialTarget != nil` (`onOpenObjective(commodoreId, objectiveId)`): opens that detail directly
 ///   and returns straight to the departure screen via `onReturnToOrigin`.
 struct ObjectiveBrowserView: View {
+  let attentionDestination: AttentionDestination?
   let session: ConsoleSessionHandle?
   let commodores: [CommodoreSummary]
   let avatarBook: [String: MongleLook]
@@ -112,6 +113,7 @@ struct ObjectiveBrowserView: View {
   @State private var wasPrivacyCovered = false
 
   init(
+    attentionDestination: AttentionDestination? = nil,
     session: ConsoleSessionHandle?,
     commodores: [CommodoreSummary],
     avatarBook: [String: MongleLook] = [:],
@@ -120,6 +122,7 @@ struct ObjectiveBrowserView: View {
     strings: ObjectiveStrings = .current,
     onReturnToOrigin: (() -> Void)? = nil
   ) {
+    self.attentionDestination = attentionDestination
     self.session = session
     self.commodores = commodores
     self.avatarBook = avatarBook
@@ -149,16 +152,21 @@ struct ObjectiveBrowserView: View {
   var body: some View {
     Group {
       if let directTarget = initialTarget {
-        NavigationStack {
-          ObjectiveDetailView(
-            store: store,
-            target: directTarget,
-            avatarBook: avatarBook,
-            strings: strings,
-            showBackButton: true,
-            onBack: { onReturnToOrigin?() },
-            allowChat: true
-          )
+        if let attentionDestination {
+          CommanderChatDestination(store: store, target: directTarget, avatarBook: avatarBook,
+            strings: strings, attentionDestination: attentionDestination) { onReturnToOrigin?() }
+        } else {
+          NavigationStack {
+            ObjectiveDetailView(
+              store: store,
+              target: directTarget,
+              avatarBook: avatarBook,
+              strings: strings,
+              showBackButton: true,
+              onBack: { onReturnToOrigin?() },
+              allowChat: true
+            )
+          }
         }
       } else {
         ObjectiveListDetailStack(

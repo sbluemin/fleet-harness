@@ -27,6 +27,10 @@ enum class ConsoleRoute(internal val path: String) {
   COMMANDER_MESSAGE("/api/v1/objectives/commander/message"),
   CONVERSATION_BROADCAST("/api/v1/objectives/conversation/broadcast"),
   COMMANDER_STOP("/api/v1/objectives/commander/stop"),
+  APPROVALS_LIST("/api/v1/approvals/list"),
+  APPROVALS_ANSWER("/api/v1/approvals/answer"),
+  COMMODORE_STATE("/api/v1/commodore/state"),
+  COMMODORE_ASK_ANSWER("/api/v1/commodore/ask/answer"),
 }
 
 class ConsoleJSONResponse(val status: Int, val body: ByteArray)

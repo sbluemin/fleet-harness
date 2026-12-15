@@ -20,6 +20,10 @@ final class MobileHomeStateStore {
   private(set) var isSearchPresented = false
   var searchQuery = ""
   var homeScrollAnchorId: String?
+  private(set) var isAttentionListOpen = false
+  private(set) var attentionReturnOrigin: MobileHomeTab? = nil
+  private(set) var isApprovalPanelOpen = false
+  private(set) var focusedQuestionAskId: String? = nil
 
   // One source of truth on both phone and split. Changing tabs must not also
   // publish a second, temporarily inconsistent conversation flag.
@@ -61,6 +65,10 @@ final class MobileHomeStateStore {
     drawerGuidesToConversationSelection = false
     isSearchPresented = false
     searchQuery = ""
+    isAttentionListOpen = false
+    attentionReturnOrigin = nil
+    isApprovalPanelOpen = false
+    focusedQuestionAskId = nil
   }
 
   /// Keeps selection consistent with the live roster.
@@ -97,18 +105,76 @@ final class MobileHomeStateStore {
 
   /// Tapping a commodore goes directly into conversation without an intermediate detail step.
   func openCommodore(_ commodoreId: String, isSplit: Bool) {
-    if selectedCommodoreId != commodoreId { selectedCommodoreId = commodoreId }
+    if selectedCommodoreId != commodoreId {
+      selectedCommodoreId = commodoreId
+      focusedQuestionAskId = nil
+    }
     if isDrawerOpen { closeDrawer() }
     if isSearchPresented { closeSearch() }
+    clearAttentionReturnOrigin()
     if activeTab != .conversation { activeTab = .conversation }
     _ = isSplit
     MobileHomeHaptics.selection()
+  }
+
+  /// Opens an owner's conversation targeted at a specific ask ID, preserving drafts and clearing
+  /// temporary attention-list return state so Back returns normally instead of forcing the list.
+  func openQuestion(commodoreId: String, askId: String, isSplit: Bool) {
+    selectedCommodoreId = commodoreId
+    focusedQuestionAskId = askId
+    if isDrawerOpen { closeDrawer() }
+    if isSearchPresented { closeSearch() }
+    clearAttentionReturnOrigin()
+    if activeTab != .conversation { activeTab = .conversation }
+    _ = isSplit
+    MobileHomeHaptics.selection()
+  }
+
+  func clearFocusedQuestionAskId() {
+    focusedQuestionAskId = nil
+  }
+
+  /// Shared entry API for Home "See all" and More's attention adapter.
+  func openAttentionList(from origin: MobileHomeTab?) {
+    if isDrawerOpen { closeDrawer() }
+    if isSearchPresented { closeSearch() }
+    attentionReturnOrigin = origin
+    isAttentionListOpen = true
+    MobileHomeHaptics.selection()
+  }
+
+  func closeAttentionList(returnToOrigin: Bool) {
+    let origin = attentionReturnOrigin
+    attentionReturnOrigin = nil
+    isAttentionListOpen = false
+    if returnToOrigin {
+      activeTab = origin ?? .home
+    }
+    MobileHomeHaptics.lightImpact()
+  }
+
+  func clearAttentionReturnOrigin() {
+    attentionReturnOrigin = nil
+    isAttentionListOpen = false
+  }
+
+  func openApprovalPanel() {
+    if isDrawerOpen { closeDrawer() }
+    if isSearchPresented { closeSearch() }
+    isApprovalPanelOpen = true
+    MobileHomeHaptics.lightImpact()
+  }
+
+  func closeApprovalPanel() {
+    guard isApprovalPanelOpen else { return }
+    isApprovalPanelOpen = false
   }
 
   /// Selects a bottom tab. In conversation tab with no selected commodore, opens the drawer
   /// and guides the user to select a commodore from the roster.
   func selectTab(_ tab: MobileHomeTab, isSplit: Bool) {
     if isSearchPresented { closeSearch() }
+    clearAttentionReturnOrigin()
     switch tab {
     case .home:
       if isDrawerOpen { closeDrawer() }
@@ -173,15 +239,23 @@ final class MobileHomeStateStore {
     searchQuery = ""
   }
 
-  /// Deterministic back/dismiss priority: Search -> Drawer -> Conversation -> More->Home.
+  /// Deterministic back/dismiss priority: ApprovalPanel -> Search -> Drawer -> AttentionList -> Conversation -> More->Home.
   @discardableResult
-  func handleBack(isSplit _: Bool) -> Bool {
+  func handleBack(isSplit: Bool) -> Bool {
+    if isApprovalPanelOpen {
+      closeApprovalPanel()
+      return true
+    }
     if isSearchPresented {
       closeSearch()
       return true
     }
     if isDrawerOpen {
       closeDrawer()
+      return true
+    }
+    if isAttentionListOpen {
+      closeAttentionList(returnToOrigin: !isSplit)
       return true
     }
     if isConversationPresented {

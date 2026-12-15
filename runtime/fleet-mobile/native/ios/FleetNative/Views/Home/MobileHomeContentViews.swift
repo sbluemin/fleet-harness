@@ -19,6 +19,9 @@ struct MobileHomeFeedView<Avatar: View>: View {
   var activeObjectives: [MobileHomeActiveObjective] = []
   var onOpenObjectives: (() -> Void)? = nil
   var onOpenObjective: ((MobileHomeActiveObjective) -> Void)? = nil
+  var attentionRows: [AttentionRow] = []
+  var onSelectAttentionRow: ((AttentionRow) -> Void)? = nil
+  var onOpenAllAttention: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -38,6 +41,18 @@ struct MobileHomeFeedView<Avatar: View>: View {
           heroSection
             .padding(.top, selectedCommodore == nil ? 28 : 16)
             .padding(.bottom, 22)
+
+          if !attentionRows.isEmpty,
+             let onSelectAttentionRow,
+             let onOpenAllAttention {
+            AttentionPhoneHomeSummaryView(
+              rows: attentionRows,
+              onSelectRow: onSelectAttentionRow,
+              onOpenAll: onOpenAllAttention
+            )
+            .padding(.horizontal, 16)
+            .padding(.bottom, 20)
+          }
 
           if let selectedCommodore {
             restoredSummaryCard(for: selectedCommodore)
@@ -618,6 +633,9 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
   let onRetryObjectives: () -> Void
   var onOpenObjectives: (() -> Void)? = nil
   var onOpenObjective: ((MobileHomeActiveObjective) -> Void)? = nil
+  var attentionRows: [AttentionRow] = []
+  var onSelectAttentionRow: ((AttentionRow) -> Void)? = nil
+  var onOpenAllAttention: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   private var attentionCommodores: [CommodoreSummary] {
@@ -662,6 +680,16 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: 28) {
+          if !attentionRows.isEmpty,
+             let onSelectAttentionRow,
+             let onOpenAllAttention {
+            AttentionSplitHomeSummaryView(
+              rows: attentionRows,
+              onSelectRow: onSelectAttentionRow,
+              onOpenAll: onOpenAllAttention
+            )
+          }
+
           overviewSection(
             title: "확인이 필요한 사령관",
             dotColor: attentionCommodores.isEmpty
