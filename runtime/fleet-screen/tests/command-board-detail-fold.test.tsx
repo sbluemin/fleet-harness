@@ -97,6 +97,7 @@ afterEach(() => {
   testStorage?.unbind();
   testStorage = null;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function render(objective: Objective, column: CommandBoardCardItem["column"], props: Record<string, unknown> = {}) {
@@ -157,6 +158,39 @@ describe("objective detail fold defaults", () => {
     }
     // 증거는 공유 폴더를 아직 읽는 중이면 "없음"이라 말하지 않는다.
     expect(section(node, "evidence").querySelector(".command-board-sheet-sec-none")).toBeNull();
+  });
+});
+
+describe("objective detail empty brief and criterion rows", () => {
+  it("shows 'None' beside an empty brief title instead of the empty-state sentence", () => {
+    const { node } = render(makeObjective("obj-nobrief", { note: "" }), "active");
+    const brief = section(node, "brief");
+    expect(brief.querySelector(".command-board-sheet-sec-none")?.textContent).toBe("None");
+    expect(brief.querySelector(".command-board-sheet-sec-toggle")).toBeNull();
+    expect(brief.querySelector(".command-board-sheet-fold-chev")).toBeNull();
+    expect(brief.textContent).not.toContain("No brief yet.");
+  });
+
+  it("lets only a cut-off criterion without secondary text expand to the full sentence", () => {
+    const criteria = [{ id: "c-long", text: "A very long criterion", by: "human" }];
+    // 잘리지 않으면 반응하지 않는다.
+    const plain = render(makeObjective("obj-crit-fit", { criteria }), "review");
+    const fit = section(plain.node, "criteria").querySelector(".command-board-sheet-criterion")!;
+    expect(fit.classList.contains("is-static")).toBe(true);
+    expect(fit.querySelector("button")).toBeNull();
+
+    // 문구가 실제로 잘리면 버튼이 되고, 누르면 펼쳐 저장한다.
+    const isText = (el: HTMLElement) => el.classList.contains("command-board-sheet-criterion-text");
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return isText(this) ? 300 : 0; });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return isText(this) ? 100 : 0; });
+    const objective = makeObjective("obj-crit-cut", { criteria });
+    const cut = render(objective, "review");
+    const row = section(cut.node, "criteria").querySelector<HTMLButtonElement>("button.command-board-sheet-criterion-row")!;
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    act(() => { row.click(); });
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(row.closest("li")!.classList.contains("is-open")).toBe(true);
+    expect(readFoldOverrides(foldEntryKey(COMMODORE, objective.id), server)).toEqual({ "c:c-long": true });
   });
 });
 

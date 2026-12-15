@@ -407,6 +407,58 @@ function ObjectiveFlowFooter({ timeline, commodoreId, objectiveId, language, onO
   </ConversationCommodoreContext.Provider>;
 }
 
+/**
+ * 달성 기준 한 줄 행. 보조 내용(근거·제안자)이 있거나 문구가 실제로 잘린 행만 눌러 펼친다.
+ * 잘리지 않고 보조 내용도 없는 행은 반응하지 않는다. 펼친 동안에는 잘림을 잴 수 없으므로 마지막 판정을 유지한다.
+ */
+function CriterionRow({ met, index, text, stateLabel, secondary, open, onToggle, detailId }: {
+  met: boolean; index: number; text: string; stateLabel: string; secondary: ReactNode;
+  open: boolean; onToggle: () => void; detailId: string;
+}) {
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  const [cut, setCut] = useState(false);
+  const expandable = Boolean(secondary) || cut;
+  const shownOpen = expandable && open;
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el || shownOpen) return;
+    const measure = () => setCut(el.scrollWidth > el.clientWidth + 0.5);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [shownOpen, text]);
+  const inner = (
+    <>
+      <span className="command-board-sheet-criterion-num" aria-hidden="true">
+        {met ? <CheckMarkGlyph /> : index + 1}
+      </span>
+      <span ref={textRef} className="command-board-sheet-criterion-text"><LinkText text={text} /></span>
+      <span className="command-board-sheet-criterion-state">{stateLabel}</span>
+    </>
+  );
+  const cls = `command-board-sheet-criterion${met ? " is-met" : ""}${shownOpen ? " is-open" : ""}${expandable ? "" : " is-static"}`;
+  if (!expandable) {
+    return <li className={cls}><div className="command-board-sheet-criterion-row">{inner}</div></li>;
+  }
+  return (
+    <li className={cls}>
+      <button type="button" className="command-board-sheet-criterion-row" aria-expanded={shownOpen}
+        aria-controls={secondary ? detailId : undefined} onClick={onToggle}>
+        {inner}
+      </button>
+      {secondary ? (
+        <div className="command-board-sheet-fold" id={detailId} data-open={shownOpen} inert={!shownOpen}>
+          <div className="command-board-sheet-fold-inner">
+            <div className="command-board-sheet-criterion-detail">{secondary}</div>
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
 function SectionChevron() {
   return <ChevronGlyph direction="down" className="command-board-sheet-fold-chev" />;
 }
@@ -1552,6 +1604,7 @@ function ObjectiveDetailBody({
   const evidenceEmpty = results.length === 0 && !sharedFolder.failed && sharedFolder.list !== null && sharedGroups.length === 0;
   const followupEmpty = !objective.handoff && !followupHold && followupOpenList.length === 0 && followupBatches.length === 0 && !followupHistory;
   const briefOpen = sectionOpen("brief");
+  const briefEmpty = !noteText && attachments.length === 0 && !followupOrigin;
 
   const renderBody = (conversationTimeline: ObjectivePanelTimeline | undefined) => (
       <div className="command-board-sheet-body">
@@ -1613,7 +1666,18 @@ function ObjectiveDetailBody({
             </div>
           ) : null}
 
-          {/* ① 브리핑 — 약 5.5줄로 줄이고 끝을 흐린다. 다 들어가면 흐림·꺾쇠 없음. */}
+          {/* ① 브리핑 — 약 5.5줄로 줄이고 끝을 흐린다. 다 들어가면 흐림·꺾쇠 없음. 비었으면 제목 옆 "없음". */}
+          {briefEmpty ? (
+            <section className="command-board-sheet-sec is-empty" data-sheet-section="brief">
+              <div className="command-board-sheet-sec-head is-static">
+                <div className="command-board-sheet-sec-heading">
+                  <span className="command-board-sheet-sec-icon"><DescriptionGlyph /></span>
+                  <h4 className="command-board-sheet-sec-title">{ot("objectives.objective.memo")}</h4>
+                  <span className="command-board-sheet-sec-none">{noneLabel}</span>
+                </div>
+              </div>
+            </section>
+          ) : (
           <section className="command-board-sheet-sec" data-sheet-section="brief"
             data-fold={briefMeasure.overflow ? (briefOpen ? "open" : "closed") : undefined}>
             {briefMeasure.overflow ? (
@@ -1684,9 +1748,7 @@ function ObjectiveDetailBody({
                 <div ref={briefInnerRef} className="command-board-sheet-brief-inner">
                   {noteText ? (
                     <BriefMarkdown text={noteText} className="command-board-sheet-brief" onOpenLink={openBriefLink} />
-                  ) : (
-                    <p className="command-board-sheet-empty">{t("commandBoard.inspector.noBrief")}</p>
-                  )}
+                  ) : null}
                 </div>
                 {briefMeasure.overflow && !briefOpen ? (
                   <button type="button" className="command-board-sheet-brief-tail" tabIndex={-1}
@@ -1696,6 +1758,7 @@ function ObjectiveDetailBody({
               <span ref={briefProbeRef} className="command-board-sheet-brief-probe" aria-hidden="true" />
             </div>
           </section>
+          )}
 
           {/* ④ 구성원 */}
           <FoldSection section="members" glyph={<UsersGlyph />} title={ot("objectives.members.title")}
@@ -1780,39 +1843,12 @@ function ObjectiveDetailBody({
                           : ot("objectives.criteria.proposed")}
                       </p>
                     ) : null;
-                    const rowInner = (
-                      <>
-                        <span className="command-board-sheet-criterion-num" aria-hidden="true">
-                          {met ? <CheckMarkGlyph /> : index + 1}
-                        </span>
-                        <span className="command-board-sheet-criterion-text" title={secondary ? undefined : criterion.text}><LinkText text={criterion.text} /></span>
-                        <span className="command-board-sheet-criterion-state">
-                          {ot(met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
-                        </span>
-                      </>
-                    );
-                    if (!secondary) {
-                      return (
-                        <li key={criterion.id} className={`command-board-sheet-criterion is-static${met ? " is-met" : ""}`}>
-                          <div className="command-board-sheet-criterion-row">{rowInner}</div>
-                        </li>
-                      );
-                    }
                     const foldKey = criterionFoldKey(criterion.id);
-                    const open = foldOpen(foldKey, false);
-                    const detailId = `${foldIdBase}-criterion-${index}`;
                     return (
-                      <li key={criterion.id} className={`command-board-sheet-criterion${met ? " is-met" : ""}${open ? " is-open" : ""}`}>
-                        <button type="button" className="command-board-sheet-criterion-row" aria-expanded={open} aria-controls={detailId}
-                          onClick={() => toggleFold(foldKey, false)}>
-                          {rowInner}
-                        </button>
-                        <div className="command-board-sheet-fold" id={detailId} data-open={open} inert={!open}>
-                          <div className="command-board-sheet-fold-inner">
-                            <div className="command-board-sheet-criterion-detail">{secondary}</div>
-                          </div>
-                        </div>
-                      </li>
+                      <CriterionRow key={criterion.id} met={met} index={index} text={criterion.text}
+                        stateLabel={ot(met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
+                        secondary={secondary} open={foldOpen(foldKey, false)} onToggle={() => toggleFold(foldKey, false)}
+                        detailId={`${foldIdBase}-criterion-${index}`} />
                     );
                   })}
                 </ul>
