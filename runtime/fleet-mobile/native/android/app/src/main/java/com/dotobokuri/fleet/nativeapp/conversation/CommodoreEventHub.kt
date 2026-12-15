@@ -4,6 +4,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import java.util.concurrent.ConcurrentHashMap
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.connections.HomeRosterEvent
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +83,21 @@ internal class CommodoreEventHub(
     return { observers.remove(observer) }
   }
 
+  // A null payload signals a readiness change. This observer never leases a second socket.
+  private val roomObservers = mutableSetOf<(TaskForceEvent?) -> Unit>()
+
+  fun watchTaskForces(receive: (TaskForceEvent?) -> Unit): () -> Unit {
+    if (!valid) return {}
+    roomObservers.add(receive)
+    return { roomObservers.remove(receive) }
+  }
+
+  private fun notifyRooms(frame: TaskForceFrame? = null) {
+    for (receive in roomObservers.toList()) {
+      if (valid && receive in roomObservers) receive(frame?.event)
+    }
+  }
+
   private val subscribers = mutableSetOf<Subscriber>()
   private val attentionSubscribers = mutableSetOf<(AttentionHubSignal) -> Unit>()
   private val leases = mutableSetOf<Any>()
@@ -130,7 +146,9 @@ internal class CommodoreEventHub(
                   reportRoster(HomeRosterEvent.READY, null)
                   notifySubscribers(HubSignal.Ready)
                   notifyAttention(AttentionHubSignal.Ready)
+                  notifyRooms()
                 }
+                is TaskForceFrame -> if (isReady) notifyRooms(frame)
                 is ConversationEvent.AgentChanged -> if (isReady) {
                   for (observer in observers.toList()) {
                     if (observer in observers && frame.sessionId in observer.ids) observer.refresh()
@@ -207,6 +225,7 @@ internal class CommodoreEventHub(
     reportRoster(HomeRosterEvent.GAP, null)
     notifySubscribers(HubSignal.Gap)
     notifyAttention(AttentionHubSignal.Gap)
+    notifyRooms()
   }
 
   private fun notifyAttention(signal: AttentionHubSignal) {
@@ -320,6 +339,7 @@ internal class CommodoreEventHub(
     subscribers.clear()
     attentionSubscribers.clear()
     observers.clear()
+    roomObservers.clear()
     leases.clear()
     clearPending()
   }

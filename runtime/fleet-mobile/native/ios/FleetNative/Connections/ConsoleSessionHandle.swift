@@ -3,6 +3,9 @@ import Foundation
 enum ConsoleRoute: String, Sendable {
   case transcript = "/api/v1/commodore/transcript"
   case message = "/api/v1/commodore/message"
+  case taskForceList = "/api/v1/taskforce/list"
+  case taskForceRead = "/api/v1/taskforce/read"
+  case taskForcePost = "/api/v1/taskforce/post"
   case eventsTicket = "/api/v1/events/ticket"
   case objectivesState = "/api/v1/objectives/state"
   case agentTicket = "/api/v1/agent/ticket"
@@ -104,7 +107,7 @@ final class ConsoleSessionHandle: Sendable {
   func post(_ route: ConsoleRoute, body: Data, clientSendId: UUID? = nil) async throws -> ConsoleJSONResponse {
     guard isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full || route == .eventsTicket else { throw ConsoleClientError.monitoringAccessDenied }
-    let sends = route == .message || route == .commanderMessage || route == .conversationBroadcast
+    let sends = route == .message || route == .commanderMessage || route == .conversationBroadcast || route == .taskForcePost
     guard sends == (clientSendId != nil) else { throw ConsoleClientError.invalidRequest }
     return try await perform { request in
       try await client.post(endpoint: endpoint, route: route, body: body, clientSendId: clientSendId, request: request)

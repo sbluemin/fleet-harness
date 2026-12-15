@@ -61,12 +61,14 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBrowserScreen
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceConnection
 import com.dotobokuri.fleet.nativeapp.ui.home.FleetHomeScreen
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeConnectionStatus
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeMotionSpecs
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeUiModel
 import com.dotobokuri.fleet.nativeapp.ui.home.rememberReducedMotionEnabled
+import java.util.UUID
 import kotlinx.coroutines.launch
 
 // Save only the destination, never a board, login handle or message. Restoration must
@@ -125,6 +127,8 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
   val label = state.console.label
   val session = state.session
   val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val lifecycleState by lifecycle.currentStateAsState()
+  val windowInfo = LocalWindowInfo.current
   val view = LocalView.current
   val focusManager = LocalFocusManager.current
   val reducedMotion = rememberReducedMotionEnabled()
@@ -229,6 +233,28 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
       (owner == null || live.commodores.any { it.id == owner })
   }
 
+  val taskForceConnection = remember(session) {
+    TaskForceConnection(
+      session = session,
+      scope = coroutineScope,
+      isAuthorized = { verified(null) },
+    )
+  }
+  val taskForceState by key(taskForceConnection) { taskForceConnection.snapshot.collectAsState() }
+  val taskForceRoom by key(taskForceConnection) { taskForceConnection.room.collectAsState() }
+
+  val taskForceActive = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
+    windowInfo.isWindowFocused &&
+    !state.isReadOnly &&
+    !state.managerVisible &&
+    state.rosterValidation.phase == RosterValidationPhase.VERIFIED &&
+    session.isValid &&
+    verified(null)
+
+  LaunchedEffect(taskForceConnection, taskForceActive) {
+    taskForceConnection.setActive(taskForceActive)
+  }
+
   fun open(
     target: ObjectiveSelectionKey? = null,
     attentionDestination: AttentionDestination? = null,
@@ -268,6 +294,7 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
       is AttentionDestination.Entry -> false
     }
     if (moved) {
+      taskForceConnection.snapshot.value.visit?.let { taskForceConnection.close(it) }
       attentionReturnOrigin = null
       isAttentionFullListOpen = false
     }
@@ -321,15 +348,31 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
     )
   }
 
+  // Single ID-entry method shared by Home/Split/Drawer lists and subsequent Search injection.
+  fun openTaskForceById(taskForceId: String, generation: UUID): Boolean {
+    if (isApprovalPanelOpen || taskForceId.isBlank() || !verified(null)) return false
+    val opened = taskForceConnection.onOpenTaskForce(taskForceId, generation)
+    if (!opened) return false
+    focusManager.clearFocus(force = true)
+    attentionReturnOrigin = null
+    isAttentionFullListOpen = false
+    pendingOpenCommodoreId = null
+    focusedAskId = null
+    leaving = false
+    route = null
+    return true
+  }
+
   val destination = route
   val owner = destination?.target?.commodoreId
   val ownerRemoved = owner != null && state.rosterValidation.phase == RosterValidationPhase.VERIFIED &&
     state.commodores.none { it.id == owner }
   val mounted = destination != null && !state.isReadOnly && session.isValid && !ownerRemoved
-  DisposableEffect(session) {
+  DisposableEffect(session, taskForceConnection) {
     val detach = session.onInvalidate {
       view.post {
         route = null
+        taskForceConnection.setActive(false)
         isApprovalPanelOpen = false
         isAttentionFullListOpen = false
         attentionReturnOrigin = null
@@ -338,7 +381,10 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
         bannerModel = null
       }
     }
-    onDispose { detach() }
+    onDispose {
+      detach()
+      taskForceConnection.setActive(false)
+    }
   }
   LaunchedEffect(session, mounted, leaving, reducedMotion) {
     if (!mounted) {
@@ -369,8 +415,18 @@ private fun ConnectedHome(state: FleetUiState.Connected, vm: FleetViewModel) {
           errorMessage = state.errorMessage,
         ),
         onOpenConsoleManager = vm::openConsoleManager,
-        onRefresh = vm::refresh,
+        onRefresh = {
+          vm.refresh()
+          taskForceConnection.retry()
+        },
         session = session,
+        avatarLooks = state.avatarLooks,
+        taskForceState = if (taskForceActive) taskForceState else null,
+        taskForceRoom = if (taskForceActive) taskForceRoom else null,
+        onOpenTaskForceById = if (state.isReadOnly) null else ::openTaskForceById,
+        onCloseTaskForce = taskForceConnection::close,
+        onRetryTaskForce = taskForceConnection::retry,
+        onDismissTaskForceUnavailable = taskForceConnection::dismissUnavailable,
         onOpenObjectives = if (state.isReadOnly) null else ({ open() }),
         onOpenObjective = if (state.isReadOnly) null else ({ id, goal -> open(ObjectiveSelectionKey(id, goal)) }),
         onActiveObjectivesChanged = { activeObjectives = it },

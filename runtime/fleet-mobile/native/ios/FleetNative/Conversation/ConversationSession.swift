@@ -43,9 +43,13 @@ struct CommodoreEnvelope: Decodable {
     let root = try decoder.container(keyedBy: Key.self)
     switch try root.decode(String.self, forKey: .event) {
     case "commodore":
-      // Taskforce events have no individual conversation target.
       let data = try root.nestedContainer(keyedBy: Key.self, forKey: .data)
-      event = data.contains(.commodoreId) ? .data(try root.decode(ConversationWireEvent.self, forKey: .data)) : nil
+      if try data.decodeIfPresent(String.self, forKey: .op)?.hasPrefix("taskforce-") == true {
+        // Never interpret a room frame as an individual conversation, even if it contains an owner.
+        event = (try? root.decode(TaskForceEvent.self, forKey: .data)).map(ConversationEvent.taskForce)
+      } else {
+        event = data.contains(.commodoreId) ? .data(try root.decode(ConversationWireEvent.self, forKey: .data)) : nil
+      }
     case "session:updated", "session:attention":
       // Do not route an agent payload as board content or as a journal entry.
       guard let data = try? root.nestedContainer(keyedBy: Key.self, forKey: .data),
@@ -215,6 +219,20 @@ final class CommodoreEventHub {
     return { [weak self] in self?.agentObservers[token] = nil }
   }
 
+  // Nil signals a readiness change. Room observers do not acquire a transport lease.
+  private var roomObservers: [UUID: @MainActor (TaskForceEvent?) -> Void] = [:]
+
+  func watchTaskForces(_ receive: @escaping @MainActor (TaskForceEvent?) -> Void) -> () -> Void {
+    guard allowed else { return {} }
+    let token = UUID()
+    roomObservers[token] = receive
+    return { [weak self] in self?.roomObservers[token] = nil }
+  }
+
+  private func notifyRooms(_ event: TaskForceEvent? = nil) {
+    for token in roomObservers.keys where allowed { roomObservers[token]?(event) }
+  }
+
   private var subscribers: [UUID: (id: String, receive: Emit)] = [:]
   private var attentionSubscribers: [UUID: Emit] = [:]
   private var loop: Task<Void, Never>?
@@ -275,6 +293,7 @@ final class CommodoreEventHub {
     subscribers.removeAll()
     attentionSubscribers.removeAll()
     agentObservers.removeAll()
+    roomObservers.removeAll()
     outbox.removeAll()
   }
 
@@ -331,6 +350,7 @@ final class CommodoreEventHub {
     session?.reportRosterEvent(.gap)
     for sub in subscribers.values { sub.receive(.gap) }
     for sub in attentionSubscribers.values { sub(.gap) }
+    notifyRooms()
   }
 
   private func consume(_ event: ConversationEvent) {
@@ -341,6 +361,9 @@ final class CommodoreEventHub {
       session?.reportRosterEvent(.ready)
       for sub in subscribers.values { sub.receive(.opened) }
       for sub in attentionSubscribers.values { sub(.opened) }
+      notifyRooms()
+    case .taskForce(let payload):
+      if isReady { notifyRooms(payload) }
     case .agentChanged(let id):
       guard isReady else { return }
       for observer in agentObservers.values where observer.ids.contains(id) { observer.refresh() }

@@ -77,8 +77,17 @@ import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.AttentionSplitSummarySection
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeMixedItem
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeRow
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceStrings
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceSummary
+import com.dotobokuri.fleet.nativeapp.taskforce.selectRecentMixedActivity
+import com.dotobokuri.fleet.nativeapp.taskforce.taskForceRowTimestamp
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -99,9 +108,16 @@ internal fun HomeGlassDrawerOverlay(
   onSelectCommodore: (CommodoreItem) -> Unit,
   onOpenSearch: () -> Unit,
   onOpenConsoleManager: () -> Unit,
+  taskForces: List<TaskForceSummary> = emptyList(),
+  selectedTaskForceId: String? = null,
+  avatarLooks: Map<String, AvatarLook> = emptyMap(),
+  onSelectTaskForce: ((TaskForceSummary) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
+  val tfStrings = remember { TaskForceStrings.forLocale() }
+  val memberNameById = remember(commodores) { commodores.associate { it.id to it.name } }
+  val memberName: (String) -> String = { id -> memberNameById[id] ?: tfStrings.commodoreFallback }
   val density = LocalDensity.current
   val drawerWidthPx = with(density) { drawerWidthDp.toPx() }
   val drawerWashBrush = remember(palette) {
@@ -247,10 +263,29 @@ internal fun HomeGlassDrawerOverlay(
             ) { commodore ->
               DrawerCommodoreRow(
                 commodore = commodore,
-                isSelected = commodore.id == selectedCommodoreId,
+                isSelected = selectedTaskForceId == null && commodore.id == selectedCommodoreId,
                 commodoreAvatar = commodoreAvatar,
                 onClick = { onSelectCommodore(commodore) },
               )
+            }
+
+            if (taskForces.isNotEmpty() && onSelectTaskForce != null) {
+              items(
+                items = taskForces,
+                key = { "tf:${it.id}" },
+              ) { tf ->
+                TaskForceHomeRow(
+                  summary = tf,
+                  avatarLooks = avatarLooks,
+                  memberName = memberName,
+                  timeLabel = formatHomeTaskForceTime(taskForceRowTimestamp(tf)),
+                  onClick = { onSelectTaskForce(tf) },
+                  selected = tf.id == selectedTaskForceId,
+                  showSelectedDot = false,
+                  strings = tfStrings,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                )
+              }
             }
           }
         }
@@ -801,15 +836,31 @@ internal fun HomeSplitOverviewPane(
   onRetryObjectives: () -> Unit,
   onOpenObjectives: (() -> Unit)? = null,
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
+  taskForces: List<TaskForceSummary> = emptyList(),
+  selectedTaskForceId: String? = null,
+  avatarLooks: Map<String, AvatarLook> = emptyMap(),
+  onSelectTaskForce: ((TaskForceSummary) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
   val attention = LocalAttentionUiBridge.current
+  val tfStrings = remember { TaskForceStrings.forLocale() }
+  val memberNameById = remember(commodores) { commodores.associate { it.id to it.name } }
+  val memberName: (String) -> String = { id -> memberNameById[id] ?: tfStrings.commodoreFallback }
   val workingItems = remember(commodores) {
     commodores.filter { it.status == CommodoreStatus.WORKING }
   }
-  val recentItems = remember(commodores) {
-    selectRecentActivityCommodores(commodores)
+  val recentMixed = remember(commodores, taskForces) {
+    val all = buildList<TaskForceHomeMixedItem<CommodoreItem>> {
+      commodores.forEach { c ->
+        val at = c.lastAt ?: 0L
+        if (at > 0L) add(TaskForceHomeMixedItem.Commodore(c.id, at, c))
+      }
+      taskForces.forEach { tf ->
+        add(TaskForceHomeMixedItem.TaskForce(tf))
+      }
+    }
+    selectRecentMixedActivity(all, limit = 8)
   }
 
   LazyColumn(
@@ -912,13 +963,17 @@ internal fun HomeSplitOverviewPane(
       }
 
       item(key = "__split_recent__") {
-        SplitOverviewSection(
+        SplitMixedRecentSection(
           title = "최근 활동",
-          dotColor = null,
           emptyMessage = "아직 최근 대화가 없습니다.",
-          items = recentItems,
+          items = recentMixed,
+          selectedTaskForceId = selectedTaskForceId,
+          avatarLooks = avatarLooks,
+          memberName = memberName,
+          tfStrings = tfStrings,
           commodoreAvatar = commodoreAvatar,
           onSelectCommodore = onSelectCommodore,
+          onSelectTaskForce = onSelectTaskForce,
         )
       }
     }
@@ -1185,5 +1240,70 @@ private fun SplitActiveObjectiveRow(
       border = BorderStroke(0.5.dp, palette.hairline),
       content = rowContent,
     )
+  }
+}
+
+internal fun formatHomeTaskForceTime(epochMs: Long): String =
+  if (epochMs <= 0L) "" else DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(epochMs))
+
+@Composable
+private fun SplitMixedRecentSection(
+  title: String,
+  emptyMessage: String,
+  items: List<TaskForceHomeMixedItem<CommodoreItem>>,
+  selectedTaskForceId: String?,
+  avatarLooks: Map<String, AvatarLook>,
+  memberName: (String) -> String,
+  tfStrings: TaskForceStrings,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  onSelectCommodore: (CommodoreItem) -> Unit,
+  onSelectTaskForce: ((TaskForceSummary) -> Unit)?,
+) {
+  val palette = rememberHomePalette()
+  Column(modifier = Modifier.fillMaxWidth()) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+      color = palette.primaryText,
+      modifier = Modifier.semantics { heading() },
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    if (items.isEmpty()) {
+      Text(
+        text = emptyMessage,
+        style = MaterialTheme.typography.bodySmall,
+        color = palette.mutedText,
+      )
+    } else {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEach { item ->
+          when (item) {
+            is TaskForceHomeMixedItem.Commodore -> {
+              HomeCommodoreRow(
+                commodore = item.value,
+                isSelected = false,
+                commodoreAvatar = commodoreAvatar,
+                onClick = { onSelectCommodore(item.value) },
+                compact = true,
+              )
+            }
+            is TaskForceHomeMixedItem.TaskForce -> {
+              if (onSelectTaskForce != null) {
+                TaskForceHomeRow(
+                  summary = item.summary,
+                  avatarLooks = avatarLooks,
+                  memberName = memberName,
+                  timeLabel = formatHomeTaskForceTime(taskForceRowTimestamp(item.summary)),
+                  onClick = { onSelectTaskForce(item.summary) },
+                  selected = item.summary.id == selectedTaskForceId,
+                  showSelectedDot = true,
+                  strings = tfStrings,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

@@ -21,6 +21,9 @@ import kotlinx.coroutines.withContext
 enum class ConsoleRoute(internal val path: String) {
   TRANSCRIPT("/api/v1/commodore/transcript"),
   MESSAGE("/api/v1/commodore/message"),
+  TASK_FORCE_LIST("/api/v1/taskforce/list"),
+  TASK_FORCE_READ("/api/v1/taskforce/read"),
+  TASK_FORCE_POST("/api/v1/taskforce/post"),
   EVENTS_TICKET("/api/v1/events/ticket"),
   OBJECTIVES_STATE("/api/v1/objectives/state"),
   AGENT_TICKET("/api/v1/agent/ticket"),
@@ -100,7 +103,8 @@ class ConsoleSessionHandle internal constructor(
     if (accessGrade != "full" && !(accessGrade == "monitoring" && route == ConsoleRoute.EVENTS_TICKET)) {
       throw FleetException(FleetErrorCode.ACCESS_DENIED)
     }
-    val sends = route == ConsoleRoute.MESSAGE || route == ConsoleRoute.COMMANDER_MESSAGE || route == ConsoleRoute.CONVERSATION_BROADCAST
+    val sends = route == ConsoleRoute.MESSAGE || route == ConsoleRoute.COMMANDER_MESSAGE ||
+      route == ConsoleRoute.CONVERSATION_BROADCAST || route == ConsoleRoute.TASK_FORCE_POST
     require(sends == (clientSendId != null))
     return perform { request -> client.post(target, credentials, route, body, clientSendId, request) }
   }

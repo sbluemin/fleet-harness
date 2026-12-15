@@ -33,51 +33,15 @@ struct CommodoreListView: View {
 
   var body: some View {
     if let session = viewModel.session, session.isValid {
-      let scope = MobileHomeScopeKey(activeConsoleId: session.activeConsoleId, accountKey: session.accountKey)
-      let console = MobileHomeConsoleInfo(
-        id: scope.activeConsoleId,
-        label: viewModel.consoles.first { $0.id == scope.activeConsoleId }?.label
-          ?? viewModel.connectedEndpoint?.label ?? ConnectionStrings.current.consolesTitle,
-        status: viewModel.listError == nil ? .connected : .error,
-        accessGrade: viewModel.accessGrade,
-        lastUpdatedAt: viewModel.lastUpdatedAt
-      )
-      MobileHomeRootView(
-        scopeKey: scope,
+      CommodoreSessionShell(
+        viewModel: viewModel,
         session: session,
-        console: console,
-        commodores: viewModel.commodores,
-        isLoading: viewModel.isRefreshing && viewModel.commodores.isEmpty,
-        isRefreshing: viewModel.isRefreshing,
-        errorMessage: viewModel.listError,
-        isRosterVerified: viewModel.rosterValidation?.phase == .verified,
-        avatarBook: viewModel.avatarBook,
         objectiveRouter: objectiveRouter,
-        attentionStore: viewModel.attentionStore,
-        openConsoleManager: viewModel.openConsoleManager,
-        onRefresh: { await viewModel.refresh() },
-        avatar: { commodore in
-          CommodoreAvatar(commodore: commodore, avatarBook: viewModel.avatarBook).equatable()
-        },
-        conversationContent: { consoleId, commodoreId, _ in
-          if consoleId == viewModel.activeConsoleId, session.isValid,
-             let owner = viewModel.commodores.first(where: { $0.id == commodoreId }) {
-            let tone = MongleSpec.shared.map { spec in
-              let look = spec.resolveLook(forCommodoreId: commodoreId, in: viewModel.avatarBook)
-              return look.tone ?? spec.preset(forBase: look.base).tone
-            }
-            CommodoreConversationView(
-              consoleId: consoleId, commodoreId: commodoreId,
-              session: session, commodoreName: owner.displayName, tone: tone,
-              onOpenObjective: { objectiveId in
-                openObjective(commodoreId: commodoreId, objectiveId: objectiveId, session: session)
-              },
-              attentionStore: viewModel.attentionStore
-            ).id(commodoreId)
-          }
+        openObjective: { commodoreId, objectiveId in
+          openObjective(commodoreId: commodoreId, objectiveId: objectiveId, session: session)
         }
       )
-      .id(scope)
+      .id(ObjectIdentifier(session))
       .onChange(of: viewModel.session?.sessionKey) { _, _ in
         objectiveRouter.revalidate(
           session: viewModel.session,
@@ -114,6 +78,108 @@ struct CommodoreListView: View {
       .padding(20)
     }
     .refreshable { await viewModel.refresh() }
+  }
+}
+
+private struct CommodoreSessionShell: View {
+  @ObservedObject var viewModel: ConsoleSessionViewModel
+  let session: ConsoleSessionHandle
+  @ObservedObject var objectiveRouter: ObjectiveOverlayRouter
+  let openObjective: (_ commodoreId: String, _ objectiveId: String) -> Void
+
+  @Environment(\.scenePhase) private var scenePhase
+  @StateObject private var taskForce: TaskForceConnection
+
+  init(
+    viewModel: ConsoleSessionViewModel,
+    session: ConsoleSessionHandle,
+    objectiveRouter: ObjectiveOverlayRouter,
+    openObjective: @escaping (_ commodoreId: String, _ objectiveId: String) -> Void
+  ) {
+    self.viewModel = viewModel
+    self.session = session
+    self.objectiveRouter = objectiveRouter
+    self.openObjective = openObjective
+    _taskForce = StateObject(
+      wrappedValue: TaskForceConnection(
+        session: session,
+        isAuthorized: { [weak viewModel] in
+          guard let viewModel else { return false }
+          return viewModel.session === session
+            && viewModel.session?.sessionKey == session.sessionKey
+            && session.isValid
+            && session.accessGrade == .full
+            && viewModel.rosterValidation?.phase == .verified
+            && !viewModel.isConsoleManagerPresented
+        }
+      )
+    )
+  }
+
+  private var isTaskForceActive: Bool {
+    scenePhase == .active
+      && viewModel.session === session
+      && viewModel.session?.sessionKey == session.sessionKey
+      && session.isValid
+      && session.accessGrade == .full
+      && viewModel.rosterValidation?.phase == .verified
+      && !viewModel.isConsoleManagerPresented
+  }
+
+  var body: some View {
+    let scope = MobileHomeScopeKey(activeConsoleId: session.activeConsoleId, accountKey: session.accountKey)
+    let console = MobileHomeConsoleInfo(
+      id: scope.activeConsoleId,
+      label: viewModel.consoles.first { $0.id == scope.activeConsoleId }?.label
+        ?? viewModel.connectedEndpoint?.label ?? ConnectionStrings.current.consolesTitle,
+      status: viewModel.listError == nil ? .connected : .error,
+      accessGrade: viewModel.accessGrade,
+      lastUpdatedAt: viewModel.lastUpdatedAt
+    )
+    MobileHomeRootView(
+      scopeKey: scope,
+      session: session,
+      console: console,
+      commodores: viewModel.commodores,
+      isLoading: viewModel.isRefreshing && viewModel.commodores.isEmpty,
+      isRefreshing: viewModel.isRefreshing,
+      errorMessage: viewModel.listError,
+      isRosterVerified: viewModel.rosterValidation?.phase == .verified,
+      avatarBook: viewModel.avatarBook,
+      objectiveRouter: objectiveRouter,
+      attentionStore: viewModel.attentionStore,
+      taskForce: taskForce,
+      onOpenObjective: openObjective,
+      openConsoleManager: viewModel.openConsoleManager,
+      onRefresh: { await viewModel.refresh() },
+      avatar: { commodore in
+        CommodoreAvatar(commodore: commodore, avatarBook: viewModel.avatarBook).equatable()
+      },
+      conversationContent: { consoleId, commodoreId, _ in
+        if consoleId == viewModel.activeConsoleId, session.isValid,
+           let owner = viewModel.commodores.first(where: { $0.id == commodoreId }) {
+          let tone = MongleSpec.shared.map { spec in
+            let look = spec.resolveLook(forCommodoreId: commodoreId, in: viewModel.avatarBook)
+            return look.tone ?? spec.preset(forBase: look.base).tone
+          }
+          CommodoreConversationView(
+            consoleId: consoleId, commodoreId: commodoreId,
+            session: session, commodoreName: owner.displayName, tone: tone,
+            onOpenObjective: { objectiveId in
+              openObjective(commodoreId, objectiveId)
+            },
+            attentionStore: viewModel.attentionStore
+          ).id(commodoreId)
+        }
+      }
+    )
+    .id(scope)
+    .onChange(of: isTaskForceActive, initial: true) { _, active in
+      taskForce.setActive(active)
+    }
+    .onDisappear {
+      taskForce.setActive(false)
+    }
   }
 }
 

@@ -83,6 +83,16 @@
 		4A623ECAECAB1DE7205CF299 /* ConsoleAttentionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FB8360B0CA15902479B526F /* ConsoleAttentionBridge.swift */; };
 		F8231AD0BDA282AB4F9F841A /* AttentionSessionBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */; };
 		C31E5C8612150726630AB3C0 /* AttentionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B818753F4F9BCAE181B0807 /* AttentionTests.swift */; };
+		A99FBBB00000000000000001 /* TaskForceAvatarStack.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000001 /* TaskForceAvatarStack.swift */; };
+		A99FBBB00000000000000002 /* TaskForceConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000002 /* TaskForceConnection.swift */; };
+		A99FBBB00000000000000003 /* TaskForceDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000003 /* TaskForceDirectory.swift */; };
+		A99FBBB00000000000000004 /* TaskForceHomeRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000004 /* TaskForceHomeRow.swift */; };
+		A99FBBB00000000000000005 /* TaskForceRoomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000005 /* TaskForceRoomView.swift */; };
+		A99FBBB00000000000000006 /* TaskForceRoomViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000006 /* TaskForceRoomViewModel.swift */; };
+		A99FBBB00000000000000007 /* TaskForceStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000007 /* TaskForceStrings.swift */; };
+		A99FBBB00000000000000008 /* TaskForceWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000008 /* TaskForceWire.swift */; };
+		A99FBBB00000000000000009 /* TaskForceDirectoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */; };
+		A99FBBB0000000000000000A /* TaskForceRoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB0000000000000000A /* TaskForceRoomTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -175,6 +185,16 @@
 		7FB8360B0CA15902479B526F /* ConsoleAttentionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleAttentionBridge.swift; sourceTree = "<group>"; };
 		66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionSessionBridgeTests.swift; sourceTree = "<group>"; };
 		4B818753F4F9BCAE181B0807 /* AttentionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionTests.swift; sourceTree = "<group>"; };
+		B99FBBB00000000000000001 /* TaskForceAvatarStack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceAvatarStack.swift; sourceTree = "<group>"; };
+		B99FBBB00000000000000002 /* TaskForceConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceConnection.swift; sourceTree = "<group>"; };
+		B99FBBB00000000000000003 /* TaskForceDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceDirectory.swift; sourceTree = "<group>"; };
+		B99FBBB00000000000000004 /* TaskForceHomeRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceHomeRow.swift; sourceTree = "<group>"; };
+		B99FBBB00000000000000005 /* TaskForceRoomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceRoomView.swift; sourceTree = "<group>"; };
+		B99FBBB00000000000000006 /* TaskForceRoomViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceRoomViewModel.swift; sourceTree = "<group>"; };
+		B99FBBB00000000000000007 /* TaskForceStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceStrings.swift; sourceTree = "<group>"; };
+		B99FBBB00000000000000008 /* TaskForceWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceWire.swift; sourceTree = "<group>"; };
+		B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceDirectoryTests.swift; sourceTree = "<group>"; };
+		B99FBBB0000000000000000A /* TaskForceRoomTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceRoomTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -218,6 +238,7 @@
 				G10000040000000000000001 /* Protocol */,
 				G10000090000000000000001 /* Rendering */,
 				G100000A0000000000000001 /* Resources */,
+				D9FBB0010000000000000001 /* TaskForce */,
 				G10000050000000000000001 /* ViewModels */,
 				G10000060000000000000001 /* Views */,
 			);
@@ -310,6 +331,8 @@
 				B8000000000000000000000E /* CommanderMissionGraphTests.swift */,
 				66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */,
 				4B818753F4F9BCAE181B0807 /* AttentionTests.swift */,
+				B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */,
+				B99FBBB0000000000000000A /* TaskForceRoomTests.swift */,
 				B70000000000000000000006 /* ObjectiveBrowserTests.swift */,
 				B20000010000000000000001 /* FleetNativeTests.swift */,
 			);
@@ -406,6 +429,21 @@
 				B8000000000000000000000C /* CommanderMissionGraphEngine.swift */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		D9FBB0010000000000000001 /* TaskForce */ = {
+			isa = PBXGroup;
+			children = (
+				B99FBBB00000000000000001 /* TaskForceAvatarStack.swift */,
+				B99FBBB00000000000000002 /* TaskForceConnection.swift */,
+				B99FBBB00000000000000003 /* TaskForceDirectory.swift */,
+				B99FBBB00000000000000004 /* TaskForceHomeRow.swift */,
+				B99FBBB00000000000000005 /* TaskForceRoomView.swift */,
+				B99FBBB00000000000000006 /* TaskForceRoomViewModel.swift */,
+				B99FBBB00000000000000007 /* TaskForceStrings.swift */,
+				B99FBBB00000000000000008 /* TaskForceWire.swift */,
+			);
+			path = TaskForce;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -540,6 +578,14 @@
 				A8000000000000000000000A /* CommanderChatView.swift in Sources */,
 				A8000000000000000000000B /* CommanderMissionDockView.swift in Sources */,
 				A8000000000000000000000C /* CommanderMissionGraphEngine.swift in Sources */,
+				A99FBBB00000000000000001 /* TaskForceAvatarStack.swift in Sources */,
+				A99FBBB00000000000000002 /* TaskForceConnection.swift in Sources */,
+				A99FBBB00000000000000003 /* TaskForceDirectory.swift in Sources */,
+				A99FBBB00000000000000004 /* TaskForceHomeRow.swift in Sources */,
+				A99FBBB00000000000000005 /* TaskForceRoomView.swift in Sources */,
+				A99FBBB00000000000000006 /* TaskForceRoomViewModel.swift in Sources */,
+				A99FBBB00000000000000007 /* TaskForceStrings.swift in Sources */,
+				A99FBBB00000000000000008 /* TaskForceWire.swift in Sources */,
 				A70000000000000000000001 /* ObjectiveModels.swift in Sources */,
 				A70000000000000000000002 /* ObjectiveStrings.swift in Sources */,
 				A70000000000000000000003 /* ObjectiveBrowserStore.swift in Sources */,
@@ -571,6 +617,8 @@
 				A8000000000000000000000E /* CommanderMissionGraphTests.swift in Sources */,
 				F8231AD0BDA282AB4F9F841A /* AttentionSessionBridgeTests.swift in Sources */,
 				C31E5C8612150726630AB3C0 /* AttentionTests.swift in Sources */,
+				A99FBBB00000000000000009 /* TaskForceDirectoryTests.swift in Sources */,
+				A99FBBB0000000000000000A /* TaskForceRoomTests.swift in Sources */,
 				A70000000000000000000006 /* ObjectiveBrowserTests.swift in Sources */,
 				A20000010000000000000001 /* FleetNativeTests.swift in Sources */,
 			);

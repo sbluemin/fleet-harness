@@ -379,6 +379,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   let onRefresh: @MainActor () async -> Void
   let avatarBook: [String: MongleLook]
   let attentionStore: AttentionStore?
+  @ObservedObject var taskForce: TaskForceConnection
+  let onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)?
   let avatar: (CommodoreSummary) -> Avatar
   let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void) -> ConversationContent
 
@@ -425,6 +427,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     avatarBook: [String: MongleLook] = [:],
     objectiveRouter: ObjectiveOverlayRouter? = nil,
     attentionStore: AttentionStore? = nil,
+    taskForce: TaskForceConnection,
+    onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)? = nil,
     openConsoleManager: @escaping () -> Void,
     onRefresh: @escaping @MainActor () async -> Void,
     @ViewBuilder avatar: @escaping (CommodoreSummary) -> Avatar,
@@ -440,6 +444,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     self.isRosterVerified = isRosterVerified
     self.avatarBook = avatarBook
     self.attentionStore = attentionStore
+    self.taskForce = taskForce
+    self.onOpenObjective = onOpenObjective
     self.openConsoleManager = openConsoleManager
     self.onRefresh = onRefresh
     self.avatar = avatar
@@ -453,6 +459,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   private var isHomeObjectivesVisible: Bool {
     guard isScopeAligned, scenePhase == .active else { return false }
     if attentionStore != nil && isRosterVerified && session.accessGrade == .full { return true }
+    guard activeTaskForceVisit == nil else { return false }
     if isSplit {
       return effectiveSnapshot.activeTab == .home
         || effectiveSnapshot.activeTab == .more
@@ -580,6 +587,73 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     return commodores.first { $0.commodoreId == id }
   }
 
+  private var readyTaskForces: [TaskForceSummary] {
+    scenePhase == .active && isRosterVerified && session.isValid && session.accessGrade == .full && taskForce.snapshot.phase == .ready ? taskForce.snapshot.rows : []
+  }
+
+  private var activeTaskForceVisit: TaskForceVisit? {
+    guard isScopeAligned,
+          session.isValid,
+          session.accessGrade == .full,
+          scenePhase == .active, isRosterVerified,
+          taskForce.snapshot.phase == .ready,
+          let visit = taskForce.snapshot.visit,
+          taskForce.room?.roomId == visit.id else { return nil }
+    return visit
+  }
+
+  private var memberNamesById: [String: String] {
+    Dictionary(uniqueKeysWithValues: commodores.map { ($0.commodoreId, $0.displayName) })
+  }
+
+  /// Single exact-ID TaskForce entry point shared by Home roster and future Search injection.
+  @discardableResult
+  func openTaskForce(_ taskForceId: String, from generation: UUID) -> Bool {
+    guard isScopeAligned,
+          session.isValid,
+          session.accessGrade == .full,
+          scenePhase == .active,
+          isRosterVerified else { return false }
+    guard !store.isApprovalPanelOpen, taskForce.onOpenTaskForce(taskForceId, from: generation) else { return false }
+    pendingObjectiveAttentionDestination = nil
+    focusCoordinator.cancelPending(clearReturnTarget: true)
+    // Keep Home underneath the room, including when a removal ends the visit.
+    store.selectTab(.home, isSplit: isSplit)
+    if objectiveRouter.route != nil { objectiveRouter.closeImmediately() }
+    return true
+  }
+
+  private func closeTaskForce(_ visit: TaskForceVisit) {
+    guard taskForce.snapshot.visit == visit else { return }
+    taskForce.close(visit)
+    if store.activeTab != .home {
+      store.selectTab(.home, isSplit: isSplit)
+    }
+  }
+
+  private func taskForceRoomView(visit: TaskForceVisit, roomVM: TaskForceRoomViewModel, isSplit: Bool) -> some View {
+    TaskForceRoomView(
+      viewModel: roomVM,
+      memberNames: memberNamesById,
+      avatarBook: avatarBook,
+      isSplit: isSplit,
+      useOwnTransition: true,
+      strings: TaskForceStrings(),
+      onClose: { closeTaskForce(visit) },
+      onOpenDrawer: isSplit ? { openDrawerFromTrigger(.menuButton) } : nil,
+      onOpenCommodore: { memberId in
+        guard taskForce.snapshot.visit == visit,
+              let owner = commodores.first(where: { $0.commodoreId == memberId }) else { return }
+        openCommodoreWithMotion(owner)
+      },
+      onOpenObjective: { commodoreId, objectiveId in
+        guard taskForce.snapshot.visit == visit else { return }
+        onOpenObjective?(commodoreId, objectiveId)
+      }
+    )
+    .id(visit.token)
+  }
+
   var body: some View {
     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
     let attentionProjection = makeAttentionProjection(nowMs: max(nowMs, attentionExpiryTick))
@@ -596,8 +670,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         && objectiveRouter.route?.sessionKey == session.sessionKey
     ) ? objectiveRouter.route : nil
     let showObjectives = activeObjectiveRoute != nil
-    let isBackgroundOccluded = showDrawer || showSearch || searchDismissing || showObjectives || showPhoneAttentionList || showApprovalPanel
-    let hideBothPanes = showDrawer || showSearch || searchDismissing || (showObjectives && !isSplit) || showPhoneAttentionList || showApprovalPanel
+    let showPhoneTaskForce = !isSplit && activeTaskForceVisit != nil
+    let isBackgroundOccluded = showDrawer || showSearch || searchDismissing || showObjectives || showPhoneTaskForce || showPhoneAttentionList || showApprovalPanel
+    let hideBothPanes = showDrawer || showSearch || searchDismissing || (showObjectives && !isSplit) || showPhoneTaskForce || showPhoneAttentionList || showApprovalPanel
     let drawerInteractive = showDrawer && !showSearch && !showObjectives && !showApprovalPanel && store.isDrawerOpen && motion.drawerFullyOpen
 
     ZStack(alignment: .leading) {
@@ -615,6 +690,13 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       .environment(\.mobileHomeAccessibilityOccluded, hideBothPanes)
       .accessibilityElement(children: hideBothPanes ? .ignore : .contain)
       .accessibilityHidden(hideBothPanes)
+
+      if showPhoneTaskForce, let visit = activeTaskForceVisit, let roomVM = taskForce.room {
+        taskForceRoomView(visit: visit, roomVM: roomVM, isSplit: false)
+          .allowsHitTesting(!showDrawer && !showSearch && !showObjectives && !showPhoneAttentionList && !showApprovalPanel)
+          .accessibilityHidden(showDrawer || showSearch || showObjectives || showPhoneAttentionList || showApprovalPanel)
+          .zIndex(15)
+      }
 
       // Keep the drawer's Metal views mounted so an edge drag doesn't have to create
       // a renderer for every row. Hidden content neither draws nor receives input.
@@ -790,6 +872,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       objectiveRouter.closeImmediately()
       pendingObjectiveAttentionDestination = nil
       resetAttentionBannerState()
+      if let visit = taskForce.snapshot.visit { taskForce.close(visit) }
       homeObjectivesStore.stopFeed()
       focusCoordinator.cancelPending(clearReturnTarget: true)
       store.switchScope(to: newScope)
@@ -988,6 +1071,16 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         attentionRows: attentionStore != nil ? attentionProjection.rows : [],
         onSelectAttentionRow: { row in handleAttentionRow(row) },
         onOpenAllAttention: { openAttentionListFromHome() },
+        taskForces: readyTaskForces,
+        taskForceGeneration: taskForce.snapshot.generation,
+        taskForcePhase: taskForce.snapshot.phase,
+        taskForceUnavailable: taskForce.snapshot.unavailable,
+        avatarBook: avatarBook,
+        onSelectTaskForce: { id, generation in
+          _ = openTaskForce(id, from: generation)
+        },
+        onRetryTaskForces: { taskForce.retry() },
+        onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
         avatar: avatar
       )
     } more: {
@@ -1059,6 +1152,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         },
         onSelectTab: { tab in
           selectFromRail {
+            if let visit = activeTaskForceVisit {
+              if tab == .conversation { return }
+              taskForce.close(visit)
+            }
             if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
               focusCoordinator.captureReturnTarget(.tab(.conversation))
             } else {
@@ -1068,6 +1165,17 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           }
         },
         onRefresh: onRefresh,
+        taskForces: readyTaskForces,
+        taskForceGeneration: taskForce.snapshot.generation,
+        selectedTaskForceId: activeTaskForceVisit?.id,
+        taskForcePhase: taskForce.snapshot.phase,
+        taskForceUnavailable: taskForce.snapshot.unavailable,
+        avatarBook: avatarBook,
+        onSelectTaskForce: { id, generation in
+          selectFromRail { _ = openTaskForce(id, from: generation) }
+        },
+        onRetryTaskForces: { taskForce.retry() },
+        onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
         avatar: avatar
       )
       .frame(width: listWidth)
@@ -1095,6 +1203,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onSelectRow: { row in handleAttentionRow(row) },
         onOpenMenu: { openDrawerFromTrigger(.menuButton) }
       )
+    } else if let visit = activeTaskForceVisit, let roomVM = taskForce.room {
+      taskForceRoomView(visit: visit, roomVM: roomVM, isSplit: true)
     } else if effectiveSnapshot.activeTab == .more {
       MobileHomeMoreView(
         console: console,
@@ -1140,6 +1250,12 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         attentionRows: attentionStore != nil ? attentionProjection.rows : [],
         onSelectAttentionRow: { row in handleAttentionRow(row) },
         onOpenAllAttention: { openAttentionListFromHome() },
+        taskForces: readyTaskForces,
+        taskForceGeneration: taskForce.snapshot.generation,
+        avatarBook: avatarBook,
+        onSelectTaskForce: { id, generation in
+          selectFromRail { _ = openTaskForce(id, from: generation) }
+        },
         avatar: avatar
       )
       .id(session.sessionKey)
@@ -1159,6 +1275,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         guidesToConversationSelection: store.drawerGuidesToConversationSelection,
         accessibilityFocus: $accessibilityFocus,
         onSelectTab: { tab in
+          if let visit = activeTaskForceVisit {
+            if tab == .conversation { store.closeDrawer(); return }
+            taskForce.close(visit)
+          }
           if tab == .conversation && effectiveSnapshot.selectedCommodoreId == nil {
             store.guideDrawerToConversationSelection()
             focusDrawerRoster()
@@ -1198,7 +1318,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         state = true
       }
       .onChanged { value in
-        guard isScopeAligned, !store.isSearchPresented, !searchDismissing, objectiveRouter.route == nil else { return }
+        guard isScopeAligned, !store.isSearchPresented, !searchDismissing, objectiveRouter.route == nil, activeTaskForceVisit == nil else { return }
         if dragAxis == .vertical { return }
 
         let dx = value.translation.width
@@ -1343,6 +1463,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   }
 
   private func openCommodoreWithMotion(_ commodore: CommodoreSummary) {
+    if let visit = taskForce.snapshot.visit {
+      taskForce.close(visit)
+    }
     focusCoordinator.cancelPending(clearReturnTarget: true)
     if store.isDrawerOpen || store.isSearchPresented {
       // Selecting another owner while already in conversation does not change tabs.
@@ -1480,6 +1603,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     case let .question(ownerId, askId):
       guard commodores.contains(where: { $0.commodoreId == ownerId }) else { return }
       focusCoordinator.cancelPending(clearReturnTarget: true)
+      if let visit = activeTaskForceVisit { taskForce.close(visit) }
       store.openQuestion(commodoreId: ownerId, askId: askId, isSplit: isSplit)
 
     case .entry:
@@ -1498,6 +1622,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           session.isValid,
           session.accessGrade == .full,
           commodores.contains(where: { $0.commodoreId == ownerId }) else { return }
+    if let visit = activeTaskForceVisit { taskForce.close(visit) }
     store.clearAttentionReturnOrigin()
     pendingObjectiveAttentionDestination = destination
     focusCoordinator.captureReturnTarget(accessibilityFocus ?? fallbackReturnTarget)
@@ -1566,8 +1691,13 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       return true
     }
     if searchDismissing { return true }
+    if store.isDrawerOpen { return store.handleBack(isSplit: isSplit) }
     if store.isAttentionListOpen {
       dismissAttentionList()
+      return true
+    }
+    if let visit = activeTaskForceVisit {
+      closeTaskForce(visit)
       return true
     }
     return store.handleBack(isSplit: isSplit)

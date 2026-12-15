@@ -543,7 +543,7 @@ final class ConsoleAttentionHubBridge {
     case let .attention(attentionEvent):
       handleAttentionEvent(attentionEvent)
 
-    case .agentChanged:
+    case .agentChanged, .taskForce:
       break
     }
   }
