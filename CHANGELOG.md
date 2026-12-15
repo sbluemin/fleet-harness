@@ -5,6 +5,16 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.350.0] - 2026-12-15
+
+### fleet-console
+
+#### Added
+- Show each commander's own objective detail as a single-page right panel, open by default, when viewing a commander session chat.
+
+#### Changed
+- Commodore 1:1 and Taskforce reply goal links now consistently display the board action taken on each objective in a single line (such as steered, criteria approved, completed, stopped, consultation answered, or archived), while plain objective mentions continue to show only the title.
+
 ## [1.349.0] - 2026-12-14
 
 ### fleet-console
