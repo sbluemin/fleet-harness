@@ -21,7 +21,6 @@ final class AttentionTests: XCTestCase {
     XCTAssertEqual(projection.rows.map(\.destination), [ledger, .approvals, .information(ownerId: owner.id, objectiveId: board.id),
       .question(ownerId: owner.id, askId: ask.id)])
     XCTAssertEqual(projection.cardState(items[1].selection).requesterNames["member"], "Designer")
-    XCTAssertNil(ledger.ledgerScope(on: ObjectiveItem(id: board.id, commodoreId: owner.id, title: board.title)))
     let expired = AttentionProjection(items: items, objectives: [board], commodores: [owner], now: 50, english: true)
     XCTAssertEqual(expired.rows.count, 2)
     XCTAssertTrue(expired.selections.isEmpty)

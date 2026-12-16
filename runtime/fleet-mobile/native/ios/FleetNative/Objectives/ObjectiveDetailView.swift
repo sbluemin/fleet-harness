@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 
 /// Read-only Objective Detail screen.
@@ -13,13 +14,11 @@ struct ObjectiveDetailView: View {
   let strings: ObjectiveStrings
   let showBackButton: Bool
   let onBack: (() -> Void)?
-  var allowChat = false
   var focusMissionId: String? = nil
   var readonlyObjective: ObjectiveItem? = nil
   var onRefreshReadOnly: (() -> Void)? = nil
   var onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)? = nil
   var onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)? = nil
-  @State private var showingChat = false
   @State private var isArchivingStandalone = false
   @State private var archiveInstanceToken = UUID()
   @State private var actionError: String?
@@ -29,6 +28,7 @@ struct ObjectiveDetailView: View {
   @State private var activeSheet: DetailActionSheet?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.objectiveOwnerPort) private var ownerPort
   @State private var isBriefExpanded = false
   @State private var isRetroExpanded = false
 
@@ -291,27 +291,8 @@ struct ObjectiveDetailView: View {
         }
       }
     }
-    .allowsHitTesting(!showingChat)
-    .accessibilityHidden(showingChat)
-    .toolbar(showingChat ? .hidden : .visible, for: .navigationBar)
-    .overlay {
-      if showingChat && !isReadOnlyArchivedMode {
-        CommanderChatDestination(
-          store: store,
-          target: target,
-          avatarBook: avatarBook,
-          strings: strings,
-          onArchiveRootRecord: onArchiveRootRecord
-        ) {
-          showingChat = false
-        }
-        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-      }
-    }
-    .animation(reduceMotion ? .linear(duration: MobileHomeMotionSpec.reducedFadeDuration) : .easeInOut(duration: 0.26), value: showingChat)
     .onChange(of: target) { _, _ in
       archiveInstanceToken = UUID()
-      showingChat = false
       isBriefExpanded = false
       isRetroExpanded = false
       actionError = nil
@@ -330,12 +311,23 @@ struct ObjectiveDetailView: View {
     }
   }
 
+  /// Only a live objective whose owner is on the roster gets the way back to that Commodore's conversation.
+  private func talkToOwner(_ objective: ObjectiveItem) -> (() -> Void)? {
+    guard !isReadOnlyArchivedMode, let ownerPort, ownerPort.canOpen(objective.commodoreId) else { return nil }
+    let owner = objective.commodoreId
+    return { ownerPort.open(owner) }
+  }
+
   // MARK: - Detail Scroll Body
 
   private func detailScrollView(_ objective: ObjectiveItem) -> some View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
+          // Who waits for the person, read-only; replying happens with the owning Commodore.
+          if let session = store.detailSession {
+            ObjectiveWaitingInfo(session: session, objective: objective, isKorean: strings.isKorean, onTalk: talkToOwner(objective))
+          }
           headerSection(objective)
 
           if let actionError {
@@ -464,16 +456,6 @@ struct ObjectiveDetailView: View {
     }
 
     return VStack(alignment: .leading, spacing: 8) {
-      if allowChat && !isReadOnlyArchivedMode, store.chatSession(for: target) != nil {
-        Button {
-          guard store.chatSession(for: target) != nil else { return }
-          showingChat = true
-        } label: {
-          Label(strings.isKorean ? "지휘관 대화" : "Commander chat", systemImage: "bubble.left.and.bubble.right")
-            .fleetFont(.subheadline, weight: .medium)
-        }
-        .accessibilityIdentifier("openCommanderChat")
-      }
       Text(objective.title)
         .fleetFont(.title3, weight: .semibold)
         .foregroundStyle(.primary)
@@ -1827,4 +1809,28 @@ private struct ObjectiveContextActionSheet: View {
       }
     }
   }
+}
+
+/// One stable reference Home puts in the environment once. Reading `ownerIds` re-renders only the detail that asks.
+@MainActor
+@Observable
+final class ObjectiveOwnerPort {
+  private(set) var ownerIds: Set<String> = []
+  /// Closes the objective screen on top and opens the owner's existing conversation.
+  @ObservationIgnored var openCommodore: ((String) -> Void)?
+
+  func setOwners(_ ids: Set<String>) {
+    if ids != ownerIds { ownerIds = ids }
+  }
+
+  func canOpen(_ commodoreId: String) -> Bool { openCommodore != nil && ownerIds.contains(commodoreId) }
+
+  func open(_ commodoreId: String) {
+    guard canOpen(commodoreId) else { return }
+    openCommodore?(commodoreId)
+  }
+}
+
+extension EnvironmentValues {
+  @Entry var objectiveOwnerPort: ObjectiveOwnerPort? = nil
 }

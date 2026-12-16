@@ -292,6 +292,7 @@ private struct ConversationBody: View {
   @Environment(\.locale) private var locale
   @Environment(\.conversationCommodoreOpener) private var commodoreOpener
   @Environment(\.attentionFocusedAskId) private var envFocusedAskId
+  @Environment(\.conversationComposerLink) private var composerLink
 
   @StateObject private var viewModel: CommodoreConversationViewModel
   @StateObject private var attachmentStore: AttachmentComposerStore
@@ -624,7 +625,7 @@ private struct ConversationBody: View {
       .background(canvasBackground.ignoresSafeArea())
       .mobileHomeFloatingDock(veil: canvasBackground) {
         VStack(spacing: 0) {
-          if showHistory, let actionError = viewModel.turnActionError {
+          if showHistory, let actionError = viewModel.turnActionError(for: nil) {
             HStack(spacing: 8) {
               Image(systemName: "exclamationmark.triangle.fill")
                 .fleetFont(.caption1)
@@ -680,7 +681,7 @@ private struct ConversationBody: View {
                 )
               }
               Spacer(minLength: 0)
-              if viewModel.canSend && viewModel.hasClearableHistory {
+              if viewModel.canSend && viewModel.hasClearableHistory && viewModel.composerLease == nil {
                 Button {
                   viewModel.requestClearHistory()
                 } label: {
@@ -711,6 +712,18 @@ private struct ConversationBody: View {
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
           }
 
+          if viewModel.composerLease != nil {
+            // The detail's Log section holds the composer (iPad sheet beside this conversation).
+            Text(viewModel.strings.composerLeasedHint)
+              .fleetFont(.footnote)
+              .foregroundStyle(.secondary)
+              .multilineTextAlignment(.center)
+              .frame(maxWidth: columnMaxWidth)
+              .frame(maxWidth: .infinity)
+              .padding(.horizontal, 16)
+              .padding(.vertical, 12)
+              .accessibilityIdentifier("conversationComposerLeased")
+          } else {
           ConversationComposerView(
             text: $viewModel.draftText,
             canSend: viewModel.canSend,
@@ -746,11 +759,16 @@ private struct ConversationBody: View {
           )
           .frame(maxWidth: columnMaxWidth)
           .frame(maxWidth: .infinity)
+          }
         }
       }
       .alert(
         viewModel.strings.clearHistoryConfirmTitle,
-        isPresented: $viewModel.isConfirmingClearHistory
+        // Only a clear this conversation asked for; the Log's lease confirms its own.
+        isPresented: Binding(
+          get: { viewModel.isConfirmingClear(for: nil) },
+          set: { if !$0 && viewModel.isConfirmingClear(for: nil) { viewModel.cancelClearHistory() } }
+        )
       ) {
         Button(viewModel.strings.cancel, role: .cancel) {
           viewModel.cancelClearHistory()
@@ -774,6 +792,8 @@ private struct ConversationBody: View {
     }
     .onAppear {
       isVisible = true
+      composerLink?.attach(commodoreId: viewModel.scopeKey.commodoreId, tone: tone,
+                           viewModel: viewModel, attachments: attachmentStore)
       if let attentionStore {
         attentionItems = attentionStore.items
         attentionAccess = attentionStore.access
@@ -791,6 +811,10 @@ private struct ConversationBody: View {
       viewModel.setActive(false)
     }
     .onChange(of: hostSignature) { _, _ in syncHostState() }
+    .onChange(of: tone) { _, next in
+      composerLink?.attach(commodoreId: viewModel.scopeKey.commodoreId, tone: next,
+                           viewModel: viewModel, attachments: attachmentStore)
+    }
     .onChange(of: ownerRequest.wrappedValue, initial: true) { _, request in
       guard let request else { return }
       if let incoming = request.draft?.trimmingCharacters(in: .whitespacesAndNewlines),

@@ -3,12 +3,17 @@ import SwiftUI
 // MARK: - Root Overlay Route & Coordinator
 
 enum ObjectiveOverlayRoute: Hashable, Equatable, Sendable {
-  case all(sessionKey: String)
+  case all(sessionKey: String, commodoreId: String? = nil)
+
+  var initialCommodoreFilter: String? {
+    if case .all(_, let owner) = self { return owner }
+    return nil
+  }
   case direct(target: ObjectiveTargetKey, sessionKey: String)
 
   var sessionKey: String {
     switch self {
-    case .all(let key), .direct(_, let key):
+    case .all(let key, _), .direct(_, let key):
       return key
     }
   }
@@ -30,10 +35,10 @@ final class ObjectiveOverlayRouter: ObservableObject {
   @Published private(set) var route: ObjectiveOverlayRoute?
   private(set) var suppressTransition = false
 
-  func openAll(session: ConsoleSessionHandle) {
+  func openAll(session: ConsoleSessionHandle, commodoreId: String? = nil) {
     guard session.isValid, session.accessGrade == .full else { return }
     suppressTransition = false
-    route = .all(sessionKey: session.sessionKey)
+    route = .all(sessionKey: session.sessionKey, commodoreId: commodoreId)
   }
 
   func openDirect(
@@ -98,7 +103,11 @@ final class ObjectiveOverlayRouter: ObservableObject {
 @MainActor
 final class ObjectiveBrowserScreenState: ObservableObject {
   @Published var activeTab: ObjectiveFlowColumn = .fresh
-  @Published var selectedCommodoreFilterId: String? = nil
+  @Published var selectedCommodoreFilterId: String?
+
+  init(initialCommodoreFilter: String? = nil) {
+    selectedCommodoreFilterId = initialCommodoreFilter
+  }
   @Published var selectedTarget: ObjectiveTargetKey? = nil
   @Published var scrollAnchorKey: ObjectiveTargetKey? = nil
   @Published var focusReturnKey: ObjectiveTargetKey? = nil
@@ -155,7 +164,6 @@ final class ObjectiveBrowserScreenState: ObservableObject {
 /// - `initialTarget != nil` (`onOpenObjective(commodoreId, objectiveId)`): opens that detail directly
 ///   and returns straight to the departure screen via `onReturnToOrigin`.
 struct ObjectiveBrowserView: View {
-  let attentionDestination: AttentionDestination?
   @ObservedObject var store: ObjectiveBrowserStore
   let avatarBook: [String: MongleLook]
   let initialTarget: ObjectiveTargetKey?
@@ -165,23 +173,23 @@ struct ObjectiveBrowserView: View {
   let archivedFinishedSection: ((_ commodoreId: String) -> AnyView)?
   let onReturnToOrigin: (() -> Void)?
 
-  @StateObject private var screenState = ObjectiveBrowserScreenState()
+  @StateObject private var screenState: ObjectiveBrowserScreenState
 
   init(
-    attentionDestination: AttentionDestination? = nil,
     store: ObjectiveBrowserStore,
     avatarBook: [String: MongleLook] = [:],
     initialTarget: ObjectiveTargetKey? = nil,
+    initialCommodoreFilter: String? = nil,
     strings: ObjectiveStrings = .current,
     onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)? = nil,
     onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)? = nil,
     archivedFinishedSection: ((_ commodoreId: String) -> AnyView)? = nil,
     onReturnToOrigin: (() -> Void)? = nil
   ) {
-    self.attentionDestination = attentionDestination
     self.store = store
     self.avatarBook = avatarBook
     self.initialTarget = initialTarget
+    _screenState = StateObject(wrappedValue: ObjectiveBrowserScreenState(initialCommodoreFilter: initialCommodoreFilter))
     self.strings = strings
     self.onArchiveStandalone = onArchiveStandalone
     self.onArchiveRootRecord = onArchiveRootRecord
@@ -192,29 +200,17 @@ struct ObjectiveBrowserView: View {
   var body: some View {
     Group {
       if let directTarget = initialTarget {
-        if let attentionDestination {
-          CommanderChatDestination(
+        NavigationStack {
+          ObjectiveDetailView(
             store: store,
             target: directTarget,
             avatarBook: avatarBook,
             strings: strings,
-            attentionDestination: attentionDestination,
+            showBackButton: true,
+            onBack: { onReturnToOrigin?() },
+            onArchiveStandalone: onArchiveStandalone,
             onArchiveRootRecord: onArchiveRootRecord
-          ) { onReturnToOrigin?() }
-        } else {
-          NavigationStack {
-            ObjectiveDetailView(
-              store: store,
-              target: directTarget,
-              avatarBook: avatarBook,
-              strings: strings,
-              showBackButton: true,
-              onBack: { onReturnToOrigin?() },
-              allowChat: true,
-              onArchiveStandalone: onArchiveStandalone,
-              onArchiveRootRecord: onArchiveRootRecord
-            )
-          }
+          )
         }
       } else {
         ObjectiveListDetailStack(
@@ -316,7 +312,6 @@ private struct ObjectiveListDetailStack: View {
           screenState.returnToList()
         }
       },
-      allowChat: true,
       onArchiveStandalone: onArchiveStandalone,
       onArchiveRootRecord: onArchiveRootRecord
     )

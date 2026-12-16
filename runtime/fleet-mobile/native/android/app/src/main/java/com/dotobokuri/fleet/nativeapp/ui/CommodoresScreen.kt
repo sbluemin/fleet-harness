@@ -68,6 +68,8 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailResolution
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBrowserScreen
+import com.dotobokuri.fleet.nativeapp.ui.home.CommodoreSessionEntries
+import com.dotobokuri.fleet.nativeapp.ui.home.LocalCommodoreSessionEntries
 import com.dotobokuri.fleet.nativeapp.settings.SettingsMoreProvider
 import com.dotobokuri.fleet.nativeapp.settings.SettingsPhoneHost
 import com.dotobokuri.fleet.nativeapp.settings.SettingsReturnOrigin
@@ -109,43 +111,47 @@ import kotlinx.coroutines.launch
 // be synchronous so the first frame after a fold has the right target and opacity.
 private data class ObjectivesRoute(
   val target: ObjectiveSelectionKey? = null,
-  val attentionDestination: AttentionDestination? = null,
+  // The flow opened from one commodore's sessions: the whole board, filtered to that owner.
+  val commodoreFilter: String? = null,
 ) {
   companion object {
     val Saver = listSaver<ObjectivesRoute?, String>(
       save = { route ->
         when {
           route == null -> emptyList()
+          route.target == null && route.commodoreFilter != null -> listOf("owner", route.commodoreFilter)
           route.target == null -> listOf("all")
-          route.attentionDestination is AttentionDestination.Commander ->
-            listOf("cmd", route.target.commodoreId, route.target.objectiveId)
-          route.attentionDestination is AttentionDestination.Ledger ->
-            listOf("ledger", route.target.commodoreId, route.target.objectiveId, route.attentionDestination.participantId)
           else -> listOf("info", route.target.commodoreId, route.target.objectiveId)
         }
       },
       restore = { ids ->
         when {
           ids == listOf("all") -> ObjectivesRoute()
-          ids.size == 3 && ids[0] == "cmd" && ids.drop(1).none { it.isBlank() } ->
-            ObjectivesRoute(
-              target = ObjectiveSelectionKey(ids[1], ids[2]),
-              attentionDestination = AttentionDestination.Commander(ids[1], ids[2]),
-            )
-          ids.size == 4 && ids[0] == "ledger" && ids.drop(1).none { it.isBlank() } ->
-            ObjectivesRoute(
-              target = ObjectiveSelectionKey(ids[1], ids[2]),
-              attentionDestination = AttentionDestination.Ledger(ids[1], ids[2], ids[3]),
-            )
-          ids.size == 3 && ids[0] == "info" && ids.drop(1).none { it.isBlank() } ->
-            ObjectivesRoute(target = ObjectiveSelectionKey(ids[1], ids[2]), attentionDestination = null)
+          ids.size == 2 && ids[0] == "owner" && ids[1].isNotBlank() -> ObjectivesRoute(commodoreFilter = ids[1])
+          // "cmd" and "ledger" were saved by builds that still had the commander chat; they now open
+          // the same objective's details.
+          ids.size in 3..4 && ids[0] in setOf("info", "cmd", "ledger") && ids.drop(1).none { it.isBlank() } ->
+            ObjectivesRoute(target = ObjectiveSelectionKey(ids[1], ids[2]))
           ids.size == 2 && ids.none { it.isBlank() } ->
-            ObjectivesRoute(target = ObjectiveSelectionKey(ids[0], ids[1]), attentionDestination = null)
+            ObjectivesRoute(target = ObjectiveSelectionKey(ids[0], ids[1]))
           else -> null
         }
       },
     )
   }
+}
+
+/**
+ * A destination asked for from the commodore detail. The detail is its own window, so the home only
+ * holds focus again after it closes; the request waits for that focus and then goes through the
+ * home's usual guarded route. Kept in memory only, never saved.
+ */
+private sealed interface PendingSessionEntry {
+  data class Board(val commodoreId: String) : PendingSessionEntry
+  data class Archive(val commodoreId: String) : PendingSessionEntry
+  data class Attention(val row: AttentionRow) : PendingSessionEntry
+  // Every commander session opens its objective's details.
+  data class Session(val key: ObjectiveSelectionKey) : PendingSessionEntry
 }
 
 private class SettingsHomeActionBridge {
@@ -156,9 +162,15 @@ private class SettingsHomeActionBridge {
 @Composable
 fun CommodoresScreen(state: FleetUiState.Connected, vm: FleetViewModel) {
   BindMongleRendererLifecycle()
-  ConsoleManagerSheet(state, vm)
+  // The manager stays outside the roster boundary; only its QR photo picker borrows the window's trip.
+  val pickerTrip = remember { com.dotobokuri.fleet.nativeapp.attachments.SystemPickerTripRelay() }
+  androidx.compose.runtime.CompositionLocalProvider(
+    com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip provides pickerTrip,
+  ) {
+    ConsoleManagerSheet(state, vm)
+  }
   if (!state.session.isValid) return
-  RosterPrivacy(state, vm) { ConnectedHome(state, vm) }
+  RosterPrivacy(state, vm, tripRelay = pickerTrip) { ConnectedHome(state, vm) }
 }
 
 @Composable
@@ -224,6 +236,7 @@ private fun ConnectedHome(
   var isAttentionFullListOpen by remember(session.sessionKey) { mutableStateOf(false) }
   var attentionReturnOrigin by remember(session.sessionKey) { mutableStateOf<AttentionReturnOrigin?>(null) }
   var pendingOpenCommodoreId by remember(session.sessionKey) { mutableStateOf<String?>(null) }
+  var pendingSessionEntry by remember(session.sessionKey) { mutableStateOf<PendingSessionEntry?>(null) }
   var focusedAskId by remember(session.sessionKey) { mutableStateOf<String?>(null) }
 
   val indexed = activeObjectives.isNotEmpty()
@@ -309,16 +322,20 @@ private fun ConnectedHome(
   val tfPickCoordinator = remember {
     com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator()
   }
+  // The room's photo picker is a trip, not leaving: the roster keeps its live socket (RosterWindow).
+  val tfPickerTrip = com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip.current
   val tfMultiPicker = androidx.activity.compose.rememberLauncherForActivityResult(
     contract = androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(
       maxItems = com.dotobokuri.fleet.nativeapp.attachments.AttachmentLimits.MAX_COMMODORE_IMAGES,
     ),
   ) { uris ->
+    tfPickerTrip?.end()
     tfPickCoordinator.onLauncherCallback(uris)
   }
   val tfSinglePicker = androidx.activity.compose.rememberLauncherForActivityResult(
     contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
   ) { uri ->
+    tfPickerTrip?.end()
     tfPickCoordinator.onLauncherCallback(listOfNotNull(uri))
   }
   val taskForceState by key(taskForceConnection) { taskForceConnection.snapshot.collectAsState() }
@@ -379,13 +396,14 @@ private fun ConnectedHome(
 
   fun open(
     target: ObjectiveSelectionKey? = null,
-    attentionDestination: AttentionDestination? = null,
+    commodoreFilter: String? = null,
   ): Boolean {
-    if (route != null || !verified(target?.commodoreId) || vm.objectiveBoardFor(state) == null) return false
+    if (route != null || !verified(target?.commodoreId ?: commodoreFilter) || vm.objectiveBoardFor(state) == null) return false
     if (target != null && (target.commodoreId.isBlank() || target.objectiveId.isBlank())) return false
+    if (commodoreFilter != null && commodoreFilter.isBlank()) return false
     focusManager.clearFocus(force = true)
     leaving = false
-    route = ObjectivesRoute(target = target, attentionDestination = attentionDestination)
+    route = ObjectivesRoute(target = target, commodoreFilter = commodoreFilter)
     return true
   }
 
@@ -400,8 +418,8 @@ private fun ConnectedHome(
     if (row !in latest.rows) return
     val moved = when (val dest = row.destination) {
       is AttentionDestination.Information -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
-      is AttentionDestination.Commander -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId), dest)
-      is AttentionDestination.Ledger -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId), dest)
+      is AttentionDestination.Commander -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
+      is AttentionDestination.Ledger -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
       is AttentionDestination.Question -> {
         if (!verified(dest.ownerId)) return
         focusedAskId = dest.askId
@@ -489,7 +507,7 @@ private fun ConnectedHome(
   }
 
   val destination = route
-  val owner = destination?.target?.commodoreId
+  val owner = destination?.target?.commodoreId ?: destination?.commodoreFilter
   val ownerRemoved = owner != null && state.rosterValidation.phase == RosterValidationPhase.VERIFIED &&
     state.commodores.none { it.id == owner }
   val inValidationCover = state.rosterValidation.phase != RosterValidationPhase.VERIFIED
@@ -586,6 +604,7 @@ private fun ConnectedHome(
         isAttentionFullListOpen = false
         attentionReturnOrigin = null
         pendingOpenCommodoreId = null
+        pendingSessionEntry = null
         focusedAskId = null
         bannerModel = null
       }
@@ -614,7 +633,7 @@ private fun ConnectedHome(
   val archiveOwner = when (val r = archiveSearchRoute) {
     is ArchiveSearchHostRoute.CommodoreArchivedFinished -> r.commodoreId
     is ArchiveSearchHostRoute.FreshObjectiveDetail -> r.commodoreId
-    is ArchiveSearchHostRoute.ObjectiveConversationChat -> r.commodoreId
+    is ArchiveSearchHostRoute.StartedObjectiveDetail -> r.commodoreId
     is ArchiveSearchHostRoute.ArchivedFinishedDetail -> r.commodoreId
     else -> null
   }
@@ -711,7 +730,53 @@ private fun ConnectedHome(
     }
   }
 
-  CompositionLocalProvider(LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly }) {
+  // The commodore detail's sessions entries: its flow, its archived completed objectives and its attention
+  // rows, through the same guarded routes the home already uses once the detail window has closed.
+  val windowFocused = windowInfo.isWindowFocused
+  LaunchedEffect(pendingSessionEntry, windowFocused) {
+    val pending = pendingSessionEntry ?: return@LaunchedEffect
+    if (!windowFocused) {
+      // The detail is still closing. A request that never gets the window back is dropped, not replayed later.
+      delay(2_000)
+      if (pendingSessionEntry === pending) pendingSessionEntry = null
+      return@LaunchedEffect
+    }
+    pendingSessionEntry = null
+    if (isApprovalPanelOpen || isAttentionFullListOpen) return@LaunchedEffect
+    when (pending) {
+      is PendingSessionEntry.Board -> open(commodoreFilter = pending.commodoreId)
+      is PendingSessionEntry.Archive -> {
+        val entry = archiveEntry
+        if (entry != null && route == null && verified(pending.commodoreId)) {
+          focusManager.clearFocus(force = true)
+          entry.openArchivedFinishedSection(pending.commodoreId, SearchReturnTarget.HOME)
+        }
+      }
+      is PendingSessionEntry.Attention -> openAttentionRow(pending.row)
+      is PendingSessionEntry.Session -> open(pending.key)
+    }
+  }
+  val sessionEntries = remember(session, state.sessionId) {
+    fun request(entry: PendingSessionEntry): Boolean {
+      if (!session.isValid || route != null || isApprovalPanelOpen || isAttentionFullListOpen) return false
+      pendingSessionEntry = entry
+      return true
+    }
+    CommodoreSessionEntries(
+      openBoard = { commodoreId -> vm.objectiveBoardFor(state) != null && request(PendingSessionEntry.Board(commodoreId)) },
+      openArchive = { commodoreId -> archiveEntry != null && request(PendingSessionEntry.Archive(commodoreId)) },
+      openAttention = { row -> request(PendingSessionEntry.Attention(row)) },
+      openSession = { commodoreId, objectiveId ->
+        commodoreId.isNotBlank() && objectiveId.isNotBlank() && vm.objectiveBoardFor(state) != null &&
+          request(PendingSessionEntry.Session(ObjectiveSelectionKey(commodoreId, objectiveId)))
+      },
+    )
+  }
+
+  CompositionLocalProvider(
+    LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly },
+    LocalCommodoreSessionEntries provides sessionEntries.takeIf { !state.isReadOnly },
+  ) {
     SettingsHost(vm, settingsOverlayVisible) {
       FleetHomeScreen(
         profileEnabled = !state.isReadOnly && !state.managerVisible && state.rosterValidation.phase == RosterValidationPhase.VERIFIED,
@@ -766,6 +831,7 @@ private fun ConnectedHome(
           val request = androidx.activity.result.PickVisualMediaRequest(
             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
           )
+          tfPickerTrip?.begin()
           try {
             if (remainingSlots == 1) {
               tfSinglePicker.launch(request)
@@ -774,15 +840,19 @@ private fun ConnectedHome(
             }
             true
           } catch (e: kotlinx.coroutines.CancellationException) {
+            tfPickerTrip?.end()
             tfPickCoordinator.onLaunchFailed(reqId)
             throw e
           } catch (_: android.content.ActivityNotFoundException) {
+            tfPickerTrip?.end()
             tfPickCoordinator.onLaunchFailed(reqId)
             false
           } catch (_: SecurityException) {
+            tfPickerTrip?.end()
             tfPickCoordinator.onLaunchFailed(reqId)
             false
           } catch (_: IllegalStateException) {
+            tfPickerTrip?.end()
             tfPickCoordinator.onLaunchFailed(reqId)
             false
           }
@@ -888,7 +958,6 @@ private fun ConnectedHome(
                   freshClusters = matchedAssembly.freshClusters(),
                   activeObjectiveIdsByCommodore = matchedAssembly.activeObjectiveIdsByCommodore(),
                   theaterNames = matchedAssembly.theaterNames(),
-                  avatarLooks = state.avatarLooks,
                   onRetryArchive = matchedAssembly.onRetryArchive,
                   embedded = embedded,
                   onOpenDrawerMenu = matchedAssembly.onOpenDrawerMenu ?: openDrawer,
@@ -925,11 +994,19 @@ private fun ConnectedHome(
                       commodores = state.commodores,
                       boardController = sharedBoardController,
                       initialSelection = destination?.target,
-                      attentionDestination = destination?.attentionDestination,
+                      initialCommodoreFilterId = destination?.commodoreFilter,
                       avatarLooks = state.avatarLooks,
                       reduceMotion = reducedMotion,
                       onBack = { if (verified(owner)) leaving = true else route = null },
                       onAuthBlocked = { route = null },
+                      // The detail's "talk to the commodore" opens that commodore's own conversation.
+                      onTalkToCommodore = { commodoreId ->
+                        if (!isApprovalPanelOpen && !isAttentionFullListOpen && verified(commodoreId)) {
+                          focusManager.clearFocus(force = true)
+                          homeNavigationStore.scopeFor(homeScopeKey).openCommodoreConversation(commodoreId)
+                          leaving = true
+                        }
+                      },
                       onArchiveStandalone = matchedAssembly?.let { assembly ->
                         val targetDestination = destination
                         val gen = assembly.controller.captureGeneration()

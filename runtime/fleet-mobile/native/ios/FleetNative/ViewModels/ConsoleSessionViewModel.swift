@@ -27,6 +27,8 @@ final class ConsoleSessionViewModel: ObservableObject {
     // Live is created only after the login's list succeeds, before any foreground lease.
     var validation = RosterValidation(epoch: 0, phase: .verified)
     var avatars: [String: MongleLook] = [:]
+    /// False until this login's first avatar read (or a save) lands; an empty book alone does not say that.
+    var avatarsLoaded = false
     var updatedAt = Date()
     var refreshing = false
     var error: String?
@@ -68,6 +70,9 @@ final class ConsoleSessionViewModel: ObservableObject {
   var commodores: [CommodoreSummary] { live?.commodores ?? [] }
   var rosterValidation: RosterValidation? { live?.validation }
   var avatarBook: [String: MongleLook] { live?.avatars ?? [:] }
+  /// The stored book once it is known, nil before. The look editor waits for it so a fallback look is never
+  /// shown (or saved) as if it were the Commodore's real one.
+  var loadedAvatarBook: [String: MongleLook]? { live?.avatarsLoaded == true ? live?.avatars : nil }
   var lastUpdatedAt: Date? { live?.updatedAt }
   var listError: String? { live?.error }
   var isRefreshing: Bool { live?.refreshing ?? false }
@@ -489,6 +494,16 @@ final class ConsoleSessionViewModel: ObservableObject {
     }
   }
 
+  /// A saved look shows at once in every avatar of this login. A read still in flight from before the
+  /// save is dropped so it cannot paint the old look back.
+  func applyAvatarBook(_ book: [String: MongleLook], from session: ConsoleSessionHandle) {
+    guard let current = live, current.session === session, session.isValid else { return }
+    avatarTask?.cancel()
+    listGeneration = UUID()
+    live?.avatars = book
+    live?.avatarsLoaded = true
+  }
+
   private func loadAvatars(_ client: any ConsoleTransportClient, _ endpoint: ConsoleEndpoint) {
     avatarTask?.cancel()
     listGeneration = UUID()
@@ -498,6 +513,7 @@ final class ConsoleSessionViewModel: ObservableObject {
       guard let book = try? await client.fetchAvatars(endpoint: endpoint), !Task.isCancelled,
             let self, self.generation == attempt, self.listGeneration == list, self.live?.client === client else { return }
       self.live?.avatars = book
+      self.live?.avatarsLoaded = true
     }
   }
 }

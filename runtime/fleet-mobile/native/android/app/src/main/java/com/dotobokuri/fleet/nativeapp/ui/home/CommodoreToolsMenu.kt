@@ -1,5 +1,8 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import android.os.Build
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -38,6 +41,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.TrackChanges
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.MutableState
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
@@ -102,45 +113,68 @@ import org.json.JSONObject
 data class OwnerConversationRequest(val draft: String? = null, val objectiveId: String? = null)
 
 /**
- * The sections of the commodore detail screen that have a native destination, in the order of
- * 6272638ac `CommodoreMobileProfile`, titled like iOS (theaters · routines · memory · profile). Network
- * (map), commander sessions and the log have no native screen yet and are left out rather than shown
- * as rows that go nowhere. Keys stay stable for UI test tags.
+ * The rows of the commodore detail screen, in the order of 6272638ac `CommodoreMobileProfile`: the first
+ * card holds network (map), commander sessions, theaters, log and tasks; the second holds info and
+ * settings. Keys stay stable for UI test tags and saved navigation.
  */
 internal enum class CommodoreDetailSection(val key: String) {
+  MAP("map"),
+  SESSIONS("sessions"),
   THEATERS("theaters"),
+  LOG("log"),
   ROUTINES("routines"),
   INFO("info"),
   SETTINGS("settings");
 
+  /** The screen a row opens. Theaters live at the top of settings, as on the web. */
+  val destination: CommodoreDetailSection get() = if (this == THEATERS) SETTINGS else this
+
   companion object {
+    val firstCard = listOf(MAP, SESSIONS, THEATERS, LOG, ROUTINES)
+    val secondCard = listOf(INFO, SETTINGS)
+
     fun fromKey(key: String?): CommodoreDetailSection? = entries.firstOrNull { it.key == key }
   }
 }
 
-/** One grey value line beside a detail row. Null leaves only the chevron, as on the web. */
-internal data class CommodoreDetailValue(val text: String)
+internal enum class CommodoreDetailTone { NONE, AWAITING, DANGER }
 
+/** One grey value line beside a detail row. Null leaves only the chevron, as on the web. */
+internal data class CommodoreDetailValue(val text: String, val tone: CommodoreDetailTone = CommodoreDetailTone.NONE)
+
+/** The words of 6272638ac's commodore i18n (`commodore.tabs.*`, `commodore.mobile.*`, `commodore.edge.network`). */
 internal class CommodoreDetailLabels(val korean: Boolean) {
   val paneTitle: String get() = if (korean) "사령관 세부" else "Commodore details"
+  val sections: String get() = if (korean) "사령관 구역" else "Commodore sections"
   val openDetail: String get() = if (korean) "사령관 세부 열기" else "Open commodore details"
   val backToConversation: String get() = if (korean) "대화로 돌아가기" else "Back to conversation"
   val backToDetail: String get() = if (korean) "사령관 세부로 돌아가기" else "Back to commodore details"
   val open: String get() = if (korean) "열기" else "Open"
   val edit: String get() = if (korean) "편집" else "Edit"
-  val usage: String get() = if (korean) "사용" else "Usage"
   fun editDescription(name: String): String =
-    if (korean) "$name 이름·설명 편집" else "Edit $name's name and description"
+    if (korean) "${name}의 이름·모양 바꾸기" else "Change $name's name and look"
 
   fun title(section: CommodoreDetailSection): String = when (section) {
+    CommodoreDetailSection.MAP -> if (korean) "신경망" else "Network"
+    CommodoreDetailSection.SESSIONS -> if (korean) "지휘관 세션" else "Commander sessions"
     CommodoreDetailSection.THEATERS -> if (korean) "작전 구역" else "Theaters"
-    CommodoreDetailSection.ROUTINES -> if (korean) "루틴" else "Routines"
-    CommodoreDetailSection.INFO -> if (korean) "기억" else "Memory"
-    CommodoreDetailSection.SETTINGS -> if (korean) "프로필" else "Profile"
+    CommodoreDetailSection.LOG -> if (korean) "기록" else "Log"
+    CommodoreDetailSection.ROUTINES -> if (korean) "활동" else "Tasks"
+    CommodoreDetailSection.INFO -> if (korean) "정보" else "Info"
+    CommodoreDetailSection.SETTINGS -> if (korean) "설정" else "Settings"
   }
 
   fun count(n: Int): String = if (korean) "${n}개" else "$n"
   fun enabledCount(n: Int): String = if (korean) "${n}개 켜짐" else "$n enabled"
+
+  /** `commodore.mobile.attention` — the sessions value that takes the awaiting tone. */
+  fun isAttention(value: String): Boolean = value.startsWith(if (korean) "확인 필요 " else "Needs you ")
+
+  /** The foot line: usage · sessions · total cost (handled actions moved to the log row). */
+  fun usageLine(sessions: Int, costUsd: Double): String {
+    val cost = String.format(java.util.Locale.US, "%.2f", costUsd)
+    return if (korean) "사용 · 세션 $sessions · 누적 \$$cost" else "Usage · session $sessions · total \$$cost"
+  }
 }
 
 /** What the detail screen reads beyond the home roster. Every field stays null until its own request answers. */
@@ -152,15 +186,22 @@ internal data class CommodoreDetailSummary(
 
 /**
  * The value line of each row, from data the app actually holds — nothing is guessed. Mirrors the web:
- * theaters show the one label or a count, tasks show the enabled count once the state is read,
- * info shows the memory count only when there is memory, settings show the commodore model.
+ * network has none; sessions come from the sessions owner (needs you → in progress → objectives);
+ * theaters show the one label or a count; the log follows the run (turn, error, retry time, handled);
+ * tasks show the enabled count; info shows the memory count only when there is memory; settings show
+ * the commodore model.
  */
 internal fun commodoreDetailValue(
   section: CommodoreDetailSection,
   commodore: CommodoreItem,
   summary: CommodoreDetailSummary,
   labels: CommodoreDetailLabels,
+  sessionsValue: String?,
 ): CommodoreDetailValue? = when (section) {
+  CommodoreDetailSection.MAP -> null
+  CommodoreDetailSection.SESSIONS -> sessionsValue?.takeIf { it.isNotBlank() }?.let {
+    CommodoreDetailValue(it, if (labels.isAttention(it)) CommodoreDetailTone.AWAITING else CommodoreDetailTone.NONE)
+  }
   CommodoreDetailSection.THEATERS -> {
     val theaters = commodore.theaters
     val count = if (theaters.isNotEmpty()) theaters.size else commodore.theaterCount ?: 0
@@ -168,6 +209,11 @@ internal fun commodoreDetailValue(
       theaters.size == 1 && theaters[0].label.isNotBlank() -> CommodoreDetailValue(theaters[0].label)
       count > 0 -> CommodoreDetailValue(labels.count(count))
       else -> null
+    }
+  }
+  CommodoreDetailSection.LOG -> summary.view?.run?.let { run ->
+    commodoreLogValue(run, labels.korean)?.takeIf { it.isNotBlank() }?.let {
+      CommodoreDetailValue(it, if (run.phase == "error") CommodoreDetailTone.DANGER else CommodoreDetailTone.NONE)
     }
   }
   CommodoreDetailSection.ROUTINES -> summary.routinesEnabled?.let { CommodoreDetailValue(labels.enabledCount(it)) }
@@ -191,10 +237,11 @@ internal fun commodoreDetailStatus(view: ProfileCommodoreView, strings: ProfileS
 /**
  * Tapping the commodore's avatar or name opens the commodore detail screen of 6272638ac
  * (`CommodoreMobileProfile`): large avatar, name and status, then grouped rows with their current
- * value. A row opens its section one level deeper. System back and the back button go
- * section → detail → conversation. The conversation stays composed underneath, so its draft and
- * scroll position survive; memory's objective and review actions close the detail and hand the
- * request to the conversation as before.
+ * value, and 「Edit」 for the name and look. A row opens its section one level deeper. System back
+ * and the back button go section → detail → conversation. The conversation stays composed underneath,
+ * so its draft and scroll position survive; a section's objective, session or review request closes
+ * the detail and hands the request to the conversation. [avatarLooks] is the roster's avatar book,
+ * the stored look the edit sheet starts from.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -203,6 +250,7 @@ internal fun CommodoreToolsMenu(
   commodore: CommodoreItem,
   korean: Boolean,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  avatarLooks: Map<String, AvatarLook>,
   onRequest: (OwnerConversationRequest) -> Unit,
   label: @Composable () -> Unit,
 ) {
@@ -214,8 +262,30 @@ internal fun CommodoreToolsMenu(
   key(session.sessionKey, commodore.id) {
     var open by rememberSaveable { mutableStateOf(false) }
     var sectionKey by rememberSaveable { mutableStateOf<String?>(null) }
+    // Theaters opened from the sessions section return there, as on the web, instead of to the detail.
+    var returnSectionKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val showSection: (CommodoreDetailSection?) -> Unit = { next ->
+      val from = sectionKey
+      when {
+        next == CommodoreDetailSection.THEATERS && from == CommodoreDetailSection.SESSIONS.key -> {
+          returnSectionKey = from
+          sectionKey = next.key
+        }
+        next == null && returnSectionKey != null -> {
+          sectionKey = returnSectionKey
+          returnSectionKey = null
+        }
+        else -> {
+          returnSectionKey = null
+          sectionKey = next?.key
+        }
+      }
+    }
+    var editing by rememberSaveable { mutableStateOf(false) }
     val close = {
+      editing = false
       sectionKey = null
+      returnSectionKey = null
       open = false
     }
     Box(
@@ -235,7 +305,7 @@ internal fun CommodoreToolsMenu(
       }
       Dialog(
         // System back: section → detail → conversation. Memory's own back handler (an open entry) runs first.
-        onDismissRequest = { if (sectionKey != null) sectionKey = null else close() },
+        onDismissRequest = { if (sectionKey != null) showSection(null) else close() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
       ) {
         CommodoreDetailHost(
@@ -243,8 +313,12 @@ internal fun CommodoreToolsMenu(
           commodore = commodore,
           labels = labels,
           section = CommodoreDetailSection.fromKey(sectionKey),
+          returnsToSessions = returnSectionKey == CommodoreDetailSection.SESSIONS.key,
           commodoreAvatar = commodoreAvatar,
-          onSection = { sectionKey = it?.key },
+          avatarLooks = avatarLooks,
+          editing = editing,
+          onEditing = { editing = it },
+          onSection = showSection,
           onClose = close,
           onRequest = { request ->
             close()
@@ -263,7 +337,11 @@ private fun CommodoreDetailHost(
   commodore: CommodoreItem,
   labels: CommodoreDetailLabels,
   section: CommodoreDetailSection?,
+  returnsToSessions: Boolean,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  avatarLooks: Map<String, AvatarLook>,
+  editing: Boolean,
+  onEditing: (Boolean) -> Unit,
   onSection: (CommodoreDetailSection?) -> Unit,
   onClose: () -> Unit,
   onRequest: (OwnerConversationRequest) -> Unit,
@@ -278,7 +356,14 @@ private fun CommodoreDetailHost(
     if (section == null && shownSection != null) refresh += 1
     shownSection = section
   }
-  val summary = rememberCommodoreDetailSummary(session, commodore.id, labels.korean, refresh)
+  val summaryState = rememberCommodoreDetailSummary(session, commodore.id, labels.korean, refresh)
+  val summary = summaryState.value
+  val sessionsValue = rememberCommodoreSessionsValue(session, commodore, labels.korean, refresh)
+  // A saved alias shows at once; the roster's next read (the alias write reports a change) takes over.
+  var savedName by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(commodore.name) { savedName = null }
+  val shownName = savedName ?: commodore.name
+  val canEdit = session.accessGrade == ConsoleEntry.ACCESS_FULL
 
   Box(
     Modifier
@@ -300,7 +385,11 @@ private fun CommodoreDetailHost(
       ) {
         HomeFloatingBackButton(
           onClick = { if (section != null) onSection(null) else onClose() },
-          contentDescriptionText = if (section != null) labels.backToDetail else labels.backToConversation,
+          contentDescriptionText = when {
+            returnsToSessions -> if (labels.korean) "지휘관 세션으로 돌아가기" else "Back to commander sessions"
+            section != null -> labels.backToDetail
+            else -> labels.backToConversation
+          },
           modifier = Modifier.align(Alignment.CenterStart).testTag("commodore-detail-back"),
         )
         if (section != null) {
@@ -322,16 +411,23 @@ private fun CommodoreDetailHost(
       AnimatedContent(
         targetState = section,
         modifier = Modifier.weight(1f).fillMaxWidth(),
-        transitionSpec = { detailTransition(forward = targetState != null, reducedMotion = reducedMotion) },
+        transitionSpec = {
+          val returning = initialState == CommodoreDetailSection.THEATERS && targetState == CommodoreDetailSection.SESSIONS
+          detailTransition(forward = targetState != null && !returning, reducedMotion = reducedMotion)
+        },
         label = "commodoreDetailSection",
       ) { current ->
         if (current == null) {
           CommodoreDetailOverview(
             commodore = commodore,
+            name = shownName,
             labels = labels,
             summary = summary,
+            sessionsValue = sessionsValue,
             commodoreAvatar = commodoreAvatar,
-            onOpen = { if (session.isValid) onSection(it) },
+            // The alias is known once the state is read, so Save never clears an alias it has not seen.
+            onEdit = if (canEdit && summary.view != null) ({ if (session.isValid) onEditing(true) }) else null,
+            onOpen = { if (session.isValid) onSection(it.destination) },
           )
         } else {
           Box(
@@ -341,21 +437,77 @@ private fun CommodoreDetailHost(
               .testTag("commodore-detail-section-${current.key}"),
           ) {
             when (current) {
-              // The native profile holds name, description, theaters, models and deletion — the web
-              // reached theaters through its settings screen as well.
+              CommodoreDetailSection.MAP -> {
+                val context = LocalContext.current
+                val spec = remember(context) { MongleSharedRenderer.getInstance(context).spec }
+                val look = spec.resolveCommodoreLook(commodore.id, avatarLooks)
+                CommodoreMapScreen(
+                  session, commodore, summary.view, labels.korean, onRequest,
+                  coreTone = look.tone ?: spec.preset(look.base).tone,
+                  avatar = { commodoreAvatar(commodore) },
+                )
+              }
+              CommodoreDetailSection.SESSIONS -> {
+                val entries = LocalCommodoreSessionEntries.current
+                CommodoreSessionsScreen(
+                  session, commodore, labels.korean, onRequest,
+                  onTheaters = { if (session.isValid) onSection(CommodoreDetailSection.THEATERS) },
+                  // The home opens these once the detail has closed; nothing opens beneath the detail.
+                  onBoard = { if (entries?.openBoard?.invoke(commodore.id) == true) onRequest(OwnerConversationRequest()) },
+                  onArchive = { if (entries?.openArchive?.invoke(commodore.id) == true) onRequest(OwnerConversationRequest()) },
+                )
+              }
+              // The log, with the conversation's composer docked under it (sends land in the same transcript).
+              CommodoreDetailSection.LOG -> CommodoreLogDestination(session, commodore, labels.korean, onRequest)
+              // Settings is the native profile: theaters, models, name, description and deletion. The
+              // theaters row opens it too, as the web's did.
               CommodoreDetailSection.THEATERS, CommodoreDetailSection.SETTINGS ->
                 CommodoreProfileScreen(session, commodore.id)
               CommodoreDetailSection.ROUTINES -> CommodoreRoutinesScreen(session, commodore.id)
+              // Info: the description, then memory in one scroll (6272638ac). Memory's objective and
+              // review actions close the detail and hand the request to the conversation.
               CommodoreDetailSection.INFO -> CommodoreMemoryScreen(
                 session,
                 commodore.id,
                 onOpenObjective = { id -> onRequest(OwnerConversationRequest(objectiveId = id)) },
                 onRequestReview = { draft -> onRequest(OwnerConversationRequest(draft = draft)) },
+                header = summary.view?.let { view ->
+                  {
+                    CommodoreDetailDescription(
+                      session = session,
+                      commodoreId = commodore.id,
+                      view = view,
+                      korean = labels.korean,
+                      canEdit = canEdit,
+                      onSaved = { updated -> summaryState.value = summaryState.value.copy(view = updated) },
+                    )
+                  }
+                },
               )
             }
           }
         }
       }
+    }
+    val view = summary.view
+    if (editing && view != null && canEdit) {
+      val context = LocalContext.current
+      val spec = remember(context) { MongleSharedRenderer.getInstance(context).spec }
+      // Only the preview before the sheet's own fresh read of the book; never the look Save compares with.
+      val shownLook = spec.resolveCommodoreLook(commodore.id, avatarLooks)
+      CommodoreLookSheet(
+        session = session,
+        commodoreId = commodore.id,
+        name = shownName,
+        storedAlias = view.state.alias,
+        shownLook = shownLook,
+        labels = remember(labels.korean) { CommodoreLookLabels(labels.korean) },
+        onSaved = { alias ->
+          savedName = alias
+          refresh += 1
+        },
+        onClose = { onEditing(false) },
+      )
     }
   }
 }
@@ -372,13 +524,43 @@ private fun detailTransition(forward: Boolean, reducedMotion: Boolean): ContentT
   }
 }
 
-/** The dialog window draws under the system bars; keep their icons readable in light and dark. */
+/**
+ * The detail dialog is a full-screen page, edge to edge like the conversation under it (MainActivity's
+ * `enableEdgeToEdge`): the window covers the whole display including the cutout, with no dim and transparent
+ * bars, so the dialog theme's grey status-bar colour no longer shows as a band. Content keeps its own
+ * `safeDrawing` padding. Bar icons follow the app appearance; the navigation bar keeps the activity's
+ * contrast (system scrim on API 29+, the same light/dark scrims below it).
+ */
 @Composable
 private fun DetailSystemBarAppearance(dark: Boolean) {
   val view = LocalView.current
   DisposableEffect(view, dark) {
     val window = (view.parent as? DialogWindowProvider)?.window
     if (window != null) {
+      window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+      window.setDimAmount(0f)
+      WindowCompat.setDecorFitsSystemWindows(window, false)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        window.attributes = window.attributes.apply {
+          layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+          } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+          }
+        }
+      }
+      @Suppress("DEPRECATION")
+      window.statusBarColor = android.graphics.Color.TRANSPARENT
+      @Suppress("DEPRECATION")
+      window.navigationBarColor = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> android.graphics.Color.TRANSPARENT
+        dark -> DETAIL_NAV_DARK_SCRIM
+        else -> DETAIL_NAV_LIGHT_SCRIM
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = true
+      }
       WindowCompat.getInsetsController(window, view).apply {
         isAppearanceLightStatusBars = !dark
         isAppearanceLightNavigationBars = !dark
@@ -388,14 +570,19 @@ private fun DetailSystemBarAppearance(dark: Boolean) {
   }
 }
 
+// MainActivity's navigation scrims (androidx.activity's defaults), for API 26–28 where there is no system scrim.
+private val DETAIL_NAV_LIGHT_SCRIM = android.graphics.Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+private val DETAIL_NAV_DARK_SCRIM = android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+
 @Composable
 private fun rememberCommodoreDetailSummary(
   session: ConsoleSessionHandle,
   commodoreId: String,
   korean: Boolean,
   refresh: Int,
-): CommodoreDetailSummary {
-  var summary by remember(session.sessionKey, commodoreId) { mutableStateOf(CommodoreDetailSummary()) }
+): MutableState<CommodoreDetailSummary> {
+  val state = remember(session.sessionKey, commodoreId) { mutableStateOf(CommodoreDetailSummary()) }
+  var summary by state
   LaunchedEffect(session.sessionKey, commodoreId, refresh) {
     if (!session.isValid) return@LaunchedEffect
     coroutineScope {
@@ -421,7 +608,7 @@ private fun rememberCommodoreDetailSummary(
       }
     }
   }
-  return summary
+  return state
 }
 
 private suspend fun <T> attempt(block: suspend () -> T?): T? = try {
@@ -435,9 +622,12 @@ private suspend fun <T> attempt(block: suspend () -> T?): T? = try {
 @Composable
 private fun CommodoreDetailOverview(
   commodore: CommodoreItem,
+  name: String,
   labels: CommodoreDetailLabels,
   summary: CommodoreDetailSummary,
+  sessionsValue: String?,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  onEdit: (() -> Unit)?,
   onOpen: (CommodoreDetailSection) -> Unit,
 ) {
   val palette = rememberHomePalette()
@@ -458,7 +648,7 @@ private fun CommodoreDetailOverview(
       DetailAvatar(commodore, commodoreAvatar)
       Spacer(Modifier.height(12.dp))
       Text(
-        text = commodore.name,
+        text = name,
         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
         color = palette.primaryText,
         textAlign = TextAlign.Center,
@@ -477,15 +667,18 @@ private fun CommodoreDetailOverview(
         )
       }
       Spacer(Modifier.height(12.dp))
+      // 「Edit」 opens the name and look sheet. It waits for the state read (the stored alias) and a full login.
       Surface(
-        onClick = { onOpen(CommodoreDetailSection.SETTINGS) },
+        onClick = { onEdit?.invoke() },
+        enabled = onEdit != null,
         shape = CircleShape,
         color = palette.floatingSurface,
         border = BorderStroke(1.dp, palette.hairline),
         modifier = Modifier
           .heightIn(min = 36.dp)
+          .alpha(if (onEdit != null) 1f else 0.5f)
           .semantics {
-            contentDescription = labels.editDescription(commodore.name)
+            contentDescription = labels.editDescription(name)
             role = Role.Button
           }
           .testTag("commodore-detail-edit"),
@@ -495,27 +688,31 @@ private fun CommodoreDetailOverview(
         }
       }
       Spacer(Modifier.height(24.dp))
-      DetailCard(
-        palette = palette,
-        rows = listOf(CommodoreDetailSection.THEATERS, CommodoreDetailSection.ROUTINES),
-        commodore = commodore,
-        summary = summary,
-        labels = labels,
-        onOpen = onOpen,
-      )
-      Spacer(Modifier.height(16.dp))
-      DetailCard(
-        palette = palette,
-        rows = listOf(CommodoreDetailSection.INFO, CommodoreDetailSection.SETTINGS),
-        commodore = commodore,
-        summary = summary,
-        labels = labels,
-        onOpen = onOpen,
-      )
+      Column(Modifier.semantics { contentDescription = labels.sections }) {
+        DetailCard(
+          palette = palette,
+          rows = CommodoreDetailSection.firstCard,
+          commodore = commodore,
+          summary = summary,
+          sessionsValue = sessionsValue,
+          labels = labels,
+          onOpen = onOpen,
+        )
+        Spacer(Modifier.height(16.dp))
+        DetailCard(
+          palette = palette,
+          rows = CommodoreDetailSection.secondCard,
+          commodore = commodore,
+          summary = summary,
+          sessionsValue = sessionsValue,
+          labels = labels,
+          onOpen = onOpen,
+        )
+      }
       if (view != null) {
         Spacer(Modifier.height(16.dp))
         Text(
-          text = "${labels.usage} · ${profileStrings.usageLine(view.run.sessionCount, view.run.costUsd, view.run.actions)}",
+          text = labels.usageLine(view.run.sessionCount, view.run.costUsd),
           style = MaterialTheme.typography.labelSmall,
           color = palette.mutedText,
           textAlign = TextAlign.Center,
@@ -554,6 +751,7 @@ private fun DetailCard(
   rows: List<CommodoreDetailSection>,
   commodore: CommodoreItem,
   summary: CommodoreDetailSummary,
+  sessionsValue: String?,
   labels: CommodoreDetailLabels,
   onOpen: (CommodoreDetailSection) -> Unit,
 ) {
@@ -570,7 +768,7 @@ private fun DetailCard(
           palette = palette,
           icon = section.icon(),
           label = labels.title(section),
-          value = commodoreDetailValue(section, commodore, summary, labels),
+          value = commodoreDetailValue(section, commodore, summary, labels, sessionsValue),
           openLabel = labels.open,
           tag = "commodore-detail-row-${section.key}",
           onClick = { onOpen(section) },
@@ -581,6 +779,9 @@ private fun DetailCard(
 }
 
 private fun CommodoreDetailSection.icon(): ImageVector = when (this) {
+  CommodoreDetailSection.MAP -> Icons.Outlined.Hub
+  CommodoreDetailSection.SESSIONS -> Icons.Outlined.TrackChanges
+  CommodoreDetailSection.LOG -> Icons.AutoMirrored.Outlined.ReceiptLong
   CommodoreDetailSection.THEATERS -> Icons.Outlined.FolderOpen
   CommodoreDetailSection.ROUTINES -> Icons.Outlined.Schedule
   CommodoreDetailSection.INFO -> Icons.AutoMirrored.Outlined.LibraryBooks
@@ -621,7 +822,11 @@ private fun DetailRow(
       Text(
         text = value.text,
         style = MaterialTheme.typography.bodyMedium,
-        color = palette.mutedText,
+        color = when (value.tone) {
+          CommodoreDetailTone.AWAITING -> palette.statusWaiting
+          CommodoreDetailTone.DANGER -> palette.statusError
+          CommodoreDetailTone.NONE -> palette.mutedText
+        },
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.End,

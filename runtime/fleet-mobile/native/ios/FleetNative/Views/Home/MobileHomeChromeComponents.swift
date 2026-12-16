@@ -165,6 +165,7 @@ struct MobileHomeBottomTabBar: View {
   let activeTab: MobileHomeTab
   let accessibilityFocus: AccessibilityFocusState<MobileHomeAccessibilityTarget?>.Binding
   let onSelect: (MobileHomeTab) -> Void
+  var underConversation = false
 
   var body: some View {
     HStack(spacing: 0) {
@@ -204,11 +205,13 @@ struct MobileHomeBottomTabBar: View {
     .padding(.top, 4)
     .padding(.bottom, 6)
     .background(
-      MobileHomePalette.canvas
+      (underConversation ? ConversationCanvas.color : MobileHomePalette.canvas)
         .overlay(alignment: .top) {
-          Rectangle()
-            .fill(MobileHomePalette.hairline.opacity(0.6))
-            .frame(height: 0.5)
+          if !underConversation {
+            Rectangle()
+              .fill(MobileHomePalette.hairline.opacity(0.6))
+              .frame(height: 0.5)
+          }
         }
         .ignoresSafeArea(edges: .bottom)
     )

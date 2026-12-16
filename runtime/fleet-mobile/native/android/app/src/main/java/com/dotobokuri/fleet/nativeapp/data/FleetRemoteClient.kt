@@ -3,7 +3,7 @@ package com.dotobokuri.fleet.nativeapp.data
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveRecordsRequest
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentEndpoint
-import com.dotobokuri.fleet.nativeapp.commanderchat.AgentReadRoute
+import com.dotobokuri.fleet.nativeapp.objectives.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoster
@@ -43,7 +43,8 @@ data class CommodoreListResult(
 internal class FleetRemoteClient(
   private val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
 ) : com.dotobokuri.fleet.nativeapp.connections.ConsoleTransport,
-    com.dotobokuri.fleet.nativeapp.connections.ConsoleDisplayTransport {
+    com.dotobokuri.fleet.nativeapp.connections.ConsoleDisplayTransport,
+    com.dotobokuri.fleet.nativeapp.connections.ConsoleAvatarTransport {
   override fun join(
     target: SavedConsole,
     token: String?,
@@ -122,6 +123,21 @@ internal class FleetRemoteClient(
     return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
   }
 
+  override fun readAvatars(target: SavedConsole, cookies: Map<String, String>,
+                           request: RequestLifetime): ConsoleJSONResponse {
+    val response = execute(target, target.avatarsUrl, "GET", null, cookies, includeOrigin = false, request = request)
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+  }
+
+  override fun writeAvatars(target: SavedConsole, cookies: Map<String, String>, body: String,
+                            request: RequestLifetime): ConsoleJSONResponse {
+    // A write: the server's origin-write gate needs Origin, unlike the background GET.
+    val response = execute(target, target.avatarsUrl, "PUT", body, cookies, includeOrigin = true, request = request)
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+  }
+
   internal fun consoleRead(target: SavedConsole, cookies: Map<String, String>, route: ConsoleReadRoute, request: RequestLifetime): ConsoleJSONResponse {
     val response = execute(target, target.origin + route.path, "GET", null, cookies, includeOrigin = true, request = request)
     if (response.code == 401) throw FleetException(response.authError(), 401)
@@ -142,9 +158,9 @@ internal class FleetRemoteClient(
     return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
   }
 
-  fun eventFrames(target: SavedConsole, cookies: Map<String, String>, ticket: String, chat: Boolean): kotlinx.coroutines.flow.Flow<ConsoleEventFrame> {
-    requireExpectedAuthority(target, target.origin + if (chat) "/api/v1/agent/ws" else "/api/v1/events/ws")
-    return pinnedEventFrames(target, cookies, ticket, StrictPinnedTrustManager(target), StrictHostnameVerifier(target), chat)
+  fun eventFrames(target: SavedConsole, cookies: Map<String, String>, ticket: String): kotlinx.coroutines.flow.Flow<ConsoleEventFrame> {
+    requireExpectedAuthority(target, target.origin + "/api/v1/events/ws")
+    return pinnedEventFrames(target, cookies, ticket, StrictPinnedTrustManager(target), StrictHostnameVerifier(target))
   }
 
   override fun fetchRoster(target: SavedConsole, cookies: Map<String, String>): CommodoreListResult {
@@ -597,7 +613,10 @@ internal class FleetRemoteClient(
         } else {
           null
         }
-        book[key] = AvatarLook(base = base, tone = tone)
+        // The first drawn base, where 「Back to first」 returns. Only plain integers count.
+        val origin = (entry.opt("origin") as? Number)?.toDouble()
+          ?.takeIf { it.isFinite() && it % 1.0 == 0.0 && it >= 1 && it <= Int.MAX_VALUE }?.toInt()
+        book[key] = AvatarLook(base = base, tone = tone, origin = origin)
       }
       return book
     }

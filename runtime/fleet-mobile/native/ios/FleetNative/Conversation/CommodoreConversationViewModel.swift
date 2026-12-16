@@ -115,8 +115,51 @@ final class CommodoreConversationViewModel: ObservableObject {
   }
 
   var failedOriginal: ConversationOutbox.Submission? {
-    guard canSend, canPresentHistory(in: activeWindow) else { return nil }
+    guard canSend, canPresentComposer(in: composerWindow) else { return nil }
     return separateSubmission
+  }
+
+  // MARK: - Composer lease (detail Log section)
+
+  /// While the detail's Log section shows this conversation's composer, it borrows the one draft,
+  /// attachment, outbox and receipt path without presenting history. The conversation list keeps its
+  /// rows, scroll and reading anchor; its own composer and OpenUI draft/send are held until the lease ends.
+  @Published private(set) var composerLease: UUID?
+
+  /// One composer at a time. Nil while another lease is held or this login can no longer send.
+  func acquireComposerLease() -> UUID? {
+    guard composerLease == nil, !revoked, canSend, access?.valid() != false else { return nil }
+    let lease = UUID()
+    if retryPrompt != nil { retryPrompt = nil }
+    composerLease = lease
+    return lease
+  }
+
+  func releaseComposerLease(_ lease: UUID) {
+    guard composerLease == lease else { return }
+    if retryPrompt?.window == lease { retryPrompt = nil }
+    if clearRequestLease == lease {
+      // A clear already confirmed keeps running; only an open question goes away with the Log.
+      isConfirmingClearHistory = false
+      if !isClearingHistory { clearRequestLease = nil; turnActionError = nil }
+    }
+    composerLease = nil
+  }
+
+  /// The window the composer's failed original and retry prompt belong to.
+  private var composerWindow: UUID { composerLease ?? activeWindow }
+
+  private func canPresentComposer(in window: UUID?) -> Bool {
+    if let composerLease {
+      return window == composerLease && !revoked && canSend && access?.valid() != false
+    }
+    return canPresentHistory(in: window)
+  }
+
+  /// The caller holds the composer: the lease holder while one is out, otherwise the active conversation.
+  private func holdsComposer(_ lease: UUID?) -> Bool {
+    if let composerLease { return lease == composerLease }
+    return lease == nil && isActive
   }
 
   struct RetryPrompt: Equatable {
@@ -136,7 +179,7 @@ final class CommodoreConversationViewModel: ObservableObject {
   func confirmRetry(_ prompt: RetryPrompt) {
     guard retryPrompt == prompt else { return }
     retryPrompt = nil
-    guard canSubmit, canPresentHistory(in: prompt.window),
+    guard canSubmit, canPresentComposer(in: prompt.window),
           let send = eventHub.outbox.pending(scopeKey), send.id == prompt.sendID,
           send.unconfirmed, send.error != nil, send.revision == prompt.revision,
           draftRevision == prompt.revision else { return }
@@ -156,12 +199,12 @@ final class CommodoreConversationViewModel: ObservableObject {
   /// button, so a send in flight, a failed submission, read-only or an expired login
   /// leave the buttons inert.
   var canSendOpenUIReply: Bool {
-    isActive && !revoked && canSubmit && access?.valid() != false
+    isActive && composerLease == nil && !revoked && canSubmit && access?.valid() != false
   }
 
   /// Whether an OpenUI button may fill the composer.
   var canFillOpenUIDraft: Bool {
-    isActive && !revoked && canSend && access?.valid() != false
+    isActive && composerLease == nil && !revoked && canSend && access?.valid() != false
   }
 
   /// Sends the button's text as the person's message through the composer's outbox,
@@ -200,9 +243,23 @@ final class CommodoreConversationViewModel: ObservableObject {
     turnActionError = nil
   }
 
-  func requestClearHistory() {
-    guard isActive, !revoked, canSend, !isClearingHistory, clearHistoryAction != nil else { return }
+  /// Who asked to clear: nil for the conversation, or the Log's composer lease. Only that side shows
+  /// the confirmation and its failure, so the two never stack.
+  @Published private(set) var clearRequestLease: UUID?
+
+  func isConfirmingClear(for lease: UUID?) -> Bool {
+    isConfirmingClearHistory && clearRequestLease == lease
+  }
+
+  /// The clear's failure belongs to whoever confirmed it.
+  func turnActionError(for lease: UUID?) -> String? {
+    clearRequestLease == lease ? turnActionError : nil
+  }
+
+  func requestClearHistory(lease: UUID? = nil) {
+    guard holdsComposer(lease), !revoked, canSend, !isClearingHistory, clearHistoryAction != nil else { return }
     turnActionError = nil
+    clearRequestLease = lease
     isConfirmingClearHistory = true
   }
 
@@ -210,8 +267,9 @@ final class CommodoreConversationViewModel: ObservableObject {
     isConfirmingClearHistory = false
   }
 
-  func confirmClearHistory() {
-    guard isActive, !revoked, canSend, !isClearingHistory, let action = clearHistoryAction else {
+  func confirmClearHistory(lease: UUID? = nil) {
+    guard isConfirmingClearHistory, clearRequestLease == lease, holdsComposer(lease),
+          !revoked, canSend, !isClearingHistory, let action = clearHistoryAction else {
       isConfirmingClearHistory = false
       return
     }
@@ -222,7 +280,11 @@ final class CommodoreConversationViewModel: ObservableObject {
     turnActionTask?.cancel()
     turnActionTask = Task { [weak self] in
       guard let self else { return }
-      defer { self.isClearingHistory = false }
+      defer {
+        self.isClearingHistory = false
+        // The Log that asked has closed: its result now belongs to the conversation.
+        if let asked = self.clearRequestLease, asked != self.composerLease { self.clearRequestLease = nil }
+      }
       do {
         let data = try await action()
         guard !Task.isCancelled, self.access?.valid() != false else { return }
@@ -250,6 +312,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     guard isActive, !revoked, canSend, isTurning, !isStoppingTurn, let action = stopTurnAction else { return }
     isStoppingTurn = true
     turnActionError = nil
+    clearRequestLease = nil
     turnActionTask?.cancel()
     turnActionTask = Task { [weak self] in
       guard let self else { return }
@@ -282,6 +345,7 @@ final class CommodoreConversationViewModel: ObservableObject {
 
   private func performRetryAction(_ action: ConversationTurnAction?) {
     guard isActive, !revoked, canSend, !isRetryingTurn, let action else { return }
+    clearRequestLease = nil
     isRetryingTurn = true
     turnActionError = nil
     turnActionTask?.cancel()
@@ -493,6 +557,7 @@ final class CommodoreConversationViewModel: ObservableObject {
   private func revoke() {
     guard !revoked else { return }
     revoked = true
+    composerLease = nil
     setActive(false)
     olderLoadTask?.cancel(); sendTask?.cancel(); turnActionTask?.cancel()
     entries.removeAll(); liveEvents.removeAll(); rows.removeAll()
@@ -614,20 +679,21 @@ final class CommodoreConversationViewModel: ObservableObject {
     }
   }
 
-  func sendCurrentDraft(overrideText: String? = nil) {
-    guard isActive, !revoked, canSubmit, access?.valid() != false else { return }
+  /// `lease` is the Log section's composer lease; the conversation passes nil.
+  func sendCurrentDraft(overrideText: String? = nil, lease: UUID? = nil) {
+    guard holdsComposer(lease), !revoked, canSubmit, access?.valid() != false else { return }
     if let overrideText, !overrideText.utf8.elementsEqual(draftText.utf8) {
       draftText = overrideText
     }
     guard canSubmit else { return }
     let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed == "/clear", quotes.isEmpty, clearHistoryAction != nil {
-      requestClearHistory()
+      requestClearHistory(lease: lease)
       return
     }
     if let item = eventHub.outbox.pending(scopeKey), item.unconfirmed {
-      guard canPresentHistory(in: activeWindow), store.revision(for: scopeKey) == item.revision else { return }
-      retryPrompt = RetryPrompt(sendID: item.id, revision: item.revision, window: activeWindow)
+      guard canPresentComposer(in: composerWindow), store.revision(for: scopeKey) == item.revision else { return }
+      retryPrompt = RetryPrompt(sendID: item.id, revision: item.revision, window: composerWindow)
       return
     }
     submit(retry: nil)
@@ -669,6 +735,9 @@ final class CommodoreConversationViewModel: ObservableObject {
     let sender = messageSender
     let richSender = richMessageSender
     let prepare = detached ? nil : prepareAttachments
+    // A send from the Log's lease lands in the transcript like any new entry: it never pulls the
+    // conversation to the bottom or rewrites its reading anchor.
+    let leased = composerLease != nil
 
     sendTask?.cancel()
     // The explicit send belongs to this login even if SwiftUI releases the screen
@@ -676,7 +745,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     sendTask = Task { [self] in
       guard !Task.isCancelled, access?.valid() != false,
             eventHub.outbox.pending(targetScope)?.id == sendId else { return }
-      if let retry, !canPresentHistory(in: retry.window) || store.revision(for: scopeKey) != retry.revision {
+      if let retry, !canPresentComposer(in: retry.window) || store.revision(for: scopeKey) != retry.revision {
         eventHub.outbox.fail(sendId, owner: scopeKey.commodoreId, rejection: nil, unconfirmed: strings.unconfirmedSend)
         return
       }
@@ -714,7 +783,7 @@ final class CommodoreConversationViewModel: ObservableObject {
           self.onAttachmentsSent?()
         }
         self.eventHub.confirmed(decoded.entry, for: targetScope.commodoreId)
-        self.applyConfirmedEntry(decoded.entry, isOwnSend: true)
+        self.applyConfirmedEntry(decoded.entry, isOwnSend: !leased)
       } catch {
         guard !Task.isCancelled, !self.denied(error), self.access?.valid() != false else { return }
         let rejected = error is ConversationSendRejected

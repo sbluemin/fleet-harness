@@ -294,7 +294,6 @@ struct ObjectiveDecision: Decodable, Equatable, Sendable, Identifiable {
   let question: ObjectiveDecisionQuestion
   let answer: ObjectiveDecisionAnswer
   let declined: Bool?
-  let by: CommanderChatActor?
   let requestId: String?
   let at: Double
   let updatedAt: Double?
@@ -624,11 +623,6 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let followups: [ObjectiveFollowupSummary]
   let followupBatches: [ObjectiveFollowupBatch]
   let removed: ObjectiveRemoved?
-  let actions: [CommanderChatBoardActionRecord]
-  let actionCounts: [String: Int]
-  let memberHistory: [CommanderChatMemberHistoryRecord]
-  let consultations: [CommanderChatConsultationRecord]
-  let addedBy: CommanderChatActor?
   let edited: ObjectiveEditedInfo?
   let planRequest: String?
 
@@ -637,7 +631,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     case commenced, planning, note, commander, done, awaitingHandoff, awaitingReview
     case handoff, dueDate, today, boardUpdatedAt, stoppedAt, criteria, criteriaProposals
     case members, missions, decisions, results, personHolds, followups, followupBatches, removed
-    case actions, actionCounts, memberHistory, consultations, addedBy, edited, planRequest
+    case edited, planRequest
   }
 
   init(id: String, commodoreId: String, theaterId: String = "", title: String,
@@ -654,11 +648,6 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
        personHolds: [ObjectivePersonHold] = [], followups: [ObjectiveFollowupSummary] = [],
        followupBatches: [ObjectiveFollowupBatch] = [],
        removed: ObjectiveRemoved? = nil,
-       actions: [CommanderChatBoardActionRecord] = [],
-       actionCounts: [String: Int] = [:],
-       memberHistory: [CommanderChatMemberHistoryRecord] = [],
-       consultations: [CommanderChatConsultationRecord] = [],
-       addedBy: CommanderChatActor? = nil,
        edited: ObjectiveEditedInfo? = nil,
        planRequest: String? = nil) {
     self.id = id
@@ -691,11 +680,6 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     self.followups = followups
     self.followupBatches = followupBatches
     self.removed = removed
-    self.actions = actions
-    self.actionCounts = actionCounts
-    self.memberHistory = memberHistory
-    self.consultations = consultations
-    self.addedBy = addedBy
     self.edited = edited
     self.planRequest = planRequest
   }
@@ -732,11 +716,6 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     followups = try container.decodeIfPresent([ObjectiveFollowupSummary].self, forKey: .followups) ?? []
     followupBatches = try container.decodeIfPresent([ObjectiveFollowupBatch].self, forKey: .followupBatches) ?? []
     removed = try container.decodeIfPresent(ObjectiveRemoved.self, forKey: .removed)
-    actions = try container.decodeIfPresent([CommanderChatBoardActionRecord].self, forKey: .actions) ?? []
-    actionCounts = try container.decodeIfPresent([String: Int].self, forKey: .actionCounts) ?? [:]
-    memberHistory = try container.decodeIfPresent([CommanderChatMemberHistoryRecord].self, forKey: .memberHistory) ?? []
-    consultations = try container.decodeIfPresent([CommanderChatConsultationRecord].self, forKey: .consultations) ?? []
-    addedBy = try container.decodeIfPresent(CommanderChatActor.self, forKey: .addedBy)
     edited = try container.decodeIfPresent(ObjectiveEditedInfo.self, forKey: .edited)
     planRequest = try container.decodeIfPresent(String.self, forKey: .planRequest)
   }

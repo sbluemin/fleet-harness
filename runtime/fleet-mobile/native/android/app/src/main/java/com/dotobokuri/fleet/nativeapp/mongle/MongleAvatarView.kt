@@ -102,6 +102,8 @@ fun MongleAvatarView(
   fallbackInitial: String,
   size: Dp = 44.dp,
   modifier: Modifier = Modifier,
+  /** A spec state the look editor previews (running, awaiting, unseen, idle, ended) instead of the run phase. */
+  previewState: String? = null,
 ) {
   val context = LocalContext.current
   val renderer = remember(context) { MongleSharedRenderer.getInstance(context) }
@@ -110,7 +112,7 @@ fun MongleAvatarView(
   val look = remember(renderer, commodoreId, avatarLooks) {
     renderer.spec.resolveCommodoreLook(commodoreId, avatarLooks)
   }
-  val state = remember(runPhase) { MongleSpec.mapRunPhaseToState(runPhase) }
+  val state = remember(runPhase, previewState) { previewState ?: MongleSpec.mapRunPhaseToState(runPhase) }
   val input = remember(look, state, runStep, lightBg) {
     MongleAvatarInput(
       baseId = look.base,

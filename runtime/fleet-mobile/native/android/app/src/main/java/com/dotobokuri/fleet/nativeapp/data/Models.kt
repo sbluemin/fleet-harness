@@ -57,6 +57,8 @@ data class CommodoreItem(
 data class AvatarLook(
   val base: Int,
   val tone: String? = null,
+  /** The first drawn plain base the server keeps for 「Back to first」; null when the book has none. */
+  val origin: Int? = null,
 )
 
 enum class FleetErrorCode {

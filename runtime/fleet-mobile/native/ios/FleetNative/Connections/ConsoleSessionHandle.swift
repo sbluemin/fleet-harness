@@ -18,9 +18,6 @@ enum ConsoleRoute: String, Sendable {
   case taskForcePost = "/api/v1/taskforce/post"
   case eventsTicket = "/api/v1/events/ticket"
   case objectivesState = "/api/v1/objectives/state"
-  case agentTicket = "/api/v1/agent/ticket"
-  case commanderMessage = "/api/v1/objectives/commander/message"
-  case conversationBroadcast = "/api/v1/objectives/conversation/broadcast"
   case commanderStop = "/api/v1/objectives/commander/stop"
   case approvalsList = "/api/v1/approvals/list"
   case approvalsAnswer = "/api/v1/approvals/answer"
@@ -135,11 +132,11 @@ final class ConsoleSessionHandle: Sendable {
 
   // Keep the authenticated origin inside this generation. Frame decoding runs
   // off the main actor; invalidation closes an idle receive as well as an upgrade.
-  nonisolated func receiveEvents(ticket: String, channel: PinnedEventSocket.Channel = .events, onFrame: @Sendable (PinnedEventSocket.Frame) async throws -> Void) async throws {
+  nonisolated func receiveEvents(ticket: String, onFrame: @Sendable (PinnedEventSocket.Frame) async throws -> Void) async throws {
     guard lifetime.isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
     guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
-    let socket = try pinned.eventSocket(endpoint: endpoint, ticket: ticket, channel: channel)
+    let socket = try pinned.eventSocket(endpoint: endpoint, ticket: ticket)
     let unregister = await onInvalidate { socket.cancel() }
     defer {
       unregister()
@@ -149,7 +146,6 @@ final class ConsoleSessionHandle: Sendable {
     for try await frame in socket.frames() {
       guard lifetime.isValid, !Task.isCancelled else { throw CancellationError() }
       try await onFrame(frame)
-      socket.advanceJournal()
     }
     if !lifetime.isValid { throw CancellationError() }
   }
@@ -157,7 +153,7 @@ final class ConsoleSessionHandle: Sendable {
   func post(_ route: ConsoleRoute, body: Data, clientSendId: UUID? = nil) async throws -> ConsoleJSONResponse {
     guard isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full || route == .eventsTicket else { throw ConsoleClientError.monitoringAccessDenied }
-    let sends = route == .message || route == .commanderMessage || route == .conversationBroadcast || route == .taskForcePost
+    let sends = route == .message || route == .taskForcePost
     guard sends == (clientSendId != nil) else { throw ConsoleClientError.invalidRequest }
     return try await perform { request in
       try await client.post(endpoint: endpoint, route: route, body: body, clientSendId: clientSendId, request: request)
@@ -212,6 +208,16 @@ final class ConsoleSessionHandle: Sendable {
     guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
     return try await perform { request in
       try await pinned.consoleRead(endpoint: endpoint, route: route, request: request)
+    }
+  }
+
+  /// Saves one Commodore's look (`PUT /api/v1/avatars`, mode `set`) and returns the saved book.
+  func setCommodoreAvatar(commodoreId: String, base: Int, tone: String?) async throws -> [String: MongleLook] {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.setCommodoreAvatar(endpoint: endpoint, commodoreId: commodoreId, base: base, tone: tone, request: request)
     }
   }
 

@@ -122,6 +122,66 @@ class ConversationSendBoundaryTest {
   }
 
   @Test
+  fun logAndConversationSendsShareOneComposerAndEachCarryItsOrigin() = runBlocking {
+    val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+    val cs = CoroutineScope(SupervisorJob() + dispatcher)
+    val store = ConversationMemoryStore()
+    val scope = ConversationScopeKey("c1", "acc1", "a")
+    val seq = AtomicInteger(0)
+    val logReceipt = CompletableDeferred<Unit>()
+    val ctrl = ConversationController(
+      coroutineScope = cs,
+      memoryStore = store,
+      scope = scope,
+      sessionKey = "s1",
+      initialCommodoreName = "Alpha",
+      initialReadOnly = false,
+      strings = ConversationStrings(Locale.KOREAN),
+      transcriptFetcher = { _, _ -> emptyTranscript("a") },
+      messageSender = { text, _ ->
+        if (text == "from log") logReceipt.await()
+        receiptJson("a", seq = seq.incrementAndGet().toLong(), text = text)
+      },
+      eventHub = null,
+      ioDispatcher = dispatcher,
+      clearHistoryAction = { "{}" },
+    )
+    ctrl.setActive(true)
+    waitUntil { ctrl.uiState.value.historyVerified }
+    // The conversation's reader is scrolled up; no send from either surface may move that anchor.
+    val reading = ReadingAnchor("c7", 12f, false)
+    store.saveReadingAnchor(scope, reading)
+
+    // The log's dock sends through the conversation's controller; its receipt arrives late.
+    ctrl.onDraftChanged("from log")
+    ctrl.sendDraft(ConversationSendOrigin.LOG)
+    waitUntil { ctrl.uiState.value.isSending }
+    logReceipt.complete(Unit)
+    waitUntil { !ctrl.uiState.value.isSending && ctrl.uiState.value.recentSentNonce == 1L }
+    assertEquals(ConversationSendOrigin.LOG, ctrl.uiState.value.recentSentOrigin)
+    assertEquals("", ctrl.uiState.value.draftText)
+
+    // A `/clear` asked from the log and cancelled sends nothing and labels nothing.
+    ctrl.onDraftChanged("/clear")
+    ctrl.sendDraft(ConversationSendOrigin.LOG)
+    assertTrue(ctrl.uiState.value.isConfirmingClearHistory)
+    ctrl.cancelClearHistory()
+    assertEquals("/clear", ctrl.uiState.value.draftText)
+    assertEquals(1, seq.get())
+
+    // The conversation's own next send is its own, whatever the log sent before it.
+    ctrl.onDraftChanged("from conversation")
+    ctrl.sendDraft()
+    waitUntil { !ctrl.uiState.value.isSending && ctrl.uiState.value.recentSentNonce == 2L }
+    assertEquals(ConversationSendOrigin.CONVERSATION, ctrl.uiState.value.recentSentOrigin)
+    assertEquals(listOf(1L, 2L), ctrl.uiState.value.entries.map { it.seq })
+    assertEquals(reading, store.loadReadingAnchor(scope))
+
+    ctrl.dispose()
+    cs.cancel()
+  }
+
+  @Test
   fun retryPromptIsInvalidatedByEditsEchoClearLeaveOrPermissionLoss() = runBlocking {
     val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
     for (action in listOf("edit", "echo", "clear", "leave", "denied", "queuedEdit", "queuedLeave")) {

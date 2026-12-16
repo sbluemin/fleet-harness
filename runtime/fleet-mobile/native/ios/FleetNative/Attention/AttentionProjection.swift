@@ -97,17 +97,3 @@ struct AttentionProjection {
     return result
   }
 }
-
-extension AttentionDestination {
-  /// Resolve again on the live board. A removed member cannot fall back to the group.
-  func ledgerScope(on board: ObjectiveItem) -> CommanderChatLedgerScope? {
-    switch self {
-    case let .commander(owner, root) where owner == board.commodoreId && root == board.id:
-      return .group
-    case let .ledger(owner, root, participant) where owner == board.commodoreId && root == board.id:
-      guard !participant.isEmpty, participant == root || board.members.contains(where: { $0.id == participant }) else { return nil }
-      return .participant(objectiveId: participant)
-    default: return nil
-    }
-  }
-}

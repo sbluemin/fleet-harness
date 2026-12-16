@@ -28,10 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
-import com.dotobokuri.fleet.nativeapp.commanderchat.ui.CommanderChatDestination
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
-import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailResolution
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailScreen
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
@@ -84,7 +82,6 @@ internal fun ArchiveSearchDestinationHost(
   freshClusters: List<SearchableFreshCluster>,
   activeObjectiveIdsByCommodore: Map<String, Set<String>>,
   theaterNames: Map<String, String>,
-  avatarLooks: Map<String, AvatarLook>,
   onRetryArchive: () -> Unit,
   embedded: Boolean = false,
   onOpenDrawerMenu: (() -> Unit)? = null,
@@ -264,7 +261,6 @@ internal fun ArchiveSearchDestinationHost(
         onBack = exitDetail,
         onRefresh = boardController::refresh,
         onRetry = boardController::retry,
-        onOpenChat = null,
         onArchiveStandalone = { obj ->
           scope.launch {
             if (controller.archiveStandaloneObjective(obj.commodoreId, obj.id, obj.title)) {
@@ -275,54 +271,38 @@ internal fun ArchiveSearchDestinationHost(
       )
     }
 
-    is ArchiveSearchHostRoute.ObjectiveConversationChat -> {
+    is ArchiveSearchHostRoute.StartedObjectiveDetail -> {
+      // A search result for an objective whose commander session started opens its details, like any
+      // other objective; the native commander chat was retired.
       val selection = ObjectiveSelectionKey(current.commodoreId, current.objectiveId)
       val resolution = resolveVerifiedBoardDetail(session, sharedState, boardState, selection)
-      val objective = (resolution as? ObjectiveDetailResolution.Found)?.objective
       val ownerName = commodoreNames[current.commodoreId]
       val auth = sharedState.authority
-      val canOpenChat = objective != null &&
-        ownerName != null &&
+      val canOpen = ownerName != null &&
         isSessionAuthorityAligned(session, auth, current.commodoreId) &&
-        boardState.sessionKey == session.sessionKey &&
-        session.conversationEvents?.isReady == true
-      val exitChat: () -> Unit = { coordinator.exitDestination(routeId) }
+        boardState.sessionKey == session.sessionKey
+      val exitDetail: () -> Unit = { coordinator.exitDestination(routeId) }
 
-      if (canOpenChat && objective != null && ownerName != null) {
-        CommanderChatDestination(
-          session = session,
-          objective = objective,
-          ownerName = ownerName,
-          avatarLooks = avatarLooks,
-          language = objectiveStrings.languageCode,
-          onBack = exitChat,
-          onArchiveRecord = { obj ->
-            scope.launch {
-              if (controller.archiveRootRecord(obj.commodoreId, obj.id, obj.title) != null) {
-                coordinator.exitDestination(routeId)
-              }
-            }
-          },
-        ) { missionId, closeInspector ->
-          val inspectorListState = rememberLazyListState()
-          ObjectiveDetailScreen(
-            resolution = resolution,
-            sessionKey = session.sessionKey,
-            commodoreName = ownerName,
-            theaterNames = theaterNames,
-            strings = objectiveStrings,
-            reducedMotion = reducedMotion,
-            listState = inspectorListState,
-            isRefreshing = (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true,
-            onBack = closeInspector,
-            onRefresh = boardController::refresh,
-            onRetry = boardController::retry,
-            onOpenChat = null,
-            focusMissionId = missionId,
-          )
-        }
+      BackHandler(onBack = exitDetail)
+      if (canOpen && ownerName != null) {
+        val listState = rememberLazyListState()
+        ObjectiveDetailScreen(
+          resolution = resolution,
+          sessionKey = session.sessionKey,
+          commodoreName = ownerName,
+          theaterNames = theaterNames,
+          strings = objectiveStrings,
+          reducedMotion = reducedMotion,
+          listState = listState,
+          isRefreshing = (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true,
+          onBack = exitDetail,
+          onRefresh = boardController::refresh,
+          onRetry = boardController::retry,
+          waitingSession = session,
+          // The detail stays read-only; talking goes to the owning commodore's own conversation.
+          onTalkToCommodore = { coordinator.openCommodoreFromDestination(routeId, current.commodoreId) },
+        )
       } else {
-        BackHandler(onBack = exitChat)
         NeutralUnavailablePane(
           isLoading = resolution is ObjectiveDetailResolution.Loading &&
             isSessionAuthorityAligned(session, auth, current.commodoreId),
@@ -335,7 +315,7 @@ internal fun ArchiveSearchDestinationHost(
             else -> ArchiveBlockReason.SESSION_INVALIDATED
           },
           strings = searchStrings,
-          onBack = exitChat,
+          onBack = exitDetail,
           modifier = modifier,
         )
       }
@@ -491,7 +471,6 @@ internal fun ArchivedFinishedReadOnlyDetailScreen(
     onBack = onBack,
     onRefresh = { reloadTick += 1 },
     onRetry = { reloadTick += 1 },
-    onOpenChat = null,
   )
 }
 

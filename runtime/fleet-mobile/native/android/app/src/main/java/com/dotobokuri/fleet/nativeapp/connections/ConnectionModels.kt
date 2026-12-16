@@ -137,6 +137,14 @@ internal interface ConsoleDisplayTransport {
                       request: RequestLifetime): ConsoleJSONResponse
 }
 
+/** Fixed `/api/v1/avatars` on the current login: a read, or a `PUT` whose body the session handle builds and checks. */
+internal interface ConsoleAvatarTransport {
+  fun readAvatars(target: SavedConsole, cookies: Map<String, String>, request: RequestLifetime): ConsoleJSONResponse
+
+  fun writeAvatars(target: SavedConsole, cookies: Map<String, String>, body: String,
+                   request: RequestLifetime): ConsoleJSONResponse
+}
+
 /**
  * Transport boundary for remote console authentication and commodore listing.
  */

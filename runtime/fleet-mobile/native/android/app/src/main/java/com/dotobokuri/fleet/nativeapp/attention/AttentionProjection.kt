@@ -1,8 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.attention
 
-import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderTimelineFilter
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
-import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
 
 /** Window-local navigation and the existing login's submit callback. Never instantiate another store here. */
@@ -77,16 +75,4 @@ internal class AttentionProjection(
     return boards[payload.objectiveId]?.takeIf { it.commodoreId == request.ownerId }?.title
   }
   private fun label(id: String) = owners[id]?.name?.trim()?.takeIf { it.isNotEmpty() && it != id }
-}
-
-/** Validate again against the newly loaded board, not the home snapshot. */
-internal fun AttentionDestination.ledgerFilter(board: ObjectiveItem): CommanderTimelineFilter? = when (this) {
-  is AttentionDestination.Commander -> CommanderTimelineFilter.All.takeIf {
-    ownerId == board.commodoreId && objectiveId == board.id
-  }
-  is AttentionDestination.Ledger -> CommanderTimelineFilter.Participant(participantId).takeIf {
-    ownerId == board.commodoreId && objectiveId == board.id && participantId.isNotBlank() &&
-      (participantId == board.id || board.members.any { member -> member.id == participantId })
-  }
-  else -> null
 }

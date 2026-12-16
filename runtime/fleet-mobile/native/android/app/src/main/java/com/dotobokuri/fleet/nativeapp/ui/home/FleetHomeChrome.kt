@@ -891,6 +891,7 @@ internal fun HomeConversationHeader(
   onRequest: (OwnerConversationRequest) -> Unit,
   commodore: CommodoreItem,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  avatarLooks: Map<String, com.dotobokuri.fleet.nativeapp.data.AvatarLook>,
   showBackButton: Boolean,
   onBack: () -> Unit,
   onOpenDrawer: (() -> Unit)? = null,
@@ -919,7 +920,7 @@ internal fun HomeConversationHeader(
       HomeFloatingMenuButton(onOpenDrawer, if (isKorean) "탐색 서랍 열기" else "Open navigation drawer", Modifier.align(Alignment.TopEnd))
     }
     // Avatar and name open the commodore detail screen (6272638ac), not a menu.
-    CommodoreToolsMenu(profileSession, commodore, profileKorean, commodoreAvatar, onRequest) {
+    CommodoreToolsMenu(profileSession, commodore, profileKorean, commodoreAvatar, avatarLooks, onRequest) {
       Column(
         modifier = Modifier.padding(horizontal = 54.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

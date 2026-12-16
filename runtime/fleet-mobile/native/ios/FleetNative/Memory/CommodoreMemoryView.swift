@@ -6,6 +6,9 @@ struct CommodoreMemoryView: View {
   @StateObject private var store: CommodoreMemoryStore
   private let onOpenObjective: ((String) -> Void)?
   private let onRequestReview: ((String) -> Void)?
+  /// The detail screen's Info section puts the Commodore description above the memory list.
+  private let header: AnyView?
+  private let rootTitle: String?
 
   init(
     session: ConsoleSessionHandle,
@@ -16,28 +19,34 @@ struct CommodoreMemoryView: View {
     _store = StateObject(wrappedValue: CommodoreMemoryStore(session: session, commodoreId: commodoreId))
     self.onOpenObjective = onOpenObjective
     self.onRequestReview = onRequestReview
+    self.header = nil
+    self.rootTitle = nil
   }
 
   /// The Commodore detail screen owns the store: its row counts entries and its back button walks the trail.
   init(
     store: CommodoreMemoryStore,
+    rootTitle: String? = nil,
+    header: AnyView? = nil,
     onOpenObjective: ((String) -> Void)? = nil,
     onRequestReview: ((String) -> Void)? = nil
   ) {
     _store = StateObject(wrappedValue: store)
     self.onOpenObjective = onOpenObjective
     self.onRequestReview = onRequestReview
+    self.header = header
+    self.rootTitle = rootTitle
   }
 
   var body: some View {
     Group {
       switch store.phase {
       case .loading:
-        loadingState
+        withHeader(loadingState)
       case .blocked(let reason):
-        blockedState(reason)
+        withHeader(blockedState(reason))
       case .failed(let message):
-        failedState(message)
+        withHeader(failedState(message))
       case .loaded:
         if let entry = store.currentEntry {
           MemoryEntryDetailView(
@@ -65,7 +74,7 @@ struct CommodoreMemoryView: View {
         }
       }
     }
-    .navigationTitle(store.currentEntry?.title ?? store.strings.title)
+    .navigationTitle(store.currentEntry?.title ?? rootTitle ?? store.strings.title)
     .navigationBarTitleDisplayMode(.inline)
     .onAppear { store.start() }
     .onDisappear { store.stop() }
@@ -84,6 +93,24 @@ struct CommodoreMemoryView: View {
   }
 
   // MARK: - States
+
+  /// The description stays reachable while memory loads, is blocked or failed.
+  @ViewBuilder
+  private func withHeader<Content: View>(_ content: Content) -> some View {
+    if let header {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          header
+          content.frame(minHeight: 220)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+      }
+      .background(Color(uiColor: .systemGroupedBackground))
+    } else {
+      content
+    }
+  }
 
   private var loadingState: some View {
     VStack(spacing: 12) {
@@ -136,6 +163,7 @@ struct CommodoreMemoryView: View {
   private var treeContent: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
+        if let header { header }
         if store.entries.isEmpty {
           emptyStateCard
         } else {

@@ -24,6 +24,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -218,6 +220,102 @@ class RosterWindowTest {
     window.focusChanged(true)
     assertNull(window.foreground)
     assertEquals(0, leases)
+  }
+
+  @Test fun photoPickerOverTheAppKeepsTheLiveSocketButStopExpiryAndInvalidationStillReverify() = runBlocking {
+    var connections = 0
+    val events = mutableListOf<HomeRosterEvent>()
+    val hub = CommodoreEventHub(
+      eventsProvider = { flow { connections++; emit(ConversationEvent.Opened); awaitCancellation() } },
+      reportRoster = { event, _ ->
+        events.add(event)
+        publish(state.rosterValidation.epoch + 1, if (event == HomeRosterEvent.GAP) GAP else VERIFYING)
+      },
+      isSessionValid = { true }, observeInvalidation = { {} },
+      dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+    )
+    var now = 1_000L
+    val window = RosterWindow(state.session, state.sessionId, { live }, hub::acquireForegroundLease, clock = { now }, tripGraceMs = 90_000L)
+    fun verifiedAgain() {
+      publish(state.rosterValidation.epoch, VERIFIED)
+      window.focusChanged(false); window.focusChanged(true)
+      assertEquals(VERIFIED, window.phase(window.foreground, state))
+      window.recovered()
+      events.clear()
+    }
+    window.resume()
+    verifiedAgain()
+
+    // The picker sheet over the still-visible app: paused, never stopped. Pixels hide, the socket stays.
+    window.beginTrip()
+    window.focusChanged(false)
+    assertEquals(90_000L, window.pauseForLifecycle(stopped = false))
+    now += 30_000L
+    window.endTrip()
+    // Focus can come back before ON_RESUME; even inside the grace only the resume shows pixels.
+    window.focusChanged(true)
+    assertNull(window.foreground)
+    window.resume(focused = true)
+    assertEquals(VERIFIED, window.phase(window.foreground, state))
+    assertEquals(emptyList<HomeRosterEvent>(), events)
+    assertEquals(1, connections)
+    assertFalse(window.quietRecovery)
+
+    // Home or screen off from the picker (or a full-screen picker) stops the app: released as before,
+    // and the return re-verifies behind a blank cover instead of the list screen.
+    window.beginTrip()
+    assertNotNull(window.pauseForLifecycle(stopped = false))
+    assertNull(window.pauseForLifecycle(stopped = true))
+    assertEquals(listOf(HomeRosterEvent.GAP), events)
+    assertTrue(window.quietRecovery)
+    window.resume()
+    assertNotEquals(VERIFIED, window.phase(window.foreground, state))
+    verifiedAgain()
+    assertFalse(window.quietRecovery)
+
+    // An ordinary leave is ordinary: released, and the list screen is not quieted.
+    assertNull(window.pauseForLifecycle(stopped = false))
+    assertEquals(listOf(HomeRosterEvent.GAP), events)
+    assertFalse(window.quietRecovery)
+    window.resume()
+    verifiedAgain()
+
+    // The sheet left open past the grace: the expiry releases while away.
+    window.beginTrip()
+    assertNotNull(window.pauseForLifecycle(stopped = false))
+    now += 90_000L
+    window.expireTrip()
+    assertEquals(listOf(HomeRosterEvent.GAP), events)
+    window.resume()
+    assertNotEquals(VERIFIED, window.phase(window.foreground, state))
+    verifiedAgain()
+
+    // Expired with no expiry callback: the resume itself releases and re-verifies.
+    window.beginTrip()
+    assertNotNull(window.pauseForLifecycle(stopped = false))
+    now += 120_000L
+    window.resume()
+    assertEquals(HomeRosterEvent.GAP, events.first())
+    assertNotEquals(VERIFIED, window.phase(window.foreground, state))
+    verifiedAgain()
+
+    // A picker that never opened ends its trip, so the next pause is ordinary.
+    window.beginTrip()
+    window.endTrip()
+    assertNull(window.pauseForLifecycle(stopped = false))
+    assertEquals(listOf(HomeRosterEvent.GAP), events)
+    window.resume()
+    verifiedAgain()
+
+    // Losing the login during a trip releases at once (RosterPrivacy's invalidation path is pause()).
+    window.beginTrip()
+    assertNotNull(window.pauseForLifecycle(stopped = false))
+    window.pause()
+    assertEquals(listOf(HomeRosterEvent.GAP), events)
+    state.session.invalidate()
+    window.resume()
+    assertNull(window.foreground)
+    hub.invalidate()
   }
 
   @Test fun offlineRetryWakesOnlyExistingWaitAndCannotQueueAnAttemptOrValidateRoster() = runBlocking {

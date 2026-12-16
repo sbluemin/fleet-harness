@@ -3,8 +3,6 @@ package com.dotobokuri.fleet.nativeapp.objectives
 import android.content.Context
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import com.dotobokuri.fleet.nativeapp.attention.AttentionDestination
-import com.dotobokuri.fleet.nativeapp.attention.ledgerFilter
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -111,7 +109,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.dotobokuri.fleet.nativeapp.commanderchat.ui.CommanderChatDestination
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
@@ -164,7 +161,6 @@ internal fun ObjectivesBrowserScreen(
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
   initialSelection: ObjectiveSelectionKey? = null,
-  attentionDestination: AttentionDestination? = null,
   initialCommodoreFilterId: String? = null,
   theaterNames: Map<String, String> = emptyMap(),
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
@@ -172,6 +168,7 @@ internal fun ObjectivesBrowserScreen(
   onAuthBlocked: (ObjectivesBlockReason) -> Unit = {},
   onArchiveStandalone: ((ObjectiveItem) -> Unit)? = null,
   onArchiveRecord: ((ObjectiveItem) -> Unit)? = null,
+  onTalkToCommodore: ((commodoreId: String) -> Unit)? = null,
 ) {
   val locale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
   val strings = remember(locale) { ObjectivesStrings.forLocale(locale) }
@@ -334,44 +331,18 @@ internal fun ObjectivesBrowserScreen(
         LazyListState()
       }
       val resolution = ObjectivesBoardController.resolveDetailFromState(boardState, selection)
-      val objective = (resolution as? ObjectiveDetailResolution.Found)?.objective
       val owner = commodoreNames[selection.commodoreId]
-      val canOpen = objective != null && owner != null && selection == activeSelection &&
-        session.isValid && session.conversationEvents?.isReady == true
-      var showingChat by rememberSaveable(session.sessionKey, selection.commodoreId, selection.objectiveId) {
-        mutableStateOf(false)
-      }
-      val entry = attentionDestination?.takeIf { directDetailMode && selection == directSelection }
-      val filter = if (objective != null) entry?.ledgerFilter(objective) else null
-      if (canOpen && entry != null && filter == null) {
-        // A removed participant must never fall through to a different ledger.
-        LaunchedEffect(selection, entry) { handleBack() }
-      } else if ((showingChat || filter != null) && canOpen) {
-        CommanderChatDestination(session, objective, owner, avatarLooks, strings.languageCode,
-          onBack = { if (entry != null) handleBack() else showingChat = false }, initialFilter = filter,
-          onArchiveRecord = onArchiveRecord) { id, close ->
-          val inspectorState = androidx.compose.foundation.lazy.rememberLazyListState()
-          ObjectiveDetailScreen(
-            resolution, session.sessionKey, owner, theaterNames, strings, reducedMotion, inspectorState,
-            (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true, close, controller::refresh,
-            controller::retry, focusMissionId = id,
-          )
-        }
-      } else {
-        ObjectiveDetailScreen(
-          resolution, session.sessionKey, owner ?: strings.blockedCommodoreDeletedTitle, theaterNames,
-          strings, reducedMotion, detailScrollState, (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true,
-          handleBack, controller::refresh, controller::retry,
-          onOpenChat = if (canOpen) ({
-            if (session.isValid && session.conversationEvents?.isReady == true &&
-              controller.resolveDetail(selection) is ObjectiveDetailResolution.Found) showingChat = true
-          }) else null,
-          onArchiveStandalone = onArchiveStandalone,
-          session = session,
-          boardController = controller,
-          isMutating = isMutating,
-        )
-      }
+      // Every objective, from Home, sessions, search or attention, opens here: the objective details.
+      ObjectiveDetailScreen(
+        resolution, session.sessionKey, owner ?: strings.blockedCommodoreDeletedTitle, theaterNames,
+        strings, reducedMotion, detailScrollState, (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true,
+        handleBack, controller::refresh, controller::retry,
+        onArchiveStandalone = onArchiveStandalone,
+        session = session,
+        boardController = controller,
+        isMutating = isMutating,
+        onTalkToCommodore = if (owner != null) onTalkToCommodore?.let { talk -> { talk(selection.commodoreId) } } else null,
+      )
     }
   }
 }
@@ -1097,12 +1068,14 @@ internal fun ObjectiveDetailScreen(
   onBack: () -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
-  onOpenChat: (() -> Unit)? = null,
   focusMissionId: String? = null,
   onArchiveStandalone: ((ObjectiveItem) -> Unit)? = null,
   session: ConsoleSessionHandle? = null,
   boardController: ObjectivesBoardController? = null,
   isMutating: Boolean = false,
+  // Reads who is waiting and what they asked; separate from [session] so a read-only detail can show it.
+  waitingSession: ConsoleSessionHandle? = session,
+  onTalkToCommodore: (() -> Unit)? = null,
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
   val canMutate = foundObjective != null &&
@@ -1375,8 +1348,9 @@ internal fun ObjectiveDetailScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp),
           ) {
             item(key = "hero") {
-              if (onOpenChat != null) TextButton(onClick = onOpenChat) {
-                Text(if (strings.isKorean) "지휘관 대화" else "Commander chat")
+              // Who is waiting and what they asked, read-only; talking goes to the owning commodore.
+              if (waitingSession != null && !objective.archived) {
+                ObjectiveWaitingInfo(waitingSession, objective, strings.isKorean, onTalkToCommodore)
               }
               DetailHeroHeader(
                 objective = objective,

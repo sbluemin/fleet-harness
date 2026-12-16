@@ -87,6 +87,8 @@ fun CommodoreMemoryScreen(
   modifier: Modifier = Modifier,
   onOpenObjective: ((String) -> Unit)? = null,
   onRequestReview: ((String) -> Unit)? = null,
+  /** Stands above the memory list in one scroll (the detail screen's description). Hidden while an entry is open. */
+  header: (@Composable () -> Unit)? = null,
 ) {
   val strings = remember { MemoryStrings.current() }
   val controller = remember(session.sessionKey, commodoreId) {
@@ -109,14 +111,26 @@ fun CommodoreMemoryScreen(
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background),
   ) {
+    val phaseHeader: @Composable (@Composable () -> Unit) -> Unit = { body ->
+      if (header == null) {
+        body()
+      } else {
+        Column(Modifier.fillMaxSize()) {
+          Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { header() }
+          Box(Modifier.weight(1f).fillMaxWidth()) { body() }
+        }
+      }
+    }
     when (val phase = state.phase) {
-      MemoryPhase.Loading -> MemoryLoadingState(strings)
-      is MemoryPhase.Blocked -> MemoryBlockedState(phase.reason, strings)
-      is MemoryPhase.Failed -> MemoryFailedState(
-        message = phase.message,
-        strings = strings,
-        onRetry = { controller.refresh(quiet = false) },
-      )
+      MemoryPhase.Loading -> phaseHeader { MemoryLoadingState(strings) }
+      is MemoryPhase.Blocked -> phaseHeader { MemoryBlockedState(phase.reason, strings) }
+      is MemoryPhase.Failed -> phaseHeader {
+        MemoryFailedState(
+          message = phase.message,
+          strings = strings,
+          onRetry = { controller.refresh(quiet = false) },
+        )
+      }
       MemoryPhase.Loaded -> {
         val currentEntry = state.currentEntry
         if (currentEntry != null) {
@@ -144,6 +158,7 @@ fun CommodoreMemoryScreen(
           MemoryTreeContent(
             state = state,
             strings = strings,
+            header = header,
             onRefresh = { controller.refresh(quiet = true) },
             onQueryChange = controller::updateQuery,
             onToggleStatusFilter = controller::toggleStatusFilter,
@@ -263,6 +278,7 @@ private fun MemoryFailedState(
 private fun MemoryTreeContent(
   state: CommodoreMemoryUiState,
   strings: MemoryStrings,
+  header: (@Composable () -> Unit)?,
   onRefresh: () -> Unit,
   onQueryChange: (String) -> Unit,
   onToggleStatusFilter: (MemoryStatusFilter?) -> Unit,
@@ -286,35 +302,42 @@ private fun MemoryTreeContent(
   }
 
   if (state.entries.isEmpty()) {
+    // Without a header the empty state stays centered; with one, both scroll together.
     Column(
-      modifier = Modifier
-        .fillMaxSize()
-        .padding(28.dp),
-      verticalArrangement = Arrangement.Center,
-      horizontalAlignment = Alignment.CenterHorizontally,
+      Modifier.fillMaxSize().then(if (header != null) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+      verticalArrangement = if (header == null) Arrangement.Center else Arrangement.Top,
     ) {
-      Icon(
-        imageVector = Icons.Rounded.BookmarkBorder,
-        contentDescription = null,
-        modifier = Modifier.size(32.dp),
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Spacer(modifier = Modifier.height(12.dp))
-      Text(
-        text = strings.empty,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-      )
-      Spacer(modifier = Modifier.height(14.dp))
-      TextButton(onClick = onRefresh) {
+      if (header != null) Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { header() }
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
         Icon(
-          imageVector = Icons.Rounded.Refresh,
+          imageVector = Icons.Rounded.BookmarkBorder,
           contentDescription = null,
-          modifier = Modifier.size(16.dp),
+          modifier = Modifier.size(32.dp),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(strings.refresh)
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+          text = strings.empty,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        TextButton(onClick = onRefresh) {
+          Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(strings.refresh)
+        }
       }
     }
     return
@@ -325,6 +348,9 @@ private fun MemoryTreeContent(
     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    if (header != null) {
+      item(key = "owner-header") { header() }
+    }
     item(key = "header") {
       Row(
         modifier = Modifier.fillMaxWidth(),

@@ -2,6 +2,7 @@ package com.dotobokuri.fleet.nativeapp.conversation
 
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewTreeObserver
@@ -19,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -44,6 +46,9 @@ import androidx.core.app.OnUserLeaveHintProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip
+import com.dotobokuri.fleet.nativeapp.attachments.SystemPickerTrip
+import com.dotobokuri.fleet.nativeapp.attachments.SystemPickerTripRelay
 import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
 import com.dotobokuri.fleet.nativeapp.connections.findHostActivity
 import com.dotobokuri.fleet.nativeapp.ui.FleetUiState
@@ -58,6 +63,8 @@ import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.VERIFIED
 internal fun RosterPrivacy(
   state: FleetUiState.Connected,
   vm: FleetViewModel,
+  /** Lends this window's picker trip to UI outside the boundary (the console manager's QR photo). */
+  tripRelay: SystemPickerTripRelay? = null,
   content: @Composable () -> Unit,
 ) {
   if (state.isReadOnly) {
@@ -68,9 +75,23 @@ internal fun RosterPrivacy(
   val view = LocalView.current
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val window = remember(view, lifecycle, vm, session, state.sessionId) {
-    RosterWindow(session, state.sessionId, { vm.uiState.value }) {
-      session.conversationEvents?.acquireForegroundLease()
+    RosterWindow(
+      session = session,
+      sessionId = state.sessionId,
+      current = { vm.uiState.value },
+      acquire = { session.conversationEvents?.acquireForegroundLease() },
+    )
+  }
+  // The photo picker this window opens is a trip, not leaving: see RosterWindow.
+  val pickerTrip = remember(window) {
+    object : SystemPickerTrip {
+      override fun begin() = window.beginTrip()
+      override fun end() = window.endTrip()
     }
+  }
+  DisposableEffect(tripRelay, pickerTrip) {
+    tripRelay?.target = pickerTrip
+    onDispose { if (tripRelay?.target === pickerTrip) tripRelay.target = null }
   }
   val background = MaterialTheme.colorScheme.background
   val cover = remember(window) { InactiveCover(view, background.toArgb()) }
@@ -96,6 +117,13 @@ internal fun RosterPrivacy(
       hide()
       window.pause()
     }
+    val main = Handler(Looper.getMainLooper())
+    val expire = Runnable { if (!disposed) window.expireTrip() }
+    fun lifecyclePause(stopped: Boolean) {
+      hide()
+      main.removeCallbacks(expire)
+      window.pauseForLifecycle(stopped)?.let { grace -> main.postDelayed(expire, grace) }
+    }
     val leaving = activity as? OnUserLeaveHintProvider
     val hint = Runnable { hide() }
     val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
@@ -103,8 +131,12 @@ internal fun RosterPrivacy(
     }
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
-        Lifecycle.Event.ON_RESUME -> window.resume(view.hasWindowFocus())
-        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> pause()
+        Lifecycle.Event.ON_RESUME -> {
+          main.removeCallbacks(expire)
+          window.resume(view.hasWindowFocus())
+        }
+        Lifecycle.Event.ON_PAUSE -> lifecyclePause(stopped = false)
+        Lifecycle.Event.ON_STOP -> lifecyclePause(stopped = true)
         else -> Unit
       }
     }
@@ -117,6 +149,7 @@ internal fun RosterPrivacy(
     }
     onDispose {
       disposed = true
+      main.removeCallbacks(expire)
       detach()
       lifecycle.removeObserver(observer)
       view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
@@ -131,6 +164,7 @@ internal fun RosterPrivacy(
   val verified = phase == VERIFIED
   var prepared by remember(turn, phase) { mutableStateOf(false) }
   val visible = verified && prepared
+  LaunchedEffect(window, verified) { if (verified) window.recovered() }
   val focus = LocalFocusManager.current
   LaunchedEffect(visible) { if (!visible) focus.clearFocus(force = true) }
   val hidden = Modifier.clearAndSetSemantics { hideFromAccessibility() }
@@ -152,13 +186,13 @@ internal fun RosterPrivacy(
     // stale rows even when the lifecycle-aware collector is behind the live VM.
     Box((if (visible) Modifier else hidden).drawWithContent {
       if (window.phase(turn, state) == VERIFIED) drawContent() else drawRect(background)
-    }) { content() }
+    }) { CompositionLocalProvider(LocalSystemPickerTrip provides pickerTrip, content = content) }
     if (!visible) {
       Box(Modifier.fillMaxSize().background(background).pointerInput(Unit) {
         awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
       }, contentAlignment = Alignment.Center) {
         if (phase != null && !verified) {
-          RosterRecovery(phase, session.conversationEvents, vm) { window.phase(turn, state) == phase }
+          RosterRecovery(phase, session.conversationEvents, vm, quiet = window.quietRecovery) { window.phase(turn, state) == phase }
         }
       }
     }
@@ -194,11 +228,15 @@ private fun RosterRecovery(
   phase: RosterValidationPhase,
   hub: CommodoreEventHub?,
   vm: FleetViewModel,
+  quiet: Boolean,
   current: () -> Boolean,
 ) {
   val locale = LocalConfiguration.current.locales[0]
   val strings = ConnectionsStrings.forLocale(locale)
   val offline = phase == GAP && hub?.canRetryConnection?.collectAsState()?.value == true
+  // Back from a photo picker that stopped the app: re-verify behind the same blank cover as the
+  // conversation. A failure or an offline socket still says so and offers its retry.
+  if (quiet && phase != FAILED && !offline) return
   val message = when {
     offline -> if (strings.isKorean) "콘솔에 다시 연결하는 중이에요." else "Reconnecting to the console…"
     phase == FAILED -> if (strings.isKorean) "사령관 목록을 불러오지 못했어요." else "Couldn't load the Commodore list."
