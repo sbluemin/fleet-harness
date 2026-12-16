@@ -1462,4 +1462,84 @@ class CommanderChatTest {
       scope.cancel()
     }
   }
+
+  @Test
+  fun openUiAnswerGoesToItsSpeakerLeavesTheDraftAndOpensOnlyThisObjective() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    val memberId = "00000000-0000-4000-8000-0000000000b1"
+    val obj = sampleObjective(
+      id = "00000000-0000-4000-8000-0000000000a1",
+      commodoreId = "cmd-1",
+      members = listOf(member(memberId, "builder")),
+      missions = listOf(mission("m-1"), mission("m-2")),
+    )
+    val session = FakeCommanderChatSession().apply {
+      sessionsProvider = {
+        listOf(
+          AgentSessionSnapshot(obj.id, "running", turnState = "idle", chatActive = true),
+          AgentSessionSnapshot(memberId, "running", turnState = "idle", chatActive = true),
+        )
+      }
+    }
+    val controller = CommanderChatController(
+      scope, session, obj, memoryStore = CommanderChatMemoryStore(), ioDispatcher = Dispatchers.Unconfined,
+    )
+    controller.setForeground(true)
+    controller.start()
+    waitUntil { controller.uiState.value.sessionsVerified }
+
+    // Send carries only the button text, to the speaker; the draft and chosen recipient stay.
+    controller.selectRecipient(CommanderSendTarget.Member(memberId))
+    controller.updateDraft("내가 쓰던 글")
+    controller.sendOpenUiReply("병합해 줘", toCommodore = false)
+    waitUntil { !controller.uiState.value.isSending && controller.uiState.value.lastSendResult != null }
+    assertEquals(listOf(Triple(obj.id, null as String?, "병합해 줘")), session.sentDirect.toList())
+    controller.sendOpenUiReply("사령관에게", toCommodore = true)
+    waitUntil { session.sentCommodore.isNotEmpty() && !controller.uiState.value.isSending }
+    assertEquals(Triple("cmd-1", obj.id, "사령관에게"), session.sentCommodore.single())
+    assertEquals("내가 쓰던 글", controller.uiState.value.draftText)
+    assertEquals(CommanderSendTarget.Member(memberId), controller.uiState.value.selectedRecipient)
+
+    // Draft replaces the composer text without sending.
+    controller.fillDraftFromOpenUi("초안으로 채움")
+    assertEquals("초안으로 채움", controller.uiState.value.draftText)
+    assertEquals(1, session.sentDirect.size)
+
+    // Inside a member ledger the answer ports are off (web passes none to MemberLedger).
+    controller.selectFilter(CommanderTimelineFilter.Participant(memberId))
+    assertFalse(commanderOpenUiActionsEnabled(controller.uiState.value, CommanderSpeakerKind.COMMANDER, isStreaming = false))
+    controller.sendOpenUiReply("원장에서", toCommodore = false)
+    controller.fillDraftFromOpenUi("원장 초안")
+    assertEquals(1, session.sentDirect.size)
+    controller.selectFilter(CommanderTimelineFilter.All)
+    val root = controller.uiState.value
+    assertTrue(commanderOpenUiActionsEnabled(root, CommanderSpeakerKind.COMMODORE, isStreaming = false))
+    assertFalse(commanderOpenUiActionsEnabled(root, CommanderSpeakerKind.MEMBER, isStreaming = false))
+    assertFalse(commanderOpenUiActionsEnabled(root, CommanderSpeakerKind.COMMANDER, isStreaming = true))
+
+    // Open: missions of this objective and this objective only.
+    val opened = mutableListOf<String?>()
+    val navigator = CommanderOpenUiNavigator(
+      objective = { obj },
+      openMission = { opened += it },
+      openObjectiveInfo = { opened += null },
+    )
+    assertTrue(navigator.canOpen("mission:2"))
+    assertFalse(navigator.canOpen("mission:3"))
+    assertTrue(navigator.canOpen("objective:${obj.id}"))
+    assertFalse(navigator.canOpen("objective:00000000-0000-4000-8000-0000000000ff"))
+    assertFalse(navigator.canOpen("commodore:00000000-0000-4000-8000-0000000000c1"))
+    navigator.open("mission:2")
+    navigator.open("objective:${obj.id}")
+    navigator.open("mission:3")
+    assertEquals(listOf<String?>("m-2", null), opened)
+
+    // Revoked sessions send nothing.
+    session.invalidate()
+    controller.sendOpenUiReply("만료 후", toCommodore = false)
+    assertEquals(1, session.sentDirect.size)
+
+    controller.dispose()
+    scope.cancel()
+  }
 }

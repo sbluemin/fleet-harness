@@ -769,3 +769,60 @@ enum ConversationProjector {
     return output.joined(separator: "\n")
   }
 }
+
+// MARK: - OpenUI open targets (web fleet-openui parseOpenUIOpenTarget + screen ports)
+
+/// Internal targets an OpenUI `@Open` may name. HTTPS links are the renderer's.
+enum ConversationOpenUITarget: Equatable, Sendable {
+  case objective(String)
+  case commodore(String)
+  case mission(Int)
+
+  /// `objective:`/`commodore:` + lowercase UUID, or `mission:1`…`mission:999`.
+  static func parse(_ raw: String) -> ConversationOpenUITarget? {
+    if let id = uuid(after: "objective:", in: raw) { return .objective(id) }
+    if let id = uuid(after: "commodore:", in: raw) { return .commodore(id) }
+    if raw.hasPrefix("mission:") {
+      let digits = raw.dropFirst("mission:".count)
+      guard (1...3).contains(digits.count), digits.first != "0",
+            digits.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(digits) else { return nil }
+      return .mission(number)
+    }
+    return nil
+  }
+
+  private static func uuid(after prefix: String, in raw: String) -> String? {
+    guard raw.hasPrefix(prefix) else { return nil }
+    let id = String(raw.dropFirst(prefix.count))
+    guard id.utf8.count == 36, UUID(uuidString: id) != nil, id == id.lowercased() else { return nil }
+    return id
+  }
+}
+
+/// Which internal targets each conversation's OpenUI `@Open` accepts, mirroring the web ports.
+enum ConversationOpenUIRouting {
+  /// Commodore conversation (web useCommodoreOpenUIPort): this owner's listed objectives and
+  /// commodores on the roster that Home can open. `mission:N` never applies here.
+  static func commodoreAccepts(
+    _ raw: String,
+    ownerObjectiveIds: Set<String>,
+    canOpenObjective: Bool,
+    canOpenCommodore: (String) -> Bool
+  ) -> Bool {
+    switch ConversationOpenUITarget.parse(raw) {
+    case .objective(let id): return canOpenObjective && ownerObjectiveIds.contains(id)
+    case .commodore(let id): return canOpenCommodore(id)
+    case .mission, nil: return false
+    }
+  }
+
+  /// Objective commander conversation (web objectiveOpenUIPort): a mission of this objective,
+  /// or this objective itself. Other objectives have no route from the iOS commander screen.
+  static func commanderAccepts(_ raw: String, objectiveId: String, missionCount: Int) -> Bool {
+    switch ConversationOpenUITarget.parse(raw) {
+    case .mission(let number): return number <= missionCount
+    case .objective(let id): return id == objectiveId
+    case .commodore, nil: return false
+    }
+  }
+}

@@ -380,3 +380,79 @@ struct MobileHomeRowPressStyle: ButtonStyle {
       .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
   }
 }
+
+// MARK: - Full-Bleed Conversation Chrome (6272638ac .mobile-frame-head / m-dock-behind)
+
+/// Conversations fill the pane edge to edge. The header and the dock float over the
+/// transcript as safe-area insets, so the scroll view runs behind both (up through the
+/// status bar and down behind the dock) while its first and last rows still rest clear
+/// of them. Only a short veil sits at each edge; there is no opaque band or hairline.
+extension View {
+  func mobileHomeFloatingHeader<Header: View>(
+    veil: Color = MobileHomePalette.canvas,
+    @ViewBuilder _ header: () -> Header
+  ) -> some View {
+    safeAreaInset(edge: .top, spacing: 0) {
+      header().background { MobileHomeTopVeil(color: veil) }
+    }
+  }
+
+  func mobileHomeFloatingDock<Dock: View>(
+    veil: Color = MobileHomePalette.canvas,
+    @ViewBuilder _ dock: () -> Dock
+  ) -> some View {
+    safeAreaInset(edge: .bottom, spacing: 0) {
+      dock().background(alignment: .top) { MobileHomeBottomVeil(color: veil) }
+    }
+  }
+}
+
+/// `--m-fade-top-portrait`: near-opaque over the status bar, clear by the header's foot.
+struct MobileHomeTopVeil: View {
+  let color: Color
+
+  var body: some View {
+    LinearGradient(
+      stops: [
+        .init(color: color.opacity(0.9), location: 0),
+        .init(color: color.opacity(0.8), location: 0.36),
+        .init(color: color.opacity(0.52), location: 0.62),
+        .init(color: color.opacity(0.2), location: 0.84),
+        .init(color: color.opacity(0), location: 1),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+    .ignoresSafeArea(.container, edges: .top)
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+  }
+}
+
+/// `--m-fade-up` with `--m-bottom-fade-tail`: a short fade above the dock's top edge,
+/// then the canvas down through the dock and the home indicator.
+struct MobileHomeBottomVeil: View {
+  let color: Color
+  static let tail: CGFloat = 28
+
+  var body: some View {
+    VStack(spacing: 0) {
+      LinearGradient(
+        stops: [
+          .init(color: color.opacity(0), location: 0),
+          .init(color: color.opacity(0.26), location: 0.3),
+          .init(color: color.opacity(0.72), location: 0.65),
+          .init(color: color, location: 1),
+        ],
+        startPoint: .top,
+        endPoint: .bottom
+      )
+      .frame(height: Self.tail)
+      color
+    }
+    .padding(.top, -Self.tail)
+    .ignoresSafeArea(.container, edges: .bottom)
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+  }
+}

@@ -173,7 +173,7 @@ object MoreProjection {
           kind = MoreItemKind.MODELS_SECTION,
           targetId = modelsSection.sectionId,
           icon = modelsSection.icon ?: MoreIconKey.GATE,
-          tone = MoreTone.PLUM,
+          tone = MoreTone.NEUTRAL,
           title = modelsSection.title,
           subtitle = null,
         )

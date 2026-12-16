@@ -222,6 +222,25 @@ private struct ScenePrivacyFrame: UIViewRepresentable {
   }
 }
 
+/// Commodore conversation canvas. The host shell veils its floating header with the
+/// same color so the status bar, the header and the history read as one surface.
+enum ConversationCanvas {
+  static let color = Color(uiColor: UIColor { traits in
+    UIColor(white: traits.userInterfaceStyle == .dark ? 5 / 255 : 252 / 255, alpha: 1)
+  })
+}
+
+/// Home's route to another owner's conversation (web openCommodoreConversation), used by
+/// OpenUI `@Open commodore:<id>`. `canOpen` must be side-effect free: it runs while rendering.
+struct ConversationCommodoreOpener {
+  let canOpen: @MainActor (String) -> Bool
+  let open: @MainActor (String) -> Void
+}
+
+extension EnvironmentValues {
+  @Entry var conversationCommodoreOpener: ConversationCommodoreOpener? = nil
+}
+
 /// Home owns the header and navigation. A rotated login replaces all jobs,
 /// while the account-scoped draft and reading anchor survive the change.
 struct CommodoreConversationView: View {
@@ -235,6 +254,8 @@ struct CommodoreConversationView: View {
   var attentionStore: AttentionStore? = nil
   var focusedAskId: String? = nil
   var ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil)
+  /// This owner's current objective ids, read when OpenUI asks whether `objective:<id>` opens.
+  var ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil
 
   var body: some View {
     if session.isValid && session.activeConsoleId == consoleId {
@@ -248,7 +269,8 @@ struct CommodoreConversationView: View {
         onOpenObjective: onOpenObjective,
         attentionStore: attentionStore,
         focusedAskId: focusedAskId,
-        ownerRequest: ownerRequest
+        ownerRequest: ownerRequest,
+        ownerObjectiveIds: ownerObjectiveIds
       )
       .id([consoleId, session.accountKey, commodoreId, session.sessionKey])
     }
@@ -266,7 +288,9 @@ private struct ConversationBody: View {
   let attentionStore: AttentionStore?
   let explicitFocusedAskId: String?
   let ownerRequest: Binding<OwnerConversationRequest?>
+  let ownerObjectiveIds: (@MainActor () -> Set<String>)?
   @Environment(\.locale) private var locale
+  @Environment(\.conversationCommodoreOpener) private var commodoreOpener
   @Environment(\.attentionFocusedAskId) private var envFocusedAskId
 
   @StateObject private var viewModel: CommodoreConversationViewModel
@@ -298,7 +322,8 @@ private struct ConversationBody: View {
     onOpenObjective: (@MainActor (_ objectiveId: String) -> Void)?,
     attentionStore: AttentionStore? = nil,
     focusedAskId: String? = nil,
-    ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil)
+    ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil),
+    ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil
   ) {
     self.session = session
     self.consoleId = consoleId
@@ -310,6 +335,7 @@ private struct ConversationBody: View {
     self.attentionStore = attentionStore
     self.explicitFocusedAskId = focusedAskId
     self.ownerRequest = ownerRequest
+    self.ownerObjectiveIds = ownerObjectiveIds
     _attentionItems = State(initialValue: attentionStore?.items ?? [])
     _attentionAccess = State(initialValue: attentionStore?.access)
     let scope = ConversationScopeKey(consoleKey: session.activeConsoleId, accountKey: session.accountKey,
@@ -353,6 +379,37 @@ private struct ConversationBody: View {
     isActive && isVisible && scenePhase == .active && (!canSend || activation != nil)
   }
   private var showHistory: Bool { effectiveActive && viewModel.canPresentHistory(in: activation) }
+  /// Web commodore-chat-pane: send and draft only while the composer itself could act;
+  /// `@Open` takes this owner's listed objectives and commodores Home can open.
+  private var openUIPorts: OpenUIPorts {
+    let vm = viewModel
+    let openObjective = openObjectiveAction
+    let objectiveIds = ownerObjectiveIds
+    let commodores = showHistory && canSend ? commodoreOpener : nil
+    let canOpen: (String) -> Bool = { raw in
+      ConversationOpenUIRouting.commodoreAccepts(
+        raw,
+        ownerObjectiveIds: objectiveIds?() ?? [],
+        canOpenObjective: openObjective != nil,
+        canOpenCommodore: { commodores?.canOpen($0) == true }
+      )
+    }
+    return OpenUIPorts(
+      send: showHistory && vm.canSendOpenUIReply ? { vm.sendOpenUIReply($0) } : nil,
+      draft: showHistory && vm.canFillOpenUIDraft ? { vm.fillOpenUIDraft($0) } : nil,
+      canOpen: canOpen,
+      open: { raw in
+        // Re-check against the current list at click time, not the rendered one.
+        guard canOpen(raw) else { return }
+        switch ConversationOpenUITarget.parse(raw) {
+        case .objective(let id): openObjective?(id)
+        case .commodore(let id): commodores?.open(id)
+        case .mission, nil: break
+        }
+      }
+    )
+  }
+
   private var openObjectiveAction: (@MainActor (String) -> Void)? {
     guard let callback = onOpenObjective,
           showHistory,
@@ -472,7 +529,8 @@ private struct ConversationBody: View {
                       attachmentStrings: attachmentStrings,
                       isRecentlySent: viewModel.recentlySentSeq == row.seq && row.item.isHumanBubble,
                       onOpenObjective: openObjectiveAction,
-                      onQuote: viewModel.canSend ? { quote in viewModel.addQuote(quote) } : nil
+                      onQuote: viewModel.canSend ? { quote in viewModel.addQuote(quote) } : nil,
+                      openUIPorts: openUIPorts
                     )
                     .id(row.id)
                     .background(
@@ -518,7 +576,6 @@ private struct ConversationBody: View {
             .padding(.top, 12)
             .padding(.bottom, 8)
           }
-          .coordinateSpace(name: Self.scrollSpaceName)
           // The composer and Home tabs separate this scroll view from the
           // keyboard. A history drag should dismiss it even on a short swipe.
           .scrollDismissesKeyboard(.immediately)
@@ -547,6 +604,9 @@ private struct ConversationBody: View {
             handleScroll(frames, proxy: proxy)
           }
         }
+        // The scroll view runs behind the floating header and dock (full bleed), so
+        // row frames are measured against this reader: the band between header and dock.
+        .coordinateSpace(name: Self.scrollSpaceName)
 
         if viewModel.isReconnecting {
           reconnectingPill
@@ -562,7 +622,7 @@ private struct ConversationBody: View {
         }
       }
       .background(canvasBackground.ignoresSafeArea())
-      .safeAreaInset(edge: .bottom, spacing: 0) {
+      .mobileHomeFloatingDock(veil: canvasBackground) {
         VStack(spacing: 0) {
           if showHistory, let actionError = viewModel.turnActionError {
             HStack(spacing: 8) {
@@ -687,7 +747,6 @@ private struct ConversationBody: View {
           .frame(maxWidth: columnMaxWidth)
           .frame(maxWidth: .infinity)
         }
-        .background(canvasBackground.opacity(0.94).overlay(alignment: .top) { Divider().opacity(0.4) })
       }
       .alert(
         viewModel.strings.clearHistoryConfirmTitle,
@@ -935,9 +994,7 @@ private struct ConversationBody: View {
     .accessibilityIdentifier("conversationJumpToBottomButton")
   }
 
-  private var canvasBackground: Color {
-    Color(white: colorScheme == .dark ? 5/255 : 252/255)
-  }
+  private var canvasBackground: Color { ConversationCanvas.color }
 }
 
 private struct ConversationRowView: View {
@@ -952,6 +1009,7 @@ private struct ConversationRowView: View {
   let isRecentlySent: Bool
   let onOpenObjective: (@MainActor (String) -> Void)?
   let onQuote: ((ConversationQuote) -> Void)?
+  var openUIPorts = OpenUIPorts()
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1112,6 +1170,8 @@ private struct ConversationRowView: View {
           && objectives.contains { $0.openableObjectiveId != nil }
         let spokenGoals = hasInteractiveObjectives ? [] : objectives.map(strings.reportObjectiveText)
         let spokenText = spokenGoals.isEmpty ? text : (spokenGoals + [text]).filter { !$0.isEmpty }.joined(separator: ", ")
+        // An OpenUI reply exposes its own buttons and fields; VoiceOver must not read the source.
+        let hasOpenUI = !text.isEmpty && OpenUIMessageSplitter.openUISegments(text, openUI: true) != nil
         HStack(spacing: 0) {
           VStack(alignment: .leading, spacing: 8) {
             if !objectives.isEmpty {
@@ -1141,11 +1201,10 @@ private struct ConversationRowView: View {
             }
 
             if !text.isEmpty {
-              ConversationFormattedBodyView(
-                raw: text,
-                fontSize: scaledMessageSize,
-                foreground: Color(white: colorScheme == .dark ? 245/255 : 28/255),
-                strings: strings
+              let ink = Color(white: colorScheme == .dark ? 245/255 : 28/255)
+              FleetMessageBodyView(
+                raw: text, isStreaming: isStreaming, openui: true, isKorean: strings.language == .ko,
+                fontSize: scaledMessageSize, foreground: ink, ports: openUIPorts
               )
             }
 
@@ -1178,8 +1237,10 @@ private struct ConversationRowView: View {
           .frame(maxWidth: 680, alignment: .leading)
           Spacer(minLength: 36)
         }
-        .accessibilityElement(children: hasInteractiveObjectives ? .contain : .combine)
-        .accessibilityLabel("\(strings.commodoreName), \(strings.clockTime(ms: at)), \(spokenText)")
+        .accessibilityElement(children: hasInteractiveObjectives || hasOpenUI ? .contain : .combine)
+        .accessibilityLabel(hasOpenUI
+          ? "\(strings.commodoreName), \(strings.clockTime(ms: at))"
+          : "\(strings.commodoreName), \(strings.clockTime(ms: at)), \(spokenText)")
 
       case .note(_, _, _, let text, let isWarning):
         Text(text)
@@ -1226,218 +1287,6 @@ private struct ConversationRowView: View {
 
   private var agentBackground: Color {
     Color(white: colorScheme == .dark ? 37/255 : 236/255)
-  }
-}
-
-private enum ConversationMarkdownBlock: Equatable {
-  case paragraph(String)
-  case heading(level: Int, text: String)
-  case quote(String)
-  case code(language: String?, content: String)
-  case listItem(marker: String, text: String)
-}
-
-private struct ConversationFormattedBodyView: View {
-  let raw: String
-  let fontSize: CGFloat
-  let foreground: Color
-  let strings: ConversationStrings
-
-  @Environment(\.colorScheme) private var colorScheme
-  @State private var copiedBlockIndex: Int? = nil
-
-  private static let inlineSyntax = CharacterSet(charactersIn: "*_~`[]<&\\")
-
-  var body: some View {
-    let blocks = Self.parseBlocks(raw)
-    VStack(alignment: .leading, spacing: 8) {
-      ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-        switch block {
-        case .paragraph(let text):
-          inlineText(text)
-            .font(.system(size: fontSize))
-            .lineSpacing(fontSize * 0.25)
-            .foregroundStyle(foreground)
-            .textSelection(.enabled)
-
-        case .heading(let level, let text):
-          let scale: CGFloat = level == 1 ? 1.22 : (level == 2 ? 1.12 : 1.05)
-          inlineText(text)
-            .font(.system(size: fontSize * scale, weight: .semibold))
-            .foregroundStyle(foreground)
-            .textSelection(.enabled)
-
-        case .quote(let text):
-          HStack(alignment: .top, spacing: 8) {
-            RoundedRectangle(cornerRadius: 1.5)
-              .fill(Color.accentColor.opacity(0.65))
-              .frame(width: 3)
-            inlineText(text)
-              .font(.system(size: fontSize * 0.95))
-              .lineSpacing(fontSize * 0.22)
-              .foregroundStyle(foreground.opacity(0.86))
-              .textSelection(.enabled)
-          }
-          .padding(.vertical, 2)
-
-        case .listItem(let marker, let text):
-          HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(marker)
-              .font(.system(size: fontSize, weight: .medium))
-              .foregroundStyle(foreground.opacity(0.7))
-            inlineText(text)
-              .font(.system(size: fontSize))
-              .lineSpacing(fontSize * 0.25)
-              .foregroundStyle(foreground)
-              .textSelection(.enabled)
-          }
-
-        case .code(let language, let content):
-          VStack(alignment: .leading, spacing: 4) {
-            HStack {
-              Text(language?.isEmpty == false ? language! : "code")
-                .font(.system(size: max(11, fontSize * 0.72), weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
-              Spacer(minLength: 8)
-              Button {
-                UIPasteboard.general.string = content
-                copiedBlockIndex = index
-              } label: {
-                Text(copiedBlockIndex == index ? strings.copiedCodeLabel : strings.copyCodeLabel)
-                  .font(.system(size: max(11, fontSize * 0.72), weight: .medium))
-                  .foregroundStyle(.secondary)
-              }
-              .buttonStyle(.plain)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-              Text(verbatim: content)
-                .font(.system(size: max(12, fontSize * 0.86), design: .monospaced))
-                .foregroundStyle(foreground)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-          }
-          .padding(10)
-          .background(
-            Color(white: colorScheme == .dark ? 22/255 : 224/255),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-          )
-        }
-      }
-    }
-  }
-
-  private func inlineText(_ text: String) -> Text {
-    guard text.rangeOfCharacter(from: Self.inlineSyntax) != nil else { return Text(verbatim: text) }
-    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    if let attributed = try? AttributedString(markdown: text, options: options) {
-      return Text(attributed)
-    }
-    return Text(verbatim: text)
-  }
-
-  private static func parseBlocks(_ raw: String) -> [ConversationMarkdownBlock] {
-    let lines = raw.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    var blocks: [ConversationMarkdownBlock] = []
-    var paragraphLines: [String] = []
-    var quoteLines: [String] = []
-    var inFence = false
-    var fenceLang: String? = nil
-    var codeLines: [String] = []
-
-    func flushParagraph() {
-      guard !paragraphLines.isEmpty else { return }
-      blocks.append(.paragraph(paragraphLines.joined(separator: "\n")))
-      paragraphLines.removeAll()
-    }
-
-    func flushQuote() {
-      guard !quoteLines.isEmpty else { return }
-      blocks.append(.quote(quoteLines.joined(separator: "\n")))
-      quoteLines.removeAll()
-    }
-
-    for line in lines {
-      let trimmed = line.trimmingCharacters(in: .whitespaces)
-      if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-        if inFence {
-          blocks.append(.code(language: fenceLang, content: codeLines.joined(separator: "\n")))
-          codeLines.removeAll()
-          fenceLang = nil
-          inFence = false
-        } else {
-          flushParagraph()
-          flushQuote()
-          inFence = true
-          let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-          fenceLang = lang.isEmpty ? nil : lang
-        }
-        continue
-      }
-      if inFence {
-        codeLines.append(line)
-        continue
-      }
-      if trimmed.isEmpty {
-        flushParagraph()
-        flushQuote()
-        continue
-      }
-      if trimmed.hasPrefix("> ") || trimmed == ">" {
-        flushParagraph()
-        let content = trimmed == ">" ? "" : String(trimmed.dropFirst(2))
-        quoteLines.append(content)
-        continue
-      }
-      flushQuote()
-      if let heading = parseHeading(trimmed) {
-        flushParagraph()
-        blocks.append(heading)
-        continue
-      }
-      if let listItem = parseListItem(trimmed) {
-        flushParagraph()
-        blocks.append(listItem)
-        continue
-      }
-      paragraphLines.append(line)
-    }
-
-    if inFence {
-      blocks.append(.code(language: fenceLang, content: codeLines.joined(separator: "\n")))
-    }
-    flushQuote()
-    flushParagraph()
-    return blocks.isEmpty ? [.paragraph(raw)] : blocks
-  }
-
-  private static func parseHeading(_ trimmed: String) -> ConversationMarkdownBlock? {
-    var level = 0
-    for ch in trimmed {
-      if ch == "#" { level += 1 } else { break }
-    }
-    guard level >= 1, level <= 3 else { return nil }
-    let rest = trimmed.dropFirst(level)
-    guard rest.first == " " else { return nil }
-    let title = rest.dropFirst().trimmingCharacters(in: .whitespaces)
-    guard !title.isEmpty else { return nil }
-    return .heading(level: level, text: title)
-  }
-
-  private static func parseListItem(_ trimmed: String) -> ConversationMarkdownBlock? {
-    if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-      return .listItem(marker: "•", text: String(trimmed.dropFirst(2)))
-    }
-    if let dot = trimmed.firstIndex(of: "."), dot > trimmed.startIndex {
-      let prefix = trimmed[..<dot]
-      let afterDot = trimmed.index(after: dot)
-      if prefix.count <= 3, prefix.allSatisfy(\.isNumber),
-         afterDot < trimmed.endIndex, trimmed[afterDot] == " " {
-        let content = String(trimmed[trimmed.index(after: afterDot)...])
-        return .listItem(marker: "\(prefix).", text: content)
-      }
-    }
-    return nil
   }
 }
 

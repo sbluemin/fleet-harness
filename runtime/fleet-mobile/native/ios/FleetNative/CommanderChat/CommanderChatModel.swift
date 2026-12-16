@@ -337,8 +337,52 @@ final class CommanderChatModel: ObservableObject {
   func sendDraft(attachmentIds: [String] = []) async -> Bool {
     let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty || !attachmentIds.isEmpty else { return false }
+    return await send(trimmed, to: selectedRecipient, attachmentIds: attachmentIds, clearsDraft: true)
+  }
 
-    let recipientSnapshot = selectedRecipient
+  // MARK: - OpenUI ports (web group install.tsx RootConversation sendOpenUI / draftOpenUI)
+
+  /// The recipient a reply to this speaker goes to: a commodore's words go back to the
+  /// owner, every other AI speaker's to the commander. Members never render OpenUI.
+  func openUIReplyRecipient(for speakerKind: CommanderChatSpeakerKind) -> CommanderChatRecipient {
+    speakerKind == .commodore ? .commodore(id: objective.commodoreId, name: commodoreLabel) : .commander
+  }
+
+  /// OpenUI buttons act only in the group conversation (a participant ledger has no send
+  /// on the web) and only while that recipient could be sent to from the composer.
+  func canSendOpenUIReply(to speakerKind: CommanderChatSpeakerKind) -> Bool {
+    guard case .group = scope, speakerKind == .commander || speakerKind == .commodore else { return false }
+    return canSend(to: openUIReplyRecipient(for: speakerKind))
+  }
+
+  var canFillOpenUIDraft: Bool {
+    guard case .group = scope else { return false }
+    // canWrite already excludes a read-only, expired or unlisted session.
+    return canWrite
+  }
+
+  /// Sends the button's text to the speaker through the composer's send path, guards and
+  /// failure feedback. The draft and the composer's attachments stay untouched.
+  @discardableResult
+  func sendOpenUIReply(_ text: String, speakerKind: CommanderChatSpeakerKind) async -> Bool {
+    guard canSendOpenUIReply(to: speakerKind) else { return false }
+    let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !message.isEmpty else { return false }
+    return await send(message, to: openUIReplyRecipient(for: speakerKind), attachmentIds: [], clearsDraft: false)
+  }
+
+  /// Fills the composer like the web draft button: the text replaces the draft and is not sent.
+  func fillOpenUIDraft(_ text: String) {
+    guard canFillOpenUIDraft, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    updateDraft(text)
+  }
+
+  private func send(
+    _ trimmed: String,
+    to recipientSnapshot: CommanderChatRecipient,
+    attachmentIds: [String],
+    clearsDraft: Bool
+  ) async -> Bool {
     let availability = sendAvailability(for: recipientSnapshot, hasAttachments: !attachmentIds.isEmpty)
     if case let .unavailable(reason) = availability {
       if reason == .sessionInvalid {
@@ -419,6 +463,7 @@ final class CommanderChatModel: ObservableObject {
       )
       lastSendResult = result
       if result.hasAnySuccess {
+        guard clearsDraft else { return true }
         if persistenceScope(for: scope) == sendScope {
           if draftGeneration == sendDraftGeneration {
             draftText = ""

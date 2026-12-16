@@ -173,6 +173,15 @@ final class CommanderChatTests: XCTestCase {
     }
   }
 
+  // A yield does not guarantee that the fake session has registered a socket or continuation.
+  private func waitForRegistration(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+    let deadline = ContinuousClock.now + .seconds(3)
+    while !condition(), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    _ = try XCTUnwrap(condition() ? true : nil, "Timed out waiting for the fake session", file: file, line: line)
+  }
+
   private func settleTasks() async {
     for _ in 0..<8 {
       await Task.yield()
@@ -679,6 +688,61 @@ final class CommanderChatTests: XCTestCase {
     model.selectScope(.group)
   }
 
+  // MARK: - OpenUI reply and draft ports (web group RootConversation)
+
+  func testOpenUIReplyGoesToSpeakerWithoutTouchingDraftAndOnlyInGroup() async {
+    let memberA = ObjectiveMember(id: "mem-a", role: "가", brief: nil, sessionName: nil, model: nil, effort: nil, outcome: nil)
+    let objG = makeObjective(id: "obj-g", commodoreId: "cmd-1", members: [memberA])
+    let session = FakeCommanderChatSession()
+    session.sessions = [
+      CommanderChatAgentSessionInfo(sessionId: "obj-g", status: "registered", turnState: "ended", chatActive: true, generation: "gen-g"),
+      CommanderChatAgentSessionInfo(sessionId: "mem-a", status: "registered", turnState: "ended", chatActive: true, generation: "gen-a"),
+    ]
+    session.holdSend = true
+    let model = CommanderChatModel(objective: objG, session: session, persistence: CommanderChatMemoryStore())
+    model.activate()
+    await settleTasks()
+
+    XCTAssertFalse(model.canSendOpenUIReply(to: .member))
+    XCTAssertFalse(model.canSendOpenUIReply(to: .human))
+    model.updateDraft("작성 중")
+    let reply = Task { await model.sendOpenUIReply("승인", speakerKind: .commander) }
+    await settleTasks()
+    XCTAssertEqual(session.sendCalls.map(\.route), [.commanderMessage(objectiveId: "obj-g", memberId: nil, text: "승인", attachmentIds: [])])
+    // The send in flight blocks a second reply and the composer, like the composer's own send.
+    XCTAssertFalse(model.canSendOpenUIReply(to: .commander))
+    let blocked = await model.sendOpenUIReply("다시", speakerKind: .commander)
+    XCTAssertFalse(blocked)
+    session.resolveNextSend(.success(CommanderChatSendResponse(
+      targets: [CommanderChatTargetResult(targetId: "obj-g", outcome: .sent)], humanId: "h-1", commanderNotified: nil
+    )))
+    let sent = await reply.value
+    XCTAssertTrue(sent)
+    XCTAssertEqual(model.draftText, "작성 중")
+    XCTAssertEqual(session.sendCalls.count, 1)
+
+    // A commodore's words are answered to the owner.
+    let toOwner = Task { await model.sendOpenUIReply("네", speakerKind: .commodore) }
+    await settleTasks()
+    XCTAssertEqual(session.sendCalls.last?.route, .commodoreMessage(commodoreId: "cmd-1", objectiveId: "obj-g", text: "네", attachmentIds: []))
+    session.resolveNextSend(.success(CommanderChatSendResponse(
+      targets: [CommanderChatTargetResult(targetId: "cmd-1", outcome: .sent)], humanId: "h-2", commanderNotified: nil
+    )))
+    _ = await toOwner.value
+    XCTAssertEqual(model.draftText, "작성 중")
+
+    // Draft replaces the composer text and does not send.
+    model.fillOpenUIDraft("이 초안으로")
+    XCTAssertEqual(model.draftText, "이 초안으로")
+    XCTAssertEqual(session.sendCalls.count, 2)
+
+    // A participant ledger has no OpenUI send or draft.
+    model.selectScope(.participant(objectiveId: "mem-a"))
+    XCTAssertFalse(model.canSendOpenUIReply(to: .commander))
+    XCTAssertFalse(model.canFillOpenUIDraft)
+    model.selectScope(.group)
+  }
+
   // MARK: - 6. J3 Broadcast Partial Success, Total Failure & Explicit Commodore Route
 
   func testJ3BroadcastPartialSuccessTotalFailureAndExplicitCommodoreRoute() async {
@@ -951,7 +1015,7 @@ final class CommanderChatTests: XCTestCase {
 
   // MARK: - 10. Per-Task Token Isolation, Duplicate Session IDs & Overlapping getSessions
 
-  func testTaskTokenIsolationAcrossReactivationAndOverlappingSessions() async {
+  func testTaskTokenIsolationAcrossReactivationAndOverlappingSessions() async throws {
     let memberA = ObjectiveMember(id: "mem-a", role: "가", brief: nil, sessionName: nil, model: nil, effort: nil, outcome: nil)
     let objG = makeObjective(id: "obj-g", members: [memberA])
     let session = FakeCommanderChatSession()
@@ -965,7 +1029,7 @@ final class CommanderChatTests: XCTestCase {
 
     let model = CommanderChatModel(objective: objG, session: session, persistence: CommanderChatMemoryStore())
     model.activate()
-    await settleTasks()
+    try await waitForRegistration { session.streamHistory["mem-a"]?.count == 1 }
     XCTAssertEqual(session.receiveChatCalls, ["mem-a"])
     let oldSocketEmit = session.streamHistory["mem-a"]?.first
 
@@ -974,14 +1038,14 @@ final class CommanderChatTests: XCTestCase {
       CommanderChatAgentSessionInfo(sessionId: "mem-a", status: "dormant", turnState: "ended", chatActive: nil, generation: nil),
     ]
     await model.refreshSessions()
-    await settleTasks()
+    try await waitForRegistration { session.historyContinuations["mem-a"] != nil }
     XCTAssertEqual(session.historyCalls, ["mem-a"])
 
     session.sessions = [
       CommanderChatAgentSessionInfo(sessionId: "mem-a", status: "registered", turnState: "ended", chatActive: true, generation: nil),
     ]
     await model.refreshSessions()
-    await settleTasks()
+    try await waitForRegistration { session.streamHistory["mem-a"]?.count == 2 }
     XCTAssertEqual(session.receiveChatCalls, ["mem-a", "mem-a"])
 
     // Open new socket and commit its snapshot.
@@ -1007,9 +1071,9 @@ final class CommanderChatTests: XCTestCase {
     // Overlapping getSessions: older request failing after newer request succeeds must not flip sessionsLoaded or state.
     session.holdGetSessions = true
     let req1 = Task { await model.refreshSessions() }
-    await settleTasks()
+    try await waitForRegistration { session.getSessionsContinuations.count == 1 }
     let req2 = Task { await model.refreshSessions() }
-    await settleTasks()
+    try await waitForRegistration { session.getSessionsContinuations.count == 2 }
     session.resolveGetSessions(at: 1, .success([
       CommanderChatAgentSessionInfo(sessionId: "obj-g", status: "registered", turnState: "ended", chatActive: true, generation: "g-live"),
       CommanderChatAgentSessionInfo(sessionId: "mem-a", status: "registered", turnState: "ended", chatActive: true, generation: nil),
@@ -1170,7 +1234,7 @@ final class CommanderChatTests: XCTestCase {
 
     let model = CommanderChatModel(objective: objG, session: session, persistence: CommanderChatMemoryStore())
     model.activate()
-    await settleTasks()
+    try await waitForRegistration { ["obj-g", "mem-a", "mem-review"].allSatisfy { session.streamHistory[$0] != nil } }
 
     let broadcastId = "22222222-2222-2222-2222-222222222222"
     let directId = "33333333-3333-3333-3333-333333333333"

@@ -217,11 +217,15 @@ private struct CommodoreSessionShell: View {
               onOpenObjective: { objectiveId in
                 openObjective(commodoreId, objectiveId)
               },
-              attentionStore: viewModel.attentionStore, ownerRequest: request
+              attentionStore: viewModel.attentionStore, ownerRequest: request,
+              ownerObjectiveIds: { [objectiveStore = viewModel.objectiveStore] in
+                Set(objectiveStore?.objectivesByCommodore[commodoreId]?.map(\.id) ?? [])
+              }
             ).id(commodoreId)
           }
         }
       )
+      .environment(\.commodoreDetailAvatarBook, viewModel.avatarBook)
       .disabled(rootCoordinator.isOpen)
       .allowsHitTesting(!rootCoordinator.isOpen)
       .accessibilityHidden(rootCoordinator.isOpen)

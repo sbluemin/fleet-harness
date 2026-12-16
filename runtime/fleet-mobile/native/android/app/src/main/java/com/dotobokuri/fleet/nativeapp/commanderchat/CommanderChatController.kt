@@ -268,11 +268,36 @@ class CommanderChatController(
   fun send(attachmentIds: List<String> = emptyList(), onAccepted: (() -> Unit)? = null) {
     val snapshot = _uiState.value
     if (disposed || !isForeground || !snapshot.canCompose || snapshot.isSending || !session.isValid) return
-    val target = snapshot.selectedRecipient
     val text = snapshot.draftText.trim()
     val attachments = attachmentIds.filter(String::isNotBlank)
     if (text.isEmpty() && attachments.isEmpty()) return
+    startSend(snapshot, snapshot.selectedRecipient, text, attachments, clearsDraft = true, onAccepted = onAccepted)
+  }
 
+  /**
+   * Sends a clicked OpenUI answer to the speaker who asked (web world-bridge `sendOpenUI`, iOS
+   * `sendOpenUIReply`): a commodore answer goes to the commodore, anything else to the commander.
+   * It shares the composer's guards, target validation and result handling, but never clears the
+   * draft and carries no attachments; the recipient stays as chosen.
+   */
+  fun sendOpenUiReply(text: String, toCommodore: Boolean) {
+    val snapshot = _uiState.value
+    val body = text.trim()
+    if (disposed || !isForeground || !snapshot.canCompose || snapshot.isSending || !session.isValid || body.isEmpty()) return
+    if (snapshot.activeScope != snapshot.rootScope) return
+    val target = if (toCommodore) CommanderSendTarget.ExplicitCommodore(objective.commodoreId) else CommanderSendTarget.Commander
+    startSend(snapshot, target, body, emptyList(), clearsDraft = false, onAccepted = null)
+  }
+
+  /** The one send pipeline for the composer and OpenUI answers. */
+  private fun startSend(
+    snapshot: CommanderChatUiState,
+    target: CommanderSendTarget,
+    text: String,
+    attachments: List<String>,
+    clearsDraft: Boolean,
+    onAccepted: (() -> Unit)?,
+  ) {
     val blocked = validateSendTarget(snapshot, target, attachments)
     if (blocked != null) {
       _uiState.update { it.copy(lastSendResult = blocked) }
@@ -287,40 +312,7 @@ class CommanderChatController(
 
     sendJob = coroutineScope.launch {
       val result = try {
-        val wire = withContext(ioDispatcher) {
-          when (target) {
-            CommanderSendTarget.Commander -> session.sendToCommanderOrMember(
-              rootObjectiveId = objective.id,
-              memberId = null,
-              text = text,
-              attachmentIds = attachments,
-              clientSendId = clientSendId,
-              language = language,
-            )
-            is CommanderSendTarget.Member -> session.sendToCommanderOrMember(
-              rootObjectiveId = objective.id,
-              memberId = target.memberId,
-              text = text,
-              attachmentIds = attachments,
-              clientSendId = clientSendId,
-              language = language,
-            )
-            CommanderSendTarget.All -> session.broadcast(
-              rootObjectiveId = objective.id,
-              text = text,
-              clientSendId = clientSendId,
-              language = language,
-            )
-            is CommanderSendTarget.ExplicitCommodore -> session.sendToExplicitCommodore(
-              commodoreId = target.commodoreId,
-              rootObjectiveId = objective.id,
-              text = text,
-              attachmentIds = attachments,
-              clientSendId = clientSendId,
-              language = language,
-            )
-          }
-        }
+        val wire = withContext(ioDispatcher) { dispatch(target, text, attachments, clientSendId) }
         CommanderSendResult(
           clientSendId = clientSendId,
           target = target,
@@ -342,7 +334,7 @@ class CommanderChatController(
       if (disposed || epoch != controllerEpoch || !session.isValid) return@launch
       sendJob = null
       val currentScopeGen = editGenerationByScope[sendScope] ?: 0L
-      val shouldClearOriginDraft = result.anySucceeded && currentScopeGen == sentEditGeneration
+      val shouldClearOriginDraft = clearsDraft && result.anySucceeded && currentScopeGen == sentEditGeneration
       var nextOriginGen = currentScopeGen
       if (shouldClearOriginDraft) {
         memoryStore.saveDraft(sendScope, "")
@@ -362,6 +354,14 @@ class CommanderChatController(
         )
       }
     }
+  }
+
+  /** Fills the group composer with an OpenUI draft without sending (web `fillGroupComposerDraft`). */
+  fun fillDraftFromOpenUi(text: String) {
+    val snapshot = _uiState.value
+    if (disposed || !isForeground || !snapshot.canCompose || snapshot.isSending || !session.isValid || text.isBlank()) return
+    if (snapshot.activeScope != snapshot.rootScope) return
+    updateDraft(text)
   }
 
   fun stopAll() {
@@ -409,6 +409,44 @@ class CommanderChatController(
     cancelActiveRequests()
     cancelAllStreamsAndHistories(clearJournals = true)
     scrubUiState(revoked = _uiState.value.isRevoked)
+  }
+
+  private suspend fun dispatch(
+    target: CommanderSendTarget,
+    text: String,
+    attachments: List<String>,
+    clientSendId: String,
+  ): CommanderSendWireResult = when (target) {
+    CommanderSendTarget.Commander -> session.sendToCommanderOrMember(
+      rootObjectiveId = objective.id,
+      memberId = null,
+      text = text,
+      attachmentIds = attachments,
+      clientSendId = clientSendId,
+      language = language,
+    )
+    is CommanderSendTarget.Member -> session.sendToCommanderOrMember(
+      rootObjectiveId = objective.id,
+      memberId = target.memberId,
+      text = text,
+      attachmentIds = attachments,
+      clientSendId = clientSendId,
+      language = language,
+    )
+    CommanderSendTarget.All -> session.broadcast(
+      rootObjectiveId = objective.id,
+      text = text,
+      clientSendId = clientSendId,
+      language = language,
+    )
+    is CommanderSendTarget.ExplicitCommodore -> session.sendToExplicitCommodore(
+      commodoreId = target.commodoreId,
+      rootObjectiveId = objective.id,
+      text = text,
+      attachmentIds = attachments,
+      clientSendId = clientSendId,
+      language = language,
+    )
   }
 
   private fun isRemovedLedger(scope: CommanderChatScopeKey): Boolean {

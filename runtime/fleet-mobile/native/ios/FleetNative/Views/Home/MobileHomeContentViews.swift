@@ -1222,16 +1222,18 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
   let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void, _ request: Binding<OwnerConversationRequest?>) -> ConversationContent
 
   var body: some View {
-    VStack(spacing: 0) {
-      conversationHeader
+    // The header floats over the transcript (6272638ac .mobile-frame-head): the
+    // history scrolls behind it up through the status bar, with only the top veil.
+    Group {
       if showBody {
         conversationContent(consoleId, commodore.commodoreId, onBack, $ownerRequest)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        Spacer(minLength: 0)
+        Color.clear
       }
     }
-    .background(MobileHomePalette.canvas)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .mobileHomeFloatingHeader(veil: ConversationCanvas.color) { conversationHeader }
+    .background(ConversationCanvas.color)
   }
 
   private var conversationHeader: some View {
@@ -1252,7 +1254,7 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
             .fleetFont(.subheadline, weight: .semibold)
             .foregroundStyle(.primary)
             .lineLimit(1)
-          if profileSession != nil { Image(systemName: "chevron.down").font(.caption2) }
+          if profileSession != nil { Image(systemName: "chevron.right").font(.caption2) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
@@ -1282,7 +1284,7 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
       Spacer(minLength: 8)
 
       if let profileSession, showBody {
-        CommodoreToolsMenu(session: profileSession, commodoreId: commodore.commodoreId, isKorean: isKorean, request: $ownerRequest) {
+        CommodoreToolsMenu(session: profileSession, commodore: commodore, isKorean: isKorean, request: $ownerRequest, avatar: { avatar(commodore) }) {
           title
         }
         .id(commodore.commodoreId)

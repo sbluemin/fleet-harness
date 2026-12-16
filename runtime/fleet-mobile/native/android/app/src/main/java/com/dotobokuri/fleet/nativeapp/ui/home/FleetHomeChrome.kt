@@ -918,7 +918,8 @@ internal fun HomeConversationHeader(
     if (onOpenDrawer != null) {
       HomeFloatingMenuButton(onOpenDrawer, if (isKorean) "탐색 서랍 열기" else "Open navigation drawer", Modifier.align(Alignment.TopEnd))
     }
-    CommodoreToolsMenu(profileSession, commodore.id, profileKorean, onRequest) {
+    // Avatar and name open the commodore detail screen (6272638ac), not a menu.
+    CommodoreToolsMenu(profileSession, commodore, profileKorean, commodoreAvatar, onRequest) {
       Column(
         modifier = Modifier.padding(horizontal = 54.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -946,7 +947,14 @@ internal fun HomeConversationHeader(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = "${commodore.name}, ${commodore.status.labelKo}" },
             )
-            if (profileSession != null) Text("⌄", color = palette.primaryText)
+            if (profileSession != null) {
+              Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = palette.mutedText,
+                modifier = Modifier.size(16.dp),
+              )
+            }
           }
         }
       }
@@ -963,6 +971,8 @@ internal fun HomeBottomTabBar(
   applyNavigationBarPadding: Boolean = true,
   moreBadgeCount: Int = 0,
   moreBadgeUrgent: Boolean = false,
+  containerColor: Color? = null,
+  showTopHairline: Boolean = true,
 ) {
   val palette = rememberHomePalette()
   val tabs = HomeTab.entries
@@ -979,7 +989,7 @@ internal fun HomeBottomTabBar(
 
   val barModifier = modifier
     .fillMaxWidth()
-    .background(palette.canvas)
+    .background(containerColor ?: palette.canvas)
     .let { if (applyNavigationBarPadding) it.navigationBarsPadding() else it }
 
   Column(modifier = barModifier) {
@@ -987,7 +997,7 @@ internal fun HomeBottomTabBar(
       modifier = Modifier
         .fillMaxWidth()
         .height(0.5.dp)
-        .background(palette.hairline),
+        .background(if (showTopHairline) palette.hairline else Color.Transparent),
     )
 
     BoxWithConstraints(

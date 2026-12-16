@@ -5,13 +5,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Refresh
@@ -38,6 +41,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+/**
+ * 구역 콘텐츠의 세로 스크롤 컨테이너. 호스트(SettingsScreen의 폰·분할 Box)는 스크롤을 주지 않으므로
+ * 화면보다 긴 구역(모델 목록·사용량·새 기능 등)이 잘리지 않게 각 구역이 직접 스크롤한다.
+ * 호스트가 아니라 구역에서 감싸 Lazy 목록을 쓰는 구역이 와도 중첩 스크롤이 생기지 않게 한다.
+ * 여백은 설정 목록(SettingsListContent의 contentPadding 16dp·8dp)과 맞춰 카드가 화면 가장자리에 붙지 않게 한다.
+ */
+@Composable
+private fun ScrollableSectionBody(content: @Composable () -> Unit) {
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .verticalScroll(rememberScrollState())
+      .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+  ) {
+    content()
+  }
+}
+
 internal fun buildBuiltInConsoleSections(
   extrasController: SettingsConsoleExtrasController,
 ): List<SettingsSectionDestination> {
@@ -46,45 +67,57 @@ internal fun buildBuiltInConsoleSections(
   }
 
   val modelsContent: @Composable (SettingsSectionHostScope) -> Unit = { scope ->
-    SettingsModelsDetailContent(
-      controller = extrasController,
-      strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
-    )
+    ScrollableSectionBody {
+      SettingsModelsDetailContent(
+        controller = extrasController,
+        strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
+      )
+    }
   }
 
   val usageContent: @Composable (SettingsSectionHostScope) -> Unit = { scope ->
-    SettingsUsageDetailContent(
-      controller = extrasController,
-      strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
-    )
+    ScrollableSectionBody {
+      SettingsUsageDetailContent(
+        controller = extrasController,
+        strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
+      )
+    }
   }
 
   val connectivityContent: @Composable (SettingsSectionHostScope) -> Unit = { scope ->
-    SettingsConnectivityDetailContent(
-      controller = extrasController,
-      strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
-    )
+    ScrollableSectionBody {
+      SettingsConnectivityDetailContent(
+        controller = extrasController,
+        strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
+      )
+    }
   }
 
   val whatsNewContent: @Composable (SettingsSectionHostScope) -> Unit = { scope ->
-    SettingsWhatsNewDetailContent(
-      controller = extrasController,
-      language = scope.resolvedLanguage,
-      strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
-    )
+    ScrollableSectionBody {
+      SettingsWhatsNewDetailContent(
+        controller = extrasController,
+        language = scope.resolvedLanguage,
+        strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
+      )
+    }
   }
 
   val helpContent: @Composable (SettingsSectionHostScope) -> Unit = { scope ->
-    SettingsHelpDetailContent(
-      strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
-    )
+    ScrollableSectionBody {
+      SettingsHelpDetailContent(
+        strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
+      )
+    }
   }
 
   val versionContent: @Composable (SettingsSectionHostScope) -> Unit = { scope ->
-    SettingsVersionDetailContent(
-      controller = extrasController,
-      strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
-    )
+    ScrollableSectionBody {
+      SettingsVersionDetailContent(
+        controller = extrasController,
+        strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
+      )
+    }
   }
 
   return listOf(

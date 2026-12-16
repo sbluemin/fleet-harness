@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -64,6 +63,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -112,6 +112,7 @@ import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceStrings
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceSummary
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceVisit
 import com.dotobokuri.fleet.nativeapp.taskforce.taskForceRowTimestamp
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -1321,8 +1322,20 @@ private fun HomeConversationPane(
   conversationContent: @Composable (String, String, () -> Unit, MutableState<OwnerConversationRequest?>) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Column(modifier = modifier.fillMaxSize().background(rememberHomePalette().canvas)) {
+  // The header floats over the transcript (6272638ac): the body runs behind it and up
+  // through the status bar, and the list pads its first row clear by the header height.
+  val pageColor = chatPageColor(LocalFleetDarkTheme.current)
+  val density = LocalDensity.current
+  var headerHeightPx by remember { mutableIntStateOf(0) }
+  Box(modifier = modifier.fillMaxSize().background(pageColor)) {
     val ownerRequest = remember(profileSession, commodore.id) { mutableStateOf<OwnerConversationRequest?>(null) }
+    CompositionLocalProvider(LocalChatChromeTop provides with(density) { headerHeightPx.toDp() }) {
+      Box(modifier = Modifier.fillMaxSize()) {
+        key(consoleId, commodore.id) {
+          conversationContent(consoleId, commodore.id, onBack, ownerRequest)
+        }
+      }
+    }
     HomeConversationHeader(
       onRequest = { ownerRequest.value = it },
       profileSession = profileSession,
@@ -1332,16 +1345,11 @@ private fun HomeConversationPane(
       showBackButton = showBackButton,
       onBack = onBack,
       onOpenDrawer = onOpenDrawer,
-    )
-    Box(
       modifier = Modifier
-        .weight(1f)
-        .fillMaxWidth(),
-    ) {
-      key(consoleId, commodore.id) {
-        conversationContent(consoleId, commodore.id, onBack, ownerRequest)
-      }
-    }
+        .align(Alignment.TopCenter)
+        .onSizeChanged { headerHeightPx = it.height }
+        .chatTopFade(pageColor),
+    )
   }
 }
 
@@ -1565,6 +1573,8 @@ private fun SinglePaneHomeLayout(
       }
     }
 
+    // Under a conversation the bar continues the chat page without a seam, as in 6272638ac.
+    val underConversation = scopeState.activeTab == HomeTab.CONVERSATION && selectedCommodore != null
     HomeBottomTabBar(
       activeTab = scopeState.activeTab,
       reducedMotion = reducedMotion,
@@ -1572,6 +1582,8 @@ private fun SinglePaneHomeLayout(
       applyNavigationBarPadding = true,
       moreBadgeCount = attentionRows.size,
       moreBadgeUrgent = hasUrgentAttention,
+      containerColor = if (underConversation) chatPageColor(LocalFleetDarkTheme.current) else null,
+      showTopHairline = !underConversation,
     )
   }
 }
@@ -1774,8 +1786,8 @@ private fun SplitHomeLayout(
               profileSession = profileSession,
               profileKorean = profileKorean,
               conversationContent = conversationContent,
+              // The conversation reaches the bottom edge and keeps its dock above the navigation bar itself.
               modifier = Modifier
-                .navigationBarsPadding()
                 .graphicsLayer {
                   val backProgress = conversationBackProgress()
                   if (backProgress > 0f) {

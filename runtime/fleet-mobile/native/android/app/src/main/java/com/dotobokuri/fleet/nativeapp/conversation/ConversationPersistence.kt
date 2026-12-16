@@ -29,6 +29,11 @@ internal class UnsettledSendRecord(
   var sendError: String? = null,
   // A refusal of a later attempt cannot resolve a previous ambiguous send.
   var unconfirmed: Boolean = false,
+  /**
+   * An OpenUI answer sent beside the composer. It owns its own revision, so its receipt never
+   * clears the draft, and it carries none of the composer's quotes or attachments.
+   */
+  val detached: Boolean = false,
 )
 
 /**

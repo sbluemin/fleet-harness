@@ -276,6 +276,7 @@ private struct HomePagePair<Home: View, Conversation: View>: View {
     ZStack {
       home
         .offset(x: reduceMotion ? 0 : -width * 0.22 * progress)
+        .clipped()
         .allowsHitTesting(!presented)
         .environment(\.mobileHomeAccessibilityOccluded, hideHome)
         .accessibilityElement(children: hideHome ? .ignore : .contain)
@@ -284,6 +285,9 @@ private struct HomePagePair<Home: View, Conversation: View>: View {
         // In Reduce Motion, fade in place when presented, but park off-screen when
         // completely hidden so mounted conversation views never occlude home hit-testing.
         .offset(x: reduceMotion ? (conversationParkedHidden ? width : 0) : width * (1 - progress))
+        // Full bleed: the transcript runs behind the status bar, so this page keeps
+        // the top safe area while the side and bottom edges stay clipped.
+        .mask { Rectangle().ignoresSafeArea(.container, edges: .top) }
         .opacity(presented ? (reduceMotion ? progress : 1) : 0)
         .allowsHitTesting(presented)
         .environment(\.mobileHomeAccessibilityOccluded, hideConversation)
@@ -324,7 +328,6 @@ private struct PhoneNavigation<Feed: View, More: View, Conversation: View>: View
         conversation(mounted)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .clipped()
 
       if !keyboardCoversTabs {
         MobileHomeBottomTabBar(
@@ -1360,6 +1363,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         )
         .id("\(scopeKey.activeConsoleId)::\(scopeKey.accountKey)::\(selected.commodoreId)")
         .environment(\.attentionFocusedAskId, store.focusedQuestionAskId)
+        .environment(\.conversationCommodoreOpener, conversationCommodoreOpener)
         .environment(\.scenePhase, mounted ? scenePhase : .inactive)
       }
     }
@@ -1550,6 +1554,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       )
       .id("\(scopeKey.activeConsoleId)::\(scopeKey.accountKey)::\(selected.commodoreId)")
       .environment(\.attentionFocusedAskId, store.focusedQuestionAskId)
+      .environment(\.conversationCommodoreOpener, conversationCommodoreOpener)
     } else {
       MobileHomeSplitOverviewView(
         console: console,
@@ -1867,6 +1872,19 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       validCommodoreIds: validIds
     )
     archiveSearchAssembler.updateAccessContext(context)
+  }
+
+  /// OpenUI `@Open commodore:<id>` from a conversation: only an owner on the verified roster
+  /// of this scope opens, through the same route as the drawer.
+  private var conversationCommodoreOpener: ConversationCommodoreOpener {
+    let canOpen: @MainActor (String) -> Bool = { id in
+      isScopeAligned && isRosterVerified && session.isValid
+        && commodores.contains(where: { $0.commodoreId == id })
+    }
+    return ConversationCommodoreOpener(canOpen: canOpen, open: { id in
+      guard canOpen(id), let owner = commodores.first(where: { $0.commodoreId == id }) else { return }
+      openCommodoreWithMotion(owner)
+    })
   }
 
   private func openCommodoreWithMotion(_ commodore: CommodoreSummary) {

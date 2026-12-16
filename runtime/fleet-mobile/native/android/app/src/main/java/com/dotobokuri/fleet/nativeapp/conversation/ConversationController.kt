@@ -64,6 +64,12 @@ data class ConversationUiState(
   val hasSendableInput: Boolean get() = draftText.isNotBlank() || quotes.isNotEmpty()
   val canSendNow: Boolean get() = canCompose && !isSending && hasSendableInput &&
     retryPrompt == null && !hasSeparatedUnsettledSend
+  /**
+   * OpenUI send and draft share the composer's gate: a verified, writable conversation with no send
+   * in flight (composer or OpenUI) and no failed or ambiguous send waiting for the person's decision.
+   */
+  val canUseOpenUiActions: Boolean get() = canCompose && historyVerified && !isSending &&
+    retryPrompt == null && !hasSeparatedUnsettledSend
   val showRetryBand: Boolean get() {
     if (!canCompose || isWorking) return false
     if (runPhase != CommodoreRunPhase.RETRYING && runPhase != CommodoreRunPhase.ERROR) return false
@@ -256,9 +262,11 @@ internal class ConversationController(
 
   fun discardFailedOriginal(expectedId: String? = pendingSend?.clientSendId) {
     if (disposed || !isActive || access?.valid() == false || _uiState.value.failedOriginal == null) return
-    if (pendingSend?.clientSendId == expectedId) {
+    val pending = pendingSend ?: return
+    if (pending.clientSendId == expectedId) {
       clearPendingSend()
-      onAttachmentsDiscarded?.invoke()
+      // An OpenUI answer never carried the composer's attachments.
+      if (!pending.detached) onAttachmentsDiscarded?.invoke()
     }
   }
 
@@ -388,6 +396,37 @@ internal class ConversationController(
 
   fun dismissSendError() = _uiState.update { it.copy(sendError = null) }
 
+  /**
+   * Sends a clicked OpenUI answer as the person's message (web `messageCommodore`) through the
+   * composer's outbox, receipt, echo and failure handling. The record is detached: the draft,
+   * quotes and attachments stay. One click sends once; the renderer bounds the length.
+   */
+  fun sendOpenUiReply(text: String) {
+    val state = _uiState.value
+    val body = text.trim()
+    if (disposed || !isActive || body.isEmpty() || !state.canUseOpenUiActions || access?.valid() == false) return
+    if (pendingSend != null) return
+    val send = UnsettledSendRecord(
+      clientSendId = UUID.randomUUID().toString(),
+      rawDraft = body,
+      draftRevision = DraftRevision(),
+      composedText = body,
+      detached = true,
+    )
+    startSend(send, confirmation = null, revision = send.draftRevision)
+  }
+
+  /**
+   * Fills the composer with an OpenUI draft without sending (web `fillCommodoreComposerDraft`):
+   * the text replaces the draft; quotes and attachments stay.
+   */
+  fun fillDraftFromOpenUi(text: String) {
+    if (disposed || !isActive || !_uiState.value.canUseOpenUiActions || access?.valid() == false) return
+    if (text.isBlank()) return
+    onDraftChanged(text)
+    _uiState.update { it.copy(draftSyncNonce = it.draftSyncNonce + 1L) }
+  }
+
   fun retryLoad() {
     if (!disposed && isActive) syncLatestAndBackfill(resetError = true)
   }
@@ -471,6 +510,11 @@ internal class ConversationController(
       attachmentIds = previous?.attachmentIds.orEmpty(),
       unconfirmed = previous?.unconfirmed == true,
     )
+    startSend(send, confirmation, revision)
+  }
+
+  /** The one send pipeline for the composer and OpenUI answers (iOS `startSend`). */
+  private fun startSend(send: UnsettledSendRecord, confirmation: RetryPrompt?, revision: DraftRevision) {
     if (!memoryStore.startSend(scope, sessionKey, send)) return
     eventHub?.trackSend(memoryStore, scope, sessionKey)
     if (pendingSend !== send) return
@@ -479,7 +523,7 @@ internal class ConversationController(
     sendJob?.cancel()
     sendJob = coroutineScope.launch {
       try {
-        val attachmentIds = if (send.attachmentIds.isNotEmpty()) {
+        val attachmentIds = if (send.detached || send.attachmentIds.isNotEmpty()) {
           send.attachmentIds
         } else if (prepareAttachments != null) {
           val prepared = prepareAttachments.invoke()
@@ -549,8 +593,8 @@ internal class ConversationController(
     if (!memoryStore.confirmSend(scope, sessionKey, send.clientSendId)) return
     eventHub?.forgetSend(scope.commodoreId)
     sending = null
-    onAttachmentsSent?.invoke()
-    val shouldClearDraft = draftRevision === send.draftRevision && memoryStore.draftRevision(scope) == null
+    if (!send.detached) onAttachmentsSent?.invoke()
+    val shouldClearDraft = !send.detached && draftRevision === send.draftRevision && memoryStore.draftRevision(scope) == null
     if (shouldClearDraft) draftRevision = null
     var gapDetected = false
     _uiState.update { current ->
@@ -565,7 +609,7 @@ internal class ConversationController(
         entries = merged,
         draftText = if (shouldClearDraft) "" else current.draftText,
         draftSyncNonce = if (shouldClearDraft) current.draftSyncNonce + 1L else current.draftSyncNonce,
-        quotes = emptyList(),
+        quotes = if (send.detached) current.quotes else emptyList(),
         recentSentAnchorKey = anchor,
         recentSentNonce = if (current.recentSentAnchorKey != anchor) current.recentSentNonce + 1L else current.recentSentNonce,
       ).withSendBoundary()

@@ -12,6 +12,12 @@ enum class DeviceColorMode(val wireValue: String) {
   DARK("dark"),
   ;
 
+  fun isDark(systemDark: Boolean): Boolean = when (this) {
+    SYSTEM -> systemDark
+    LIGHT -> false
+    DARK -> true
+  }
+
   companion object {
     fun fromWireValue(raw: String?): DeviceColorMode =
       entries.firstOrNull { it.wireValue == raw } ?: SYSTEM

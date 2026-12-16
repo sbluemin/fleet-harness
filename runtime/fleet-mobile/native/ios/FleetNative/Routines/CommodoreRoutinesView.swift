@@ -10,6 +10,11 @@ struct CommodoreRoutinesView: View {
     )
   }
 
+  /// The Commodore detail screen owns the store so its row shows the enabled count after a toggle here.
+  init(store: CommodoreRoutinesStore) {
+    _store = StateObject(wrappedValue: store)
+  }
+
   private var selectedRoutine: CommodoreRoutine? {
     guard let selectedRoutineId else { return nil }
     return store.routines.first { $0.id == selectedRoutineId }

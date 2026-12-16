@@ -6,7 +6,6 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Archive
@@ -46,7 +45,7 @@ internal data class MoreToneColors(
 @Composable
 internal fun moreToneColors(
   tone: MoreTone,
-  darkTheme: Boolean = isSystemInDarkTheme(),
+  darkTheme: Boolean = com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme.current,
 ): MoreToneColors = when (tone) {
   MoreTone.AMBER -> if (darkTheme) {
     MoreToneColors(container = Color(0x2EF59E0B), content = Color(0xFFFBBF24))
@@ -87,7 +86,7 @@ internal fun moreToneColors(
 @Composable
 internal fun moreBadgeColors(
   tone: MoreBadgeTone,
-  darkTheme: Boolean = isSystemInDarkTheme(),
+  darkTheme: Boolean = com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme.current,
 ): MoreToneColors = when (tone) {
   MoreBadgeTone.AWAITING -> moreToneColors(MoreTone.AWAITING, darkTheme)
   MoreBadgeTone.DANGER -> MoreToneColors(

@@ -17,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -84,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -103,6 +103,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderChatController
+import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderOpenUiNavigator
+import com.dotobokuri.fleet.nativeapp.commanderchat.commanderOpenUiActionsEnabled
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderChatUiState
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderParticipantActivity
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderParticipantLifecycle
@@ -115,6 +117,14 @@ import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderTimelineFilter
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
+import com.dotobokuri.fleet.nativeapp.ui.home.ChatChromeGeometry
+import com.dotobokuri.fleet.nativeapp.ui.home.chatDockFade
+import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
+import com.dotobokuri.fleet.nativeapp.ui.home.chatTopFade
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -239,7 +249,7 @@ private fun CommanderChatBody(
   val context = LocalContext.current
   val configuration = LocalConfiguration.current
   val density = LocalDensity.current
-  val isDark = isSystemInDarkTheme()
+  val isDark = LocalFleetDarkTheme.current
   val accent = remember(tone, isDark) { commanderAccent(tone, isDark) }
   val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
   val locale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
@@ -367,13 +377,16 @@ private fun CommanderChatBody(
     anchorRestored = true
   }
 
-  // Re-pin to true bottom on viewport height changes (IME open/close, fold, rotation) when pinned.
+  // Re-pin to true bottom when the area clear of header and dock resizes (IME, fold, rotation, dock growth) while pinned.
   val latestEntryCount by rememberUpdatedState(entries.size)
   val latestLastIndex by rememberUpdatedState(lastListIndex)
   val latestEntries by rememberUpdatedState(entries)
   var lastViewportHeight by remember(uiState.activeScope) { mutableIntStateOf(0) }
   LaunchedEffect(listState, uiState.activeScope) {
-    snapshotFlow { listState.layoutInfo.viewportSize.height }
+    snapshotFlow {
+      val layout = listState.layoutInfo
+      ChatChromeGeometry.clearViewportPx(layout.viewportSize.height, layout.beforeContentPadding, layout.afterContentPadding)
+    }
       .distinctUntilChanged()
       .collect { height ->
         if (height > 0 && lastViewportHeight > 0 && height != lastViewportHeight && anchorRestored && isNearBottom && latestEntryCount > 0) {
@@ -393,8 +406,14 @@ private fun CommanderChatBody(
         null
       } else {
         val last = visible.last()
-        val nearBottom = last.index >= layout.totalItemsCount - 1 &&
-          (last.offset + last.size) - layout.viewportEndOffset <= bottomThresholdPx
+        val nearBottom = ChatChromeGeometry.isLastRowClear(
+          lastIndex = last.index,
+          totalItems = layout.totalItemsCount,
+          lastRowEndPx = last.offset + last.size,
+          viewportEndOffsetPx = layout.viewportEndOffset,
+          afterPaddingPx = layout.afterContentPadding,
+          thresholdPx = bottomThresholdPx,
+        )
         val first = visible.firstOrNull { it.contentType != "truncated" && it.key != TRUNCATED_HEADER_KEY }
         val firstKey = first?.key as? String
         val offsetDp = first?.let { -it.offset / density.density } ?: 0f
@@ -425,21 +444,37 @@ private fun CommanderChatBody(
     }
   }
 
-  // Compute exact bottom inset (max of IME and navigation bar overlapping this pane) plus status/horizontal nav bars.
+  // The header floats over the timeline and up through the status bar; the working line,
+  // mission dock and composer float over its lower edge (6272638ac). The timeline fills the
+  // pane and pads its first and last rows clear of both, so the body runs behind each edge.
   val rootView = LocalView.current.rootView
   var belowPanePx by remember { mutableIntStateOf(0) }
-  val bottomSystemPx = maxOf(
-    WindowInsets.ime.getBottom(density),
-    WindowInsets.navigationBars.getBottom(density),
+  val bottomOverlapPx = ChatChromeGeometry.bottomOverlapPx(
+    imeBottomPx = WindowInsets.ime.getBottom(density),
+    navigationBottomPx = WindowInsets.navigationBars.getBottom(density),
+    belowPanePx = belowPanePx,
   )
-  val bottomOverlapPx = (bottomSystemPx - belowPanePx).coerceAtLeast(0)
-  val bgColor = if (isDark) Color(0xFF050505) else Color(0xFFFCFCFC)
+  val bgColor = chatPageColor(isDark)
+  // OpenUI opens this objective's missions and its info only; Android has no route from here to another objective.
+  val latestObjective by rememberUpdatedState(objective)
+  val latestOnDetail by rememberUpdatedState(onDetail)
+  val openUiNavigator = remember {
+    CommanderOpenUiNavigator(
+      objective = { latestObjective },
+      openMission = { missionId -> latestOnDetail(missionId) },
+      openObjectiveInfo = { latestOnDetail(null) },
+    )
+  }
+  var topChromePx by remember { mutableIntStateOf(0) }
+  var bottomChromePx by remember { mutableIntStateOf(0) }
+  var composerPx by remember { mutableIntStateOf(0) }
+  val topChrome = with(density) { topChromePx.toDp() }
+  val bottomChrome = with(density) { bottomChromePx.toDp() }
 
-  Box(
+  BoxWithConstraints(
     modifier = modifier
       .fillMaxSize()
       .background(bgColor)
-      .statusBarsPadding()
       .windowInsetsPadding(
         WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
       )
@@ -449,7 +484,187 @@ private fun CommanderChatBody(
       }
       .padding(bottom = with(density) { bottomOverlapPx.toDp() }),
   ) {
-    Column(modifier = Modifier.fillMaxSize()) {
+    // Body + Mission Dock share the room between header and composer; the dock clamps so the timeline retains >= 140dp.
+    val availableBodyAndDockDp = (maxHeight - topChrome - with(density) { composerPx.toDp() }).value.coerceAtLeast(0f)
+    if (uiState.isRevoked) {
+      // Immediate cover on revoked/invalidated session: hide timeline, dock, and draft.
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(top = topChrome, bottom = bottomChrome)
+          .padding(24.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        CommanderNoticeBanner(
+          text = strings.revokedBanner,
+          isError = true,
+          dismissAria = null,
+          onDismiss = null,
+        )
+      }
+    } else {
+      BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val availableW = maxWidth - 32.dp
+        val humanWidth = minOf(MAX_BUBBLE_DP, availableW * 0.82f, availableW - 48.dp).coerceAtLeast(0.dp)
+        val agentWidth = minOf(MAX_BUBBLE_DP, availableW - 24.dp).coerceAtLeast(0.dp)
+
+        when {
+          uiState.isLoading && entries.isEmpty() -> {
+            Box(Modifier.fillMaxSize().padding(top = topChrome, bottom = bottomChrome), contentAlignment = Alignment.Center) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(24.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                  text = strings.loadingTimeline,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+          entries.isEmpty() -> {
+            Box(
+              Modifier.fillMaxSize().padding(top = topChrome, bottom = bottomChrome).padding(horizontal = 24.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              if (uiState.loadError != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  CommanderNoticeBanner(
+                    text = strings.sessionsLoadError,
+                    isError = true,
+                    dismissAria = null,
+                    onDismiss = null,
+                  )
+                  OutlinedButton(onClick = controller::refresh) {
+                    Text(strings.retry)
+                  }
+                }
+              } else {
+                Text(
+                  text = strings.emptyTimeline,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+                )
+              }
+            }
+          }
+          else -> {
+            LazyColumn(
+              state = listState,
+              modifier = Modifier.fillMaxSize(),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topChrome + 10.dp, bottom = bottomChrome + 10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              if (uiState.truncated) {
+                item(key = TRUNCATED_HEADER_KEY, contentType = "truncated") {
+                  Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(
+                      text = strings.truncatedNotice,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
+
+              items(
+                items = entries,
+                key = { it.id },
+                contentType = { entry ->
+                  when (entry) {
+                    is CommanderTimelineEntry.Message ->
+                      if (entry.speaker.kind == CommanderSpeakerKind.HUMAN) "human" else "agent"
+                    is CommanderTimelineEntry.Delegation -> "delegation"
+                    is CommanderTimelineEntry.BoardAction -> "board_action"
+                    is CommanderTimelineEntry.DecisionAnswer -> "decision"
+                    is CommanderTimelineEntry.MembershipChange -> "membership"
+                    is CommanderTimelineEntry.PluginNotice -> "plugin_notice"
+                    is CommanderTimelineEntry.SessionError -> "session_error"
+                  }
+                },
+              ) { entry ->
+                val message = entry as? CommanderTimelineEntry.Message
+                val openUiPorts = if (message == null) OpenUiPorts() else {
+                  // Web world-bridge: send/draft only on the root conversation, and a reply goes back to its speaker.
+                  val live = commanderOpenUiActionsEnabled(uiState, message.speaker.kind, message.isStreaming)
+                  val toCommodore = message.speaker.kind == CommanderSpeakerKind.COMMODORE
+                  OpenUiPorts(
+                    send = if (live) ({ text -> controller.sendOpenUiReply(text, toCommodore) }) else null,
+                    draft = if (live) controller::fillDraftFromOpenUi else null,
+                    canOpen = openUiNavigator::canOpen,
+                    open = openUiNavigator::open,
+                  )
+                }
+                CommanderTimelineRow(
+                  entry = entry,
+                  openUiPorts = openUiPorts,
+                  accent = accent,
+                  isDark = isDark,
+                  humanMaxWidth = humanWidth,
+                  agentMaxWidth = agentWidth,
+                  timeFormat = timeFormat,
+                  strings = strings,
+                  reducedMotion = reducedMotion,
+                  onOpenDelegation = { selectedDelegation = it },
+                )
+              }
+            }
+          }
+        }
+
+        // Jump-to-latest pill when scrolled up.
+        androidx.compose.animation.AnimatedVisibility(
+          visible = !isNearBottom && entries.isNotEmpty(),
+          enter = fadeIn(tween(if (reducedMotion) REDUCED_FADE_MS else 160)),
+          exit = fadeOut(tween(if (reducedMotion) REDUCED_FADE_MS else 140)),
+          modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomChrome + 10.dp),
+        ) {
+          Surface(
+            onClick = {
+              unreadCount = 0
+              coroutineScope.launch { scrollToTrueBottom(listState, lastListIndex) }
+            },
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 3.dp,
+            modifier = Modifier
+              .defaultMinSize(minHeight = 40.dp)
+              .semantics { contentDescription = strings.jumpLatestAria },
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = strings.unreadJump(unreadCount),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    Column(
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .fillMaxWidth()
+        .onSizeChanged { topChromePx = it.height }
+        .chatTopFade(bgColor)
+        .statusBarsPadding(),
+    ) {
       // Top header matching original.png center & iphone-baseline-detail.png.
       CommanderChatHeader(
         objective = objective,
@@ -476,283 +691,126 @@ private fun CommanderChatBody(
           },
         )
       }
+    }
 
-      if (uiState.isRevoked) {
-        // Immediate cover on revoked/invalidated session: hide timeline, dock, and draft.
-        Box(
-          modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .padding(24.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          CommanderNoticeBanner(
-            text = strings.revokedBanner,
-            isError = true,
-            dismissAria = null,
-            onDismiss = null,
+    Column(
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .fillMaxWidth()
+        .onSizeChanged { bottomChromePx = it.height }
+        .chatDockFade(bgColor),
+    ) {
+      if (!uiState.isRevoked) {
+        // Working / awaiting status line directly above mission dock.
+        if (uiState.workingSpeakers.isNotEmpty()) {
+          val names = uiState.workingSpeakers.joinToString(", ") { it.name }
+          CommanderWorkingRow(strings.workingLabel(names), reducedMotion)
+        } else if (uiState.awaitingSpeakers.isNotEmpty()) {
+          val names = uiState.awaitingSpeakers.joinToString(", ") { it.name }
+          CommanderWorkingRow(strings.awaitingLabel(names), reducedMotion)
+        }
+
+        // Collapsible bottom mission graph dock (shown even before session if missions exist).
+        if (objective.missions.isNotEmpty()) {
+          MissionDockView(
+            scopeKey = uiState.rootScope,
+            objective = objective,
+            missionStates = uiState.missionStates,
+            availableBodyAndDockDp = availableBodyAndDockDp,
+            strings = strings,
+            reducedMotion = reducedMotion,
+            onMissionClick = { missionId -> onDetail(missionId) },
+            returnedMissionId = returnedMissionId,
+            onConsumedReturnedMission = onConsumedReturnedMission,
           )
         }
-      } else {
-        // Body + Mission Dock share available vertical space; dock clamps so timeline retains >= 140dp.
-        BoxWithConstraints(
-          modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth(),
-        ) {
-          val availableBodyAndDockDp = maxHeight.value
-          Column(modifier = Modifier.fillMaxSize()) {
-            BoxWithConstraints(
-              modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            ) {
-              val availableW = maxWidth - 32.dp
-              val humanWidth = minOf(MAX_BUBBLE_DP, availableW * 0.82f, availableW - 48.dp).coerceAtLeast(0.dp)
-              val agentWidth = minOf(MAX_BUBBLE_DP, availableW - 24.dp).coerceAtLeast(0.dp)
 
-              when {
-                uiState.isLoading && entries.isEmpty() -> {
-                  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                      CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      )
-                      Spacer(Modifier.height(10.dp))
-                      Text(
-                        text = strings.loadingTimeline,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      )
-                    }
-                  }
-                }
-                entries.isEmpty() -> {
-                  Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
-                    if (uiState.loadError != null) {
-                      Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CommanderNoticeBanner(
-                          text = strings.sessionsLoadError,
-                          isError = true,
-                          dismissAria = null,
-                          onDismiss = null,
-                        )
-                        OutlinedButton(onClick = controller::refresh) {
-                          Text(strings.retry)
-                        }
+        Box(Modifier.onSizeChanged { composerPx = it.height }) {
+          // Group composer area below the mission dock.
+          CommanderChatComposerArea(
+            objective = objective,
+            uiState = uiState,
+            textFieldValue = textFieldValue,
+            onTextFieldChange = edit@{ next ->
+              // Ignore late IME edits from a ledger that has just left the screen.
+              if (controller.uiState.value.activeScope != uiState.activeScope) return@edit
+              val textChanged = next.text != textFieldValue.text
+              textFieldValue = next
+              if (textChanged) {
+                controller.updateDraft(next.text)
+                localDraftGen = controller.uiState.value.draftEditGeneration
+              }
+            },
+            onSelectRecipient = controller::selectRecipient,
+            onSend = {
+              if (isPreparingAttachments) return@CommanderChatComposerArea
+              val current = controller.uiState.value
+              val hasAttachments = attachmentComposer != null && !attachmentComposer.isEmpty
+              if (current.activeScope == uiState.activeScope && current.selectedRecipient == uiState.selectedRecipient &&
+                current.draftText == textFieldValue.text && (current.canSendNow || hasAttachments)) {
+                if (!hasAttachments) {
+                  controller.send()
+                } else if (current.selectedRecipient is com.dotobokuri.fleet.nativeapp.commanderchat.CommanderSendTarget.All) {
+                  controller.rejectBroadcastAttachments()
+                } else {
+                  val expectedScope = current.activeScope
+                  val expectedRecipient = current.selectedRecipient
+                  val expectedSessionKey = current.sessionKey
+                  val expectedDraftGen = current.draftEditGeneration
+                  val expectedComposer = attachmentComposer!!
+                  isPreparingAttachments = true
+                  coroutineScope.launch {
+                    try {
+                      val ids = expectedComposer.prepareAttachmentIdsForSend()
+                      val latest = controller.uiState.value
+                      if (
+                        latest.activeScope != expectedScope ||
+                        latest.selectedRecipient != expectedRecipient ||
+                        latest.sessionKey != expectedSessionKey ||
+                        latest.draftEditGeneration != expectedDraftGen ||
+                        latest.isRevoked ||
+                        latest.isSending ||
+                        latest.selectedRecipient is com.dotobokuri.fleet.nativeapp.commanderchat.CommanderSendTarget.All
+                      ) {
+                        return@launch
                       }
-                    } else {
-                      Text(
-                        text = strings.emptyTimeline,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                      controller.send(
+                        attachmentIds = ids,
+                        onAccepted = {
+                          val acceptedState = controller.uiState.value
+                          // The composer belongs to the root conversation, not its current timeline filter.
+                          if (
+                            acceptedState.rootScope == current.rootScope &&
+                            acceptedState.sessionKey == expectedSessionKey && !acceptedState.isRevoked
+                          ) {
+                            expectedComposer.clearSentAttachments(ids)
+                          }
+                        },
                       )
-                    }
-                  }
-                }
-                else -> {
-                  LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                  ) {
-                    if (uiState.truncated) {
-                      item(key = TRUNCATED_HEADER_KEY, contentType = "truncated") {
-                        Box(
-                          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                          contentAlignment = Alignment.Center,
-                        ) {
-                          Text(
-                            text = strings.truncatedNotice,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                          )
-                        }
-                      }
-                    }
-
-                    items(
-                      items = entries,
-                      key = { it.id },
-                      contentType = { entry ->
-                        when (entry) {
-                          is CommanderTimelineEntry.Message ->
-                            if (entry.speaker.kind == CommanderSpeakerKind.HUMAN) "human" else "agent"
-                          is CommanderTimelineEntry.Delegation -> "delegation"
-                          is CommanderTimelineEntry.BoardAction -> "board_action"
-                          is CommanderTimelineEntry.DecisionAnswer -> "decision"
-                          is CommanderTimelineEntry.MembershipChange -> "membership"
-                          is CommanderTimelineEntry.PluginNotice -> "plugin_notice"
-                          is CommanderTimelineEntry.SessionError -> "session_error"
-                        }
-                      },
-                    ) { entry ->
-                      CommanderTimelineRow(
-                        entry = entry,
-                        accent = accent,
-                        isDark = isDark,
-                        humanMaxWidth = humanWidth,
-                        agentMaxWidth = agentWidth,
-                        timeFormat = timeFormat,
-                        strings = strings,
-                        reducedMotion = reducedMotion,
-                        onOpenDelegation = { selectedDelegation = it },
-                      )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                      throw e
+                    } catch (_: Throwable) {
+                      // AttachmentComposerState records upload failure for user retry.
+                    } finally {
+                      isPreparingAttachments = false
                     }
                   }
                 }
               }
-
-              // Jump-to-latest pill when scrolled up.
-              androidx.compose.animation.AnimatedVisibility(
-                visible = !isNearBottom && entries.isNotEmpty(),
-                enter = fadeIn(tween(if (reducedMotion) REDUCED_FADE_MS else 160)),
-                exit = fadeOut(tween(if (reducedMotion) REDUCED_FADE_MS else 140)),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
-              ) {
-                Surface(
-                  onClick = {
-                    unreadCount = 0
-                    coroutineScope.launch { scrollToTrueBottom(listState, lastListIndex) }
-                  },
-                  shape = RoundedCornerShape(999.dp),
-                  color = MaterialTheme.colorScheme.surface,
-                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                  shadowElevation = 3.dp,
-                  modifier = Modifier
-                    .defaultMinSize(minHeight = 40.dp)
-                    .semantics { contentDescription = strings.jumpLatestAria },
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                      text = strings.unreadJump(unreadCount),
-                      style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                      color = MaterialTheme.colorScheme.onSurface,
-                    )
-                  }
-                }
-              }
-            }
-
-            // Working / awaiting status line directly above mission dock.
-            if (uiState.workingSpeakers.isNotEmpty()) {
-              val names = uiState.workingSpeakers.joinToString(", ") { it.name }
-              CommanderWorkingRow(strings.workingLabel(names), reducedMotion)
-            } else if (uiState.awaitingSpeakers.isNotEmpty()) {
-              val names = uiState.awaitingSpeakers.joinToString(", ") { it.name }
-              CommanderWorkingRow(strings.awaitingLabel(names), reducedMotion)
-            }
-
-            // Collapsible bottom mission graph dock (shown even before session if missions exist).
-            if (objective.missions.isNotEmpty()) {
-              MissionDockView(
-                scopeKey = uiState.rootScope,
-                objective = objective,
-                missionStates = uiState.missionStates,
-                availableBodyAndDockDp = availableBodyAndDockDp,
-                strings = strings,
-                reducedMotion = reducedMotion,
-                onMissionClick = { missionId -> onDetail(missionId) },
-                returnedMissionId = returnedMissionId,
-                onConsumedReturnedMission = onConsumedReturnedMission,
-              )
-            }
-          }
+            },
+            onStopAll = controller::stopAll,
+            onDismissResult = controller::clearLastSendResult,
+            onBoardAction = onBoardAction,
+            recipientPickerOpen = recipientPickerOpen,
+            onRecipientPickerOpenChange = { recipientPickerOpen = it },
+            accentBubble = accent.bubble,
+            accentButton = accent.button,
+            accentIcon = accent.icon,
+            strings = strings,
+            attachmentComposer = attachmentComposer,
+            attachmentStrings = attachmentStrings,
+          )
         }
-
-        // Group composer area below the mission dock.
-        CommanderChatComposerArea(
-          objective = objective,
-          uiState = uiState,
-          textFieldValue = textFieldValue,
-          onTextFieldChange = edit@{ next ->
-            // Ignore late IME edits from a ledger that has just left the screen.
-            if (controller.uiState.value.activeScope != uiState.activeScope) return@edit
-            val textChanged = next.text != textFieldValue.text
-            textFieldValue = next
-            if (textChanged) {
-              controller.updateDraft(next.text)
-              localDraftGen = controller.uiState.value.draftEditGeneration
-            }
-          },
-          onSelectRecipient = controller::selectRecipient,
-          onSend = {
-            if (isPreparingAttachments) return@CommanderChatComposerArea
-            val current = controller.uiState.value
-            val hasAttachments = attachmentComposer != null && !attachmentComposer.isEmpty
-            if (current.activeScope == uiState.activeScope && current.selectedRecipient == uiState.selectedRecipient &&
-              current.draftText == textFieldValue.text && (current.canSendNow || hasAttachments)) {
-              if (!hasAttachments) {
-                controller.send()
-              } else if (current.selectedRecipient is com.dotobokuri.fleet.nativeapp.commanderchat.CommanderSendTarget.All) {
-                controller.rejectBroadcastAttachments()
-              } else {
-                val expectedScope = current.activeScope
-                val expectedRecipient = current.selectedRecipient
-                val expectedSessionKey = current.sessionKey
-                val expectedDraftGen = current.draftEditGeneration
-                val expectedComposer = attachmentComposer!!
-                isPreparingAttachments = true
-                coroutineScope.launch {
-                  try {
-                    val ids = expectedComposer.prepareAttachmentIdsForSend()
-                    val latest = controller.uiState.value
-                    if (
-                      latest.activeScope != expectedScope ||
-                      latest.selectedRecipient != expectedRecipient ||
-                      latest.sessionKey != expectedSessionKey ||
-                      latest.draftEditGeneration != expectedDraftGen ||
-                      latest.isRevoked ||
-                      latest.isSending ||
-                      latest.selectedRecipient is com.dotobokuri.fleet.nativeapp.commanderchat.CommanderSendTarget.All
-                    ) {
-                      return@launch
-                    }
-                    controller.send(
-                      attachmentIds = ids,
-                      onAccepted = {
-                        val acceptedState = controller.uiState.value
-                        // The composer belongs to the root conversation, not its current timeline filter.
-                        if (
-                          acceptedState.rootScope == current.rootScope &&
-                          acceptedState.sessionKey == expectedSessionKey && !acceptedState.isRevoked
-                        ) {
-                          expectedComposer.clearSentAttachments(ids)
-                        }
-                      },
-                    )
-                  } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                  } catch (_: Throwable) {
-                    // AttachmentComposerState records upload failure for user retry.
-                  } finally {
-                    isPreparingAttachments = false
-                  }
-                }
-              }
-            }
-          },
-          onStopAll = controller::stopAll,
-          onDismissResult = controller::clearLastSendResult,
-          onBoardAction = onBoardAction,
-          recipientPickerOpen = recipientPickerOpen,
-          onRecipientPickerOpenChange = { recipientPickerOpen = it },
-          accentBubble = accent.bubble,
-          accentButton = accent.button,
-          accentIcon = accent.icon,
-          strings = strings,
-          attachmentComposer = attachmentComposer,
-          attachmentStrings = attachmentStrings,
-        )
       }
     }
 
@@ -1052,6 +1110,7 @@ private fun CommanderTimelineRow(
   strings: CommanderChatStrings,
   reducedMotion: Boolean,
   onOpenDelegation: (CommanderTimelineEntry.Delegation) -> Unit,
+  openUiPorts: OpenUiPorts = OpenUiPorts(),
 ) {
   val timeText = entry.at?.takeIf { it > 0L }?.let { timeFormat.format(Date(it)) }
 
@@ -1109,13 +1168,22 @@ private fun CommanderTimelineRow(
           shape = BubbleShape,
           modifier = Modifier.widthIn(max = if (isHuman) humanMaxWidth else agentMaxWidth),
         ) {
-          SelectionContainer {
-            Text(
-              text = entry.text,
-              style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp),
-              color = if (isHuman) accent.ink else agentInk,
-              modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-            )
+          val bodyStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp)
+          val bodyInk = if (isHuman) accent.ink else agentInk
+          val bodyModifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)
+          val rendersOpenUi = entry.speaker.kind == CommanderSpeakerKind.COMMANDER ||
+            entry.speaker.kind == CommanderSpeakerKind.COMMODORE
+          if (rendersOpenUi) {
+            // Selection wraps only the prose, so OpenUI buttons and fields stay separate touch and TalkBack targets.
+            OpenUiMessageBody(raw = entry.text, streaming = entry.isStreaming, ports = openUiPorts) { segment ->
+              SelectionContainer {
+                MarkdownBody(text = segment, style = bodyStyle, color = bodyInk, modifier = bodyModifier)
+              }
+            }
+          } else {
+            SelectionContainer {
+              Text(text = entry.text, style = bodyStyle, color = bodyInk, modifier = bodyModifier)
+            }
           }
         }
       }
@@ -1460,7 +1528,7 @@ private suspend fun scrollToTrueBottom(listState: LazyListState, targetIndex: In
   val layout = listState.layoutInfo
   val last = layout.visibleItemsInfo.lastOrNull() ?: return
   if (last.index == targetIndex) {
-    val overflow = (last.offset + last.size) - layout.viewportEndOffset
+    val overflow = ChatChromeGeometry.lastRowOverflowPx(last.offset + last.size, layout.viewportEndOffset, layout.afterContentPadding)
     if (overflow > 0) listState.scrollBy(overflow.toFloat())
   }
 }

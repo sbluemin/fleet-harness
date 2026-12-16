@@ -983,6 +983,7 @@ struct SettingsChoiceSheetView: View {
                     .foregroundStyle(Color.accentColor)
                 }
               }
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(appearanceStore.colorMode == mode ? .isSelected : [])
@@ -1005,6 +1006,7 @@ struct SettingsChoiceSheetView: View {
                     .foregroundStyle(Color.accentColor)
                 }
               }
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(appearanceStore.fontScale == scale ? .isSelected : [])
@@ -1035,6 +1037,7 @@ struct SettingsChoiceSheetView: View {
                     .foregroundStyle(Color.accentColor)
                 }
               }
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!displayStore.canWrite(.language))

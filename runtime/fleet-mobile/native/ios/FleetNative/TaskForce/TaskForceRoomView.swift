@@ -62,6 +62,8 @@ struct TaskForceRoomView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.fleetFontScale) private var fleetFontScale
 
   @State private var leaving = false
   @State private var detailsSheetTab: DetailsTab?
@@ -170,20 +172,22 @@ struct TaskForceRoomView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
+  // Full bleed (6272638ac taskforce.css): the ledger runs behind the floating header
+  // up through the status bar and down behind the composer dock.
   private var roomContent: some View {
-    VStack(spacing: 0) {
-      headerBar
-      Divider()
-      ledgerArea
-      TaskForceComposerView(
-        viewModel: viewModel,
-        memberNames: memberNames,
-        avatarBook: avatarBook,
-        strings: strings,
-        showMentionPicker: $showMentionPicker,
-        onDidSend: { scrollToBottomToken &+= 1 }
-      )
-    }
+    ledgerArea
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .mobileHomeFloatingHeader(veil: Color(uiColor: .systemBackground)) { headerBar }
+      .mobileHomeFloatingDock(veil: Color(uiColor: .systemBackground)) {
+        TaskForceComposerView(
+          viewModel: viewModel,
+          memberNames: memberNames,
+          avatarBook: avatarBook,
+          strings: strings,
+          showMentionPicker: $showMentionPicker,
+          onDidSend: { scrollToBottomToken &+= 1 }
+        )
+      }
   }
 
   private var headerBar: some View {
@@ -230,7 +234,6 @@ struct TaskForceRoomView: View {
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 8)
-    .background(.ultraThinMaterial)
   }
 
   private var ledgerArea: some View {
@@ -392,10 +395,13 @@ struct TaskForceRoomView: View {
           }
         }
         if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          Text(verbatim: entry.text)
-            .fleetFont(.body).foregroundStyle(.primary).textSelection(.enabled)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+          // 사령관 대화와 같은 공통 마크다운 렌더러(제목·목록·표·코드·OpenUI)를 쓴다.
+          FleetMessageBodyView(
+            raw: entry.text, isStreaming: false, openui: true, isKorean: strings.isKorean,
+            fontSize: fleetFontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize
+          )
+          .padding(.horizontal, 12).padding(.vertical, 8)
+          .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         if !entry.images.isEmpty {
           taskForceEntryImages(entry, foreground: .secondary)
@@ -526,8 +532,6 @@ struct TaskForceComposerView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Divider()
-
       if let failed = viewModel.failedSend {
         failedBanner(failed)
       } else if let errorText = currentErrorText {
@@ -776,6 +780,7 @@ struct TaskForceComposerView: View {
       .padding(.horizontal, 12)
       .padding(.bottom, 10)
     }
+    .padding(.top, 8)
     .onChange(of: pickedPhotoItems) { _, newItems in
       guard !newItems.isEmpty else { return }
       let itemsToLoad = newItems

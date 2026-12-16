@@ -6,9 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +65,7 @@ import com.dotobokuri.fleet.nativeapp.conversation.RosterPrivacy
 import com.dotobokuri.fleet.nativeapp.mongle.BindMongleRendererLifecycle
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailResolution
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBrowserScreen
 import com.dotobokuri.fleet.nativeapp.settings.SettingsMoreProvider
@@ -81,7 +80,6 @@ import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchStrings
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveToastKind
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveUndoToastBar
-import com.dotobokuri.fleet.nativeapp.archivesearch.CommodoreArchivedFinishedSectionHost
 import com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget
 import kotlinx.coroutines.delay
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHomeEntry
@@ -825,37 +823,28 @@ private fun ConnectedHome(
           if (consoleId == session.activeConsoleId && selected != null && session.isValid) {
             val spec = MongleSharedRenderer.getInstance(LocalContext.current).spec
             val look = spec.resolveCommodoreLook(commodoreId, state.avatarLooks)
-            Column(Modifier.fillMaxSize()) {
-              Box(Modifier.weight(1f)) {
-                CommodoreConversationScreen(
-                  consoleId = consoleId,
-                  commodoreId = commodoreId,
-                  session = session,
-                  commodoreName = selected.name,
-                  ownerRequest = request,
-                  tone = look.tone ?: spec.preset(look.base).tone,
-                  onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
-                    open(ObjectiveSelectionKey(commodoreId, objectiveId))
-                  }),
-                )
-              }
-              val shared = archiveSharedState
-              if (matchedAssembly != null && archiveCoordinator != null && shared != null && !state.isReadOnly && verified(commodoreId)) {
-                CommodoreArchivedFinishedSectionHost(
-                  session = session,
-                  commodoreId = commodoreId,
-                  activeObjectiveIds = matchedAssembly.activeObjectiveIdsByCommodore()[commodoreId].orEmpty(),
-                  sharedState = shared,
-                  controller = matchedAssembly.controller,
-                  api = matchedAssembly.api,
-                  onOpenReadOnly = { ownerId, objectiveId, gen ->
-                    verified(ownerId) && archiveCoordinator.openArchivedFinishedDetailDirect(ownerId, objectiveId, gen)
-                  },
-                  reducedMotionOverride = reducedMotion,
-                  modifier = Modifier.heightIn(max = 220.dp),
-                )
-              }
-            }
+            // The archive stays reachable from More, search and the drawer. Nothing sits below the conversation dock.
+            CommodoreConversationScreen(
+              consoleId = consoleId,
+              commodoreId = commodoreId,
+              session = session,
+              commodoreName = selected.name,
+              ownerRequest = request,
+              tone = look.tone ?: spec.preset(look.base).tone,
+              onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
+                open(ObjectiveSelectionKey(commodoreId, objectiveId))
+              }),
+              // OpenUI targets: an objective this commodore owns on the board, a commodore in the roster.
+              // These run while drawing; the open paths below re-verify the session at click time.
+              canOpenObjective = { objectiveId ->
+                !state.isReadOnly &&
+                  vm.objectiveBoardFor(state)?.resolveDetail(ObjectiveSelectionKey(commodoreId, objectiveId)) is ObjectiveDetailResolution.Found
+              },
+              canOpenCommodore = { targetId -> !state.isReadOnly && state.commodores.any { it.id == targetId } },
+              onOpenCommodore = { targetId ->
+                if (verified(targetId) && state.commodores.any { it.id == targetId }) pendingOpenCommodoreId = targetId
+              },
+            )
           }
         },
         objectiveOverlay = { pane, displayedTaskForces, handleOpenTaskForce, openDrawer ->
@@ -864,9 +853,7 @@ private fun ConnectedHome(
             val windowInfo = LocalWindowInfo.current
             val lifecycleState = lifecycle.currentStateAsState()
             val validation = rememberUpdatedState(state.rosterValidation)
-            Box(pane.clipToBounds().pointerInput(Unit) {
-              awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-            }) {
+            Box(pane.clipToBounds().coverSiblingsBelow()) {
               Box(
                 Modifier.fillMaxSize()
                   .background(background)
@@ -915,9 +902,7 @@ private fun ConnectedHome(
             val lifecycleState = lifecycle.currentStateAsState()
             val validation = rememberUpdatedState(state.rosterValidation)
             // The pane intercepts touches even while the animated content is moving.
-            Box(pane.clipToBounds().pointerInput(Unit) {
-              awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-            }) {
+            Box(pane.clipToBounds().coverSiblingsBelow()) {
               Box(
                 Modifier.fillMaxSize()
                   .graphicsLayer {
@@ -1106,12 +1091,24 @@ private fun SettingsHost(
     )
     if (visible) {
       Box(
-        modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-          awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-        },
+        modifier = Modifier.fillMaxSize().coverSiblingsBelow(),
       ) {
         SettingsPhoneHost(coordinator = vm.settingsCoordinator, onLeaveSettings = { _ -> })
       }
     }
+  }
+}
+
+/**
+ * 덮는 화면(설정·목표·보관함/검색)의 터치 가림막. 이 노드가 있는 것만으로 이 영역이 맞은 것으로 판정되어
+ * Compose는 아래 형제(홈 화면)에 터치를 보내지 않는다. 애니메이션 중 빈 영역도 같이 가린다.
+ *
+ * 이벤트는 소비하지 않는다. 가림막은 덮는 화면 콘텐츠의 조상이므로 Main 패스에서 소비하면
+ * 자식 스크롤·드래그(LazyColumn·verticalScroll)의 터치 슬롭 판정이 Final 패스에서 소비를 보고 매번 취소된다
+ * (버튼 탭은 되고 스크롤만 막히던 원인). 조상 쪽 서랍 스와이프는 덮인 동안 isCoveredByOverlay로 꺼져 있다.
+ */
+private fun Modifier.coverSiblingsBelow(): Modifier = pointerInput(Unit) {
+  awaitPointerEventScope {
+    while (true) awaitPointerEvent()
   }
 }

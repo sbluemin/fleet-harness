@@ -14,7 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -74,6 +73,7 @@ import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderChatScopeKey
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderMissionVisualState
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveMissionItem
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import kotlinx.coroutines.delay
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
@@ -136,7 +136,7 @@ internal fun MissionDockView(
 ) {
   if (objective.missions.isEmpty()) return
 
-  val isDark = isSystemInDarkTheme()
+  val isDark = LocalFleetDarkTheme.current
   val density = LocalDensity.current
 
   val initialPos = remember(scopeKey) { MissionDockPositionMemory.load(scopeKey) }

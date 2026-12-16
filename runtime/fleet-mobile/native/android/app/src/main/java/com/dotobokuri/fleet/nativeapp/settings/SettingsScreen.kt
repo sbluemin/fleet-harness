@@ -126,12 +126,7 @@ fun FleetSettingsEnvironment(
   appLightMotionRequest: Boolean? = null,
   content: @Composable () -> Unit,
 ) {
-  val systemDark = isSystemInDarkTheme()
-  val darkTheme = when (appearance.colorMode) {
-    DeviceColorMode.SYSTEM -> systemDark
-    DeviceColorMode.LIGHT -> false
-    DeviceColorMode.DARK -> true
-  }
+  val darkTheme = appearance.colorMode.isDark(isSystemInDarkTheme())
   val baseDensity = LocalDensity.current
   val scaledDensity = remember(baseDensity.density, baseDensity.fontScale, appearance.fontScale) {
     Density(

@@ -127,6 +127,95 @@ final class ConversationEventHubTests: XCTestCase {
     }
   }
 
+  func testOpenUIReplyUsesOutboxButLeavesDraftAndQuotes() async throws {
+    let d = Driver(), box = Outbox(), store = ConversationMemoryStore()
+    let release = d.hub.acquireForeground(); defer { release() }
+    let vm = try await sendingModel(d, box, store)
+    vm.draftText = "작성 중"
+    vm.addQuote(ConversationQuote(excerpt: "인용", sourceLabel: "a"))
+
+    vm.sendOpenUIReply("승인")
+    try await waitFor { box.pending != nil }
+    // One submission at a time: a second button and the composer wait for this one.
+    XCTAssertTrue(vm.isSending)
+    XCTAssertFalse(vm.canSendOpenUIReply)
+    vm.sendOpenUIReply("다시")
+    vm.sendCurrentDraft()
+    XCTAssertEqual(box.texts, ["승인"])
+    box.finish(7)
+    try await waitFor { !vm.isSending }
+    XCTAssertEqual(vm.draftText, "작성 중")
+    XCTAssertEqual(store.draft(for: vm.scopeKey), "작성 중")
+    XCTAssertEqual(vm.quotes.count, 1)
+    XCTAssertNil(vm.sendError)
+
+    // A failed reply surfaces as a separate original; discarding it keeps the draft.
+    vm.sendOpenUIReply("거절")
+    try await waitFor { box.pending != nil }
+    box.finish()
+    try await waitFor { !vm.isSending }
+    let failed = try XCTUnwrap(vm.failedOriginal)
+    XCTAssertTrue(failed.detached)
+    XCTAssertEqual(failed.original, "거절")
+    XCTAssertFalse(vm.canSendOpenUIReply)
+    vm.discardFailedOriginal(failed.id)
+    XCTAssertNil(vm.failedOriginal)
+    XCTAssertEqual(vm.draftText, "작성 중")
+    XCTAssertEqual(vm.quotes.count, 1)
+
+    // Draft replaces the composer text without sending.
+    vm.fillOpenUIDraft("이 초안으로")
+    XCTAssertEqual(vm.draftText, "이 초안으로")
+    XCTAssertEqual(box.texts, ["승인", "거절"])
+  }
+
+  func testOpenUIReplyIsInertWithoutSendRights() async throws {
+    let d = Driver(), box = Outbox(), store = ConversationMemoryStore()
+    let release = d.hub.acquireForeground(); defer { release() }
+    let vm = try await sendingModel(d, box, store)
+    XCTAssertTrue(vm.canSendOpenUIReply)
+    // Losing send rights (read-only grade) revokes the screen's actions.
+    vm.updateHostState(commodoreName: "a", canSend: false, isActive: true, language: .ko)
+    XCTAssertFalse(vm.canSendOpenUIReply)
+    XCTAssertFalse(vm.canFillOpenUIDraft)
+    vm.sendOpenUIReply("승인")
+    vm.fillOpenUIDraft("초안")
+    XCTAssertTrue(box.texts.isEmpty)
+    XCTAssertEqual(vm.draftText, "")
+  }
+
+  func testOpenUITargetsFollowTheWebPorts() {
+    let objective = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    let commodore = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+    XCTAssertEqual(ConversationOpenUITarget.parse("objective:\(objective)"), .objective(objective))
+    XCTAssertEqual(ConversationOpenUITarget.parse("commodore:\(commodore)"), .commodore(commodore))
+    XCTAssertEqual(ConversationOpenUITarget.parse("mission:12"), .mission(12))
+    for invalid in ["objective:\(objective.uppercased())", "objective:\(objective) ", "mission:0", "mission:1000",
+                    "mission:01", "mission:-1", "board:\(objective)", "https://example.com"] {
+      XCTAssertNil(ConversationOpenUITarget.parse(invalid), invalid)
+    }
+
+    // Commodore conversation: own listed objectives and openable commodores, never missions.
+    let accepts = { (raw: String) in
+      ConversationOpenUIRouting.commodoreAccepts(
+        raw, ownerObjectiveIds: [objective], canOpenObjective: true, canOpenCommodore: { $0 == commodore })
+    }
+    XCTAssertTrue(accepts("objective:\(objective)"))
+    XCTAssertFalse(accepts("objective:\(commodore)"))
+    XCTAssertTrue(accepts("commodore:\(commodore)"))
+    XCTAssertFalse(accepts("commodore:\(objective)"))
+    XCTAssertFalse(accepts("mission:1"))
+    XCTAssertFalse(ConversationOpenUIRouting.commodoreAccepts(
+      "objective:\(objective)", ownerObjectiveIds: [objective], canOpenObjective: false, canOpenCommodore: { _ in true }))
+
+    // Commander conversation: this objective's missions and itself; other objectives have no route.
+    XCTAssertTrue(ConversationOpenUIRouting.commanderAccepts("mission:2", objectiveId: objective, missionCount: 2))
+    XCTAssertFalse(ConversationOpenUIRouting.commanderAccepts("mission:3", objectiveId: objective, missionCount: 2))
+    XCTAssertTrue(ConversationOpenUIRouting.commanderAccepts("objective:\(objective)", objectiveId: objective, missionCount: 0))
+    XCTAssertFalse(ConversationOpenUIRouting.commanderAccepts("objective:\(commodore)", objectiveId: objective, missionCount: 0))
+    XCTAssertFalse(ConversationOpenUIRouting.commanderAccepts("commodore:\(commodore)", objectiveId: objective, missionCount: 0))
+  }
+
   func testFailedRawDraftRetryAndWrongKindEcho() async throws {
     let d = Driver(), box = Outbox(), store = ConversationMemoryStore()
     let release = d.hub.acquireForeground(); defer { release() }

@@ -84,12 +84,10 @@ struct ConnectView: View {
           Spacer(minLength: 24)
 
           VStack(spacing: 0) {
-            // F monogram badge
-            Text("F")
-              .font(.system(size: 16, weight: .semibold))
-              .foregroundStyle(inkColor)
+            Image("FleetIcon")
+              .resizable()
               .frame(width: 44, height: 44)
-              .background(monogramFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
               .accessibilityHidden(true)
 
             // Large centered title
@@ -342,10 +340,6 @@ struct ConnectView: View {
 
   private var cardBorder: Color {
     colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.10)
-  }
-
-  private var monogramFill: Color {
-    colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07)
   }
 
   private var fieldFill: Color {
