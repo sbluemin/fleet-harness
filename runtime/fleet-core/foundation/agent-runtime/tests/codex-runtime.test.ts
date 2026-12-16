@@ -9,7 +9,7 @@ import { createCodexRuntime, type CodexProcessSpawner } from "../src/codex/index
 
 // The fixture speaks both sides of app-server stdio, including server-initiated requests. No installed CLI,
 // local credentials, disk writes or network. Deliberately use the same provider IDs in both processes.
-function fixture(account: string, options: { mismatch?: boolean; persistent?: boolean } = {}) {
+function fixture(account: string, options: { mismatch?: boolean; persistent?: boolean; sandboxed?: boolean } = {}) {
   const home = path.resolve("fixture", account);
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
   const send = (frame: object) => child.stdout.write(`${JSON.stringify(frame)}\n`);
@@ -27,7 +27,8 @@ function fixture(account: string, options: { mismatch?: boolean; persistent?: bo
       case "initialize": reply({ codexHome: options.mismatch ? path.resolve("other") : spawn.env.CODEX_HOME }); break;
       case "model/list": reply({ data: [{ id: "selected", model: "native", supportedReasoningEfforts: [{ reasoningEffort: "max" }], serviceTiers: [{ id: "priority" }] }] }); break;
       case "thread/start": reply({ thread: { id: "thread", ephemeral: !options.persistent }, model: params.model, serviceTier: params.serviceTier,
-        approvalPolicy: params.approvalPolicy, approvalsReviewer: "user", reasoningEffort: params.config.model_reasoning_effort, sandbox: { type: "readOnly" } }); break;
+        approvalPolicy: params.approvalPolicy, approvalsReviewer: "user", reasoningEffort: params.config.model_reasoning_effort,
+        sandbox: params.sandbox === "danger-full-access" && !options.sandboxed ? { type: "dangerFullAccess" } : { type: "readOnly", networkAccess: false } }); break;
       case "turn/start":
         reply({ turn: { id: "turn" } });
         notify("item/started", { item: { id: "msg", type: "userMessage", clientId: params.clientUserMessageId } });
@@ -38,7 +39,7 @@ function fixture(account: string, options: { mismatch?: boolean; persistent?: bo
   const runtime = createCodexRuntime({
     codexHome: home, executable: { command: "codex", prefixArgs: [] }, env: {
       CODEX_HOME: "ambient", Codex_Api_Key: "foreign", OPENAI_API_KEY: "foreign", ANTHROPIC_API_KEY: "foreign", OPENAI_BASE_URL: "foreign",
-    }, contextWindow: 500_000, compactAt: 484_000, interactiveApprovals: true,
+    }, contextWindow: 500_000, compactAt: 484_000, fullAccess: true,
     resolveModel: (selection) => ({ ...selection, serviceTier: "priority" }),
     spawnProcess(request) { spawn = request; return child as unknown as ChildProcess; },
   });
@@ -94,7 +95,7 @@ it("opens separate non-persistent Codex threads and binds streamed model and MCP
   expect(result[7]).toMatchObject({ result: { status: "success", answer: "yes", usage: { inputTokens: 98, outputTokens: 2, contextTokens: 40 } } });
 });
 
-it("rejects and reaps a child that changed account or enabled transcript persistence before any input", async () => {
+it("rejects and reaps a child that changed account, enabled transcript persistence or kept a sandbox before any input", async () => {
   const wrong = fixture("alpha", { mismatch: true });
   await expect(wrong.open()).rejects.toMatchObject({ code: "failed" });
   expect(wrong.closed).toBe(true);
@@ -102,22 +103,38 @@ it("rejects and reaps a child that changed account or enabled transcript persist
   const persistent = fixture("beta", { persistent: true });
   await expect(persistent.open()).rejects.toMatchObject({ code: "unsupported" });
   expect(persistent.closed).toBe(true);
+  const sandboxed = fixture("gamma", { sandboxed: true });
+  await expect(sandboxed.open()).rejects.toMatchObject({ code: "unsupported" });
+  expect(sandboxed.closed).toBe(true);
 });
 
-it("denies permission escalation, withdraws pending approvals on interrupt, and settles once on disconnect", async () => {
+it("runs like Claude's bypassPermissions: unsandboxed, never asking, approving MCP tools, and settles once on disconnect", async () => {
   const server = fixture("alpha");
   const session = await server.open();
+  // Codex asks before an MCP tool that is not marked read-only. Without these, Fleet's own board tools were
+  // refused with "user rejected MCP tool call" and network access was blocked.
+  expect(server.frames.find((frame) => frame.method === "thread/start")?.params).toMatchObject({
+    approvalPolicy: "never", approvalsReviewer: "user", sandbox: "danger-full-access",
+    config: { mcp_servers: { internal: { default_tools_approval_mode: "approve" } }, features: { multi_agent: false } },
+  });
   const events = session.events[Symbol.asyncIterator]();
   await session.send({ id: "first", content: "run" });
-  server.notify("item/permissions/requestApproval", { permissions: { network: { enabled: true } } }, 1);
-  expect(server.frames.at(-1)?.result).toEqual({ permissions: {}, scope: "turn" });
-  server.notify("item/commandExecution/requestApproval", { itemId: "command", command: "pwd" }, 2);
-  const pending = await through(events, "permission-requested");
-  expect(pending.at(-1)).toMatchObject({ request: { kind: "codex-command", input: { command: "pwd" } } });
+  server.notify("mcpServer/elicitation/request", { serverName: "internal", mode: "form", message: "Allow?", _meta: { codex_approval_kind: "mcp_tool_call" } }, 1);
+  server.notify("mcpServer/elicitation/request", { serverName: "internal", mode: "form", message: "Your name?", _meta: null }, 2);
+  server.notify("item/permissions/requestApproval", { itemId: "command", permissions: { network: { enabled: true }, fileSystem: null } }, 3);
+  server.notify("item/commandExecution/requestApproval", { itemId: "command", command: "gh pr list" }, 4);
+  server.notify("item/tool/requestUserInput", { itemId: "tool", questions: [{ id: "mcp_tool_call_approval_tool" }, { id: "favourite" }] }, 5);
+  await expect(session.respondToPermission("number:4", { decision: "allow-once" })).rejects.toMatchObject({ code: "unsupported" });
   await session.interrupt();
-  expect(server.frames).toContainEqual(expect.objectContaining({ id: 2, result: { decision: "decline" } }));
+  expect(server.frames.filter((frame) => frame.result).map(({ id, result }) => ({ id, result }))).toEqual([
+    { id: 1, result: { action: "accept", content: null, _meta: null } },
+    { id: 2, result: { action: "decline", content: null, _meta: null } },
+    { id: 3, result: { permissions: { network: { enabled: true } }, scope: "turn" } },
+    { id: 4, result: { decision: "accept" } },
+    { id: 5, result: { answers: { mcp_tool_call_approval_tool: { answers: ["Allow"] } } } },
+  ]);
   const cancelled = await through(events, "turn-ended");
-  expect(cancelled[0]).toMatchObject({ kind: "permission-ended", outcome: "cancelled" });
+  expect(cancelled.map((e) => e.kind)).not.toContain("permission-requested");
   expect(cancelled.at(-1)).toMatchObject({ turnId: "first", result: { status: "cancelled" } });
   await session.send({ id: "second", content: "next" });
   server.child.stderr.write("private error details");

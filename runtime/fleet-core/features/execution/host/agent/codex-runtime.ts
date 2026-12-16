@@ -63,15 +63,19 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
   const dispose = async () => { lifetime.abort(); await built.dispose(); };
   try {
     checkMcp(built.mcp, new Set([...(inputs.servedMcpServers ?? []), ...groups].map(({ name }) => name)));
+    // The same tool scope a Claude session of this role gets: chat removes tools from the full set
+    // (bypassPermissions), an agent lists its builtins (dontAsk). Neither asks the person.
     const disabled = chat ? new Set([...(request.policy.sdk.request?.disallowedTools ?? []), ...request.disallowedTools ?? []]) : undefined;
+    const has = (...names: string[]) => chat ? names.every((name) => !disabled!.has(name)) : names.some((name) => request.builtins.includes(name));
     const port = createCodexRuntime({
       executable, spawnProcess: host.spawnProcess, codexHome: home,
       env: withCallerSessionId({ ...env, ...inputs.env }, chat ? request.objectiveId : request.callerSessionId),
       contextWindow, compactAt: !chat && request.compactAt ? Math.min(request.compactAt, threshold) : threshold,
-      interactiveApprovals: chat,
-      workspaceWrite: chat && !disabled?.has("Edit") && !disabled?.has("Write"),
-      shell: chat ? !disabled?.has("Bash") : request.builtins.includes("Bash"),
-      webSearch: chat ? !disabled?.has("WebSearch") : request.builtins.includes("WebSearch"),
+      // Claude's Bash writes and reaches the network as freely as Edit and Write do.
+      fullAccess: has("Bash") || has("Edit") || has("Write"),
+      shell: has("Bash"),
+      webSearch: has("WebSearch"),
+      subagents: has("Agent", "Task"),
       ...(options.plugins ? { plugins: options.plugins } : {}),
       resolveModel({ model, effort }) {
         const entry = findCatalogModel(model);

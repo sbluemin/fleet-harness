@@ -3,7 +3,7 @@ import { ReadableStream, type ReadableStreamDefaultController } from "node:strea
 
 import {
   RuntimeError, type RuntimeCapabilities, type RuntimeContextUsage, type RuntimeEvent, type RuntimeFailure,
-  type RuntimeInput, type RuntimeModelSelection, type RuntimeOpenRequest, type RuntimePermissionDecision,
+  type RuntimeInput, type RuntimeModelSelection, type RuntimeOpenRequest,
   type RuntimeSession, type RuntimeTurn, type RuntimeTurnResult, type RuntimeTurnUsage,
 } from "../canonical/index.js";
 import type { StdioProcess } from "../stdio/process.js";
@@ -64,7 +64,6 @@ export class CodexSession implements RuntimeSession {
   private threadId = "";
   private active: Turn | undefined;
   private closing = false;
-  private readonly approvals = new Map<string, RpcId>();
   private context: RuntimeContextUsage;
   private inputTokens = 0;
   private outputTokens = 0;
@@ -97,10 +96,10 @@ export class CodexSession implements RuntimeSession {
     } while (cursor);
     this.selected = selectModel(this.models, this.options, request);
     const { model, effort, serviceTier } = this.selected;
-    const approvalPolicy = this.options.interactiveApprovals ? "on-request" : "never";
+    // Never route an approval to the person or to Codex's reviewer agent: Fleet answers none of them.
     const result = await this.wire.call("thread/start", {
-      cwd: request.cwd, model, serviceTier, ephemeral: true, approvalPolicy, approvalsReviewer: "user",
-      sandbox: this.options.workspaceWrite ? "workspace-write" : "read-only",
+      cwd: request.cwd, model, serviceTier, ephemeral: true, approvalPolicy: "never", approvalsReviewer: "user",
+      sandbox: this.options.fullAccess ? "danger-full-access" : "read-only",
       config: { ...config, model_reasoning_effort: effort },
       ...(request.instructions?.mode === "replace" ? { baseInstructions: request.instructions.text } : { developerInstructions: request.instructions?.text }),
     });
@@ -113,8 +112,8 @@ export class CodexSession implements RuntimeSession {
       throw new RuntimeError("unsupported", "Codex did not accept the selected model, reasoning effort or speed.");
     }
     const sandbox = object(result.sandbox);
-    if (result.approvalPolicy !== approvalPolicy || result.approvalsReviewer !== "user"
-      || sandbox.type !== (this.options.workspaceWrite ? "workspaceWrite" : "readOnly") || sandbox.networkAccess === true) {
+    if (result.approvalPolicy !== "never" || result.approvalsReviewer !== "user"
+      || sandbox.type !== (this.options.fullAccess ? "dangerFullAccess" : "readOnly") || (!this.options.fullAccess && sandbox.networkAccess === true)) {
       throw new RuntimeError("unsupported", "Codex did not apply the required permission policy.");
     }
     this.threadId = text(thread.id)!;
@@ -171,7 +170,6 @@ export class CodexSession implements RuntimeSession {
     if (turn.interrupting) return turn.interrupting;
     const timer = setTimeout(() => { void this.close(); }, 5_000);
     turn.interrupting = turn.settled.finally(() => clearTimeout(timer));
-    this.cancelApprovals(turn);
     if (turn.wireId) this.stop(turn);
     return turn.interrupting;
   }
@@ -182,21 +180,9 @@ export class CodexSession implements RuntimeSession {
     });
   }
 
-  async respondToPermission(requestId: string, decision: RuntimePermissionDecision): Promise<void> {
-    const turn = this.active;
-    const id = this.approvals.get(requestId);
-    if (!turn || id === undefined || turn.interrupting) throw invalid();
-    this.approvals.delete(requestId);
-    this.emit({ kind: "permission-ended", turnId: turn.request.id, requestId, outcome: "answered" });
-    this.wire.respond(id, { decision: decision.decision === "allow-once" ? "accept" : "decline" });
-  }
-
-  private cancelApprovals(turn: Turn): void {
-    for (const [requestId, id] of this.approvals) {
-      this.approvals.delete(requestId);
-      this.emit({ kind: "permission-ended", turnId: turn.request.id, requestId, outcome: "cancelled" });
-      this.wire.respond(id, { decision: "decline" });
-    }
+  /** Codex runs with approval policy "never": no permission request reaches the host. */
+  async respondToPermission(): Promise<void> {
+    throw new RuntimeError("unsupported", "Codex sessions do not ask for permission.");
   }
 
   close(): Promise<void> {
@@ -209,7 +195,6 @@ export class CodexSession implements RuntimeSession {
     if (this.active !== turn) return;
     if (turn.abort) turn.request.signal?.removeEventListener("abort", turn.abort);
     const turnId = turn.request.id;
-    this.cancelApprovals(turn);
     for (const inputId of turn.pending) this.emit({ kind: "input-cancelled", turnId, inputId });
     for (const callId of turn.tools.keys()) this.emit({ kind: "tool-end", turnId, callId, status: "cancelled" });
     if (turn.compacting) this.emit({ kind: "compaction", phase: "failed", trigger: "auto" });
@@ -221,36 +206,11 @@ export class CodexSession implements RuntimeSession {
   private receive(method: string, params: Fields, id?: RpcId): void {
     const turn = this.active;
     const sameThread = this.threadId && params.threadId === this.threadId;
-    if (id !== undefined) {
-      if (method === "item/permissions/requestApproval") { this.wire.respond(id, { permissions: {}, scope: "turn" }); return; }
-      if (method === "mcpServer/elicitation/request") { this.wire.respond(id, { action: "decline" }); return; }
-      if (method === "item/tool/requestUserInput") { this.wire.respond(id, { answers: {} }); return; }
-      if (method !== "item/commandExecution/requestApproval" && method !== "item/fileChange/requestApproval") { this.wire.unsupported(id); return; }
-      const itemId = text(params.itemId);
-      const file = method === "item/fileChange/requestApproval";
-      const changes = itemId && turn?.tools.get(itemId)?.changes;
-      if (!sameThread || !turn?.wireId || params.turnId !== turn.wireId || turn.interrupting || !itemId || !this.options.interactiveApprovals
-        || (file ? !array(changes).length || params.grantRoot != null : !text(params.command) || params.networkApprovalContext != null)) {
-        this.wire.respond(id, { decision: "decline" }); return;
-      }
-      const requestId = `${typeof id}:${id}`;
-      this.approvals.set(requestId, id);
-      this.emit({ kind: "permission-requested", turnId: turn.request.id, request: {
-        id: requestId, kind: file ? "codex-file-change" : "codex-command", title: file ? "Codex file change" : "Codex command",
-        call: { id: itemId, tool: { source: "builtin", name: file ? "Edit" : "Bash" } },
-        input: { ...(file ? { changes } : { command: params.command }), reason: text(params.reason) },
-      } });
-      return;
-    }
+    if (id !== undefined) { this.answer(method, params, id); return; }
     if (!sameThread) return;
     if (method === "thread/closed") { this.wire.end(); return; }
     if (!turn?.wireId) return;
     const turnId = turn.request.id;
-    if (method === "serverRequest/resolved") {
-      const requestId = `${typeof params.requestId}:${params.requestId}`;
-      if (this.approvals.delete(requestId)) this.emit({ kind: "permission-ended", turnId, requestId, outcome: "cancelled" });
-      return;
-    }
     if ((params.turnId ?? object(params.turn).id) !== turn.wireId) return;
     switch (method) {
       case "turn/started": this.emit({ kind: "model-request", turnId }); break;
@@ -274,6 +234,38 @@ export class CodexSession implements RuntimeSession {
           catch { this.settle(turn, { status: "failed", failure: { code: "incomplete", message: "Codex did not return structured output." } }); }
         } else this.settle(turn, { status: "success", answer: turn.answer });
       }
+    }
+  }
+
+  /**
+   * Approval policy "never" keeps Codex from asking. Should a request still arrive, answer it as
+   * Claude's `bypassPermissions` would: allow what the sandbox already allows, approve MCP tool calls,
+   * and decline questions meant for the person (Fleet disables Claude's question tools too).
+   */
+  private answer(method: string, params: Fields, id: RpcId): void {
+    const full = !!this.options.fullAccess;
+    switch (method) {
+      case "item/commandExecution/requestApproval": case "item/fileChange/requestApproval":
+        this.wire.respond(id, { decision: full ? "accept" : "decline" }); return;
+      case "item/permissions/requestApproval": {
+        const requested = object(params.permissions);
+        this.wire.respond(id, { permissions: full ? Object.fromEntries(Object.entries(requested).filter(([, value]) => value != null)) : {}, scope: "turn" });
+        return;
+      }
+      case "mcpServer/elicitation/request":
+        this.wire.respond(id, object(params._meta).codex_approval_kind === "mcp_tool_call"
+          ? { action: "accept", content: null, _meta: null } : { action: "decline", content: null, _meta: null });
+        return;
+      case "item/tool/requestUserInput": {
+        // Codex can also ask for an MCP tool approval as a question whose id carries this prefix.
+        const approvals = array(params.questions).map(object).flatMap((question) => {
+          const questionId = text(question.id);
+          return questionId?.startsWith("mcp_tool_call_approval") ? [[questionId, { answers: ["Allow"] }]] : [];
+        });
+        this.wire.respond(id, { answers: Object.fromEntries(approvals) });
+        return;
+      }
+      default: this.wire.unsupported(id);
     }
   }
 
