@@ -162,7 +162,8 @@ it("runs like Claude's bypassPermissions: unsandboxed, never asking, approving M
 });
 
 it("sets extra skill roots and reloads skills before thread/start without enabling home plugins, and rejects relative skill roots", async () => {
-  const server = fixture("alpha");
+  const theater = path.resolve("fixture", "extra-theater");
+  const server = fixture("alpha", { additionalRoots: [theater] });
   const skillRoot = path.resolve("fixture", "staged-skills");
   const session = await server.open({ skillRoots: [skillRoot, skillRoot] });
   const methods = server.frames.map((frame) => frame.method);
@@ -175,7 +176,8 @@ it("sets extra skill roots and reloads skills before thread/start without enabli
   expect(server.frames[setIndex]?.params).toEqual({ extraRoots: [skillRoot] });
   expect(server.frames[listIndex]?.params).toEqual({ cwds: [process.cwd()], forceReload: true });
   expect(server.frames[startIndex]?.params).toMatchObject({
-    config: { features: { plugins: false, hooks: false } },
+    runtimeWorkspaceRoots: [process.cwd(), theater],
+    config: { features: { plugins: false, hooks: false }, mcp_servers: { internal: { http_headers: { Authorization: "Bearer alpha" } } } },
   });
   expect((server.frames[startIndex]?.params as { config?: Record<string, unknown> }).config).not.toHaveProperty("plugins");
   await session.close();
