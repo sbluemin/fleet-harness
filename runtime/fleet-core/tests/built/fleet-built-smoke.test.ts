@@ -9,9 +9,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { REAPER_DRAIN_MAX_MS } from "@fleet-console/lifecycle";
-import { accountIdentity, createProviderAuthService, createRuntimeAccountStore, newRuntimeAccount } from "@fleet-console/models";
 import { CONSOLE_SERVE_EXIT_LOCK_HELD, CONSOLE_STOP_DEADLINE_MS, CONSOLE_STOP_REQUEST_REVISION, ESCALATION_MARGIN_MS, EXTERNAL_ESCALATION_MS, OWNED_GROUP_TERM_GRACE_MS, PROCESS_TABLE_TIMEOUT_MS, consoleExitRecordPath, parseConsoleExitRecord } from "@fleet-console/protocol/lifecycle";
 
+import { seedClaudeAccount } from "../fixtures/lifecycle-account.js";
 import { resolveSiblingConsoleCliPath } from "../../cli/update/stop-console.js";
 import { createConsoleDaemonLifecycle, resolveDefaultServerModulePath } from "../../core/host/bootstrap/console-lifecycle.js";
 import { CONSOLE_FAILURE_LOG_FILE } from "../../core/host/bootstrap/failure-log.js";
@@ -828,7 +828,6 @@ async function createRun(name: string): Promise<LifecycleRun> {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       CLAUDE_BIN: FAKE_AGENT,
       FAKE_AGENT_DIR: agentDir,
-      FAKE_AGENT_EMAIL: FAKE_ACCOUNT_EMAIL,
     },
   };
   RUNS.push(run);
@@ -839,21 +838,8 @@ async function createRun(name: string): Promise<LifecycleRun> {
     // The agent stand-in is a `#!/usr/bin/env node` script: only this Node goes on PATH, never a directory of real CLIs.
     fs.symlinkSync(process.execPath, path.join(pathbin, "node"));
   }
-  await seedClaudeAccount(path.join(root, "console"));
+  run.env.FAKE_AGENT_EMAIL = await seedClaudeAccount(dir);
   return run;
-}
-
-/** The address the agent stand-in reports from `auth status`; a reserved domain, never a real account. */
-const FAKE_ACCOUNT_EMAIL = "lifecycle@fixture.invalid";
-
-/**
- * Claude launches run only in the selected account's isolated home, signed in as the account recorded for it.
- * Select one through the product's own account store before the Console starts; the stand-in answers as that account.
- */
-async function seedClaudeAccount(consoleDataDir: string): Promise<void> {
-  const accounts = createRuntimeAccountStore(createProviderAuthService({ dataDir: consoleDataDir }));
-  const row = { ...newRuntimeAccount(true), email: FAKE_ACCOUNT_EMAIL, identity: accountIdentity(FAKE_ACCOUNT_EMAIL) };
-  await accounts.save("claude", await accounts.list("claude"), [row], row.id);
 }
 
 /**
@@ -975,7 +961,6 @@ function windowsRunEnv(home: string, tmp: string, claudeTmp: string, pathbin: st
     FAKE_AGENT_NODE: process.execPath,
     FAKE_AGENT_SCRIPT: FAKE_AGENT,
     FAKE_AGENT_DIR: agentDir,
-    FAKE_AGENT_EMAIL: FAKE_ACCOUNT_EMAIL,
     FAKE_AGENT_LOG: path.join(pathbin, "claude-fake.log"),
   };
 }

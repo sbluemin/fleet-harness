@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -511,6 +511,12 @@ afterEach(async () => {
       CLAUDE_BIN: FAKE_AGENT,
       FAKE_AGENT_DIR: agentDir,
     };
+    // Resolve the fixture's loader there, but do not apply Core's declaration-only tsconfig paths at runtime.
+    const accountFixture = path.join(consoleFixtures, "lifecycle-account.ts");
+    const loader = pathToFileURL(createRequire(accountFixture).resolve("tsx")).href;
+    baseEnv.FAKE_AGENT_EMAIL = execFileSync(process.execPath, ["--import", loader, accountFixture, dir], {
+      cwd: dir, env: baseEnv, encoding: "utf8",
+    });
     const desktop = createDesktopEnvironment(path.join(dir, "userdata"), "0.0.0-lifecycle", serviceRoot, false, baseEnv);
     expect(path.join(desktop.consoleDir, "console.lock")).toBe(lockFile);
     const serviceEnv: NodeJS.ProcessEnv = { ...desktop.serviceEnv, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`, PATH: [pathbin, ...SYSTEM_PATH].join(":") };
