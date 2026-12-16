@@ -1275,7 +1275,9 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
       .accessibilityAction(.escape, onBack)
     return HStack(alignment: .top, spacing: 10) {
       MobileHomeFloatingCircleButton(
-        accessibilityLabel: isSplit ? "홈 개요로 돌아가기" : "홈으로 돌아가기",
+        accessibilityLabel: isSplit
+          ? (isKorean ? "홈 개요로 돌아가기" : "Back to home overview")
+          : (isKorean ? "홈으로 돌아가기" : "Back to home"),
         accessibilityIdentifier: isSplit ? "mobileHomeConversationOverviewButton" : "mobileHomeConversationBackButton",
         action: onBack
       ) {

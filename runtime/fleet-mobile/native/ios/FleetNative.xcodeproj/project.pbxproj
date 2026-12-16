@@ -625,6 +625,7 @@
 				S10000010000000000000001 /* Sources */,
 				F10000010000000000000001 /* Frameworks */,
 				R10000010000000000000001 /* Resources */,
+				C70000010000000000000001 /* Prepare Mongle shaders */,
 			);
 			buildRules = (
 			);
@@ -695,6 +696,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		C70000010000000000000001 /* Prepare Mongle shaders */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(SRCROOT)/FleetNative/Resources/Mongle/mongle.msl",
+				"$(SRCROOT)/compile-mongle.sh",
+			);
+			name = "Prepare Mongle shaders";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/MongleShaders",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SCRIPT_INPUT_FILE_1\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		S10000010000000000000001 /* Sources */ = {

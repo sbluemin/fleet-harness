@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import MetalKit
+import SwiftUI
 import XCTest
 @testable import FleetNative
 
@@ -246,5 +248,92 @@ final class FleetNativeTests: XCTestCase {
     let parsed = try PinnedHTTPClient.parseAvatarBook(json)
     XCTAssertEqual(parsed.count, 1)
     XCTAssertEqual(parsed["theater:commodore:a"], MongleLook(base: 2, tone: "teal"))
+  }
+}
+
+@MainActor
+final class MonglePreparationTests: XCTestCase {
+  // Use real Metal compilation, with a tiny shader to isolate library and variant failures.
+  private func prepare(missingQuaker: Bool) async throws -> MongleMetalEngine {
+    guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("Metal device unavailable") }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bundle")
+    let libraries = root.appendingPathComponent("MongleShaders")
+    try FileManager.default.createDirectory(at: libraries, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = """
+      #include <metal_stdlib>
+      using namespace metal;
+      vertex float4 vertexMain(uint i [[vertex_id]]) { return float4(0, 0, 0, 1); }
+      #if !IS_QUAKER || \(missingQuaker ? 0 : 1)
+      fragment float4 fragmentMain() { return float4(1); }
+      #endif
+      """
+    try source.write(to: root.appendingPathComponent("mongle.msl"), atomically: true, encoding: .utf8)
+    try Data("not a Metal library".utf8).write(to: libraries.appendingPathComponent("variant0.metallib"))
+    let bundle = try XCTUnwrap(Bundle(url: root))
+    XCTAssertNotNil(bundle.url(forResource: "variant0", withExtension: "metallib", subdirectory: "MongleShaders"))
+    let engine = MongleMetalEngine(bundle: bundle)
+    engine.ensureCompiled()
+    engine.ensureCompiled()
+    let timeout = ContinuousClock.now + .seconds(20)
+    while case .compiling = engine.state {
+      guard ContinuousClock.now < timeout else {
+        XCTFail("Metal pipeline preparation did not finish")
+        break
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    return engine
+  }
+
+  func testAvatarPausesWhenInactiveAndResumesWhenActive() async throws {
+    guard MongleMetalEngine.shared.device != nil else { throw XCTSkip("Metal device unavailable") }
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let input = MongleAvatarInput(baseId: 1, tone: nil, role: "commodore", state: "idle", activity: nil, size: 44)
+    try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Reduced motion keeps the renderer paused even when active")
+    func avatar(_ phase: ScenePhase) -> some View {
+      MongleAvatarView(input: input).environment(\.scenePhase, phase)
+    }
+    func surface(in view: UIView) -> MTKView? {
+      if let metalView = view as? MTKView { return metalView }
+      for child in view.subviews {
+        if let found = surface(in: child) { return found }
+      }
+      return nil
+    }
+    let host = UIHostingController(rootView: avatar(.active))
+    window.windowLevel = .normal - 1
+    window.rootViewController = host
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+    for phase in [ScenePhase.active, .inactive, .active] {
+      host.rootView = avatar(phase)
+      let deadline = ContinuousClock.now + .seconds(20)
+      while surface(in: host.view)?.isPaused != (phase != .active) {
+        guard ContinuousClock.now < deadline else { return XCTFail("Unexpected render state in \(phase)") }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+    }
+  }
+
+  func testCorruptAndMissingLibrariesUseSourceAndReuseBothPipelines() async throws {
+    let engine = try await prepare(missingQuaker: false)
+    let normal = try XCTUnwrap(engine.pipeline(isQuaker: false))
+    let quaker = try XCTUnwrap(engine.pipeline(isQuaker: true))
+    engine.ensureCompiled()
+    XCTAssertTrue(normal === engine.pipeline(isQuaker: false))
+    XCTAssertTrue(quaker === engine.pipeline(isQuaker: true))
+  }
+
+  func testOneMissingFragmentKeepsBothAvatarsOnFallback() async throws {
+    let engine = try await prepare(missingQuaker: true)
+    engine.ensureCompiled()
+    guard case .failed = engine.state else { return XCTFail("Expected a terminal fallback") }
+    XCTAssertNil(engine.pipeline(isQuaker: false))
+    XCTAssertNil(engine.pipeline(isQuaker: true))
   }
 }

@@ -11,6 +11,8 @@
     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
   ```
 
+  실기용 Release 빌드는 Xcode에 Metal Toolchain이 설치되어 있으면 `mongle.msl` 하나에서 두 아바타 셰이더를 미리 컴파일한다. 도구가 없는 환경과 시뮬레이터에서는 앱에 포함된 원본을 사용한다. 두 경우 모두 처음 아바타가 필요할 때 렌더링 파이프라인 두 개를 병렬로 준비한다.
+
 - **Android:** `android/`에서 [로컬 SDK와 Gradle을 준비](android/README.md)한 뒤 `gradle :app:testDebugUnitTest :app:assembleDebug`를 실행한다. API 26 이상 전용 AVD에 `app/build/outputs/apk/debug/app-debug.apk`를 설치한다. 상위 Expo 프로젝트에서 생성한 Gradle 래퍼를 사용하지 않는다.
 
 ## 연결 경계

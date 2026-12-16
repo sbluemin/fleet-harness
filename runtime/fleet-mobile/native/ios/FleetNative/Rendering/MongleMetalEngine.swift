@@ -16,15 +16,17 @@ final class MongleMetalEngine: ObservableObject {
     case failed
   }
 
-  static let shared = MongleMetalEngine()
+  static let shared = MongleMetalEngine(bundle: .main)
 
+  private let bundle: Bundle
   let device: MTLDevice?
   let commandQueue: MTLCommandQueue?
   let clockOrigin: CFTimeInterval = CACurrentMediaTime()
 
   @Published private(set) var state: State = .idle
 
-  private init() {
+  init(bundle: Bundle) {
+    self.bundle = bundle
     let dev = MTLCreateSystemDefaultDevice()
     self.device = dev
     self.commandQueue = dev?.makeCommandQueue()
@@ -36,14 +38,9 @@ final class MongleMetalEngine: ObservableObject {
       state = .failed
       return
     }
-    guard let source = Self.loadShaderSource() else {
-      state = .failed
-      return
-    }
-
     state = .compiling
-    Task.detached(priority: .userInitiated) {
-      let result = Self.compilePipelines(device: device, source: source)
+    Task.detached(priority: .userInitiated) { [bundle] in
+      let result = await Self.compilePipelines(device: device, bundle: bundle)
       await MainActor.run {
         if let result {
           self.state = .ready(result)
@@ -59,35 +56,39 @@ final class MongleMetalEngine: ObservableObject {
     return isQuaker ? pipelines.quaker : pipelines.mongle
   }
 
-  private nonisolated static func loadShaderSource(bundle: Bundle = .main) -> String? {
+  private nonisolated static func compilePipelines(device: MTLDevice, bundle: Bundle) async -> MonglePipelines? {
     let url =
       bundle.url(forResource: "mongle", withExtension: "msl", subdirectory: "Mongle")
       ?? bundle.url(forResource: "mongle", withExtension: "msl")
-    guard let url else { return nil }
-    return try? String(contentsOf: url, encoding: .utf8)
-  }
+    guard let url, let source = try? String(contentsOf: url, encoding: .utf8) else { return nil }
 
-  private nonisolated static func compilePipelines(device: MTLDevice, source: String) -> MonglePipelines? {
-    guard
-      let mongle = buildPipeline(device: device, source: source, isQuaker: 0),
-      let quaker = buildPipeline(device: device, source: source, isQuaker: 1)
-    else {
-      return nil
-    }
+    async let normal = buildPipeline(device: device, bundle: bundle, source: source, isQuaker: 0)
+    async let alternate = buildPipeline(device: device, bundle: bundle, source: source, isQuaker: 1)
+    guard let mongle = await normal, let quaker = await alternate else { return nil }
     return MonglePipelines(mongle: mongle, quaker: quaker)
   }
 
   private nonisolated static func buildPipeline(
     device: MTLDevice,
+    bundle: Bundle,
     source: String,
     isQuaker: Int
   ) -> MTLRenderPipelineState? {
+    if let url = bundle.url(forResource: "variant\(isQuaker)", withExtension: "metallib", subdirectory: "MongleShaders"),
+       let library = try? device.makeLibrary(URL: url),
+       let pipeline = makePipeline(device: device, library: library) {
+      return pipeline
+    }
+
     let options = MTLCompileOptions()
     options.preprocessorMacros = ["IS_QUAKER": isQuaker as NSNumber]
     options.fastMathEnabled = false
+    guard let library = try? device.makeLibrary(source: source, options: options) else { return nil }
+    return makePipeline(device: device, library: library)
+  }
 
+  private nonisolated static func makePipeline(device: MTLDevice, library: MTLLibrary) -> MTLRenderPipelineState? {
     guard
-      let library = try? device.makeLibrary(source: source, options: options),
       let vertexFunction = library.makeFunction(name: "vertexMain"),
       let fragmentFunction = library.makeFunction(name: "fragmentMain")
     else {

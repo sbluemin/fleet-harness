@@ -29,14 +29,16 @@ data class SavedConsole(
   val avatarsUrl: String get() = "$origin/api/v1/avatars"
 }
 
-enum class CommodoreStatus(val labelKo: String) {
-  WORKING("작업 중"),
-  WAITING("확인 대기"),
-  IDLE("대기"),
-  RETRYING("재시도 대기"),
-  ERROR("오류"),
-  OFF("꺼짐"),
-  UNKNOWN("상태 확인 불가"),
+enum class CommodoreStatus(val labelKo: String, val labelEn: String) {
+  WORKING("작업 중", "Working"),
+  WAITING("확인 대기", "Waiting"),
+  IDLE("대기", "Idle"),
+  RETRYING("재시도 대기", "Retrying"),
+  ERROR("오류", "Error"),
+  OFF("꺼짐", "Off"),
+  UNKNOWN("상태 확인 불가", "Status unavailable");
+
+  fun label(isKorean: Boolean): String = if (isKorean) labelKo else labelEn
 }
 
 data class CommodoreTheater(val id: String, val label: String, val available: Boolean)
