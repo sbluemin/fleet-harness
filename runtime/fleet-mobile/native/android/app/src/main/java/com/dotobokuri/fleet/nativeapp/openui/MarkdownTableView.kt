@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,8 +32,9 @@ private const val MAX_LAYOUT_PX = 8_000_000L
 
 @Composable
 internal fun MarkdownTableView(table: MarkdownTable, modifier: Modifier = Modifier) {
-  val ink = LocalContentColor.current
-  val hairline = MaterialTheme.colorScheme.outlineVariant
+  // A chat bubble can be drawn with a background modifier rather than a Material Surface.
+  val ink = MaterialTheme.colorScheme.onSurface
+  val hairline = ink.copy(alpha = 0.16f)
   val codeBackground = ink.copy(alpha = 0.06f)
   val linkColor = MaterialTheme.colorScheme.primary
   val bodyStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, color = ink)
