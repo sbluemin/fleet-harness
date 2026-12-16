@@ -1,63 +1,42 @@
-# pull_request_target은 fork PR의 head 코드를 checkout하지 않고도 PR 메타데이터 처리와 close 권한을 확보하기 위해 사용합니다.
 name: PR Target Guard
 
 on:
-  pull_request_target:
-    types:
-      - opened
-      - edited
-      - reopened
+  pull_request:
+    branches-ignore: [canary]
+    types: [opened, edited, reopened, synchronize]
 
 permissions:
   pull-requests: write
-  issues: write
+
+concurrency:
+  group: pr-target-guard-${{ github.event.number }}
 
 jobs:
   enforce-canary-target:
     name: Enforce canary PR target
     runs-on: ubuntu-latest
     steps:
-      - name: Close non-canary PRs
-        uses: actions/github-script@v7
+      - name: Redirect non-canary PRs
+        uses: actions/github-script@v9
         with:
           script: |
-            const pr = context.payload.pull_request;
-
-            // 이미 닫힌 PR 이벤트는 중복 처리하지 않습니다.
-            if (pr.state !== "open") {
+            // 실행 대기 중에 작성자가 대상을 바로잡았을 수 있습니다.
+            const pull = { ...context.repo, pull_number: context.payload.number };
+            const { data: pr } = await github.rest.pulls.get(pull);
+            if (pr.state !== "open" || pr.base.ref === "canary") {
               return;
             }
 
-            // base 변경이 아닌 edited 이벤트는 코멘트/close를 반복하지 않습니다.
-            if (context.payload.action === "edited" && !context.payload.changes?.base) {
+            const guide = "이 저장소의 모든 PR은 `canary` 브랜치를 대상으로 해야 합니다. base를 `canary`로 변경하거나 새 PR을 제출해 주세요.";
+            // 공개 저장소의 fork PR에는 읽기 전용 토큰이 발급됩니다.
+            if (pr.head.repo?.id !== pr.base.repo.id) {
+              core.setFailed(guide);
               return;
             }
-
-            if (pr.base.ref === "canary") {
-              return;
-            }
-
-            const isFork = pr.head.repo.full_name !== context.repo.owner + "/" + context.repo.repo;
-            const forkGuide = isFork
-              ? "\n\nfork에서 보낸 PR은 GitHub UI에서 base 변경이 제한될 수 있습니다. 이 경우 base를 `canary`로 지정해 새 PR을 제출해 주세요."
-              : "";
 
             await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
+              ...context.repo,
               issue_number: pr.number,
-              body: [
-                "안녕하세요! 이 저장소의 모든 PR은 반드시 `canary` 브랜치를 target해야 합니다.",
-                "",
-                `현재 PR의 base는 \`${pr.base.ref}\`라서 자동으로 닫습니다.`,
-                "base 브랜치를 `canary`로 바꾸어 다시 제출해 주세요.",
-                forkGuide,
-              ].join("\n"),
+              body: `대상 브랜치가 달라 PR을 자동으로 닫습니다. ${guide}`,
             });
-
-            await github.rest.pulls.update({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pr.number,
-              state: "closed",
-            });
+            await github.rest.pulls.update({ ...pull, state: "closed" });
