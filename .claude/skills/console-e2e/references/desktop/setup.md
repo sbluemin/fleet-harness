@@ -2,7 +2,7 @@
 
 ## Preflight and ownership
 
-Choose the actual target (local development Mac, guest or [remote package](../desktop.md)) when planning. Input and screen state belong to that target, not the driver machine. Use a dedicated worktree, fresh run directory and two free loopback ports, not the installed app, the main checkout, a person's data or canary 47470. An isolated home doesn't isolate the global cursor or focus: use a guest for disruptive input.
+Choose the actual target (local development Mac, guest or [remote package](../desktop.md)) when planning. Input and screen state belong to that target, not the driver machine. Use a dedicated worktree, fresh run directory and two free loopback ports, not the installed app, the main checkout, a person's data or canary 47470. An isolated home doesn't isolate the global cursor or focus: use a guest for disruptive input. One test run used three shared VMs without reserving them. Claim each shared VM in the reservation ledger before use.
 
 Use `W`, `S`, `R` from [setup](../setup.md#isolate-the-console), **without starting web serve**. Desktop manages its own Console. Build Console and Desktop from the target checkout. Reusing a pre-rebase binary? Compare the build-time source and actual artifacts, not current HEAD or mtimes. On macOS `open` forwards the launch environment; directly running Electron missed the managed Node path and used the real data root. [prepare-owned-desktop](../../scripts/prepare-owned-desktop.mjs) supplies isolated paths and a minimal PATH:
 
