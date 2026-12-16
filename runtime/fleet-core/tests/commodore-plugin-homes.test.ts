@@ -8,7 +8,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createPluginHomes, type CodexConfigPort, type ManagedPluginSource } from "../features/commodore/host/plugin-homes.js";
-import { pluginMcpServers } from "../features/commodore/host/plugins.js";
+import { createCommodorePlugins, pluginMcpServers } from "../features/commodore/host/plugins.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -216,7 +216,11 @@ describe("plugin homes", () => {
     // agy 가 Fleet 이름과 다른 폴더 이름을 내는 플러그인.
     const odd = path.join(root, "cache", "m", "odd", "1.0.0");
     claudePlugin(odd, "odd-display", "D1");
-    const managed = [{ id: "tool@m", name: "tool", path: source }, { id: "tool@n", name: "tool", path: twin }, { id: "odd@m", name: "odd", path: odd }];
+    // name 없는 plugin.json — agy 는 거부하므로 Fleet 이름을 채워 넘긴다.
+    const anon = path.join(root, "cache", "m", "anon", "1.0.0");
+    claudePlugin(anon, "anon", "A1");
+    write(path.join(anon, ".claude-plugin", "plugin.json"), JSON.stringify({ version: "1.0.0" }));
+    const managed = [{ id: "tool@m", name: "tool", path: source }, { id: "tool@n", name: "tool", path: twin }, { id: "odd@m", name: "odd", path: odd }, { id: "anon@m", name: "anon", path: anon }];
     const home = path.join(root, "agy", ".gemini");
     const stateFile = path.join(root, "agy", "fleet-plugins.json");
     write(path.join(home, "config", "config.json"), "{}");
@@ -226,7 +230,8 @@ describe("plugin homes", () => {
     const agyConvert = vi.fn(async (from: string, tempHome: string) => {
       const manifest = path.join(from, ".claude-plugin", "plugin.json");
       if (!fs.existsSync(manifest)) return { ok: false, output: "Error: could not detect plugin structure" };
-      const { name } = JSON.parse(fs.readFileSync(manifest, "utf8")) as { name: string };
+      const { name } = JSON.parse(fs.readFileSync(manifest, "utf8")) as { name?: string };
+      if (!name) return { ok: false, output: "Error: plugin manifest has no name" };
       await fsp.cp(from, path.join(tempHome, ".gemini", "config", "plugins", name), { recursive: true });
       return { ok: true, output: "" };
     });
@@ -235,7 +240,8 @@ describe("plugin homes", () => {
     const report = await homes.syncPlugins("antigravity", home);
     expect(report.failed.map((row) => row.id)).toEqual(["tool@n"]);
     expect(report.updated).toEqual(["tool@m"]);
-    expect(report.installed).toEqual(["odd@m"]);
+    expect(report.installed).toEqual(["anon@m", "odd@m"]);
+    expect(JSON.parse(fs.readFileSync(path.join(anon, ".claude-plugin", "plugin.json"), "utf8"))).toEqual({ version: "1.0.0" });
     expect(fs.readdirSync(path.join(source, ".claude-plugin"))).toEqual(before);
     expect(JSON.parse(fs.readFileSync(stateFile, "utf8")).plugins["tool@m"].stale).toBeUndefined();
     expect((await homes.syncPlugins("antigravity", home)).changed).toBe(false);
@@ -245,7 +251,7 @@ describe("plugin homes", () => {
     write(path.join(home, "config", "plugins", "odd", ".fleet-plugin-id"), "someone-else");
     const recovered = await homes.syncPlugins("antigravity", home);
     expect(recovered.failed.map((row) => row.id).sort()).toEqual(["odd@m", "tool@n"]);
-    expect(recovered.installed).toEqual(["tool@m"]);
+    expect(recovered.installed).toEqual(["anon@m", "tool@m"]);
 
     const session = await homes.agySessionPlugins(home, [source, twin, odd]);
     try {
@@ -256,6 +262,31 @@ describe("plugin homes", () => {
     } finally {
       await session.dispose();
     }
+  });
+
+  it("keeps relative links in a strict:false loaded copy and rebuilds a copy made with absolute links", async () => {
+    const root = await tempDir();
+    const market = path.join(root, "market");
+    write(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "m", plugins: [{ name: "tool", source: "./", strict: false, skills: ["./.agents/skills"] }] }));
+    // agent-browser 처럼 설치본 안의 상대 링크(`.claude -> .agents`).
+    const install = path.join(root, "claude", "plugins", "cache", "m", "tool", "abc123");
+    write(path.join(install, ".agents", "skills", "s", "SKILL.md"), "---\nname: s\n---\n");
+    fs.symlinkSync(".agents", path.join(install, ".claude"));
+    write(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ m: { installLocation: market } }));
+    write(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "tool@m": [{ installPath: install, version: "abc123" }] } }));
+    const plugins = createCommodorePlugins({ root, executable: async () => "/nonexistent/claude" });
+    const loaded = path.join(root, "loaded", "m", "tool", "abc123");
+
+    plugins.authServers(["tool@m"]);
+    expect(fs.readlinkSync(path.join(loaded, ".claude"))).toBe(".agents");
+
+    // 이전 형식의 사본(절대 링크, 형식 표식 없음)은 다음 읽기에서 다시 만든다.
+    fs.rmSync(path.join(loaded, ".claude"));
+    fs.symlinkSync(path.join(install, ".agents"), path.join(loaded, ".claude"));
+    fs.rmSync(path.join(loaded, ".claude-plugin", ".fleet-loaded-copy"));
+    plugins.authServers(["tool@m"]);
+    expect(fs.readlinkSync(path.join(loaded, ".claude"))).toBe(".agents");
+    expect(JSON.parse(fs.readFileSync(path.join(loaded, ".claude-plugin", "plugin.json"), "utf8"))).toMatchObject({ name: "tool", skills: ["./.agents/skills"] });
   });
 
   it("skips a home another live process has locked without blocking sessions, and reclaims a dead owner's lock at once", async () => {

@@ -25,8 +25,8 @@ type ExternalMcpServer = PluginMcpServer["config"];
  *   `${VAR}` 키는 값이 아니라 이름만 Codex 네이티브 필드(`env_vars`·`bearer_token_env_var`·`env_http_headers`)로 옮긴다.
  *   훅은 신뢰 우회 없이 Fleet 관리 플러그인 훅만 app-server `hooks/list` 의 currentHash 로 `hooks.state` 에 기록한다.
  * - agy: `<root>/.gemini/config/plugins/<폴더>` 에 `agy plugin install` 변환본을 두고 `config/config.json` 에서 언제나
- *   비활성으로 둔다. `plugin.json` 없이 `.claude-plugin/marketplace.json` 루트 항목만 둔 설치본은 임시 사본에 `plugin.json`을 세워
- *   변환기에 넘긴다(`prepareMarketplacePlugin`). 세션은 `agySessionPlugins` 가 허용분만 세션 폴더의 다른 이름(`fleet--<폴더>`)으로 복사해 추가 폴더로
+ *   비활성으로 둔다. `plugin.json` 없이 `.claude-plugin/marketplace.json` 루트 항목만 둔 설치본과 `name` 없는 `plugin.json`은
+ *   임시 사본에 쓸 수 있는 `plugin.json`을 세워 변환기에 넘긴다(`prepareMarketplacePlugin`). 세션은 `agySessionPlugins` 가 허용분만 세션 폴더의 다른 이름(`fleet--<폴더>`)으로 복사해 추가 폴더로
  *   싣는다(같은 폴더 이름은 홈의 비활성 상태에 막힌다 — agy 1.5.31 실측). 변환본의 `mcp_config.json`은 지우고 MCP 는 원본에서
  *   뽑아 세션 스코프로 넘긴다.
  *
@@ -713,17 +713,27 @@ async function convertWithAgy(plugin: ManagedPluginSource, tempHome: string, agy
 
 /**
  * `plugin.json` 없이 `.claude-plugin/marketplace.json`의 루트 항목(같은 이름, `source: "./"` 또는 `"."`)만 둔 설치본을
- * agy 변환기용 임시 사본으로 준비한다. 원본은 건드리지 않고, `dereference: false`로 복사해 밖으로 나가는 링크는 agy 가
- * 그대로 거부하게 둔다. 매니페스트가 이미 있거나 해당하는 항목이 없으면 null — 원본을 그대로 넘긴다.
+ * agy 변환기용 임시 사본으로 준비한다. `name` 없는 plugin.json 은 Fleet 이름을 채운다. 원본은 건드리지 않고, `dereference: false`로
+ * 복사해 밖으로 나가는 링크는 agy 가 그대로 거부하게 둔다. 둘 다 아니면 null — 원본을 그대로 넘긴다.
  */
 async function prepareMarketplacePlugin(plugin: ManagedPluginSource, preparedDir: string): Promise<string | null> {
-  const manifest = marketplaceManifest(plugin.path, plugin.name);
+  const manifest = marketplaceManifest(plugin.path, plugin.name) ?? unnamedManifest(plugin.path, plugin.name);
   if (!manifest) return null;
   await copyTree(plugin.path, preparedDir);
   const metaDir = path.join(preparedDir, ".claude-plugin");
   await fsp.rm(path.join(metaDir, "marketplace.json"), { force: true });
+  await fsp.rm(path.join(metaDir, "plugin.json"), { force: true });
   await fsp.writeFile(path.join(metaDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx", mode: 0o600 });
   return preparedDir;
+}
+
+/** `name` 없는 `.claude-plugin/plugin.json` — agy 는 거부하므로 Fleet 이름(`pluginNameOf`)을 채운 매니페스트. 해당하지 않으면 null. */
+function unnamedManifest(source: string, name: string): Record<string, unknown> | null {
+  const metaSource = path.join(source, ".claude-plugin");
+  const file = path.join(metaSource, "plugin.json");
+  if (!fs.lstatSync(metaSource, { throwIfNoEntry: false })?.isDirectory() || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+  const manifest = readJsonStrict(file);
+  return manifest && !(typeof manifest.name === "string" && manifest.name) ? { ...manifest, name } : null;
 }
 
 /** plugin.json 없는 설치본의 `.claude-plugin/marketplace.json` 루트 항목(같은 이름, `source: "./"`·`"."`)으로 만든 매니페스트. 해당하지 않으면 null. */
