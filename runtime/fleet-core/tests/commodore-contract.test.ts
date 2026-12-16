@@ -4280,9 +4280,9 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(10);
       await supervisor.dispose();
 
-      // 재기동 당시 진행·구상·인계 대기만 남은 목표는 스스로 잇는다. 시간이 지나거나 live 로 복원된 것만으로는 깨우지 않는다.
+      // 재기동 당시 진행·구상·인계 대기·기준 미충족(임무 완료)만 남은 목표는 스스로 잇는다. 시간이 지나거나 live 로 복원된 것만으로는 깨우지 않는다.
       const running = { id: "o1", theaterId: "t1", title: "Resuming", createdAt: Date.now(), done: null, removed: null, commenced: true, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [{ id: "m1", text: "x", done: false }] } as unknown as Objective;
-      objectives.push(running, { ...running, id: "o2", commenced: false, planning: true, missions: [] }, { ...running, id: "o3", awaitingHandoff: true, missions: [{ ...running.missions[0]!, done: true }] });
+      objectives.push(running, { ...running, id: "o2", commenced: false, planning: true, missions: [] }, { ...running, id: "o3", awaitingHandoff: true, missions: [{ ...running.missions[0]!, done: true }] }, { ...running, id: "o4", criteria: [{ id: "k1", text: "x", by: { kind: "commodore", commodoreId: "t1" } }], missions: [{ ...running.missions[0]!, done: true }] });
       const settleWait = SETTLE_MS + SETTLE_CHECK_MS + COALESCE_MS + 10;
       const beforeRestart = sessions.length;
       const wakes = () => h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "wake");
@@ -4299,7 +4299,7 @@ describe("commodore supervisor", () => {
       commanderActivity = "idle";
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(sessions).toHaveLength(beforeRestart + 1);
-      expect(wakes().at(-1)).toMatchObject({ reasons: ["settled:3"] });
+      expect(wakes().at(-1)).toMatchObject({ reasons: ["settled:4"] });
       sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
       // 같은 대기가 계속되면 반복해서 깨우지 않는다.
       await vi.advanceTimersByTimeAsync(settleWait * 2);
@@ -4310,7 +4310,7 @@ describe("commodore supervisor", () => {
       // 보드가 앞으로 가면 새 서명으로 다시 깨운다 — 같은 세션에서 이어받아 sessions 수는 그대로다.
       expect(sessions).toHaveLength(beforeRestart + 1);
       expect(wakes()).toHaveLength(beforeWakes + 2);
-      expect(wakes().at(-1)).toMatchObject({ reasons: ["settled:3"] });
+      expect(wakes().at(-1)).toMatchObject({ reasons: ["settled:4"] });
       sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
       await supervisor.dispose();
       // 점검 사이 짧은 재개 턴도 보드 불변이면 깨우지 않는다 — 세션 revision 은 보드의 전진이 아니다.
@@ -4922,7 +4922,7 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 8);
       Object.assign(objectives[0]!, { awaitingReview: false, personHolds: [] });
-      (objectives[1] as unknown as { missions: { done: boolean }[] }).missions[0]!.done = true;
+      Object.assign(objectives[1]!, { done: { at: Date.now(), by: "human" } });
       commanderActivity.delete("o2");
 
       // 막힌 항목 — 구성원이 일해 그룹이 대기 중이 되지 않아도, 지휘관이 쉰 지 1분이면 기준 수정안으로 한 번 깨운다. 지휘관이 일하는

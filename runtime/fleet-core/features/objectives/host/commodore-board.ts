@@ -505,13 +505,13 @@ function inboxDigest(objectives: readonly Objective[], observe?: BoardObserver):
 }
 
 /**
- * 대기 중인 그룹에 사령관이 할 일이 있나 — 사령관 몫의 대기 항목이 있거나, 사람에게 넘긴 항목 없이 일이 멈췄다(구상 중·임무가 남음·
- * 인계 대기). 사람에게 넘긴 항목을 기다리며 멈춘 그룹은 사람의 몫이다.
+ * 대기 중인 그룹에 사령관이 할 일이 있나 — 사령관 몫의 대기 항목이 있거나, 사람에게 넘긴 항목 없이 일이 멈췄다(구상 중·개시됨).
+ * 사람에게 넘긴 항목을 기다리며 멈춘 그룹은 사람의 몫이다.
  */
 function awaitsCommodore(objective: Objective, observe: BoardObserver): boolean {
   if (waitingReasons(objective, observe).some((reason) => !heldForPerson(objective, reason))) return true;
   if ((objective.personHolds ?? []).some((hold) => livePersonHold(objective, hold.target))) return false;
-  return objective.planning || (objective.commenced && (objective.awaitingHandoff || objective.missions.some((mission) => !mission.done)));
+  return objective.planning || objective.commenced;
 }
 
 /** 보드 요약의 그룹 줄 — 대기 중이면 그 분, 지휘관과 띄운 구성원의 활동. 지휘관을 관측할 수 없으면 null. */
