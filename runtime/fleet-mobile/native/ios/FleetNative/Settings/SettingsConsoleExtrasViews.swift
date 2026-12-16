@@ -87,8 +87,9 @@ struct SettingsUsageDetailView: View {
         .disabled(extrasStore.isQuotaBusy)
       }
 
-      if let error = extrasStore.quotaError {
-        errorBanner(message: error, strings: strings) {
+      if let error = extrasStore.quotaError?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        let message = error.isEmpty || isUsageCode(error) ? strings.usageUnavailable : error
+        errorBanner(message: message, strings: strings) {
           Task { await extrasStore.loadQuotaSummary(force: true) }
         }
       }
@@ -412,15 +413,22 @@ struct SettingsUsageDetailView: View {
       .padding(.vertical, 12)
   }
 
+  private func isUsageCode(_ message: String) -> Bool {
+    message.range(of: #"^([a-z0-9_]+|HTTP [0-9]{3})$"#, options: .regularExpression) != nil
+  }
+
   private func providerStatusMessage(_ provider: SettingsQuotaProvider) -> String {
     if provider.id == "antigravity" && provider.status == "not_connected" {
       return strings.usageAntigravityUnqueried
     }
+    let message = provider.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let message, isUsageCode(message) { return strings.usageUnavailable }
     switch provider.status {
     case "signed_out", "not_connected": return strings.usageSignedOut
     case "expired": return strings.usageExpired
     case "no_subscription": return strings.usageNoSubscription
-    default: return provider.message ?? strings.usageUnavailable
+    case "unavailable": return strings.usageUnavailable
+    default: return message ?? strings.usageUnavailable
     }
   }
 
