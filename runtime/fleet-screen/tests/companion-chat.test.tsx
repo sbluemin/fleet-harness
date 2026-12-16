@@ -71,9 +71,10 @@ function makeCommodoreView(
   alias: string,
   theaterId: string,
   asks: CommodoreAsk[] = [],
+  boardReady = true,
 ): CommodoreStateView {
   return {
-    boardReady: true,
+    boardReady,
     commodoreId,
     theaterIds: [theaterId],
     state: {
@@ -83,7 +84,7 @@ function makeCommodoreView(
     },
     enabled: true,
     defaults: { model: "opus[1m]", effort: "high" },
-    active: true,
+    active: boardReady,
     run: {
       phase: "idle",
       totals: { session: 1, costUsd: 0, actions: 0 },
@@ -97,15 +98,17 @@ interface CompanionFixture {
   readonly sentMessages: Array<{ readonly commodoreId: string; readonly text: string }>;
   readonly requestedPaths: Array<{ readonly method: string; readonly path: string }>;
   emitCommodoreEvent(event: CommodoreEvent): void;
+  /** 다음 `/commodore/state` 응답의 보드 준비 상태 — 부팅 중 보드가 서는 순간을 흉내낸다. */
+  setBoardReady(commodoreId: string, ready: boolean): void;
 }
 
-function createCompanionFixture(options?: { readonly asksA?: CommodoreAsk[] }): CompanionFixture {
+function createCompanionFixture(options?: { readonly asksA?: CommodoreAsk[]; readonly boardReadyA?: boolean }): CompanionFixture {
   const sentMessages: Array<{ readonly commodoreId: string; readonly text: string }> = [];
   const requestedPaths: Array<{ readonly method: string; readonly path: string }> = [];
   let nextSeq = 10;
 
   const views: Record<string, CommodoreStateView> = {
-    [COMMODORE_A]: makeCommodoreView(COMMODORE_A, "Alpha Commodore", THEATER_A, options?.asksA ?? []),
+    [COMMODORE_A]: makeCommodoreView(COMMODORE_A, "Alpha Commodore", THEATER_A, options?.asksA ?? [], options?.boardReadyA ?? true),
     [COMMODORE_B]: makeCommodoreView(COMMODORE_B, "Beta Commodore", THEATER_B),
   };
   const transcripts: Record<string, CommodoreTranscriptEntry[]> = {
@@ -185,6 +188,10 @@ function createCompanionFixture(options?: { readonly asksA?: CommodoreAsk[] }): 
     requestedPaths,
     emitCommodoreEvent(event) {
       connection.emitEvent("commodore", JSON.stringify(event));
+    },
+    setBoardReady(commodoreId, ready) {
+      const view = views[commodoreId];
+      if (view) views[commodoreId] = { ...view, boardReady: ready, active: ready && view.enabled };
     },
   };
 }
@@ -356,6 +363,50 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect(document.documentElement.getAttribute("lang")).toBe("ko");
     expect(hostStorageSetSpy).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a provisional view so a commodore read before the objectives board registered stops being stuck idle", async () => {
+    // 콘솔이 올라오는 중에는 `/commodore/state`가 `boardReady:false`로 답한다
+    // (`registerBoard`는 사령관 라우트가 선 뒤에 돈다). 그 잠정값을 들고 있으면
+    // 증분 사건은 `boardReady`를 실어 오지 않으므로 새로고침 전까지 입력창이 영영 잠긴다.
+    const fixture = createCompanionFixture({ boardReadyA: false });
+    const { slots } = createFakeScreenSlots({
+      connections: [fixture.connection],
+      home: fixture.connection,
+      preferred: "home",
+      withStorage: true,
+    });
+
+    act(() => {
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A, displayLabel: "Alpha Fallback" },
+        initialTheme: "dark",
+        initialLocale: "en",
+        onClose: vi.fn(),
+      });
+    });
+    await flushUi(80);
+
+    const stateReads = (): number =>
+      fixture.requestedPaths.filter((req) => req.path === "/api/v1/commodore/state").length;
+    const readsBefore = stateReads();
+    expect(readsBefore).toBeGreaterThan(0);
+    expect(root.querySelector(".objectives-commodore-composer-idle")).not.toBeNull();
+
+    // 보드가 선 뒤 조용한 사령관에게 오는 사건은 phase "off"다 — 예전에는 이 분기가 걸러져 갇혔다.
+    fixture.setBoardReady(COMMODORE_A, true);
+    act(() => {
+      fixture.emitCommodoreEvent({
+        op: "run",
+        commodoreId: COMMODORE_A,
+        theaterIds: [THEATER_A],
+        run: { phase: "off", totals: { session: 0, costUsd: 0, actions: 0 } },
+      });
+    });
+    await flushUi(80);
+
+    expect(stateReads()).toBeGreaterThan(readsBefore);
+    expect(root.querySelector(".objectives-commodore-composer-idle")).toBeNull();
   });
 
   it("binds and releases a write-free ScreenStorage even when slots.shell.storage is null", async () => {
