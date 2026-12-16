@@ -197,4 +197,16 @@ class Markdown3cContractsTest {
       MarkdownImagePolicy.classify("data:text/html;base64,PGh0bWw+", origin),
     )
   }
+
+  @Test
+  fun mermaidFitScaleComputesBoundedRatioForWideAndSmallDiagrams() {
+    // 넓은 flowchart LR(1600px)을 832px 뷰포트(여백 32px -> 800px)에 맞춤 -> 0.5f
+    assertEquals(0.5f, computeMermaidFitScale(832f, 1032f, 1600f, 400f, 32f), 0.001f)
+    // 극단적으로 넓은 도식은 하한 0.2f로 고정
+    assertEquals(0.2f, computeMermaidFitScale(432f, 632f, 5000f, 200f, 32f), 0.001f)
+    // 작은 도식은 상한 2.5f로 고정
+    assertEquals(2.5f, computeMermaidFitScale(1032f, 1032f, 100f, 100f, 32f), 0.001f)
+    // 측정 전 0 크기는 안전하게 1f 반환
+    assertEquals(1f, computeMermaidFitScale(0f, 800f, 400f, 400f, 32f), 0.001f)
+  }
 }

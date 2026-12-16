@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -60,8 +62,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import kotlinx.coroutines.Dispatchers
@@ -252,12 +252,15 @@ private fun LoadedImageCard(
           )
         }
       }
-      if (showLightbox) {
-        MarkdownImageLightboxDialog(
+      MarkdownLightboxPortal(
+        visible = showLightbox,
+        onDismiss = { showLightbox = false },
+      ) { dismiss ->
+        MarkdownImageLightboxContent(
           bytes = state.bytes,
           alt = alt,
           ko = ko,
-          onDismiss = { showLightbox = false },
+          onDismiss = dismiss,
         )
       }
     }
@@ -305,7 +308,7 @@ private fun LoadedImageCard(
 }
 
 @Composable
-private fun MarkdownImageLightboxDialog(
+private fun MarkdownImageLightboxContent(
   bytes: ByteArray,
   alt: String,
   ko: Boolean,
@@ -322,86 +325,86 @@ private fun MarkdownImageLightboxDialog(
     }
   }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  Surface(
+    modifier = Modifier.fillMaxSize(),
+    color = Color.Black.copy(alpha = 0.94f),
   ) {
-    Surface(
-      modifier = Modifier.fillMaxSize(),
-      color = Color.Black.copy(alpha = 0.94f),
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .statusBarsPadding()
+        .navigationBarsPadding(),
     ) {
-      Column(Modifier.fillMaxSize()) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = alt.ifBlank { if (ko) "이미지 보기" else "Image preview" },
-            style = MaterialTheme.typography.titleSmall,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = alt.ifBlank { if (ko) "이미지 보기" else "Image preview" },
+          style = MaterialTheme.typography.titleSmall,
+          color = Color.White,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onDismiss) {
+          Icon(
+            imageVector = Icons.Outlined.Close,
+            contentDescription = if (ko) "닫기" else "Close",
+            tint = Color.White,
           )
-          IconButton(onClick = onDismiss) {
-            Icon(
-              imageVector = Icons.Outlined.Close,
-              contentDescription = if (ko) "닫기" else "Close",
-              tint = Color.White,
-            )
-          }
         }
-        Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .clipToBounds()
-            .pointerInput(Unit) {
-              detectTapGestures(
-                onDoubleTap = {
-                  if (scale > 1.05f) {
-                    scale = 1f
-                    offsetX = 0f
-                    offsetY = 0f
-                  } else {
-                    scale = 2.4f
-                  }
-                },
-              )
-            }
-            .pointerInput(Unit) {
-              detectTransformGestures { _, pan, zoom, _ ->
-                val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                scale = nextScale
-                if (nextScale <= 1.01f) {
+      }
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .clipToBounds()
+          .pointerInput(Unit) {
+            detectTapGestures(
+              onDoubleTap = {
+                if (scale > 1.05f) {
+                  scale = 1f
                   offsetX = 0f
                   offsetY = 0f
                 } else {
-                  offsetX += pan.x
-                  offsetY += pan.y
+                  scale = 2.4f
                 }
-              }
-            },
-          contentAlignment = Alignment.Center,
-        ) {
-          val bmp = hiResBitmap
-          if (bmp == null) {
-            CircularProgressIndicator(color = Color.White)
-          } else {
-            Image(
-              bitmap = bmp,
-              contentDescription = alt.ifBlank { if (ko) "이미지" else "Image" },
-              contentScale = ContentScale.Fit,
-              modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer(
-                  scaleX = scale,
-                  scaleY = scale,
-                  translationX = offsetX,
-                  translationY = offsetY,
-                ),
+              },
             )
           }
+          .pointerInput(Unit) {
+            detectTransformGestures { _, pan, zoom, _ ->
+              val nextScale = (scale * zoom).coerceIn(1f, 4f)
+              scale = nextScale
+              if (nextScale <= 1.01f) {
+                offsetX = 0f
+                offsetY = 0f
+              } else {
+                offsetX += pan.x
+                offsetY += pan.y
+              }
+            }
+          },
+        contentAlignment = Alignment.Center,
+      ) {
+        val bmp = hiResBitmap
+        if (bmp == null) {
+          CircularProgressIndicator(color = Color.White)
+        } else {
+          Image(
+            bitmap = bmp,
+            contentDescription = alt.ifBlank { if (ko) "이미지" else "Image" },
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer(
+                scaleX = scale,
+                scaleY = scale,
+                translationX = offsetX,
+                translationY = offsetY,
+              ),
+          )
         }
       }
     }

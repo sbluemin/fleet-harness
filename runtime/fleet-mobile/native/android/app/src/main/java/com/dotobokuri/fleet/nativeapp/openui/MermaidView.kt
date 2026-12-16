@@ -8,16 +8,19 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +60,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -68,10 +73,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -199,35 +203,48 @@ private fun MermaidDiagramCard(
           .fillMaxWidth()
           .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Text(
-          text = "Mermaid",
-          style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        Surface(
-          shape = RoundedCornerShape(6.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant,
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           Text(
-            text = diagram.kindLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            text = "Mermaid",
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
           )
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+          ) {
+            Text(
+              text = diagram.kindLabel,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+          }
         }
-        Spacer(Modifier.weight(1f))
         Text(
           text = if (showSource) (if (ko) "다이어그램" else "Diagram") else (if (ko) "원문" else "Source"),
           style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          softWrap = false,
           modifier = Modifier.clickable(role = Role.Button) { showSource = !showSource },
         )
         Text(
           text = if (copied) (if (ko) "복사됨" else "Copied") else (if (ko) "복사" else "Copy"),
           style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          softWrap = false,
           modifier = Modifier.clickable(role = Role.Button) {
             clipboard.setText(AnnotatedString(source))
             copied = true
@@ -248,6 +265,8 @@ private fun MermaidDiagramCard(
             text = if (ko) "확대" else "Expand",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            softWrap = false,
           )
         }
       }
@@ -284,18 +303,34 @@ private fun MermaidDiagramCard(
     }
   }
 
-  if (showLightbox) {
-    MermaidLightboxDialog(
+  MarkdownLightboxPortal(
+    visible = showLightbox,
+    onDismiss = { showLightbox = false },
+  ) { dismiss ->
+    MermaidLightboxContent(
       diagram = diagram,
       ko = ko,
       dark = dark,
-      onDismiss = { showLightbox = false },
+      onDismiss = dismiss,
     )
   }
 }
 
+internal fun computeMermaidFitScale(
+  viewportWidthPx: Float,
+  viewportHeightPx: Float,
+  diagramWidthPx: Float,
+  diagramHeightPx: Float,
+  paddingPx: Float,
+): Float {
+  val availW = viewportWidthPx - paddingPx
+  val availH = viewportHeightPx - paddingPx
+  if (availW <= 0f || availH <= 0f || diagramWidthPx <= 0f || diagramHeightPx <= 0f) return 1f
+  return minOf(availW / diagramWidthPx, availH / diagramHeightPx).coerceIn(0.2f, 2.5f)
+}
+
 @Composable
-private fun MermaidLightboxDialog(
+private fun MermaidLightboxContent(
   diagram: MermaidDiagram,
   ko: Boolean,
   dark: Boolean,
@@ -304,94 +339,132 @@ private fun MermaidLightboxDialog(
   var scale by remember { mutableFloatStateOf(1f) }
   var offsetX by remember { mutableFloatStateOf(0f) }
   var offsetY by remember { mutableFloatStateOf(0f) }
+  var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+  var diagramSize by remember { mutableStateOf(IntSize.Zero) }
+  var initializedFit by remember(diagram) { mutableStateOf(false) }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  val density = LocalDensity.current
+  val fitPadPx = with(density) { 32.dp.toPx() }
+  val fitScale = remember(viewportSize, diagramSize, fitPadPx) {
+    computeMermaidFitScale(
+      viewportWidthPx = viewportSize.width.toFloat(),
+      viewportHeightPx = viewportSize.height.toFloat(),
+      diagramWidthPx = diagramSize.width.toFloat(),
+      diagramHeightPx = diagramSize.height.toFloat(),
+      paddingPx = fitPadPx,
+    )
+  }
+
+  LaunchedEffect(viewportSize, diagramSize, fitScale) {
+    if (!initializedFit && viewportSize.width > 0 && viewportSize.height > 0 && diagramSize.width > 0 && diagramSize.height > 0) {
+      scale = fitScale.coerceAtMost(1f)
+      offsetX = 0f
+      offsetY = 0f
+      initializedFit = true
+    }
+  }
+
+  Surface(
+    modifier = Modifier.fillMaxSize(),
+    color = MaterialTheme.colorScheme.background,
   ) {
-    Surface(
-      modifier = Modifier.fillMaxSize(),
-      color = MaterialTheme.colorScheme.background,
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .statusBarsPadding()
+        .navigationBarsPadding(),
     ) {
-      Column(Modifier.fillMaxSize()) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Text(
-            text = "Mermaid · ${diagram.kindLabel}",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          IconButton(onClick = { scale = (scale - 0.25f).coerceIn(0.4f, 4f) }, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Outlined.Remove, contentDescription = if (ko) "축소" else "Zoom out", modifier = Modifier.size(18.dp))
-          }
-          Text(
-            text = "${(scale * 100f).roundToInt()}%",
-            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onBackground,
-          )
-          IconButton(onClick = { scale = (scale + 0.25f).coerceIn(0.4f, 4f) }, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Outlined.Add, contentDescription = if (ko) "확대" else "Zoom in", modifier = Modifier.size(18.dp))
-          }
-          Text(
-            text = if (ko) "맞춤" else "Fit",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-              .clickable(role = Role.Button) {
-                scale = 0.85f
-                offsetX = 0f
-                offsetY = 0f
-              }
-              .padding(horizontal = 6.dp, vertical = 4.dp),
-          )
-          Text(
-            text = "100%",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-              .clickable(role = Role.Button) {
-                scale = 1f
-                offsetX = 0f
-                offsetY = 0f
-              }
-              .padding(horizontal = 4.dp, vertical = 4.dp),
-          )
-          IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Outlined.Close, contentDescription = if (ko) "닫기" else "Close", modifier = Modifier.size(20.dp))
-          }
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Text(
+          text = "Mermaid · ${diagram.kindLabel}",
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = { scale = (scale - 0.2f).coerceIn(0.2f, 4f) }, modifier = Modifier.size(34.dp)) {
+          Icon(Icons.Outlined.Remove, contentDescription = if (ko) "축소" else "Zoom out", modifier = Modifier.size(18.dp))
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text(
+          text = "${(scale * 100f).roundToInt()}%",
+          style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+          color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 1,
+          softWrap = false,
+        )
+        IconButton(onClick = { scale = (scale + 0.2f).coerceIn(0.2f, 4f) }, modifier = Modifier.size(34.dp)) {
+          Icon(Icons.Outlined.Add, contentDescription = if (ko) "확대" else "Zoom in", modifier = Modifier.size(18.dp))
+        }
+        Text(
+          text = if (ko) "맞춤" else "Fit",
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1,
+          softWrap = false,
+          modifier = Modifier
+            .clickable(role = Role.Button) {
+              scale = fitScale
+              offsetX = 0f
+              offsetY = 0f
+            }
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        )
+        Text(
+          text = "100%",
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          softWrap = false,
+          modifier = Modifier
+            .clickable(role = Role.Button) {
+              scale = 1f
+              offsetX = 0f
+              offsetY = 0f
+            }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        )
+        IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+          Icon(Icons.Outlined.Close, contentDescription = if (ko) "닫기" else "Close", modifier = Modifier.size(20.dp))
+        }
+      }
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+      BoxWithConstraints(
+        modifier = Modifier
+          .fillMaxSize()
+          .clipToBounds()
+          .pointerInput(Unit) {
+            detectTransformGestures { _, pan, zoom, _ ->
+              scale = (scale * zoom).coerceIn(0.2f, 4f)
+              offsetX += pan.x
+              offsetY += pan.y
+            }
+          },
+        contentAlignment = Alignment.Center,
+      ) {
+        val maxW = constraints.maxWidth
+        val maxH = constraints.maxHeight
+        LaunchedEffect(maxW, maxH) {
+          viewportSize = IntSize(maxW, maxH)
+        }
         Box(
           modifier = Modifier
-            .fillMaxSize()
-            .clipToBounds()
-            .pointerInput(Unit) {
-              detectTransformGestures { _, pan, zoom, _ ->
-                scale = (scale * zoom).coerceIn(0.4f, 4f)
-                offsetX += pan.x
-                offsetY += pan.y
-              }
-            },
-          contentAlignment = Alignment.Center,
-        ) {
-          Box(
-            modifier = Modifier.graphicsLayer(
+            .wrapContentSize(unbounded = true, align = Alignment.Center)
+            .onSizeChanged { diagramSize = it }
+            .graphicsLayer(
               scaleX = scale,
               scaleY = scale,
               translationX = offsetX,
               translationY = offsetY,
             ),
-          ) {
-            MermaidDiagramCanvas(diagram = diagram, dark = dark)
-          }
+        ) {
+          MermaidDiagramCanvas(diagram = diagram, dark = dark)
         }
       }
     }

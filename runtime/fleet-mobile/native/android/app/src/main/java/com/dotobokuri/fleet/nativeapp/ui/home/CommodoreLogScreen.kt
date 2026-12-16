@@ -51,6 +51,7 @@ import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownLightboxHost
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
 import com.dotobokuri.fleet.nativeapp.profile.ProfileJsonParser
@@ -490,35 +491,37 @@ internal fun CommodoreLogScreen(
     }
   }
 
-  when (val state = load) {
-    LogLoad.Loading -> SessionsCenter(labels.loading, palette.secondaryText, "commodore-log-loading")
-    LogLoad.Unavailable -> SessionsCenter(labels.unavailable, palette.secondaryText, "commodore-log-unavailable")
-    LogLoad.Failed -> SessionsCenter(labels.failed, palette.statusError, "commodore-log-error") {
-      TextButton(onClick = { load = LogLoad.Loading; latest++ }, modifier = Modifier.testTag("commodore-log-retry")) { Text(labels.retry) }
-    }
-    is LogLoad.Ready -> {
-      val window = state.window
-      val turning = run?.phase == "turn"
-      if (window.lines.isEmpty() && !turning && !window.hasMore) {
-        SessionsCenter(labels.empty, palette.secondaryText, "commodore-log-empty")
-      } else {
-        LogList(
-          palette = palette,
-          labels = labels,
-          commodoreName = commodore.name,
-          lines = window.lines,
-          hasMore = window.hasMore,
-          loadingOlder = loadingOlder,
-          olderFailed = olderFailed,
-          status = commodoreLogValue(run, korean),
-          statusIsError = run?.phase == "error",
-          turning = turning,
-          onOlder = readOlder,
-          ownerId = commodoreId,
-          imageLoader = session,
-          onObjective = { id -> onRequest(OwnerConversationRequest(objectiveId = id)) },
-          onConversation = { onRequest(OwnerConversationRequest()) },
-        )
+  MarkdownLightboxHost {
+    when (val state = load) {
+      LogLoad.Loading -> SessionsCenter(labels.loading, palette.secondaryText, "commodore-log-loading")
+      LogLoad.Unavailable -> SessionsCenter(labels.unavailable, palette.secondaryText, "commodore-log-unavailable")
+      LogLoad.Failed -> SessionsCenter(labels.failed, palette.statusError, "commodore-log-error") {
+        TextButton(onClick = { load = LogLoad.Loading; latest++ }, modifier = Modifier.testTag("commodore-log-retry")) { Text(labels.retry) }
+      }
+      is LogLoad.Ready -> {
+        val window = state.window
+        val turning = run?.phase == "turn"
+        if (window.lines.isEmpty() && !turning && !window.hasMore) {
+          SessionsCenter(labels.empty, palette.secondaryText, "commodore-log-empty")
+        } else {
+          LogList(
+            palette = palette,
+            labels = labels,
+            commodoreName = commodore.name,
+            lines = window.lines,
+            hasMore = window.hasMore,
+            loadingOlder = loadingOlder,
+            olderFailed = olderFailed,
+            status = commodoreLogValue(run, korean),
+            statusIsError = run?.phase == "error",
+            turning = turning,
+            onOlder = readOlder,
+            ownerId = commodoreId,
+            imageLoader = session,
+            onObjective = { id -> onRequest(OwnerConversationRequest(objectiveId = id)) },
+            onConversation = { onRequest(OwnerConversationRequest()) },
+          )
+        }
       }
     }
   }
