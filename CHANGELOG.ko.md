@@ -5,6 +5,20 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.353.0] - 2026-12-16
+
+### fleet-console
+
+#### Added
+- Console에서 지원하는 MCP 서비스에 한 번 로그인하면 Claude·Codex·agy 세션에서 함께 쓸 수 있습니다. Figma는 기존 Claude 로그인을 유지합니다.
+
+#### Changed
+- 사령관·지휘관·구성원 모두 Codex와 Antigravity의 컨텍스트 사용량과 추정 내역을 볼 수 있어요.
+- Antigravity 사령관은 컨텍스트 사용량이 50%에 도달하면 대화 요약을 요청해요.
+
+#### Fixed
+- 새 Codex 세션에 사령관의 추가 Theater도 작업 폴더로 연결됩니다. 추가 폴더의 스킬과 AGENTS.md는 자동으로 불러오지 않습니다.
+
 ## [1.352.0] - 2026-12-16
 
 ### fleet-console

@@ -5,6 +5,20 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.353.0] - 2026-12-16
+
+### fleet-console
+
+#### Added
+- Sign in once to a supported MCP service in Console and use it across Claude, Codex and agy sessions. Figma still uses Claude sign-in.
+
+#### Changed
+- See context usage and an estimated breakdown for Codex and Antigravity across Commodores, Commanders, and members.
+- Antigravity Commodores request a conversation summary when context usage reaches 50%.
+
+#### Fixed
+- New Codex sessions include the Commodore's additional Theaters as workspace folders. Skills and AGENTS.md from those folders do not load automatically.
+
 ## [1.352.0] - 2026-12-16
 
 ### fleet-console
