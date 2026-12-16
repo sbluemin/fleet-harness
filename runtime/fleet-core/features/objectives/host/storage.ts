@@ -98,8 +98,9 @@ class PurgeDocumentError extends Error {
 function exists(file: string): boolean {
   try { fs.lstatSync(file); return true; } catch (error) { if (missing(error)) return false; throw error; }
 }
+const SEGMENT = /^[a-zA-Z0-9_-]{1,200}$/;
 function segment(id: unknown): string {
-  if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,200}$/.test(id)) throw failure();
+  if (typeof id !== "string" || !SEGMENT.test(id)) throw failure();
   return id;
 }
 /** 링크를 따라가지 않는다. 원본 바이트 보존도 같은 읽기 경계를 지난다. */
@@ -320,6 +321,8 @@ export function createObjectiveStorage(deps: {
     const conflicts = new Set((scope.archive.quarantine ?? []).filter((row) => row.reason === "invalid_inline_row" || row.reason === "id_conflict").flatMap((row) => row.id ? [row.id] : []));
     for (const entry of fs.readdirSync(scope.owner.directory, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith(".") || conflicts.has(entry.name)) continue;
+      // 목표 id가 될 수 없는 이름의 폴더(`~`, 공백 이름 등)는 목표가 아니다. 보드 전체를 보류하지 않고 그 폴더만 건너뛴다.
+      if (!SEGMENT.test(entry.name)) { console.warn(`[objectives] owner ${scope.owner.commodoreId}: skipped non-objective folder ${JSON.stringify(entry.name)}; left in place`); continue; }
       const file = path.join(objectiveDir(scope, entry.name), "objective.json");
       if (!exists(file)) continue;
       try {
