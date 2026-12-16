@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const stampDir = path.join(root, ".cache", "build-stamps");
 const SKIP_BUILD = new Set(["fleet-harness", "@dotobokuri/fleet-desktop"]);
-const SKIP_DIRS = new Set(["node_modules", "dist", ".cache", "coverage", "tests", "__tests__"]);
+const SKIP_DIRS = new Set(["node_modules", "dist", ".build", ".cache", "coverage", "tests", "__tests__"]);
 
 /** Files a package must still have on disk before a matching stamp can skip its build. */
 const OUTPUT_MARKERS = {
