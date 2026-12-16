@@ -1464,8 +1464,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
 
   /**
-   * 전역 설치본을 Codex·agy 계정 홈에 맞춘다(`plugin-homes.ts`). 설치·제거·업데이트·마켓 제거가 끝나면 기다려 맞추고,
-   * 실패는 보고·경고와 `homes.failures()`로 남긴다 — 세션 시작 전 맞추기가 다시 시도한다.
+   * 기존 Codex·agy 홈의 Fleet 설치분 안전 이전·복원 및 중복 보고(`plugin-homes.ts`).
+   * 플러그인은 이제 `commodore-plugins`에서 세션마다 주입하므로 설치·제거·갱신 시 계정 홈에 복사·등록하지 않는다.
    */
   const homes = createPluginHomes({
     managed: () => resolve(readGlobalRecord().plugins).map(({ id, name, path: dir }) => ({ id, name, path: dir })),
@@ -1557,7 +1557,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
           if (result.outcome === "ok") updated.push(...await updateInstalledOf(target));
         }
       });
-      if (updated.length) { await homes.syncAll(); onUpdated?.(updated); }
+      if (updated.length) onUpdated?.(updated);
       return catalog();
     },
     enable(name: string, enabled: boolean): PluginCatalogView {
@@ -1575,8 +1575,6 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
         if (result.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
         update((registry) => ({ ...registry, marketplaces: registry.marketplaces.filter((item) => item.name !== name) }));
       });
-      // 마켓과 함께 지워진 설치본은 홈에서도 걷는다.
-      await homes.syncAll();
       return catalog();
     },
     inspect,
@@ -1594,17 +1592,14 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     },
     /** 플러그인 단위 업데이트 — `updateOne` 을 다른 CLI 작업과 줄 세워 돈다. */
     async updatePlugin(id: string, trustedFlag: boolean, reviewedVersion?: string, reviewedRuns?: PluginCatalogEntry["runs"]): Promise<PluginUpdateResult> {
-      const result = await serial(() => updateOne(id, trustedFlag, reviewedVersion, reviewedRuns));
-      // 같은 버전의 내용 변경도 있으므로 결과와 무관하게 맞춘다. 차이가 없으면 홈에 쓰지 않는다.
-      await homes.syncAll();
-      return result;
+      return await serial(() => updateOne(id, trustedFlag, reviewedVersion, reviewedRuns));
     },
     /**
      * 세션을 여는 순간 고른 플러그인을 경로와 MCP 선언으로 푼다. 받지 않았거나 사라진 것은 건너뛴다 — 세션을 막지 않는다.
      * 마켓플레이스를 꺼도 이미 설치한 것은 실린다(끄기는 새 설치만 막는다).
      */
     resolve,
-    /** Codex·agy 계정 홈 맞추기와 세션별 허용 구성(`plugin-homes.ts`). */
+    /** 기존 Codex·agy 홈의 Fleet 설치분 이전·복원 및 중복 보고 포트(`plugin-homes.ts`). */
     homes,
     /** 설치된 플러그인의 사람용 표시 이름(카탈로그·설치본 plugin.json `displayName` 우선, 없으면 name). */
     displayName(id: string): string | undefined {

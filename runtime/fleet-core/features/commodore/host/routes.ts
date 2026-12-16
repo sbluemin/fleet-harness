@@ -313,8 +313,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         if (!latest.includes(pluginId) && latest.length >= MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
       }
       const next = plugins().setGlobal(pluginId, installed);
-      // 목록이 그대로면 쓰지도 알리지도 않았다 — 세션을 헛되이 교체하지 않는다. 바뀌었으면 Codex·agy 홈을 맞춘 뒤 알린다.
-      if (next.changed) await plugins().homes.syncAll();
+      // 목록이 그대로면 쓰지도 알리지도 않았다 — 세션을 헛되이 교체하지 않는다. 플러그인은 세션마다 주입하므로 홈에 설치하지 않는다.
       if (next.changed) hooks.globalPluginsChanged?.(next.plugins);
       if (forObjectives !== undefined && plugins().listGlobal().includes(pluginId)) {
         const reach = plugins().setGlobalObjective(pluginId, forObjectives);
