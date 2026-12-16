@@ -220,6 +220,10 @@ private struct CommodoreSessionShell: View {
               attentionStore: viewModel.attentionStore, ownerRequest: request,
               ownerObjectiveIds: { [objectiveStore = viewModel.objectiveStore] in
                 Set(objectiveStore?.objectivesByCommodore[commodoreId]?.map(\.id) ?? [])
+              },
+              resolveObjective: { [objectiveStore = viewModel.objectiveStore] objectiveId in
+                guard let item = objectiveStore?.objectivesByCommodore[commodoreId]?.first(where: { $0.id == objectiveId }) else { return nil }
+                return ObjectiveLinkPreview(title: item.title, subtitle: nil, badge: nil)
               }
             ).id(commodoreId)
           }

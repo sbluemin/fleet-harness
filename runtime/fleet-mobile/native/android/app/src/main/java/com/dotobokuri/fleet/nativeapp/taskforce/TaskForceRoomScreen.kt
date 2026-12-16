@@ -89,8 +89,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreOpenUiNavigator
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
+import com.dotobokuri.fleet.nativeapp.openui.ObjectiveLinkPreview
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
+import com.dotobokuri.fleet.nativeapp.ui.home.LocalCommodoreSessionEntries
 import com.dotobokuri.fleet.nativeapp.ui.home.KeepLastRowClearOnResize
 import com.dotobokuri.fleet.nativeapp.ui.home.chatDockFade
 import com.dotobokuri.fleet.nativeapp.ui.home.chatTopFade
@@ -715,13 +720,44 @@ private fun TaskForceLedgerItem(
             }
           }
           if (entry.text.isNotBlank()) {
+            val sessionEntries = LocalCommodoreSessionEntries.current
+            val imageLoader = attachmentTransport as? MarkdownImageLoader
+            val openUiPorts = remember(speakerId, sessionEntries, entry.actions, onOpenObjectiveDetail, imageLoader) {
+              if (speakerId == null) {
+                OpenUiPorts(imageLoader = imageLoader)
+              } else {
+                val nav = CommodoreOpenUiNavigator(
+                  ownsObjective = { objectiveId ->
+                    sessionEntries?.ownsObjective?.invoke(speakerId, objectiveId) == true ||
+                      entry.actions.any { it.objectiveId.equals(objectiveId, ignoreCase = true) }
+                  },
+                  listsCommodore = { false },
+                  openObjective = { objectiveId -> onOpenObjectiveDetail(speakerId, objectiveId) },
+                  openCommodore = null,
+                )
+                OpenUiPorts(
+                  canOpen = nav::canOpen,
+                  open = nav::open,
+                  resolveObjective = { objectiveId ->
+                    sessionEntries?.resolveObjective?.invoke(speakerId, objectiveId)
+                      ?: entry.actions.firstOrNull { it.objectiveId.equals(objectiveId, ignoreCase = true) }
+                        ?.title?.takeIf { it.isNotBlank() }?.let { ObjectiveLinkPreview(title = it) }
+                  },
+                  imageLoader = imageLoader,
+                )
+              }
+            }
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-              OpenUiMessageBody(raw = entry.text, streaming = false) { segment ->
+              OpenUiMessageBody(
+                raw = entry.text,
+                streaming = false,
+                ports = openUiPorts,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              ) { segment ->
                 MarkdownBody(
                   text = segment,
                   style = MaterialTheme.typography.bodyMedium,
                   color = LocalContentColor.current,
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
               }
             }

@@ -2,6 +2,7 @@ package com.dotobokuri.fleet.nativeapp.ui.home
 
 import androidx.compose.runtime.compositionLocalOf
 import com.dotobokuri.fleet.nativeapp.attention.AttentionRow
+import com.dotobokuri.fleet.nativeapp.openui.ObjectiveLinkPreview
 
 /**
  * Window-level destinations the commodore detail's sessions section opens outside the detail (6272638ac
@@ -17,6 +18,8 @@ internal class CommodoreSessionEntries(
   val openAttention: (row: AttentionRow) -> Boolean,
   /** A commander session opens its objective's details. */
   val openSession: (commodoreId: String, objectiveId: String) -> Boolean,
+  /** Resolves objective title/subtitle/badge in memory for link destination previews (zero network). */
+  val resolveObjective: (commodoreId: String, objectiveId: String) -> ObjectiveLinkPreview? = { _, _ -> null },
 )
 
 internal val LocalCommodoreSessionEntries = compositionLocalOf<CommodoreSessionEntries?> { null }

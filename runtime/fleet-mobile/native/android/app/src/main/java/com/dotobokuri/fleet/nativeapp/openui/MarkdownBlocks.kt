@@ -13,6 +13,8 @@ sealed interface MdBlock {
   data class Heading(val level: Int, val text: String) : MdBlock
   data class Quote(val blocks: List<MdBlock>) : MdBlock
   data class Code(val language: String?, val content: String) : MdBlock
+  data class Mermaid(val source: String) : MdBlock
+  data class Table(val table: MarkdownTable) : MdBlock
   data object Rule : MdBlock
   data class ListBlock(val ordered: Boolean, val start: Int, val items: List<MdListItem>) : MdBlock
 }
@@ -26,6 +28,9 @@ data class MdListItem(val task: Boolean?, val blocks: List<MdBlock>)
 private const val MAX_DEPTH = 8
 /** 참조형 링크 정의 줄: `[이름]: 주소 "제목"?`. 제목은 따옴표·괄호로 감싼 것만(Marked) — `[참고]: 아래 내용`은 글이다. */
 private val LINK_DEFINITION = Regex("^ {0,3}\\[([^\\]\\n]{1,200})\\]:[ \\t]*<?([^\\s<>]+)>?(?:[ \\t]+(?:\"[^\"]*\"|'[^']*'|\\([^)]*\\)))?[ \\t]*$")
+private val LINK_DEFINITION_HEAD = Regex("^ {0,3}\\[([^\\]\\n]{1,200})\\]:[ \\t]*$")
+private val LINK_DEFINITION_URL = Regex("^[ \\t]*<?([^\\s<>]+)>?(?:[ \\t]+(?:\"[^\"]*\"|'[^']*'|\\([^)]*\\)))?[ \\t]*$")
+private val LINK_DEFINITION_TITLE = Regex("^[ \\t]*(?:\"[^\"]*\"|'[^']*'|\\([^)]*\\))[ \\t]*$")
 private const val MAX_REFS = 200
 private val LIST_MARKER = Regex("^( {0,3})([-+*]|(\\d{1,9})([.)]))(?:([ \\t]+)(.*))?$")
 private val TASK = Regex("^\\[([ xX])\\](?:[ \\t]+|$)")
@@ -112,15 +117,95 @@ private fun interruptsParagraph(line: String): Boolean {
   return !marker.ordered || marker.number == 1
 }
 
-fun parseMarkdownBlocks(raw: String): List<MdBlock> = parseMarkdownDocument(raw).blocks
+/**
+ * [index] 위치에서 단일 줄 또는 여러 줄 참조형 링크 정의를 읽는다.
+ * 성공하면 `(정규화된 이름, 원문 주소, 소비한 줄 수)`를 돌려주고, 아니면 null.
+ */
+private fun matchLinkDefinition(lines: List<String>, index: Int): Triple<String, String, Int>? {
+  val line = lines[index]
+  val single = LINK_DEFINITION.matchEntire(line)
+  if (single != null && single.groupValues[1].isNotBlank()) {
+    val label = normalizeLinkLabel(single.groupValues[1])
+    val url = single.groupValues[2]
+    var consumed = 1
+    // 다음 줄에 따옴표·괄호 제목만 단독으로 올 수 있다(CommonMark).
+    if (index + 1 < lines.size && LINK_DEFINITION_TITLE.matches(lines[index + 1])) {
+      consumed = 2
+    }
+    return Triple(label, url, consumed)
+  }
+  val head = LINK_DEFINITION_HEAD.matchEntire(line)
+  if (head != null && head.groupValues[1].isNotBlank() && index + 1 < lines.size) {
+    val nextUrl = LINK_DEFINITION_URL.matchEntire(lines[index + 1])
+    if (nextUrl != null) {
+      val label = normalizeLinkLabel(head.groupValues[1])
+      val url = nextUrl.groupValues[1]
+      var consumed = 2
+      if (index + 2 < lines.size && LINK_DEFINITION_TITLE.matches(lines[index + 2])) {
+        consumed = 3
+      }
+      return Triple(label, url, consumed)
+    }
+  }
+  return null
+}
 
-fun parseMarkdownDocument(raw: String): MdDocument {
+/**
+ * 메시지 전체에서 표·OpenUI 구간을 나누기 전에 참조형 링크 정의를 미리 수집한다(코드 펜스 안은 제외).
+ * 표 칸과 OpenUI 앞뒤 구간에서도 메시지 전역 참조 링크·이미지를 쓸 수 있게 한다.
+ */
+fun extractReferenceDefinitions(raw: String): Map<String, String> {
+  if (!raw.contains("]:")) return emptyMap()
   val refs = LinkedHashMap<String, String>()
-  val blocks = parseBlocks(raw.split('\n'), 0, refs)
+  val lines = raw.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+  var i = 0
+  var previousBlank = true
+  while (i < lines.size) {
+    val line = lines[i]
+    val fence = fenceOf(line)
+    if (fence != null) {
+      i++
+      while (i < lines.size && !closes(fence, lines[i])) i++
+      if (i < lines.size) i++
+      previousBlank = false
+      continue
+    }
+    if (line.isBlank()) {
+      previousBlank = true
+      i++
+      continue
+    }
+    if (previousBlank || i == 0) {
+      val def = matchLinkDefinition(lines, i)
+      if (def != null) {
+        if (refs.size < MAX_REFS && def.first !in refs) refs[def.first] = def.second
+        i += def.third
+        // 연속된 참조 정의 줄([a]: ...\n[b]: ...)은 계속 블록 시작으로 취급한다.
+        previousBlank = true
+        continue
+      }
+    }
+    previousBlank = false
+    i++
+  }
+  return refs
+}
+
+fun parseMarkdownBlocks(raw: String, streaming: Boolean = false): List<MdBlock> =
+  parseMarkdownDocument(raw, streaming).blocks
+
+fun parseMarkdownDocument(raw: String, streaming: Boolean = false): MdDocument {
+  val refs = LinkedHashMap<String, String>()
+  val blocks = parseBlocks(raw.split('\n'), 0, refs, streaming)
   return MdDocument(blocks, refs)
 }
 
-private fun parseBlocks(lines: List<String>, depth: Int, refs: MutableMap<String, String>): List<MdBlock> {
+private fun parseBlocks(
+  lines: List<String>,
+  depth: Int,
+  refs: MutableMap<String, String>,
+  streaming: Boolean,
+): List<MdBlock> {
   val out = ArrayList<MdBlock>()
   val paragraph = ArrayList<String>()
   fun flush() {
@@ -130,34 +215,46 @@ private fun parseBlocks(lines: List<String>, depth: Int, refs: MutableMap<String
     }
   }
   var i = 0
+  var previousBlank = true
   while (i < lines.size) {
     val line = lines[i]
-    if (line.isBlank()) { flush(); i++; continue }
+    if (line.isBlank()) { flush(); previousBlank = true; i++; continue }
 
-    // 참조형 링크 정의: 문단을 끊지 않는다(문단 중간이면 글로 둔다). 같은 이름은 처음 정의가 이긴다.
+    // 참조형 링크 정의(단일 줄·여러 줄): 문단을 끊지 않는다(문단 중간이면 글로 둔다). 같은 이름은 처음 정의가 이긴다.
     if (paragraph.isEmpty()) {
-      val def = LINK_DEFINITION.matchEntire(line)
-      if (def != null && def.groupValues[1].isNotBlank()) {
-        val label = normalizeLinkLabel(def.groupValues[1])
-        if (refs.size < MAX_REFS && label !in refs) refs[label] = def.groupValues[2]
-        i++
+      val def = matchLinkDefinition(lines, i)
+      if (def != null) {
+        if (refs.size < MAX_REFS && def.first !in refs) refs[def.first] = def.second
+        i += def.third
         continue
       }
     }
 
-    // 펜스 코드
+    // 펜스 코드 (mermaid는 스트리밍 중 닫히지 않은 마지막 블록만 코드 블록으로 보류)
     val fence = fenceOf(line)
     if (fence != null) {
       flush()
       val fenceIndent = indentOf(line)
       val body = ArrayList<String>()
       i++
-      while (i < lines.size && !closes(fence, lines[i])) {
+      var closed = false
+      while (i < lines.size) {
+        if (closes(fence, lines[i])) {
+          closed = true
+          i++
+          break
+        }
         body.add(dedent(lines[i], fenceIndent))
         i++
       }
-      if (i < lines.size) i++ // 닫는 펜스
-      out.add(MdBlock.Code(fence.info.split(' ', '\t').firstOrNull { it.isNotEmpty() }, body.joinToString("\n")))
+      val lang = fence.info.split(' ', '\t').firstOrNull { it.isNotEmpty() }
+      val content = body.joinToString("\n")
+      if (lang.equals("mermaid", ignoreCase = true) && (closed || !streaming)) {
+        out.add(MdBlock.Mermaid(content))
+      } else {
+        out.add(MdBlock.Code(lang, content))
+      }
+      previousBlank = false
       continue
     }
 
@@ -166,8 +263,21 @@ private fun parseBlocks(lines: List<String>, depth: Int, refs: MutableMap<String
       val level = if (SETEXT_1.matches(line)) 1 else 2
       out.add(MdBlock.Heading(level, paragraph.joinToString(" ") { it.trim() }))
       paragraph.clear()
+      previousBlank = false
       i++
       continue
+    }
+
+    // 중첩(인용·목록 안) 또는 일반 블록 내 GFM 표
+    if (i + 1 < lines.size && line.contains('|')) {
+      val table = tableAt(lines, i, previousBlank)
+      if (table != null) {
+        flush()
+        out.add(MdBlock.Table(table.first))
+        i = table.second
+        previousBlank = false
+        continue
+      }
     }
 
     // 들여 쓴 코드(문단 이어쓰기가 아닐 때)
@@ -179,6 +289,7 @@ private fun parseBlocks(lines: List<String>, depth: Int, refs: MutableMap<String
       }
       while (body.isNotEmpty() && body.last().isBlank()) body.removeAt(body.size - 1)
       out.add(MdBlock.Code(null, body.joinToString("\n")))
+      previousBlank = false
       continue
     }
 
@@ -186,6 +297,7 @@ private fun parseBlocks(lines: List<String>, depth: Int, refs: MutableMap<String
     if (atx != null) {
       flush()
       out.add(MdBlock.Heading(atx.first, atx.second))
+      previousBlank = false
       i++
       continue
     }
@@ -193,6 +305,7 @@ private fun parseBlocks(lines: List<String>, depth: Int, refs: MutableMap<String
     if (isThematicBreak(line)) {
       flush()
       out.add(MdBlock.Rule)
+      previousBlank = false
       i++
       continue
     }
@@ -210,7 +323,8 @@ private fun parseBlocks(lines: List<String>, depth: Int, refs: MutableMap<String
         }
         i++
       }
-      out.add(if (depth >= MAX_DEPTH) MdBlock.Paragraph(inner.joinToString("\n")) else MdBlock.Quote(parseBlocks(inner, depth + 1, refs)))
+      out.add(if (depth >= MAX_DEPTH) MdBlock.Paragraph(inner.joinToString("\n")) else MdBlock.Quote(parseBlocks(inner, depth + 1, refs, streaming)))
+      previousBlank = false
       continue
     }
 
@@ -243,7 +357,7 @@ private fun parseBlocks(lines: List<String>, depth: Int, refs: MutableMap<String
           task = t.groupValues[1] != " "
           itemLines[0] = first.substring(t.value.length)
         }
-        val blocks = if (depth >= MAX_DEPTH) listOf(MdBlock.Paragraph(itemLines.joinToString("\n"))) else parseBlocks(itemLines, depth + 1, refs)
+        val blocks = if (depth >= MAX_DEPTH) listOf(MdBlock.Paragraph(itemLines.joinToString("\n"))) else parseBlocks(itemLines, depth + 1, refs, streaming)
         items.add(MdListItem(task, blocks))
         // 같은 종류(글머리 기호·번호 구분자)의 다음 항목이면 같은 목록을 잇는다.
         val next = lines.getOrNull(i)?.let { markerOf(it) }
@@ -251,10 +365,12 @@ private fun parseBlocks(lines: List<String>, depth: Int, refs: MutableMap<String
         current = next
       }
       out.add(MdBlock.ListBlock(marker.ordered, marker.number, items))
+      previousBlank = false
       continue
     }
 
     paragraph.add(line)
+    previousBlank = false
     i++
   }
   flush()

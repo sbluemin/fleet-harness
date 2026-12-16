@@ -256,6 +256,8 @@ struct CommodoreConversationView: View {
   var ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil)
   /// This owner's current objective ids, read when OpenUI asks whether `objective:<id>` opens.
   var ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil
+  /// Optional metadata resolver for `objective:<id>` link destination previews.
+  var resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)? = nil
 
   var body: some View {
     if session.isValid && session.activeConsoleId == consoleId {
@@ -270,7 +272,8 @@ struct CommodoreConversationView: View {
         attentionStore: attentionStore,
         focusedAskId: focusedAskId,
         ownerRequest: ownerRequest,
-        ownerObjectiveIds: ownerObjectiveIds
+        ownerObjectiveIds: ownerObjectiveIds,
+        resolveObjective: resolveObjective
       )
       .id([consoleId, session.accountKey, commodoreId, session.sessionKey])
     }
@@ -289,6 +292,7 @@ private struct ConversationBody: View {
   let explicitFocusedAskId: String?
   let ownerRequest: Binding<OwnerConversationRequest?>
   let ownerObjectiveIds: (@MainActor () -> Set<String>)?
+  let resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)?
   @Environment(\.locale) private var locale
   @Environment(\.conversationCommodoreOpener) private var commodoreOpener
   @Environment(\.attentionFocusedAskId) private var envFocusedAskId
@@ -324,7 +328,8 @@ private struct ConversationBody: View {
     attentionStore: AttentionStore? = nil,
     focusedAskId: String? = nil,
     ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil),
-    ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil
+    ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil,
+    resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)? = nil
   ) {
     self.session = session
     self.consoleId = consoleId
@@ -337,6 +342,7 @@ private struct ConversationBody: View {
     self.explicitFocusedAskId = focusedAskId
     self.ownerRequest = ownerRequest
     self.ownerObjectiveIds = ownerObjectiveIds
+    self.resolveObjective = resolveObjective
     _attentionItems = State(initialValue: attentionStore?.items ?? [])
     _attentionAccess = State(initialValue: attentionStore?.access)
     let scope = ConversationScopeKey(consoleKey: session.activeConsoleId, accountKey: session.accountKey,
@@ -395,6 +401,8 @@ private struct ConversationBody: View {
         canOpenCommodore: { commodores?.canOpen($0) == true }
       )
     }
+    let resolveObj = resolveObjective
+    let imageLoader = session.markdownImageLoader
     return OpenUIPorts(
       send: showHistory && vm.canSendOpenUIReply ? { vm.sendOpenUIReply($0) } : nil,
       draft: showHistory && vm.canFillOpenUIDraft ? { vm.fillOpenUIDraft($0) } : nil,
@@ -407,7 +415,9 @@ private struct ConversationBody: View {
         case .commodore(let id): commodores?.open(id)
         case .mission, nil: break
         }
-      }
+      },
+      resolveObjective: resolveObj.map { resolver in { id in resolver(id) } },
+      imageLoader: imageLoader
     )
   }
 

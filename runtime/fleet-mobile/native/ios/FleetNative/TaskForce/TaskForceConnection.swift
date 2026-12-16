@@ -8,17 +8,20 @@ struct TaskForceChannel {
   let observe: @MainActor (@escaping @MainActor (TaskForceEvent?) -> Void) -> () -> Void
   let request: @MainActor (TaskForceWire.Route, Data, UUID?) async throws -> (Int, Data)
   let fetchImage: (@MainActor (String, Int, String) async throws -> Data)?
+  let markdownImageLoader: MarkdownImageLoader?
 
   init(
     isReady: @escaping @MainActor () -> Bool,
     observe: @escaping @MainActor (@escaping @MainActor (TaskForceEvent?) -> Void) -> () -> Void,
     request: @escaping @MainActor (TaskForceWire.Route, Data, UUID?) async throws -> (Int, Data),
-    fetchImage: (@MainActor (String, Int, String) async throws -> Data)? = nil
+    fetchImage: (@MainActor (String, Int, String) async throws -> Data)? = nil,
+    markdownImageLoader: MarkdownImageLoader? = nil
   ) {
     self.isReady = isReady
     self.observe = observe
     self.request = request
     self.fetchImage = fetchImage
+    self.markdownImageLoader = markdownImageLoader
   }
 }
 
@@ -141,7 +144,8 @@ final class TaskForceConnection: ObservableObject {
       visit = next.visit
       room = next.visit.map { target in
         TaskForceRoomViewModel(roomId: target.id, initialSummary: next.rows.first { $0.id == target.id },
-          api: api(for: target), isCurrent: { [weak self] in self?.directory.isCurrent(target) == true })
+          api: api(for: target), markdownImageLoader: channel.markdownImageLoader,
+          isCurrent: { [weak self] in self?.directory.isCurrent(target) == true })
       }
     }
     snapshot = next
@@ -173,6 +177,7 @@ extension TaskForceConnection {
           .taskForce(taskforceId: taskforceId, seq: seq, imageId: imageId)
         )
         return preview.data
-      }))
+      },
+      markdownImageLoader: session.markdownImageLoader))
   }
 }

@@ -744,6 +744,13 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       onOpenObjective: { commodoreId, objectiveId in
         guard taskForce.snapshot.visit == visit else { return }
         onOpenObjective?(commodoreId, objectiveId)
+      },
+      ownsObjective: { [objectiveStore] commodoreId, objectiveId in
+        objectiveStore?.objective(for: ObjectiveTargetKey(commodoreId: commodoreId, objectiveId: objectiveId)) != nil
+      },
+      resolveObjective: { [objectiveStore] commodoreId, objectiveId in
+        guard let item = objectiveStore?.objective(for: ObjectiveTargetKey(commodoreId: commodoreId, objectiveId: objectiveId)) else { return nil }
+        return ObjectiveLinkPreview(title: item.title, subtitle: nil, badge: nil)
       }
     )
     .id(visit.token)

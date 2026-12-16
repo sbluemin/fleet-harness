@@ -150,11 +150,12 @@ struct ObjectiveDetailView: View {
             store.retry()
           }
           .fleetFont(.body)
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: false))
           if let onBack {
             Button(showBackButton ? strings.backToOrigin : strings.backToList, action: onBack)
               .fleetFont(.body)
               .buttonStyle(.bordered)
+              .tint(.primary)
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -638,6 +639,7 @@ struct ObjectiveDetailView: View {
                     }
                   }
                   .buttonStyle(.bordered)
+                  .tint(.primary)
                   .controlSize(.small)
                   .disabled(store.isMutating)
 
@@ -646,8 +648,7 @@ struct ObjectiveDetailView: View {
                       try await store.approveCriterionProposal(target: target, proposalId: proposal.id)
                     }
                   }
-                  .buttonStyle(.borderedProminent)
-                  .controlSize(.small)
+                  .buttonStyle(ObjectiveNeutralProminentButtonStyle())
                   .disabled(store.isMutating)
                 }
                 .padding(.top, 2)
@@ -664,8 +665,7 @@ struct ObjectiveDetailView: View {
                 try await store.approveAllCriterionProposals(target: target)
               }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(ObjectiveNeutralProminentButtonStyle())
             .disabled(store.isMutating)
           }
         }
@@ -1109,8 +1109,7 @@ struct ObjectiveDetailView: View {
                 Label(isResume ? strings.resumeAction : strings.commenceAction, systemImage: "play.fill")
                   .fleetFont(.footnote, weight: .semibold)
               }
-              .buttonStyle(.borderedProminent)
-              .controlSize(.small)
+              .buttonStyle(ObjectiveNeutralProminentButtonStyle())
               .disabled(store.isMutating || commenceBlockedReason != nil)
               .accessibilityIdentifier("objectiveCommenceButton")
             }
@@ -1122,8 +1121,7 @@ struct ObjectiveDetailView: View {
                 Label(strings.steerAction, systemImage: "paperplane.fill")
                   .fleetFont(.footnote, weight: .semibold)
               }
-              .buttonStyle(.borderedProminent)
-              .controlSize(.small)
+              .buttonStyle(ObjectiveNeutralProminentButtonStyle())
               .disabled(store.isMutating || hasProposals || !launchAvailable)
               .accessibilityIdentifier("objectiveSteerButton")
             }
@@ -1138,6 +1136,7 @@ struct ObjectiveDetailView: View {
               .fleetFont(.footnote, weight: .medium)
             }
             .buttonStyle(.bordered)
+            .tint(.primary)
             .controlSize(.small)
             .disabled(store.isMutating || !launchAvailable)
             .accessibilityIdentifier("objectivePlanButton")
@@ -1150,6 +1149,7 @@ struct ObjectiveDetailView: View {
                   .fleetFont(.footnote, weight: .medium)
               }
               .buttonStyle(.bordered)
+              .tint(.primary)
               .controlSize(.small)
               .disabled(store.isMutating)
               .accessibilityIdentifier("objectiveHandOffButton")
@@ -1162,8 +1162,7 @@ struct ObjectiveDetailView: View {
                 Label(strings.completeAction, systemImage: "checkmark.circle.fill")
                   .fleetFont(.footnote, weight: .semibold)
               }
-              .buttonStyle(.borderedProminent)
-              .controlSize(.small)
+              .buttonStyle(ObjectiveNeutralProminentButtonStyle())
               .disabled(store.isMutating || completeBlockedReason != nil)
               .accessibilityIdentifier("objectiveCompleteButton")
             }
@@ -1190,6 +1189,7 @@ struct ObjectiveDetailView: View {
                 .fleetFont(.footnote, weight: .medium)
             }
             .buttonStyle(.bordered)
+            .tint(.primary)
             .controlSize(.small)
             .disabled(store.isMutating || !launchAvailable)
             .accessibilityIdentifier("objectiveExtendButton")
@@ -1285,8 +1285,7 @@ struct ObjectiveDetailView: View {
                     }
                   }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(ObjectiveNeutralProminentButtonStyle())
                 .disabled(store.isMutating)
                 .accessibilityIdentifier("objectiveFollowupAdopt_\(candidateId)")
               }
@@ -1295,6 +1294,7 @@ struct ObjectiveDetailView: View {
                 pendingConfirmation = .discardFollowup(candidateId: candidateId, title: title)
               }
               .buttonStyle(.bordered)
+              .tint(.primary)
               .controlSize(.small)
               .disabled(store.isMutating)
               .accessibilityIdentifier("objectiveFollowupDiscard_\(candidateId)")
@@ -1352,6 +1352,7 @@ struct ObjectiveDetailView: View {
                     }
                   }
                   .buttonStyle(.bordered)
+                  .tint(.primary)
                   .controlSize(.small)
                   .disabled(store.isMutating)
                   .accessibilityIdentifier("objectiveFollowupRetry_\(batch.id)_\(item.candidateId)")
@@ -1404,6 +1405,7 @@ struct ObjectiveDetailView: View {
             pendingConfirmation = .returnHold(target: holdTarget)
           }
           .buttonStyle(.bordered)
+          .tint(.primary)
           .controlSize(.small)
           .disabled(store.isMutating)
         }
@@ -1833,4 +1835,26 @@ final class ObjectiveOwnerPort {
 
 extension EnvironmentValues {
   @Entry var objectiveOwnerPort: ObjectiveOwnerPort? = nil
+}
+
+/// Neutral prominent button style for primary objective actions (commence, resume, steer, complete,
+/// approve, adopt, retry): uses `OpenUIStyle.control` fill + `OpenUIStyle.controlInk` foreground
+/// so Light Mode renders white-on-near-black and Dark Mode renders black-on-near-white (never
+/// system blue and never white-on-white).
+private struct ObjectiveNeutralProminentButtonStyle: ButtonStyle {
+  var compact: Bool = true
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(OpenUIStyle.controlInk)
+      .padding(.horizontal, compact ? 11 : 16)
+      .padding(.vertical, compact ? 6 : 10)
+      .background(
+        OpenUIStyle.control,
+        in: RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous)
+      )
+      .opacity(!isEnabled ? 0.38 : (configuration.isPressed ? 0.78 : 1.0))
+      .contentShape(RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous))
+  }
 }

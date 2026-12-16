@@ -278,6 +278,23 @@ extension ConsoleSessionHandle: AttachmentTransport {
       try await pinned.fetchAttachmentPreview(endpoint: endpoint, target: target, request: request)
     }
   }
+
+  /// 페어링된 콘솔 출처 마크다운 이미지 로더 포트.
+  var markdownImageLoader: MarkdownImageLoader {
+    MarkdownImageLoader(pairedConsoleOrigin: endpoint.origin) { [weak self] pathAndQuery in
+      guard let self else { throw CancellationError() }
+      return try await self.fetchConsoleImage(pathAndQuery: pathAndQuery)
+    }
+  }
+
+  func fetchConsoleImage(pathAndQuery: String) async throws -> Data {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw AttachmentValidationError.transportUnavailable }
+    return try await perform { request in
+      try await pinned.fetchConsoleImage(endpoint: endpoint, pathAndQuery: pathAndQuery, request: request)
+    }
+  }
 }
 
 /// Cancellation can race socket construction on a worker queue. Never run a callback under the lock.

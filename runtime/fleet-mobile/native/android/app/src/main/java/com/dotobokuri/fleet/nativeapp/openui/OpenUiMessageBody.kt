@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val LocalOpenUiLabels = staticCompositionLocalOf { OpenUiLabels.EN }
+
+/** 메시지 전역 참조 링크 정의, 포트, 스트리밍 여부를 하위 [MarkdownBody]·[MarkdownTableView]에 전달한다. */
+internal data class MarkdownRenderContext(
+  val refs: Map<String, String> = emptyMap(),
+  val ports: OpenUiPorts = OpenUiPorts(),
+  val streaming: Boolean = false,
+)
+
+internal val LocalMarkdownContext = compositionLocalOf { MarkdownRenderContext() }
 
 /**
  * 블록 하나의 동작 상태. 보냄·채워짐 표시는 Compose 상태로 두고, 실행 판정은 매번 [OpenUiActionGate]로 한다.
@@ -93,28 +103,32 @@ fun OpenUiMessageBody(
   ports: OpenUiPorts = OpenUiPorts(),
   markdown: @Composable (String) -> Unit,
 ) {
+  val messageRefs = remember(raw) { extractReferenceDefinitions(raw) }
   val segments = remember(raw) { splitMessageSegments(raw) }
+  val linkPreviews = remember(segments, messageRefs, ports) {
+    extractMessageLinkPreviews(segments, messageRefs, ports)
+  }
+  val mdContext = remember(messageRefs, ports, streaming) {
+    MarkdownRenderContext(refs = messageRefs, ports = ports, streaming = streaming)
+  }
   val single = segments.singleOrNull()
-  if (single is MessageSegment.Markdown && single.text == raw) {
-    markdown(raw)
+  if (single is MessageSegment.Markdown && single.text == raw && linkPreviews.isEmpty()) {
+    CompositionLocalProvider(LocalMarkdownContext provides mdContext) {
+      markdown(raw)
+    }
     return
   }
   val labels = OpenUiLabels.forLanguage(isAppKorean())
-  CompositionLocalProvider(LocalOpenUiLabels provides labels) {
+  CompositionLocalProvider(
+    LocalOpenUiLabels provides labels,
+    LocalMarkdownContext provides mdContext,
+  ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
       segments.forEach { segment ->
         when (segment) {
           is MessageSegment.Markdown -> markdown(segment.text)
           is MessageSegment.Frontmatter -> FrontmatterCard(segment.entries)
-          is MessageSegment.Table -> {
-            val table = segment.table
-            // 큰 표는 네이티브 표 대신 원문을 기존 렌더러로 보인다(성능 경계).
-            if (table.oversized) {
-              markdown(table.raw)
-            } else {
-              MarkdownTableView(table)
-            }
-          }
+          is MessageSegment.Table -> MarkdownTableView(segment.table, refs = messageRefs, ports = ports)
           is MessageSegment.OpenUi -> {
             val verdict = remember(segment, streaming) {
               when {
@@ -126,6 +140,9 @@ fun OpenUiMessageBody(
             OpenUiBlockView(segment.source, verdict, final = segment.closed && !streaming, ports = ports)
           }
         }
+      }
+      if (linkPreviews.isNotEmpty()) {
+        LinkDestinationPreviewStrip(linkPreviews, ports)
       }
     }
   }

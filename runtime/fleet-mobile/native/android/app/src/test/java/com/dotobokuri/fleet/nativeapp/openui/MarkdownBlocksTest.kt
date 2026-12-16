@@ -220,4 +220,49 @@ class MarkdownBlocksTest {
     val mixed = splitMessageSegments("---\na: b\n---\n| x |\n|---|\n| 1 |")
     assertTrue(mixed[0] is MessageSegment.Frontmatter && mixed[1] is MessageSegment.Table)
   }
+
+  @Test
+  fun nestedTablesInsideQuotesAndLists() {
+    val quoted = parseMarkdownBlocks("> 인용 머리\n>\n> | A | B |\n> |---|---|\n> | 1 | 2 |")
+    val q = quoted.single() as MdBlock.Quote
+    assertTrue(q.blocks[1] is MdBlock.Table)
+    val qt = (q.blocks[1] as MdBlock.Table).table
+    assertEquals(listOf("A", "B"), qt.header)
+    assertEquals(listOf(listOf("1", "2")), qt.rows)
+
+    val listed = parseMarkdownBlocks("- 항목\n\n  | X | Y |\n  |---|---|\n  | 3 | 4 |")
+    val list = listed.single() as MdBlock.ListBlock
+    assertTrue(list.items[0].blocks[1] is MdBlock.Table)
+    assertEquals(listOf(listOf("3", "4")), (list.items[0].blocks[1] as MdBlock.Table).table.rows)
+  }
+
+  @Test
+  fun messageWideMultiLineRefsAndMermaidStreamingDeferral() {
+    val raw = "| 항목 |\n|---|\n| [문서][doc] |\n\n[doc]:\n  https://example.com/docs\n  \"설명\"\n[pic]: /api/v1/assets/chart.png"
+    val refs = extractReferenceDefinitions(raw)
+    assertEquals("https://example.com/docs", refs["doc"])
+    assertEquals("/api/v1/assets/chart.png", refs["pic"])
+    val pieces = splitParagraphImages("앞 ![차트][pic] 뒤", refs)
+    assertEquals(
+      listOf(ParagraphPiece.Text("앞"), ParagraphPiece.Image("차트", "/api/v1/assets/chart.png"), ParagraphPiece.Text("뒤")),
+      pieces,
+    )
+
+    // 스트리밍 중 닫히지 않은 mermaid 펜스는 코드 블록으로 보류하고, 확정 또는 닫히면 Mermaid 블록이 된다.
+    val unclosed = "```mermaid\nflowchart TD\nA --> B"
+    assertTrue(parseMarkdownBlocks(unclosed, streaming = true).single() is MdBlock.Code)
+    assertTrue(parseMarkdownBlocks(unclosed, streaming = false).single() is MdBlock.Mermaid)
+    assertTrue(parseMarkdownBlocks("$unclosed\n```", streaming = true).single() is MdBlock.Mermaid)
+  }
+
+  @Test
+  fun rawHtmlRemainsPlainText() {
+    val html = "<script>alert(1)</script> <img src=x onerror=alert(1)> <form><iframe src='https://evil.test'></iframe></form> 줄<br/>바꿈"
+    val parsed = parseInline(html)
+    assertTrue(parsed.text.contains("<script>alert(1)</script>"))
+    assertTrue(parsed.text.contains("<img src=x onerror=alert(1)>"))
+    assertTrue(parsed.text.contains("<form><iframe"))
+    assertTrue(parsed.text.endsWith("줄\n바꿈"))
+    assertTrue(parsed.spans.isEmpty())
+  }
 }

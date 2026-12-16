@@ -107,18 +107,48 @@ class MarkdownTablesTest {
 
   @Test
   fun largeTablesReportCellCount() {
-    val rows = (1..600).joinToString("\n") { "| $it | x | y |" }
-    val source = "| a | b | c |\n|---|---|---|\n$rows"
-    val t = tables(source).single()
-    // 칸 한도를 넘으면 칸을 만들기 전에 막고 원문을 그대로 넘긴다(유실 없음).
-    assertTrue(t.oversized)
-    assertTrue(t.rows.isEmpty())
-    assertEquals(source, t.raw)
-    val wide = tables("|" + (1..30).joinToString("|") { "c$it" } + "|\n|" + (1..30).joinToString("|") { "---" } + "|\n| x |").single()
-    assertTrue(wide.oversized)
-    assertEquals(MarkdownTableLimits.MAX_COLUMNS, wide.header.size)
-    val longCell = tables("| a |\n|---|\n| ${"가".repeat(MarkdownTableLimits.MAX_CELL_CHARS + 1)} |").single()
-    assertTrue(longCell.oversized)
+    // 64열·5,000칸 이하 및 2,000자 초과 칸은 원문 덤프 없이 네이티브 표로 전부 보존한다.
+    val rows600 = (1..600).joinToString("\n") { "| $it | x | y |" }
+    val source600 = "| a | b | c |\n|---|---|---|\n$rows600"
+    val t600 = tables(source600).single()
+    assertFalse(t600.oversized)
+    assertEquals(600, t600.rows.size)
+    val wide30 = tables("|" + (1..30).joinToString("|") { "c$it" } + "|\n|" + (1..30).joinToString("|") { "---" } + "|\n| x |").single()
+    assertFalse(wide30.oversized)
+    assertEquals(30, wide30.columnCount)
+    val longCellText = "가".repeat(MarkdownTableLimits.MAX_CELL_CHARS + 500)
+    val longCell = tables("| a |\n|---|\n| $longCellText |").single()
+    assertFalse(longCell.oversized)
+    assertEquals(longCellText, longCell.rows[0][0])
+
+    // 극단 경계(64열 초과 또는 5,000칸 초과)만 oversized로 막고 원문을 보존한다.
+    val rows2000 = (1..2000).joinToString("\n") { "| $it | x | y |" }
+    val extremeCells = "| a | b | c |\n|---|---|---|\n$rows2000"
+    val tExtreme = tables(extremeCells).single()
+    assertTrue(tExtreme.oversized)
+    assertTrue(tExtreme.rows.isEmpty())
+    assertEquals(extremeCells, tExtreme.raw)
+
+    val wide65 = tables("|" + (1..65).joinToString("|") { "c$it" } + "|\n|" + (1..65).joinToString("|") { "---" } + "|\n| x |").single()
+    assertTrue(wide65.oversized)
+    assertEquals(MarkdownTableLimits.MAX_COLUMNS, wide65.header.size)
+  }
+
+  @Test
+  fun nestedEmphasisAndNestedBracketLinks() {
+    val triple = parseInline("***굵은 기울임*** 그리고 **_혼합_** 그리고 **굵게 *안쪽* 굵게**")
+    assertEquals("굵은 기울임 그리고 혼합 그리고 굵게 안쪽 굵게", triple.text)
+    assertFalse(triple.text.contains('*'))
+    assertFalse(triple.text.contains('_'))
+    assertTrue(triple.spans.any { it.style == InlineStyle.BOLD && triple.text.substring(it.start, it.end) == "굵은 기울임" })
+    assertTrue(triple.spans.any { it.style == InlineStyle.ITALIC && triple.text.substring(it.start, it.end) == "굵은 기울임" })
+
+    val nested = parseInline("[바깥 [안쪽]](https://example.com/a) 및 [참고 [둘]][r]", mapOf("r" to "https://example.com/b"))
+    assertEquals("바깥 [안쪽] 및 참고 [둘]", nested.text)
+    assertEquals(listOf("https://example.com/a", "https://example.com/b"), nested.spans.filter { it.style == InlineStyle.LINK }.map { it.url })
+
+    val pctMail = parseInline("메일 user%tag@example.com.")
+    assertEquals(listOf("mailto:user%tag@example.com"), pctMail.spans.filter { it.style == InlineStyle.LINK }.map { it.url })
   }
 
   // ---- 인라인 서식

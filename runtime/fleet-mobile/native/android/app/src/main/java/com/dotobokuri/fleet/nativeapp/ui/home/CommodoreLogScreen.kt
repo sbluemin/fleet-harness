@@ -50,6 +50,7 @@ import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
 import com.dotobokuri.fleet.nativeapp.profile.ProfileJsonParser
@@ -514,6 +515,7 @@ internal fun CommodoreLogScreen(
           turning = turning,
           onOlder = readOlder,
           ownerId = commodoreId,
+          imageLoader = session,
           onObjective = { id -> onRequest(OwnerConversationRequest(objectiveId = id)) },
           onConversation = { onRequest(OwnerConversationRequest()) },
         )
@@ -536,6 +538,7 @@ private fun LogList(
   turning: Boolean,
   onOlder: () -> Unit,
   ownerId: String,
+  imageLoader: MarkdownImageLoader?,
   onObjective: (String) -> Unit,
   onConversation: () -> Unit,
 ) {
@@ -557,7 +560,7 @@ private fun LogList(
         item("status") { LogNote(status, if (statusIsError) palette.statusError else palette.mutedText) }
       }
       items(newestFirst, key = { it.seq }) { line ->
-        LogLineView(palette, labels, commodoreName, line, ownerId, onObjective, onConversation)
+        LogLineView(palette, labels, commodoreName, line, ownerId, imageLoader, onObjective, onConversation)
       }
       if (hasMore) {
         item("older") {
@@ -589,6 +592,7 @@ private fun LogLineView(
   commodoreName: String,
   line: CommodoreLogLine,
   ownerId: String,
+  imageLoader: MarkdownImageLoader?,
   onObjective: (String) -> Unit,
   onConversation: () -> Unit,
 ) {
@@ -606,13 +610,18 @@ private fun LogLineView(
     )
     is CommodoreLogLine.Said -> LogEntry(palette, commodoreName, time, null, palette.primaryText) {
       val entries = LocalCommodoreSessionEntries.current
-      val ports = remember(entries, ownerId, onObjective) {
+      val ports = remember(entries, ownerId, onObjective, imageLoader) {
         val nav = CommodoreOpenUiNavigator(
           ownsObjective = { entries?.ownsObjective?.invoke(ownerId, it) == true },
           listsCommodore = { false }, openObjective = onObjective, openCommodore = null,
         )
         // The log can navigate, but only its shared composer can send or edit the draft.
-        OpenUiPorts(canOpen = nav::canOpen, open = nav::open)
+        OpenUiPorts(
+          canOpen = nav::canOpen,
+          open = nav::open,
+          resolveObjective = { id -> entries?.resolveObjective?.invoke(ownerId, id) },
+          imageLoader = imageLoader,
+        )
       }
       OpenUiMessageBody(raw = line.text, streaming = false, ports = ports) { segment ->
         MarkdownBody(text = segment, style = MaterialTheme.typography.bodyMedium, color = palette.primaryText)
