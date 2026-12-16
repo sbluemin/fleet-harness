@@ -495,6 +495,48 @@ final class PinnedHTTPClient: @unchecked Sendable {
     }
   }
 
+  /// 페어링된 콘솔 출처 마크다운 이미지를 핀된 HTTPS로 안전하게 불러온다.
+  /// 리디렉션은 performRequest에서 거부되며, `/s/`, `/_multi/`, `..`, `\` 차단과 10 MiB 상한·래스터 매직바이트 검증을 강제한다.
+  func fetchConsoleImage(
+    endpoint: ConsoleEndpoint,
+    pathAndQuery: String,
+    request: RequestLifetime
+  ) async throws -> Data {
+    guard let safePath = MarkdownImageClassifier.validatedConsolePath(pathAndQuery) else {
+      throw ConsoleClientError.invalidRequest
+    }
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: "GET",
+      path: safePath,
+      includeOrigin: true,
+      body: nil,
+      accept: "image/png, image/jpeg, image/gif, image/webp",
+      maxBodyBytes: Self.maxAttachmentBytes,
+      timeoutSeconds: Self.attachmentTimeoutSeconds,
+      request: request
+    )
+    switch response.statusCode {
+    case 200...299:
+      guard !response.body.isEmpty,
+            response.body.count <= MarkdownImageClassifier.maxRemoteBytes,
+            AttachmentWire.sniffImageFormat(response.body) != nil else {
+        throw ConsoleClientError.invalidResponse
+      }
+      return response.body
+    case 401:
+      throw authenticationFailure(response.body)
+    case 403:
+      throw ConsoleClientError.hostMismatch
+    case 429:
+      throw ConsoleClientError.rateLimited(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    case 503:
+      throw ConsoleClientError.serverBusy(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    default:
+      throw ConsoleClientError.httpStatus(response.statusCode)
+    }
+  }
+
   private static func isSafeAttachmentIdentifier(_ value: String) -> Bool {
     guard !value.isEmpty, value.count <= 256, value != ".", value != ".." else { return false }
     guard !value.contains("/"), !value.contains("\\") else { return false }

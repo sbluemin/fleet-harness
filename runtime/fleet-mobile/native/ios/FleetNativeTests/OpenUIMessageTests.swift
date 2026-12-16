@@ -406,8 +406,9 @@ final class OpenUIMessageTests: XCTestCase {
     let raw = (["| 번호 | 긴 설명 | c | d |", "|---|---|---|---|"] + rows).joined(separator: "\n")
     let table = try XCTUnwrap(tables(raw).first)
     XCTAssertEqual(table.totalRows, 450)
-    XCTAssertEqual(table.rows.count, MarkdownTable.maxRenderedRows) // 그릴 행만 할당한다
-    XCTAssertTrue(table.isTruncated)
+    // 페이지네이션으로 모든 450행을 누락 없이 표 안에서 읽을 수 있도록 보관한다.
+    XCTAssertEqual(table.rows.count, 450)
+    XCTAssertFalse(table.isTruncated)
     XCTAssertTrue(table.source.hasSuffix("| 450 | \(String(repeating: "가", count: 40)) | x | y |"))
     let widths = MarkdownTableLayout.columnWidths(table, columns: 4, fontSize: 15)
     XCTAssertEqual(widths.count, 4)
@@ -425,7 +426,7 @@ final class OpenUIMessageTests: XCTestCase {
     XCTAssertEqual(table.totalColumns, columns)
     XCTAssertEqual(table.header.count, MarkdownTable.maxRenderedColumns)
     XCTAssertEqual(table.rows.first?.count, MarkdownTable.maxRenderedColumns)
-    XCTAssertEqual(table.header.last, "h16")
+    XCTAssertEqual(table.header.last, "h64")
     let long = String(repeating: "아주 긴 머리글 ", count: 40)
     let wide = try XCTUnwrap(tables("| \(long) | b | c | d |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |").first)
     let widths = MarkdownTableLayout.columnWidths(wide, columns: 4, fontSize: 15)
@@ -546,9 +547,12 @@ final class OpenUIMessageTests: XCTestCase {
       "- 목록 [bad] 항목",
     ].joined(separator: "\n")
     let blocks = MarkdownBlockParser.parse(raw)
-    XCTAssertEqual(blocks.count, 2) // 정의 줄은 그리지 않는다
-    XCTAssertEqual(blocks[0], .paragraph("[문서](<https://docs.example.com/a>)와 [Doc](<https://docs.example.com/a>)와 [doc](<https://docs.example.com/a>) 그리고 `[doc]` 와 ![그림][doc] 와 [없음][x] 와 [인라인](https://i.example.com)"))
-    XCTAssertEqual(blocks[1], .list([MarkdownListItem(depth: 0, marker: "•", task: nil, text: "목록 [bad](<javascript:alert(1)>) 항목")]))
+    // 참조형 이미지 `![그림][doc]`가 풀리면서 별도 이미지 블록으로 분리된다.
+    XCTAssertEqual(blocks.count, 4)
+    XCTAssertEqual(blocks[0], .paragraph("[문서](<https://docs.example.com/a>)와 [Doc](<https://docs.example.com/a>)와 [doc](<https://docs.example.com/a>) 그리고 `[doc]` 와"))
+    XCTAssertEqual(blocks[1], .image(alt: "그림", source: "https://docs.example.com/a"))
+    XCTAssertEqual(blocks[2], .paragraph("와 [없음][x] 와 [인라인](https://i.example.com)"))
+    XCTAssertEqual(blocks[3], .list([MarkdownListItem(depth: 0, marker: "•", task: nil, text: "목록 [bad](<javascript:alert(1)>) 항목")]))
     // 위험한 정의 주소는 렌더 때 링크로 남지 않는다.
     let rendered = MarkdownInline.attributed("목록 [bad](<javascript:alert(1)>) 항목")
     XCTAssertEqual(rendered?.runs.compactMap(\.link), [])
@@ -564,5 +568,232 @@ final class OpenUIMessageTests: XCTestCase {
     XCTAssertNil(MarkdownFrontmatter.extract("---\ntitle: 흐르는 중")) // 닫히지 않음
     XCTAssertNil(MarkdownFrontmatter.extract("앞 글\n---\ntitle: x\n---")) // 맨 앞만
     XCTAssertEqual(MarkdownBlockParser.parse("---\n그냥 문단입니다\n---\n끝"), [.rule, .heading(level: 2, text: "그냥 문단입니다"), .paragraph("끝")])
+  }
+
+  // MARK: - 네이티브 Mermaid 파서·배치·보안
+
+  func testMermaidFlowchartSequenceStatePieAndSafety() throws {
+    let flow = [
+      "flowchart LR",
+      "  subgraph API [서버 계층]",
+      "    A[시작<br/>초기화] -->|요청| B{검증} -.-> C((완료))",
+      "    C --> A",
+      "  end",
+      "  click A href \"https://evil.example.com\"",
+      "  B ==> D[<b>안전</b>]",
+    ].joined(separator: "\n")
+    guard case .diagram(.flowchart(let chart)) = MermaidParser.parse(flow) else {
+      return XCTFail("expected flowchart")
+    }
+    XCTAssertEqual(chart.direction, .lr)
+    XCTAssertEqual(chart.nodes.count, 4)
+    XCTAssertEqual(chart.edges.count, 4)
+    XCTAssertEqual(chart.subgraphs.count, 1)
+    XCTAssertEqual(chart.nodes.first(where: { $0.id == "A" })?.label, "시작\n초기화")
+    XCTAssertEqual(chart.nodes.first(where: { $0.id == "D" })?.label, "안전")
+    // 순환 그래프도 무한 루프 없이 배치된다.
+    let layout = MermaidLayoutEngine.layoutFlowchart(chart)
+    XCTAssertEqual(layout.frames.count, 4)
+    XCTAssertGreaterThan(layout.canvasSize.width, 200)
+
+    let seq = [
+      "sequenceDiagram",
+      "  participant U as 사용자",
+      "  participant S as 서버",
+      "  U->>S: 요청",
+      "  Note over U,S: 확인",
+      "  S-->>U: 응답",
+    ].joined(separator: "\n")
+    guard case .diagram(.sequence(let seqDiagram)) = MermaidParser.parse(seq) else {
+      return XCTFail("expected sequence")
+    }
+    XCTAssertEqual(seqDiagram.participants.count, 2)
+    XCTAssertEqual(seqDiagram.items.count, 3)
+
+    let state = "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running : start\n  Running --> [*]"
+    guard case .diagram(.flowchart(let stateChart)) = MermaidParser.parse(state) else {
+      return XCTFail("expected state")
+    }
+    XCTAssertEqual(stateChart.kindBadge, "state")
+    XCTAssertEqual(stateChart.edges.count, 3)
+
+    let pie = "pie showData\n  title 분포\n  \"A\" : 70\n  \"B\" : 30"
+    guard case .diagram(.pie(let pieChart)) = MermaidParser.parse(pie) else {
+      return XCTFail("expected pie")
+    }
+    XCTAssertEqual(pieChart.title, "분포")
+    XCTAssertEqual(pieChart.slices.count, 2)
+
+    XCTAssertEqual(MermaidParser.parse(""), .failure(.empty))
+    if case .failure(.unsupported) = MermaidParser.parse("gantt\n  title x") {} else { XCTFail("expected unsupported") }
+    let tooManyLines = (["flowchart TD"] + (1...MermaidLimits.maxLines).map { "N\($0) --> N\($0 + 1)" }).joined(separator: "\n")
+    XCTAssertEqual(MermaidParser.parse(tooManyLines), .failure(.tooLarge))
+  }
+
+  func testMermaidUnclosedFenceDeferredWhileStreaming() {
+    let raw = "앞 문장\n```mermaid\nflowchart TD\n  A --> B"
+    let streaming = MarkdownBlockParser.parse(raw, isStreaming: true)
+    XCTAssertEqual(streaming, [.paragraph("앞 문장"), .code(language: "mermaid", content: "flowchart TD\n  A --> B")])
+    let settled = MarkdownBlockParser.parse(raw, isStreaming: false)
+    XCTAssertEqual(settled, [.paragraph("앞 문장"), .mermaid(source: "flowchart TD\n  A --> B")])
+  }
+
+  // MARK: - 문법 강조기
+
+  func testSyntaxHighlighterTokenizesLanguagesAndRespectsCap() {
+    let swiftTokens = MarkdownSyntaxHighlighter.tokenize("let x = 42 // comment\nlet s = \"hi\"", language: "swift")
+    XCTAssertTrue(swiftTokens.contains(where: { $0.kind == .keyword && $0.text == "let" }))
+    XCTAssertTrue(swiftTokens.contains(where: { $0.kind == .number && $0.text == "42" }))
+    XCTAssertTrue(swiftTokens.contains(where: { $0.kind == .comment }))
+    XCTAssertTrue(swiftTokens.contains(where: { $0.kind == .string && $0.text == "\"hi\"" }))
+
+    let jsonTokens = MarkdownSyntaxHighlighter.tokenize("{\"ok\": true, \"n\": 3}", language: "json")
+    XCTAssertTrue(jsonTokens.contains(where: { $0.kind == .property && $0.text == "\"ok\"" }))
+    XCTAssertTrue(jsonTokens.contains(where: { $0.kind == .keyword && $0.text == "true" }))
+
+    let diffTokens = MarkdownSyntaxHighlighter.tokenize("+added\n-removed", language: "diff")
+    XCTAssertTrue(diffTokens.contains(where: { $0.kind == .diffAdd }))
+    XCTAssertTrue(diffTokens.contains(where: { $0.kind == .diffDel }))
+
+    let huge = String(repeating: "a", count: MarkdownSyntaxHighlighter.maxHighlightedChars + 10)
+    let capped = MarkdownSyntaxHighlighter.tokenize(huge, language: "swift")
+    XCTAssertEqual(capped.count, 1)
+    XCTAssertEqual(capped.first?.kind, .plain)
+  }
+
+  // MARK: - 이미지 출처 분류·보안
+
+  func testImageSourceClassificationAllowsPairedAndRasterDataAndBlocksUnsafe() {
+    let origin = "https://console.local:4173"
+    // 페어링된 콘솔 상대 경로·동일 출처 허용
+    XCTAssertEqual(
+      MarkdownImageClassifier.classify("/api/v1/assets/a.png?v=1", pairedConsoleOrigin: origin),
+      .pairedConsole(pathAndQuery: "/api/v1/assets/a.png?v=1", displaySrc: "/api/v1/assets/a.png?v=1")
+    )
+    XCTAssertEqual(
+      MarkdownImageClassifier.classify("https://console.local:4173/assets/pic.jpg", pairedConsoleOrigin: origin),
+      .pairedConsole(pathAndQuery: "/assets/pic.jpg", displaySrc: "https://console.local:4173/assets/pic.jpg")
+    )
+    // /s/, /_multi/, .., \, 퍼센트 인코딩 우회 차단
+    for blocked in [
+      "/s/token/img.png",
+      "/_multi/c1/img.png",
+      "/%73/token/img.png",
+      "/assets/../secret.png",
+      "/assets/a\\b.png",
+      "https://console.local:4173/s/token/img.png",
+      "https://console.local:4173/_multi/x/img.png",
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+      "data:text/html;base64,PHNjcmlwdD48L3NjcmlwdD4=",
+    ] {
+      XCTAssertEqual(MarkdownImageClassifier.classify(blocked, pairedConsoleOrigin: origin), .blocked, blocked)
+    }
+    // 1x1 PNG data URI 허용
+    let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII="
+    if case .inlineData(let data, let format) = MarkdownImageClassifier.classify("data:image/png;base64,\(pngBase64)", pairedConsoleOrigin: nil) {
+      XCTAssertEqual(format, .png)
+      XCTAssertFalse(data.isEmpty)
+    } else {
+      XCTFail("expected valid inline PNG data")
+    }
+    // 제3자 외부 https 이미지는 자동 다운로드 금지(.externalHTTPS 카드만)
+    if case .externalHTTPS(let url, let host) = MarkdownImageClassifier.classify("https://cdn.example.com/photo.png", pairedConsoleOrigin: origin) {
+      XCTAssertEqual(url.absoluteString, "https://cdn.example.com/photo.png")
+      XCTAssertEqual(host, "cdn.example.com")
+    } else {
+      XCTFail("expected externalHTTPS card")
+    }
+  }
+
+  // MARK: - 링크 분류·파일 좌표·위키 보존·목적지 미리보기
+
+  func testObjectiveFileWikiLinksAndDestinationPreviews() throws {
+    let allowedId = "0b3a8a7e-1111-4222-8333-944455556666"
+    let foreignId = "11111111-2222-4333-8444-555555555555"
+    let ports = OpenUIPorts(
+      canOpen: { $0 == "objective:\(allowedId)" },
+      open: { _ in },
+      resolveObjective: { $0 == allowedId ? ObjectiveLinkPreview(title: "모바일 마크다운") : nil }
+    )
+
+    let raw = [
+      "[허용 목표](objective:\(allowedId))",
+      "[타 목표](objective:\(foreignId))",
+      "[핵심 파일](runtime/ios/View.swift:42:7)",
+      "[[wiki:design-doc]]",
+      "https://github.com/org/repo/blob/main/very-long-segment-name-for-shortening.swift",
+      "<script>alert(1)</script><img src=x onerror=alert(1)>",
+    ].joined(separator: " ")
+
+    let attributed = try XCTUnwrap(MarkdownInline.attributed(raw, ports: ports))
+    let plain = String(attributed.characters)
+    let links = attributed.runs.compactMap(\.link).map(\.absoluteString)
+    // 허용된 목표만 내부 스킴 링크로, 외부 https는 안전 링크로 유지
+    XCTAssertEqual(links, [
+      "fleet-objective://\(allowedId)",
+      "https://github.com/org/repo/blob/main/very-long-segment-name-for-shortening.swift",
+    ])
+    // 파일 링크는 경로·행·열을 보존하고 클릭 링크가 아니다.
+    XCTAssertTrue(plain.contains("runtime/ios/View.swift:42:7"))
+    // 미해결 위키 링크 원문 보존
+    XCTAssertTrue(plain.contains("[[wiki:design-doc]]"))
+    // 원시 HTML 비실행(평문 유지)
+    XCTAssertTrue(plain.contains("<script>alert(1)</script>"))
+
+    // 파일 좌표 파서(#LlineCcol, (line, col), :line:col)
+    XCTAssertEqual(MarkdownFileRef.parse("src/App.swift#L12C4"), MarkdownFileRef(path: "src/App.swift", line: 12, column: 4))
+    XCTAssertEqual(MarkdownFileRef.parse("src/App.swift(12, 4)"), MarkdownFileRef(path: "src/App.swift", line: 12, column: 4))
+    XCTAssertNil(MarkdownFileRef.parse("https://example.com/a.swift"))
+    XCTAssertNil(MarkdownFileRef.parse("/s/token/secret.swift"))
+
+    // 목적지 미리보기 추출(중복 제거, 지원 링크만)
+    let destinations = MarkdownLinkClassifier.extractDestinations(from: raw, ports: ports)
+    XCTAssertEqual(destinations.count, 2)
+    if case .objective(let id, _) = destinations[0] { XCTAssertEqual(id, allowedId) } else { XCTFail("expected objective preview") }
+    if case .external(_, _, let host, _, let site) = destinations[1] {
+      XCTAssertEqual(host, "github.com")
+      XCTAssertEqual(site, .github)
+    } else { XCTFail("expected external preview") }
+  }
+
+  // MARK: - 중첩 목록·여러 줄 참조·중첩 대괄호·표 칸 참조
+
+  func testMultiBlockListMultiLineReferencesNestedBracketsAndTableRefs() throws {
+    let raw = [
+      "- 첫 문단",
+      "",
+      "  ```swift",
+      "  let v = 1",
+      "  ```",
+      "",
+      "[바깥 [안쪽]][ref] 와 [[wiki:keep]]",
+      "",
+      "| 항목 | 링크 |",
+      "|---|---|",
+      "| 문서 | [이동][ref] |",
+      "",
+      "[ref]:",
+      "  https://example.com/guide",
+      "  \"가이드\"",
+    ].joined(separator: "\n")
+
+    let refs = MarkdownBlockParser.referenceDefinitions(in: raw)
+    XCTAssertEqual(refs["ref"], "https://example.com/guide")
+
+    let blocks = MarkdownBlockParser.parse(raw)
+    guard case .list(let items) = blocks[0] else { return XCTFail("expected list") }
+    XCTAssertEqual(items.count, 1)
+    XCTAssertEqual(items[0].blocks, [.paragraph("첫 문단"), .code(language: "swift", content: "let v = 1")])
+
+    XCTAssertEqual(blocks[1], .paragraph("[바깥 [안쪽]](<https://example.com/guide>) 와 [[wiki:keep]]"))
+    guard case .table(let table) = blocks[2] else { return XCTFail("expected table") }
+    XCTAssertEqual(table.rows[0][1], "[이동](<https://example.com/guide>)")
+
+    // 최상위 표 조각도 resolveTableReferences로 같은 참조를 푼다.
+    let rawTable = MarkdownTable(header: ["링크"], alignments: [.leading], rows: [["[이동][ref]"]], source: "")
+    let resolvedTable = MarkdownBlockParser.resolveTableReferences(rawTable, refs)
+    XCTAssertEqual(resolvedTable.rows[0][0], "[이동](<https://example.com/guide>)")
   }
 }

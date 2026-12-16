@@ -395,10 +395,29 @@ struct TaskForceRoomView: View {
           }
         }
         if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          // 사령관 대화와 같은 공통 마크다운 렌더러(제목·목록·표·코드·OpenUI)를 쓴다.
+          // 사령관 대화와 같은 공통 마크다운 렌더러(제목·목록·표·코드·OpenUI·이미지·링크 포트)를 쓴다.
+          let entryPorts = OpenUIPorts(
+            canOpen: { raw in
+              guard !speakerId.isEmpty, onOpenObjective != nil,
+                    case .objective = ConversationOpenUITarget.parse(raw) else { return false }
+              return true
+            },
+            open: { raw in
+              guard !speakerId.isEmpty,
+                    case .objective(let objectiveId) = ConversationOpenUITarget.parse(raw) else { return }
+              onOpenObjective?(speakerId, objectiveId)
+            },
+            resolveObjective: { objectiveId in
+              guard let action = entry.actions.first(where: { $0.objectiveId == objectiveId }),
+                    !action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+              return ObjectiveLinkPreview(title: action.title)
+            },
+            imageLoader: viewModel.markdownImageLoader
+          )
           FleetMessageBodyView(
             raw: entry.text, isStreaming: false, openui: true, isKorean: strings.isKorean,
-            fontSize: fleetFontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize
+            fontSize: fleetFontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize,
+            ports: entryPorts
           )
           .padding(.horizontal, 12).padding(.vertical, 8)
           .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

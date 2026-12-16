@@ -355,6 +355,8 @@ final class CommodoreLogStore: ObservableObject {
   @Published private(set) var isTurning = false
   /// This Commodore's listed objectives: the only `@Open objective:<id>` targets the log may open.
   @Published private(set) var ownerObjectiveIds: Set<String> = []
+  /// Metadata for listed objectives so `objective:<id>` link destination previews can show titles.
+  @Published private(set) var ownerObjectivePreviews: [String: ObjectiveLinkPreview] = [:]
 
   private let session: ConsoleSessionHandle
   private let commodoreId: String
@@ -475,8 +477,14 @@ final class CommodoreLogStore: ObservableObject {
             let rows = try? await CommodoreSessionsLoader.objectives(session: session, commodoreId: commodoreId, isKorean: isKorean),
             let self, !Task.isCancelled, window == self.epoch, session.isValid, session.accessGrade == .full else { return }
       self.ownerIdsLoaded = true
-      let ids = Set(rows.filter { $0.commodoreId == commodoreId && $0.isActiveListed }.map(\.id))
+      let listed = rows.filter { $0.commodoreId == commodoreId && $0.isActiveListed }
+      let ids = Set(listed.map(\.id))
+      var previews: [String: ObjectiveLinkPreview] = [:]
+      for item in listed {
+        previews[item.id] = ObjectiveLinkPreview(title: item.title, subtitle: nil, badge: nil)
+      }
       if ids != self.ownerObjectiveIds { self.ownerObjectiveIds = ids }
+      if previews != self.ownerObjectivePreviews { self.ownerObjectivePreviews = previews }
     }
   }
 
@@ -534,6 +542,7 @@ final class CommodoreLogStore: ObservableObject {
     ownerReload?.cancel()
     ownerIdsLoaded = false
     ownerObjectiveIds = []
+    ownerObjectivePreviews = [:]
     entries = [:]
     lines = []
     hasMore = false
@@ -764,7 +773,9 @@ struct CommodoreLogView: View {
         guard let id = CommodoreLogOpenUI.objectiveId(raw, ownerObjectiveIds: store.ownerObjectiveIds,
                                                        sessionAllowed: session.isValid && session.accessGrade == .full) else { return }
         onRequest(OwnerConversationRequest(objectiveId: id))
-      }
+      },
+      resolveObjective: { id in store.ownerObjectivePreviews[id] },
+      imageLoader: session.markdownImageLoader
     )
   }
 

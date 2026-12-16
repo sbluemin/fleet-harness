@@ -91,6 +91,7 @@ final class TaskForceRoomViewModel: ObservableObject {
 
   let roomId: String
   let canSendPermission: Bool
+  let markdownImageLoader: MarkdownImageLoader?
 
   @Published private(set) var room: TaskForceSummary?
   @Published private(set) var entries: [TaskForceEntry] = []
@@ -135,11 +136,13 @@ final class TaskForceRoomViewModel: ObservableObject {
     initialSummary: TaskForceSummary? = nil,
     api: any TaskForceAPI,
     canSend: Bool = true,
+    markdownImageLoader: MarkdownImageLoader? = nil,
     isCurrent: @escaping @MainActor () -> Bool
   ) {
     self.roomId = roomId
     self.api = api
     self.canSendPermission = canSend
+    self.markdownImageLoader = markdownImageLoader
     self.isCurrent = isCurrent
     if let initialSummary, initialSummary.id == roomId {
       self.room = initialSummary

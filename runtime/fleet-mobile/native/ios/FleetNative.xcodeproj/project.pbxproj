@@ -29,6 +29,10 @@
 		0E1A00000000000000000001 /* OpenUIParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000011 /* OpenUIParser.swift */; };
 		0E1A00000000000000000002 /* OpenUIViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000012 /* OpenUIViews.swift */; };
 		0E1A00000000000000000004 /* MarkdownBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000014 /* MarkdownBlocks.swift */; };
+		0E1A00000000000000000005 /* MarkdownLinksAndImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000015 /* MarkdownLinksAndImages.swift */; };
+		0E1A00000000000000000006 /* MarkdownSyntaxHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000016 /* MarkdownSyntaxHighlighter.swift */; };
+		0E1A00000000000000000007 /* MarkdownMermaid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000017 /* MarkdownMermaid.swift */; };
+		0E1A00000000000000000008 /* MarkdownMediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000018 /* MarkdownMediaViews.swift */; };
 		0E1A00000000000000000003 /* OpenUIMessageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000013 /* OpenUIMessageTests.swift */; };
 		A100000D0000000000000001 /* MongleMetalEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000E0000000000000001 /* MongleMetalEngine.swift */; };
 		A100000E0000000000000001 /* MongleAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000F0000000000000001 /* MongleAvatarView.swift */; };
@@ -182,6 +186,10 @@
 		0E1A00000000000000000011 /* OpenUIParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenUIParser.swift; sourceTree = "<group>"; };
 		0E1A00000000000000000012 /* OpenUIViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenUIViews.swift; sourceTree = "<group>"; };
 		0E1A00000000000000000014 /* MarkdownBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownBlocks.swift; sourceTree = "<group>"; };
+		0E1A00000000000000000015 /* MarkdownLinksAndImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownLinksAndImages.swift; sourceTree = "<group>"; };
+		0E1A00000000000000000016 /* MarkdownSyntaxHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownSyntaxHighlighter.swift; sourceTree = "<group>"; };
+		0E1A00000000000000000017 /* MarkdownMermaid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownMermaid.swift; sourceTree = "<group>"; };
+		0E1A00000000000000000018 /* MarkdownMediaViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownMediaViews.swift; sourceTree = "<group>"; };
 		0E1A00000000000000000013 /* OpenUIMessageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenUIMessageTests.swift; sourceTree = "<group>"; };
 		B100000E0000000000000001 /* MongleMetalEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleMetalEngine.swift; sourceTree = "<group>"; };
 		B100000F0000000000000001 /* MongleAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleAvatarView.swift; sourceTree = "<group>"; };
@@ -505,6 +513,10 @@
 				0E1A00000000000000000011 /* OpenUIParser.swift */,
 				0E1A00000000000000000012 /* OpenUIViews.swift */,
 				0E1A00000000000000000014 /* MarkdownBlocks.swift */,
+				0E1A00000000000000000015 /* MarkdownLinksAndImages.swift */,
+				0E1A00000000000000000016 /* MarkdownSyntaxHighlighter.swift */,
+				0E1A00000000000000000017 /* MarkdownMermaid.swift */,
+				0E1A00000000000000000018 /* MarkdownMediaViews.swift */,
 			);
 			path = OpenUI;
 			sourceTree = "<group>";
@@ -800,6 +812,10 @@
 				0E1A00000000000000000001 /* OpenUIParser.swift in Sources */,
 				0E1A00000000000000000002 /* OpenUIViews.swift in Sources */,
 				0E1A00000000000000000004 /* MarkdownBlocks.swift in Sources */,
+				0E1A00000000000000000005 /* MarkdownLinksAndImages.swift in Sources */,
+				0E1A00000000000000000006 /* MarkdownSyntaxHighlighter.swift in Sources */,
+				0E1A00000000000000000007 /* MarkdownMermaid.swift in Sources */,
+				0E1A00000000000000000008 /* MarkdownMediaViews.swift in Sources */,
 				A100000D0000000000000001 /* MongleMetalEngine.swift in Sources */,
 				A100000E0000000000000001 /* MongleAvatarView.swift in Sources */,
 				26E4F95F8D9D0F80DB295BEF /* ArchiveRecordsAPI.swift in Sources */,

@@ -1130,7 +1130,29 @@ struct OpenUILabels: Equatable, Sendable {
   }
   var omittedNote: String { korean ? "일부 항목은 앱에서 표시할 수 없어 생략했어요." : "Some items can’t be shown in the app and were left out." }
   var tableTruncated: String { korean ? "표가 커서 앞부분만 보여요." : "Large table — showing the first part." }
+  func tableShowMore(_ remaining: Int) -> String { korean ? "더 보기 (+\(remaining)행)" : "Show more (+\(remaining) rows)" }
+  var tableShowAll: String { korean ? "전체 보기" : "Show all" }
   var showSource: String { korean ? "원문 보기" : "Show source" }
+  var mermaidSource: String { korean ? "원문" : "Source" }
+  var mermaidHideSource: String { korean ? "원문 숨기기" : "Hide source" }
+  var mermaidExpand: String { korean ? "확대" : "Expand" }
+  var mermaidFit: String { korean ? "맞춤" : "Fit" }
+  var mermaidUnavailableTitle: String { korean ? "다이어그램을 표시할 수 없습니다" : "Couldn’t display diagram" }
+  func mermaidErrorDetail(_ error: MermaidError) -> String {
+    switch error {
+    case .empty: return korean ? "다이어그램 내용이 비어 있어요." : "The diagram is empty."
+    case .unsupported(let kind): return korean ? "아직 지원하지 않는 형식이에요 (\(kind))." : "Unsupported diagram type (\(kind))."
+    case .syntaxError: return korean ? "구문을 해석할 수 없어요." : "Couldn’t parse the diagram syntax."
+    case .tooLarge: return korean ? "다이어그램이 너무 커서 표시할 수 없어요." : "The diagram is too large to display."
+    }
+  }
+  var imageLoading: String { korean ? "이미지 불러오는 중…" : "Loading image…" }
+  var imageLoadFailed: String { korean ? "이미지를 불러올 수 없어요" : "Couldn’t load image" }
+  var imageFallbackLabel: String { korean ? "이미지" : "Image" }
+  var openInBrowser: String { korean ? "브라우저에서 열기" : "Open in browser" }
+  var retry: String { korean ? "다시 시도" : "Retry" }
+  var close: String { korean ? "닫기" : "Close" }
+  func objectiveFallbackTitle(shortId: String) -> String { korean ? "목표 상세 · \(shortId)" : "Objective · \(shortId)" }
   var open: String { korean ? "열기" : "Open" }
   var unavailable: String { korean ? "열 수 없음" : "Unavailable" }
   var fillDraft: String { korean ? "입력창에서 고치기" : "Edit in input" }
@@ -1187,17 +1209,25 @@ struct OpenUIPorts {
   var draft: ((String) -> Void)?
   var canOpen: (String) -> Bool
   var open: (String) -> Void
+  /// 선택적 목표 미리보기 해석기(목표 UUID -> 제목·부제·배지).
+  var resolveObjective: ((String) -> ObjectiveLinkPreview?)?
+  /// 페어링된 콘솔 출처 이미지 로더(외부 제3자 호스트에는 사용하지 않는다).
+  var imageLoader: MarkdownImageLoader?
 
   init(
     send: ((String) -> Void)? = nil,
     draft: ((String) -> Void)? = nil,
     canOpen: @escaping (String) -> Bool = { _ in false },
-    open: @escaping (String) -> Void = { _ in }
+    open: @escaping (String) -> Void = { _ in },
+    resolveObjective: ((String) -> ObjectiveLinkPreview?)? = nil,
+    imageLoader: MarkdownImageLoader? = nil
   ) {
     self.send = send
     self.draft = draft
     self.canOpen = canOpen
     self.open = open
+    self.resolveObjective = resolveObjective
+    self.imageLoader = imageLoader
   }
 }
 
@@ -1305,9 +1335,12 @@ struct MarkdownTable: Equatable, Sendable {
 
   var isTruncated: Bool { totalRows > rows.count || totalColumns > header.count }
 
-  /// 이보다 큰 표는 앞부분만 그리고 전체 원문을 접어 둔다.
-  static let maxRenderedRows = 200
-  static let maxRenderedColumns = 16
+  /// 이보다 큰 표는 앞부분만 할당하고 전체 원문을 접어 둔다.
+  /// 화면에서는 initialPageRows(60행)씩 페이지네이션으로 펼쳐 모든 행을 누락 없이 읽을 수 있다.
+  static let maxRenderedRows = 2000
+  static let maxRenderedColumns = 64
+  static let initialPageRows = 60
+  static let pageStepRows = 60
 }
 
 enum MarkdownTableScanner {
@@ -1450,7 +1483,7 @@ enum MarkdownTableLayout {
     return (0..<columns).map { column in
       let header = column < table.header.count ? min(estimatedWidth(table.header[column], fontSize: fontSize), cap * 2) : 0
       var longest: CGFloat = 0
-      for row in table.rows.prefix(MarkdownTable.maxRenderedRows) where column < row.count {
+      for row in table.rows.prefix(200) where column < row.count {
         longest = max(longest, estimatedWidth(row[column], fontSize: fontSize))
         if longest >= cap { break }
       }
