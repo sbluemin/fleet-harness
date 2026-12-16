@@ -77,8 +77,6 @@ interface ModelHostContext {
   /** 각 모델 런타임 CLI(`claude`, `codex`, `antigravity`)의 설치 여부. 없으면 런타임 필터 없이 노출한다. */
   readonly readRuntimeAvailability?: () => Promise<Readonly<Record<CatalogModelRuntime, boolean>>>;
   readonly syncAntigravityAuth: (signedIn: boolean) => Promise<void>;
-  /** 홈 하나의 Fleet 플러그인을 원본과 맞춘다. 계정 홈 생성 직후에도 부른다. */
-  readonly syncPlugins: (provider: "codex" | "antigravity", home: string) => Promise<void>;
   readonly openJudge: OpenRoutingJudgeRuntime;
 }
 
@@ -141,7 +139,6 @@ export function startModelPool(ctx: ModelHostContext) {
     spawn: ctx.spawnCliAuthProcess,
     resolveAgy: ctx.resolveAgy,
     resolveClaude: async () => (await ctx.resolveClaudeExecutable?.()) ?? bundledClaudeExecutablePath() ?? undefined,
-    syncPlugins: ctx.syncPlugins,
     usageConnected: isConnected,
     changed,
     notify,

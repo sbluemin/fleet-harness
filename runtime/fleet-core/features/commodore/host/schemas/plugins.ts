@@ -48,7 +48,9 @@ const pluginServerSchema = z.string().regex(segment);
 export const pluginKeyNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
 /** 전역 설치 목록을 대상으로 MCP 인증·키를 읽고 조작한다. */
 export const pluginAuthStatusSchema = z.object({ refresh: z.boolean().optional() }).strict();
-export const pluginAuthActionSchema = z.object({ pluginId: pluginIdSchema, server: pluginServerSchema, action: z.enum(["start", "cancel", "clear"]) }).strict();
+export const pluginAuthActionSchema = z.object({ pluginId: pluginIdSchema, server: pluginServerSchema, action: z.enum(["start", "cancel", "clear"]),
+  client: z.object({ clientId: z.string().trim().min(1).max(1024), clientSecret: z.string().min(1).max(8192).optional() }).strict().optional(),
+}).strict().refine((value) => !value.client || value.action === "start");
 export const pluginAuthCallbackSchema = z.object({ pluginId: pluginIdSchema, server: pluginServerSchema, callbackUrl: z.string().min(1).max(4_096) }).strict();
 export const pluginKeySetSchema = z.object({ pluginId: pluginIdSchema, name: pluginKeyNameSchema, value: z.string().max(MAX_PLUGIN_KEY_LENGTH).nullable() }).strict();
 

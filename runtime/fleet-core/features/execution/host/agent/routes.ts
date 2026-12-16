@@ -68,6 +68,7 @@ interface AgentRouteDeps {
   /** 계정 홈 선택기 — 공급자별 CLI 홈과 그 계정 판. 채팅 자식은 이 홈에서 새 CLI 세션으로 뜬다. */
   readonly homes?: RuntimeHosts["homes"];
   readonly pluginHomes?: RuntimeHosts["pluginHomes"];
+  readonly mcpRelay?: RuntimeHosts["mcpRelay"];
   readonly recordAnthropicCost?: RuntimeHosts["recordAnthropicCost"];
   readonly modelSpeed?: RuntimeHosts["modelSpeed"];
   /** 사람이 고른 자동 압축 지점 정책. 세션이 열릴 때 한 번 읽는다. */
@@ -209,6 +210,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     ...ctx,
     ...(deps.homes ? { homes: deps.homes } : {}),
     ...(deps.pluginHomes ? { pluginHomes: deps.pluginHomes } : {}),
+    ...(deps.mcpRelay ? { mcpRelay: deps.mcpRelay } : {}),
     ...(deps.recordAnthropicCost ? { recordAnthropicCost: deps.recordAnthropicCost } : {}),
     ...(deps.modelSpeed ? { modelSpeed: deps.modelSpeed } : {}),
   });

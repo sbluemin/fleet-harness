@@ -7,9 +7,9 @@ import type { PluginAuthServer } from "./plugins.js";
 import type { CommodorePluginAuthView, PluginAuthFailure, PluginServerAuthView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 
 /**
- * 사령관 플러그인 MCP 인증 — 상태를 읽고, Claude Code 의 내장 MCP OAuth 로 로그인시키고, 해제한다.
+ * Claude 전용 플러그인 MCP 인증 — 상태를 읽고, Claude Code 의 내장 MCP OAuth 로 로그인시키고, 해제한다.
  *
- * Console 은 OAuth 클라이언트로 등록하지 않는다(서비스가 클라이언트 이름으로 동적 등록을 거르는 일이 있다). 대신 모델 턴 없는
+ * Figma는 Claude 로그인을 유지한다. 모델 턴 없는
  * Claude 자식(인증 확인 자식)을 사령관 세션과 따로 띄워, 세션들이 쓰는 것과 같은 서버 이름·설정으로 붙인다. 토큰은 그 자식이
  * Claude Code 보안 저장소에 두고(이름과 `{type,url,headers}`가 열쇠), 사령관·목표 세션이 같은 열쇠로 읽는다. 이 모듈은
  * 토큰을 보지도 저장하지도 않는다.
@@ -59,6 +59,11 @@ const SIGNAL_TIMEOUT_MS = 8_000;
  * `needs-auth`가 아니라 `failed`로 보고한다(CLI 2.1.312 실측). 그때 이 신호로 다시 판정한다. 응답 본문은 읽지 않는다.
  */
 export async function readMcpAuthSignal(config: ClaudeExternalMcpServer): Promise<"needs-auth" | PluginAuthFailure> {
+  const status = await probeMcpServer(config);
+  return status === "connected" ? "error" : status;
+}
+
+export async function probeMcpServer(config: ClaudeExternalMcpServer): Promise<"connected" | "needs-auth" | PluginAuthFailure> {
   // WebSocket 과 동적 헤더는 이 HTTP 탐침으로 재현할 수 없다. 헬퍼는 Claude 자식만 실행하고 그 자식의 상태를 따른다.
   if (config.type === "stdio" || config.type === "ws" || config.headersHelper !== undefined) return "error";
   // 펼치지 않은 자리표시가 남은 주소·헤더는 보내지 않는다.
@@ -71,6 +76,7 @@ export async function readMcpAuthSignal(config: ClaudeExternalMcpServer): Promis
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fleet-console", version: "1" } } }) });
   } catch (error) { return error instanceof Error && error.name === "TimeoutError" ? "timeout" : "unreachable"; }
   void response.body?.cancel().catch(() => undefined);
+  if (response.ok) return "connected";
   return response.status === 401 && /^\s*bearer\b/i.test(response.headers.get("www-authenticate") ?? "") ? "needs-auth" : "error";
 }
 

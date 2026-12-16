@@ -58,7 +58,7 @@ export function threadConfig(options: CodexRuntimeOptions, request: RuntimeOpenR
       plugins: enablePlugins, hooks: enablePlugins, image_generation: false,
       ...(options.subagents ? {} : { multi_agent: false, multi_agent_v2: false }),
     },
-    plugins: options.plugins,
+    ...(options.plugins ? { plugins: options.plugins } : {}),
     web_search: options.webSearch ? "live" : "disabled",
     mcp_servers: servers,
   };

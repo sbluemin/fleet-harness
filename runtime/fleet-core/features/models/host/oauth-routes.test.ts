@@ -262,7 +262,6 @@ describe("Console account homes", () => {
     const reads = new Map<string, number>();
     let consent = false;
     const active = new Set<string>();
-    const synced = new Set<string>();
     const leaks: string[] = [];
     let complete!: () => void;
     let identity = "workspace-1";
@@ -272,10 +271,6 @@ describe("Console account homes", () => {
       resolveAgy: async () => ({ command: "mock-agy", prefixArgs: [] }),
       resolveCodex: async () => ({ command: "mock-codex", prefixArgs: [] }),
       usageConnected: async () => consent, notify: vi.fn(), changed: vi.fn(), accountsChanged: vi.fn(),
-      syncPlugins: async (_provider, home) => {
-        if (active.has(home)) leaks.push("overlapping cold start");
-        synced.add(home);
-      },
       spawn({ command, args, env }) {
         const home = env.CODEX_HOME ?? env.CLAUDE_CONFIG_DIR ?? args[args.indexOf("--gemini-dir") + 1]!;
         if (!home.startsWith(path.join(dataDir, "agent-runtime") + path.sep) || env.ANTHROPIC_API_KEY || env.OPENAI_API_KEY || env.CLAUDE_SECURESTORAGE_CONFIG_DIR) leaks.push("bad environment");
@@ -291,6 +286,7 @@ describe("Console account homes", () => {
           });
           return child;
         }
+        const overlapping = active.has(home);
         active.add(home);
         starts.set(home, (starts.get(home) ?? 0) + 1);
         child.stdin.on("finish", () => setImmediate(finish));
@@ -301,7 +297,7 @@ describe("Console account homes", () => {
           let result: unknown;
           if (method === "initialize") result = command === "mock-agy" ? { protocolVersion: 1 } : { codexHome: home };
           else if (method === "account/login/start") {
-            if (!synced.has(home)) leaks.push("login before plugin sync");
+            if (overlapping || (starts.get(home) ?? 0) < 2) leaks.push("login before cold start finished");
             result = { authUrl: "https://auth.openai.com/oauth/authorize", loginId: "private" };
             complete = () => {
               signedIn.set(home, identity);

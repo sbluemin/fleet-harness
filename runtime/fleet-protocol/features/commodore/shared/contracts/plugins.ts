@@ -219,7 +219,7 @@ export type MarketplaceErrorCode =
  *   trust_required 로 거절한다(details: { version, runs }). 확인은 trusted 와 그때 본 version·runs 를 함께 보내야 하고,
  *   받은 버전이나 명령이 다르면 다시 거절한다. -y·--accept-command 는 쓰지 않는다.
  * - `commodore/plugins/auth/status` { refresh? } → CommodorePluginAuthView — 전역 설치 플러그인의 MCP 인증·키 상태
- * - `commodore/plugins/auth/action` { pluginId, server, action } → { authUrl?, view } — 전역 플러그인 OAuth 시작/취소/해제
+ * - `commodore/plugins/auth/action` PluginAuthAction → { authUrl?, view } — 전역 플러그인 OAuth 시작/취소/해제
  * - `commodore/plugins/auth/callback` { pluginId, server, callbackUrl } → { view } — 원격 콜백 전달
  * - `commodore/plugins/key` { pluginId, name, value } → { view } — 전역 플러그인 `${VAR}` 키 저장/삭제
  * - GET `commodore/plugins/icon?pluginId=` → 그 플러그인 아이콘 그림(로컬 png·jpeg·gif·webp·svg 또는 캐시한 GitHub owner 아바타). 카탈로그 항목에 `icon` 이 있을 때만 있다.
@@ -245,13 +245,33 @@ export function marketplaceIconPath(name: string): string {
 export type PluginServerAuthState = "needs-auth" | "pending" | "connected" | "failed" | "unknown" | "key-needed" | "key-set";
 /** 실패의 짧은 이유 — 화면이 로케일 한 마디로 옮긴다. */
 /** `changed`: 진행 중이던 인증이 그 서버의 설정이나 키가 바뀌어 끝났다. */
-export type PluginAuthFailure = "registration" | "timeout" | "unreachable" | "unsupported" | "callback" | "key" | "changed" | "error";
+export type PluginAuthFailure = "registration" | "timeout" | "unreachable" | "unsupported" | "callback" | "key" | "changed" | "locked" | "expired" | "client" | "error";
+
+/** 최초 연결이나 앱 변경 시 요청에만 포함한다. 상태·오류 응답에 돌려주지 않는다. */
+export interface PluginOAuthClientInput {
+  readonly clientId: string;
+  readonly clientSecret?: string;
+}
+
+/** 이미 연결된 서버의 start는 재인증이다. client 생략 시 저장된 앱을 쓴다. */
+export type PluginAuthAction = { readonly pluginId: string; readonly server: string } & (
+  | { readonly action: "start"; readonly client?: PluginOAuthClientInput }
+  | { readonly action: "cancel" | "clear" }
+);
 
 export interface PluginServerAuthView {
   /** 플러그인 선언의 서버 이름(`.mcp.json`의 키). */
   readonly server: string;
   readonly mode: "oauth" | "key";
   readonly state: PluginServerAuthState;
+  /** Claude 인증을 유지하는 서버(예: Figma)와 Fleet 공유 연결을 구분한다. */
+  readonly provider?: "fleet" | "claude";
+  /** 정적 앱 등록이 필요한 경우만 보낸다. 동적 등록을 거부한 서버도 포함한다. */
+  readonly client?: {
+    readonly configured: boolean;
+    readonly redirectUri: string;
+    readonly secretRequired: boolean;
+  };
   readonly failure?: PluginAuthFailure;
   /** key 서버가 받는 `${VAR}` 이름. 값은 싣지 않는다. */
   readonly keys?: readonly string[];
@@ -266,7 +286,7 @@ export interface PluginServerAuthView {
 export interface CommodorePluginAuthView {
   /** 인증과 관련된 서버가 있는 플러그인만. */
   readonly plugins: readonly { readonly pluginId: string; readonly servers: readonly PluginServerAuthView[] }[];
-  /** OAuth 상태를 실제로 확인했는가. false 면 Claude Code 를 띄우지 못해 모르는 채다. */
+  /** OAuth 상태를 실제로 확인했는가. false 면 확인하지 못한 서버가 있다. */
   readonly checked: boolean;
 }
 

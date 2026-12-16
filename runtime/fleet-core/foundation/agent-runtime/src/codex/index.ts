@@ -36,6 +36,9 @@ export function createCodexRuntime(options: CodexRuntimeOptions): RuntimePort {
     async open(request) {
       if (request.signal?.aborted) throw new RuntimeError("cancelled");
       if (!path.isAbsolute(options.codexHome)) throw new RuntimeError("invalid-request", "Codex requires an absolute account home.");
+      if (request.skillRoots?.some((root) => typeof root !== "string" || !path.isAbsolute(root) || root.includes("\0"))) {
+        throw new RuntimeError("invalid-request", "Codex skill roots must be absolute paths.");
+      }
       const config = threadConfig(options, request);
       let child;
       try {

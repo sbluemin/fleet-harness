@@ -41,9 +41,9 @@ import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
  * ```
  *
  * 받기·설치는 Claude Code CLI 에 맡긴다(github·git·URL 출처, 인증, 캐시). 사용자 `~/.claude` 는 읽지도 쓰지도 않는다.
- * 세션은 설치본 경로를 로컬 플러그인으로 싣는다. strict:false 플러그인은 설치본에 plugin.json 이 없어 로컬로 실으면
+ * 세션은 설치본에서 스킬과 MCP를 꺼내 쓴다. strict:false 플러그인은 설치본에 plugin.json 이 없어 로컬로 실으면
  * 구성 요소가 비므로(CLI 2.1.310 실측) 사본을 만들고 marketplace 항목의 구성 요소 선언을 plugin.json 으로 옮긴다.
- * Console 프로세스는 플러그인 코드를 실행하지 않는다 — 싣는 쪽은 언제나 세션의 Claude 자식이다.
+ * Console 프로세스는 플러그인 코드를 실행하지 않는다.
  */
 
 export interface CommodorePluginsOptions {
@@ -59,7 +59,7 @@ export interface CommodorePluginsOptions {
    * 안전하게 읽는다.
    */
   readonly fetchAvatar?: (owner: string) => Promise<{ readonly bytes: Buffer; readonly mime: string } | null>;
-  /** 플러그인을 실복사로 맞출 Codex·agy 계정 홈. 생략하면 맞출 홈이 없다(Claude 는 홈 설치 없이 원본 경로를 받는다). */
+  /** 이전 버전의 Fleet 설치분을 확인할 Codex·agy 계정 홈. */
   readonly listPluginHomes?: () => Promise<readonly PluginHome[]>;
 }
 
@@ -79,8 +79,7 @@ export interface ResolvedPlugin {
   readonly path: string;
   /**
    * 서버 이름은 Claude Code 가 `--plugin-dir` 플러그인에 붙이는 `plugin:<플러그인>:<서버>` 그대로다. 값의 `${VAR}`는
-   * 자리표시 그대로 두고 키는 `pluginEnv`로 자식 환경에 얹는다 — 그래야 목표 세션(자식이 플러그인을 직접 읽는다)과
-   * 이름·`{type,url,headers}`가 글자 그대로 같아 CLI 보안 저장소의 OAuth 토큰을 함께 쓰고, 키가 argv 에 실리지 않는다.
+   * 자리표시 그대로 두고 키는 `pluginEnv`로 자식 환경에 얹는다. Figma는 Claude가 같은 서버 이름과 설정으로 인증한다.
    */
   readonly mcpServers: Readonly<Record<string, ClaudeExternalMcpServer>>;
   /** 그 선언의 `${VAR}`에 채울, 사람이 Console 에 넣은 키. 세션 자식의 환경에만 얹는다. */
@@ -88,7 +87,7 @@ export interface ResolvedPlugin {
 }
 
 /**
- * 플러그인 MCP 서버 하나의 인증 방식. `oauth`는 원격 서버가 표준 401 로 요구하면 Claude Code 가 대신 로그인하는 서버,
+ * 플러그인 MCP 서버 하나의 인증 방식. `oauth`는 Fleet이 인증을 중계하는 서버와 Claude가 직접 연결하는 원격 서버,
  * `key`는 선언이 `${VAR}`로 사람의 키를 받는 서버다. 헤더에 고정 자격이 있거나 키 없는 stdio 는 목록에 없다.
  */
 export interface PluginAuthServer {
@@ -271,13 +270,6 @@ function readmeOf(dir: string, declared: readonly unknown[]): { readonly text: s
     if (found) return found;
   }
   return undefined;
-}
-
-/** 선택된 설치본에서 목록에 노출되는 이름만 읽는다. SKILL.md 본문은 열지 않는다. */
-export function pluginSkillCatalog(root: string, declared: unknown = "skills") {
-  const dir = inside(root, declared);
-  if (!dir) return [];
-  return partNames(root, [dir], (_, full) => staysInside(root, path.join(full, "SKILL.md")));
 }
 
 /** 폴더 안 이름만. 밖을 가리키는 링크는 건너뛴다. 경로는 이름에 넣지 않는다. */
@@ -1464,8 +1456,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
 
   /**
-   * 전역 설치본을 Codex·agy 계정 홈에 맞춘다(`plugin-homes.ts`). 설치·제거·업데이트·마켓 제거가 끝나면 기다려 맞추고,
-   * 실패는 보고·경고와 `homes.failures()`로 남긴다 — 세션 시작 전 맞추기가 다시 시도한다.
+   * 기존 Codex·agy 홈의 Fleet 설치분 안전 이전·복원 및 중복 보고(`plugin-homes.ts`).
+   * 플러그인은 이제 `commodore-plugins`에서 세션마다 주입하므로 설치·제거·갱신 시 계정 홈에 복사·등록하지 않는다.
    */
   const homes = createPluginHomes({
     managed: () => resolve(readGlobalRecord().plugins).map(({ id, name, path: dir }) => ({ id, name, path: dir })),
@@ -1557,7 +1549,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
           if (result.outcome === "ok") updated.push(...await updateInstalledOf(target));
         }
       });
-      if (updated.length) { await homes.syncAll(); onUpdated?.(updated); }
+      if (updated.length) onUpdated?.(updated);
       return catalog();
     },
     enable(name: string, enabled: boolean): PluginCatalogView {
@@ -1575,8 +1567,6 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
         if (result.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
         update((registry) => ({ ...registry, marketplaces: registry.marketplaces.filter((item) => item.name !== name) }));
       });
-      // 마켓과 함께 지워진 설치본은 홈에서도 걷는다.
-      await homes.syncAll();
       return catalog();
     },
     inspect,
@@ -1594,17 +1584,14 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     },
     /** 플러그인 단위 업데이트 — `updateOne` 을 다른 CLI 작업과 줄 세워 돈다. */
     async updatePlugin(id: string, trustedFlag: boolean, reviewedVersion?: string, reviewedRuns?: PluginCatalogEntry["runs"]): Promise<PluginUpdateResult> {
-      const result = await serial(() => updateOne(id, trustedFlag, reviewedVersion, reviewedRuns));
-      // 같은 버전의 내용 변경도 있으므로 결과와 무관하게 맞춘다. 차이가 없으면 홈에 쓰지 않는다.
-      await homes.syncAll();
-      return result;
+      return await serial(() => updateOne(id, trustedFlag, reviewedVersion, reviewedRuns));
     },
     /**
      * 세션을 여는 순간 고른 플러그인을 경로와 MCP 선언으로 푼다. 받지 않았거나 사라진 것은 건너뛴다 — 세션을 막지 않는다.
      * 마켓플레이스를 꺼도 이미 설치한 것은 실린다(끄기는 새 설치만 막는다).
      */
     resolve,
-    /** Codex·agy 계정 홈 맞추기와 세션별 허용 구성(`plugin-homes.ts`). */
+    /** 기존 Codex·agy 홈의 Fleet 설치분 이전·복원 및 중복 보고 포트(`plugin-homes.ts`). */
     homes,
     /** 설치된 플러그인의 사람용 표시 이름(카탈로그·설치본 plugin.json `displayName` 우선, 없으면 name). */
     displayName(id: string): string | undefined {

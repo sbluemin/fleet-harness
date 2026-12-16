@@ -25,7 +25,6 @@ interface HomeDeps {
   readonly resolveAgy: ExecutableResolver;
   readonly resolveCodex?: ExecutableResolver;
   readonly resolveClaude: () => Promise<string | null | undefined>;
-  readonly syncPlugins: (provider: PluginProvider, home: string) => Promise<void>;
   readonly usageConnected: (id: string) => Promise<boolean>;
   readonly changed: (state: CliAuthState) => void;
   readonly notify: () => void;
@@ -84,10 +83,7 @@ export function createRuntimeHomes(deps: HomeDeps) {
       initializations.set(home, ready);
     }
     await initializations.get(home);
-  }
-  async function prepare(provider: PluginProvider, home: string) {
-    await warm(provider, home);
-    await deps.syncPlugins(provider, home);
+
     return home;
   }
   const agyRoot = root("antigravity");
@@ -230,7 +226,7 @@ export function createRuntimeHomes(deps: HomeDeps) {
           failure = undefined;
           if (provider === "codex") {
             releaseOnError = await lockCodexLogin();
-            await prepare(provider, home);
+            await warm(provider, home);
           }
           // A CLI may write its new sign-in before cancellation, timeout or a mismatched identity.
           // Disable the old binding first so none of those outcomes can silently switch a live account.
@@ -361,11 +357,11 @@ export function createRuntimeHomes(deps: HomeDeps) {
         if (!apiKey?.trim()) throw new RuntimeError("authentication-required");
         return { home: root("claude", "api-key"), apiKey };
       }
-      if (provider === "antigravity") return { home: await prepare(provider, agyHome()) };
+      if (provider === "antigravity") return { home: await warm(provider, agyHome()) };
       const row = selected(await list(provider));
       if (!row || row.needsLogin) throw new RuntimeError("authentication-required");
       const home = accountHome(provider, row);
-      if (provider === "codex") await prepare(provider, home);
+      if (provider === "codex") await warm(provider, home);
       if (!await verified(provider, row)) throw new RuntimeError("authentication-required");
       if (selected(await list(provider))?.connectionKey !== row.connectionKey) throw new RuntimeError("authentication-required");
       return { home, accountId: row.id };

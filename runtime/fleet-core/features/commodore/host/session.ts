@@ -602,7 +602,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const selected = options.plugins?.() ?? [];
     const servers: Record<string, ClaudeExternalMcpServer> = {};
     // 이름이 같은 플러그인(마켓플레이스만 다름)이나 도구 이름으로 정규화해 겹치는 서버는 먼저 고른 쪽만 싣는다 — 목표 세션의 자식도 같다.
-    // 서버 이름은 목표 세션의 자식이 같은 플러그인에 붙이는 `plugin:<플러그인>:<서버>` 그대로라 OAuth 토큰을 함께 쓴다.
+    // 서버 이름은 `plugin:<플러그인>:<서버>`로 전달한다. 실행기가 중계 대상과 Claude 전용 인증을 분리한다.
     // 키는 선언에 펼치지 않고 자식 환경에 얹는다 — 자식이 `${VAR}`를 펼친다.
     const taken = new Set<string>();
     for (const plugin of selected) for (const [name, config] of Object.entries(plugin.mcpServers)) {

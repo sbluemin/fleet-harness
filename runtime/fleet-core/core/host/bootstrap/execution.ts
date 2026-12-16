@@ -34,8 +34,8 @@ export async function startConsoleExecution(
   commodoreLaunch: {
     readonly commodoreAgentSettings: CommodoreAgentSettings;
     readonly chatHistory: ChatHistoryStore;
+    readonly mcpRelay: NonNullable<RuntimeHosts["mcpRelay"]>;
     readonly pluginHomes: NonNullable<RuntimeHosts["pluginHomes"]>;
-    readonly syncPlugins: (provider: "codex" | "antigravity", home: string) => Promise<void>;
     readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
     readonly commodorePluginEnv?: (commodoreId: string) => Readonly<Record<string, string>>;
     readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
@@ -64,7 +64,6 @@ export async function startConsoleExecution(
     resolveAgy: quota.resolveAgy,
     readRuntimeAvailability,
     syncAntigravityAuth: quota.syncAntigravityAuth,
-    syncPlugins: commodoreLaunch.syncPlugins,
     openJudge: (request, accounts, recordCost) => openAgentRuntime({
       spawnProcess: ctx.spawnAgentProcess,
       runtimes: { stdio: agy, homes: accounts, recordAnthropicCost: recordCost, modelSpeed },
@@ -126,6 +125,7 @@ export async function startConsoleExecution(
     homes, recordAnthropicCost, modelSpeed,
     chatHistory: commodoreLaunch.chatHistory,
     pluginHomes: commodoreLaunch.pluginHomes,
+    mcpRelay: commodoreLaunch.mcpRelay,
     readProviderStatuses,
     readCliStatus,
     // 지휘관 채팅은 사령관과 같은 별칭 고정을 쓴다.

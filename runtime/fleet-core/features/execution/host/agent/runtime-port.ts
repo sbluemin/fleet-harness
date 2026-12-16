@@ -1,12 +1,14 @@
+import { withEstimatedContextSession } from "./context-estimate.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { z } from "zod";
-import { RuntimeError, type RuntimeInstructions, type RuntimeModelSelection, type RuntimeOpenRequest, type RuntimePort, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
+import { RuntimeError, type RuntimeInstructions, type RuntimeMcpEndpoint, type RuntimeModelSelection, type RuntimeOpenRequest, type RuntimePort, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { createAntigravityRuntime, locateAgyExecutable, type AgyExecutable, type AgyProcessSpawner, type AntigravityRuntimeOptions } from "@fleet-console/agent-runtime/antigravity";
-import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
+import { assertInternalMcpTokensNotShared, type McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
+import type { SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
 import {
   createClaudeSdk, createClaudeRuntimePort, createEmbeddedMcpServer, defineTool,
   type ClaudeExternalMcpServer, type ClaudeLocalPlugin, type ClaudeMcpServer, type ClaudeSdkOptions,
@@ -22,16 +24,24 @@ import {
 
 import { FLEET_BROWSER_MCP_SERVER } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js";
-import type { InjectedSkillEntry, SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
-export type { SessionInjectionManifest };
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
+import type { SessionMcpRelayPort } from "../runtime-inputs/mcp-relay-port.js";
+import { prepareSessionPluginInjection } from "../runtime-inputs/plugin-injection.js";
 import type { RuntimeHomes } from "../../../models/host/runtime-homes.js";
 import { delegate, unavailableTransport } from "./runtime-session.js";
-import { withEstimatedContextSession } from "./context-estimate.js";
 import { openCodex } from "./codex-runtime.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "./launch-env.js";
+
+export type { SessionInjectionManifest };
+export type {
+  SessionMcpRelayCandidate,
+  SessionMcpRelayEndpoint,
+  SessionMcpRelayLease,
+  SessionMcpRelayOpenRequest,
+  SessionMcpRelayPort,
+} from "../runtime-inputs/mcp-relay-port.js";
 
 export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER, "fleet-record"];
 
@@ -44,21 +54,26 @@ export interface StdioHost {
   readonly agyExecutableOverride?: () => string | undefined;
 }
 
-interface PluginHomes {
-  codexSessionPlugins(home: string, paths: readonly string[]): Promise<{
-    skills?: readonly InjectedSkillEntry[];
-    config: { plugins: Readonly<Record<string, { enabled: boolean }>> }; missing: readonly string[];
-  }>;
-  agySessionPlugins(home: string, paths: readonly string[], options: { signal: AbortSignal }): Promise<{
-    skills?: readonly InjectedSkillEntry[];
-    additionalRoots: readonly string[]; missing: readonly string[];
-    externalMcpServers?: RuntimeSessionInputs["externalMcpServers"];
-    dispose(): Promise<void>;
-  }>;
+export interface PluginHomePrepareResult {
+  readonly phase?: string;
+  readonly leaseId?: string;
+  readonly duplicates?: readonly { readonly fleetPluginId: string }[];
+  readonly failed?: readonly unknown[];
+}
+
+export interface PluginHomeMigrationOptions {
+  readonly leaseId?: string;
+}
+
+export interface PluginHomeMigrationPort {
+  prepareHome?(provider: "codex" | "antigravity", home: string): Promise<PluginHomePrepareResult | void>;
+  commitHome?(provider: "codex" | "antigravity", home: string, options?: PluginHomeMigrationOptions): Promise<unknown>;
+  rollbackHome?(provider: "codex" | "antigravity", home: string, options?: PluginHomeMigrationOptions): Promise<unknown>;
 }
 
 export interface RuntimeHosts {
-  readonly pluginHomes?: () => PluginHomes | undefined;
+  readonly pluginHomes?: () => PluginHomeMigrationPort | undefined;
+  readonly mcpRelay?: () => SessionMcpRelayPort | undefined;
   readonly stdio?: StdioHost;
   readonly homes?: Pick<RuntimeHomes, "resolve" | "revision">;
   readonly modelSpeed?: (model: string) => ModelSpeedChoice | undefined;
@@ -68,6 +83,7 @@ export interface RuntimeHosts {
 export function consoleRuntimeHosts(ctx: Parameters<typeof stdioRuntimeHost>[0] & Omit<RuntimeHosts, "stdio">): RuntimeHosts {
   return { stdio: stdioRuntimeHost(ctx), ...(ctx.homes ? { homes: ctx.homes } : {}),
     ...(ctx.pluginHomes ? { pluginHomes: ctx.pluginHomes } : {}),
+    ...(ctx.mcpRelay ? { mcpRelay: ctx.mcpRelay } : {}),
     ...(ctx.recordAnthropicCost ? { recordAnthropicCost: ctx.recordAnthropicCost } : {}),
     ...(ctx.modelSpeed ? { modelSpeed: ctx.modelSpeed } : {}) };
 }
@@ -158,6 +174,121 @@ async function claudeAccount(runtimes: RuntimeHosts | undefined, model: string) 
   return { models: [...models], home: { kind: "subscription" as const, configDir } };
 }
 
+/** Validate that internal Fleet MCP bearer tokens never appear on relay or external MCP endpoints. */
+export function checkRuntimeMcpTokens(mcp: readonly RuntimeMcpEndpoint[], internal: ReadonlySet<string>): void {
+  const http = mcp.flatMap((endpoint) => endpoint.transport === "http" ? [{
+    type: "http" as const, name: endpoint.name, url: endpoint.url,
+    headers: Object.entries(endpoint.headers ?? {}).map(([name, value]) => ({ name, value })),
+  }] : []);
+  const tokens = http.flatMap((server) => !internal.has(server.name) ? [] : server.headers.flatMap(({ name, value }) => {
+    const token = name.toLowerCase() === "authorization" && /^Bearer (.+)$/i.exec(value)?.[1];
+    return token ? [{ serverName: server.name, token }] : [];
+  }));
+  if (!tokens.length) return;
+  assertInternalMcpTokensNotShared(http, tokens);
+  for (const endpoint of mcp) {
+    if (internal.has(endpoint.name)) continue;
+    const values = endpoint.transport === "http" ? [endpoint.url] : [endpoint.command, ...endpoint.args ?? [], ...Object.values(endpoint.env ?? {})];
+    if (tokens.some(({ token }) => values.some((value) => value.includes(token)))) {
+      throw new RuntimeError("invalid-request", "Invalid external MCP credentials.");
+    }
+  }
+}
+
+function checkClaudeMcpTokens(
+  internalServed: readonly ClaudeServedMcpServer[],
+  relayedServed: readonly ClaudeServedMcpServer[],
+  external: Readonly<Record<string, ClaudeExternalMcpServer>>,
+): void {
+  const internalNames = new Set(internalServed.map((server) => server.name));
+  const endpoints: RuntimeMcpEndpoint[] = [
+    ...internalServed.map((server): RuntimeMcpEndpoint => ({
+      name: server.name, transport: "http", url: server.url,
+      ...(server.headers?.length ? { headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])) } : {}),
+    })),
+    ...relayedServed.map((server): RuntimeMcpEndpoint => ({
+      name: server.name, transport: "http", url: server.url,
+      ...(server.headers?.length ? { headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])) } : {}),
+    })),
+    ...Object.entries(external).flatMap(([name, config]): RuntimeMcpEndpoint[] => config.type === "stdio"
+      ? [{ name, transport: "stdio", command: config.command, ...(config.args ? { args: config.args } : {}), ...(config.env ? { env: config.env } : {}) }]
+      : [{ name, transport: "http", url: config.url, ...(config.headers ? { headers: config.headers } : {}) }]),
+  ];
+  checkRuntimeMcpTokens(endpoints, internalNames);
+}
+
+export interface PreparedHomeMigration {
+  readonly duplicates: readonly { readonly fleetPluginId: string }[];
+  readonly failed: boolean;
+}
+
+/**
+ * Coordinates legacy home plugin migration (`prepareHome` → session injection → `commitHome` / `rollbackHome`).
+ * Duplicates are excluded from injection and reported; prepare failure excludes plugin injection and forbids commit.
+ */
+export async function withHomeMigration<T>(
+  pluginHomes: RuntimeHosts["pluginHomes"],
+  provider: "codex" | "antigravity",
+  home: string,
+  run: (migration: PreparedHomeMigration) => Promise<T>,
+): Promise<T> {
+  const port = pluginHomes?.();
+  const prepare = port?.prepareHome;
+  let prepared = false;
+  let failed = false;
+  let leaseId: string | undefined;
+  let duplicates: readonly { readonly fleetPluginId: string }[] = [];
+  if (prepare) {
+    try {
+      const result = await prepare.call(port, provider, home);
+      leaseId = typeof result?.leaseId === "string" && result.leaseId.length > 0 ? result.leaseId : undefined;
+      if (result?.duplicates?.length) {
+        // Strip raw report entries so sensitive paths never enter the manifest.
+        duplicates = result.duplicates
+          .filter((entry): entry is { readonly fleetPluginId: string } => typeof entry?.fleetPluginId === "string" && entry.fleetPluginId.length > 0)
+          .map(({ fleetPluginId }) => ({ fleetPluginId }));
+        if (duplicates.length) {
+          console.warn(`[agent-runtime] ${provider} home migration reported ${duplicates.length} duplicate plugin(s); excluding duplicates from session injection.`);
+        }
+      }
+      if (result?.phase === "busy") {
+        failed = true;
+        console.warn(`[agent-runtime] ${provider} home migration is busy; skipping plugin injection and commit.`);
+      } else if (result?.failed?.length) {
+        prepared = true;
+        failed = true;
+        console.warn(`[agent-runtime] ${provider} home migration reported ${result.failed.length} failure(s); skipping plugin injection and commit.`);
+      } else {
+        prepared = true;
+      }
+    } catch {
+      failed = true;
+      console.warn(`[agent-runtime] ${provider} home migration prepareHome failed; skipping plugin injection and commit.`);
+    }
+  }
+  const migrationOptions: PluginHomeMigrationOptions | undefined = leaseId !== undefined ? { leaseId } : undefined;
+  try {
+    const outcome = await run({ duplicates, failed });
+    if (prepared && !failed) {
+      await port?.commitHome?.(provider, home, migrationOptions).catch(() => {
+        console.warn(`[agent-runtime] ${provider} home migration commitHome failed.`);
+      });
+    } else if (prepared && failed) {
+      await port?.rollbackHome?.(provider, home, migrationOptions).catch(() => {
+        console.warn(`[agent-runtime] ${provider} home migration rollbackHome failed.`);
+      });
+    }
+    return outcome;
+  } catch (error) {
+    if (prepared) {
+      await port?.rollbackHome?.(provider, home, migrationOptions).catch(() => {
+        console.warn(`[agent-runtime] ${provider} home migration rollbackHome failed.`);
+      });
+    }
+    throw error;
+  }
+}
+
 /**
  * agy 세션을 연다. 모델·강도는 카탈로그가 말하는 agy 값으로 옮기고(`runtimeNativeModel`), 정책 결과는 agy 입력(MCP·추가 폴더)으로
  * 옮긴다(`buildAntigravityRuntimeInputs`). 지침은 덧붙이기로만 싣는다 — 사람이 정한 방식이고 agy가 받는 유일한 방식이다.
@@ -171,13 +302,14 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
   readonly inputs: ClaudeSessionInputs;
   readonly plugins?: readonly ClaudeLocalPlugin[];
   readonly pluginHomes?: RuntimeHosts["pluginHomes"];
+  readonly mcpRelay?: RuntimeHosts["mcpRelay"];
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   readonly label: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   /** 런타임 중립 호출자 신원. agy acp 자식 환경에만 싣고, 플러그인 변환·`${VAR}` 치환에는 넘기지 않는다. */
   readonly callerSessionId?: string;
   readonly mainAgent?: string;
   readonly autoCompact?: AntigravityRuntimeOptions["autoCompact"];
-  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   readonly signal?: AbortSignal;
 }): Promise<RuntimeSession> {
   const native = runtimeNativeModel(request.model, request.effort);
@@ -186,80 +318,92 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
   const port = createAntigravityRuntime({ executable, spawnProcess: host.spawnProcess, geminiDir: host.geminiDir,
     ...(request.autoCompact ? { autoCompact: request.autoCompact } : {}),
     env: withCallerSessionId(request.env, request.callerSessionId), ...(request.mainAgent ? { mainAgent: request.mainAgent } : {}) });
-  const lifetime = new AbortController();
-  const signal = request.signal ? AbortSignal.any([request.signal, lifetime.signal]) : lifetime.signal;
-  const paths = request.plugins?.map((plugin) => plugin.path) ?? [];
-  const selected = paths.length ? await agySessionPlugins(request.pluginHomes, host.geminiDir, paths, signal) : undefined;
-  let built: Awaited<ReturnType<typeof buildAntigravityRuntimeInputs>> | undefined;
-  const dispose = async () => {
-    lifetime.abort();
-    try { await built?.dispose(); } finally { await selected?.dispose(); }
-  };
-  let inner: RuntimeSession;
-  try {
-    built = await buildAntigravityRuntimeInputs({
-      ...request.inputs,
-      additionalDirectories: [...request.inputs.additionalDirectories ?? [], ...selected?.additionalRoots ?? []],
-      externalMcpServers: { ...selected?.externalMcpServers, ...request.inputs.externalMcpServers },
-    }, {
-      transport: host.transport ?? unavailableTransport(), label: request.label, cwd: request.cwd, signal,
-      env: withCallerSessionId(request.env, undefined),
+  return await withHomeMigration(request.pluginHomes, "antigravity", host.geminiDir, async (migration) => {
+    const lifetime = new AbortController();
+    const signal = request.signal ? AbortSignal.any([request.signal, lifetime.signal]) : lifetime.signal;
+    const baseEnv = withCallerSessionId(request.env, undefined);
+    const internalNames = new Set([
+      ...(request.inputs.servedMcpServers ?? []).map((server) => server.name),
+      ...(request.inputs.embeddedToolGroups ?? []).map((group) => group.name),
+    ]);
+    let injected: Awaited<ReturnType<typeof prepareSessionPluginInjection>> | undefined;
+    let built: Awaited<ReturnType<typeof buildAntigravityRuntimeInputs>> | undefined;
+    const dispose = async () => {
+      lifetime.abort();
+      try { await built?.dispose(); } finally { await injected?.dispose(); }
+    };
+    let inner: RuntimeSession;
+    try {
+      injected = await prepareSessionPluginInjection({
+        runtime: "antigravity",
+        label: request.label,
+        ...(request.plugins ? { plugins: request.plugins } : {}),
+        ...(request.inputs.externalMcpServers ? { externalMcpServers: request.inputs.externalMcpServers } : {}),
+        ...(request.inputs.env ? { env: request.inputs.env } : {}),
+        baseEnv,
+        reservedMcpNames: internalNames,
+        ...(request.mcpRelay?.() ? { relay: request.mcpRelay() } : {}),
+        ...(migration.duplicates.length ? { duplicates: migration.duplicates } : {}),
+        ...(migration.failed ? { homePrepareFailed: true } : {}),
+        signal,
+      });
+      built = await buildAntigravityRuntimeInputs({
+        ...(request.inputs.servedMcpServers ? { servedMcpServers: request.inputs.servedMcpServers } : {}),
+        ...(request.inputs.embeddedToolGroups ? { embeddedToolGroups: request.inputs.embeddedToolGroups } : {}),
+        ...(injected.stdioMcpEndpoints.length ? { preparedMcpEndpoints: injected.stdioMcpEndpoints } : {}),
+        additionalDirectories: [...request.inputs.additionalDirectories ?? [], ...injected.agyAdditionalRoots],
+      }, {
+        transport: host.transport ?? unavailableTransport(), label: request.label, cwd: request.cwd, signal,
+        env: baseEnv,
+      });
+      checkRuntimeMcpTokens(built.mcp, internalNames);
+      inner = await port.open({
+        model: native.model,
+        ...(native.effort === undefined ? {} : { effort: native.effort }),
+        cwd: request.cwd,
+        ...(built.additionalRoots.length > 0 ? { additionalRoots: built.additionalRoots } : {}),
+        ...(request.title ? { title: request.title } : {}),
+        // 대체를 받지 않는 런타임에는 같은 본문을 덧붙인다.
+        ...(request.instructions ? { instructions: {
+          mode: request.instructions.mode === "replace" && port.capabilities["replace-instructions"] === true ? "replace" as const : "append" as const,
+          text: request.instructions.text,
+        } } : {}),
+        ...(built.mcp.length > 0 ? { mcp: built.mcp } : {}),
+        ...(request.signal ? { signal: request.signal } : {}),
+      });
+      request.onInjectionManifest?.(injected.manifest);
+      // agy는 도구 설명·스키마와 스킬 본문을 나중에 읽는다. 실제 내준 서버와 카탈로그 이름만 센다.
+      const groups = new Map(request.inputs.embeddedToolGroups?.map((group) => [group.name, group.tools]));
+      const served = new Set(request.inputs.servedMcpServers?.map((server) => server.name));
+      const fleetMcp = built.mcp.flatMap(({ name: server }) => {
+        if (served.has(server)) return [{ server, name: server, text: `# ${server}` }];
+        return (groups.get(server) ?? []).map(({ name }) => ({ server, name, text: name }));
+      });
+      inner = withEstimatedContextSession(inner, {
+        ...(request.instructions?.text ? { systemPrompt: request.instructions.text } : {}),
+        mcpTools: fleetMcp, injected: injected.manifest,
+      });
+    } catch (error) {
+      await dispose();
+      throw error;
+    }
+    let fleetEffort = request.effort;
+    return delegate(inner, {
+      async configure(selection: RuntimeModelSelection) {
+        if (runtimeOfModel(selection.model) !== "antigravity") throw new RuntimeError("unsupported", "The model runs on another runtime");
+        if (!inner.configure) throw new RuntimeError("unsupported", "This session cannot change its model");
+        // agy는 모델을 바꿔도 이전 강도를 이어 받는다 — 바꾸지 않은 강도도 새 모델의 값으로 다시 싣는다.
+        const effort = selection.effort === undefined ? fleetEffort : selection.effort ?? undefined;
+        const next = runtimeNativeModel(selection.model, effort);
+        if (!next) throw new RuntimeError("invalid-request", "Not an Antigravity model");
+        await inner.configure({ model: next.model, ...(next.effort === undefined ? {} : { effort: next.effort }) });
+        fleetEffort = effort;
+      },
+      async close() {
+        try { await inner.close(); }
+        finally { await dispose(); }
+      },
     });
-    inner = await port.open({
-      model: native.model,
-      ...(native.effort === undefined ? {} : { effort: native.effort }),
-      cwd: request.cwd,
-      ...(built.additionalRoots.length > 0 ? { additionalRoots: built.additionalRoots } : {}),
-      ...(request.title ? { title: request.title } : {}),
-      // 대체를 받지 않는 런타임에는 같은 본문을 덧붙인다.
-      ...(request.instructions ? { instructions: {
-        mode: request.instructions.mode === "replace" && port.capabilities["replace-instructions"] === true ? "replace" as const : "append" as const,
-        text: request.instructions.text,
-      } } : {}),
-      ...(built.mcp.length > 0 ? { mcp: built.mcp } : {}),
-      ...(request.signal ? { signal: request.signal } : {}),
-    });
-  } catch (error) {
-    await dispose();
-    throw error;
-  }
-  // agy는 도구 설명·스키마와 스킬 본문을 나중에 읽는다. 실제 내준 서버와 카탈로그 이름만 센다.
-  const groups = new Map(request.inputs.embeddedToolGroups?.map((group) => [group.name, group.tools]));
-  const served = new Set(request.inputs.servedMcpServers?.map((server) => server.name));
-  const fleetMcp = built.mcp.flatMap(({ name: server }) => {
-    if (served.has(server)) return [{ server, name: server, text: `# ${server}` }];
-    return (groups.get(server) ?? []).map(({ name }) => ({ server, name, text: name }));
-  });
-  const skills = selected?.skills ?? [];
-  const mcpServers = built.mcp.flatMap(({ name }) => {
-    if (!selected?.externalMcpServers?.[name] || served.has(name) || groups.has(name) || request.inputs.externalMcpServers?.[name]) return [];
-    const match = /^plugin:([^:]+):(.+)$/.exec(name);
-    return match ? [{ plugin: match[1]!, server: match[2]!, canonicalName: name, sessionName: name, delivery: "passthrough" as const }] : [];
-  });
-  const injected: SessionInjectionManifest = {
-    runtime: "antigravity", skills, mcpServers, plugins: [...new Set([...skills, ...mcpServers].map((entry) => entry.plugin))],
-  };
-  request.onInjectionManifest?.(injected);
-  const estimated = withEstimatedContextSession(inner, {
-    ...(request.instructions?.text ? { systemPrompt: request.instructions.text } : {}),
-    mcpTools: fleetMcp, injected,
-  });
-  let fleetEffort = request.effort;
-  return delegate(estimated, {
-    async configure(selection: RuntimeModelSelection) {
-      if (runtimeOfModel(selection.model) !== "antigravity") throw new RuntimeError("unsupported", "The model runs on another runtime");
-      if (!estimated.configure) throw new RuntimeError("unsupported", "This session cannot change its model");
-      // agy는 모델을 바꿔도 이전 강도를 이어 받는다 — 바꾸지 않은 강도도 새 모델의 값으로 다시 싣는다.
-      const effort = selection.effort === undefined ? fleetEffort : selection.effort ?? undefined;
-      const next = runtimeNativeModel(selection.model, effort);
-      if (!next) throw new RuntimeError("invalid-request", "Not an Antigravity model");
-      await estimated.configure({ model: next.model, ...(next.effort === undefined ? {} : { effort: next.effort }) });
-      fleetEffort = effort;
-    },
-    async close() {
-      try { await estimated.close(); }
-      finally { await dispose(); }
-    },
   });
 }
 
@@ -319,7 +463,6 @@ export interface AgentRuntimeDeps {
 }
 
 export interface AgentRuntimeRequest {
-  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   /** 열기가 끝날 때까지만 유효하다. 열린 세션의 턴 취소와 닫기는 호출자가 맡는다. */
   readonly signal?: AbortSignal;
   readonly model: string;
@@ -341,35 +484,8 @@ export interface AgentRuntimeRequest {
   /** 이 세션이 실을 내장 도구 이름. */
   readonly builtins: readonly string[];
   readonly inputs: RuntimeSessionInputs;
-}
-
-/**
- * agy 세션에 실을 홈 설치본. 고르지 못한 플러그인은 경고만 남기고 빼며 세션은 연다 — #3369 전 agy 경로가 변환에 실패한
- * 플러그인을 건너뛰던 것과 같다. 홈 기능이 없거나 고르기가 실패하면 플러그인 없이 연다.
- */
-async function agySessionPlugins(pluginHomes: RuntimeHosts["pluginHomes"], home: string, paths: readonly string[], signal: AbortSignal) {
-  let selected: Awaited<ReturnType<PluginHomes["agySessionPlugins"]>> | undefined;
-  try { selected = await pluginHomes?.()?.agySessionPlugins(home, paths, { signal }); }
-  catch (error) { warnSkippedPlugins("antigravity", paths, error instanceof Error ? error.message : String(error)); return undefined; }
-  if (!selected) warnSkippedPlugins("antigravity", paths, "plugin homes unavailable");
-  else if (selected.missing.length) warnSkippedPlugins("antigravity", selected.missing, "not synced to this home");
-  return selected;
-}
-
-/** Codex 세션의 `config.plugins`. 고르지 못한 플러그인은 경고만 남기고 빼며 세션은 연다 — 홈의 관리분은 언제나 꺼져 있으므로 주입이 없으면 아무것도 켜지지 않는다. */
-async function codexPlugins(runtimes: RuntimeHosts, home: string, inputs: RuntimeSessionInputs) {
-  const paths = inputs.plugins?.map((plugin) => plugin.path) ?? [];
-  if (!runtimes.pluginHomes && !paths.length) return {};
-  let selected: Awaited<ReturnType<PluginHomes["codexSessionPlugins"]>> | undefined;
-  try { selected = await runtimes.pluginHomes?.()?.codexSessionPlugins(home, paths); }
-  catch (error) { warnSkippedPlugins("codex", paths, error instanceof Error ? error.message : String(error)); return {}; }
-  if (!selected) { warnSkippedPlugins("codex", paths, "plugin homes unavailable"); return {}; }
-  if (selected.missing.length) warnSkippedPlugins("codex", selected.missing, "not synced to this home");
-  return { ...selected.config, ...(selected.skills ? { skills: selected.skills } : {}) };
-}
-
-function warnSkippedPlugins(runtime: "antigravity" | "codex", paths: readonly string[], reason: string): void {
-  for (const source of paths) console.warn(`[agent-runtime] ${runtime} plugin skipped (${reason}): ${source}`);
+  /** 비밀값 없는 세션 주입 목록 보고 콜백(컨텍스트 내역 출처 판별용). */
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
 }
 
 /** 에이전트 호스트의 세션 하나를 연다. 돌려받은 세션을 닫는 것은 호출자의 몫이다. */
@@ -379,8 +495,12 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
     if (!host) throw new Error("agent_cli_unavailable");
     const { home } = await homesFor(deps.runtimes).resolve("codex");
     const modelSpeed = deps.modelSpeed ?? deps.runtimes?.modelSpeed?.(request.model);
-    return openCodex(host, home, request, { ...await codexPlugins(deps.runtimes!, home, request.inputs), compactCeiling: deps.compactCeiling?.() ?? null,
-      ...(modelSpeed ? { modelSpeed } : {}) });
+    return openCodex(host, home, request, {
+      ...(deps.runtimes?.pluginHomes ? { pluginHomes: deps.runtimes.pluginHomes } : {}),
+      ...(deps.runtimes?.mcpRelay ? { mcpRelay: deps.runtimes.mcpRelay } : {}),
+      compactCeiling: deps.compactCeiling?.() ?? null,
+      ...(modelSpeed ? { modelSpeed } : {}),
+    });
   }
   if (runtimeOfModel(request.model) === "antigravity") {
     const agy = deps.runtimes?.stdio;
@@ -405,6 +525,7 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
         } } : {}),
         ...(profile ? { mainAgent: profile.name } : {}),
         pluginHomes: deps.runtimes?.pluginHomes,
+        mcpRelay: deps.runtimes?.mcpRelay,
         ...(request.onInjectionManifest ? { onInjectionManifest: request.onInjectionManifest } : {}),
         ...(inputs.plugins ? { plugins: inputs.plugins } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
@@ -436,27 +557,67 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
       throw error;
     }
   }
-  const port = claudeAgentPort(deps, request);
-  return claudeOnly(await port.open({
+  const internalNames = new Set([
+    ...(request.inputs.servedMcpServers ?? []).map((server) => server.name),
+    ...(request.inputs.embeddedToolGroups ?? []).map((group) => group.name),
+    ...(request.inputs.embeddedServers ?? []).map((server) => server.name),
+  ]);
+  const injected = await prepareSessionPluginInjection({
+    runtime: "claude",
+    label: request.callerSessionId ?? `agent:${randomUUID()}`,
+    ...(request.inputs.plugins ? { plugins: request.inputs.plugins } : {}),
+    ...(request.inputs.externalMcpServers ? { externalMcpServers: request.inputs.externalMcpServers } : {}),
+    ...(request.inputs.env ? { env: request.inputs.env } : {}),
+    reservedMcpNames: internalNames,
+    ...(deps.runtimes?.mcpRelay?.() ? { relay: deps.runtimes.mcpRelay() } : {}),
     ...(request.signal ? { signal: request.signal } : {}),
-    model: nativeClaude(request.model),
-    ...(request.effort ? { effort: request.effort } : {}),
-    cwd: request.cwd,
-    ...(request.inputs.additionalDirectories ? { additionalRoots: [...request.inputs.additionalDirectories] } : {}),
-    ...(request.sessionName === undefined ? {} : { title: request.sessionName }),
-    instructions: request.instructions,
-  } satisfies RuntimeOpenRequest), request.model, deps.runtimes);
+  });
+  try {
+    checkClaudeMcpTokens(request.inputs.servedMcpServers ?? [], injected.claudeServedMcpServers, injected.claudeExternalMcpServers);
+    const mergedServed = [...(request.inputs.servedMcpServers ?? []), ...injected.claudeServedMcpServers];
+    const effectiveRequest: AgentRuntimeRequest = {
+      ...request,
+      inputs: {
+        ...request.inputs,
+        ...(mergedServed.length ? { servedMcpServers: mergedServed } : {}),
+        externalMcpServers: injected.claudeExternalMcpServers,
+        plugins: injected.claudePlugins,
+      },
+    };
+    const port = claudeAgentPort(deps, effectiveRequest);
+    const opened = await port.open({
+      ...(request.signal ? { signal: request.signal } : {}),
+      model: nativeClaude(request.model),
+      ...(request.effort ? { effort: request.effort } : {}),
+      cwd: request.cwd,
+      ...(request.inputs.additionalDirectories ? { additionalRoots: [...request.inputs.additionalDirectories] } : {}),
+      ...(request.sessionName === undefined ? {} : { title: request.sessionName }),
+      instructions: request.instructions,
+    } satisfies RuntimeOpenRequest);
+    request.onInjectionManifest?.(injected.manifest);
+    const wrapped = claudeOnly(opened, request.model, deps.runtimes);
+    return delegate(wrapped, {
+      async close() {
+        try { await wrapped.close(); }
+        finally { await injected.dispose(); }
+      },
+    });
+  } catch (error) {
+    await injected.dispose();
+    throw error;
+  }
 }
 
 /**
- * Claude의 `dontAsk` 허용 목록 — 내장 도구, 지목한 외부 서버의 도구 전부, 실은 도구 묶음과 내장 서버의 도구.
+ * Claude의 `dontAsk` 허용 목록 — 내장 도구, 지목한 외부·중계 서버의 도구 전부, 실은 도구 묶음과 내장 서버의 도구.
  */
 function agentAllowedTools(request: Pick<AgentRuntimeRequest, "builtins" | "inputs">): readonly string[] {
   const { inputs } = request;
-  // 외부 서버는 이름 접두로 도구 전부를 허용한다 — 도구 목록은 서버가 정한다.
+  // 외부·중계 서버는 이름 접두로 도구 전부를 허용한다 — 도구 목록은 서버가 정한다.
   // 도구 이름의 서버 몫은 자식이 정규화한 이름이다(`plugin:a:b` → `plugin_a_b`).
   return [
     ...request.builtins,
+    ...(inputs.servedMcpServers ?? []).map((server) => `mcp__${mcpToolPrefix(server.name)}`),
     ...Object.keys(inputs.externalMcpServers ?? {}).map((name) => `mcp__${mcpToolPrefix(name)}`),
     ...(inputs.embeddedToolGroups ?? []).flatMap((group) => group.tools.map((tool) => `mcp__${group.name}__${tool.name}`)),
     ...(inputs.embeddedServers ?? []).flatMap((server) => server.toolNames.map((name) => `mcp__${server.name}__${name}`)),
@@ -533,7 +694,8 @@ function claudeAgentPort(deps: AgentRuntimeDeps, request: AgentRuntimeRequest): 
       tools: [...request.builtins],
       allowedTools: [...agentAllowedTools(request)],
       mcpServers: servers,
-      ...(inputs.externalMcpServers ? { externalMcpServers: { ...inputs.externalMcpServers } } : {}),
+      ...(inputs.servedMcpServers?.length ? { servedMcpServers: [...inputs.servedMcpServers] } : {}),
+      ...(inputs.externalMcpServers && Object.keys(inputs.externalMcpServers).length ? { externalMcpServers: { ...inputs.externalMcpServers } } : {}),
       ...(inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
       permissionMode: "dontAsk",
       includePartialMessages: true,
@@ -589,7 +751,6 @@ export function fallbackContextWindow(model: string): number {
 }
 
 export interface ChatRuntimeRequest {
-  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   /** 이 채팅 세션(지휘관·구성원·단독)의 안정 Objective id. 런타임 중립 호출자 신원으로 자식 환경에 싣는다. */
   readonly objectiveId: string;
   readonly model: string;
@@ -608,6 +769,8 @@ export interface ChatRuntimeRequest {
   readonly disallowedTools?: readonly string[];
   /** 세션이 접히면 여는 중인 자식도 접는다. */
   readonly signal: AbortSignal;
+  /** 비밀값 없는 세션 주입 목록 보고 콜백(컨텍스트 내역 출처 판별용). */
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
 }
 
 export interface ChatRuntimeHost {
@@ -630,8 +793,11 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
     const modelSpeed = host.modelSpeed ?? host.runtimes?.modelSpeed?.(request.model);
     const inputs = await request.inputs({ abortOnCallDisconnect: true });
     return openCodex(runtime, home, { ...request, inputs: async () => inputs }, {
-      ...await codexPlugins(host.runtimes!, home, inputs), compactCeiling: host.compactCeiling ?? null,
-      ...(modelSpeed ? { modelSpeed } : {}) });
+      ...(host.runtimes?.pluginHomes ? { pluginHomes: host.runtimes.pluginHomes } : {}),
+      ...(host.runtimes?.mcpRelay ? { mcpRelay: host.runtimes.mcpRelay } : {}),
+      compactCeiling: host.compactCeiling ?? null,
+      ...(modelSpeed ? { modelSpeed } : {}),
+    });
   }
   const executablePath = await host.resolveExecutablePath?.().catch((error: unknown) => {
     host.onUnavailable("chat_cli_unavailable");
@@ -641,38 +807,65 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
   const disallowedTools = request.disallowedTools?.length ? [...new Set([...(policyDenied ?? []), ...request.disallowedTools])] : policyDenied;
   const modelAutoCompactWindows = claudeModelAutoCompactWindows(CATALOG_MODELS, host.compactCeiling ?? null);
   const inputs = await request.inputs({});
-  const port = createClaudeRuntimePort({
-    execution: { kind: "session" },
-    createSdk: host.createSdk,
-    sdkOptions: {
-      ...(executablePath === undefined ? {} : { executablePath }),
-      ...request.policy.sdk?.options,
-      ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
-      ...await claudeAccount(host.runtimes, request.model),
-      env: withCallerSessionId({
-        ...chatChildEnv(process.env),
-        ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
-        ...inputs.env,
-      }, request.objectiveId),
-    },
-    session: {
-      ...(permissionMode ? { permissionMode } : {}),
-      ...(systemPrompt ? { systemPrompt } : {}),
-      ...(disallowedTools?.length ? { disallowedTools: [...disallowedTools] } : {}),
-      ...(inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
-      ...(inputs.servedMcpServers?.length ? { servedMcpServers: [...inputs.servedMcpServers] } : {}),
-      // 스트리밍 감각의 근거 — 글자 단위 text_delta를 받으려면 부분 메시지가 필요하다.
-      includePartialMessages: true,
-    },
-    contextWindow: (model) => fallbackContextWindow(model),
+  const internalNames = new Set((inputs.servedMcpServers ?? []).map((server) => server.name));
+  const injected = await prepareSessionPluginInjection({
+    runtime: "claude",
+    label: request.label,
+    ...(inputs.plugins ? { plugins: inputs.plugins } : {}),
+    ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
+    ...(inputs.env ? { env: inputs.env } : {}),
+    reservedMcpNames: internalNames,
+    ...(host.runtimes?.mcpRelay?.() ? { relay: host.runtimes.mcpRelay() } : {}),
+    signal: request.signal,
   });
-  return claudeOnly(await port.open({
-    model: nativeClaude(request.model),
-    ...(request.effort ? { effort: request.effort } : {}),
-    cwd: request.cwd,
-    ...(inputs.additionalDirectories === undefined ? {} : { additionalRoots: [...inputs.additionalDirectories] }),
-    ...(request.sessionName ? { title: request.sessionName } : {}),
-  }), request.model, host.runtimes);
+  try {
+    checkClaudeMcpTokens(inputs.servedMcpServers ?? [], injected.claudeServedMcpServers, injected.claudeExternalMcpServers);
+    const mergedServed = [...(inputs.servedMcpServers ?? []), ...injected.claudeServedMcpServers];
+    const port = createClaudeRuntimePort({
+      execution: { kind: "session" },
+      createSdk: host.createSdk,
+      sdkOptions: {
+        ...(executablePath === undefined ? {} : { executablePath }),
+        ...request.policy.sdk?.options,
+        ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
+        ...await claudeAccount(host.runtimes, request.model),
+        env: withCallerSessionId({
+          ...chatChildEnv(process.env),
+          ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
+          ...inputs.env,
+        }, request.objectiveId),
+      },
+      session: {
+        ...(permissionMode ? { permissionMode } : {}),
+        ...(systemPrompt ? { systemPrompt } : {}),
+        ...(disallowedTools?.length ? { disallowedTools: [...disallowedTools] } : {}),
+        ...(injected.claudePlugins.length ? { plugins: injected.claudePlugins.map((plugin) => ({ ...plugin })) } : {}),
+        ...(mergedServed.length ? { servedMcpServers: mergedServed } : {}),
+        ...(Object.keys(injected.claudeExternalMcpServers).length ? { externalMcpServers: { ...injected.claudeExternalMcpServers } } : {}),
+        // 스트리밍 감각의 근거 — 글자 단위 text_delta를 받으려면 부분 메시지가 필요하다.
+        includePartialMessages: true,
+      },
+      contextWindow: (model) => fallbackContextWindow(model),
+    });
+    const opened = await port.open({
+      model: nativeClaude(request.model),
+      ...(request.effort ? { effort: request.effort } : {}),
+      cwd: request.cwd,
+      ...(inputs.additionalDirectories === undefined ? {} : { additionalRoots: [...inputs.additionalDirectories] }),
+      ...(request.sessionName ? { title: request.sessionName } : {}),
+    });
+    request.onInjectionManifest?.(injected.manifest);
+    const wrapped = claudeOnly(opened, request.model, host.runtimes);
+    return delegate(wrapped, {
+      async close() {
+        try { await wrapped.close(); }
+        finally { await injected.dispose(); }
+      },
+    });
+  } catch (error) {
+    await injected.dispose();
+    throw error;
+  }
 }
 
 async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRequest): Promise<RuntimeSession> {
@@ -687,6 +880,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
   const { home } = await homesFor(host.runtimes).resolve("antigravity");
   return await openAntigravity({ ...agy, geminiDir: home }, executable, {
     pluginHomes: host.runtimes?.pluginHomes,
+    mcpRelay: host.runtimes?.mcpRelay,
     ...(request.onInjectionManifest ? { onInjectionManifest: request.onInjectionManifest } : {}),
     ...(inputs.plugins ? { plugins: inputs.plugins } : {}),
     model: request.model,
@@ -696,6 +890,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
     ...(prompt && prompt.mode !== "preset" && prompt.text ? { instructions: { mode: "append", text: prompt.text } } : {}),
     inputs: {
       ...(inputs.servedMcpServers?.length ? { servedMcpServers: inputs.servedMcpServers } : {}),
+      ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
       ...(inputs.env ? { env: inputs.env } : {}),
       ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
     },

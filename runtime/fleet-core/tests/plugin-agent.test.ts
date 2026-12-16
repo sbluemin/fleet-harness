@@ -320,7 +320,11 @@ describe("Console-owned plugin Agent", () => {
     const events: AgentEvent[] = [];
     const host = hostFor();
     const theater = path.join(dataRoot, "Theater A"); await fs.mkdir(path.join(theater, ".claude", "skills"), { recursive: true });
-    const selected = path.join(dataRoot, "selected-plugin"); await fs.mkdir(selected, { recursive: true });
+    const selected = path.join(dataRoot, "selected-plugin");
+    await fs.mkdir(path.join(selected, ".claude-plugin"), { recursive: true });
+    await fs.writeFile(path.join(selected, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "selected-plugin" }));
+    await fs.mkdir(path.join(selected, "skills", "selected-skill"), { recursive: true });
+    await fs.writeFile(path.join(selected, "skills", "selected-skill", "SKILL.md"), "---\nname: selected-skill\n---\nBody\n");
     const session = await host.createSession({ ...options, cwd, callerSessionId: "commodore:comm-claude", workspace: { additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, onEvent: (event) => events.push(event) });
     expect(homes[0]).toMatchObject({ kind: "subscription", configDir: account });
     expect(residentEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe("commodore:comm-claude");
@@ -345,7 +349,12 @@ describe("Console-owned plugin Agent", () => {
     expect(events.filter((event) => event.kind === "result")).toEqual([expect.objectContaining({ isError: false, usage: expect.objectContaining({ inputTokens: 30, outputTokens: 3, costUsd: 0.25 }) })]);
     expect(events.findIndex((event) => event.kind === "input-started" && event.id === "m1")).toBeLessThan(events.findIndex((event) => event.kind === "text" && event.text === "and that"));
     expect(opened[0]?.systemPrompt).toEqual({ mode: "append", text: options.systemPrompt });
-    expect(opened[0]).toMatchObject({ additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }], permissionMode: "dontAsk" });
+    expect(opened[0]).toMatchObject({ additionalDirectories: [theater, path.join(dataRoot, "no-skills")], permissionMode: "dontAsk" });
+    const stagedPlugins = opened[0]?.plugins as { path: string; skipMcp?: boolean }[] | undefined;
+    expect(stagedPlugins).toHaveLength(1);
+    expect(stagedPlugins?.[0]?.skipMcp).toBe(true);
+    expect(stagedPlugins?.[0]?.path).not.toBe(selected);
+    expect(await fs.stat(path.join(stagedPlugins![0]!.path, "skills", "selected-skill", "SKILL.md")).then((s) => s.isFile())).toBe(true);
     expect(JSON.stringify(events)).not.toContain(dataRoot);
     expect(events).toContainEqual({ kind: "text", text: `on first at [workspace] with [workspace]${path.sep}account` });
 
