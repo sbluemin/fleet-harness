@@ -4280,9 +4280,9 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(10);
       await supervisor.dispose();
 
-      // 재기동 당시 진행·구상·인계 대기만 남은 목표는 스스로 잇는다. 시간이 지나거나 live 로 복원된 것만으로는 깨우지 않는다.
+      // 재기동 당시 진행·구상·인계 대기·기준 미충족(임무 완료)만 남은 목표는 스스로 잇는다. 시간이 지나거나 live 로 복원된 것만으로는 깨우지 않는다.
       const running = { id: "o1", theaterId: "t1", title: "Resuming", createdAt: Date.now(), done: null, removed: null, commenced: true, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [{ id: "m1", text: "x", done: false }] } as unknown as Objective;
-      objectives.push(running, { ...running, id: "o2", commenced: false, planning: true, missions: [] }, { ...running, id: "o3", awaitingHandoff: true, missions: [{ ...running.missions[0]!, done: true }] }, { ...running, id: "o4", missions: [{ ...running.missions[0]!, done: true }] });
+      objectives.push(running, { ...running, id: "o2", commenced: false, planning: true, missions: [] }, { ...running, id: "o3", awaitingHandoff: true, missions: [{ ...running.missions[0]!, done: true }] }, { ...running, id: "o4", criteria: [{ id: "k1", text: "x", by: { kind: "commodore", commodoreId: "t1" } }], missions: [{ ...running.missions[0]!, done: true }] });
       const settleWait = SETTLE_MS + SETTLE_CHECK_MS + COALESCE_MS + 10;
       const beforeRestart = sessions.length;
       const wakes = () => h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "wake");
