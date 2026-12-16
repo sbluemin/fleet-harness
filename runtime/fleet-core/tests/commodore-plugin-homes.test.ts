@@ -285,11 +285,17 @@ describe("plugin homes", () => {
     expect(await homes.codexSessionPlugins(codexHome, [source])).toEqual({ config: { plugins: {} }, missing: [source] });
     expect(fs.readFileSync(path.join(lockOf(path.dirname(home)), "owner"), "utf8")).toBe(`${process.ppid}\n${os.hostname()}\n`);
 
+    // 주인 pid 가 살아 있어도(재사용됐을 수 있다) 10분이 지난 잠금은 회수한다.
+    const old = new Date(Date.now() - 11 * 60_000);
+    fs.utimesSync(lockOf(path.dirname(home)), old, old);
+    expect((await homes.syncPlugins("antigravity", home)).installed).toEqual(["tool@m"]);
+    expect(fs.existsSync(lockOf(path.dirname(home)))).toBe(false);
+
     // 싱크 중 죽은 Console 이 남긴 잠금(이전 형식: pid 한 줄)은 10분을 기다리지 않고 바로 회수한다.
     const dead = spawn(process.execPath, ["-e", ""]);
     await new Promise((resolve) => dead.once("exit", resolve));
     write(path.join(lockOf(path.dirname(home)), "owner"), `${dead.pid}\n`);
-    expect((await homes.syncPlugins("antigravity", home)).installed).toEqual(["tool@m"]);
+    expect((await homes.syncPlugins("antigravity", home)).warnings).toEqual([]);
     expect(fs.existsSync(lockOf(path.dirname(home)))).toBe(false);
     const session = await homes.agySessionPlugins(home, [source]);
     try { expect(session.missing).toEqual([]); } finally { await session.dispose(); }

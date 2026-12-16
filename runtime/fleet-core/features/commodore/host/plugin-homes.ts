@@ -807,7 +807,7 @@ async function acquireLock(lockDir: string): Promise<(() => Promise<void>) | nul
   return null;
 }
 
-/** 같은 머신에서 주인 pid 가 없거나, 주인을 확인할 수 없는 채로 오래된 잠금. 이전 형식(pid 한 줄)은 같은 머신으로 본다. */
+/** 같은 머신에서 주인 pid 가 없거나, 주인이 살아 보여도 오래된 잠금. 이전 형식(pid 한 줄)은 같은 머신으로 본다. */
 async function lockAbandoned(lockDir: string): Promise<boolean> {
   const stat = await fsp.stat(lockDir).catch(() => null);
   if (!stat) return true;
@@ -815,9 +815,11 @@ async function lockAbandoned(lockDir: string): Promise<boolean> {
   const [pidText, host] = readText(path.join(lockDir, "owner")).split(/\r?\n/);
   const pid = Number(pidText);
   if (!Number.isInteger(pid) || pid <= 0) return age > LOCK_OWNERLESS_MS;
-  // 다른 머신의 주인과 이 프로세스 자신(해제에 실패한 잠금)은 확인할 수 없으니 나이로만 판단한다.
-  if ((host && host !== os.hostname()) || pid === process.pid) return age > LOCK_STALE_MS;
-  try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+  // 같은 머신의 다른 pid 가 없으면 바로 회수한다. 다른 머신·이 프로세스 자신(해제 실패)·살아 있는 pid(재사용됐을 수 있다)는 나이로 판단한다.
+  if ((!host || host === os.hostname()) && pid !== process.pid) {
+    try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return true; }
+  }
+  return age > LOCK_STALE_MS;
 }
 
 /** `CODEX_BIN`이 있으면 그것만 쓴다(`locateCodexExecutable` 기본값). */
