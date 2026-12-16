@@ -5,6 +5,59 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.351.0] - 2026-12-16
+
+### fleet-cli
+
+#### Breaking Changes
+- Use `fleet models` instead of `fleet gateway` to list models. Manage accounts and model choices in Console.
+
+### fleet-console
+
+#### Added
+- Sign in to multiple Claude and Codex accounts in Console and switch accounts without changing your terminal login. Sign in again in Console after upgrading.
+- Run Codex models directly in Codex CLI with your existing model selections. Install Codex CLI before using these models.
+
+#### Changed
+- Switching providers or accounts starts a fresh CLI conversation. The objective board and Fleet conversation history stay available.
+- Objective details are easier to scan: each section folds from its title, opens by default according to the objective's status, and remembers your choice per objective, with long briefs and lists shortened until you expand them.
+- The objective flow now sits as one line just above the message box in objective details and opens upward when you tap it.
+- Claude, agy, and Codex now keep their default instructions, with Fleet instructions added for Commodores. The System instructions switch has been removed.
+
+#### Fixed
+- The commodore message box no longer stays disabled with "try again when the goal board is available" after the console restarts or updates; it recovers on its own instead of needing a page reload.
+
+#### Removed
+- Removed AI Gateway and the Gemini API provider. Gemini models offered by Antigravity remain available.
+
+### fleet-mobile
+
+#### Added
+- View images, Mermaid diagrams, syntax-colored code blocks, and link previews directly in Android and iOS AI replies, and tap images or diagrams to zoom in full screen.
+- Open objective links from Commodore, task force, and log messages directly in the app, and expand very large Markdown tables in sections without dropping columns or rows.
+- Tap a Commodore's avatar on Android or iOS to explore how memories connect, see their objectives, send a message from the log, or change their name and appearance.
+- On Android and iOS, use buttons, checklists and forms in AI replies to send a response or edit it in the message box first.
+- Read Markdown tables in AI replies and scroll wide tables sideways to see the last column.
+- Review follow-up candidates on an objective and choose which ones to turn into new objectives.
+- Attach images in task force chats and in messages to an individual commander or member.
+- Choose which Codex account to use for new turns from Settings > Usage on Android and iOS.
+
+#### Changed
+- On iOS, primary action buttons in objective details now use the app's neutral contrast styling while keeping red and warning colors for destructive or cautionary actions.
+- On mobile, selecting an objective opens its details instead of a Commander chat. Commodore and task force conversations are still available.
+- Tap a Commodore's avatar to see their details and open their profile, memory, routines or Theaters. Go back one screen at a time without leaving the conversation.
+- Conversations now scroll behind the header and message box. On Android, the archived items row no longer takes up space below the message box.
+- On iOS, 3D avatars appear sooner when you first open the Commodore list after installation.
+- On Android and iOS, more of each conversation fits on screen. The Clear history button no longer takes up a row above the message box in Commodore chats.
+
+#### Fixed
+- On Android, returning from the photo picker keeps your draft in view without showing the Commodore list loading screen. On Android 12 and later, the launch screen also follows your saved appearance.
+- The Android app icon and splash screen now show the Fleet flag, as does the first connection screen on Android and iOS.
+- On Android, scroll through long settings and model lists, objectives, archives and search results without the screen blocking swipes.
+- Android conversations and the message box now follow your in-app light or dark mode instead of the device theme.
+- On Android, a message no longer shows as undelivered after successful redelivery.
+- On iOS, you can open earlier messages even when a new message arrives while the conversation is loading.
+
 ## [1.350.0] - 2026-12-15
 
 ### fleet-console
