@@ -407,6 +407,22 @@ private fun ConnectedHome(
     return true
   }
 
+  /**
+   * Queue a destination until the home window has focus again. The commodore detail is its own window:
+   * while it closes, [verified] refuses on focus alone. The queued request is replayed through the same
+   * guarded route (see the effect below), so no check is skipped.
+   */
+  fun requestAfterFocus(entry: PendingSessionEntry): Boolean {
+    if (!session.isValid || route != null || isApprovalPanelOpen || isAttentionFullListOpen) return false
+    pendingSessionEntry = entry
+    return true
+  }
+
+  /** An objective link from the conversation, its memory, log or map: open now, or once the detail has closed. */
+  fun openObjectiveLink(key: ObjectiveSelectionKey): Boolean =
+    open(key) || (!view.hasWindowFocus() && key.commodoreId.isNotBlank() && key.objectiveId.isNotBlank() &&
+      requestAfterFocus(PendingSessionEntry.Session(key)))
+
   fun currentAttention(): Boolean = currentStore != null && vm.attentionStore.value === currentStore &&
     currentStore.state.value.scope == login && currentStore.state.value.isSessionValid &&
     currentStore.state.value.accessGrade == AttentionAccessGrade.FULL && session.conversationEvents?.isReady == true && verified(null)
@@ -756,19 +772,22 @@ private fun ConnectedHome(
       is PendingSessionEntry.Session -> open(pending.key)
     }
   }
+  // Remembered per login, so it must read the live state: the first `state` it saw can predate roster
+  // verification, and a board lookup against it stays null for the whole login.
+  val liveState by rememberUpdatedState(state)
   val sessionEntries = remember(session, state.sessionId) {
-    fun request(entry: PendingSessionEntry): Boolean {
-      if (!session.isValid || route != null || isApprovalPanelOpen || isAttentionFullListOpen) return false
-      pendingSessionEntry = entry
-      return true
-    }
     CommodoreSessionEntries(
-      openBoard = { commodoreId -> vm.objectiveBoardFor(state) != null && request(PendingSessionEntry.Board(commodoreId)) },
-      openArchive = { commodoreId -> archiveEntry != null && request(PendingSessionEntry.Archive(commodoreId)) },
-      openAttention = { row -> request(PendingSessionEntry.Attention(row)) },
+      ownsObjective = { owner, goal ->
+        !liveState.isReadOnly && vm.objectiveBoardFor(liveState)?.resolveDetail(
+          ObjectiveSelectionKey(owner, goal),
+        ) is ObjectiveDetailResolution.Found
+      },
+      openBoard = { commodoreId -> vm.objectiveBoardFor(liveState) != null && requestAfterFocus(PendingSessionEntry.Board(commodoreId)) },
+      openArchive = { commodoreId -> archiveEntry != null && requestAfterFocus(PendingSessionEntry.Archive(commodoreId)) },
+      openAttention = { row -> requestAfterFocus(PendingSessionEntry.Attention(row)) },
       openSession = { commodoreId, objectiveId ->
-        commodoreId.isNotBlank() && objectiveId.isNotBlank() && vm.objectiveBoardFor(state) != null &&
-          request(PendingSessionEntry.Session(ObjectiveSelectionKey(commodoreId, objectiveId)))
+        commodoreId.isNotBlank() && objectiveId.isNotBlank() && vm.objectiveBoardFor(liveState) != null &&
+          requestAfterFocus(PendingSessionEntry.Session(ObjectiveSelectionKey(commodoreId, objectiveId)))
       },
     )
   }
@@ -865,7 +884,7 @@ private fun ConnectedHome(
         onRetryTaskForce = taskForceConnection::retry,
         onDismissTaskForceUnavailable = taskForceConnection::dismissUnavailable,
         onOpenObjectives = if (state.isReadOnly) null else ({ open() }),
-        onOpenObjective = if (state.isReadOnly) null else ({ id, goal -> open(ObjectiveSelectionKey(id, goal)) }),
+        onOpenObjective = if (state.isReadOnly) null else ({ id, goal -> openObjectiveLink(ObjectiveSelectionKey(id, goal)) }),
         onActiveObjectivesChanged = { activeObjectives = it },
         pendingOpenCommodoreId = pendingOpenCommodoreId,
         onConsumedPendingCommodore = { pendingOpenCommodoreId = null },
@@ -901,8 +920,10 @@ private fun ConnectedHome(
               commodoreName = selected.name,
               ownerRequest = request,
               tone = look.tone ?: spec.preset(look.base).tone,
+              // Also the target of the commodore detail's memory, log, map and sessions fallback, which
+              // ask while the detail window is still closing: openObjectiveLink waits for focus.
               onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
-                open(ObjectiveSelectionKey(commodoreId, objectiveId))
+                openObjectiveLink(ObjectiveSelectionKey(commodoreId, objectiveId))
               }),
               // OpenUI targets: an objective this commodore owns on the board, a commodore in the roster.
               // These run while drawing; the open paths below re-verify the session at click time.

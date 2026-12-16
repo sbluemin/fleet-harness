@@ -11,6 +11,7 @@ import com.dotobokuri.fleet.nativeapp.attention.AttentionRow
  * a read-only login.
  */
 internal class CommodoreSessionEntries(
+  val ownsObjective: (commodoreId: String, objectiveId: String) -> Boolean,
   val openBoard: (commodoreId: String) -> Boolean,
   val openArchive: (commodoreId: String) -> Boolean,
   val openAttention: (row: AttentionRow) -> Boolean,

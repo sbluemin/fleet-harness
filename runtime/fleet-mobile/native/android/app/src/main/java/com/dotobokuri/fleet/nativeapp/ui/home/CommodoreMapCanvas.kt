@@ -944,6 +944,8 @@ private fun DrawScope.drawLabels(
     placed.add(final.third)
     val topLeft = Offset(final.first, final.second)
     drawText(layout, color = halo, topLeft = topLeft, alpha = candidate.alpha, drawStyle = haloStroke)
-    drawText(layout, color = candidate.color, topLeft = topLeft, alpha = candidate.alpha)
+    // Fill must be explicit: a null drawStyle keeps the text paint's last style, so the glyphs would be
+    // stroked again in ink at halo width (white blobs on dark).
+    drawText(layout, color = candidate.color, topLeft = topLeft, alpha = candidate.alpha, drawStyle = Fill)
   }
 }

@@ -44,10 +44,14 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreStreamEvent
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreOpenUiNavigator
 import com.dotobokuri.fleet.nativeapp.conversation.transcript
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
 import com.dotobokuri.fleet.nativeapp.profile.ProfileJsonParser
 import com.dotobokuri.fleet.nativeapp.profile.ProfileRunStatus
 import java.text.SimpleDateFormat
@@ -509,6 +513,7 @@ internal fun CommodoreLogScreen(
           statusIsError = run?.phase == "error",
           turning = turning,
           onOlder = readOlder,
+          ownerId = commodoreId,
           onObjective = { id -> onRequest(OwnerConversationRequest(objectiveId = id)) },
           onConversation = { onRequest(OwnerConversationRequest()) },
         )
@@ -530,6 +535,7 @@ private fun LogList(
   statusIsError: Boolean,
   turning: Boolean,
   onOlder: () -> Unit,
+  ownerId: String,
   onObjective: (String) -> Unit,
   onConversation: () -> Unit,
 ) {
@@ -551,7 +557,7 @@ private fun LogList(
         item("status") { LogNote(status, if (statusIsError) palette.statusError else palette.mutedText) }
       }
       items(newestFirst, key = { it.seq }) { line ->
-        LogLineView(palette, labels, commodoreName, line, onObjective, onConversation)
+        LogLineView(palette, labels, commodoreName, line, ownerId, onObjective, onConversation)
       }
       if (hasMore) {
         item("older") {
@@ -582,6 +588,7 @@ private fun LogLineView(
   labels: CommodoreLogLabels,
   commodoreName: String,
   line: CommodoreLogLine,
+  ownerId: String,
   onObjective: (String) -> Unit,
   onConversation: () -> Unit,
 ) {
@@ -597,7 +604,20 @@ private fun LogLineView(
       palette, labels.you, time, line.text, palette.secondaryText,
       action = line.objective?.let { ref -> labels.openObjective to { onObjective(ref.objectiveId) } },
     )
-    is CommodoreLogLine.Said -> LogEntry(palette, commodoreName, time, line.text, palette.primaryText)
+    is CommodoreLogLine.Said -> LogEntry(palette, commodoreName, time, null, palette.primaryText) {
+      val entries = LocalCommodoreSessionEntries.current
+      val ports = remember(entries, ownerId, onObjective) {
+        val nav = CommodoreOpenUiNavigator(
+          ownsObjective = { entries?.ownsObjective?.invoke(ownerId, it) == true },
+          listsCommodore = { false }, openObjective = onObjective, openCommodore = null,
+        )
+        // The log can navigate, but only its shared composer can send or edit the draft.
+        OpenUiPorts(canOpen = nav::canOpen, open = nav::open)
+      }
+      OpenUiMessageBody(raw = line.text, streaming = false, ports = ports) { segment ->
+        MarkdownBody(text = segment, style = MaterialTheme.typography.bodyMedium, color = palette.primaryText)
+      }
+    }
     is CommodoreLogLine.Tool -> LogEntry(
       palette, CommodoreLogWords.toolLabel(line.name, labels.korean), time, labels.toolDetail(line),
       if (line.ok == false || line.error != null) palette.statusError else palette.secondaryText,
@@ -625,6 +645,7 @@ private fun LogEntry(
   body: String?,
   headColor: Color,
   action: Pair<String, () -> Unit>? = null,
+  content: (@Composable () -> Unit)? = null,
 ) {
   Surface(
     shape = RoundedCornerShape(14.dp),
@@ -646,7 +667,10 @@ private fun LogEntry(
         )
         Text(time, style = MaterialTheme.typography.labelSmall, color = palette.mutedText)
       }
-      if (body != null) {
+      if (content != null) {
+        Spacer(Modifier.height(4.dp))
+        content()
+      } else if (body != null) {
         Spacer(Modifier.height(4.dp))
         Text(body, style = MaterialTheme.typography.bodyMedium, color = palette.primaryText)
       }
