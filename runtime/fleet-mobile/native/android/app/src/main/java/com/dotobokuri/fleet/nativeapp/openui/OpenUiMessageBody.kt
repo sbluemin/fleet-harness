@@ -76,13 +76,13 @@ internal val LocalOpenUiBlock = staticCompositionLocalOf<OpenUiBlockState> {
 }
 
 /**
- * AI 응답 본문. `openui-lang`/`openui` 펜스는 네이티브 카드로 그리고, 그 밖의 글은 [markdown]에 그대로 넘긴다.
+ * AI 응답 본문. `openui-lang`/`openui` 펜스는 네이티브 카드로, GFM 표는 네이티브 표로 그리고, 그 밖의 글은 [markdown]에 그대로 넘긴다.
  *
  * 사령관·지휘관 화자에만 쓴다. 사람·구성원 글은 기존 평문 렌더를 유지한다.
  *
  * 동작은 웹과 같다: 확정 메시지(`streaming == false`)에서만, 전송은 블록당 한 번, 초안은 입력창만 채운다.
  * 전송·초안·내부 대상 열기는 화면이 [ports]로 준다. 정식 https는 이 렌더러가 직접 외부 브라우저로 연다.
- * OpenUI 펜스가 없으면 [markdown]을 원문 그대로 한 번만 부른다(기존 렌더와 같다).
+ * OpenUI 펜스와 표가 없으면 [markdown]을 원문 그대로 한 번만 부른다(기존 렌더와 같다).
  */
 @Composable
 fun OpenUiMessageBody(
@@ -92,9 +92,9 @@ fun OpenUiMessageBody(
   ports: OpenUiPorts = OpenUiPorts(),
   markdown: @Composable (String) -> Unit,
 ) {
-  val segments = remember(raw) { splitOpenUiSegments(raw) }
+  val segments = remember(raw) { splitMessageSegments(raw) }
   val single = segments.singleOrNull()
-  if (single is OpenUiSegment.Markdown && single.text == raw) {
+  if (single is MessageSegment.Markdown && single.text == raw) {
     markdown(raw)
     return
   }
@@ -103,8 +103,17 @@ fun OpenUiMessageBody(
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
       segments.forEach { segment ->
         when (segment) {
-          is OpenUiSegment.Markdown -> markdown(segment.text)
-          is OpenUiSegment.Block -> {
+          is MessageSegment.Markdown -> markdown(segment.text)
+          is MessageSegment.Table -> {
+            val table = segment.table
+            // 큰 표는 네이티브 표 대신 원문을 기존 렌더러로 보인다(성능 경계).
+            if (table.columnCount > MarkdownTableLimits.MAX_COLUMNS || table.cellCount > MarkdownTableLimits.MAX_CELLS) {
+              markdown(table.raw)
+            } else {
+              MarkdownTableView(table)
+            }
+          }
+          is MessageSegment.OpenUi -> {
             val verdict = remember(segment, streaming) {
               when {
                 segment.closed -> judgeOpenUi(segment.source, final = true)

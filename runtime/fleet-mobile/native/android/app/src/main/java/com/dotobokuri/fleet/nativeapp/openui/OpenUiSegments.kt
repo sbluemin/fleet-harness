@@ -18,10 +18,10 @@ sealed interface OpenUiSegment {
 
 val OPENUI_LANGUAGES: Set<String> = setOf("openui-lang", "openui")
 
-private data class Fence(val char: Char, val length: Int, val info: String)
+internal data class Fence(val char: Char, val length: Int, val info: String)
 
 /** 줄 하나가 펜스 줄이면 정보를 돌려준다. 들여쓰기는 3칸까지만 허용한다. */
-private fun fenceOf(line: String): Fence? {
+internal fun fenceOf(line: String): Fence? {
   var indent = 0
   while (indent < line.length && line[indent] == ' ') indent++
   if (indent > 3 || indent >= line.length) return null
@@ -37,7 +37,7 @@ private fun fenceOf(line: String): Fence? {
   return Fence(ch, length, info)
 }
 
-private fun closes(open: Fence, line: String): Boolean {
+internal fun closes(open: Fence, line: String): Boolean {
   val candidate = fenceOf(line) ?: return false
   return candidate.char == open.char && candidate.length >= open.length && candidate.info.isEmpty()
 }

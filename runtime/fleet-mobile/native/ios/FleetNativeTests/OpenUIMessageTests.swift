@@ -323,4 +323,94 @@ final class OpenUIMessageTests: XCTestCase {
     XCTAssertFalse(labels.unavailable.contains("-"))
     XCTAssertEqual(OpenUILabels(korean: false).targetLabel(.commodore), "Commodore")
   }
+
+  // MARK: - GFM 표(웹 Marked gfm과 같은 판정)
+
+  private func tables(_ raw: String) -> [MarkdownTable] {
+    (OpenUIMessageSplitter.openUISegments(raw, openUI: true) ?? []).compactMap { if case .table(let t) = $0 { return t }; return nil }
+  }
+
+  func testAttachmentSixTableKeepsSurroundingText() {
+    let raw = [
+      "기존 앱에는 없던 회귀이고, 원인은 아직 몰라요.",
+      "",
+      "| 조건 (iOS 시뮬레이터 60Hz, 같은 데이터) | 기존 앱 | 네이티브 앱 |",
+      "|---|---|---|",
+      "| 입력 후 700ms, 첫 진입 지연 프레임 | 0/84 | 3/70 (4.29%), 최대 144.7ms |",
+      "| 탭 전 420ms 지연 프레임 | 지휘관 보고에 없음 | 첫 진입 11/20, 반복 134/224 |",
+      "- **읽는 법**: 탭하기 전부터 프레임이 밀리고 있어요.",
+    ].joined(separator: "\n")
+    let segments = OpenUIMessageSplitter.openUISegments(raw, openUI: true)
+    XCTAssertEqual(segments?.count, 3)
+    XCTAssertEqual(segments?.first, .prose("기존 앱에는 없던 회귀이고, 원인은 아직 몰라요."))
+    XCTAssertEqual(segments?.last, .prose("- **읽는 법**: 탭하기 전부터 프레임이 밀리고 있어요."))
+    guard case .table(let table)? = segments?[1] else { return XCTFail("table missing") }
+    XCTAssertEqual(table.header, ["조건 (iOS 시뮬레이터 60Hz, 같은 데이터)", "기존 앱", "네이티브 앱"])
+    XCTAssertEqual(table.alignments, [.leading, .leading, .leading])
+    XCTAssertEqual(table.rows.count, 2)
+    XCTAssertEqual(table.rows[0], ["입력 후 700ms, 첫 진입 지연 프레임", "0/84", "3/70 (4.29%), 최대 144.7ms"])
+    XCTAssertTrue(table.source.hasPrefix("| 조건") && table.source.hasSuffix("134/224 |"))
+  }
+
+  func testTableAlignmentEscapesInlineAndRowNormalization() throws {
+    let raw = [
+      "a | b | c | d",
+      ":-- | :-: | --: | ---",
+      "`x` \\| y | **굵게** | 3",
+      "1 | 2 | 3 | 4 | 5",
+      "only",
+    ].joined(separator: "\n")
+    let table = try XCTUnwrap(tables(raw).first)
+    XCTAssertEqual(table.alignments, [.leading, .center, .trailing, .leading])
+    XCTAssertEqual(table.rows, [
+      ["`x` | y", "**굵게**", "3", ""],
+      ["1", "2", "3", "4"],
+      ["only", "", "", ""],
+    ])
+  }
+
+  func testTableInterruptsParagraphAndEndsAtBlankOrBlock() {
+    let raw = ["앞 문장", "| h |", "| - |", "| 1 |", "", "뒤 문장", "| x | y |", "|---|---|", "| 1 | 2 |", "## 제목"].joined(separator: "\n")
+    let segments = OpenUIMessageSplitter.openUISegments(raw, openUI: true) ?? []
+    XCTAssertEqual(segments.count, 5)
+    XCTAssertEqual(segments[0], .prose("앞 문장"))
+    XCTAssertEqual(segments[2], .prose("뒤 문장"))
+    XCTAssertEqual(segments[4], .prose("## 제목"))
+    XCTAssertEqual(tables(raw).map(\.rows), [[["1"]], [["1", "2"]]])
+  }
+
+  func testNonTablesStayProseOrCode() {
+    XCTAssertNil(OpenUIMessageSplitter.openUISegments("| a | b |\n|---|\n| 1 | 2 |", openUI: true)) // 칸 수 불일치
+    XCTAssertNil(OpenUIMessageSplitter.openUISegments("a | b\n그냥 글 - 대시", openUI: true))
+    XCTAssertNil(OpenUIMessageSplitter.openUISegments("제목\n---\n본문 | 끝", openUI: true))
+    XCTAssertNil(OpenUIMessageSplitter.openUISegments("    | a | b |\n    |---|---|", openUI: true)) // 들여쓴 코드
+    XCTAssertNil(OpenUIMessageSplitter.openUISegments("> | a | b |\n> |---|---|", openUI: true)) // 인용 안
+    let fenced = "예시:\n```markdown\n| a | b |\n|---|---|\n```"
+    XCTAssertNil(OpenUIMessageSplitter.openUISegments(fenced, openUI: true))
+    let table = "| a | b |\n|---|---|\n| 1 | 2 |"
+    XCTAssertNil(OpenUIMessageSplitter.openUISegments(table, openUI: false)) // 사람 글은 기존 본문 그대로
+    XCTAssertEqual(tables(table).count, 1)
+  }
+
+  func testTableAndOpenUIBlockInOneMessage() {
+    let raw = ["| a | b |", "|---|---|", "| 1 | 2 |", "", fence([#"root = Card("x", [Callout("y")])"#]), "끝"].joined(separator: "\n")
+    let segments = OpenUIMessageSplitter.openUISegments(raw, openUI: true) ?? []
+    XCTAssertEqual(segments.count, 3)
+    if case .table = segments[0] {} else { XCTFail("table first") }
+    XCTAssertEqual(segments[1], .openUI(source: #"root = Card("x", [Callout("y")])"#, closed: true))
+    XCTAssertEqual(segments[2], .prose("끝"))
+  }
+
+  func testLargeTableKeepsAllRowsAndBoundedColumnWidths() throws {
+    let rows = (1...450).map { "| \($0) | \(String(repeating: "가", count: 40)) | x | y |" }
+    let raw = (["| 번호 | 긴 설명 | c | d |", "|---|---|---|---|"] + rows).joined(separator: "\n")
+    let table = try XCTUnwrap(tables(raw).first)
+    XCTAssertEqual(table.rows.count, 450)
+    XCTAssertGreaterThan(table.rows.count, MarkdownTable.maxRenderedRows)
+    let widths = MarkdownTableLayout.columnWidths(table, columns: 4, fontSize: 15)
+    XCTAssertEqual(widths.count, 4)
+    XCTAssertEqual(widths[1], max(160, 15 * 14)) // 긴 칸은 상한에서 줄바꿈
+    XCTAssertGreaterThanOrEqual(widths[0], MarkdownTableLayout.estimatedWidth("번호", fontSize: 15))
+    XCTAssertEqual(MarkdownTableLayout.estimatedWidth("가", fontSize: 10), ceil(10 + 9))
+  }
 }

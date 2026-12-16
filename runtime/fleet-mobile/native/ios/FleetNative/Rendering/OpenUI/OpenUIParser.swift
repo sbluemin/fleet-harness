@@ -32,6 +32,8 @@ enum OpenUIMessageSegment: Equatable, Sendable {
   case code(language: String?, content: String, closed: Bool)
   /// 최상위 `openui-lang`/`openui` 펜스 본문. closed가 false면 메시지 끝까지 닫히지 않았다.
   case openUI(source: String, closed: Bool)
+  /// 펜스 밖의 GFM 표(웹 Marked GFM과 같은 판정).
+  case table(MarkdownTable)
 }
 
 enum OpenUIMessageSplitter {
@@ -91,10 +93,26 @@ enum OpenUIMessageSplitter {
 
   /// 그릴 OpenUI 펜스가 있을 때만 조각을 돌려준다. nil이면 호출부는 원문을 기존 렌더러에 그대로 넘긴다
   /// (펜스가 없거나 일반 코드 펜스만 있는 응답, openUI가 꺼진 화자는 기존 본문 그대로).
+  /// 표도 같이 찾는다. 그릴 OpenUI 블록이나 표가 하나도 없으면 nil이라 기존 본문 그대로다.
   static func openUISegments(_ raw: String, openUI: Bool) -> [OpenUIMessageSegment]? {
-    guard openUI, raw.contains("openui"), raw.contains("```") || raw.contains("~~~") else { return nil }
-    let parts = segments(raw, openUI: true)
-    return parts.contains(where: { if case .openUI = $0 { return true }; return false }) ? parts : nil
+    guard openUI else { return nil }
+    let mayHaveBlock = raw.contains("openui") && (raw.contains("```") || raw.contains("~~~"))
+    let mayHaveTable = raw.contains("|") && raw.contains("-")
+    guard mayHaveBlock || mayHaveTable else { return nil }
+    var parts = segments(raw, openUI: true)
+    if mayHaveTable {
+      parts = parts.flatMap { part -> [OpenUIMessageSegment] in
+        if case .prose(let text) = part { return MarkdownTableScanner.split(text) }
+        return [part]
+      }
+    }
+    let drawn = parts.contains { part in
+      switch part {
+      case .openUI, .table: return true
+      case .prose, .code: return false
+      }
+    }
+    return drawn ? parts : nil
   }
 
   private static func fenceOf(_ line: String) -> Fence? {
@@ -1111,6 +1129,7 @@ struct OpenUILabels: Equatable, Sendable {
     }
   }
   var omittedNote: String { korean ? "일부 항목은 앱에서 표시할 수 없어 생략했어요." : "Some items can’t be shown in the app and were left out." }
+  var tableTruncated: String { korean ? "표가 커서 앞부분만 보여요." : "Large table — showing the first part." }
   var showSource: String { korean ? "원문 보기" : "Show source" }
   var open: String { korean ? "열기" : "Open" }
   var unavailable: String { korean ? "열 수 없음" : "Unavailable" }
@@ -1253,6 +1272,158 @@ final class OpenUIBlockController: ObservableObject {
       default:
         return false
       }
+    }
+  }
+}
+
+
+// MARK: - GFM 표
+
+/// 펜스 밖의 GFM 표. 웹은 Marked(gfm)로 그리며 칸 안 인라인 서식을 유지한다.
+struct MarkdownTable: Equatable, Sendable {
+  enum Alignment: Equatable, Sendable { case leading, center, trailing }
+
+  let header: [String]
+  let alignments: [Alignment]
+  /// 모든 행은 머리와 같은 칸 수로 맞춘다(모자라면 빈 칸, 넘치면 버림 — GFM 규칙).
+  let rows: [[String]]
+  /// 표 원문(접힌 원문 보기와 복사용).
+  let source: String
+
+  /// 이보다 큰 표는 앞부분만 그리고 전체 원문을 접어 둔다.
+  static let maxRenderedRows = 200
+  static let maxRenderedColumns = 16
+}
+
+enum MarkdownTableScanner {
+  /// 일반 글 조각에서 표를 찾아 앞뒤 글과 나눈다. 표가 없으면 글 그대로 한 조각이다.
+  static func split(_ prose: String) -> [OpenUIMessageSegment] {
+    let lines = prose.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    var out: [OpenUIMessageSegment] = []
+    var buffer: [String] = []
+    func flush() {
+      guard !buffer.isEmpty else { return }
+      let text = buffer.joined(separator: "\n").trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
+      buffer.removeAll()
+      if !text.trimmingCharacters(in: .whitespaces).isEmpty { out.append(.prose(text)) }
+    }
+    var index = 0
+    while index < lines.count {
+      if index + 1 < lines.count,
+         let header = headerCells(lines[index]),
+         let alignments = delimiter(lines[index + 1]),
+         header.count == alignments.count {
+        var rows: [[String]] = []
+        var end = index + 2
+        while end < lines.count, !endsTable(lines[end]) {
+          var cells = cells(lines[end]) ?? [unescape(lines[end].trimmingCharacters(in: .whitespaces))]
+          if cells.count < header.count { cells += Array(repeating: "", count: header.count - cells.count) }
+          rows.append(Array(cells.prefix(header.count)))
+          end += 1
+        }
+        flush()
+        let source = lines[index..<end].joined(separator: "\n")
+        out.append(.table(MarkdownTable(header: header, alignments: alignments, rows: rows, source: source)))
+        index = end
+        continue
+      }
+      buffer.append(lines[index])
+      index += 1
+    }
+    flush()
+    return out.isEmpty ? [.prose(prose)] : out
+  }
+
+  private static func indent(_ line: String) -> Int {
+    var count = 0
+    for ch in line { if ch == " " { count += 1 } else if ch == "\t" { count += 4 } else { break } }
+    return count
+  }
+
+  /// 머리 줄 — 들여쓰기 3칸 이하, 인용·목록이 아니며 이스케이프되지 않은 `|`가 있다.
+  private static func headerCells(_ line: String) -> [String]? {
+    guard indent(line) <= 3 else { return nil }
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    if trimmed.hasPrefix(">") || trimmed.hasPrefix("#") { return nil }
+    return cells(line)
+  }
+
+  /// 구분 줄 — 칸마다 `:?-+:?`. 정렬을 돌려준다.
+  static func delimiter(_ line: String) -> [MarkdownTable.Alignment]? {
+    guard indent(line) <= 3, let parts = cells(line), !parts.isEmpty else { return nil }
+    var out: [MarkdownTable.Alignment] = []
+    for part in parts {
+      guard part.range(of: "^:?-+:?$", options: .regularExpression) != nil else { return nil }
+      let left = part.hasPrefix(":"), right = part.hasSuffix(":")
+      out.append(left && right ? .center : right ? .trailing : .leading)
+    }
+    return out
+  }
+
+  /// 칸 나누기 — 이스케이프된 `\|`만 글자로 남긴다(웹 Marked splitCells와 같다). `|`가 없으면 nil.
+  static func cells(_ line: String) -> [String]? {
+    var trimmed = Substring(line.trimmingCharacters(in: .whitespaces))
+    var pieces: [String] = []
+    var current = ""
+    var sawPipe = false
+    var escaped = false
+    if trimmed.hasPrefix("|") { trimmed = trimmed.dropFirst(); sawPipe = true }
+    for ch in trimmed {
+      if escaped { current.append(ch); escaped = false; continue }
+      if ch == "\\" { current.append(ch); escaped = true; continue }
+      if ch == "|" { pieces.append(current); current = ""; sawPipe = true; continue }
+      current.append(ch)
+    }
+    guard sawPipe else { return nil }
+    // 끝의 `|` 뒤 빈 칸은 칸이 아니다.
+    if !current.trimmingCharacters(in: .whitespaces).isEmpty || pieces.isEmpty { pieces.append(current) }
+    return pieces.map { unescape($0.trimmingCharacters(in: .whitespaces)) }
+  }
+
+  private static func unescape(_ cell: String) -> String {
+    cell.replacingOccurrences(of: "\\|", with: "|")
+  }
+
+  /// 빈 줄이나 다른 블록(제목·인용·펜스·목록·구분선·HTML)이 오면 표가 끝난다(Marked GFM).
+  private static func endsTable(_ line: String) -> Bool {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    if trimmed.isEmpty { return true }
+    if indent(line) > 3 { return false }
+    if trimmed.hasPrefix("#") || trimmed.hasPrefix(">") || trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") || trimmed.hasPrefix("<") { return true }
+    if trimmed.range(of: "^([-*+])\\s", options: .regularExpression) != nil { return true }
+    if trimmed.range(of: "^[0-9]{1,9}[.)]\\s", options: .regularExpression) != nil { return true }
+    if trimmed.range(of: "^([-*_])(\\s*\\1){2,}\\s*$", options: .regularExpression) != nil { return true }
+    return false
+  }
+}
+
+
+/// 넓은 표(4열 이상)의 칸 폭 추정 — 칸은 이 폭에서 줄을 바꾸고, 머리칸은 한 줄로 이 폭 이상을 차지한다.
+/// 한중일·전각 글자는 1em, 나머지는 0.56em으로 어림하고 칸 오른쪽 여백 0.9em을 더한다.
+enum MarkdownTableLayout {
+  static func estimatedWidth(_ text: String, fontSize: CGFloat) -> CGFloat {
+    var units: CGFloat = 0
+    for scalar in text.unicodeScalars {
+      let wide = (0x1100...0x115F).contains(scalar.value) || (0x2E80...0xA4CF).contains(scalar.value)
+        || (0xAC00...0xD7A3).contains(scalar.value) || (0xF900...0xFAFF).contains(scalar.value)
+        || (0xFE30...0xFE4F).contains(scalar.value) || (0xFF00...0xFF60).contains(scalar.value)
+      units += wide ? 1.0 : 0.56
+    }
+    return ceil(units * fontSize + fontSize * 0.9)
+  }
+
+  /// 열마다 max(머리칸 한 줄 폭, min(가장 긴 칸, 상한)). 상한은 글자 14개 폭(최소 160pt)이다.
+  static func columnWidths(_ table: MarkdownTable, columns: Int, fontSize: CGFloat) -> [CGFloat] {
+    let cap = max(160, fontSize * 14)
+    let floor = fontSize * 3
+    return (0..<columns).map { column in
+      let header = column < table.header.count ? estimatedWidth(table.header[column], fontSize: fontSize) : 0
+      var longest: CGFloat = 0
+      for row in table.rows.prefix(MarkdownTable.maxRenderedRows) where column < row.count {
+        longest = max(longest, estimatedWidth(row[column], fontSize: fontSize))
+        if longest >= cap { break }
+      }
+      return max(floor, header, min(longest, cap))
     }
   }
 }

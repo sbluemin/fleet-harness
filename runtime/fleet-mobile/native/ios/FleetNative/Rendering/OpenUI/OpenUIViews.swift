@@ -49,6 +49,8 @@ struct FleetMessageBodyView<Prose: View>: View {
             OpenUICodeBlockView(language: language, content: content, labels: labels, fontSize: fontSize, foreground: foreground)
           case .openUI(let source, let closed):
             OpenUIBlockView(source: source, closed: closed, isStreaming: isStreaming, labels: labels, fontSize: fontSize, foreground: foreground, ports: ports)
+          case .table(let table):
+            MarkdownTableView(table: table, labels: labels, fontSize: fontSize, foreground: foreground)
           }
         }
       }
@@ -982,5 +984,141 @@ private struct OpenUIChecklistView: View {
       OpenUIPreview(label: labels.selectedCount(selected.count), text: draft ?? labels.selectOneHint, fontSize: fontSize)
       OpenUISubmitRow(message: draft, submit: list.submit, fieldsDisabled: disabled, labels: labels, fontSize: fontSize)
     }
+  }
+}
+
+
+// MARK: - GFM 표
+
+/// 웹 markdown styles(6272638ac styles.css:351~420)와 같은 표: 행마다 가는 구분선, 칸 오른쪽 여백, 0.93배 글자.
+/// 열이 셋 이하면 폭을 나눠 긴 머리칸도 어절 단위로 줄을 바꾸고, 넷 이상이면 머리칸을 한 줄로 두고 표 안에서 가로로 스크롤한다.
+struct MarkdownTableView: View {
+  let table: MarkdownTable
+  let labels: OpenUILabels
+  let fontSize: CGFloat
+  let foreground: Color
+
+  private var cellSize: CGFloat { fontSize * 0.93 }
+  private var columns: Int { min(table.header.count, MarkdownTable.maxRenderedColumns) }
+  private var shownRows: ArraySlice<[String]> { table.rows.prefix(MarkdownTable.maxRenderedRows) }
+  private var truncated: Bool { table.rows.count > MarkdownTable.maxRenderedRows || table.header.count > MarkdownTable.maxRenderedColumns }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if columns <= 3 {
+        narrowTable
+      } else {
+        ScrollView(.horizontal, showsIndicators: true) {
+          wideTable.padding(.bottom, 2)
+        }
+      }
+      if truncated {
+        OpenUISourceDisclosure(note: labels.tableTruncated, source: table.source, labels: labels, fontSize: fontSize)
+      }
+    }
+    .foregroundStyle(foreground)
+    .accessibilityElement(children: .contain)
+  }
+
+  /// 3열 이하 — 칸마다 같은 폭, 머리칸과 칸 모두 줄바꿈.
+  private var narrowTable: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      row(table.header, header: true, fixedWidth: false)
+      ForEach(Array(shownRows.enumerated()), id: \.offset) { _, cells in
+        row(cells, header: false, fixedWidth: false)
+      }
+    }
+  }
+
+  private func row(_ cells: [String], header: Bool, fixedWidth: Bool) -> some View {
+    VStack(spacing: 0) {
+      HStack(alignment: .top, spacing: 0) {
+        ForEach(0..<columns, id: \.self) { index in
+          cell(index < cells.count ? cells[index] : "", column: index, header: header)
+            .frame(maxWidth: .infinity, alignment: frameAlignment(index))
+        }
+      }
+      hairline
+    }
+  }
+
+  /// 4열 이상 — 머리칸은 한 줄, 칸은 최대 폭까지 줄을 바꾸고 표 상자 안에서 가로 스크롤.
+  private var wideTable: some View {
+    let widths = MarkdownTableLayout.columnWidths(table, columns: columns, fontSize: cellSize)
+    return Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+      GridRow {
+        ForEach(0..<columns, id: \.self) { index in
+          cell(table.header[index], column: index, header: true)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(minWidth: widths[index], alignment: frameAlignment(index))
+            .gridColumnAlignment(gridAlignment(index))
+        }
+      }
+      hairline.gridCellUnsizedAxes(.horizontal)
+      ForEach(Array(shownRows.enumerated()), id: \.offset) { _, cells in
+        GridRow {
+          ForEach(0..<columns, id: \.self) { index in
+            cell(cells[index], column: index, header: false)
+              .frame(width: widths[index], alignment: frameAlignment(index))
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        hairline.gridCellUnsizedAxes(.horizontal)
+      }
+    }
+  }
+
+  private func cell(_ text: String, column: Int, header: Bool) -> some View {
+    MarkdownInlineText.text(text)
+      .font(.system(size: cellSize, weight: header ? .medium : .regular))
+      .multilineTextAlignment(textAlignment(column))
+      .textSelection(.enabled)
+      .padding(.vertical, cellSize * 0.5)
+      .padding(.trailing, cellSize * 0.9)
+  }
+
+  private var hairline: some View {
+    Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 0.5)
+  }
+
+  private func alignment(_ column: Int) -> MarkdownTable.Alignment {
+    column < table.alignments.count ? table.alignments[column] : .leading
+  }
+
+  private func frameAlignment(_ column: Int) -> Alignment {
+    switch alignment(column) {
+    case .leading: return .topLeading
+    case .center: return .top
+    case .trailing: return .topTrailing
+    }
+  }
+
+  private func gridAlignment(_ column: Int) -> HorizontalAlignment {
+    switch alignment(column) {
+    case .leading: return .leading
+    case .center: return .center
+    case .trailing: return .trailing
+    }
+  }
+
+  private func textAlignment(_ column: Int) -> TextAlignment {
+    switch alignment(column) {
+    case .leading: return .leading
+    case .center: return .center
+    case .trailing: return .trailing
+    }
+  }
+}
+
+/// 칸 안 인라인 서식(굵게·기울임·취소선·코드·링크). 해석에 실패하면 글자 그대로 둔다.
+enum MarkdownInlineText {
+  private static let syntax = CharacterSet(charactersIn: "*_~`[]<&\\")
+
+  static func text(_ raw: String) -> Text {
+    guard raw.rangeOfCharacter(from: syntax) != nil else { return Text(verbatim: raw) }
+    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    if let attributed = try? AttributedString(markdown: raw, options: options) { return Text(attributed) }
+    return Text(verbatim: raw)
   }
 }
