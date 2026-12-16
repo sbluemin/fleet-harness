@@ -1,7 +1,5 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,22 +29,31 @@ internal val LocalChatChromeTop = compositionLocalOf { 0.dp }
 internal fun chatPageColor(dark: Boolean): Color = if (dark) Color(0xFF050505) else Color(0xFFFCFCFC)
 
 /**
- * Header veil: holds 0.90 across the status bar inset, then clears over 12dp
- * right above the floating buttons so transcript text shows through.
+ * Header veil: softens continuously from the top of the status bar through the
+ * floating header and a short tail below it so scrolled transcript rows stay
+ * faintly visible behind the status bar without a horizontal cutoff edge while
+ * keeping the clock, buttons, and title chip readable.
  */
-@Composable
-internal fun Modifier.chatTopFade(color: Color): Modifier {
-  val statusBars = WindowInsets.statusBars
-  return drawWithCache {
-    val statusBarPx = statusBars.getTop(this).toFloat()
-    val brush = Brush.verticalGradient(
-      colors = listOf(color.copy(alpha = 0.90f), color.copy(alpha = 0f)),
-      startY = statusBarPx,
-      endY = statusBarPx + 12.dp.toPx(),
+internal fun Modifier.chatTopFade(color: Color, tail: Dp = 28.dp): Modifier = drawWithCache {
+  val fadeHeight = size.height + tail.toPx()
+  val brush = Brush.verticalGradient(
+    0.00f to color.copy(alpha = 0.90f),
+    0.18f to color.copy(alpha = 0.86f),
+    0.36f to color.copy(alpha = 0.74f),
+    0.54f to color.copy(alpha = 0.56f),
+    0.70f to color.copy(alpha = 0.34f),
+    0.84f to color.copy(alpha = 0.14f),
+    0.93f to color.copy(alpha = 0.04f),
+    1.00f to color.copy(alpha = 0f),
+    startY = 0f,
+    endY = fadeHeight,
+  )
+  onDrawBehind {
+    drawRect(
+      brush = brush,
+      topLeft = Offset.Zero,
+      size = Size(size.width, fadeHeight),
     )
-    onDrawBehind {
-      drawRect(brush = brush)
-    }
   }
 }
 
