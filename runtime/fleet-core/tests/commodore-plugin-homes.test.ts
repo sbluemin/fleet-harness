@@ -198,6 +198,65 @@ describe("plugin homes", () => {
     expect(fs.existsSync(session.additionalRoots[0]!)).toBe(false);
   });
 
+  it("converts a marketplace-only install with its inline MCP, repairs a stale or lost record, and drops only a plugin it can't place", async () => {
+    const root = await tempDir();
+    // agent-browser·taste-skill 처럼 plugin.json 없이 `.claude-plugin/marketplace.json` 루트 항목만 둔 설치본.
+    const source = path.join(root, "cache", "m", "tool", "1.0.0");
+    write(path.join(source, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "m", plugins: [
+      { name: "tool", version: "1.0.0", source: "./", strict: false, skills: ["./skills/s"],
+        mcpServers: { inline: { type: "http", url: "https://inline.example/mcp" } } },
+      { name: "elsewhere", source: "./other" },
+    ] }));
+    write(path.join(source, "skills", "s", "SKILL.md"), "---\nname: s\ndescription: V1\n---\n");
+    const before = fs.readdirSync(path.join(source, ".claude-plugin"));
+    // 마켓만 다른 같은 이름 플러그인 — 먼저 고른 쪽만 싣는다.
+    const twin = path.join(root, "cache", "n", "tool", "1.0.0");
+    claudePlugin(twin, "tool", "T1");
+    // agy 가 Fleet 이름과 다른 폴더 이름을 내는 플러그인.
+    const odd = path.join(root, "cache", "m", "odd", "1.0.0");
+    claudePlugin(odd, "odd-display", "D1");
+    const managed = [{ id: "tool@m", name: "tool", path: source }, { id: "tool@n", name: "tool", path: twin }, { id: "odd@m", name: "odd", path: odd }];
+    const home = path.join(root, "agy", ".gemini");
+    const stateFile = path.join(root, "agy", "fleet-plugins.json");
+    write(path.join(home, "config", "config.json"), "{}");
+    // 고치기 전 버전이 남긴 기록 — 설치본 없이 stale 로 남아 있다.
+    write(stateFile, JSON.stringify({ version: 1, plugins: { "tool@m": { name: "tool", source, sourceHash: "", installedHash: "", stale: true } } }));
+    // agy 변환기처럼 매니페스트가 없으면 구조를 알아보지 못하고, 폴더 이름은 매니페스트 name 으로 정한다.
+    const agyConvert = vi.fn(async (from: string, tempHome: string) => {
+      const manifest = path.join(from, ".claude-plugin", "plugin.json");
+      if (!fs.existsSync(manifest)) return { ok: false, output: "Error: could not detect plugin structure" };
+      const { name } = JSON.parse(fs.readFileSync(manifest, "utf8")) as { name: string };
+      await fsp.cp(from, path.join(tempHome, ".gemini", "config", "plugins", name), { recursive: true });
+      return { ok: true, output: "" };
+    });
+    const homes = createPluginHomes({ managed: () => managed, listPluginHomes: async () => [], mcpServersOf: pluginMcpServers, agyConvert });
+
+    const report = await homes.syncPlugins("antigravity", home);
+    expect(report.failed.map((row) => row.id)).toEqual(["tool@n"]);
+    expect(report.updated).toEqual(["tool@m"]);
+    expect(report.installed).toEqual(["odd@m"]);
+    expect(fs.readdirSync(path.join(source, ".claude-plugin"))).toEqual(before);
+    expect(JSON.parse(fs.readFileSync(stateFile, "utf8")).plugins["tool@m"].stale).toBeUndefined();
+    expect((await homes.syncPlugins("antigravity", home)).changed).toBe(false);
+
+    // 기록을 잃어도 Fleet 이 세운 설치본은 비관리로 오인하지 않고 다시 맞춘다. 표식 없는 같은 이름 폴더는 여전히 지킨다.
+    fs.rmSync(stateFile);
+    write(path.join(home, "config", "plugins", "odd", ".fleet-plugin-id"), "someone-else");
+    const recovered = await homes.syncPlugins("antigravity", home);
+    expect(recovered.failed.map((row) => row.id).sort()).toEqual(["odd@m", "tool@n"]);
+    expect(recovered.installed).toEqual(["tool@m"]);
+
+    const session = await homes.agySessionPlugins(home, [source, twin, odd]);
+    try {
+      expect(session.missing).toEqual([twin, odd]);
+      expect(session.plugins.map((plugin) => plugin.folder)).toEqual(["fleet--tool"]);
+      expect(fs.readFileSync(path.join(session.additionalRoots[0]!, ".agents", "plugins", "fleet--tool", "skills", "s", "SKILL.md"), "utf8")).toContain("V1");
+      expect(session.externalMcpServers).toEqual({ "plugin:tool:inline": { type: "http", url: "https://inline.example/mcp" } });
+    } finally {
+      await session.dispose();
+    }
+  });
+
   it("never follows links out of a home, preserves unmanaged and unreadable state, and hides a failed update until a retry repairs it", async () => {
     const root = await tempDir();
     const source = path.join(root, "src", "tool");

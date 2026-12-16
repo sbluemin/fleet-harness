@@ -166,7 +166,7 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
   const lifetime = new AbortController();
   const signal = request.signal ? AbortSignal.any([request.signal, lifetime.signal]) : lifetime.signal;
   const paths = request.plugins?.map((plugin) => plugin.path) ?? [];
-  const selected = paths.length ? await request.pluginHomes?.()?.agySessionPlugins(host.geminiDir, paths, { signal }) : undefined;
+  const selected = paths.length ? await agySessionPlugins(request.pluginHomes, host.geminiDir, paths, signal) : undefined;
   let built: Awaited<ReturnType<typeof buildAntigravityRuntimeInputs>> | undefined;
   const dispose = async () => {
     lifetime.abort();
@@ -174,7 +174,6 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
   };
   let inner: RuntimeSession;
   try {
-    if (paths.length && (!selected || selected.missing.length)) throw new RuntimeError("failed", "plugin_sync_incomplete");
     built = await buildAntigravityRuntimeInputs({
       ...request.inputs,
       additionalDirectories: [...request.inputs.additionalDirectories ?? [], ...selected?.additionalRoots ?? []],
@@ -299,12 +298,33 @@ export interface AgentRuntimeRequest {
   readonly inputs: RuntimeSessionInputs;
 }
 
+/**
+ * agy 세션에 실을 홈 설치본. 고르지 못한 플러그인은 경고만 남기고 빼며 세션은 연다 — #3369 전 agy 경로가 변환에 실패한
+ * 플러그인을 건너뛰던 것과 같다. 홈 기능이 없거나 고르기가 실패하면 플러그인 없이 연다.
+ */
+async function agySessionPlugins(pluginHomes: RuntimeHosts["pluginHomes"], home: string, paths: readonly string[], signal: AbortSignal) {
+  let selected: Awaited<ReturnType<PluginHomes["agySessionPlugins"]>> | undefined;
+  try { selected = await pluginHomes?.()?.agySessionPlugins(home, paths, { signal }); }
+  catch (error) { warnSkippedPlugins("antigravity", paths, error instanceof Error ? error.message : String(error)); return undefined; }
+  if (!selected) warnSkippedPlugins("antigravity", paths, "plugin homes unavailable");
+  else if (selected.missing.length) warnSkippedPlugins("antigravity", selected.missing, "not synced to this home");
+  return selected;
+}
+
+/** Codex 세션의 `config.plugins`. 고르지 못한 플러그인은 경고만 남기고 빼며 세션은 연다 — 홈의 관리분은 언제나 꺼져 있으므로 주입이 없으면 아무것도 켜지지 않는다. */
 async function codexPlugins(runtimes: RuntimeHosts, home: string, inputs: RuntimeSessionInputs) {
   const paths = inputs.plugins?.map((plugin) => plugin.path) ?? [];
   if (!runtimes.pluginHomes && !paths.length) return {};
-  const selected = await runtimes.pluginHomes?.()?.codexSessionPlugins(home, paths);
-  if (!selected || selected.missing.length) throw new RuntimeError("failed", "plugin_sync_incomplete");
+  let selected: Awaited<ReturnType<PluginHomes["codexSessionPlugins"]>> | undefined;
+  try { selected = await runtimes.pluginHomes?.()?.codexSessionPlugins(home, paths); }
+  catch (error) { warnSkippedPlugins("codex", paths, error instanceof Error ? error.message : String(error)); return {}; }
+  if (!selected) { warnSkippedPlugins("codex", paths, "plugin homes unavailable"); return {}; }
+  if (selected.missing.length) warnSkippedPlugins("codex", selected.missing, "not synced to this home");
   return selected.config;
+}
+
+function warnSkippedPlugins(runtime: "antigravity" | "codex", paths: readonly string[], reason: string): void {
+  for (const source of paths) console.warn(`[agent-runtime] ${runtime} plugin skipped (${reason}): ${source}`);
 }
 
 /** 에이전트 호스트의 세션 하나를 연다. 돌려받은 세션을 닫는 것은 호출자의 몫이다. */

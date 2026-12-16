@@ -10,7 +10,7 @@ import { locateAgyExecutable, withAgyAutoUpdateDisabled } from "@fleet-console/a
 import { locateCodexExecutable } from "@fleet-console/agent-runtime/codex";
 import { withHidden } from "@fleet-console/process";
 
-import type { PluginMcpServer } from "./plugins.js";
+import { COMPONENT_KEYS, type PluginMcpServer } from "./plugins.js";
 
 /** 플러그인 MCP 선언 하나(`pluginMcpServers`의 config) — 타입 이름은 plugins.ts 가 소유한다. */
 type ExternalMcpServer = PluginMcpServer["config"];
@@ -25,7 +25,8 @@ type ExternalMcpServer = PluginMcpServer["config"];
  *   `${VAR}` 키는 값이 아니라 이름만 Codex 네이티브 필드(`env_vars`·`bearer_token_env_var`·`env_http_headers`)로 옮긴다.
  *   훅은 신뢰 우회 없이 Fleet 관리 플러그인 훅만 app-server `hooks/list` 의 currentHash 로 `hooks.state` 에 기록한다.
  * - agy: `<root>/.gemini/config/plugins/<폴더>` 에 `agy plugin install` 변환본을 두고 `config/config.json` 에서 언제나
- *   비활성으로 둔다. 세션은 `agySessionPlugins` 가 허용분만 세션 폴더의 다른 이름(`fleet--<폴더>`)으로 복사해 추가 폴더로
+ *   비활성으로 둔다. `plugin.json` 없이 `.claude-plugin/marketplace.json` 루트 항목만 둔 설치본은 임시 사본에 `plugin.json`을 세워
+ *   변환기에 넘긴다(`prepareMarketplacePlugin`). 세션은 `agySessionPlugins` 가 허용분만 세션 폴더의 다른 이름(`fleet--<폴더>`)으로 복사해 추가 폴더로
  *   싣는다(같은 폴더 이름은 홈의 비활성 상태에 막힌다 — agy 1.5.31 실측). 변환본의 `mcp_config.json`은 지우고 MCP 는 원본에서
  *   뽑아 세션 스코프로 넘긴다.
  *
@@ -92,7 +93,8 @@ export interface PluginHomesOptions {
   readonly managed: () => readonly ManagedPluginSource[];
   readonly listPluginHomes: () => Promise<readonly PluginHome[]>;
   /** 원본 폴더의 MCP 선언(`pluginMcpServers`). `${CLAUDE_PLUGIN_ROOT}`는 넘긴 폴더로 펼친다. */
-  readonly mcpServersOf: (dir: string, pluginName: string) => readonly PluginMcpServer[];
+  /** `manifest`를 주면 폴더의 plugin.json 대신 그것에서 MCP 선언을 읽는다(plugin.json 없는 마켓 설치본의 합성 매니페스트). */
+  readonly mcpServersOf: (dir: string, pluginName: string, manifest?: Record<string, unknown>) => readonly PluginMcpServer[];
   /** 자식 기반 환경. 생략하면 Console 프로세스 환경이다. 언제나 `isolatedAgentEnv`로 인증을 걷는다. */
   readonly env?: () => NodeJS.ProcessEnv;
   /** 테스트 주입. 생략하면 `codex app-server`를 그 홈으로 띄운다. */
@@ -109,6 +111,8 @@ const CODEX_VERSION_DIR = "local";
 const CODEX_CONVERTER = "codex-2";
 const AGY_CONVERTER = "agy-1";
 const AGY_SESSION_PREFIX = "fleet--";
+/** agy 설치본 안에 Fleet 이 남기는 소유 표식(내용은 플러그인 id). 기록을 잃어도 다음 맞추기가 자기 설치본을 알아본다. */
+const AGY_OWNER_MARKER = ".fleet-plugin-id";
 const SKIP_NAMES = new Set([".in_use", ".DS_Store"]);
 const CLI_TIMEOUT_MS = 60_000;
 const LOCK_STALE_MS = 10 * 60_000;
@@ -117,6 +121,13 @@ const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]{0,127})(?::-[^}]*)?\}/g;
 const ONLY_PLACEHOLDER = /^\$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
 const BEARER_PLACEHOLDER = /^Bearer \$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
 const NAME_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+/** agy 변환기가 플러그인 구조로 알아보는 매니페스트 자리. 하나라도 있으면 원본을 그대로 넘긴다. */
+const PLUGIN_MANIFEST_PATHS = [
+  [".claude-plugin", "plugin.json"],
+  ["plugin.json"],
+  [".antigravity-plugin", "plugin.json"],
+  [".gemini-plugin", "plugin.json"],
+] as const;
 
 interface StateEntry {
   /** Codex 플러그인 이름 또는 agy 폴더 이름. */
@@ -317,7 +328,7 @@ export function createPluginHomes(options: PluginHomesOptions) {
     const state = readState(stateFile, agyFolderOf);
     const owned = new Set(Object.values(state.plugins).map((entry) => entry.name));
     const plan = planNames(desired(), (plugin) => agyFolderOf(plugin.name), report).filter(({ plugin, name }) => {
-      if (!owned.has(name) && fs.existsSync(path.join(pluginsDir, name))) { fail(report, plugin.id, `an unmanaged agy plugin "${name}" already exists`); return false; }
+      if (!owned.has(name) && fs.existsSync(path.join(pluginsDir, name)) && readText(path.join(pluginsDir, name, AGY_OWNER_MARKER)) !== plugin.id) { fail(report, plugin.id, `an unmanaged agy plugin "${name}" already exists`); return false; }
       return true;
     });
     const next: Record<string, StateEntry> = {};
@@ -351,10 +362,11 @@ export function createPluginHomes(options: PluginHomesOptions) {
         await installAtomically(staging, dest, async (target) => {
           const tempHome = await fsp.mkdtemp(path.join(staging, "home-"));
           try {
-            const { dir: converted, warnings } = await convertWithAgy(item.plugin.path, tempHome, agy, options.agyConvert, baseEnv());
+            const { dir: converted, warnings } = await convertWithAgy(item.plugin, tempHome, agy, options.agyConvert, baseEnv());
             report.warnings.push(...warnings.map((line) => `${item.plugin.id}: ${line}`));
-            if (path.basename(converted) !== item.name) throw new Error(`agy named the plugin "${path.basename(converted)}", expected "${item.name}"`);
+            // 변환기가 정한 폴더 이름은 쓰지 않는다 — 자리는 언제나 Fleet 이름(`item.name`)이다.
             await fsp.rm(path.join(converted, "mcp_config.json"), { force: true });
+            await fsp.writeFile(path.join(converted, AGY_OWNER_MARKER), item.plugin.id, { mode: 0o600 });
             await rewriteJsonPaths(path.join(converted, "hooks.json"), converted, dest);
             await fsp.rename(converted, target);
           } finally {
@@ -482,7 +494,7 @@ export function createPluginHomes(options: PluginHomesOptions) {
         await copyTree(from, path.join(target, folder));
         await rewriteJsonPaths(path.join(target, folder, "hooks.json"), from, path.join(target, folder));
         plugins.push({ source: entry.source, folder });
-        for (const server of options.mcpServersOf(entry.source, entry.name)) if (!(server.name in mcp)) mcp[server.name] = server.config;
+        for (const server of options.mcpServersOf(entry.source, entry.name, marketplaceManifest(entry.source, entry.name) ?? undefined)) if (!(server.name in mcp)) mcp[server.name] = server.config;
       }
       return { additionalRoots: [root], plugins, ...(Object.keys(mcp).length ? { externalMcpServers: mcp } : {}), missing, dispose };
     } catch (error) {
@@ -663,9 +675,11 @@ function writeAgyConfig(file: string, disable: readonly string[], drop: readonly
   return true;
 }
 
-async function convertWithAgy(source: string, tempHome: string, agy: { command: string; prefixArgs: readonly string[] } | undefined, inject: PluginHomesOptions["agyConvert"], env: Record<string, string>): Promise<{ readonly dir: string; readonly warnings: readonly string[] }> {
+async function convertWithAgy(plugin: ManagedPluginSource, tempHome: string, agy: { command: string; prefixArgs: readonly string[] } | undefined, inject: PluginHomesOptions["agyConvert"], env: Record<string, string>): Promise<{ readonly dir: string; readonly warnings: readonly string[] }> {
   const installed = path.join(tempHome, ".gemini", "config", "plugins");
   await fsp.mkdir(installed, { recursive: true });
+  // agy 는 `plugin.json` 없는 마켓 설치본을 알아보지 못한다("could not detect plugin structure") — 임시 사본에 세워 넘긴다.
+  const source = await prepareMarketplacePlugin(plugin, path.join(tempHome, "prepared")) ?? plugin.path;
   const result = inject
     ? await inject(source, tempHome)
     : await runCli(agy!.command, [...agy!.prefixArgs, "plugin", "install", source], withAgyAutoUpdateDisabled({ ...env, HOME: tempHome, USERPROFILE: tempHome }) as NodeJS.ProcessEnv, tempHome);
@@ -675,6 +689,39 @@ async function convertWithAgy(source: string, tempHome: string, agy: { command: 
   // 변환기가 건너뛴 몫(`⚠` 줄, 예: agy 에 없는 훅 이벤트)은 보고에 남긴다.
   const warnings = result.output.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith("⚠")).map((line) => line.replace(/^⚠\s*/, "").slice(0, 300));
   return { dir: path.join(installed, produced[0]!), warnings };
+}
+
+/**
+ * `plugin.json` 없이 `.claude-plugin/marketplace.json`의 루트 항목(같은 이름, `source: "./"` 또는 `"."`)만 둔 설치본을
+ * agy 변환기용 임시 사본으로 준비한다. 원본은 건드리지 않고, `dereference: false`로 복사해 밖으로 나가는 링크는 agy 가
+ * 그대로 거부하게 둔다. 매니페스트가 이미 있거나 해당하는 항목이 없으면 null — 원본을 그대로 넘긴다.
+ */
+async function prepareMarketplacePlugin(plugin: ManagedPluginSource, preparedDir: string): Promise<string | null> {
+  const manifest = marketplaceManifest(plugin.path, plugin.name);
+  if (!manifest) return null;
+  await copyTree(plugin.path, preparedDir);
+  const metaDir = path.join(preparedDir, ".claude-plugin");
+  await fsp.rm(path.join(metaDir, "marketplace.json"), { force: true });
+  await fsp.writeFile(path.join(metaDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+  return preparedDir;
+}
+
+/** plugin.json 없는 설치본의 `.claude-plugin/marketplace.json` 루트 항목(같은 이름, `source: "./"`·`"."`)으로 만든 매니페스트. 해당하지 않으면 null. */
+function marketplaceManifest(source: string, name: string): Record<string, unknown> | null {
+  for (const parts of PLUGIN_MANIFEST_PATHS) if (fs.lstatSync(path.join(source, ...parts), { throwIfNoEntry: false })) return null;
+  const metaSource = path.join(source, ".claude-plugin");
+  const catalogFile = path.join(metaSource, "marketplace.json");
+  if (!fs.lstatSync(metaSource, { throwIfNoEntry: false })?.isDirectory() || !fs.lstatSync(catalogFile, { throwIfNoEntry: false })?.isFile()) return null;
+  const catalog = readJsonObject(catalogFile);
+  const matches = (Array.isArray(catalog.plugins) ? catalog.plugins : []).filter((entry): entry is Record<string, unknown> =>
+    isRecord(entry) && entry.name === name && (entry.source === "./" || entry.source === "."));
+  if (matches.length !== 1) return null;
+  const entry = matches[0]!;
+  const manifest: Record<string, unknown> = { name: entry.name };
+  if (typeof entry.version === "string") manifest.version = entry.version;
+  if (typeof entry.description === "string") manifest.description = entry.description;
+  for (const key of COMPONENT_KEYS) if (entry[key] !== undefined) manifest[key] = entry[key];
+  return manifest;
 }
 
 /** 새 사본을 옆에서 만든 뒤 자리를 바꾼다. 실패하면 옛 설치본이 그대로 남는다. */

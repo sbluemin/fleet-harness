@@ -1452,7 +1452,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   const homes = createPluginHomes({
     managed: () => resolve(readGlobalRecord().plugins).map(({ id, name, path: dir }) => ({ id, name, path: dir })),
     listPluginHomes: options.listPluginHomes ?? (async () => []),
-    mcpServersOf: (dir, name) => pluginMcpServers(dir, name),
+    mcpServersOf: (dir, name, manifest) => pluginMcpServers(dir, name, manifest),
     ...(options.env ? { env: options.env } : {}),
   });
 
