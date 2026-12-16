@@ -1,4 +1,4 @@
-import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import type { ModelSpeedChoice } from "@fleet-console/models";
 import type { ConsoleMcpTool } from "./tools.js";
 
@@ -105,7 +105,7 @@ export interface AgentSessionOptions {
 }
 
 /** 세션이 지금 쓰는 문맥 창의 내역 — 호스트의 화면 좌표(토큰)이며 채팅 원장의 문맥 표시와 같은 모양이다. */
-export interface AgentContextBreakdown {
+export interface AgentContextBreakdown extends ContextSources {
   /** 쓰인 몫의 합. 예약분과 남은 자리는 들어가지 않는다. */
   readonly total: number;
   readonly max: number;

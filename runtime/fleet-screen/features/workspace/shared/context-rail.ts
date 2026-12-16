@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
 /**
  * 대화 칸의 컨텍스트 창 계약. 레일은 컨텍스트 창 상세만 보여 주고, 세션이 어디서 오든(사령관 상주 세션, 지휘관·구성원 원장)
@@ -19,7 +19,7 @@ export interface ContextRailRow {
 }
 
 /** 한 세션의 지금 문맥 창. 한 턴도 측정되지 않았으면 세션의 `measure`가 `null`이다(0%를 그리지 않는다). */
-export interface ContextRailMeasure {
+export interface ContextRailMeasure extends ContextSources {
   /** 지금 창을 차지한 토큰. */
   readonly occupied: number;
   readonly max: number;

@@ -1,6 +1,6 @@
 import { AGENT_EFFORTS, type AgentEffort } from "../../../models/shared/models.js";
 import type { ExperimentAideSelection } from "../../../settings/shared/experiments.js";
-import type { ContextRowOrigin, ContextRowOriginKind } from "../../../workspace/shared/context-origin.js";
+import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "../../../workspace/shared/context-origin.js";
 
 /**
  * 사령관(Commodore) — UUID마다 하나, Console feature가 소유하는 자율 운영 상태의 브라우저 투영.
@@ -155,7 +155,7 @@ export const EMPTY_RUN_TOTALS: CommodoreRunTotals = Object.freeze({ session: 0, 
 export const COMMODORE_COMPACT_MAX = 500_000;
 
 /** 사령관 세션의 문맥 창 내역 — 지휘관·구성원 원장의 문맥 표시와 같은 모양이다. */
-export interface CommodoreContextDetail {
+export interface CommodoreContextDetail extends ContextSources {
   /** 내역과 짝이 맞는 쓰인 몫의 합. 예약분과 남은 자리는 들어가지 않는다. */
   readonly total: number;
   readonly max: number;

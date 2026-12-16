@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { compactThresholdTokens, type CompactCeiling } from "@fleet-console/models";
 import type { RuntimeContextUsage } from "@fleet-console/agent-runtime/canonical";
+import type { SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
 import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
 import { pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
@@ -13,8 +15,8 @@ import type { AgentContextBreakdown } from "../../shared/agent.js";
  * 이름으로 가르는 것이 취약하다는 것은 안다. 다만 vendor는 이 둘을 구조적으로 구분해 주지 않으며(`isDeferred`는 다른 축이다),
  * 매칭이 어긋나면 미터가 늘 100%를 가리켜 곧바로 눈에 띈다 — 조용히 틀리는 실패가 아니다.
  */
-export const CONTEXT_RESERVED_NAME = "Autocompact buffer";
-export const CONTEXT_UNSPENT: ReadonlySet<string> = new Set([CONTEXT_RESERVED_NAME, "Free space"]);
+const CONTEXT_RESERVED_NAME = "Autocompact buffer";
+const CONTEXT_UNSPENT: ReadonlySet<string> = new Set([CONTEXT_RESERVED_NAME, "Free space"]);
 
 /** Fleet 호스트가 직접 주입하는 내장 MCP 서버 이름들. */
 const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
@@ -49,6 +51,8 @@ export interface ContextProvenance {
   readonly fleetPluginDirs?: readonly string[];
   /** 이 세션에 실린 Fleet 플러그인 MCP 선언들. */
   readonly fleetPluginMcpServers?: readonly ContextPluginMcpEntry[];
+  /** 이 세션에 주입된 비밀값 없는 공통 스킬·MCP 목록(경로·토큰 없음). */
+  readonly injected?: SessionInjectionManifest;
   /** 사령관에 등록된 작전 구역(Theater) 폴더들. */
   readonly theaterDirs?: readonly string[];
   /** 세션의 작업 폴더(`cwd`). */
@@ -63,7 +67,11 @@ export interface ContextProvenance {
 export interface ContextFrame {
   readonly max: number;
   readonly compactAt: number;
-  readonly unproject: (tokens: number) => number;
+}
+
+export function contextFrame(max: number, ceiling: CompactCeiling | null, limit?: number): ContextFrame {
+  const threshold = compactThresholdTokens(max, ceiling);
+  return { max, compactAt: limit === undefined ? threshold : Math.min(limit, threshold) };
 }
 
 export type ContextMcpRow = AgentContextBreakdown["mcpTools"][number];
@@ -166,11 +174,13 @@ interface ProjectRootEntry {
 }
 
 interface ResolvedProvenance {
+  readonly hasInjectedManifest: boolean;
   readonly fleetMcpSet: ReadonlySet<string>;
   readonly fleetPluginSet: ReadonlySet<string>;
   readonly fleetPlugins: readonly string[];
   readonly fleetPluginDirs: readonly string[];
   readonly fleetPluginMcpMap: ReadonlyMap<string, { readonly plugin: string; readonly server: string }>;
+  readonly fleetSkillMap: ReadonlyMap<string, string>;
   readonly projects: readonly ProjectRootEntry[];
   /** `cwd`가 등록된 작전 구역의 외부 worktree 일 때 `cwd` 경로 → 해당 작전 구역 라벨. */
   readonly projectAliases: readonly ProjectRootEntry[];
@@ -184,24 +194,46 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
   const fleetPluginSet = new Set<string>();
   const fleetPluginDirs: string[] = [];
   const fleetPluginMcpMap = new Map<string, { readonly plugin: string; readonly server: string }>();
+  const fleetSkillMap = new Map<string, string>();
 
   const addFleetPlugin = (name: string) => {
     if (!name || fleetPluginSet.has(fold(name))) return;
     fleetPluginSet.add(fold(name));
     fleetPlugins.push(name);
   };
-  for (const name of provenance?.fleetPlugins ?? []) addFleetPlugin(name);
-  for (const entry of provenance?.fleetPluginMcpServers ?? []) {
-    fleetPluginMcpMap.set(normalizeMcpServerName(entry.name), { plugin: entry.plugin, server: entry.server });
-  }
-  for (const rawDir of provenance?.fleetPluginDirs ?? []) {
-    const dir = safeRealpath(rawDir);
-    fleetPluginDirs.push(dir);
-    const name = pluginNameOf(dir, path.basename(dir));
-    addFleetPlugin(name);
-    for (const server of pluginMcpServers(dir, name)) {
-      const key = normalizeMcpServerName(server.name);
-      if (!fleetPluginMcpMap.has(key)) fleetPluginMcpMap.set(key, { plugin: name, server: server.server });
+  if (provenance?.injected) {
+    // 세션 목록이 있으면 기존 선언으로 빠진 항목을 다시 추가하지 않는다.
+    for (const name of provenance.injected.plugins) addFleetPlugin(name);
+    for (const entry of provenance.injected.skills) {
+      addFleetPlugin(entry.plugin);
+      if (entry.name && !fleetSkillMap.has(fold(entry.name))) fleetSkillMap.set(fold(entry.name), entry.plugin);
+    }
+    for (const entry of provenance.injected.mcpServers) {
+      addFleetPlugin(entry.plugin);
+      for (const alias of [entry.sessionName, entry.canonicalName]) {
+        const key = normalizeMcpServerName(alias);
+        if (!fleetPluginMcpMap.has(key)) fleetPluginMcpMap.set(key, { plugin: entry.plugin, server: entry.server });
+      }
+    }
+    for (const rawDir of provenance.fleetPluginDirs ?? []) {
+      const dir = safeRealpath(rawDir);
+      const name = pluginNameOf(dir, path.basename(dir));
+      if (fleetPluginSet.has(fold(name))) fleetPluginDirs.push(dir);
+    }
+  } else {
+    for (const name of provenance?.fleetPlugins ?? []) addFleetPlugin(name);
+    for (const entry of provenance?.fleetPluginMcpServers ?? []) {
+      fleetPluginMcpMap.set(normalizeMcpServerName(entry.name), { plugin: entry.plugin, server: entry.server });
+    }
+    for (const rawDir of provenance?.fleetPluginDirs ?? []) {
+      const dir = safeRealpath(rawDir);
+      fleetPluginDirs.push(dir);
+      const name = pluginNameOf(dir, path.basename(dir));
+      addFleetPlugin(name);
+      for (const server of pluginMcpServers(dir, name)) {
+        const key = normalizeMcpServerName(server.name);
+        if (!fleetPluginMcpMap.has(key)) fleetPluginMcpMap.set(key, { plugin: name, server: server.server });
+      }
     }
   }
 
@@ -245,11 +277,13 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
   }
 
   return {
+    hasInjectedManifest: provenance?.injected !== undefined,
     fleetMcpSet,
     fleetPluginSet,
     fleetPlugins,
     fleetPluginDirs,
     fleetPluginMcpMap,
+    fleetSkillMap,
     projects,
     projectAliases,
   };
@@ -294,9 +328,9 @@ function resolveProjectLabelForSkill(
 
 function classifyMcpTool(
   tool: NonNullable<RuntimeContextUsage["mcpTools"]>[number],
-  tokens: number,
   resolved: ResolvedProvenance,
 ): ContextMcpRow {
+  const { tokens } = tool;
   const server = tool.server ?? "";
   const base = { name: tool.name, tokens, ...(server ? { server } : {}) };
   if (!server) return base;
@@ -312,7 +346,7 @@ function classifyMcpTool(
   if (server.startsWith("claude_ai_") || server.startsWith("claude.ai ")) {
     return { ...base, origin: "home", originKind: "account", groupLabel: formatClaudeAiLabel(server) };
   }
-  if (server.startsWith("plugin_")) {
+  if (!resolved.hasInjectedManifest && server.startsWith("plugin_")) {
     const fleetFallback = fallbackPluginServerLabel(server, resolved.fleetPlugins);
     if (fleetFallback.matchedPlugin) {
       return { ...base, origin: "fleet_plugin", originKind: "plugin", groupLabel: fleetFallback.label };
@@ -323,9 +357,9 @@ function classifyMcpTool(
 
 function classifySkill(
   skill: NonNullable<RuntimeContextUsage["skills"]>[number],
-  tokens: number,
   resolved: ResolvedProvenance,
 ): ContextSkillRow {
+  const { tokens } = skill;
   const withOrigin = (
     origin: ContextRowOrigin,
     extra: { readonly originKind?: ContextRowOriginKind; readonly groupLabel?: string; readonly plugin?: string } = {},
@@ -352,6 +386,12 @@ function classifySkill(
       return withOrigin("fleet_plugin", { originKind: "plugin", plugin: pluginName, groupLabel: pluginName });
     }
   }
+  if (!skill.source || skill.source === "plugin") {
+    const injectedPlugin = resolved.fleetSkillMap.get(fold(skill.name));
+    if (injectedPlugin && (!skill.plugin || fold(skill.plugin) === fold(injectedPlugin))) {
+      return withOrigin("fleet_plugin", { originKind: "plugin", plugin: injectedPlugin, groupLabel: injectedPlugin });
+    }
+  }
   if (skill.source === "userSettings") {
     return withOrigin("home", { originKind: "user" });
   }
@@ -376,46 +416,49 @@ function classifySkill(
   };
 }
 
+/** Claude 게이트웨이만 자식이 광고한 창 대신 호스트의 실제 창을 쓴다. */
+export function contextWindowOf(usage: RuntimeContextUsage, frame?: ContextFrame): number | undefined {
+  return frame && usage.windowSource === "host" ? frame.max : usage.windowTokens ?? frame?.max;
+}
+
 /**
- * 자식의 문맥 내역을 화면 좌표의 내역으로 옮긴다. 총량은 vendor의 `total`이 아니라 카테고리 합이다 — 내역과 총량이
- * 같은 셈을 써야 한 화면에서 모순이 드러나지 않는다(채팅의 문맥 표시와 같은 규율).
+ * Claude 게이트웨이에서 실제로 읽은 토큰(24,948)과 CLI가 센 로컬 배분(129,670)이 달랐다.
+ * 실측 내역은 화면에 보이는 사용분의 합을 총량으로 삼는다. 추정 내역은 보고된 점유를 바꾸지 않는다.
  */
 export function contextBreakdownOf(
   usage: RuntimeContextUsage,
   frame?: ContextFrame,
   provenance?: ContextProvenance,
-): AgentContextBreakdown {
-  const real = (tokens: number) => frame ? frame.unproject(tokens) : tokens;
+): AgentContextBreakdown | null {
+  const max = contextWindowOf(usage, frame);
+  if (max === undefined || !Number.isFinite(max) || max <= 0) return null;
   const categories = usage.breakdown ?? [];
-  const spent = categories.filter((category) => !category.deferred && category.tokens > 0 && !CONTEXT_UNSPENT.has(category.label));
-  const usageCompactAt = usage.compactAtTokens ?? null;
+  const breakdownSource = usage.breakdownSource ?? "measured";
+  const slices = categories
+    .filter((category) => !category.deferred && category.tokens > 0 && !CONTEXT_UNSPENT.has(category.label))
+    .map(({ label, tokens }) => ({ name: label, tokens }));
+  const useSlices = slices.length > 0 && (breakdownSource === "measured" || usage.usedTokens === undefined);
+  const total = useSlices ? slices.reduce((sum, slice) => sum + slice.tokens, 0) : usage.usedTokens;
+  if (total === undefined || !Number.isFinite(total) || total < 0) return null;
+
+  // Claude의 예약분은 자식 좌표에서 가져오지 않고 실제 창과 정책 지점의 차이로 바꾼다.
+  const compactAt = usage.compactAtTokens == null ? null
+    : frame && usage.windowSource === "host" ? frame.compactAt : usage.compactAtTokens;
   const reserved = frame
-    ? (usageCompactAt !== null && frame.max > frame.compactAt ? frame.max - frame.compactAt : 0)
+    ? (compactAt === null ? 0 : max - compactAt)
     : categories.find((category) => category.label === CONTEXT_RESERVED_NAME)?.tokens ?? 0;
-  const compactAt = usageCompactAt === null ? null : frame ? frame.compactAt : usageCompactAt;
-  const slices = spent.map((category) => ({ name: category.label, tokens: real(category.tokens) }));
+  const hasBreakdown = categories.length || usage.memoryFiles?.length || usage.mcpTools?.length || usage.skills?.length;
   const resolved = buildResolvedProvenance(provenance);
   return {
-    total: slices.reduce((sum, slice) => sum + slice.tokens, 0),
-    max: frame ? frame.max : usage.windowTokens ?? 0,
+    total,
+    totalSource: useSlices ? breakdownSource : usage.totalSource ?? "measured",
+    ...(hasBreakdown || usage.breakdownSource ? { breakdownSource } : {}),
+    max,
     ...(reserved > 0 ? { reserved } : {}),
     ...(compactAt === null ? {} : { compactAt }),
     slices,
-    memoryFiles: (usage.memoryFiles ?? []).map((file) => ({ name: file.path, tokens: real(file.tokens) })),
-    mcpTools: (usage.mcpTools ?? []).map((tool) => classifyMcpTool(tool, real(tool.tokens), resolved)),
-    skills: (usage.skills ?? []).map((skill) => classifySkill(skill, real(skill.tokens), resolved)),
-  };
-}
-
-/** MCP 도구와 스킬 목록을 한 번의 출처 해석으로 같이 분류한다. */
-export function contextDetailRowsOf(
-  usage: RuntimeContextUsage,
-  real: (tokens: number) => number = (tokens) => tokens,
-  provenance?: ContextProvenance,
-): { readonly mcpTools: AgentContextBreakdown["mcpTools"]; readonly skills: AgentContextBreakdown["skills"] } {
-  const resolved = buildResolvedProvenance(provenance);
-  return {
-    mcpTools: (usage.mcpTools ?? []).map((tool) => classifyMcpTool(tool, real(tool.tokens), resolved)),
-    skills: (usage.skills ?? []).map((skill) => classifySkill(skill, real(skill.tokens), resolved)),
+    memoryFiles: (usage.memoryFiles ?? []).map((file) => ({ name: file.path, tokens: file.tokens })),
+    mcpTools: (usage.mcpTools ?? []).map((tool) => classifyMcpTool(tool, resolved)),
+    skills: (usage.skills ?? []).map((skill) => classifySkill(skill, resolved)),
   };
 }

@@ -10,7 +10,8 @@ import { locateAgyExecutable, withAgyAutoUpdateDisabled } from "@fleet-console/a
 import { locateCodexExecutable } from "@fleet-console/agent-runtime/codex";
 import { withHidden } from "@fleet-console/process";
 
-import { COMPONENT_KEYS, type PluginMcpServer } from "./plugins.js";
+import type { InjectedSkillEntry } from "@fleet-console/protocol/features/execution/shared/session-injection";
+import { COMPONENT_KEYS, pluginSkillCatalog, type PluginMcpServer } from "./plugins.js";
 
 /** 플러그인 MCP 선언 하나(`pluginMcpServers`의 config) — 타입 이름은 plugins.ts 가 소유한다. */
 type ExternalMcpServer = PluginMcpServer["config"];
@@ -64,6 +65,7 @@ export interface PluginHomeSyncReport {
 }
 
 export interface CodexSessionPlugins {
+  readonly skills?: readonly InjectedSkillEntry[];
   /** `thread/start` `config`에 병합한다. 허용한 Fleet 관리분만 true, 나머지 관리분·비관리 설치분은 false. */
   readonly config: { readonly plugins: Readonly<Record<string, { readonly enabled: boolean }>> };
   /** allow 중 이 홈에 설치되지 않은 경로. */
@@ -71,6 +73,7 @@ export interface CodexSessionPlugins {
 }
 
 export interface AgySessionPlugins {
+  readonly skills?: readonly InjectedSkillEntry[];
   /** `session/new.additionalDirectories`에 더한다. */
   readonly additionalRoots: readonly string[];
   readonly plugins: readonly { readonly source: string; readonly folder: string }[];
@@ -475,14 +478,22 @@ export function createPluginHomes(options: PluginHomesOptions) {
     const plugins: Record<string, { enabled: boolean }> = {};
     for (const id of unmanagedCodexIds(resolved)) plugins[id] = { enabled: false };
     const matched = new Set<string>();
+    const skills: InjectedSkillEntry[] = [];
     for (const entry of Object.values(state.plugins)) {
       const dir = path.join(resolved, "plugins", "cache", CODEX_MARKETPLACE, entry.name, CODEX_VERSION_DIR);
       // 맞추기에 실패한 이전 설치본(stale)과 링크로 바뀐 자리는 내지 않는다 — allow 에 있어도 missing 으로 알린다.
       const enabled = !broken && allowSet.has(entry.source) && !entry.stale && linkFree(resolved, dir) && fs.existsSync(dir);
-      if (enabled) matched.add(entry.source);
+      if (enabled) {
+        matched.add(entry.source);
+        const manifest = path.join(dir, ".codex-plugin", "plugin.json");
+        if (linkFree(dir, manifest)) {
+          const declared = readJsonObject(manifest).skills;
+          for (const name of pluginSkillCatalog(dir, declared)) skills.push({ name, plugin: entry.name });
+        }
+      }
       plugins[`${entry.name}@${CODEX_MARKETPLACE}`] = { enabled };
     }
-    return { config: { plugins }, missing: [...allowSet].filter((source) => !matched.has(source)) };
+    return { config: { plugins }, ...(skills.length ? { skills } : {}), missing: [...allowSet].filter((source) => !matched.has(source)) };
   }
 
   async function agySession(resolved: string, allow: readonly string[], sessionOptions: { readonly tempRoot?: string; readonly signal?: AbortSignal }): Promise<AgySessionPlugins> {
@@ -506,6 +517,7 @@ export function createPluginHomes(options: PluginHomesOptions) {
       const target = path.join(root, ".agents", "plugins");
       await fsp.mkdir(target, { recursive: true });
       const plugins: { source: string; folder: string }[] = [];
+      const skills: InjectedSkillEntry[] = [];
       const mcp: Record<string, ExternalMcpServer> = {};
       for (const entry of entries) {
         if (sessionOptions.signal?.aborted) break;
@@ -514,9 +526,10 @@ export function createPluginHomes(options: PluginHomesOptions) {
         await copyTree(from, path.join(target, folder));
         await rewriteJsonPaths(path.join(target, folder, "hooks.json"), from, path.join(target, folder));
         plugins.push({ source: entry.source, folder });
+        for (const name of pluginSkillCatalog(path.join(target, folder))) skills.push({ name, plugin: entry.name });
         for (const server of options.mcpServersOf(entry.source, entry.name, marketplaceManifest(entry.source, entry.name) ?? undefined)) if (!(server.name in mcp)) mcp[server.name] = server.config;
       }
-      return { additionalRoots: [root], plugins, ...(Object.keys(mcp).length ? { externalMcpServers: mcp } : {}), missing, dispose };
+      return { additionalRoots: [root], plugins, ...(skills.length ? { skills } : {}), ...(Object.keys(mcp).length ? { externalMcpServers: mcp } : {}), missing, dispose };
     } catch (error) {
       await dispose();
       throw error;

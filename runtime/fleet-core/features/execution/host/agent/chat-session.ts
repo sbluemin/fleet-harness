@@ -1,16 +1,12 @@
-import { CONTEXT_RESERVED_NAME, CONTEXT_UNSPENT, contextDetailRowsOf } from "./context-breakdown.js";
-import type { ModelSpeedChoice } from "@fleet-console/models";
+import { contextBreakdownOf, contextFrame, contextWindowOf, type ContextFrame } from "./context-breakdown.js";
+import type { CompactCeiling, ModelSpeedChoice } from "@fleet-console/models";
 import { resolveNativeClaudeModelAlias } from "@fleet-console/agent-runtime/fleet";
 import { RuntimeError, type RuntimeCommand, type RuntimeAgent, type RuntimeContextUsage, type RuntimeEvent, type RuntimePermissionDecision, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
-import {
-  compactThresholdTokens,
-  type CompactCeiling,
-} from "@fleet-console/models";
-import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
+import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs, type SessionInjectionManifest } from "./runtime-port.js";
 import { countReplayedTurns, type ChatHistory } from "./chat-history/index.js";
 
 export { createChatSdkFactory, type CreateChatSdk };
@@ -518,6 +514,7 @@ class AgentChatSession {
    */
   private session: RuntimeSession | null = null;
   private sessionFlight: Promise<RuntimeSession> | null = null;
+  private injectionManifest: SessionInjectionManifest | null = null;
   /** 세션이 접히면 여는 중인 자식도 접는다. */
   private readonly lifetime = new AbortController();
   /** 원장을 정산한 자식 — 같은 자식의 두 번째 정산(늦게 끝난 리더)은 닫기만 한다. */
@@ -702,7 +699,7 @@ class AgentChatSession {
    */
   private contextInFlight = false;
   /** 턴이 도는 동안 흘러간 라이브 총량. 턴 경계에서 비운다. */
-  private liveContextTotal: number | null = null;
+  private liveContext: { total: number; max: number } | null = null;
   /** 가장 최근에 안 문맥 점유(실제 창 기준). 창이 작은 모델로 내려가는 변경을 막는 근거다. */
   private lastContextTotal: number | null = null;
   /**
@@ -802,6 +799,7 @@ class AgentChatSession {
     this.idleClosingSessions.add(session);
     this.retiredSessions.add(session);
     this.session = null;
+    this.injectionManifest = null;
     this.resetArtifacts();
     this.readerDone = null;
     const flight = Promise.resolve().then(async () => {
@@ -1552,6 +1550,7 @@ class AgentChatSession {
     this.lifetime.abort();
     const session = this.session;
     this.session = null;
+    this.injectionManifest = null;
     if (session) await session.close().catch(() => undefined);
     if (this.childCloseFlight) await this.childCloseFlight.catch(() => undefined);
     if (this.readerDone) await this.readerDone.catch(() => undefined);
@@ -2085,60 +2084,30 @@ class AgentChatSession {
     }
   }
 
-  /**
-   * 턴 시작 시점의 문맥을 저널에 심는다.
-   *
-   * 총량을 vendor의 `total`이 아니라 **카테고리 합으로 다시 세는** 이유는 실측이다: 게이트웨이
-   * 세션에서 그 값(24,948)은 카테고리 합(129,670)과 크게 어긋났다 — 전자는 게이트웨이가 실제로
-   * 읽은 토큰이고 후자는 CLI가 센 로컬 배분이다. 화면은 내역과 총량을 나란히 세우므로 둘이
-   * 다른 셈을 쓰면 사용자가 보는 자리에서 모순이 드러난다. 내역이 곧 총량이어야 한다.
-   *
-   * 예약분(자동 압축 여유)과 남은 자리는 **쓴 것이 아니다**. 같은 목록에 두면 합이 언제나 창
-   * 전체가 되어 미터가 항상 100%를 가리킨다.
-   */
   private pushContext(usage: RuntimeContextUsage, asOf: "start" | "end"): void {
-    const categories = usage.breakdown ?? [];
-    const spent = categories.filter((category) =>
-      !category.deferred && category.tokens > 0 && !CONTEXT_UNSPENT.has(category.label));
-    const reserved = categories.find((category) => category.label === CONTEXT_RESERVED_NAME);
-    const window = this.realWindow();
-    const slices = spent.map((category) => ({
-      name: category.label,
-      tokens: window ? window.unproject(category.tokens) : category.tokens,
-    }));
-    // 내역을 내지 않는 런타임은 점유 총량만 말한다 — 그때는 그 수가 총량이다.
-    const total = categories.length > 0 ? slices.reduce((sum, slice) => sum + slice.tokens, 0) : usage.usedTokens ?? 0;
-    this.lastContextTotal = total;
-    const compactAt = usage.compactAtTokens ?? null;
-    const memoryFiles = usage.memoryFiles ?? [];
-    const detailRows = contextDetailRowsOf(
-      usage,
-      window ? window.unproject : undefined,
+    const frame = this.realWindow();
+    const context = contextBreakdownOf(
+      frame || usage.windowTokens !== undefined ? usage : { ...usage, windowTokens: fallbackContextWindow(this.coordinates.model) },
+      frame,
       {
         ...(this.fleetMcpServers?.length ? { fleetMcpServers: this.fleetMcpServers.map((server) => server.name) } : {}),
+        ...(this.injectionManifest ? { injected: this.injectionManifest } : {}),
         ...(this.claudeSession?.pluginDirs?.length ? { fleetPluginDirs: this.claudeSession.pluginDirs } : {}),
         ...(this.seed.additionalDirectories?.length ? { theaterDirs: this.seed.additionalDirectories } : {}),
         cwd: this.seed.cwd,
         ...(this.seed.ignoreCwdAsProject ? { ignoreCwdAsProject: true } : {}),
       },
     );
+    if (!context) return;
+    this.lastContextTotal = context.total;
+    const { memoryFiles, mcpTools, skills, ...summary } = context;
     this.push({
       kind: "context",
       asOf,
-      total,
-      max: window ? window.max : usage.windowTokens ?? fallbackContextWindow(this.coordinates.model),
-      // 예약분은 되돌리지 않고 **갈아 끼운다**. 자식의 값은 자기 좌표의 여유(max − compactAt)이고
-      // 실제 여유는 정책이 정하는 다른 수다 — 같은 비율로 늘리면 있지도 않은 자리를 예약해 둔다.
-      ...(window
-        ? (window.max > window.compactAt ? { reserved: window.max - window.compactAt } : {})
-        : (reserved && reserved.tokens > 0 ? { reserved: reserved.tokens } : {})),
-      ...(compactAt === null ? {} : { compactAt: window ? window.compactAt : compactAt }),
-      slices,
-      ...(memoryFiles.length > 0
-        ? { memoryFiles: memoryFiles.map((file) => ({ name: file.path, tokens: window ? window.unproject(file.tokens) : file.tokens })) }
-        : {}),
-      ...(detailRows.mcpTools.length > 0 ? { mcpTools: detailRows.mcpTools } : {}),
-      ...(detailRows.skills.length > 0 ? { skills: detailRows.skills } : {}),
+      ...summary,
+      ...(memoryFiles.length ? { memoryFiles } : {}),
+      ...(mcpTools.length ? { mcpTools } : {}),
+      ...(skills.length ? { skills } : {}),
     });
   }
 
@@ -2155,38 +2124,18 @@ class AgentChatSession {
   private trackLiveContext(usage: RuntimeContextUsage): void {
     const total = usage.usedTokens;
     if (total === undefined) return;
-    const window = this.realWindow();
-    const live = window ? window.unproject(total) : total;
-    // 같은 수를 다시 실으면 구독자가 같은 렌더를 한 번 더 한다. 델타는 모델 호출마다 오므로
-    // 도구 하나가 아무것도 더하지 않은 호출에서 그런 일이 실제로 생긴다.
-    if (this.liveContextTotal === live) return;
-    this.liveContextTotal = live;
-    this.lastContextTotal = live;
-    this.pushEphemeral({
-      kind: "context-live",
-      total: live,
-      max: window ? window.max : usage.windowTokens ?? fallbackContextWindow(this.coordinates.model),
-    });
+    const max = contextWindowOf(usage, this.realWindow()) ?? fallbackContextWindow(this.coordinates.model);
+    // 점유가 같아도 런타임이 실제 창 크기를 뒤늦게 알릴 수 있다.
+    if (this.liveContext?.total === total && this.liveContext.max === max) return;
+    this.liveContext = { total, max };
+    this.lastContextTotal = total;
+    this.pushEphemeral({ kind: "context-live", total, max });
   }
 
-  /**
-   * 카탈로그 창과 그 창의 압축 지점. 토큰은 다시 스케일하지 않는다.
-   *
-   * `null`은 시드에 카탈로그 창이 없다는 뜻이다. 그때는 자식이 말한 수를 그대로 둔다.
-   */
-  private realWindow(): {
-    readonly max: number;
-    readonly compactAt: number;
-    readonly unproject: (tokens: number) => number;
-  } | null {
+  private realWindow(): ContextFrame | undefined {
     const max = this.coordinates.contextWindow;
-    if (typeof max !== "number" || !Number.isFinite(max) || max <= 0) return null;
-    const ceiling = this.seed.compactCeiling ?? null;
-    return {
-      max,
-      compactAt: compactThresholdTokens(max, ceiling),
-      unproject: (tokens) => tokens,
-    };
+    if (typeof max !== "number" || !Number.isFinite(max) || max <= 0) return undefined;
+    return contextFrame(max, this.seed.compactCeiling ?? null);
   }
 
   private push(event: AgentChatStreamEvent, at = Date.now(), options?: { readonly replayed?: true }): void {
@@ -2386,6 +2335,7 @@ class AgentChatSession {
                 ...(policy.sdk?.request?.plugins?.length ? { plugins: policy.sdk.request.plugins } : {}),
                 ...(this.seed.additionalDirectories === undefined ? {} : { additionalDirectories: this.seed.additionalDirectories }),
               }),
+              onInjectionManifest: (manifest) => { this.injectionManifest = manifest; },
               disallowedTools: this.seed.resolveAdditionalDisallowedTools?.() ?? [],
               signal: this.lifetime.signal,
             });
@@ -3096,7 +3046,7 @@ class AgentChatSession {
     this.seed.reportActivity(false);
     // 라이브 총량은 이 턴의 것이었다. 다음 턴의 첫 delta가 자기 값을 세울 때까지, 화면은 방금
     // 실린 총량을 그대로 들고 있는다 — 여기서 비우면 턴이 끝나는 순간 미터가 뒤로 간다.
-    this.liveContextTotal = null;
+    this.liveContext = null;
     // 예약한 좌표는 이 경계에서 적용한다. 줄 서 있던 디스패치를 깨우기 **전에** 비행을 세워야
     // 깨어난 디스패치가 그것을 보고 기다린다.
     this.applyPendingCoordinates();
@@ -3155,6 +3105,7 @@ class AgentChatSession {
     if (this.session === session) {
       this.clearIdleTimer();
       this.session = null;
+      this.injectionManifest = null;
       this.resetArtifacts();
       // 런타임 전환 등으로 자식이 퇴역할 때 이전 세션의 명령·에이전트 카탈로그 캐시를 비운다.
       this.invalidateCatalog();

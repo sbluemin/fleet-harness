@@ -22,3 +22,18 @@ export const CONTEXT_ROW_ORIGIN_KINDS: ReadonlySet<string> = new Set<ContextRowO
   "account",
   "local",
 ]);
+
+/** 총량과 분류 내역의 근거는 독립적이다. 내역은 하위 항목까지 하나의 근거를 쓴다. */
+export interface ContextSources {
+  readonly totalSource?: "measured" | "estimated";
+  readonly breakdownSource?: "measured" | "estimated";
+}
+
+/** 이전 저널처럼 출처가 없는 경우에는 필드를 만들지 않는다. */
+export function contextSources(value: { readonly totalSource?: unknown; readonly breakdownSource?: unknown }): ContextSources {
+  const { totalSource, breakdownSource } = value;
+  return {
+    ...(totalSource === "measured" || totalSource === "estimated" ? { totalSource } : {}),
+    ...(breakdownSource === "measured" || breakdownSource === "estimated" ? { breakdownSource } : {}),
+  };
+}

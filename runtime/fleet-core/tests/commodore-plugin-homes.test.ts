@@ -144,6 +144,7 @@ describe("plugin homes", () => {
 
     const session = await homes.codexSessionPlugins(home, [source]);
     expect(session.missing).toEqual([]);
+    expect(session.skills).toEqual([{ plugin: "tool", name: "s" }]);
     expect(session.config.plugins).toEqual({ "tool@fleet": { enabled: true }, "other@fleet": { enabled: false }, "user-own@mkt": { enabled: false } });
     expect((await homes.codexSessionPlugins(home, [])).config.plugins["tool@fleet"]).toEqual({ enabled: false });
 
@@ -256,6 +257,7 @@ describe("plugin homes", () => {
     const session = await homes.agySessionPlugins(home, [source, twin, odd]);
     try {
       expect(session.missing).toEqual([twin, odd]);
+      expect(session.skills).toEqual([{ plugin: "tool", name: "s" }]);
       expect(session.plugins.map((plugin) => plugin.folder)).toEqual(["fleet--tool"]);
       expect(fs.readFileSync(path.join(session.additionalRoots[0]!, ".agents", "plugins", "fleet--tool", "skills", "s", "SKILL.md"), "utf8")).toContain("V1");
       expect(session.externalMcpServers).toEqual({ "plugin:tool:inline": { type: "http", url: "https://inline.example/mcp" } });

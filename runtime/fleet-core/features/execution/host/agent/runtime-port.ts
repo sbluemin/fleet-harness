@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { z } from "zod";
 import { RuntimeError, type RuntimeInstructions, type RuntimeModelSelection, type RuntimeOpenRequest, type RuntimePort, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
-import { createAntigravityRuntime, locateAgyExecutable, type AgyExecutable, type AgyProcessSpawner } from "@fleet-console/agent-runtime/antigravity";
+import { createAntigravityRuntime, locateAgyExecutable, type AgyExecutable, type AgyProcessSpawner, type AntigravityRuntimeOptions } from "@fleet-console/agent-runtime/antigravity";
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import {
   createClaudeSdk, createClaudeRuntimePort, createEmbeddedMcpServer, defineTool,
@@ -22,11 +22,14 @@ import {
 
 import { FLEET_BROWSER_MCP_SERVER } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js";
+import type { InjectedSkillEntry, SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
+export type { SessionInjectionManifest };
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
 import type { RuntimeHomes } from "../../../models/host/runtime-homes.js";
 import { delegate, unavailableTransport } from "./runtime-session.js";
+import { withEstimatedContextSession } from "./context-estimate.js";
 import { openCodex } from "./codex-runtime.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "./launch-env.js";
 
@@ -43,9 +46,11 @@ export interface StdioHost {
 
 interface PluginHomes {
   codexSessionPlugins(home: string, paths: readonly string[]): Promise<{
+    skills?: readonly InjectedSkillEntry[];
     config: { plugins: Readonly<Record<string, { enabled: boolean }>> }; missing: readonly string[];
   }>;
   agySessionPlugins(home: string, paths: readonly string[], options: { signal: AbortSignal }): Promise<{
+    skills?: readonly InjectedSkillEntry[];
     additionalRoots: readonly string[]; missing: readonly string[];
     externalMcpServers?: RuntimeSessionInputs["externalMcpServers"];
     dispose(): Promise<void>;
@@ -104,6 +109,21 @@ export function runtimeProvider(model: string): "claude" | "anthropic" | "antigr
   throw new RuntimeError("invalid-request", "Unknown model");
 }
 
+/**
+ * 카탈로그가 창을 정하는 모델(구독 Claude 밖)이면 그 실제 창(모르면 `null`), 구독 Claude 모델이면 `undefined`.
+ *
+ * 창은 카탈로그 조회다. 자식은 1M 좌표로 광고된 채 토큰을 실제 점유로 말하므로, 여기서 다시 스케일하지 않는다.
+ */
+export function catalogModelWindow(model: string): number | null | undefined {
+  let provider: ReturnType<typeof runtimeProvider>;
+  try { provider = runtimeProvider(model); }
+  catch { return undefined; }
+  // 구독 Claude 모델은 자식이 제 창을 직접 말한다.
+  if (provider === "claude") return undefined;
+  const window = findCatalogModel(model)?.contextWindow;
+  return typeof window === "number" && Number.isFinite(window) && window > 0 ? window : null;
+}
+
 export function runtimeRevision(runtimes: RuntimeHosts | undefined, model: string): number {
   return runtimes?.homes?.revision(runtimeProvider(model)) ?? 0;
 }
@@ -156,12 +176,15 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
   /** 런타임 중립 호출자 신원. agy acp 자식 환경에만 싣고, 플러그인 변환·`${VAR}` 치환에는 넘기지 않는다. */
   readonly callerSessionId?: string;
   readonly mainAgent?: string;
+  readonly autoCompact?: AntigravityRuntimeOptions["autoCompact"];
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   readonly signal?: AbortSignal;
 }): Promise<RuntimeSession> {
   const native = runtimeNativeModel(request.model, request.effort);
   if (!native) throw new RuntimeError("invalid-request", "Not an Antigravity model");
   await mkdir(host.geminiDir, { recursive: true, mode: 0o700 });
   const port = createAntigravityRuntime({ executable, spawnProcess: host.spawnProcess, geminiDir: host.geminiDir,
+    ...(request.autoCompact ? { autoCompact: request.autoCompact } : {}),
     env: withCallerSessionId(request.env, request.callerSessionId), ...(request.mainAgent ? { mainAgent: request.mainAgent } : {}) });
   const lifetime = new AbortController();
   const signal = request.signal ? AbortSignal.any([request.signal, lifetime.signal]) : lifetime.signal;
@@ -200,20 +223,41 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
     await dispose();
     throw error;
   }
+  // agy는 도구 설명·스키마와 스킬 본문을 나중에 읽는다. 실제 내준 서버와 카탈로그 이름만 센다.
+  const groups = new Map(request.inputs.embeddedToolGroups?.map((group) => [group.name, group.tools]));
+  const served = new Set(request.inputs.servedMcpServers?.map((server) => server.name));
+  const fleetMcp = built.mcp.flatMap(({ name: server }) => {
+    if (served.has(server)) return [{ server, name: server, text: `# ${server}` }];
+    return (groups.get(server) ?? []).map(({ name }) => ({ server, name, text: name }));
+  });
+  const skills = selected?.skills ?? [];
+  const mcpServers = built.mcp.flatMap(({ name }) => {
+    if (!selected?.externalMcpServers?.[name] || served.has(name) || groups.has(name) || request.inputs.externalMcpServers?.[name]) return [];
+    const match = /^plugin:([^:]+):(.+)$/.exec(name);
+    return match ? [{ plugin: match[1]!, server: match[2]!, canonicalName: name, sessionName: name, delivery: "passthrough" as const }] : [];
+  });
+  const injected: SessionInjectionManifest = {
+    runtime: "antigravity", skills, mcpServers, plugins: [...new Set([...skills, ...mcpServers].map((entry) => entry.plugin))],
+  };
+  request.onInjectionManifest?.(injected);
+  const estimated = withEstimatedContextSession(inner, {
+    ...(request.instructions?.text ? { systemPrompt: request.instructions.text } : {}),
+    mcpTools: fleetMcp, injected,
+  });
   let fleetEffort = request.effort;
-  return delegate(inner, {
+  return delegate(estimated, {
     async configure(selection: RuntimeModelSelection) {
       if (runtimeOfModel(selection.model) !== "antigravity") throw new RuntimeError("unsupported", "The model runs on another runtime");
-      if (!inner.configure) throw new RuntimeError("unsupported", "This session cannot change its model");
+      if (!estimated.configure) throw new RuntimeError("unsupported", "This session cannot change its model");
       // agy는 모델을 바꿔도 이전 강도를 이어 받는다 — 바꾸지 않은 강도도 새 모델의 값으로 다시 싣는다.
       const effort = selection.effort === undefined ? fleetEffort : selection.effort ?? undefined;
       const next = runtimeNativeModel(selection.model, effort);
       if (!next) throw new RuntimeError("invalid-request", "Not an Antigravity model");
-      await inner.configure({ model: next.model, ...(next.effort === undefined ? {} : { effort: next.effort }) });
+      await estimated.configure({ model: next.model, ...(next.effort === undefined ? {} : { effort: next.effort }) });
       fleetEffort = effort;
     },
     async close() {
-      try { await inner.close(); }
+      try { await estimated.close(); }
       finally { await dispose(); }
     },
   });
@@ -275,6 +319,7 @@ export interface AgentRuntimeDeps {
 }
 
 export interface AgentRuntimeRequest {
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   /** 열기가 끝날 때까지만 유효하다. 열린 세션의 턴 취소와 닫기는 호출자가 맡는다. */
   readonly signal?: AbortSignal;
   readonly model: string;
@@ -320,7 +365,7 @@ async function codexPlugins(runtimes: RuntimeHosts, home: string, inputs: Runtim
   catch (error) { warnSkippedPlugins("codex", paths, error instanceof Error ? error.message : String(error)); return {}; }
   if (!selected) { warnSkippedPlugins("codex", paths, "plugin homes unavailable"); return {}; }
   if (selected.missing.length) warnSkippedPlugins("codex", selected.missing, "not synced to this home");
-  return selected.config;
+  return { ...selected.config, ...(selected.skills ? { skills: selected.skills } : {}) };
 }
 
 function warnSkippedPlugins(runtime: "antigravity" | "codex", paths: readonly string[], reason: string): void {
@@ -353,8 +398,14 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
         : undefined;
     try {
       const session = await openAntigravity(host, executable, {
+        // 상주 세션만 실측 창의 절반과 요청한 상한 중 이른 지점에서 요약을 요청한다.
+        ...(request.resident ? { autoCompact: {
+          fallbackWindow: findCatalogModel(request.model)?.contextWindow,
+          threshold: (size) => Math.min(Math.ceil(size / 2), request.compactAt ?? Infinity),
+        } } : {}),
         ...(profile ? { mainAgent: profile.name } : {}),
         pluginHomes: deps.runtimes?.pluginHomes,
+        ...(request.onInjectionManifest ? { onInjectionManifest: request.onInjectionManifest } : {}),
         ...(inputs.plugins ? { plugins: inputs.plugins } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
         model: request.model,
@@ -538,6 +589,7 @@ export function fallbackContextWindow(model: string): number {
 }
 
 export interface ChatRuntimeRequest {
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   /** 이 채팅 세션(지휘관·구성원·단독)의 안정 Objective id. 런타임 중립 호출자 신원으로 자식 환경에 싣는다. */
   readonly objectiveId: string;
   readonly model: string;
@@ -635,6 +687,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
   const { home } = await homesFor(host.runtimes).resolve("antigravity");
   return await openAntigravity({ ...agy, geminiDir: home }, executable, {
     pluginHomes: host.runtimes?.pluginHomes,
+    ...(request.onInjectionManifest ? { onInjectionManifest: request.onInjectionManifest } : {}),
     ...(inputs.plugins ? { plugins: inputs.plugins } : {}),
     model: request.model,
     ...(request.effort ? { effort: request.effort } : {}),

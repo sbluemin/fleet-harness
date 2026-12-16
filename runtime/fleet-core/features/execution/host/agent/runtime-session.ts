@@ -6,7 +6,7 @@ export function unavailableTransport(): McpHttpTransport {
   return new Proxy({} as McpHttpTransport, { get: () => { throw new Error("mcp_transport_unavailable"); } });
 }
 
-export function delegate(inner: RuntimeSession, overrides: Partial<Pick<RuntimeSession, "events" | "configure" | "close">>): RuntimeSession {
+export function delegate(inner: RuntimeSession, overrides: Partial<Pick<RuntimeSession, "events" | "configure" | "getContextUsage" | "close">>): RuntimeSession {
   return {
     get capabilities() { return inner.capabilities; },
     events: overrides.events ?? inner.events,
@@ -18,7 +18,7 @@ export function delegate(inner: RuntimeSession, overrides: Partial<Pick<RuntimeS
     ...(inner.listCommands ? { listCommands: () => inner.listCommands!() } : {}),
     ...(inner.listAgents ? { listAgents: () => inner.listAgents!() } : {}),
     ...(inner.listSkills ? { listSkills: () => inner.listSkills!() } : {}),
-    ...(inner.getContextUsage ? { getContextUsage: () => inner.getContextUsage!() } : {}),
+    ...(overrides.getContextUsage ?? inner.getContextUsage ? { getContextUsage: overrides.getContextUsage ?? (() => inner.getContextUsage!()) } : {}),
     ...(inner.stopTask ? { stopTask: (taskId) => inner.stopTask!(taskId) } : {}),
     ...(inner.backgroundTasks ? { backgroundTasks: (toolCallId) => inner.backgroundTasks!(toolCallId) } : {}),
     ...(inner.requestCompaction ? { requestCompaction: () => inner.requestCompaction!() } : {}),

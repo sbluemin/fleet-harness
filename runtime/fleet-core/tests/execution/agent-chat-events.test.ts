@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import type { RuntimeContextUsage, RuntimeEvent, RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -12,6 +13,14 @@ import {
   tagChatOrigin,
 } from "../../features/execution/host/agent/chat-events.js";
 import { contextBreakdownOf } from "../../features/execution/host/agent/context-breakdown.js";
+import {
+  ESTIMATED_CONVERSATION_LABEL,
+  ESTIMATED_MCP_TOOLS_LABEL,
+  ESTIMATED_SKILLS_LABEL,
+  ESTIMATED_SYSTEM_PROMPT_LABEL,
+  withEstimatedContextBreakdown,
+  withEstimatedContextSession,
+} from "../../features/execution/host/agent/context-estimate.js";
 import { LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX } from "../../features/execution/host/agent/launch-attachments.js";
 
 const CHAT_JOURNAL_VECTORS = JSON.parse(
@@ -236,7 +245,22 @@ describe("chat SDK job mapping", () => {
   });
 });
 
-describe("contextBreakdownOf provenance", () => {
+describe("session context", () => {
+  it("keeps runtime occupancy and compaction independent of an estimated split and catalog defaults", () => {
+    const frame = { max: 500_000, compactAt: 400_000 };
+    const usage = { windowTokens: 200_000, compactAtTokens: 90_000 };
+    expect(contextBreakdownOf(usage, frame)).toBeNull();
+    expect(contextBreakdownOf({ ...usage, usedTokens: 0 }, frame)).toMatchObject({ total: 0, totalSource: "measured" });
+    expect(contextBreakdownOf({
+      ...usage, usedTokens: 40, breakdownSource: "estimated", breakdown: [{ label: "Messages", tokens: 100 }],
+    }, frame)).toMatchObject({
+      total: 40, totalSource: "measured", breakdownSource: "estimated",
+      max: 200_000, compactAt: 90_000, reserved: 110_000, slices: [{ name: "Messages", tokens: 100 }],
+    });
+    expect(contextBreakdownOf({ ...usage, usedTokens: 75, totalSource: "estimated", breakdown: [{ label: "Free space", tokens: 100 }] }, frame))
+      .toMatchObject({ total: 75, totalSource: "estimated" });
+  });
+
   it("classifies MCP and skill origins by Fleet, plugin, home, and theater without leaking filesystem paths", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-ctx-prov-"));
     try {
@@ -254,9 +278,14 @@ describe("contextBreakdownOf provenance", () => {
       fs.writeFileSync(path.join(fleetPluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "agent-browser" }));
       const breakdown = contextBreakdownOf(
         {
-          usedTokens: 50_000,
+          windowSource: "host", usedTokens: 24_948,
           windowTokens: 500_000,
-          breakdown: [{ label: "MCP tools", tokens: 45_000 }, { label: "Skills", tokens: 5_000 }],
+          compactAtTokens: 490_000,
+          breakdown: [
+            { label: "MCP tools", tokens: 45_000 }, { label: "Skills", tokens: 5_000 },
+            { label: "Free space", tokens: 440_000 }, { label: "Autocompact buffer", tokens: 10_000 },
+            { label: "Deferred", tokens: 100, deferred: true },
+          ],
           mcpTools: [
             { name: "mcp__fleet-commander__objective_read", server: "fleet-commander", tokens: 800 },
             { name: "mcp__plugin_pdfm-mcp_pdfm-mcp__list_vms", server: "plugin_pdfm-mcp_pdfm-mcp", tokens: 1200 },
@@ -272,7 +301,7 @@ describe("contextBreakdownOf provenance", () => {
             { name: "pr-check", source: "projectSettings", path: path.join(worktreeDir, ".claude", "skills", "pr-check", "SKILL.md"), tokens: 190 },
           ],
         },
-        undefined,
+        { max: 200_000, compactAt: 180_000 },
         {
           fleetMcpServers: ["fleet-commander"],
           fleetPluginDirs: [fleetPluginDir],
@@ -286,6 +315,11 @@ describe("contextBreakdownOf provenance", () => {
         },
       );
 
+      if (!breakdown) throw new Error("Missing gateway context");
+      expect(breakdown).toMatchObject({
+        total: 50_000, totalSource: "measured", breakdownSource: "measured",
+        max: 200_000, compactAt: 180_000, reserved: 20_000,
+      });
       expect(breakdown.mcpTools.map((row) => ({ origin: row.origin, originKind: row.originKind, groupLabel: row.groupLabel }))).toEqual([
         { origin: "fleet", originKind: undefined, groupLabel: "fleet-commander" },
         { origin: "fleet_plugin", originKind: "plugin", groupLabel: "pdfm-mcp" },
@@ -308,5 +342,123 @@ describe("contextBreakdownOf provenance", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe("withEstimatedContextBreakdown", () => {
+  it("preserves a measured breakdown untouched and skips unknown or zero occupancy", () => {
+    const measured: RuntimeContextUsage = {
+      usedTokens: 1200,
+      windowTokens: 200_000,
+      breakdown: [
+        { label: "System prompt", tokens: 500 },
+        { label: "Messages", tokens: 700 },
+      ],
+    };
+    expect(withEstimatedContextBreakdown(measured, { systemPrompt: "A".repeat(4000) })).toBe(measured);
+
+    const unknown: RuntimeContextUsage = { windowTokens: 500_000, compactAtTokens: 250_000 };
+    expect(withEstimatedContextBreakdown(unknown, { systemPrompt: "System prompt" })).toBe(unknown);
+
+    expect(withEstimatedContextBreakdown({ usedTokens: 0, windowTokens: 500_000 }, { systemPrompt: "System prompt" }))
+      .toEqual({ usedTokens: 0, windowTokens: 500_000, totalSource: "measured" });
+  });
+
+  it("handles empty materials, deduplication, remainder, and proportional overflow scaling", () => {
+    const empty = withEstimatedContextBreakdown({ usedTokens: 420, windowTokens: 500_000 }, {});
+    expect(empty.totalSource).toBe("measured");
+    expect(empty.breakdownSource).toBe("estimated");
+    expect(empty.breakdown).toEqual([{ label: ESTIMATED_CONVERSATION_LABEL, tokens: 420 }]);
+
+    const fitted = withEstimatedContextBreakdown(
+      { usedTokens: 500, windowTokens: 500_000 },
+      {
+        systemPrompt: "S".repeat(400),
+        mcpTools: [
+          { server: "fleet-browser", name: "mcp__fleet-browser", text: "M".repeat(200) },
+          { server: "fleet-browser", name: "mcp__fleet-browser", text: "M".repeat(800) },
+        ],
+        skills: [
+          { name: "deploy", plugin: "ops", source: "plugin", text: "K".repeat(80) },
+          { name: "deploy", plugin: "ops", source: "plugin", text: "K".repeat(400) },
+        ],
+      },
+    );
+    expect(fitted.breakdown).toEqual([
+      { label: ESTIMATED_SYSTEM_PROMPT_LABEL, tokens: 100 },
+      { label: ESTIMATED_MCP_TOOLS_LABEL, tokens: 50 },
+      { label: ESTIMATED_SKILLS_LABEL, tokens: 20 },
+      { label: ESTIMATED_CONVERSATION_LABEL, tokens: 330 },
+    ]);
+    expect(fitted.breakdown!.reduce((sum, slice) => sum + slice.tokens, 0)).toBe(500);
+
+    const scaled = withEstimatedContextBreakdown(
+      { usedTokens: 100, windowTokens: 500_000 },
+      {
+        systemPrompt: "S".repeat(1200),
+        mcpTools: [
+          { server: "fleet-browser", name: "a", text: "A".repeat(400) },
+          { server: "fleet-browser", name: "b", text: "B".repeat(400) },
+        ],
+        skills: [{ name: "alpha", source: "projectSettings", text: "K".repeat(400) }],
+      },
+    );
+    expect(scaled.breakdown!.reduce((sum, slice) => sum + slice.tokens, 0)).toBe(100);
+    expect(scaled.breakdown!.some((slice) => slice.label === ESTIMATED_CONVERSATION_LABEL)).toBe(false);
+    expect(scaled.mcpTools!.reduce((sum, row) => sum + row.tokens, 0))
+      .toBe(scaled.breakdown!.find((slice) => slice.label === ESTIMATED_MCP_TOOLS_LABEL)!.tokens);
+    expect(scaled.skills!.reduce((sum, row) => sum + row.tokens, 0))
+      .toBe(scaled.breakdown!.find((slice) => slice.label === ESTIMATED_SKILLS_LABEL)!.tokens);
+  });
+
+  it("counts only delivered catalog entries when legacy plugin declarations and manifest names overlap", () => {
+    const server = {
+      plugin: "docs", server: "search", canonicalName: "plugin:docs:search", sessionName: "plugin_docs_search", delivery: "relay" as const,
+    };
+    const skill = { plugin: "docs", name: "browse" };
+    const injected = {
+      runtime: "codex" as const, plugins: ["docs"], skills: [skill, skill], mcpServers: [server, server],
+      skipped: [{ kind: "mcp" as const, name: "offline", reason: "unsupported" }],
+      duplicates: [{ fleetPluginId: "old@market" }],
+    };
+    const usage = withEstimatedContextBreakdown({ usedTokens: 100, windowTokens: 500_000 }, {
+      injected,
+      mcpTools: [server.canonicalName, server.sessionName].map((name) => ({ server: name, name, text: "omitted".repeat(50) })),
+      skills: [{ ...skill, text: "unread body".repeat(50) }],
+    });
+    const result = contextBreakdownOf(usage, undefined, {
+      injected, fleetPlugins: ["docs", "old"], fleetPluginMcpServers: [{ ...server, name: server.canonicalName }],
+    });
+    expect(result?.mcpTools).toMatchObject([{ origin: "fleet_plugin", groupLabel: "docs · search", tokens: 5 }]);
+    expect(result?.skills).toMatchObject([{ origin: "fleet_plugin", plugin: "docs", name: "browse", tokens: 3 }]);
+    expect(result?.slices).toContainEqual({ name: "Conversation and other", tokens: 92 });
+    expect(result?.total).toBe(100);
+  });
+
+  it("wraps both context events and getContextUsage through delegate", async () => {
+    const events: RuntimeEvent[] = [
+      { sequence: 1, kind: "context", usage: { usedTokens: 200, windowTokens: 500_000 } },
+    ];
+    const inner: RuntimeSession = {
+      capabilities: { "compact-events": true },
+      events: (async function* () { yield* events; })(),
+      send: async () => {},
+      interrupt: async () => {},
+      respondToPermission: async () => {},
+      getContextUsage: async () => ({ usedTokens: 200, windowTokens: 500_000 }),
+      close: async () => {},
+    };
+    const wrapped = withEstimatedContextSession(inner, { systemPrompt: "P".repeat(160) });
+    expect(wrapped.capabilities).toEqual({ "compact-events": true });
+    const received: RuntimeEvent[] = [];
+    for await (const event of wrapped.events) received.push(event);
+    expect(received[0]?.kind === "context" ? received[0].usage.breakdown : undefined).toEqual([
+      { label: ESTIMATED_SYSTEM_PROMPT_LABEL, tokens: 40 },
+      { label: ESTIMATED_CONVERSATION_LABEL, tokens: 160 },
+    ]);
+    expect((await wrapped.getContextUsage!())?.breakdown).toEqual([
+      { label: ESTIMATED_SYSTEM_PROMPT_LABEL, tokens: 40 },
+      { label: ESTIMATED_CONVERSATION_LABEL, tokens: 160 },
+    ]);
   });
 });
