@@ -5,6 +5,13 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.352.0] - 2026-12-16
+
+### fleet-console
+
+#### Fixed
+- Codex 세션도 Claude·agy와 같은 권한으로 돕니다. Fleet 도구 호출이 더는 거절되지 않고 명령이 네트워크에 닿습니다.
+
 ## [1.351.0] - 2026-12-16
 
 ### fleet-cli

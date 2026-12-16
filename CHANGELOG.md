@@ -5,6 +5,13 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.352.0] - 2026-12-16
+
+### fleet-console
+
+#### Fixed
+- Codex sessions now run with the same permissions as Claude and agy: Fleet tools are no longer rejected and commands can reach the network.
+
 ## [1.351.0] - 2026-12-16
 
 ### fleet-cli
