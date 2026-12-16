@@ -264,11 +264,11 @@ final class ObjectiveBrowserStore: ObservableObject {
     count(in: column, commodoreFilterId: selectedCommodoreFilterId)
   }
 
-  /// Detail ALWAYS resolves live from the current board by `(commodoreId, objectiveId)` pair.
-  func chatSession(for target: ObjectiveTargetKey) -> ConsoleSessionHandle? {
-    guard phase == .loaded, let session = boundSession, session.isValid, session.accessGrade == .full,
-          session.sessionKey == scope?.sessionKey, session.conversationEvents.isReady,
-          !failedCommodoreIds.contains(target.commodoreId), objective(for: target) != nil else { return nil }
+  /// The bound session for read-only lookups on the detail (e.g. a waiting session's last question).
+  /// `nil` once the session is invalid, narrowed or replaced.
+  var detailSession: ConsoleSessionHandle? {
+    guard let session = boundSession, session.isValid, session.accessGrade == .full,
+          session.sessionKey == scope?.sessionKey, !isContentHidden else { return nil }
     return session
   }
 

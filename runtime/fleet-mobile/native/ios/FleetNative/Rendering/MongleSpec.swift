@@ -4,6 +4,8 @@ import simd
 struct MongleLook: Equatable, Sendable {
   let base: Int
   let tone: String?
+  /// The first plain base drawn for this key; the editor's "back to first" returns to it.
+  var origin: Int? = nil
 }
 
 struct MonglePreset: Decodable, Equatable, Sendable {
@@ -81,9 +83,19 @@ struct MongleSpec: Decodable, Equatable, Sendable {
     if let stored = book[key], isValidBase(stored.base) {
       let promoted = stored.base > plainCount
       let validTone: String? = (!promoted && stored.tone.flatMap { vivid[$0] } != nil) ? stored.tone : nil
-      return MongleLook(base: stored.base, tone: validTone)
+      return MongleLook(base: stored.base, tone: validTone, origin: stored.origin)
     }
     return MongleLook(base: fallbackBase(forKey: key), tone: nil)
+  }
+
+  /// Promoted Commodores (bases past the plain range) keep a locked signature color.
+  func isPromotedBase(_ id: Int) -> Bool {
+    id > plainCount && isValidBase(id)
+  }
+
+  /// Mirrors `mongleVoiceOf`: plain mongles share one voice, each promoted base has its own.
+  func voice(ofBase id: Int) -> Int? {
+    isPromotedBase(id) ? id : nil
   }
 
   func isValidBase(_ id: Int) -> Bool {

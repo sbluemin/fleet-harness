@@ -84,7 +84,7 @@ import com.dotobokuri.fleet.nativeapp.attention.AttentionPorts
 import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionPorts
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
-import com.dotobokuri.fleet.nativeapp.commanderchat.ConsoleCommanderChat
+import com.dotobokuri.fleet.nativeapp.objectives.ConsoleAgentSessions
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
@@ -113,6 +113,8 @@ import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceSummary
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceVisit
 import com.dotobokuri.fleet.nativeapp.taskforce.taskForceRowTimestamp
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationComposerBridge
+import com.dotobokuri.fleet.nativeapp.conversation.LocalConversationComposerBridge
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -206,7 +208,7 @@ private fun homeObjectives(
     if (activityRevision > 0) delay(180)
     if (!session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL || !hub.isReady) return@LaunchedEffect
     val sessions = try {
-      ConsoleCommanderChat(session).getSessions()
+      ConsoleAgentSessions(session).getSessions()
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
       throw cancelled
     } catch (_: Exception) { emptyList() }
@@ -1316,6 +1318,7 @@ private fun HomeConversationPane(
   onBack: () -> Unit,
   onOpenDrawer: (() -> Unit)?,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  avatarLooks: Map<String, AvatarLook>,
   profileSession: ConsoleSessionHandle?,
   attachmentSession: ConsoleSessionHandle? = null,
   profileKorean: Boolean,
@@ -1329,27 +1332,35 @@ private fun HomeConversationPane(
   var headerHeightPx by remember { mutableIntStateOf(0) }
   Box(modifier = modifier.fillMaxSize().background(pageColor)) {
     val ownerRequest = remember(profileSession, commodore.id) { mutableStateOf<OwnerConversationRequest?>(null) }
-    CompositionLocalProvider(LocalChatChromeTop provides with(density) { headerHeightPx.toDp() }) {
+    // The conversation lends its composer to the log opened from this header (one controller, one draft).
+    val composerBridge = remember(profileSession, commodore.id) { ConversationComposerBridge() }
+    CompositionLocalProvider(
+      LocalChatChromeTop provides with(density) { headerHeightPx.toDp() },
+      LocalConversationComposerBridge provides composerBridge,
+    ) {
       Box(modifier = Modifier.fillMaxSize()) {
         key(consoleId, commodore.id) {
           conversationContent(consoleId, commodore.id, onBack, ownerRequest)
         }
       }
     }
-    HomeConversationHeader(
-      onRequest = { ownerRequest.value = it },
-      profileSession = profileSession,
-      profileKorean = profileKorean,
-      commodore = commodore,
-      commodoreAvatar = commodoreAvatar,
-      showBackButton = showBackButton,
-      onBack = onBack,
-      onOpenDrawer = onOpenDrawer,
-      modifier = Modifier
-        .align(Alignment.TopCenter)
-        .onSizeChanged { headerHeightPx = it.height }
-        .chatTopFade(pageColor),
-    )
+    CompositionLocalProvider(LocalConversationComposerBridge provides composerBridge) {
+      HomeConversationHeader(
+        onRequest = { ownerRequest.value = it },
+        profileSession = profileSession,
+        profileKorean = profileKorean,
+        commodore = commodore,
+        commodoreAvatar = commodoreAvatar,
+        avatarLooks = avatarLooks,
+        showBackButton = showBackButton,
+        onBack = onBack,
+        onOpenDrawer = onOpenDrawer,
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .onSizeChanged { headerHeightPx = it.height }
+          .chatTopFade(pageColor),
+      )
+    }
   }
 }
 
@@ -1535,6 +1546,7 @@ private fun SinglePaneHomeLayout(
                 onBack = onReturnToHome,
                 onOpenDrawer = onOpenDrawer,
                 commodoreAvatar = commodoreAvatar,
+                avatarLooks = avatarLooks,
                 profileSession = profileSession,
                 profileKorean = profileKorean,
                 conversationContent = conversationContent,
@@ -1783,6 +1795,7 @@ private fun SplitHomeLayout(
               onBack = onReturnToHome,
               onOpenDrawer = onOpenDrawer,
               commodoreAvatar = commodoreAvatar,
+              avatarLooks = avatarLooks,
               profileSession = profileSession,
               profileKorean = profileKorean,
               conversationContent = conversationContent,

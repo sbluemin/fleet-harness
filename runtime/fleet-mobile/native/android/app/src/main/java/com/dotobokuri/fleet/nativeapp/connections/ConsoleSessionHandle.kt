@@ -6,13 +6,15 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewData
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
-import com.dotobokuri.fleet.nativeapp.commanderchat.AgentReadRoute
+import com.dotobokuri.fleet.nativeapp.objectives.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
+import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 internal enum class ConsoleReadRoute(val path: String) {
   STATUS("/api/v1/status"),
@@ -42,9 +45,6 @@ enum class ConsoleRoute(internal val path: String) {
   TASK_FORCE_POST("/api/v1/taskforce/post"),
   EVENTS_TICKET("/api/v1/events/ticket"),
   OBJECTIVES_STATE("/api/v1/objectives/state"),
-  AGENT_TICKET("/api/v1/agent/ticket"),
-  COMMANDER_MESSAGE("/api/v1/objectives/commander/message"),
-  CONVERSATION_BROADCAST("/api/v1/objectives/conversation/broadcast"),
   COMMANDER_STOP("/api/v1/objectives/commander/stop"),
   APPROVALS_LIST("/api/v1/approvals/list"),
   APPROVALS_ANSWER("/api/v1/approvals/answer"),
@@ -113,6 +113,7 @@ class ConsoleSessionHandle internal constructor(
   cookies: Map<String, String>,
   private val onRosterEvent: (HomeRosterEvent, String?) -> Unit = { _, _ -> },
   private val onUnauthorized: (Boolean) -> Unit,
+  private val onAvatarBook: (Map<String, AvatarLook>) -> Unit = { },
 ) : AttachmentTransport {
   private val lifetime = RequestLifetime()
   @Volatile private var credentials = cookies.toMap()
@@ -140,7 +141,7 @@ class ConsoleSessionHandle internal constructor(
 
   // Capture credentials only during collection. Cancelling this subscription also
   // cancels an idle socket, without cancelling the caller's parent scope.
-  internal fun eventFrames(ticket: String, chat: Boolean = false): Flow<ConsoleEventFrame> = flow {
+  internal fun eventFrames(ticket: String): Flow<ConsoleEventFrame> = flow {
     lifetime.checkValid()
     if (accessGrade != "full") throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
@@ -149,7 +150,7 @@ class ConsoleSessionHandle internal constructor(
       val unregister = onInvalidate { subscription.cancel() }
       try {
         lifetime.checkValid()
-        pinned.eventFrames(target, credentials, ticket, chat).collect { frame ->
+        pinned.eventFrames(target, credentials, ticket).collect { frame ->
           lifetime.checkValid()
           emit(frame)
         }
@@ -164,8 +165,7 @@ class ConsoleSessionHandle internal constructor(
     if (accessGrade != "full" && !(accessGrade == "monitoring" && route == ConsoleRoute.EVENTS_TICKET)) {
       throw FleetException(FleetErrorCode.ACCESS_DENIED)
     }
-    val sends = route == ConsoleRoute.MESSAGE || route == ConsoleRoute.COMMANDER_MESSAGE ||
-      route == ConsoleRoute.CONVERSATION_BROADCAST || route == ConsoleRoute.TASK_FORCE_POST
+    val sends = route == ConsoleRoute.MESSAGE || route == ConsoleRoute.TASK_FORCE_POST
     require(sends == (clientSendId != null))
     return perform { request -> client.post(target, credentials, route, body, clientSendId, request) }
   }
@@ -191,6 +191,62 @@ class ConsoleSessionHandle internal constructor(
     if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val transport = client as? ConsoleDisplayTransport ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
     return perform { request -> transport.displaySettings(target, credentials, patch, request) }
+  }
+
+  /**
+   * The stored avatar book, read fresh for the look editor so it never starts from a fallback face and
+   * writes it over a look the roster had not loaded yet.
+   */
+  internal suspend fun readAvatarBook(): Map<String, AvatarLook> {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val transport = client as? ConsoleAvatarTransport ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    val response = perform { request -> transport.readAvatars(target, credentials, request) }
+    avatarStatus(response.status)
+    val book = FleetRemoteClient.parseAvatarBookResponse(response.body.decodeToString())
+    lifetime.checkValid()
+    onAvatarBook(book)
+    return book
+  }
+
+  /**
+   * The look editor's only write: `PUT /api/v1/avatars` `set` for this commodore's own avatar key, on this
+   * login only. A promoted base keeps its signature color, so its tone must be null. The saved book is
+   * handed to the home roster at once (header, list and detail redraw without waiting for the next read)
+   * and returned; a response that did not store exactly this look is a failure, not a success.
+   */
+  internal suspend fun setCommodoreLook(commodoreId: String, base: Int, tone: String?): Map<String, AvatarLook> {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val key = MongleSpec.commodoreAvatarKey(commodoreId)
+    require(AVATAR_COMMODORE_KEY.matches(key)) { "Invalid commodore" }
+    require(base in 1..AVATAR_MAX_BASE) { "Invalid base" }
+    require(tone == null || (base <= AVATAR_PLAIN_BASES && tone in AVATAR_TONES)) { "Invalid tone" }
+    val transport = client as? ConsoleAvatarTransport ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    val body = JSONObject()
+      .put("mode", "set")
+      .put("key", key)
+      .put("base", base)
+      .put("tone", tone ?: JSONObject.NULL)
+      .toString()
+    val response = perform { request -> transport.writeAvatars(target, credentials, body, request) }
+    avatarStatus(response.status)
+    val book = FleetRemoteClient.parseAvatarBookResponse(response.body.decodeToString())
+    val saved = book[key]
+    if (saved == null || saved.base != base || saved.tone != tone) throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    lifetime.checkValid()
+    onAvatarBook(book)
+    return book
+  }
+
+  private fun avatarStatus(status: Int) {
+    when (status) {
+      in 200..299 -> Unit
+      403 -> throw FleetException(FleetErrorCode.ACCESS_DENIED, httpStatus = 403)
+      429 -> throw FleetException(FleetErrorCode.TOO_MANY_ATTEMPTS, httpStatus = 429)
+      503 -> throw FleetException(FleetErrorCode.SERVER_BUSY, httpStatus = 503)
+      else -> throw FleetException(FleetErrorCode.UNREACHABLE, httpStatus = status)
+    }
   }
 
   internal suspend fun readConsoleStatus() = consoleRead(ConsoleReadRoute.STATUS)
@@ -292,6 +348,11 @@ class ConsoleSessionHandle internal constructor(
     }
   }
 }
+
+private val AVATAR_COMMODORE_KEY = Regex("^theater:commodore:[A-Za-z0-9._:-]{1,150}$")
+private const val AVATAR_PLAIN_BASES = 15
+private const val AVATAR_MAX_BASE = 18
+private val AVATAR_TONES = setOf("crimson", "amber", "moss", "teal", "cerulean", "indigo", "plum", "rose")
 
 /** Late registrations cancel immediately; callbacks may detach themselves without taking the lock twice. */
 internal class RequestLifetime {

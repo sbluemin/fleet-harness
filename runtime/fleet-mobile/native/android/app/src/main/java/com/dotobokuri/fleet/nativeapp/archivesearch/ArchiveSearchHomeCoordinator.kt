@@ -13,7 +13,7 @@ sealed interface ArchiveSearchHostRoute {
     val returnTarget: SearchReturnTarget,
   ) : ArchiveSearchHostRoute
   data class FreshObjectiveDetail(val commodoreId: String, val objectiveId: String) : ArchiveSearchHostRoute
-  data class ObjectiveConversationChat(val commodoreId: String, val objectiveId: String) : ArchiveSearchHostRoute
+  data class StartedObjectiveDetail(val commodoreId: String, val objectiveId: String) : ArchiveSearchHostRoute
   data class ArchivedFinishedDetail(
     val commodoreId: String,
     val objectiveId: String,
@@ -213,12 +213,28 @@ internal class ArchiveSearchHomeCoordinator(
     return controller.restoreEntry(entry)
   }
 
+  /**
+   * "Talk to the commodore" from an active objective's details opened by search: leaves the search
+   * destination and opens that commodore's conversation through the home's guarded route. Only the
+   * started-objective detail it was rendered for may do this; archived details stay read-only.
+   */
+  fun openCommodoreFromDestination(expectedRouteInstanceId: Long, commodoreId: String): Boolean {
+    if (disposed) return false
+    val current = activeRoute ?: return false
+    val detail = current.route as? ArchiveSearchHostRoute.StartedObjectiveDetail ?: return false
+    if (current.instanceId != expectedRouteInstanceId || detail.commodoreId != commodoreId || !authorized(commodoreId)) return false
+    clearActiveVisit()
+    setRoute(null)
+    onOpenCommodoreConversation(commodoreId, null)
+    return true
+  }
+
   fun exitDestination(expectedRouteInstanceId: Long): Boolean {
     if (disposed) return false
     val current = activeRoute ?: return false
     if (current.instanceId != expectedRouteInstanceId) return false
     val isDestination = current.route is ArchiveSearchHostRoute.FreshObjectiveDetail ||
-      current.route is ArchiveSearchHostRoute.ObjectiveConversationChat ||
+      current.route is ArchiveSearchHostRoute.StartedObjectiveDetail ||
       current.route is ArchiveSearchHostRoute.ArchivedFinishedDetail
     if (!isDestination) return false
     clearActiveVisit()
@@ -347,7 +363,7 @@ internal class ArchiveSearchHomeCoordinator(
       override fun onOpenObjectiveConversation(commodoreId: String, objectiveId: String) {
         if (activeVisit?.token !== token || !authorized()) return
         clearActiveVisit()
-        setRoute(ArchiveSearchHostRoute.ObjectiveConversationChat(commodoreId, objectiveId))
+        setRoute(ArchiveSearchHostRoute.StartedObjectiveDetail(commodoreId, objectiveId))
       }
 
       override fun onOpenFreshObjective(commodoreId: String, objectiveId: String) {
@@ -414,7 +430,7 @@ internal class ArchiveSearchHomeCoordinator(
   private fun routeOwnerId(route: ArchiveSearchHostRoute?): String? = when (route) {
     is ArchiveSearchHostRoute.CommodoreArchivedFinished -> route.commodoreId
     is ArchiveSearchHostRoute.FreshObjectiveDetail -> route.commodoreId
-    is ArchiveSearchHostRoute.ObjectiveConversationChat -> route.commodoreId
+    is ArchiveSearchHostRoute.StartedObjectiveDetail -> route.commodoreId
     is ArchiveSearchHostRoute.ArchivedFinishedDetail -> route.commodoreId
     else -> null
   }

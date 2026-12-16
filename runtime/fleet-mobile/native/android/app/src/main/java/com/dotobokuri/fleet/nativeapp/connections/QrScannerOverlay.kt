@@ -122,9 +122,12 @@ fun QrScannerOverlay(
     }
   }
 
+  // Only the system photo picker is a trip (see RosterWindow); permission, settings and browser are not.
+  val pickerTrip = com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip.current
   val photoPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri: Uri? ->
+    pickerTrip?.end()
     if (uri == null || deliveredLock.get() || decodingPhoto) return@rememberLauncherForActivityResult
     decodingPhoto = true
     scanError = null
@@ -291,9 +294,15 @@ fun QrScannerOverlay(
           label = strings.openFromPhotos,
           enabled = !decodingPhoto,
           onClick = {
-            photoPickerLauncher.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
+            pickerTrip?.begin()
+            try {
+              photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+              )
+            } catch (e: RuntimeException) {
+              pickerTrip?.end()
+              throw e
+            }
           },
         )
 

@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,6 +71,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
+ * A system picker round trip the app starts itself. The window's roster privacy treats the pause it
+ * causes as a trip rather than leaving (see RosterWindow); [end] runs when the picker answers, is
+ * cancelled or fails to open.
+ */
+interface SystemPickerTrip {
+  fun begin()
+  fun end()
+}
+
+val LocalSystemPickerTrip = staticCompositionLocalOf<SystemPickerTrip?> { null }
+
+/**
+ * The same window's trip, lent to UI that sits beside the roster's privacy boundary (the console
+ * manager sheet). It forwards to the trip of the live boundary, and does nothing while there is none.
+ */
+class SystemPickerTripRelay : SystemPickerTrip {
+  var target: SystemPickerTrip? = null
+  override fun begin() { target?.begin() }
+  override fun end() { target?.end() }
+}
+
+/**
  * Multi-select photo picker button wired to [AttachmentComposerState].
  */
 @Composable
@@ -81,6 +104,7 @@ fun AttachmentPickerButton(
   onLaunchPicker: ((remainingSlots: Int) -> Unit)? = null,
 ) {
   val context = LocalContext.current
+  val trip = LocalSystemPickerTrip.current
   val items by state.items.collectAsState()
   val remainingSlots = maxOf(0, state.limits.maxCount - items.size)
   val totalBytes = items.sumOf { it.byteCount }
@@ -89,6 +113,7 @@ fun AttachmentPickerButton(
   val multiPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxOf(2, state.limits.maxCount)),
   ) { uris ->
+    trip?.end()
     if (uris.isNotEmpty()) {
       state.addContentUris(context, uris)
     }
@@ -97,6 +122,7 @@ fun AttachmentPickerButton(
   val singlePicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri ->
+    trip?.end()
     if (uri != null) {
       state.addContentUris(context, listOf(uri))
     }
@@ -108,10 +134,16 @@ fun AttachmentPickerButton(
         onLaunchPicker(remainingSlots)
       } else {
         val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        if (remainingSlots == 1) {
-          singlePicker.launch(request)
-        } else {
-          multiPicker.launch(request)
+        trip?.begin()
+        try {
+          if (remainingSlots == 1) {
+            singlePicker.launch(request)
+          } else {
+            multiPicker.launch(request)
+          }
+        } catch (e: RuntimeException) {
+          trip?.end()
+          throw e
         }
       }
     },

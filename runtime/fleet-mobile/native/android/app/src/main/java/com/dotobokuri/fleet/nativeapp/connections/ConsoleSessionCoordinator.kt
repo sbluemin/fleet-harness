@@ -2,6 +2,7 @@ package com.dotobokuri.fleet.nativeapp.connections
 
 import com.dotobokuri.fleet.nativeapp.data.AccessLink
 import com.dotobokuri.fleet.nativeapp.data.AvatarBookSync
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreListResult
 import com.dotobokuri.fleet.nativeapp.data.FleetCookiePolicy
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
@@ -326,6 +327,20 @@ internal class ConsoleSessionCoordinator(
       requestRosterLocked()
     } ?: return
     launchForGeneration(request.gen) { loadRoster(request) }
+  }
+
+  /**
+   * A look the editor just saved on this login. The PUT answers with the whole stored book, so it replaces
+   * the roster's book; a background read already in flight is older than this write and is dropped.
+   */
+  private fun publishSavedAvatarBook(gen: Long, book: Map<String, AvatarLook>) {
+    synchronized(stateLock) {
+      val current = _uiState.value as? FleetUiState.Connected ?: return
+      if (switchGeneration != gen || current.session !== activeSessionHandle || !current.session.isValid) return
+      listGeneration += 1
+      avatarBookSync.invalidate(switchGeneration, listGeneration)
+      _uiState.value = current.copy(avatarLooks = book)
+    }
   }
 
   private fun requestRosterLocked(manualRefresh: Boolean = false): FetchTarget? {
@@ -657,6 +672,7 @@ internal class ConsoleSessionCoordinator(
       cookies = cookies.toMap(),
       onRosterEvent = { event, id -> handleRosterEvent(gen, event, id) },
       onUnauthorized = { ended -> handleSessionHandleUnauthorized(gen, record.id, ended) },
+      onAvatarBook = { book -> publishSavedAvatarBook(gen, book) },
     )
     activeSessionHandle = handle
     // Reserve the initial read before observers can signal a gap on this handle.

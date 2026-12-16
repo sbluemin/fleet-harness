@@ -7,14 +7,13 @@ enum ArchiveSearchHostSurface: Equatable {
 }
 
 enum ArchiveSearchLandingDestination: Equatable {
-  case freshObjectiveInfo(target: ObjectiveTargetKey, generation: UInt64, token: UUID)
-  case commanderChat(target: ObjectiveTargetKey, generation: UInt64, token: UUID)
+  /// A live objective from search, a fresh cluster or a conversation result. All open the objective detail.
+  case objectiveDetail(target: ObjectiveTargetKey, generation: UInt64, token: UUID)
   case archivedFinishedReadOnly(target: ObjectiveTargetKey, generation: UInt64, token: UUID)
 
   var target: ObjectiveTargetKey {
     switch self {
-    case .freshObjectiveInfo(let target, _, _),
-         .commanderChat(let target, _, _),
+    case .objectiveDetail(let target, _, _),
          .archivedFinishedReadOnly(let target, _, _):
       return target
     }
@@ -22,8 +21,7 @@ enum ArchiveSearchLandingDestination: Equatable {
 
   var generation: UInt64 {
     switch self {
-    case .freshObjectiveInfo(_, let generation, _),
-         .commanderChat(_, let generation, _),
+    case .objectiveDetail(_, let generation, _),
          .archivedFinishedReadOnly(_, let generation, _):
       return generation
     }
@@ -31,8 +29,7 @@ enum ArchiveSearchLandingDestination: Equatable {
 
   var token: UUID {
     switch self {
-    case .freshObjectiveInfo(_, _, let token),
-         .commanderChat(_, _, let token),
+    case .objectiveDetail(_, _, let token),
          .archivedFinishedReadOnly(_, _, let token):
       return token
     }
@@ -54,7 +51,7 @@ enum ArchivedFinishedReadState: Equatable {
 }
 
 /// Bridges `ArchiveSearchStore`, `ObjectiveBrowserStore`, `ArchiveRecordsAPI`, and the real
-/// Objective Info / `CommanderChatDestination` screens.
+/// Objective detail screens.
 /// Session transport, TaskForce navigation, departure return, and objective-path exit are all
 /// required external injections (no fake destinations, dummies, approval, or TF implementation).
 @MainActor
@@ -109,10 +106,10 @@ final class ArchiveSearchHostCoordinator: ObservableObject {
       onOpenCommodore: onOpenCommodore,
       onOpenTaskForce: onOpenTaskForce,
       onOpenObjectiveConversation: { [weak self] commodoreId, objectiveId in
-        self?.openCommanderChat(commodoreId: commodoreId, objectiveId: objectiveId)
+        self?.openObjectiveDetail(commodoreId: commodoreId, objectiveId: objectiveId)
       },
       onOpenFreshObjectiveInfo: { [weak self] commodoreId, objectiveId in
-        self?.openFreshObjectiveInfo(commodoreId: commodoreId, objectiveId: objectiveId)
+        self?.openObjectiveDetail(commodoreId: commodoreId, objectiveId: objectiveId)
       },
       onOpenArchivedFinishedReadOnly: { [weak self] commodoreId, objectiveId in
         self?.openArchivedFinishedReadOnly(commodoreId: commodoreId, objectiveId: objectiveId)
@@ -189,11 +186,9 @@ final class ArchiveSearchHostCoordinator: ObservableObject {
       return false
     }
     switch destination {
-    case .freshObjectiveInfo(let target, _, _), .commanderChat(let target, _, _):
+    case .objectiveDetail(let target, _, _):
       if objectiveStore.phase == .loaded {
-        guard let row = objectiveStore.objective(for: target) else { return false }
-        if case .freshObjectiveInfo = destination { return !row.isDone && row.hasSession != true }
-        return objectiveStore.chatSession(for: target) != nil
+        return objectiveStore.objective(for: target) != nil
       }
       return objectiveStore.phase == .loading || objectiveStore.phase == .idle
     case .archivedFinishedReadOnly(let target, _, _):
@@ -254,7 +249,7 @@ final class ArchiveSearchHostCoordinator: ObservableObject {
 
   // MARK: - Verified Direct Landings
 
-  func openFreshObjectiveInfo(commodoreId: String, objectiveId: String) {
+  func openObjectiveDetail(commodoreId: String, objectiveId: String) {
     guard let store = searchStore,
           verifyOwnerAndObjectiveId(commodoreId: commodoreId, objectiveId: objectiveId, in: store) else {
       return
@@ -263,19 +258,7 @@ final class ArchiveSearchHostCoordinator: ObservableObject {
     finishedReadTask = nil
     finishedReadState = .idle
     let target = ObjectiveTargetKey(commodoreId: commodoreId, objectiveId: objectiveId)
-    activeDestination = .freshObjectiveInfo(target: target, generation: store.interactionGeneration, token: UUID())
-  }
-
-  func openCommanderChat(commodoreId: String, objectiveId: String) {
-    guard let store = searchStore,
-          verifyOwnerAndObjectiveId(commodoreId: commodoreId, objectiveId: objectiveId, in: store) else {
-      return
-    }
-    finishedReadTask?.cancel()
-    finishedReadTask = nil
-    finishedReadState = .idle
-    let target = ObjectiveTargetKey(commodoreId: commodoreId, objectiveId: objectiveId)
-    activeDestination = .commanderChat(target: target, generation: store.interactionGeneration, token: UUID())
+    activeDestination = .objectiveDetail(target: target, generation: store.interactionGeneration, token: UUID())
   }
 
   func openArchivedFinishedReadOnly(commodoreId: String, objectiveId: String) {
@@ -354,7 +337,7 @@ final class ArchiveSearchHostCoordinator: ObservableObject {
     activeDestination = nil
 
     switch previous {
-    case .freshObjectiveInfo, .commanderChat:
+    case .objectiveDetail:
       searchStore?.resetSelectionGate()
       onExitObjectiveDestination()
     case .archivedFinishedReadOnly, .none:
@@ -590,7 +573,7 @@ struct ArchiveSearchHostView: View {
       .background(MobileHomePalette.canvas)
     } else {
       switch destination {
-      case .freshObjectiveInfo(let target, _, _):
+      case .objectiveDetail(let target, _, _):
         NavigationStack {
           ObjectiveDetailView(
             store: objectiveStore,
@@ -599,32 +582,22 @@ struct ArchiveSearchHostView: View {
             strings: objectiveStrings,
             showBackButton: true,
             onBack: { coordinator.closeActiveDestination(matching: destination) },
-            allowChat: false,
             onArchiveStandalone: { item in
               await searchStore.archiveStandaloneObjective(
                 commodoreId: item.commodoreId,
                 objectiveId: item.id,
                 title: item.title
               )
+            },
+            onArchiveRootRecord: { commodoreId, targetId, title in
+              await searchStore.archiveRootRecord(
+                commodoreId: commodoreId,
+                targetId: targetId,
+                title: title
+              ) != nil
             }
           )
         }
-
-      case .commanderChat(let target, _, _):
-        CommanderChatDestination(
-          store: objectiveStore,
-          target: target,
-          avatarBook: avatarBook,
-          strings: objectiveStrings,
-          onArchiveRootRecord: { commodoreId, targetId, title in
-            await searchStore.archiveRootRecord(
-              commodoreId: commodoreId,
-              targetId: targetId,
-              title: title
-            ) != nil
-          },
-          close: { coordinator.closeActiveDestination(matching: destination) }
-        )
 
       case .archivedFinishedReadOnly(let target, let generation, let token):
         NavigationStack {
@@ -673,7 +646,6 @@ struct ArchiveSearchHostView: View {
         strings: objectiveStrings,
         showBackButton: true,
         onBack: { coordinator.closeActiveDestination(matching: destination) },
-        allowChat: false,
         readonlyObjective: item,
         onRefreshReadOnly: {
           coordinator.reloadArchivedFinished(target: target, generation: generation, token: token)

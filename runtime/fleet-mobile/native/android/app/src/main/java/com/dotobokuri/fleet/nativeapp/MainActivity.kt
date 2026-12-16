@@ -1,7 +1,9 @@
 package com.dotobokuri.fleet.nativeapp
 
+import android.app.UiModeManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -11,6 +13,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dotobokuri.fleet.nativeapp.settings.DeviceColorMode
 import com.dotobokuri.fleet.nativeapp.settings.FleetSettingsEnvironment
 import com.dotobokuri.fleet.nativeapp.ui.CommodoresScreen
 import com.dotobokuri.fleet.nativeapp.ui.ConnectScreen
@@ -21,14 +24,18 @@ import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 class MainActivity : ComponentActivity() {
   private val viewModel: FleetViewModel by viewModels()
   private var systemBarsDark: Boolean? = null
+  private var appliedNightMode: DeviceColorMode? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    applyAppNightMode(viewModel.settingsCoordinator.state.value.deviceAppearance.colorMode)
     // The stored appearance loads synchronously, so the first frame already has matching bar icons.
     val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     applySystemBars(viewModel.settingsCoordinator.state.value.deviceAppearance.colorMode.isDark(systemDark))
     setContent {
       val settingsState by viewModel.settingsCoordinator.state.collectAsStateWithLifecycle()
+      val colorMode = settingsState.deviceAppearance.colorMode
+      LaunchedEffect(colorMode) { applyAppNightMode(colorMode) }
       FleetSettingsEnvironment(
         appearance = settingsState.deviceAppearance,
         resolvedLanguage = settingsState.resolvedLanguage,
@@ -48,6 +55,23 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  /**
+   * Android 12+ keeps the app's own night mode and draws the next launch's splash and window from it,
+   * so a dark choice never starts on a light screen. System follows the device (AUTO). The activity
+   * handles `uiMode` itself (manifest), so a change re-themes Compose without recreating the screen.
+   * Before Android 12 the starting window can only follow the device's mode (values-night).
+   */
+  private fun applyAppNightMode(mode: DeviceColorMode) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || appliedNightMode == mode) return
+    appliedNightMode = mode
+    val night = when (mode) {
+      DeviceColorMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+      DeviceColorMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+      DeviceColorMode.DARK -> UiModeManager.MODE_NIGHT_YES
+    }
+    runCatching { getSystemService(UiModeManager::class.java)?.setApplicationNightMode(night) }
   }
 
   /** Status and navigation bar icons follow the app appearance; bars stay transparent edge to edge. */

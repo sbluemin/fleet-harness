@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.FleetNative" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- The window behind the first Compose frame follows the app's night mode, never a fixed light. -->
+    <style name="Theme.FleetNative" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fleet_window_background</item>
+    </style>
 </resources>

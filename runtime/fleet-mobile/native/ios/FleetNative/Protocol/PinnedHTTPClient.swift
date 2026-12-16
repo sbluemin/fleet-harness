@@ -287,9 +287,77 @@ final class PinnedHTTPClient: @unchecked Sendable {
         continue
       }
       let tone = entry["tone"] as? String
-      result[key] = MongleLook(base: base, tone: tone)
+      let origin = (entry["origin"] as? NSNumber).flatMap { number -> Int? in
+        guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return Int(exactly: number.doubleValue)
+      }
+      result[key] = MongleLook(base: base, tone: tone, origin: origin)
     }
     return result
+  }
+
+  /// The editor's `set` write for one Commodore's look. The key is always that Commodore's own avatar key,
+  /// so this capability cannot repaint another Theater or Objective.
+  /// `MONGLE_BASE_COUNT`, the stored range with the promoted three, and `IDENTITY_TONES` (fleet-protocol).
+  static let avatarPlainBases = 15
+  static let avatarMaxBase = 18
+  static let avatarTones: Set<String> = ["crimson", "amber", "moss", "teal", "cerulean", "indigo", "plum", "rose"]
+
+  static func commodoreAvatarSetBody(commodoreId: String, base: Int, tone: String?) throws -> Data {
+    // A promoted base keeps its signature color, so only a plain base may carry a tone.
+    guard !commodoreId.isEmpty, (1...avatarMaxBase).contains(base),
+          tone == nil || (base <= avatarPlainBases && avatarTones.contains(tone!)) else {
+      throw ConsoleClientError.invalidRequest
+    }
+    let payload: [String: Any] = [
+      "mode": "set",
+      "key": MongleSpec.commodoreAvatarKey(commodoreId),
+      "base": base,
+      "tone": tone.map { $0 as Any } ?? NSNull(),
+    ]
+    return try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+  }
+
+  /// `PUT /api/v1/avatars` (origin-write gate). The response is always the whole saved book.
+  func setCommodoreAvatar(
+    endpoint: ConsoleEndpoint,
+    commodoreId: String,
+    base: Int,
+    tone: String?,
+    request: RequestLifetime
+  ) async throws -> [String: MongleLook] {
+    let body = try Self.commodoreAvatarSetBody(commodoreId: commodoreId, base: base, tone: tone)
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: "PUT",
+      path: "/api/v1/avatars",
+      includeOrigin: true,
+      body: body,
+      request: request
+    )
+    switch response.statusCode {
+    case 200...299:
+      return try Self.verifiedAvatarBook(response.body, commodoreId: commodoreId, base: base, tone: tone)
+    case 401:
+      throw authenticationFailure(response.body)
+    case 403:
+      throw ConsoleClientError.hostMismatch
+    case 429:
+      throw ConsoleClientError.rateLimited(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    case 503:
+      throw ConsoleClientError.serverBusy(retryAfterSeconds: parseRetryAfter(response.firstHeader("Retry-After")))
+    default:
+      throw ConsoleClientError.httpStatus(response.statusCode)
+    }
+  }
+
+  /// A 2xx whose book does not hold exactly the requested look for this key is a failure, not a save.
+  static func verifiedAvatarBook(_ body: Data, commodoreId: String, base: Int, tone: String?) throws -> [String: MongleLook] {
+    let book = try parseAvatarBook(body)
+    guard let saved = book[MongleSpec.commodoreAvatarKey(commodoreId)], saved.base == base, saved.tone == tone else {
+      throw ConsoleClientError.invalidResponse
+    }
+    return book
   }
 
   // MARK: - Attachments

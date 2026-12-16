@@ -15,17 +15,25 @@ struct CommodoreProfileView: View {
   @State private var showDeleteSheet = false
   @State private var pendingRemovalTheater: ProfileTheaterSummary?
   @State private var didApplyFocus = false
+  @Environment(\.commodoreDetailAvatarBook) private var avatarBook
   private let focus: CommodoreProfileFocus?
+  private let showsDescription: Bool
+  private let title: String?
 
   init(session: ConsoleSessionHandle, commodoreId: String) {
     _store = StateObject(wrappedValue: CommodoreProfileStore(session: session, commodoreId: commodoreId))
     self.focus = nil
+    self.showsDescription = true
+    self.title = nil
   }
 
   /// The Commodore detail screen owns the store so its rows keep showing the values edited here.
-  init(store: CommodoreProfileStore, focus: CommodoreProfileFocus? = nil) {
+  /// Its Settings row leaves the description to the Info section (6272638ac `info` / `settings`).
+  init(store: CommodoreProfileStore, focus: CommodoreProfileFocus? = nil, showsDescription: Bool = true, title: String? = nil) {
     _store = StateObject(wrappedValue: store)
     self.focus = focus
+    self.showsDescription = showsDescription
+    self.title = title
   }
 
   private var strings: ProfileStrings { store.strings }
@@ -62,7 +70,7 @@ struct CommodoreProfileView: View {
         profileForm
       }
     }
-    .navigationTitle(strings.title)
+    .navigationTitle(title ?? strings.title)
     .navigationBarTitleDisplayMode(.inline)
     .task {
       await store.loadIfNeeded()
@@ -189,7 +197,7 @@ struct CommodoreProfileView: View {
       }
 
       headerSection
-      descriptionSection
+      if showsDescription { descriptionSection }
       theatersSection
       modelsSection
       sessionSection
@@ -237,7 +245,7 @@ struct CommodoreProfileView: View {
   private var avatarInput: MongleAvatarInput {
     let phase = store.view?.run.phase ?? "idle"
     if let spec = MongleSpec.shared {
-      let look = spec.resolveLook(forCommodoreId: store.commodoreId, in: [:])
+      let look = spec.resolveLook(forCommodoreId: store.commodoreId, in: avatarBook ?? [:])
       let state = spec.stateName(for: phase)
       return MongleAvatarInput(
         baseId: look.base,

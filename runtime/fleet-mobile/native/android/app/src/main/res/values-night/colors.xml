@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- FleetTheme DarkColors.background. fleet_icon_background is not overridden: the icon stays as it is. -->
+    <color name="fleet_splash_background">#0A0A0C</color>
+    <color name="fleet_window_background">#0A0A0C</color>
+</resources>

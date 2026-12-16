@@ -200,6 +200,10 @@ private struct OpenUICopyButton: View {
 enum OpenUIStyle {
   static let surface = Color.primary.opacity(0.05)
   static let stroke = Color.primary.opacity(0.12)
+  /// Neutral control colour that follows the app's light/dark appearance instead of the system blue:
+  /// near-black on light, near-white on dark. `controlInk` is the label on a filled control.
+  static let control = Color.primary
+  static let controlInk = Color(.systemBackground)
 
   static func color(_ tone: OpenUITone?) -> Color {
     switch tone {
@@ -519,6 +523,7 @@ private struct OpenUITabsView: View {
       }
       .pickerStyle(.segmented)
       .labelsHidden()
+      .tint(OpenUIStyle.control)
       let index = min(selection, tabs.count - 1)
       ForEach(Array(tabs[index].children.enumerated()), id: \.offset) { _, child in
         OpenUIElementView(element: child, labels: labels, fontSize: fontSize)
@@ -716,7 +721,7 @@ private struct OpenUIEntityRow: View {
             }
           }
           .font(.system(size: small * 0.88, weight: .medium))
-          .foregroundStyle(Color.accentColor)
+          .foregroundStyle(OpenUIStyle.control)
         }
         .padding(8)
         .background(OpenUIStyle.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -765,8 +770,8 @@ private struct OpenUIActionButton: View {
         }
         .font(.system(size: fontSize * 0.78, weight: .semibold))
         .padding(.horizontal, 11).padding(.vertical, 7)
-        .foregroundStyle(button.primary ? Color.white : Color.accentColor)
-        .background(button.primary ? Color.accentColor : Color.accentColor.opacity(0.1), in: Capsule())
+        .foregroundStyle(button.primary ? OpenUIStyle.controlInk : OpenUIStyle.control)
+        .background(button.primary ? OpenUIStyle.control : OpenUIStyle.control.opacity(0.1), in: Capsule())
       }
       .buttonStyle(.plain)
       .disabled(disabled)
@@ -817,8 +822,8 @@ private struct OpenUISubmitRow: View {
           Label(drafted ? labels.draftFilled : labels.fillDraft, systemImage: drafted ? "checkmark" : "square.and.pencil")
             .font(.system(size: fontSize * 0.78, weight: .semibold))
             .padding(.horizontal, 11).padding(.vertical, 7)
-            .foregroundStyle(Color.accentColor)
-            .background(Color.accentColor.opacity(0.1), in: Capsule())
+            .foregroundStyle(OpenUIStyle.control)
+            .background(OpenUIStyle.control.opacity(0.1), in: Capsule())
         }
         .buttonStyle(.plain)
         .disabled(!interaction.isFinal || message == nil)
@@ -835,8 +840,8 @@ private struct OpenUISubmitRow: View {
         }
         .font(.system(size: fontSize * 0.78, weight: .semibold))
         .padding(.horizontal, 11).padding(.vertical, 7)
-        .foregroundStyle(Color.white)
-        .background(Color.accentColor, in: Capsule())
+        .foregroundStyle(OpenUIStyle.controlInk)
+        .background(OpenUIStyle.control, in: Capsule())
       }
       .buttonStyle(.plain)
       .disabled(fieldsDisabled || message == nil)
@@ -924,6 +929,7 @@ private struct OpenUIFormView: View {
               Text(verbatim: label)
             }
             .pickerStyle(.menu)
+            .tint(OpenUIStyle.control)
           }
         }
       }
@@ -982,7 +988,7 @@ private struct OpenUIChecklistView: View {
         } label: {
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: checked[index] ? "checkmark.square.fill" : "square")
-              .foregroundStyle(checked[index] ? Color.accentColor : Color.secondary)
+              .foregroundStyle(checked[index] ? OpenUIStyle.control : Color.secondary)
             VStack(alignment: .leading, spacing: 1) {
               Text(verbatim: item.label).font(.system(size: fontSize * 0.86)).foregroundStyle(.primary)
               if let note = item.note { Text(verbatim: note).font(.system(size: fontSize * 0.75)).foregroundStyle(.secondary) }

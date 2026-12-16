@@ -1209,6 +1209,8 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
 
 struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>: View {
   @State private var ownerRequest: OwnerConversationRequest?
+  /// The conversation below lends its composer here; the detail's Log section borrows it.
+  @StateObject private var composerLink = ConversationComposerLink()
   let profileSession: ConsoleSessionHandle?
   let isKorean: Bool
   let consoleId: String
@@ -1234,6 +1236,7 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .mobileHomeFloatingHeader(veil: ConversationCanvas.color) { conversationHeader }
     .background(ConversationCanvas.color)
+    .environment(\.conversationComposerLink, composerLink)
   }
 
   private var conversationHeader: some View {

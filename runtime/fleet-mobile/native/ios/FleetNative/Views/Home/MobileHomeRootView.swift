@@ -333,7 +333,8 @@ private struct PhoneNavigation<Feed: View, More: View, Conversation: View>: View
         MobileHomeBottomTabBar(
           activeTab: store.activeTab,
           accessibilityFocus: accessibilityFocus,
-          onSelect: onTab
+          onSelect: onTab,
+          underConversation: presented
         )
         .transition(.identity)
       }
@@ -423,7 +424,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @State private var attentionExpiryTick: Int64 = 0
   @State private var bannerState = AttentionBannerState()
   @State private var bannerPresentation: AttentionBannerPresentation? = nil
-  @State private var pendingObjectiveAttentionDestination: AttentionDestination? = nil
+  /// Stable reference for the objective detail's way back to its owner; never replaced, only re-armed.
+  @State private var objectiveOwnerPort = ObjectiveOwnerPort()
   @State private var motion = MobileHomeMotionDriver()
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.fleetAppLightMotion) private var appLightMotion
@@ -709,7 +711,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           scenePhase == .active,
           isRosterVerified else { return false }
     guard !store.isApprovalPanelOpen, taskForce.onOpenTaskForce(taskForceId, from: generation) else { return false }
-    pendingObjectiveAttentionDestination = nil
     focusCoordinator.cancelPending(clearReturnTarget: true)
     // Keep Home underneath the room, including when a removal ends the visit.
     store.selectTab(.home, isSplit: isSplit)
@@ -788,6 +789,14 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       }
       .allowsHitTesting(!hideBothPanes)
       .environment(\.mobileHomeAccessibilityOccluded, hideBothPanes)
+      .environment(\.commodoreAttentionProjection, hasLiveAttention ? attentionProjection : nil)
+      .environment(\.openCommodoreAttention, handleAttentionRow)
+      .environment(\.openCommodoreBoard, { owner in openAllObjectives(for: owner) })
+      .environment(\.openOwnedObjective, { owner, id in
+        openObjectiveFromAttention(ownerId: owner, objectiveId: id)
+      })
+      .environment(\.objectiveOwnerPort, objectiveOwnerPort)
+      .environment(\.commodoreArchive, isArchiveSearchAuthorized ? archiveSearchAssembler : nil)
       .accessibilityElement(children: hideBothPanes ? .ignore : .contain)
       .accessibilityHidden(hideBothPanes)
 
@@ -962,6 +971,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       lastMoreSessionKey = session.sessionKey
       configureMoreCallbacks()
       syncMoreCoordinator()
+      armObjectiveOwnerPort()
     }
     .onReceive(attentionItemsPublisher) { items in
       let ready = attentionStore?.approvalsReady == true
@@ -1006,13 +1016,13 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       syncMoreCoordinator()
     }
     .onChange(of: session.sessionKey) { _, newKey in
+      armObjectiveOwnerPort()
       attentionItems = attentionStore?.items ?? []
       attentionAccess = attentionStore?.access
       store.clearAttentionReturnOrigin()
       store.closeApprovalPanel()
       store.clearFocusedQuestionAskId()
       resetAttentionBannerState()
-      pendingObjectiveAttentionDestination = nil
       isCreateSheetPresented = false
       pendingCreatedCommodoreId = nil
       pendingCreatedTaskForceId = nil
@@ -1024,10 +1034,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       configureMoreCallbacks()
       syncMoreCoordinator()
     }
-    .onChange(of: objectiveRouter.route) { _, newRoute in
-      if newRoute == nil {
-        pendingObjectiveAttentionDestination = nil
-      }
+    .onChange(of: isRosterVerified) { _, _ in armObjectiveOwnerPort() }
+    .onChange(of: objectiveRouter.route) { _, _ in
       syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
       syncArchiveSearchRuntime()
     }
@@ -1046,6 +1054,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       syncMoreCoordinator()
     }
     .onDisappear {
+      // The port lives in Home's state; drop the closure that captures this view so nothing outlives Home.
+      objectiveOwnerPort.openCommodore = nil
+      objectiveOwnerPort.setOwners([])
       archiveSearchAssembler?.suspendHome()
       focusCoordinator.cancelPending(clearReturnTarget: true)
       homeObjectivesStore.stopFeed()
@@ -1054,10 +1065,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       moreCoordinator.updateCallbacks(MoreHostCallbacks(onNavigate: { _ in }))
     }
     .onChange(of: scopeKey) { _, newScope in
+      armObjectiveOwnerPort()
       resetGestureState()
       searchDismissing = false
       objectiveRouter.closeImmediately()
-      pendingObjectiveAttentionDestination = nil
       isCreateSheetPresented = false
       pendingCreatedCommodoreId = nil
       pendingCreatedTaskForceId = nil
@@ -1092,6 +1103,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
     .onChange(of: commodores) { _, _ in
       reconcileRosterState()
+      armObjectiveOwnerPort()
       objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
       tryOpenPendingCreatedCommodore()
     }
@@ -1149,6 +1161,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       scheduleGestureRecoveryIfNeeded()
     }
     .onChange(of: scenePhase) { _, phase in
+      // The port's closure checks the scene phase it captured; keep that snapshot current.
+      armObjectiveOwnerPort()
       if phase != .active && dragAxis != .undecided {
         recoverCancelledGesture()
       }
@@ -1214,10 +1228,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         ? .identity
         : (reduceMotion ? .opacity : .move(edge: .trailing))
       ObjectiveBrowserView(
-        attentionDestination: pendingObjectiveAttentionDestination,
         store: objectiveStore,
         avatarBook: avatarBook,
         initialTarget: route.initialTarget,
+        initialCommodoreFilter: route.initialCommodoreFilter,
         onArchiveStandalone: archiveSearchAssembler.map { assembler in
           { objective in await assembler.archiveStandaloneObjective(objective) }
         },
@@ -1404,7 +1418,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       guard isRosterVerified else { return }
       // This is a new destination, not Back to the original objective launcher.
       focusCoordinator.cancelPending(clearReturnTarget: true)
-      pendingObjectiveAttentionDestination = nil
       objectiveRouter.closeImmediately()
     }
     action()
@@ -1921,12 +1934,12 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
   }
 
-  private func openAllObjectives() {
+  private func openAllObjectives(for owner: String? = nil) {
     guard scenePhase == .active, isRosterVerified, session.isValid, session.accessGrade == .full else { return }
-    pendingObjectiveAttentionDestination = nil
-    focusCoordinator.captureReturnTarget(.flowButton)
+    if let owner, !commodores.contains(where: { $0.commodoreId == owner }) { return }
+    focusCoordinator.captureReturnTarget(owner == nil ? .flowButton : .conversationHeader)
     withAnimation(objectivePushAnimation) {
-      objectiveRouter.openAll(session: session)
+      objectiveRouter.openAll(session: session, commodoreId: owner)
     }
   }
 
@@ -1936,7 +1949,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           session.isValid,
           session.accessGrade == .full,
           let owner = commodores.first(where: { $0.commodoreId == item.commodoreId }) else { return }
-    pendingObjectiveAttentionDestination = nil
     // Select the owner's conversation first so Back from detail returns directly to that conversation.
     openCommodoreWithMotion(owner)
     focusCoordinator.captureReturnTarget(.conversationHeader)
@@ -1952,7 +1964,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   private func dismissObjectiveOverlay() {
     guard objectiveRouter.route != nil else { return }
-    pendingObjectiveAttentionDestination = nil
     focusCoordinator.queueReturn(fallback: fallbackReturnTarget)
     withAnimation(objectivePopAnimation) {
       objectiveRouter.close()
@@ -2019,11 +2030,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     case .approvals:
       openApprovalPanel()
 
-    case let .information(ownerId, objectiveId):
-      openObjectiveFromAttention(ownerId: ownerId, objectiveId: objectiveId, destination: nil)
-
-    case let .commander(ownerId, objectiveId), let .ledger(ownerId, objectiveId, _):
-      openObjectiveFromAttention(ownerId: ownerId, objectiveId: objectiveId, destination: row.destination)
+    case let .information(ownerId, objectiveId), let .commander(ownerId, objectiveId), let .ledger(ownerId, objectiveId, _):
+      // Every objective row, including a waiting session, opens the objective detail.
+      openObjectiveFromAttention(ownerId: ownerId, objectiveId: objectiveId)
 
     case let .question(ownerId, askId):
       guard commodores.contains(where: { $0.commodoreId == ownerId }) else { return }
@@ -2037,11 +2046,23 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
   }
 
-  private func openObjectiveFromAttention(
-    ownerId: String,
-    objectiveId: String,
-    destination: AttentionDestination?
-  ) {
+  /// Re-armed from the existing roster, session, scope and verification handlers (no per-render key), so the
+  /// port never carries an older login's roster; `open` re-checks roster and access at tap time anyway.
+  private func armObjectiveOwnerPort() {
+    let allowed = isRosterVerified && session.isValid && session.accessGrade == .full
+    objectiveOwnerPort.setOwners(allowed ? Set(commodores.map(\.commodoreId)) : [])
+    objectiveOwnerPort.openCommodore = allowed ? { id in openOwnerConversationFromObjective(id) } : nil
+  }
+
+  /// "Talk to the Commodore" on an objective detail: close the objective (or search) on top, then open the
+  /// owner's existing conversation. The roster and access are checked again at tap time.
+  private func openOwnerConversationFromObjective(_ commodoreId: String) {
+    guard scenePhase == .active, isRosterVerified, session.isValid, session.accessGrade == .full,
+          let owner = commodores.first(where: { $0.commodoreId == commodoreId }) else { return }
+    selectFromRail { openCommodoreWithMotion(owner) }
+  }
+
+  private func openObjectiveFromAttention(ownerId: String, objectiveId: String) {
     guard scenePhase == .active,
           isRosterVerified,
           session.isValid,
@@ -2049,7 +2070,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           commodores.contains(where: { $0.commodoreId == ownerId }) else { return }
     if let visit = activeTaskForceVisit { taskForce.close(visit) }
     store.clearAttentionReturnOrigin()
-    pendingObjectiveAttentionDestination = destination
     focusCoordinator.captureReturnTarget(accessibilityFocus ?? fallbackReturnTarget)
     withAnimation(objectivePushAnimation) {
       objectiveRouter.openDirect(
