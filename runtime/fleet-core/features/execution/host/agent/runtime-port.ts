@@ -71,15 +71,8 @@ export interface PluginHomeMigrationPort {
   rollbackHome?(provider: "codex" | "antigravity", home: string, options?: PluginHomeMigrationOptions): Promise<unknown>;
 }
 
-/** Transitional shape so untouched `core/host/bootstrap` compiles before Mission 7 replaces `PluginHomes`. */
-type LegacyPluginHomesShape = { readonly codexSessionPlugins: unknown; readonly agySessionPlugins: unknown };
-
-export type RuntimePluginHomesPort =
-  | (PluginHomeMigrationPort & Partial<LegacyPluginHomesShape>)
-  | LegacyPluginHomesShape;
-
 export interface RuntimeHosts {
-  readonly pluginHomes?: () => RuntimePluginHomesPort | undefined;
+  readonly pluginHomes?: () => PluginHomeMigrationPort | undefined;
   readonly mcpRelay?: () => SessionMcpRelayPort | undefined;
   readonly stdio?: StdioHost;
   readonly homes?: Pick<RuntimeHomes, "resolve" | "revision">;
@@ -239,10 +232,7 @@ export async function withHomeMigration<T>(
   home: string,
   run: (migration: PreparedHomeMigration) => Promise<T>,
 ): Promise<T> {
-  const rawPort = pluginHomes?.();
-  const port: PluginHomeMigrationPort | undefined = rawPort && ("prepareHome" in rawPort || "commitHome" in rawPort || "rollbackHome" in rawPort)
-    ? rawPort as PluginHomeMigrationPort
-    : undefined;
+  const port = pluginHomes?.();
   const prepare = port?.prepareHome;
   let prepared = false;
   let failed = false;

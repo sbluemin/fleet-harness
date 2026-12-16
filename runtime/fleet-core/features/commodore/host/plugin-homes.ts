@@ -6,9 +6,6 @@ import path from "node:path";
 
 import { COMPONENT_KEYS, type PluginMcpServer } from "./plugins.js";
 
-/** 플러그인 MCP 선언 하나(`pluginMcpServers`의 config) — 타입 이름은 plugins.ts 가 소유한다. */
-type ExternalMcpServer = PluginMcpServer["config"];
-
 /**
  * 기존 CLI 홈의 Fleet 플러그인 설치분 안전 이전·복원 및 중복 보고.
  *
@@ -70,7 +67,7 @@ export type PluginHomeMigrationPhase =
 export interface PluginHomePrepareOptions {
   /**
    * 이 호출이 세션 주입 수명 주기(이후 `commitHome`/`rollbackHome` 호출)를 소유해 lease 를 잡을지 여부.
-   * `prepareHome` 기본값은 `true`, `prepareAll`·`syncPlugins`·`syncAll`은 고아 lease 를 남기지 않기 위해 `false`다.
+   * `prepareHome` 기본값은 `true`, `prepareAll`은 고아 lease 를 남기지 않기 위해 `false`다.
    */
   readonly acquireLease?: boolean;
 }
@@ -107,7 +104,7 @@ export interface PluginHomeMigrationReport {
 }
 
 /**
- * 실행기(임무 5)·통합부(임무 8)가 사용하는 이전·복원 연결 포트.
+ * 세션 실행기가 사용하는 이전·복원 연결 포트.
  *
  * - 세션 주입 전: `prepareHome(provider, home)` → 반환된 `leaseId`와 `excludePluginIds`를 보관.
  * - 세션 주입 성공 후: `commitHome(provider, home, { leaseId })`.
@@ -121,27 +118,6 @@ export interface PluginHomeMigrationPort {
   inspectHome(provider: PluginHomeProvider, home: string): Promise<PluginHomeMigrationReport>;
   failures(): readonly PluginHomeMigrationReport[];
   duplicates(): readonly PluginHomeMigrationReport[];
-}
-
-/** 기존 `server.ts`의 `syncPlugins`/`syncAll` 호출부와 호환되는 보고 형태(신규 설치·갱신은 항상 빈 배열). */
-export interface PluginHomeSyncReport extends PluginHomeMigrationReport {
-  readonly installed: readonly string[];
-  readonly updated: readonly string[];
-}
-
-/** 실행기 대체 전까지 `runtime-port.ts` 타입 호환을 유지하기 위한 스텁 반환형. */
-export interface CodexSessionPlugins {
-  readonly config: { readonly plugins: Readonly<Record<string, { readonly enabled: boolean }>> };
-  readonly missing: readonly string[];
-}
-
-/** 실행기 대체 전까지 `runtime-port.ts` 타입 호환을 유지하기 위한 스텁 반환형. */
-export interface AgySessionPlugins {
-  readonly additionalRoots: readonly string[];
-  readonly plugins: readonly { readonly source: string; readonly folder: string }[];
-  readonly externalMcpServers?: Readonly<Record<string, ExternalMcpServer>>;
-  readonly missing: readonly string[];
-  dispose(): Promise<void>;
 }
 
 export interface PluginHomesOptions {
@@ -918,12 +894,6 @@ export function createPluginHomes(options: PluginHomesOptions) {
     return reports;
   };
 
-  const toSyncReport = (report: PluginHomeMigrationReport): PluginHomeSyncReport => ({
-    ...report,
-    installed: [],
-    updated: [],
-  });
-
   return {
     prepareHome,
     prepareAll,
@@ -937,20 +907,6 @@ export function createPluginHomes(options: PluginHomesOptions) {
       return [...lastDuplicates.values()];
     },
 
-    // ── 기존 호출부(`server.ts`·`runtime-port.ts`) 무수정 호환 브리지 ───────────
-    // 홈 설치·변환·등록은 중단되었으며 `syncPlugins`/`syncAll`은 고아 lease 없이 1단계 안전 이전만 수행한다.
-    async syncPlugins(provider: PluginHomeProvider, home: string): Promise<PluginHomeSyncReport> {
-      return toSyncReport(await prepareHome(provider, home, { acquireLease: false }));
-    },
-    async syncAll(): Promise<readonly PluginHomeSyncReport[]> {
-      return (await prepareAll()).map(toSyncReport);
-    },
-    async codexSessionPlugins(_home: string, allow: readonly string[]): Promise<CodexSessionPlugins> {
-      return { config: { plugins: {} }, missing: [...new Set(allow.map(realOrResolved))] };
-    },
-    async agySessionPlugins(_home: string, allow: readonly string[], _sessionOptions?: { readonly tempRoot?: string; readonly signal?: AbortSignal }): Promise<AgySessionPlugins> {
-      return { additionalRoots: [], plugins: [], missing: [...new Set(allow.map(realOrResolved))], dispose: async () => undefined };
-    },
   };
 }
 

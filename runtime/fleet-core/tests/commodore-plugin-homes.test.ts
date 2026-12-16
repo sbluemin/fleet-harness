@@ -100,18 +100,15 @@ describe("plugin homes migration and rollback", () => {
       mcpServersOf: pluginMcpServers,
     });
 
-    const reports = await homes.syncAll();
-    expect(reports.map((r) => [r.provider, r.phase, r.changed, r.installed, r.updated])).toEqual([
-      ["codex", "clean", false, [], []],
-      ["antigravity", "clean", false, [], []],
+    const reports = await homes.prepareAll();
+    expect(reports.map((r) => [r.provider, r.phase, r.changed])).toEqual([
+      ["codex", "clean", false],
+      ["antigravity", "clean", false],
     ]);
     expect(fs.readdirSync(codexHome)).toEqual([]);
     expect(fs.readdirSync(agyHome)).toEqual([]);
     expect(fs.existsSync(path.join(root, "agent-runtime", "antigravity", "fleet-plugins.json"))).toBe(false);
     expect(fs.existsSync(path.join(root, "agent-runtime", "antigravity", ".fleet-plugin-migration"))).toBe(false);
-    // 호환 스텁도 홈 플러그인을 활성화하거나 복사하지 않는다.
-    expect(await homes.codexSessionPlugins(codexHome, [source])).toEqual({ config: { plugins: {} }, missing: [source] });
-    expect(await homes.agySessionPlugins(agyHome, [source])).toMatchObject({ additionalRoots: [], plugins: [], missing: [source] });
   });
 
   it("migrates only verified Fleet-owned Codex installs (including legacy source-verified records), preserves user/modified/unknown/login/Figma state, and reports duplicates", async () => {
@@ -487,8 +484,8 @@ describe("plugin homes migration and rollback", () => {
       mcpServersOf: pluginMcpServers,
     });
 
-    // 시나리오 1: 기존 `syncPlugins` 호출이 먼저 돌아도 고아 lease 를 남기지 않는다.
-    const warmed = await homes.syncPlugins("codex", codexHome);
+    // 시나리오 1: 세션 없는 준비 작업이 먼저 돌아도 고아 lease 를 남기지 않는다.
+    const warmed = await homes.prepareHome("codex", codexHome, { acquireLease: false });
     expect(warmed.phase).toBe("prepared");
     expect(warmed.leaseId).toBeUndefined();
 
@@ -517,7 +514,7 @@ describe("plugin homes migration and rollback", () => {
     expect(lateRollback.phase).toBe("committed");
     expect(lateRollback.changed).toBe(false);
 
-    // 시나리오 2: syncPlugins 뒤 세션 하나가 실패하면 고아 lease 에 막히지 않고 즉시 복원된다.
+    // 시나리오 2: 준비 작업 뒤 세션 하나가 실패하면 고아 lease 에 막히지 않고 즉시 복원된다.
     const codexHome2 = path.join(root, "codex2");
     const seed2 = await seedCodexFleetInstall(codexHome2, "tool", src, "s");
     write(path.join(codexHome2, "fleet-plugins.json"), JSON.stringify({
@@ -526,7 +523,7 @@ describe("plugin homes migration and rollback", () => {
     }));
     write(path.join(codexHome2, "config.toml"), '[plugins."tool@fleet"]\nenabled = true\n');
 
-    await homes.syncPlugins("codex", codexHome2);
+    await homes.prepareHome("codex", codexHome2, { acquireLease: false });
     const [a2, b2] = await Promise.all([
       homes.prepareHome("codex", codexHome2),
       homes.prepareHome("codex", codexHome2),
