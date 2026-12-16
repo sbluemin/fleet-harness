@@ -8,6 +8,7 @@ import {
 } from "@fleet-console/models";
 
 import { buildAntigravityRuntimeInputs } from "../runtime-inputs/antigravity.js";
+import type { SessionPluginSkill } from "../../shared/agent.js";
 import { withEstimatedContextSession } from "./context-estimate.js";
 import { chatChildEnv, withCallerSessionId } from "./launch-env.js";
 import type { AgentRuntimeRequest, StdioHost, ChatRuntimeRequest } from "./runtime-port.js";
@@ -32,6 +33,7 @@ function checkMcp(mcp: readonly RuntimeMcpEndpoint[], internal: ReadonlySet<stri
 }
 
 export async function openCodex(host: StdioHost, home: string, request: AgentRuntimeRequest | ChatRuntimeRequest, options: {
+  readonly skills?: readonly SessionPluginSkill[];
   readonly compactCeiling?: CompactCeiling | null;
   readonly modelSpeed?: ModelSpeedChoice;
   /** Installed disabled in the account home; only the owning role's selection is enabled in memory. */
@@ -101,13 +103,16 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
       ...(request.effort ? { effort: request.effort } : {}), ...(request.signal ? { signal: request.signal } : {}),
     });
     // Codex 0.177.4 loads only "- mcp__<server>" names (no tool descriptions/schemas) and omits
-    // skill descriptions/bodies; plugin skill names/paths are not in session inputs so they stay excluded.
+    // skill descriptions/bodies. Count the short catalog entry for each selected plugin skill.
     const fleetMcp = built.mcp
       .filter((endpoint) => internalMcp.has(endpoint.name))
       .map((endpoint) => ({ server: endpoint.name, name: `mcp__${endpoint.name}`, text: `- mcp__${endpoint.name}` }));
     const estimated = withEstimatedContextSession(session, {
       ...(prompt && prompt.mode !== "preset" && prompt.text ? { systemPrompt: prompt.text } : {}),
-      ...(fleetMcp.length > 0 ? { mcpTools: fleetMcp } : {}),
+      mcpTools: fleetMcp,
+      skills: (options.skills ?? []).map(({ name, plugin, relativePath }) => ({
+        name, plugin, source: "plugin", text: `- ${plugin}:${name}: (file: r1/${plugin}/local/${relativePath})`,
+      })),
     });
     return delegate(estimated, {
       // AgentHost appends every text event, whereas chat needs both live deltas and a complete ledger block.
