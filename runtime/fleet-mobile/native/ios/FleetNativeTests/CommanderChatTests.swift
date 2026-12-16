@@ -173,6 +173,15 @@ final class CommanderChatTests: XCTestCase {
     }
   }
 
+  // A yield does not guarantee that the fake session has registered a socket or continuation.
+  private func waitForRegistration(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+    let deadline = ContinuousClock.now + .seconds(3)
+    while !condition(), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    _ = try XCTUnwrap(condition() ? true : nil, "Timed out waiting for the fake session", file: file, line: line)
+  }
+
   private func settleTasks() async {
     for _ in 0..<8 {
       await Task.yield()
@@ -1006,7 +1015,7 @@ final class CommanderChatTests: XCTestCase {
 
   // MARK: - 10. Per-Task Token Isolation, Duplicate Session IDs & Overlapping getSessions
 
-  func testTaskTokenIsolationAcrossReactivationAndOverlappingSessions() async {
+  func testTaskTokenIsolationAcrossReactivationAndOverlappingSessions() async throws {
     let memberA = ObjectiveMember(id: "mem-a", role: "가", brief: nil, sessionName: nil, model: nil, effort: nil, outcome: nil)
     let objG = makeObjective(id: "obj-g", members: [memberA])
     let session = FakeCommanderChatSession()
@@ -1020,7 +1029,7 @@ final class CommanderChatTests: XCTestCase {
 
     let model = CommanderChatModel(objective: objG, session: session, persistence: CommanderChatMemoryStore())
     model.activate()
-    await settleTasks()
+    try await waitForRegistration { session.streamHistory["mem-a"]?.count == 1 }
     XCTAssertEqual(session.receiveChatCalls, ["mem-a"])
     let oldSocketEmit = session.streamHistory["mem-a"]?.first
 
@@ -1029,14 +1038,14 @@ final class CommanderChatTests: XCTestCase {
       CommanderChatAgentSessionInfo(sessionId: "mem-a", status: "dormant", turnState: "ended", chatActive: nil, generation: nil),
     ]
     await model.refreshSessions()
-    await settleTasks()
+    try await waitForRegistration { session.historyContinuations["mem-a"] != nil }
     XCTAssertEqual(session.historyCalls, ["mem-a"])
 
     session.sessions = [
       CommanderChatAgentSessionInfo(sessionId: "mem-a", status: "registered", turnState: "ended", chatActive: true, generation: nil),
     ]
     await model.refreshSessions()
-    await settleTasks()
+    try await waitForRegistration { session.streamHistory["mem-a"]?.count == 2 }
     XCTAssertEqual(session.receiveChatCalls, ["mem-a", "mem-a"])
 
     // Open new socket and commit its snapshot.
@@ -1062,9 +1071,9 @@ final class CommanderChatTests: XCTestCase {
     // Overlapping getSessions: older request failing after newer request succeeds must not flip sessionsLoaded or state.
     session.holdGetSessions = true
     let req1 = Task { await model.refreshSessions() }
-    await settleTasks()
+    try await waitForRegistration { session.getSessionsContinuations.count == 1 }
     let req2 = Task { await model.refreshSessions() }
-    await settleTasks()
+    try await waitForRegistration { session.getSessionsContinuations.count == 2 }
     session.resolveGetSessions(at: 1, .success([
       CommanderChatAgentSessionInfo(sessionId: "obj-g", status: "registered", turnState: "ended", chatActive: true, generation: "g-live"),
       CommanderChatAgentSessionInfo(sessionId: "mem-a", status: "registered", turnState: "ended", chatActive: true, generation: nil),
@@ -1225,7 +1234,7 @@ final class CommanderChatTests: XCTestCase {
 
     let model = CommanderChatModel(objective: objG, session: session, persistence: CommanderChatMemoryStore())
     model.activate()
-    await settleTasks()
+    try await waitForRegistration { ["obj-g", "mem-a", "mem-review"].allSatisfy { session.streamHistory[$0] != nil } }
 
     let broadcastId = "22222222-2222-2222-2222-222222222222"
     let directId = "33333333-3333-3333-3333-333333333333"
