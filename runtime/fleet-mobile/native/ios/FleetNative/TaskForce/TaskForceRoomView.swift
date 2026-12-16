@@ -58,6 +58,10 @@ struct TaskForceRoomView: View {
   var onOpenDrawer: (() -> Void)? = nil
   var onOpenCommodore: ((String) -> Void)? = nil
   var onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)? = nil
+  /// 발화 사령관이 해당 목표를 소유하는지 판정(미허용 목표 링크·미리보기 차단용).
+  var ownsObjective: ((_ commodoreId: String, _ objectiveId: String) -> Bool)? = nil
+  /// 허용된 목표의 제목·부제·배지 미리보기 해석기.
+  var resolveObjective: ((_ commodoreId: String, _ objectiveId: String) -> ObjectiveLinkPreview?)? = nil
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
@@ -399,15 +403,22 @@ struct TaskForceRoomView: View {
           let entryPorts = OpenUIPorts(
             canOpen: { raw in
               guard !speakerId.isEmpty, onOpenObjective != nil,
-                    case .objective = ConversationOpenUITarget.parse(raw) else { return false }
-              return true
+                    case .objective(let objectiveId) = ConversationOpenUITarget.parse(raw) else { return false }
+              return ownsObjective?(speakerId, objectiveId)
+                ?? entry.actions.contains(where: { $0.objectiveId == objectiveId })
             },
             open: { raw in
               guard !speakerId.isEmpty,
                     case .objective(let objectiveId) = ConversationOpenUITarget.parse(raw) else { return }
+              let allowed = ownsObjective?(speakerId, objectiveId)
+                ?? entry.actions.contains(where: { $0.objectiveId == objectiveId })
+              guard allowed else { return }
               onOpenObjective?(speakerId, objectiveId)
             },
             resolveObjective: { objectiveId in
+              if let resolved = resolveObjective?(speakerId, objectiveId) {
+                return resolved
+              }
               guard let action = entry.actions.first(where: { $0.objectiveId == objectiveId }),
                     !action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
               return ObjectiveLinkPreview(title: action.title)

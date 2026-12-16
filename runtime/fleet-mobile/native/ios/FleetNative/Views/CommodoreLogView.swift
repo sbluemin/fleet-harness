@@ -569,6 +569,7 @@ struct CommodoreLogView: View {
   let onRequest: (OwnerConversationRequest) -> Void
 
   @StateObject private var store: CommodoreLogStore
+  @State private var didInitialScroll = false
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.fleetFontScale) private var fleetFontScale
   private static let bottomId = "commodoreLogBottom"
@@ -627,39 +628,16 @@ struct CommodoreLogView: View {
   private var ledger: some View {
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 10) {
-          if store.hasMore {
-            Button {
-              Task { await store.loadOlder() }
-            } label: {
-              HStack(spacing: 6) {
-                if store.isLoadingOlder { ProgressView().controlSize(.small) }
-                Text(store.olderFailed
-                  ? (isKorean ? "이전 기록을 불러오지 못했어요. 다시 시도" : "Couldn’t load older log. Try again")
-                  : (isKorean ? "이전 기록 더 보기" : "Show older log"))
-              }
-              .fleetFont(.footnote, weight: .semibold)
-              .frame(maxWidth: .infinity, minHeight: 36)
+        Group {
+          if store.lines.count <= 80 {
+            VStack(alignment: .leading, spacing: 10) {
+              ledgerRows
             }
-            .buttonStyle(.bordered)
-            .disabled(store.isLoadingOlder)
-            .accessibilityIdentifier("commodoreLogOlderButton")
-          }
-          // A lazy row can outlive the first, empty ownership lookup. Give it the resolved
-          // snapshot as a value; a closure reading the same store is not itself a change.
-          let ownerIds = store.ownerObjectiveIds
-          ForEach(store.lines) { line in
-            row(line, ownerIds: ownerIds).id(line.id)
-          }
-          if store.isTurning {
-            HStack(spacing: 6) {
-              ProgressView().controlSize(.small)
-              Text(isKorean ? "판단 중" : "Working").fleetFont(.footnote).foregroundStyle(.secondary)
+          } else {
+            LazyVStack(alignment: .leading, spacing: 10) {
+              ledgerRows
             }
-            .padding(.leading, 4)
-            .accessibilityIdentifier("commodoreLogWorking")
           }
-          Color.clear.frame(height: 1).id(Self.bottomId)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -667,13 +645,58 @@ struct CommodoreLogView: View {
         .frame(maxWidth: .infinity)
       }
       .refreshable { await store.load() }
-      .defaultScrollAnchor(.bottom)
+      .onAppear {
+        if !didInitialScroll && !store.lines.isEmpty {
+          didInitialScroll = true
+          proxy.scrollTo(Self.bottomId, anchor: .bottom)
+        }
+      }
+      .onChange(of: store.lines.isEmpty) { _, isEmpty in
+        if !didInitialScroll && !isEmpty {
+          didInitialScroll = true
+          proxy.scrollTo(Self.bottomId, anchor: .bottom)
+        }
+      }
       .onChange(of: store.lines.last?.id) { previous, _ in
         // Follow new turns, but keep the reader's place when older pages are prepended.
         guard previous != nil else { return }
         withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
       }
     }
+  }
+
+  @ViewBuilder
+  private var ledgerRows: some View {
+    if store.hasMore {
+      Button {
+        Task { await store.loadOlder() }
+      } label: {
+        HStack(spacing: 6) {
+          if store.isLoadingOlder { ProgressView().controlSize(.small) }
+          Text(store.olderFailed
+            ? (isKorean ? "이전 기록을 불러오지 못했어요. 다시 시도" : "Couldn’t load older log. Try again")
+            : (isKorean ? "이전 기록 더 보기" : "Show older log"))
+        }
+        .fleetFont(.footnote, weight: .semibold)
+        .frame(maxWidth: .infinity, minHeight: 36)
+      }
+      .buttonStyle(.bordered)
+      .disabled(store.isLoadingOlder)
+      .accessibilityIdentifier("commodoreLogOlderButton")
+    }
+    let ownerIds = store.ownerObjectiveIds
+    ForEach(store.lines) { line in
+      row(line, ownerIds: ownerIds).id(line.id)
+    }
+    if store.isTurning {
+      HStack(spacing: 6) {
+        ProgressView().controlSize(.small)
+        Text(isKorean ? "판단 중" : "Working").fleetFont(.footnote).foregroundStyle(.secondary)
+      }
+      .padding(.leading, 4)
+      .accessibilityIdentifier("commodoreLogWorking")
+    }
+    Color.clear.frame(height: 1).id(Self.bottomId)
   }
 
   @ViewBuilder
@@ -720,7 +743,6 @@ struct CommodoreLogView: View {
         fontSize: fleetFontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize,
         ports: openUIPorts(ownerIds)
       )
-      .id(ownerIds)
       .padding(12)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

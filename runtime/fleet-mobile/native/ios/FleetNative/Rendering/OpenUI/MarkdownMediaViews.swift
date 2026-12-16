@@ -193,8 +193,11 @@ struct MarkdownImageView: View {
       } label: {
         HStack(spacing: 3) {
           Text(labels.openInBrowser)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
           Image(systemName: "arrow.up.right")
         }
+        .fixedSize(horizontal: true, vertical: false)
         .font(.system(size: max(11, fontSize * 0.74), weight: .semibold))
         .foregroundStyle(OpenUIStyle.control)
         .padding(.horizontal, 9)

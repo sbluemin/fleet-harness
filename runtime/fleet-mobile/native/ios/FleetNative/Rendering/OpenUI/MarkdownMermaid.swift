@@ -133,6 +133,18 @@ enum MermaidDiagram: Equatable, Sendable {
     case .pie: return "pie"
     }
   }
+
+  /// 라이트박스 맞춤 배율 계산에 쓰는 다이어그램 본래 크기(pt).
+  var intrinsicSize: CGSize {
+    switch self {
+    case .flowchart(let chart):
+      return MermaidLayoutEngine.layoutFlowchart(chart).canvasSize
+    case .sequence(let seq):
+      return MermaidLayoutEngine.sequenceCanvasSize(seq)
+    case .pie(let pie):
+      return MermaidLayoutEngine.pieEstimatedSize(pie)
+    }
+  }
 }
 
 enum MermaidParseResult: Equatable, Sendable {
@@ -716,9 +728,9 @@ enum MermaidLayoutEngine {
       let w = max(84, min(200, CGFloat(maxChars) * 8.4 + 28))
       let h = max(38, CGFloat(lines.count) * 18 + 18)
       if node.shape == .diamond {
-        sizes[node.id] = CGSize(width: max(w, 96), height: max(h + 14, 54))
+        sizes[node.id] = CGSize(width: max(w + 26, 112), height: max(h + 22, 62))
       } else if node.shape == .circle {
-        let d = max(56, min(110, max(w * 0.72, h + 16)))
+        let d = max(64, min(132, max(w * 0.85, h + 22)))
         sizes[node.id] = CGSize(width: d, height: d)
       } else {
         sizes[node.id] = CGSize(width: w, height: h)
@@ -781,6 +793,43 @@ enum MermaidLayoutEngine {
       out.append((sg.title, expanded))
     }
     return out
+  }
+
+  static func sequenceCanvasSize(_ seq: MermaidSequence) -> CGSize {
+    let colWidth: CGFloat = 128
+    let pad: CGFloat = 20
+    let headerH: CGFloat = 38
+    let rowH: CGFloat = 44
+    let width = max(260, CGFloat(seq.participants.count) * colWidth + pad * 2)
+    let height = max(140, headerH + CGFloat(seq.items.count) * rowH + pad * 2 + 24)
+    return CGSize(width: width, height: height)
+  }
+
+  static func pieEstimatedSize(_ pie: MermaidPie) -> CGSize {
+    let pieSize: CGFloat = 156
+    let maxLabelChars = pie.slices.map(\.label.count).max() ?? 6
+    let valueWidth: CGFloat = pie.showData ? 76 : 40
+    let legendWidth = max(140, CGFloat(maxLabelChars) * 9.5 + valueWidth + 28)
+    let totalW = pieSize + 18 + legendWidth + 24
+    let legendH = CGFloat(pie.slices.count) * 22
+    let titleH: CGFloat = (pie.title?.isEmpty == false) ? 26 : 0
+    let totalH = max(pieSize, legendH) + titleH + 24
+    return CGSize(width: totalW, height: totalH)
+  }
+
+  /// 뷰포트 안에 다이어그램 전체가 여유 있게 들어오는 맞춤 배율(0.2...2.5 클램핑).
+  static func fitScale(
+    intrinsic: CGSize,
+    viewport: CGSize,
+    padding: CGFloat = 32,
+    minScale: CGFloat = 0.2,
+    maxScale: CGFloat = 2.5
+  ) -> CGFloat {
+    guard viewport.width > 1, viewport.height > 1 else { return 1.0 }
+    let availW = max(1, viewport.width - padding)
+    let availH = max(1, viewport.height - padding)
+    let raw = min(availW / max(1, intrinsic.width), availH / max(1, intrinsic.height))
+    return min(maxScale, max(minScale, raw))
   }
 }
 
@@ -999,7 +1048,8 @@ struct MermaidCanvasView: View {
           let text = Text(verbatim: node.label)
             .font(.system(size: 12, weight: .medium))
             .foregroundColor(inkColor)
-          context.draw(text, in: rect.insetBy(dx: 8, dy: 4))
+          let resolved = context.resolve(text)
+          context.draw(resolved, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
         }
       }
     }
@@ -1094,8 +1144,9 @@ struct MermaidCanvasView: View {
     let pad: CGFloat = 20
     let headerH: CGFloat = 38
     let rowH: CGFloat = 44
-    let width = max(260, CGFloat(seq.participants.count) * colWidth + pad * 2)
-    let height = max(140, headerH + CGFloat(seq.items.count) * rowH + pad * 2 + 24)
+    let size = MermaidLayoutEngine.sequenceCanvasSize(seq)
+    let width = size.width
+    let height = size.height
 
     return Canvas { context, _ in
       var centerX: [String: CGFloat] = [:]
@@ -1113,7 +1164,12 @@ struct MermaidCanvasView: View {
         let path = Path(roundedRect: box, cornerRadius: p.isActor ? 16 : 6)
         context.fill(path, with: .color(nodeFill))
         context.stroke(path, with: .color(nodeStroke), lineWidth: 1.2)
-        context.draw(Text(verbatim: p.label).font(.system(size: 11.5, weight: .semibold)).foregroundColor(inkColor), in: box.insetBy(dx: 6, dy: 4))
+        let resolvedLabel = context.resolve(
+          Text(verbatim: p.label)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundColor(inkColor)
+        )
+        context.draw(resolvedLabel, at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
       }
 
       var y = pad + headerH + 24
@@ -1153,7 +1209,12 @@ struct MermaidCanvasView: View {
           let path = Path(roundedRect: box, cornerRadius: 6)
           context.fill(path, with: .color(Color.yellow.opacity(isDark ? 0.16 : 0.22)))
           context.stroke(path, with: .color(Color.orange.opacity(0.45)), lineWidth: 1)
-          context.draw(Text(verbatim: text).font(.system(size: 10.5)).foregroundColor(inkColor), in: box.insetBy(dx: 6, dy: 3))
+          let resolvedNote = context.resolve(
+            Text(verbatim: text)
+              .font(.system(size: 10.5))
+              .foregroundColor(inkColor)
+          )
+          context.draw(resolvedNote, at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
           y += rowH
 
         case .frameStart(let kind, let label):
@@ -1227,23 +1288,28 @@ struct MermaidCanvasView: View {
         VStack(alignment: .leading, spacing: 6) {
           ForEach(Array(pie.slices.enumerated()), id: \.offset) { idx, slice in
             let pct = Int((slice.value / total * 100).rounded())
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
               Circle()
                 .fill(Self.piePalette[idx % Self.piePalette.count])
                 .frame(width: 9, height: 9)
               Text(verbatim: slice.label)
                 .font(.system(size: 12))
                 .foregroundStyle(inkColor)
-              Spacer(minLength: 6)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+              Spacer(minLength: 10)
               Text(verbatim: pie.showData ? "\(OpenUIText.number(slice.value)) (\(pct)%)" : "\(pct)%")
                 .font(.system(size: 11.5, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(inkColor.opacity(0.7))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             }
           }
         }
-        .frame(minWidth: 130)
+        .fixedSize(horizontal: true, vertical: false)
       }
+      .fixedSize(horizontal: true, vertical: false)
     }
     .padding(12)
   }
@@ -1261,6 +1327,8 @@ struct MermaidLightboxView: View {
   @State private var steadyScale: CGFloat = 1.0
   @State private var offset: CGSize = .zero
   @State private var steadyOffset: CGSize = .zero
+  @State private var viewportSize: CGSize = .zero
+  @State private var didApplyInitialFit = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -1292,10 +1360,18 @@ struct MermaidLightboxView: View {
         .frame(width: proxy.size.width, height: proxy.size.height)
         .clipped()
         .contentShape(Rectangle())
+        .onAppear {
+          viewportSize = proxy.size
+          applyInitialFitIfNeeded(for: proxy.size)
+        }
+        .onChange(of: proxy.size) { _, newSize in
+          viewportSize = newSize
+          applyInitialFitIfNeeded(for: newSize)
+        }
         .gesture(
           MagnificationGesture()
             .onChanged { value in
-              scale = max(0.4, min(4.0, steadyScale * value))
+              scale = max(0.2, min(4.0, steadyScale * value))
             }
             .onEnded { _ in
               steadyScale = scale
@@ -1317,7 +1393,7 @@ struct MermaidLightboxView: View {
 
       HStack(spacing: 12) {
         Button {
-          setZoom(max(0.4, scale - 0.25))
+          setZoom(max(0.2, scale - 0.2))
         } label: {
           Image(systemName: "minus.magnifyingglass")
             .frame(minWidth: 36, minHeight: 36)
@@ -1330,7 +1406,7 @@ struct MermaidLightboxView: View {
           .frame(minWidth: 46)
 
         Button {
-          setZoom(min(4.0, scale + 0.25))
+          setZoom(min(4.0, scale + 0.2))
         } label: {
           Image(systemName: "plus.magnifyingglass")
             .frame(minWidth: 36, minHeight: 36)
@@ -1341,9 +1417,10 @@ struct MermaidLightboxView: View {
         Spacer()
 
         Button(labels.mermaidFit) {
+          let fit = MermaidLayoutEngine.fitScale(intrinsic: diagram.intrinsicSize, viewport: viewportSize)
           withAnimation(.easeOut(duration: 0.18)) {
-            scale = 0.85
-            steadyScale = 0.85
+            scale = fit
+            steadyScale = fit
             offset = .zero
             steadyOffset = .zero
           }
@@ -1368,6 +1445,17 @@ struct MermaidLightboxView: View {
       .padding(.vertical, 10)
       .background(.ultraThinMaterial)
     }
+  }
+
+  private func applyInitialFitIfNeeded(for size: CGSize) {
+    guard !didApplyInitialFit, size.width > 1, size.height > 1 else { return }
+    let fit = MermaidLayoutEngine.fitScale(intrinsic: diagram.intrinsicSize, viewport: size)
+    let initial = min(1.0, fit)
+    scale = initial
+    steadyScale = initial
+    offset = .zero
+    steadyOffset = .zero
+    didApplyInitialFit = true
   }
 
   private func setZoom(_ next: CGFloat) {

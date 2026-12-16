@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import XCTest
 @testable import FleetNative
@@ -795,5 +796,23 @@ final class OpenUIMessageTests: XCTestCase {
     let rawTable = MarkdownTable(header: ["링크"], alignments: [.leading], rows: [["[이동][ref]"]], source: "")
     let resolvedTable = MarkdownBlockParser.resolveTableReferences(rawTable, refs)
     XCTAssertEqual(resolvedTable.rows[0][0], "[이동](<https://example.com/guide>)")
+  }
+
+  func testMermaidIntrinsicSizeAndLightboxFitScale() throws {
+    let wideFlow = "flowchart LR\n  A[사령관 입력] --> B[파서 분류] --> C[레이아웃 계산] --> D[확대 라이트박스] --> E[복귀 확인]"
+    guard case .diagram(let diagram) = MermaidParser.parse(wideFlow) else {
+      return XCTFail("expected flowchart diagram")
+    }
+    let intrinsic = diagram.intrinsicSize
+    XCTAssertGreaterThan(intrinsic.width, 600)
+    // 좁은 iPhone 뷰포트(393×700)에서 85% 고정 대신 전체 폭이 들어오는 비율(< 0.65, >= 0.2)로 축소된다.
+    let phoneViewport = CGSize(width: 393, height: 700)
+    let fit = MermaidLayoutEngine.fitScale(intrinsic: intrinsic, viewport: phoneViewport)
+    XCTAssertGreaterThanOrEqual(fit, 0.2)
+    XCTAssertLessThan(fit, 0.7)
+    XCTAssertLessThanOrEqual(intrinsic.width * fit, phoneViewport.width - 32 + 1)
+    // 극단적 폭/작은 다이어그램은 0.2...2.5 범위로 클램핑된다.
+    XCTAssertEqual(MermaidLayoutEngine.fitScale(intrinsic: CGSize(width: 10_000, height: 100), viewport: phoneViewport), 0.2, accuracy: 0.0001)
+    XCTAssertEqual(MermaidLayoutEngine.fitScale(intrinsic: CGSize(width: 40, height: 40), viewport: phoneViewport), 2.5, accuracy: 0.0001)
   }
 }
