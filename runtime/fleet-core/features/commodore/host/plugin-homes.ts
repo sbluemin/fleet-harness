@@ -154,21 +154,6 @@ const PLUGIN_MANIFEST_PATHS = [
   [".gemini-plugin", "plugin.json"],
 ] as const;
 
-/** Codex 변환기가 원본 대신 생성/제거하는 파일 — `installedHash` 없는 과거 기록의 원본 대조 시 예외로 둔다. */
-const CODEX_GENERATED_FILES = new Set([
-  ".codex-plugin/plugin.json",
-  ".mcp.json",
-  ".fleet-codex/hooks.json",
-  "plugin.json",
-]);
-
-/** agy 변환기가 루트에 생성할 수 있는 변환 산출물 — `installedHash` 없는 과거 기록 대조 시 확인. */
-const AGY_GENERATED_FILES = new Set([
-  "plugin.json",
-  "hooks.json",
-  AGY_OWNER_MARKER,
-]);
-
 interface StateEntry {
   readonly name: string;
   readonly source: string;
@@ -393,8 +378,8 @@ export function createPluginHomes(options: PluginHomesOptions) {
       const backupDir = backupDirOf(migrationDir, journal.migrationId);
       assertNoLinks(metaRoot, backupDir);
       await verifyBackupIntegrity(backupDir, journal);
-      const deactivatedChanged = await applyDeactivation(provider, resolved, journal.items);
-      if (deactivatedChanged) report.changed = true;
+      // 이미 준비된 홈은 형제 세션이 다시 끄지 않는다. 사용자가 다시 켠 등록은 중복 검사에 보여야 한다.
+      if (journal.status === "deactivating") report.changed = await applyDeactivation(provider, resolved, journal.items);
       const lease = acquireLease ? newLease() : undefined;
       const nextStatus: JournalStatus = journal.status === "committing" ? "committing" : "prepared";
       const nextLeases = lease ? [...pruneLeases(journal.leases), lease] : pruneLeases(journal.leases);
@@ -546,11 +531,12 @@ export function createPluginHomes(options: PluginHomesOptions) {
 
     const committedItems: MigrationItemRecord[] = [];
     const modifiedDuringCommit: MigrationItemRecord[] = [];
+    const relinquished = new Set<string>();
 
     for (const item of journal.items) {
       // prepare 와 commit 사이에 사용자가 홈 설정에서 해당 플러그인을 직접 수정·재활성화했다면 보존한다.
       if (isRegistrationModifiedByUser(provider, resolved, item)) {
-        modifiedDuringCommit.push(item);
+        relinquished.add(item.stateKey);
         report.preserved.push({ id: item.id, name: item.name, reason: "modified", detail: "registration was modified by user before commit; preserved" });
         continue;
       }
@@ -608,8 +594,9 @@ export function createPluginHomes(options: PluginHomesOptions) {
       const validName = provider === "codex" ? codexNameOf : agyFolderOf;
       const currentState = readStateStrict(stateFile, validName);
       if (currentState) {
-        const committedKeys = new Set(committedItems.map((item) => item.stateKey));
-        const remainingEntries = Object.entries(currentState.plugins).filter(([key]) => !committedKeys.has(key));
+        // 사용자가 넘겨받은 항목은 추적에서만 빼야 다음 세션도 같은 설치본을 지우지 않는다.
+        const retiredKeys = new Set([...relinquished, ...committedItems.map((item) => item.stateKey)]);
+        const remainingEntries = Object.entries(currentState.plugins).filter(([key]) => !retiredKeys.has(key));
         if (remainingEntries.length === 0) {
           await fsp.rm(stateFile, { force: true });
           report.changed = true;
@@ -736,29 +723,18 @@ export function createPluginHomes(options: PluginHomesOptions) {
 
     await verifyBackupIntegrity(backupDir, journal);
 
-    const restoredConfigs: (BackupCodexConfigItem | BackupAgyConfigItem)[] = [];
     for (const item of journal.items) {
       if (item.hasFiles && item.backupRelDir) {
         const targetDir = installedDirOf(provider, resolved, item.name);
         const backupItemDir = path.join(backupDir, "files", item.backupRelDir);
         assertNoLinks(resolved, targetDir);
-        const exists = fs.existsSync(targetDir);
-        let shouldRestoreFiles = !exists;
-        if (exists) {
-          const stat = lstatOrNull(targetDir);
-          const currentHash = stat?.isDirectory() ? await hashTree(targetDir).catch(() => null) : null;
-          if (currentHash !== item.installedHash) {
-            if (journal.status === "committing" || journal.status === "rolling_back") {
-              shouldRestoreFiles = true;
-            } else {
-              // prepare 상태에서 사용자가 직접 수정한 파일은 백업으로 덮지 않고 보존한다.
-              report.warnings.push(`skipped overwriting user-modified plugin "${item.name}" during rollback`);
-              report.preserved.push({ id: item.id, name: item.name, reason: "modified", detail: "modified after prepare; kept during rollback" });
-              continue;
-            }
+        // 중단된 복원도 같은 규칙을 적용한다. 기존 파일이 달라졌다면 백업으로 교체하지 않는다.
+        const stat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
+        if (stat) {
+          if (!stat.isDirectory() || await hashTree(targetDir) !== item.installedHash) {
+            report.preserved.push({ id: item.id, name: item.name, reason: "modified", detail: "modified after prepare; kept during rollback" });
           }
-        }
-        if (shouldRestoreFiles) {
+        } else {
           await restoreDirAtomically(migrationDir, backupItemDir, targetDir);
           const restoredHash = await hashTree(targetDir);
           if (restoredHash !== item.installedHash) {
@@ -767,11 +743,19 @@ export function createPluginHomes(options: PluginHomesOptions) {
           report.changed = true;
         }
       }
-      // 작업 중 사용자가 해당 플러그인 설정을 직접 바꾼 경우(예: 직접 다시 켠 경우)는 사용자 설정을 보존한다.
-      if (!isRegistrationModifiedByUser(provider, resolved, item)) {
+    }
+
+    // 파일을 모두 복원한 다음 설정을 쓰기 직전에 확인한다. 다른 항목을 복원하는 사이에도 편집될 수 있다.
+    const restoredConfigs: (BackupCodexConfigItem | BackupAgyConfigItem)[] = [];
+    const relinquished = new Set<string>();
+    for (const item of journal.items) {
+      if (isRegistrationModifiedByUser(provider, resolved, item)) {
+        relinquished.add(item.stateKey);
+        report.preserved.push({ id: item.id, name: item.name, reason: "modified", detail: "registration modified during migration; kept during rollback" });
+      } else {
         restoredConfigs.push(item.configBackup);
+        report.restored.push(item.id);
       }
-      report.restored.push(item.id);
     }
 
     if (restoredConfigs.length) {
@@ -783,7 +767,13 @@ export function createPluginHomes(options: PluginHomesOptions) {
     const backupStateFile = path.join(backupDir, STATE_FILE);
     if (journal.hadStateFile && fs.existsSync(backupStateFile)) {
       assertNoLinks(metaRoot, stateFile);
-      const raw = await fsp.readFile(backupStateFile, "utf8");
+      let raw = await fsp.readFile(backupStateFile, "utf8");
+      if (relinquished.size) {
+        const saved: unknown = JSON.parse(raw);
+        if (!isRecord(saved) || !isRecord(saved.plugins)) throw new Error("invalid plugin state backup");
+        for (const key of relinquished) delete saved.plugins[key];
+        raw = `${JSON.stringify(saved, null, 2)}\n`;
+      }
       if (readText(stateFile) !== raw) {
         writeAtomically(stateFile, raw);
         report.changed = true;
@@ -1194,7 +1184,7 @@ async function verifyCodexAgainstSource(localDir: string, sourceDir: string, sou
   let comparedAny = false;
   for (const entry of installedFiles) {
     if (entry.kind === "dir") continue;
-    if (CODEX_GENERATED_FILES.has(entry.rel)) continue;
+    // 변환된 매니페스트·MCP·훅도 사용자 편집이 가능하다. 원본과 대조할 수 없으면 보존한다.
     const match = sourceMap.get(entry.rel);
     if (!match) return "modified";
     if (!(await sameEntry(localDir, sourceDir, entry, match))) return "modified";
@@ -1202,7 +1192,7 @@ async function verifyCodexAgainstSource(localDir: string, sourceDir: string, sou
   }
   for (const entry of sourceFiles) {
     if (entry.kind === "dir") continue;
-    if (entry.rel.startsWith(".claude-plugin/") || CODEX_GENERATED_FILES.has(entry.rel)) continue;
+    if (entry.rel.startsWith(".claude-plugin/") || entry.rel === "plugin.json") continue;
     if (!installedMap.has(entry.rel)) return "modified";
   }
   return comparedAny ? "verified" : "unknown";
@@ -1228,7 +1218,8 @@ async function verifyAgyAgainstSource(destDir: string, sourceDir: string, source
   let comparedAny = false;
   for (const entry of installedFiles) {
     if (entry.kind === "dir") continue;
-    if (AGY_GENERATED_FILES.has(entry.rel)) continue;
+    // 호출부에서 확인한 소유 표식 이외에는 변환 산출물도 원본과 대조한다.
+    if (entry.rel === AGY_OWNER_MARKER) continue;
     const match = sourceMap.get(entry.rel);
     if (!match) return "modified";
     if (!(await sameEntry(destDir, sourceDir, entry, match))) return "modified";
@@ -1359,17 +1350,14 @@ async function removeInstalledDir(provider: PluginHomeProvider, resolved: string
 
 async function restoreDirAtomically(migrationDir: string, backupItemDir: string, targetDir: string): Promise<void> {
   const staging = path.join(migrationDir, `restore-${randomUUID()}`);
-  const old = path.join(migrationDir, `restore-old-${randomUUID()}`);
   try {
     await copyTree(backupItemDir, staging);
     await fsp.mkdir(path.dirname(targetDir), { recursive: true });
-    let moved = false;
-    try { await fsp.rename(targetDir, old); moved = true; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    try { await fsp.rename(staging, targetDir); }
-    catch (error) { if (moved) await fsp.rename(old, targetDir).catch(() => undefined); throw error; }
+    // 복사 도중 사용자가 다시 만든 설치본도 바꾸지 않는다.
+    if (fs.lstatSync(targetDir, { throwIfNoEntry: false })) throw new Error("plugin reappeared during restore");
+    await fsp.rename(staging, targetDir);
   } finally {
     await fsp.rm(staging, { recursive: true, force: true });
-    await fsp.rm(old, { recursive: true, force: true });
   }
 }
 
@@ -1382,38 +1370,21 @@ function isRegistrationModifiedByUser(provider: PluginHomeProvider, resolved: st
     if (!fs.existsSync(configFile)) return false;
     const text = fs.readFileSync(configFile, "utf8");
     const targetId = `${item.name}@${CODEX_MARKETPLACE}`;
-    const row = listCodexConfigPlugins(text).find((entry) => entry.id === targetId);
-    if (row?.enabled === true) return true;
-    // 사용자가 `[plugins."<name>@fleet"]` 표 안에 `enabled` 외의 새 키를 직접 넣었는지 확인한다.
-    const { blocks } = parseTomlDocumentStrict(text);
-    const backup = item.configBackup.kind === "codex" ? item.configBackup : null;
-    const backupKeys = new Set<string>(["enabled"]);
-    if (backup) {
-      for (const raw of backup.pluginRawBlocks) {
-        for (const line of raw.split(/\r?\n/).slice(1)) {
-          const assign = parseTomlAssignment(line);
-          if (assign) backupKeys.add(assign.keyPath.join("."));
-        }
-      }
-    }
-    for (const block of blocks) {
-      if (!isPluginBlock(block, targetId)) continue;
-      for (let i = 1; i < block.lines.length; i++) {
-        const entry = block.lines[i]!;
-        if (entry.insideMultiline) continue;
-        const assign = parseTomlAssignment(entry.text);
-        if (assign && !backupKeys.has(assign.keyPath.join("."))) return true;
-      }
-    }
-    return false;
+    const current = captureCodexConfig(text.replace(/\r\n/g, "\n"), targetId);
+    if (!current.pluginExisted && !current.hookRawBlocks.length && !current.hookInlineLines.length) return false;
+    if (item.configBackup.kind !== "codex") return true;
+    // 백업에 Fleet의 비활성화만 적용한 결과와 비교한다. 인라인 표·훅·기존 키 값의 변경도 보존한다.
+    const original = restoreCodexConfig("", [item.configBackup]).text;
+    const expected = deactivateCodexConfig(original, [{ pluginId: targetId, hasFiles: item.hasFiles }]);
+    return JSON.stringify(current) !== JSON.stringify(captureCodexConfig(expected.text, targetId));
   }
   const configFile = path.join(resolved, "config", "config.json");
   if (!fs.existsSync(configFile)) return false;
   const config = readJsonStrict(configFile);
-  if (!config || !isRecord(config.plugins)) return false;
+  if (!config) throw new Error("agy config/config.json is not a JSON object; left unchanged");
+  if (!isRecord(config.plugins) || !Object.hasOwn(config.plugins, item.name)) return false;
   const row = config.plugins[item.name];
-  if (!isRecord(row)) return false;
-  if (row.enabled === true) return true;
+  if (!isRecord(row) || row.enabled !== false) return true;
   const backup = item.configBackup.kind === "antigravity" && isRecord(item.configBackup.value) ? item.configBackup.value : {};
   for (const [key, value] of Object.entries(row)) {
     if (key === "enabled") continue;

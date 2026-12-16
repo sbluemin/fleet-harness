@@ -133,6 +133,9 @@ describe("plugin homes migration and rollback", () => {
 
     const toolSeed = await seedCodexFleetInstall(codexHome, "tool", srcTool, "tool-skill");
     const legacySeed = await seedCodexFleetInstall(codexHome, "legacy", srcLegacy, "legacy-skill");
+    // 원본에도 대응하는 파일이 있는 경우에만 해시 없는 기존 변환본을 검증할 수 있다.
+    write(path.join(srcLegacy, ".codex-plugin/plugin.json"), fs.readFileSync(path.join(legacySeed.dir, ".codex-plugin/plugin.json"), "utf8"));
+    write(path.join(legacySeed.dir, ".mcp.json"), fs.readFileSync(path.join(srcLegacy, ".mcp.json"), "utf8"));
     const editedSeed = await seedCodexFleetInstall(codexHome, "edited", srcEdited, "edited-skill");
     // 사용자가 Fleet 설치본을 수정한 경우 — 해시 불일치 → 보존 대상.
     write(path.join(editedSeed.dir, "skills", "edited-skill", "SKILL.md"), "---\nname: edited-skill\ndescription: user-edited\n---\n");
@@ -154,7 +157,7 @@ describe("plugin homes migration and rollback", () => {
       plugins: {
         "tool@m": { name: "tool", source: srcTool, sourceHash: toolSeed.sourceHash, installedHash: toolSeed.installedHash },
         // 과거 기록 형태: installedHash 없음, source + sourceHash 로 무수정 확인 가능.
-        "legacy@m": { name: "legacy", source: srcLegacy, sourceHash: legacySeed.sourceHash, installedHash: "" },
+        "legacy@m": { name: "legacy", source: srcLegacy, sourceHash: `codex-2:${await treeHash(srcLegacy)}`, installedHash: "" },
         "edited@m": { name: "edited", source: srcEdited, sourceHash: editedSeed.sourceHash, installedHash: editedSeed.installedHash },
         "uncertain@m": { name: "uncertain", source: path.join(root, "missing-source"), sourceHash: "", installedHash: "" },
         "removing:gone": { name: "gone", source: path.join(root, "old-gone"), sourceHash: "", installedHash: "", stale: true },
@@ -277,6 +280,32 @@ describe("plugin homes migration and rollback", () => {
     expect(repeatCommit.changed).toBe(false);
   });
 
+  it("keeps unverified converter output when the old install has no installed hash", async () => {
+    const root = await tempDir();
+    const src = path.join(root, "src");
+    const home = path.join(root, "codex");
+    claudePlugin(src, "tool", "s");
+    const seed = await seedCodexFleetInstall(home, "tool", src, "s");
+    write(path.join(src, ".codex-plugin/plugin.json"), fs.readFileSync(path.join(seed.dir, ".codex-plugin/plugin.json"), "utf8"));
+    const file = path.join(seed.dir, ".mcp.json");
+    const custom = JSON.stringify({ mcpServers: { mine: { command: "my-tool" } } });
+    write(file, custom);
+    write(path.join(home, "fleet-plugins.json"), JSON.stringify({
+      version: 1, plugins: { "tool@m": { name: "tool", source: src, sourceHash: `codex-2:${await treeHash(src)}`, installedHash: "" } },
+    }));
+    write(path.join(home, "config.toml"), '[plugins."tool@fleet"]\nenabled = true\n');
+    const homes = createPluginHomes({
+      managed: () => [{ id: "tool@m", name: "tool", path: src }],
+      listPluginHomes: async () => [],
+      mcpServersOf: pluginMcpServers,
+    });
+    const prep = await homes.prepareHome("codex", home);
+    const commit = await homes.commitHome("codex", home, { leaseId: prep.leaseId });
+    expect(commit.removed).toEqual([]);
+    expect(prep.excludePluginIds).toEqual(["tool@m"]);
+    expect(fs.readFileSync(file, "utf8")).toBe(custom);
+  });
+
   it("handles agy pre-marker and marked Fleet installs, preserves user/modified/orphan items, rolls back without clobbering user config edits, then commits", async () => {
     const root = await tempDir();
     const srcOld = path.join(root, "commodore-plugins", "cache", "m", "old", "1.0.0");
@@ -288,6 +317,12 @@ describe("plugin homes migration and rollback", () => {
 
     const agyRoot = path.join(root, "agent-runtime", "antigravity");
     const agyHome = path.join(agyRoot, ".gemini");
+    // 설치 해시가 없는 변환본의 루트 hooks.json은 원본에서 확인할 수 없으므로 표식이 있어도 보존한다.
+    const srcLegacy = path.join(root, "src-legacy");
+    claudePlugin(srcLegacy, "legacy", "legacy-skill");
+    const legacy = await seedAgyFleetInstall(agyHome, "legacy", "legacy@m", srcLegacy, "legacy-skill");
+    const legacyHook = path.join(legacy.dir, "hooks.json");
+    write(legacyHook, '{"user":true}');
     // 이전 버전(.fleet-plugin-id 없음, installedHash 있음) + 현재 버전(.fleet-plugin-id + installedHash).
     const oldSeed = await seedAgyFleetInstall(agyHome, "old", "old@m", srcOld, "old-skill", false);
     const toolSeed = await seedAgyFleetInstall(agyHome, "tool", "tool@m", srcTool, "tool-skill", true);
@@ -302,6 +337,7 @@ describe("plugin homes migration and rollback", () => {
       version: 1,
       plugins: {
         "old@m": { name: "old", source: srcOld, sourceHash: oldSeed.sourceHash, installedHash: oldSeed.installedHash },
+        "legacy@m": { name: "legacy", source: srcLegacy, sourceHash: legacy.sourceHash, installedHash: "" },
         "tool@m": { name: "tool", source: srcTool, sourceHash: toolSeed.sourceHash, installedHash: toolSeed.installedHash },
         "edited@m": { name: "edited", source: srcEdited, sourceHash: editedSeed.sourceHash, installedHash: editedSeed.installedHash },
       },
@@ -368,6 +404,7 @@ describe("plugin homes migration and rollback", () => {
     const committed = await homes.commitHome("antigravity", agyHome, { leaseId: preparedAgain.leaseId });
     expect(committed.phase).toBe("committed");
     expect([...committed.removed].sort()).toEqual(["old@m", "tool@m"]);
+    expect(fs.readFileSync(legacyHook, "utf8")).toBe('{"user":true}');
     expect(fs.existsSync(oldSeed.dir)).toBe(false);
     expect(fs.existsSync(toolSeed.dir)).toBe(false);
     expect(fs.existsSync(editedSeed.dir)).toBe(true);
@@ -456,13 +493,20 @@ describe("plugin homes migration and rollback", () => {
     const j3 = JSON.parse(fs.readFileSync(journalFile, "utf8")) as Record<string, unknown>;
     write(journalFile, JSON.stringify({ ...j3, status: "rolling_back" }));
     await fsp.rm(path.join(codexHome, "plugins", "cache", "fleet", "beta"), { recursive: true, force: true });
+    // 복원 중 사용자가 alpha를 수정했다. 없어진 beta만 백업으로 복구한다.
+    const edited = path.join(seedA.dir, "skills", "alpha-skill", "SKILL.md");
+    write(edited, "user changed during recovery");
     const prep4 = await homes.prepareHome("codex", codexHome);
+    expect(fs.readFileSync(edited, "utf8")).toBe("user changed during recovery");
+    expect(prep4.excludePluginIds).toContain("alpha@m");
     expect(prep4.phase).toBe("prepared");
     expect(await treeHash(seedB.dir)).toBe(seedB.installedHash);
     const done = await homes.commitHome("codex", codexHome, { leaseId: prep4.leaseId });
     expect(done.phase).toBe("committed");
-    expect([...done.removed].sort()).toEqual(["alpha@m", "beta@m"]);
-    expect(fs.existsSync(path.join(codexHome, "fleet-plugins.json"))).toBe(false);
+    expect(done.removed).toEqual(["beta@m"]);
+    expect(fs.readFileSync(edited, "utf8")).toBe("user changed during recovery");
+    expect(fs.existsSync(seedB.dir)).toBe(false);
+    expect(fs.readFileSync(path.join(codexHome, "config.toml"), "utf8")).toContain("enabled = true");
     expect(prep3.leaseId).toBeTruthy();
   });
 
@@ -508,6 +552,7 @@ describe("plugin homes migration and rollback", () => {
     expect(bCommit.phase).toBe("committed");
     expect(bCommit.removed).toEqual(["tool@m"]);
     expect(fs.existsSync(seed.dir)).toBe(false);
+    expect(fs.existsSync(path.join(codexHome, "fleet-plugins.json"))).toBe(false);
 
     // 이미 커밋된 뒤 뒤늦게 들어온 복원 요청은 커밋을 되돌리지 않는다.
     const lateRollback = await homes.rollbackHome("codex", codexHome, { leaseId: a1.leaseId });
@@ -599,6 +644,9 @@ describe("plugin homes migration and rollback", () => {
 
     // 사용자가 prepare 후 직접 다시 켠 경우 → commit 이 삭제하지 않고 보존한다.
     write(path.join(homeMultiline, "config.toml"), afterPrep.replace(/enabled = false/, "enabled = true"));
+    // 형제 세션 준비도 사용자가 다시 켠 항목을 비활성화하지 않고 주입 대상에서 뺀다.
+    const sibling = await homes.prepareHome("codex", homeMultiline);
+    expect(sibling.excludePluginIds).toEqual(["tool@m"]);
     const committed = await homes.commitHome("codex", homeMultiline, { leaseId: prep.leaseId });
     expect(committed.phase).toBe("committed");
     expect(committed.removed).toEqual([]);
@@ -606,6 +654,45 @@ describe("plugin homes migration and rollback", () => {
       expect.objectContaining({ id: "tool@m", name: "tool", reason: "modified" }),
     ]));
     expect(fs.existsSync(seed3.dir)).toBe(true);
+    await homes.commitHome("codex", homeMultiline, { leaseId: sibling.leaseId });
+    const next = await homes.prepareHome("codex", homeMultiline);
+    expect(next.excludePluginIds).toEqual(["tool@m"]);
+    expect(next.deactivated).toEqual([]);
+  });
+
+  it("keeps re-enabled and edited registrations after both sessions roll back", async () => {
+    const root = await tempDir();
+    const src = path.join(root, "src");
+    claudePlugin(src, "tool", "s");
+    const homes = createPluginHomes({
+      managed: () => [{ id: "tool@m", name: "tool", path: src }],
+      listPluginHomes: async () => [],
+      mcpServersOf: pluginMcpServers,
+    });
+    const home = path.join(root, "codex-inline");
+    const seed = await seedCodexFleetInstall(home, "tool", src, "s");
+    const other = await seedCodexFleetInstall(home, "other", src, "s");
+    write(path.join(home, "fleet-plugins.json"), JSON.stringify({
+      version: 1, plugins: {
+        "tool@m": { name: "tool", source: src, installedHash: seed.installedHash },
+        "other@m": { name: "other", source: src, installedHash: other.installedHash },
+      },
+    }));
+    const config = path.join(home, "config.toml");
+    const enabled = '[plugins]\n"tool@fleet" = { enabled = true }\n';
+    write(config, enabled + '"other@fleet" = { enabled = true }\n');
+    const a = await homes.prepareHome("codex", home);
+    expect(fs.readFileSync(config, "utf8")).not.toContain("enabled = true");
+    const changed = enabled + '"other@fleet" = { enabled = false, user_setting = "keep" }\n';
+    write(config, changed);
+    const b = await homes.prepareHome("codex", home);
+    expect(b.excludePluginIds).toEqual(["tool@m"]);
+    expect((await homes.rollbackHome("codex", home, { leaseId: a.leaseId })).phase).toBe("prepared");
+    expect((await homes.rollbackHome("codex", home, { leaseId: b.leaseId })).phase).toBe("rolled_back");
+    expect(fs.readFileSync(config, "utf8")).toBe(changed);
+    expect((await homes.prepareHome("codex", home)).deactivated).toEqual([]);
+    expect(fs.existsSync(seed.dir)).toBe(true);
+    expect(fs.existsSync(other.dir)).toBe(true);
   });
 
   it("refuses symlinks, ignores forged paths, preserves corrupt configs, and handles live vs dead process locks", async () => {
