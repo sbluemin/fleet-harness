@@ -87,8 +87,15 @@ def apple():
     app, = get('apps?filter[bundleId]=' + APP)
     require(app['attributes']['bundleId'] == APP)
     query = '?filter[app]=' + app['id']
-    builds = get('builds' + query + '&filter[preReleaseVersion.version]=0.31.0&filter[version]=45')
-    require(any(b['attributes']['processingState'] == 'VALID' for b in builds))
+    url = 'https://api.appstoreconnect.apple.com/v1/builds' + query + '&limit=200'
+    builds = []
+    while url:
+        require(url.startswith('https://api.appstoreconnect.apple.com/v1/builds?'))
+        page = api(url, token)
+        builds.extend(b['attributes'] for b in page['data'])
+        url = page['links'].get('next')
+    require(any(b['version'] == '45' and b['processingState'] == 'VALID' for b in builds))
+    print('TestFlight maximum build:', max(int(b['version']) for b in builds))
     groups = get('betaGroups' + query + '&limit=200')
     require(names('ASC_GROUPS') <= {g['attributes']['name'] for g in groups})
 
@@ -122,30 +129,65 @@ def firebase(token, folder):
                      token, {'permissions': permissions})
         require(result.get('permissions') == permissions)
 
-    def fingerprint():
-        releases = api(f'{base}/apps/{app}/releases?pageSize=100', token)['releases']
-        old, = [r for r in releases if r['buildVersion'] == '45' and r['displayVersion'] == '0.31.0']
+    def latest():
+        releases = []
+        params = {'pageSize': 100}
+        while True:
+            page = api(f'{base}/apps/{app}/releases?' + urlencode(params), token)
+            releases.extend(page.get('releases', []))
+            if not page.get('nextPageToken'):
+                break
+            params['pageToken'] = page['nextPageToken']
+        print('Firebase release count:', len(releases))
+        print('Firebase maximum build:', max(int(r['buildVersion']) for r in releases))
+        old = max(releases, key=lambda r: r['createTime'])
+        require(re.fullmatch(r'[0-9.]+', old['displayVersion']))
+        print('Firebase latest version and build:', old['displayVersion'], int(old['buildVersion']))
+        return old
+
+    def keystore():
+        require(all(ENV[k] for k in ('KEY_PW', 'STORE_PW', 'KEY_ALIAS', 'KEYSTORE')))
+        store = folder / 'release.jks'
+        store.write_bytes(b64decode(ENV['KEYSTORE']))
+        cert = command('keytool', '-exportcert', '-keystore', store, '-storepass:env', 'STORE_PW',
+                       '-alias', ENV['KEY_ALIAS'])
+        return hashlib.sha256(cert).hexdigest()
+
+    def build_tools():
+        return max(p for p in (Path(ENV['ANDROID_HOME']) / 'build-tools').iterdir()
+                   if (p / 'apksigner').is_file() and (p / 'aapt').is_file())
+
+    def download():
         url = old['binaryDownloadUri']
         require(url.startswith('https://'))
         apk = folder / 'previous.apk'
         with urlopen(url, timeout=90) as response:
             apk.write_bytes(response.read())
-        tools = max(p for p in (Path(ENV['ANDROID_HOME']) / 'build-tools').iterdir()
-                    if (p / 'apksigner').is_file() and (p / 'aapt').is_file())
+        return apk
+
+    def manifest():
         badging = command(tools / 'aapt', 'dump', 'badging', apk).decode()
-        require(badging.startswith(f"package: name='{APP}' versionCode='45'"))
+        require(badging.startswith(f"package: name='{APP}' versionCode='{old['buildVersion']}'"))
+
+    def signer():
         signature = command(tools / 'apksigner', 'verify', '--print-certs', apk).decode()
-        digest, = re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})', signature)
-        store = folder / 'release.jks'
-        store.write_bytes(b64decode(ENV['KEYSTORE']))
-        require(ENV['KEY_PW'] and ENV['STORE_PW'] and ENV['KEY_ALIAS'])
-        cert = command('keytool', '-exportcert', '-keystore', store, '-storepass:env', 'STORE_PW',
-                       '-alias', ENV['KEY_ALIAS'])
-        require(digest == hashlib.sha256(cert).hexdigest())
+        digests = re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})', signature)
+        print('Android signer count:', len(digests))
+        digest, = digests
+        return digest
 
     check('Firebase Android package', package)
     check('Firebase tester groups and release permission', access)
-    check('Verified Firebase APK 45 package and signer SHA-256 vs keystore', fingerprint)
+    old = check('Firebase release selection', latest)
+    expected = check('Android signing inputs and keystore certificate', keystore)
+    tools = check('Android build tools', build_tools)
+    if old and tools:
+        apk = check('Previous APK download', download)
+        if apk:
+            check('Android package and version code', manifest)
+            actual = check('Verified APK single signer', signer)
+            if actual and expected:
+                check('Android signer SHA-256 matches keystore', lambda: require(actual == expected))
 
 
 if __name__ == '__main__':
