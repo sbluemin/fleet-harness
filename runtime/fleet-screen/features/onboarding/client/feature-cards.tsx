@@ -15,6 +15,7 @@ import {
   DESKTOP_COMPANION_INTRO_SEEN_KEY,
   OBJECTIVE_PANEL_INTRO_SEEN_KEY,
   OBJECTIVES_BOARD_INTRO_SEEN_KEY,
+  PROVIDER_SIGN_IN_SEEN_KEY,
   QUAKER_PROMOTION_SEEN_KEY,
   TASKFORCE_INTRO_SEEN_KEY,
   THE_WORLD_INTRO_SEEN_KEY,
@@ -26,6 +27,7 @@ import { ObjectivesBoardIntroCard, ObjectivesBoardIntroLink } from "./objectives
 import { TheWorldIntroCard, TheWorldIntroLink } from "./the-world-intro.js";
 import { DesktopCompanionIntroCard, DesktopCompanionIntroLink } from "./desktop-companion-intro.js";
 import { ObjectivePanelIntroCard, ObjectivePanelIntroLink } from "./objective-panel-intro.js";
+import { ProviderSignInCard, ProviderSignInLink } from "./provider-sign-in.js";
 
 // 새 기능 카드 — 지금까지 나온 카드의 유일한 목록이다. 첫 실행 노출과 도움말 › 새 기능 다시보기가
 // 같은 목록을 같은 순서로 읽는다. 새 카드는 이 목록 끝에 한 항목을 더하면 두 곳 모두에 이어진다.
@@ -96,6 +98,12 @@ export const FEATURE_CARDS: readonly FeatureCard[] = [
     autoShow: () => true,
     Content: ObjectivePanelIntroCard,
     Link: ObjectivePanelIntroLink,
+  },
+  {
+    seenKey: PROVIDER_SIGN_IN_SEEN_KEY,
+    autoShow: () => true,
+    Content: ProviderSignInCard,
+    Link: ProviderSignInLink,
   },
 ];
 
