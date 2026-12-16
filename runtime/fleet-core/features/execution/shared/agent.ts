@@ -2,13 +2,6 @@ import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "@fl
 import type { ModelSpeedChoice } from "@fleet-console/models";
 import type { ConsoleMcpTool } from "./tools.js";
 
-/** 세션에 선택된 플러그인의 스킬 목록. 경로는 플러그인 기준이며 본문은 싣지 않는다. */
-export interface SessionPluginSkill {
-  readonly plugin: string;
-  readonly name: string;
-  readonly relativePath: string;
-}
-
 export type AgentInputBlock =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "image"; readonly source: { readonly type: "base64"; readonly media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; readonly data: string } };

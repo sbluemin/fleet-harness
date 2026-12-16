@@ -1,5 +1,6 @@
 import type { RuntimeContextUsage, RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 
+import type { SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
 import { delegate } from "./runtime-session.js";
 
 export const ESTIMATED_SYSTEM_PROMPT_LABEL = "System prompt";
@@ -32,6 +33,7 @@ export interface EstimatedSkillMaterial {
  */
 export interface ContextEstimateMaterials {
   readonly systemPrompt?: string;
+  readonly injected?: SessionInjectionManifest;
   readonly mcpTools?: readonly EstimatedMcpToolMaterial[];
   readonly skills?: readonly EstimatedSkillMaterial[];
 }
@@ -74,8 +76,16 @@ function prepareEstimate(materials: ContextEstimateMaterials) {
   const systemRaw = estimateTextTokens(materials.systemPrompt);
   if (systemRaw > 0) items.push({ kind: "system", raw: systemRaw });
 
+  // Only delivered entries have a visible name. Never count skip notices, duplicate homes or plugin declarations.
+  const injected = materials.injected;
+  const servers = new Map(injected?.mcpServers.map((row) => [row.canonicalName, row]));
+  const aliases = new Set([...servers.values()].flatMap((row) => [row.sessionName, row.canonicalName]));
+  const mcpTools: EstimatedMcpToolMaterial[] = [
+    ...(materials.mcpTools ?? []).filter((row) => !row.server || !aliases.has(row.server)),
+    ...[...servers.values()].map(({ sessionName }) => ({ name: sessionName, server: sessionName, text: sessionName })),
+  ];
   const seenMcp = new Set<string>();
-  for (const tool of materials.mcpTools ?? []) {
+  for (const tool of mcpTools) {
     const name = tool.name.trim();
     if (!name) continue;
     const server = tool.server?.trim() || undefined;
@@ -87,7 +97,10 @@ function prepareEstimate(materials: ContextEstimateMaterials) {
   }
 
   const seenSkills = new Set<string>();
-  for (const skill of materials.skills ?? []) {
+  const skills = injected?.skills.map(({ name, plugin }) => ({
+    name, plugin, source: "plugin", text: `${plugin}:${name}`,
+  })) ?? materials.skills ?? [];
+  for (const skill of skills) {
     const name = skill.name.trim();
     if (!name) continue;
     const key = `${(skill.plugin ?? "").trim().toLowerCase()}\0${name.toLowerCase()}`;

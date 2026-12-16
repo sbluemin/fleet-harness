@@ -8,7 +8,7 @@ import {
 } from "@fleet-console/models";
 
 import { buildAntigravityRuntimeInputs } from "../runtime-inputs/antigravity.js";
-import type { SessionPluginSkill } from "../../shared/agent.js";
+import type { InjectedSkillEntry, SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
 import { withEstimatedContextSession } from "./context-estimate.js";
 import { chatChildEnv, withCallerSessionId } from "./launch-env.js";
 import type { AgentRuntimeRequest, StdioHost, ChatRuntimeRequest } from "./runtime-port.js";
@@ -33,7 +33,7 @@ function checkMcp(mcp: readonly RuntimeMcpEndpoint[], internal: ReadonlySet<stri
 }
 
 export async function openCodex(host: StdioHost, home: string, request: AgentRuntimeRequest | ChatRuntimeRequest, options: {
-  readonly skills?: readonly SessionPluginSkill[];
+  readonly skills?: readonly InjectedSkillEntry[];
   readonly compactCeiling?: CompactCeiling | null;
   readonly modelSpeed?: ModelSpeedChoice;
   /** Installed disabled in the account home; only the owning role's selection is enabled in memory. */
@@ -107,12 +107,14 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
     const fleetMcp = built.mcp
       .filter((endpoint) => internalMcp.has(endpoint.name))
       .map((endpoint) => ({ server: endpoint.name, name: `mcp__${endpoint.name}`, text: `- mcp__${endpoint.name}` }));
+    const skills = options.skills ?? [];
+    const injected: SessionInjectionManifest = {
+      runtime: "codex", skills, mcpServers: [], plugins: [...new Set(skills.map((entry) => entry.plugin))],
+    };
+    request.onInjectionManifest?.(injected);
     const estimated = withEstimatedContextSession(session, {
       ...(prompt && prompt.mode !== "preset" && prompt.text ? { systemPrompt: prompt.text } : {}),
-      mcpTools: fleetMcp,
-      skills: (options.skills ?? []).map(({ name, plugin, relativePath }) => ({
-        name, plugin, source: "plugin", text: `- ${plugin}:${name}: (file: r1/${plugin}/local/${relativePath})`,
-      })),
+      mcpTools: fleetMcp, injected,
     });
     return delegate(estimated, {
       // AgentHost appends every text event, whereas chat needs both live deltas and a complete ledger block.

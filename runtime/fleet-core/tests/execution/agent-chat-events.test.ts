@@ -411,6 +411,30 @@ describe("withEstimatedContextBreakdown", () => {
       .toBe(scaled.breakdown!.find((slice) => slice.label === ESTIMATED_SKILLS_LABEL)!.tokens);
   });
 
+  it("counts only delivered catalog entries when legacy plugin declarations and manifest names overlap", () => {
+    const server = {
+      plugin: "docs", server: "search", canonicalName: "plugin:docs:search", sessionName: "plugin_docs_search", delivery: "relay" as const,
+    };
+    const skill = { plugin: "docs", name: "browse" };
+    const injected = {
+      runtime: "codex" as const, plugins: ["docs"], skills: [skill, skill], mcpServers: [server, server],
+      skipped: [{ kind: "mcp" as const, name: "offline", reason: "unsupported" }],
+      duplicates: [{ fleetPluginId: "old@market" }],
+    };
+    const usage = withEstimatedContextBreakdown({ usedTokens: 100, windowTokens: 500_000 }, {
+      injected,
+      mcpTools: [server.canonicalName, server.sessionName].map((name) => ({ server: name, name, text: "omitted".repeat(50) })),
+      skills: [{ ...skill, text: "unread body".repeat(50) }],
+    });
+    const result = contextBreakdownOf(usage, undefined, {
+      injected, fleetPlugins: ["docs", "old"], fleetPluginMcpServers: [{ ...server, name: server.canonicalName }],
+    });
+    expect(result?.mcpTools).toMatchObject([{ origin: "fleet_plugin", groupLabel: "docs · search", tokens: 5 }]);
+    expect(result?.skills).toMatchObject([{ origin: "fleet_plugin", plugin: "docs", name: "browse", tokens: 3 }]);
+    expect(result?.slices).toContainEqual({ name: "Conversation and other", tokens: 92 });
+    expect(result?.total).toBe(100);
+  });
+
   it("wraps both context events and getContextUsage through delegate", async () => {
     const events: RuntimeEvent[] = [
       { sequence: 1, kind: "context", usage: { usedTokens: 200, windowTokens: 500_000 } },

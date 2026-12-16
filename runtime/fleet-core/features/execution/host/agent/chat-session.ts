@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
-import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
+import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs, type SessionInjectionManifest } from "./runtime-port.js";
 import { countReplayedTurns, type ChatHistory } from "./chat-history/index.js";
 
 export { createChatSdkFactory, type CreateChatSdk };
@@ -514,6 +514,7 @@ class AgentChatSession {
    */
   private session: RuntimeSession | null = null;
   private sessionFlight: Promise<RuntimeSession> | null = null;
+  private injectionManifest: SessionInjectionManifest | null = null;
   /** 세션이 접히면 여는 중인 자식도 접는다. */
   private readonly lifetime = new AbortController();
   /** 원장을 정산한 자식 — 같은 자식의 두 번째 정산(늦게 끝난 리더)은 닫기만 한다. */
@@ -798,6 +799,7 @@ class AgentChatSession {
     this.idleClosingSessions.add(session);
     this.retiredSessions.add(session);
     this.session = null;
+    this.injectionManifest = null;
     this.resetArtifacts();
     this.readerDone = null;
     const flight = Promise.resolve().then(async () => {
@@ -1548,6 +1550,7 @@ class AgentChatSession {
     this.lifetime.abort();
     const session = this.session;
     this.session = null;
+    this.injectionManifest = null;
     if (session) await session.close().catch(() => undefined);
     if (this.childCloseFlight) await this.childCloseFlight.catch(() => undefined);
     if (this.readerDone) await this.readerDone.catch(() => undefined);
@@ -2088,6 +2091,7 @@ class AgentChatSession {
       frame,
       {
         ...(this.fleetMcpServers?.length ? { fleetMcpServers: this.fleetMcpServers.map((server) => server.name) } : {}),
+        ...(this.injectionManifest ? { injected: this.injectionManifest } : {}),
         ...(this.claudeSession?.pluginDirs?.length ? { fleetPluginDirs: this.claudeSession.pluginDirs } : {}),
         ...(this.seed.additionalDirectories?.length ? { theaterDirs: this.seed.additionalDirectories } : {}),
         cwd: this.seed.cwd,
@@ -2331,6 +2335,7 @@ class AgentChatSession {
                 ...(policy.sdk?.request?.plugins?.length ? { plugins: policy.sdk.request.plugins } : {}),
                 ...(this.seed.additionalDirectories === undefined ? {} : { additionalDirectories: this.seed.additionalDirectories }),
               }),
+              onInjectionManifest: (manifest) => { this.injectionManifest = manifest; },
               disallowedTools: this.seed.resolveAdditionalDisallowedTools?.() ?? [],
               signal: this.lifetime.signal,
             });
@@ -3100,6 +3105,7 @@ class AgentChatSession {
     if (this.session === session) {
       this.clearIdleTimer();
       this.session = null;
+      this.injectionManifest = null;
       this.resetArtifacts();
       // 런타임 전환 등으로 자식이 퇴역할 때 이전 세션의 명령·에이전트 카탈로그 캐시를 비운다.
       this.invalidateCatalog();

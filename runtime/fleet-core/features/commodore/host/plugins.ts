@@ -277,11 +277,7 @@ function readmeOf(dir: string, declared: readonly unknown[]): { readonly text: s
 export function pluginSkillCatalog(root: string, declared: unknown = "skills") {
   const dir = inside(root, declared);
   if (!dir) return [];
-  const names = partNames(root, [dir], (_, full) => staysInside(root, path.join(full, "SKILL.md")));
-  return names.map((name) => {
-    const parent = path.basename(dir) === name && staysInside(root, path.join(dir, "SKILL.md")) ? dir : path.join(dir, name);
-    return { name, relativePath: path.relative(root, path.join(parent, "SKILL.md")).split(path.sep).join("/") };
-  });
+  return partNames(root, [dir], (_, full) => staysInside(root, path.join(full, "SKILL.md")));
 }
 
 /** 폴더 안 이름만. 밖을 가리키는 링크는 건너뛴다. 경로는 이름에 넣지 않는다. */

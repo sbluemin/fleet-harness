@@ -10,7 +10,7 @@ import type { ClaudeExternalMcpServer, ClaudeLocalPlugin } from "@fleet-console/
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
 import { FLEET_BROWSER_MCP_SERVER, type BrowserPluginConnection, type BrowserPluginOptions } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type ComputerUsePluginOptions } from "../../../computer-use/host/mcp.js";
-import { AGENT_RESERVED_TOOL_GROUPS, mcpToolPrefix, runtimeOfModel, catalogModelWindow, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
+import { AGENT_RESERVED_TOOL_GROUPS, mcpToolPrefix, runtimeOfModel, catalogModelWindow, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs, type SessionInjectionManifest } from "./runtime-port.js";
 
 export { CLAUDE_AUTO_COMPACT_RESERVE };
 
@@ -226,8 +226,10 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let tail: Promise<void> = Promise.resolve();
     let pendingCancel: (() => void) | null = null;
     let fleetMcpServers: readonly string[] = [];
+    let injectionManifest: SessionInjectionManifest | undefined;
     const provenanceForContext = (): ContextProvenance => ({
       ...options.workspace?.contextProvenance,
+      ...(injectionManifest ? { injected: injectionManifest } : {}),
       fleetMcpServers: [...(options.workspace?.contextProvenance?.fleetMcpServers ?? []), ...fleetMcpServers],
     });
     const session: InternalAgentSession = {
@@ -384,6 +386,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           ...(options.workspace?.plugins?.length ? { plugins: options.workspace.plugins } : {}),
           ...(options.workspace ? { additionalDirectories: [...options.workspace.additionalDirectories] } : {}),
         },
+        onInjectionManifest: (manifest) => { injectionManifest = manifest; },
       };
       const opened = await openAgentRuntime({ ...deps, ...(options.modelSpeed ? { modelSpeed: options.modelSpeed } : {}) }, request);
       // 여는 사이 접혔으면 방금 연 자식을 여기서 거둔다 — 접는 쪽은 아직 이 세션을 몰랐다.

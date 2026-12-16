@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { compactThresholdTokens, type CompactCeiling } from "@fleet-console/models";
 import type { RuntimeContextUsage } from "@fleet-console/agent-runtime/canonical";
+import type { SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
 import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
 import { pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
@@ -50,6 +51,8 @@ export interface ContextProvenance {
   readonly fleetPluginDirs?: readonly string[];
   /** 이 세션에 실린 Fleet 플러그인 MCP 선언들. */
   readonly fleetPluginMcpServers?: readonly ContextPluginMcpEntry[];
+  /** 이 세션에 주입된 비밀값 없는 공통 스킬·MCP 목록(경로·토큰 없음). */
+  readonly injected?: SessionInjectionManifest;
   /** 사령관에 등록된 작전 구역(Theater) 폴더들. */
   readonly theaterDirs?: readonly string[];
   /** 세션의 작업 폴더(`cwd`). */
@@ -171,11 +174,13 @@ interface ProjectRootEntry {
 }
 
 interface ResolvedProvenance {
+  readonly hasInjectedManifest: boolean;
   readonly fleetMcpSet: ReadonlySet<string>;
   readonly fleetPluginSet: ReadonlySet<string>;
   readonly fleetPlugins: readonly string[];
   readonly fleetPluginDirs: readonly string[];
   readonly fleetPluginMcpMap: ReadonlyMap<string, { readonly plugin: string; readonly server: string }>;
+  readonly fleetSkillMap: ReadonlyMap<string, string>;
   readonly projects: readonly ProjectRootEntry[];
   /** `cwd`가 등록된 작전 구역의 외부 worktree 일 때 `cwd` 경로 → 해당 작전 구역 라벨. */
   readonly projectAliases: readonly ProjectRootEntry[];
@@ -189,24 +194,46 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
   const fleetPluginSet = new Set<string>();
   const fleetPluginDirs: string[] = [];
   const fleetPluginMcpMap = new Map<string, { readonly plugin: string; readonly server: string }>();
+  const fleetSkillMap = new Map<string, string>();
 
   const addFleetPlugin = (name: string) => {
     if (!name || fleetPluginSet.has(fold(name))) return;
     fleetPluginSet.add(fold(name));
     fleetPlugins.push(name);
   };
-  for (const name of provenance?.fleetPlugins ?? []) addFleetPlugin(name);
-  for (const entry of provenance?.fleetPluginMcpServers ?? []) {
-    fleetPluginMcpMap.set(normalizeMcpServerName(entry.name), { plugin: entry.plugin, server: entry.server });
-  }
-  for (const rawDir of provenance?.fleetPluginDirs ?? []) {
-    const dir = safeRealpath(rawDir);
-    fleetPluginDirs.push(dir);
-    const name = pluginNameOf(dir, path.basename(dir));
-    addFleetPlugin(name);
-    for (const server of pluginMcpServers(dir, name)) {
-      const key = normalizeMcpServerName(server.name);
-      if (!fleetPluginMcpMap.has(key)) fleetPluginMcpMap.set(key, { plugin: name, server: server.server });
+  if (provenance?.injected) {
+    // 세션 목록이 있으면 기존 선언으로 빠진 항목을 다시 추가하지 않는다.
+    for (const name of provenance.injected.plugins) addFleetPlugin(name);
+    for (const entry of provenance.injected.skills) {
+      addFleetPlugin(entry.plugin);
+      if (entry.name && !fleetSkillMap.has(fold(entry.name))) fleetSkillMap.set(fold(entry.name), entry.plugin);
+    }
+    for (const entry of provenance.injected.mcpServers) {
+      addFleetPlugin(entry.plugin);
+      for (const alias of [entry.sessionName, entry.canonicalName]) {
+        const key = normalizeMcpServerName(alias);
+        if (!fleetPluginMcpMap.has(key)) fleetPluginMcpMap.set(key, { plugin: entry.plugin, server: entry.server });
+      }
+    }
+    for (const rawDir of provenance.fleetPluginDirs ?? []) {
+      const dir = safeRealpath(rawDir);
+      const name = pluginNameOf(dir, path.basename(dir));
+      if (fleetPluginSet.has(fold(name))) fleetPluginDirs.push(dir);
+    }
+  } else {
+    for (const name of provenance?.fleetPlugins ?? []) addFleetPlugin(name);
+    for (const entry of provenance?.fleetPluginMcpServers ?? []) {
+      fleetPluginMcpMap.set(normalizeMcpServerName(entry.name), { plugin: entry.plugin, server: entry.server });
+    }
+    for (const rawDir of provenance?.fleetPluginDirs ?? []) {
+      const dir = safeRealpath(rawDir);
+      fleetPluginDirs.push(dir);
+      const name = pluginNameOf(dir, path.basename(dir));
+      addFleetPlugin(name);
+      for (const server of pluginMcpServers(dir, name)) {
+        const key = normalizeMcpServerName(server.name);
+        if (!fleetPluginMcpMap.has(key)) fleetPluginMcpMap.set(key, { plugin: name, server: server.server });
+      }
     }
   }
 
@@ -250,11 +277,13 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
   }
 
   return {
+    hasInjectedManifest: provenance?.injected !== undefined,
     fleetMcpSet,
     fleetPluginSet,
     fleetPlugins,
     fleetPluginDirs,
     fleetPluginMcpMap,
+    fleetSkillMap,
     projects,
     projectAliases,
   };
@@ -317,7 +346,7 @@ function classifyMcpTool(
   if (server.startsWith("claude_ai_") || server.startsWith("claude.ai ")) {
     return { ...base, origin: "home", originKind: "account", groupLabel: formatClaudeAiLabel(server) };
   }
-  if (server.startsWith("plugin_")) {
+  if (!resolved.hasInjectedManifest && server.startsWith("plugin_")) {
     const fleetFallback = fallbackPluginServerLabel(server, resolved.fleetPlugins);
     if (fleetFallback.matchedPlugin) {
       return { ...base, origin: "fleet_plugin", originKind: "plugin", groupLabel: fleetFallback.label };
@@ -355,6 +384,12 @@ function classifySkill(
     }
     if (pluginName && resolved.fleetPluginSet.has(fold(pluginName))) {
       return withOrigin("fleet_plugin", { originKind: "plugin", plugin: pluginName, groupLabel: pluginName });
+    }
+  }
+  if (!skill.source || skill.source === "plugin") {
+    const injectedPlugin = resolved.fleetSkillMap.get(fold(skill.name));
+    if (injectedPlugin && (!skill.plugin || fold(skill.plugin) === fold(injectedPlugin))) {
+      return withOrigin("fleet_plugin", { originKind: "plugin", plugin: injectedPlugin, groupLabel: injectedPlugin });
     }
   }
   if (skill.source === "userSettings") {

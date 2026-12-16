@@ -22,7 +22,9 @@ import {
 
 import { FLEET_BROWSER_MCP_SERVER } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js";
-import type { AgentToolGroup, SessionPluginSkill } from "../../shared/agent.js";
+import type { InjectedSkillEntry, SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
+export type { SessionInjectionManifest };
+import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
 import type { RuntimeHomes } from "../../../models/host/runtime-homes.js";
@@ -44,11 +46,11 @@ export interface StdioHost {
 
 interface PluginHomes {
   codexSessionPlugins(home: string, paths: readonly string[]): Promise<{
-    skills?: readonly SessionPluginSkill[];
+    skills?: readonly InjectedSkillEntry[];
     config: { plugins: Readonly<Record<string, { enabled: boolean }>> }; missing: readonly string[];
   }>;
   agySessionPlugins(home: string, paths: readonly string[], options: { signal: AbortSignal }): Promise<{
-    skills?: readonly SessionPluginSkill[];
+    skills?: readonly InjectedSkillEntry[];
     additionalRoots: readonly string[]; missing: readonly string[];
     externalMcpServers?: RuntimeSessionInputs["externalMcpServers"];
     dispose(): Promise<void>;
@@ -175,6 +177,7 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
   readonly callerSessionId?: string;
   readonly mainAgent?: string;
   readonly autoCompact?: AntigravityRuntimeOptions["autoCompact"];
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   readonly signal?: AbortSignal;
 }): Promise<RuntimeSession> {
   const native = runtimeNativeModel(request.model, request.effort);
@@ -227,12 +230,19 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
     if (served.has(server)) return [{ server, name: server, text: `# ${server}` }];
     return (groups.get(server) ?? []).map(({ name }) => ({ server, name, text: name }));
   });
+  const skills = selected?.skills ?? [];
+  const mcpServers = built.mcp.flatMap(({ name }) => {
+    if (!selected?.externalMcpServers?.[name] || served.has(name) || groups.has(name) || request.inputs.externalMcpServers?.[name]) return [];
+    const match = /^plugin:([^:]+):(.+)$/.exec(name);
+    return match ? [{ plugin: match[1]!, server: match[2]!, canonicalName: name, sessionName: name, delivery: "passthrough" as const }] : [];
+  });
+  const injected: SessionInjectionManifest = {
+    runtime: "antigravity", skills, mcpServers, plugins: [...new Set([...skills, ...mcpServers].map((entry) => entry.plugin))],
+  };
+  request.onInjectionManifest?.(injected);
   const estimated = withEstimatedContextSession(inner, {
     ...(request.instructions?.text ? { systemPrompt: request.instructions.text } : {}),
-    mcpTools: fleetMcp,
-    skills: (selected?.skills ?? []).map(({ name, plugin, relativePath }) => ({
-      name, plugin, source: "plugin", text: `- ${name} (${plugin}/${relativePath})`,
-    })),
+    mcpTools: fleetMcp, injected,
   });
   let fleetEffort = request.effort;
   return delegate(estimated, {
@@ -309,6 +319,7 @@ export interface AgentRuntimeDeps {
 }
 
 export interface AgentRuntimeRequest {
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   /** 열기가 끝날 때까지만 유효하다. 열린 세션의 턴 취소와 닫기는 호출자가 맡는다. */
   readonly signal?: AbortSignal;
   readonly model: string;
@@ -394,6 +405,7 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
         } } : {}),
         ...(profile ? { mainAgent: profile.name } : {}),
         pluginHomes: deps.runtimes?.pluginHomes,
+        ...(request.onInjectionManifest ? { onInjectionManifest: request.onInjectionManifest } : {}),
         ...(inputs.plugins ? { plugins: inputs.plugins } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
         model: request.model,
@@ -577,6 +589,7 @@ export function fallbackContextWindow(model: string): number {
 }
 
 export interface ChatRuntimeRequest {
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
   /** 이 채팅 세션(지휘관·구성원·단독)의 안정 Objective id. 런타임 중립 호출자 신원으로 자식 환경에 싣는다. */
   readonly objectiveId: string;
   readonly model: string;
@@ -674,6 +687,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
   const { home } = await homesFor(host.runtimes).resolve("antigravity");
   return await openAntigravity({ ...agy, geminiDir: home }, executable, {
     pluginHomes: host.runtimes?.pluginHomes,
+    ...(request.onInjectionManifest ? { onInjectionManifest: request.onInjectionManifest } : {}),
     ...(inputs.plugins ? { plugins: inputs.plugins } : {}),
     model: request.model,
     ...(request.effort ? { effort: request.effort } : {}),
