@@ -129,6 +129,11 @@ export function providerAccounts(data: QuotaSummaryDto | null, provider: string 
   return provider === "claude" ? data?.claudeAccounts : provider === "codex" ? data?.codexAccounts : undefined;
 }
 
+export function needsAccountLogin(provider: string, row: Row) {
+  const status = row.quota.status;
+  return status === "expired" || status === "signed_out" || (provider === "codex" && status === "not_connected");
+}
+
 interface Props {
   readonly provider: AccountProvider;
   readonly accounts: CodexAccountsDto;
@@ -136,11 +141,12 @@ interface Props {
   readonly t: T;
   readonly signingIn?: boolean;
   readonly spotlightAccount?: string | null;
+  readonly onOpenProviderModels?: () => void;
   /** 쿼터 창은 기존 미터와 리셋·크레딧 표시를 그대로 쓴다. */
   readonly meters?: (row: Row) => ReactNode;
 }
 
-export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters, spotlightAccount }: Props) {
+export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters, spotlightAccount, onOpenProviderModels }: Props) {
   const tipId = useId();
   const [tip, setTip] = useState<{ id: string; anchor: HTMLButtonElement } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -179,9 +185,13 @@ export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters
         const selected = row.id === accounts.selectedId;
         const { label, detail, name: identity } = accountLabels(row, t, accounts.rows);
         const name = [identity, row.quota.plan].filter(Boolean).join(" · ");
-        const signIn = row.quota.status === "expired" || row.quota.status === "signed_out" || (provider === "codex" && row.quota.status === "not_connected");
+        const signIn = needsAccountLogin(provider, row);
         const atLimit = row.quota.windows?.some((w) => !w.scope && (w.usedPercent ?? 0) >= 100);
-        const status = row.refreshing ? t("quota.accounts.loading") : signIn ? t("quota.login.action.again")
+        const reauth = signIn && <button type="button" className={meters ? "quota-account-choice" : "quota-account-link"}
+          disabled={disabled} onClick={onOpenProviderModels ?? (() => void startLogin(api, provider, { mode: "reauth", id: row.id }))}>
+          {t("quota.login.action.again")}
+        </button>;
+        const status = row.refreshing ? t("quota.accounts.loading") : signIn ? null
           : row.quota.status === "no_subscription" ? t("quota.noSubscription")
           : row.quota.status === "error" ? t("quota.error", { provider: provider === "codex" ? "Codex" : "Claude" })
           : atLimit ? t("quota.accounts.limit") : null;
@@ -194,10 +204,10 @@ export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters
               : <AccountIdentity label={label} detail={detail} primary={row.primary} />}
             {!meters && <UsagePreview row={row} t={t} />}
             {!meters && <div className="quota-account-actions">
-              {signIn && <button type="button" className="quota-account-link" disabled={disabled} onClick={() => void startLogin(api, provider, { mode: "reauth", id: row.id })}>{t("quota.login.action.again")}</button>}
+              {reauth}
               <button type="button" className="quota-account-link" aria-label={`${name} · ${t("quota.accounts.disconnect")}`} disabled={disabled} onClick={() => setConfirm({ id: row.id, revision: accounts.revision })}>{t("quota.accounts.disconnect")}</button>
             </div>}
-            <button type="button" className="quota-account-choice" disabled={!selectable}
+            {meters && signIn ? reauth : <button type="button" className="quota-account-choice" disabled={!selectable}
               aria-label={`${name} · ${choice}`} aria-pressed={selected} aria-describedby={showTip ? tipId : undefined}
               onPointerEnter={(event) => {
                 if (selectable && event.pointerType !== "touch") setTip({ id: row.id, anchor: event.currentTarget });
@@ -209,7 +219,7 @@ export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters
               onBlur={() => setTip(null)}
               onClick={() => { setTip(null); void mutate("select", row.id); }}>
               {selected && <span aria-hidden="true">✓ </span>}{choice}
-            </button>
+            </button>}
           </div>
           {showTip && <ChoiceTip id={tipId} anchor={tip.anchor} text={t("quota.accounts.scope")} />}
           {meters && (row.quota.status === "ok" || row.quota.status === "stale") && (

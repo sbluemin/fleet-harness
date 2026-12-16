@@ -33,8 +33,10 @@ export function newRuntimeAccount(primary: boolean): RuntimeAccount {
 }
 
 // Explicit allow-list: neither migration nor a subsequent selection carries forward token fields.
-function entry(accounts: RuntimeAccounts): AuthStorageEntry {
+function entry(provider: AccountProvider, accounts: RuntimeAccounts): AuthStorageEntry {
+  if (!Number.isSafeInteger(accounts.revision)) throw new Error("account_conflict");
   return { key: "", type: "cli-accounts", version: 2, revision: accounts.revision, selectedId: accounts.selectedId,
+    ...(provider === "codex" ? { legacyRowsRetired: true } : {}),
     rows: accounts.rows.map(({ id, primary, shortTag, email, identity, connectionKey, needsLogin }) =>
       ({ id, primary, shortTag, email, identity, connectionKey, needsLogin })) };
 }
@@ -62,33 +64,23 @@ function parse(raw: AuthStorageEntry | undefined): RuntimeAccounts {
 function migrate(doc: AuthStorageData): AuthStorageData | undefined {
   const old = doc[OLD_PRIMARY];
   const accounts = doc[STORE.codex];
-  // A rollback can write a v1 primary next to an already converted roster. Never
-  // adopt that sign-in or rotate any of the existing Console account handles.
-  if (accounts?.type === "cli-accounts") {
-    if (!old || (old.type === "cli-migrated" && old.key === "" && Object.keys(old).length === 2)) return;
-    return { ...doc, [OLD_PRIMARY]: { key: "", type: "cli-migrated" } };
-  }
   if (!accounts && !old) return;
+  // A rollback can write a v1 primary next to an already converted roster.
+  const scrubbed = old && !(old.type === "cli-migrated" && old.key === "" && Object.keys(old).length === 2)
+    ? { ...doc, [OLD_PRIMARY]: { key: "", type: "cli-migrated" } } : undefined;
+  if (accounts?.type === "cli-accounts") {
+    if (accounts.legacyRowsRetired === true) return scrubbed;
+    // Leave an unreadable roster intact. Codex access will fail in parse, not block Claude at bootstrap.
+    let snapshot: RuntimeAccounts;
+    try { snapshot = parse(accounts); } catch { return scrubbed; }
+    // Early v2 could not distinguish imported placeholders from expired CLI logins.
+    // Retire both once; later expirations keep their isolated account for reauthentication.
+    const rows = snapshot.rows.filter((row) => !row.needsLogin);
+    const selectedId = rows.some((row) => row.id === snapshot.selectedId) ? snapshot.selectedId : null;
+    return { ...(scrubbed ?? doc), [STORE.codex]: entry("codex", { rows, selectedId, revision: snapshot.revision + 1 }) };
+  }
   if (accounts && (accounts.type !== "codex-accounts" || accounts.version !== 1)) throw new Error("account_conflict");
-  const rows: RuntimeAccount[] = [];
-  const selected = accounts ? accounts.selectedId : "primary";
-  let selectedId: string | null = null;
-  function add(oldId: string, raw: unknown) {
-    const value = object(raw);
-    if (!value || typeof value.accountId !== "string" || !value.accountId) return;
-    const row = newRuntimeAccount(oldId === "primary");
-    if (selected === oldId) selectedId = row.id;
-    rows.push({ ...row, needsLogin: true, identity: accountIdentity(value.accountId), email: accountEmail(object(value.display)?.email),
-      shortTag: typeof value.shortTag === "string" && /^[a-z0-9_-]{1,12}$/i.test(value.shortTag) ? value.shortTag : row.shortTag });
-  }
-  add("primary", accounts?.primary ?? old);
-  const added = object(accounts?.accounts) ?? {};
-  const order: unknown[] = Array.isArray(accounts?.order) ? accounts.order : [];
-  for (const id of new Set([...order, ...Object.keys(added)])) {
-    if (typeof id === "string" && id !== "primary" && Object.hasOwn(added, id)) add(id, added[id]);
-  }
-  return { ...doc, ...(old ? { [OLD_PRIMARY]: { key: "", type: "cli-migrated" } } : {}),
-    [STORE.codex]: entry({ rows, selectedId, revision: 1 }) };
+  return { ...(scrubbed ?? doc), [STORE.codex]: entry("codex", { ...EMPTY, revision: 1 }) };
 }
 
 /** One atomic conversion of the previous primary + extra accounts. Never import a personal CLI home. */
@@ -109,7 +101,7 @@ export function createRuntimeAccountStore(auth: AuthService) {
       await ready();
       await auth.updateEntry(STORE[provider], (current) => {
         if (parse(current).revision !== snapshot.revision) throw new Error("account_conflict");
-        return entry({ revision: snapshot.revision + 1, selectedId, rows });
+        return entry(provider, { revision: snapshot.revision + 1, selectedId, rows });
       });
     },
   };
