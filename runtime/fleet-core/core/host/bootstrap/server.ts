@@ -3490,12 +3490,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodoreAgentSettings,
         chatHistory,
         pluginHomes: () => commodore?.pluginHomes,
-        syncPlugins: async (provider, home) => {
-          // 기동 중 사령관 기능이 준비되기 전에는 이번 홈 동기화만 건너뛴다.
-          if (!commodore) return;
-          const report = await commodore.pluginHomes.syncPlugins(provider, home);
-          if (report.failed.length) recordFailure("plugin_home_sync_failed", new Error("plugin_sync_incomplete"));
-        },
+        mcpRelay: () => commodore?.mcpRelay,
         commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
         commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
         commodoreAutoMemoryEnabled: (commodoreId) => commodore?.commanderAutoMemoryEnabled(commodoreId) ?? true,
@@ -3676,7 +3671,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           },
           compactCeiling: () => readModelCompactCeiling?.(),
           // Claude 밖 런타임의 사령관 세션 — 채팅과 같은 런타임 호스트 묶음(agy: Console 데이터 폴더의 고정 `--gemini-dir`, 같은 owned spawner).
-          runtimes: consoleRuntimeHosts({ pluginHomes: () => commodore?.pluginHomes, homes: execution.homes, recordAnthropicCost: execution.recordAnthropicCost, modelSpeed: execution.modelSpeed, dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure), host: { mcpTransport: mcpHttp.transport } }),
+          runtimes: consoleRuntimeHosts({ mcpRelay: () => commodore?.mcpRelay, pluginHomes: () => commodore?.pluginHomes, homes: execution.homes, recordAnthropicCost: execution.recordAnthropicCost, modelSpeed: execution.modelSpeed, dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure), host: { mcpTransport: mcpHttp.transport } }),
         },
       });
       consoleAgentOwners.add("commodore");

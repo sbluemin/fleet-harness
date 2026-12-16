@@ -1,3 +1,5 @@
+import { createFleetPluginAuth } from "../features/commodore/host/fleet-plugin-auth.js";
+import { createMcpOAuth } from "../features/commodore/host/mcp-oauth.js";
 import http from "node:http";
 import { once } from "node:events";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -138,4 +140,74 @@ it("hides authentication failures and invalidates every grant for that connectio
   expect(await failure.text()).toBe("");
   expect(calls).toBe(1);
   for (const log of logs) expect(log).not.toHaveBeenCalled();
+});
+
+// A single registration must serve distinct CLI grants. Neither the UI nor the
+// runtime may receive the upstream credentials, even after a Console restart.
+it("shares one Console OAuth connection across isolated CLI leases and revokes both on clear", async () => {
+  let issuer = "";
+  let exchanges = 0;
+  const { relay, server } = await fixture(async (req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    const path = new URL(req.url!, issuer).pathname;
+    if (path.startsWith("/.well-known/oauth-protected-resource")) {
+      res.end(JSON.stringify({ resource: issuer + "/api", authorization_servers: [issuer] }));
+    } else if (path.startsWith("/.well-known/oauth-authorization-server")) {
+      res.end(JSON.stringify({ issuer, authorization_endpoint: issuer + "/authorize", token_endpoint: issuer + "/token",
+        registration_endpoint: issuer + "/register", response_types_supported: ["code"], code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"] }));
+    } else if (path === "/register") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      res.writeHead(201).end(JSON.stringify({ ...JSON.parse(body), client_id: "fleet-test" }));
+    } else if (path === "/token") {
+      exchanges++;
+      res.end(JSON.stringify({ access_token: "upstream-only", token_type: "Bearer", expires_in: 3600, refresh_token: "rotation-only" }));
+    } else if (req.headers.authorization === "Bearer upstream-only") {
+      res.end(JSON.stringify({ ok: true }));
+    } else {
+      res.writeHead(401, { "WWW-Authenticate": 'Bearer resource_metadata="' + issuer + '/.well-known/oauth-protected-resource"' }).end();
+    }
+  });
+  issuer = new URL(server.url).origin;
+  const store = new Map<string, string>();
+  const pluginId = "docs@test", ids = [pluginId], name = "plugin:docs:example";
+  const config = { type: "http" as const, url: issuer + "/api" };
+  const changed = vi.fn();
+  const connection = (transport: ReturnType<typeof createMcpRelay>) => createFleetPluginAuth({
+    oauth: createMcpOAuth({
+      async read(id) { return store.get(id) ?? null; },
+      async write(id, value) { store.set(id, value); },
+      async remove(id) { store.delete(id); },
+    }),
+    relay: transport, installed: () => ids, changed, homes: undefined, env: () => ({}),
+    control: { async open() { throw new Error("Unexpected Claude access"); } },
+    servers: () => [{ pluginId, name, server: "example", mode: "oauth", config, keys: [], missing: [], saved: [], unsupported: [] }],
+  });
+  const first = connection(createMcpRelay());
+  try {
+    const { authUrl } = await first.start("global", ids, pluginId, "example");
+    const auth = new URL(authUrl!);
+    const callback = new URL(auth.searchParams.get("redirect_uri")!);
+    callback.searchParams.set("state", auth.searchParams.get("state")!);
+    callback.searchParams.set("code", "temporary-code");
+    await first.callback("global", ids, pluginId, "example", callback.href);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  } finally { await first.dispose(); }
+  const resumed = connection(relay);
+  try {
+    const view = await resumed.status("global", ids);
+    expect(view.plugins[0]?.servers[0]).toMatchObject({ provider: "fleet", state: "connected" });
+    const leases = await Promise.all((["codex", "antigravity"] as const).map(runtime => resumed.mcpRelay.open({
+      runtime, sessionId: runtime, label: runtime, servers: [{ plugin: "docs", pluginId, server: "example", canonicalName: name, config }],
+    })));
+    expect(JSON.stringify([view, leases])).not.toMatch(/upstream-only|rotation-only|temporary-code/);
+    const urls = leases.map(lease => lease.endpoints[0]!);
+    for (const endpoint of urls) expect((await fetch(endpoint.url, { headers: endpoint.headers })).ok).toBe(true);
+    expect(exchanges).toBe(1);
+    await resumed.clear("global", ids, pluginId, "example");
+    expect(store.size).toBe(0);
+    for (const endpoint of urls) expect((await fetch(endpoint.url, { headers: endpoint.headers })).status).toBe(404);
+    await Promise.all(leases.map(lease => lease.release()));
+  } finally { await resumed.dispose(); }
 });

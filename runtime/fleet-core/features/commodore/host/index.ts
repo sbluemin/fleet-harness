@@ -5,7 +5,10 @@ import { createCommodoreSidebar, type CommodoreSidebarPersistence } from "./side
 import { COMMODORE_SIDEBAR_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import os from "node:os";
 import { openClaudeMcpControl } from "@fleet-console/agent-runtime/claude";
-import { createCommodorePluginAuth } from "./plugin-auth.js";
+import { createFleetPluginAuth } from "./fleet-plugin-auth.js";
+import { createMcpVault } from "./mcp-vault.js";
+import { createMcpOAuth } from "./mcp-oauth.js";
+import { createMcpRelay } from "./mcp-relay.js";
 import { runtimeRevision } from "../../execution/host/agent/runtime-port.js";
 import { stripConsoleInternalEnv } from "../../execution/host/agent/launch-env.js";
 import type { FolderGrantStore } from "../../workspace/host/theaters/theater-domain.js";
@@ -212,9 +215,12 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       emit({ op: "global-plugins", commodoreId, theaterIds: theaterIds(commodoreId), plugins: list });
     }
   };
-  const globalPluginsChanged = (next: readonly string[]) => announceGlobalPlugins(next, true);
+  const globalPluginsChanged = (next: readonly string[]) => { pluginAuth.invalidate(); announceGlobalPlugins(next, true); };
   const globalPluginReachChanged = () => announceGlobalPlugins(plugins.listGlobal(), false);
-  const pluginAuth = createCommodorePluginAuth({
+  const pluginAuth = createFleetPluginAuth({
+    installed: () => plugins.listGlobal(),
+    oauth: createMcpOAuth(createMcpVault(deps.paths.consoleDataDir)),
+    relay: createMcpRelay(),
     servers: (ids) => plugins.authServers(ids),
     env: (ids) => plugins.pluginEnv(ids),
     changed: pluginsChanged,
@@ -443,6 +449,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       objectiveIds().map((id) => ({ id, label: plugins.resolve([id])[0]?.name || splitPluginId(id).plugin })),
     /** 목표의 지휘관·구성원 세션이 여는 전역 플러그인 경로 — `objectiveExcluded` 만 거른다. 사령관 세션은 거르지 않는다. */
     pluginHomes: plugins.homes,
+    mcpRelay: pluginAuth.mcpRelay,
     pluginDirs: (_commodoreId?: string): readonly string[] => plugins.resolve(objectiveIds()).map((plugin) => plugin.path),
     /** 그 플러그인 MCP 선언의 `${VAR}` 키 — 목표 세션에 실리는 전역 id만. 같은 세션의 자식 환경에 얹는다. */
     pluginEnv: (_commodoreId?: string): Readonly<Record<string, string>> => plugins.pluginEnv(objectiveIds()),

@@ -134,12 +134,10 @@ afterEach(async () => {
 
 describe("console agent observability", () => {
 
-  it("allows agy and Codex home preparation before Commodore plugin homes are ready", async () => {
-    fleetAdmiralMock.startupGate = async (ctx, _actions, _quota, launch) => {
+  it("starts without plugin injection until the Commodore feature is ready", async () => {
+    fleetAdmiralMock.startupGate = async (_ctx, _actions, _quota, launch) => {
       expect(launch.pluginHomes()).toBeUndefined();
-      for (const provider of ["antigravity", "codex"] as const) {
-        await expect.soft(launch.syncPlugins(provider, path.join(ctx.dataDir, provider)), provider).resolves.toBeUndefined();
-      }
+      expect(launch.mcpRelay()).toBeUndefined();
     };
     await startFixture();
   });

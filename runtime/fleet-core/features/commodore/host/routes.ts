@@ -58,7 +58,7 @@ export interface CommodoreRouteHooks {
   /** 마켓플레이스 등록부와 카탈로그. 없으면 플러그인 라우트는 commodore_unavailable 로 거절한다. */
   readonly plugins?: import("./plugins.js").CommodorePlugins;
   /** 플러그인 MCP 인증. 없으면 인증 라우트는 commodore_unavailable 로 거절한다. */
-  readonly pluginAuth?: import("./plugin-auth.js").CommodorePluginAuth;
+  readonly pluginAuth?: import("./fleet-plugin-auth.js").FleetPluginAuth;
   /** 키·토큰·버전이 바뀐 플러그인 — 전역 목록에 있으면 모든 사령관의 다음 턴이 새 세션으로 이어진다. */
   readonly pluginsChanged?: (pluginIds: readonly string[]) => void;
   /** 전역 설치 목록이 바뀌었다 — 모든 사령관의 다음 턴이 새 세션으로 이어지고 `global-plugins` 사건이 난다. */
@@ -329,13 +329,13 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       hooks.pluginsChanged?.([pluginId]);
       return result;
     }, false) },
-    { name: "commodore/plugins/auth/status", method: "POST", summary: "Read whether global plugin MCP servers need a sign-in or a key; checks through a Claude Code child that sends no model turn.", handler: json(pluginAuthStatusSchema, ({ refresh }) => {
+    { name: "commodore/plugins/auth/status", method: "POST", summary: "Read whether global plugin MCP servers need a sign-in or a key; uses the Claude account only for Figma.", handler: json(pluginAuthStatusSchema, ({ refresh }) => {
       const { key, ids } = authScope();
       return pluginAuth().status(key, ids, refresh === true);
     }, false) },
-    { name: "commodore/plugins/auth/action", method: "POST", summary: "Start, cancel or clear Claude Code's MCP OAuth sign-in for one global plugin server; start returns the address to open in a browser.", handler: json(pluginAuthActionSchema, async ({ pluginId, server, action }) => {
+    { name: "commodore/plugins/auth/action", method: "POST", summary: "Start, cancel or clear the MCP OAuth connection for one global plugin server; start returns the address to open in a browser.", handler: json(pluginAuthActionSchema, async ({ pluginId, server, action, client }) => {
       const { key, ids } = authScope();
-      if (action === "start") return await pluginAuth().start(key, ids, pluginId, server);
+      if (action === "start") return await pluginAuth().start(key, ids, pluginId, server, client);
       return { view: action === "cancel" ? await pluginAuth().cancel(key, ids, pluginId, server) : await pluginAuth().clear(key, ids, pluginId, server) };
     }, false) },
     { name: "commodore/plugins/auth/callback", method: "POST", summary: "Hand an OAuth callback address copied from another device's browser to the sign-in waiting on this computer.", handler: json(pluginAuthCallbackSchema, async ({ pluginId, server, callbackUrl }) => {
