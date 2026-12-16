@@ -453,13 +453,18 @@ private fun Preview(label: String, text: String) {
 }
 
 /** 초안 단추(초안 포트가 있을 때만)와 제출 단추. 제출은 블록당 한 번이다. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SubmitRow(key: String, submit: String, canDraft: Boolean, canSend: Boolean, onDraft: () -> Unit, onSend: () -> Unit) {
   val block = LocalOpenUiBlock.current
   val labels = LocalOpenUiLabels.current
   val isSent = block.sentKey == "$key.send"
   val isDrafted = block.draftedKey == "$key.draft"
-  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+  FlowRow(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
     if (block.gate.hasDraft) {
       ActionButtonFrame(variant = Variant.DRAFT, enabled = canDraft, onClick = onDraft) {
         Text(if (isDrafted) "✓" else "✎")
