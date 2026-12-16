@@ -1,5 +1,5 @@
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import {
   MAX_COMPOSER_CONTEXT_REFERENCES,
   type ComposerContextReference,
@@ -46,9 +46,9 @@ import type { ServerStore } from "../../../../../../core/client/src/runtime/serv
 import { revealContextCard } from "../../../../../workspace/client/conversation/context-rail/store.js";
 import { useDeviceDisplaySettingsStore } from "../../../../../settings/client/global-settings-store.js";
 import { selectConsoleTheme } from "../../../../../settings/client/sections.js";
-import { useModelRoster } from "../../../../../ai-gateway/client/model-roster-store.js";
-import { launchProviderFromGroupId } from "../../../../../ai-gateway/client/components/launch-provider-glyphs.js";
-import { compareModelProviders } from "../../../../../ai-gateway/client/model-provider-order.js";
+import { useModelRoster } from "../../../../../models/client/model-roster-store.js";
+import { launchProviderFromGroupId } from "../../../../../models/client/components/launch-provider-glyphs.js";
+import { compareModelProviders } from "../../../../../models/client/model-provider-order.js";
 import { useComposerPluginIconUrl, useInstalledComposerPlugins } from "../../../../../commodore/client/installed-composer-plugins.js";
 import { claimComposerKeyboardFocus } from "../composer-keyboard-focus.js";
 import { discardLaunchAttachment, fetchAgentCliStatus, readAgentChatCatalog, uploadLaunchAttachment } from "../../api.js";

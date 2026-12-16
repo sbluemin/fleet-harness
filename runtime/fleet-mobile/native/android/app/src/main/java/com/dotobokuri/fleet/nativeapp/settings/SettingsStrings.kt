@@ -144,7 +144,6 @@ data class SettingsStrings(
     "claude" -> "Claude"
     "codex" -> "Codex"
     "antigravity" -> "Antigravity"
-    "gemini" -> "Gemini API"
     "anthropic" -> "Anthropic API"
     else -> id
   }

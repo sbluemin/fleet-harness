@@ -71,7 +71,7 @@ export function assemble(api) {
     },
     /** The first model the Console offers; the objective tool and members must name a catalog model. */
     async model() {
-      const { candidates } = await api("GET", "/api/v1/ai-gateway/candidates");
+      const { candidates } = await api("GET", "/api/v1/models/candidates");
       if (!candidates?.length) throw new Error("the Console offers no model candidates");
       return candidates[0].model;
     },

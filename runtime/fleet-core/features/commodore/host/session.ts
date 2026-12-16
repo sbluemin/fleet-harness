@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { mergePluginEnv, type ResolvedPlugin } from "./plugins.js";
-import { modelSpeedLaunchEnv, type CodexPinnedSelection, type ModelSpeedChoice } from "@fleet-console/ai-gateway";
-import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";
+import type { ModelSpeedChoice } from "@fleet-console/models";
+import type { ClaudeExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { createChatStepReporter, type ChatStepReporter } from "../../execution/host/agent/chat-step.js";
 import type { CommodoreToolTheater } from "./tools.js";
@@ -29,7 +29,7 @@ export interface CommodoreSessionCoordinates {
   readonly effort?: AgentEffort;
   /** 대화를 요약해 이어 갈 문맥 토큰 — 세션이 열릴 때 정해진다. */
   readonly compactAt?: number;
-  /** 사람이 고른 속도(일반·Fast·Ultrafast) — 그 모델 요청에만 AI Gateway 설정보다 앞선다. 없으면 설정을 따른다. */
+  /** 사람이 고른 속도(일반·Fast·Ultrafast) — 그 모델 요청에만 Model catalog 설정보다 앞선다. 없으면 설정을 따른다. */
   readonly speed?: ModelSpeedChoice;
 }
 
@@ -48,8 +48,8 @@ export interface CommodoreSessionOptions {
   readonly coordinates: CommodoreSessionCoordinates;
   /** 이 Theater 에 묶인 보드 도구 — objectives 서버가 행위자를 사령관으로 고정해 만든 목록·목표 화면 도구. action 선언(actionSchema)으로 쓰기를 가른다. */
   readonly boardTools: readonly ConsoleMcpTool[];
-  /** 호스트가 사령관 세션에만 싣는 Gateway 도구 묶음(`fleet-ai-gateway`). 없으면 싣지 않는다. */
-  readonly gatewayTools?: AgentToolGroup;
+  /** 호스트가 사령관 세션에만 싣는 모델 도구 묶음(`fleet-models`). 없으면 싣지 않는다. */
+  readonly modelTools?: AgentToolGroup;
   /** 호스트가 이 사령관에 묶어 준 플러그인 MCP 서버(`ctx.host.admiralMcp.bindCommodore`) — 서버 이름 그대로 도구 그룹이 된다. */
   /** 세션을 여는 순간 이 사령관이 고른 플러그인 — 로컬 경로와 호스트가 대신 여는 MCP 선언. */
   readonly plugins?: () => readonly ResolvedPlugin[];
@@ -123,8 +123,6 @@ export interface CommodoreTurnInput {
   readonly source?: CommodoreTurnSource;
   /** 단일 목표 패널에 귀속된 턴이면 그 목표 id. */
   readonly threadObjectiveId?: string;
-  /** 자동 재시도 턴이 이전 실패 턴의 Codex 계정 고정을 승계할 때 감독자가 넘긴다. */
-  readonly codexTurnCarry?: CodexPinnedSelection;
 }
 
 export interface CommodoreTurnOutcome {
@@ -138,8 +136,6 @@ export interface CommodoreTurnOutcome {
   readonly detail?: string;
   /** 이 턴에서 보드에 쓴 행위 수. */
   readonly actions: number;
-  /** 이 턴에 실제로 고정된 Codex 계정 선택. 자동 재시도 승계에만 쓴다. */
-  readonly codexTurnSelection?: CodexPinnedSelection;
 }
 
 export interface CommodoreSession {
@@ -604,7 +600,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
     // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
     const selected = options.plugins?.() ?? [];
-    const servers: Record<string, ClaudeGatewayExternalMcpServer> = {};
+    const servers: Record<string, ClaudeExternalMcpServer> = {};
     // 이름이 같은 플러그인(마켓플레이스만 다름)이나 도구 이름으로 정규화해 겹치는 서버는 먼저 고른 쪽만 싣는다 — 목표 세션의 자식도 같다.
     // 서버 이름은 목표 세션의 자식이 같은 플러그인에 붙이는 `plugin:<플러그인>:<서버>` 그대로라 OAuth 토큰을 함께 쓴다.
     // 키는 선언에 펼치지 않고 자식 환경에 얹는다 — 자식이 `${VAR}`를 펼친다.
@@ -615,7 +611,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       taken.add(prefix);
       servers[name] = config;
     }
-    const env = { ...mergePluginEnv(selected), ...(options.coordinates.speed ? modelSpeedLaunchEnv(process.env, options.coordinates.speed) : {}) };
+    const env = mergePluginEnv(selected);
     const plugins = selected.map((plugin) => ({ path: plugin.path, skipMcp: true }));
     const fleetPluginMcpServers = selected.flatMap((plugin) => {
       const prefix = `plugin:${plugin.name}:`;
@@ -633,6 +629,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const state = options.store.read(options.commodoreId);
     const created = await options.agent.createSession({
       model: options.coordinates.model,
+      ...(options.coordinates.speed ? { modelSpeed: options.coordinates.speed } : {}),
       // 라벨과 UUID 앞부분으로 세션 이름을 만든다. provider 세션 id와는 별개다.
       sessionName: `commodore-${(state?.alias ?? "commodore").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 20) || "theater"}-${options.commodoreId.slice(0, 12)}`,
       callerSessionId: `commodore:${options.commodoreId}`,
@@ -640,7 +637,6 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       systemPrompt: commodoreSystemPrompt(options.theaterLabel, options.language, { commodoreId: options.commodoreId, alias: state?.alias, ...(options.voice ? { voice: options.voice } : {}), ...(state?.description.text ? { description: state.description.text } : {}) }),
       // 사령관은 fleet-memory를 쓴다. SDK 자동 메모리는 지휘관 설정과 무관하게 항상 끈다.
       autoMemoryEnabled: false,
-      continuation: "conversation",
       settlement: "result",
       cwd: options.cwd,
       ...(options.coordinates.compactAt ? { compactAt: options.coordinates.compactAt } : {}),
@@ -653,7 +649,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         computerUse: { enabled: () => true, resident: true, commodoreId: options.commodoreId },
         custom: [
           { name: FLEET_COMMODORE_TOOL_GROUP, tools: [...tools.map(observed), ...options.boardTools.map(observed)], alwaysLoad: true },
-          ...(options.gatewayTools ? [{ ...options.gatewayTools, tools: options.gatewayTools.tools.map(observed) }] : []),
+          ...(options.modelTools ? [{ ...options.modelTools, tools: options.modelTools.tools.map(observed) }] : []),
         ],
       },
       onEvent,
@@ -754,12 +750,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       ] : [note, ...(input.messages?.length ? [messageNote(input.messages.map((message) => typeof message === "string" ? message : message.text))] : [])].join("\n\n");
       turnActive = true;
       stepReporter?.turnOpened();
-      let boundCodexSelection: CodexPinnedSelection | undefined;
       try {
-        await session.send(prompt, {
-          ...(input.codexTurnCarry ? { codexTurnCarry: input.codexTurnCarry } : {}),
-          onCodexTurnBound: (selection) => { boundCodexSelection = selection; },
-        });
+        await session.send(prompt);
       } catch (error) {
         flushText(); flushTools();
         // 예외도 원문은 로그에, 화면에는 코드와 1줄 요약만 — 같은 예외가 다음 턴에 되풀이될 때 비교할 근거가 남는다.
@@ -774,8 +766,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         reportFilter = undefined;
         stepReporter?.turnClosed();
       }
-      const baseResult: CommodoreTurnOutcome = turnResult ?? { outcome: "error", error: "no_result", actions: turnActions };
-      const result: CommodoreTurnOutcome = boundCodexSelection ? { ...baseResult, codexTurnSelection: boundCodexSelection } : baseResult;
+      const result: CommodoreTurnOutcome = turnResult ?? { outcome: "error", error: "no_result", actions: turnActions };
       if (!turnResult) record({ kind: "result", ...turnMeta(), outcome: "error", error: "no_result" });
       currentTurnMeta = {};
       steeredMeta.clear();

@@ -9,7 +9,7 @@
 | `core/client/` | Shared screen composition, global chrome, and feature integration |
 | `slots/` | Slot definitions (`ScreenSlots`) and `MountScreen` signature for runtime-provided capabilities ([section 6](../../docs/arch-transition-contract.md#6-slots)) |
 | `connection/` | Shared connection behavior and transport seam across web and Desktop runtimes ([section 7.1](../../docs/arch-transition-contract.md#71-remote-attach-credentials-flow-and-signals)) |
-| `features/` | Vertical product owners (client): execution, AI Gateway, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Onboarding, Commodore, Objectives, Quota |
+| `features/` | Vertical product owners (client): execution, Models, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Onboarding, Commodore, Objectives, Quota |
 | `foundation/` | Generic React UI helpers, Markdown, and Font Picker |
 | `tests/` | Screen and integration contracts |
 

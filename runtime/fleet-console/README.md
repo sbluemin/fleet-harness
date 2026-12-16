@@ -4,7 +4,7 @@ Standalone loopback web console for observing live output streams and Console-ow
 
 ## What It Does
 
-Fleet Console core owns HTTP, Agent execution, Chat, tickets, WebSocket transport, and AI Gateway composition. Product surfaces such as Objectives and Quota are Console features composed with explicit dependencies; Console loads no plugins.
+Fleet Console core owns HTTP, Agent execution, Chat, tickets, WebSocket transport, and model selection. Product surfaces such as Objectives and Quota are Console features composed with explicit dependencies; Console loads no plugins.
 
 - Console-owned Agent chat sessions and observed jobs in a navigable rail.
 - Workspace hub sessions created through an in-console directory browser — no OS-native dialog.
@@ -28,7 +28,7 @@ Agent routes live under `/api/v1/agent/*`; WebSocket transport lives at `/api/v1
 
 ## Session Binding
 
-When Console creates an Agent chat session, it generates a session id and resolves every Agent CLI, including AI Gateway objectiveRecords, through the shared fleet-admiral runtime. It keeps the selected absolute cwd server-side and records non-secret session metadata for observer hydration through generic console objectiveRecord and event capabilities.
+Console keeps a Fleet session ID, the selected absolute cwd and non-secret session metadata server-side. Claude Code, Codex and Antigravity run directly. Switching accounts or providers, or restarting Console, starts a new CLI conversation. Fleet journals and Objective boards remain available.
 
 Folder selection is handled entirely in the browser UI: the React directory browser modal calls `POST /api/v1/theaters/folder-listings`, then `POST /api/v1/theaters/folder-grants` once the operator confirms a directory. `POST /api/v1/commodore/theaters/add` consumes the one-use grant with the owning `commodoreId`. Each commodore has its own folder list; the same folder may belong to several lists. Tool requests select `{ commodoreId, theaterId }`, while an explicit `{ objectiveId }` file link resolves that Objective's fixed cwd. Removing a folder from a list does not move an existing Objective or revoke its fixed cwd. Missing or replaced paths remain unavailable rather than falling back to another owner's folder. No OS-native dialog or child process is involved.
 
@@ -71,16 +71,14 @@ fleet-console
 
 Prefer `fleet console`. The transitional `fleet-console` bin still works. The launcher ensures the local console server is running and prints its `/console/` address — free of browser token fragments — for you to open yourself; it never launches a browser on your behalf.
 
-The AI Gateway is configured from the same launcher, against the same `ai-gateway.json` the Console screen edits:
+List models from the launcher (read-only):
 
 ```bash
-fleet gateway                          # interactive configuration
-fleet gateway status                   # configuration and credential state
-fleet gateway models --json            # what the gateway currently exposes
-fleet gateway set compact-ceiling early  # one policy axis, no prompts
+fleet models
+fleet models --json
 ```
 
-The CLI writes the settings file directly, so it works with the Console stopped; an open Console tab shows the change after a reload. Provider API keys (Gemini, Anthropic) sign in from that interactive screen: Providers, then Sign in.
+Change accounts and enabled models in Console settings. After upgrading, sign in again for each subscription. Claude Code and Codex use a separate CLI home per account, while Antigravity uses one dedicated home. Anthropic API keys are passed at launch to a signed-out Claude Code home. Existing Codex model selections keep their `codex--<modelId>` IDs and 500,000-token context windows.
 
 ## Desktop coexistence
 

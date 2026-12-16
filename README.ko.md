@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>여러 코딩 에이전트를 하나의 조용한 로컬 우선 콘솔에서 지휘하세요.</b><br/>
-  상설 사령관에게 일을 맡기고, Claude Code와 Antigravity를 넘나들며 자율 목표를 완수하게 하고,<br/>
+  상설 사령관에게 일을 맡기고, Claude Code·Codex·Antigravity를 넘나들며 자율 목표를 완수하게 하고,<br/>
   데스크톱·3D 마을·바탕화면 오버레이·스마트폰 어디서나 지휘권을 쥐세요.
 </p>
 
@@ -47,7 +47,7 @@
 | **더 월드 & 데스크톱 컴패니언** | 눈 내리는 3D 함대 마을(**더 월드**)에서 상황실·원탁 회의·3D Git 워크트리 깃발을 둘러보거나, **데스크톱 컴패니언**(`Alt+Shift+M`)으로 macOS·Windows 바탕화면에 사령관을 띄워 두고 바로 대화·승인합니다. |
 | **신경망 (Neural Atlas)** | 사령관의 장기 기억 지도를 우측 카드로 탐색하고, 기억 본문 검색·출처 목표 대화 점프·최근 갱신/재검증 필요 필터·사람 말을 보호하는 기억 정리를 수행합니다. |
 | **공유 브라우저 & 컴퓨터 유즈** | 사령관 채팅 안 실시간 탭 미리보기와 조건부 배치 중단을 지원하는 **플릿 브라우저**, 포인터를 뺏지 않고 macOS·Windows 앱을 여럿 동시 조작하는 **다중 에이전트 컴퓨터 유즈**를 제공합니다. |
-| **듀얼 런타임 & 모델 게이트웨이** | **Claude Agent SDK**(Claude Code CLI)와 **Antigravity(`agy` CLI)** 듀얼 런타임으로 동작하며(Antigravity 채팅은 Claude Code CLI 불필요), Codex·Gemini·Anthropic API·Claude를 쿼터 기반으로 라우팅합니다. |
+| **계정과 모델** | Claude Code·Codex·Antigravity를 직접 실행합니다. 역할별로 모델과 추론 강도를 지정하거나 남은 쿼터를 고려해 자동으로 선택합니다. |
 
 ### 지휘 아키텍처
 
@@ -59,8 +59,8 @@
   ├── 태스크포스 (정식) ────► 다중 사령관 합동 논의 ──► 즉시 목표 생성
   └── 목표 (Objectives) ────► 지휘관 (임무 그래프 도크 · 세로 진행선 · OpenUI)
                                └── 구성원 (역할별 모델 & 추론 강도)
-                                     ├── 듀얼 런타임: Claude Agent SDK · Antigravity (agy CLI)
-                                     ├── 모델 게이트웨이: Claude · Anthropic · Codex · Gemini
+                                     ├── 런타임: Claude Code · Codex · Antigravity (agy)
+                                     ├── API 키: Anthropic (Claude Code)
                                      └── 공유 실행 도구: 플릿 브라우저 · 다중 에이전트 컴퓨터 유즈
 ```
 
@@ -147,18 +147,16 @@
   <img src=".github/browser.webp" alt="사령관 대화 옆에 열린 플릿 브라우저: 작업 중인 에이전트가 표시된 채팅 내 실시간 탭 미리보기, 스페이스 분리 탭 레일, 인계 컨트롤과 도킹·분리 창" width="100%" />
 </p>
 
-### 7. 듀얼 런타임 & 모델 게이트웨이
+### 7. 계정과 모델
 
-Fleet은 더 이상 단일 런타임이나 공급자에 묶이지 않습니다. 이미 가진 구독과 API 키로 최고의 코딩 런타임과 프런티어 모델을 한곳에서 조합하세요.
+Console 설정에서 사용할 계정을 추가하고 모델을 켜세요. **업데이트 후에는 구독 계정마다 다시 로그인하세요.** Fleet은 개인 CLI 홈의 로그인이나 플러그인을 가져오지 않습니다.
 
-- **Claude Agent SDK + Antigravity(`agy` CLI) 듀얼 런타임:** Claude Code 세션과 함께 **Antigravity** 모델(Gemini 4 Neon·Carbon·Hydrogen, `agy` 경유 Claude 등)을 필요 시 Fleet 도구 로딩과 함께 네이티브로 실행합니다. **Antigravity 사령관·지휘관 채팅은 Claude Code CLI 없이도 동작합니다.** 두 런타임 모두 Fleet 플러그인과 함께 각 CLI 홈의 스킬·플러그인·MCP 서버를 그대로 활용합니다.
-- **통합 모델 게이트웨이:** **Claude**, **Anthropic API**, **Codex**(크레딧 잔액 표시 포함), **Gemini**, **Antigravity**를 하나의 메뉴에서 선택합니다. 역할별 모델과 추론 강도를 지정하고, 켜 둔 공급자 중 남은 쿼터가 넉넉한 순으로 자동 선택하며 자격 증명은 로컬 Console에 머뭅니다.
-- **예측 가능한 API 예산:** Gemini·Anthropic API 키 예산은 주간 자동 초기화 없이 누적 관리되며, 예산을 다시 저장하면 사용액을 0부터 새로 셉니다.
+- **Claude Code와 Codex:** 계정마다 별도 홈을 사용하며, 로그인과 갱신은 각 CLI가 맡습니다. 기존 Codex 모델 5개의 선택 ID(`codex--<modelId>`), 50만 토큰 문맥 창, 추론 강도와 지원되는 fast/ultrafast 설정은 유지됩니다.
+- **Antigravity:** `agy` 전용 홈 하나를 사용합니다. Claude Code 없이도 실행됩니다.
+- **Anthropic API:** 구독과 별개로 로그인하지 않은 Claude Code 홈에서 실행합니다. 키는 실행 시 환경 변수로만 전달하며 빠른 모드는 꺼집니다.
+- **계정이나 공급자를 바꾸면** 새 CLI 세션이 열립니다. Console을 재시작할 때도 마찬가지입니다. Fleet의 기록과 목표 보드는 남지만 이전 CLI 대화 문맥은 복원하지 않습니다.
+- **Fleet 플러그인:** Claude는 원본 경로를 직접 사용합니다. Codex와 Antigravity는 각 홈에 설치하며 나중에 추가한 Codex 계정에도 반영합니다. 업데이트 후에는 새 세션에서 확인하세요.
 - **멀티 서버 번들 화면:** Fleet Desktop(`fleet-desktop://app`)과 Mobile은 Console 화면을 앱 안에 직접 번들해 로컬 홈 콘솔, 관리형 WSL 콘솔, 원격 HTTPS 콘솔 사이를 새로고침 없이 오갑니다.
-
-<p align="center">
-  <img src=".github/gateway.webp" alt="모델 게이트웨이 설정: Claude Agent SDK와 Antigravity CLI 듀얼 런타임, 활성화된 프런티어 공급자 목록, 공급자별 쿼터 링, 주간 초기화 없는 Gemini·Anthropic API 예산" width="100%" />
-</p>
 
 ### 8. 데스크톱부터 스마트폰까지, 어느 기기에서나
 
@@ -192,13 +190,13 @@ fleet console
 ### 요구 사항
 
 - **Node.js 20.19 이상** (CLI 설치 시 필요, 데스크톱 앱은 검증된 자체 Node 런타임 관리)
-- **로그인된 에이전트 CLI 중 하나 이상:** **Claude Code CLI** 및/또는 **Antigravity CLI (`agy`)**
+- **에이전트 CLI 하나 이상:** Claude Code, Codex 또는 Antigravity(`agy`). 설치 후 Console에서 계정을 연결하세요.
 
 ### 주요 CLI 명령어
 
 ```bash
+fleet models [--json]  # 모델 조회 전용 (변경은 Console 설정에서)
 fleet console          # 로컬 Console 서버 실행 (start | stop | restart | status)
-fleet gateway          # 모델 게이트웨이 대화형 설정 (models | status | set)
 fleet update           # Fleet Console 업데이트 (--check로 설치 없이 확인)
 fleet status           # 로컬 Console 서버 상태 확인
 ```
@@ -209,7 +207,7 @@ fleet status           # 로컬 Console 서버 상태 확인
 
 - **켜기 전까지 루프백 전용:** 원격 접속을 직접 켜기 전까지 Console 서버는 오직 localhost에서만 수신합니다.
 - **15분 일회용 페어링 링크:** 원격 접속은 15분 뒤 만료되는 QR 코드와 일회용 `fleet://join?code=...` 링크로 기기를 연결하며, 트래픽 전송 전에 실시간 TLS 인증서 지문 검증과 명시적 승인을 거칩니다.
-- **데이터는 내 디스크에:** 세션, 신경망 기억, 설정, 게이트웨이 자격 증명, 기록은 모두 `~/.fleet` 아래에 로컬 저장됩니다. 데스크톱 앱에서는 서버 주소, 인증서 핀, 락 토큰, 암호화된 중계 쿠키가 렌더러 코드와 격리된 메인 프로세스에만 머뭅니다.
+- **데이터는 내 디스크에:** 세션, 신경망 기억, 설정, 기록은 모두 `~/.fleet` 아래에 로컬 저장됩니다. 데스크톱 앱에서는 서버 주소, 인증서 핀, 락 토큰, 암호화된 중계 쿠키가 렌더러 코드와 격리된 메인 프로세스에만 머뭅니다.
 
 ---
 

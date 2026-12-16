@@ -262,7 +262,7 @@ describe("useAgentChatStream", () => {
     expect(splitAgentChatTurn(latest!.turns[0]!).answer).toBe("buffered reply");
   });
 
-  it("maps SocketOpenError refusal codes (terminal conflict and monitoring_read_only) and retries unreachable", async () => {
+  it("maps SocketOpenError refusal codes (missing transcript and monitoring_read_only) and retries unreachable", async () => {
     let attempts = 0;
     nextSocketHandler = () => {
       attempts += 1;
@@ -297,19 +297,19 @@ describe("useAgentChatStream", () => {
     expect(latest?.connection).toBe("lost");
     unmount();
 
-    // session_id_conflict refusal surfaces errorCode and stops reconnecting.
-    let conflictAttempts = 0;
+    // chat_transcript_missing refusal surfaces errorCode and stops reconnecting.
+    let missingAttempts = 0;
     nextSocketHandler = () => {
-      conflictAttempts += 1;
-      throw createSocketOpenError("refused", "session_id_conflict");
+      missingAttempts += 1;
+      throw createSocketOpenError("refused", "chat_transcript_missing");
     };
-    mount("op-refused-conflict", true);
+    mount("op-refused-missing", true);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
     });
-    expect(conflictAttempts).toBe(1);
+    expect(missingAttempts).toBe(1);
     expect(latest?.connection).toBe("lost");
-    expect(latest?.errorCode).toBe("session_id_conflict");
+    expect(latest?.errorCode).toBe("chat_transcript_missing");
   });
 
   it("waits without polling when the connection is closed and reconnects once reopened", async () => {
@@ -453,7 +453,7 @@ it("keeps independent group journals alive across view closure, merges only conf
   const board = { objectiveId: "root", members: [{ kind: "member" as const, objectiveId: "member", name: "Verifier", mark: { number: 1, tone: "teal" } }], events: [], decision: null };
   const clusters = [{ id: "objective", theaterId: "theater", title: "Objective", root: "root", members: [], conversation: board }];
   const clusterSource: ObjectiveClusterSource = { get: () => clusters, subscribe: () => () => {} };
-  const session = (id: string) => ({ sessionId: id, cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true });
+  const session = (id: string) => ({ sessionId: id, cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1 });
   setState({ objectiveRecords: [{ id: "root", commodoreId: "c1", theaterId: "theater", title: "Commander",
     ts: { createdAt: 1, updatedAt: 1 }, sessions: [{ id: "member", ts: { createdAt: 2, updatedAt: 2 } },
       { id: "archived", ts: { createdAt: 3, updatedAt: 3 } }, { id: "waking", ts: { createdAt: 4, updatedAt: 4 } }] }],
@@ -565,7 +565,7 @@ it("keeps group timeline sockets and dormant history closed until the conversati
     objectiveRecordRuntime: { root: { lifecycle: "live", activity: "running" }, archived: { lifecycle: "dormant" }, unviewed: { lifecycle: "live", activity: "idle" } } });
   setObjectiveRuntime("root", { lifecycle: "live", activity: "running" });
   setObjectiveRuntime("archived", { lifecycle: "dormant" });
-  const session = { sessionId: "root", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true };
+  const session = { sessionId: "root", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1 };
   setAgentState({ sessions: { root: session, archived: { ...session, sessionId: "archived", status: "dormant" as const, chatActive: false }, unviewed: { ...session, sessionId: "unviewed" } } });
   const historyRequests: string[] = [];
   bindFakeServer(async (path) => {
@@ -614,7 +614,7 @@ it("closes inactive group sockets after grace, trims journal to tail preview, re
   const board = { objectiveId: "root-idle", members: [], events: [], decision: null };
   const clusters = [{ id: "objective", theaterId: "theater", title: "Objective", root: "root-idle", members: [], conversation: board }];
   const clusterSource: ObjectiveClusterSource = { get: () => clusters, subscribe: () => () => {} };
-  const session = { sessionId: "root-idle", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true };
+  const session = { sessionId: "root-idle", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1 };
   setState({
     objectiveRecords: [{ id: "root-idle", commodoreId: "c1", theaterId: "theater", title: "IdleRoot", ts: { createdAt: 1, updatedAt: 1 }, sessions: [] }],
     objectiveRecordRuntime: { "root-idle": { lifecycle: "live", activity: "idle" } },
@@ -679,60 +679,4 @@ it("closes inactive group sockets after grace, trims journal to tail preview, re
     clearObjectiveRuntime("root-idle");
     setState(previous); setAgentState(previousAgent);
   }
-});
-
-describe("AgentChatView session_id_conflict state", () => {
-  it("shows conflict guidance instead of connecting/hero, stops reconnecting, and disables input", async () => {
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    const context = { objectiveId: "op-conflict", language: "ko", bodyLive: true, objectiveRecord: { id: "op-conflict", payload: {} }, runtimeState: null } as never;
-    act(() => {
-      root!.render(createElement(AgentChatView, { context }));
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    const first = fakeConnection.sockets[0]!.socket;
-    expect(first).toBeTruthy();
-    act(() => {
-      first.receive(JSON.stringify({ seq: 0, event: { kind: "error", code: "session_id_conflict" } }));
-      first.triggerClose(1000, "conflict");
-    });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
-    expect(fakeConnection.sockets).toHaveLength(1);
-    expect(container.querySelector(".agent-chat-hero")).toBeNull();
-    const alert = container.querySelector('.agent-chat-sys--error[role="alert"]');
-    expect(alert?.textContent).toContain("새 목표");
-    expect(container.textContent).not.toContain("세션에 연결하는 중");
-    const input = container.querySelector<HTMLTextAreaElement>(".agent-chat-composer-input");
-    const sendBtn = container.querySelector<HTMLButtonElement>(".agent-chat-composer-send");
-    expect(input?.disabled).toBe(true);
-    expect(sendBtn?.disabled).toBe(true);
-  });
-
-  it("renders conflict alert below turns when a live stream hits session_id_conflict", async () => {
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    const context = { objectiveId: "op-conflict-live", language: "en", bodyLive: true, objectiveRecord: { id: "op-conflict-live", payload: {} }, runtimeState: null } as never;
-    act(() => {
-      root!.render(createElement(AgentChatView, { context }));
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    const socket = fakeConnection.sockets[0]!.socket;
-    act(() => {
-      socket.receive(JSON.stringify({ seq: 1, event: { kind: "dispatch", text: "hello" } }));
-      socket.receive(JSON.stringify({ seq: 2, event: { kind: "turn-start" } }));
-      socket.receive(JSON.stringify({ seq: 3, event: { kind: "error", code: "session_id_conflict" } }));
-    });
-    const alert = container.querySelector('.agent-chat-sys--error[role="alert"]');
-    expect(alert?.textContent).toContain("Start a new objective to continue.");
-    const input = container.querySelector<HTMLTextAreaElement>(".agent-chat-composer-input");
-    expect(input?.disabled).toBe(true);
-  });
 });

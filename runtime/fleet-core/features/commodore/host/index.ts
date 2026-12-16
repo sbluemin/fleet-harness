@@ -6,9 +6,9 @@ import { COMMODORE_SIDEBAR_CHANNEL } from "@fleet-console/protocol/features/comm
 import os from "node:os";
 import { openClaudeMcpControl } from "@fleet-console/agent-runtime/claude";
 import { createCommodorePluginAuth } from "./plugin-auth.js";
+import { runtimeRevision } from "../../execution/host/agent/runtime-port.js";
 import { stripConsoleInternalEnv } from "../../execution/host/agent/launch-env.js";
 import type { FolderGrantStore } from "../../workspace/host/theaters/theater-domain.js";
-import { ClaudeTrustError, trustClaudeTheater } from "../../workspace/host/theaters/claude-trust.js";
 import { createCommodoreDeletion, type CommodoreDeletionHost } from "./deletion.js";
 export type { CommodoreDeletionHost } from "./deletion.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -22,7 +22,7 @@ export { migrateCommodoreAliases } from "./alias-migration.js";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { AttachmentHost } from "../../execution/shared/agent.js";
-import type { ModelRosterHost } from "../../ai-gateway/host/model-ports.js";
+import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import type { WorkspacePaths } from "../../workspace/host/path-port.js";
@@ -47,6 +47,7 @@ import type { ApprovalCore } from "@fleet-console/approval";
 import { bindDescriptionProposals, type DescriptionProposalBinding } from "./description-proposals.js";
 
 export interface CommodoreFeatureDeps {
+  readonly listPluginHomes?: () => Promise<readonly { provider: "codex" | "antigravity"; home: string }[]>;
   readonly folderGrants?: Pick<FolderGrantStore, "consume">;
   readonly deletion?: CommodoreDeletionHost;
   readonly ownership?: ReturnType<typeof createCommodoreOwnership>;
@@ -67,8 +68,8 @@ export interface CommodoreFeatureDeps {
   readonly processes?: OwnedProcessPort;
   /** 콘솔 승인 코어. 있으면 설명 변경 제안을 등록한다. 실험 스위치가 아니다. */
   readonly approvals?: ApprovalCore;
-  /** 사령관 세션에만 싣는 Gateway 도구 묶음(`fleet-ai-gateway`). Console 조립부가 정한다. */
-  readonly gatewayTools?: import("../../execution/shared/agent.js").AgentToolGroup;
+  /** 사령관 세션에만 싣는 모델 도구 묶음(`fleet-models`). Console 조립부가 정한다. */
+  readonly modelTools?: import("../../execution/shared/agent.js").AgentToolGroup;
   /** 사령관의 응답 말투 — 조립이 아바타 책을 읽어 주입한다. 사령관 호스트는 아바타 책을 직접 읽지 않는다. */
   readonly voiceOf?: (commodoreId: string) => import("./prompt.js").CommodoreVoice | null;
   /** 명부는 아바타 책의 표시용 모습만 받는다 — 처음 배정한 모습·저장 경로는 건네지 않는다. */
@@ -105,6 +106,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     deps.events.publish(COMMODORE_CHANNEL, event);
   };
   const plugins = createCommodorePlugins({
+    ...(deps.listPluginHomes ? { listPluginHomes: deps.listPluginHomes } : {}),
     root: path.join(deps.paths.consoleDataDir, "commodore-plugins"),
     executable: deps.agent.resolveExecutablePath,
     ...(deps.processes ? { processes: deps.processes } : {}),
@@ -163,6 +165,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   });
   const createFromCommodore = createCommodoreCreator({ ownership, store, sendMessage: (from, input) => messageFromCommodore(from, input), ...(deps.models ? { models: deps.models } : {}), ...(deps.created ? { created: deps.created } : {}) });
   const supervisor = createCommodoreSupervisor({
+    accountRevision: (model) => runtimeRevision(deps.agent.runtimes, model),
     store, agent, isolatedAgent, board: () => board, theaterIds, cwd: entities.dirOf, isDeleting: ownership.isDeleting,
     ...(deps.attachments ? { attachments: deps.attachments } : {}),
     experiments: () => deps.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS,
@@ -180,7 +183,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       message: (input) => messageFromCommodore(commodoreId, input, turn),
     }),
     plugins: () => plugins.resolve(plugins.listGlobal()),
-    ...(deps.gatewayTools ? { gatewayTools: deps.gatewayTools } : {}),
+    ...(deps.modelTools ? { modelTools: deps.modelTools } : {}),
     ...(deps.voiceOf ? { voiceOf: deps.voiceOf } : {}),
     emit,
     ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
@@ -215,15 +218,19 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     servers: (ids) => plugins.authServers(ids),
     env: (ids) => plugins.pluginEnv(ids),
     changed: pluginsChanged,
+    homes: deps.agent.runtimes?.homes,
     control: {
-      // 모델 턴 없는 Claude 자식 — 세션들과 같은 기본 보안 저장소 항목에 토큰을 둔다. 홈은 그 자식만의 임시 폴더다.
-      async open(servers, env) {
+      // cwd만 임시 폴더다. 보안 저장소는 현재 구독 세션과 동일한 경로로 Claude Code가 직접 관리한다.
+      async open(servers, env, configDir, checkAccount) {
         const executablePath = await deps.agent.resolveExecutablePath();
-        const home = await fs.promises.mkdtemp(path.join(os.tmpdir(), "fleet-plugin-auth-"));
+        const cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), "fleet-plugin-auth-"));
+        const release = () => fs.promises.rm(cwd, { recursive: true, force: true });
         try {
-          const control = openClaudeMcpControl({ executablePath, env: { ...stripConsoleInternalEnv(process.env), ...env }, configDir: path.join(home, "claude"), cwd: home, credentials: "shared", servers });
-          return { control, release: () => fs.promises.rm(home, { recursive: true, force: true }) };
-        } catch (error) { await fs.promises.rm(home, { recursive: true, force: true }); throw error; }
+          checkAccount();
+          const control = openClaudeMcpControl({ executablePath, env: { ...stripConsoleInternalEnv(process.env), ...env },
+            configDir, cwd, servers, spawnProcess: deps.agent.spawnProcess });
+          return { control, release };
+        } catch (error) { await release(); throw error; }
       },
     },
   });
@@ -376,7 +383,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       else deps.events.publish(COMMODORE_SIDEBAR_CHANNEL, { op: "changed" });
     },
     create: (alias) => { const id = ownership.create(); deps.created?.(id); store.setAutoMemoryEnabled(id, false); store.setAlias(id, alias); store.announceCreated(id); return id; },
-    addTheater: async (id, folderGrantId, consent) => {
+    addTheater: async (id, folderGrantId) => {
       const root = deps.folderGrants?.consume(folderGrantId);
       if (!root) throw new CommodoreStoreError("invalid_folder_grant");
       let canonical: string;
@@ -384,11 +391,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         canonical = fs.realpathSync.native(root);
         if (!fs.statSync(canonical).isDirectory()) throw new Error();
       } catch { throw new CommodoreStoreError("theater_unavailable"); }
-      if (consent) {
-        try { await trustClaudeTheater(canonical); }
-        catch (error) { throw new CommodoreStoreError(error instanceof ClaudeTrustError ? error.code : "claude_trust_write_failed"); }
-      }
-      // 신뢰 쓰기를 기다리는 동안 삭제·목록 변경이 끝났을 수 있다. 저장 직전 소유자와 실제 폴더를 다시 확인한다.
       ownership.assertWritable(id);
       try {
         if (fs.realpathSync.native(root) !== canonical || fs.realpathSync.native(canonical) !== canonical || !fs.statSync(canonical).isDirectory()) throw new Error();
@@ -440,6 +442,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     objectivePlugins: (): readonly { readonly id: string; readonly label: string }[] =>
       objectiveIds().map((id) => ({ id, label: plugins.resolve([id])[0]?.name || splitPluginId(id).plugin })),
     /** 목표의 지휘관·구성원 세션이 여는 전역 플러그인 경로 — `objectiveExcluded` 만 거른다. 사령관 세션은 거르지 않는다. */
+    pluginHomes: plugins.homes,
     pluginDirs: (_commodoreId?: string): readonly string[] => plugins.resolve(objectiveIds()).map((plugin) => plugin.path),
     /** 그 플러그인 MCP 선언의 `${VAR}` 키 — 목표 세션에 실리는 전역 id만. 같은 세션의 자식 환경에 얹는다. */
     pluginEnv: (_commodoreId?: string): Readonly<Record<string, string>> => plugins.pluginEnv(objectiveIds()),

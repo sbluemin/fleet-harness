@@ -41,7 +41,7 @@ export async function prepareSeedCommodore({ api, consoleDir, fakeDir, commodore
     if (!pid || rows.slice(index + 1).some((row) => row.event === "exit" && row.pid === pid)) {
       throw new Error(`no live fake SDK launch for Commodore ${commodoreId}`);
     }
-    // A resident launch may pass neither --session-id nor --resume. The tools report has the fake's effective ID.
+    // A resident launch may omit --session-id. The tools report has the fake's effective ID.
     const report = JSON.parse(readFileSync(path.join(sdkDir, `tools-${pid}.json`), "utf8"));
     if (report.pid !== pid || report.cwd !== cwd || !sessionIdPattern.test(report.sessionId) || !Array.isArray(report.servers?.["fleet-commodore"]?.tools)) {
       throw new Error(`no ready fleet-commodore SDK session for Commodore ${commodoreId}`);

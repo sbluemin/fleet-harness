@@ -1,10 +1,10 @@
 import { useMemo } from "react";
-import { ModelCoordinatePicker, rosterCoordinateWords, type ModelCoordinatePickerExtra, type ModelCoordinateValue } from "../../ai-gateway/client/components/model-coordinate-picker.js";
-import { useRoleThresholds } from "../../ai-gateway/client/components/model-coordinate-list.js";
-import { launchProviderFromGroupId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
-import { compareModelProviders } from "../../ai-gateway/client/model-provider-order.js";
+import { ModelCoordinatePicker, rosterCoordinateWords, type ModelCoordinatePickerExtra, type ModelCoordinateValue } from "../../models/client/components/model-coordinate-picker.js";
+import { useRoleThresholds } from "../../models/client/components/model-coordinate-list.js";
+import { launchProviderFromGroupId } from "../../models/client/components/launch-provider-glyphs.js";
+import { compareModelProviders } from "../../models/client/model-provider-order.js";
 import type { Translate } from "@fleet-console/i18n";
-import { isAgentEffort, type ModelRosterRow, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { isAgentEffort, type ModelRosterRow, type ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 
 import { useCommodoreRoster, type useCommodore } from "./commodore-state.js";
 import { roleGuide } from "./commodore-intelligence.js";
@@ -117,7 +117,7 @@ export function commodoreCoordinates(state: CommodoreStateFields, defaults: Comm
   return { model, effort, ...(speed !== undefined ? { speed } : {}) };
 }
 
-/** 지휘관 좌표의 저장값 — 비어 있으면 「라우팅」이다(AI Gateway가 이 사령관 세션의 모델로 고른다). */
+/** 지휘관 좌표의 저장값 — 비어 있으면 「라우팅」이다(Model catalog가 이 사령관 세션의 모델로 고른다). */
 export function commanderValue(state: CommodoreStateFields): ModelCoordinateValue {
   const speed = commanderStateSpeed(state);
   return state.commanderModel ? { model: state.commanderModel, ...(state.commanderEffort ? { effort: state.commanderEffort } : {}), ...(speed ? { speed } : {}) } : {};

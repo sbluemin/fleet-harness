@@ -1,31 +1,10 @@
-import { randomUUID } from "node:crypto";
-
-import type { ClaudeGatewaySystemPrompt } from "../../claude/index.js";
+import type { ClaudeSystemPrompt } from "../../claude/index.js";
 
 import { buildClaudeDenyRules } from "./claude-agent-rules.js";
-import { GATEWAY_DISABLED_CLAUDE_SKILLS, SDK_CLAUDE_SKILL_OVERRIDES, buildDisabledSkillOverrides, type ClaudeSkillOverride } from "./gateway-skills.js";
-import type { ClaudeSessionCoordinate } from "./types.js";
+import { CATALOG_DISABLED_CLAUDE_SKILLS, SDK_CLAUDE_SKILL_OVERRIDES, buildDisabledSkillOverrides, type ClaudeSkillOverride } from "./skill-policy.js";
 
-/**
- * 이 런치가 여는 Claude 세션이 어디서 시작하는가.
- *
- * `new`와 `fork`는 Fleet이 세션 id를 발급해 SDK `options.sessionId`로 **못박는다**.
- * 자식이 만든 id를 나중에 받아 적는 것이 아니라 우리가 정하므로, 런치 시점에 이미
- * 그 세션의 좌표를 안다 — 실측: 그 턴이 인증 실패로 끝나도 트랜스크립트는 못박은 id로 앉는다.
- *
- * `resume`만 id를 고를 수 없다. 이어 붙이는 세션의 id는 이미 트랜스크립트가 말하고 있으므로
- * 그것을 그대로 쓴다.
- */
-export type ClaudeSessionOrigin =
-  | { readonly kind: "new"; readonly preferredSessionId?: string }
-  | { readonly kind: "resume"; readonly sessionId: string }
-  | { readonly kind: "fork"; readonly from: string; readonly preferredSessionId?: string };
-
-export type { ClaudeSessionCoordinate } from "./types.js";
-
-/** `createClaudeGatewaySdk` 옵션에 그대로 펼치는 몫. */
+/** `createClaudeSdk` 옵션에 그대로 펼치는 몫. */
 export interface ClaudeSessionSdkOptions {
-  readonly settingSources: readonly ("user" | "project" | "local")[];
   readonly allowAmbientMcpServers: boolean;
   readonly disableBundledSkills: true;
   readonly skillOverrides: typeof SDK_CLAUDE_SKILL_OVERRIDES;
@@ -34,11 +13,8 @@ export interface ClaudeSessionSdkOptions {
 
 /** `startSession`/`startTurn` 요청에 그대로 펼치는 몫. */
 export interface ClaudeSessionSdkRequest {
-  readonly sessionId?: string;
-  readonly resume?: string;
-  readonly forkSession?: boolean;
   readonly permissionMode: "bypassPermissions";
-  readonly systemPrompt?: ClaudeGatewaySystemPrompt;
+  readonly systemPrompt?: ClaudeSystemPrompt;
   /** 옵트아웃한 내장 서브에이전트의 `Agent(<name>)` 규칙. 비어 있으면 키를 싣지 않는다. */
   readonly disallowedTools?: readonly string[];
   /** 사람이 고른 로컬 플러그인 디렉터리. */
@@ -51,8 +27,6 @@ export interface ClaudeSessionSdkProjection {
 }
 
 export interface ClaudeSessionHandle {
-  readonly sessionId: string;
-  readonly coordinate: ClaudeSessionCoordinate;
   readonly skillOverrides?: Readonly<Record<string, ClaudeSkillOverride>>;
   readonly claudeCodeSystemPrompt: "on" | "off";
   /** 이 세션에서 끈 내장 서브에이전트 이름들. 생략은 전부 남는다는 뜻이다. */
@@ -71,7 +45,6 @@ export interface ClaudeSessionHandle {
 export interface PrepareClaudeSessionOptions {
   readonly cliId: string;
   readonly cwd: string;
-  readonly origin: ClaudeSessionOrigin;
   /**
    * 이 세션에 Claude Code 기본 시스템 프롬프트를 실을지. 생략하면 `on`, `off`는 시스템 프롬프트 없이 연다.
    *
@@ -106,21 +79,18 @@ export interface PrepareClaudeSessionOptions {
  * 호스트가 세션 하나를 열기 위해 필요한 모든 것을 여기서 한 번만 확정해 돌려준다.
  *
  * 이 함수는 프로세스를 세우지 않는다 — 프로세스 수명은 런타임 호스트의 것이다. 대신 그
- * 세션의 **정체성과 능력 표면**을 확정한다: 세션 id, 플러그인, 스킬 억제,
- * 시스템 프롬프트 정책, 설정 층.
+ * 세션의 **능력 표면**을 확정한다: 플러그인, 스킬 억제, 시스템 프롬프트 정책.
+ * Fleet은 CLI 대화를 이어 가지 않으므로 세션 좌표를 정하거나 되받아 적지 않는다 — 매번 새 세션이다.
  */
 export async function prepareClaudeSession(
   options: PrepareClaudeSessionOptions,
 ): Promise<ClaudeSessionHandle> {
-  const coordinate = resolveSessionCoordinate(options.origin);
   const claudeCodeSystemPrompt = options.claudeCodeSystemPrompt ?? "on";
   const claudeCodeDisabledTools = [...new Set(options.claudeCodeDisabledTools ?? [])];
   const denyRules = buildClaudeDenyRules(claudeCodeDisabledTools);
-  const skillOverrides = buildDisabledSkillOverrides(GATEWAY_DISABLED_CLAUDE_SKILLS);
+  const skillOverrides = buildDisabledSkillOverrides(CATALOG_DISABLED_CLAUDE_SKILLS);
   const pluginDirs = [...new Set(options.pluginDirs ?? [])];
   return {
-    sessionId: coordinate.sessionId,
-    coordinate,
     ...(skillOverrides ? { skillOverrides } : {}),
     claudeCodeSystemPrompt,
     ...(claudeCodeDisabledTools.length > 0 ? { claudeCodeDisabledTools } : {}),
@@ -129,8 +99,7 @@ export async function prepareClaudeSession(
     ...(pluginDirs.length > 0 && options.pluginEnv && Object.keys(options.pluginEnv).length > 0 ? { pluginEnv: { ...options.pluginEnv } } : {}),
     sdk: {
       options: {
-        // 리포의 `CLAUDE.md`와 사용자·프로젝트 설정을 그대로 읽는다.
-        settingSources: ["user", "project", "local"],
+        // 설정 층은 런타임이 정한다(격리 홈) — 여기서 싣지 않는다.
         allowAmbientMcpServers: true,
         // 출처 차단과 vendor 공백의 한 이름 보완을 함께 적용한다.
         disableBundledSkills: true,
@@ -138,7 +107,6 @@ export async function prepareClaudeSession(
         ...(options.disableAutoMemory !== undefined ? { autoMemoryEnabled: !options.disableAutoMemory } : {}),
       },
       request: {
-        ...toSdkSessionCoordinate(coordinate),
         // 채팅 세션의 `canUseTool`은 권한 게이트가 아니라
         // 질문 통로이고, 그 집합 밖의 도구는 콜백 첫 줄에서 그대로 허용된다.
         permissionMode: "bypassPermissions",
@@ -161,45 +129,6 @@ export async function prepareClaudeSession(
  * `off`가 생략 쪽이다. CLI가 `--system-prompt ""`로 표현하는 "프롬프트 없음"을 이 표면에서는
  * 생략이 맡는다(`replace` 본문은 비어 있을 수 없다).
  */
-function buildSdkSystemPrompt(claudeCodeSystemPrompt: "on" | "off"): { systemPrompt?: ClaudeGatewaySystemPrompt } {
+function buildSdkSystemPrompt(claudeCodeSystemPrompt: "on" | "off"): { systemPrompt?: ClaudeSystemPrompt } {
   return claudeCodeSystemPrompt === "off" ? {} : { systemPrompt: { mode: "preset" } };
-}
-
-/**
- * 세션 id를 확정한다.
- *
- * `preferredSessionId`는 호출자가 이 세션에 붙이고 싶은 값이다 — Console은 Objective id를
- * 넘겨 Objective과 Claude 세션의 좌표를 태어날 때 하나로 만든다. 쓸 수 없는 값이면 조용히
- * 새로 발급하고, 실제로 쓰인 값은 핸들의 `sessionId`가 말한다. 호출자가 그 값을 되받아 적으면
- * 어긋날 방법이 없다.
- */
-function resolveSessionCoordinate(origin: ClaudeSessionOrigin): ClaudeSessionCoordinate {
-  if (origin.kind === "resume") {
-    // 이어 붙이는 세션의 id는 트랜스크립트가 이미 정해 놓은 값이다 — 고를 수 없다.
-    return { kind: "resume", sessionId: origin.sessionId };
-  }
-  // 새 세션과 갈래만 우리가 못박고, 그때는 UUID여야 한다 — 자식이 그것만 받는다.
-  const sessionId = origin.preferredSessionId !== undefined && isClaudeSessionUuid(origin.preferredSessionId)
-    ? origin.preferredSessionId
-    : randomUUID();
-  if (origin.kind === "fork") return { kind: "fork", sessionId, from: origin.from };
-  return { kind: "new", sessionId };
-}
-
-/** Claude가 `options.sessionId`로 받아 주는 형태. 그 밖의 값은 자식이 거부한다. */
-function isClaudeSessionUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-}
-
-function toSdkSessionCoordinate(
-  coordinate: ClaudeSessionCoordinate,
-): Pick<ClaudeSessionSdkRequest, "sessionId" | "resume" | "forkSession"> {
-  switch (coordinate.kind) {
-    case "resume":
-      return { resume: coordinate.sessionId };
-    case "fork":
-      return { resume: coordinate.from, sessionId: coordinate.sessionId, forkSession: true };
-    default:
-      return { sessionId: coordinate.sessionId };
-  }
 }

@@ -1,15 +1,15 @@
 import type { ReactNode } from "react";
 
-import { ModelCoordinatePicker, type ModelCoordinatePickerExtra, type ModelCoordinatePopoverHeader } from "../../ai-gateway/client/components/model-coordinate-picker.js";
-import { useRoleThresholds } from "../../ai-gateway/client/components/model-coordinate-list.js";
-import { canonicalModelId as sdkCanonicalModelId, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
-import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { ModelCoordinatePicker, type ModelCoordinatePickerExtra, type ModelCoordinatePopoverHeader } from "../../models/client/components/model-coordinate-picker.js";
+import { useRoleThresholds } from "../../models/client/components/model-coordinate-list.js";
+import { canonicalModelId as sdkCanonicalModelId, type ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
+import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../models/client/components/launch-provider-glyphs.js";
 import { roleGuide, type RoleGuide } from "../../commodore/client/commodore-intelligence.js";
 import { CommodoreJudgmentMark, CommodoreRoleInsignia } from "../../commodore/client/commodore-glyphs.js";
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ClientModelsCapability } from "../../ai-gateway/shared/model-ports.js";
-import { useModelRoster } from "../../ai-gateway/client/use-model-roster.js";
+import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
+import { useModelRoster } from "../../models/client/use-model-roster.js";
 
 import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
 import { COMMANDER_PRESET, type MemberLaunch, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -26,7 +26,7 @@ const DEFAULT_LAUNCH = COMMANDER_PRESET;
 export interface LaunchGroup { readonly provider: LaunchProviderGlyphId | null; readonly caption: string; readonly rows: readonly ObjectiveLaunchVariantRow[] }
 
 /**
- * 지휘관·구성원 메뉴의 원천 — Console 모델 로스터(`launch` 대상). 코어 캐시 하나를 구독하므로 Settings › AI Gateway에서
+ * 지휘관·구성원 메뉴의 원천 — Console 모델 로스터(`launch` 대상). 코어 캐시 하나를 구독하므로 Settings › Model catalog에서
  * 모델을 켜고 끄면(다른 탭·기기 포함) 열려 있는 메뉴도 곧 다시 그린다. 플러그인이 설치될 때 능력을 받는다.
  */
 let models: ClientModelsCapability | null = null;
@@ -107,7 +107,7 @@ export function launchWords(rows: readonly ObjectiveLaunchVariantRow[], model: s
   return { model: row?.label ?? prettyModelId(bareModelId(id)), effort: chip?.label ?? (chosen ? chosen.toUpperCase() : autoLabel) };
 }
 
-const GATEWAY_PREFIX = "claude-gateway--";
+const CATALOG_PREFIX = "claude-gateway--";
 /** SDK 정준 id에, "codex/gpt-…" 표기와 카탈로그의 "codex--gpt-…" 만 맞춘다. */
 function canonicalModelId(model: string): string {
   const canonical = sdkCanonicalModelId(model);
@@ -120,7 +120,7 @@ function findLaunchRow(rows: readonly ObjectiveLaunchVariantRow[], model: string
 }
 /** 카탈로그에 없는 모델의 읽을 수 있는 이름 — 접두와 공급자 칸을 벗긴 뒤 다듬는다. */
 function bareModelId(model: string): string {
-  const stripped = model.startsWith(GATEWAY_PREFIX) ? model.slice(GATEWAY_PREFIX.length) : model;
+  const stripped = model.startsWith(CATALOG_PREFIX) ? model.slice(CATALOG_PREFIX.length) : model;
   return stripped.includes("--") ? stripped.slice(stripped.lastIndexOf("--") + 2) : stripped.includes("/") ? stripped.slice(stripped.lastIndexOf("/") + 1) : stripped;
 }
 /** "Codex GPT-5.3 Codex" / "Claude Opus" — 임무 아래 dim 줄의 풀네임. 게이트웨이 접두는 벗기고, 카탈로그 행이 있으면 그 이름, 없으면 id 를 읽을 수 있게 다듬는다. */

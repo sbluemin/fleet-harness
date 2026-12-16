@@ -1,6 +1,6 @@
 # Console Agent SDK
 
-Console feature(Objectives 등)는 `features/execution/shared/agent.ts`의 서버 계약과, Console 조합이 그 feature의 deps로 주입한 `AgentHost` 포트(`deps.agent`)를 사용한다. 실행 엔진·Gateway URL·MCP 서버·자식의 작업 디렉터리를 직접 구성하지 않는다. 화면상의 Agent Objective이나 PTY를 만드는 API가 아니다.
+Console feature(Objectives 등)는 `features/execution/shared/agent.ts`의 서버 계약과, Console 조합이 그 feature의 deps로 주입한 `AgentHost` 포트(`deps.agent`)를 사용한다. 실행 엔진·계정 홈·MCP 서버·자식의 작업 디렉터리를 직접 구성하지 않는다. 화면상의 Agent Objective이나 PTY를 만드는 API가 아니다.
 
 ```ts
 import type { AgentEvent } from "../../execution/shared/agent.js";
@@ -50,7 +50,7 @@ await session.dispose();
 - 실행 영수증과 자동 정책의 소유자는 Objective 또는 feature로 구분한다. feature 소유자는 feature 단위로 정책을 공유하므로 대화를 닫아도 유지되지만, 호스트 재시작 시에는 일시 중지되고 feature가 정리되면 더 실행하지 않는다.
 - 임시 cwd·격리 SDK config·도구 연결은 Console 소유다. feature 조립 실패와 Console 종료 시에도 정리한다. 정상 종료를 거치지 않은 프로세스의 디스크 잔재는 세션 재개 권한이 아니다.
 - `text`, `thinking`, `tool-start`, `tool-end`, `result`, `cancelled`, `compacted`, `compact-failed`, `input-started`, `input-cancelled`는 서버 이벤트다. 사용량은 공급자가 보고한 경우에만 포함한다. `usage.inputTokens`는 턴의 호출 합이고, 대화 크기는 마지막 호출의 입력인 `usage.contextTokens`다. 브라우저에 원시 도구 입력·오류·파일 경로를 그대로 전달하지 않는다. 모르는 이벤트 종류는 무시한다.
-- `conversation` 세션은 문맥이 차면 같은 세션 안에서 대화를 요약해 이어 가고 그때 `compacted`(압축 전후 토큰)를 낸다. 요약에 실패하면 `compact-failed`를 내고 대화는 줄지 않는다 — 창을 넘긴 세션이면 이어지는 턴이 오류로 끝나므로, 오래 가는 세션의 소유자는 그때 세션을 바꾼다. `compactAt`(토큰)은 그 지점을 정한다. 호스트가 실행기의 자동 압축 창으로 옮기며, 네이티브 Claude 모델에만 적용된다 — Gateway 모델(비-Claude)은 Gateway의 compact 정책을 따른다. 그런 세션에서 호스트는 `contextTokens`와 `compacted`의 토큰을 공급자의 실제 토큰으로 되돌리고, 같은 단위의 창과 실제 압축 지점을 `usage.context`로 싣는다(모르면 `null`). 생략하면 실행기의 기본 지점이다.
+- `conversation` 세션은 문맥이 차면 같은 세션 안에서 대화를 요약해 이어 가고 그때 `compacted`(압축 전후 토큰)를 낸다. 요약에 실패하면 `compact-failed`를 내고 대화는 줄지 않는다 — 창을 넘긴 세션이면 이어지는 턴이 오류로 끝나므로, 오래 가는 세션의 소유자는 그때 세션을 바꾼다. `compactAt`(토큰)은 그 지점을 정한다. Claude와 Codex는 각 실행기의 압축 정책을 따른다. 모델의 전체 문맥 창과 실제 압축 지점은 구분한다. 생략하면 실행기의 기본 지점이다.
 - 이 포트는 feature의 업무 권한이나 사용자의 최종 승인 규칙을 바꾸지 않는다.
 
 ## 사령관 보드 통합
@@ -66,5 +66,5 @@ await session.dispose();
 
 - Console 사령관 기능: 명시 생성한 UUID 엔티티를 `<Console 데이터 루트>/commodore/<UUID>/`에 저장한다. `state.json`의 `theaters: [{ path }]`는 그 사령관의 폴더 목록이며 같은 폴더를 여러 사령관이 추가할 수 있다. Console 전역 등록부와 그 목록·등록 API는 없다. 기동 이주는 버전 번호 대신 원본 모양으로 판정하며 원본 bytes를 보존하고 대상 소유 파일을 커밋·재확인한 뒤 등록부 키를 거둔다. 옛 식별자는 각 소유 폴더 행의 `legacyIds`에만 남긴다. 기존 소유 근거가 없는 옛 목표는 alias 없는 입양 사령관 아래로 옮기고, 목표 없는 고아 등록은 빈 사령관을 만들지 않는다. 판독 불명 행과 모호한 별칭은 `.archive-migration`의 명시 보류 기록으로 보존하며 런타임 목록이나 자동 재시도 입력으로 쓰지 않는다. 소유가 모호한 Wiki 원본도 기존 위치에서 보존한다.
 - 목표는 `commodore/<UUID>/objectives/<id>/objective.json`에 살며 소유는 그 디렉터리의 UUID가 정한다. 최상위 `cwd`는 생성 때 고정되며 사령관의 폴더 목록 변경으로 다시 계산하지 않는다. 일반 도구 표면은 `{ commodoreId, theaterId }`로 그 사령관의 폴더를 열고, 명시적 목표 파일 링크만 `{ objectiveId }`로 고정 cwd를 해결한다(`WorkspacePaths.resolveObjectivePath`). 접근은 소유 사령관의 폴더·데이터 디렉터리 또는 해당 목표에 기록된 고정 cwd에 한하며 어휘·실경로 경계를 모두 검증한다. 폴더를 목록에서 빼도 기존 목표의 고정 cwd는 유효하지만, 사라졌거나 심볼릭 링크로 바뀐 경로는 다른 폴더로 대체하지 않고 `unavailable`로 답한다. 사령관이 만드는 목표의 cwd는 그 `objectives` 디렉터리이며, 사령관의 폴더 목록은 실행 때 추가 작업 디렉터리(`additionalDirectories`·`--add-dir`)로 붙는다. 이 경로들은 서버 내부이며 일반 브라우저 상태 투영에는 실리지 않는다.
-- 사령관은 `features/execution`의 내부 상주 API에서 사용자 홈(Claude `~/.claude`, agy `~/.gemini`)과 Fleet 소유 작업 폴더를 쓴다. Claude는 자식을 턴 사이에 유지하되 `persistSession: false`로 CLI 대화 기록을 쓰지 않는다. agy의 로컬 대화 기록은 그대로 둔다. Console 재시작·교대는 두 런타임 모두 Fleet 원장의 최근 결과 12개와 보드 행위 수로 만든 요약을 새 세션의 첫 턴에 전달한다. Clear 뒤에는 요약이 없다. 턴 중 건넨 사람 메시지의 전달·취소도 상주 경로로 보고한다.
-- 상주 세션은 `Bash`·`Glob`·`Grep`·`Read`·`Skill` 등 작업 도구를 받는다. Theater는 파일을 읽을 추가 폴더로 넘기되 그 스킬·MCP를 Fleet 플러그인으로 등록하지 않는다. Claude는 사용자 설정 층(`user`)에서 서명 설정, 스킬, MCP, 훅을 직접 읽는다. 작업 폴더 상위의 프로젝트 설정은 열지 않으며 SDK 자동 메모리는 끈다. Fleet 관리 플러그인은 Console 전용 설치 위치에서 세션에만 싣는다. agy도 Fleet 플러그인을 별도 변환 폴더로 로드하며 사용자 홈에 설치하지 않는다. 사령관 외 agy 세션의 홈은 바뀌지 않는다.
+- 사령관·지휘관·구성원 모두 Claude와 Codex는 구독 계정별 격리 홈을, agy는 단일 격리 홈을 쓴다. Anthropic API는 로그인하지 않은 별도 Claude 홈을 쓴다. 계정·공급자 전환이나 재시작 시 CLI 대화 ID로 재개하지 않는다. 사령관은 Fleet 원장과 보드 기반 요약을 새 세션 첫 턴에 받는다. Clear 뒤에는 요약이 없다. 턴 중 건넨 사람 메시지의 전달·취소도 상주 경로로 보고한다.
+- 상주 세션은 `Bash`·`Glob`·`Grep`·`Read`·`Skill` 등 작업 도구를 받는다. Theater는 파일을 읽을 추가 폴더로 넘기되 그 스킬·MCP를 Fleet 플러그인으로 등록하지 않는다. Claude는 격리 홈의 설정 층(`user`)에서 서명 설정, 스킬, MCP, 훅을 직접 읽는다. 작업 폴더 상위의 프로젝트 설정은 열지 않으며 SDK 자동 메모리는 끈다. Fleet 관리 플러그인의 원본은 Console의 `commodore-plugins/`에 둔다. Claude는 세션에 원본 경로를 전달한다. Codex와 agy는 각 격리 홈에 설치하고 계정 추가·설치·삭제·업데이트·세션 시작 시 관리 항목만 동기화한다.

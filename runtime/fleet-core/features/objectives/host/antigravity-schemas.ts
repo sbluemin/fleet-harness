@@ -3,7 +3,7 @@
  * 있으면 세션의 도구 상자 구성 전체가 실패하고도 RPC 는 성공으로 돌린다(agy 1.5.21 실측). 그래서 충돌하는 도구만 agy 세션의
  * `tools/list`에 낼 정의를 따로 둔다. Claude 정의와 인자 검증(`inputSchema`·zod)은 그대로다.
  *
- * 실측으로 충돌을 확인한 도구만 여기 있다 — Fleet MCP 서버 6개(fleet-commander·fleet-member·fleet-commodore·fleet-ai-gateway·
+ * 실측으로 충돌을 확인한 도구만 여기 있다 — Fleet MCP 서버 6개(fleet-commander·fleet-member·fleet-commodore·fleet-models·
  * fleet-browser·fleet-computer-use)의 `pattern` 가운데 `\u`를 쓰는 것은 `followup`·`hand_off`의 한 줄 규칙뿐이다.
  */
 

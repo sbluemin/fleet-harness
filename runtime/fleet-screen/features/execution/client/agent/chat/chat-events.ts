@@ -222,7 +222,7 @@ export type AgentChatStreamEvent =
       readonly by?: AgentChatOrigin;
     }
   /** answer는 SDK result가 말한 최종 응답 텍스트 — 마지막 text의 Answer 승격에 대한 서버 권위. */
-  | { readonly kind: "turn-end"; readonly ok: boolean; readonly durationMs?: number; readonly answer?: string; readonly stopped?: boolean }
+  | { readonly kind: "turn-end"; readonly ok: boolean; readonly durationMs?: number; readonly answer?: string; readonly stopped?: boolean; readonly modelRefusal?: string }
   | {
       readonly kind: "job";
       readonly id: string;
@@ -476,17 +476,23 @@ export function readChatJournalEvent(raw: string): AgentChatJournalEvent | null 
           ...(readToolDetail(event.toolDetail) ? { toolDetail: readToolDetail(event.toolDetail) as AgentChatToolDetail } : {}),
         },
       };
-    case "turn-end":
+    case "turn-end": {
+      // 런타임이 가린 미지원 사유만 표시한다. 다른 실패의 원문은 채팅에 옮기지 않는다.
+      const failure = event.failure as { error?: unknown; error_details?: unknown } | undefined;
+      const modelRefusal = event.ok === false && failure?.error === "model_unsupported" && typeof failure.error_details === "string"
+        ? failure.error_details.trim().slice(0, 2_000) : "";
       return {
         ...journal,
         event: {
           kind: "turn-end",
+          ...(modelRefusal ? { modelRefusal } : {}),
           ok: event.ok === true,
           ...(typeof event.durationMs === "number" && Number.isFinite(event.durationMs) ? { durationMs: event.durationMs } : {}),
           ...(typeof event.answer === "string" && event.answer.length > 0 ? { answer: event.answer } : {}),
           ...(event.stopped === true ? { stopped: true } : {}),
         },
       };
+    }
     case "job": {
       if (typeof event.id !== "string" || event.id.length === 0) return null;
       if (typeof event.title !== "string") return null;
@@ -1047,6 +1053,7 @@ export interface AgentChatLogState {
   /** 이 세션에서 snapshot으로 이미 관찰한 누적 턴 수. 저널 상한과 무관한 단조 좌표다. */
   readonly observedTurns: number;
   readonly errorCode: string | null;
+  readonly modelRefusal: string | null;
   /** 도착 순서를 지키는 잡 원장. 살아 있는 것과 끝난 것이 한 목록에 함께 산다. */
   readonly jobs: readonly AgentChatJob[];
   /** 마지막으로 끝난 턴 시점의 문맥 창. 아직 한 턴도 끝나지 않았으면 null이다. */
@@ -1082,6 +1089,7 @@ const TRANSIENT_TURN_ERROR_CODES: ReadonlySet<string> = new Set([
   "chat_cli_unavailable",
   "chat_cli_signed_out",
   "chat_turn_failed",
+  "chat_model_unsupported",
 ]);
 
 /** 지휘관 채팅의 CLI 원인 오류 코드 → C2 원인 카드가 읽는 원인. */
@@ -1097,6 +1105,7 @@ export const initialAgentChatLogState: AgentChatLogState = {
   snapshotting: true,
   observedTurns: 0,
   errorCode: null,
+  modelRefusal: null,
   jobs: [],
   context: null,
   queue: [],
@@ -1189,7 +1198,7 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
         draft: "",
       };
       const clearedError = state.errorCode !== null && TRANSIENT_TURN_ERROR_CODES.has(state.errorCode) ? null : state.errorCode;
-      return { ...state, errorCode: clearedError, turns: [...settleLastTurn(state), turn] };
+      return { ...state, errorCode: clearedError, modelRefusal: null, turns: [...settleLastTurn(state), turn] };
     }
     case "turn-inject": {
       // 새 턴을 열지 않는다 — 이 말은 도는 턴이 도중에 읽은 것이고, 그 사실이 이 아이템의 전부다.
@@ -1428,7 +1437,9 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
       const nextErrorCode = event.ok
         ? (state.errorCode !== null && TRANSIENT_TURN_ERROR_CODES.has(state.errorCode) ? null : state.errorCode)
         : state.errorCode;
-      const settled = nextErrorCode === closed.errorCode ? closed : { ...closed, errorCode: nextErrorCode };
+      const modelRefusal = nextErrorCode === "chat_model_unsupported" ? event.modelRefusal ?? null : null;
+      const settled = nextErrorCode === closed.errorCode && modelRefusal === closed.modelRefusal
+        ? closed : { ...closed, errorCode: nextErrorCode, modelRefusal };
       return moved.length > 0
         ? { ...settled, turns: [...settled.turns, { dispatch: null, items: moved, state: "done" as const, toolCount: 0, draft: "" }] }
         : settled;
@@ -1520,7 +1531,7 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
       return { ...state, turns: [...state.turns, turn] };
     }
     case "error":
-      return { ...state, errorCode: event.code };
+      return { ...state, errorCode: event.code, modelRefusal: null };
     default:
       return state;
   }

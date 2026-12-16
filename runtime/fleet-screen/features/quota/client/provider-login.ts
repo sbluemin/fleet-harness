@@ -1,11 +1,10 @@
-import type { CodexLoginIntent, LoginStart, LoginStatus } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
-import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { CodexLoginIntent, LoginStart, LoginStatus } from "@fleet-console/protocol/features/models/shared/oauth";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
 import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getAntigravityRevision, getQuotaApi, publishQuotaSummary, reconcileSummaryWithAntigravity, refreshAccountSummary, refreshAfterCliChange } from "./summary-store.js";
+import { refreshAccountSummary, refreshAfterCliChange } from "./summary-store.js";
 
 /** 로그인이 멈춘 이유. 「취소」는 실패가 아니라 처음 카드로 돌아가는 것이라 여기에 없다. */
 export type LoginFailure = "denied" | "expired" | "failed" | NonNullable<LoginStatus["code"]>;
@@ -47,7 +46,6 @@ let states: LoginStates = idleStates();
 const generations = new Map<LoginProvider, number>();
 const pollTimers = new Map<LoginProvider, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
-let switchGeneration = 0;
 
 function setState(provider: LoginProvider, next: LoginState): void {
   states = { ...states, [provider]: next };
@@ -132,7 +130,7 @@ async function poll(api: ClientApiCapability, provider: LoginProvider, captured:
   }
   switch (status.state) {
     case "signed_in":
-      if (provider === "codex" && current.intent) {
+      if (provider !== "antigravity" && current.intent) {
         // 이미 로그인한 행이 있어도 새 연결의 목록을 읽는다. 공급자 화면을 닫아도 완료된다.
         setState(provider, IDLE);
         void refreshAccountSummary(api);
@@ -164,7 +162,7 @@ export async function startLogin(api: ClientApiCapability, provider: LoginProvid
     const response = await api.fetch(`quota/${provider}/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: provider === "codex" && intent ? JSON.stringify(intent) : "{}",
+      body: provider !== "antigravity" && intent && intent.mode !== "primary" ? JSON.stringify(intent) : "{}",
     });
     if (!response.ok) throw new Error("start_failed");
     const started = await response.json() as LoginStart;
@@ -228,32 +226,6 @@ export function resetLogin(provider: LoginProvider): void {
   setState(provider, IDLE);
 }
 
-/** Console에 저장된 OAuth 공급자(Codex) 자격을 로그아웃한다. */
-export async function logoutQuotaProvider(
-  provider: "codex",
-  explicitApi?: ClientApiCapability,
-): Promise<boolean> {
-  const capability = explicitApi ?? getQuotaApi();
-  if (capability === null) return false;
-  resetLogin(provider);
-  const startGeneration = switchGeneration;
-  const agyRevision = getAntigravityRevision();
-  try {
-    const response = await capability.fetch(`quota/${provider}/logout`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
-    if (!response.ok || startGeneration !== switchGeneration) return false;
-    const summary = await response.json() as QuotaSummaryDto;
-    if (startGeneration !== switchGeneration) return false;
-    publishQuotaSummary(reconcileSummaryWithAntigravity(summary, agyRevision), Date.now());
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** 플러그인이 내려갈 때 폴링을 멈춘다. 서버의 로그인은 그대로 둔다(유효 시간이 지나면 서버가 정리한다). */
 export function disposeLogins(): void {
   for (const provider of LOGIN_PROVIDERS) {
@@ -264,7 +236,6 @@ export function disposeLogins(): void {
 }
 
 registerConnectionSwitchReset("quota:provider-login", () => {
-  switchGeneration += 1;
   disposeLogins();
   for (const listener of listeners) listener();
 });

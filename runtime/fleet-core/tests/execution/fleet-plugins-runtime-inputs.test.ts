@@ -1,16 +1,14 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import type { ClaudeGatewayMessage, ClaudeGatewaySdk, ClaudeGatewaySdkOptions } from "@fleet-console/agent-runtime/claude";
+import type { ClaudeMessage, ClaudeSdk, ClaudeSdkOptions } from "@fleet-console/agent-runtime/claude";
 import { prepareClaudeSession } from "@fleet-console/agent-runtime/fleet";
-import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createCommodorePlugins } from "../../features/commodore/host/plugins.js";
 import { openChatRuntime } from "../../features/execution/host/agent/runtime-port.js";
-import { buildAntigravityRuntimeInputs } from "../../features/execution/host/runtime-inputs/antigravity.js";
 
 const roots: string[] = [];
 
@@ -31,176 +29,20 @@ function writeFile(file: string, content: string): void {
   fs.writeFileSync(file, content, "utf8");
 }
 
-const unusedTransport = (): McpHttpTransport =>
-  new Proxy({} as McpHttpTransport, { get: () => { throw new Error("unexpected_transport_use"); } });
-
 describe("Fleet plugin loading boundaries across agy and Claude", () => {
-  it("stages explicit Fleet plugins directly for agy, routes all plugin MCPs through ACP, and never touches CLI homes", async () => {
-    const realRoot = await fsp.realpath(await makeTempDir("fleet-agy-plugins-"));
-    const userHome = path.join(realRoot, "user-home");
-    const geminiConfig = path.join(userHome, ".gemini", "config", "config.json");
-    const claudeSettings = path.join(userHome, ".claude", "settings.json");
-    writeFile(geminiConfig, '{"plugins":{"user-agy":{"enabled":true}}}');
-    writeFile(claudeSettings, '{"enabledPlugins":{"home-only@m":true}}');
-
-    const fleetRoot = path.join(realRoot, "fleet-data", "commodore-plugins");
-    // 1) Chat .mcp.json plugin (stdio + headersHelper + hooks)
-    const alpha = path.join(fleetRoot, "claude", "alpha");
-    writeFile(path.join(alpha, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "alpha" }));
-    writeFile(path.join(alpha, ".mcp.json"), JSON.stringify({
-      mcpServers: {
-        svc: { command: "${CLAUDE_PLUGIN_ROOT}/bin/run.sh", args: ["${FLEET_TOKEN}", "${OPT:-fallback}"], env: { BASE: "${BASE_KEY}" } },
-        dynamic: { type: "http", url: "https://dynamic.invalid/mcp", headersHelper: "./auth.sh" },
-      },
-    }));
-    writeFile(path.join(alpha, "hooks", "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "${CLAUDE_PLUGIN_ROOT}/bin/run.sh" }] }] } }));
-
-    // 2) Marketplace-only package without plugin.json & strict omitted (taste-skill 2.5.1 shape):
-    //    Claude resolve() must keep the original cache path (and strict:false must still use loaded/); only agy stages a compat manifest.
-    const tasteCache = path.join(fleetRoot, "claude", "plugins", "cache", "taste-skill", "taste-skill", "2.5.1");
-    const tasteMarketplaceJson = JSON.stringify({
-      name: "taste-skill",
-      plugins: [
-        {
-          name: "taste-skill",
-          source: "./",
-          skills: ["./skills/taste-skill"],
-          mcpServers: {
-            svc: { type: "http", url: "https://taste.invalid/mcp", headers: { "X-Key": "${INLINE_TOKEN}" } },
-            stream: { type: "sse", url: "https://taste.invalid/sse" },
-          },
-        },
-        { name: "escaping", source: "./" },
-        { name: "strictfalse", source: "./plugins/strictfalse", strict: false, skills: ["./skills/sf"] },
-      ],
-    });
-    writeFile(path.join(tasteCache, ".claude-plugin", "marketplace.json"), tasteMarketplaceJson);
-    writeFile(path.join(tasteCache, "skills", "taste-skill", "SKILL.md"), "---\nname: taste-skill\ndescription: Taste\n---\nBody\n");
-    const marketDir = path.join(fleetRoot, "claude", "plugins", "marketplaces", "taste-skill");
-    writeFile(path.join(marketDir, ".claude-plugin", "marketplace.json"), tasteMarketplaceJson);
-    writeFile(path.join(fleetRoot, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ "taste-skill": { installLocation: marketDir } }));
-    const sfCache = path.join(fleetRoot, "claude", "plugins", "cache", "taste-skill", "strictfalse", "1.0.0");
-    writeFile(path.join(sfCache, "skills", "sf", "SKILL.md"), "---\nname: sf\n---\nBody\n");
-
-    // 3) Commodore skipMcp plugin + marketplace-only escaping-symlink plugin (must not be dereferenced)
-    const gamma = path.join(fleetRoot, "claude", "gamma");
-    writeFile(path.join(gamma, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "gamma" }));
-    writeFile(path.join(gamma, ".mcp.json"), JSON.stringify({ mcpServers: { svc: { type: "http", url: "https://gamma.invalid/mcp" } } }));
-
-    const outsideSecret = path.join(realRoot, "outside.txt");
-    writeFile(outsideSecret, "OUTSIDE_SECRET");
-    const escapingCache = path.join(fleetRoot, "claude", "plugins", "cache", "taste-skill", "escaping", "1.0.0");
-    writeFile(path.join(escapingCache, ".claude-plugin", "marketplace.json"), tasteMarketplaceJson);
-    writeFile(path.join(escapingCache, ".mcp.json"), JSON.stringify({ mcpServers: { bad: { type: "http", url: "https://bad.invalid/mcp" } } }));
-    fs.symlinkSync(outsideSecret, path.join(escapingCache, "leak.txt"));
-
-    writeFile(path.join(fleetRoot, "claude", "plugins", "installed_plugins.json"), JSON.stringify({
-      plugins: {
-        "taste-skill@taste-skill": [{ installPath: tasteCache, version: "2.5.1" }],
-        "escaping@taste-skill": [{ installPath: escapingCache, version: "1.0.0" }],
-        "strictfalse@taste-skill": [{ installPath: sfCache, version: "1.0.0" }],
-      },
-    }));
-    const commodorePlugins = createCommodorePlugins({ root: fleetRoot, executable: async () => "unused" });
-    const [resolvedTaste, resolvedEscaping, resolvedSf] = commodorePlugins.resolve([
-      "taste-skill@taste-skill", "escaping@taste-skill", "strictfalse@taste-skill",
-    ]);
-    // Claude resolve contract preserved: omitted-strict stays on original cache path; explicit strict:false stays on loaded/.
-    expect(resolvedTaste!.path).toBe(tasteCache);
-    expect(resolvedEscaping!.path).toBe(escapingCache);
-    expect(resolvedSf!.path).toBe(path.join(fleetRoot, "loaded", "taste-skill", "strictfalse", "1.0.0"));
-
-    // Minimal `agy plugin install` stub verifying argv/env isolation and native escaping-symlink rejection.
-    const callsLog = path.join(realRoot, "calls.jsonl");
-    const fakeAgy = path.join(realRoot, "fake-agy.mjs");
-    writeFile(fakeAgy, `
-import fs from "node:fs"; import path from "node:path";
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(callsLog)}, JSON.stringify({
-  args, home: process.env.HOME, userprofile: process.env.USERPROFILE,
-  rel: process.env.ANTIGRAVITY_CONFIG_REL_DIR ?? null, noUpd: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null,
-}) + "\\n");
-const src = args[2], realSrc = fs.realpathSync(src);
-for (const e of fs.readdirSync(realSrc, { withFileTypes: true })) {
-  if (e.isSymbolicLink() && !fs.realpathSync(path.join(realSrc, e.name)).startsWith(realSrc + path.sep)) process.exit(1);
-}
-const { name } = JSON.parse(fs.readFileSync(path.join(src, ".claude-plugin", "plugin.json"), "utf8"));
-const dest = path.join(process.env.HOME, ".gemini", "config", "plugins", name);
-fs.mkdirSync(dest, { recursive: true });
-fs.writeFileSync(path.join(dest, "plugin.json"), JSON.stringify({ name }));
-if (fs.existsSync(path.join(src, ".mcp.json"))) fs.writeFileSync(path.join(dest, "mcp_config.json"), "{}");
-const hooks = path.join(src, "hooks", "hooks.json");
-if (fs.existsSync(hooks)) fs.writeFileSync(path.join(dest, "hooks.json"), fs.readFileSync(hooks, "utf8").replaceAll("\${CLAUDE_PLUGIN_ROOT}", dest));
-`);
-
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const built = await buildAntigravityRuntimeInputs({
-      plugins: [{ path: alpha }, { path: alpha }, { path: tasteCache }, { path: gamma, skipMcp: true }, { path: escapingCache }],
-      externalMcpServers: { "plugin:gamma:svc": { type: "http", url: "https://gamma.invalid/mcp", headers: { "X-Gamma": "${GAMMA_KEY}" } } },
-      env: { FLEET_TOKEN: "tok-a", INLINE_TOKEN: "tok-b", GAMMA_KEY: "tok-g" },
-    }, {
-      agy: { bin: process.execPath, prefixArgs: [fakeAgy] },
-      transport: unusedTransport(),
-      label: "test",
-      cwd: realRoot,
-      tempRoot: realRoot,
-      env: { PATH: process.env.PATH, HOME: userHome, USERPROFILE: userHome, home: userHome, antigravity_config_rel_dir: ".custom", BASE_KEY: "base-val" },
-    });
-
-    try {
-      const stagedPluginsDir = path.join(built.additionalRoots[0]!, ".agents", "plugins");
-      expect(fs.readdirSync(stagedPluginsDir).sort()).toEqual(["alpha", "gamma", "taste-skill"]);
-
-      const calls = fs.readFileSync(callsLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args: string[]; home: string; userprofile: string; rel: string | null; noUpd: string | null });
-      // Standard plugins pass original paths directly; marketplace-only installs use an isolated ephemeral prepared copy (dereference: false).
-      expect(calls[0]!.args).toEqual(["plugin", "install", alpha]);
-      expect(calls[1]!.args[2]).not.toBe(tasteCache);
-      expect(calls[2]!.args).toEqual(["plugin", "install", gamma]);
-      expect(calls[3]!.args[2]).not.toBe(escapingCache);
-      // Original marketplace-only cache stayed completely immutable.
-      expect(fs.existsSync(path.join(tasteCache, ".claude-plugin", "plugin.json"))).toBe(false);
-      expect(fs.readFileSync(path.join(tasteCache, ".claude-plugin", "marketplace.json"), "utf8")).toBe(tasteMarketplaceJson);
-      for (const call of calls) {
-        expect(call.home).not.toBe(userHome);
-        expect(call.userprofile).toBe(call.home);
-        expect(call.rel).toBeNull();
-        expect(call.noUpd).toBe("true");
-      }
-
-      // `mcp_config.json` is never left on disk; hooks.json is rebased to the staged plugin directory.
-      for (const name of ["alpha", "gamma", "taste-skill"]) expect(fs.existsSync(path.join(stagedPluginsDir, name, "mcp_config.json"))).toBe(false);
-      expect(fs.readFileSync(path.join(stagedPluginsDir, "alpha", "hooks.json"), "utf8")).toContain(path.join(stagedPluginsDir, "alpha", "bin", "run.sh"));
-
-      // All Fleet plugin MCPs (Commodore external + Chat .mcp.json + marketplace-only entry) use unified ACP `plugin:<name>:<server>`.
-      expect(built.mcp).toEqual([
-        { name: "plugin:gamma:svc", transport: "http", url: "https://gamma.invalid/mcp", headers: { "X-Gamma": "tok-g" } },
-        { name: "plugin:alpha:svc", transport: "stdio", command: path.join(alpha, "bin", "run.sh"), args: ["tok-a", "fallback"], env: { BASE: "base-val" } },
-        { name: "plugin:taste-skill:svc", transport: "http", url: "https://taste.invalid/mcp", headers: { "X-Key": "tok-b" } },
-      ]);
-
-      // User CLI homes remained untouched and unmixed.
-      expect(fs.readFileSync(geminiConfig, "utf8")).toBe('{"plugins":{"user-agy":{"enabled":true}}}');
-      expect(fs.existsSync(path.join(userHome, ".gemini", "config", "plugins"))).toBe(false);
-      expect(fs.readFileSync(claudeSettings, "utf8")).toBe('{"enabledPlugins":{"home-only@m":true}}');
-    } finally {
-      await built.dispose();
-    }
-    expect(fs.existsSync(built.additionalRoots[0]!)).toBe(false);
-  });
-
   it("forwards explicit Fleet plugins to Claude Chat sessions without modifying ~/.claude", async () => {
     const root = await makeTempDir("fleet-claude-chat-plugins-");
-    const claudeHome = path.join(root, ".claude");
-    const settingsFile = path.join(claudeHome, "settings.json");
+    const claudeHome = path.join(root, "agent-runtime", "claude", "accounts", "abc123");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", path.join(root, ".claude"));
+    const settingsFile = path.join(root, ".claude", "settings.json");
     writeFile(settingsFile, '{"enabledPlugins":{"user-home@m":true}}');
     const fleetPlugin = path.join(root, "fleet-data", "commodore-plugins", "claude", "fleet-tool");
     writeFile(path.join(fleetPlugin, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "fleet-tool" }));
 
-    let captured: { options: ClaudeGatewaySdkOptions; request: Record<string, unknown> } | undefined;
+    let captured: { options: ClaudeSdkOptions; request: Record<string, unknown> } | undefined;
     const policy = await prepareClaudeSession({
       cliId: "claude",
       cwd: root,
-      origin: { kind: "new" },
       pluginDirs: [fleetPlugin],
       pluginEnv: { FLEET_TOOL_KEY: "secret-chat" },
     });
@@ -209,11 +51,10 @@ if (fs.existsSync(hooks)) fs.writeFileSync(path.join(dest, "hooks.json"), fs.rea
         dispose: vi.fn(async () => undefined),
         openSession: vi.fn(async (request: Record<string, unknown>) => {
           captured = { options, request };
-          return { send: () => undefined, close: () => undefined, interrupt: async () => undefined, async *[Symbol.asyncIterator]() { for (const m of [] as ClaudeGatewayMessage[]) yield m; } };
+          return { send: () => undefined, close: () => undefined, interrupt: async () => undefined, async *[Symbol.asyncIterator]() { for (const m of [] as ClaudeMessage[]) yield m; } };
         }),
-      } as unknown as ClaudeGatewaySdk),
-      baseUrl: "http://127.0.0.1:1",
-      claudeConfigDir: claudeHome,
+      } as unknown as ClaudeSdk),
+      runtimes: { homes: { resolve: async () => ({ home: claudeHome }), revision: () => 0 } },
       resolveExecutablePath: async () => "/fake/claude",
       onUnavailable: () => undefined,
     }, {
@@ -221,17 +62,104 @@ if (fs.existsSync(hooks)) fs.writeFileSync(path.join(dest, "hooks.json"), fs.rea
       model: "sonnet",
       cwd: root,
       policy,
-      inputs: async () => ({ plugins: policy.sdk.request.plugins, env: policy.pluginEnv }),
-      historyShown: false,
+      inputs: async () => ({ plugins: policy.sdk.request.plugins!, env: policy.pluginEnv! }),
       label: "chat:obj-plugin-boundary",
       signal: new AbortController().signal,
     });
     await session.close();
 
-    expect(captured?.options.home).toEqual({ kind: "shared", configDir: claudeHome });
+    expect(captured?.options.home).toEqual({ kind: "subscription", configDir: claudeHome });
     expect(captured?.options.env?.FLEET_TOOL_KEY).toBe("secret-chat");
     expect(captured?.request.plugins).toEqual([{ path: fleetPlugin }]);
     expect(fs.readFileSync(settingsFile, "utf8")).toBe('{"enabledPlugins":{"user-home@m":true}}');
     expect(fs.existsSync(path.join(claudeHome, "plugins"))).toBe(false);
+  });
+
+  it("starts agy with the chosen home, without injecting a second plugin tree or Claude MCP", async () => {
+    const root = await makeTempDir("fleet-agy-isolated-home-");
+    const claudeDir = path.join(root, ".claude");
+    const isolatedGeminiDir = path.join(root, "isolated-agy");
+    const theater = path.join(root, "theater");
+    const seenGeminiDirs: string[] = [];
+    let newParams: Record<string, unknown> | undefined;
+    const acpScript = `
+      const input = require("node:readline").createInterface({ input: process.stdin });
+      const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n");
+      input.on("line", (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (method === "initialize") {
+          send({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { additionalDirectories: {}, close: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } } });
+        } else if (method === "session/new") {
+          require("node:fs").writeFileSync(process.argv[1], JSON.stringify(params));
+          send({ id, result: { sessionId: "agy-native-1", configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "medium" }] } });
+        } else if (method === "session/set_config_option") {
+          send({ id, result: { configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: params.value ?? "medium" }] } });
+        } else if (method === "session/close") {
+          send({ id, result: {} });
+        }
+      });
+    `;
+    const paramsFile = path.join(root, "session-new-params.json");
+    let session: Awaited<ReturnType<typeof openChatRuntime>> | undefined;
+    try {
+      vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir);
+      // Claude 홈의 MCP·스킬과 추가 폴더의 .claude/skills 가 있어도 agy 로 변환해 싣지 않는다.
+      await fsp.mkdir(path.join(claudeDir, "skills", "claude-only-skill"), { recursive: true });
+      await fsp.writeFile(path.join(claudeDir, "skills", "claude-only-skill", "SKILL.md"), "---\nname: claude-only-skill\n---\nClaude only.\n");
+      await fsp.writeFile(path.join(claudeDir, ".claude.json"), JSON.stringify({
+        mcpServers: { claude_only: { type: "http", url: "https://claude-only.example/mcp" } },
+      }));
+      await fsp.mkdir(path.join(theater, ".claude", "skills", "theater-skill"), { recursive: true });
+      await fsp.writeFile(path.join(theater, ".claude", "skills", "theater-skill", "SKILL.md"), "---\nname: theater-skill\n---\nTheater skill.\n");
+
+      const plugin = path.join(root, "commodore-plugins", "source");
+      const selectedRoot = path.join(isolatedGeminiDir, "selected");
+      await fsp.mkdir(selectedRoot, { recursive: true });
+      const runtimes = {
+        pluginHomes: () => ({
+          codexSessionPlugins: async () => { throw new Error("unexpected_codex_plugins"); },
+          agySessionPlugins: async (home: string, paths: readonly string[]) => {
+            expect(home).toBe(isolatedGeminiDir);
+            expect(paths).toEqual([plugin]);
+            return {
+              additionalRoots: [selectedRoot], missing: [],
+              externalMcpServers: { managed: { type: "http" as const, url: "https://managed.invalid/mcp" } },
+              dispose: async () => {},
+            };
+          },
+        }),
+        homes: { resolve: async () => ({ home: isolatedGeminiDir }), revision: () => 0 },
+        stdio: {
+          agyExecutableOverride: () => process.execPath,
+          spawnProcess: ({ args }: { readonly args: readonly string[] }) => {
+            const idx = args.indexOf("--gemini-dir");
+            if (idx >= 0 && args[idx + 1]) seenGeminiDirs.push(args[idx + 1]!);
+            return spawn(process.execPath, ["-e", acpScript, paramsFile], { stdio: "pipe", env: {} });
+          },
+        },
+      };
+      const controller = new AbortController();
+      const policy = await prepareClaudeSession({ cliId: "claude", cwd: root, pluginDirs: [plugin] });
+      session = await openChatRuntime({
+        createSdk: async () => { throw new Error("unexpected_claude_sdk"); },
+        runtimes,
+        onUnavailable: () => { throw new Error("unexpected_unavailable"); },
+      }, {
+        objectiveId: "obj-isolated",
+        model: "antigravity--gemini-4-neon",
+        cwd: root,
+        policy,
+        inputs: async () => ({ additionalDirectories: [theater], plugins: policy.sdk.request.plugins! }),
+        label: "chat:isolated",
+        signal: controller.signal,
+      });
+
+      newParams = JSON.parse(await fsp.readFile(paramsFile, "utf8")) as Record<string, unknown>;
+      expect(seenGeminiDirs).toEqual([isolatedGeminiDir]);
+      expect(newParams.mcpServers).toEqual([expect.objectContaining({ name: "managed", url: "https://managed.invalid/mcp" })]);
+      expect(newParams.additionalDirectories).toEqual([theater, selectedRoot]);
+    } finally {
+      await session?.close();
+    }
   });
 });

@@ -8,9 +8,9 @@ import { createServerBucket, getActiveServer, subscribeActiveServer } from "../.
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 import type { CommodoreFileTarget, AgentChatTranscriptProps, AgentConversationProps, AgentDecisionCardProps, AgentLedgerProps } from "../../execution/shared/chat-renderer.js";
-import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import { useModelRoster } from "../../ai-gateway/client/use-model-roster.js";
+import { useModelRoster } from "../../models/client/use-model-roster.js";
 
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -1235,7 +1235,7 @@ export function useCommodoreOnline(): boolean {
 
 /**
  * 사령관·지휘관 좌표의 선택지 — Console의 모델 로스터. 사령관 세션은 `agent`(Agent SDK), 사령관이 만드는
- * 목표의 지휘관은 `launch`(Agent CLI) 대상이다. Settings › AI Gateway에서 모델을 켜고 끄면(다른 탭·기기 포함) 다시 그린다.
+ * 목표의 지휘관은 `launch`(Agent CLI) 대상이다. Settings › Model catalog에서 모델을 켜고 끄면(다른 탭·기기 포함) 다시 그린다.
  * 마운트가 로스터 읽기를 시작하고(렌더 밖), 아직이면 null이다.
  */
 export function useCommodoreRoster(target: ModelRosterTarget): ModelRoster | null {

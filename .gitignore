@@ -15,7 +15,7 @@ keybindings.json
 .claude/*
 !.claude/skills
 runtime/fleet-core/foundation/agent-runtime/src/fleet/agent-cli/assets.generated.ts
-runtime/fleet-console/features/ai-gateway/runtime/src/fleet/assets.generated.ts
+runtime/fleet-console/features/models/runtime/src/fleet/assets.generated.ts
 runtime/fleet-console/core/client/src/release-notes.generated.ts
 runtime/fleet-console/core/host/plugin-host/shim-keys.generated.ts
 # Ignore old generated projects still present in checkouts, not the native app sources.

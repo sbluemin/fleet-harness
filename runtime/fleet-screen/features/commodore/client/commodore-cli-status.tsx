@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Translate } from "@fleet-console/i18n";
 
-import { launchProviderFromModelId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { launchProviderFromModelId } from "../../models/client/components/launch-provider-glyphs.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { readCommodoreCliStatus, retryCommodore } from "./commodore-state.js";
 import { commodoreCliFailure } from "./commodore-chat.js";
-import { getLoginStates, startLogin, subscribeLogins } from "../../quota/client/provider-login.js";
-import { CLI_AUTH_CHANGED_CHANNEL } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import { getLoginStates, subscribeLogins } from "../../quota/client/provider-login.js";
+import { CLI_AUTH_CHANGED_CHANNEL } from "@fleet-console/protocol/features/models/shared/oauth";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
-import { getQuotaApi } from "../../quota/client/summary-store.js";
-import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
+import { openModelsPage } from "../../models/client/models-page-nav.js";
 
 type T = Translate<CommodoreMessageKey>;
 
@@ -95,9 +94,11 @@ export function useCommodoreCliStatus(commodoreId: string, enabled: boolean, fai
   return useCliStatusProbe(`${commodoreId}:${model}`, enabled && !!commodoreId, failure, (signal) => readCommodoreCliStatus(commodoreId, signal));
 }
 
+type BlockedCliStatus = Exclude<ChatCliGateStatus, "ready">;
+
 /** 막힌 상태의 입력창 — 초안은 쓰되 보내지 못한다. */
-export function cliGateBlocks(status: ChatCliGateStatus | null): status is "missing" | "signedout" | "agy-missing" {
-  return status === "missing" || status === "signedout" || status === "agy-missing";
+export function cliGateBlocks(status: ChatCliGateStatus | null): status is BlockedCliStatus {
+  return status === "missing" || status === "signedout" || status === "agy-missing" || status === "codex-missing";
 }
 
 /**
@@ -113,7 +114,7 @@ export function CommodoreCliGate({ t, status, checking, recheck, subject = "comm
 }) {
   const cause = cliGateBlocks(status) ? status : null;
   if (!cause) return null;
-  const bodyKey = (cause === "agy-missing" ? "commodore.cli.gate.agy-missing.body" : subject === "commander"
+  const bodyKey = (cause === "agy-missing" || cause === "codex-missing" ? `commodore.cli.gate.${cause}.body` : subject === "commander"
     ? `commodore.cli.gate.commander.${cause}.body`
     : `commodore.cli.gate.${cause}.body`) as CommodoreMessageKey;
   return (
@@ -123,7 +124,7 @@ export function CommodoreCliGate({ t, status, checking, recheck, subject = "comm
         <b>{t(`commodore.cli.gate.${cause}.title` as CommodoreMessageKey)}</b>
         <span>{t(bodyKey)}</span>
         <div className="objectives-commodore-cli-gate-actions">
-          {cause === "agy-missing" ? null : cause === "missing" ? (
+          {cause === "agy-missing" || cause === "codex-missing" ? null : cause === "missing" ? (
             <button type="button" className="objectives-btn is-small" onClick={openClaudeInstallGuide}>{t("commodore.cli.action.install")}</button>
           ) : (
             <button type="button" className="objectives-btn is-small" onClick={openCommodoreLoginCard}>{t("commodore.cli.action.login")}</button>
@@ -135,8 +136,9 @@ export function CommodoreCliGate({ t, status, checking, recheck, subject = "comm
   );
 }
 
-function resolveCliFailureCause(cause: "missing" | "signedout" | "agy-missing", model?: string): "missing" | "signedout" | "agy-missing" {
+function resolveCliFailureCause(cause: BlockedCliStatus, model?: string): BlockedCliStatus {
   if (cause === "missing" && model && launchProviderFromModelId(model) === "antigravity") return "agy-missing";
+  if (cause === "missing" && model && launchProviderFromModelId(model) === "codex") return "codex-missing";
   return cause;
 }
 
@@ -145,7 +147,7 @@ function resolveCliFailureCause(cause: "missing" | "signedout" | "agy-missing", 
  */
 export function CliFailureCard({ t, cause, model, onResend, canResend = true }: {
   readonly t: T;
-  readonly cause: "missing" | "signedout" | "agy-missing";
+  readonly cause: BlockedCliStatus;
   readonly model?: string;
   readonly onResend?: () => void;
   readonly canResend?: boolean;
@@ -156,7 +158,7 @@ export function CliFailureCard({ t, cause, model, onResend, canResend = true }: 
       <b>{t(`commodore.cli.fail.${effective}.title` as CommodoreMessageKey)}</b>
       <p>{t(`commodore.cli.fail.${effective}.body` as CommodoreMessageKey)}</p>
       <div className="objectives-commodore-cli-card-actions">
-        {effective === "agy-missing" ? null : effective === "missing" ? (
+        {effective === "agy-missing" || effective === "codex-missing" ? null : effective === "missing" ? (
           <button type="button" className="objectives-btn is-small" onClick={openClaudeInstallGuide}>{t("commodore.cli.action.install")}</button>
         ) : (
           <button type="button" className="objectives-btn is-small" onClick={openCommodoreLoginCard}>{t("commodore.cli.action.login")}</button>
@@ -192,7 +194,5 @@ export function openClaudeInstallGuide(): void {
 
 /** 채팅에서도 사용량 수집 설정은 건드리지 않고 두 화면이 공유하는 CLI 로그인 카드를 연다. */
 export function openCommodoreLoginCard(): void {
-  const api = getQuotaApi();
-  if (api) void startLogin(api, "claude");
-  requestQuotaPanelOpen();
+  openModelsPage("providers");
 }

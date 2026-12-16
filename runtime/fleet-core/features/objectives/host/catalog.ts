@@ -1,16 +1,16 @@
-import { catalogModelRuntime, type CatalogModelRuntime } from "@fleet-console/ai-gateway";
-import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { catalogModelRuntime, type CatalogModelRuntime } from "@fleet-console/models";
+import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
 import { ObjectiveStoreError } from "./store.js";
 
 /**
- * 모델 선택 확인의 출처 — Gateway `enabled-models` 응답과 실행 카탈로그. 둘 다 루프백 HTTP로 읽는다.
+ * 모델 선택 확인의 출처 — 모델 `enabled-models` 응답과 실행 카탈로그. 둘 다 루프백 HTTP로 읽는다.
  * 빈 목록(`models: []`)과 조회 실패(`null` → `gateway_models_unavailable`)를 구분한다.
  */
 const CATALOG_PATH = "/api/v1/objectives/records/catalog";
-const ENABLED_MODELS_PATH = "/api/v1/ai-gateway/enabled-models";
+const ENABLED_MODELS_PATH = "/api/v1/models/enabled-models";
 const CATALOG_TIMEOUT_MS = 5_000;
 const ENABLED_MODELS_MAX_BYTES = 131_072;
 
@@ -94,7 +94,7 @@ export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
   }
 
   /**
-   * Gateway `enabled-models` 응답. 빈 배열(`models: []`)은 유효한 빈 목록으로 돌려주고,
+   * 모델 `enabled-models` 응답. 빈 배열(`models: []`)은 유효한 빈 목록으로 돌려주고,
    * 조회 자체가 실패했거나 형식이 깨진 경우에만 `null`을 돌려준다.
    */
   async function enabledModels(signal: AbortSignal | undefined): Promise<EnabledModels | null> {
@@ -106,7 +106,7 @@ export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
   /** 넘긴 모델·강도를 enabled-models로 확인한다. 조회 실패는 추측으로 통과시키지 않는다. */
   async function checkProposal(choice: { readonly model: string; readonly effort?: string | undefined }, signal: AbortSignal | undefined, loaded?: EnabledModels | null): Promise<{ readonly model: string; readonly effort?: string }> {
     const loadout = loaded === undefined ? await enabledModels(signal) : loaded;
-    if (!loadout) throw new ObjectiveStoreError("gateway_models_unavailable", undefined, { hint: "fleet-ai-gateway models could not be read; retry." });
+    if (!loadout) throw new ObjectiveStoreError("gateway_models_unavailable", undefined, { hint: "fleet-models models could not be read; retry." });
     const wanted = canonicalModelId(choice.model);
     const row = loadout.models.find((entry) => canonicalModelId(entry.model) === wanted);
     if (!row) throw new ObjectiveStoreError("model_not_in_gateway_models", undefined, { model: choice.model, models: loadout.models, hint: "Choose one of the supplied models." });
@@ -139,15 +139,20 @@ interface CatalogSnapshot {
 
 function unavailableGuidance(runtime: CatalogModelRuntime, rawReason: string | undefined): { readonly reason?: string; readonly hint?: string } {
   if (!rawReason) return {};
+  if (runtime === "codex" && (rawReason === "Not installed" || rawReason === "Sign in required")) {
+    return rawReason === "Not installed"
+      ? { reason: "Codex CLI is not installed", hint: "Install Codex CLI or choose another model." }
+      : { reason: "Codex sign-in is required", hint: "Sign in to Codex in Console or choose another model." };
+  }
   if (rawReason === "Not installed") {
     return runtime === "antigravity"
-      ? { reason: "Antigravity CLI (agy) is not installed", hint: "Antigravity CLI (agy) is not installed on this machine; install agy or choose a model from fleet-ai-gateway models." }
-      : { reason: "Claude Code CLI is not installed", hint: "Claude Code CLI is not installed on this machine; install claude or choose a model from fleet-ai-gateway models." };
+      ? { reason: "Antigravity CLI (agy) is not installed", hint: "Antigravity CLI (agy) is not installed on this machine; install agy or choose a model from fleet-models models." }
+      : { reason: "Claude Code CLI is not installed", hint: "Claude Code CLI is not installed on this machine; install claude or choose a model from fleet-models models." };
   }
   if (rawReason === "Sign in required") {
     return runtime === "antigravity"
-      ? { reason: "Antigravity sign-in is required", hint: "Sign in to Antigravity (agy) or choose a model from fleet-ai-gateway models." }
-      : { reason: "Claude sign-in is required", hint: "Sign in to Claude Code CLI or choose a model from fleet-ai-gateway models." };
+      ? { reason: "Antigravity sign-in is required", hint: "Sign in to Antigravity (agy) or choose a model from fleet-models models." }
+      : { reason: "Claude sign-in is required", hint: "Sign in to Claude Code CLI or choose a model from fleet-models models." };
   }
   return { reason: rawReason };
 }
@@ -167,6 +172,6 @@ function availableIn(catalog: CatalogSnapshot | null, model: string): void {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-/** 카탈로그 묶음의 공급자 — native 는 Claude, gateway:<공급자>; 없으면 모델 id 의 접두. 한도 요약의 키와 같다. */
+/** 카탈로그 묶음의 공급자 — native 는 Claude, provider:<공급자>; 없으면 모델 id 의 접두. 한도 요약의 키와 같다. */
 const providerOf = (groupId: string, model: string): string | null =>
-  groupId === "native" ? "claude" : groupId.startsWith("gateway:") ? groupId.slice("gateway:".length) || null : !model.includes("--") ? "claude" : model.split("--", 1)[0] || null;
+  groupId === "native" ? "claude" : groupId.startsWith("provider:") ? groupId.slice("provider:".length) || null : !model.includes("--") ? "claude" : model.split("--", 1)[0] || null;

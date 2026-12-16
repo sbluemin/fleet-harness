@@ -3,7 +3,7 @@ import { selectConsole } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH } from "@fleet-console/protocol/features/models/shared/models";
 import { CONSOLE_ROSTER_PATH } from "@fleet-console/protocol/desktop/console-section";
 import { APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/foundation/approval/contract";
 import { AVATARS_API_PATH, commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -20,9 +20,9 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
-import { getModelAuthStoreState } from "../features/ai-gateway/client/model-auth.js";
-import { loadModelRoster, readModelRoster, refreshModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
-import { openModelsPage } from "../features/ai-gateway/client/models-page-nav.js";
+import { getModelAuthStoreState } from "../features/models/client/model-auth.js";
+import { loadModelRoster, readModelRoster, refreshModelRoster } from "../features/models/client/model-roster-store.js";
+import { openModelsPage } from "../features/models/client/models-page-nav.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
 import { getAgentState } from "../features/execution/client/agent/store.js";
 import { fetchAgentCliStatus } from "../features/execution/client/agent/api.js";
@@ -183,7 +183,6 @@ function makeQuotaSummaryPayload(claudeUsedPercent: number) {
         fetchedAt: Date.now(),
       },
       codex: emptyProvider,
-      gemini: emptyProvider,
     },
   };
 }
@@ -398,8 +397,8 @@ function makeMutableFakeServer(
       }
       if (reqPath === "/api/v1/system-prompt/state") {
         return new Response(JSON.stringify({
-          aiGatewayCatalog: { providers: [] },
-          aiGateway: { models: [] },
+          modelCatalog: { providers: [] },
+          modelPool: { models: [] },
         }), { status: 200 });
       }
       if (reqPath === `/api/v1/${APPROVAL_LIST_ROUTE}`) {
@@ -796,7 +795,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(sidebarText).not.toContain("Alpha Record Deleted Inactive");
   });
 
-  it("switch freshness — ai-gateway:model-roster reloads latest roster for a non-unmounting consumer across switch", async () => {
+  it("switch freshness — models:model-roster reloads latest roster for a non-unmounting consumer across switch", async () => {
     // Same commodoreId + objectiveId on both servers; prime Beta once so both servers are hydrated and
     // the objective view stays mounted without unmounting on A <-> B. A picker that read the "launch" roster before the
     // switch keeps that demand across it, so the switch back must hand it the roster changed while A was inactive.
@@ -847,7 +846,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(readModelRoster("launch")?.[0]?.rows[0]?.label).toBe("Alpha Model v2");
   });
 
-  it("switch freshness — ai-gateway:model-roster sends one request per target per switch across remount -> paint -> reconnect (both resolved and in-flight) and reloads on active-server reconnect", async () => {
+  it("switch freshness — models:model-roster sends one request per target per switch across remount -> paint -> reconnect (both resolved and in-flight) and reloads on active-server reconnect", async () => {
     const { serverA, serverB, shell } = await mountTwoServers();
     // Ensure both "launch" (objective composer) and "agent" (commodore composer) targets are active.
     act(() => {
@@ -1667,7 +1666,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(root.textContent).toContain("Alpha timeline v2");
   });
 
-  it("switch freshness — ai-gateway:model-auth refreshes provider sign-in state when Models › Provider connections reopened after switch (ratchet)", async () => {
+  it("switch freshness — models:model-auth refreshes provider sign-in state when Models › Provider connections reopened after switch (ratchet)", async () => {
     const { serverA, shell } = await mountTwoServers();
     act(() => { openModelsPage("providers"); });
     await flushUi(400);

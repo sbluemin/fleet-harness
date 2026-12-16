@@ -1,9 +1,9 @@
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
-import type { ProviderDto, ProviderStatus, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderDto, ProviderStatus, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
 import type { ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { MODEL_ROSTER_CHANGED_CHANNEL } from "@fleet-console/protocol/features/ai-gateway/shared/models";
-import { CLI_AUTH_CHANGED_CHANNEL, type CliAuthProvider } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import { MODEL_ROSTER_CHANGED_CHANNEL } from "@fleet-console/protocol/features/models/shared/models";
+import { CLI_AUTH_CHANGED_CHANNEL, type CliAuthProvider } from "@fleet-console/protocol/features/models/shared/oauth";
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
@@ -14,7 +14,7 @@ import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/
  *
  * 폴링의 주인은 하나다. 팝업이 열려 있으면 팝업 패널이 자기 주기(60초, 화면이 보일 때)로 읽고 그 결과를
  * 여기에 싣는다. 팝업이 닫혀 있고 요약이 서 있을 때만 요약이 같은 주기로 읽는다 — 둘이 동시에 폴링하지 않는다.
- * 요청은 Gateway가 single-flight로 묶고 5분 캐시로 답하므로, 겹친 한 번도 upstream을 두 번 부르지 않는다.
+ * 요청은 모델 호스트가 single-flight로 묶고 5분 캐시로 답하므로, 겹친 한 번도 upstream을 두 번 부르지 않는다.
  */
 
 const POLL_MS = 60_000;
@@ -55,7 +55,7 @@ let switchGeneration = 0;
 // 요약 요청이 시작될 때 읽는 로컬 순서. 서버 시각이나 프로세스별 순번과 비교하지 않는다.
 let summarySeq = 0;
 let invalidatedAt = 0;
-let awaitingCodexBaseline = false;
+const awaitingBaseline = new Set<"claude" | "codex">();
 let antigravityLatest: { readonly seq: number; readonly dto: ProviderDto } | null = null;
 
 function emit(next: QuotaSummarySnapshot): void {
@@ -148,12 +148,15 @@ export function reconcileSummaryWithAntigravity(
   if (startedAtRevision < invalidatedAt) return null;
   const current = snapshot.data;
   // 재기동하면 revision과 snapshotSeq가 모두 작아질 수 있다. 재연결 후 첫 목록부터 다시 비교한다.
-  const previous = awaitingCodexBaseline ? undefined : current?.codexAccounts;
-  const next = incoming.codexAccounts;
-  if (next) awaitingCodexBaseline = false;
-  if (current && previous && (!next || next.revision < previous.revision
-    || (next.revision === previous.revision && (next.snapshotSeq ?? 0) < (previous.snapshotSeq ?? 0)))) {
-    incoming = { ...incoming, codexAccounts: previous, providers: { ...incoming.providers, codex: current.providers.codex } };
+  for (const provider of ["claude", "codex"] as const) {
+    const key = `${provider}Accounts` as const;
+    const previous = awaitingBaseline.has(provider) ? undefined : current?.[key];
+    const next = incoming[key];
+    if (next) awaitingBaseline.delete(provider);
+    if (current && previous && (!next || next.revision < previous.revision
+      || (next.revision === previous.revision && (next.snapshotSeq ?? 0) < (previous.snapshotSeq ?? 0)))) {
+      incoming = { ...incoming, [key]: previous, providers: { ...incoming.providers, [provider]: current.providers[provider] } };
+    }
   }
   if (antigravityLatest === null) return incoming;
   if (startedAtRevision < antigravityLatest.seq) {
@@ -168,7 +171,7 @@ export function reconcileSummaryWithAntigravity(
 
 registerConnectionSwitchReset("quota:summary", () => {
   switchGeneration += 1;
-  awaitingCodexBaseline = false;
+  awaitingBaseline.clear();
   inFlight = false;
   antigravityLatest = null;
   antigravityState = IDLE_ANTIGRAVITY;
@@ -200,7 +203,8 @@ export function connectQuotaSummaryApi(next: ClientApiCapability): () => void {
   const offReconnect = subscribeConsoleReconnect(() => {
     if (api !== next) return;
     invalidatePendingReads();
-    awaitingCodexBaseline = true;
+    awaitingBaseline.add("claude");
+    awaitingBaseline.add("codex");
     if (panelHolds) void refreshAccountSummary(next, false);
     else if (summaryHolds) void readSummary();
   });
@@ -338,14 +342,21 @@ function invalidatePendingReads(): void {
 
 export function refreshAfterCliChange(
   capability: ClientApiCapability,
-  cleared?: { provider: CliAuthProvider; status: "signed_out" | "not_connected" },
+  cleared?: { provider: CliAuthProvider; status: "signed_out" | "not_connected"; accountId: string | null },
 ): void {
   invalidatePendingReads();
   // 새 요약을 받지 못하더라도 로그아웃·조회 철회가 확인된 계정의 사용량을 계속 보이면 안 된다.
   const data = snapshot.data;
   if (data && cleared) {
-    const providers = { ...data.providers, [cleared.provider]: { status: cleared.status } };
-    emit({ ...snapshot, data: { ...data, providers } });
+    const accounts = data.claudeAccounts;
+    const quota = { status: cleared.status };
+    const providers = cleared.provider === "claude" && accounts?.selectedId !== cleared.accountId
+      ? data.providers : { ...data.providers, [cleared.provider]: quota };
+    const next = cleared.provider === "claude" && accounts && cleared.accountId
+      ? { ...data, providers, claudeAccounts: { ...accounts, rows: accounts.rows.map((row) =>
+          row.id === cleared.accountId ? { ...row, quota, refreshing: false } : row) } }
+      : { ...data, providers };
+    emit({ ...snapshot, data: next });
   }
   void refreshAccountSummary(capability, false);
 }
@@ -396,6 +407,6 @@ async function readSummary(): Promise<void> {
   } finally {
     if (capturedGeneration === switchGeneration && startedAtRevision >= invalidatedAt) inFlight = false;
   }
-  // 만료된 캐시를 받았으면 Gateway가 뒤에서 갱신 중이다 — 곧바로 다시 물어 그 single-flight에 합류한다(패널과 같은 규칙).
+  // 만료된 캐시를 받았으면 모델 호스트가 뒤에서 갱신 중이다 — 곧바로 다시 물어 그 single-flight에 합류한다(패널과 같은 규칙).
   if (revalidating && capturedGeneration === switchGeneration && originStore === getActiveServer()) void readSummary();
 }

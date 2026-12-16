@@ -1240,7 +1240,6 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
             ...(coordinates.effort ? { effort: coordinates.effort } : {}),
             sessionName: `commodore-memory-${commodoreId.slice(0, 12)}`,
             systemPrompt: MEMORY_CONSOLIDATION_PROMPT,
-            continuation: "oneshot",
             settlement: "result-required",
             timeoutMs,
             // 도구 없는 단발(oneshot) 세션은 도구 반복이 없고 Antigravity가 turn.limits(maxTurns)를 거절하므로 limits를 넘기지 않는다.

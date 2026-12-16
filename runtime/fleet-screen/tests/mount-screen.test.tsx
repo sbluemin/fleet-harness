@@ -122,7 +122,7 @@ import {
 } from "../core/client/src/runtime/screen-runtime.js";
 import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
 import { __resetStageViewStoreForTests, getActiveStageViewId } from "../features/workspace/client/conversation/stage-view-store.js";
-import { getRequestedModelsSection, MODELS_STAGE_ID } from "../features/ai-gateway/client/models-page-nav.js";
+import { getRequestedModelsSection, MODELS_STAGE_ID } from "../features/models/client/models-page-nav.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

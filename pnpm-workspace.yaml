@@ -8,7 +8,7 @@ packages:
   - "runtime/fleet-core/foundation/process"
   - "runtime/fleet-core/foundation/infra"
   - "runtime/fleet-core/foundation/approval"
-  - "runtime/fleet-core/features/ai-gateway/runtime"
+  - "runtime/fleet-core/features/models/runtime"
   - "runtime/fleet-core/features/updates"
   - "runtime/fleet-core"
   - "runtime/fleet-screen/foundation/ui"

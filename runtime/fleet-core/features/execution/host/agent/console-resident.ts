@@ -2,12 +2,12 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentContextBreakdown, AgentInput, AgentSession } from "../../shared/agent.js";
-import { createAgentSessionHost, type AgentSessionHostDeps, type InternalAgentSendOptions, type InternalAgentSession, type InternalSessionOptions } from "./agent-session.js";
+import { createAgentSessionHost, type AgentSessionHostDeps, type InternalAgentSession, type InternalSessionOptions } from "./agent-session.js";
 
-export { type AgentWorkspace, type InternalAgentSendOptions, type WorkspaceBuiltin } from "./agent-session.js";
+export { type AgentWorkspace, type WorkspaceBuiltin } from "./agent-session.js";
 
 export interface ConsoleResidentSession extends AgentSession {
-  send(input: AgentInput, options?: InternalAgentSendOptions): Promise<void>;
+  send(input: AgentInput): Promise<void>;
   cancel(mode?: "close"): void;
   steer(input: AgentInput, id: string): boolean;
   contextUsage?(): Promise<AgentContextBreakdown | null>;
@@ -21,7 +21,6 @@ export type ConsoleResidentAgentDeps = AgentSessionHostDeps & { readonly resolve
 
 /** 단기 격리 세션 옵션 — 도구·작업 폴더·사용자 홈·상주 세션과 분리된 단발 실행만 허용한다. */
 export interface ConsoleIsolatedOptions extends Pick<InternalSessionOptions, "model" | "effort" | "systemPrompt" | "sessionName" | "timeoutMs" | "maxTurns" | "maxBudgetUsd" | "onEvent"> {
-  readonly continuation: "oneshot";
   readonly settlement: "result-required";
   readonly timeoutMs: number;
   readonly autoMemoryEnabled: false;
@@ -37,7 +36,7 @@ export interface ConsoleIsolatedAgentHost {
 /** Console 내부 전용 상주 대화. cwd는 빌리고 사용자의 CLI 홈은 소유하거나 지우지 않는다. */
 export function createConsoleResidentAgentHost(deps: ConsoleResidentAgentDeps): ConsoleResidentAgentHost & { dispose(): Promise<void> } {
   const host = createAgentSessionHost(deps, async (options) => {
-    if (!options.cwd || !path.isAbsolute(options.cwd) || options.continuation !== "conversation" || options.timeoutMs !== undefined) throw new Error("resident_options_invalid");
+    if (!options.cwd || !path.isAbsolute(options.cwd) || options.timeoutMs !== undefined) throw new Error("resident_options_invalid");
     const stat = await fs.lstat(options.cwd);
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("resident_cwd_invalid");
     return { cwd: options.cwd, resident: true };
@@ -58,8 +57,7 @@ export function createConsoleResidentAgentHost(deps: ConsoleResidentAgentDeps): 
 export function createConsoleIsolatedAgentHost(deps: ConsoleResidentAgentDeps): ConsoleIsolatedAgentHost & { dispose(): Promise<void> } {
   const host = createAgentSessionHost(deps, async (options) => {
     if (
-      options.continuation !== "oneshot"
-      || options.settlement !== "result-required"
+      options.settlement !== "result-required"
       || options.timeoutMs === undefined
       || options.autoMemoryEnabled !== false
       || options.cwd !== undefined

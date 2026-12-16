@@ -27,6 +27,7 @@ export function readAgentSession(payload: Record<string, unknown> | null | undef
     ...(readString(candidate.transcriptPath) ? { transcriptPath: readString(candidate.transcriptPath)! } : {}),
     ...(readString(candidate.source) ? { source: readString(candidate.source)! } : {}),
     ...(readString(candidate.capturedAt) ? { capturedAt: readString(candidate.capturedAt)! } : {}),
+    ...(readString(candidate.startedAt) ? { startedAt: readString(candidate.startedAt)! } : {}),
     ...(Array.isArray(candidate.previousSessions) ? { previousSessions: candidate.previousSessions.filter(isCapturedSession).map(normalizeCapturedSession) } : {}),
   };
 }
@@ -85,6 +86,7 @@ export function mergeCapturedAgentSession(
     ...(captured.transcriptPath ? { transcriptPath: captured.transcriptPath } : {}),
     ...(captured.source ? { source: captured.source } : {}),
     capturedAt: captured.capturedAt,
+    ...(existing?.startedAt ? { startedAt: existing.startedAt } : {}),
     ...(existing?.previousSessions ? { previousSessions: existing.previousSessions } : {}),
   };
 }

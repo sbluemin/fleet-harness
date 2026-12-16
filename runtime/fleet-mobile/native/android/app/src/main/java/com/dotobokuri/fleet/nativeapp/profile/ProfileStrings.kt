@@ -83,14 +83,14 @@ internal class ProfileStrings(languageCode: String? = null) {
   val folderInaccessible: String get() = if (isKorean) "접근 불가" else "Inaccessible"
   val folderTruncated: String get() = if (isKorean) "일부 폴더만 표시되었습니다." else "Showing a subset of folders."
 
-  val trustConfirmTitle: String get() = if (isKorean) "폴더 신뢰 확인" else "Confirm Folder Trust"
+  val trustConfirmTitle: String get() = if (isKorean) "폴더 작업 권한 확인" else "Allow Folder Access?"
   fun trustConfirmMessage(path: String): String =
     if (isKorean) {
-      "'$path' 폴더를 신뢰하고 이 사령관의 작전 구역으로 연결하시겠습니까?\n\n연결 시 Claude Code가 해당 프로젝트의 설정·도구를 신뢰하도록 동의(claudeTrustConsent)합니다."
+      "'$path' 폴더를 이 사령관의 작전 구역으로 연결하시겠습니까?\n\n연결하면 Fleet이 이 폴더에서 작업할 수 있습니다."
     } else {
-      "Trust '$path' and link it as a theater for this Commodore?\n\nLinking confirms Claude Code project trust consent for this folder."
+      "Link '$path' as a theater for this Commodore?\n\nLinking allows Fleet to work in this folder."
     }
-  val trustConfirmAction: String get() = if (isKorean) "신뢰하고 연결" else "Trust & Link"
+  val trustConfirmAction: String get() = if (isKorean) "허용하고 연결" else "Allow & Link"
 
   val modelSection: String get() = if (isKorean) "모델 설정" else "Model Settings"
   val commodoreModelLabel: String get() = if (isKorean) "사령관 모델" else "Commodore Model"
@@ -103,7 +103,7 @@ internal class ProfileStrings(languageCode: String? = null) {
       "Default Commander model for objectives created by this Commodore."
     }
   val defaultTag: String get() = if (isKorean) "기본값" else "Default"
-  val routingLabel: String get() = if (isKorean) "AI Gateway 자동 라우팅" else "AI Gateway Routing"
+  val routingLabel: String get() = if (isKorean) "자동 라우팅" else "Automatic routing"
   val useDefaultModel: String get() = if (isKorean) "기본값 사용" else "Use Default"
   val useAutoRouting: String get() = if (isKorean) "자동 라우팅 사용" else "Use Auto Routing"
   val effortLabel: String get() = if (isKorean) "추론 강도" else "Effort"

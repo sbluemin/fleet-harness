@@ -73,7 +73,7 @@ it("hands Fleet tools to agy as their own MCP servers, with original names, sche
     embeddedToolGroups: [{ name: "fleet-browser", tools, instructions: "Browser instructions." }, { name: "fleet-empty", tools: [] }],
     // An external server that reuses a Fleet name does not displace the Fleet one.
     externalMcpServers: { "fleet-browser": { type: "http", url: "https://external.invalid/mcp" }, pdfm: { type: "http", url: "https://pdfm.invalid/mcp" } },
-  }, { agy: { bin: "unused" }, transport, label: "agy-session", cwd: process.cwd() });
+  }, { transport, label: "agy-session", cwd: process.cwd() });
   cleanups.push(() => built.dispose());
 
   // No lazy-loading proxy: every server keeps its own name; served servers pass through untouched.
@@ -149,7 +149,7 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
   const endpoint = (await connection.getEndpoint()).servers[0]!;
   const open = (id: string) => ({ ...endpoint, transport: "http" as const, headers: { Authorization: `Bearer ${issue(id)[0]!.token}` } });
   const member = open("member"), commander = open("commander");
-  const built = await buildAntigravityRuntimeInputs({ embeddedToolGroups: [bind()!] }, { agy: { bin: "unused" }, transport, label: "resident", cwd: root });
+  const built = await buildAntigravityRuntimeInputs({ embeddedToolGroups: [bind()!] }, { transport, label: "resident", cwd: root });
   cleanups.push(() => built.dispose());
   const commodore = built.mcp[0]!;
   const call = async (server: RuntimeMcpEndpoint, name: string) => {

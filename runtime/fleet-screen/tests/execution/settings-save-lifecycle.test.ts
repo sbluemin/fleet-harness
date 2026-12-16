@@ -3,11 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SystemPromptSettingsState } from "../../features/settings/client/execution-settings.js";
 
 const BASE: SystemPromptSettingsState = {
-  aiGateway: null,
-  aiGatewayCatalog: { providers: [] },
-  wireLogEnabled: false,
+  modelPool: null,
+  modelCatalog: { providers: [] },
   compactCeiling: null,
-  aiGatewayLogin: {},
+  modelLogin: {},
 };
 
 const response = (state: SystemPromptSettingsState) => new Response(JSON.stringify(state));
@@ -50,7 +49,7 @@ describe("terminal settings save lifecycle", () => {
     await store.loadSystemPromptSettings();
 
     const compact = store.setSystemPromptSettingsField("compactCeiling", "early");
-    const wireLog = store.setSystemPromptSettingsField("wireLogEnabled", true);
+    const models = store.setSystemPromptSettingsField("modelPool", { models: [] });
     await expect(store.setSystemPromptSettingsField("compactCeiling", "late")).resolves.toBe(true);
     await expect(store.setSystemPromptSettingsField("compactCeiling", null)).resolves.toBe(true);
     // 화면은 기다리지 않는다 — 마지막으로 고른 것이 즉시 선다.
@@ -66,14 +65,14 @@ describe("terminal settings save lifecycle", () => {
     compactWrites()[1]!.resolve(response({ ...BASE, compactCeiling: null }));
     await expect(compact).resolves.toBe(true);
 
-    writes.find((write) => write.field === "wireLogEnabled")!.resolve(
-      new Response(JSON.stringify({ error: "wire log write refused" }), { status: 500 }),
+    writes.find((write) => write.field === "modelPool")!.resolve(
+      new Response(JSON.stringify({ error: "model write refused" }), { status: 500 }),
     );
-    await expect(wireLog).resolves.toBe(false);
+    await expect(models).resolves.toBe(false);
     expect(store.getSystemPromptSettingsStoreState()).toMatchObject({
       // 실패한 필드만 되감고, 합쳐진 저장은 그대로 남는다.
-      state: { wireLogEnabled: false, compactCeiling: null },
-      error: "wire log write refused",
+      state: { modelPool: null, compactCeiling: null },
+      error: "model write refused",
     });
     expect(store.getSystemPromptSettingsStoreState().savingFields.size).toBe(0);
   });
@@ -86,11 +85,11 @@ describe("terminal settings save lifecycle", () => {
     let resolveRead!: (response: Response) => void;
     requestMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveRead = resolve; }));
     const read = store.loadSystemPromptSettings();
-    requestMock.mockResolvedValueOnce(response({ ...BASE, wireLogEnabled: true }));
-    await store.setSystemPromptSettingsField("wireLogEnabled", true);
+    requestMock.mockResolvedValueOnce(response({ ...BASE, compactCeiling: "early" }));
+    await store.setSystemPromptSettingsField("compactCeiling", "early");
     resolveRead(response(BASE));
     await read;
-    expect(store.getSystemPromptSettingsStoreState().state?.wireLogEnabled).toBe(true);
+    expect(store.getSystemPromptSettingsStoreState().state?.compactCeiling).toBe("early");
     expect(store.getSystemPromptSettingsStoreState().loading).toBe(false);
 
     const controller = new AbortController();
@@ -100,17 +99,17 @@ describe("terminal settings save lifecycle", () => {
     resolveRead(response(BASE));
     await cancelled;
     expect(store.getSystemPromptSettingsStoreState().loading).toBe(false);
-    expect(store.getSystemPromptSettingsStoreState().state?.wireLogEnabled).toBe(true);
+    expect(store.getSystemPromptSettingsStoreState().state?.compactCeiling).toBe("early");
   });
 
-  it("drops unregistered catalog providers on read while preserving raw aiGateway models and priority", async () => {
+  it("drops unregistered catalog providers on read while preserving raw modelPool models and priority", async () => {
     await bindFreshServer(() => Promise.resolve(new Response(JSON.stringify({
       ...BASE,
-      aiGateway: {
+      modelPool: {
         models: [{ id: "legacy-provider--m1" }, { id: "codex--gpt-6.3-astra" }],
         providerPriority: ["legacy-provider", "codex"],
       },
-      aiGatewayCatalog: {
+      modelCatalog: {
         providers: [
           { id: "codex", models: [{ id: "codex--gpt-6.3-astra", name: "GPT-6.3", contextWindow: null, fast: false, description: null, effort: null }] },
           { id: "legacy-provider", models: [{ id: "legacy-provider--m1", name: "Legacy M1", contextWindow: null, fast: false, description: null, effort: null }] },
@@ -120,8 +119,8 @@ describe("terminal settings save lifecycle", () => {
     const store = await import("../../features/settings/client/execution-settings.js");
     await store.loadSystemPromptSettings();
     const state = store.getSystemPromptSettingsStoreState().state;
-    expect(state?.aiGatewayCatalog.providers.map((provider) => provider.id)).toEqual(["codex"]);
-    expect(state?.aiGateway).toEqual({
+    expect(state?.modelCatalog.providers.map((provider) => provider.id)).toEqual(["codex"]);
+    expect(state?.modelPool).toEqual({
       models: [{ id: "legacy-provider--m1" }, { id: "codex--gpt-6.3-astra" }],
       providerPriority: ["legacy-provider", "codex"],
     });

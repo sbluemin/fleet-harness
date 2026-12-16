@@ -16,8 +16,8 @@ import {
   useDeviceDisplaySettingsStore,
 } from "../../../../features/settings/client/global-settings-store.js";
 import { closeSettingsModal } from "../../../../features/settings/client/settings-door.js";
-import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
-import { openModelsPage } from "../../../../features/ai-gateway/client/models-page-nav.js";
+import { installModelRosterSync } from "../../../../features/models/client/model-roster-store.js";
+import { openModelsPage } from "../../../../features/models/client/models-page-nav.js";
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { closeApprovalList } from "../../../../features/execution/client/approval/store.js";
 import { AddHostDialog } from "../../../../features/remote-access/client/add-host-dialog.js";

@@ -15,7 +15,7 @@ import { openChatFile } from "./chat-file.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { getBoundActiveServerAccess, type ActiveServerAccess } from "../runtime/server-bucket.js";
 
-import { loadModelRoster, readModelRoster, refreshModelRoster, rosterModelOptions, subscribeModelRoster } from "../../../../features/ai-gateway/client/model-roster-store.js";
+import { loadModelRoster, readModelRoster, refreshModelRoster, rosterModelOptions, subscribeModelRoster } from "../../../../features/models/client/model-roster-store.js";
 import { getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { applySearchParams, navigateConsoleRoute, subscribeConsoleLocation } from "./console-location.js";
 import { closeExpandedSurface, closeExpandedSurfacesOf, isExpandedSurfaceShown, openExpandedSurface } from "../chrome/expanded-surface/store.js";
@@ -152,7 +152,7 @@ export function createHostCapabilities(
       saving: () => isSavingGlobalSettingsField("experiments"),
       modelOptions: async () => rosterModelOptions(await loadModelRoster("agent")),
     },
-    // 모델 로스터 — Settings › AI Gateway에서 켠 모델. 모든 모델 선택지가 이 캐시 하나를 읽는다.
+    // 모델 로스터 — Settings › Model catalog에서 켠 모델. 모든 모델 선택지가 이 캐시 하나를 읽는다.
     models: {
       read: (target) => readModelRoster(target),
       load: (target) => loadModelRoster(target),

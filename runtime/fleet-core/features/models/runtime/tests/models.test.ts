@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+import { claudeAutoCompactTarget, claudeModelAutoCompactWindows, compactThresholdTokens } from "../src/context.js";
+import {
+  applyClaudeNativeModels, catalogModelRuntime, findCatalogModel, catalogModelIntelligence, CATALOG_MODELS, CATALOG_ROLE_THRESHOLDS,
+  parseCatalogModelsRegistry, recommendedCatalogModelRole, recommendedModelRole, runtimeNativeModel,
+} from "../src/models.js";
+
+describe("model catalog", () => {
+  it("rejects malformed registry data at module boundaries", () => {
+    const extraField = minimalRegistry() as Record<string, unknown>;
+    extraField.unexpected = true;
+    expect(() => parseCatalogModelsRegistry(extraField)).toThrow();
+
+    const duplicate = minimalRegistry();
+    duplicate.providers.codex.models.push({ modelId: "codex-model", name: "Again" });
+    expect(() => parseCatalogModelsRegistry(duplicate)).toThrow(/Duplicate model id/);
+
+    const invalidTier = minimalRegistry();
+    invalidTier.providers.antigravity.models[0] = {
+      modelId: "gemini-4-neon",
+      name: "Neon",
+      fastSupported: true,
+    };
+    expect(() => parseCatalogModelsRegistry(invalidTier)).toThrow(/only supported by Codex/);
+
+    const legacyAutoCompactThreshold = minimalRegistry();
+    legacyAutoCompactThreshold.providers.codex.models[0] = {
+      modelId: "codex-model",
+      name: "Model",
+      contextWindow: 272_000,
+      // 컴팩션 예산 분모는 폐기된 개념이다. 실제 창보다 작은 분모는 남은 용량을
+      // 1M 좌표의 100% 위로 밀어내 Claude Code가 컴팩트할 수 없는 상태를 만든다.
+      autoCompactThreshold: 258_400,
+    };
+    expect(() => parseCatalogModelsRegistry(legacyAutoCompactThreshold)).toThrow();
+
+    const duplicateEffort = minimalRegistry();
+    duplicateEffort.providers.codex.models[0] = {
+      modelId: "codex-model",
+      name: "Model",
+      effort: { supported: true, levels: ["low", "low"] },
+    };
+    expect(() => parseCatalogModelsRegistry(duplicateEffort)).toThrow(/levels contain duplicates/);
+
+    // 점수는 모델이 실제로 내놓는 강도에만 붙는다 — 없는 강도의 점수는 추천을 지어내게 된다.
+    const unadvertisedScore = minimalRegistry();
+    unadvertisedScore.providers.codex.models[0] = {
+      modelId: "codex-model",
+      name: "Model",
+      effort: { supported: true, levels: ["low", "high"] },
+      intelligence: { source: "https://example.com/model", scores: { max: 60 } },
+    };
+    expect(() => parseCatalogModelsRegistry(unadvertisedScore)).toThrow(/intelligence score is not an advertised level/);
+
+    // 파생 공급자는 자기 모델을 선언하지 않는다 — 네이티브가 아닌 가족을 가리키면 그 항목이 어디서도 만들어지지 않는다.
+    const foreignFamily = minimalRegistry();
+    foreignFamily.providers.anthropic.families = ["ember"];
+    expect(() => parseCatalogModelsRegistry(foreignFamily)).toThrow(/not native/);
+
+    // Claude의 가족 별칭 규칙이 다른 런타임으로 번지지 않는다.
+    const foreignNative = minimalRegistry();
+    Object.assign(foreignNative.providers.codex, { native: true });
+    expect(() => parseCatalogModelsRegistry(foreignNative)).toThrow(/Only claude can be a native/);
+  });
+
+  it("keeps stored Codex choices on their CLI model and actual 500k window", () => {
+    const models = CATALOG_MODELS.filter((model) => model.provider === "codex");
+    expect(models).toHaveLength(5);
+    for (const model of models) {
+      const legacy = `claude-gateway--${model.id}[1m]`;
+      expect(catalogModelRuntime(legacy)).toBe("codex");
+      expect(runtimeNativeModel(model.id, "max")).toEqual({ runtime: "codex", model: model.id.slice("codex--".length), effort: "max" });
+      expect(model.contextWindow).toBe(500_000);
+      expect(compactThresholdTokens(model.contextWindow!)).toBe(484_000);
+      expect(model.effort).toMatchObject({ levels: ["low", "medium", "high", "xhigh", "max"] });
+    }
+  });
+
+  it("derives the Anthropic API-key entries from the Claude families so name, description, ladder and score never diverge", () => {
+    const ladder = ["low", "medium", "high", "xhigh", "max"];
+    const row = (value: string, resolvedModel: string) => ({ value, resolvedModel, displayName: value, effortLevels: ladder });
+    applyClaudeNativeModels([row("opus[1m]", "claude-opus-5-5[1m]"), row("sonnet", "claude-sonnet-5-5"), row("haiku", "claude-haiku-5-5")]);
+    const pair = (family: string) => ({
+      claude: CATALOG_MODELS.find((model) => model.id === `claude--${family}-1m`)!,
+      anthropic: CATALOG_MODELS.find((model) => model.id === `anthropic--${family}-1m`)!,
+    });
+    for (const family of ["opus", "sonnet", "haiku"]) {
+      const { claude, anthropic } = pair(family);
+      expect(anthropic.displayName).toBe(claude.displayName.replace("Claude-", "Anthropic-"));
+      expect(anthropic.description).toBe(claude.description);
+      expect(anthropic.effort).toEqual(claude.effort);
+      expect(anthropic.contextWindow).toBe(claude.contextWindow);
+      expect(anthropic.upstreamId).toBe(claude.upstreamId);
+      expect(catalogModelIntelligence(anthropic.id)).toEqual(catalogModelIntelligence(claude.id));
+    }
+    expect(pair("opus").anthropic).toMatchObject({ displayName: "Anthropic-Opus 5.5", upstreamId: "claude-opus-5-5" });
+    // Fable은 범위 밖이고, 구독 항목의 별칭(`opus`)은 구독 항목이 계속 갖는다.
+    expect(CATALOG_MODELS.some((model) => model.id === "anthropic--fable-1m")).toBe(false);
+    expect(findCatalogModel("opus")?.provider).toBe("claude");
+
+    // 버전이 오르면 라벨과 상류 id만 바뀌고 카탈로그 id는 그대로다.
+    applyClaudeNativeModels([row("opus[1m]", "claude-opus-5-6[1m]")]);
+    expect(pair("opus").anthropic).toMatchObject({ id: "anthropic--opus-1m", displayName: "Anthropic-Opus 5.6", upstreamId: "claude-opus-5-6" });
+    applyClaudeNativeModels([]);
+  });
+
+  it("recommends the highest role whose threshold a model's score reaches", () => {
+    const { lead, overseer } = CATALOG_ROLE_THRESHOLDS;
+    expect(recommendedModelRole(lead - 1)).toBeUndefined();
+    expect(recommendedModelRole(lead)).toBe("lead");
+    expect(recommendedModelRole(overseer)).toBe("overseer");
+    expect(recommendedModelRole(undefined)).toBeUndefined();
+    // Claude 가족은 단일 1M 카탈로그 id로 점수를 찾는다. 점수가 없는 강도는 추천하지 않는다.
+    const opus = catalogModelIntelligence("claude--opus-1m");
+    expect(opus?.scores.max).toBeTypeOf("number");
+    expect(recommendedCatalogModelRole("claude--opus-1m", "max")).toBe(recommendedModelRole(opus?.scores.max));
+    expect(recommendedCatalogModelRole("antigravity--gemini-pro-orchestrator-neon", "high")).toBeUndefined();
+  });
+
+  it("gives every name of a Claude model the same auto-compact window", () => {
+    // Claude Code takes the first of several keys that name one model, so a window that differs by name
+    // would make object order decide when a session compacts.
+    const opus = { ...CATALOG_MODELS.find((model) => model.claudeAlias === "opus")!, upstreamId: "claude-opus-5-5" };
+    const models = [opus];
+    const windows = claudeModelAutoCompactWindows(models, null);
+    expect(Object.keys(windows).sort()).toEqual(["claude-opus-5-5[1m]", "opus[1m]"]);
+    expect(windows["opus[1m]"]).toBe(windows["claude-opus-5-5[1m]"]);
+    // 네이티브 Claude 가족은 1M 창 그대로다.
+    expect(windows["opus[1m]"]).toBe(1_000_000);
+    // A session's alias, its pinned id, and an id the catalog has not learned yet all reach the same names.
+    for (const requested of ["opus[1m]", "claude-opus-5-5[1m]", "claude-opus-5-6[1m]"]) {
+      expect(claudeAutoCompactTarget(requested, models).keys).toEqual(expect.arrayContaining(["opus[1m]", "claude-opus-5-5[1m]", requested]));
+    }
+  });
+});
+
+function minimalRegistry() {
+  const provider = (name: string, modelId: string) => {
+    const models: Array<Record<string, unknown>> = [
+      { modelId, name: "Model" },
+    ];
+    return { name, defaultModel: modelId, source: "test fixture", models };
+  };
+  return {
+    version: 1,
+    updatedAt: "2026-08-01T00:00:00Z",
+    intelligenceIndex: { name: "Test Index", observedAt: "2026-08-01", note: "test fixture" },
+    roleThresholds: { lead: 50, overseer: 55 },
+    providers: {
+      codex: { ...provider("Codex", "codex-model"), runtime: "codex" },
+      antigravity: { ...provider("Antigravity", "gemini-4-neon"), runtime: "antigravity" },
+      anthropic: { name: "Anthropic", derivedFrom: "claude", families: ["sonnet"], defaultModel: "sonnet", source: "test fixture" },
+      claude: { ...provider("Claude", "sonnet"), native: true },
+    },
+  };
+}

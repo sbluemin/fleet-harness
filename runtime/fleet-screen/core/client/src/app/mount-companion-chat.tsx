@@ -13,7 +13,7 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
-import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreAsk, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -85,7 +85,7 @@ import {
   refreshModelRoster,
   rosterModelOptions,
   subscribeModelRoster,
-} from "../../../../features/ai-gateway/client/model-roster-store.js";
+} from "../../../../features/models/client/model-roster-store.js";
 import {
   commodoreBoardOf,
   commodoreRevision,

@@ -2,18 +2,18 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerWindow, PopupPortal } from "@fleet-console/ui/popup-layer";
 
-import type { ProviderDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderDto, QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
 import { isProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { AI_GATEWAY_OPT_IN_EFFORTS as OPT_IN, aiGatewayModelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type AiGatewayRoleThresholds } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
+import { MODEL_OPT_IN_EFFORTS as OPT_IN, modelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
-import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
-import { compareModelProviders } from "../../ai-gateway/client/model-provider-order.js";
-import { prettyModelId } from "../../ai-gateway/client/components/model-coordinate-picker.js";
-import { canonicalModelId, findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../models/client/components/launch-provider-glyphs.js";
+import { compareModelProviders } from "../../models/client/model-provider-order.js";
+import { prettyModelId } from "../../models/client/components/model-coordinate-picker.js";
+import { canonicalModelId, findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
 import { formatResetInstant, isMeasuredWindow, meterSeverity } from "../../quota/client/quota-panel.js";
 import { getQuotaSummarySnapshot, holdQuotaSummary, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
 import {
@@ -21,11 +21,11 @@ import {
   loadSystemPromptSettings,
   setSystemPromptSettingsField,
   useSystemPromptSettingsStore,
-  type AiGatewayCatalogModel,
-  type AiGatewayCatalogProvider,
-  type AiGatewayModelSelection,
-  type AiGatewayProviderId,
-  type AiGatewaySettings,
+  type ModelCatalogModel,
+  type ModelCatalogProvider,
+  type ModelPoolModelSelection,
+  type ModelProviderId,
+  type ModelPoolSettings,
 } from "../../settings/client/execution-settings.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores } from "./commodore-intelligence.js";
@@ -69,8 +69,8 @@ export interface PoolModelStatus {
 }
 
 export interface PoolEntryView {
-  readonly entry: AiGatewayModelSelection;
-  readonly provider: AiGatewayProviderId;
+  readonly entry: ModelPoolModelSelection;
+  readonly provider: ModelProviderId;
   readonly name: string;
   readonly ladder: readonly string[];
   readonly fastSupported: boolean;
@@ -133,12 +133,12 @@ function modelQuotaStatus(
   return { kind: "ok", headroom: minRemaining };
 }
 
-function orderCatalogProviders(providers: readonly AiGatewayCatalogProvider[]): readonly AiGatewayCatalogProvider[] {
+function orderCatalogProviders(providers: readonly ModelCatalogProvider[]): readonly ModelCatalogProvider[] {
   return [...providers].sort((left, right) => compareModelProviders(left.id, right.id));
 }
 
 /** 표시 순서에서 같은 공급자 구간으로 안내선을 제한하고, 저장 목록에서는 행 ID로 그 자리를 찾는다. */
-export function poolDropPosition(entries: readonly PoolEntryView[], provider: AiGatewayProviderId, requested: number) {
+export function poolDropPosition(entries: readonly PoolEntryView[], provider: ModelProviderId, requested: number) {
   const before = entries.findIndex((item, index) => {
     const order = compareModelProviders(item.provider, provider);
     return order > 0 || (order === 0 && index >= requested);
@@ -156,24 +156,24 @@ export interface RoutingPoolData {
   readonly unavailable: boolean;
   readonly saving: boolean;
   readonly error: string | null;
-  readonly providers: readonly AiGatewayCatalogProvider[];
+  readonly providers: readonly ModelCatalogProvider[];
   readonly entries: readonly PoolEntryView[];
-  readonly poolProviders: readonly { readonly id: AiGatewayProviderId; readonly waiting: boolean; readonly count: number; readonly waitingCount: number; readonly restingCount: number }[];
+  readonly poolProviders: readonly { readonly id: ModelProviderId; readonly waiting: boolean; readonly count: number; readonly waitingCount: number; readonly restingCount: number }[];
   readonly usableCount: number;
   /** 역할별 추천 기준 점수. 옛 서버처럼 카탈로그가 싣지 않으면 null이고, 그때 점수 안내는 서지 않는다. */
-  readonly thresholds: AiGatewayRoleThresholds | null;
+  readonly thresholds: ModelPoolRoleThresholds | null;
   readonly intelligenceIndex: { readonly name: string; readonly observedAt: string } | null;
-  readonly priority: readonly AiGatewayProviderId[];
+  readonly priority: readonly ModelProviderId[];
   /** 공급자가 지금 선택기 로스터에 나오는지(로그인됨, 또는 상태를 아직 모름). */
-  readonly providerVisible: (providerId: AiGatewayProviderId) => boolean;
+  readonly providerVisible: (providerId: ModelProviderId) => boolean;
   readonly signature: string;
   readonly chipAria: (t: T) => string;
-  readonly addModel: (provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel, insertIndex?: number) => void;
+  readonly addModel: (provider: ModelCatalogProvider, model: ModelCatalogModel, insertIndex?: number) => void;
   readonly removeModel: (modelId: string, onUndo?: (undo: { readonly text: string; readonly restore: () => void }) => void, t?: T) => void;
   readonly toggleEffort: (entry: PoolEntryView, level: string) => void;
   readonly toggleSpeed: (entry: PoolEntryView, speed: "standard" | "fast" | "ultrafast") => void;
-  readonly togglePriority: (providerId: AiGatewayProviderId) => void;
-  readonly findCatalogModel: (modelId: string) => { readonly provider: AiGatewayCatalogProvider; readonly model: AiGatewayCatalogModel } | null;
+  readonly togglePriority: (providerId: ModelProviderId) => void;
+  readonly findCatalogModel: (modelId: string) => { readonly provider: ModelCatalogProvider; readonly model: ModelCatalogModel } | null;
 }
 
 export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): RoutingPoolData {
@@ -190,12 +190,12 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
   useEffect(() => holdQuotaSummary(), []);
 
   const state = settings.state;
-  const selection = state?.aiGateway ?? {};
+  const selection = state?.modelPool ?? {};
   const enabled = selection.models ?? [];
-  const providers = useMemo(() => orderCatalogProviders(state?.aiGatewayCatalog.providers ?? []), [state?.aiGatewayCatalog.providers]);
+  const providers = useMemo(() => orderCatalogProviders(state?.modelCatalog.providers ?? []), [state?.modelCatalog.providers]);
 
   const catalogByModelId = useMemo(() => {
-    const map = new Map<string, { readonly provider: AiGatewayCatalogProvider; readonly model: AiGatewayCatalogModel }>();
+    const map = new Map<string, { readonly provider: ModelCatalogProvider; readonly model: ModelCatalogModel }>();
     for (const provider of providers) {
       for (const model of provider.models) {
         map.set(model.id, { provider, model });
@@ -204,10 +204,10 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     return map;
   }, [providers]);
 
-  const thresholds = state?.aiGatewayCatalog.roleThresholds ?? null;
+  const thresholds = state?.modelCatalog.roleThresholds ?? null;
   // 공급자 노출은 사령관·지휘관 선택기와 같은 원천, 곧 로스터를 따른다. 호스트는 공급자 로그인 상태가 바뀔 때마다
   // 로스터를 다시 알리므로(models:roster-changed) Console을 다시 열지 않아도 담기 목록과 칩 상태가 따라온다.
-  // 설정 스냅샷의 aiGatewayLogin은 이 훅이 처음 붙을 때 한 번만 받으므로 여기서 읽지 않는다.
+  // 설정 스냅샷의 modelLogin은 이 훅이 처음 붙을 때 한 번만 받으므로 여기서 읽지 않는다.
   // 로스터를 아직 받지 못했으면 상태를 모르는 것으로 보고 보인다 — 호스트의 isProviderCatalogVisible과 같은 규칙이다.
   const rosterProviders = useMemo(() => {
     if (!launchRoster) return null;
@@ -219,7 +219,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     return ids;
   }, [launchRoster]);
   const providerVisible = useCallback(
-    (providerId: AiGatewayProviderId): boolean => rosterProviders === null || rosterProviders.has(providerId),
+    (providerId: ModelProviderId): boolean => rosterProviders === null || rosterProviders.has(providerId),
     [rosterProviders],
   );
 
@@ -251,7 +251,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
   }, [enabled, catalogByModelId, launchRoster, providerVisible, quotaSnapshot.data, locale, thresholds]);
 
   const poolProviders = useMemo(() => {
-    const grouped = new Map<AiGatewayProviderId, PoolEntryView[]>();
+    const grouped = new Map<ModelProviderId, PoolEntryView[]>();
     for (const item of entries) {
       const list = grouped.get(item.provider) ?? [];
       list.push(item);
@@ -269,19 +269,19 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
 
   const enabledProviderSet = useMemo(() => new Set(poolProviders.map((item) => item.id)), [poolProviders]);
   const priority = useMemo(
-    () => (selection.providerPriority ?? []).filter((id): id is AiGatewayProviderId => isProviderId(id) && enabledProviderSet.has(id)),
+    () => (selection.providerPriority ?? []).filter((id): id is ModelProviderId => isProviderId(id) && enabledProviderSet.has(id)),
     [selection.providerPriority, enabledProviderSet],
   );
 
-  const saveModels = useCallback((models: readonly AiGatewayModelSelection[], providerPriority?: readonly string[]) => {
-    void setSystemPromptSettingsField("aiGateway", providerPriority !== undefined ? { models, providerPriority } : { models });
+  const saveModels = useCallback((models: readonly ModelPoolModelSelection[], providerPriority?: readonly string[]) => {
+    void setSystemPromptSettingsField("modelPool", providerPriority !== undefined ? { models, providerPriority } : { models });
   }, []);
 
-  const addModel = useCallback((provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel, insertIndex?: number) => {
-    const latest = getSystemPromptSettingsStoreState().state?.aiGateway?.models ?? enabled;
+  const addModel = useCallback((provider: ModelCatalogProvider, model: ModelCatalogModel, insertIndex?: number) => {
+    const latest = getSystemPromptSettingsStoreState().state?.modelPool?.models ?? enabled;
     if (latest.some((item) => item.id === model.id)) return;
     const efforts = defaultEffortSelection(model.effort?.levels ?? []);
-    const entry: AiGatewayModelSelection = { id: model.id, ...(efforts ? { efforts } : {}) };
+    const entry: ModelPoolModelSelection = { id: model.id, ...(efforts ? { efforts } : {}) };
     const next = [...latest];
     // 기존 항목·숨김 행은 원래 순서대로 두고 드롭한 모델만 안내선 위치에 삽입한다.
     const drop = insertIndex === undefined ? null : poolDropPosition(entries, provider.id, insertIndex);
@@ -293,12 +293,12 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
 
   const removeModel = useCallback((modelId: string, onUndo?: (undo: { readonly text: string; readonly restore: () => void }) => void, translate?: T) => {
     const latestState = getSystemPromptSettingsStoreState().state;
-    const latestSelection = latestState?.aiGateway ?? {};
+    const latestSelection = latestState?.modelPool ?? {};
     const currentModels = latestSelection.models ?? enabled;
     const removedIndex = currentModels.findIndex((item) => item.id === modelId);
     if (removedIndex < 0) return;
     const removed = currentModels[removedIndex]!;
-    const removedEntry: AiGatewayModelSelection = {
+    const removedEntry: ModelPoolModelSelection = {
       id: removed.id,
       ...(removed.efforts ? { efforts: [...removed.efforts] } : {}),
       ...(removed.speed ? { speed: removed.speed } : {}),
@@ -318,12 +318,12 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
 
     if (onUndo && translate) {
       const name = found?.model.name ?? findRosterRow(launchRoster, modelId)?.label ?? prettyModelId(modelId);
-      const familyKey = aiGatewayModelFamilyKey(modelId);
+      const familyKey = modelFamilyKey(modelId);
       onUndo({
         text: translate("commodore.pool.removedToast", { name }),
         restore: () => {
-          const latest = getSystemPromptSettingsStoreState().state?.aiGateway;
-          const nextModels = [...(latest?.models ?? [])].filter((item) => aiGatewayModelFamilyKey(item.id) !== familyKey);
+          const latest = getSystemPromptSettingsStoreState().state?.modelPool;
+          const nextModels = [...(latest?.models ?? [])].filter((item) => modelFamilyKey(item.id) !== familyKey);
           nextModels.splice(Math.max(0, Math.min(removedIndex, nextModels.length)), 0, removedEntry);
           let nextOrder: readonly string[] | undefined;
           if (dropPriority && providerId !== null) {
@@ -340,7 +340,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
   }, [enabled, catalogByModelId, launchRoster, saveModels]);
 
   const toggleEffort = useCallback((view: PoolEntryView, level: string) => {
-    const latestModels = getSystemPromptSettingsStoreState().state?.aiGateway?.models ?? enabled;
+    const latestModels = getSystemPromptSettingsStoreState().state?.modelPool?.models ?? enabled;
     const current = latestModels.find((item) => item.id === view.entry.id);
     if (!current || view.ladder.length === 0) return;
     const exposed = current.efforts ?? view.ladder;
@@ -361,7 +361,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
 
   /** 한 항목의 속도 하나를 고른다 — 일반·Fast·Ultrafast 중 하나만 남고, 켜진 등급을 다시 누르면 일반으로 돌아간다. */
   const toggleSpeed = useCallback((view: PoolEntryView, speed: "standard" | "fast" | "ultrafast") => {
-    const latestModels = getSystemPromptSettingsStoreState().state?.aiGateway?.models ?? enabled;
+    const latestModels = getSystemPromptSettingsStoreState().state?.modelPool?.models ?? enabled;
     saveModels(
       latestModels.map((item) => {
         if (item.id !== view.entry.id) return item;
@@ -376,8 +376,8 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     );
   }, [enabled, saveModels]);
 
-  const togglePriority = useCallback((providerId: AiGatewayProviderId) => {
-    const latest = getSystemPromptSettingsStoreState().state?.aiGateway;
+  const togglePriority = useCallback((providerId: ModelProviderId) => {
+    const latest = getSystemPromptSettingsStoreState().state?.modelPool;
     const latestModels = latest?.models ?? enabled;
     const currentPriority = latest?.providerPriority ?? [];
     const nextPriority = currentPriority.includes(providerId)
@@ -406,14 +406,14 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
   return {
     loading: state === null && settings.loading,
     unavailable: state === null && !settings.loading,
-    saving: settings.savingFields.has("aiGateway"),
+    saving: settings.savingFields.has("modelPool"),
     error: settings.error,
     providers,
     entries,
     poolProviders,
     usableCount,
     thresholds,
-    intelligenceIndex: state?.aiGatewayCatalog.intelligenceIndex ?? null,
+    intelligenceIndex: state?.modelCatalog.intelligenceIndex ?? null,
     priority,
     providerVisible,
     signature,
@@ -432,7 +432,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
  * 사령관·지휘관 칩과 동일한 박스 없는 ProviderMark를 겹쳐 그린다.
  */
 export function RoutingPoolGlyphStack({ providers, animatePop = false }: {
-  readonly providers: readonly { readonly id: AiGatewayProviderId; readonly waiting?: boolean }[];
+  readonly providers: readonly { readonly id: ModelProviderId; readonly waiting?: boolean }[];
   readonly animatePop?: boolean;
 }) {
   const shown = providers.slice(0, providers.length > 3 ? 2 : 3);
@@ -506,7 +506,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProvide
     }, 5000);
   }, []);
 
-  const handleAdd = (provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel, sourceEl: HTMLElement | null) => {
+  const handleAdd = (provider: ModelCatalogProvider, model: ModelCatalogModel, sourceEl: HTMLElement | null) => {
     const fromRect = !prefersReducedMotion() && sourceEl ? sourceEl.getBoundingClientRect() : null;
     pool.addModel(provider, model);
     if (!fromRect) return;
@@ -572,7 +572,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProvide
   }
 
   const tokens = query.trim().toLowerCase().split(/\s+/).filter((token) => token.length > 0);
-  const matchesModel = (providerId: AiGatewayProviderId, model: AiGatewayCatalogModel) => {
+  const matchesModel = (providerId: ModelProviderId, model: ModelCatalogModel) => {
     if (tokens.length === 0) return true;
     const haystack = `${providerId} ${launchProviderCaption(providerId)} ${model.name} ${model.id}`.toLowerCase();
     return tokens.every((token) => haystack.includes(token));
@@ -1056,7 +1056,7 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread, intera
 
 interface SampleExplainerItem {
   readonly id: string;
-  readonly provider: AiGatewayProviderId;
+  readonly provider: ModelProviderId;
   readonly name: string;
   readonly ladder: readonly string[];
   readonly statusKind: PoolModelStatusKind;

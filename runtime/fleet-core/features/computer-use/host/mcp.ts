@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { release as systemRelease } from "node:os";
 import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
-import { createEmbeddedMcpServer, defineTool, type ClaudeGatewayMcpServer } from "@fleet-console/agent-runtime/claude";
+import { createEmbeddedMcpServer, defineTool, type ClaudeMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { z } from "zod";
@@ -232,7 +232,7 @@ export interface ComputerUseMcpConnection extends AdmiralMcpSession {
 /** 플러그인 에이전트 세션 하나에 묻어 들어가는 기기 조작 서버 — Objective 신원이 없는 호출자용. */
 export interface ComputerUsePluginConnection {
   recordCaller(): { readonly owner: string; readonly actor: string } | null;
-  readonly embeddedServer: ClaudeGatewayMcpServer;
+  readonly embeddedServer: ClaudeMcpServer;
   /** `embeddedServer`와 같은 도구·같은 핸들러를 정의 목록으로 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP 로 내줄 때 쓴다. */
   readonly tools: readonly ConsoleMcpTool[];
   readonly toolNames: readonly string[];

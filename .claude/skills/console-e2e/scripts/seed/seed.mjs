@@ -6,13 +6,12 @@
  *        [--commodores N] [--theaters M] [--objectives K]
  *        [--root <dir for theater folders>]          default: <os tmpdir>/seed-theaters/<slot hash> (outside every repository)
  *        [--fake-claude-dir <FAKE_CLAUDE_DIR>]       required by objectives, inbox, taskforce, and ledger: the owned fake agent
- *        [--claude-config-dir <dir>]                ledger: owned isolated-env CLAUDE_CONFIG_DIR ($E2E_DIR/claude), not the console data dir
  *        [--offline]                                 advanced or replies: seed a data dir whose Console has NOT started (the only way to get "unset")
  *
  * Prints one JSON object (the ids) on stdout and writes it to <dir>/seed-ids.json; progress goes to stderr.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import os from "node:os";
@@ -26,15 +25,6 @@ import { assemble, assertFreshSlot, openConsole, parseArgs, until, writeIds } fr
 
 const args = parseArgs(process.argv.slice(2));
 const fail = (message) => { console.error(`seed: ${message}`); process.exit(1); };
-function ownedClaudeConfig(args) {
-  const flagged = args.get("claude-config-dir");
-  const raw = typeof flagged === "string" ? flagged : process.env.CLAUDE_CONFIG_DIR;
-  if (typeof raw !== "string" || raw.trim() === "") fail("ledger needs --claude-config-dir (the owned isolated-env claude directory) or CLAUDE_CONFIG_DIR");
-  const resolved = path.resolve(raw);
-  if (resolved === path.resolve(path.join(os.homedir(), ".claude"))) fail("ledger refuses the real ~/.claude; pass the owned isolated-env claude directory");
-  if (!existsSync(resolved) || !statSync(resolved).isDirectory()) fail(`claude config directory does not exist: ${resolved}`);
-  return resolved;
-}
 const dir = args.get("dir");
 if (typeof dir !== "string") fail("--dir <console-data-dir> is required");
 const name = args.get("profile");
@@ -90,8 +80,6 @@ if (offline) {
   }
 }
 
-const configDir = spec.ledger ? ownedClaudeConfig(args) : undefined;
-
 try {
   assertFreshSlot(dir); // before the first commodore exists, so a refused run leaves no half-seeded state
   const { api } = openConsole(dir);
@@ -109,7 +97,7 @@ try {
     }
     const turn = needsBoard ? await prepareSeedCommodore({ api, consoleDir: dir, fakeDir, commodoreId }) : undefined;
     if (spec.inbox) entry.inbox = await seedInbox({ api, make, commodoreId, theaterId: entry.theaters[0].theaterId, fakeDir, turn });
-    if (spec.ledger) entry.objectives = await seedLedger({ make, commodoreId, theater: entry.theaters[0], fakeDir, configDir, consoleDir: dir, turn });
+    if (spec.ledger) entry.objectives = await seedLedger({ api, make, commodoreId, theater: entry.theaters[0], fakeDir, turn });
     for (let o = 1; o <= spec.objectives; o += 1) {
       const title = `Seed objective ${c}.${o}`;
       const [found] = await addSeedObjectives(turn, make, commodoreId, entry.theaters[0].theaterId, [title]);

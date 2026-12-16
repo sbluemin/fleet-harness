@@ -8,7 +8,7 @@ import {
   isQuotaScope,
   sanitizeWindowPeriod,
   withoutLapsedWindows,
-} from "@fleet-console/ai-gateway";
+} from "@fleet-console/models";
 import { createDurableJsonStore } from "@fleet-console/infra";
 import {
   ANTIGRAVITY_POLL_INTERVAL_MS,
@@ -17,7 +17,7 @@ import {
   type QuotaScope,
   type QuotaWindow,
   type WindowId,
-} from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+} from "@fleet-console/protocol/features/models/shared/quota";
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "antigravity-quota-cache.json";
 /** Gateway `MAX_WINDOWS`(8)와 맞춘 공통 버킷 상한. 초과 응답은 자르지 않고 오류로 거절한다. */
@@ -121,6 +121,7 @@ export function resolveAntigravityCacheScopeKey(deps: AntigravityCacheScopeDeps 
   const env = deps.env ?? process.env;
   const homeDir = deps.homeDir ?? os.homedir();
   const fingerprint = JSON.stringify([
+    "isolated-cli-v1", // Never carry over usage observed in the personal CLI home.
     platform,
     env.WSL_DISTRO_NAME ?? "",
     homeDir,

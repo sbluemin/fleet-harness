@@ -523,7 +523,7 @@ test("isolates smoke HOME, XDG, npm cache, and agent CLI stubs strictly inside t
     assert.equal(posix.env.FLEET_CONSOLE_NO_AUTO_START, "1");
     assert.equal(posix.env.PATH.split(":")[0], posix.stubBinDir);
     assert.equal(readFileSync(posix.stubs.claude, "utf8"), "#!/bin/sh\nexit 0\n");
-    assert.equal(readFileSync(posix.stubs.gemini, "utf8"), "#!/bin/sh\nexit 0\n");
+    assert.equal(readFileSync(posix.stubs.agy, "utf8"), "#!/bin/sh\nexit 0\n");
 
     const win = prepareIsolatedSmokeEnv(path.join(sandbox, "win"), {
       baseEnv: { ...hostEnv, Path: "C:\\Windows\\System32", PATH: undefined },

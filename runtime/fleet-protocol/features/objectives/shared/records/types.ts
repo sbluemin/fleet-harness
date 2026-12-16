@@ -64,9 +64,11 @@ export function readObjectiveLaunch(payload: Record<string, unknown>): Objective
     sessionName: typeof session.sessionName === "string" && session.sessionName.length > 0 ? session.sessionName : null,
     ...(typeof session.model === "string" && session.model.length > 0 ? { model: session.model } : {}),
     ...(typeof session.effort === "string" && session.effort.length > 0 ? { effort: session.effort } : {}),
-    started: typeof session.id === "string" && session.id.length > 0
-      && typeof session.capturedAt === "string" && session.capturedAt.length > 0
-      && session.source !== "launch",
+    // Fleet이 첫 턴을 자식에 건넨 시각(`startedAt`). 이관 전 레코드는 그때 받아 적던 CLI 좌표가 같은 사실을 말한다.
+    started: (typeof session.startedAt === "string" && session.startedAt.length > 0)
+      || (typeof session.id === "string" && session.id.length > 0
+        && typeof session.capturedAt === "string" && session.capturedAt.length > 0
+        && session.source !== "launch"),
   };
 }
 
@@ -164,7 +166,7 @@ export interface ObjectiveLaunchVariantRow {
   readonly gatedEfforts?: readonly string[];
   /** 이 모델이 담을 수 있는 문맥 토큰 수. 모르면 생략한다. */
   readonly contextWindow?: number;
-  /** Gateway가 판정한 한도 풀과 그 범위. Gateway 모델이 아니거나 모르면 생략한다. */
+  /** 모델 호스트가 판정한 한도 풀과 그 범위. 카탈로그 모델이 아니거나 모르면 생략한다. */
   readonly quotaPool?: string;
   /**
    * 이 모델이 무는 쿼터 범위 전부(가장 좁은 것이 마지막) — 선언된 풀과 모델 자신의 하위 한도.

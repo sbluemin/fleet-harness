@@ -364,10 +364,6 @@
   color: var(--provider-codex);
 }
 
-.quota-provider__mark--gemini {
-  color: var(--provider-gemini);
-}
-
 .quota-provider__mark--antigravity {
   color: var(--provider-antigravity);
 }

@@ -34,10 +34,8 @@ operations; they are not delegated.
 
 ## 2. Delegation Policy Surface
 
-Fleet contributes no host-routing prompt. The `<fleet_gateway_routing>` system-prompt
-append, the `fleet://ai-gateway/*` resources, the `assets/ai-gateway/` prose, and the
-`gateway_models` tool are retired; subagent and Workflow assignment is the code rule
-in section 2.1. The `fleet-ai-gateway` MCP server serves one tool, `models` (the enabled
+Fleet contributes no host-routing prompt. Claude Code owns nested agents and Workflows.
+The `fleet-models` MCP server serves one tool, `models` (the enabled
 models and their allowed efforts, without quota data or ranking), only to
 Commodore sessions (an in-process group) and Objective Commander sessions (a reserved HTTP
 server whose token is issued, and whose calls are re-checked, only for Commanders).
@@ -45,11 +43,11 @@ An objective's Commander model, when a Commodore first plans or commences it, an
 member's model, at muster, are decided in this order: the model the person set (for that
 Commodore's Commanders, or for that member); a model the Commodore passes as
 `commanderModel`, or the Commander passes for the member, which must be in `models`;
-otherwise AI Gateway routing, judged with the Commodore's own model and effort for a
+otherwise automatic routing, judged with the Commodore's own model and effort for a
 Commander and the Commander's for a member. A failed judgment takes the code rule's order,
 and when every enabled model is critical, the enabled model with the most quota left. The
 default is to pass no model. Only two texts say so, each once: the `commanderModel` input
-description a Commodore reads, and the `fleet-ai-gateway` server instructions a Commander
+description a Commodore reads, and the `fleet-models` server instructions a Commander
 reads; the Commodore system prompt carries no model-selection sentence, and neither text
 repeats the fallback order. A Commander changes a member through `set_member_launch`,
 which still requires a model.
@@ -73,21 +71,19 @@ on the SDK side.
 
 Fleet does not install a session hook, add a version stamp, or rewrite Claude Code's
 `Agent`/`Task` calls. Claude Code owns nested agent creation and model selection.
-Fleet's AI Gateway still selects models for named Objective Commanders and members;
+Fleet selects models for named Objective Commanders and members;
 that roster-based launch is separate from a Claude Code subagent.
 
-Codex compaction uses the Claude Code harness protocol declared in AI Gateway. The
-Gateway recognizes the standalone compact request, obtains a Codex checkpoint, and
-reuses it only when the next request carries the matching continuation summary and
-proof for the same session, model, and account. An older checkpoint without this proof
-is not replayed. The SDK's normal compact boundary message remains a UI signal, not
-an input to Gateway routing.
+Codex runs directly through app-server. Its model list is a runtime capability check,
+not a second catalog. `models.json` defines the Fleet choices; a CLI alias does not
+change a saved `codex--<modelId>` or its context window. An account or provider change
+starts a new CLI session, not a continuation of a previous conversation.
 
 ## 3. Live State Access
 
 Runtime state is read through direct owners:
 
-- Routing inputs: the assignment route reads exposure, effort exposure, provider priority, and the quota allowance at call time (`runtime/fleet-core/features/ai-gateway/host/start.ts`), never from a session-start snapshot, so enabling or disabling a model takes effect from the next dispatch.
+- Routing inputs: the assignment route reads exposure, effort exposure, provider priority, and the quota allowance at call time (`runtime/fleet-core/features/models/host/start.ts`), never from a session-start snapshot, so enabling or disabling a model takes effect from the next dispatch.
 - Executor/session/model state: `@fleet-console/agent-runtime`
 - MCP registry/server state: `@fleet-console/agent-runtime`
 
@@ -102,11 +98,8 @@ not serialized into a per-turn prompt wrapper.
 
 Console boots one Admiral runtime for its execution host.
 
-`runtime/fleet-core/features/execution/host/agent/routes.ts` starts
-`createFleetGatewayAgentRuntimeLifecycle`
-(`runtime/fleet-core/foundation/agent-runtime/src/fleet/agent-runtime/gateway-runtime.ts`).
-That function opens the in-process Fleet MCP runtime. Its `cleanup()` stops that
-MCP server. The shell `fleet` entry does not boot a second copy.
+`runtime/fleet-core/features/execution/host/agent/routes.ts` owns the lifecycle of
+the in-process Fleet MCP runtime. The shell `fleet` entry does not boot a second copy.
 
 ---
 

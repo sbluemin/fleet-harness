@@ -9,7 +9,7 @@
  * 지휘관·사령관 입력창으로 가므로 자기 모델 좌표가 없다.
  */
 
-import { AGENT_EFFORTS, isAgentEffort, type AgentEffort } from "../../ai-gateway/shared/models.js";
+import { AGENT_EFFORTS, isAgentEffort, type AgentEffort } from "../../models/shared/models.js";
 
 /**
  * 모델·강도 좌표를 가진 보조 AI 표면. 사령관의 자율 운영은 Theater 별로 켜고 끈다.

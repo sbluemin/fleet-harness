@@ -10,11 +10,11 @@
  * 모델 이름을 추측하지 않고 "기본"이라고 말한다.
  */
 
-import { launchProviderFromModelId, type LaunchProviderGlyphId } from "../../../../ai-gateway/client/components/launch-provider-glyphs.js";
-import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { launchProviderFromModelId, type LaunchProviderGlyphId } from "../../../../models/client/components/launch-provider-glyphs.js";
+import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 
 /** 게이트웨이 모델 id의 Console 접두. 표시에서는 벗긴다. */
-const GATEWAY_MODEL_PREFIX = "claude-gateway--";
+const CATALOG_MODEL_PREFIX = "claude-gateway--";
 
 /**
  * 표시 어휘는 런치 메뉴와 같아야 한다 — 같은 세션을 두 표면이 다른 이름으로 부르면 사용자는
@@ -60,7 +60,7 @@ export interface AgentChatSessionCoordinates {
 function modelLabel(model: string): string {
   const named = NATIVE_MODEL_LABELS[canonicalModelId(model)] ?? NATIVE_MODEL_LABELS[model];
   if (named) return named;
-  const bare = model.startsWith(GATEWAY_MODEL_PREFIX) ? model.slice(GATEWAY_MODEL_PREFIX.length) : model;
+  const bare = model.startsWith(CATALOG_MODEL_PREFIX) ? model.slice(CATALOG_MODEL_PREFIX.length) : model;
   // 게이트웨이 id는 `<provider>--<model>` 범위형이다. 각인은 한 줄이므로 모델 쪽만 남긴다.
   const separator = bare.lastIndexOf("--");
   return separator < 0 ? bare : bare.slice(separator + 2);

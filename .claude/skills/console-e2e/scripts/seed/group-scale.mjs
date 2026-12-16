@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * Rewrite the `ledger` profile's synthetic transcripts to group-conversation scale: one long group and one short control.
- * No model call and no Console API call; it writes only the transcripts the ledger seed bound inside an owned run.
+ * Rewrite the `ledger` profile's Fleet journals to group-conversation scale: one long group and one short control.
+ * No model call and no Console API call; it writes only the journals the ledger seed created inside an owned run.
  *
- *   node isolated-env.mjs --run-dir <run> -- node group-scale.mjs --dir <run>/console --claude-config-dir <run>/claude [--long-turns 500] [--short-turns 30]
+ *   node isolated-env.mjs --run-dir <run> -- node group-scale.mjs --dir <run>/console [--long-turns 500] [--short-turns 30]
  *
- * The wrapper's console and claude directories must be siblings. Before writing, every transcript is
- * checked: the objective record binds it, it is a regular file (not a link), and its real path is exactly the path the product
- * derives from the config dir, the session's working directory and its id, below the real config dir. Any refusal writes nothing.
+ * Before writing, check all Objective records and their participant journals. Each file must be a single-link
+ * regular file under this wrapper's console directory at the exact location the product derives from the IDs.
+ * A failed preflight leaves both groups intact.
  *
  * Run it on a slot that `seed.mjs --profile ledger` already filled, with that Console STOPPED (a live host can rewrite the same
- * files), then start the same slot again: the restored sessions replay these transcripts onto the group screen.
+ * files), then start the same slot again: the restored sessions replay these journals onto the group screen.
  * "Ledger Alpha" becomes the long group, "Ledger Beta" the short control. One turn = one human dispatch + one reply (two rows).
  * A turn count is split over the commander and its members, so no participant nears the product's per-participant history cap
  * (600 events, 3 per turn) and the screen carries no truncation notice. The default long group is 500 turns = 1000 rows (>= the
@@ -21,17 +21,17 @@
  * participants with turn and row counts and first/last markers, and the `expect` object that group-ready-gate.js judges.
  * An existing group-scale.json stops the run.
  */
-import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "./lib.mjs";
-import { transcriptFile, writeTranscript } from "./transcript.mjs";
+import { randomUUID } from "node:crypto";
 
 export const MARKER_FILE = "group-scale.json";
 const GROUPS = [
   { key: "ALPHA", title: "Ledger Alpha", kind: "long", flag: "long-turns", fallback: 500 },
   { key: "BETA", title: "Ledger Beta", kind: "short", flag: "short-turns", fallback: 30 },
 ];
-// Each turn is dispatch + reply + a turn-end the product derives from timestamps: 3 history events. The product keeps 600 per participant.
+// Each turn is dispatch + reply + a turn-end: 3 history events. The product keeps 600 per participant.
 const MAX_TURNS_PER_PARTICIPANT = 190;
 // The long group must stay above the product's deferral threshold and the short control below it, or the pair would not contrast.
 const ROW_FLOOR_LONG = 200;
@@ -60,21 +60,39 @@ export function turnsFor(group, role, count) {
   });
 }
 
-function objectiveRecord(consoleDir, commodoreId, objectiveId) {
-  return JSON.parse(readFileSync(path.join(consoleDir, "commodore", commodoreId, "objectives", objectiveId, "objective.json"), "utf8"));
+// Mirror the display rows read by features/execution/host/agent/chat-history/index.ts.
+export function journalFile(folder, id) {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error("invalid participant ID");
+  return path.join(folder, `chat-${id}.jsonl`);
 }
 
-function boundTranscript(doc, sessionId) {
-  const rows = [doc, ...(Array.isArray(doc.sessions) ? doc.sessions : [])];
-  const hit = rows.find((row) => row && row.id === sessionId);
-  return hit?.session?.transcriptPath ?? null;
+export function writeJournal(file, turns, start) {
+  const rows = turns.flatMap(({ user, assistant }, index) => {
+    const at = start + index * 1000;
+    return [
+      { at, event: { kind: "dispatch", text: user, at } },
+      { at: at + 100, event: { kind: "text", text: assistant } },
+      { at: at + 200, event: { kind: "turn-end", ok: true, answer: assistant } },
+    ];
+  });
+  const temp = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(temp, rows.map((row) => JSON.stringify(row)).join("\n") + "\n", { flag: "wx", mode: 0o600 });
+  try { renameSync(temp, file); } catch (error) { unlinkSync(temp); throw error; }
 }
 
-function transcriptCwd(file) {
-  const first = readFileSync(file, "utf8").split("\n", 1)[0];
-  const cwd = JSON.parse(first).cwd;
-  if (typeof cwd !== "string" || !path.isAbsolute(cwd)) throw new Error(`no absolute cwd in ${file}`);
-  return cwd;
+function checkedFile(file) {
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.nlink !== 1 || realpathSync(file) !== file) throw new Error(`not an owned regular file: ${file}`);
+  return file;
+}
+
+function objectiveDirectory(consoleDir, commodoreId, objectiveId) {
+  for (const id of [commodoreId, objectiveId]) {
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error("invalid ledger ID");
+  }
+  const dir = path.join(consoleDir, "commodore", commodoreId, "objectives", objectiveId);
+  if (realpathSync(dir) !== dir) throw new Error("unexpected Objective directory");
+  return dir;
 }
 
 /** Pure plan: what every group and participant will hold. Exported for the test. */
@@ -100,41 +118,22 @@ export function validateTurns({ longTurns, shortTurns }) {
   if (Math.ceil(longTurns / 3) > MAX_TURNS_PER_PARTICIPANT) throw new Error(`--long-turns ${longTurns} puts more than ${MAX_TURNS_PER_PARTICIPANT} turns on one participant, past the product's 600-event history cap; the screen would truncate`);
 }
 
-const sameReal = (left, right) => { try { return realpathSync(left) === realpathSync(right); } catch { return false; } };
-const isFile = (file) => { try { const stat = lstatSync(file); return stat.isFile() && !stat.isSymbolicLink(); } catch { return false; } };
-
-/** The inputs must be this wrapper run's own console and claude directories; returns their real paths. */
-export function ownedRun(dir, configDir, env) {
-  const wrapperConsole = env.FLEET_CONSOLE_DATA_DIR;
-  const wrapperClaude = env.CLAUDE_CONFIG_DIR;
-  if (!wrapperConsole || !wrapperClaude) throw new Error("run this through isolated-env.mjs: FLEET_CONSOLE_DATA_DIR and CLAUDE_CONFIG_DIR are not set");
-  if (!sameReal(dir, wrapperConsole)) throw new Error("--dir is not the wrapper's FLEET_CONSOLE_DATA_DIR");
-  if (!sameReal(configDir, wrapperClaude)) throw new Error("--claude-config-dir is not the wrapper's CLAUDE_CONFIG_DIR");
-  const resolvedDir = realpathSync(dir);
-  const resolvedConfig = realpathSync(configDir);
-  const runDir = path.dirname(resolvedDir);
-  if (resolvedDir !== path.join(runDir, "console") || resolvedConfig !== path.join(runDir, "claude")) throw new Error("--dir and --claude-config-dir must be the console and claude directories of one run directory");
-  return { resolvedDir, resolvedConfig };
-}
-
-/** One transcript to replace: bound by its record, a plain file, at exactly the product-derived path under the real config dir. */
-export function checkedTarget(bound, sessionId, resolvedConfig) {
-  if (!bound || !isFile(bound)) throw new Error(`no bound transcript (regular file) for ${sessionId}; the ledger seed did not finish`);
-  const cwd = transcriptCwd(bound);
-  const planned = transcriptFile({ configDir: resolvedConfig, cwd, sessionId });
-  if (realpathSync(bound) !== planned || !planned.startsWith(resolvedConfig + path.sep)) throw new Error(`the record binds ${bound} for ${sessionId}, whose real path is not the expected ${planned} under the owned claude directory`);
-  return { cwd, planned };
+function ownedRun(dir) {
+  const { FLEET_CONSOLE_DATA_DIR, CLAUDE_CONFIG_DIR } = process.env;
+  if (!FLEET_CONSOLE_DATA_DIR || !CLAUDE_CONFIG_DIR) throw new Error("run this through isolated-env.mjs");
+  const resolved = realpathSync(dir);
+  if (resolved !== realpathSync(FLEET_CONSOLE_DATA_DIR)) throw new Error("--dir is not the wrapper's FLEET_CONSOLE_DATA_DIR");
+  const root = path.dirname(resolved);
+  if (resolved !== path.join(root, "console") || realpathSync(CLAUDE_CONFIG_DIR) !== path.join(root, "claude")) throw new Error("expected a single isolated run directory");
+  return resolved;
 }
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const dir = args.get("dir");
-  const configDir = args.get("claude-config-dir");
   if (typeof dir !== "string") fail("--dir <console-data-dir> is required");
-  if (typeof configDir !== "string") fail("--claude-config-dir <owned claude dir> is required");
-  let owned;
-  try { owned = ownedRun(dir, configDir, process.env); } catch (error) { fail(error.message); }
-  const { resolvedDir, resolvedConfig } = owned;
+  let resolvedDir;
+  try { resolvedDir = ownedRun(dir); } catch (error) { fail(error.message); }
   const marked = path.join(resolvedDir, MARKER_FILE);
   if (existsSync(marked)) fail(`${MARKER_FILE} already exists; take a fresh slot`);
   if (existsSync(path.join(resolvedDir, "console.lock"))) fail("console.lock exists: stop the owned Console first (a live host can rewrite these transcripts), then run this and start the slot again");
@@ -142,7 +141,7 @@ function main() {
   try { validateTurns(counts); } catch (error) { fail(error.message); }
 
   let ids;
-  try { ids = JSON.parse(readFileSync(path.join(resolvedDir, "seed-ids.json"), "utf8")); } catch { fail("no seed-ids.json: run seed.mjs --profile ledger on this slot first"); }
+  try { ids = JSON.parse(readFileSync(checkedFile(path.join(resolvedDir, "seed-ids.json")), "utf8")); } catch { fail("no seed-ids.json: run seed.mjs --profile ledger on this slot first"); }
   if (ids.profile !== "ledger") fail(`seed-ids.json is profile "${ids.profile}", not "ledger"`);
   const entry = ids.commodores?.[0];
   if (!entry) fail("seed-ids.json has no commodore");
@@ -151,22 +150,24 @@ function main() {
   try {
     const groupsStaged = [];
     for (const plan of planGroups(entry, counts)) {
-      const doc = objectiveRecord(resolvedDir, entry.commodoreId, plan.rootObjectiveId);
+      const folder = objectiveDirectory(resolvedDir, entry.commodoreId, plan.rootObjectiveId);
+      const doc = JSON.parse(readFileSync(checkedFile(path.join(folder, "objective.json")), "utf8"));
+      if (doc.id !== plan.rootObjectiveId) throw new Error("wrong Objective record");
       // Check every participant of every group before the first write, so a refusal never leaves a half-rewritten slot.
       const staged = plan.participants.map((person) => {
-        const bound = boundTranscript(doc, person.objectiveId);
-        try { return { person, bound, ...checkedTarget(bound, person.objectiveId, resolvedConfig) }; }
-        catch (error) { throw new Error(`${plan.spec.title}/${person.role}: ${error.message}`); }
+        const id = person.objectiveId;
+        if (person.kind === "member" && !doc.sessions?.some((row) => row.id === id)) throw new Error(`unknown member ${id}`);
+        const bound = checkedFile(journalFile(folder, id));
+        return { person, bound };
       });
       groupsStaged.push({ plan, staged });
     }
     for (const { plan, staged } of groupsStaged) {
       const participants = [];
       let lane = 0;
-      for (const { person, bound, cwd, planned } of staged) {
+      for (const { person, bound } of staged) {
         const turns = turnsFor(plan.spec.key, person.role, person.turns);
-        const written = writeTranscript({ configDir: resolvedConfig, cwd, sessionId: person.objectiveId, turns, at: BASE_AT + lane * 300 });
-        if (written.path !== planned) throw new Error(`${plan.spec.title}/${person.role}: wrote ${written.path}, not ${planned}`);
+        writeJournal(bound, turns, BASE_AT + lane * 300);
         lane += 1;
         participants.push({
           objectiveId: person.objectiveId,
@@ -199,7 +200,7 @@ function main() {
     fail(error instanceof Error ? error.message : String(error));
   }
   const out = { profile: "group-scale", unit: "one turn = one human dispatch + one reply = two rows", commodoreId: entry.commodoreId, theaters: entry.theaters, groups };
-  writeFileSync(marked, `${JSON.stringify(out, null, 2)}\n`);
+  writeFileSync(marked, `${JSON.stringify(out, null, 2)}\n`, { flag: "wx" });
   console.log(JSON.stringify(out));
 }
 

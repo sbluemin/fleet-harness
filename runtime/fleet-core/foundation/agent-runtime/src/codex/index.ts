@@ -1,0 +1,64 @@
+import path from "node:path";
+
+import { resolvePathBinary } from "@fleet-console/process";
+import { RuntimeError, type RuntimePort } from "../canonical/index.js";
+import { isolatedAgentEnv } from "../child-env.js";
+import { startStdioProcess } from "../stdio/process.js";
+import { capabilities, CodexSession } from "./session.js";
+import { type CodexRuntimeOptions, type CodexExecutable, threadConfig } from "./settings.js";
+
+export type { CodexExecutable, CodexRuntimeOptions } from "./settings.js";
+export type { StdioProcessSpawner as CodexProcessSpawner } from "../stdio/process.js";
+
+/** An explicit override is authoritative. Keep Windows shim quoting in the process package. */
+export function locateCodexExecutable({ env, override = env.CODEX_BIN?.trim() || undefined, platform = process.platform }: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly override?: string;
+  readonly platform?: NodeJS.Platform;
+}): CodexExecutable | undefined {
+  const fallback = platform === "win32"
+    ? env.APPDATA && path.win32.join(env.APPDATA, "npm", "codex.cmd")
+    : env.HOME && path.posix.join(env.HOME, ".local", "bin", "codex");
+  for (const candidate of override !== undefined ? [override] : ["codex", fallback]) {
+    if (!candidate) continue;
+    try {
+      const binary = resolvePathBinary(candidate, env, { platform });
+      if (binary) return { command: binary.bin, prefixArgs: binary.prefixArgs };
+    } catch { /* A shim that cannot be quoted safely is not a usable executable. */ }
+  }
+  return undefined;
+}
+
+/** One process and one memory-only thread per session. Login and refresh belong to the CLI. */
+export function createCodexRuntime(options: CodexRuntimeOptions): RuntimePort {
+  return {
+    id: "codex", capabilities,
+    async open(request) {
+      if (request.signal?.aborted) throw new RuntimeError("cancelled");
+      if (!path.isAbsolute(options.codexHome)) throw new RuntimeError("invalid-request", "Codex requires an absolute account home.");
+      const config = threadConfig(options, request);
+      let child;
+      try {
+        child = startStdioProcess(options.spawnProcess, {
+          command: options.executable.command,
+          args: [...options.executable.prefixArgs, "app-server", "--disable", "shell_snapshot",
+            "-c", "cli_auth_credentials_store=\"file\"", "-c", "mcp_oauth_credentials_store=\"file\""],
+          env: { ...isolatedAgentEnv(options.env), CODEX_HOME: options.codexHome },
+          cwd: options.codexHome,
+        });
+      } catch { throw new RuntimeError("failed", "Could not start the installed Codex CLI."); }
+      const session = new CodexSession(child, options);
+      const abort = () => { void session.close(); };
+      request.signal?.addEventListener("abort", abort, { once: true });
+      try {
+        if (!request.signal?.aborted) await session.open(request, config);
+        if (request.signal?.aborted) throw new RuntimeError("cancelled");
+        return session;
+      } catch (error) {
+        await session.close();
+        if (request.signal?.aborted) throw new RuntimeError("cancelled");
+        throw error;
+      } finally { request.signal?.removeEventListener("abort", abort); }
+    },
+  };
+}

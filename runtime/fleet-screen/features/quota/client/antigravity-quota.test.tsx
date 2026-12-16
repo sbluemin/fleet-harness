@@ -5,11 +5,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ProviderDto, QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderDto, QuotaSummaryDto } from "@fleet-console/protocol/features/models/shared/quota";
 import { PROVIDER_ORDER_DEFAULT } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
 import { CliAuthControls, QuotaPanel } from "./quota-panel.js";
-import { CodexAccounts } from "./codex-accounts.js";
+import { cancelLogin, getLoginStates } from "./provider-login.js";
+import { ProviderAccounts } from "./codex-accounts.js";
 import { getT } from "./i18n/index.js";
 import * as events from "../../../core/client/src/integration/objective-records-sse.js";
 import { connectQuotaSummaryApi, getAntigravityRefreshState, getQuotaSummarySnapshot, holdQuotaSummary, mergeAntigravityDto, providerDtoOf, refreshAccountSummary } from "./summary-store.js";
@@ -30,7 +31,6 @@ function baseSummary(antigravity?: ProviderDto, claude?: ProviderDto): QuotaSumm
     anthropic: { status: "signed_out" },
     claude: claude ?? { status: "ok", windows: [{ id: "session", usedPercent: 10 }], fetchedAt: 1_000 },
     codex: { status: "ok", windows: [{ id: "session", usedPercent: 20 }], fetchedAt: 1_000 },
-    gemini: { status: "signed_out" },
   };
   if (antigravity !== undefined) providers.antigravity = antigravity;
   return { providers } as unknown as QuotaSummaryDto;
@@ -80,7 +80,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
         ...baseSummary({ status: "ok", windows, fetchedAt: Date.now() }).providers,
         claude: { status: "signed_out" },
         codex: { status: "signed_out" },
-        gemini: { status: "ok", spend: { currency: "USD", basis: "fleet_measured", spent: "12.36", budget: "10", usedPercent: 123.6 } },
+        anthropic: { status: "ok", spend: { currency: "USD", basis: "fleet_measured", spent: "12.36", budget: "10", usedPercent: 123.6 } },
       },
     };
     const api: ClientApiCapability = {
@@ -100,7 +100,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
         const bars = [...section.querySelectorAll('[role="progressbar"]')];
         expect(bars.map((bar) => bar.getAttribute("aria-valuenow")).sort()).toEqual(["14", "52"]);
       }
-      const budgets = mounted.host.querySelectorAll('[data-provider="gemini"]');
+      const budgets = mounted.host.querySelectorAll('[data-provider="anthropic"]');
       expect(budgets).toHaveLength(1);
       for (const budget of budgets) {
         expect(budget.textContent).toContain("124%");
@@ -122,7 +122,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     for (const [usedPercent, atLimit] of [[99.999999, false], [100, true]] as const) {
       const quota: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent }] };
       const accounts = { revision: 1, selectedId: "primary", rows: [{ id: "primary", primary: true, shortTag: "AB23", quota }] };
-      act(() => { mounted.root.render(<CodexAccounts api={api} accounts={accounts} t={t} />); });
+      act(() => { mounted.root.render(<ProviderAccounts provider="codex" api={api} accounts={accounts} t={t} />); });
       expect(mounted.host.textContent).toContain("100%");
       expect(mounted.host.textContent?.includes(t("quota.accounts.limit"))).toBe(atLimit);
       const data = baseSummary(quota);
@@ -419,6 +419,41 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(getQuotaSummarySnapshot().data?.providers.claude.status).toBe("not_connected");
   });
 
+  it("targets only the expired Claude home for reauthentication and logout, even when Codex has the same ID", async () => {
+    const { providers } = baseSummary();
+    const row = { id: "same", primary: true, shortTag: "A1B2" };
+    const accounts = { revision: 1, selectedId: null, rows: [{ ...row, quota: { status: "signed_out" as const } }] };
+    const codexAccounts = { revision: 1, selectedId: row.id, rows: [{ ...row, quota: providers.codex }] };
+    const requests: [string, unknown][] = [];
+    const api: ClientApiCapability = {
+      fetch: async (path, init) => {
+        requests.push([path, JSON.parse(String(init?.body))]);
+        if (path === "quota/claude/start") return jsonResponse({
+          loginId: "one", userCode: "", verificationUri: "https://example.test/login", expiresAt: Date.now() + 60_000,
+        });
+        return jsonResponse({ providers, codexAccounts, claudeAccounts: { ...accounts, revision: 2, rows: [] } });
+      },
+      subscribe: vi.fn(), resync: vi.fn(),
+    };
+    const mounted = mount(<ProviderAccounts provider="claude" accounts={accounts} api={api} t={getT("en")} />);
+    root = mounted.root;
+    const actions = mounted.host.querySelectorAll<HTMLButtonElement>(".quota-account-actions button");
+    act(() => actions[0]!.click());
+    await flushMicrotasks();
+    expect(getLoginStates().claude).toMatchObject({ phase: "pending", userCode: "" });
+    cancelLogin(api, "claude");
+    expect(getLoginStates().claude.phase).toBe("idle");
+    act(() => actions[1]!.click());
+    act(() => mounted.host.querySelector<HTMLButtonElement>(".quota-account-confirm .quota-account-choice")!.click());
+    await flushMicrotasks();
+    expect(requests).toEqual([
+      ["quota/claude/start", { mode: "reauth", id: row.id }],
+      ["quota/claude/cancel", { loginId: "one" }],
+      ["quota/claude/logout", { id: row.id }],
+    ]);
+    expect(getQuotaSummarySnapshot().data).toMatchObject({ codexAccounts, claudeAccounts: { rows: [] } });
+  });
+
   it("keeps the new Codex selection and refreshed Antigravity value when an older summary arrives last", async () => {
     const { providers } = baseSummary({ status: "not_connected" });
     const extra: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent: 72 }] };
@@ -573,6 +608,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       status: "signed_in",
       email: "claude-user@example.test",
       authRevision: "rev-c1",
+      accountId: "111111111111",
       usageConnected: false,
     };
     let agyAuth: Record<string, unknown> = {
@@ -606,8 +642,8 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       ],
     };
     const t = getT("en");
-    const renderBoth = () => createElement("div", null,
-      createElement(CliAuthControls, { provider: "claude", api, status: "ok", quota: claudeQuota, layout: "models", t }),
+    const renderBoth = (selectedId = "111111111111") => createElement("div", null,
+      createElement(CliAuthControls, { provider: "claude", api, status: "ok", quota: claudeQuota, layout: "models", selectedId, t }),
       createElement(CliAuthControls, { provider: "antigravity", api, status: "ok", quota: agyQuota, layout: "models", t }),
     );
     const mounted = mount(renderBoth());
@@ -645,6 +681,23 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(claudeRow().querySelectorAll(".quota-account-track")).toHaveLength(2);
     expect(agyRow().textContent).not.toContain("agy-user@example.test");
     expect(agyRow().textContent).toContain("Signed in.");
+
+    // A second account must not inherit the first account's consent, even while auth lags the roster.
+    act(() => { mounted.root.render(renderBoth("222222222222")); });
+    await flushMicrotasks();
+    const consent = () => mounted.host.querySelector<HTMLInputElement>('input[role="switch"]');
+    expect(consent()).toBeNull();
+    expect(claudeRow().textContent).not.toContain("18%");
+    claudeAuth = { ...claudeAuth, accountId: "222222222222", usageConnected: false };
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await flushMicrotasks();
+    expect(consent()?.checked).toBe(false);
+    expect(api.fetch).not.toHaveBeenCalledWith("quota/connect", expect.anything());
+    act(() => { consent()!.click(); });
+    await flushMicrotasks();
+    expect(api.fetch).toHaveBeenCalledWith("quota/connect", expect.objectContaining({
+      body: JSON.stringify({ provider: "claude", connected: true, id: "222222222222" }),
+    }));
 
     // Transition Antigravity to signed_out (even if a payload erroneously carried an email) -> email is stripped.
     agyAuth = { provider: "antigravity", status: "signed_out", email: "leaked@example.test" };

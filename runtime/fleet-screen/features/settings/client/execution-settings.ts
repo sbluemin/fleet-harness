@@ -4,7 +4,7 @@ import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/s
 import { createServerBucket, getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
-export interface AiGatewayModelSelection {
+export interface ModelPoolModelSelection {
   readonly id: string;
   /** 위임에 줄 강도. 부재 = 이 모델의 사다리 전체. */
   readonly efforts?: readonly string[];
@@ -13,8 +13,8 @@ export interface AiGatewayModelSelection {
   readonly fast?: boolean;
 }
 
-export interface AiGatewaySettings {
-  readonly models?: readonly AiGatewayModelSelection[];
+export interface ModelPoolSettings {
+  readonly models?: readonly ModelPoolModelSelection[];
   /**
    * 옵트인 공급자 소진 순서. 부재 = 선호 없음. 저장 시 키 부재는 서버가 "보존"으로
    * 읽으므로, 해제는 빈 배열로만 표현된다.
@@ -22,12 +22,12 @@ export interface AiGatewaySettings {
   readonly providerPriority?: readonly string[];
 }
 
-export type AiGatewayProviderId = ProviderId;
+export type ModelProviderId = ProviderId;
 
 /** Absent / null is Auto. `"early"` / `"late"` are 88 / 97. A number is Custom 70–99. */
 export type CompactCeiling = "early" | "late" | number;
 
-export interface AiGatewayCatalogModel {
+export interface ModelCatalogModel {
   readonly id: string;
   readonly name: string;
   readonly contextWindow: number | null;
@@ -40,30 +40,28 @@ export interface AiGatewayCatalogModel {
   readonly intelligence?: Readonly<Partial<Record<string, number>>> | null;
 }
 
-export interface AiGatewayCatalogProvider {
-  readonly id: AiGatewayProviderId;
-  readonly models: readonly AiGatewayCatalogModel[];
+export interface ModelCatalogProvider {
+  readonly id: ModelProviderId;
+  readonly models: readonly ModelCatalogModel[];
 }
 
-export interface AiGatewayCatalog {
-  readonly providers: readonly AiGatewayCatalogProvider[];
+export interface ModelCatalog {
+  readonly providers: readonly ModelCatalogProvider[];
   /** 역할별 추천 기준 점수(`lead`·`overseer`). 화면 안내용. */
   readonly roleThresholds?: { readonly lead: number; readonly overseer: number };
   readonly intelligenceIndex?: { readonly name: string; readonly observedAt: string };
 }
 
 export interface SystemPromptSettingsState {
-  readonly aiGateway: AiGatewaySettings | null;
-  readonly aiGatewayCatalog: AiGatewayCatalog;
-  readonly wireLogEnabled: boolean;
+  readonly modelPool: ModelPoolSettings | null;
+  readonly modelCatalog: ModelCatalog;
   readonly compactCeiling: CompactCeiling | null;
   /** 공급자 로그인 상태. null·부재는 아직 모름이라 로그인 필요로 보지 않는다. */
-  readonly aiGatewayLogin: Readonly<Partial<Record<AiGatewayProviderId, string | null>>>;
+  readonly modelLogin: Readonly<Partial<Record<ModelProviderId, string | null>>>;
 }
 
 export type SystemPromptSettingsUpdate =
-  | { readonly aiGateway: AiGatewaySettings | null }
-  | { readonly wireLogEnabled: boolean }
+  | { readonly modelPool: ModelPoolSettings | null }
   | { readonly compactCeiling: CompactCeiling | null };
 
 class TerminalSettingsApiError extends Error {
@@ -100,7 +98,7 @@ export async function saveSystemPromptSettings(
   }, originServer);
   await assertOk(response);
   const state = assertSystemPromptSettingsState(await response.json(), response.status);
-  if ("aiGateway" in settings && (originServer === null || getActiveServer() === originServer)) {
+  if ("modelPool" in settings && (originServer === null || getActiveServer() === originServer)) {
     window.dispatchEvent(new Event(OBJECTIVE_CATALOG_CHANGED_EVENT));
   }
   return state;
@@ -122,33 +120,31 @@ function assertSystemPromptSettingsState(value: unknown, status: number): System
   const payload = value as Partial<SystemPromptSettingsState>;
   if (
     !payload
-    || !isAiGatewayCatalog(payload.aiGatewayCatalog)
-    || typeof payload.wireLogEnabled !== "boolean"
+    || !isModelCatalog(payload.modelCatalog)
     || !isCompactCeiling(payload.compactCeiling)
   ) {
     throw new TerminalSettingsApiError(status, "Invalid Terminal settings response");
   }
   return {
     // 구 서버의 미지원 공급자는 카탈로그에서만 숨긴다. 다른 모델을 편집할 때 원본 목록과 순서를 보존한다.
-    aiGateway: payload.aiGateway ?? null,
-    aiGatewayCatalog: {
-      ...payload.aiGatewayCatalog,
-      providers: payload.aiGatewayCatalog.providers.filter((provider) => isProviderId(provider.id)),
+    modelPool: payload.modelPool ?? null,
+    modelCatalog: {
+      ...payload.modelCatalog,
+      providers: payload.modelCatalog.providers.filter((provider) => isProviderId(provider.id)),
     },
-    wireLogEnabled: payload.wireLogEnabled,
     compactCeiling: payload.compactCeiling,
-    aiGatewayLogin: isAiGatewayLogin(payload.aiGatewayLogin) ? payload.aiGatewayLogin : {},
+    modelLogin: isModelPoolLogin(payload.modelLogin) ? payload.modelLogin : {},
   };
 }
 
-function isAiGatewayLogin(value: unknown): value is SystemPromptSettingsState["aiGatewayLogin"] {
+function isModelPoolLogin(value: unknown): value is SystemPromptSettingsState["modelLogin"] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return Object.values(value).every((status) => status === null || typeof status === "string");
 }
 
-function isAiGatewayCatalog(value: unknown): value is AiGatewayCatalog {
+function isModelCatalog(value: unknown): value is ModelCatalog {
   if (!value || typeof value !== "object") return false;
-  const providers = (value as AiGatewayCatalog).providers;
+  const providers = (value as ModelCatalog).providers;
   return Array.isArray(providers) && providers.every((provider) =>
     provider && typeof provider.id === "string" && Array.isArray(provider.models));
 }
@@ -162,8 +158,8 @@ function isCompactCeiling(value: unknown): value is CompactCeiling | null {
 import * as React from "react";
 
 
-// aiGatewayCatalog는 서버 소유 읽기 전용 투영이라 저장 필드에서 제외한다.
-export type SystemPromptSettingsField = "aiGateway" | "wireLogEnabled" | "compactCeiling";
+// modelCatalog는 서버 소유 읽기 전용 투영이라 저장 필드에서 제외한다.
+export type SystemPromptSettingsField = "modelPool" | "compactCeiling";
 
 interface SystemPromptSettingsStoreState {
   readonly loading: boolean;
@@ -370,10 +366,7 @@ export async function setSystemPromptSettingsField<Field extends SystemPromptSet
 }
 
 function toSettingsUpdate(field: SystemPromptSettingsField, state: SystemPromptSettingsState): SystemPromptSettingsUpdate {
-  if (field === "aiGateway") return { aiGateway: state.aiGateway };
-  if (field === "wireLogEnabled") {
-    return { wireLogEnabled: state.wireLogEnabled };
-  }
+  if (field === "modelPool") return { modelPool: state.modelPool };
   if (field === "compactCeiling") {
     return { compactCeiling: state.compactCeiling };
   }

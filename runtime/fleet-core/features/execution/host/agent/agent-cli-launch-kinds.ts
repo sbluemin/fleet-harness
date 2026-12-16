@@ -7,11 +7,11 @@
 
 import type { ObjectiveLaunchKind, ObjectiveLaunchVariantGroup } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { AgentCliId } from "@fleet-console/agent-runtime/fleet";
-import { catalogModelRuntime, type CatalogModelRuntime, type ProviderStatusMap } from "@fleet-console/ai-gateway";
+import { catalogModelRuntime, type CatalogModelRuntime, type ProviderStatusMap } from "@fleet-console/models";
 
-import { buildModelRoster, buildRosterFallbackGroup } from "../../../ai-gateway/host/model-roster.js";
+import { buildModelRoster, buildRosterFallbackGroup } from "../../../models/host/model-roster.js";
 
-export { EFFORT_LABELS } from "../../../ai-gateway/host/model-roster.js";
+export { EFFORT_LABELS } from "../../../models/host/model-roster.js";
 
 export interface AgentCliLaunchMetadata {
   readonly id: AgentCliId;
@@ -29,7 +29,15 @@ export interface AgentCliInstallStatus {
 export interface AgentRuntimeLaunchAvailability {
   /** 설치된 Antigravity CLI(`agy`) 가용 여부. 생략하면 기존 단일 Claude 종류만 반환한다. */
   readonly antigravity?: boolean;
+  /** 설치된 Codex CLI(`codex`) 가용 여부. 생략하면 Codex 종류를 따로 세우지 않는다. */
+  readonly codex?: boolean;
 }
+
+/** Claude 밖 런타임마다 따로 세우는 런치 종류. 순서가 메뉴 순서다. */
+const SEPARATE_RUNTIMES: readonly { readonly id: "antigravity" | "codex"; readonly title: string }[] = [
+  { id: "antigravity", title: "Antigravity" },
+  { id: "codex", title: "Codex" },
+];
 
 export function combineAgentCliLaunchMetadata(
   metadata: readonly { readonly id: AgentCliId; readonly label: string }[],
@@ -44,7 +52,6 @@ export function combineAgentCliLaunchMetadata(
   }));
 }
 
-// claude-gateway가 실행하는 바이너리는 claude 하나이므로 설치 판정도 claude를 따른다.
 const LAUNCH_CLI_COMMAND = "claude";
 
 function resolveCliCommand(_id: AgentCliId): string {
@@ -58,10 +65,14 @@ export function buildAgentCliLaunchKinds(
   runtimes?: AgentRuntimeLaunchAvailability,
 ): ObjectiveLaunchKind[] {
   const roster = buildModelRoster("launch", statuses);
-  const splitByRuntime = runtimes?.antigravity !== undefined;
+  const splitByRuntime = runtimes?.antigravity !== undefined || runtimes?.codex !== undefined;
   const claudeGroups = splitByRuntime ? filterRosterByRuntime(roster, "claude") : roster;
-  const antigravityGroups = splitByRuntime ? filterRosterByRuntime(roster, "antigravity") : [];
-  const antigravityReady = runtimes?.antigravity === true && antigravityGroups.length > 0;
+  const separate = SEPARATE_RUNTIMES.flatMap((runtime) => {
+    const available = runtimes?.[runtime.id];
+    return available === undefined ? [] : [{ ...runtime, available, groups: filterRosterByRuntime(roster, runtime.id) }];
+  });
+  // 다른 런타임으로 고를 모델이 있으면, Claude 쪽이 비었다는 것은 Claude 공급자 로그인이 없다는 뜻이다.
+  const otherRuntimeReady = separate.some((runtime) => runtime.available && runtime.groups.length > 0);
   const kinds: ObjectiveLaunchKind[] = metadata.map((cli) => {
     const disabledReason = resolveDisabledReason(cli);
     if (disabledReason) {
@@ -88,7 +99,7 @@ export function buildAgentCliLaunchKinds(
         variants: claudeGroups,
       };
     }
-    if (antigravityReady) {
+    if (otherRuntimeReady) {
       return {
         id: cli.id,
         type: objectiveRecordType,
@@ -105,30 +116,13 @@ export function buildAgentCliLaunchKinds(
     };
   });
 
-  if (splitByRuntime) {
-    if (!runtimes.antigravity) {
-      kinds.push({
-        id: "antigravity",
-        type: objectiveRecordType,
-        title: "Antigravity",
-        disabled: true,
-        disabledReason: "Not installed",
-      });
-    } else if (antigravityGroups.length === 0) {
-      kinds.push({
-        id: "antigravity",
-        type: objectiveRecordType,
-        title: "Antigravity",
-        disabled: true,
-        disabledReason: "Sign in required",
-      });
+  for (const runtime of separate) {
+    if (!runtime.available) {
+      kinds.push({ id: runtime.id, type: objectiveRecordType, title: runtime.title, disabled: true, disabledReason: "Not installed" });
+    } else if (runtime.groups.length === 0) {
+      kinds.push({ id: runtime.id, type: objectiveRecordType, title: runtime.title, disabled: true, disabledReason: "Sign in required" });
     } else {
-      kinds.push({
-        id: "antigravity",
-        type: objectiveRecordType,
-        title: "Antigravity",
-        variants: antigravityGroups,
-      });
+      kinds.push({ id: runtime.id, type: objectiveRecordType, title: runtime.title, variants: runtime.groups });
     }
   }
 

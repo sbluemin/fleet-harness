@@ -929,13 +929,13 @@ describe("Console core design contract", () => {
     expect(nameMark).not.toContain("ShellKindMark");
   });
 
-  it("pins the AI Gateway capability-class grammar — a word in the row's meta line, never a badge or a signal colour", () => {
+  it("pins the Model catalog capability-class grammar — a word in the row's meta line, never a badge or a signal colour", () => {
     // 등급은 Objective 상태가 아니라 프로바이더가 자기 라인업에 대해 주장하는 속성이다.
     // 대문자 테두리 배지로 세우면 이름보다 먼저 읽히고, 신호색을 빌리면 같은 행에서 등급이 상태처럼 읽힌다 —
     // 그래서 등급은 모델 행과 팔레트 항목의 보조 줄 첫 낱말로만 선다.
     const css = externalSource(TERMINAL_AGENT_CLI_CSS_PATH).replace(/\r\n/g, "\n");
-    expect(css).not.toContain(".ai-gateway-class-badge");
-    for (const selector of [".ai-gateway-palette-hit-hint"]) {
+    expect(css).not.toContain(".models-class-badge");
+    for (const selector of [".models-palette-hit-hint"]) {
       const rules = [...css.matchAll(new RegExp(`([^{}]*\\${selector}[^{}]*)\\{([^}]*)\\}`, "g"))];
       expect(rules.length).toBeGreaterThan(0);
       for (const [, , body] of rules) {
@@ -966,23 +966,23 @@ describe("Console core design contract", () => {
 
   it("pins the provider tone table as one axis — every gateway provider named on both surfaces", () => {
     // 공급자 색 대조표는 --provider-* 축 하나다. 표에서 빠진 공급자는 컴파일도 렌더도 실패하지
-    // 않고 조용히 회색으로 떨어지며, AI Gateway 칩의 경우 톤이 미정의라 color-mix()가 통째로
+    // 않고 조용히 회색으로 떨어지며, Model catalog 칩의 경우 톤이 미정의라 color-mix()가 통째로
     // 무효화되어 테두리·배경까지 사라진다 — 같은 공급자가 두 화면에서 다른 마크로 읽힌다.
-    const providers = ["codex", "gemini"] as const;
+    const providers = ["codex", "antigravity"] as const;
     const theme = source("styles/theme.css");
     for (const provider of providers) {
       expect(theme).toMatch(new RegExp(`--provider-${provider}: oklch\\(`));
     }
 
-    const gatewayCss = externalSource(TERMINAL_AGENT_CLI_CSS_PATH).replace(/\r\n/g, "\n");
+    const modelCss = externalSource(TERMINAL_AGENT_CLI_CSS_PATH).replace(/\r\n/g, "\n");
     for (const provider of providers) {
-      expect(gatewayCss).toContain(
-        `.ai-gateway-provider.is-${provider} { --ai-gateway-provider-tone: var(--provider-${provider}); }`,
+      expect(modelCss).toContain(
+        `.models-provider.is-${provider} { --models-provider-tone: var(--provider-${provider}); }`,
       );
     }
     // 톤은 --provider-* 말고 다른 축에서 빌려오지 않는다 — --id-*를 빌리면 같은 공급자가
     // Quota 팝업과 다른 색으로 불린다.
-    for (const [, body] of gatewayCss.matchAll(/\.ai-gateway-provider\.is-[a-z]+ \{([^}]*)\}/g)) {
+    for (const [, body] of modelCss.matchAll(/\.models-provider\.is-[a-z]+ \{([^}]*)\}/g)) {
       expect(body).toMatch(/var\(--provider-[a-z]+\)/);
     }
 
@@ -993,28 +993,28 @@ describe("Console core design contract", () => {
     }
   });
 
-  it("pins the AI Gateway provider-priority grammar — ink rank only, no signal colour, no brass", () => {
+  it("pins the Model catalog provider-priority grammar — ink rank only, no signal colour, no brass", () => {
     // 소진 순서는 상태가 아니라 사용자 선호다. 신호색이나 brass를 빌리는 순간 같은 카드의
     // 상태·위치 채널과 충돌해 순위가 활동처럼 읽힌다 — 등급 배지와 같은 잉크 문법을 강제한다.
     // 순위는 로스터 묶음 머리글의 셀렉트로 정하고, 묶음 왼쪽 가장자리 선으로만 되비친다.
     const css = externalSource(TERMINAL_AGENT_CLI_CSS_PATH).replace(/\r\n/g, "\n");
-    const priorityRules = [...css.matchAll(/([^{}]*\.ai-gateway-priority[^{}]*)\{([^}]*)\}/g)];
+    const priorityRules = [...css.matchAll(/([^{}]*\.models-priority[^{}]*)\{([^}]*)\}/g)];
     expect(priorityRules.length).toBeGreaterThan(0);
     for (const [, , body] of priorityRules) {
       expect(body).not.toMatch(/var\(--(aurora|warn|coral|positive|brass)[a-z-]*\)/);
     }
-    const ranked = css.match(/\.ai-gateway-priority-select\.is-ranked \{[^}]*\}/)?.[0] ?? "";
+    const ranked = css.match(/\.models-priority-select\.is-ranked \{[^}]*\}/)?.[0] ?? "";
     expect(ranked).toContain("--fc-select-compact-tone: var(--text-primary);");
-    const edge = css.match(/\.ai-gateway-provider-group\.is-ranked::before \{[^}]*\}/)?.[0] ?? "";
+    const edge = css.match(/\.models-provider-group\.is-ranked::before \{[^}]*\}/)?.[0] ?? "";
     expect(edge).toContain("background: var(--text-tertiary);");
     expect(edge).not.toMatch(/var\(--(aurora|warn|coral|positive|brass)[a-z-]*\)/);
   });
 
-  it("pins the AI Gateway effort ladder grammar — the settings segmented text line, multi-select, no disclosure", () => {
+  it("pins the Model catalog effort ladder grammar — the settings segmented text line, multi-select, no disclosure", () => {
     // 강도 사다리는 설정 모달의 범위 선택(평평한 글자 + 밑줄)과 같은 결로 선다. 칩 껍데기를 두르면
     // 같은 화면의 다른 선택지와 말투가 갈린다.
     const css = externalSource(TERMINAL_AGENT_CLI_CSS_PATH).replace(/\r\n/g, "\n");
-    const shell = css.match(/^\.ai-gateway-effort \{[^}]*\}/m)?.[0] ?? "";
+    const shell = css.match(/^\.models-effort \{[^}]*\}/m)?.[0] ?? "";
     // 다섯 칸 사다리는 좁은 설정 카드보다 넓어진다. 한 줄을 고집하거나 넘침을 잘라내면
     // 오른쪽 단계가 카드 밖에서 눌리지 않으므로, 접히기만 하고 감춰지지는 않아야 한다.
     expect(shell).toContain("flex-wrap: wrap;");
@@ -1023,24 +1023,24 @@ describe("Console core design contract", () => {
 
     // 켜진 단계는 사다리 위의 위치이지 Objective 상태가 아니다 — 위치 채널(brass) 밑줄과 잉크 대비로만
     // 말하고 신호색을 빌리지 않는다. 여럿을 켤 수 있으므로 자리(thumb)·테두리 링은 두지 않는다.
-    const on = css.match(/\.ai-gateway-effort-level\.is-on \{[^}]*\}/)?.[0] ?? "";
+    const on = css.match(/\.models-effort-level\.is-on \{[^}]*\}/)?.[0] ?? "";
     expect(on).toContain("color: var(--text-primary);");
     expect(on).toContain("text-decoration-color: var(--brass);");
     expect(on).not.toContain("box-shadow");
-    for (const [, , body] of css.matchAll(/([^{}]*\.ai-gateway-effort[^{}]*)\{([^}]*)\}/g)) {
+    for (const [, , body] of css.matchAll(/([^{}]*\.models-effort[^{}]*)\{([^}]*)\}/g)) {
       expect(body).not.toMatch(/var\(--(aurora|warn|coral|positive)[a-z-]*\)/);
       expect(body).not.toContain("text-transform: uppercase");
     }
 
     // 마지막 한 단계는 켜진 채로 잠긴다. 흐려지면 꺼진 것으로 읽히므로 opacity를 내리지 않는다.
-    const lockedOn = css.match(/\.ai-gateway-effort-level\.is-on:disabled \{[^}]*\}/)?.[0] ?? "";
+    const lockedOn = css.match(/\.models-effort-level\.is-on:disabled \{[^}]*\}/)?.[0] ?? "";
     expect(lockedOn).toContain("cursor: not-allowed;");
     expect(lockedOn).not.toContain("opacity");
 
     // 사다리는 모델 행을 펼친 세부에 한 번만 선다 — 사다리 자체를 다시 접는 표면은 없다.
-    expect(css).not.toContain(".ai-gateway-levels");
-    expect(css).not.toContain(".ai-gateway-model-entry");
-    expect(externalSource(TERMINAL_AGENT_PATH)).not.toContain("ai-gateway-levels-toggle");
+    expect(css).not.toContain(".models-levels");
+    expect(css).not.toContain(".models-model-entry");
+    expect(externalSource(TERMINAL_AGENT_PATH)).not.toContain("models-levels-toggle");
   });
 
   it("pins the quota meter grammar — one signal channel, neutral clock tick, hatched forecast", () => {

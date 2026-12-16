@@ -7,8 +7,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { LoginStart, LoginStatus } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
-import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { LoginStart, LoginStatus } from "@fleet-console/protocol/features/models/shared/oauth";
+import type { QuotaSummaryDto } from "@fleet-console/protocol/features/models/shared/quota";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
 import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
@@ -170,13 +170,12 @@ describe("claude auth page fixture with the real Console client", () => {
 
   it("returns state skeletons shaped like the product DTOs, with no usage numbers", async () => {
     const fixture = make("success");
-    const connect = await call(fixture, "POST", "/api/v1/quota/connect", { provider: "claude", connected: true });
+    expect((await call(fixture, "POST", "/api/v1/quota/connect", { provider: "claude", connected: true })).status).toBe(400);
     const expected: QuotaSummaryDto = {
       providers: {
-        anthropic: { status: "not_connected" }, claude: { status: "signed_out" }, codex: { status: "not_connected" }, gemini: { status: "not_connected" },
+        anthropic: { status: "not_connected" }, claude: { status: "not_connected" }, codex: { status: "not_connected" }, antigravity: { status: "not_connected" },
       },
     };
-    expect(connect.json).toEqual(expected);
     expect((await call(fixture, "GET", "/api/v1/quota/summary?stale=1")).json).toEqual(expected);
     const start = (await call(fixture, "POST", "/api/v1/quota/claude/start", {})).json as LoginStart & { loginId: string };
     const shape: Omit<LoginStart, "loginId" | "expiresAt"> = { userCode: "", verificationUri: mod.FIXTURE_LOGIN_URL, interval: 1 };
@@ -185,22 +184,36 @@ describe("claude auth page fixture with the real Console client", () => {
     expect(status).toEqual({ state: "pending" });
     const cli: CommodoreCliStatusView = (await call(fixture, "POST", "/api/v1/commodore/cli-status", { commodoreId: "c-1" })).json as CommodoreCliStatusView;
     expect(cli).toEqual({ status: "signedout" });
+    const paste = async (loginId: string) => call(fixture, "POST", "/api/v1/quota/claude/paste", { loginId, code: mod.FIXTURE_CODE });
+    await paste(start.loginId);
+    const summary = async () => (await call(fixture, "GET", "/api/v1/quota/summary")).json as QuotaSummaryDto;
+    const first = (await summary()).claudeAccounts!.selectedId;
+    const connect = { provider: "claude", connected: true, id: first };
+    expect((await call(fixture, "POST", "/api/v1/quota/connect", connect)).status).toBe(200);
+    const add = await call(fixture, "POST", "/api/v1/quota/claude/start", { mode: "add" });
+    await paste((add.json as LoginStart).loginId);
+    const accounts = (await summary()).claudeAccounts!;
+    expect(accounts.selectedId).toBe(first);
+    const second = accounts.rows.find((row) => row.id !== first)!;
+    expect(second.quota.status).toBe("not_connected");
+    await call(fixture, "POST", "/api/v1/quota/claude/select", { id: second.id });
+    expect((await call(fixture, "GET", "/api/v1/quota/claude/auth")).json).toMatchObject({ accountId: second.id, usageConnected: false });
+    expect((await call(fixture, "POST", "/api/v1/quota/connect", connect)).status).toBe(409);
+    expect((await summary()).providers.claude.status).toBe("not_connected");
   });
 
-  it("never passes a protected request to nativeFetch: other routes, direct Gateway paths, odd variants and Request inputs are refused locally", async () => {
+  it("never passes a protected request to nativeFetch: other routes, direct model paths, odd variants and Request inputs are refused locally", async () => {
     const fixture = make("success");
     const refused: [string, string, unknown?][] = [
-      ["POST", "/api/v1/ai-gateway/oauth/claude/start", {}],
-      ["POST", "/api/v1/ai-gateway/oauth/claude/paste", { loginId: "x", code: "a#b" }],
-      ["GET", "/api/v1/ai-gateway/oauth/claude/status?loginId=x"],
-      ["POST", "/api/v1/ai-gateway/oauth/codex/start", {}],
-      ["POST", "/api/v1/ai-gateway/oauth/codex/logout", {}],
-      ["GET", "/api/v1/ai-gateway/quota?force=1"],
-      ["GET", "/api/v1/ai-gateway/quota?forceProvider=claude"],
-      ["POST", "/api/v1/ai-gateway/quota/gemini-budget", { usd: "1" }],
+      ["POST", "/api/v1/models/oauth/claude/start", {}],
+      ["POST", "/api/v1/models/oauth/claude/paste", { loginId: "x", code: "a#b" }],
+      ["GET", "/api/v1/models/oauth/claude/status?loginId=x"],
+      ["POST", "/api/v1/models/oauth/codex/start", {}],
+      ["POST", "/api/v1/models/oauth/codex/logout", {}],
+      ["GET", "/api/v1/models/quota?force=1"],
+      ["GET", "/api/v1/models/quota?forceProvider=claude"],
       ["POST", "/api/v1/quota/codex/start", {}],
       ["POST", "/api/v1/quota/claude/logout", {}],
-      ["POST", "/api/v1/quota/gemini-budget", { usd: "1" }],
       ["POST", "/api/v1/quota/connect", { provider: "codex", connected: true }],
       ["POST", "/api/v1/quota/connect", { provider: "claude", connected: true, extra: 1 }],
       ["POST", "/api/v1/quota/summary", {}],
@@ -215,12 +228,12 @@ describe("claude auth page fixture with the real Console client", () => {
       ["POST", "/api/v1/quota//claude/start", {}],
       ["POST", "/api/v1/quota%2Fclaude%2Fstart", {}],
       ["POST", "/api/v1/QUOTA/claude/start", {}],
-      ["POST", "/api/v1/ai-gateway/oauth/../oauth/claude/start", {}],
+      ["POST", "/api/v1/models/oauth/../oauth/claude/start", {}],
       ["POST", "/api/v1/commodore/cli-status", {}],
       ["POST", "/api/v1/commodore/cli-status/extra", { commodoreId: "c" }],
       ["GET", "/api/v1/commodore/cli-status"],
       ["POST", "https://elsewhere.example/api/v1/quota/claude/start", {}],
-      ["POST", "https://elsewhere.example/api/v1/ai-gateway/oauth/claude/start", {}],
+      ["POST", "https://elsewhere.example/api/v1/models/oauth/claude/start", {}],
       ["POST", "https://claude.com/api/v1/quota/connect", { provider: "claude", connected: true }],
     ];
     for (const [method, route, body] of refused) {
@@ -232,9 +245,9 @@ describe("claude auth page fixture with the real Console client", () => {
       expect(response.status, `${method} ${route}`).toBeLessThan(500);
     }
     // Request·URL 입력과 init 없는 본문도 같은 규칙이다.
-    const asRequest = new Request(`${ORIGIN}/api/v1/ai-gateway/oauth/claude/start`, { method: "POST", body: "{}", headers: { "Content-Type": "application/json" } });
+    const asRequest = new Request(`${ORIGIN}/api/v1/models/oauth/claude/start`, { method: "POST", body: "{}", headers: { "Content-Type": "application/json" } });
     expect((await fixture.fetch(asRequest)).status).toBe(404);
-    expect((await fixture.fetch(new URL(`${ORIGIN}/api/v1/ai-gateway/quota`))).status).toBe(404);
+    expect((await fixture.fetch(new URL(`${ORIGIN}/api/v1/models/quota`))).status).toBe(404);
     expect((await fixture.fetch(new Request(`${ORIGIN}/api/v1/quota/claude/start`, { method: "POST", body: "{}" }))).status).toBe(200);
     expect(sentinel).not.toHaveBeenCalled();
     expect(fixture.hits.filter((hit) => hit.outcome === "rejected").length).toBeGreaterThanOrEqual(refused.length);
@@ -287,7 +300,7 @@ describe("claude auth page fixture with the real Console client", () => {
     new Function("window", "location", script)(page, { origin: ORIGIN });
     const wrapped = page.fetch as (input: string, init?: RequestInit) => Promise<Response>;
     expect(wrapped).not.toBe(sentinel);
-    expect((await wrapped(`${ORIGIN}/api/v1/ai-gateway/oauth/claude/start`, { method: "POST", body: "{}" })).status).toBe(404);
+    expect((await wrapped(`${ORIGIN}/api/v1/models/oauth/claude/start`, { method: "POST", body: "{}" })).status).toBe(404);
     expect((await wrapped(`${ORIGIN}/api/v1/quota/summary`)).status).toBe(200);
     expect((page.open as (url: string) => unknown)(mod.FIXTURE_LOGIN_URL)).toBeNull();
     expect((page.__fleetE2EClaudeAuth as { opened: string[] }).opened).toEqual([mod.FIXTURE_LOGIN_URL]);

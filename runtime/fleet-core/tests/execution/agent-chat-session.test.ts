@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, promises as nodeFs, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, promises as nodeFs, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -8,7 +8,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
 
 import { chatReplayFromTranscriptLine } from "../../features/execution/host/agent/chat-events.js";
-import { AgentChatRegistry, createTranscriptReplayer, readTranscriptHistory, type AgentChatSessionSeed } from "../../features/execution/host/agent/chat-session.js";
+import { AgentChatRegistry, type AgentChatSessionSeed } from "../../features/execution/host/agent/chat-session.js";
+import { createTranscriptReplayer, readTranscriptHistory } from "../../features/execution/host/agent/chat-history/legacy.js";
+import { createChatHistoryStore, type ChatHistory } from "../../features/execution/host/agent/chat-history/index.js";
+import type { RuntimeHosts } from "../../features/execution/host/agent/runtime-port.js";
 import type { AgentChatJournalEvent, AgentChatStreamEvent } from "../../features/execution/host/agent/chat-events.js";
 
 const CHAT_SESSION_VECTORS = JSON.parse(
@@ -184,7 +187,11 @@ function fakeSession(turns: FakeTurn[], hooks: { readonly onSend?: (text: string
   };
 }
 
-function createFakeSdkFactory(turns: FakeTurn[], catalog?: FakeCatalog) {
+/**
+ * `cliSessionId`를 주면 자식이 첫 말에 앞서 init 프레임으로 그 CLI 세션 id를 알린다 — Claude 런타임은 그 id로
+ * 이 세션의 부산물 폴더(서브에이전트 전사록)를 호스트에 알린다. Fleet은 그 id를 저장하거나 이어 가지 않는다.
+ */
+function createFakeSdkFactory(turns: FakeTurn[], catalog?: FakeCatalog, options: { readonly cliSessionId?: string } = {}) {
   const configDir = tempDir("chat-sdk-");
   const sends: string[] = [];
   // 실 SDK와 같이 슬롯은 하나다. `close()`가 불려야 자리가 돌아오며, 그전의 openSession은
@@ -194,7 +201,15 @@ function createFakeSdkFactory(turns: FakeTurn[], catalog?: FakeCatalog) {
   const openSession = vi.fn(async (_request: unknown) => {
     if (occupied) throw new Error("A turn or session is already running on this instance.");
     occupied = true;
-    const session = fakeSession(turns, { onSend: (text) => sends.push(text), ...(catalog ? { catalog } : {}) });
+    let announced = false;
+    const session = fakeSession(turns, { onSend: (text) => {
+      sends.push(text);
+      if (options.cliSessionId && !announced) {
+        announced = true;
+        const first = turns[0];
+        if (first) turns[0] = { ...first, messages: [{ type: "system", subtype: "init", session_id: options.cliSessionId }, ...first.messages] };
+      }
+    }, ...(catalog ? { catalog } : {}) });
     live = session;
     return {
       ...session,
@@ -205,7 +220,7 @@ function createFakeSdkFactory(turns: FakeTurn[], catalog?: FakeCatalog) {
     };
   });
   const dispose = vi.fn(async () => { occupied = false; });
-  const factory = vi.fn(async (options: { readonly baseUrl: string; readonly models: readonly string[] }) => ({
+  const factory = vi.fn(async (options: { readonly models: readonly string[] }) => ({
     configDir,
     models: options.models,
     startTurn: async () => { throw new Error("Chat Mode must run on a session, not a single turn."); },
@@ -215,17 +230,67 @@ function createFakeSdkFactory(turns: FakeTurn[], catalog?: FakeCatalog) {
   return { factory: factory as never, openSession, sends, dispose, configDir, liveSession: () => live };
 }
 
-function seedFor(transcriptPath: string, onProviderSessionUpdate: AgentChatSessionSeed["onProviderSessionUpdate"] = () => {}): AgentChatSessionSeed {
+/**
+ * 공급자별 계정 홈과 그 판의 대역. 판을 올리면 그 공급자의 계정이 바뀐 것이다 — 채팅은 다음 턴 전에 새 CLI 세션을 연다.
+ */
+function fakeHomes(configDir: string) {
+  const revisions: Record<string, number> = {};
+  const homes = {
+    resolve: async (_provider: string) => ({ home: configDir }),
+    revision: (provider: string) => revisions[provider] ?? 0,
+    bump: (provider: string) => { revisions[provider] = (revisions[provider] ?? 0) + 1; },
+  };
+  return homes;
+}
+
+function runtimesFor(configDir: string, homes = fakeHomes(configDir)): RuntimeHosts {
+  return { homes: homes as unknown as NonNullable<RuntimeHosts["homes"]> };
+}
+
+/**
+ * Fleet 대화 기록의 대역. 재생은 받은 이벤트를 그대로 돌려주고, 라이브 이벤트·세션 경계를 받아 적는다.
+ */
+function fakeHistory(past: readonly { readonly event: AgentChatStreamEvent; readonly at: number }[] = []) {
+  const appended: AgentChatStreamEvent[] = [];
+  const boundaries: { readonly reason: string; readonly model: string }[] = [];
+  const history: ChatHistory = {
+    replay: async (sink) => {
+      for (const entry of past) sink(entry.event, entry.at);
+      return { turns: past.filter((entry) => entry.event.kind === "dispatch").length };
+    },
+    append: (event) => { appended.push(event); },
+    boundary: (info) => { boundaries.push({ reason: info.reason, model: info.model }); },
+    page: async () => ({ entries: [], nextCursor: null, truncated: false }),
+    flush: async () => {},
+  } as ChatHistory;
+  return { history, appended, boundaries };
+}
+
+/**
+ * 실제 Fleet 대화 기록 — 이관 전 Objective이 남긴 전사록을 읽기 전용 과거로 싣는다. 세션은 그 대화를 이어 가지 않는다.
+ */
+function legacyHistory(objectiveId: string, transcriptPath: string): ChatHistory {
+  const consoleDataDir = tempDir("chat-history-data-");
+  // 대화 기록은 Objective 폴더를 만들지 않는다 — Objective 저장소가 이미 세운 자리에만 쓴다.
+  mkdirSync(path.join(consoleDataDir, "commodore", "commodore-1", "objectives", objectiveId), { recursive: true });
+  const store = createChatHistoryStore({
+    consoleDataDir,
+    resolveObjective: () => ({ commodoreId: "commodore-1" }),
+    legacyProjectsDir: path.join(homeOf(transcriptPath), "projects"),
+  });
+  return store.open(objectiveId, { cwd: "/tmp/workspace", legacy: { transcriptPaths: [transcriptPath] } });
+}
+
+/** 채팅 세션의 시드. Fleet은 CLI 대화를 이어 가지 않으므로 시드에는 재개 좌표가 없다. */
+function seedFor(transcriptPath?: string): AgentChatSessionSeed {
+  // 전사록 픽스처가 있으면 그 Claude 홈이 이 계정의 홈이다 — 부산물 폴더가 같은 자리에 앉는다.
+  const home = transcriptPath ? homeOf(transcriptPath) : tempDir("chat-home-");
   return {
-    baseUrl: "http://127.0.0.1:9/gateway",
     model: "opus[1m]",
     effort: "high",
     cwd: "/tmp/workspace",
-    claudeConfigDir: homeOf(transcriptPath),
-    origin: { kind: "resume", transcriptPath },
-    // 이어 붙이는 세션은 id를 고를 수 없다 — 트랜스크립트가 말하는 id가 그대로 좌표다.
-    resolveClaudeSession: async () => fakeClaudeSession({ resumeOf: path.basename(transcriptPath, ".jsonl") }),
-    onProviderSessionUpdate,
+    runtimes: runtimesFor(home),
+    resolveClaudeSession: async () => fakeClaudeSession(),
     reportActivity: () => true,
     canReportActivity: () => true,
     reportAwaiting: () => {},
@@ -243,22 +308,9 @@ function pendingSeedFor(transcriptPath: string, log: boolean[]): AgentChatSessio
   return { ...seedFor(transcriptPath), reportBackgroundPending: (pending) => { log.push(pending); } };
 }
 
-/** 채팅으로 태어난 세션의 시드 — 이어붙일 트랜스크립트가 없고 홈만 안다. */
-function freshSeedFor(claudeConfigDir: string, onProviderSessionUpdate: AgentChatSessionSeed["onProviderSessionUpdate"] = () => {}): AgentChatSessionSeed {
-  return {
-    baseUrl: "http://127.0.0.1:9/gateway",
-    model: "opus[1m]",
-    effort: "high",
-    cwd: "/tmp/workspace",
-    claudeConfigDir,
-    origin: { kind: "fresh" },
-    resolveClaudeSession: async () => fakeClaudeSession(),
-    onProviderSessionUpdate,
-    reportActivity: () => true,
-    canReportActivity: () => true,
-    reportAwaiting: () => {},
-    reportBackgroundPending: () => {},
-  };
+/** 채팅으로 태어난 세션의 시드. */
+function freshSeedFor(_home?: string): AgentChatSessionSeed {
+  return seedFor();
 }
 
 /**
@@ -266,27 +318,19 @@ function freshSeedFor(claudeConfigDir: string, onProviderSessionUpdate: AgentCha
  */
 function fakeClaudeSession(
   overrides: {
-    readonly sessionId?: string;
-    readonly resumeOf?: string;
     readonly claudeCodeSystemPrompt?: "on" | "off";
   } = {},
 ): ClaudeSessionHandle {
-  const sessionId = overrides.resumeOf ?? overrides.sessionId ?? "11111111-2222-4333-8444-555555555555";
-  void "http://127.0.0.1:9/fleet-plugin-stub/fleet.zip";
   const claudeCodeSystemPrompt = overrides.claudeCodeSystemPrompt ?? "off";
   return {
-    sessionId,
-    coordinate: overrides.resumeOf ? { kind: "resume", sessionId } : { kind: "new", sessionId },
     claudeCodeSystemPrompt,
     sdk: {
       options: {
-            settingSources: ["user", "project", "local"],
         allowAmbientMcpServers: true,
         disableBundledSkills: true,
         skillOverrides: { "plugin-authoring": "off" },
       },
       request: {
-        ...(overrides.resumeOf ? { resume: sessionId } : { sessionId }),
         permissionMode: "bypassPermissions",
         ...(claudeCodeSystemPrompt === "on" ? { systemPrompt: { mode: "preset" } as const } : {}),
       },
@@ -356,10 +400,9 @@ describe("AgentChatRegistry — chat-born sessions", () => {
     process.env.FLEET_CONSOLE_SESSION_ID = "someone-elses-session";
     process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = "someone-elses-objective";
     try {
-      const { factory, liveSession } = createFakeSdkFactory([
+      const { factory } = createFakeSdkFactory([
         { messages: [{ type: "result", subtype: "success", is_error: false, duration_ms: 3 }] },
       ]);
-      const locations: string[] = [];
       const registry = new AgentChatRegistry(factory);
       const session = await registry.ensure("op-env", () => ({
         ...freshSeedFor(home),
@@ -367,7 +410,6 @@ describe("AgentChatRegistry — chat-born sessions", () => {
           ...fakeClaudeSession(),
           pluginEnv: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin", CUSTOM_PLUGIN_KEY: "ok" },
         }),
-        onCwdChanged: (cwd) => locations.push(cwd),
       }));
       session.send("go");
       await drainTurn(registry, "op-env");
@@ -383,19 +425,7 @@ describe("AgentChatRegistry — chat-born sessions", () => {
       expect(options.env.FLEET_CONSOLE_WORKSPACE_RUN_ID).toBeUndefined();
       expect(options.env.FLEET_CONSOLE_AGENT_CALL_SESSION_ID).toBeUndefined();
       expect(options.env.FLEET_MOD_BASE_URL).toBeUndefined();
-      const cwd = path.resolve("chat-moved");
-      // 훅 없이 턴이 끝나면 트랜스크립트에서 cwd를 읽는다.
-      const sid = fakeClaudeSession().sessionId;
-      const project = path.join(home, "projects", "-tmp-workspace");
-      mkdirSync(project, { recursive: true });
-      const transcript = path.join(project, `${sid}.jsonl`);
-      writeFileSync(transcript, JSON.stringify({ type: "user", sessionId: sid, cwd, message: { role: "user", content: "previous turn" } }) + "\n");
-      try {
-        session.send("next turn");
-        await vi.waitFor(() => expect(registry.isBusy("op-env")).toBe(true));
-        liveSession()!.emit({ type: "result", subtype: "success", session_id: sid, is_error: false, duration_ms: 1 });
-        await vi.waitFor(() => expect(locations).toEqual([cwd]));
-      } finally { await registry.disposeAll(); }
+      await registry.disposeAll();
     } finally {
       if (previous === undefined) delete process.env.FLEET_CONSOLE_SESSION_ID;
       else process.env.FLEET_CONSOLE_SESSION_ID = previous;
@@ -609,7 +639,7 @@ describe("AgentChatRegistry", () => {
 describe("AgentChatRegistry — background jobs", () => {
   it("shows a workflow agent's actual response model, not the requested pin", async () => {
     const windowStart = Date.now();
-    const sessionId = "sess-wf-model";
+    const sessionId = "6d693441-b72e-5d66-a2b0-c1b0c35cfa1e";
     const transcriptPath = writeTranscript(sessionId, []);
     const agentId = "a1b2c3d4e5f6a7b8";
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
@@ -674,7 +704,7 @@ describe("AgentChatRegistry — background jobs", () => {
         },
         { type: "result", subtype: "success", is_error: false, duration_ms: 50 },
       ],
-    }]);
+    }], undefined, { cliSessionId: sessionId });
     const registry = new AgentChatRegistry(factory);
     const session = await registry.ensure("op-wf-1", () => seedFor(transcriptPath));
     const seen: AgentChatJournalEvent[] = [];
@@ -725,7 +755,7 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("replaces a workflow model when the child transcript later names a different one", async () => {
-    const sessionId = "sess-wf-fallback";
+    const sessionId = "8d737155-ed72-5cb2-8b02-7b7d55c90d39";
     const transcriptPath = writeTranscript(sessionId, []);
     const agentId = "b1c2d3e4f5a6b7c8";
     const childFile = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1", `agent-${agentId}.jsonl`);
@@ -756,7 +786,7 @@ describe("AgentChatRegistry — background jobs", () => {
         progress,
         { type: "result", subtype: "success", is_error: false, duration_ms: 20 },
       ],
-    }]);
+    }], undefined, { cliSessionId: sessionId });
     const registry = new AgentChatRegistry(factory);
     const session = await registry.ensure("op-wf-2", () => seedFor(transcriptPath));
     const seen: AgentChatJournalEvent[] = [];
@@ -809,7 +839,7 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("keeps workflow models by CLI agent index when a later stage inserts a row", async () => {
-    const sessionId = "sess-wf-interleave";
+    const sessionId = "ed191f1c-6a6e-55d1-bba0-e70919294a15";
     const transcriptPath = writeTranscript(sessionId, []);
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
     mkdirSync(childDir, { recursive: true });
@@ -843,7 +873,7 @@ describe("AgentChatRegistry — background jobs", () => {
         },
         { type: "result", subtype: "success", is_error: false, duration_ms: 20 },
       ],
-    }]);
+    }], undefined, { cliSessionId: sessionId });
     const registry = new AgentChatRegistry(factory);
     const session = await registry.ensure("op-wf-int", () => seedFor(transcriptPath));
     const seen: AgentChatJournalEvent[] = [];
@@ -891,7 +921,7 @@ describe("AgentChatRegistry — background jobs", () => {
 
   it("reads the actual model when the last assistant record is larger than the first tail window", async () => {
     const windowStart = Date.now();
-    const sessionId = "sess-wf-huge";
+    const sessionId = "65147e32-1711-5e4f-8c76-a80819e4eea1";
     const transcriptPath = writeTranscript(sessionId, []);
     const agentId = "c1d2e3f4a5b6c7d8";
     const childFile = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1", `agent-${agentId}.jsonl`);
@@ -925,7 +955,7 @@ describe("AgentChatRegistry — background jobs", () => {
         { type: "system", subtype: "task_notification", task_id: "wf-huge", status: "completed", summary: "huge" },
         { type: "result", subtype: "success", is_error: false, duration_ms: 20 },
       ],
-    }]);
+    }], undefined, { cliSessionId: sessionId });
     const registry = new AgentChatRegistry(factory);
     const session = await registry.ensure("op-wf-huge", () => seedFor(transcriptPath));
     const seen: AgentChatJournalEvent[] = [];
@@ -945,7 +975,7 @@ describe("AgentChatRegistry — background jobs", () => {
 
   it("keeps every agent model in a workflow larger than the job-kind cap", async () => {
     const windowStart = Date.now();
-    const sessionId = "sess-wf-wide";
+    const sessionId = "034cc8d4-1a64-5126-b8be-43af6b698b04";
     const transcriptPath = writeTranscript(sessionId, []);
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
     mkdirSync(childDir, { recursive: true });
@@ -982,7 +1012,7 @@ describe("AgentChatRegistry — background jobs", () => {
         { type: "system", subtype: "task_notification", task_id: "wf-wide", status: "completed", summary: "wide" },
         { type: "result", subtype: "success", is_error: false, duration_ms: 20 },
       ],
-    }]);
+    }], undefined, { cliSessionId: sessionId });
     const open = nodeFs.open.bind(nodeFs);
     const stat = nodeFs.stat.bind(nodeFs);
     let inflight = 0;
@@ -1022,7 +1052,7 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("keeps models when stage titles are absolute paths the abbreviator would collapse", async () => {
-    const sessionId = "sess-wf-paths";
+    const sessionId = "9b867510-0c10-57f9-ab9d-6b7818a199df";
     const transcriptPath = writeTranscript(sessionId, []);
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
     mkdirSync(childDir, { recursive: true });
@@ -1052,7 +1082,7 @@ describe("AgentChatRegistry — background jobs", () => {
         { type: "system", subtype: "task_notification", task_id: "wf-paths", status: "completed", summary: "paths" },
         { type: "result", subtype: "success", is_error: false, duration_ms: 20 },
       ],
-    }]);
+    }], undefined, { cliSessionId: sessionId });
     const registry = new AgentChatRegistry(factory);
     const session = await registry.ensure("op-wf-paths", () => seedFor(transcriptPath));
     const seen: AgentChatJournalEvent[] = [];
@@ -1079,33 +1109,6 @@ describe("AgentChatRegistry — background jobs", () => {
     });
     await registry.disposeAll();
   });
-
-  it("checks acceptProviderSessionId only when session_id first appears or changes", async () => {
-    const transcriptPath = writeTranscript("sess-init", []);
-    const acceptProviderSessionId = vi.fn(() => true);
-    const { factory } = createFakeSdkFactory([{
-      messages: [
-        { type: "system", subtype: "init", session_id: "sess-init" },
-        { type: "stream_event", session_id: "sess-init", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "hi" } } },
-        { type: "assistant", session_id: "sess-init", message: { content: [{ type: "text", text: "hi" }] } },
-        { type: "result", subtype: "success", session_id: "sess-init", is_error: false, duration_ms: 10 },
-        { type: "system", subtype: "init", session_id: "sess-next" },
-        { type: "assistant", session_id: "sess-next", message: { content: [{ type: "text", text: "ok" }] } },
-      ],
-    }]);
-    const registry = new AgentChatRegistry(factory);
-    await registry.ensure("op-session-cache", () => ({
-      ...seedFor(transcriptPath),
-      acceptProviderSessionId,
-    }));
-    const session = registry.get("op-session-cache")!;
-    session.send("run");
-    await drainTurn(registry, "op-session-cache");
-    expect(acceptProviderSessionId).toHaveBeenCalledTimes(2);
-    expect(acceptProviderSessionId).toHaveBeenNthCalledWith(1, "sess-init");
-    expect(acceptProviderSessionId).toHaveBeenNthCalledWith(2, "sess-next");
-    await registry.disposeAll();
-  });
 });
 
 /**
@@ -1124,7 +1127,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
       onSend: (text) => sends.push(text),
       onInterrupt: () => interrupts.push("interrupt"),
     }));
-    const factory = vi.fn(async ({ models }: { readonly baseUrl: string; readonly models: readonly string[] }) => ({
+    const factory = vi.fn(async ({ models }: { readonly models: readonly string[] }) => ({
       configDir,
       models,
       openSession,
@@ -1189,7 +1192,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
       child = fakeSession([], { onSend: (text, options) => sends.push({ text, ...(options?.messageId ? { messageId: options.messageId } : {}) }) });
       return child;
     });
-    const factory = vi.fn(async ({ models }: { readonly baseUrl: string; readonly models: readonly string[] }) => ({
+    const factory = vi.fn(async ({ models }: { readonly models: readonly string[] }) => ({
       configDir,
       models,
       openSession,
@@ -1267,7 +1270,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
       });
       return child;
     });
-    const factory = vi.fn(async ({ models }: { readonly baseUrl: string; readonly models: readonly string[] }) => ({
+    const factory = vi.fn(async ({ models }: { readonly models: readonly string[] }) => ({
       configDir,
       models,
       openSession,
@@ -1312,7 +1315,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
     // SDK 가 붙이는 분류·종료 좌표도 함께 싣고, 공급자 본문이 되울린 자격 증명 모양만 치환한다 — 나머지 원문은 바이트 그대로다.
     const refusal = Object.assign(new Error(`Provider refused the session: key=sk-ant-api03-${"A".repeat(32)} ${"원문 ".repeat(2_000)}END`), { code: "seat_limit", errorClass: "process_exited_nonzero", exitCode: 1 });
     const onControl = vi.spyOn(child!, "setModel").mockRejectedValueOnce(refusal);
-    await expect(session.changeCoordinates("codex--gpt-6.2-sol", null)).resolves.toEqual({
+    await expect(session.changeCoordinates("opus[1m]", null)).resolves.toEqual({
       ok: false, error: "coordinates_apply_failed",
       cause: { message: `Provider refused the session: key=sk-… ${"원문 ".repeat(2_000)}END`, name: "Error", code: "seat_limit", errorClass: "process_exited_nonzero", exitCode: 1 },
     });
@@ -1320,11 +1323,11 @@ describe("AgentChatRegistry — stopping a turn", () => {
 
     // 좌표 조회도 그 거절을 사유째 들고 있다 — 턴 경계에서 거절된 예약의 사유를 플러그인이 읽는 자리다.
     expect(session.readCoordinates()).toEqual({ model: "sonnet[1m]", effort: "medium", pending: null,
-      refused: { model: "codex--gpt-6.2-sol", effort: null, cause: { message: `Provider refused the session: key=sk-… ${"원문 ".repeat(2_000)}END`, name: "Error", code: "seat_limit", errorClass: "process_exited_nonzero", exitCode: 1 } } });
+      refused: { model: "opus[1m]", effort: null, cause: { message: `Provider refused the session: key=sk-… ${"원문 ".repeat(2_000)}END`, name: "Error", code: "seat_limit", errorClass: "process_exited_nonzero", exitCode: 1 } } });
     // 새 시도는 지난 거절을 거둔다 — 같은 좌표를 다시 고른 예약이 다른 까닭으로 사라져도 옛 원 예외를 그 예약의 거절로 읽지 않게.
     session.send("third");
     await vi.waitFor(() => { expect(wire).toContain("send:third"); });
-    await expect(session.changeCoordinates("codex--gpt-6.2-sol", null)).resolves.toEqual({ ok: true, applied: "scheduled" });
+    await expect(session.changeCoordinates("opus[1m]", null)).resolves.toEqual({ ok: true, applied: "scheduled" });
     expect(session.readCoordinates()).not.toHaveProperty("refused");
 
     await registry.disposeAll();
@@ -1344,7 +1347,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
       child = fakeSession([], {});
       return child;
     });
-    const factory = vi.fn(async ({ models }: { readonly baseUrl: string; readonly models: readonly string[] }) => ({
+    const factory = vi.fn(async ({ models }: { readonly models: readonly string[] }) => ({
       configDir,
       models,
       openSession,
@@ -1407,14 +1410,14 @@ describe("AgentChatRegistry — stopping a turn", () => {
       child = fakeSession([], {});
       return child;
     });
-    const factory = vi.fn(async ({ models }: { readonly baseUrl: string; readonly models: readonly string[] }) => ({
+    const factory = vi.fn(async ({ models }: { readonly models: readonly string[] }) => ({
       configDir,
       models,
       openSession,
       dispose: vi.fn(async () => {}),
     }));
     const registry = new AgentChatRegistry(factory as never);
-    const session = await registry.ensure("op-compact-auto", () => seedFor(transcriptPath));
+    const session = await registry.ensure("op-compact-auto", () => ({ ...seedFor(), history: legacyHistory("op-compact-auto", transcriptPath) }));
     const live: AgentChatJournalEvent[] = [];
     session.subscribe((entry) => live.push(entry));
 
@@ -1439,72 +1442,15 @@ describe("AgentChatRegistry — stopping a turn", () => {
   });
 });
 
-it("restores ACP tools once in the personal chat without treating replay as live activity", async () => {
-  const windowStart = Date.now();
-  const cwd = tempDir("chat-acp-replay-");
-  // The provider can replay a completed snapshot, or a start plus a later update. Anything after the reply isn't history.
-  const script = `
-    const input = require('node:readline').createInterface({ input:process.stdin });
-    input.on('line', (line) => {
-      const {id,method,params} = JSON.parse(line);
-      const send = (frame) => process.stdout.write(JSON.stringify({jsonrpc:'2.0',...frame})+'\\n');
-      const update = (sessionUpdate, fields) => send({method:'session/update',params:{sessionId:params.sessionId,update:{sessionUpdate,...fields}}});
-      if (method === 'initialize') send({id,result:{protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{close:{}}}}});
-      if (method === 'session/load') {
-        update('user_message_chunk',{content:{type:'text',text:'Read two files'}});
-        update('agent_message_chunk',{content:{type:'text',text:'Before the tools'}});
-        update('tool_call',{toolCallId:'first',name:'Read',status:'in_progress',rawInput:{file_path:'first.txt'}});
-        update('tool_call',{toolCallId:'second',name:'Read',status:'completed',rawInput:{file_path:'second.txt'}});
-        update('tool_call_update',{toolCallId:'first',status:'failed',rawOutput:'First read failed'});
-        send({method:'session/update',params:{sessionId:'other-coordinate',update:{sessionUpdate:'tool_call',toolCallId:'other',name:'Read',status:'completed'}}});
-        update('agent_message_chunk',{content:{type:'text',text:'After the tools'}});
-        send({id,result:{configOptions:[{id:'model',currentValue:'gemini-4-neon'},{id:'thought_level',currentValue:'medium'}]}});
-        update('tool_call',{toolCallId:'too-late',name:'Read',status:'completed'});
-      }
-      if (method === 'session/set_config_option') send({id,result:{configOptions:[{id:'model',currentValue:'gemini-4-neon'},{id:'thought_level',currentValue:params.value}]}});
-      if (method === 'session/close') send({id,result:{}});
-    });
-  `;
-  const seenEnvs: Readonly<Record<string, string | undefined>>[] = [];
-  const spawnProcess = vi.fn(({ env }: { readonly env: Readonly<Record<string, string | undefined>> }) => {
-    seenEnvs.push(env);
-    return spawn(process.execPath, ["-e", script], { stdio: "pipe" });
-  });
-  const { factory } = createFakeSdkFactory([]);
-  const registry = new AgentChatRegistry(factory);
-  const previousCaller = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
-  process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = "inherited-parent-objective";
-  try {
-    const chat = await registry.ensure("restored", () => ({
-      ...freshSeedFor(cwd), cwd, model: "antigravity-gemini-4-neon", effort: undefined,
-      previousRuntimeSessions: [{ runtime: "antigravity", id: "old-coordinate" }],
-      runtimes: { antigravity: { geminiDir: path.join(cwd, "agy"), spawnProcess, executableOverride: () => process.execPath } },
-    }));
-    for (let open = 0; open < 2; open++) {
-      const events: AgentChatJournalEvent[] = [];
-      chat.subscribe((entry) => events.push(entry))();
-      expect(kinds(events)).toEqual(["replay-start", "dispatch", "text", "tool", "tool-result", "tool", "tool-result", "text", "turn-end", "replay-end", "snapshot-end"]);
-      expect(normalizeJournalForVector(events, windowStart, Date.now())).toEqual(CHAT_SESSION_VECTORS.acpReplayTools);
-    }
-    expect(spawnProcess).toHaveBeenCalledTimes(1);
-    // 읽기 전용 이력 재생(loadRuntimeHistory)은 상속된 호출자 신원을 벗기고 새 신원도 주입하지 않는다.
-    expect(seenEnvs[0]?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBeUndefined();
-    expect(registry.isBusy("restored")).toBe(false);
-    expect(factory).not.toHaveBeenCalled();
-  } finally {
-    if (previousCaller === undefined) delete process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
-    else process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = previousCaller;
-    await registry.disposeAll();
-  }
-});
-
-it("injects the same runtime-neutral objective caller id across Antigravity launch, resume, and switch to Claude", async () => {
+it("opens a new CLI session on every reopen and injects the same objective caller id across Antigravity and Claude", async () => {
   const cwd = tempDir("chat-agy-caller-");
+  const methodsLog = path.join(cwd, "methods.log");
   const script = `
     const input = require('node:readline').createInterface({ input: process.stdin });
     let nextId = 0;
     input.on('line', (line) => {
       const { id, method, params } = JSON.parse(line);
+      require('node:fs').appendFileSync(${JSON.stringify(methodsLog)}, method + '\\n');
       const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
       if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } } });
       if (method === 'session/new') send({ id, result: { sessionId: 'agy-sess-' + (++nextId), configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: 'medium' }] } });
@@ -1530,16 +1476,12 @@ it("injects the same runtime-neutral objective caller id across Antigravity laun
   const objectiveId = "obj-runtime-neutral";
   const registry = new AgentChatRegistry(factory);
   try {
-    let saved: { readonly runtime: "antigravity"; readonly id: string } | undefined;
     const makeSeed = (model: string): AgentChatSessionSeed => ({
-      ...freshSeedFor(cwd, (captured) => {
-        if (captured.runtime === "antigravity") saved = { runtime: "antigravity", id: captured.id };
-      }),
+      ...seedFor(),
       cwd,
       model,
       effort: undefined,
-      ...(saved ? { savedSession: saved } : {}),
-      runtimes: { antigravity: { geminiDir: path.join(cwd, "agy"), spawnProcess, executableOverride: () => process.execPath } },
+      runtimes: { ...runtimesFor(cwd), stdio: { spawnProcess, agyExecutableOverride: () => process.execPath } },
     });
     const first = await registry.ensure(objectiveId, () => makeSeed("antigravity--gemini-4-neon"));
     first.send("turn 1");
@@ -1547,11 +1489,16 @@ it("injects the same runtime-neutral objective caller id across Antigravity laun
     expect(agyEnvs[0]?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe(objectiveId);
     await registry.dispose(objectiveId);
 
-    const resumed = await registry.ensure(objectiveId, () => makeSeed("antigravity--gemini-4-neon"));
-    resumed.send("turn 2");
+    // 재기동은 지난 CLI 대화를 이어 가지 않는다 — 불러오기·재개 없이 새 세션을 연다.
+    const reopened = await registry.ensure(objectiveId, () => makeSeed("antigravity--gemini-4-neon"));
+    reopened.send("turn 2");
     await drainTurn(registry, objectiveId);
     expect(agyEnvs[1]?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe(objectiveId);
     await registry.dispose(objectiveId);
+    const methods = readFileSync(methodsLog, "utf8").split("\n");
+    expect(methods.filter((method) => method === "session/new")).toHaveLength(2);
+    expect(methods).not.toContain("session/load");
+    expect(methods).not.toContain("session/resume");
 
     const switched = await registry.ensure(objectiveId, () => makeSeed("opus[1m]"));
     switched.send("turn 3");
@@ -1567,7 +1514,8 @@ it("injects the same runtime-neutral objective caller id across Antigravity laun
 
 describe("dormant transcript history", () => {
   it("keeps an objective message tool and its result, and drops other tools", async () => {
-    const dir = tempDir("chat-history-");
+    // 기록은 실경로의 전사록만 읽는다(링크로 바꿔치기한 파일을 따라가지 않는다).
+    const dir = realpathSync(tempDir("chat-history-"));
     const file = path.join(dir, "t.jsonl");
     const lines = [
       { type: "assistant", timestamp: "2026-11-04T00:00:00.000Z", message: { role: "assistant", content: [{ type: "tool_use", id: "send-1", name: "mcp__fleet-objectives__message", input: { to: "Verifier", text: "Review this" } }] } },
@@ -1603,20 +1551,14 @@ describe("dormant transcript history", () => {
 });
 
 describe("AgentChatRegistry — idle child eviction", () => {
-  it("reclaims an idle Claude child without dropping subscribers, handles prepare-only/rotation/clear, and resumes the latest persisted session", async () => {
-    const claudeHome = tempDir("chat-idle-claude-");
-    const projectDir = path.join(claudeHome, "projects", "-tmp-workspace");
-    mkdirSync(projectDir, { recursive: true });
-    const touchTranscript = (sid: string) => {
-      writeFileSync(path.join(projectDir, `${sid}.jsonl`), JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: sid }] } }) + "\n");
-    };
+  it("reclaims an idle Claude child without dropping subscribers and reopens every child as a new CLI session", async () => {
     const openRequests: Record<string, unknown>[] = [];
     const releasedTokens: number[] = [];
     const { factory, openSession } = createFakeSdkFactory([
-      { messages: [{ type: "system", subtype: "init", session_id: "sid-1" }, { type: "assistant", message: { content: [{ type: "text", text: "first" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
-      { messages: [{ type: "system", subtype: "init", session_id: "sid-2" }, { type: "assistant", message: { content: [{ type: "text", text: "second" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
-      { messages: [{ type: "conversation_reset", session_id: "sid-2" }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
-      { messages: [{ type: "system", subtype: "init", session_id: "sid-3" }, { type: "assistant", message: { content: [{ type: "text", text: "after clear" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+      { messages: [{ type: "assistant", message: { content: [{ type: "text", text: "first" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+      { messages: [{ type: "assistant", message: { content: [{ type: "text", text: "second" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+      { messages: [{ type: "conversation_reset" }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+      { messages: [{ type: "assistant", message: { content: [{ type: "text", text: "after clear" }] } }, { type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
     ]);
     const recordingFactory = vi.fn(async (options: Record<string, unknown>) => {
       const sdk = await (factory as (opts: Record<string, unknown>) => Promise<{ openSession: (req: Record<string, unknown>) => Promise<unknown> }>)(options);
@@ -1628,56 +1570,88 @@ describe("AgentChatRegistry — idle child eviction", () => {
         }),
       };
     }) as never;
+    const recorded = fakeHistory();
 
     const registry = new AgentChatRegistry(recordingFactory, { idleTtlMs: 50 });
     try {
       const chat = await registry.ensure("claude-idle", () => ({
-        ...freshSeedFor(claudeHome),
+        ...seedFor(),
+        history: recorded.history,
         releaseFleetMcpServers: () => { releasedTokens.push(releasedTokens.length + 1); },
       }));
       const liveEvents: AgentChatJournalEvent[] = [];
       chat.subscribe((entry) => liveEvents.push(entry));
 
-      // 1) prepare-only(첫 입력·전사록 전) 유휴 회수 -> 재개 시 없는 파일 resume이 아니라 초기 fresh 요청 유지
+      // prepare-only 자식도 유휴면 회수하고 토큰을 돌려준다.
       await chat.prepare();
       expect(chat.hasChild).toBe(true);
       await vi.waitFor(() => expect(chat.hasChild).toBe(false));
       expect(releasedTokens.length).toBe(1);
-      expect(liveEvents.some((entry) => entry.event.kind === "error" && entry.event.code === "chat_session_lost")).toBe(false);
 
-      // 2) Turn 1(sid-1 전사록 생성) -> 유휴 회수 -> Turn 2는 sid-1 resume, 기존 구독자가 계속 수신
-      touchTranscript("sid-1");
-      chat.send("turn 1");
-      await drainTurn(registry, "claude-idle");
-      expect(openRequests[1]).toMatchObject({ sessionId: "11111111-2222-4333-8444-555555555555" });
-      expect(openRequests[1]).not.toHaveProperty("resume");
-      await vi.waitFor(() => expect(chat.hasChild).toBe(false));
-
-      touchTranscript("sid-2");
-      chat.send("turn 2");
-      await drainTurn(registry, "claude-idle");
-      expect(openRequests[2]).toMatchObject({ resume: "sid-1" });
-      expect(openRequests[2]).not.toHaveProperty("sessionId");
-      expect(liveEvents.some((entry) => entry.event.kind === "text" && entry.event.text === "second")).toBe(true);
-
-      // 3) 회전된 sid-2 뒤 /clear -> 새 전사록 없이 유휴 회수 -> 다음 턴은 과거 sid-2를 되살리지 않고 새 세션
+      for (const text of ["turn 1", "turn 2"]) {
+        chat.send(text);
+        await drainTurn(registry, "claude-idle");
+        await vi.waitFor(() => expect(chat.hasChild).toBe(false));
+      }
       chat.send("/clear");
       await drainTurn(registry, "claude-idle");
       await vi.waitFor(() => expect(chat.hasChild).toBe(false));
-
       chat.send("after clear");
       await drainTurn(registry, "claude-idle");
-      expect(openRequests[3]).not.toHaveProperty("resume");
-      expect(typeof openRequests[3]?.sessionId).toBe("string");
-      expect(openRequests[3]?.sessionId).not.toBe("sid-2");
-      expect(openSession).toHaveBeenCalledTimes(4);
+
+      // 어느 자식도 지난 CLI 대화를 잇거나 갈라 내거나 좌표를 못박지 않는다 — 회수 뒤의 자식은 늘 새 세션이다.
+      expect(openSession).toHaveBeenCalledTimes(5);
+      for (const request of openRequests) {
+        for (const key of ["resume", "sessionId", "forkSession", "continue"]) expect(request).not.toHaveProperty(key);
+      }
+      // 기존 구독자는 자식이 바뀌어도 같은 원장을 계속 받는다.
+      expect(liveEvents.some((entry) => entry.event.kind === "text" && entry.event.text === "second")).toBe(true);
       expect(liveEvents.some((entry) => entry.event.kind === "error" && entry.event.code === "chat_session_lost")).toBe(false);
+      // 새 CLI 세션마다 대화 기록에 경계가 서고, 라이브 대화는 기록에 남는다.
+      expect(recorded.boundaries.map((boundary) => boundary.reason)).toEqual(["open", "open", "open", "open", "clear", "open"]);
+      expect(recorded.appended.some((event) => event.kind === "dispatch" && event.text === "turn 2")).toBe(true);
     } finally {
       await registry.disposeAll();
     }
   });
 
-  it("reclaims an idle Antigravity child and resumes the same ACP session without replaying duplicate history", async () => {
+  it("finishes the running turn on the old account and opens a new CLI session before the next turn after an account or provider switch", async () => {
+    const home = tempDir("chat-switch-");
+    const homes = fakeHomes(home);
+    const { factory, openSession, liveSession } = createFakeSdkFactory([
+      { messages: [{ type: "assistant", message: { content: [{ type: "text", text: "one" }] } }] },
+      { messages: [{ type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+      { messages: [{ type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+    ]);
+    const recorded = fakeHistory();
+    const registry = new AgentChatRegistry(factory);
+    try {
+      const chat = await registry.ensure("switch", () => ({ ...seedFor(), runtimes: runtimesFor(home, homes), history: recorded.history }));
+      chat.send("first");
+      await vi.waitFor(() => expect(registry.isBusy("switch")).toBe(true));
+      await vi.waitFor(() => expect(openSession).toHaveBeenCalledTimes(1));
+      // 턴이 도는 사이 계정이 바뀌어도 그 턴은 연 세션에서 끝난다.
+      homes.bump("claude");
+      liveSession()!.emit({ type: "result", subtype: "success", is_error: false, duration_ms: 1 });
+      await drainTurn(registry, "switch");
+      expect(openSession).toHaveBeenCalledTimes(1);
+
+      // 다음 턴 전에 새 CLI 세션을 연다.
+      chat.send("second");
+      await drainTurn(registry, "switch");
+      expect(openSession).toHaveBeenCalledTimes(2);
+
+      // 판이 그대로면 같은 자식을 쓴다.
+      chat.send("third");
+      await drainTurn(registry, "switch");
+      expect(openSession).toHaveBeenCalledTimes(2);
+      expect(recorded.boundaries.map((boundary) => boundary.reason)).toEqual(["open", "account-switch"]);
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
+  it("reclaims an idle Antigravity child and reopens it as a new ACP session without loading history", async () => {
     const cwd = tempDir("chat-idle-agy-");
     const methodLog = path.join(cwd, "methods.log");
     const script = `
@@ -1703,11 +1677,11 @@ describe("AgentChatRegistry — idle child eviction", () => {
     const registry = new AgentChatRegistry(factory, { idleTtlMs: 80 });
     try {
       const chat = await registry.ensure("agy-idle", () => ({
-        ...freshSeedFor(cwd),
+        ...seedFor(),
         cwd,
         model: "antigravity--gemini-4-neon",
         effort: undefined,
-        runtimes: { antigravity: { geminiDir: path.join(cwd, "agy"), spawnProcess, executableOverride: () => process.execPath } },
+        runtimes: { ...runtimesFor(cwd), stdio: { spawnProcess, agyExecutableOverride: () => process.execPath } },
       }));
       const liveEvents: AgentChatJournalEvent[] = [];
       chat.subscribe((entry) => liveEvents.push(entry));
@@ -1723,9 +1697,9 @@ describe("AgentChatRegistry — idle child eviction", () => {
       await drainTurn(registry, "agy-idle");
       expect(spawnProcess).toHaveBeenCalledTimes(2);
       const calls = readFileSync(methodLog, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; sessionId: string | null });
-      expect(calls.filter((call) => call.method === "session/new")).toHaveLength(1);
+      expect(calls.filter((call) => call.method === "session/new")).toHaveLength(2);
       expect(calls.filter((call) => call.method === "session/close")).toHaveLength(1);
-      expect(calls.filter((call) => call.method === "session/resume")).toEqual([{ method: "session/resume", sessionId: "agy-idle-1" }]);
+      expect(calls.filter((call) => call.method === "session/resume")).toEqual([]);
       expect(calls.filter((call) => call.method === "session/load")).toEqual([]);
       expect(liveEvents.filter((entry) => entry.event.kind === "text" && entry.event.text === "reply:agy-idle-1")).toHaveLength(2);
     } finally {
@@ -1857,7 +1831,8 @@ describe("AgentChatRegistry — idle child eviction", () => {
       releaseClose!();
       await drainTurn(registry, "race");
       expect(openSession).toHaveBeenCalledTimes(2);
-      expect(openRequests[1]).toMatchObject({ resume: "sid-race" });
+      // 회수 뒤의 자식은 지난 CLI 대화를 잇지 않는 새 세션이다.
+      expect(openRequests[1]).not.toHaveProperty("resume");
       expect(events.some((entry) => entry.event.kind === "text" && entry.event.text === "raced ok")).toBe(true);
     } finally {
       await registry.disposeAll();

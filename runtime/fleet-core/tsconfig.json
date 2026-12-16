@@ -26,8 +26,8 @@
       "@fleet-console/infra": [
         "../../runtime/fleet-core/foundation/infra/dist/index.d.ts"
       ],
-      "@fleet-console/ai-gateway": [
-        "../../runtime/fleet-core/features/ai-gateway/runtime/dist/index.d.ts"
+      "@fleet-console/models": [
+        "../../runtime/fleet-core/features/models/runtime/dist/index.d.ts"
       ],
       "@fleet-console/protocol/desktop": [
         "../fleet-protocol/desktop/index.ts"

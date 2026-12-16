@@ -1,7 +1,5 @@
 import type { AgentOptionsService } from "@fleet-console/infra";
 import http from "node:http";
-import net from "node:net";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, promises as fs, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +12,7 @@ import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { registerAgentRoutes } from "../../features/execution/host/agent/routes.js";
+import { createChatHistoryStore } from "../../features/execution/host/agent/chat-history/index.js";
 import { attachAgentChatSocket } from "../../features/execution/host/agent/chat-ws.js";
 import { createConsoleControl } from "../../features/execution/host/console-control.js";
 import { resolveAgentCliBinary } from "../../features/execution/host/agent/agent-cli-paths.js";
@@ -205,46 +204,18 @@ describe("agent chat mode routes", () => {
     await vi.waitFor(() => expect(harness.consoleControl.observe(member)?.output).toMatchObject({
       outcome: "succeeded", report: { sentTo: ["commander", "nobody-here", "commander"], byPerson: false, answer, pendingWork: false },
     }));
-    if (process.platform === "darwin" || process.platform === "linux") {
-      // CLI 2.1.296의 실제 producer(byte 189832312)가 쓰는 필드다. socket 번호로 PID를 추측할 수 없는 주소를 쓴다.
-      // 실제 CLI/모델을 기동한 증거가 아니라 live 등록 → 공개 Objective 좌표 경계의 로컬 검증이다.
-      const socketPath = path.join(harness.fleetDataDir, "reply.sock");
-      const inbox = net.createServer();
-      await new Promise<void>((resolve, reject) => { inbox.once("error", reject); inbox.listen(socketPath, resolve); });
-      cleanups.push(() => new Promise<void>((resolve) => inbox.close(() => resolve())));
-      const registry = path.join(harness.fleetDataDir, "sessions");
-      await fs.mkdir(registry, { recursive: true });
-      const file = path.join(registry, `${process.pid}.json`);
-      const registration = { pid: process.pid, sessionId: "registered-commander", messagingSocketPath: socketPath,
-        procStart: execFileSync("ps", ["-o", "lstart=", "-p", String(process.pid)], { env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, encoding: "utf8" }).trim() };
-      (harness.objectiveRecord(commander)!.session as Record<string, unknown>).id = registration.sessionId;
-      await fs.writeFile(file, JSON.stringify(registration));
-      const sendToAddress = async (id: string) => {
-        harness.emitToLatest(sent(id, `uds:${socketPath}`, "Report through the reply address."));
-        harness.emitToLatest(settled(id, true));
-        await vi.waitFor(() => expect(sentResult(id)).toBeDefined());
-      };
-      await sendToAddress("address-live");
-      expect(sentResult("address-live")).toMatchObject({ recipientObjectiveId: commander });
-      expect(normalizeChatModeFrame(sentFrame("address-live")!.raw, windowStart, Date.now(), vectorIds)).toEqual(CHAT_MODE_VECTORS.sendMessageAddressResolved);
-      expect(received().at(-1)).toMatchObject({ id: `${member}:address-live`, senderObjectiveId: member });
-      // 죽은/재사용된 PID 등록은 주소가 같아도 해석하지 않는다.
-      await fs.writeFile(file, JSON.stringify({ ...registration, procStart: "not-this-process" }));
-      await sendToAddress("address-stale");
-      expect(sentResult("address-stale")).not.toHaveProperty("recipientObjectiveId");
-      await fs.writeFile(file, JSON.stringify(registration));
-      // 같은 provider 신원을 두 Objective이 주장하면 둘 중 하나를 고르지 않는다.
-      (harness.objectiveRecord(member)!.session as Record<string, unknown>).id = registration.sessionId;
-      await sendToAddress("address-ambiguous");
-      expect(sentResult("address-ambiguous")).not.toHaveProperty("recipientObjectiveId");
-      expect(received()).toHaveLength(3);
-      const publicResult = JSON.stringify(sentResult("address-live"));
-      expect(publicResult).not.toContain(registration.sessionId);
-      expect(publicResult).not.toContain(socketPath);
-      expect(JSON.stringify(sentFrames.map(({ event }) => event))).not.toContain(socketPath);
-      harness.emitToLatest({ type: "result", subtype: "success", is_error: false, duration_ms: 1, result: "Address reported." });
-      await vi.waitFor(() => expect(harness.consoleControl.observe(member)?.output.report?.answer).toBe("Address reported."));
-    }
+    // Fleet은 CLI 세션 좌표를 기록하지 않으므로 CLI 소켓 주소(`uds:`)로는 받는 Objective을 정하지 않는다 — 이름 주소만 푼다.
+    // 그 주소는 원장·결과 어디에도 실리지 않는다.
+    const receivedBeforeAddress = received().length;
+    const socketPath = path.join(harness.fleetDataDir, "reply.sock");
+    harness.emitToLatest(sent("address-cli", `uds:${socketPath}`, "Report through the reply address."));
+    harness.emitToLatest(settled("address-cli", true));
+    await vi.waitFor(() => expect(sentResult("address-cli")).toBeDefined());
+    expect(sentResult("address-cli")).not.toHaveProperty("recipientObjectiveId");
+    expect(received()).toHaveLength(receivedBeforeAddress);
+    expect(JSON.stringify(sentFrames.map(({ event }) => event))).not.toContain(socketPath);
+    harness.emitToLatest({ type: "result", subtype: "success", is_error: false, duration_ms: 1, result: "Address reported." });
+    await vi.waitFor(() => expect(harness.consoleControl.observe(member)?.output.report?.answer).toBe("Address reported."));
     // 외부 대기(백그라운드 셸)를 걸고 말없이 닫은 턴은 다시 깨어날 일이 남은 턴이다 — 보낸 말이 없어도 멈춘 턴과 가른다.
     harness.emitToLatest({ type: "assistant", message: { content: [{ type: "text", text: "Waiting for CI." }] } });
     harness.emitToLatest({ type: "system", subtype: "task_started", task_id: "ci-wait", task_type: "local_bash", description: "gh run watch" });
@@ -439,26 +410,15 @@ describe("agent chat mode routes", () => {
     expect(harness.responses.at(-1)).toEqual({ status: 400, body: { error: "invalid_channel" } });
   });
 
-  it("restores a legacy chat live, reads its saved conversation without a child and continues it on send", async () => {
+  it("restores a legacy chat live, reads its saved conversation without a child and starts a new CLI session on send", async () => {
     const windowStart = Date.now();
-    // 이전 durable 채팅도 조회만으로 SDK를 열지 않으며, 첫 메시지가 같은 대화를 이어 간다.
+    // 이전 durable 채팅도 조회만으로 SDK를 열지 않으며, 첫 메시지는 지난 CLI 대화를 잇지 않는 새 세션으로 간다.
     const harness = await createHarness();
     const sessionId = await harness.createSession();
     const verifier = await harness.createSession();
     (harness.objectiveRecord(verifier)!.session as Record<string, unknown>).sessionName = "verifier";
-    // 지금 유효한 주소라도 과거 발신의 수신 신원으로 쓰지 않는다.
+    // 소켓 주소로 보낸 과거 발신은 수신 신원으로 풀지 않는다.
     const socketPath = path.join(harness.fleetDataDir, "replay.sock");
-    if (process.platform === "darwin" || process.platform === "linux") {
-      const inbox = net.createServer();
-      await new Promise<void>((resolve, reject) => { inbox.once("error", reject); inbox.listen(socketPath, resolve); });
-      cleanups.push(() => new Promise<void>((resolve) => inbox.close(() => resolve())));
-      const registry = path.join(harness.fleetDataDir, "sessions");
-      await fs.mkdir(registry, { recursive: true });
-      const registration = { pid: process.pid, sessionId: "current-socket-owner", messagingSocketPath: socketPath,
-        procStart: execFileSync("ps", ["-o", "lstart=", "-p", String(process.pid)], { env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, encoding: "utf8" }).trim() };
-      (harness.objectiveRecord(verifier)!.session as Record<string, unknown>).id = registration.sessionId;
-      await fs.writeFile(path.join(registry, `${process.pid}.json`), JSON.stringify(registration));
-    }
     harness.attachProviderSession(sessionId);
     const objectiveRecord = harness.objectiveRecord(sessionId)!;
     delete (objectiveRecord.session as Record<string, unknown>).disableAutoMemory;
@@ -510,72 +470,54 @@ describe("agent chat mode routes", () => {
     await harness.post(sessionId, "message", { text: "Continue the same plan" });
     await vi.waitFor(() => expect(harness.sends.at(-1)).toBe("Continue the same plan"));
     expect(harness.openSession.mock.calls).toHaveLength(sessionsBefore + 1);
+    expect(harness.openSession.mock.calls.at(-1)?.[0]).not.toHaveProperty("resume");
     expect(harness.sdkOptions.at(-1)?.autoMemoryEnabled).toBeUndefined();
     expect(harness.objectiveRecord(sessionId)?.session).not.toHaveProperty("disableAutoMemory");
+    // 이관 전 좌표는 지난 대화를 읽는 자리로만 남는다.
     expect((harness.objectiveRecord(sessionId)!.session as { id: string }).id).toBe(providerId);
   });
 
-  it("objective fresh session: unmarked preserves resume, marked branches fresh, switchLive stays resume", async () => {
+  it("objective sessions never resume a CLI conversation: every reopen is new while the Fleet record keeps the conversation", async () => {
     const harness = await createHarness({ cliId: "claude" });
     const sessionId = await harness.createSession();
     harness.allowConsoleUse(sessionId);
+    // 이관 전 Objective이 남긴 CLI 좌표·전사록. 이어 갈 대화가 아니라 읽기 전용 과거다.
     harness.attachProviderSession(sessionId);
-    // 새 목표는 태어날 때 이미 채팅 자식을 연다. 그 뒤 붙은 provider를 첫 턴이 보게 자식을 한 번 접는다.
     await harness.consoleControl.disposeChat?.(sessionId);
 
-    // Case 1: un-marked session -> resumes existing session
-    expect(harness.consoleControl.isNextOpenFresh(sessionId)).toBe(false);
+    // 저장된 좌표가 있어도 새 CLI 세션으로 연다.
     await harness.post(sessionId, "message", { text: "turn when off" });
     await vi.waitFor(() => expect(harness.sends).toContain("turn when off"));
-    const firstRequest = harness.openSessionRequests.at(-1) as { resume?: string; sessionId?: string };
-    expect(firstRequest?.resume).toBe("sid-live");
+    const noCliContinuation = (request: unknown) => {
+      for (const key of ["resume", "sessionId", "forkSession", "continue"]) expect(request).not.toHaveProperty(key);
+    };
+    noCliContinuation(harness.openSessionRequests.at(-1));
 
-    // Case 2: fresh session marked -> opens fresh session with new random UUID
+    // 재기동 안내 표시는 남는다 — 지휘관의 첫 지시가 중단 사실을 알리는 데 쓴다. 열기 자체는 언제나 새 세션이다.
     await harness.consoleControl.disposeChat?.(sessionId);
     harness.markNextOpenFresh(sessionId);
     expect(harness.consoleControl.isNextOpenFresh(sessionId)).toBe(true);
-    harness.setSdkSessionId("sid-second");
     await harness.post(sessionId, "message", { text: "turn when on" });
     await vi.waitFor(() => expect(harness.sends).toContain("turn when on"));
-    expect(harness.consoleControl.isNextOpenFresh(sessionId)).toBe(true);
     expect(harness.consoleControl.consumeFreshNotice(sessionId)).toBe(true);
-    expect(harness.consoleControl.isNextOpenFresh(sessionId)).toBe(false); // consumed
-    const secondRequest = harness.openSessionRequests.at(-1) as { resume?: string; sessionId?: string };
-    expect(secondRequest?.resume).toBeUndefined();
-    expect(secondRequest?.sessionId).toBeDefined();
-    expect(secondRequest?.sessionId).not.toBe("sid-live");
+    expect(harness.consoleControl.isNextOpenFresh(sessionId)).toBe(false);
+    noCliContinuation(harness.openSessionRequests.at(-1));
+    // Fleet은 새 CLI 좌표를 받아 적지 않는다. 이관 전 좌표는 손대지 않고 남아 과거 재생에 쓰인다.
+    expect(harness.getRecord(sessionId)?.session).toMatchObject({ id: "sid-live", transcriptPath: expect.any(String) });
+    expect((harness.getRecord(sessionId)?.session as { previousSessions?: unknown[] }).previousSessions).toBeUndefined();
 
-    // Case 2b: another fresh session accumulates both ancestors in previousSessions with harness (Criteria 4)
-    await harness.consoleControl.disposeChat?.(sessionId);
-    harness.markNextOpenFresh(sessionId);
-    harness.setSdkSessionId("sid-third");
-    await harness.post(sessionId, "message", { text: "third generation" });
-    await vi.waitFor(() => expect(harness.sends).toContain("third generation"));
-    const record = harness.getRecord(sessionId);
-    const prevSessions = (record?.session as { previousSessions?: unknown[] })?.previousSessions;
-    expect(prevSessions).toHaveLength(2);
-    expect(record?.session).toMatchObject({ disableAutoMemory: false });
-    expect(harness.sdkOptions.at(-1)?.autoMemoryEnabled).toBe(true);
-    expect(prevSessions?.[0]).toMatchObject({ id: "sid-live", harness: "claude-code" });
-    expect(prevSessions?.[1]).toMatchObject({ id: "sid-second", harness: "claude-code" });
-
-    // Case 3: switchLive maintains coordinates change in-place without restarting as new session
+    // 같은 공급자 안의 모델 변경은 살아 있는 자식에 적용한다 — 새로 열지 않는다.
     const beforeSwitchCount = harness.openSessionRequests.length;
     await harness.post(sessionId, "chat-coordinates", { model: "sonnet[1m]", effort: "medium" });
     expect(harness.responses.at(-1)?.status).toBe(200);
     expect(harness.openSessionRequests.length).toBe(beforeSwitchCount);
 
-    // Case 4: previous transcripts are preserved and replayed in chat journal
+    // 새로 붙은 화면은 이관 전 전사록과 Fleet 대화 기록을 함께 다시 본다 — CLI가 아니라 Fleet 기록이 과거를 돌려준다.
+    await harness.consoleControl.disposeChat?.(sessionId);
     const frames = await harness.openChatSocket(sessionId);
-    const dispatches = frames.filter((frame) => frame.event.kind === "dispatch");
-    expect(dispatches.some((frame) => (frame.event as { text?: string }).text === "first order")).toBe(true);
-
-    // Case 5: stop preserves existing previousSessions in record
-    const recordBefore = harness.getRecord(sessionId);
-    expect((recordBefore?.session as { previousSessions?: unknown[] })?.previousSessions).toHaveLength(2);
-    await harness.post(sessionId, "chat-stop");
-    const recordAfter = harness.getRecord(sessionId);
-    expect((recordAfter?.session as { previousSessions?: unknown[] })?.previousSessions).toHaveLength(2);
+    const dispatched = frames.filter((frame) => frame.event.kind === "dispatch").map((frame) => (frame.event as { text?: string }).text);
+    expect(dispatched).toEqual(expect.arrayContaining(["first order", "turn when off", "turn when on"]));
+    expect(dispatched.indexOf("first order")).toBeLessThan(dispatched.indexOf("turn when off"));
   });
 
   it("does not dispose a chat session on objective complete() when a background shell job is live even though observe() reports idle", async () => {
@@ -842,11 +784,24 @@ ts: { createdAt, updatedAt: createdAt }};
 
   const previousTerminalCommand = process.env.FLEET_TERMINAL_CMD;
   process.env.FLEET_TERMINAL_CMD = "test-terminal";
+  // 계정 홈 선택기의 대역 — Claude 자식은 하네스가 만든 격리 홈에서 뜬다.
+  const homes = { resolve: async () => ({ home: sdkConfigDir }), revision: () => 0 } as never;
+  // Fleet 대화 기록 — Objective 폴더는 Objective 저장소가 세우는 자리이므로 하네스가 대신 세운다.
+  const chatHistory = createChatHistoryStore({
+    consoleDataDir: fleetDataDir,
+    resolveObjective: (id) => {
+      const record = objectiveRecords.find((candidate) => candidate.id === id);
+      const commodoreId = record?.commodoreId ?? "owner-1";
+      mkdirSync(path.join(fleetDataDir, "commodore", commodoreId, "objectives", id), { recursive: true });
+      return { commodoreId };
+    },
+    legacyProjectsDir: path.join(fleetDataDir, "projects"),
+  });
   const start = () => registerAgentRoutes(ctx, chatTransport, {
+    homes,
+    chatHistory,
     agentOptionsService: agentOptionsStub,
     commodoreAutoMemoryEnabled: () => options.autoMemoryEnabled?.() ?? true,
-    // 모델 좌표 후보는 모델 로스터(Settings › AI Gateway)다 — 운영처럼 Claude 항목이 켜진 로스터를 둔다.
-    readAiGatewaySettings: () => ({ version: 1, models: [{ id: "claude--sonnet" }, { id: "claude--opus-1m" }] }),
     ...(options.basePromptEnabled !== undefined ? { commodoreSystemPrompts: { exists: (id: string) => id === "owner-1", basePromptEnabled: (id: string | undefined) => id === "owner-1" ? options.basePromptEnabled! : true, setBasePromptEnabled: () => true, subagentsKept: () => false, keepSubagents: () => false, purge: () => {}, migrate: () => {} } } : {}),
   });
   let api = await start();

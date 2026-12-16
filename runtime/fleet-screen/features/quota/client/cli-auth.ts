@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { CLI_AUTH_CHANGED_CHANNEL, type CliAuthProvider, type CliAuthState } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import { CLI_AUTH_CHANGED_CHANNEL, type CliAuthProvider, type CliAuthState } from "@fleet-console/protocol/features/models/shared/oauth";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
@@ -80,7 +80,7 @@ async function readAuth(api: ClientApiCapability, provider: CliAuthProvider) {
   if (login.phase === "signed_in") resetLogin(provider);
 }
 
-export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability | null) {
+export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability | null, selectedId: string | null) {
   const activeServer = useOptionalActiveServerStore();
   const generation = serverGeneration;
   const slot = slots[provider];
@@ -108,7 +108,7 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
   }, [api, refresh]);
   useEffect(() => {
     if (phase !== "starting" && phase !== "pending") refresh();
-  }, [activeServer, phase, refresh]);
+  }, [activeServer, phase, refresh, selectedId]);
 
   async function change(action: "logout" | "usage", connected?: boolean) {
     if (!api || generation !== serverGeneration || slot.snapshot.working || slot.snapshot.auth?.busy) return;
@@ -117,7 +117,8 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
     const authRevision = snapshot.auth?.authRevision;
     if (action === "logout") {
       if (!authRevision || slot.snapshot.auth?.status !== "signed_in" || authRevision !== slot.snapshot.auth.authRevision) return;
-    } else if (provider !== "claude") return;
+    } else if (provider !== "claude" || !selectedId || (!slot.snapshot.restricted
+      && (slot.snapshot.auth?.accountId !== selectedId || slot.snapshot.auth.status !== "signed_in"))) return;
     const revision = ++slot.revision;
     slot.publish({ ...slot.snapshot, working: true, error: null });
     let error: Snapshot["error"] = action;
@@ -130,7 +131,7 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
       const response = await api.fetch(action === "logout" ? `quota/${provider}/logout` : "quota/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action === "logout" ? { confirmed: true, authRevision } : { provider, connected }),
+        body: JSON.stringify(action === "logout" ? { confirmed: true, authRevision } : { provider, connected, id: selectedId }),
       });
       const result = await response.json();
       if (response.ok && (action === "logout" ? result?.provider === provider && result.status === "signed_out" : result?.providers?.claude)) error = null;
@@ -143,7 +144,7 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
     slot.publish({ ...slot.snapshot, auth: null, working: false, error });
     // 명령의 결과가 불확실해도 CLI가 이미 바뀌었을 수 있다. 이전 계정의 조회는 받지 않는다.
     const cleared = error ? undefined : action === "logout" ? "signed_out" : connected ? undefined : "not_connected";
-    refreshAfterCliChange(api, cleared && { provider, status: cleared });
+    refreshAfterCliChange(api, cleared && { provider, status: cleared, accountId: selectedId });
     await readAuth(api, provider);
   }
 

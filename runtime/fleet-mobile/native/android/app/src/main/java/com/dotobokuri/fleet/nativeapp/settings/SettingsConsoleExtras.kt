@@ -123,7 +123,7 @@ interface SettingsConsoleExtrasPort {
 }
 
 internal object SettingsConsoleExtrasCodec {
-  private val defaultProviderOrder = listOf("claude", "codex", "antigravity", "gemini", "anthropic")
+  private val defaultProviderOrder = listOf("claude", "codex", "antigravity", "anthropic")
 
   fun decodeConsoleStatus(status: Int, body: ByteArray): SettingsConsoleStatusInfo {
     val obj = parseSuccessObject(status, body)

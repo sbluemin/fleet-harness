@@ -13,7 +13,7 @@ import { createLaunchAttachmentStore } from "../features/execution/host/agent/la
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AgentEvent, AgentInput } from "../features/execution/shared/agent.js";
 import { CONVERSATION_REFERENCE_MARK as MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { resolveRosterCoordinate, type ModelCoordinate } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { resolveRosterCoordinate, type ModelCoordinate } from "@fleet-console/protocol/features/models/shared/models";
 import { defineConsoleTool } from "../features/execution/shared/actions.js";
 import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -24,13 +24,14 @@ import { commodoreTranscriptEntrySchema } from "../features/commodore/host/schem
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { createConsoleResidentAgentHost, type ConsoleResidentAgentHost as AgentHost, type ConsoleResidentOptions as AgentSessionOptions } from "../features/execution/host/agent/console-resident.js";
 import type { AgyProcessSpawner } from "@fleet-console/agent-runtime/antigravity";
-import type { ClaudeGatewayMessage, ClaudeGatewaySdk } from "@fleet-console/agent-runtime/claude";
+import type { ClaudeMessage, ClaudeSdk } from "@fleet-console/agent-runtime/claude";
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";
 import { createCommodoreFeature, createCommodoreOwnership } from "../features/commodore/host/index.js";
-import { createModelRosterHost } from "../features/ai-gateway/host/model-roster.js";
+import { createModelRosterHost } from "../features/models/host/model-roster.js";
 import { createCommodoreCreator } from "../features/commodore/host/creation.js";
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
 import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
+import { createCommodorePluginAuth } from "../features/commodore/host/plugin-auth.js";
 import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
 import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
 import { objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -120,7 +121,7 @@ it("persists UUID section order through the public route without rewriting entit
   const sidebarEvents: unknown[] = [];
   const write = vi.fn((ids: readonly string[]) => { settings.update((current) => ({ ...current, commodoreOrder: ids })); });
   // 지휘관 로스터는 살아 있는 두 모델만 담는다 — 제거된 모델의 저장값은 기존 로스터 폴백으로 선다.
-  const launchRoster = [{ id: "gateway:codex", label: "Codex", rows: [
+  const launchRoster = [{ id: "provider:codex", label: "Codex", rows: [
     { id: "codex--gpt-6.2-sol", label: "Sol", launch: { model: "codex--gpt-6.2-sol" } },
     { id: "codex--gpt-6.2-astra", label: "Astra", launch: { model: "codex--gpt-6.2-astra" } },
   ] }];
@@ -145,7 +146,7 @@ it("persists UUID section order through the public route without rewriting entit
     events: { registerSseChannel: () => () => {}, subscribe: () => () => {}, publish: (channel, value) => { if (channel === "commodore-sidebar") sidebarEvents.push(value); else events.push(value as CommodoreEvent); } },
     http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: unknown) => { result = { status, value }; } } as never,
     security: { isTerminalAuthorized: () => authorized } as never,
-    agent: { baseUrl: () => "http://127.0.0.1", resolveExecutablePath: async () => { throw new Error("unexpected_agent_launch"); } } as never,
+    agent: { resolveExecutablePath: async () => { throw new Error("unexpected_agent_launch"); } } as never,
     experiments: undefined, models: models as never, attachments: undefined,
   });
   let feature = create();
@@ -268,7 +269,7 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
     events: { registerSseChannel: () => () => {}, subscribe: () => () => {}, publish: (channel, value) => { if (channel !== "commodore-sidebar") events.push(value as CommodoreEvent); } },
     http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: unknown) => { result = { status, value }; } } as never,
     security: { isTerminalAuthorized: () => authorized } as never,
-    agent: { baseUrl: () => "http://127.0.0.1", resolveExecutablePath: async () => { throw new Error("unexpected_agent_launch"); } } as never,
+    agent: { resolveExecutablePath: async () => { throw new Error("unexpected_agent_launch"); } } as never,
     experiments, models: undefined, attachments: undefined,
   });
   let feature = create();
@@ -997,7 +998,7 @@ it("holds deletion admission until writers stop and preserves the owner on stop 
   const deletion = createCommodoreDeletion({ ownership, store, consoleDataDir: dir,
     supervisor: { stopForDeletion: async () => {}, sync: () => {} } as never,
     summary: () => ({ commodoreId: id, alias: "Owned", label: "Owned", theaters: [], active: false, run: { phase: "off", totals: { session: 0, costUsd: 0, actions: 0 } } }) as never,
-    host: { preview: () => ({ objectives: { total: 1, active: 1, archived: 0 }, runningSessions: 1 }), stopObjectives: stop, detachObjectives: detach, cleanup: () => ["settings_cleanup_failed"], claudeProjectsDirectory: path.join(dir, "claude", "projects") }, removing, removed,
+    host: { preview: () => ({ objectives: { total: 1, active: 1, archived: 0 }, runningSessions: 1 }), stopObjectives: stop, detachObjectives: detach, cleanup: () => ["settings_cleanup_failed"] }, removing, removed,
   });
   const deleting = deletion.remove(id, "Owned");
   const failed = expect(deleting).rejects.toThrow("archive_stop_failed");
@@ -2078,6 +2079,77 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     await legacy.refresh("claude-plugins-official");
   });
 
+  it("isolates MCP OAuth children, callbacks and cached status across Claude account generations", async () => {
+    const pluginId = "example@test", ids = [pluginId], name = "plugin:example:remote";
+    let generation = 0;
+    let home: string | null = "account-a";
+    const connected = new Set([home]);
+    const opened: string[] = [], closed: string[] = [];
+    const changed = vi.fn(), submitted = vi.fn();
+    let signalPending!: () => void, finishPending!: () => void;
+    const pending = new Promise<void>((resolve) => { signalPending = resolve; });
+    const release = new Promise<void>((resolve) => { finishPending = resolve; });
+    const auth = createCommodorePluginAuth({
+      homes: {
+        revision: () => generation,
+        async resolve(provider) {
+          if (provider !== "claude" || !home) throw new Error("signed out");
+          return { home };
+        },
+      },
+      changed, env: () => ({ EXAMPLE_KEY: "fixture" }),
+      servers: () => [
+        { pluginId, name, server: "remote", mode: "oauth", config: { type: "http", url: "https://example.invalid/mcp" }, keys: [], saved: [], missing: [], unsupported: [] },
+        { pluginId, name: "local", server: "local", mode: "key", config: { type: "stdio", command: "not-invoked" }, keys: ["EXAMPLE_KEY"], saved: ["EXAMPLE_KEY"], missing: [], unsupported: [] },
+      ],
+      control: { async open(_servers, _env, configDir) {
+        opened.push(configDir);
+        const state = generation;
+        return { release: async () => {}, control: {
+          alive: true, close: () => { closed.push(configDir); },
+          status: async () => [{ name, status: connected.has(configDir) ? "connected" : "needs-auth" }],
+          authenticate: async () => {
+            if (configDir === "account-c") { signalPending(); await release; }
+            return { requiresUserAction: true, authUrl: `https://example.invalid/login?state=${state}` };
+          },
+          submitCallbackUrl: async () => { submitted(configDir); connected.add(configDir); },
+          clearAuth: async () => { connected.delete(configDir); }, reconnect: async () => {},
+        } };
+      } },
+    });
+    try {
+      expect((await auth.status("global", ids)).plugins[0]?.servers[0]?.state).toBe("connected");
+      home = "account-b"; generation++;
+      expect((await auth.status("global", ids)).plugins[0]?.servers[0]?.state).toBe("needs-auth");
+      expect((await auth.start("global", ids, pluginId, "remote")).authUrl).toContain("state=1");
+      generation++;
+      expect((await auth.start("global", ids, pluginId, "remote")).authUrl).toContain("state=2");
+      expect(closed).toEqual(["account-a", "account-b"]);
+      await expect(auth.callback("global", ids, pluginId, "remote", "http://localhost/callback?state=1")).rejects.toMatchObject({ code: "invalid_request" });
+      expect(submitted).not.toHaveBeenCalled();
+      const done = await auth.callback("global", ids, pluginId, "remote", "http://localhost/callback?state=2");
+      expect(done.plugins[0]?.servers[0]?.state).toBe("connected");
+      expect(submitted).toHaveBeenCalledWith("account-b");
+      expect(opened).toEqual(["account-a", "account-b", "account-b", "account-b"]);
+      expect(changed).toHaveBeenCalledOnce();
+      home = null; generation++;
+      expect(await auth.status("global", ids)).toMatchObject({ checked: false, plugins: [{ servers: [
+        { mode: "oauth", state: "failed", failure: "unsupported" }, { mode: "key", state: "key-set" },
+      ] }] });
+      await expect(auth.start("global", ids, pluginId, "remote")).rejects.toMatchObject({ code: "auth_unsupported" });
+      expect(opened).toHaveLength(4);
+      home = "account-c"; generation++;
+      const late = auth.start("global", ids, pluginId, "remote");
+      await pending;
+      home = "account-a"; generation++;
+      expect((await auth.status("global", ids)).plugins[0]?.servers[0]?.state).toBe("connected");
+      finishPending();
+      await expect(late).rejects.toMatchObject({ code: "auth_unsupported" });
+      expect((await auth.status("global", ids)).plugins[0]?.servers[0]?.state).toBe("connected");
+      expect(changed).toHaveBeenCalledOnce();
+    } finally { finishPending(); await auth.dispose(); }
+  });
+
   it("uses the global plugin scope for MCP auth and key routes and rejects per-commodore commodoreId", async () => {
     const h = harness();
     const calls: string[] = [];
@@ -2463,7 +2535,7 @@ describe("commodore session", () => {
 
     // 세션 — 설명 본문이 시스템 프롬프트의 `# Description` 절로 실리고 깨움 턴에는 실리지 않으며, 정보 도구와 프롬프트 안내도 노출하지 않는다.
     const options = stub.created[0]!;
-    expect(options).toMatchObject({ model: "opus[1m]", effort: "high", continuation: "conversation" });
+    expect(options).toMatchObject({ model: "opus[1m]", effort: "high" });
     expect(options.systemPrompt).toContain("owner UUID t1");
     expect(options.systemPrompt).toContain("read in English,");
     expect(options.systemPrompt).toContain("# Description\n```markdown\nFix remote first.\n```");
@@ -3642,14 +3714,13 @@ describe("commodore supervisor", () => {
       let activePrompt: { id: number; write: (frame: Record<string, unknown>) => void } | null = null;
       const stubTransport = { mount: () => ({ url: async () => "http://127.0.0.1:1/mcp/test", dispose: () => undefined }) };
       const host = createConsoleResidentAgentHost({
-        baseUrl: () => "http://127.0.0.1:1",
         resolveExecutablePath: async () => "/unused/claude",
         browserMcp: stubBrowserMcp,
         runtimes: {
-          antigravity: {
-            geminiDir: path.join(h.objectivesDir, "agy-gemini"),
+          homes: { revision: () => 0, resolve: async () => ({ home: path.join(h.objectivesDir, "agy-gemini") }) },
+          stdio: {
             transport: stubTransport,
-            executableOverride: () => process.execPath,
+            agyExecutableOverride: () => process.execPath,
             spawnProcess: () => {
               const child = new EventEmitter() as EventEmitter & {
                 pid: number;
@@ -3803,7 +3874,7 @@ describe("commodore supervisor", () => {
         const children: { prompts: string[]; closed: boolean }[] = [];
         let replyMode: "hold-with-unconfirmed-steer" | "reply-ok" = "hold-with-unconfirmed-steer";
         const host = createConsoleResidentAgentHost({
-          baseUrl: () => "http://127.0.0.1:1",
+          runtimes: { homes: { revision: () => 0, resolve: async () => ({ home: path.join(h.objectivesDir, "account") }) } },
           resolveExecutablePath: async () => "/unused/claude",
           browserMcp: stubBrowserMcp,
           createSdk: async () => ({
@@ -3811,10 +3882,10 @@ describe("commodore supervisor", () => {
             openSession: async () => {
               const record = { prompts: [] as string[], closed: false };
               children.push(record);
-              const queue: ClaudeGatewayMessage[] = [];
+              const queue: ClaudeMessage[] = [];
               let wake: (() => void) | null = null;
               let done = false;
-              const push = (message: ClaudeGatewayMessage) => { queue.push(message); wake?.(); };
+              const push = (message: ClaudeMessage) => { queue.push(message); wake?.(); };
               return {
                 send: (input: unknown, opts?: { messageId?: string }) => {
                   if (opts?.messageId) return;
@@ -3834,7 +3905,7 @@ describe("commodore supervisor", () => {
                 },
               };
             },
-          } as unknown as ClaudeGatewaySdk),
+          } as unknown as ClaudeSdk),
         });
         const supervisor = createCommodoreSupervisor({ store: h.store, agent: host, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
         try {
@@ -4450,7 +4521,8 @@ describe("commodore supervisor", () => {
         steer: () => false, cancel() {}, dispose: async () => { entry.disposed = true; },
       };
     } };
-    const supervisor = createHostSupervisor({ store: h.store, agent, experiments: h.experiments, theaterIds: () => [], cwd: () => h.objectivesDir, theater: () => null,
+    let revision = 0;
+    const supervisor = createHostSupervisor({ accountRevision: () => revision, store: h.store, agent, experiments: h.experiments, theaterIds: () => [], cwd: () => h.objectivesDir, theater: () => null,
       board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }), emit: () => {},
     });
     const tokens = () => h.store.transcriptRead("t1").entries.flatMap((entry) => entry.kind === "wake" ? [entry.reasons] : []);
@@ -4493,6 +4565,14 @@ describe("commodore supervisor", () => {
         expect(sessions).toHaveLength(count);
         expect(sessions.at(-1)!.autoMemoryEnabled).toBe(false);
       }
+      // Changing accounts retires the old child before it can receive another message.
+      const previous = sessions.at(-1)!;
+      revision++;
+      h.store.transcriptAppend("t1", { kind: "message", text: "After account switch." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(previous.disposed).toBe(true);
+      expect(previous.sent.join("")).not.toContain("After account switch.");
+      expect(sessions.at(-1)!.sent[0]).toContain("After account switch.");
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });
 
@@ -4705,7 +4785,7 @@ describe("commodore supervisor", () => {
       const sonnetRow = { id: "sonnet", label: "Sonnet", launch: { model: "sonnet" }, chips: ["low", "medium", "high", "xhigh", "max"].map((effort) => ({ id: effort, label: effort, launch: { model: "sonnet", effort } })) };
       // 설치된 Claude Code가 별칭을 푸는 정식 id — 사령관은 그 id로 열고, 회전은 별칭 좌표로 판정한다.
       const models = {
-        resolve: (stored: ModelCoordinate, _target: unknown, fallback?: ModelCoordinate) => ({ ...resolveRosterCoordinate([{ id: "gateway:claude", label: "Claude", rows: [sonnetRow] }], stored, fallback ?? { model: "sonnet" }), wireModel: "sonnet" }),
+        resolve: (stored: ModelCoordinate, _target: unknown, fallback?: ModelCoordinate) => ({ ...resolveRosterCoordinate([{ id: "provider:claude", label: "Claude", rows: [sonnetRow] }], stored, fallback ?? { model: "sonnet" }), wireModel: "sonnet" }),
         pinClaudeVersion: async (model: string) => model === "sonnet" ? "claude-sonnet-installed" : model,
       };
       h.store.setLanguage("t1", "ko");

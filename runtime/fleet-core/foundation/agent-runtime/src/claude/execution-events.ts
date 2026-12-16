@@ -1,4 +1,4 @@
-import type { ClaudeGatewayMessage } from "./contracts.js";
+import type { ClaudeMessage } from "./contracts.js";
 
 export type ClaudeExecutionEvent =
   | { readonly kind: "text"; readonly text: string }
@@ -25,7 +25,7 @@ export type ClaudeExecutionEvent =
     }
   /**
    * 자식이 대화를 요약해 이어 갔다(`compact_boundary`). 턴 시작이든 도구 루프 중간이든 그 자리에서 온다.
-   * 토큰은 자식이 말한 그대로다 — 게이트웨이 모델이면 게이트웨이가 투영한 Claude 좌표다.
+   * 토큰은 자식이 말한 그대로다.
    */
   | {
       readonly kind: "compacted";
@@ -53,7 +53,7 @@ export interface ClaudeExecutionUsage {
 }
 
 export interface ClaudeExecutionEventDecoder {
-  decode(message: ClaudeGatewayMessage): readonly ClaudeExecutionEvent[];
+  decode(message: ClaudeMessage): readonly ClaudeExecutionEvent[];
 }
 
 /**
@@ -75,7 +75,7 @@ export function createClaudeExecutionEventDecoder(): ClaudeExecutionEventDecoder
    */
   let assistantError: string | null = null;
   return {
-    decode(message: ClaudeGatewayMessage): readonly ClaudeExecutionEvent[] {
+    decode(message: ClaudeMessage): readonly ClaudeExecutionEvent[] {
       if (!isRecord(message)) return [];
       if (message.type === "stream_event") return decodeStreamEvent(message);
       if (message.type === "assistant") {

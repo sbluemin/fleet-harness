@@ -7,7 +7,7 @@ name: Workspace Verify
 # PR에서는 돌리지 않는다: 워크스페이스 전체 스위트는 머지 후 canary에서, 배포 직전
 # 릴리스 파이프라인에서만 게이트로 쓴다.
 # 문서·마크다운 변경만 있는 push는 검증이 필요 없으므로 건너뛴다. 단 Console이
-# postinstall에서 내장 자산으로 임베드하는 Gateway 정책과 실행 hook은 제외한다.
+# postinstall에서 내장 자산으로 임베드하는 실행 hook은 제외한다.
 on:
   push:
     branches:
@@ -16,7 +16,6 @@ on:
       - 'docs/**'
       - '**/*.md'
       - '!runtime/fleet-core/foundation/agent-runtime/assets/**'
-      - '!runtime/fleet-core/features/ai-gateway/runtime/assets/**'
   workflow_call:
     inputs:
       ref:
@@ -59,7 +58,7 @@ jobs:
             runtime/fleet-core/foundation/agent-runtime/dist
             runtime/fleet-core/foundation/process/dist
             runtime/fleet-core/foundation/infra/dist
-            runtime/fleet-core/features/ai-gateway/runtime/dist
+            runtime/fleet-core/features/models/runtime/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
           restore-keys: |
             workspace-dist-${{ runner.os }}-node22-
@@ -77,7 +76,7 @@ jobs:
             runtime/fleet-core/foundation/agent-runtime/dist
             runtime/fleet-core/foundation/process/dist
             runtime/fleet-core/foundation/infra/dist
-            runtime/fleet-core/features/ai-gateway/runtime/dist
+            runtime/fleet-core/features/models/runtime/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
       # 게이트는 검증 안에서 돌아야 게이트다 — 정의만 해 두면 새 위반이 그대로 통과한다.
       - name: Check localized user-facing attributes
@@ -131,7 +130,7 @@ jobs:
             runtime/fleet-core/foundation/agent-runtime/dist
             runtime/fleet-core/foundation/process/dist
             runtime/fleet-core/foundation/infra/dist
-            runtime/fleet-core/features/ai-gateway/runtime/dist
+            runtime/fleet-core/features/models/runtime/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
           restore-keys: |
             workspace-dist-${{ runner.os }}-node22-
@@ -149,7 +148,7 @@ jobs:
             runtime/fleet-core/foundation/agent-runtime/dist
             runtime/fleet-core/foundation/process/dist
             runtime/fleet-core/foundation/infra/dist
-            runtime/fleet-core/features/ai-gateway/runtime/dist
+            runtime/fleet-core/features/models/runtime/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
       # 파일 안의 케이스는 한 러너에서 직렬이다 —
       # ps 프로세스 테이블 조회가 형제 케이스와 겹치면 안전하지 않다. -t 필터는 이름이 바뀌면 0건으로

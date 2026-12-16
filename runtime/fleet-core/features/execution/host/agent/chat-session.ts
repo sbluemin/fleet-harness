@@ -1,22 +1,17 @@
 import { CONTEXT_RESERVED_NAME, CONTEXT_UNSPENT, contextDetailRowsOf } from "./context-breakdown.js";
-import type { ModelSpeedChoice } from "@fleet-console/ai-gateway";
+import type { ModelSpeedChoice } from "@fleet-console/models";
 import { resolveNativeClaudeModelAlias } from "@fleet-console/agent-runtime/fleet";
-import { RuntimeError, type RuntimeCommand, type RuntimeAgent, type RuntimeContextUsage, type RuntimeEvent, type RuntimeHistoryEntry, type RuntimeId, type RuntimePermissionDecision, type RuntimeSession, type RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
+import { RuntimeError, type RuntimeCommand, type RuntimeAgent, type RuntimeContextUsage, type RuntimeEvent, type RuntimePermissionDecision, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { randomUUID } from "node:crypto";
-import { createReadStream, promises as fs } from "node:fs";
-import { createInterface } from "node:readline";
+import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import {
-  AI_GATEWAY_MODEL_ENV,
   compactThresholdTokens,
-  findGatewayModel,
-  type CodexExecutionSlot,
-  type CodexPinnedSelection,
-  type CodexTurnBinder,
   type CompactCeiling,
-} from "@fleet-console/ai-gateway";
-import { createChatSdkFactory, fallbackContextWindow, loadRuntimeHistory, openChatRuntime, providerSessionRecord, runtimeOfModel, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
+} from "@fleet-console/models";
+import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
+import { countReplayedTurns, type ChatHistory } from "./chat-history/index.js";
 
 export { createChatSdkFactory, type CreateChatSdk };
 /** 세션 정책이 고르는 시스템 프롬프트 탑재 방식 — 정책 핸들이 같은 값을 싣는다. */
@@ -28,9 +23,7 @@ import {
   agentChatAskFromToolInput,
   chatActualModelFromTranscript,
   chatEventsFromRuntimeEvent,
-  chatEventsFromHistoryTool,
   chatWorkflowAgentSlotsOf,
-  chatReplayFromTranscriptLine,
   chatShellTailFromOutput,
   chatSubagentIdentity,
   chatSubagentTrailFromTranscript,
@@ -39,7 +32,6 @@ import {
   overlayWorkflowActualModels,
   readChatCommandLaneName,
   isSessionNameShaped,
-  OBJECTIVE_MESSAGE_TOOLS,
   sessionMessageRefusal,
   tagChatOrigin,
   type AgentChatCatalog,
@@ -61,30 +53,21 @@ import type { ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
 
 import { classifyChatCommand, isClassifiedChatCommand } from "./chat-command-policy.js";
 import { resolveChatLaunchEffort } from "./launch.js";
-import type { CapturedAgentSession } from "./types.js";
 
 /**
  * Chat Mode 세션 하나의 서버 소유 상태.
  *
- * PTY가 없다 — 같은 Claude 세션을 core-agent SDK가 **사용자의 실제 Claude 홈에서** 이어받아
- * 돌린다. 트랜스크립트는 터미널이 쓰던 그 파일 하나이고, 이 세션은 그것을 옮기지 않고 그대로
- * 키운다 — Console 재시작·터미널 복귀(--resume)가 전부 같은 경로 하나를
- * 권위로 삼게 하기 위해서다. 매 턴이 끝나면 좌표만 다시 확정한다.
+ * PTY가 없다 — 런타임 포트가 연 CLI 자식 하나를 세션 수명 동안 돌린다. Fleet은 CLI 대화를 이어 가지 않는다:
+ * Console 재시작·유휴 회수·공급자나 계정 전환 뒤의 자식은 늘 새 CLI 세션이고, 화면의 지난 대화는 Fleet 대화 기록(`history`)이 되돌려 준다.
  */
-
-/**
- * 이 세션이 어디서 시작하는가. `resume`은 이미 있는 트랜스크립트가 세션 id를 말해 주고,
- * `fresh`는 SDK가 첫 턴에 만들어 준 뒤에야 그것을 안다.
- *
- * 둘 다 **같은 파일**을 키운다. Chat Mode와 터미널은 한 세션의 두 얼굴이므로 트랜스크립트도
- * 하나여야 하고, 그래서 SDK는 사용자의 실제 Claude 홈을 그대로 쓴다 — 사본을 따로 키우다
- * 되쓰는 왕복은 원본을 덮어쓸 위험만 남기고 아무것도 사지 못했다.
- */
-export type AgentChatSessionOrigin =
-  | { readonly kind: "resume"; readonly transcriptPath: string }
-  | { readonly kind: "fresh" };
 
 /** 이 세션이 도는 모델·강도. `launchEffort`는 payload에 실리는 런치 어휘 그대로다. */
+/** 자식을 연 공급자와 그 공급자의 계정 판(`runtimeRevision`). 둘 중 하나라도 달라지면 새 CLI 세션이다. */
+interface RuntimeStamp {
+  readonly provider: ReturnType<typeof runtimeProvider>;
+  readonly revision: number;
+}
+
 interface ChatCoordinates {
   readonly model: string;
   readonly launchEffort: string | null;
@@ -105,7 +88,6 @@ export interface AgentChatSessionSeed {
   readonly additionalDirectories?: readonly string[];
   /** Console의 CLI 경로 우선순위로 고른 실행기. 새 SDK 인스턴스를 만들 때 다시 해석한다. */
   readonly resolveExecutablePath?: () => Promise<string>;
-  readonly baseUrl: string;
   readonly model: string;
   /**
    * 이 모델의 **실제** 문맥 창(카탈로그 값). 자식이 재는 창이 아니다 — 광고는 `[1m]`(1M 좌표)이고
@@ -120,10 +102,8 @@ export interface AgentChatSessionSeed {
    */
   readonly compactCeiling?: CompactCeiling | null;
   readonly effort?: string;
-  /** 사람이 그 모델에 고른 속도 — 자식 env의 게이트웨이 요청 헤더로 실린다. 그 모델 요청에만 AI Gateway 설정보다 앞선다. */
+  /** 사람이 그 모델에 고른 속도 — 자식 env의 게이트웨이 요청 헤더로 실린다. 그 모델 요청에만 Model catalog 설정보다 앞선다. */
   readonly modelSpeed?: ModelSpeedChoice;
-  /** 호스트가 소유한 논리 턴 단위 Codex 계정 고정기. 없으면 슬롯 헤더를 주입하지 않는다. */
-  readonly codexTurns?: CodexTurnBinder;
   /**
    * 세션 도중 바꾼 모델의 카탈로그 창을 다시 읽는다. `contextWindow`와 같은 규칙이다 — 네이티브
    * Claude 모델과 카탈로그 밖 id는 `undefined`다.
@@ -143,13 +123,10 @@ export interface AgentChatSessionSeed {
    */
   readonly sessionName?: string;
   /**
-   * 사용자의 실제 Claude 홈(`CLAUDE_CONFIG_DIR` 또는 `~/.claude`). 터미널로 띄운 CLI가 쓰는
-   * 바로 그 홈이며, 트랜스크립트가 한 자리에서 자라는 근거다.
+   * 이 Objective의 대화 기록(Fleet 저널 + 이관 전 전사록). 재생·라이브 기록·세션 경계가 이 한 문으로 간다.
+   * 없으면 지난 기록 없이 열고 라이브 이벤트도 남기지 않는다(테스트·구세대 배선).
    */
-  readonly claudeConfigDir: string;
-  readonly origin: AgentChatSessionOrigin;
-  /** 보존된 이전 세션들의 트랜스크립트 파일 경로 목록 — 화면 저널 재생 시 시간 순서대로 이어 읽는다. */
-  readonly previousTranscriptPaths?: readonly string[];
+  readonly history?: ChatHistory;
   /**
    * Claude Code 자신의 기본 시스템 프롬프트를 이 세션에 실을지. `{ mode: "preset" }`이면 켜고,
    * `undefined`는 결함이 아니라 사용자의 설정(`off`)이다 — SDK는 이 필드가 없으면 그 프롬프트를
@@ -164,16 +141,6 @@ export interface AgentChatSessionSeed {
    * 세션당 한 번만 불리고, 결과는 SDK와 같은 자리에 캐시된다.
    */
   readonly resolveFleetMcpServers?: (target?: RuntimeInputsTarget) => Promise<readonly ServedMcpServer[]>;
-  /**
-   * 이 대화가 마지막으로 쓴 provider 좌표 — 전사록을 남기지 않는 런타임의 세션이다. 그 모델이 같은 런타임에서 돌면 이 대화를
-   * 이어 간다(지난 기록은 런타임이 되돌려 준다).
-   */
-  readonly savedSession?: RuntimeSessionId;
-  /**
-   * 이 대화가 지난날 쓴 provider 좌표 중 전사록을 남기지 않는 런타임의 것, 오래된 순. 재생이 그 런타임에서 기록만 불러와 화면에
-   * 세운다(`previousTranscriptPaths`의 짝).
-   */
-  readonly previousRuntimeSessions?: readonly (RuntimeSessionId & { /** 그 앞에 선 `previousTranscriptPaths` 수. */ readonly after?: number })[];
   /** Claude 밖 런타임을 띄우는 호스트 몫. 그 런타임의 몫이 없으면 그 모델의 세션은 실행기 없음으로 실패한다. */
   readonly runtimes?: RuntimeHosts;
   /**
@@ -203,8 +170,6 @@ export interface AgentChatSessionSeed {
    */
   readonly onSessionMessageSent?: (sent: { readonly recipientObjectiveId?: string; readonly text: string; readonly toolUseId: string }) => void;
   readonly cancelComputerUse?: () => void;
-  readonly acceptProviderSessionId?: (sessionId: string) => boolean;
-  readonly onProviderSessionUpdate: (providerSession: CapturedAgentSession) => boolean | void;
   /**
    * 이 세션의 실행 활동을 Objective 활동축에 보고한다. 반환 false는 축이 이 보고를 받지 못했다는
    * 뜻이며, 그때는 턴을 시작하지 않는다 — 배선이 끊긴 채 도는 턴은 화면에 휴면으로 보이고,
@@ -213,9 +178,11 @@ export interface AgentChatSessionSeed {
   readonly reportActivity: (working: boolean) => boolean;
   /** 자식에 닿았던 턴이 어떤 결말로든 닫힐 때 — 중단을 포함한다. 에이전트 사용 표식(브라우저·Computer Use)이 여기서 내려간다. */
   readonly onTurnSettled?: () => void;
+  /** 사람·호스트의 지시가 CLI 자식에 닿았다. 받는 쪽은 첫 번째만 "시작됨"으로 적고 나머지는 무시한다(멱등). */
+  readonly onTurnDelivered?: () => void;
   readonly onTurnEnd?: (output: import("@fleet-console/protocol/features/execution/shared/control").ConsoleObjectiveObservation["output"]) => void;
   /**
-   * 턴이 닫힐 때 transcript의 마지막 cwd를 보고한다.
+   * 자식이 알린 작업 위치(`cwd` 런타임 이벤트)를 보고한다.
    * 절대 경로는 여기서 호스트 추적기로만 들어가고 브라우저로는 투영만 나간다.
    */
   readonly onCwdChanged?: (cwd: string) => void;
@@ -309,6 +276,8 @@ const JOURNAL_PAGE_KINDS: ReadonlySet<string> = new Set(["dispatch", "text", "to
  * 말이 부모 이름으로 남는다.
  */
 const SESSION_MESSAGE_TOOL = "SendMessage";
+/** 채팅에 승인 카드가 없는 Codex 권한 요청(명령 실행·파일 변경)에 돌려주는 거절 사유. */
+const CODEX_APPROVAL_UNAVAILABLE = "Fleet chat cannot approve this command or file change. The request was declined; continue without it or ask the person to run it.";
 /** 이 세션을 나중에 다시 깨우도록 예약하는 도구 — 성공한 호출이 있으면 그 턴은 외부 대기를 건 채 닫힌 것이다. */
 const WAKE_SCHEDULING_TOOLS: ReadonlySet<string> = new Set(["ScheduleWakeup", "CronCreate"]);
 /** 결말을 기다리는 발신 호출의 상한. 도구 결과는 보통 곧바로 오므로 넉넉한 창이다. */
@@ -373,39 +342,6 @@ export interface ChatDispatchPresentation {
 
 const displayFormat = (presentation: ChatDispatchPresentation): { readonly format?: "markdown" } => (presentation.format === "markdown" ? { format: "markdown" } : {});
 
-function countReplayedTurns(entries: readonly AgentChatJournalEvent[]): number {
-  let count = 0;
-  let turnOpen = false;
-  let hasContent = false;
-  for (const { event } of entries) {
-    if (event.kind === "dispatch") {
-      count += 1;
-      turnOpen = true;
-      hasContent = false;
-    } else if (event.kind === "turn-start") {
-      // dispatch 바로 뒤의 start는 같은 턴의 시작 좌표다. 반면 내용 뒤의 start는 transcript
-      // carrier가 여는 다음 bubbleless 턴이고, 열린 턴이 없을 때의 start도 새 턴이다.
-      if (!turnOpen || hasContent) count += 1;
-      turnOpen = true;
-      hasContent = false;
-    } else if (event.kind === "text"
-      || event.kind === "tool-start"
-      || event.kind === "tool"
-      || event.kind === "received"
-      || event.kind === "ask") {
-      // 상한이 턴 중간을 자르면 첫 retained 이벤트가 내용일 수 있다. 클라이언트 appendItem이
-      // 만드는 bubbleless 턴과 같은 한 턴을 여기서도 센다.
-      if (!turnOpen) count += 1;
-      turnOpen = true;
-      hasContent = true;
-    } else if (event.kind === "turn-end") {
-      turnOpen = false;
-      hasContent = false;
-    }
-  }
-  return count;
-}
-
 const TOOL_NAME_CAP = 500;
 /**
  * 문맥 카테고리 중 **쓴 것이 아닌** 자리의 이름. vendor가 영어 고정으로 붙인다(실측).
@@ -463,230 +399,6 @@ const JOB_DETAIL_OPTIONS = (cwd: string): ChatEventMapOptions => ({ cwd, fullPat
  * 창보다 큰 경우(큰 JSON 레코드 하나를 찍는 명령)에 개행이 창의 맨 끝에만 있거나 아예 없어서,
  * 그대로 잘라내면 화면이 **빈 꼬리**를 보인다. 잘린 줄 하나가 빈 화면보다 정직하다.
  */
-const TRANSCRIPT_CWD_READ_WINDOWS: readonly number[] = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024];
-
-/** 꼬리 창의 마지막 완전한 레코드가 말하는 절대 cwd. 잘린 첫 줄과 cwd 없는 레코드는 건너뛴다. */
-export function latestTranscriptCwd(text: string): string | null {
-  const lines = text.split("\n");
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index]?.trim();
-    if (!line) continue;
-    try {
-      const record = JSON.parse(line) as { readonly cwd?: unknown };
-      if (typeof record.cwd === "string" && path.isAbsolute(record.cwd)) return record.cwd;
-    } catch {
-      // 창 경계에서 잘린 줄이거나 JSON이 아닌 줄 — 다음 레코드를 본다.
-    }
-  }
-  return null;
-}
-
-/**
- * 트랜스크립트 줄을 재생 저널 이벤트로 바꾸는 상태 기계. 세션의 재개 재생과 휴면 이력 읽기가 같은 해석을 쓴다.
- *
- * `map`은 줄 하나의 해석(`chatReplayFromTranscriptLine`)이고, `emit`은 확정된 이벤트를 받는다. `at`이 없으면 그
- * 줄에 시각이 없었다는 뜻이다 — 어떤 시각으로 메울지는 호출자가 정한다. 상태(턴 묶기·운반체 접기·압축 경계
- * 보류)는 이 안에만 있고 파일·세션·SDK에는 닿지 않는다.
- */
-export function createTranscriptReplayer(
-  map: (line: string) => { readonly at?: number; readonly events: readonly AgentChatStreamEvent[] },
-  emit: (event: AgentChatStreamEvent, at: number | undefined) => void,
-): { line(raw: string): void; end(): void; turns(): number } {
-  let turns = 0;
-  // 재생 턴의 소요 시간은 트랜스크립트가 이미 들고 있다 — 디스패치 줄과 그 턴 마지막 줄의
-  // 시각 차이다. 이것이 없으면 접힘 줄이 과거 턴에서만 시간을 잃는다.
-  let turnAt: number | null = null;
-  let lastAt: number | null = null;
-  // 재생이 지금 턴 안에 있는가. `turnAt`은 시각이 없는 줄에서 null이라 그것만으로는 가를 수 없다.
-  let inReplayedTurn = false;
-  const closeReplayedTurn = (): void => {
-    if (turnAt !== null && lastAt !== null && lastAt > turnAt) {
-      emit({ kind: "turn-end", ok: true, durationMs: lastAt - turnAt }, lastAt);
-    }
-    turnAt = null;
-    lastAt = null;
-    inReplayedTurn = false;
-  };
-  // 사람 발화로는 서지 않지만 모델을 깨우는 주입 운반체는 말풍선 없는 여는 이벤트로 온다.
-  // 그것을 곧바로 발행하지 않고 붙잡아 두는 이유는 두 가지다.
-  //   1) 한 번의 주입이 여러 줄로 온다(슬래시 명령은 command-message·command-name·
-  //      local-command-stdout이 잇따른다). 줄마다 턴을 열면 한 지시가 턴 서넛으로 쪼개진다.
-  //   2) 뒤에 아무 내용도 따라오지 않는 운반체가 있다. 그 자리에 턴을 세우면 화면에는 아무것도
-  //      그려지지 않으면서 "이전 턴 N개 재생됨"의 N만 늘어난다.
-  // 그래서 여는 이벤트는 **실제 내용이 뒤따를 때** 비로소 발행하고, 연달아 온 운반체는 하나로
-  // 접는다. 접힌 턴의 시작 시각은 묶음의 첫 줄이다 — 소요 시간은 그 지점부터 재는 것이 옳다.
-  let pendingOpenAt: number | null | undefined;
-  const openPendingTurn = (): void => {
-    if (pendingOpenAt === undefined) return;
-    const at = pendingOpenAt;
-    pendingOpenAt = undefined;
-    closeReplayedTurn();
-    turns += 1;
-    turnAt = at;
-    inReplayedTurn = true;
-    emit(at === null ? { kind: "turn-start" } : { kind: "turn-start", at }, at ?? undefined);
-  };
-  // 압축 경계는 붙잡아 두었다가 다음 줄을 보고 자리를 정한다. 같은 턴의 내용이 뒤따르면 그 턴 안에서
-  // 일어난 압축이고(라이브의 `inTurn: true`와 같다), 새 턴이 열리거나 파일이 끝나면 턴 사이의 독립 줄이다.
-  // 경계는 턴을 열지 않고 턴의 끝 시각도 늘리지 않는다 — 그러면 재생 턴 수와 소요 시간이 경계 하나로 바뀐다.
-  // `/compact`는 운반체 줄에 둘러싸여 오므로 늘 독립 줄로 선다.
-  let heldCompaction: { readonly event: Extract<AgentChatStreamEvent, { kind: "command-end" }>; readonly at: number | undefined } | null = null;
-  const flushCompaction = (inTurn: boolean): void => {
-    const held = heldCompaction;
-    if (!held) return;
-    heldCompaction = null;
-    if (inTurn) {
-      openPendingTurn();
-    } else {
-      // 앞 턴을 먼저 닫는다. 결말이 독립 줄 뒤에 오면 화면은 그것을 그 줄의 결말로 읽는다.
-      closeReplayedTurn();
-    }
-    emit({ ...held.event, inTurn: inTurn && inReplayedTurn }, held.at);
-  };
-  return {
-    line(line) {
-      if (line.trim().length === 0) return;
-      const mapped = map(line);
-      const boundary = mapped.events.length === 1 && mapped.events[0]!.kind === "command-end" ? mapped.events[0]! : null;
-      if (boundary?.kind === "command-end") {
-        flushCompaction(false);
-        heldCompaction = { event: boundary, at: mapped.at };
-        return;
-      }
-      if (heldCompaction && mapped.events.length > 0) {
-        const opens = mapped.events[0]!.kind === "dispatch" || mapped.events[0]!.kind === "turn-start";
-        flushCompaction(!opens);
-      }
-      for (const event of mapped.events) {
-        if (event.kind === "turn-start") {
-          // 묶음의 첫 줄만 시작 시각으로 남긴다.
-          if (pendingOpenAt === undefined) pendingOpenAt = mapped.at ?? null;
-          continue;
-        }
-        if (event.kind === "dispatch") {
-          // 사람이 친 지시가 왔다 — 앞의 운반체는 응답을 부르지 못한 채 끝났으므로 버린다.
-          pendingOpenAt = undefined;
-          closeReplayedTurn();
-          turns += 1;
-          turnAt = mapped.at ?? null;
-          inReplayedTurn = true;
-        } else {
-          openPendingTurn();
-        }
-        emit(event, mapped.at);
-      }
-      // 붙잡아 둔 운반체는 아직 턴이 아니다 — 그 줄의 시각으로 앞 턴의 끝을 늘리지 않는다.
-      if (mapped.events.length > 0 && mapped.at !== undefined && pendingOpenAt === undefined) lastAt = mapped.at;
-    },
-    end() {
-      flushCompaction(false);
-      closeReplayedTurn();
-    },
-    turns: () => turns,
-  };
-}
-
-/** 그룹 대화 리듀서가 읽는 저널 종류. 도구는 세션 간 메시지와 목표 message 도구, 그리고 그 결과만 남는다. */
-const HISTORY_EVENT_KINDS: ReadonlySet<string> = new Set(["dispatch", "turn-inject", "text", "turn-end"]);
-
-/** 재생의 신원 보정은 읽기 전용이다 — 라이브 발신 관측·수신 전달·턴 발신 기록을 건드리지 않는다. */
-async function resolveReplayRecipients(
-  line: string,
-  resolve: AgentChatSessionSeed["resolveSessionMessageRecipient"],
-  recipients: Map<string, string>,
-): Promise<void> {
-  if (!resolve) return;
-  let message: { readonly type?: unknown; readonly parent_tool_use_id?: unknown; readonly message?: unknown };
-  try { message = JSON.parse(line) as typeof message; } catch { return; }
-  if (!message || message.type !== "assistant" || message["parent_tool_use_id"] != null) return;
-  const content = (message as { readonly message?: { readonly content?: unknown } }).message?.content;
-  if (!Array.isArray(content)) return;
-  for (const block of content) {
-    if (!block || typeof block !== "object") continue;
-    const { type, name, id, input } = block as { readonly type?: unknown; readonly name?: unknown; readonly id?: unknown; readonly input?: unknown };
-    if (type !== "tool_use" || name !== SESSION_MESSAGE_TOOL || typeof id !== "string" || !id) continue;
-    if (!input || typeof input !== "object" || Array.isArray(input)) continue;
-    const { to, message: text } = input as { readonly to?: unknown; readonly message?: unknown };
-    if (typeof to !== "string" || !to || typeof text !== "string" || !text.trim()) continue;
-    // 재생 시점의 소켓 소유자는 발신 당시 수신자가 아니다 — 주소는 원문으로 남긴다.
-    if (to.startsWith("uds:")) continue;
-    try {
-      const recipient = await resolve(to);
-      if (recipient) recipients.set(id, recipient);
-    } catch {
-      // 읽을 수 없는 등록은 원문 대상으로 남는다 — 재생 자체를 막지 않는다.
-    }
-    if (recipients.size > PENDING_SENT_MESSAGE_CAP) {
-      const oldest = recipients.keys().next();
-      if (!oldest.done) recipients.delete(oldest.value);
-    }
-  }
-}
-
-function withReplayRecipient(event: AgentChatStreamEvent, recipients: Map<string, string>): AgentChatStreamEvent {
-  if (event.kind !== "tool-result") return event;
-  const recipientObjectiveId = recipients.get(event.id);
-  recipients.delete(event.id);
-  return recipientObjectiveId ? { ...event, recipientObjectiveId } : event;
-}
-
-/**
- * 휴면 세션의 지난 대화를 트랜스크립트에서 읽기 전용으로 투영한다 — 재개 재생과 같은 해석
- * (`chatReplayFromTranscriptLine` + `createTranscriptReplayer`)으로, 세션·SDK·자식 프로세스를 세우지 않고.
- *
- * 그룹 대화가 쓰는 줄만 남기고(다른 도구의 입출력은 바이트의 대부분인데 그 화면에 쓰이지 않는다) 마지막 `limit`
- * 줄만 링으로 쥔다. 파일이 `maxBytes`보다 크면 꼬리만 줄 단위로 흘려 읽는다. 시각이 없는 줄은 시각 없이 둔다 —
- * 과거를 지금 시각으로 꾸미지 않는다. 읽지 못하면 `null`이다.
- */
-export async function readTranscriptHistory(
-  transcriptPath: string,
-  options: { readonly cwd?: string; readonly limit: number; readonly maxBytes: number; readonly resolveSessionMessageRecipient?: AgentChatSessionSeed["resolveSessionMessageRecipient"] },
-): Promise<{ readonly entries: readonly AgentChatJournalEvent[]; readonly truncated: boolean } | null> {
-  const stat = await fs.stat(transcriptPath).catch(() => null);
-  if (!stat?.isFile()) return null;
-  const start = Math.max(0, stat.size - options.maxBytes);
-  const toolNames = new Map<string, string>();
-  const recipients = new Map<string, string>();
-  const ring: AgentChatJournalEvent[] = [];
-  let seq = 0;
-  let overflow = false;
-  const keep = (raw: AgentChatStreamEvent, at: number | undefined): void => {
-    const event = withReplayRecipient(raw, recipients);
-    if (event.kind === "tool") {
-      if ((event.name !== SESSION_MESSAGE_TOOL && (typeof event.name !== "string" || !OBJECTIVE_MESSAGE_TOOLS.has(event.name))) || event.id === undefined) return;
-      toolNames.set(event.id, event.name);
-    } else if (event.kind === "tool-result") {
-      if (!toolNames.has(event.id)) return;
-    } else if (!HISTORY_EVENT_KINDS.has(event.kind)) {
-      return;
-    }
-    seq += 1;
-    ring.push(at === undefined ? { seq, event } : { seq, at, event });
-    // 매 줄 shift하지 않는다 — 두 배가 차면 한 번에 앞을 잘라 낸다.
-    if (ring.length >= options.limit * 2) { ring.splice(0, ring.length - options.limit); overflow = true; }
-  };
-  const replayer = createTranscriptReplayer((line) => chatReplayFromTranscriptLine(line, { ...(options.cwd ? { cwd: options.cwd } : {}), toolNames }), keep);
-  const stream = createReadStream(transcriptPath, { encoding: "utf8", start });
-  const lines = createInterface({ input: stream, crlfDelay: Infinity });
-  let first = start > 0;
-  try {
-    for await (const line of lines) {
-      // 꼬리부터 읽으면 첫 줄은 반쪽이다.
-      if (first) { first = false; continue; }
-      await resolveReplayRecipients(line, options.resolveSessionMessageRecipient, recipients);
-      replayer.line(line);
-    }
-  } catch {
-    return null;
-  } finally {
-    lines.close();
-    stream.destroy();
-  }
-  replayer.end();
-  const entries = ring.length > options.limit ? ring.slice(-options.limit) : ring;
-  return { entries, truncated: overflow || ring.length > options.limit || start > 0 };
-}
-
 async function readFileTail(file: string, windowBytes: number): Promise<{ readonly text: string; readonly headCut: boolean } | null> {
   const handle = await fs.open(file, "r").catch(() => null);
   if (handle === null) return null;
@@ -721,7 +433,7 @@ async function readFileTail(file: string, windowBytes: number): Promise<{ readon
 
 /**
  * 모델·강도 변경을 거절한 원 예외를 옮긴다 — 문자열을 자르지 않고 스택(호스트 경로)은 싣지 않는다. SDK 가 붙이는 분류·종료 좌표를 함께 싣고,
- * 문장에서는 자격 증명 모양만 치환한다(SDK 는 control 응답 오류를 마스킹 없이 넘기고, Gateway 는 공급자 본문을 그대로 중계한다).
+ * 문장에서는 자격 증명 모양만 치환한다(SDK 는 control 응답 오류를 마스킹 없이 넘기고, 모델 호스트는 공급자 본문을 그대로 중계한다).
  */
 function coordinatesFailureCause(error: unknown): import("@fleet-console/protocol/features/execution/shared/control").ConsoleCoordinatesFailureCause {
   if (!(error instanceof Error)) return { message: maskSecrets(String(error)) };
@@ -754,26 +466,16 @@ class AgentChatSession {
   private fleetMcpServers: readonly ServedMcpServer[] | null = null;
   private fleetMcpFlight: Promise<readonly ServedMcpServer[]> | null = null;
   /**
-   * resume 좌표는 트랜스크립트 파일명이 말하는 세션 id다 — 캡처 id는 드리프트할 수 있다.
-   * `fresh`는 아직 세션이 없으므로 null로 출발하고, 첫 SDK 메시지의 session_id가 이 자리를 채운다.
+   * 지금 자식을 연 런타임 판(공급자·계정). 다음 턴 전에 판이 달라졌으면 그 자식을 접고 새 세션을 연다 —
+   * Fleet은 CLI 대화를 이어 가지 않으므로 계정·공급자 전환은 늘 새 세션이다.
    */
-  private latestSessionId: string | null;
-  /** `latestSessionId`를 낸 런타임. */
-  private latestRuntime: RuntimeId = "claude";
-  /** 이 프로세스가 이 대화의 지난 기록을 이미 원장에 세웠다 — 다시 열 때 기록을 다시 받지 않는다. */
-  private historyShown = false;
-  /** 런타임이 되돌려 준 지난 기록을 원장에 세우는 중인 상태. */
-  private history: { replay: ReturnType<typeof createRuntimeHistoryReplay>; done: () => void } | null = null;
-  /** 이미 Objective에 심은 세션 id. 같은 좌표를 매 턴 다시 심지 않기 위한 축이다. */
-  private reportedSessionId: string | null = null;
+  private sessionStamp: RuntimeStamp | null = null;
   /** 마지막으로 알린 자식 cwd. 실행 cwd로 출발하므로 같은 자리는 다시 알리지 않는다. */
   private reportedCwd: string;
-  /** SDK 관측 이후 늦게 끝난 transcript 읽기가 이전 위치를 되살리지 못하게 한다. */
-  private cwdObservationRevision = 0;
-  /** 날고 있는 좌표 심기. 리더가 메시지마다 이 자리를 지나므로 겹치지 않게 붙든다. */
-  private syncFlight: Promise<void> | null = null;
-  /** 그 비행 중에 들어온 요청이 있었다. 착지 후 좌표가 아직 남아 있으면 한 번 더 간다. */
-  private syncDirty = false;
+  /** 살아 있는 자식이 알린 부산물 폴더(서브에이전트 전사록). 호스트 안에서만 읽는다. */
+  private artifactsDir: string | null = null;
+  /** 다음에 여는 자식이 대화 기록에 남길 경계 사유. 없으면 재기동(`open`)이다. */
+  private nextOpenReason: "provider-switch" | "account-switch" | null = null;
   private journal: AgentChatJournalEvent[] = [];
   private seq = 0;
   private readonly listeners = new Set<(event: AgentChatJournalEvent) => void>();
@@ -829,8 +531,6 @@ class AgentChatSession {
   private readonly lifetime = new AbortController();
   /** 원장을 정산한 자식 — 같은 자식의 두 번째 정산(늦게 끝난 리더)은 닫기만 한다. */
   private readonly retiredSessions = new WeakSet<RuntimeSession>();
-  /** 이미 화면에 세운 지난 런타임 좌표. */
-  private readonly replayedRuntimeSessions = new WeakSet<object>();
   /**
    * 블록 전체를 따로 내지 않는 런타임의 텍스트 청크. 도구·결말 경계에서 원장의 `text` 한 줄로 낸다 — 블록을 내는 런타임
    * (`complete-text`)이면 비어 있다.
@@ -894,7 +594,6 @@ class AgentChatSession {
    */
   private commandLane: {
     readonly name: string;
-    readonly claudeSessionBefore?: string | null;
     /**
      * 자식이 먼저 말한 결말(압축 경계·압축 실패). **여기 보관하고 즉시 닫지 않는다.**
      *
@@ -1037,24 +736,6 @@ class AgentChatSession {
   private readonly idleClosingSessions = new WeakSet<RuntimeSession>();
   /** 유휴 회수 닫기가 착지할 때까지의 비행. 새 ensureSession·dispose는 이것이 끝난 뒤 진행한다. */
   private childCloseFlight: Promise<void> | null = null;
-  /** 라이브 Claude 자식별 호스트 발급 Codex 슬롯. */
-  private readonly sessionSlots = new WeakMap<RuntimeSession, CodexExecutionSlot>();
-  /** 현재 열린 턴에 고정된 Codex 선택(자식 종료 뒤에도 closeTurn에서 실패 복구용으로 보존). */
-  private activeTurnCodexSelection: CodexPinnedSelection | null = null;
-  /** 직전 실패 턴의 종료 revision과 Codex 선택 — 지휘관 1회 자동 복구 재시도만 승계한다. */
-  private lastFailedTurnCodex: { readonly revision: number; readonly selection: CodexPinnedSelection } | null = null;
-  /** `armRecoveryRetry`로 무장된 지휘관 1회 복구 전송. 동기 `send()`가 일치할 때만 1회 소비한다. */
-  private armedRecoveryRetry: {
-    readonly token: string;
-    readonly revision: number;
-    readonly text: string;
-    readonly selection: CodexPinnedSelection;
-  } | null = null;
-  /** 이 세션 인스턴스의 라이브 Claude 자식에서 실제로 관측한 최신 세션 id. */
-  private observedClaudeSessionId: string | null = null;
-  /** `/clear`로 문맥이 비워진 뒤 아직 새 Claude 전사록이 확인되지 않은 상태. 이전 좌표로 되돌아가지 않게 막는다. */
-  private contextCleared = false;
-
   constructor(objectiveId: string, seed: AgentChatSessionSeed, createSdk: CreateChatSdk, idleTtlMs: number | null = DEFAULT_CHAT_IDLE_TTL_MS) {
     this.objectiveId = objectiveId;
     this.seed = seed;
@@ -1068,17 +749,6 @@ class AgentChatSession {
       ...(seed.contextWindow === undefined ? {} : { contextWindow: seed.contextWindow }),
     };
     this.reportedCwd = seed.cwd;
-    this.latestSessionId = seed.origin.kind === "resume"
-      ? path.basename(seed.origin.transcriptPath, ".jsonl")
-      : null;
-    // 전사록이 아닌 기록은 첫 재생이 끝날 때 세운다(`replayTranscript`).
-    this.historyShown = seed.origin.kind === "resume" || seed.savedSession === undefined;
-    if (this.latestSessionId === null && seed.savedSession) {
-      // 이미 Objective에 적힌 좌표다 — 같은 좌표를 다시 적지 않는다.
-      this.latestSessionId = seed.savedSession.id;
-      this.latestRuntime = seed.savedSession.runtime;
-      this.reportedSessionId = seed.savedSession.id;
-    }
   }
 
   get busy(): boolean {
@@ -1100,7 +770,7 @@ class AgentChatSession {
     if (this.pendingAsks.size > 0 || this.permissionAborts.size > 0) return false;
     if (this.turnScheduledWake || this.pendingWakeCalls.size > 0) return false;
     if (this.coordinateFlight !== null || this.pendingCoordinates !== null) return false;
-    if (this.catalogFlight !== null || this.history !== null) return false;
+    if (this.catalogFlight !== null) return false;
     return true;
   }
 
@@ -1126,41 +796,6 @@ class AgentChatSession {
     this.idleTimer = handle;
   }
 
-  private activeSlot(): CodexExecutionSlot | undefined {
-    return this.session ? this.sessionSlots.get(this.session) : undefined;
-  }
-
-  private revokeSessionSlot(session: RuntimeSession): CodexPinnedSelection | null {
-    const slot = this.sessionSlots.get(session);
-    if (!slot) return null;
-    const selection = slot.currentSelection();
-    slot.revoke();
-    this.sessionSlots.delete(session);
-    return selection;
-  }
-
-  private isCodexTurnModel(): boolean {
-    if (!this.seed.codexTurns || runtimeOfModel(this.coordinates.model) !== "claude") return false;
-    const override = process.env[AI_GATEWAY_MODEL_ENV]?.trim();
-    return findGatewayModel(override || this.coordinates.model)?.provider === "codex";
-  }
-
-  /**
-   * 지휘관의 일시적 모델 오류 1회 자동 복구(`recoverCommander`)가 직전 실패 턴의
-   * Codex 계정 고정을 승계할 수 있도록 무장한다. 일치하는 복구 `send()` 1회에만 소비된다.
-   */
-  armRecoveryRetry(revision: number, text: string): () => void {
-    const failed = this.lastFailedTurnCodex;
-    const trimmed = text.trim();
-    if (this.disposed || !failed || failed.revision !== revision || !trimmed) return () => {};
-    const token = randomUUID();
-    const armed = { token, revision, text: trimmed, selection: failed.selection };
-    this.armedRecoveryRetry = armed;
-    return () => {
-      if (this.armedRecoveryRetry?.token === token) this.armedRecoveryRetry = null;
-    };
-  }
-
   /**
    * 유휴 런타임 자식만 회수하고 세션 셸(저널·라이브 구독자·최신 좌표)은 유지한다.
    * 검사 직후 같은 동기 턴에서 자식을 분리하고 `childCloseFlight`를 세워, 닫는 중 들어온 입력은
@@ -1171,19 +806,17 @@ class AgentChatSession {
     if (!this.canEvictIdle()) return false;
     const session = this.session;
     if (!session) return false;
-    this.revokeSessionSlot(session);
     this.clearIdleTimer();
     const reader = this.readerDone;
     this.idleClosingSessions.add(session);
     this.retiredSessions.add(session);
     this.session = null;
+    this.resetArtifacts();
     this.readerDone = null;
     const flight = Promise.resolve().then(async () => {
       try {
         await session.close().catch(() => undefined);
         if (reader) await reader.catch(() => undefined);
-        if (this.syncFlight) await this.syncFlight.catch(() => undefined);
-        await this.syncProviderSession().catch(() => undefined);
         if (this.fleetMcpFlight) await this.fleetMcpFlight.catch(() => undefined);
         this.fleetMcpServers = null;
         this.seed.releaseFleetMcpServers?.();
@@ -1199,121 +832,21 @@ class AgentChatSession {
   async replayTranscript(): Promise<void> {
     // 재생 경계는 과거가 0턴이어도 남긴다. 같은 서버 안에서 브라우저만 다시 연결하면 이 저널이
     // chat-born 세션의 첫 턴들을 되쓰는데, 경계가 없으면 과거 Answer를 새 도착으로 알릴 수 있다.
+    // 지난 기록은 CLI가 아니라 Fleet 대화 기록이 되돌려 준다 — CLI 대화는 이어 가지 않는다.
     this.push({ kind: "replay-start" });
-    if (!this.historyShown) {
-      // 전사록을 남기지 않는 런타임의 대화 — 그 런타임이 되돌려 주는 기록을 같은 재생 경계 안에 세운다.
-      const earlier = await this.replayPreviousRuntimeSessions();
-      this.push({ kind: "replay-end", turns: earlier + await this.replayRuntimeHistory() });
-      return;
-    }
-    const hasPrevious = (this.seed.previousTranscriptPaths?.length ?? 0) > 0;
-    if (this.seed.origin.kind === "fresh" && !hasPrevious) {
-      this.push({ kind: "replay-end", turns: await this.replayPreviousRuntimeSessions(Infinity) });
-      return;
-    }
-    // 전사록을 남기지 않는 런타임의 지난 대화는 그 런타임이 되돌려 주는 기록으로, 지난 전사록 사이 제자리에 세운다.
-    let runtimeTurns = 0;
-    const recipients = new Map<string, string>();
-    const replayer = createTranscriptReplayer(
-      (line) => chatReplayFromTranscriptLine(line, { cwd: this.seed.cwd, toolNames: this.toolNames, ...(this.seed.resolveAttachmentId ? { resolveAttachmentId: this.seed.resolveAttachmentId } : {}) }),
-      (event, at) => {
-        this.rememberTool(event);
-        // 트랜스크립트 줄의 시각을 저널 시각으로 보존한다. 재연결 클라이언트도 라이브와 같은
-        // 시간축으로 턴의 공백과 활동 경계를 복원해야 한다.
-        this.push(withReplayRecipient(event, recipients), at ?? Date.now());
-      },
-    );
-    if (hasPrevious) {
-      for (const [index, transcriptPath] of this.seed.previousTranscriptPaths!.entries()) {
-        if (this.dueRuntimeReplays(index)) { replayer.end(); runtimeTurns += await this.replayPreviousRuntimeSessions(index); }
-        try {
-          const raw = await fs.readFile(transcriptPath, "utf8");
-          for (const line of raw.split("\n")) {
-            await resolveReplayRecipients(line, this.seed.resolveSessionMessageRecipient, recipients);
-            replayer.line(line);
-          }
-        } catch {
-          // 개별 이전 세션 파일 부재는 건너뛴다.
-        }
-      }
-    }
-    if (this.dueRuntimeReplays(Infinity)) { replayer.end(); runtimeTurns += await this.replayPreviousRuntimeSessions(Infinity); }
-    if (this.seed.origin.kind === "resume") {
-      const transcriptPath = this.seed.origin.transcriptPath;
+    let turns = 0;
+    if (this.seed.history) {
       try {
-        const raw = await fs.readFile(transcriptPath, "utf8");
-        for (const line of raw.split("\n")) {
-          await resolveReplayRecipients(line, this.seed.resolveSessionMessageRecipient, recipients);
-          replayer.line(line);
-        }
-        replayer.end();
+        turns = (await this.seed.history.replay((event, at) => {
+          this.rememberTool(event);
+          this.push(event, at, { replayed: true });
+        }, this.lifetime.signal)).turns;
       } catch {
-        // 트랜스크립트를 읽지 못해도 세션은 계속된다 — 로그가 비어 보일 뿐 새 턴은 돌 수 있다.
+        // 기록을 읽지 못해도 세션은 계속된다 — 로그가 비어 보일 뿐 새 턴은 돌 수 있다.
         this.push({ kind: "error", code: "chat_replay_unavailable" });
       }
-    } else {
-      replayer.end();
     }
-    const turns = replayer.turns();
-    this.push({ kind: "replay-end", turns: turns + runtimeTurns });
-  }
-
-  /** 지난 런타임 좌표들의 기록을 차례로 불러와 세운다. 불러오지 못한 좌표는 건너뛴다. 돌려주는 값은 세운 턴 수다. */
-  /** 아직 세우지 않은, 앞에 선 전사록이 `index`개 이하인 지난 런타임 좌표가 있는가. */
-  private dueRuntimeReplays(index: number): boolean {
-    return (this.seed.previousRuntimeSessions ?? []).some((session) => !this.replayedRuntimeSessions.has(session) && (session.after ?? 0) <= index);
-  }
-
-  private async replayPreviousRuntimeSessions(upTo = Infinity): Promise<number> {
-    let turns = 0;
-    for (const session of this.seed.previousRuntimeSessions ?? []) {
-      if (this.replayedRuntimeSessions.has(session) || (session.after ?? 0) > upTo) continue;
-      this.replayedRuntimeSessions.add(session);
-      if (this.disposed) break;
-      const history = await loadRuntimeHistory(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}, session, {
-        model: this.coordinates.model,
-        ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
-        cwd: this.seed.cwd,
-        signal: this.lifetime.signal,
-      }).catch(() => null);
-      if (!history?.length) continue;
-      const replay = createRuntimeHistoryReplay((event) => this.push(event), this.seed.cwd);
-      for (const event of history) replay.ingest(event);
-      replay.end();
-      turns += replay.turns;
-    }
-    return turns;
-  }
-
-  /**
-   * 저장한 좌표의 대화를 열고, 런타임이 되돌려 주는 지난 기록(`history-message`…`history-end`)이 다 설 때까지 기다린다. 기록을 내지
-   * 않는 열기(이어 가기만 하거나 새로 연 경우)는 기다리지 않는다. 돌려주는 값은 재생한 턴 수다.
-   */
-  private async replayRuntimeHistory(): Promise<number> {
-    const saved = this.savedSession();
-    let done!: () => void;
-    const finished = new Promise<void>((resolve) => { done = resolve; });
-    const replay = createRuntimeHistoryReplay((event) => this.push(event), this.seed.cwd);
-    const record = { replay, done };
-    this.history = record;
-    try {
-      const session = await this.ensureSession();
-      const loads = session.capabilities.load === true && saved !== undefined
-        && session.id.runtime === saved.runtime && session.id.id === saved.id;
-      if (loads) await finished;
-    } catch {
-      // 열지 못했으면 기록도 없다 — 그 실패는 열기가 이미 원장에 말했다.
-    } finally {
-      if (this.history === record) this.history = null;
-      this.historyShown = true;
-      this.refreshIdleTimer();
-    }
-    return replay.turns;
-  }
-
-  private endHistory(): void {
-    this.history?.replay.end();
-    this.history?.done();
+    this.push({ kind: "replay-end", turns });
   }
 
   /** 저널 전체를 명시적인 재생 경계 안에서 되돌려준 뒤 라이브 이벤트를 흘린다. 반환값은 구독 해제다. */
@@ -1487,25 +1020,6 @@ class AgentChatSession {
   send(text: string, presentation: ChatDispatchPresentation = {}, onSettled?: (outcome: "succeeded" | "failed" | "interrupted" | "unknown") => void, by?: ChatOrigin): void {
     if (this.disposed) { onSettled?.("unknown"); return; }
     this.clearIdleTimer();
-    let codexTurnCarry: CodexPinnedSelection | undefined;
-    const armed = this.armedRecoveryRetry;
-    const isRecoveryOrigin = by?.kind === "plugin" && by.humanInput === undefined;
-    if (
-      armed !== null
-      && isRecoveryOrigin
-      && !this.turnOpen
-      && !this.settlingStoppedTurn
-      && this.commandLane === null
-      && this.lastFailedTurnCodex?.revision === armed.revision
-      && this.readConsoleOutput().revision === armed.revision
-      && text.trim() === armed.text
-    ) {
-      codexTurnCarry = armed.selection;
-      this.armedRecoveryRetry = null;
-    } else {
-      this.armedRecoveryRetry = null;
-      this.lastFailedTurnCodex = null;
-    }
     const id = presentation.queueId ?? `q${++this.queueSeq}`;
     // 턴이 도는 동안 보낸 말은 그 턴이 집어간다 — Claude Code CLI와 같은 자리다. 앞 턴이 닫히기를
     // 기다리는 줄에 세우면 사용자가 방향을 고쳐 준 말이 이미 끝난 일에 대고 도착한다.
@@ -1527,7 +1041,7 @@ class AgentChatSession {
         // 시작한 지시는 더 이상 예약이 아니다. 화면의 칩은 여기서 내려가고, 그 자리는 도는 턴이 잇는다.
         this.pushQueue();
         const before = this.seq;
-        return this.dispatch(text, { queueId: presentation.queueId, display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [] }, by, codexTurnCarry).then(() => {
+        return this.dispatch(text, { queueId: presentation.queueId, display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [] }, by).then(() => {
           const endingKind = readChatCommandLaneName(text) === null ? "turn-end" : "command-end";
           const end = this.journal.findLast((entry) => entry.seq > before && entry.event.kind === endingKind)?.event;
           onSettled?.(end?.kind === "turn-end" ? end.stopped ? "interrupted" : end.ok ? "succeeded" : "failed" : end?.kind === "command-end" ? end.ok ? "succeeded" : "failed" : "unknown");
@@ -1803,6 +1317,13 @@ class AgentChatSession {
       const previous = this.coordinates;
       const session = this.session;
       try {
+        // 다른 공급자·계정의 모델은 같은 CLI 세션이 이어 받지 않는다 — 지금 자식을 접고 다음 말이 새 세션을 연다.
+        const switched = session ? this.staleFor(target.model) : null;
+        if (session && switched !== null) {
+          this.nextOpenReason = switched;
+          this.retireSession(session);
+          return this.adoptCoordinates(target, previous);
+        }
         if (session) {
           if (!session.configure) throw new Error("chat_coordinates_unsupported");
           // 바뀐 축만 싣는다 — 강도를 건드리지 않은 변경이 그 세션의 강도를 모델 기본으로 되돌리지 않게.
@@ -1854,11 +1375,6 @@ class AgentChatSession {
     }
   }
 
-  /** 이 대화가 마지막으로 쓴 provider 좌표. */
-  private savedSession(): RuntimeSessionId | undefined {
-    return this.latestSessionId ? { runtime: this.latestRuntime, id: this.latestSessionId } : this.seed.savedSession;
-  }
-
   /**
    * 도는 턴을 사용자가 끊는다.
    *
@@ -1871,10 +1387,6 @@ class AgentChatSession {
   async interruptForConsole(): Promise<boolean> {
     const session = this.session;
     if (!session || this.disposed || !this.turnOpen) return false;
-    this.activeSlot()?.cancelTurn({ draining: this.turnReachedChild });
-    this.lastFailedTurnCodex = null;
-    this.armedRecoveryRetry = null;
-    this.activeTurnCodexSelection = null;
     // UI의 낙관적 stop과 달리 MCP는 자식의 확인 전 완료를 보고하지 않는다.
     let wake!: () => void;
     const closed = new Promise<boolean>((resolve) => { wake = () => resolve(true); this.turnCloseWaiters.add(wake); });
@@ -1902,10 +1414,6 @@ class AgentChatSession {
     // 것을 기다리며 이후 모든 메시지가 막힌다.
     const shouldDrain = this.turnOpen && this.turnReachedChild;
     if (shouldDrain) this.settlingStoppedTurn = true;
-    this.activeSlot()?.cancelTurn({ draining: shouldDrain });
-    this.lastFailedTurnCodex = null;
-    this.armedRecoveryRetry = null;
-    this.activeTurnCodexSelection = null;
     // 자식에게 중단을 알린다. 응답을 기다리지 않는 이유는 이 자리가 HTTP 요청 경계이기 때문이고,
     // 실패해도 아래에서 턴은 이미 닫힌 것으로 그린다 — 그 뒤 도착하는 result는 닫힌 턴에 붙지
     // 않는다(turnOpen이 false다).
@@ -2049,29 +1557,21 @@ class AgentChatSession {
     // 무기한 막는다. 살아 있던 백그라운드 작업도 자식과 함께 거둬진다 — 터미널 세션을 닫는 것과
     // 같은 결말이며, 원장은 아래 리더 종료 경로가 정직하게 닫는다.
     this.lifetime.abort();
-    this.lastFailedTurnCodex = null;
-    this.armedRecoveryRetry = null;
-    this.activeTurnCodexSelection = null;
     const session = this.session;
     this.session = null;
-    if (session) {
-      this.revokeSessionSlot(session);
-      await session.close().catch(() => undefined);
-    }
+    if (session) await session.close().catch(() => undefined);
     if (this.childCloseFlight) await this.childCloseFlight.catch(() => undefined);
     if (this.readerDone) await this.readerDone.catch(() => undefined);
     // 줄 서 있던 디스패치를 깨운다. 닫을 턴이 없어 closeTurn이 그냥 돌아가는 경로에서도 이들을
     // 남겨 두면 turnFlight가 영영 착지하지 않아 dispose가 그 자리에서 멈춘다.
     this.releaseTurnCloseWaiters();
     await this.turnFlight.catch(() => undefined);
-    // 날고 있는 좌표 심기를 착지시킨다 — 끝난 세션이 뒤늦게 Objective을 고쳐 쓰지 않게.
-    if (this.syncFlight) await this.syncFlight.catch(() => undefined);
-    // 첫 조회가 파일 생성보다 빨랐을 수 있다 — 더는 메시지가 오지 않으므로 종료 후 한 번 확정한다.
-    await this.syncProviderSession().catch(() => undefined);
     // 발급이 아직 날고 있으면 그것부터 착지시킨다 — 먼저 반납하면 뒤늦게 도착한 토큰이 주인
     // 없이 남는다. 반납 자체는 라벨로 지우므로 발급된 적 없는 세션에서도 무해하다.
     if (this.fleetMcpFlight) await this.fleetMcpFlight.catch(() => undefined);
     this.seed.releaseFleetMcpServers?.();
+    // 마지막 라이브 이벤트까지 대화 기록에 내려 둔다 — 다음 기동의 재생이 이 세션의 끝을 잃지 않게.
+    await this.seed.history?.flush().catch(() => undefined);
     // 발급이 아직 날고 있으면 착지시킨다 — 트리 자체는 세션의 것이라 여기서 걷지 않는다.
     if (this.claudeSessionFlight) await this.claudeSessionFlight.catch(() => undefined);
     this.claudeSession = null;
@@ -2233,11 +1733,14 @@ class AgentChatSession {
     // 자라고, 발자국이 최근 200스텝만 남기는 것과 무관하게 파일 전체가 메모리에 올라온다.
     // 창을 셸보다 넉넉히 잡는 이유는 한 줄이 훨씬 무겁기 때문이다(실측 표본 19줄 126KB).
     const base = path.join(dir, "subagents", `agent-${jobId}`);
-    const window = await readFileTail(`${base}.jsonl`, JOB_TRANSCRIPT_READ_BYTES);
+    const transcript = await this.artifactFile(`${base}.jsonl`);
+    if (transcript === null) return null;
+    const window = await readFileTail(transcript, JOB_TRANSCRIPT_READ_BYTES);
     if (window === null) return null;
     const trail = chatSubagentTrailFromTranscript(window.text, JOB_DETAIL_OPTIONS(this.seed.cwd));
     // 신원은 전사록과 별개의 파일이고 없을 수 있다 — 없다고 발자국까지 버리지 않는다.
-    const identity = await this.readJobIdentity(`${base}.meta.json`);
+    const meta = await this.artifactFile(`${base}.meta.json`);
+    const identity = meta === null ? null : await this.readJobIdentity(meta);
     return {
       kind: "agent",
       steps: trail.steps,
@@ -2412,12 +1915,12 @@ class AgentChatSession {
   private async locateWorkflowAgentTranscript(jobId: string, agentId: string): Promise<string | null> {
     const job = this.workflowJobs.get(jobId);
     const cached = job?.files.get(agentId);
-    if (cached !== undefined && await isExistingFile(cached)) return cached;
+    if (cached !== undefined && await this.artifactFile(cached) !== null) return cached;
     const dir = await this.resolveJobSessionDir();
     if (dir === null) return null;
     const subagents = path.join(dir, "subagents");
-    const direct = path.join(subagents, `agent-${agentId}.jsonl`);
-    if (await isExistingFile(direct)) {
+    const direct = await this.artifactFile(path.join(subagents, `agent-${agentId}.jsonl`));
+    if (direct !== null) {
       this.workflowJobs.get(jobId)?.files.set(agentId, direct);
       return direct;
     }
@@ -2430,15 +1933,15 @@ class AgentChatSession {
     const root = path.join(subagents, "workflows");
     const names = await this.listWorkflowRunDirs(root);
     for (const name of names) {
-      const candidate = path.join(root, name, `agent-${agentId}.jsonl`);
-      if (await isExistingFile(candidate)) return candidate;
+      const candidate = await this.artifactFile(path.join(root, name, `agent-${agentId}.jsonl`));
+      if (candidate !== null) return candidate;
     }
     if (this.workflowRunListing?.root === root) {
       this.workflowRunListing = null;
       const refreshed = await this.listWorkflowRunDirs(root);
       for (const name of refreshed) {
-        const candidate = path.join(root, name, `agent-${agentId}.jsonl`);
-        if (await isExistingFile(candidate)) return candidate;
+        const candidate = await this.artifactFile(path.join(root, name, `agent-${agentId}.jsonl`));
+        if (candidate !== null) return candidate;
       }
     }
     return null;
@@ -2454,17 +1957,37 @@ class AgentChatSession {
   }
 
   /**
-   * 이 세션의 부산물(서브에이전트 전사록·도구 결과)이 앉은 디렉터리.
-   *
-   * 트랜스크립트가 앉은 자리를 그대로 따라간다 — 공유 홈에는 남의 세션도 함께 살아서
-   * "projects 아래 디렉터리가 하나뿐"이라는 지름길이 성립하지 않기 때문이다.
+   * 이 세션의 부산물(서브에이전트 전사록)이 앉은 디렉터리. 살아 있는 자식이 알린 값(`artifacts` 사건)만 쓴다 —
+   * 경로는 서버 안에서만 읽고 저널·로그·브라우저로 내보내지 않으며 저장하지도 않는다.
    */
   private async resolveJobSessionDir(): Promise<string | null> {
-    const sessionId = this.latestSessionId;
-    if (!sessionId) return null;
-    const transcriptPath = await this.locateTranscript(sessionId);
-    if (!transcriptPath) return null;
-    return path.join(path.dirname(transcriptPath), sessionId);
+    return this.artifactsDir;
+  }
+
+  /**
+   * 부산물 폴더 안의 일반 파일이면 그 실경로. 링크를 따라 폴더 밖으로 나가거나 파일이 아니면 읽지 않는다.
+   * 자식이 바뀌어 폴더가 거둬졌으면(`resetArtifacts`) 지난 자식의 파일도 더는 읽지 않는다.
+   */
+  private async artifactFile(candidate: string): Promise<string | null> {
+    const dir = this.artifactsDir;
+    if (dir === null) return null;
+    try {
+      const root = await fs.realpath(dir);
+      const real = await fs.realpath(candidate);
+      const relative = path.relative(root, real);
+      if (!relative || relative.startsWith(`..${path.sep}`) || relative === ".." || path.isAbsolute(relative)) return null;
+      if (!(await fs.stat(real)).isFile() || this.artifactsDir !== dir) return null;
+      return real;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 자식이 바뀌면 지난 자식의 부산물 좌표와 그 아래 워크플로 전사록 캐시를 함께 거둔다. */
+  private resetArtifacts(): void {
+    this.artifactsDir = null;
+    this.workflowRunListing = null;
+    for (const job of this.workflowJobs.values()) job.files.clear();
   }
 
   /**
@@ -2601,11 +2124,9 @@ class AgentChatSession {
       {
         ...(this.fleetMcpServers?.length ? { fleetMcpServers: this.fleetMcpServers.map((server) => server.name) } : {}),
         ...(this.claudeSession?.pluginDirs?.length ? { fleetPluginDirs: this.claudeSession.pluginDirs } : {}),
-        claudeHomeDir: this.seed.claudeConfigDir,
         ...(this.seed.additionalDirectories?.length ? { theaterDirs: this.seed.additionalDirectories } : {}),
         cwd: this.seed.cwd,
         ...(this.seed.ignoreCwdAsProject ? { ignoreCwdAsProject: true } : {}),
-        readsUserClaudeHome: true,
       },
     );
     this.push({
@@ -2675,8 +2196,10 @@ class AgentChatSession {
     };
   }
 
-  private push(event: AgentChatStreamEvent, at = Date.now()): void {
+  private push(event: AgentChatStreamEvent, at = Date.now(), options?: { readonly replayed?: true }): void {
     const entry: AgentChatJournalEvent = { seq: ++this.seq, at, event };
+    // 라이브 이벤트만 Fleet 대화 기록에 남긴다. 재생한 과거와 재생 경계는 이미 기록에 있거나 기록이 아니다.
+    if (!options?.replayed && event.kind !== "replay-start" && event.kind !== "replay-end") this.seed.history?.append(event, at);
     // 잡의 맥박은 누적이 아니라 스냅숏이다 — 매번 그 잡의 단계 트리 전체를 다시 실어 오고,
     // 리듀서도 통째로 갈아 끼운다. 저널에 겹겹이 쌓으면 재접속이 이미 지나간 트리를 수십 번
     // 되재생하고, 상한(JOURNAL_CAP)에 걸린 세션에서는 그 무게가 디스패치·응답·잡 시작 같은
@@ -2768,30 +2291,35 @@ class AgentChatSession {
     await this.ensureSession();
   }
 
+  /** 이 모델을 지금 돌릴 공급자와 그 계정 판. 카탈로그 밖 모델은 판을 비교하지 않는다. */
+  private runtimeStamp(model: string): RuntimeStamp | null {
+    try {
+      return { provider: runtimeProvider(model), revision: runtimeRevision(this.seed.runtimes, model) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 지금 자식이 `model`을 그 공급자·계정으로 계속 돌릴 수 없는가 — 그렇다면 새 CLI 세션이어야 한다. */
+  private staleFor(model: string): "provider-switch" | "account-switch" | null {
+    const opened = this.sessionStamp;
+    const next = this.runtimeStamp(model);
+    if (opened === null || next === null) return null;
+    if (opened.provider !== next.provider) return "provider-switch";
+    return opened.revision !== next.revision ? "account-switch" : null;
+  }
+
   /**
-   * Claude 자식을 다시 열 때 실제 재개 가능한 최신 좌표로 요청을 맞춘다.
-   * - 라이브 Claude 자식에서 관측한 id의 전사록이 실제로 존재하면 그 id를 resume한다(fresh 시작·회전·/clear 뒤 포함).
-   * - `/clear` 뒤 아직 새 전사록이 없으면 이전 resume 좌표로 되돌아가지 않고 새 세션으로 연다.
-   * - 첫 기동이나 전사록 생성 전 prepare-only 상태는 초기 정책(fresh/resume/`markNextOpenFresh`)을 그대로 따른다.
+   * 공급자·계정이 바뀌었으면 지금 자식을 접어 다음 턴이 새 CLI 세션을 열게 한다. 턴 경계에서만 부른다 — 도는 턴은 바꾸지 않는다.
+   * 살아 있는 백그라운드 작업이 있으면 그것이 끝날 때까지 미룬다. 자식을 접으면 그 작업도 함께 죽는다.
    */
-  private async resolveClaudeOpenPolicy(base: ClaudeSessionHandle): Promise<ClaudeSessionHandle> {
-    if (!base.sdk?.request) return base;
-    const observed = this.observedClaudeSessionId;
-    if (observed !== null && await this.locateTranscript(observed) !== null) {
-      const { sessionId: _sessionId, resume: _resume, forkSession: _forkSession, ...rest } = base.sdk.request;
-      return {
-        ...base,
-        sdk: { ...base.sdk, request: { ...rest, resume: observed } },
-      };
-    }
-    if (this.contextCleared) {
-      const { sessionId: _sessionId, resume: _resume, forkSession: _forkSession, ...rest } = base.sdk.request;
-      return {
-        ...base,
-        sdk: { ...base.sdk, request: { ...rest, sessionId: observed ?? randomUUID() } },
-      };
-    }
-    return base;
+  private rotateIfStale(): void {
+    const session = this.session;
+    if (!session || this.sessionFlight || this.turnOpen || this.commandLane !== null || this.liveJobs.size > 0) return;
+    const reason = this.staleFor(this.coordinates.model);
+    if (reason === null) return;
+    this.nextOpenReason = reason;
+    this.retireSession(session);
   }
 
   /**
@@ -2820,19 +2348,15 @@ class AgentChatSession {
               this.push({ kind: "error", code: "chat_session_unavailable" });
               throw error instanceof Error ? error : new Error("Fleet plugin session unavailable");
             });
-          const policy = await this.resolveClaudeOpenPolicy(basePolicy);
-          const codexSlot = this.seed.codexTurns && runtimeOfModel(this.coordinates.model) === "claude"
-            ? this.seed.codexTurns.issueSlot()
-            : undefined;
+          const policy = basePolicy;
+          // 여는 순간의 공급자·계정 판을 먼저 잡는다 — 여는 사이 계정이 바뀌면 다음 턴 전에 이 자식을 새로 연다.
+          const stamp = this.runtimeStamp(this.coordinates.model);
           let session: RuntimeSession;
           try {
             session = await openChatRuntime({
               createSdk: this.createSdk,
-              baseUrl: this.seed.baseUrl,
-              claudeConfigDir: this.seed.claudeConfigDir,
               ...(this.seed.compactCeiling === undefined ? {} : { compactCeiling: this.seed.compactCeiling }),
               ...(this.seed.modelSpeed ? { modelSpeed: this.seed.modelSpeed } : {}),
-              ...(codexSlot ? { codexSlot } : {}),
               ...(this.seed.resolveExecutablePath ? { resolveExecutablePath: this.seed.resolveExecutablePath } : {}),
               ...(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}),
               onUnavailable: (code) => this.push({ kind: "error", code }),
@@ -2845,8 +2369,6 @@ class AgentChatSession {
               ...(this.seed.sessionName ? { sessionName: this.seed.sessionName } : {}),
               policy,
               // 세션이 런타임에 넘기는 정책 결과. 어느 런타임이 돌리든 같은 묶음이다.
-              ...(this.savedSession() ? { saved: this.savedSession()! } : {}),
-              historyShown: this.historyShown,
               label: `chat:${this.objectiveId}`,
               inputs: async (target) => ({
                 // Fleet 도구를 못 붙이는 것은 세션을 죽일 사유가 아니지만 조용히 넘길 사유도 아니다 —
@@ -2863,18 +2385,19 @@ class AgentChatSession {
               signal: this.lifetime.signal,
             });
           } catch (error) {
-            codexSlot?.revoke();
             // 트리는 그대로 둔다 — 이 세션의 것이고, 다음 시도가 같은 자리를 다시 쓴다.
             this.claudeSession = null;
             throw error;
           }
           if (this.disposed) {
-            codexSlot?.revoke();
             await session.close().catch(() => undefined);
             throw new Error("chat session disposed");
           }
           this.session = session;
-          if (codexSlot) this.sessionSlots.set(session, codexSlot);
+          this.sessionStamp = stamp;
+          // 새 CLI 세션의 경계를 대화 기록에 남긴다 — 이전 대화는 이어지지 않는다.
+          this.seed.history?.boundary({ at: Date.now(), reason: this.nextOpenReason ?? "open", model: this.coordinates.model });
+          this.nextOpenReason = null;
           this.pendingText = "";
           this.readerDone = this.readSession(session);
           this.primeCatalog(session);
@@ -2913,10 +2436,8 @@ class AgentChatSession {
    * 디스크에만 있고 세션이 싣지 않은 이름은 애초에 행이 되지 않는다.
    */
   private async readSkillDirNames(): Promise<readonly string[]> {
-    const roots = [
-      path.join(this.seed.claudeConfigDir, "skills"),
-      path.join(this.seed.cwd, ".claude", "skills"),
-    ];
+    // 계정 홈은 런타임이 열 때만 해석한다(인증·동기화가 딸려 온다) — 분류는 작업 폴더의 스킬만 본다.
+    const roots = [path.join(this.seed.cwd, ".claude", "skills")];
     const names: string[] = [];
     for (const root of roots) {
       try {
@@ -3076,8 +2597,6 @@ class AgentChatSession {
    * 여기서 끝나는 것은 턴이 아니라 세션이다 — 자식이 죽거나 우리가 접었을 때만 빠져나온다. 읽는 것은 Canonical 사건뿐이다.
    */
   private async readSession(session: RuntimeSession): Promise<void> {
-    let verifiedSessionId: string | null = null;
-    let sawSession = false;
     // 블록 전체를 내는 런타임이면 청크는 표시용일 뿐이다. 아니면 청크를 모아 경계에서 원장 줄로 낸다.
     const completeText = session.capabilities["complete-text"] === true;
     /** 이 연결의 도구 호출 이름(서브에이전트 것 포함) — 입력이 뒤늦게 오는 호출의 이름을 잇는다. */
@@ -3086,23 +2605,6 @@ class AgentChatSession {
     try {
       for await (const event of session.events) {
         if (this.disposed || this.idleClosingSessions.has(session)) break;
-        if (event.kind === "session") {
-          const id = event.session.id;
-          if (id !== verifiedSessionId) {
-            if (this.seed.acceptProviderSessionId && !this.seed.acceptProviderSessionId(id)) {
-              this.push({ kind: "error", code: "session_id_conflict" });
-              break;
-            }
-            verifiedSessionId = id;
-          }
-          this.latestSessionId = id;
-          this.latestRuntime = event.session.runtime;
-          if (event.session.runtime === "claude") this.observedClaudeSessionId = id;
-          sawSession = true;
-        }
-        // 아직 심지 않은 좌표가 있으면 심는다. 판정을 "id가 바뀌었는가"로 두면 이어받은 세션의
-        // **첫** 좌표가 영영 심기지 않는다 — 그 id는 처음부터 알고 있었으므로 바뀌지 않는다.
-        if (sawSession && this.latestSessionId !== this.reportedSessionId) this.syncProviderSessionOnce();
         if (event.kind === "session-ended") {
           if (event.failure && !this.disposed && !this.idleClosingSessions.has(session)) this.push({ kind: "error", code: "chat_session_lost" });
           break;
@@ -3134,14 +2636,7 @@ class AgentChatSession {
             if (!event.parentToolCallId) recipients = await this.trackSentResult(event.callId, event.status !== "success", event.output);
             if (this.disposed) return;
             break;
-          case "history-message": case "history-tool":
-            this.history?.replay.ingest(event);
-            continue;
-          case "history-end":
-            this.endHistory();
-            continue;
           case "turn-ended":
-            this.historyShown = true;
             // 자식이 사라진 턴은 세션의 끝이 정산한다(`retireSession`).
             if (event.result.status === "failed" && event.result.failure.code === "disconnected") continue;
             this.flushPendingText();
@@ -3151,6 +2646,20 @@ class AgentChatSession {
             break;
           case "context":
             this.trackLiveContext(event.usage);
+            continue;
+          case "artifacts":
+            // 서브에이전트 발자국을 읽을 자리. 원장으로 흘리지 않는다.
+            if (path.isAbsolute(event.dir) && this.session === session) {
+              if (this.artifactsDir !== event.dir) this.resetArtifacts();
+              this.artifactsDir = event.dir;
+            }
+            continue;
+          case "cwd":
+            // 자식이 옮겨 간 작업 위치(EnterWorktree·`cd`). 절대 경로는 호스트 추적기로만 간다.
+            if (path.isAbsolute(event.cwd) && event.cwd !== this.reportedCwd) {
+              this.reportedCwd = event.cwd;
+              this.seed.onCwdChanged?.(event.cwd);
+            }
             continue;
           case "inventory":
             this.rememberInventory(event);
@@ -3187,7 +2696,6 @@ class AgentChatSession {
       // 자식이 끊겼다. 다음 디스패치가 새 자식을 세우고 마지막 좌표로 이어붙인다.
       if (!this.disposed && !this.idleClosingSessions.has(session)) this.push({ kind: "error", code: "chat_session_lost" });
     } finally {
-      this.endHistory();
       this.pendingText = "";
       for (const controller of this.permissionAborts.values()) controller.abort();
       this.permissionAborts.clear();
@@ -3208,6 +2716,12 @@ class AgentChatSession {
    * 거두면(턴 종료) 기다리던 카드도 접는다.
    */
   private answerPermission(session: RuntimeSession, request: Extract<RuntimeEvent, { kind: "permission-requested" }>["request"]): void {
+    // Codex의 명령 실행·파일 변경 승인은 대화형 질문이 아니라 권한 판정이다. 채팅에는 그 승인 카드가 없으므로 자동으로 허용하지 않고
+    // 명시적으로 거절한다 — `askUser`의 기본 통과(질문 도구 밖은 허용)에 실리면 사람 승인 없이 명령이 돈다.
+    if (request.kind === "codex-command" || request.kind === "codex-file-change") {
+      void session.respondToPermission(request.id, { decision: "deny", reason: CODEX_APPROVAL_UNAVAILABLE }).catch(() => undefined);
+      return;
+    }
     const controller = new AbortController();
     this.permissionAborts.set(request.id, controller);
     this.clearIdleTimer();
@@ -3351,7 +2865,6 @@ class AgentChatSession {
       // 보관만 하고 닫지 않는 이유는 `commandLane.pendingEnd`에 적혀 있다.
       this.commandLane = {
         name: lane.name,
-        ...(lane.claudeSessionBefore === undefined ? {} : { claudeSessionBefore: lane.claudeSessionBefore }),
         pendingEnd: {
           ok: event.ok,
           ...(event.summary === undefined ? {} : { summary: event.summary }),
@@ -3385,12 +2898,7 @@ class AgentChatSession {
    * 그 좌표로 중복을 거르므로 되돌리면 이미 받은 이벤트가 다시 그려진다.
    */
   private clearJournal(): void {
-    if (this.latestRuntime === "claude") {
-      this.contextCleared = true;
-      if (this.commandLane?.claudeSessionBefore === this.observedClaudeSessionId) {
-        this.observedClaudeSessionId = null;
-      }
-    }
+    this.seed.history?.boundary({ at: Date.now(), reason: "clear", model: this.coordinates.model });
     // 살아 있는 잡의 좌표는 대화가 아니다. 통째로 지우면 재접속한 브라우저가 그 잡의 시작을 못 본
     // 채로 남는다 — 리듀서는 좌표만 든 맥박·결말에서 `kind: "other"`·제목=id인 스텁을 세우므로,
     // 아직 도는 작업이 Work 면에서 사라지거나 이름 없는 조각으로 되살아난다. `liveJobs`가 서버에
@@ -3420,7 +2928,6 @@ class AgentChatSession {
       if (this.turnOpen) {
         this.closeTurn({ ok: event.ok, ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }), ...(event.answer === undefined ? {} : { answer: event.answer }), ...(event.failure ? { failure: event.failure } : {}) });
       } else if (settling) {
-        this.activeSlot()?.settleDraining();
         this.releaseTurnCloseWaiters();
         this.refreshIdleTimer();
       } else if (event.ok === false) {
@@ -3564,16 +3071,6 @@ class AgentChatSession {
       ...(end.answer === undefined ? {} : { answer: end.answer }),
       ...(end.failure ? { failure: end.failure } : {}),
     });
-    const activeSlot = this.activeSlot();
-    const endedSelection = activeSlot?.endTurn({ draining: end.stopped === true && this.settlingStoppedTurn })
-      ?? this.activeTurnCodexSelection;
-    this.activeTurnCodexSelection = null;
-    if (end.ok === false && !end.stopped && endedSelection !== null) {
-      this.lastFailedTurnCodex = { revision: this.seq, selection: endedSelection };
-    } else {
-      this.lastFailedTurnCodex = null;
-      this.armedRecoveryRetry = null;
-    }
     // 세션 간 메시지를 관측하는 세션만 보고를 싣는다 — 관측하지 않으면 빈 sentTo 는 "보내지 않았다"가 아니라 "모른다"다.
     const answer = end.ok !== false && end.stopped !== true ? this.turnRawAnswer ?? end.answer : undefined;
     this.turnRawAnswer = undefined;
@@ -3613,35 +3110,7 @@ class AgentChatSession {
     const session = this.session;
     if (session) this.requestContextSnapshot(session, "end");
     if (reachedChild) this.seed.onTurnSettled?.();
-    // 자식에 닿은 턴은 중단됐어도 cwd를 옮겼을 수 있다 — 자식과 그 작업은 중단을 넘어 살아 있으므로
-    // 위치 동기화는 턴의 결말과 무관하게 한다.
-    if (reachedChild && this.seed.onCwdChanged) void this.reportTranscriptCwd();
     this.refreshIdleTimer();
-  }
-
-  /**
-   * 트랜스크립트 꼬리에서 자식의 현재 cwd를 읽는다. Claude Code는 user·assistant 레코드마다
-   * 그 시점의 cwd를 적으므로(EnterWorktree·Bash `cd` 뒤에 바뀐다 — 실측), 마지막 레코드가 곧 지금
-   * 자리다. 파일 전체가 아니라 꼬리 창만 읽고, 못 읽으면 무의견이다.
-   */
-  private async reportTranscriptCwd(): Promise<void> {
-    const revision = ++this.cwdObservationRevision;
-    const sessionId = this.latestSessionId;
-    if (!sessionId || this.disposed) return;
-    const transcriptPath = await this.locateTranscript(sessionId);
-    if (!transcriptPath) return;
-    // 마지막 레코드가 창보다 클 수 있다(큰 도구 결과). 창 경계에서 잘린 줄은 파싱되지 않으므로
-    // 완전한 레코드를 찾을 때까지 창을 넓히되, 파일 전체를 읽었으면 거기서 멈춘다.
-    let cwd: string | null = null;
-    for (const windowBytes of TRANSCRIPT_CWD_READ_WINDOWS) {
-      const window = await readFileTail(transcriptPath, windowBytes);
-      if (window === null) return;
-      cwd = latestTranscriptCwd(window.text);
-      if (cwd !== null || !window.headCut) break;
-    }
-    if (cwd === null || cwd === this.reportedCwd || this.disposed || sessionId !== this.latestSessionId || revision !== this.cwdObservationRevision) return;
-    this.reportedCwd = cwd;
-    this.seed.onCwdChanged?.(cwd);
   }
 
   /** 자리가 비었음을 줄 서 있던 디스패치들에게 알린다. 결말 하나가 전부를 깨운다. */
@@ -3677,18 +3146,14 @@ class AgentChatSession {
     // 이미 정산한 자식이다(런타임이 바뀌는 좌표 변경이 먼저 접었다). 그 리더가 늦게 끝나도 지금 대화의 턴·잡·건넨 말은 다음 자식의
     // 것이므로 건드리지 않고 닫기만 한다.
     if (this.retiredSessions.has(session)) {
-      this.revokeSessionSlot(session);
       void session.close().catch(() => undefined);
       return;
     }
     this.retiredSessions.add(session);
-    const retiredSelection = this.revokeSessionSlot(session);
-    if (retiredSelection !== null && this.activeTurnCodexSelection === null) {
-      this.activeTurnCodexSelection = retiredSelection;
-    }
     if (this.session === session) {
       this.clearIdleTimer();
       this.session = null;
+      this.resetArtifacts();
       // 런타임 전환 등으로 자식이 퇴역할 때 이전 세션의 명령·에이전트 카탈로그 캐시를 비운다.
       this.invalidateCatalog();
       this.catalogFlight = null;
@@ -3741,7 +3206,6 @@ class AgentChatSession {
     text: string,
     presentation: { readonly queueId?: string; readonly display: string; readonly format?: "markdown"; readonly attachments: readonly ChatAttachment[] },
     by?: ChatOrigin,
-    codexTurnCarry?: CodexPinnedSelection,
   ): Promise<void> {
     if (this.disposed) return;
     // 이 턴이 자기 세대를 기억한다. 도중에 중지가 눌리면 세대가 어긋나고, 그 어긋남이 곧
@@ -3753,6 +3217,8 @@ class AgentChatSession {
     await this.awaitTurnClose();
     // 기다리는 동안 세션이 접혔거나 중지가 눌렸다면 이 턴은 시작하지 않는다.
     if (this.disposed || stopped()) return;
+    // 지난 턴 동안 공급자·계정이 바뀌었으면 이 턴은 새 CLI 세션에서 돈다.
+    this.rotateIfStale();
     // 정비 명령은 말풍선도 턴도 세우지 않는다 — 자기 줄 하나가 지시와 진행과 결말을 함께 진다.
     const lane = readChatCommandLaneName(text);
     if (lane === null) {
@@ -3771,7 +3237,7 @@ class AgentChatSession {
       });
     } else {
       this.clearIdleTimer();
-      this.commandLane = { name: lane, claudeSessionBefore: this.observedClaudeSessionId };
+      this.commandLane = { name: lane };
       this.push({ kind: "command", name: lane, at: Date.now() });
     }
     // 활동 보고가 먼저다. 실패하면 자식을 부르지 않는다 — 턴이 도는데 축이 휴면이라고 말하는
@@ -3814,21 +3280,11 @@ class AgentChatSession {
         this.closeTurn(stopped() ? { stopped: true } : { ok: false });
         return;
       }
-      const slot = this.sessionSlots.get(session);
-      if (slot && this.isCodexTurnModel()) {
-        const bound = await slot.beginTurn(codexTurnCarry ? { selection: codexTurnCarry } : undefined);
-        if (!bound || this.session !== session || stopped()) {
-          slot.endTurn({ draining: false });
-          this.endCommandLane({ ok: false });
-          this.closeTurn(stopped() ? { stopped: true } : { ok: false });
-          return;
-        }
-        this.activeTurnCodexSelection = bound;
-      }
       if (lane === null) this.requestContextSnapshot(session, "start");
       await session.send({ id: randomUUID(), content: tagChatOrigin(text, by, presentation.display, presentation.format) });
       // 이제부터 이 턴은 자식의 것이기도 하다 — 중지해도 자식이 결말을 낸다.
       this.turnReachedChild = true;
+      this.seed.onTurnDelivered?.();
       await settled;
       // 문맥을 바꾼 명령의 결과는 계기에 곧바로 실린다 — 압축이 얼마를 되찾았는지, 초기화 뒤
       // 창이 얼마나 비었는지는 지금 물어야 알 수 있다.
@@ -3840,6 +3296,13 @@ class AgentChatSession {
       else {
         // ensureSdk()가 이미 CLI 없음 오류(chat_cli_unavailable)를 push했다면 일반 실패 코드로 덮어쓰지 않는다.
         const alreadyClassified = error instanceof Error && error.message === "chat_cli_unavailable";
+        // 런타임이 이 좌표를 거절한 까닭(로그인 없음·미지원 모델·강도·속도)은 뭉개지 않고 제 코드와 사유로 남긴다.
+        const refusal = runtimeRefusal(error);
+        if (refusal) {
+          this.push({ kind: "error", code: refusal.code });
+          this.closeTurn({ ok: false, failure: refusal.failure });
+          return;
+        }
         if (!alreadyClassified) this.push({ kind: "error", code: "chat_turn_failed" });
         this.closeTurn({ ok: false });
       }
@@ -3859,10 +3322,6 @@ class AgentChatSession {
   }): void {
     if (!this.commandLane) return;
     this.commandLane = null;
-    this.activeSlot()?.endTurn({ draining: false });
-    this.activeTurnCodexSelection = null;
-    this.lastFailedTurnCodex = null;
-    this.armedRecoveryRetry = null;
     this.push({
       kind: "command-end",
       ok: end.ok,
@@ -3878,88 +3337,6 @@ class AgentChatSession {
     this.refreshIdleTimer();
   }
 
-  /**
-   * 이 세션의 트랜스크립트 좌표를 Objective에 심는다.
-   *
-   * 공유 홈에서는 옮길 파일이 없다 — 트랜스크립트는 이미 정본 자리에서 자라고 있다. 남는 일은
-   * 좌표를 확정하는 것뿐이며, 세션 id가 바뀌지 않는 한 다시 할 일도 없다(resume이 새 id를 낳는
-   * 경우에만 다시 확정한다).
-   */
-  /**
-   * 좌표 심기를 한 번에 하나만 날린다.
-   *
-   * 리더는 메시지마다 이 자리를 지난다. 첫 시도가 파일을 못 찾아 실패하는 것은 정상이므로
-   * (자식이 아직 트랜스크립트를 만들지 않았다) 다음 메시지가 다시 시도해야 하는데, 가드가 없으면
-   * 그 사이 도착한 메시지들이 같은 좌표를 겹쳐 심어 Objective write-back이 여러 번 인다.
-   */
-  private syncProviderSessionOnce(): void {
-    // 날고 있는 동안 들어온 요청은 버리지 않고 기억한다. 첫 조회가 파일을 못 찾는 것은 정상
-    // 경로이고(자식이 아직 트랜스크립트를 만들지 않았다), 그 재시도를 삼키면 마지막 프레임에서
-    // 요청된 좌표가 영영 심기지 않는다.
-    if (this.syncFlight) {
-      this.syncDirty = true;
-      return;
-    }
-    this.syncDirty = false;
-    this.syncFlight = this.syncProviderSession()
-      .catch(() => undefined)
-      .finally(() => {
-        this.syncFlight = null;
-        // 아직 심지 못한 좌표가 남아 있을 때만 한 번 더 간다 — 심었다면 다시 갈 이유가 없다.
-        if (this.disposed || !this.syncDirty) return;
-        if (this.latestSessionId !== this.reportedSessionId) this.syncProviderSessionOnce();
-      });
-  }
-
-  private async syncProviderSession(): Promise<void> {
-    const sessionId = this.latestSessionId;
-    if (!sessionId || sessionId === this.reportedSessionId) return;
-    // 좌표를 못 찾으면 심지 않는다 — 없는 파일을 durable 권위로 가리키면 터미널 복귀·
-    // 재시작이 조용히 세션을 잃는다. 다음 턴이 다시 시도한다.
-    const record = await providerSessionRecord({ runtime: this.latestRuntime, id: sessionId }, (id) => this.locateTranscript(id));
-    if (!record) return;
-    this.reportedSessionId = sessionId;
-    const accepted = this.seed.onProviderSessionUpdate({
-      harness: "claude-code",
-      ...record,
-      source: "chat-mode",
-      capturedAt: new Date().toISOString(),
-    });
-    if (accepted === false) {
-      this.push({ kind: "error", code: "session_id_conflict" });
-      const activeSession = this.session;
-      if (activeSession) void activeSession.close().catch(() => undefined);
-    }
-  }
-
-  /**
-   * 세션 id가 앉은 트랜스크립트 파일. resume은 원 경로의 이웃을 먼저 보고, 없으면 projects
-   * 아래를 훑는다 — cwd → 디렉터리 이름 인코딩 규칙을 재구현하지 않기 위해서이고, 세션 id가
-   * 고유하므로 훑어서 찾은 것은 우리 것이 맞다.
-   *
-   * 공유 홈에는 남의 세션도 함께 산다. 격리 dir 시절의 "디렉터리가 하나뿐"이라는 지름길은
-   * 여기서 성립하지 않는다.
-   */
-  private async locateTranscript(sessionId: string): Promise<string | null> {
-    if (this.seed.origin.kind === "resume") {
-      const sibling = path.join(path.dirname(this.seed.origin.transcriptPath), `${sessionId}.jsonl`);
-      if (await isExistingFile(sibling)) return sibling;
-    }
-    const projectsRoot = path.join(this.seed.claudeConfigDir, "projects");
-    const entries = await fs.readdir(projectsRoot, { withFileTypes: true }).catch(() => null);
-    if (!entries) return null;
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const candidate = path.join(projectsRoot, entry.name, `${sessionId}.jsonl`);
-      if (await isExistingFile(candidate)) return candidate;
-    }
-    return null;
-  }
-}
-
-async function isExistingFile(candidate: string): Promise<boolean> {
-  const stat = await fs.stat(candidate).catch(() => null);
-  return stat?.isFile() === true;
 }
 
 export class AgentChatRegistry {
@@ -4058,6 +3435,18 @@ export class AgentChatRegistry {
   }
 }
 
+/**
+ * 세션을 열거나 보낼 때 런타임이 이 좌표를 거절한 사유. 사람이 고칠 수 있는 거절만 가른다 — 로그인이 없거나(계정 홈),
+ * 고른 모델·강도·속도를 그 공급자·계정이 받지 않는다. 사유 문장은 런타임이 쓴 사람용 문장이며 자격 증명 모양은 가린다.
+ */
+function runtimeRefusal(error: unknown): { readonly code: "chat_cli_signed_out" | "chat_model_unsupported"; readonly failure: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnFailure } | null {
+  if (!(error instanceof RuntimeError)) return null;
+  const details = maskSecrets(error.message).slice(0, 2_000);
+  if (error.code === "authentication-required") return { code: "chat_cli_signed_out", failure: { error: "authentication_failed", error_details: details } };
+  if (error.code === "unsupported" || error.code === "invalid-request") return { code: "chat_model_unsupported", failure: { error: "model_unsupported", error_details: details } };
+  return null;
+}
+
 function sameCoordinates(a: ChatCoordinates, b: ChatCoordinates): boolean {
   return a.model === b.model && a.launchEffort === b.launchEffort;
 }
@@ -4067,52 +3456,4 @@ function modelCapacity(coordinates: ChatCoordinates): number {
   const window = coordinates.contextWindow;
   if (typeof window === "number" && Number.isFinite(window) && window > 0) return window;
   return fallbackContextWindow(coordinates.model);
-}
-
-/** 그룹 대화의 휴면 세션은 이 런타임 이력에서 말풍선만 뽑는다. 개인 채팅의 도구 원장은 싣지 않는다. */
-export function runtimeHistoryJournal(history: readonly RuntimeHistoryEntry[], cwd?: string): readonly AgentChatStreamEvent[] {
-  const events: AgentChatStreamEvent[] = [];
-  const replay = createRuntimeHistoryReplay((event) => events.push(event), cwd);
-  for (const event of history) {
-    if (event.kind === "history-message") replay.ingest(event);
-  }
-  replay.end();
-  return events;
-}
-
-/** 사람 말이 턴을 열고, 다음 사람 말이나 이력 끝에서 턴을 닫는다. */
-function createRuntimeHistoryReplay(emit: (event: AgentChatStreamEvent) => void, cwd?: string) {
-  const options = cwd ? { cwd } : {};
-  let inTurn = false;
-  let turns = 0;
-  const begin = (event: AgentChatStreamEvent): void => {
-    emit(event);
-    inTurn = true;
-    turns += 1;
-  };
-  const end = (): void => {
-    if (inTurn) emit({ kind: "turn-end", ok: true });
-    inTurn = false;
-  };
-  const assistant = (event: AgentChatStreamEvent): void => {
-    if (!inTurn) begin({ kind: "turn-start" });
-    emit(event);
-  };
-  return {
-    get turns() { return turns; },
-    end,
-    ingest(event: RuntimeHistoryEntry): void {
-      if (event.kind === "history-tool") {
-        for (const item of chatEventsFromHistoryTool(event, options)) assistant(item);
-        return;
-      }
-      const raw = typeof event.content === "string" ? event.content
-        : event.content.flatMap((block) => block.kind === "text" ? [block.text] : []).join("\n");
-      const text = maskChatText(event.role === "user" ? raw.replace(/^<fleet-origin\b[^>]*\/>\n/, "") : raw, options).text;
-      if (event.role === "user") {
-        end();
-        begin(text.length > 0 ? { kind: "dispatch", text } : { kind: "turn-start" });
-      } else if (text.length > 0) assistant({ kind: "text", text });
-    },
-  };
 }

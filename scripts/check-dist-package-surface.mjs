@@ -1302,7 +1302,7 @@ export function formatSurfaceReportText(report) {
   return lines.join("\n");
 }
 
-const SMOKE_STUB_CLIS = Object.freeze(["claude", "codex", "agy", "gemini"]);
+const SMOKE_STUB_CLIS = Object.freeze(["claude", "codex", "agy"]);
 const SMOKE_STRIPPED_ENV_KEYS = new Set([
   "home",
   "userprofile",
@@ -1317,7 +1317,6 @@ const SMOKE_STRIPPED_ENV_KEYS = new Set([
   "claude_config_dir",
   "codex_bin",
   "agy_bin",
-  "gemini_bin",
 ]);
 
 /**

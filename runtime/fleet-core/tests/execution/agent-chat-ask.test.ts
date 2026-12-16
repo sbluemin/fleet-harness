@@ -92,27 +92,19 @@ function createPausedSdkFactory() {
 }
 
 function seedFor(awaitingLog: boolean[]): AgentChatSessionSeed {
+  const home = tempDir("chat-ask-home-");
   return {
-    baseUrl: "http://127.0.0.1:9/gateway",
     model: "opus[1m]",
     cwd: "/tmp/workspace",
-    claudeConfigDir: tempDir("chat-ask-home-"),
-    origin: { kind: "fresh" },
-    resolveClaudeSession: async () => {
-      const sessionId = "11111111-2222-4333-8444-555555555555";
-      const pluginUrl = "http://127.0.0.1:9/fleet-plugin-stub/fleet.zip";
-      return {
-        sessionId,
-        coordinate: { kind: "new", sessionId },
-        pluginUrl,
-        claudeCodeSystemPrompt: "off",
-        sdk: {
-          options: { pluginUrl, settingSources: ["user", "project", "local"], allowAmbientMcpServers: true, disableBundledSkills: true, skillOverrides: { "plugin-authoring": "off" } },
-          request: { sessionId, permissionMode: "bypassPermissions" },
-        },
-      };
-    },
-    onProviderSessionUpdate: () => {},
+    // 계정 홈 선택기의 대역 — Claude 자식이 뜰 홈만 돌려준다.
+    runtimes: { homes: { resolve: async () => ({ home }), revision: () => 0 } as never },
+    resolveClaudeSession: async () => ({
+      claudeCodeSystemPrompt: "off",
+      sdk: {
+        options: { allowAmbientMcpServers: true, disableBundledSkills: true, skillOverrides: { "plugin-authoring": "off" } },
+        request: { permissionMode: "bypassPermissions" },
+      },
+    }),
     reportActivity: () => true,
     canReportActivity: () => true,
     reportAwaiting: (awaiting) => { awaitingLog.push(awaiting); },

@@ -31,8 +31,8 @@ import { CONSOLE_SERVER_ID_FILE, ensureConsoleServerId } from "../core/host/boot
 import type { AgentCliDetector } from "../features/execution/host/agent/agent-cli-detect.js";
 import { canonicalizeTheaterPathSync, workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import type { TheaterRegistration } from "../features/workspace/host/theaters/theater-domain.js";
-import { isClaudePathTrusted, trustClaudeTheater } from "../features/workspace/host/theaters/claude-trust.js";
 import { createChatUpgradeHandler } from "../features/execution/host/agent/chat-transport.js";
+import { accountIdentity, createProviderAuthService, createRuntimeAccountStore, newRuntimeAccount } from "@fleet-console/models";
 
 const fleetAdmiralMock = vi.hoisted(() => ({
   agentRuntimeQueue: [] as unknown[],
@@ -44,8 +44,8 @@ vi.mock("@fleet-console/agent-runtime/fleet", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@fleet-console/agent-runtime/fleet")>();
   return {
     ...actual,
-    createFleetGatewayAgentRuntimeLifecycle: (deps: Parameters<typeof actual.createFleetGatewayAgentRuntimeLifecycle>[0]) =>
-      fleetAdmiralMock.agentRuntimeQueue.shift() ?? actual.createFleetGatewayAgentRuntimeLifecycle(deps),
+    createFleetAgentRuntimeLifecycle: (deps: Parameters<typeof actual.createFleetAgentRuntimeLifecycle>[0]) =>
+      fleetAdmiralMock.agentRuntimeQueue.shift() ?? actual.createFleetAgentRuntimeLifecycle(deps),
   };
 });
 
@@ -82,6 +82,8 @@ interface ServerFixture {
   readonly server: ConsoleServer;
   readonly endpoint: string;
   readonly lock: ConsoleLockPayload;
+  /** `claudeAccount`로 만든 가짜 Claude CLI. 로그인된 claude.ai 계정으로 답한다. */
+  readonly fakeClaude?: string;
 }
 
 interface FakeConsoleRuntime {
@@ -122,6 +124,8 @@ afterEach(async () => {
   fleetAdmiralMock.agentRuntimeQueue.length = 0;
   delete (globalThis as { __fleetAgentCliDetector?: unknown }).__fleetAgentCliDetector;
   delete (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory;
+  // `claudeAccount`가 건 CLAUDE_BIN을 다음 시험으로 넘기지 않는다.
+  vi.unstubAllEnvs();
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   restoreStaticIndex();
 });
@@ -406,6 +410,7 @@ describe("console agent observability", () => {
       },
     });
     const fixture = await startFixture({
+      claudeAccount: true,
       // 목표 생성 HTTP는 제거됐다 — 보드는 제품이 쓰는 저장 형식 그대로 디스크에 둔다.
       beforeCreateServer: ({ fleetDataDir }) => {
         const directory = path.join(fleetDataDir, "console");
@@ -436,6 +441,11 @@ describe("console agent observability", () => {
     const added = await post<{ objective: { members: { id: string }[] } }>("objectives/member/add", { objectiveId: objective.id, member: { role: "Verifier", launch: { mode: "model", model: "opus[1m]", effort: "high" } } });
     // 개시는 임무를 맡은 구성원만 세운다.
     await post("objectives/mission/add", { objectiveId: objective.id, mission: { text: "Verify", member: added.objective.members[0]!.id } });
+    // 계획 요청의 지휘관 턴이 끝나야 개시할 수 있다(그 전에는 objective_busy). 턴 길이에 기대지 않고 끝을 기다린다.
+    await vi.waitFor(async () => {
+      const { sessions } = await (await fetch(new URL("api/v1/agent/sessions", fixture.endpoint))).json() as { sessions: { sessionId: string; modelActivity?: string }[] };
+      expect(sessions.find((session) => session.sessionId === objective.id)?.modelActivity).not.toBe("working");
+    }, { timeout: 10_000, interval: 50 });
     await post("objectives/commander/start", { objectiveId: objective.id });
     const { objectiveRecords } = await (await fetch(new URL("api/v1/objectives/records", fixture.endpoint))).json() as { objectiveRecords: { id: string; sessions?: unknown[] }[] };
     const commander = objectiveRecords.find((record) => record.id === objective.id);
@@ -451,6 +461,7 @@ describe("console agent observability", () => {
     const activeId = "10000000-0000-4000-8000-000000000001", archivedId = "10000000-0000-4000-8000-000000000002";
     const closedId = "10000000-0000-4000-8000-000000000003", keptId = "10000000-0000-4000-8000-000000000004", childId = "10000000-0000-4000-8000-000000000005";
     const previousClaudeHome = process.env.CLAUDE_CONFIG_DIR;
+    const historyFiles: string[] = [];
     const layout = { columns: [{ tiles: [{ id: "objectives", kind: "entry", entryId: "objectives" }], weights: [1] }], columnWeights: [1], below: { tiles: [], weights: [] }, splitRatio: null, belowRatio: null, expandedTileId: null };
     const write = (file: string, value: unknown) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
     try {
@@ -476,7 +487,11 @@ describe("console agent observability", () => {
         write(path.join(directory, "conversation-workbench.json"), { version: 1, layouts: Object.fromEntries([`session:commodore:commodore:${owner}`, `operation:${activeId}`, `session:commodore:commodore:${keptOwner}`].map((key) => [key, { layout, updatedAt: 1 }])) });
         write(path.join(theater, ".fleet", "worktrees", "kept", "marker"), "keep worktree");
         fs.symlinkSync(theater, path.join(entities.dirOf(owner)!, "outside-link"));
-        for (const dir of [entities.dirOf(owner)!, `${entities.dirOf(owner)!}/objectives`, entities.dirOf(keptOwner)!, theater]) write(path.join(claudeHome, "projects", dir.replace(/[^a-zA-Z0-9]/g, "-"), "record.json"), "history");
+        for (const dir of [entities.dirOf(owner)!, `${entities.dirOf(owner)!}/objectives`, entities.dirOf(keptOwner)!, theater]) {
+          const history = path.join(claudeHome, "projects", dir.replace(/[^a-zA-Z0-9]/g, "-"), "record.json");
+          historyFiles.push(history);
+          write(history, "history");
+        }
       } });
       const directory = path.join(fixture.fleetDataDir, "console");
       const ownerDirectory = path.join(fs.realpathSync.native(directory), "commodore", owner);
@@ -511,9 +526,8 @@ describe("console agent observability", () => {
       const lateAvatar = await put("avatars", { mode: "claim", entries: [{ key: `theater:commodore:${owner}`, base: 1 }, { key: `objective:${activeId}`, base: 1 }] });
       expect((await lateAvatar.json() as { avatars: unknown }).avatars).toEqual(avatars);
       expect((await put("conversation-workbench", { key: `session:commodore:commodore:${owner}`, layout })).status).toBe(404);
-      const projects = fs.readdirSync(path.join(claudeHome, "projects"));
-      expect(projects.some((name) => name.includes(owner))).toBe(false);
-      expect(projects).toContain(theater.replace(/[^a-zA-Z0-9]/g, "-"));
+      // 사용자의 CLI 기록은 삭제한 사령관과 cwd가 같아도 Fleet이 지우지 않는다.
+      for (const file of historyFiles) expect(fs.readFileSync(file, "utf8")).toBe(JSON.stringify("history"));
       await post("commodore/delete-preview", { commodoreId: owner }, 404);
       expect(await post("commodore/delete", { commodoreId: owner, confirm: true, alias: "Delete exactly" }, 404)).toEqual({ error: "unknown_commodore" });
       expect(fs.existsSync(ownerDirectory)).toBe(false);
@@ -1113,6 +1127,7 @@ describe("console static and terminal ticket boundary", () => {
     const neon = "antigravity--gemini-4-neon";
     let claudeInstalled = false;
     const fixture = await startFixture({
+      claudeAccount: true,
       agentCliDetector: {
         detect: async () => [{ id: "claude", displayName: "Claude Code", available: claudeInstalled, version: null }],
       },
@@ -1151,31 +1166,31 @@ describe("console static and terminal ticket boundary", () => {
       const agyKind = agyOnlyKinds.find((kind) => kind.id === "antigravity");
       expect(agyKind?.disabled).toBeUndefined();
       expect(agyKind?.variants?.flatMap((group) => group.rows).some((row) => row.launch.model === neon)).toBe(true);
-      const agyOnlyEnabled = await authGet("/api/v1/ai-gateway/enabled-models") as { models: { model: string }[] };
+      const agyOnlyEnabled = await authGet("/api/v1/models/enabled-models") as { models: { model: string }[] };
       expect(agyOnlyEnabled.models.some((entry) => !entry.model.startsWith("antigravity--"))).toBe(false);
 
-      // Reverse: Claude installed without agy disables Antigravity in the launch catalog and restores Claude models.
+      // Reverse: Claude installed (signed-in account home) without agy disables Antigravity in the launch catalog and restores Claude models.
       claudeInstalled = true;
-      vi.stubEnv("CLAUDE_BIN", process.execPath);
+      vi.stubEnv("CLAUDE_BIN", fixture.fakeClaude!);
       vi.stubEnv("AGY_BIN", path.join(fixture.dir, "absent"));
       expect(await post("cli-status", { commodoreId })).toMatchObject({ status: "missing", cli: "agy" });
       const claudeOnlyCatalog = await authGet("/api/v1/objectives/records/catalog") as { plugins: { kinds: { id: string; disabled?: boolean; disabledReason?: string; variants?: { id: string; rows: { launch: { model: string } }[] }[] }[] }[] };
       const claudeOnlyKinds = claudeOnlyCatalog.plugins[0]!.kinds;
       expect(claudeOnlyKinds.find((kind) => kind.id === "claude")?.disabled).toBeUndefined();
-      expect(claudeOnlyKinds.find((kind) => kind.id === "claude")?.variants?.some((group) => group.id === "gateway:antigravity")).toBe(false);
+      expect(claudeOnlyKinds.find((kind) => kind.id === "claude")?.variants?.some((group) => group.id === "provider:antigravity")).toBe(false);
       expect(claudeOnlyKinds.find((kind) => kind.id === "antigravity")).toMatchObject({ disabled: true, disabledReason: "Not installed" });
-      const claudeOnlyEnabled = await authGet("/api/v1/ai-gateway/enabled-models") as { models: { model: string }[] };
+      const claudeOnlyEnabled = await authGet("/api/v1/models/enabled-models") as { models: { model: string }[] };
       expect(claudeOnlyEnabled.models.some((entry) => entry.model === "opus[1m]")).toBe(true);
       expect(claudeOnlyEnabled.models.some((entry) => entry.model.startsWith("antigravity--"))).toBe(false);
     } finally { vi.unstubAllEnvs(); }
   });
 
   it("applies only the Commodore opt-in to restored Commander launches and keeps members blocked", async () => {
-    const requests: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySessionRequest[] = [];
-    (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory = async (options: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySdkOptions) => {
+    const requests: import("@fleet-console/agent-runtime/claude").ClaudeSessionRequest[] = [];
+    (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory = async (options: import("@fleet-console/agent-runtime/claude").ClaudeSdkOptions) => {
       return {
         configDir: os.tmpdir(), models: options.models, dispose: async () => {},
-        openSession: async (request: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySessionRequest) => {
+        openSession: async (request: import("@fleet-console/agent-runtime/claude").ClaudeSessionRequest) => {
           requests.push(request);
           let wake: (() => void) | undefined;
           let closed = false;
@@ -1201,6 +1216,7 @@ describe("console static and terminal ticket boundary", () => {
     const realpath = fs.realpathSync.native(dir);
     const theaterId = workspaceHash(realpath);
     const fixture = await startFixture({
+      claudeAccount: true,
       beforeCreateServer: ({ fleetDataDir }) => {
         const storage = seedDurableObjectives(fleetDataDir, {
           id: theaterId,
@@ -1316,7 +1332,7 @@ describe("console static and terminal ticket boundary", () => {
     expect(JSON.parse(fs.readFileSync(path.join(fixture.fleetDataDir, "console", "state.json"), "utf8"))).not.toHaveProperty("objectiveRecords");
   });
 
-  it("applies Claude trust only on consent while preserving global settings and rejecting invalid JSON", async () => {
+  it("adds a granted Theater without changing terminal trust even for clients sending legacy consent", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-trust-"));
     tempDirs.push(dir);
     const config = path.join(dir, "claude-config");
@@ -1350,58 +1366,7 @@ describe("console static and terminal ticket boundary", () => {
       expect(saved.cwd).toBe(fs.realpathSync(second));
       await post("commodore/theaters/remove", { commodoreId, theaterId });
       expect(fs.existsSync(second)).toBe(true);
-      expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
-        custom: "keep", projects: { elsewhere: { hasTrustDialogAccepted: true }, [fs.realpathSync(second)]: { hasTrustDialogAccepted: true } },
-      });
-      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-      const beforeLockFailure = fs.readFileSync(file, "utf8");
-      fs.mkdirSync(`${file}.lock`);
-      const lockedGrant = await issueTheaterFolderGrant(fixture, first);
-      const locked = await fetch(`${fixture.endpoint}api/v1/commodore/theaters/add`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ commodoreId, folderGrantId: lockedGrant.folderGrantId, claudeTrustConsent: true }),
-      });
-      expect(locked.status).toBe(409);
-      expect(fs.readFileSync(file, "utf8")).toBe(beforeLockFailure);
-      fs.rmdirSync(`${file}.lock`);
-      fs.writeFileSync(file, "{broken");
-      const failedGrant = await issueTheaterFolderGrant(fixture, first);
-      const failed = await fetch(`${fixture.endpoint}api/v1/commodore/theaters/add`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ commodoreId, folderGrantId: failedGrant.folderGrantId, claudeTrustConsent: true }),
-      });
-      expect(failed.status).toBe(409);
-      await expect(failed.json()).resolves.toEqual({ error: "claude_trust_invalid_config" });
-      expect(fs.readFileSync(file, "utf8")).toBe("{broken");
-      const target = path.join(config, "actual.json");
-      fs.writeFileSync(target, beforeLockFailure, { mode: 0o600 });
-      fs.rmSync(file);
-      fs.symlinkSync(target, file);
-      fs.mkdirSync(`${file}.lock`);
-      const linkedLockedGrant = await issueTheaterFolderGrant(fixture, first);
-      const linkedLocked = await fetch(`${fixture.endpoint}api/v1/commodore/theaters/add`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ commodoreId, folderGrantId: linkedLockedGrant.folderGrantId, claudeTrustConsent: true }),
-      });
-      expect(linkedLocked.status).toBe(409);
-      expect(fs.readFileSync(target, "utf8")).toBe(beforeLockFailure);
-      fs.rmdirSync(`${file}.lock`);
-      const linkedGrant = await issueTheaterFolderGrant(fixture, first);
-      const linked = await fetch(`${fixture.endpoint}api/v1/commodore/theaters/add`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ commodoreId, folderGrantId: linkedGrant.folderGrantId, claudeTrustConsent: true }),
-      });
-      expect(linked.status).toBe(200);
-      expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
-      expect(JSON.parse(fs.readFileSync(target, "utf8")).projects[fs.realpathSync(first)].hasTrustDialogAccepted).toBe(true);
-      const repo = path.join(dir, "nested-repo");
-      fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
-      const settings = JSON.parse(fs.readFileSync(target, "utf8"));
-      settings.projects[fs.realpathSync(dir)] = { hasTrustDialogAccepted: true };
-      fs.writeFileSync(target, JSON.stringify(settings));
-      expect(await isClaudePathTrusted(repo)).toBe(false);
-      await trustClaudeTheater(repo);
-      expect(JSON.parse(fs.readFileSync(target, "utf8")).projects[fs.realpathSync(repo)].hasTrustDialogAccepted).toBe(true);
+      expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ custom: "keep", projects: { elsewhere: { hasTrustDialogAccepted: true } } });
     } finally { vi.unstubAllEnvs(); }
   });
 
@@ -1587,10 +1552,16 @@ async function startFixture(options: {
   readonly lifecycle?: ConsoleServerDeps["lifecycle"];
   readonly useDefaultPort?: boolean;
   readonly compactPaths?: boolean;
+  /**
+   * 선택된 Claude 구독 계정 하나와 그 격리 홈에서 로그인됐다고 답하는 가짜 CLI를 둔다. 실제 계정·키체인·네트워크는 쓰지 않는다.
+   * Claude 모델은 선택 계정 홈이 로그인돼 있어야 목록에 오르고 실행된다.
+   */
+  readonly claudeAccount?: true;
 } = {}): Promise<ServerFixture> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), options.compactPaths ? "d" : "fleet-console-server-"));
   const fleetDataDir = path.join(dir, options.compactPaths ? "f" : "fleet-home");
   options.beforeCreateServer?.({ fleetDataDir });
+  const fakeClaude = options.claudeAccount ? await seedClaudeAccount(dir, path.join(fleetDataDir, "console")) : undefined;
   const testHooks = globalThis as {
     __fleetAgentCliDetector?: AgentCliDetector;
   };
@@ -1613,7 +1584,25 @@ async function startFixture(options: {
   servers.push(server);
   const endpoint = await server.start({ dir, lockFile });
   const lock = readConsoleLockFile<ConsoleLockPayload>(lockFile)!;
-  return { dir, fleetDataDir, lockFile, server, endpoint, lock };
+  return { dir, fleetDataDir, lockFile, server, endpoint, lock, ...(fakeClaude ? { fakeClaude } : {}) };
+}
+
+/** 제품 계정 저장소로 Claude 계정 하나를 선택해 두고, `auth status --json`에 로그인 상태로 답하는 실행 파일을 CLAUDE_BIN으로 건다. */
+async function seedClaudeAccount(dir: string, consoleDataDir: string): Promise<string> {
+  const fakeClaude = path.join(dir, "claude");
+  fs.writeFileSync(fakeClaude, [
+    "#!/bin/sh",
+    "if [ \"$1\" = auth ] && [ \"$2\" = status ]; then echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"email\":\"agent@fixture.invalid\"}'; exit 0; fi",
+    "if [ \"$1\" = --version ]; then echo '2.1.999 (Claude Code)'; exit 0; fi",
+    "exit 1",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  vi.stubEnv("CLAUDE_BIN", fakeClaude);
+  const accounts = createRuntimeAccountStore(createProviderAuthService({ dataDir: consoleDataDir }));
+  const email = "agent@fixture.invalid";
+  const row = { ...newRuntimeAccount(true), email, identity: accountIdentity(email) };
+  await accounts.save("claude", await accounts.list("claude"), [row], row.id);
+  return fakeClaude;
 }
 
 function createStubAgentCliDetector(overrides: Record<string, boolean> = {}): AgentCliDetector {

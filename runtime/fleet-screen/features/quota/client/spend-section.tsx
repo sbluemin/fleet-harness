@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 
-import type { ProviderBlock, ProviderSpend } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderBlock, ProviderSpend } from "@fleet-console/protocol/features/models/shared/quota";
 import type { QuotaMessageKey } from "./i18n/index.js";
 import { localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
 
@@ -14,25 +14,6 @@ type T = Translate<QuotaMessageKey>;
  * 갈린다. 새 공급자가 같은 표면을 얻으면 이 표에 한 줄을 더한다.
  */
 const SPEND_LABELS = {
-  gemini: {
-    used: "quota.gemini.budget.used",
-    set: "quota.gemini.budget.set",
-    label: "quota.gemini.budget.label",
-    save: "quota.gemini.budget.save",
-    cancel: "quota.gemini.budget.cancel",
-    remove: "quota.gemini.budget.remove",
-    invalid: "quota.gemini.budget.invalid",
-    failed: "quota.gemini.budget.failed",
-    withBudget: "quota.gemini.spend.withBudget",
-    withoutBudget: "quota.gemini.spend.withoutBudget",
-    blocks: {
-      balance_depleted: "quota.gemini.block.balance",
-      // Gemini는 지출 한도 사유를 보내지 않는다. 사유가 늘어도 차단 띠가 빈 채로 서지 않게
-      // 같은 거절 문구로 접는다.
-      spend_limit: "quota.gemini.block.rate",
-      rate_limited: "quota.gemini.block.rate",
-    },
-  },
   anthropic: {
     used: "quota.anthropic.budget.used",
     set: "quota.anthropic.budget.set",

@@ -245,19 +245,13 @@ describe("contextBreakdownOf provenance", () => {
       const theaterSingle = path.join(tmp, "fleet-harness");
       const worktreeDir = path.join(tmp, "external-wt");
       const fleetPluginDir = path.join(tmp, "fleet-plugins", "agent-browser");
-      const homeDir = path.join(tmp, "claude-home");
       fs.mkdirSync(path.join(theaterA, ".claude", "skills", "deploy"), { recursive: true });
       fs.mkdirSync(path.join(theaterB, ".claude", "skills", "migrate"), { recursive: true });
       fs.mkdirSync(path.join(theaterSingle, ".git", "worktrees", "wt1"), { recursive: true });
       fs.mkdirSync(path.join(worktreeDir, ".claude", "skills", "pr-check"), { recursive: true });
       fs.writeFileSync(path.join(worktreeDir, ".git"), `gitdir: ${path.join(theaterSingle, ".git", "worktrees", "wt1")}\n`);
-      fs.writeFileSync(path.join(theaterA, ".mcp.json"), JSON.stringify({ mcpServers: { storybook: { command: "npx", args: ["storybook"] }, database: { command: "npx", args: ["db-a"] } } }));
-      fs.writeFileSync(path.join(theaterB, ".mcp.json"), JSON.stringify({ mcpServers: { database: { command: "npx", args: ["db-b"] } } }));
       fs.mkdirSync(path.join(fleetPluginDir, ".claude-plugin"), { recursive: true });
       fs.writeFileSync(path.join(fleetPluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "agent-browser" }));
-      fs.mkdirSync(path.join(homeDir, "plugins", "super-review"), { recursive: true });
-
-      fs.writeFileSync(path.join(homeDir, ".claude.json"), JSON.stringify({ mcpServers: { linear: { command: "fixture" } } }));
       const breakdown = contextBreakdownOf(
         {
           usedTokens: 50_000,
@@ -268,14 +262,11 @@ describe("contextBreakdownOf provenance", () => {
             { name: "mcp__plugin_pdfm-mcp_pdfm-mcp__list_vms", server: "plugin_pdfm-mcp_pdfm-mcp", tokens: 1200 },
             { name: "mcp__plugin_cloudflare_workers__docs", server: "plugin_cloudflare_workers", tokens: 600 },
             { name: "mcp__claude_ai_Claude_Docs__search", server: "claude_ai_Claude_Docs", tokens: 400 },
-            { name: "mcp__linear__list_issues", server: "linear", tokens: 300 },
-            { name: "mcp__storybook__list", server: "storybook", tokens: 200 },
           ],
           skills: [
             { name: "agent-browser", source: "plugin", plugin: "agent-browser", path: path.join(fleetPluginDir, "skills", "agent-browser", "SKILL.md"), tokens: 320 },
             { name: "morning", source: "userSettings", tokens: 150 },
             { name: "docs", source: "syncedSkills", tokens: 340 },
-            { name: "pr-audit", source: "plugin", plugin: "super-review", path: path.join(homeDir, "plugins", "super-review", "SKILL.md"), tokens: 180 },
             { name: "deploy", source: "projectSettings", path: path.join(theaterA, ".claude", "skills", "deploy", "SKILL.md"), tokens: 220 },
             { name: "migrate", source: "projectSettings", path: path.join(theaterB, ".claude", "skills", "migrate", "SKILL.md"), tokens: 210 },
             { name: "pr-check", source: "projectSettings", path: path.join(worktreeDir, ".claude", "skills", "pr-check", "SKILL.md"), tokens: 190 },
@@ -290,10 +281,8 @@ describe("contextBreakdownOf provenance", () => {
             { plugin: "pdfm-mcp", server: "pdfm-mcp", name: "plugin:pdfm-mcp:pdfm-mcp" },
             { plugin: "cloudflare", server: "workers", name: "plugin:cloudflare:workers" },
           ],
-          claudeHomeDir: homeDir,
           theaterDirs: [theaterA, theaterB, theaterSingle],
           cwd: worktreeDir,
-          readsUserClaudeHome: true,
         },
       );
 
@@ -302,15 +291,12 @@ describe("contextBreakdownOf provenance", () => {
         { origin: "fleet_plugin", originKind: "plugin", groupLabel: "pdfm-mcp" },
         { origin: "fleet_plugin", originKind: "plugin", groupLabel: "cloudflare · workers" },
         { origin: "home", originKind: "account", groupLabel: "Claude Docs" },
-        { origin: "home", originKind: "user", groupLabel: "linear" },
-        { origin: "project", originKind: undefined, groupLabel: "team-a/app · storybook" },
       ]);
 
       expect(breakdown.skills.map((row) => ({ name: row.name, origin: row.origin, originKind: row.originKind, groupLabel: row.groupLabel, plugin: row.plugin }))).toEqual([
         { name: "agent-browser", origin: "fleet_plugin", originKind: "plugin", groupLabel: "agent-browser", plugin: "agent-browser" },
         { name: "morning", origin: "home", originKind: "user", groupLabel: undefined, plugin: undefined },
         { name: "docs", origin: "home", originKind: "account", groupLabel: undefined, plugin: undefined },
-        { name: "pr-audit", origin: "home", originKind: "plugin", groupLabel: "super-review", plugin: "super-review" },
         { name: "deploy", origin: "project", originKind: undefined, groupLabel: "team-a/app", plugin: undefined },
         { name: "migrate", origin: "project", originKind: undefined, groupLabel: "team-b/app", plugin: undefined },
         { name: "pr-check", origin: "project", originKind: undefined, groupLabel: "fleet-harness", plugin: undefined },
@@ -319,32 +305,6 @@ describe("contextBreakdownOf provenance", () => {
       const serialized = JSON.stringify({ mcpTools: breakdown.mcpTools, skills: breakdown.skills });
       expect(serialized).not.toContain(tmp);
       expect(serialized).not.toContain("home-skills");
-
-      // 둘 이상의 작전 구역이 같은 MCP 서버 이름(`database`)을 선언할 때:
-      // 활성 세션의 작전 구역(`theaterB`)이 우선하고, 활성 프로젝트에 없는 모호한 충돌은 임의의 작전 구역을 붙이지 않는다.
-      const activeBeta = contextBreakdownOf(
-        {
-          usedTokens: 1_000,
-          windowTokens: 500_000,
-          breakdown: [{ label: "MCP tools", tokens: 1_000 }],
-          mcpTools: [{ name: "mcp__database__query", server: "database", tokens: 500 }],
-        },
-        undefined,
-        { theaterDirs: [theaterA, theaterB], cwd: theaterB, readsUserClaudeHome: true },
-      );
-      expect(activeBeta.mcpTools[0]).toMatchObject({ origin: "project", groupLabel: "team-b/app · database" });
-
-      const ambiguousOther = contextBreakdownOf(
-        {
-          usedTokens: 1_000,
-          windowTokens: 500_000,
-          breakdown: [{ label: "MCP tools", tokens: 1_000 }],
-          mcpTools: [{ name: "mcp__database__query", server: "database", tokens: 500 }],
-        },
-        undefined,
-        { theaterDirs: [theaterA, theaterB], cwd: path.join(tmp, "objectives"), ignoreCwdAsProject: true, readsUserClaudeHome: true },
-      );
-      expect(ambiguousOther.mcpTools[0]).toMatchObject({ origin: "project", groupLabel: "database" });
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

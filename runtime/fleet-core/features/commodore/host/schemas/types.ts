@@ -83,12 +83,12 @@ export const commodoreStateSchema = z.object({
   /** Theater 별 모델·강도. 없으면 실험 기능 행의 기본 좌표. 다음 턴부터 적용된다. */
   model: modelId.optional(),
   effort: effort.optional(),
-  /** 사람이 사령관 모델 선택기에서 고른 속도(일반·Fast·Ultrafast). Fast 지원 모델에만 둔다. 없으면 AI Gateway 설정을 따른다. */
+  /** 사람이 사령관 모델 선택기에서 고른 속도(일반·Fast·Ultrafast). Fast 지원 모델에만 둔다. 없으면 Model catalog 설정을 따른다. */
   speed: z.enum(["standard", "fast", "ultrafast"]).optional(),
   /** 옛 저장값 — Fast 불리언. 읽을 때만 보존하고 `speed`가 정본이다. */
   fast: z.boolean().optional(),
   /**
-   * 사람이 정한, 사령관이 만드는 목표(직접 추가·후속 선택)의 지휘관 모델·강도. 없으면 라우팅이다(사령관이 넘긴 모델이 없으면 AI Gateway가 고른다). 강도는 모델 행의 사다리에서
+   * 사람이 정한, 사령관이 만드는 목표(직접 추가·후속 선택)의 지휘관 모델·강도. 없으면 라우팅이다(사령관이 넘긴 모델이 없으면 Model catalog가 고른다). 강도는 모델 행의 사다리에서
    * 고르므로 낱말만 검사한다(보드의 지휘관 프리셋과 같은 경계).
    */
   commanderModel: z.string().trim().min(1).max(128).optional(),

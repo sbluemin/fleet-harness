@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { createCommodoreImages } from "./images.js";
 import { hasPendingLegacyIntel, preservePendingLegacyIntel } from "./intel-migration.js";
 import { createCommodoreMemory, writeFileAtomic, type CommodoreMemory } from "./memory.js";

@@ -87,7 +87,7 @@ async function withCommander(api, make, fakeDir, route, objectiveId, fn) {
   const launch = await until(() => {
     try {
       return readFileSync(path.join(fakeDir, "log.jsonl"), "utf8").trim().split("\n").map(JSON.parse).reverse()
-        .find((row) => row.event === "launch" && row.sessionIdArg === objectiveId && row.mcpServers?.some((server) => server.name === "fleet-commander"));
+        .find((row) => row.event === "launch" && row.callerSessionId === objectiveId && row.mcpServers?.some((server) => server.name === "fleet-commander"));
     } catch { return null; }
   }, 60_000, `commander ${objectiveId}`);
   const tool = (name, args = {}) => {

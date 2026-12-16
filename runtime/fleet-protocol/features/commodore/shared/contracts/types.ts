@@ -1,4 +1,4 @@
-import { AGENT_EFFORTS, type AgentEffort } from "../../../ai-gateway/shared/models.js";
+import { AGENT_EFFORTS, type AgentEffort } from "../../../models/shared/models.js";
 import type { ExperimentAideSelection } from "../../../settings/shared/experiments.js";
 import type { ContextRowOrigin, ContextRowOriginKind } from "../../../workspace/shared/context-origin.js";
 
@@ -105,12 +105,12 @@ export interface CommodoreState {
   /** Theater 별 모델·강도. 없으면 실험 기능 행의 기본 좌표. 다음 턴부터 적용된다. */
   model?: string | undefined;
   effort?: AgentEffort | undefined;
-  /** 사람이 사령관 모델 선택기에서 고른 속도(일반·Fast·Ultrafast). Fast 지원 모델에만 둔다. 없으면 AI Gateway 설정을 따른다. */
+  /** 사람이 사령관 모델 선택기에서 고른 속도(일반·Fast·Ultrafast). Fast 지원 모델에만 둔다. 없으면 Model catalog 설정을 따른다. */
   speed?: "standard" | "fast" | "ultrafast" | undefined;
   /** 옛 저장값 — Fast 불리언. 읽을 때만 보존하고 `speed`가 정본이다. */
   fast?: boolean | undefined;
   /**
-   * 사람이 정한, 사령관이 만드는 목표(직접 추가·후속 선택)의 지휘관 모델·강도. 없으면 라우팅이다(사령관이 넘긴 모델이 없으면 AI Gateway가 고른다). 강도는 모델 행의 사다리에서
+   * 사람이 정한, 사령관이 만드는 목표(직접 추가·후속 선택)의 지휘관 모델·강도. 없으면 라우팅이다(사령관이 넘긴 모델이 없으면 Model catalog가 고른다). 강도는 모델 행의 사다리에서
    * 고르므로 낱말만 검사한다(보드의 지휘관 프리셋과 같은 경계).
    */
   commanderModel?: string | undefined;
@@ -213,13 +213,13 @@ export interface CommodoreRunStatus {
   readonly stalled?: readonly string[];
   /**
    * 마지막 턴이 끝났을 때의 대화 크기(마지막 호출의 입력 토큰), 그 세션의 창, 대화를 요약할 지점(토큰) — 셋은 같은 단위다. 한 턴도 끝나기 전에는 없다.
-   * Gateway 모델(비-Claude)은 호스트가 알려 준 실제 공급자 단위의 창과 실제 압축 지점이고, 호스트도 지점을 모르면 `compactAt` 이 없다.
+   * 카탈로그 모델(비-Claude)은 호스트가 알려 준 실제 공급자 단위의 창과 실제 압축 지점이고, 호스트도 지점을 모르면 `compactAt` 이 없다.
    */
   readonly context?: {
     readonly window: number;
     readonly inputTokens: number;
     readonly compactAt?: number;
-    /** 마지막 턴이 끝난 뒤 세션에서 얻은 범주별 내역. 얻지 못한 세션(Gateway 모델 등)에는 없고, 그때 화면은 위 세 값만 그린다. */
+    /** 마지막 턴이 끝난 뒤 세션에서 얻은 범주별 내역. 얻지 못한 세션(카탈로그 모델 등)에는 없고, 그때 화면은 위 세 값만 그린다. */
     readonly detail?: CommodoreContextDetail;
   };
   /** 지금 열린 세션이 실제로 도는 모델·강도(로스터 폴백까지 푼 좌표). 설정을 바꿔도 다음 교대 전까지는 이 값이다. 열린 세션이 없으면 없다. */

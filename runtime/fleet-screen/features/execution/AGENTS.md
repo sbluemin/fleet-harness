@@ -1,6 +1,6 @@
 # Execution
 
-Agent is the execution feature, not a plugin. AI Gateway is a separate Console feature.
+Agent is the execution feature, not a plugin. Model and account settings are a separate Console feature.
 
 ## Constraints
 

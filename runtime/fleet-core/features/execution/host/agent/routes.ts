@@ -1,13 +1,11 @@
 import { readObjectiveLaunchSource } from "../../../objectives/shared/records/launch-source.js";
 import crypto from "node:crypto";
-import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { z } from "zod";
 
-import { createFleetGatewayAgentRuntimeLifecycle, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, resolveNativeClaudeModelAlias, sanitizeAgentMessageText, sanitizeLaunchPrompt, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
-import { writeGatewayModelCacheForHome } from "@fleet-console/ai-gateway";
+import { createFleetAgentRuntimeLifecycle, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, resolveNativeClaudeModelAlias, sanitizeAgentMessageText, sanitizeLaunchPrompt, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
 import type { AgentOptionsService } from "@fleet-console/infra";
 import type { ConsoleCaller, ConsoleCoordinatesResult } from "@fleet-console/protocol/features/execution/shared/control";
 import { sessionRuntime } from "@fleet-console/protocol/features/objectives/shared/records/activity";
@@ -20,21 +18,20 @@ import type { AgentChatTransport } from "./chat-transport.js";
 import { createDefaultAgentCliDetector, type AgentCliDetector } from "./agent-cli-detect.js";
 import { buildAgentCliLaunchKinds, combineAgentCliLaunchMetadata, type AgentCliLaunchMetadata } from "./agent-cli-launch-kinds.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "./agent-cli-paths.js";
-import { findGatewayModel, visibleGatewayModels, type CodexTurnBinder, type ProviderStatusMap } from "@fleet-console/ai-gateway";
-import type { AiGatewayStoredSettings } from "@fleet-console/ai-gateway";
-import type { AiGatewayLaunchBinding } from "./launch.js";
+import { findCatalogModel, visibleCatalogModels, type CompactCeiling, type ProviderStatusMap } from "@fleet-console/models";
 import { deriveObjectiveLabel } from "./auto-name.js";
-import { isGatewayLaunchEffortAllowed, prepareChatClaudeSession, resolveChatLaunchEffort } from "./launch.js";
+import { isLaunchEffortAllowed, prepareChatClaudeSession, resolveChatLaunchEffort } from "./launch.js";
 import { composeLaunchPromptWithAttachments, createLaunchAttachmentStore, LaunchAttachmentError, readLaunchAttachmentBody } from "./launch-attachments.js";
 import { createConsoleObservabilityStore } from "./observability-store.js";
 import { writeAgentSessionEvents } from "./observability-routes.js";
-import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, resolveTranscriptPath, type CapturedProviderSession } from "./provider-session.js";
+import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, type CapturedProviderSession } from "./provider-session.js";
 import { createMessageRecipientResolver } from "./message-recipient.js";
-import { consoleRuntimeHosts, loadRuntimeHistory, locateAgy, runtimeOfModel } from "./runtime-port.js";
-import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, runtimeHistoryJournal, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
-import { maskChatText, neutralizeChatOriginTag, readChatCommandLaneName, splitDisplayQuotes, type ChatOrigin } from "./chat-events.js";
+import { consoleRuntimeHosts, locateAgy, runtimeOfModel, type RuntimeHosts } from "./runtime-port.js";
+import { locateCodexExecutable } from "@fleet-console/agent-runtime/codex";
+import { AgentChatRegistry, createChatSdkFactory, type AgentChatCoordinatesResult, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
+import type { ChatHistoryStore } from "./chat-history/index.js";
+import { maskChatText, neutralizeChatOriginTag, readChatCommandLaneName, splitDisplayQuotes, type AgentChatJournalEvent, type ChatOrigin } from "./chat-events.js";
 import { attachAgentChatSocket } from "./chat-ws.js";
-import { resolveConsoleAiGatewayBaseUrl } from "../../../ai-gateway/host/gateway-url.js";
 import { createWorkspaceContextTracker } from "./workspace-context.js";
 import { type CapturedAgentSession, type AgentProviderTitleMarker, type AgentSessionAttentionEvent, type AgentSessionInfo, type AgentSessionUpdatedEvent, type AgentLabelSource } from "./types.js";
 import type { CommodoreSystemPromptService } from "../../../settings/host/agent-options.js";
@@ -68,9 +65,15 @@ interface AgentRouteDeps {
   readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
   /** 그 플러그인 MCP 선언의 `${VAR}`에 채울 키 — 같은 세션의 자식 환경에 얹는다. */
   readonly commodorePluginEnv?: (commodoreId: string) => Readonly<Record<string, string>>;
-  readonly aiGateway?: AiGatewayLaunchBinding;
-  readonly codexTurns?: CodexTurnBinder;
-  readonly readAiGatewaySettings?: () => AiGatewayStoredSettings;
+  /** 계정 홈 선택기 — 공급자별 CLI 홈과 그 계정 판. 채팅 자식은 이 홈에서 새 CLI 세션으로 뜬다. */
+  readonly homes?: RuntimeHosts["homes"];
+  readonly pluginHomes?: RuntimeHosts["pluginHomes"];
+  readonly recordAnthropicCost?: RuntimeHosts["recordAnthropicCost"];
+  readonly modelSpeed?: RuntimeHosts["modelSpeed"];
+  /** 사람이 고른 자동 압축 지점 정책. 세션이 열릴 때 한 번 읽는다. */
+  readonly compactCeiling?: () => CompactCeiling | null;
+  /** Objective 대화 기록(Fleet 저널 + 이관 전 전사록). 없으면 지난 대화 없이 열고 남기지 않는다. */
+  readonly chatHistory?: ChatHistoryStore;
   /** 공급자 로그인 상태. 없으면 미상으로 보아 카탈로그 전체를 고를 수 있다. */
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
   /** 지휘관 채팅의 CLI 문 — 사령관 채팅과 같은 리졸버·자식 환경으로 읽기 전용 판정한다. */
@@ -92,9 +95,8 @@ const OBJECTIVE_RENAMED_EVENT_CHANNEL = "objective:renamed";
 const OBJECTIVE_RESTORED_EVENT_CHANNEL = "objective:restored";
 const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
 const OBJECTIVE_PURGED_EVENT_CHANNEL = "objective:purged";
-/** 그룹 대화가 한 참여자에게서 쥐는 줄 수(클라이언트 원장 상한과 같다)와 트랜스크립트 꼬리 읽기 상한. */
+/** 그룹 대화가 한 참여자에게서 쥐는 줄 수(클라이언트 원장 상한과 같다). */
 const CHAT_HISTORY_ENTRY_LIMIT = 600;
-const CHAT_HISTORY_MAX_BYTES = 32 * 1024 * 1024;
 /** Phase 1에서 Chat Mode를 지원하는 유일한 실행 종류. */
 const CLAUDE_HARNESS_ID = "claude";
 /**
@@ -102,21 +104,6 @@ const CLAUDE_HARNESS_ID = "claude";
  * 그 문장은 자식에게 오류 결과로 전달된다 — 새 지시를 보내는 통로가 아니므로 길 필요가 없다.
  */
 const MAX_CHAT_ANSWER_MESSAGE_CHARS = 2_000;
-
-/**
- * 사용자의 실제 Claude 홈. Chat Mode의 SDK가 쓰는 한 곳이며,
- * 그래서 한 세션의 트랜스크립트를 어느 표면에서든 이어 읽을 수 있다.
- *
- * 규칙은 자격증명 해석(core-ai-gateway `anthropic/credentials.ts`)과 같다 — 여기서 다르게 읽으면
- * 같은 사용자의 Claude 홈을 두 곳으로 갈라 보게 된다.
- */
-function resolveClaudeConfigDir(): string {
-  const configured = process.env.CLAUDE_CONFIG_DIR;
-  return configured && configured.length > 0 ? configured : path.join(os.homedir(), ".claude");
-}
-
-/** 재시작 뒤 화면에 기록을 다시 세우는 지난 런타임 좌표의 상한 — 좌표마다 런타임 프로세스를 한 번 띄운다. */
-const PREVIOUS_RUNTIME_SESSION_LIMIT = 3;
 
 export async function registerAgentRoutes(
   ctx: ConsoleRuntimeContext,
@@ -187,7 +174,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     const stored = node ? readPayloadString(node, "cwd") : "";
     return stored || null;
   };
-  const runtime = await createFleetGatewayAgentRuntimeLifecycle({
+  const runtime = await createFleetAgentRuntimeLifecycle({
     additionalMcpSessions: [ctx.host.admiralMcp.connect(), ...(computerUseMcp ? [computerUseMcp] : []), ...(browserMcp ? [browserMcp] : []), ...(recordMcp ? [recordMcp] : [])],
     onFailure: ctx.recordFailure,
   });
@@ -213,13 +200,18 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   const testDetector = (globalThis as { __fleetAgentCliDetector?: AgentCliDetector }).__fleetAgentCliDetector;
   const detector = testDetector ?? createDefaultAgentCliDetector(readAgentCliPaths);
   const launchAttachments = createLaunchAttachmentStore({ dataDir: ctx.host.paths.consoleDataDir });
-  const freshOpenSessions = new Set<string>();
   const freshNoticeSessions = new Set<string>();
   // __fleetAgentCliDetector와 같은 자리의 테스트 훅 — 실 SDK 스폰 없이 chat 경로를 고정한다.
   const testChatSdkFactory = (globalThis as { __fleetAgentChatSdkFactory?: CreateChatSdk }).__fleetAgentChatSdkFactory;
   const chatRegistry = new AgentChatRegistry(testChatSdkFactory ?? createChatSdkFactory(ctx.spawnAgentProcess));
   // Antigravity 모델의 세션이 띄우는 설치된 agy — Claude 자식과 같은 owned spawner, Console 데이터 폴더의 고정 자리 하나.
-  const runtimeHosts = consoleRuntimeHosts(ctx);
+  const runtimeHosts = consoleRuntimeHosts({
+    ...ctx,
+    ...(deps.homes ? { homes: deps.homes } : {}),
+    ...(deps.pluginHomes ? { pluginHomes: deps.pluginHomes } : {}),
+    ...(deps.recordAnthropicCost ? { recordAnthropicCost: deps.recordAnthropicCost } : {}),
+    ...(deps.modelSpeed ? { modelSpeed: deps.modelSpeed } : {}),
+  });
   const listAllObjectiveRecords = (): ObjectiveRecord[] => {
     const seen = new Set<string>();
     const records: ObjectiveRecord[] = [];
@@ -239,76 +231,38 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     }
     return records;
   };
-  const findSessionBindingConflict = (
-    targetSessionId: string,
-    candidate: { readonly id?: string; readonly transcriptPath?: string },
-  ): string | undefined => {
-    const candidateTranscriptPath = candidate.transcriptPath ? path.resolve(candidate.transcriptPath) : undefined;
-    for (const record of listAllObjectiveRecords()) {
-      if (record.id === targetSessionId) continue;
-      const session = readAgentSession(record);
-      if (!session) continue;
-      if (
-        candidate.id
-        && (session.id === candidate.id || session.previousSessions?.some((prev) => prev.id === candidate.id))
-      ) {
-        return record.id;
-      }
-      if (candidateTranscriptPath) {
-        const currentTranscriptPath = session.transcriptPath ? path.resolve(session.transcriptPath) : undefined;
-        if (
-          currentTranscriptPath === candidateTranscriptPath
-          || session.previousSessions?.some((prev) => prev.transcriptPath && path.resolve(prev.transcriptPath) === candidateTranscriptPath)
-        ) {
-          return record.id;
-        }
-      }
-    }
-    return undefined;
-  };
-  const findDuplicateBindingOwner = (
-    targetSessionId: string,
-    candidate: { readonly id?: string; readonly transcriptPath?: string },
-  ): string | undefined => {
-    const candidateTranscriptPath = candidate.transcriptPath ? path.resolve(candidate.transcriptPath) : undefined;
-    if (!candidate.id && !candidateTranscriptPath) return undefined;
-    const ranked: Array<{ readonly record: ObjectiveRecord; readonly isSelfId: boolean; readonly capturedAtMs: number }> = [];
-    for (const record of listAllObjectiveRecords()) {
-      const session = readAgentSession(record);
-      if (!session) continue;
-      let matched = false;
-      let isSelfId = false;
-      let earliestCapturedAtMs = Infinity;
-      for (const entry of [session, ...(session.previousSessions ?? [])]) {
-        const entryTranscript = entry.transcriptPath ? path.resolve(entry.transcriptPath) : undefined;
-        const hitId = Boolean(candidate.id && entry.id === candidate.id);
-        const hitPath = Boolean(candidateTranscriptPath && entryTranscript === candidateTranscriptPath);
-        if (!hitId && !hitPath) continue;
-        matched = true;
-        if (entry.id === record.id || (entryTranscript && path.basename(entryTranscript, ".jsonl") === record.id)) {
-          isSelfId = true;
-        }
-        if (entry.source !== "launch" && entry.capturedAt) {
-          const parsed = Date.parse(entry.capturedAt);
-          if (Number.isFinite(parsed) && parsed < earliestCapturedAtMs) earliestCapturedAtMs = parsed;
-        }
-      }
-      if (matched) ranked.push({ record, isSelfId, capturedAtMs: earliestCapturedAtMs });
-    }
-    if (ranked.length <= 1) return undefined;
-    ranked.sort((a, b) => {
-      if (a.isSelfId !== b.isSelfId) return a.isSelfId ? -1 : 1;
-      if (a.capturedAtMs !== b.capturedAtMs) return a.capturedAtMs - b.capturedAtMs;
-      if (a.record.ts.createdAt !== b.record.ts.createdAt) return a.record.ts.createdAt - b.record.ts.createdAt;
-      return a.record.id.localeCompare(b.record.id);
-    });
-    const owner = ranked[0]?.record;
-    return owner && owner.id !== targetSessionId ? owner.id : undefined;
-  };
   const resolveRecipient = createMessageRecipientResolver({
-    claudeConfigDir: resolveClaudeConfigDir(),
     objectiveRecords: listAllObjectiveRecords,
   });
+  /** 이관 전 Objective이 남긴 Claude 전사록 좌표, 오래된 순. 읽기 전용 과거이며 이어 갈 대화가 아니다. */
+  const legacyTranscriptPaths = (node: ObjectiveRecord): readonly string[] => {
+    const session = readAgentSession(node);
+    if (!session) return [];
+    const own = [...(session.previousSessions ?? []), session].flatMap((entry) => entry.transcriptPath ? [path.resolve(entry.transcriptPath)] : []);
+    if (own.length === 0) return [];
+    // 같은 전사록을 다른 Objective도 가리키면 그 파일은 이 대화의 것이라고 단정할 수 없다 — 파일명이 이 Objective id인
+    // 태생 전사록만 남기고 나머지는 싣지 않는다. 남의 대화를 이 기록에 섞지 않는 것이 우선이다.
+    const claimedElsewhere = new Set<string>();
+    for (const record of listAllObjectiveRecords()) {
+      if (record.id === node.id) continue;
+      const other = readAgentSession(record);
+      for (const entry of [...(other?.previousSessions ?? []), ...(other ? [other] : [])]) {
+        if (entry.transcriptPath) claimedElsewhere.add(path.resolve(entry.transcriptPath));
+      }
+    }
+    return [...new Set(own)].filter((file) => !claimedElsewhere.has(file) || path.basename(file, ".jsonl") === node.id);
+  };
+  /** 한 Objective의 대화 기록 핸들. 작업 위치를 확인할 수 없으면 열지 않는다. */
+  const openObjectiveHistory = (node: ObjectiveRecord) => {
+    const cwd = confirmedObjectiveCwd(node.id, node);
+    if (!deps.chatHistory || !cwd) return undefined;
+    return deps.chatHistory.open(node.id, {
+      cwd,
+      legacy: { transcriptPaths: legacyTranscriptPaths(node) },
+      resolveSessionMessageRecipient: resolveRecipient,
+      resolveAttachmentId: (filePath: string) => launchAttachments.idForPath(filePath),
+    });
+  };
   const unbindChatAttach = chatTransport.bindChatAttach((socket, context, lifetime) => {
     const sessionId = context.sessionId;
     attachAgentChatSocket(socket, lifetime, async () => {
@@ -444,31 +398,40 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       if (!node) return { error: "unknown_objectiveRecord" };
       // 꼬리 읽기 — 커서 없이 마지막 limit 줄. 그 앞으로 이어 읽을 커서는 없다(처음부터 읽으려면 tail 없이).
       const tail = options?.tail === true && !cursor;
-      const chat = chatRegistry.get(objectiveId);
+      // Fleet 대화 기록이 있으면 살아 있든 잠들었든 늘 그것을 읽는다 — 원장 seq와 기록 커서는 서로 다른 축이라 섞으면 커서가 어긋난다.
+      // 어느 쪽도 CLI를 깨우지 않는다. 기록이 없는 구성(테스트·구세대 배선)만 살아 있는 원장을 읽는다.
+      const chat = deps.chatHistory ? undefined : chatRegistry.get(objectiveId);
+      let page: { readonly entries: readonly AgentChatJournalEvent[]; readonly nextCursor: string | null; readonly truncated: boolean };
       if (chat) {
         const after = cursor ? Number(cursor) : 0;
         if (!Number.isSafeInteger(after) || after < 0) return { error: "cursor_expired" };
-        const page = tail ? (() => { const read = chat.readJournalTail(limit); return { entries: read.entries, nextSeq: null, headCut: read.earlier }; })() : chat.readJournalPage(after, limit);
-        const entries = page.entries.map(({ seq, at, event }) => {
-          const base = { seq, at: at ? new Date(at).toISOString() : undefined };
-          switch (event.kind) {
-            case "dispatch": return textEntry(base, "user", objectiveId, event.text);
-            case "text": return textEntry(base, "assistant", objectiveId, event.text);
-            case "tool": return { ...base, kind: "tool", name: event.name, detail: event.detail, ...(event.outside ? { outside: true } : {}) };
-            case "ask": return { ...base, kind: "ask", id: event.id, form: event.form, ...(event.questions ? { questions: event.questions } : {}), ...(event.plan ? { plan: safeText(objectiveId, event.plan).text } : {}) };
-            case "ask-settled": return { ...base, kind: "ask-settled", id: event.id, outcome: event.outcome };
-            case "turn-end": return { ...base, kind: "turn-end", ok: event.ok, ...(event.stopped ? { stopped: true } : {}) };
-            case "command": return { ...base, kind: "command", name: event.name };
-            case "command-end": return { ...base, kind: "command-end" };
-            case "job": return { ...base, kind: "job", id: event.id, jobKind: event.jobKind, title: event.title, ...(event.who ? { who: event.who } : {}) };
-            case "job-end": return { ...base, kind: "job-end", id: event.id, ...(event.status ? { status: event.status } : {}), ...(event.summary ? { summary: event.summary } : {}) };
-            case "error": return { ...base, kind: "error", code: event.code };
-            default: return { ...base, kind: event.kind };
-          }
-        });
-        return { source: "chat", entries, nextCursor: page.nextSeq === null ? null : String(page.nextSeq), truncated: page.headCut };
+        const read = tail ? (() => { const tailRead = chat.readJournalTail(limit); return { entries: tailRead.entries, nextSeq: null, headCut: tailRead.earlier }; })() : chat.readJournalPage(after, limit);
+        page = { entries: read.entries, nextCursor: read.nextSeq === null ? null : String(read.nextSeq), truncated: read.headCut };
+      } else {
+        const history = openObjectiveHistory(node);
+        if (!history) return { error: "transcript_unavailable" };
+        try { page = await history.page(cursor, limit, { transcript: true, ...(tail ? { tail: true } : {}) }); }
+        catch { return { error: "transcript_unavailable" }; }
+        if (signal?.aborted) return { error: "transcript_unavailable" };
       }
-      return { error: "transcript_unavailable" };
+      const entries = page.entries.map(({ seq, at, event }) => {
+        const base = { seq, at: at ? new Date(at).toISOString() : undefined };
+        switch (event.kind) {
+          case "dispatch": return textEntry(base, "user", objectiveId, event.text);
+          case "text": return textEntry(base, "assistant", objectiveId, event.text);
+          case "tool": return { ...base, kind: "tool", name: event.name, detail: event.detail, ...(event.outside ? { outside: true } : {}) };
+          case "ask": return { ...base, kind: "ask", id: event.id, form: event.form, ...(event.questions ? { questions: event.questions } : {}), ...(event.plan ? { plan: safeText(objectiveId, event.plan).text } : {}) };
+          case "ask-settled": return { ...base, kind: "ask-settled", id: event.id, outcome: event.outcome };
+          case "turn-end": return { ...base, kind: "turn-end", ok: event.ok, ...(event.stopped ? { stopped: true } : {}) };
+          case "command": return { ...base, kind: "command", name: event.name };
+          case "command-end": return { ...base, kind: "command-end" };
+          case "job": return { ...base, kind: "job", id: event.id, jobKind: event.jobKind, title: event.title, ...(event.who ? { who: event.who } : {}) };
+          case "job-end": return { ...base, kind: "job-end", id: event.id, ...(event.status ? { status: event.status } : {}), ...(event.summary ? { summary: event.summary } : {}) };
+          case "error": return { ...base, kind: "error", code: event.code };
+          default: return { ...base, kind: event.kind };
+        }
+      });
+      return { source: "chat", entries, nextCursor: page.nextCursor, truncated: page.truncated };
     },
   };
   /**
@@ -581,18 +544,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     readCoordinates,
     advertisedTools: (objectiveId) => chatRegistry.get(objectiveId)?.readAdvertisedTools() ?? null,
     transcript: (objectiveId, input, signal) => actions.transcript!(objectiveId, input.cursor, input.limit, signal, input.tail ? { tail: true } : undefined),
-    markNextOpenFresh: (objectiveId) => {
-      freshOpenSessions.add(objectiveId);
-      freshNoticeSessions.add(objectiveId);
-    },
+    // 다음 자식은 어차피 새 CLI 세션이다 — 남는 것은 그 세션의 첫 지시에 중단 사실을 알릴 표시뿐이다.
+    markNextOpenFresh: (objectiveId) => { freshNoticeSessions.add(objectiveId); },
     isNextOpenFresh: (objectiveId) => freshNoticeSessions.has(objectiveId),
     consumeFreshNotice: (objectiveId) => freshNoticeSessions.delete(objectiveId),
     disposeChat: async (objectiveId, options) => { await chatRegistry.dispose(objectiveId, options); },
-    armRecoveryRetry: (objectiveId, generation, revision, text) => {
-      const chat = chatRegistry.get(objectiveId);
-      if (!chat || chatGeneration(chat) !== generation) return () => {};
-      return chat.armRecoveryRetry(revision, text);
-    },
   });
   if (detachControl) ctx.host.lifecycle.registerCleanup(detachControl);
 
@@ -795,16 +751,16 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       }
       return { model: nativeAlias, ...(effort === undefined ? {} : { effort }) };
     }
-    const gatewayModel = findGatewayModel(model, visibleGatewayModels(readProviderStatuses()));
-    if (!gatewayModel) {
+    const catalogModel = findCatalogModel(model, visibleCatalogModels(readProviderStatuses()));
+    if (!catalogModel) {
       reply(409, { error: "gateway_model_not_enabled" });
       return false;
     }
-    if (effort !== undefined && !isGatewayLaunchEffortAllowed(gatewayModel, effort)) {
+    if (effort !== undefined && !isLaunchEffortAllowed(catalogModel, effort)) {
       reply(400, { error: "invalid_effort" });
       return false;
     }
-    return { model: gatewayModel.id, ...(effort === undefined ? {} : { effort }) };
+    return { model: catalogModel.id, ...(effort === undefined ? {} : { effort }) };
   }
 
   async function handleSessionItem(req: AgentRequest, res: AgentResponse, sessionId: string, action: string): Promise<boolean> {
@@ -919,9 +875,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     // dormant 는 프로세스를 띄우지 않는다 — CLI 준비는 첫 send 로 깨울 때 그 기동이 따진다.
     if (!launchOptions.dormant) {
       const targetRuntime = runtimeOfModel(launchOptions.model ?? "opus[1m]");
-      if (targetRuntime === "antigravity") {
-        const { antigravity } = await detectRuntimeAvailability();
-        if (!antigravity) {
+      if (targetRuntime === "antigravity" || targetRuntime === "codex") {
+        const availability = await detectRuntimeAvailability();
+        if (!availability[targetRuntime]) {
           if (launchOptions.attachmentIds && launchOptions.attachmentIds.length > 0) {
             launchAttachments.unreserve(launchOptions.attachmentIds);
           }
@@ -1268,11 +1224,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     const sameLaunchModel = (candidate: string) => (resolveNativeClaudeModelAlias(candidate) ?? candidate) === requested;
     const claudeAvailable = await isClaudeAvailableFast();
     const antigravityAvailable = await isAgyAvailableFast();
+    const codexAvailable = await isCodexAvailableFast();
     const row = buildAgentCliLaunchKinds(
       [{ id: "claude", label: "Claude", available: claudeAvailable, signedIn: true }],
       AGENT_OBJECTIVE_TYPE,
       readProviderStatuses(),
-      { antigravity: antigravityAvailable },
+      { antigravity: antigravityAvailable, codex: codexAvailable },
     )
       .filter((kind) => !kind.disabled)
       .flatMap((kind) => kind.variants ?? [])
@@ -1344,11 +1301,10 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
    * 구분해야 하고, 빈 목록은 전자만 뜻해야 한다.
    */
   /**
-   * 그룹 대화의 지난 대화 — 저장된 트랜스크립트를 재개 재생과 같은 해석으로 읽기 전용 투영한다.
-   * 트랜스크립트·대상 신원을 읽기 전용으로 조회할 뿐이다: 채팅 세션을 세우지도 찾지도 않고(`chatRegistry`),
-   * 시드를 풀지 않으며(`resolveChatSeed`의 게이트웨이 캐시·MCP 토큰), ticket·재개·payload 변경도 없다.
+   * 그룹 대화의 지난 대화 — Fleet 대화 기록(이관 전 전사록 포함)을 읽기 전용으로 투영한다.
+   * 채팅 세션을 세우지도 찾지도 않고(`chatRegistry`), 시드를 풀지 않으며(MCP 토큰), ticket·payload 변경도 없다.
    * 그래서 휴면 세션을 읽어도 휴면은 그대로이고 모델 호출이 생기지 않는다. 언제 부를지는 클라이언트가 정한다.
-   * 저장된 Claude 트랜스크립트를 재생한다. 응답에는 경로·세션 id가 없다.
+   * 응답에는 경로·세션 id가 없다.
    */
   async function handleChatHistory(req: AgentRequest, res: AgentResponse, sessionId: string): Promise<boolean> {
     const node = openChatSession(req, res, ["GET"], sessionId);
@@ -1357,39 +1313,13 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       ctx.host.http.writeJson(res, 409, { error: "history_unsupported" });
       return true;
     }
-    const providerSession = readProviderSession(node);
-    if (providerSession && findDuplicateBindingOwner(node.id, { id: providerSession.id, transcriptPath: providerSession.transcriptPath })) {
-      ctx.host.http.writeJson(res, 409, { error: "session_id_conflict" });
-      return true;
-    }
-    const capturePath = providerSession?.transcriptPath;
-    const transcriptPath = capturePath ? await resolveTranscriptPath(capturePath) : null;
-    // 전사록을 남기지 않는 런타임의 좌표 — 그 런타임에서 기록만 불러와 같은 모양으로 답한다(채팅 재생과 같은 문).
-    if (!transcriptPath && providerSession?.runtime) {
-      const cwd = confirmedObjectiveCwd(sessionId, node) ?? undefined;
-      const session = readAgentSession(node);
-      const history = cwd ? await loadRuntimeHistory({ runtimes: runtimeHosts }, { runtime: providerSession.runtime, id: providerSession.id }, {
-        model: session?.model ?? "", ...(session?.effort ? { effort: session.effort } : {}), cwd,
-      }).catch(() => null) : null;
-      if (!history?.length) {
-        ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
-        return true;
-      }
-      const entries = runtimeHistoryJournal(history, cwd).slice(-CHAT_HISTORY_ENTRY_LIMIT).map((event, index) => ({ seq: index + 1, event }));
-      ctx.host.http.writeJson(res, 200, { entries, truncated: false });
-      return true;
-    }
-    if (!transcriptPath) {
+    const history = openObjectiveHistory(node);
+    const page = history ? await history.page(undefined, CHAT_HISTORY_ENTRY_LIMIT, { group: true, tail: true }).catch(() => null) : null;
+    if (!page || page.entries.length === 0) {
       ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
       return true;
     }
-    const cwd = confirmedObjectiveCwd(sessionId, node) ?? undefined;
-    const history = await readTranscriptHistory(transcriptPath, { ...(cwd ? { cwd } : {}), limit: CHAT_HISTORY_ENTRY_LIMIT, maxBytes: CHAT_HISTORY_MAX_BYTES, resolveSessionMessageRecipient: resolveRecipient });
-    if (!history) {
-      ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
-      return true;
-    }
-    ctx.host.http.writeJson(res, 200, { entries: history.entries, truncated: history.truncated });
+    ctx.host.http.writeJson(res, 200, { entries: page.entries, truncated: page.truncated });
     return true;
   }
 
@@ -1429,52 +1359,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     if (!readAgentSession(node)) {
       return { ok: false, status: 409, error: "chat_unsupported" };
     }
-    const providerSession = readProviderSession(node);
-    if (providerSession && findDuplicateBindingOwner(node.id, { id: providerSession.id, transcriptPath: providerSession.transcriptPath })) {
-      return { ok: false, status: 409, error: "session_id_conflict" };
-    }
-    const existingSession = readAgentSession(node);
-    const previousTranscriptPaths: string[] = [];
-    // 전사록이 없는 런타임의 지난 좌표 — `after`는 그 앞에 선 지난 전사록 수다. 재생이 둘을 시각 순으로 섞는다.
-    const runtimeEntries: { readonly runtime: "antigravity"; readonly id: string; readonly after: number }[] = [];
-    if (existingSession?.previousSessions) {
-      for (const prev of existingSession.previousSessions) {
-        if (prev.runtime && prev.id) runtimeEntries.push({ runtime: prev.runtime, id: prev.id, after: previousTranscriptPaths.length });
-        if (prev.transcriptPath && !findDuplicateBindingOwner(node.id, { id: prev.id, transcriptPath: prev.transcriptPath })) {
-          const resolved = await resolveTranscriptPath(prev.transcriptPath);
-          if (resolved) previousTranscriptPaths.push(resolved);
-        }
-      }
-    }
-    const transcriptPath = providerSession?.transcriptPath
-      ? await resolveTranscriptPath(providerSession.transcriptPath)
-      : null;
-    // transcript 부재는 두 가지 뜻일 수 있고, 그것을 가르는 것은 태생이 아니라 **좌표가 한 번
-    // 이라도 심겼는지**다.
-    //
-    // 첫 턴 전에도 launch resolver가 플러그인 트리 회수를 위해 세션 id를 미리 심는다. 그 좌표는
-    // source:"launch"이고 아직 transcript를 만들었다는 증거가 아니다 — 사용자가 아무 말도 하지 않은
-    // 채 터미널에서 Chat으로 넘어오는 정상 경로가 정확히 이 상태다.
-    //
-    // UserPromptSubmit capture가 한 번 지나면 source가 실제 hook 값으로 바뀌고 transcript 경로도
-    // 알려진다. 그 뒤 파일이 사라진 경우에만 과거의 상실이다. 이때 fresh로 떨어뜨리면 지워진
-    // 트랜스크립트가 조용히 무관한 새 세션으로 바뀌고 이전 정체성을 덮어쓰므로 거절한다.
-    const neverStarted = !providerSession || providerSession.source === "launch";
-    // 전사록을 남기지 않는 런타임의 좌표는 그 런타임이 이어 간다. 새로 열라는 표시가 걸려 있으면 잇지 않는다.
-    const savedSession = providerSession?.runtime && !freshOpenSessions.has(node.id)
-      ? { runtime: providerSession.runtime, id: providerSession.id } : undefined;
-    if (!transcriptPath && !neverStarted && !providerSession?.runtime) return { ok: false, status: 409, error: "chat_transcript_missing" };
-    // 전사록이 없는 런타임의 지난 좌표 — 재생이 그 런타임에서 기록만 불러온다. 지금 좌표도 새로 여는 표시가 걸려 이어 가지 않으면
-    // 지난 대화다. 좌표마다 런타임을 한 번 띄우므로 최근 몇 개만 싣는다.
-    const previousRuntimeSessions = [
-      ...runtimeEntries,
-      ...(providerSession?.runtime && !savedSession ? [{ runtime: providerSession.runtime, id: providerSession.id, after: previousTranscriptPaths.length }] : []),
-    ].slice(-PREVIOUS_RUNTIME_SESSION_LIMIT);
-    const sessionOrigin: AgentChatSessionOrigin = transcriptPath
-      ? { kind: "resume", transcriptPath }
-      : { kind: "fresh" };
-    const origin = ctx.host.server.origin();
-    if (!origin) return { ok: false, status: 503, error: "chat_gateway_unavailable" };
+    // Fleet은 CLI 대화를 이어 가지 않는다 — 채팅 자식은 늘 새 CLI 세션이고, 지난 대화는 Fleet 대화 기록이 화면에 세운다.
+    // 이관 전 Objective이 남긴 Claude 전사록 좌표는 그 기록의 읽기 전용 과거로만 넘긴다.
     const cwd = confirmedObjectiveCwd(node.id, node);
     if (!cwd) return { ok: false, status: 404, error: "unavailable" };
     // resume core와 같은 좌표 정책: launchModel이 없던 구세대 Objective은 native Opus 1M로 계속된다.
@@ -1490,28 +1376,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     const sessionName = readAgentSession(node)?.sessionName;
     // Chat Mode는 표면만 다른 같은 Objective이다 — 터미널에서 열었을 때 CLI가 받는 것과 같은
     // doctrine, 같은 Fleet 도구를 받아야 한다. 프롬프트도 PTY와 같은 Theater 설정을 읽는다.
-    const claudeConfigDir = resolveClaudeConfigDir();
-    const gatewayBaseUrl = resolveConsoleAiGatewayBaseUrl(origin);
-    // 공유 홈의 discovery 캐시는 호스트 소유다 — SDK 쪽은 이 홈에 쓰지 않으므로 여기서 세운다.
-    // 노출 목록 전체를 쓰는 이유는 같은 홈을 PTY 자식이 함께 읽기 때문이다.
-    // Claude 없이 agy만 도는 환경에서는 Claude 홈 캐시를 만들지 않는다.
-    if (runtimeOfModel(model) !== "antigravity" || await isClaudeAvailableFast()) {
-      try {
-        writeGatewayModelCacheForHome({
-          baseUrl: gatewayBaseUrl,
-          configDir: claudeConfigDir,
-          models: visibleGatewayModels(readProviderStatuses()),
-        });
-      } catch {
-        // 캐시를 세우지 못해도 네이티브 모델 세션은 뜬다. 게이트웨이 별칭 세션만 첫 턴에 드러난다.
-      }
-    }
     // 카탈로그가 이 좌표의 실제 창을 아는 유일한 자리다. 게이트웨이가 usage를 투영할 때 읽는
     // 것과 같은 조회이므로 두 쪽이 같은 수를 쓴다.
-    const gatewayContextWindow = catalogContextWindow(model);
+    const resolvedWindow = catalogContextWindow(model);
     // 채팅 중 게이트웨이 모델로 바꿀 수 있으므로 압축 정책은 네이티브로 연 세션에도 함께 싣는다.
     // 창이 없는 좌표에서는 쓰이지 않는다(되돌릴 창이 없으면 정책도 읽지 않는다).
-    const gatewayCompactCeiling = deps.readAiGatewaySettings ? (deps.readAiGatewaySettings().compactCeiling ?? null) : undefined;
+    const compactCeiling = deps.compactCeiling ? deps.compactCeiling() : undefined;
     // 터미널 런치와 같은 설정을 읽는다. 이 값이 두 표면에서 어떤 인자·옵션이 되는지는
     // admiral이 정한다 — CLI는 기본 프롬프트를 쓸 때 플래그를 싣지 않고 SDK는 그때 preset을
     // 싣는, 서로 뒤집힌 표현이라 호스트가 각자 사상하면 한쪽만 따라온다.
@@ -1530,7 +1400,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
       }
     })();
-    let freshConsumed = false;
+    const history = openObjectiveHistory(node);
     return {
       ok: true,
       seed: {
@@ -1542,13 +1412,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
           if (resolution.resolved.prefixArgs.length > 0) throw new Error("chat_cli_wrapper_unsupported");
           return resolution.resolved.bin;
         },
-        baseUrl: gatewayBaseUrl,
         model: launchModel,
         // 자식은 창이 500k인 모델도 자기 200k 좌표로 재고, 그 좌표를 물어보는 모든 표면에 그대로
         // 말한다. 실제 창과 투영에 쓰인 압축 정책을 함께 실어야 세션이 그것을 되돌릴 수 있다.
         // 네이티브 Claude 모델은 카탈로그에 없으므로 두 값 없이 지나가고 오늘의 숫자를 유지한다.
-        ...(gatewayContextWindow === undefined ? {} : { contextWindow: gatewayContextWindow }),
-        ...(gatewayCompactCeiling === undefined ? {} : { compactCeiling: gatewayCompactCeiling }),
+        ...(resolvedWindow === undefined ? {} : { contextWindow: resolvedWindow }),
+        ...(compactCeiling === undefined ? {} : { compactCeiling: compactCeiling }),
         ...(launchEffort ? { effort: launchEffort.effort } : {}),
         resolveContextWindow: catalogContextWindow,
         // 채팅 중 바꾼 좌표는 재개·터미널이 읽는 그 자리에 남는다. 세션 이름·태생 좌표는 그대로 둔다.
@@ -1565,11 +1434,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         cwd,
         ...(ignoreCwdAsProject ? { ignoreCwdAsProject: true } : {}),
         ...(sessionName ? { sessionName } : {}),
-        claudeConfigDir,
-        origin: sessionOrigin,
-        ...(previousTranscriptPaths.length > 0 ? { previousTranscriptPaths } : {}),
-        ...(savedSession ? { savedSession } : {}),
-        ...(previousRuntimeSessions.length > 0 ? { previousRuntimeSessions } : {}),
+        ...(history ? { history } : {}),
         runtimes: runtimeHosts,
         resolveFleetMcpServers: async (target) => {
           const endpoint = await runtime.dedicatedMcpSession.getEndpoint();
@@ -1614,80 +1479,30 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         },
         cancelComputerUse: () => { computerUseMcp?.cancelSession(mcpTokenLabel); browserMcp?.cancelSession(mcpTokenLabel); },
         ...(chatModelSpeed ? { modelSpeed: chatModelSpeed } : {}),
-        ...(deps.codexTurns ? { codexTurns: deps.codexTurns } : {}),
-        // Read at SDK launch (including a new child on resume), not when the resident chat is created.
+        // Read at every new SDK child, not when the resident chat is created.
         resolveAdditionalDisallowedTools: () => {
           if (node.parentObjectiveId) return ["Agent", "Task"];
           if (ctx.isCommanderSession?.(node.id) && !deps.commodoreSystemPrompts?.subagentsKept(node.commodoreId)) return ["Agent", "Task"];
           return [];
         },
-        // 터미널 런치와 같은 함수에서 같은 옵션으로 받는다 — 두 표면이 한 세션의 두 얼굴이다.
-        // 새로 태어나는 세션은 Objective id를 그대로 Claude 세션 id로 못박아, Objective의
-        // 좌표와 Claude의 좌표가 태어날 때 하나가 된다. 이어 붙이는 세션은 그 id를 고를 수
-        // 없으므로 트랜스크립트가 말하는 id를 그대로 쓴다.
-        resolveClaudeSession: () => {
-          const fresh = freshOpenSessions.delete(node.id);
-          if (fresh) freshConsumed = true;
-          const existingSession = readAgentSession(node);
-          const hadSession = !!providerSession?.id || !!existingSession?.previousSessions?.length;
-          return prepareChatClaudeSession({
-            cwd,
-            ...(chatBasePromptEnabled ? {} : { claudeCodeSystemPrompt: "off" as const }),
-            ...(chatDisableAutoMemory !== undefined ? { disableAutoMemory: chatDisableAutoMemory } : {}),
-            ...(node.parentObjectiveId || ctx.isCommanderSession?.(node.id) ? { objectiveMessaging: true as const } : {}),
-            ...(node.commodoreId && deps.commodorePluginDirs ? { pluginDirs: deps.commodorePluginDirs(node.commodoreId) } : {}),
-            ...(node.commodoreId && deps.commodorePluginEnv ? { pluginEnv: deps.commodorePluginEnv(node.commodoreId) } : {}),
-            origin: fresh
-              ? { kind: "new", preferredSessionId: hadSession ? crypto.randomUUID() : node.id }
-              : (sessionOrigin.kind === "resume"
-                ? { kind: "resume", sessionId: path.basename(sessionOrigin.transcriptPath, ".jsonl") }
-                : { kind: "new", preferredSessionId: node.id }),
-          });
-        },
-        onClaudeSessionFailed: () => {
-          if (freshConsumed) {
-            freshOpenSessions.add(node.id);
-            freshConsumed = false;
-          }
-        },
-        acceptProviderSessionId: (candidateSessionId) => {
-          const conflictRecordId = findSessionBindingConflict(node.id, { id: candidateSessionId });
-          if (conflictRecordId) {
-            console.warn(`[fleet-console] aborted live chat session for ${node.id}: session id ${candidateSessionId} owned by ${conflictRecordId}`);
-            queueMicrotask(() => void chatRegistry.dispose(node.id));
-            return false;
-          }
-          return true;
-        },
-        onProviderSessionUpdate: (updated) => {
-          const conflictRecordId = findSessionBindingConflict(node.id, { id: updated.id, transcriptPath: updated.transcriptPath });
-          if (conflictRecordId) {
-            console.warn(`[fleet-console] ignored conflicting provider session update for ${node.id}: owned by ${conflictRecordId}`);
-            queueMicrotask(() => void chatRegistry.dispose(node.id));
-            return false;
-          }
-          const objectiveRecord = ctx.host.objectiveRecords.get(node.id);
-          if (objectiveRecord) {
-            const existing = readAgentSession(objectiveRecord);
-            const existingPrevious = existing?.previousSessions;
-            const archivePrevious = existing?.id !== undefined && existing.id !== updated.id;
-            const previousSessions = archivePrevious && existing
-              ? [...(existingPrevious ?? []), { harness: "claude-code" as const, id: existing.id, ...(existing.runtime ? { runtime: existing.runtime } : {}), ...(existing.transcriptPath ? { transcriptPath: existing.transcriptPath } : {}), ...(existing.source ? { source: existing.source } : {}), capturedAt: existing.capturedAt ?? new Date().toISOString() }]
-              : existingPrevious;
-            const updatedSession = mergeCapturedAgentSession(objectiveRecord, updated);
-            const patched = {
-              ...objectiveRecord,
-              session: {
-                ...updatedSession,
-                ...(previousSessions && previousSessions.length > 0 ? { previousSessions } : {}),
-              },
-            };
-            ctx.host.objectiveRecords.patch(node.id, { ...patched });
-          }
-          observability.updateSessionProviderSession(node.id, updated);
-        },
+        // 세션의 능력 표면(플러그인·스킬 억제·설정 층·시스템 프롬프트 정책)만 확정한다. CLI 세션 좌표는 정하지 않는다 — 늘 새 세션이다.
+        resolveClaudeSession: () => prepareChatClaudeSession({
+          cwd,
+          ...(chatBasePromptEnabled ? {} : { claudeCodeSystemPrompt: "off" as const }),
+          ...(chatDisableAutoMemory !== undefined ? { disableAutoMemory: chatDisableAutoMemory } : {}),
+          ...(node.parentObjectiveId || ctx.isCommanderSession?.(node.id) ? { objectiveMessaging: true as const } : {}),
+          ...(node.commodoreId && deps.commodorePluginDirs ? { pluginDirs: deps.commodorePluginDirs(node.commodoreId) } : {}),
+          ...(node.commodoreId && deps.commodorePluginEnv ? { pluginEnv: deps.commodorePluginEnv(node.commodoreId) } : {}),
+        }),
         canReportActivity: () => observability.getSessionInfo(node.id)?.chatActive === true,
         onTurnSettled: () => deps.onTurnSettled?.(node.id),
+        // 첫 지시가 자식에 닿은 순간이 "시작됨"이다. CLI 세션 좌표 대신 Fleet이 그 시각을 적는다.
+        onTurnDelivered: () => {
+          const current = ctx.host.objectiveRecords.get(node.id);
+          const session = current?.session;
+          if (!current || !readAgentSession(current) || readObjectiveLaunch(current).started) return;
+          ctx.host.objectiveRecords.patch(node.id, { ...current, session: { ...(session as Record<string, unknown>), startedAt: new Date().toISOString() } });
+        },
         onTurnEnd: (output) => ctx.consoleControl?.reportTurnEnd(node.id, output),
         // 채팅 자식의 cwd도 같은 이유로 세션이 직접 알린다 — "지금 어디" 축이 두 얼굴에서 같이 따라간다.
         onCwdChanged: (nextCwd) => workspaceContext.observe(node.id, node.theaterId, nextCwd),
@@ -1722,7 +1537,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
 
   function isAgyAvailable(): boolean {
     if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) return true;
-    return Boolean(runtimeHosts.antigravity && locateAgy(runtimeHosts.antigravity));
+    return Boolean(runtimeHosts.stdio && locateAgy(runtimeHosts.stdio));
   }
 
   async function isClaudeAvailableFast(): Promise<boolean> {
@@ -1745,20 +1560,38 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     return isAgyAvailable();
   }
 
-  async function detectRuntimeAvailability(): Promise<{ readonly claudeMeta: readonly AgentCliLaunchMetadata[]; readonly antigravity: boolean }> {
+  function isCodexAvailable(): boolean {
+    if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) return true;
+    return locateCodexExecutable({ env: process.env }) !== undefined;
+  }
+
+  async function isCodexAvailableFast(): Promise<boolean> {
+    if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) return true;
+    if (testDetector) {
+      const detected = await testDetector.detect();
+      const detectedCodex = detected.find((entry) => entry.id === "codex");
+      if (detectedCodex) return detectedCodex.available;
+    }
+    return isCodexAvailable();
+  }
+
+  async function detectRuntimeAvailability(): Promise<{ readonly claudeMeta: readonly AgentCliLaunchMetadata[]; readonly antigravity: boolean; readonly codex: boolean }> {
     // Console은 게이트웨이 라우트를 가진 유일한 호스트라 console-only CLI까지 후보로 받는다.
     const metadata = getAgentCliMetadata(getAgentCliIds());
     if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) {
       return {
         claudeMeta: metadata.map((meta) => ({ id: meta.id, label: meta.label, available: true, signedIn: true })),
         antigravity: true,
+        codex: true,
       };
     }
     const detected = await detector.detect();
     const detectedAgy = detected.find((entry) => entry.id === "agy");
+    const detectedCodex = detected.find((entry) => entry.id === "codex");
     return {
       claudeMeta: combineAgentCliLaunchMetadata(metadata, detected),
       antigravity: detectedAgy ? detectedAgy.available : isAgyAvailable(),
+      codex: detectedCodex ? detectedCodex.available : isCodexAvailable(),
     };
   }
 
@@ -1767,8 +1600,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   }
 
   async function buildLaunchKinds(): Promise<readonly ObjectiveLaunchKind[]> {
-    const { claudeMeta, antigravity } = await detectRuntimeAvailability();
-    return buildAgentCliLaunchKinds(claudeMeta, AGENT_OBJECTIVE_TYPE, readProviderStatuses(), { antigravity });
+    const { claudeMeta, antigravity, codex } = await detectRuntimeAvailability();
+    return buildAgentCliLaunchKinds(claudeMeta, AGENT_OBJECTIVE_TYPE, readProviderStatuses(), { antigravity, codex });
   }
 
 
@@ -1936,7 +1769,7 @@ function readProviderTitle(value: Record<string, unknown> | undefined): AgentPro
 }
 
 function catalogContextWindow(model: string): number | undefined {
-  const window = findGatewayModel(model)?.contextWindow;
+  const window = findCatalogModel(model)?.contextWindow;
   return typeof window === "number" && Number.isFinite(window) && window > 0 ? window : undefined;
 }
 

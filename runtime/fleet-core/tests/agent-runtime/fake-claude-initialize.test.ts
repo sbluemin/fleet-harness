@@ -1,18 +1,16 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { claudeGatewayModelPolicy } from "@fleet-console/ai-gateway";
-
 import { describe, expect, it } from "vitest";
 
-import { createClaudeGatewaySdk } from "../../foundation/agent-runtime/src/claude/sdk.js";
+import { createClaudeSdk, readClaudeSupportedModels, type ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const FAKE_CLAUDE = path.join(repoRoot, ".claude/skills/console-e2e/scripts/fake-claude.mjs");
-const MODEL = "claude-gateway--codex--gpt-6-luna";
-const BASE_URL = "http://127.0.0.1:43210/api/v1/ai-gateway";
+const MODEL = "claude-sonnet-5-5";
 
 describe("console-e2e fake Claude", () => {
   // fake는 `#!/usr/bin/env node` 스크립트다. Windows에는 .cmd 대응이 있지만 이 시험은 POSIX 경로만 쓴다.
@@ -25,20 +23,47 @@ describe("console-e2e fake Claude", () => {
       HOME: path.join(root, "home"),
       TMPDIR: root,
       FAKE_CLAUDE_DIR: fakeDir,
+      CLAUDE_CONFIG_DIR: path.join(root, "parent"),
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: "",
+      CLAUDE_CODE_OAUTH_TOKEN: "inherited",
+      ANTHROPIC_API_KEY: "inherited",
+      ANTHROPIC_BASE_URL: "https://example.invalid",
     }).filter((entry): entry is [string, string] => entry[1] !== undefined));
-    const sdk = await createClaudeGatewaySdk({
-      modelPolicy: claudeGatewayModelPolicy,
-      baseUrl: BASE_URL,
+    const configDir = path.join(root, "api-key");
+    mkdirSync(configDir);
+    const children: Parameters<ClaudeProcessSpawner>[0][] = [];
+    const spawnProcess: ClaudeProcessSpawner = (request) => {
+      children.push(request);
+      return spawn(request.command, request.args, { cwd: request.cwd, env: request.env, stdio: "pipe" });
+    };
+    const sdk = await createClaudeSdk({
+      home: { kind: "api-key", configDir, apiKey: "fixture-key" },
+      spawnProcess,
       models: [MODEL],
       executablePath: FAKE_CLAUDE,
-      tempRoot: root,
       env,
     });
     try {
+      await readClaudeSupportedModels({ executablePath: FAKE_CLAUDE, spawnProcess, env });
       const results = [];
       for await (const message of await sdk.startTurn({ prompt: "initialize compatibility probe", model: MODEL })) {
         if (message.type === "result") results.push(message);
       }
+      expect(children).toHaveLength(2);
+      const [probe, run] = children;
+      for (const child of children) {
+        expect(child.args).not.toContain("--resume");
+        expect(child.args).toContain("--no-session-persistence");
+        expect(child.args.join(" ")).not.toContain("fixture-key");
+        expect(child.env).not.toHaveProperty("CLAUDE_SECURESTORAGE_CONFIG_DIR");
+        expect(child.env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+        expect(child.env).not.toHaveProperty("ANTHROPIC_BASE_URL");
+      }
+      expect(probe!.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+      expect(probe!.env.CLAUDE_CONFIG_DIR).not.toBe(configDir);
+      expect(probe!.env.CLAUDE_CONFIG_DIR).not.toBe(env.CLAUDE_CONFIG_DIR);
+      expect(existsSync(probe!.env.CLAUDE_CONFIG_DIR!)).toBe(false);
+      expect(run!.env).toMatchObject({ CLAUDE_CONFIG_DIR: configDir, ANTHROPIC_API_KEY: "fixture-key", CLAUDE_CODE_DISABLE_FAST_MODE: "1" });
       expect(results).toHaveLength(1);
       expect(results[0]).toMatchObject({ subtype: "success", is_error: false });
       // initialize 제어 요청이 fake에 실제로 도착했는지 — 첫 턴이 그 뒤에 열렸다는 사실만으로는

@@ -232,7 +232,6 @@ struct SettingsStrings: Equatable, Sendable {
     case "claude": return "Claude"
     case "codex": return "Codex"
     case "antigravity": return "Antigravity"
-    case "gemini": return "Gemini API"
     case "anthropic": return "Anthropic API"
     default: return id
     }
@@ -331,13 +330,13 @@ struct SettingsStrings: Equatable, Sendable {
   // MARK: - Extra Search Keywords
 
   static let usageKeywords: [String] = [
-    "usage", "quota", "limit", "claude", "codex", "antigravity", "gemini", "anthropic", "credit",
+    "usage", "quota", "limit", "claude", "codex", "antigravity", "anthropic", "credit",
     "사용량", "한도", "구독", "크레딧", "지출",
   ]
 
   static let modelsKeywords: [String] = [
-    "models", "model", "roster", "provider", "gateway", "claude", "codex", "gemini", "antigravity",
-    "모델", "로스터", "공급자", "게이트웨이",
+    "models", "model", "roster", "provider", "claude", "codex", "antigravity",
+    "모델", "로스터", "공급자",
   ]
 
   static let connectivityKeywords: [String] = [

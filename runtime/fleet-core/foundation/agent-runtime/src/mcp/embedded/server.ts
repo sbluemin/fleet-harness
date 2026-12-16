@@ -1,9 +1,9 @@
 import type {
-  ClaudeGatewayMcpServer,
-  ClaudeGatewayMcpServerOptions,
-  ClaudeGatewayTool,
-  ClaudeGatewayToolExtras,
-  ClaudeGatewayToolResult,
+  ClaudeMcpServer,
+  ClaudeMcpServerOptions,
+  ClaudeTool,
+  ClaudeToolExtras,
+  ClaudeToolResult,
 } from "../../claude/contracts.js";
 import { createVendorMcpServer, defineVendorTool } from "../../claude/vendor-sdk.js";
 
@@ -22,14 +22,14 @@ export function defineTool<TInput extends Record<string, unknown>>(
   name: string,
   description: string,
   inputSchema: Readonly<Record<string, unknown>>,
-  handler: (args: TInput, extra: unknown) => Promise<ClaudeGatewayToolResult>,
-  extras?: ClaudeGatewayToolExtras,
-): ClaudeGatewayTool {
+  handler: (args: TInput, extra: unknown) => Promise<ClaudeToolResult>,
+  extras?: ClaudeToolExtras,
+): ClaudeTool {
   return defineVendorTool<TInput>(name, description, inputSchema, handler, extras);
 }
 
 /** 위 도구들을 담아 턴의 `mcpServers`에 실을 in-process MCP 서버를 만든다. */
-export function createEmbeddedMcpServer(options: ClaudeGatewayMcpServerOptions): ClaudeGatewayMcpServer {
+export function createEmbeddedMcpServer(options: ClaudeMcpServerOptions): ClaudeMcpServer {
   return createVendorMcpServer({
     name: options.name,
     ...(options.resources === undefined ? {} : { resources: options.resources }),

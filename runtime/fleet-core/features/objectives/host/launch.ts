@@ -4,7 +4,7 @@ import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, Conso
 import { MAX_COMPOSER_CONTEXT_REFERENCES, type ComposerContextReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
 import { splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { readChatCommandLaneName } from "../../execution/host/agent/chat-events.js";
 import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ObjectivesFeatureDeps } from "./deps.js";
@@ -21,7 +21,7 @@ import { describeQuietMission, expectsReport, memberFailureReason, objectiveUnde
 import { COMMANDER_PRESET, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
 import { deriveFailedOutcome } from "./views.js";
 
-// Match the CLI's model-error result, not arbitrary assistant text or the Gateway's quota state.
+// Match the CLI's model-error result, not arbitrary assistant text or the quota state.
 function transientModelFailure(failure: ConsoleTurnFailure | undefined): boolean {
   if (!failure || memberFailureReason(failure) === "limit_exhausted") return false;
   const details = [failure.error_details, failure.last_assistant_message].filter(Boolean).join("\n");
@@ -206,8 +206,8 @@ export const PERSON_COMMANDER_NOTICE = "Supplied model/effort ignored; using per
 /** 세션이 있는 목표에 plan·commence 가 모델이나 강도를 넘겼다. */
 export const SESSION_COMMANDER_NOTICE = "Model/effort ignored: the Commander already has a session.";
 /** 라우팅이 모델을 주지 못했다. 통신 실패와 409 가 같은 문장이다. */
-const ROUTING_UNAVAILABLE_HINT = "AI Gateway routing could not assign a model.";
-const ROUTING_ASSIGN_PATH = "/api/v1/ai-gateway/routing-assign";
+const ROUTING_UNAVAILABLE_HINT = "Automatic model routing could not assign a model.";
+const ROUTING_ASSIGN_PATH = "/api/v1/models/routing-assign";
 const ROUTING_TIMEOUT_MS = 45_000;
 /** 받는 세션의 답장 도구 — 받는 이가 지휘관이면 member_message, 구성원이면 message_commander. 광고명 단일 진실원천에서 찾고, 없으면 바로 실패한다. */
 export function recipientReplyTool(server: string): string {
@@ -260,7 +260,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (!origin) return;
     const timeout = AbortSignal.timeout(5_000);
     try {
-      await fetch(`${origin}/api/v1/ai-gateway/routing-session/dispose`, {
+      await fetch(`${origin}/api/v1/models/routing-session/dispose`, {
         method: "POST",
         headers: { "content-type": "application/json", origin, accept: "application/json" },
         body: JSON.stringify({ objectiveId }),
@@ -1265,7 +1265,6 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const text = `${display}\n\n${ko
         ? "보드와 이미 남긴 결과, 진행 중인 작업을 확인하고 남은 일만 이어가세요. 끝난 작업이나 이미 보낸 발주는 반복하지 마세요."
         : "Check the board, existing results, and work in progress, then continue only what remains. Do not repeat completed work or dispatches already sent."}`;
-      const disarmRecovery = host.armRecoveryRetry?.(id, generation, revision, text);
       ended.delivery = host.request({ kind: "send", objectiveId: id, text, display, liveOnly: true }, canDeliver).then(() => {
         ended.recovery = "attempted";
       }, (error: unknown) => {
@@ -1273,7 +1272,6 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         ended.recovery = "reported";
         resumeFailed(current, new ObjectiveStoreError("commander_retry_failed"));
       }).finally(() => {
-        disarmRecovery?.();
         delete ended.delivery;
       });
     }, 0);

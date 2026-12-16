@@ -1,9 +1,12 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { ClaudeGatewaySdk, ClaudeGatewayTurn } from "@fleet-console/agent-runtime/claude";
+import type { ClaudeSdk, ClaudeTurn } from "@fleet-console/agent-runtime/claude";
 import { createBrowserMcpHost } from "../features/browser/host/mcp.js";
 import { createPluginAgentHost } from "../features/execution/host/agent/plugin-agent.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -535,21 +538,23 @@ describe("session browser host contract", () => {
       // 사령관은 실제 AgentHost가 실은 MCP로 자기 스페이스만 조작한다. 다른 사령관과 디폴트 스페이스는 읽기만 한다.
       let client: Client | null = null;
       let ownId = "";
-      let browserTurn: (turn: ClaudeGatewayTurn) => Promise<void>;
+      let browserTurn: (turn: ClaudeTurn) => Promise<void>;
       const scopeId = commodoreBrowserSpaceId("00000000-0000-0000-0000-000000000001");
+      // 가짜 SDK라 홈을 읽지 않는다. 사람 홈 대신 비어 있는 격리 홈을 고른다.
+      const claudeHome = await mkdtemp(path.join(tmpdir(), "fleet-browser-host-claude-"));
       const agent = createPluginAgentHost({
-        baseUrl: () => "http://127.0.0.1:1",
+        runtimes: { homes: { resolve: async () => ({ home: claudeHome }), revision: () => 0 } },
         browserMcp: { connectPlugin: (options) => browser.connectPlugin({ ...options, pluginId: "commodore" }) },
         createSdk: async () => ({
-          startTurn: async (turn: ClaudeGatewayTurn) => {
+          startTurn: async (turn: ClaudeTurn) => {
             await browserTurn(turn);
             return { close() {}, getContextUsage: async () => null, async *[Symbol.asyncIterator]() { yield { type: "result", is_error: false }; } };
           },
           dispose: async () => {},
-        }) as unknown as ClaudeGatewaySdk,
+        }) as unknown as ClaudeSdk,
       });
       try {
-        const session = await agent.createSession({ model: "sonnet", systemPrompt: "test", continuation: "conversation", settlement: "result", tools: { browser: { scopeId } } });
+        const session = await agent.createSession({ model: "sonnet", systemPrompt: "test", settlement: "result", tools: { browser: { scopeId } } });
         expect(browser.isSessionOwner(scopeId)).toBe(true);
         expect(browser.isSessionOwner(BROWSER_GLOBAL_ID)).toBe(false);
         browserTurn = async (turn) => {
@@ -708,7 +713,7 @@ describe("session browser host contract", () => {
           await service.closeTab(BROWSER_GLOBAL_ID, humanTab.id);
         } finally { await plain.close(); }
         expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual([foreign.id, ownId]);
-      } finally { await agent.dispose(); await (client as Client | null)?.close(); }
+      } finally { await agent.dispose(); await (client as Client | null)?.close(); await rm(claudeHome, { recursive: true, force: true }); }
 
       const router = createBrowserRouter({
         browserService: service, browserMcp: browser, objectiveRecords: { get: () => null },

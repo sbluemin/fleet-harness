@@ -1,4 +1,4 @@
-import { isRosterFallbackGroup, RosterFallbackNotice } from "../../../../ai-gateway/client/roster-fallback.js";
+import { isRosterFallbackGroup, RosterFallbackNotice } from "../../../../models/client/roster-fallback.js";
 import * as React from "react";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
@@ -12,7 +12,7 @@ import {
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import { fetchObjectiveCatalog, OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../objective-records.js";
-import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../../../models/client/components/launch-provider-glyphs.js";
 
 import { EffortTrack, resolveRowEffort } from "../../composer-primitives/effort-track.js";
 import { cancelAgentChatCoordinates, changeAgentChatCoordinates } from "../api.js";
@@ -423,9 +423,9 @@ export function SessionCoordinateMenu({
             </>
           )}
           {/* 좌표를 바꾸는 시점은 이 메뉴만의 사정이다 — 답하는 중이면 다음 턴부터라는 사실을 한 줄로 말한다. */}
-          {failed || working ? (
+          {failed || working || !showEffort ? (
             <p className={`agent-chat-coord-pop-note${failed ? " is-failed" : ""}`} role="status">
-              {failed ? t("terminal.chat.coordMenuFailed") : t("terminal.chat.coordMenuNextTurn")}
+              {failed ? t("terminal.chat.coordMenuFailed") : t(working ? "terminal.chat.coordMenuNextTurn" : "terminal.chat.coordMenuNewSession")}
             </p>
           ) : null}
         </div>

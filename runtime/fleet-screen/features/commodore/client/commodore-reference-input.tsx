@@ -21,9 +21,9 @@ import {
 } from "../../execution/client/composer-primitives/index.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
-import { launchProviderFromGroupId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
-import { compareModelProviders } from "../../ai-gateway/client/model-provider-order.js";
-import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { launchProviderFromGroupId } from "../../models/client/components/launch-provider-glyphs.js";
+import { compareModelProviders } from "../../models/client/model-provider-order.js";
+import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import {
   COMMODORE_EFFORTS,
   MAX_COMMODORE_ENTITY_REFERENCES,

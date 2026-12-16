@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
-import type { CodexAccountsDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { CodexAccountsDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { getT, QuotaMessageKey } from "./i18n/index.js";
 import { startLogin } from "./provider-login.js";
@@ -123,7 +123,14 @@ function UsagePreview({ row, t, compact = false }: { readonly row: Row; readonly
   })}</span>;
 }
 
+export type AccountProvider = "claude" | "codex";
+
+export function providerAccounts(data: QuotaSummaryDto | null, provider: string | null) {
+  return provider === "claude" ? data?.claudeAccounts : provider === "codex" ? data?.codexAccounts : undefined;
+}
+
 interface Props {
+  readonly provider: AccountProvider;
   readonly accounts: CodexAccountsDto;
   readonly api: ClientApiCapability;
   readonly t: T;
@@ -133,61 +140,50 @@ interface Props {
   readonly meters?: (row: Row) => ReactNode;
 }
 
-export function CodexAccounts({ accounts, api, t, signingIn, meters, spotlightAccount }: Props) {
+export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters, spotlightAccount }: Props) {
   const tipId = useId();
   const [tip, setTip] = useState<{ id: string; anchor: HTMLButtonElement } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<{ id: string; revision: number } | null>(null);
-  const [found, setFound] = useState(false);
   const [error, setError] = useState<QuotaMessageKey | null>(null);
-  const primary = accounts.rows.find((row) => row.primary);
   const disabled = busy || signingIn;
-  async function mutate(action: "select" | "logout" | "discover-local", id?: string) {
+  async function mutate(action: "select" | "logout", id: string) {
     if (disabled) return;
     const server = quotaServerGeneration();
     const revision = getAntigravityRevision();
     setBusy(true);
     setError(null);
-    setFound(false);
     setConfirm(null);
     try {
-      const response = await api.fetch(`quota/codex/${action}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(id ? { id } : {}),
+      const response = await api.fetch(`quota/${provider}/${action}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }),
       });
       if (!response.ok) throw { body: await response.json() };
       const data = await response.json() as QuotaSummaryDto & { readonly revalidating?: boolean };
       if (server !== quotaServerGeneration()) return;
-      if (!data.codexAccounts || !data.providers?.codex) throw new Error("invalid_summary");
+      if (!providerAccounts(data, provider) || !data.providers?.[provider]) throw new Error("invalid_summary");
       publishQuotaSummary(reconcileSummaryWithAntigravity(data, revision), Date.now());
-      setFound(action === "discover-local" && data.codexAccounts.rows.some((row) => row.primary));
       if (data.revalidating) void refreshAccountSummary(api, false);
     } catch (failure) {
       if (server !== quotaServerGeneration()) return;
       const code = (failure as { body?: { error?: string } } | null)?.body?.error;
-      setError(code === "duplicate_account" ? "quota.accounts.duplicate" : code === "local_not_found" ? "quota.accounts.missing"
-        : code === "account_conflict" && action === "discover-local" ? "quota.accounts.disconnectFirst"
-        : code === "account_conflict" || code === "account_not_found" ? "quota.accounts.changed" : "quota.accounts.failed");
+      setError(code === "account_conflict" || code === "account_not_found" ? "quota.accounts.changed" : "quota.accounts.failed");
       void refreshAccountSummary(api);
     } finally {
       if (server === quotaServerGeneration()) setBusy(false);
     }
   }
-  const findLocal = <button type="button" className="quota-account-link" disabled={disabled} onClick={() => void mutate("discover-local")}>{t("quota.accounts.find")}</button>;
   return (
     <div className="quota-accounts" data-layout={meters ? "quota" : "models"}>
-      {!meters && !primary && <div className="quota-account-empty">
-        <strong>{t("quota.accounts.primary")}</strong>{findLocal}
-        {accounts.rows.length > 0 && <button type="button" className="quota-account-choice" disabled={disabled} onClick={() => void startLogin(api, "codex", { mode: "primary" })}>{t("quota.accounts.signIn")}</button>}
-      </div>}
       {accounts.rows.map((row) => {
         const selected = row.id === accounts.selectedId;
         const { label, detail, name: identity } = accountLabels(row, t, accounts.rows);
         const name = [identity, row.quota.plan].filter(Boolean).join(" · ");
-        const signIn = ["expired", "signed_out", "not_connected"].includes(row.quota.status);
+        const signIn = row.quota.status === "expired" || row.quota.status === "signed_out" || (provider === "codex" && row.quota.status === "not_connected");
         const atLimit = row.quota.windows?.some((w) => !w.scope && (w.usedPercent ?? 0) >= 100);
         const status = row.refreshing ? t("quota.accounts.loading") : signIn ? t("quota.login.action.again")
           : row.quota.status === "no_subscription" ? t("quota.noSubscription")
-          : row.quota.status === "error" ? t("quota.error", { provider: "Codex" })
+          : row.quota.status === "error" ? t("quota.error", { provider: provider === "codex" ? "Codex" : "Claude" })
           : atLimit ? t("quota.accounts.limit") : null;
         const choice = selected ? t("quota.accounts.using") : t("quota.accounts.select");
         const selectable = !disabled && !selected && !signIn;
@@ -198,8 +194,7 @@ export function CodexAccounts({ accounts, api, t, signingIn, meters, spotlightAc
               : <AccountIdentity label={label} detail={detail} primary={row.primary} />}
             {!meters && <UsagePreview row={row} t={t} />}
             {!meters && <div className="quota-account-actions">
-              {row.primary && findLocal}
-              {signIn && <button type="button" className="quota-account-link" disabled={disabled} onClick={() => void startLogin(api, "codex", { mode: "reauth", id: row.id })}>{t("quota.login.action.again")}</button>}
+              {signIn && <button type="button" className="quota-account-link" disabled={disabled} onClick={() => void startLogin(api, provider, { mode: "reauth", id: row.id })}>{t("quota.login.action.again")}</button>}
               <button type="button" className="quota-account-link" aria-label={`${name} · ${t("quota.accounts.disconnect")}`} disabled={disabled} onClick={() => setConfirm({ id: row.id, revision: accounts.revision })}>{t("quota.accounts.disconnect")}</button>
             </div>}
             <button type="button" className="quota-account-choice" disabled={!selectable}
@@ -233,7 +228,6 @@ export function CodexAccounts({ accounts, api, t, signingIn, meters, spotlightAc
           </div>}
         </div>;
       })}
-      {found && primary && <p className="quota-account-notice" role="status">{t("quota.accounts.found")}</p>}
       {error && <p className="quota-account-error" role="alert">{t(error)}</p>}
       {accounts.rows.length > 0 && accounts.selectedId === null && <p className="quota-account-notice" role="status">{t("quota.accounts.none")}</p>}
     </div>

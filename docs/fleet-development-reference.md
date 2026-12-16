@@ -4,10 +4,10 @@
 
 `@dotobokuri/fleet-console` (`runtime/fleet-console/`) is the sole published package for the `fleet` CLI launcher and web product; it holds no source files and packs `runtime/fleet-core/` and `runtime/fleet-web/`. Private workspace identities are implementation boundaries, not separately published products.
 
-- `runtime/fleet-core/cli/` owns `fleet` argv and process lifecycle for Console management and gateway configuration. It does not launch Claude Code.
+- `runtime/fleet-core/cli/` owns `fleet` argv and process lifecycle for Console management and read-only model listing. It does not launch Claude Code.
 - `runtime/fleet-core/core/host/` owns bootstrap, transport, feature composition, and native-shell composition.
 - `runtime/fleet-screen/core/client/src/` owns shared screen composition, chrome, and integration; `runtime/fleet-web/` owns the browser entry and web slots.
-- `runtime/fleet-core/features/` (host) and `runtime/fleet-screen/features/` (client) own Execution, AI Gateway, Console Use, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Onboarding, Commodore, Objectives, and Quota. Console Use is a legacy that no product session requests; the session boundary is in `runtime/fleet-core/AGENTS.md`. Console has no plugin runtime; a new product surface is a feature.
+- `runtime/fleet-core/features/` (host) and `runtime/fleet-screen/features/` (client) own Execution, Models, Console Use, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Onboarding, Commodore, Objectives, and Quota. Console Use is a legacy that no product session requests; the session boundary is in `runtime/fleet-core/AGENTS.md`. Console has no plugin runtime; a new product surface is a feature.
 - `runtime/fleet-core/foundation/` owns Agent runtime, process/infra/approval primitives; `runtime/fleet-screen/foundation/` owns generic React UI helpers, Markdown, and Font Picker; `runtime/fleet-protocol/foundation/` owns lifecycle IO, i18n, and link.
 - `runtime/fleet-protocol/` owns the versioned API contract, shell/lifecycle/release conventions, and per-feature shared contracts (nothing feature-less is collected there).
 - `runtime/fleet-openui/` owns the shared OpenUI judgment engine and language guide imported by both `fleet-core` and `fleet-screen`.
@@ -24,7 +24,7 @@ Updates owns version/registry primitives and its UI/API; CLI, Console, and Deskt
 
 - Cross-package imports follow rules R1–R6 enforced by `pnpm check:package-boundary` (`scripts/package-boundary-allowlist.json` may only shrink and must be empty in the final commit). Both `pnpm check:package-boundary` and `pnpm check:old-shell-node-floor` run on every PR in `.github/workflows/core-boundary.yml`.
 - Foundation must not import feature, core, or CLI implementations or contracts.
-- Agent substrate (`tools`, `mcp`, `claude`) must not import Fleet execution policy (`fleet`). Gateway model meanings and delegation registrations arrive through explicit ports.
+- Agent substrate (`tools`, `mcp`, `claude`) must not import Fleet execution policy (`fleet`). Model definitions and delegation registrations arrive through explicit ports.
 - Consume private workspace packages through declared exports; never deep-import another package's source.
 - Keep headless runtime imports free of UI/host startup side effects. Browser graphs remain Node-free.
 - Core coordinates durable state through one writer and composes features through explicit dependency objects. Avoid mutable shared capability bags, DI containers, and service locators.
@@ -36,17 +36,17 @@ Fleet supports multiple concurrent instances sharing the same durable state file
 
 ## 5. Isolated Development Data
 
-Everything a user chooses in a Console — settings, credentials, AI Gateway selection, and accumulated workspace knowledge — belongs to that Console instance and lives in its slot, `<fleet-data-root>/console` by default. The Fleet data root itself holds only what is shared across hosts: the update check and the `computer-use/` and `desktop/` host directories. `pnpm fleet`, `pnpm console`, and `pnpm desktop` run through `scripts/run-isolated.mjs`, which points all three at one checkout-local Fleet root so their Fleet stores do not read or overwrite the user's own Fleet slot (external agent state is a separate boundary below):
+Everything a user chooses in a Console — settings, credentials, model selection, and accumulated workspace knowledge — belongs to that Console instance and lives in its slot, `<fleet-data-root>/console` by default. The Fleet data root itself holds only what is shared across hosts: the update check and the `computer-use/` and `desktop/` host directories. `pnpm fleet`, `pnpm console`, and `pnpm desktop` run through `scripts/run-isolated.mjs`, which points all three at one checkout-local Fleet root so their Fleet stores do not read or overwrite the user's own Fleet slot (external agent state is a separate boundary below):
 
 | Variable | Development value | Owns |
 |---|---|---|
 | `FLEET_DATA_DIR` | `<checkout>/.fleet/isolated` | The data root: host-shared directories, and the default parent of the Console slot |
-| `FLEET_CONSOLE_DATA_DIR` | `<checkout>/.fleet/isolated/console` | The Console slot: settings, credentials, AI Gateway selection, workspaces, durable state, runtime lock |
+| `FLEET_CONSOLE_DATA_DIR` | `<checkout>/.fleet/isolated/console` | The Console slot: settings, credentials, model selection, workspaces, durable state, runtime lock |
 | `FLEET_DESKTOP_DATA_DIR` | `<checkout>/.fleet/isolated/desktop` | Desktop owner identity and Electron user data |
 
-Two Console instances that share a data root still get separate slots when they run on different channels or from different checkouts, so each keeps its own selection and login. The `fleet` launcher resolves the slot by the same rule as the Console server, which is what lets `fleet gateway` read what the Console was told to expose. Values left at the previous location are carried over once, on first access, and the old file is removed with them, so one place holds the answer. A file that cannot be read blocks the write that would strand it rather than silently starting empty, and a previous location that resolves to the destination itself is never treated as a source.
+Two Console instances that share a data root still get separate slots when they run on different channels or from different checkouts, so each keeps its own selection and login. The `fleet` launcher resolves the slot by the same rule as the Console server. `fleet models [--json]` lists models; change settings in Console only. Values left at the previous location are carried over once, on first access, and the old file is removed with them, so one place holds the answer. A file that cannot be read blocks the write that would strand it rather than silently starting empty, and a previous location that resolves to the destination itself is never treated as a source.
 
-`pnpm fleet` runs this checkout's built `fleet` launcher, so every command the installed binary accepts works against the isolated root — `pnpm fleet gateway status`, `pnpm fleet --help`, `pnpm fleet console status`. It runs the build output, so build once before using it. `pnpm cli` remains as the former name of the same target.
+`pnpm fleet` runs this checkout's built `fleet` launcher, so every command the installed binary accepts works against the isolated root — `pnpm fleet models --json`, `pnpm fleet --help`, `pnpm fleet console status`. It runs the build output, so build once before using it. `pnpm cli` remains as the former name of the same target.
 
 Because the root is isolated, a development run starts with no credentials, no installed marketplace plugins, and no accumulated workspace knowledge — that is the point of the isolation, not a defect. Set any variable yourself to override the default slot; each must be an absolute path, and a relative value fails loudly rather than silently falling back to the real root. `FLEET_CONSOLE_DIR` remains accepted as the former name of `FLEET_CONSOLE_DATA_DIR` so already-shipped Desktop shells keep working, but Desktop honors that older name only when packaged.
 
@@ -58,6 +58,8 @@ Before trusting a prescribed shell idiom (the cleanup traps, `OUT=$(cmd); rc=$?`
 
 ### Agent state is a separate boundary
 
-The isolated development targets relocate Fleet state, not all state of external Agent CLIs. Claude chat children can inherit the user's Claude configuration, folder trust, session history, environment credentials, and OS authentication stores. Those children load global skills from `CLAUDE_CONFIG_DIR` (otherwise `HOME/.claude`). A run that must not touch the user's global skills sets both variables before starting the host. `CLAUDE_CONFIG_DIR` relocates Claude configuration and records, but does not sandbox hooks, project settings, or every SDK authentication path. In particular, an SDK helper's isolated home can deliberately reuse default credentials; its name is not a no-user-write guarantee.
+Subscription accounts live under `<console-slot>/agent-runtime`: Claude (`CLAUDE_CONFIG_DIR`) and Codex (`CODEX_HOME`) use separate homes keyed by short account IDs, and Antigravity uses one home. The CLIs own login and refresh. Never populate a test home from personal credentials. The Anthropic API path uses a separate signed-out Claude home, passes the key at launch and disables fast mode.
+
+A Console slot does not sandbox project settings, hooks, shell commands, standalone CLIs or OS authentication stores. Set an isolated `HOME` and `CLAUDE_CONFIG_DIR` and clear inherited credentials before starting the host. Use fakes for account and quota checks; changing a path alone does not prevent Keychain access.
 
 See [Claude state and trust](../.claude/skills/console-e2e/references/claude-state.md) for the different CLI and SDK paths. Do not repair a fresh test login by reconnecting the real Fleet root: legacy credential carry-over can remove its source after migration. Do not edit the user's trust list or remove existing test traces as part of verification.

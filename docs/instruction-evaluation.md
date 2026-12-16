@@ -39,7 +39,7 @@ done
 OUT=$(jq 'has("apiKeyHelper")' "$HOME/.claude/settings.json" 2>&1); rc=$?; printf 'apiKeyHelper=%s rc=%s\n' "$OUT" "$rc"
 ```
 
-OAuth 로그인은 **실제 `HOME`과 `USER`에서만** 성립한다. `env -i PATH HOME USER`는 `loggedIn:true`이고, `USER`가 없거나 `HOME`·`CLAUDE_CONFIG_DIR`을 임시 경로로 바꾸면 `loggedIn:false`다. 그래서 사용자 상태(`~/.claude/CLAUDE.md`, 메모리, 스킬, 플러그인, 훅, MCP) 혼입을 홈 격리가 아니라 3단계의 플래그로 막고, 5단계에서 실행 후 `~/.claude`를 대조한다. 세션의 `ANTHROPIC_BASE_URL`(Fleet 로컬 게이트웨이)은 호출자 자격증명을 전달할 뿐 키 원천이 아니므로 `env -i`로 전달하지 않는다. `--bare`는 `CLAUDE.md` 자동 탐색을 꺼서 이 평가에 쓸 수 없다.
+OAuth 로그인은 **실제 `HOME`과 `USER`에서만** 성립한다. `env -i PATH HOME USER`는 `loggedIn:true`이고, `USER`가 없거나 `HOME`·`CLAUDE_CONFIG_DIR`을 임시 경로로 바꾸면 `loggedIn:false`다. 그래서 사용자 상태(`~/.claude/CLAUDE.md`, 메모리, 스킬, 플러그인, 훅, MCP) 혼입을 홈 격리가 아니라 3단계의 플래그로 막고, 5단계에서 실행 후 `~/.claude`를 대조한다. 세션에서 상속한 `ANTHROPIC_BASE_URL`은 평가용 키 원천이 아니므로 `env -i`로 전달하지 않는다. `--bare`는 `CLAUDE.md` 자동 탐색을 꺼서 이 평가에 쓸 수 없다.
 
 ## 2. 두 버전 추출과 장면 구성
 

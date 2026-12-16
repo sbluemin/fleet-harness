@@ -9,13 +9,14 @@ export type CommodoreCliStatus = "missing" | "signedout" | "ready";
 
 export interface CommodoreCliStatusView {
   readonly status: CommodoreCliStatus;
-  readonly cli?: "agy"; // 없으면 기존 Claude CLI 판정이다.
+  readonly cli?: "agy" | "codex"; // 없으면 기존 Claude CLI 판정이다.
 }
 
 /** 화면 안내는 모델 이름을 해석하지 않고 호스트가 찾은 CLI를 따른다. */
-export type ChatCliGateStatus = CommodoreCliStatus | "agy-missing";
+export type ChatCliGateStatus = CommodoreCliStatus | "agy-missing" | "codex-missing";
 
 export function chatCliGateStatus(result: { readonly status?: unknown; readonly cli?: unknown } | null): ChatCliGateStatus {
+  if (result?.status === "missing" && result.cli === "codex") return "codex-missing";
   if (result?.status === "missing" && result.cli === "agy") return "agy-missing";
   return result?.status === "missing" || result?.status === "signedout" ? result.status : "ready";
 }

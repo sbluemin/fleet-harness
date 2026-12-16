@@ -15,7 +15,6 @@ export interface CommodoreDeletionHost {
   /** 메모리 상태를 거둔 뒤 rename 실패에 쓸 복원 함수를 돌려준다. */
   readonly detachObjectives: (id: string) => { readonly removedObjectives: number; readonly rollback: () => void; readonly committed: () => void };
   readonly cleanup: (id: string) => readonly string[];
-  readonly claudeProjectsDirectory: string;
 }
 
 export function createCommodoreDeletion(deps: {
@@ -57,13 +56,11 @@ export function createCommodoreDeletion(deps: {
       assertProtected();
       deps.ownership.beginDeletion(id);
       const theaterIds = deps.ownership.theaterIds(id);
-      const directory = deps.ownership.entities.dirOf(id)!;
       let committed = false;
       try {
         await deps.supervisor.stopForDeletion(id);
         await deps.host.stopObjectives(id);
         assertProtected();
-        const keptDirectories = deps.protectedDirectories?.() ?? [];
         const detached = deps.host.detachObjectives(id);
         let staging: string;
         try { staging = deps.ownership.entities.remove(id); }
@@ -81,7 +78,6 @@ export function createCommodoreDeletion(deps: {
         try { await fs.promises.rm(staging, { recursive: true, force: true }); }
         catch { warnings.push("directory_cleanup_failed"); console.warn(`[commodore] deletion ${id}: directory_cleanup_failed`); }
         bestEffort("settings_cleanup_failed", () => { warnings.push(...deps.host.cleanup(id)); });
-        bestEffort("claude_history_cleanup_failed", () => removeClaudeHistory(deps.host.claudeProjectsDirectory, directory, keptDirectories));
         deps.removed(id, theaterIds);
         return { deleted: id, removedObjectives: detached.removedObjectives, warnings };
       } finally {
@@ -109,19 +105,4 @@ function directorySize(root: string): { bytes: number; truncated: boolean } {
     } catch { return { bytes, truncated: true }; }
   }
   return { bytes, truncated: false };
-}
-
-/** UUID까지 포함한 정확한 cwd 인코딩 경계만 지운다. Theater 기록·다른 홈 링크는 보존한다. */
-function removeClaudeHistory(projects: string, directory: string, keptDirectories: readonly string[]): void {
-  if (!fs.existsSync(projects)) return;
-  if (fs.lstatSync(projects).isSymbolicLink()) throw new Error("unsafe_claude_projects");
-  const base = fs.realpathSync.native(projects);
-  const prefix = directory.replace(/[^a-zA-Z0-9]/g, "-");
-  const kept = new Set(keptDirectories.map((root) => root.replace(/[^a-zA-Z0-9]/g, "-")));
-  for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-    if (kept.has(entry.name) || (entry.name !== prefix && !entry.name.startsWith(`${prefix}-`))) continue;
-    const candidate = path.join(base, entry.name);
-    if (!entry.isDirectory() || entry.isSymbolicLink() || fs.realpathSync.native(candidate) !== candidate || path.dirname(candidate) !== base) continue;
-    fs.rmSync(candidate, { recursive: true, force: true });
-  }
 }

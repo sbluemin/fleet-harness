@@ -1,37 +1,32 @@
-import { assertClaudeGatewayInput } from "./input.js";
+import { assertClaudeInput } from "./input.js";
 import type {
-  ClaudeGatewayInput,
-  ClaudeGatewayMessage,
-  ClaudeGatewayRun,
-  ClaudeGatewaySdk,
-  ClaudeGatewayTurn,
+  ClaudeInput,
+  ClaudeMessage,
+  ClaudeRun,
+  ClaudeSdk,
+  ClaudeTurn,
 } from "./contracts.js";
 import {
   createClaudeExecutionEventDecoder,
   type ClaudeExecutionEvent,
 } from "./execution-events.js";
 
-export type ClaudeExecutionContinuation =
-  | { readonly kind: "resume-child" }
-  | { readonly kind: "oneshot" };
-
 export type ClaudeExecutionSettlement =
   | { readonly kind: "result" }
   | { readonly kind: "result-required"; readonly watchdogMs?: number };
 
-export type ClaudeExecutionTurn = Omit<ClaudeGatewayTurn, "prompt" | "resume">;
+export type ClaudeExecutionTurn = Omit<ClaudeTurn, "prompt">;
 
 export interface ClaudeExecutionLoopOptions {
-  readonly createSdk: () => Promise<ClaudeGatewaySdk>;
-  readonly buildTurn: (prompt: ClaudeGatewayInput) => ClaudeExecutionTurn | Promise<ClaudeExecutionTurn>;
-  readonly continuation: ClaudeExecutionContinuation;
+  readonly createSdk: () => Promise<ClaudeSdk>;
+  readonly buildTurn: (prompt: ClaudeInput) => ClaudeExecutionTurn | Promise<ClaudeExecutionTurn>;
   readonly settlement: ClaudeExecutionSettlement;
   readonly onEvent?: (event: ClaudeExecutionEvent) => void;
 }
 
 export interface ClaudeExecutionLoop {
   start(): Promise<void>;
-  run(prompt: ClaudeGatewayInput): Promise<void>;
+  run(prompt: ClaudeInput): Promise<void>;
   cancel(): void;
   dispose(): Promise<void>;
 }
@@ -43,7 +38,7 @@ type ClaudeResultEvent = Extract<ClaudeExecutionEvent, { kind: "result" }>;
  * 런 객체 식별로 close한다.
  */
 interface TurnHandle {
-  readonly run: ClaudeGatewayRun;
+  readonly run: ClaudeRun;
   /** 합성 결과 없이 이 턴만 닫고 대기 문을 연다. */
   stop(): void;
   /** 이 턴의 런만 한 번 close하고 active에서 뺀다. */
@@ -57,19 +52,16 @@ interface TurnControl {
 }
 
 /**
- * Claude 게이트웨이 턴의 실행 루프.
+ * Claude 턴의 실행 루프.
  *
- * SDK 생성·폐기, 직렬 큐, 세션 resume, 디코더, 종료 정산, 취소를 한 곳에서 소유한다.
- * 호출자가 넣는 것은 턴 조립과 이벤트 수신뿐이고, `prompt`와 `resume`은 루프가 쓴다 — 조립기가
- * 그 키를 실으면 호출자가 세션을 가로채거나 프롬프트를 바꿔 끼운 것과 같아서 런타임에 거부한다.
+ * SDK 생성·폐기, 직렬 큐, 디코더, 종료 정산, 취소를 소유한다. 턴마다 새 자식을 연다.
  */
 export function createClaudeExecutionLoop(options: ClaudeExecutionLoopOptions): ClaudeExecutionLoop {
-  let sdk: ClaudeGatewaySdk | null = null;
+  let sdk: ClaudeSdk | null = null;
   let started = false;
   let disposed = false;
   let active: TurnHandle | null = null;
   let cancelTurn: (() => void) | null = null;
-  let resumeId: string | null = null;
   let queueTail: Promise<void> = Promise.resolve();
   let startFlight: Promise<void> | null = null;
   let disposeFlight: Promise<void> | null = null;
@@ -104,10 +96,10 @@ export function createClaudeExecutionLoop(options: ClaudeExecutionLoopOptions): 
     }
   }
 
-  function run(prompt: ClaudeGatewayInput): Promise<void> {
+  function run(prompt: ClaudeInput): Promise<void> {
     if (disposed) return Promise.reject(new Error("Session disposed"));
     if (!started || sdk === null) return Promise.reject(new Error("Session not started"));
-    try { assertClaudeGatewayInput(prompt); }
+    try { assertClaudeInput(prompt); }
     catch (error) { return Promise.reject(error); }
     const control = createTurnControl();
     // 첫 턴은 Promise microtask가 runTurn에 들어가기 전에도 취소 대상이다. 뒤에 줄 선 턴은
@@ -130,7 +122,7 @@ export function createClaudeExecutionLoop(options: ClaudeExecutionLoopOptions): 
    * startTurn이 돌려준 런은 SDK 슬롯을 점유한다. next()가 거절되면 `done`이 아니라서
    * 슬롯이 안 풀리므로, 기대한 런이 지금 active일 때만 한 번 close한다.
    */
-  function closeRun(expected: ClaudeGatewayRun): void {
+  function closeRun(expected: ClaudeRun): void {
     const current = active;
     if (current === null || current.run !== expected) return;
     current.close();
@@ -163,7 +155,7 @@ export function createClaudeExecutionLoop(options: ClaudeExecutionLoopOptions): 
     await owned?.dispose().catch(() => undefined);
   }
 
-  async function runTurn(prompt: ClaudeGatewayInput, control: TurnControl): Promise<void> {
+  async function runTurn(prompt: ClaudeInput, control: TurnControl): Promise<void> {
     // 폐기 뒤에 줄 서 있던 턴은 새 SDK 턴을 열지 않는다.
     if (disposed) return;
     const owned = sdk;
@@ -223,18 +215,14 @@ export function createClaudeExecutionLoop(options: ClaudeExecutionLoopOptions): 
       if (disposed || control.canceled) return;
       assertLoopOwnedKeysAbsent(built);
 
-      const resume =
-        options.continuation.kind === "resume-child" && resumeId !== null
-          ? { resume: resumeId }
-          : {};
-      let run: ClaudeGatewayRun;
+      let run: ClaudeRun;
       try {
-        run = await owned.startTurn({ ...built, prompt, ...resume });
+        run = await owned.startTurn({ ...built, prompt });
       } catch (error) {
         if (disposed || control.canceled) return;
         throw error;
       }
-      const startedRun: ClaudeGatewayRun = run;
+      const startedRun: ClaudeRun = run;
       let closed = false;
       handle = {
         run: startedRun,
@@ -269,7 +257,7 @@ export function createClaudeExecutionLoop(options: ClaudeExecutionLoopOptions): 
       });
 
       const consume = async (): Promise<void> => {
-        let iterator: AsyncIterator<ClaudeGatewayMessage> | undefined;
+        let iterator: AsyncIterator<ClaudeMessage> | undefined;
         try {
           // 팩토리 동기 throw도 실패 턴 경로로 보낸다. try 밖에서 던지면 consume이 게이트를 못 연다.
           iterator = startedRun[Symbol.asyncIterator]();
@@ -281,16 +269,9 @@ export function createClaudeExecutionLoop(options: ClaudeExecutionLoopOptions): 
               }
               break;
             }
-            // 종점 뒤에 도착한 next는 세션 id도 이벤트도 쓰지 않는다.
+            // 종점 뒤에 도착한 next는 이벤트를 쓰지 않는다.
             if (settled || disposed) break;
             const message = step.value;
-            if (
-              options.continuation.kind === "resume-child"
-              && resumeId === null
-              && typeof message.session_id === "string"
-            ) {
-              resumeId = message.session_id;
-            }
             for (const event of decoder.decode(message)) {
               if (event.kind === "result") {
                 // 디코더가 낸 result는 종점이다. return()/EOF를 기다리지 않고 이 턴만 닫는다.
@@ -363,8 +344,8 @@ function createTurnControl(): TurnControl {
 function assertLoopOwnedKeysAbsent(built: ClaudeExecutionTurn): void {
   if (!built || typeof built !== "object") return;
   const record = built as unknown as Record<string, unknown>;
-  if (Object.hasOwn(record, "prompt") || Object.hasOwn(record, "resume")) {
-    throw new TypeError("buildTurn must not set prompt or resume; those keys are loop-owned.");
+  if (Object.hasOwn(record, "prompt")) {
+    throw new TypeError("buildTurn must not set prompt; the loop owns it.");
   }
 }
 

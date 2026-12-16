@@ -4,7 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import type { ClaudeGatewayMessage, ClaudeGatewaySdk, ClaudeGatewayTurn } from "@fleet-console/agent-runtime/claude";
+import type { ClaudeMessage, ClaudeSdk, ClaudeTurn } from "@fleet-console/agent-runtime/claude";
 import { MEMORY_STALE_MS, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -91,8 +91,8 @@ function makeInspection(overrides: Partial<MemoryConsolidationInspection> = {}):
   };
 }
 
-function makeFakeClaudeSdk(startTurn: (turn: ClaudeGatewayTurn) => Promise<unknown>) {
-  return { startTurn: vi.fn(startTurn), dispose: vi.fn(async () => undefined) } as unknown as ClaudeGatewaySdk;
+function makeFakeClaudeSdk(startTurn: (turn: ClaudeTurn) => Promise<unknown>) {
+  return { startTurn: vi.fn(startTurn), dispose: vi.fn(async () => undefined) } as unknown as ClaudeSdk;
 }
 
 /** 보드 요약 포트만 쓰는 정리용 보드. */
@@ -117,7 +117,7 @@ function heavyBoardItems(count: number, newest: number): CommodoreBoardMemorySum
   }));
 }
 
-function streamMessages(messages: readonly ClaudeGatewayMessage[]) {
+function streamMessages(messages: readonly ClaudeMessage[]) {
   return {
     close() {},
     getContextUsage: async () => null,
@@ -383,7 +383,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     )).toThrow("invalid_consolidation_output");
   });
 
-  it("isolates dedicated consolidation sessions with zero tools, isolated tempRoot, no user home MCP, and autoMemoryEnabled=false on Claude and Antigravity", async () => {
+  it("isolates dedicated consolidation sessions with account homes, disposable cwd, no tools or ambient MCP, and auto-memory off", async () => {
     const fakeHome = makeTempDir("fleet-isolated-home-");
     const claudeHome = path.join(fakeHome, ".claude");
     await fsp.mkdir(claudeHome, { recursive: true });
@@ -393,7 +393,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     vi.stubEnv("USERPROFILE", fakeHome);
 
     let capturedSdkOptions: Record<string, unknown> | undefined;
-    const turns: ClaudeGatewayTurn[] = [];
+    const turns: ClaudeTurn[] = [];
     const engine = makeFakeClaudeSdk(async (turn) => {
       turns.push(turn);
       return streamMessages([
@@ -402,8 +402,13 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       ]);
     });
 
+    const accountHome = path.join(fakeHome, "agent-runtime", "claude", "accounts", "c1");
+    await fsp.mkdir(accountHome, { recursive: true });
     const host = createConsoleIsolatedAgentHost({
-      baseUrl: () => "http://127.0.0.1:1",
+      runtimes: { homes: { resolve: async (provider) => {
+        expect(provider).toBe("claude");
+        return { home: accountHome };
+      }, revision: () => 0 } },
       resolveExecutablePath: async () => "/installed/claude",
       createSdk: async (sdkOptions) => {
         capturedSdkOptions = sdkOptions as unknown as Record<string, unknown>;
@@ -415,7 +420,6 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     await expect(host.createSession({
       model: "sonnet",
       systemPrompt: MEMORY_CONSOLIDATION_PROMPT,
-      continuation: "oneshot",
       settlement: "result-required",
       timeoutMs: 10_000,
       autoMemoryEnabled: true as never,
@@ -423,7 +427,6 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     await expect(host.createSession({
       model: "sonnet",
       systemPrompt: MEMORY_CONSOLIDATION_PROMPT,
-      continuation: "oneshot",
       settlement: "result-required",
       timeoutMs: 10_000,
       autoMemoryEnabled: false,
@@ -433,7 +436,6 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     const session = await host.createSession({
       model: "sonnet",
       systemPrompt: MEMORY_CONSOLIDATION_PROMPT,
-      continuation: "oneshot",
       settlement: "result-required",
       timeoutMs: 10_000,
       maxTurns: 1,
@@ -441,16 +443,17 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       tools: { builtins: [], custom: [] },
     });
     await session.send("data");
-    const tempRoot = capturedSdkOptions?.tempRoot as string;
-    expect(typeof tempRoot).toBe("string");
-    expect(tempRoot).not.toBe(claudeHome);
-    expect(capturedSdkOptions?.home).toBeUndefined();
-    expect(capturedSdkOptions?.settingSources).toBeUndefined();
+    const scratch = turns[0]!.cwd!;
+    expect((await fsp.stat(scratch)).isDirectory()).toBe(true);
+    expect(scratch).not.toBe(claudeHome);
+    expect(scratch).not.toBe(accountHome);
+    expect(capturedSdkOptions?.home).toEqual({ kind: "subscription", configDir: accountHome });
     expect(capturedSdkOptions?.allowAmbientMcpServers).toBeUndefined();
     expect(capturedSdkOptions?.autoMemoryEnabled).toBe(false);
     expect(turns[0]).toMatchObject({ tools: [], allowedTools: [], mcpServers: {}, permissionMode: "dontAsk" });
     await session.dispose();
-    await expect(fsp.stat(tempRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fsp.stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await fsp.stat(accountHome)).isDirectory()).toBe(true);
 
     // 격리 Claude 정리 실행 — 보드 요약(최대 120건)은 입력 데이터로만 실리고 도구 0·자동 메모리 꺼짐은 그대로다.
     const claudeCommDir = path.join(fakeHome, "comm-claude");
@@ -489,12 +492,15 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     const agyDir = path.join(fakeHome, "fleet-agy");
     const profileReceipt = path.join(fakeHome, "agy-profile.txt");
     const agyHost = createConsoleIsolatedAgentHost({
-      baseUrl: () => "http://127.0.0.1:1",
       resolveExecutablePath: async () => { throw new Error("unexpected_claude"); },
       runtimes: {
-        antigravity: {
-          geminiDir: agyDir,
-          executableOverride: () => process.execPath,
+        homes: { resolve: async (provider) => {
+          if (provider === "codex") return { home: path.join(fakeHome, "fleet-codex") };
+          expect(provider).toBe("antigravity");
+          return { home: agyDir };
+        }, revision: () => 0 },
+        stdio: {
+          agyExecutableOverride: () => process.execPath,
           spawnProcess: ({ args }) => {
             expect(args[args.indexOf("--gemini-dir") + 1]).toBe(agyDir);
             const agentName = args[args.indexOf("--agent") + 1]!;
@@ -568,6 +574,16 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(profilePath).toContain(path.join(".agents", "agents", "fleet-isolated-"));
     await expect(fsp.stat(profilePath)).rejects.toMatchObject({ code: "ENOENT" });
     await agyConsolidator.dispose();
+
+    // Codex는 내장 도구를 전부 차단할 수 없으므로 일반 에이전트로 대신 실행하지 않는다.
+    await expect(agyHost.createSession({
+      model: "codex--gpt-6.3-astra",
+      systemPrompt: MEMORY_CONSOLIDATION_PROMPT,
+      settlement: "result-required",
+      timeoutMs: 10_000,
+      autoMemoryEnabled: false,
+      tools: { builtins: [], custom: [] },
+    })).rejects.toMatchObject({ code: "unsupported" });
     await agyHost.dispose();
   });
 
@@ -840,7 +856,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
         writeJson: (_res: unknown, status: number, value: unknown) => { resPayload = { status, value }; },
       } as never,
       security: { isTerminalAuthorized: () => true } as never,
-      agent: { baseUrl: () => "http://127.0.0.1", resolveExecutablePath: async () => { throw new Error("unexpected_agent_launch"); } } as never,
+      agent: { resolveExecutablePath: async () => { throw new Error("unexpected_agent_launch"); } },
       experiments: undefined,
       models: undefined,
       attachments: undefined,

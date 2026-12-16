@@ -15,7 +15,7 @@ One launcher boundary is easy to miss: the `fleet` launcher under `runtime/fleet
 
 @fleet-console/core
   (package-local: cli/ launcher + core/host/ composition + features/*/host/)
-  -> @fleet-console/ai-gateway, @fleet-console/updates
+  -> @fleet-console/models, @fleet-console/updates
   -> @fleet-console/agent-runtime, @fleet-console/infra, @fleet-console/process,
      @fleet-console/approval
   -> @fleet-console/protocol, @fleet-console/lifecycle, @fleet-console/openui
@@ -26,7 +26,7 @@ One launcher boundary is easy to miss: the `fleet` launcher under `runtime/fleet
   -> @fleet-console/protocol (non-Node-only), @fleet-console/i18n, @fleet-console/link,
      @fleet-console/openui
 
-@fleet-console/ai-gateway
+@fleet-console/models
   -> @fleet-console/agent-runtime
   -> @fleet-console/infra
 
@@ -44,9 +44,9 @@ Forbidden patterns:
 ## 3. Operational Guidance For Agents
 
 1. Ask whether the behavior belongs to host assembly, generic infrastructure, or generic MCP transport.
-2. Keep shared Fleet execution policy under `runtime/fleet-core/foundation/agent-runtime/src/fleet/`, and Gateway model exposure and the routing decision under `runtime/fleet-core/features/ai-gateway/runtime/src/fleet/`. Fleet hooks and agent registration use the SDK's in-process ports; no Fleet hook asset or routing Mod is shipped.
-3. Keep the Admiral runtime boot explicit in `createFleetGatewayAgentRuntimeLifecycle` (`runtime/fleet-core/foundation/agent-runtime/src/fleet/agent-runtime/gateway-runtime.ts`). Console starts it from `runtime/fleet-core/features/execution/host/agent/routes.ts`.
-4. Keep the routing decision in Console, not in a prompt or a hook: SDK callbacks record dispatch intent and enforce the subagent guard, while AI Gateway resolves the execution's virtual model once and retains that assignment. Workflow stage-by-stage model assignment is retired. Never gate a hook on `Skill(<name>)` — Claude Code evaluates `if` as a permission rule whose content match needs the tool's `preparePermissionMatcher`, which the Skill tool lacks, so such a hook is silently skipped forever.
+2. Keep shared Fleet execution policy under `runtime/fleet-core/foundation/agent-runtime/src/fleet/`, and model exposure and routing under `runtime/fleet-core/features/models/`. Fleet hooks and agent registration use the SDK's in-process ports; no Fleet hook asset or routing Mod is shipped.
+3. Keep the Admiral runtime boot explicit in the Console execution host (`runtime/fleet-core/features/execution/host/agent/routes.ts`).
+4. Keep the routing decision in Console, not in a prompt or a hook: Console selects the model for a roster seat before starting its CLI. The CLI owns nested subagent calls. Workflow stage-by-stage model assignment is retired. Never gate a hook on `Skill(<name>)` — Claude Code evaluates `if` as a permission rule whose content match needs the tool's `preparePermissionMatcher`, which the Skill tool lacks, so such a hook is silently skipped forever.
 5. Keep graph mechanics in the live Workflow tool contract rather than restating them in Fleet documentation; after meaningful returns, prune branches that can no longer change the host decision.
 6. Keep implementation on the host by default; delegate only fully specified, mechanical, disjoint, independently checkable batches in isolated worktrees.
 7. For mutating runs, inspect actual diffs and changed files against the settled host decisions before acceptance.

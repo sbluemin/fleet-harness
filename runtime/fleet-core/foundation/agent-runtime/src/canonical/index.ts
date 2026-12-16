@@ -2,28 +2,22 @@
 // A caller opens a session on a RuntimePort and reads RuntimeEvent only; which provider runs it is
 // decided by the model's catalog provider, never by a branch on the event shape.
 
-export type RuntimeId = "claude" | "antigravity";
-
-/** Opaque provider coordinate, not a Fleet conversation ID, account ID, or credential. */
-export interface RuntimeSessionId {
-  readonly runtime: RuntimeId;
-  readonly id: string;
-}
+export type RuntimeId = "claude" | "antigravity" | "codex";
 
 /** What a runtime can do. A caller hides or degrades a feature on `false`; absent means false. */
 export type RuntimeCapability =
-  | "load" | "resume" | "assign-session-id" | "replace-instructions"
+  | "replace-instructions"
   | "image-input" | "structured-output" | "turn-limit" | "budget-limit"
   | "steer" | "change-model" | "change-effort" | "command-catalog"
   | "context-breakdown" | "compact-request" | "compact-events" | "tasks" | "stop-task"
   /** Optional additions (absent means false): agent catalog, skill re-read, moving work to the background. */
-  | "agent-catalog" | "skill-catalog" | "background-tasks" | "fork"
+  | "agent-catalog" | "skill-catalog" | "background-tasks"
   /** Every streamed text block is followed by one `text` event with `complete: true` carrying the whole block. */
   | "complete-text";
 export type RuntimeCapabilities = Readonly<Partial<Record<RuntimeCapability, boolean>>>;
 
 export type RuntimeFailureCode =
-  | "unsupported" | "invalid-request" | "session-not-found" | "authentication-required"
+  | "unsupported" | "invalid-request" | "authentication-required"
   | "rate-limited" | "context-limit" | "cancelled" | "disconnected" | "incomplete" | "failed";
 export interface RuntimeFailure {
   readonly code: RuntimeFailureCode;
@@ -47,14 +41,6 @@ export class RuntimeError extends Error implements RuntimeFailure {
   }
 }
 
-export type RuntimeSessionOrigin =
-  | { readonly mode: "new"; readonly requestedId?: RuntimeSessionId }
-  /** Restore a saved session and replay its transcript as history events. */
-  | { readonly mode: "load"; readonly session: RuntimeSessionId }
-  /** Restore a saved session without replay. */
-  | { readonly mode: "resume"; readonly session: RuntimeSessionId }
-  /** Optional: continue a saved session's history under a new coordinate, leaving the saved one unchanged. */
-  | { readonly mode: "fork"; readonly session: RuntimeSessionId; readonly requestedId?: RuntimeSessionId };
 export type RuntimeInstructions = { readonly mode: "append" | "replace"; readonly text: string };
 
 export type RuntimeTool =
@@ -174,21 +160,13 @@ type TurnEvent = { readonly turnId: string } & (
   | { readonly kind: "turn-started"; readonly by: "runtime" }
 );
 
-/** Replay is transcript data only, not a source of live tools, permissions, or turn settlements. */
-export type RuntimeHistoryEntry =
-  | { readonly kind: "history-message"; readonly role: "user" | "assistant"; readonly content: RuntimeInput["content"] }
-  | { readonly kind: "history-tool"; readonly call: RuntimeToolCall; readonly input?: unknown;
-      /** Absent when the provider did not record a terminal outcome. */
-      readonly result?: { readonly status: "success" | "failed" | "cancelled"; readonly output?: unknown } };
-
-export type RuntimeHistoryEvent = RuntimeHistoryEntry | { readonly kind: "history-end" };
-
 export type RuntimeEvent = { readonly sequence: number } & (
   | TurnEvent
-  | RuntimeHistoryEvent
   | { readonly kind: "title"; readonly title: string }
   | { readonly kind: "context"; readonly usage: RuntimeContextUsage }
   | { readonly kind: "cwd"; readonly cwd: string }
+  /** Live child artifacts only. Never persist this path or relay it to a client. */
+  | { readonly kind: "artifacts"; readonly dir: string }
   | { readonly kind: "commands-changed" }
   | { readonly kind: "task"; readonly taskId: string; readonly runId?: string; readonly parentToolCallId?: string;
       readonly phase: "started" | "updated" | "ended"; readonly description?: string; readonly progress?: string;
@@ -203,8 +181,6 @@ export type RuntimeEvent = { readonly sequence: number } & (
   | { readonly kind: "tasks"; readonly tasks: readonly { readonly taskId: string; readonly taskKind?: "agent" | "shell" | "workflow" | "other" }[] }
   /** Optional: what the session advertised to the model (tool names, skill names). */
   | { readonly kind: "inventory"; readonly tools?: readonly string[]; readonly skills?: readonly string[] }
-  /** Optional: the provider session coordinate this connection now writes to (first observation, or a change such as a cleared conversation). */
-  | { readonly kind: "session"; readonly session: RuntimeSessionId }
   /** Optional: the provider dropped the conversation context (a clear). */
   | { readonly kind: "context-cleared" }
   /** Optional: a runtime without "compact-events" never emits it. */
@@ -215,7 +191,6 @@ export type RuntimeEvent = { readonly sequence: number } & (
 );
 
 export interface RuntimeOpenRequest extends RuntimeModelSelection {
-  readonly origin: RuntimeSessionOrigin;
   readonly cwd: string;
   /** Additional work locations; not a filesystem sandbox. */
   readonly additionalRoots?: readonly string[];
@@ -227,11 +202,9 @@ export interface RuntimeOpenRequest extends RuntimeModelSelection {
 }
 
 export interface RuntimeSession {
-  readonly id: RuntimeSessionId;
   readonly capabilities: RuntimeCapabilities;
   /**
-   * Single-consumer, strictly increasing sequence for this open connection. Load buffers replay as a prefix
-   * and ends it with exactly one history-end even when empty; new/resume never emit history. In live turns,
+   * Single-consumer, strictly increasing sequence for this open connection. In live turns,
    * input-started means consumption is evidenced, not queued. Every admitted input receives exactly one
    * started/cancelled event. There is one turn-ended per admitted primary turn, including on disconnect, and
    * no later events for that turn. Context and task notifications can outlive it. Session-ended is last.
@@ -267,7 +240,7 @@ export interface RuntimePort {
   readonly id: RuntimeId;
   readonly capabilities: RuntimeCapabilities;
   /**
-   * Never silently substitute a runtime, model, open mode, or instruction mode: an unsupported request rejects
+   * Never silently substitute a runtime, model or instruction mode: an unsupported request rejects
    * with RuntimeError("unsupported"). A failed open closes any partial session it created.
    */
   open(request: RuntimeOpenRequest): Promise<RuntimeSession>;

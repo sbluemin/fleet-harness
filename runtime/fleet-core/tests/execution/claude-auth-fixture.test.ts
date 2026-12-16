@@ -5,29 +5,25 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createClaudeCliLogin } from "@fleet-console/ai-gateway";
+import { createClaudeCliLogin, parseClaudeAuthStatus } from "@fleet-console/models";
 
 import { resolveAgentCliBinary } from "../../features/execution/host/agent/agent-cli-paths.js";
-import { probeClaudeAuth } from "../../features/execution/host/agent/claude-auth-status.js";
 
 /**
- * console-e2e 공용 Claude 인증 fixture(`fake-claude.mjs`의 `auth` 분기)를 제품 로그인 어댑터와 실행 probe로 검증한다.
+ * console-e2e 공용 Claude 인증 fixture(`fake-claude.mjs`의 `auth` 분기)를 제품 로그인 어댑터와 상태 응답로 검증한다.
  *
  * 안전 경계: 실행기는 고정 Node + 저장소 fake 절대 경로 + 정확한 argv + 합성 allowlist 환경만 허용하고, 그 밖의 요청은
  * spawn 전에 거부한다. 브라우저 열기·Keychain·네트워크·모델·계정·동봉 CLI·배포 호스트의 resolver 폴백과 성공 뒤 Quota 갱신은
  * 이 시험이 호출하지 않는다(어댑터에 브라우저 의존성이 없고 `onSignedIn`은 메모리 콜백이다). 통과는 합성 상태에 대한
- * 어댑터·probe 반응이며 실제 인증이나 실제 CLI와의 동등성이 아니다.
+ * 어댑터 반응이며 실제 인증이나 실제 CLI와의 동등성이 아니다.
  */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const FAKE = path.join(repoRoot, ".claude/skills/console-e2e/scripts/fake-claude.mjs");
 const LOGIN_URL = "https://claude.com/cai/oauth/authorize?code=true&client_id=synthetic-fixture&state=synthetic-fixture";
 const CODE = "synthetic-code#synthetic-state";
-const ENV_ALLOWLIST = new Set(["FAKE_CLAUDE_DIR", "HOME", "TMPDIR", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_ARTIFACT", "FAKE_CLAUDE_AUTH_MODE"]);
+const ENV_ALLOWLIST = new Set(["FAKE_CLAUDE_DIR", "HOME", "TMPDIR", "CLAUDE_CONFIG_DIR", "FAKE_CLAUDE_AUTH_MODE"]);
 const roots: string[] = [];
 const children: ChildProcess[] = [];
-// probe는 판정 실패를 ready로 흘린다(fail-open) — 가드 거부가 ready로 위장하지 않게 따로 센다.
-const probeRejected: string[] = [];
-
 interface Slot { readonly root: string; readonly dir: string }
 function slot(): Slot {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "claude-auth-fixture-"));
@@ -57,15 +53,20 @@ function checkRequest(command: string, args: readonly string[], env: Readonly<Re
 const cleanEnv = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
   Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined));
 
+function fixtureEnv(s: Slot) {
+  return { FAKE_CLAUDE_AUTH_MODE: "success", FAKE_CLAUDE_DIR: s.dir, HOME: path.join(s.root, "home"), TMPDIR: s.root, CLAUDE_CONFIG_DIR: path.join(s.root, "account") };
+}
+
 function harness(s: Slot, options: { resolve?: () => string | undefined; urlWaitMs?: number; timeoutMs?: number } = {}) {
   const spawned: string[] = [];
   const rejected: string[] = [];
   const signedIn: string[] = [];
-  const baseEnv = { FAKE_CLAUDE_AUTH_MODE: "success", FAKE_CLAUDE_DIR: s.dir, HOME: path.join(s.root, "home"), TMPDIR: s.root };
+  const baseEnv = fixtureEnv(s);
   const login = createClaudeCliLogin({
     resolveExecutable: options.resolve ?? (() => FAKE),
     spawn: (request) => {
       try { checkRequest(request.command, request.args, request.env); } catch (error) { rejected.push(String(error)); throw error; }
+      expect(request.env.CLAUDE_CONFIG_DIR).toBe(baseEnv.CLAUDE_CONFIG_DIR);
       spawned.push(request.args.join(" "));
       const child = spawn(process.execPath, [FAKE, ...request.args], { env: cleanEnv(request.env), stdio: ["pipe", "pipe", "pipe"] });
       children.push(child);
@@ -80,18 +81,15 @@ function harness(s: Slot, options: { resolve?: () => string | undefined; urlWait
   return { login, spawned, rejected, signedIn };
 }
 
-/** 실행 probe(`probeClaudeAuth`)를 같은 가드 실행기로 돌린다. 반환: ready | signedout. */
 function probe(s: Slot) {
-  return probeClaudeAuth(FAKE, {
-    env: { FAKE_CLAUDE_AUTH_MODE: "success", FAKE_CLAUDE_DIR: s.dir, HOME: path.join(s.root, "home"), TMPDIR: s.root },
-    createConfigDir: async () => path.join(s.root, "probe-config"),
-    removeConfigDir: async () => undefined,
-    run: (bin, args, env) => new Promise((resolve, reject) => {
-      try { checkRequest(bin, args, env); } catch (error) { probeRejected.push(String(error)); reject(error); return; }
-      execFile(process.execPath, [FAKE, ...args], { env: cleanEnv(env), encoding: "utf-8" }, (error, stdout) => {
-        if (stdout.trim().length > 0) resolve({ stdout }); else reject(error ?? new Error("no output"));
-      });
-    }),
+  const args = ["auth", "status", "--json"];
+  const env = fixtureEnv(s);
+  checkRequest(FAKE, args, env);
+  return new Promise<string>((resolve, reject) => {
+    execFile(process.execPath, [FAKE, ...args], { env, encoding: "utf-8" }, (error, stdout) => {
+      if (!stdout.trim()) reject(error ?? new Error("no output"));
+      else resolve(parseClaudeAuthStatus(stdout) ? "ready" : "signedout");
+    });
   });
 }
 
@@ -101,17 +99,12 @@ async function finish(h: ReturnType<typeof harness>) {
 }
 
 afterEach(() => {
-  // 정리가 먼저다 — 아래 단언이 실패해도 자식과 임시 폴더는 남지 않는다.
-  try {
-    for (const child of children.splice(0)) { try { child.kill("SIGKILL"); } catch { /* 이미 끝났다. */ } }
-    for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
-  } finally {
-    expect(probeRejected.splice(0)).toEqual([]);
-  }
+  for (const child of children.splice(0)) { try { child.kill("SIGKILL"); } catch { /* 이미 끝났다. */ } }
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
 describe.skipIf(process.platform === "win32")("console-e2e Claude auth fixture", () => {
-  it("starts signed out and reads as signedout through the execution probe", async () => {
+  it("starts signed out in the isolated account", async () => {
     const s = slot();
     expect(await probe(s)).toBe("signedout");
     expect(launches(s)).toEqual(["auth status --json"]);
@@ -301,7 +294,7 @@ describe.skipIf(process.platform === "win32")("console-e2e Claude auth fixture",
     await expect.poll(exitedAll, { timeout: 8000 }).toBe(true);
   });
 
-  it("reports a missing CLI from the product resolver, and keeps the probe fail-open when it cannot run", async () => {
+  it("reports a missing CLI from the product resolver", async () => {
     const s = slot();
     const emptyPath = path.join(s.root, "empty-path");
     fs.mkdirSync(emptyPath);
@@ -310,9 +303,5 @@ describe.skipIf(process.platform === "win32")("console-e2e Claude auth fixture",
     expect(resolution).toMatchObject({ resolved: undefined, source: null, error: null, searchedPathEntries: [emptyPath] });
     const executable = resolution.resolved && resolution.resolved.prefixArgs.length === 0 ? resolution.resolved.bin : undefined;
     expect(executable).toBeUndefined(); // readCliStatus는 이 입력에서 { status: "missing" }을 돌려준다.
-    // 아래 ready는 `missing`이 아니다 — 존재하지 않는 경로를 probe에 직접 준 것이고, 실행 오류(ENOENT)를 ready로 흘리는 probe의 fail-open이다.
-    const absent = path.join(s.root, "no-such-claude");
-    expect(fs.existsSync(absent)).toBe(false);
-    expect(await probeClaudeAuth(absent, { env: {}, createConfigDir: async () => path.join(s.root, "probe-config"), removeConfigDir: async () => undefined })).toBe("ready");
   });
 });

@@ -1,0 +1,241 @@
+import * as path from "node:path";
+
+import { createDurableJsonStore, createStoreCarryOver, jsonFileExists } from "@fleet-console/infra";
+
+import type { CompactCeiling } from "../context.js";
+import { defaultEffortSelection } from "@fleet-console/protocol/features/models/runtime/src/model-family";
+import { findCatalogModel } from "../models.js";
+import {
+  ROSTER_SEED_VERSION,
+  exposableEffortLadder,
+  normalizeModelPoolSettings,
+  type StoredModelSettings,
+  type ModelPoolUpdateValue,
+} from "./index.js";
+
+// 모델 설정은 Console 슬롯의 단일 파일(`<dataDir>/ai-gateway.json`)이 소유한다.
+// Console 설정 화면에서 고르는 값이므로 그 Console 인스턴스와 수명을 같이한다 — 호스트가
+// 자기 슬롯을 넘기고, 이 패키지는 그 자리가 어디인지 알지 못한다.
+
+const MODEL_SETTINGS_FILE_NAME = "ai-gateway.json";
+const LOCK_DIR_NAME = `${MODEL_SETTINGS_FILE_NAME}.lock`;
+const LOCK_OWNER_FILE_NAME = "owner";
+// 고아 temp 파일 정리 prefix. writeAtomicSync은 `<파일명>.<pid>.<ts>.<rand>.<host>.tmp`로 쓰므로
+// 접두는 파일명 뒤에 점을 붙인 형태여야 한다. 같은 접두의 락 디렉터리(`ai-gateway.json.lock`)도
+// 걸리지만 cleanupTempFiles는 일반 파일만 지우므로 디렉터리인 락은 건드리지 않는다.
+const TEMP_FILE_PREFIX = `${MODEL_SETTINGS_FILE_NAME}.`;
+
+export interface ModelSettingsStore {
+  readonly path: string;
+  readonly read: () => StoredModelSettings;
+  /** 모델 선별만 교체하고 나머지 설정은 보존한다. */
+  readonly write: (value: ModelPoolUpdateValue | undefined) => StoredModelSettings;
+  /** `undefined`는 Auto(키 제거). models 선별은 보존한다. */
+  readonly writeCompactCeiling: (ceiling: CompactCeiling | undefined) => StoredModelSettings;
+  /**
+   * 모델 로스터 일회 이행 — `rosterSeedVersion` 표식이 {@link ROSTER_SEED_VERSION}에 닿지 않은 설치에서 한 번만 돈다. 표식이
+   * 가리키는 판보다 뒤의 단계만 돈다.
+   *
+   * 1판(Claude 시드):
+   * - `models` 키 부재(한 번도 고르지 않음): 주어진 모델을 로스터로 써 넣는다.
+   * - Claude 항목 없이 비어 있지 않은 목록: 주어진 모델을 뒤에 더한다 — 예전에는 Claude가 늘 깔려 있었으므로, Claude 없는
+   *   목록은 Claude를 끈다는 선택이 아니었다.
+   * - 빈 배열(사용자가 모두 끔)·Claude 항목이 이미 있는 목록: 목록은 건드리지 않는다.
+   *
+   * 2판(Claude 호스트 전용 일회 해제): 남아 있는 Claude 항목의 `hostOnly:true`를 지운다. Claude 호스트 전용이 무시되던 시기의
+   * 값이라 화면은 그것을 꺼진 것으로 보였다. 다른 공급자의 표식과 노출 강도는 그대로다.
+   *
+   * 3판(Claude 1M 단일화): 읽기 정규화가 이미 bare/200k scoped Claude id를 가족의 1M id로 접고 같은 가족 두 행을 합쳤다
+   * (노출 강도 합집합·호스트 전용 OR). 이 판은 그 정준형을 표식과 함께 파일에 영속할 뿐, 끈 Claude·빈 로스터·호스트 전용을
+   * 되살리거나 해제하지 않는다.
+   *
+   * 4판(켠 목록 = 위임 후보): `hostOnly: true` 항목을 켠 목록에서 뺀다. 2판이 풀어 둔 Claude는 남는다.
+   * 이어서 정규화가 계열당 창이 가장 큰 변형 하나만 남기고, 강도에 low·medium·high를 합친다. 반환값은 1·2·4판의
+   * 목록 변경만 알린다.
+   *
+   * 5판(high 선택): 읽기 정규화가 구 목록에 합친 high와 독립 강도 의미 표식을 영속한다.
+   * CLI·HTTP가 이행 전에 새로 쓴 high 끔도 독립 표식으로 보존한다.
+   *
+   * 어느 경우든 표식을 남기므로 다시 불러도, 그 뒤 사용자가 Claude를 꺼도 되돌리지 않는다(멱등).
+   * 승계(legacyDirs)를 먼저 마친 뒤 판단한다. 목록을 바꿨으면 true.
+   */
+  readonly seedModels: (ids: readonly string[]) => boolean;
+}
+
+export interface CreateModelSettingsStoreDeps {
+  /**
+   * 이 설정이 사는 디렉터리 — 호스트의 Console 슬롯. 생략할 수 없다: 기본값을 두면 슬롯을
+   * 넘기는 것을 잊은 호출자가 조용히 사용자의 다른 자리를 읽고 덮어쓴다.
+   */
+  readonly dataDir: string;
+  /**
+   * 이 설정이 예전에 살던 디렉터리들. 가장 최근 자리를 앞에 둔다. 그 안의
+   * `ai-gateway.json`을 한 번만 승계한다. 빈 목록은 "승계할 과거가 없다"는 뜻이다.
+   * 호스트가 자기 환경(published / local 등)에 맞는 경로를 넘기므로 이 패키지는
+   * 어떤 호스트 경로도 알지 못한다.
+   */
+  readonly legacyDirs?: readonly string[];
+  readonly now?: () => number;
+  readonly staleLockMs?: number;
+  readonly timeoutMs?: number;
+}
+
+const isClaudeEntry = (id: string): boolean => findCatalogModel(id)?.provider === "claude";
+
+interface LegacyRosterModel {
+  readonly id: string;
+  readonly efforts?: readonly string[];
+  readonly hostOnly?: boolean;
+}
+
+export function createModelSettingsStore(
+  deps: CreateModelSettingsStoreDeps,
+): ModelSettingsStore {
+  const dataDir = deps.dataDir;
+  const settingsPath = path.join(dataDir, MODEL_SETTINGS_FILE_NAME);
+
+  const store = createDurableJsonStore<StoredModelSettings>({
+    filePath: settingsPath,
+    lockDir: path.join(dataDir, LOCK_DIR_NAME),
+    lockOwnerFileName: LOCK_OWNER_FILE_NAME,
+    sanitize: (value) => normalizeModelPoolSettings(value),
+    sensitivity: "sensitive",
+    timeoutMs: deps.timeoutMs,
+    staleLockMs: deps.staleLockMs,
+    tempCleanupPrefix: TEMP_FILE_PREFIX,
+    now: deps.now,
+  });
+
+  const carryOver = createStoreCarryOver<StoredModelSettings>({
+    destinationPath: settingsPath,
+    adopted: () => jsonFileExists(settingsPath),
+    sourcePaths: (deps.legacyDirs ?? []).map((dir) => path.join(dir, MODEL_SETTINGS_FILE_NAME)),
+    adopt: (parsed) => {
+      const settings = normalizeModelPoolSettings(parsed);
+      return hasStoredValue(settings) ? settings : undefined;
+    },
+  });
+
+  // 승계와 요청된 갱신을 같은 잠금 안에서 끝낸다. 둘을 나누면 승계가 실패한 직후의 부분 갱신이
+  // 목적지 파일을 먼저 만들어, 아직 옮기지 못한 선별을 영영 고아로 만든다.
+  //
+  // 과거 파일을 아직 **읽지 못한** 상태에서도 같은 일이 벌어진다. 목적지 파일이 생기는 순간
+  // 그것이 "승계 끝"의 유일한 표식이 되므로, 조사에 결론이 나기 전에는 쓰지 않고 거절한다.
+  // 조용히 잃는 것보다 실패를 보이는 편이 낫다 — 저장은 다시 시도할 수 있지만 사라진 선별은
+  // 되돌릴 수 없다.
+  const update = (
+    mutate: (current: StoredModelSettings) => StoredModelSettings | undefined,
+  ): StoredModelSettings => {
+    carryOver.probe();
+    if (!carryOver.settled()) {
+      throw new Error(
+        `Model settings were not written: a previous settings file (${carryOver.sourcePaths.join(", ")}) `
+        + "could not be read, and writing now would strand it. Make that file readable or remove it, then retry.",
+      );
+    }
+    const next = store.update((current) => mutate(carryOver.base(current)));
+    carryOver.consume();
+    return next;
+  };
+
+  return {
+    path: settingsPath,
+    read: () => {
+      carryOver.probe();
+      if (carryOver.pending()) {
+        try {
+          store.update(carryOver.base);
+          carryOver.consume();
+        } catch {
+          // 락 경합·쓰기 실패는 결론이 아니다. 이번 읽기는 미구성으로 답하고 다음 접근이 다시 시도한다.
+        }
+      }
+      return store.load();
+    },
+    write: (value) => update((current) => normalizeModelPoolSettings({
+      version: 1,
+      // 우선순위는 이 update 계약이 나르지 않는 별도 표면의 설정이다. 이월하지 않으면
+      // 무관한 모델 노출 저장 한 번이 사용자의 소진 순서를 지운다.
+      ...(current.providerPriority ? { providerPriority: current.providerPriority } : {}),
+      ...(current.compactCeiling !== undefined ? { compactCeiling: current.compactCeiling } : {}),
+      // 새 강도 선택의 의미만 표시한다. 로스터 표식은 그대로 이월하여 아직 끝내지 않은 이행을 건너뛰지 않는다.
+      effortSelectionVersion: 1,
+      ...(current.rosterSeedVersion !== undefined ? { rosterSeedVersion: current.rosterSeedVersion } : {}),
+      // 선별을 저장하는 것은 그 자체로 선택이다. 모델이 없으면 빈 배열로 남겨 기본 로스터 이행과 구별한다.
+      models: [],
+      ...(value ?? {}),
+    })),
+    seedModels: (ids) => {
+      let seeded = false;
+      update((current) => {
+        const from = current.rosterSeedVersion ?? 0;
+        if (from >= ROSTER_SEED_VERSION) {
+          // 최신 로스터·강도 표식이 이미 있고 승계 대기 파일도 없으면 부팅 시 불필요한 재저장을 건너뛴다.
+          // 디스크에 남아 있는 미지원 항목은 읽기 정규화에서만 무시하고 원본 파일을 건드리지 않는다.
+          if (current.effortSelectionVersion === 1 && !carryOver.pending()) return undefined;
+          return normalizeModelPoolSettings({ ...current, effortSelectionVersion: 1 });
+        }
+        let models = current.models;
+        if (from < 1) {
+          // 새로 켜는 모델과 같다. 강도 없이 넣으면 사다리 전체로 읽혀 xhigh·max가 기본으로 켜진다.
+          // 이미 저장된 항목의 부재(전체)는 4판 이행이 그대로 둔다.
+          const seed = ids.map((id) => {
+            const model = findCatalogModel(id);
+            const efforts = model ? defaultEffortSelection(exposableEffortLadder(model)) : undefined;
+            return { id, ...(efforts ? { efforts: [...efforts] } : {}) };
+          });
+          if (models === undefined) {
+            seeded = true;
+            models = seed;
+          } else if (models.length > 0 && !models.some((entry) => isClaudeEntry(entry.id))) {
+            seeded = true;
+            const present = new Set(models.map((entry) => entry.id));
+            models = [...models, ...seed.filter((entry) => !present.has(entry.id))];
+          }
+        }
+        const legacy = models as readonly LegacyRosterModel[] | undefined;
+        if (from < 2 && legacy?.some((entry) => entry.hostOnly === true && isClaudeEntry(entry.id))) {
+          seeded = true;
+          models = legacy.map((entry) => {
+            if (entry.hostOnly !== true || !isClaudeEntry(entry.id)) return entry;
+            const { hostOnly: _released, ...rest } = entry;
+            return rest;
+          });
+        }
+        if (from < 4 && models) {
+          const rows = models as readonly LegacyRosterModel[];
+          const kept = rows
+            .filter((entry) => entry.hostOnly !== true)
+            .map(({ hostOnly: _removed, ...entry }) => entry);
+          if (kept.length !== rows.length) seeded = true;
+          else if (rosterRulesChange(kept, current.effortSelectionVersion)) seeded = true;
+          models = kept;
+        }
+        return normalizeModelPoolSettings({ ...current, ...(models !== undefined ? { models } : {}), rosterSeedVersion: ROSTER_SEED_VERSION, effortSelectionVersion: 1 });
+      });
+      return seeded;
+    },
+    writeCompactCeiling: (ceiling) => update((current) => {
+      const next = normalizeModelPoolSettings({
+        ...current,
+        ...(ceiling === undefined ? {} : { compactCeiling: ceiling }),
+      });
+      if (ceiling !== undefined) return next;
+      const withoutCeiling = { ...next } as { compactCeiling?: CompactCeiling };
+      delete withoutCeiling.compactCeiling;
+      return withoutCeiling as StoredModelSettings;
+    }),
+  };
+}
+
+function rosterRulesChange(models: readonly LegacyRosterModel[], effortSelectionVersion: 1 | undefined): boolean {
+  const before = normalizeModelPoolSettings({ version: 1, models, rosterSeedVersion: 3, effortSelectionVersion }).models;
+  const after = normalizeModelPoolSettings({ version: 1, models, rosterSeedVersion: 4, effortSelectionVersion }).models;
+  return JSON.stringify(before) !== JSON.stringify(after);
+}
+
+function hasStoredValue(settings: StoredModelSettings): boolean {
+  return settings.models !== undefined
+    || settings.providerPriority !== undefined
+    || settings.compactCeiling !== undefined;
+}

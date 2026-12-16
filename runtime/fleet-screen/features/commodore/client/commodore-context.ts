@@ -9,7 +9,7 @@ export function commodoreContextSession(id: string, name: string, context: Commo
   return { id, name, role: "commodore", measure, focus: true, ...(footnote ? { footnote } : {}) };
 }
 
-/** 호스트가 알려 준 컨텍스트를 레일 카드의 측정으로. 내역을 얻지 못한 세션(창을 모르는 Gateway 모델 등)은 총량만 그린다. */
+/** 호스트가 알려 준 컨텍스트를 레일 카드의 측정으로. 내역을 얻지 못한 세션(창을 모르는 카탈로그 모델 등)은 총량만 그린다. */
 export function measureOf(context: CommodoreRunStatus["context"]): ContextRailMeasure | null {
   if (!context) return null;
   const detail = context.detail;

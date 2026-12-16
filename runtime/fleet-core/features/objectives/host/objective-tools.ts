@@ -385,7 +385,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         for (const member of roster) current = store.memberAdd(objective.id, member, "commander");
         return text({ ok: true, members: current.members.filter((member) => !existing.has(member.id)).map((member) => ({ id: member.id, role: member.role, launch: member.launch })) });
       }),
-    commanderTool("set_member_launch", "Change an existing member's launch by id or role, also while planning. Use a model and optional effort from fleet-ai-gateway models. The change applies at once when idle, after the running turn when busy, or as saved coordinates without an SDK child. Host refusals keep the previous selection. A member with a person-chosen model — including a same-value confirmation — and legacy members without ownership cannot be changed (member_launch_person_chosen).",
+    commanderTool("set_member_launch", "Change an existing member's launch by id or role, also while planning. Use a model and optional effort from fleet-models models. The change applies at once when idle, after the running turn when busy, or as saved coordinates without an SDK child. Host refusals keep the previous selection. A member with a person-chosen model — including a same-value confirmation — and legacy members without ownership cannot be changed (member_launch_person_chosen).",
       z.object({ member: memberReference, mode: z.literal("model"), model: launchModelInput, effort: rosterMember.shape.effort }).strict(),
       async ({ member, model, effort }, before, _caller, context) => {
         const memberId = resolveMember(find(before.id), member);

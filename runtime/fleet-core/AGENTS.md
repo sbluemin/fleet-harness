@@ -1,14 +1,14 @@
 # Fleet Core
 
-`runtime/fleet-core` (`@fleet-console/core`) owns the Console HTTP/WebSocket API server, streaming, agent/provider runtime, durable state, host features and foundation, and `cli/` (the published `fleet` entry: Console lifecycle, updates, and gateway configuration; it does not launch Claude Code).
+`runtime/fleet-core` (`@fleet-console/core`) owns the Console HTTP/WebSocket API server, streaming, agent/provider runtime, durable state, host features and foundation, and `cli/` (the published `fleet` entry: Console lifecycle, updates, and model listing; it does not launch Claude Code).
 
 ## Directory index
 
 | Directory | Responsibility |
 |---|---|
-| `cli/` | Published `fleet` entry: Console lifecycle, updates, and interactive gateway configuration |
+| `cli/` | Published `fleet` entry: Console lifecycle, updates, and read-only model listing |
 | `core/host/` | Bootstrap, transport, feature composition, and native-shell composition |
-| `features/` | Vertical product owners (host): execution, AI Gateway, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Commodore, Objectives, Quota |
+| `features/` | Vertical product owners (host): execution, Models, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Commodore, Objectives, Quota |
 | `foundation/` | Agent runtime, process/infra/approval primitives |
 | `tests/` | Service, security, state, and integration contracts |
 
@@ -20,13 +20,14 @@
 ## Domain boundaries
 
 - A **Theater** is a project folder in one commodore's own Theater list (`theaters` in its `state.json`); each commodore keeps its own list, and the same folder may appear in several. There is no Console-wide Theater list that commodores share, check, connect, or link to, and a Theater is not a special Console resource; code that still behaves that way does not define the model. An **Objective** is a Console-managed unit of work, holding its board and agent sessions under the commodore that owns it. A commodore is identified by its UUID and owns its data under `<consoleDataDir>/commodore/{uuid}/`; a Theater is a path it may work in, never its identity or data owner. An Objective's work location is the root `cwd` in its `objective.json`, fixed at creation, and its agent sessions run there.
-- Console features own execution, Chat session state, Gateway, Browser, Computer Use, remote pairing, Workspace, Settings, and Updates. Core composes every feature through explicit dependency objects and owns global chrome, transport admission, shell adapters, and the feature registries. Window chrome and path selection stay with core: a feature pane receives resolved context and renders its body only.
+- Console features own execution, Chat session state, Models, Browser, Computer Use, remote pairing, Workspace, Settings, and Updates. Core composes every feature through explicit dependency objects and owns global chrome, transport admission, shell adapters, and the feature registries. Window chrome and path selection stay with core: a feature pane receives resolved context and renders its body only.
 - Desktop loads its own bundled screen from the app origin and still reaches core only through the protocol; it must not duplicate server, agent runtime, provider, or durable-state behavior.
 - Console has no plugin runtime: it discovers, installs, and loads no third-party extension code. Every product surface ships as a feature composed in source.
-- The one exception is Claude Code plugins a person installs globally in Console (`<consoleDataDir>/commodore-plugins/global.json`). Console fetches them through the Claude Code CLI into its own plugin home (`<consoleDataDir>/commodore-plugins`, never the user's `~/.claude`), and only agent CLI child sessions load them: all commodore sessions, and their objectives' sessions except ids listed in `objectiveExcluded`. The Console process never executes plugin code, and a plugin that would run commands (hooks, stdio MCP) needs the person's trust confirmation before it is installed. Commodore sessions use the user's native CLI home. Claude reads user settings without persisting its transcript; agy retains its own conversation records. Fleet-managed plugins remain outside either user home.
+- The one exception is Claude Code plugins a person installs globally in Console (`<consoleDataDir>/commodore-plugins/global.json`). Console fetches them through the Claude Code CLI into its own plugin home (`<consoleDataDir>/commodore-plugins`, never the user's `~/.claude`), and only agent CLI child sessions load them: all commodore sessions, and their objectives' sessions except ids listed in `objectiveExcluded`. The Console process never executes plugin code, and a plugin that would run commands (hooks, stdio MCP) needs the person's trust confirmation before it is installed. Claude receives the original path. Codex and agy use verified per-home installations, with only the caller’s allowed plugins enabled for the session. Never change the user’s terminal configuration or delete terminal history.
+- Use a fresh CLI session after a process, provider or account change. Replay Fleet display history only to authorized readers, never back into a new CLI conversation. The Objective owns the journal’s lifetime.
 - Objectives and Quota run AI work and session-scoped tools only through the ports `features/execution` provides (the `AgentHost` port in `features/execution/shared/agent.ts` and the Admiral MCP registry). They own their prompts, domain tool handlers, product state, and user approval; execution owns engines, isolated child resources, and teardown. They never construct Agent SDK engines or MCP execution servers themselves. Agent events are server-internal, not browser DTOs. Usage: `../../docs/console-agent-sdk.md`.
 - Memory, routines, board, and Commodore management use the `fleet-commodore` custom group. Stored commodore transcript names `console_objectives`, `console_objectives_detail`, and `console_commodores` still display and count.
-- `fleet-ai-gateway` is injected only into Commodore and Objective Commander sessions, by registration and caller verification; member sessions never receive it.
+- `fleet-models` is injected only into Commodore and Objective Commander sessions, by registration and caller verification; member sessions never receive it.
 - The owned-process port (`OwnedProcessPort.spawnOwned` in `foundation/process`) is spawn-only: a feature child that must end with the Console starts through it, and a child meant to outlive the Console never does. Never widen it to register existing pids, list or end the Console's children, or signal anything but the returned child. Contract: `../../docs/console-lifecycle-contract.md` (Children).
 
 ## Security and state constraints

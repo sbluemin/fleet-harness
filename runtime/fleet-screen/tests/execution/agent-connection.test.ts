@@ -331,9 +331,9 @@ describe("startAgentConnection stream lifecycle", () => {
     expect(getConsoleState().objectiveRecordRuntime["root-3"]).toBeUndefined();
 
     // 4. hydrateSessions prunes stale turnState keys and clearSessionActivity clears lastActivityBucket.
-    applySessionUpdate({ sessionId: "stale-sess", cwdLabel: "x", status: "live", turnState: "running", createdAt: 1, resumeAvailable: false }, store);
+    applySessionUpdate({ sessionId: "stale-sess", cwdLabel: "x", status: "live", turnState: "running", createdAt: 1 }, store);
     expect(getAgentState(store).turnState["stale-sess"]).toBe("running");
-    hydrateSessions([{ sessionId: "live-sess", cwdLabel: "y", status: "live", turnState: "ended", createdAt: 2, resumeAvailable: false }], store);
+    hydrateSessions([{ sessionId: "live-sess", cwdLabel: "y", status: "live", turnState: "ended", createdAt: 2 }], store);
     expect(getAgentState(store).turnState["stale-sess"]).toBeUndefined();
     expect(getAgentState(store).turnState["live-sess"]).toBe("ended");
 

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import { MODEL_ROSTER_PATH } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { MODEL_ROSTER_PATH } from "@fleet-console/protocol/features/models/shared/models";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ClientSettingsCapability } from "../features/settings/shared/client-ports.js";
 import type { ObjectiveRecord } from "../core/client/src/integration/types.js";
@@ -32,7 +32,7 @@ import {
 } from "../core/client/src/integration/world-bridge.js";
 
 // A-owned stores — importing registers every remaining (다) switch reset handler.
-import { loadModelRoster, readModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
+import { loadModelRoster, readModelRoster } from "../features/models/client/model-roster-store.js";
 import { clearComposerInbox, drainComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
 import { demandGroupTimeline, installGroupTimeline, resetGroupTimelineStore, useGroupTimeline } from "../features/execution/client/agent/chat/group-timeline-store.js";
 import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
@@ -127,7 +127,7 @@ import "../features/workspace/client/sidebar/unified-sidebar.js";
 import { openTheaterInbox, readTheaterInbox } from "../features/workspace/client/theater-inbox/store.js";
 
 const EXPECTED_FEATURE_A_RESET_KEYS = [
-  "ai-gateway:model-roster",
+  "models:model-roster",
   "execution:group-timeline",
   "execution:objective-reveals",
   "core:unified-media-viewer",
@@ -234,7 +234,7 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     recordObjectiveReveal({ objectiveId: "obj-shared", reason: "alpha-signal", at: 100 });
     demandGroupTimeline("obj-shared");
 
-    // 2. Populate objectives, ai-gateway, quota stores on Server A
+    // 2. Populate objectives, models, quota stores on Server A
     const rosterPromise = loadModelRoster("launch");
     const alphaObjective = {
       id: "obj-shared",

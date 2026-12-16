@@ -1,18 +1,18 @@
-import path from "node:path";
-import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { startAiGateway } from "../../../features/ai-gateway/host/start.js";
+import { locateCodexExecutable } from "@fleet-console/agent-runtime/codex";
+import { findCatalogModel, resolveModelPoolSelection } from "@fleet-console/models";
+import type { ChatHistoryStore } from "../../../features/execution/host/agent/chat-history/index.js";
+import type { ProviderDto } from "@fleet-console/protocol/features/models/shared/quota";
+import { startModelPool } from "../../../features/models/host/start.js";
 
 import type { ConsoleRuntimeContext } from "../../../features/execution/host/context.js";
 import { registerWsHandler } from "../../../features/execution/host/context.js";
 
-import { AI_GATEWAY_ROUTE_SEGMENT } from "../../../features/ai-gateway/host/routes.js";
-import { createModelRosterHost, registerModelRosterRoutes } from "../../../features/ai-gateway/host/model-roster.js";
+import { createModelRosterHost, registerModelRosterRoutes } from "../../../features/models/host/model-roster.js";
 import { registerExperimentRoutes } from "../../../features/execution/host/agent/experiments-routes.js";
 import { registerAgentRoutes } from "../../../features/execution/host/agent/routes.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "../../../features/execution/host/agent/agent-cli-paths.js";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
-import { antigravityRuntimeHost, locateAgy, openAgentRuntime, runtimeOfModel } from "../../../features/execution/host/agent/runtime-port.js";
-import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
+import { stdioRuntimeHost, locateAgy, openAgentRuntime, runtimeProvider, type RuntimeHosts } from "../../../features/execution/host/agent/runtime-port.js";
 import { createAgentChatTransport } from "../../../features/execution/host/agent/chat-transport.js";
 import { registerTerminalSettingsRoutes } from "../../../features/settings/host/execution-settings-routes.js";
 import type { CommodoreSystemPromptService } from "../../../features/settings/host/agent-options.js";
@@ -33,6 +33,9 @@ export async function startConsoleExecution(
   },
   commodoreLaunch: {
     readonly commodoreSystemPrompts: CommodoreSystemPromptService;
+    readonly chatHistory: ChatHistoryStore;
+    readonly pluginHomes: NonNullable<RuntimeHosts["pluginHomes"]>;
+    readonly syncPlugins: (provider: "codex" | "antigravity", home: string) => Promise<void>;
     readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
     readonly commodorePluginEnv?: (commodoreId: string) => Readonly<Record<string, string>>;
     readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
@@ -45,30 +48,14 @@ export async function startConsoleExecution(
     const resolution = resolveAgentCliBinary({ cliCommand: "claude", env: process.env, userPaths: (await agentCliPaths.read()).paths });
     return resolution.resolved && resolution.resolved.prefixArgs.length === 0 ? resolution.resolved.bin : undefined;
   };
-  const agy = antigravityRuntimeHost(ctx);
-  const readRuntimeAvailability = async (): Promise<Readonly<Record<"claude" | "antigravity", boolean>>> => {
-    if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) return { claude: true, antigravity: true };
-    return {
-      claude: Boolean(await resolveClaudeExecutable()),
-      antigravity: Boolean(locateAgy(agy)),
-    };
+  const agy = stdioRuntimeHost(ctx);
+  const codexAvailable = () => Boolean(locateCodexExecutable({ env: process.env, ...(process.env.CODEX_BIN ? { override: process.env.CODEX_BIN } : {}) }));
+  const readRuntimeAvailability = async () => {
+    if ((process.env.FLEET_TERMINAL_CMD ?? "").trim()) return { claude: true, antigravity: true, codex: true };
+    return { claude: Boolean(await resolveClaudeExecutable()), antigravity: Boolean(locateAgy(agy)), codex: codexAvailable() };
   };
-  const probes = new Map<"shared" | "isolated", Promise<CommodoreCliStatusView>>();
-  const readCliStatus = async (model: string, home: "isolated" | "shared" = "isolated"): Promise<CommodoreCliStatusView> => {
-    if (runtimeOfModel(model) === "antigravity") {
-      // 인증 상태는 별도의 공급자 화면에서 조회한다. 여기서는 설치 여부만 보며 턴을 열지 않는다.
-      return { cli: "agy", status: locateAgy(agy) ? "ready" : "missing" };
-    }
-    // 여러 입력창이 함께 열려도 같은 홈의 Claude 인증 프로세스는 하나만 띄운다. 결과는 캐시하지 않는다.
-    const active = probes.get(home);
-    if (active) return active;
-    const probe = resolveClaudeExecutable().then(async (exe): Promise<CommodoreCliStatusView> => ({
-      status: exe ? await probeClaudeAuth(exe, { home }) : "missing",
-    })).finally(() => probes.delete(home));
-    probes.set(home, probe);
-    return probe;
-  };
-  const { store: aiGatewayStore, wireLog, ensureClaudeNativeModels, onClaudeNativeModelsChanged, readProviderStatuses, subscribeProviderStatus, readEnabledModels, codexTurns } = startAiGateway({
+  const { store: modelSettingsStore, homes, recordAnthropicCost, ensureClaudeNativeModels, onClaudeNativeModelsChanged,
+    readProviderStatuses, subscribeProviderStatus, readEnabledModels } = startModelPool({
     ...ctx,
     host: { ...ctx.host, storage: quota.storage },
     readAntigravityQuota: quota.readAntigravityQuota,
@@ -77,32 +64,40 @@ export async function startConsoleExecution(
     resolveAgy: quota.resolveAgy,
     readRuntimeAvailability,
     syncAntigravityAuth: quota.syncAntigravityAuth,
-    // 판단은 도구 없는 별도 대화다. agy의 로그인 환경은 유지하되 대화 기록은 목표별 임시 폴더에 둔다.
-    openAntigravity: (request) => {
-      if (runtimeOfModel(request.model) !== "antigravity") throw new Error("Invalid Antigravity judge");
-      return openAgentRuntime("", {
-        runtimes: { antigravity: { ...agy, geminiDir: path.join(request.cwd, "gemini") } },
-      }, {
-        ...request, resident: false, isolateTools: true, builtins: [], inputs: {},
-        continuation: "conversation", settlement: "result-required",
-      });
-    },
+    syncPlugins: commodoreLaunch.syncPlugins,
+    openJudge: (request, accounts, recordCost) => openAgentRuntime({
+      spawnProcess: ctx.spawnAgentProcess,
+      runtimes: { stdio: agy, homes: accounts, recordAnthropicCost: recordCost, modelSpeed },
+    }, { ...request, resident: false, isolateTools: true, judge: true, builtins: [], inputs: {}, settlement: "result-required" }),
     // Claude alias의 버전은 런치가 쓰는 바로 그 실행 파일에게 묻는다.
     resolveClaudeExecutable,
   });
-  // 모든 모델 선택지가 읽는 로스터 — 같은 Gateway 설정 파일의 투영이다. 저장 직후 열린 화면 전부에 다시 읽으라고 알린다.
+  function modelSpeed(model: string) {
+    const id = findCatalogModel(model)?.id;
+    const selected = resolveModelPoolSelection(modelSettingsStore.read()).models.find((entry) => entry.id === id);
+    if (!selected?.serviceTier) return undefined;
+    return { model: selected.id, speed: selected.serviceTier === "priority" ? "fast" as const : "ultrafast" as const };
+  }
+  const readCliStatus = async (model: string): Promise<CommodoreCliStatusView> => {
+    const provider = runtimeProvider(model);
+    if (provider === "antigravity") return { cli: "agy", status: locateAgy(agy) ? "ready" : "missing" };
+    if (provider === "codex") return { cli: "codex", status: codexAvailable() ? "ready" : "missing" };
+    if (!await resolveClaudeExecutable()) return { status: "missing" };
+    if (provider === "anthropic") return { status: "ready" };
+    const state = await homes.claude.auth();
+    return { status: state.status === "signed_out" || state.status === "other_auth" ? "signedout" : "ready" };
+  };
   // Claude 별칭의 버전 이름도 같은 CLI 표에서 온다. 표가 바뀌면(어느 경로가 물었든) 열린 화면이 다시 읽는다.
-  const models = createModelRosterHost({ readProviderStatuses, readGatewaySettings: aiGatewayStore.read, ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}) });
+  const models = createModelRosterHost({ readProviderStatuses, readModelSettings: modelSettingsStore.read, ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}) });
   const modelRoster = registerModelRosterRoutes(ctx, models);
   ctx.host.lifecycle.registerCleanup(onClaudeNativeModelsChanged(modelRoster.notify));
   ctx.host.lifecycle.registerCleanup(subscribeProviderStatus(modelRoster.notify));
   registerTerminalSettingsRoutes(ctx, {
     commodoreSystemPrompts,
-    aiGatewayStore,
+    modelSettingsStore,
     readProviderStatuses,
     ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}),
-    wireLogRuntime: wireLog,
-    onAiGatewayChanged: modelRoster.notify,
+    onModelPoolChanged: modelRoster.notify,
   });
   const chatTransport = createAgentChatTransport(ctx);
   registerWsHandler(ctx, "/", chatTransport.handleUpgrade, { method: "GET", path: "", summary: "Open the Agent Chat WebSocket transport.", category: "Console Execution", gate: "one-use-ticket", transport: "websocket" });
@@ -117,7 +112,6 @@ export async function startConsoleExecution(
   });
   ctx.host.lifecycle.registerCleanup(unsubscribeDelete);
   registerExperimentRoutes(ctx);
-  const aiGatewayRoutePath = `${ctx.basePath}/${AI_GATEWAY_ROUTE_SEGMENT}`;
   const agent = await registerAgentRoutes(ctx, chatTransport, {
     organize,
     agentOptionsService: ctx.agentOptions,
@@ -125,16 +119,14 @@ export async function startConsoleExecution(
     ...(commodorePluginDirs ? { commodorePluginDirs } : {}),
     ...(commodorePluginEnv ? { commodorePluginEnv } : {}),
     ...(commodoreAutoMemoryEnabled ? { commodoreAutoMemoryEnabled } : {}),
-    readAiGatewaySettings: aiGatewayStore.read,
+    compactCeiling: () => modelSettingsStore.read().compactCeiling ?? null,
+    homes, recordAnthropicCost, modelSpeed,
+    chatHistory: commodoreLaunch.chatHistory,
+    pluginHomes: commodoreLaunch.pluginHomes,
     readProviderStatuses,
-    readCliStatus: (model) => readCliStatus(model, "shared"),
+    readCliStatus,
     // 지휘관 채팅은 사령관과 같은 별칭 고정을 쓴다.
     ...(models.pinClaudeVersion ? { pinClaudeVersion: models.pinClaudeVersion } : {}),
-    aiGateway: {
-      routePath: aiGatewayRoutePath,
-      origin: () => ctx.host.server.origin(),
-    },
-    codexTurns,
     // 턴이 멈추면(정상·중단 모두) 에이전트 사용 표식을 내린다. Computer Use 는 기기 소유도 함께 놓는다 — 표식만
     // 내리고 잡고 있으면 공유 화면이 조용히 살아 있는 셈이다. 세 호출 모두 멱등이라 겹쳐 불려도 된다.
     // 자식 세션은 루트의 사용 컨텍스트를 함께 쓴다 — 한 참가자의 턴 종료는 그 참가자의 호출·세션만 닫고, 브라우저 표식·기기는
@@ -154,18 +146,15 @@ export async function startConsoleExecution(
     resolveClaudeExecutable,
     /** 사령관 채팅이 답할 수 있는가 — 사령관이 쓰는 리졸버·자식 환경으로 읽기 전용 판정한다. */
     readCliStatus,
-    /** Gateway의 compact 정책. 플러그인 에이전트가 Gateway 모델 세션의 문맥을 실제 공급자 창으로 되돌릴 때 읽는다. */
-    readGatewayCompactCeiling: () => aiGatewayStore.read().compactCeiling ?? null,
-    /** Gateway 저장 설정. 플러그인 로스터 포트가 사람이 켠 모델 목록을 실행 쪽과 같은 파일에서 읽는다. */
-    readGatewaySettings: aiGatewayStore.read,
+    homes, recordAnthropicCost, modelSpeed,
+    readModelCompactCeiling: () => modelSettingsStore.read().compactCeiling ?? null,
+    readModelSettings: modelSettingsStore.read,
     /** 설치된 Claude Code가 별칭을 푸는 버전 조회. 플러그인 로스터 포트의 별칭 고정이 쓴다. */
     ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}),
     /** 플러그인 로스터가 실행 쪽과 같은 로그인 판정을 쓰도록 넘긴다. 캐시가 비면 미상(전체 노출)이다. */
     readProviderStatuses,
-    /** Gateway `enabled-models` 본문. 사령관·지휘관의 `fleet-ai-gateway` 도구가 읽는다. */
-    readGatewayEnabledModels: readEnabledModels,
-    /** 논리 턴 단위 Codex 계정 고정기. 사령관 상주·격리 에이전트 호스트가 채팅과 같은 바인더를 공유한다. */
-    codexTurns,
+    /** 모델 `enabled-models` 본문. 사령관·지휘관의 `fleet-models` 도구가 읽는다. */
+    readEnabledModels: readEnabledModels,
     /** 첨부 보관소의 지난 실행 잔재 회수. 부트스트랩이 runtime lock을 쓴 직후에만 부른다. */
     reclaimAttachmentLeftovers: agent.reclaimAttachmentLeftovers,
     actions: agent.actions,
