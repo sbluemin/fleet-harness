@@ -1207,7 +1207,10 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
 .commodore-plugins-empty-box { display: grid; justify-items: center; gap: 8px; padding: 16px 0; }
 .commodore-scope-attn { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .commodore-auth-banner { padding: 10px 14px; border: 1px solid color-mix(in oklab, var(--warn) 38%, transparent); border-radius: var(--radius-md); background: var(--warn-glow); color: var(--text-primary); font-size: var(--t-xs); line-height: 1.5; }
-.commodore-auth-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.commodore-plugin-detail-auth .commodore-plugins-inline { grid-column: 1 / -1; min-width: 0; }
+.commodore-plugin-detail-auth .commodore-plugins-inline label { display: grid; gap: 4px; font-size: var(--t-xs); }
+.commodore-auth-server { display: flex; flex: 1 0 100%; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere; font-size: var(--t-xs); }
+.commodore-auth-controls { min-width: 0; width: 100%; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .commodore-auth-btn { padding: 3px 10px; font-size: var(--t-xs); }
 .commodore-auth-btn.is-warn { border-color: color-mix(in oklab, var(--warn) 45%, transparent); background: var(--warn-glow); color: var(--warn-ink); }
 .commodore-auth-btn.is-warn:hover:not(:disabled) { background: var(--control-hover-fill); }

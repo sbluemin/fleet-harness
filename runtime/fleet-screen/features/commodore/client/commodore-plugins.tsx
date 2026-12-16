@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type Ref } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import { StagePopup } from "./stage-popup.js";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
@@ -14,7 +14,7 @@ import type { ServerStore } from "../../../core/client/src/runtime/server-store.
 import { openStageView, useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
-import { marketplaceIconPath, pluginIconPath, splitPluginId, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { marketplaceIconPath, pluginIconPath, splitPluginId, type CommodorePluginAuthView, type PluginServerAuthView, type PluginOAuthClientInput, type PluginAuthAction, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { postCommodorePlugins, useCommodoreEnabled } from "./commodore-state.js";
 import { loadGlobalPlugins, setGlobalPlugin, setGlobalPluginReach, useGlobalPlugins } from "./global-plugins.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
@@ -714,6 +714,7 @@ function MarketplaceAdd({ t, onCancel }: { readonly t: T; readonly onCancel?: ()
 const AUTH_POLL_MS = 2_000;
 type ServerAuth = PluginServerAuthView;
 type AuthInlineForm =
+  | { readonly pluginId: string; readonly kind: "client"; readonly server: string }
   | { readonly pluginId: string; readonly kind: "key"; readonly names: readonly string[] }
   | { readonly pluginId: string; readonly kind: "callback"; readonly server: string };
 
@@ -723,19 +724,21 @@ type AuthInlineForm =
  */
 function usePluginAuth(installedKey: string) {
   const [view, setView] = useState<CommodorePluginAuthView | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [round, setRound] = useState(0);
   const sent = useRef(0);
   const applied = useRef(0);
   const track = () => {
     const seq = ++sent.current;
-    return (next: CommodorePluginAuthView) => { if (seq < applied.current) return; applied.current = seq; setView(next); };
+    return (next: CommodorePluginAuthView) => { if (seq < applied.current) return; applied.current = seq; setUnavailable(false); setView(next); };
   };
   useEffect(() => {
-    if (!installedKey) { setView(null); return; }
+    if (!installedKey) { setView(null); setUnavailable(false); return; }
     let live = true;
     const apply = track();
+    const seq = sent.current;
     void postCommodorePlugins<CommodorePluginAuthView>("/commodore/plugins/auth/status", {})
-      .then((next) => { if (live) apply(next); }, () => undefined);
+      .then((next) => { if (live) apply(next); }, () => { if (live && seq === sent.current) setUnavailable(true); });
     return () => { live = false; };
   }, [installedKey, round]);
   const pending = view?.plugins.some((plugin) => plugin.servers.some((server) => server.state === "pending")) ?? false;
@@ -744,7 +747,7 @@ function usePluginAuth(installedKey: string) {
     const timer = window.setTimeout(() => setRound((n) => n + 1), AUTH_POLL_MS);
     return () => window.clearTimeout(timer);
   }, [pending, view]);
-  return { view, track };
+  return { view, track, unavailable, refresh: () => setRound((n) => n + 1) };
 }
 
 function serverNeedsAttention(server: ServerAuth): boolean {
@@ -794,10 +797,11 @@ function usePluginAuthController(t: T, installedKey: string) {
   const run = (pluginId: string, work: () => Promise<void>) => {
     if (busyPlugin) return;
     setBusyPlugin(pluginId); setFailure(null);
-    void work().catch((error) => setFailure(errorWord(t, codeOf(error)))).finally(() => setBusyPlugin(null));
+    void work().catch(() => setFailure(t("commodore.plugins.auth.actionFailed"))).finally(() => setBusyPlugin(null));
   };
-  const startAuth = (pluginId: string, server: string) => {
+  const startAuth = (pluginId: string, server: string, client?: PluginOAuthClientInput) => {
     if (busyPlugin) return;
+    setForm(null);
     const shellSlot = getScreenSlots()?.shell ?? null;
     // 네이티브 데스크톱(`appVersion`)은 `shell.openExternal`로, 웹 탭은 팝업 차단 회피용 선점 창으로 연다.
     const open = shellSlot !== null && shellSlot.appVersion !== null
@@ -810,7 +814,7 @@ function usePluginAuthController(t: T, installedKey: string) {
       : prepareExternalWindow();
     setBusyPlugin(pluginId); setFailure(null);
     const apply = auth.track();
-    void postCommodorePlugins<{ readonly authUrl?: string; readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { pluginId, server, action: "start" })
+    void postCommodorePlugins<{ readonly authUrl?: string; readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { pluginId, server, action: "start", ...(client && { client }) } satisfies PluginAuthAction)
       .then(({ authUrl, view: next }) => {
         apply(next);
         if (authUrl === undefined) {
@@ -824,12 +828,13 @@ function usePluginAuthController(t: T, installedKey: string) {
           return;
         }
         if (!open(safe)) setFailure(t("commodore.plugins.auth.invalidUrl"));
-      }, (error) => { open(null); setFailure(errorWord(t, codeOf(error))); })
+      }, () => { open(null); setFailure(t("commodore.plugins.auth.actionFailed")); })
       .finally(() => setBusyPlugin(null));
   };
   const authAction = (pluginId: string, server: string, action: "cancel" | "clear") => run(pluginId, async () => {
     const apply = auth.track();
-    const { view: next } = await postCommodorePlugins<{ readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { pluginId, server, action });
+    const { view: next } = await postCommodorePlugins<{ readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { pluginId, server, action } satisfies PluginAuthAction);
+    setForm(null);
     apply(next);
   });
   const setKeys = (pluginId: string, values: readonly (readonly [string, string | null])[]) => run(pluginId, async () => {
@@ -845,12 +850,11 @@ function usePluginAuthController(t: T, installedKey: string) {
     apply(next);
     setForm(null);
   });
-  const renderControls = (pluginId: string, compact: boolean): ReactNode => {
+  const renderControls = (pluginId: string): ReactNode => {
     const servers = authOf.get(pluginId);
     if (!servers?.length) return null;
     const oauth = servers.filter((server) => server.mode === "oauth");
     const keyed = servers.filter((server) => server.mode === "key");
-    const namedOauth = oauth.length > 1;
     const disabled = busyPlugin !== null;
     const keyNames = [...new Set(keyed.flatMap((server) => server.keys ?? []))];
     const savedKeys = [...new Set(keyed.filter((server) => server.saved).flatMap((server) => server.keys ?? []))];
@@ -860,17 +864,16 @@ function usePluginAuthController(t: T, installedKey: string) {
     return (
       <span className="commodore-auth-controls" onClick={(event) => event.stopPropagation()}>
         {oauth.map((server) => {
-          if (server.state === "needs-auth" || server.state === "unknown") {
-            return (
-              <button key={server.server} type="button" className="fc-btn fc-btn--secondary commodore-auth-btn is-warn" disabled={disabled} onClick={() => startAuth(pluginId, server.server)}>
-                {namedOauth ? t("commodore.plugins.auth.startServer", { server: server.server }) : t("commodore.plugins.auth.start")}
-              </button>
-            );
-          }
-          if (server.state === "pending") {
-            const safeReopenUrl = safePluginAuthUrl(server.authUrl);
-            return (
-              <Fragment key={server.server}>
+          const { state, client, server: name } = server;
+          const safeReopenUrl = safePluginAuthUrl(server.authUrl);
+          const edit = () => setForm({ pluginId, kind: "client", server: name });
+          const needsClient = client && (!client.configured || server.failure === "client");
+          const editing = form?.pluginId === pluginId && form.kind === "client" && form.server === name;
+          return <span key={name} className="commodore-auth-server" role="group" aria-label={name}>
+            <strong>{name}</strong>
+            {server.provider === "claude" && <span className="commodore-plugin-detail-auth-hint">{t("commodore.plugins.auth.claude")}</span>}
+            {state === "pending" ? (
+              <>
                 <span className="commodore-plugins-state is-syncing" role="status"><span className="commodore-market-spin" aria-hidden="true" />{t("commodore.plugins.auth.pending")}</span>
                 {safeReopenUrl ? (
                   <button type="button" className="commodore-plugins-text" onClick={() => {
@@ -883,28 +886,26 @@ function usePluginAuthController(t: T, installedKey: string) {
                   <button type="button" className="commodore-plugins-text" onClick={() => setForm({ pluginId, kind: "callback", server: server.server })}>{t("commodore.plugins.auth.paste")}</button>
                 ) : null}
                 <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={() => authAction(pluginId, server.server, "cancel")}>{t("commodore.plugins.auth.cancel")}</button>
-              </Fragment>
-            );
-          }
-          if (server.state === "failed") {
-            return (
-              <Fragment key={server.server}>
-                <span className="commodore-plugins-state is-failed">{t("commodore.plugins.auth.failed", { reason: t(`commodore.plugins.auth.reason.${server.failure ?? "error"}`) })}</span>
-                <button type="button" className="fc-btn fc-btn--secondary commodore-auth-btn is-warn" disabled={disabled} onClick={() => startAuth(pluginId, server.server)}>
-                  {namedOauth ? t("commodore.plugins.auth.retryServer", { server: server.server }) : t("commodore.plugins.auth.retry")}
-                </button>
-              </Fragment>
-            );
-          }
-          if (server.state === "connected") {
-            return (
-              <Fragment key={server.server}>
-                <span className="commodore-auth-pill is-done">{t("commodore.plugins.auth.connected")}</span>
-                {!compact ? <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={() => authAction(pluginId, server.server, "clear")}>{namedOauth ? t("commodore.plugins.auth.clearServer", { server: server.server }) : t("commodore.plugins.auth.clear")}</button> : null}
-              </Fragment>
-            );
-          }
-          return null;
+              </>
+            ) : server.failure === "locked" ? (
+              <>
+                <span className="commodore-plugins-state is-failed" role="alert">{t("commodore.plugins.auth.reason.locked")}</span>
+                <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={auth.refresh}>{t("commodore.plugins.auth.refresh")}</button>
+              </>
+            ) : (
+              <>
+                {state === "connected" && <span className="commodore-auth-pill is-done">{t("commodore.plugins.auth.connected")}</span>}
+                {state === "failed" && <span className="commodore-plugins-state is-failed" role="alert">{t("commodore.plugins.auth.failed", { reason: t(`commodore.plugins.auth.reason.${server.failure ?? "error"}`) })}</span>}
+                {!editing && <>
+                  <button type="button" className={state === "connected" ? "commodore-plugins-text" : "fc-btn fc-btn--secondary commodore-auth-btn is-warn"} disabled={disabled} onClick={needsClient ? edit : () => startAuth(pluginId, name)}>
+                    {needsClient ? t("commodore.plugins.auth.enterClient") : state === "connected" || state === "failed" ? t("commodore.plugins.auth.retry") : t("commodore.plugins.auth.start")}
+                  </button>
+                  {client?.configured && !needsClient && <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={edit}>{t("commodore.plugins.auth.changeClient")}</button>}
+                  {(state === "connected" || client?.configured || server.failure === "expired") && <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={() => authAction(pluginId, name, "clear")}>{t("commodore.plugins.auth.clear")}</button>}
+                </>}
+              </>
+            )}
+          </span>;
         })}
         {keyNames.length > 0 ? (
           keyNeeded ? (
@@ -919,8 +920,8 @@ function usePluginAuthController(t: T, installedKey: string) {
           ) : keySet ? (
             <>
               <span className="commodore-auth-pill is-done">{t("commodore.plugins.auth.keySet")}</span>
-              {!compact ? <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={() => setForm({ pluginId, kind: "key", names: keyNames })}>{t("commodore.plugins.key.change")}</button> : null}
-              {!compact && savedKeys.length ? <button type="button" className="commodore-plugins-text is-danger" disabled={disabled} onClick={() => setKeys(pluginId, savedKeys.map((name) => [name, null] as const))}>{t("commodore.plugins.key.clear")}</button> : null}
+              <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={() => setForm({ pluginId, kind: "key", names: keyNames })}>{t("commodore.plugins.key.change")}</button>
+              {savedKeys.length ? <button type="button" className="commodore-plugins-text is-danger" disabled={disabled} onClick={() => setKeys(pluginId, savedKeys.map((name) => [name, null] as const))}>{t("commodore.plugins.key.clear")}</button> : null}
             </>
           ) : null
         ) : null}
@@ -929,11 +930,19 @@ function usePluginAuthController(t: T, installedKey: string) {
   };
   const renderInlineForm = (pluginId: string, title: string): ReactNode => {
     if (form?.pluginId !== pluginId) return null;
+    if (form.kind === "client") {
+      const server = authOf.get(pluginId)?.find((entry) => entry.server === form.server);
+      if (!server?.client || server.failure === "locked" || server.state === "pending") return null;
+      return <OAuthClientForm key={JSON.stringify([pluginId, form.server, server.client.redirectUri])} t={t} server={form.server} client={server.client} busy={busyPlugin !== null} onCancel={() => setForm(null)} onSave={(client) => startAuth(pluginId, form.server, client)} />;
+    }
     return form.kind === "key"
       ? <KeyForm key={`key:${pluginId}`} t={t} plugin={title} names={form.names} busy={busyPlugin !== null} onCancel={() => setForm(null)} onSave={(values) => setKeys(pluginId, values)} />
       : <CallbackForm key={`callback:${pluginId}:${form.server}`} t={t} server={form.server} busy={busyPlugin !== null} onCancel={() => setForm(null)} onSave={(url) => submitCallback(pluginId, form.server, url)} />;
   };
-  return { authOf, pendingCount, busy: busyPlugin !== null, failure, form, setForm, renderControls, renderInlineForm };
+  const statusError = auth.unavailable && <p className="global-settings-error" role="alert">
+    {t("commodore.plugins.auth.unavailable")} <button type="button" className="commodore-plugins-text" onClick={auth.refresh}>{t("commodore.plugins.auth.refresh")}</button>
+  </p>;
+  return { authOf, pendingCount, busy: busyPlugin !== null, failure, statusError, form, setForm, renderControls, renderInlineForm };
 }
 
 type PluginUpdateState = { readonly kind: "updating" | "done" } | { readonly kind: "failed"; readonly code: string };
@@ -1034,6 +1043,37 @@ function KeyForm({ t, plugin, names, busy, onCancel, onSave }: { readonly t: T; 
 }
 
 /** 원격 기기에서 — 브라우저가 Console 컴퓨터의 loopback 으로 돌아가다 멈춘 주소를 옮겨 붙인다. */
+function OAuthClientForm({ t, server, client, busy, onCancel, onSave }: {
+  readonly t: T;
+  readonly server: string;
+  readonly client: NonNullable<ServerAuth["client"]>;
+  readonly busy: boolean;
+  readonly onCancel: () => void;
+  readonly onSave: (value: PluginOAuthClientInput) => void;
+}) {
+  const id = useRef<HTMLInputElement>(null);
+  const secret = useRef<HTMLInputElement>(null);
+  useEffect(() => { id.current?.focus(); }, []);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const clientId = id.current?.value.trim();
+    const clientSecret = secret.current?.value.trim();
+    if (busy || !clientId || (client.secretRequired && !clientSecret)) return;
+    if (secret.current) secret.current.value = "";
+    onSave({ clientId, ...(clientSecret && { clientSecret }) });
+  };
+  return <form className="commodore-plugins-inline" autoComplete="off" onSubmit={submit}>
+    <p className="commodore-plugin-detail-auth-hint">{t("commodore.plugins.auth.clientHint", { server })}</p>
+    <input className="commodore-plugins-field" readOnly value={client.redirectUri} aria-label={t("commodore.plugins.auth.redirect")} onFocus={(event) => event.currentTarget.select()} />
+    <label>Client ID<input className="commodore-plugins-field" ref={id} required pattern=".*\S.*" spellCheck={false} disabled={busy} /></label>
+    <label>{client.secretRequired ? "Client secret" : t("commodore.plugins.auth.optionalSecret")}<input className="commodore-plugins-field" ref={secret} type="password" autoComplete="new-password" required={client.secretRequired} pattern=".*\S.*" disabled={busy} /></label>
+    <span className="commodore-plugins-inline-actions">
+      <button type="button" className="commodore-plugins-text" onClick={onCancel}>{t("commodore.plugins.removeCancel")}</button>
+      <button type="submit" className="commodore-plugins-text is-go" disabled={busy}>{t("commodore.plugins.auth.start")}</button>
+    </span>
+  </form>;
+}
+
 function CallbackForm({ t, server, busy, onCancel, onSave }: { readonly t: T; readonly server: string; readonly busy: boolean; readonly onCancel: () => void; readonly onSave: (url: string) => void }) {
   const [value, setValue] = useState("");
   const input = useRef<HTMLInputElement | null>(null);
@@ -1505,11 +1545,11 @@ function StageDetailView({
         <p className="commodore-plugin-detail-status is-failed" role="alert">{errorWord(t, row.code ?? "failed")}</p>
       ) : null}
 
-      {installed && authServers?.length ? (
+      {installed && (authServers?.length || authControls) ? (
         <section className="commodore-plugin-detail-section" aria-labelledby={`${titleId}-auth`}>
           <h3 id={`${titleId}-auth`} className="commodore-plugin-detail-head">{t("commodore.plugins.auth.section")}</h3>
           <div className="commodore-plugin-detail-auth">
-            <p className="commodore-plugin-detail-auth-hint">{t("commodore.plugins.auth.sharedHint")}</p>
+            {authServers?.some((server) => server.provider !== "claude") && <p className="commodore-plugin-detail-auth-hint">{t("commodore.plugins.auth.sharedHint")}</p>}
             <div className="commodore-plugin-detail-auth-controls">{authControls}</div>
             {authFailure ? <p className="commodore-plugin-detail-status is-failed" role="alert">{authFailure}</p> : null}
             {authInlineForm}
@@ -2158,7 +2198,7 @@ export function GlobalPluginsStage(): ReactNode {
                   onUpdate={() => { if (!busy) void pluginUpdates.update(opened.id, updateTrust); }} /> : null}
               </> : null}
               authServers={auth.authOf.get(opened.id)}
-              authControls={auth.renderControls(opened.id, false)}
+              authControls={auth.statusError || auth.renderControls(opened.id)}
               authInlineForm={auth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name))}
               authFailure={auth.failure}
               dismissConfirm={dismissConfirm}
@@ -2186,7 +2226,7 @@ export function GlobalPluginsStage(): ReactNode {
               </header>
               {toolbar}
               {filters}
-              {banner}
+              {auth.statusError || banner}
               {global.error ? (
                 <p className="commodore-plugins-empty" role="alert">
                   {errorWord(t, global.error)}{" "}
@@ -2242,7 +2282,7 @@ export function GlobalPluginsStage(): ReactNode {
                   </>
                 ) : (
                   <>
-                    {banner}
+                    {auth.statusError || banner}
 
                     {global.error ? (
                       <p className="commodore-plugins-empty" role="alert">
