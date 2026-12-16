@@ -588,6 +588,10 @@
   background: var(--surface-panel);
 }
 
+.screen-status-card .console-management button + button {
+  margin-top: var(--space-1);
+}
+
 .screen-status-detail {
   color: var(--text-tertiary);
   font-size: var(--t-sm);

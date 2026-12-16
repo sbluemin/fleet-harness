@@ -42,13 +42,13 @@ export function ConsoleManagementSurface({ store, onClose, onPair, onSwitch }: P
   };
   const failure = managed.state?.failure;
   const offline = status === "closed" || status === "incompatible";
-  // A stopped managed Console has nothing to report beyond the generic offline hint; its start button says what to do.
+  // A non-running managed Console with no update news would only repeat the generic offline hint (and an empty version line); its lifecycle buttons say what to do.
   const idle = !!managed.label && action.detail === t("chrome.target.offline");
   return <section className="console-management" data-server-id={store.id} data-lifecycle={managed.lifecycle} aria-label={label}>
     <strong>{label}</strong>
     <p>{location} · {t(managed.label ?? (status === "open" ? "sidebar.unified.connected" : serverStatusMessageKey(status)))}</p>
     <p>{t("chrome.consoles.relation.management")}: {owner}</p>
-    {!idle && <div className="console-management-version">
+    {(!idle || action.versions) && <div className="console-management-version">
       <strong>Console {action.versions}</strong>
       {ready && !confirm && <button type="button" className="is-primary" onClick={action.apply} disabled={action.disabled || busy}>{action.label}</button>}
     </div>}
