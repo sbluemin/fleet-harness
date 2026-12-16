@@ -156,6 +156,8 @@ export const COMMODORE_COMPACT_MAX = 500_000;
 
 /** 사령관 세션의 문맥 창 내역 — 지휘관·구성원 원장의 문맥 표시와 같은 모양이다. */
 export interface CommodoreContextDetail {
+  readonly totalSource?: "measured" | "estimated";
+  readonly breakdownSource?: "measured" | "estimated";
   /** 내역과 짝이 맞는 쓰인 몫의 합. 예약분과 남은 자리는 들어가지 않는다. */
   readonly total: number;
   readonly max: number;

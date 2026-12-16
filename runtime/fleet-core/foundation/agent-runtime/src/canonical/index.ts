@@ -82,7 +82,13 @@ export interface RuntimeCommand {
   readonly argumentHint?: string;
   readonly aliases?: readonly string[];
 }
+export type RuntimeContextSource = "measured" | "estimated";
 export interface RuntimeContextUsage {
+  /** Independent origins. A measured 40/500000 can have an entirely estimated split.
+   * A split and all its detail rows share one source. Never mix estimates into a reported split.
+   * Omitted sources on legacy reports mean measured. Missing counts remain unknown. */
+  readonly totalSource?: RuntimeContextSource;
+  readonly breakdownSource?: RuntimeContextSource;
   /** Context occupancy, not the sum of input tokens billed across model calls. Omitted values are unknown. */
   readonly usedTokens?: number;
   readonly windowTokens?: number;

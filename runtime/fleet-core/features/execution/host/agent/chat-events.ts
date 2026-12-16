@@ -143,6 +143,8 @@ export type AgentChatStreamEvent =
    */
   | {
       readonly kind: "context";
+      readonly totalSource?: "measured" | "estimated";
+      readonly breakdownSource?: "measured" | "estimated";
       /** 실제로 쓰인 몫의 합. 예약분과 남은 자리는 여기 들어가지 않는다. */
       readonly total: number;
       readonly max: number;
