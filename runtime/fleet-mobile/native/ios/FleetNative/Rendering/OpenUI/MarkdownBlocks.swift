@@ -80,30 +80,37 @@ enum MarkdownBlockParser {
 
   static func parse(_ text: String, quoteDepth: Int = 0, references: [String: String]? = nil, isStreaming: Bool = false) -> [MarkdownBlock] {
     let refs = references.map { $0.merging(referenceDefinitions(in: text)) { outer, _ in outer } } ?? referenceDefinitions(in: text)
-    var out: [MarkdownBlock] = []
-    for segment in OpenUIMessageSplitter.segments(text, openUI: false) {
-      switch segment {
-      case .prose(let prose):
-        out += parseProse(prose, quoteDepth: quoteDepth, references: refs, isStreaming: isStreaming)
-      case .code(let language, let content, let closed):
-        if language?.lowercased() == "mermaid" {
-          // 스트리밍 중 닫히지 않은 마지막 mermaid 펜스는 코드 블록으로 보류한다(데스크톱 deferUnclosedMermaid와 동일).
-          if isStreaming && !closed {
-            out.append(.code(language: language, content: content))
-          } else {
-            out.append(.mermaid(source: content))
-          }
-        } else {
-          out.append(.code(language: language, content: content))
-        }
-      case .openUI(let source, _):
-        out.append(.code(language: "openui-lang", content: source))
-      case .table(let table):
-        out.append(.table(table))
-      }
-    }
+    let out = parseProse(text, quoteDepth: quoteDepth, references: refs, isStreaming: isStreaming)
     let resolved = refs.isEmpty ? out : out.map { resolveReferences($0, refs) }
     return resolved.flatMap { expandImages($0) }
+  }
+
+  private struct Fence {
+    let char: Character
+    let length: Int
+    let indent: Int
+    let info: String
+  }
+
+  private static func fenceOf(_ line: String) -> Fence? {
+    let chars = Array(line)
+    var leading = 0
+    while leading < chars.count, chars[leading] == " " { leading += 1 }
+    guard leading <= 3, leading < chars.count else { return nil }
+    let ch = chars[leading]
+    guard ch == "`" || ch == "~" else { return nil }
+    var end = leading
+    while end < chars.count, chars[end] == ch { end += 1 }
+    let length = end - leading
+    guard length >= 3 else { return nil }
+    let info = String(chars[end...]).trimmingCharacters(in: .whitespaces)
+    if ch == "`", info.contains("`") { return nil }
+    return Fence(char: ch, length: length, indent: leading, info: info)
+  }
+
+  private static func closes(_ open: Fence, _ line: String) -> Bool {
+    guard let candidate = fenceOf(line) else { return false }
+    return candidate.char == open.char && candidate.length >= open.length && candidate.info.isEmpty
   }
 
   // MARK: 참조형 링크 (한 줄 + 여러 줄 정의 지원)
@@ -300,6 +307,32 @@ enum MarkdownBlockParser {
         continue
       }
 
+      if let fence = fenceOf(line) {
+        flush()
+        index += 1
+        var body: [String] = []
+        var closed = false
+        while index < lines.count {
+          let inner = lines[index]
+          index += 1
+          if closes(fence, inner) { closed = true; break }
+          body.append(dropIndent(inner, fence.indent))
+        }
+        let content = body.joined(separator: "\n")
+        let language = fence.info.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init)
+        if language?.lowercased() == "mermaid" {
+          // 스트리밍 중 닫히지 않은 마지막 mermaid 펜스는 코드 블록으로 보류한다(데스크톱 deferUnclosedMermaid와 동일).
+          if isStreaming && !closed {
+            out.append(.code(language: language, content: content))
+          } else {
+            out.append(.mermaid(source: content))
+          }
+        } else {
+          out.append(.code(language: language, content: content))
+        }
+        continue
+      }
+
       if let (table, end) = MarkdownTableScanner.table(in: lines, at: index) {
         flush()
         out.append(.table(table))
@@ -410,26 +443,20 @@ enum MarkdownBlockParser {
     var stack: [Int] = []
     var index = start
     var pendingBlank = false
-    var inFenceChar: Character? = nil
-    var inFenceLength = 0
+    var openFence: Fence? = nil
 
     while index < lines.count {
       let line = lines[index]
       let trimmed = line.trimmingCharacters(in: .whitespaces)
       let ind = indent(line)
 
-      // 목록 항목 안의 펜스 코드 블록 진행 중이면 닫힐 때까지 그대로 수집
-      if let fenceChar = inFenceChar, !rawItems.isEmpty {
+      // 목록 항목 안의 펜스 코드 블록 진행 중이면 빈 줄·#·>·- 포함 닫힐 때까지 그대로 수집한다.
+      if let fence = openFence, !rawItems.isEmpty {
         let lastIdx = rawItems.count - 1
-        let stripped = dropIndent(line, rawItems[lastIdx].contentIndent)
+        let stripped = dropIndent(line, min(ind, rawItems[lastIdx].contentIndent))
         rawItems[lastIdx].lines.append(stripped)
-        let strippedTrimmed = stripped.trimmingCharacters(in: .whitespaces)
-        if strippedTrimmed.first == fenceChar {
-          let run = strippedTrimmed.prefix(while: { $0 == fenceChar }).count
-          if run >= inFenceLength && strippedTrimmed.dropFirst(run).trimmingCharacters(in: .whitespaces).isEmpty {
-            inFenceChar = nil
-            inFenceLength = 0
-          }
+        if closes(fence, stripped) {
+          openFence = nil
         }
         index += 1
         continue
@@ -474,14 +501,8 @@ enum MarkdownBlockParser {
           rawItems[lastIdx].lines.append("")
         }
         let stripped = dropIndent(line, min(ind, rawItems[lastIdx].contentIndent))
-        let stTrimmed = stripped.trimmingCharacters(in: .whitespaces)
-        if stTrimmed.hasPrefix("```") || stTrimmed.hasPrefix("~~~") {
-          let fc = stTrimmed.first!
-          let run = stTrimmed.prefix(while: { $0 == fc }).count
-          if run >= 3 {
-            inFenceChar = fc
-            inFenceLength = run
-          }
+        if let fence = fenceOf(stripped) {
+          openFence = fence
         }
         rawItems[lastIdx].lines.append(stripped)
         pendingBlank = false
