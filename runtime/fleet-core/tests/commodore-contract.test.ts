@@ -4508,6 +4508,8 @@ describe("commodore supervisor", () => {
     const h = harness();
     h.setExperiments({ commodore: true });
     const sessions: { sent: string[]; disposed: boolean; autoMemoryEnabled: boolean | undefined }[] = [];
+    let whileSending: (() => void) | undefined;
+    const steered: string[] = [];
     const agent: AgentHost = { createSession: async (options) => {
       const entry = { sent: [] as string[], disposed: false, autoMemoryEnabled: options.autoMemoryEnabled };
       sessions.push(entry);
@@ -4515,10 +4517,13 @@ describe("commodore supervisor", () => {
         send: async (text) => {
           if (typeof text !== "string") throw new Error("Expected text-only turn");
           entry.sent.push(text);
+          const callback = whileSending;
+          whileSending = undefined;
+          callback?.();
           options.onEvent?.({ kind: "text", text: "ok" });
           options.onEvent?.({ kind: "result", isError: false, source: "message", usage: { inputTokens: 2_000, outputTokens: 10, contextTokens: 1_000 } });
         },
-        steer: () => false, cancel() {}, dispose: async () => { entry.disposed = true; },
+        steer: (text) => { steered.push(String(text)); return true; }, cancel() {}, dispose: async () => { entry.disposed = true; },
       };
     } };
     let revision = 0;
@@ -4567,9 +4572,13 @@ describe("commodore supervisor", () => {
       }
       // Changing accounts retires the old child before it can receive another message.
       const previous = sessions.at(-1)!;
-      revision++;
-      h.store.transcriptAppend("t1", { kind: "message", text: "After account switch." });
-      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      whileSending = () => {
+        revision++;
+        h.store.transcriptAppend("t1", { kind: "message", text: "After account switch." });
+      };
+      h.store.transcriptAppend("t1", { kind: "message", text: "Last turn on the old account." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS * 2 + 10);
+      expect(steered).toEqual([]);
       expect(previous.disposed).toBe(true);
       expect(previous.sent.join("")).not.toContain("After account switch.");
       expect(sessions.at(-1)!.sent[0]).toContain("After account switch.");

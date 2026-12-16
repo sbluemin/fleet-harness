@@ -225,4 +225,88 @@ describe("plugin homes", () => {
       await shown.dispose();
     }
   });
+
+  it("recovers from failures mid-sync without exposing a half-applied install or losing ownership", async () => {
+    const root = await tempDir();
+    const source = path.join(root, "src", "tool");
+    claudePlugin(source, "tool", "V1");
+    let managed: ManagedPluginSource[] = [{ id: "tool@m", name: "tool", path: source }];
+    const codexHome = path.join(root, "codex");
+    const stateFile = path.join(codexHome, "fleet-plugins.json");
+    const stateOf = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")).plugins as Record<string, { stale?: boolean }>;
+    const codex = fakeCodex();
+    let gate: Promise<void> = Promise.resolve();
+    let failWrites = 0;
+    const homes = createPluginHomes({
+      managed: () => managed, listPluginHomes: async () => [], mcpServersOf: pluginMcpServers,
+      openCodexConfig: async (home, ids) => {
+        await gate;
+        const port = await codex.open(home, ids);
+        return { ...port, write: async (edits) => { if (failWrites-- > 0) throw new Error("injected write failure"); await port.write(edits); } };
+      },
+    });
+    expect((await homes.syncPlugins("codex", codexHome)).installed).toEqual(["tool@m"]);
+
+    // (1) 캐시를 바꾼 뒤 설정 확인을 기다리는 동안: 기록은 이미 stale 이고, 세션 선택은 맞추기가 끝날 때까지 기다린다.
+    write(path.join(source, "skills", "s", "SKILL.md"), "---\nname: s\ndescription: V2\n---\n");
+    let open!: () => void;
+    gate = new Promise((resolve) => { open = resolve; });
+    const syncing = homes.syncPlugins("codex", codexHome);
+    for (let i = 0; i < 100 && !stateOf(stateFile)["tool@m"]?.stale; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(stateOf(stateFile)["tool@m"]?.stale).toBe(true);
+    let picked = false;
+    const session = homes.codexSessionPlugins(codexHome, [source]).then((value) => { picked = true; return value; });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(picked).toBe(false);
+    open();
+    expect((await syncing).updated).toEqual(["tool@m"]);
+    expect((await session).config.plugins["tool@fleet"]).toEqual({ enabled: true });
+
+    // (2) 새 설치의 마지막 기록 쓰기가 한 번 실패해도 소유를 잃지 않고 다음 맞추기가 복구한다 — Codex·agy 모두.
+    const agyHome = path.join(root, "agy", ".gemini");
+    const agyHomes = createPluginHomes({
+      managed: () => managed, listPluginHomes: async () => [], mcpServersOf: pluginMcpServers,
+      agyConvert: async (from, tempHome) => { await fsp.cp(from, path.join(tempHome, ".gemini", "config", "plugins", "tool"), { recursive: true }); return { ok: true, output: "" }; },
+    });
+    const freshCodex = path.join(root, "codex2");
+    for (const [run, home, file] of [
+      [(h: string) => homes.syncPlugins("codex", h), freshCodex, path.join(freshCodex, "fleet-plugins.json")],
+      [(h: string) => agyHomes.syncPlugins("antigravity", h), agyHome, path.join(root, "agy", "fleet-plugins.json")],
+    ] as const) {
+      const rename = fs.renameSync;
+      let writes = 0;
+      const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (to === file && ++writes === 2) throw new Error("injected state write failure");
+        return rename(from, to);
+      });
+      const failed = await run(home);
+      spy.mockRestore();
+      expect(failed.failed.some((row) => row.reason.includes("injected state write failure"))).toBe(true);
+      expect(stateOf(file)["tool@m"]?.stale).toBe(true);
+      const retried = await run(home);
+      expect(retried.failed).toEqual([]);
+      expect(retried.updated).toEqual(["tool@m"]);
+      expect((await run(home)).changed).toBe(false);
+    }
+    expect((await homes.codexSessionPlugins(freshCodex, [source])).missing).toEqual([]);
+    const agySession = await agyHomes.agySessionPlugins(agyHome, [source]);
+    expect(agySession.missing).toEqual([]);
+    await agySession.dispose();
+
+    // (3) 마지막 플러그인을 지우다 설정 정리가 실패해도 지울 대상을 기록에 남겨 다음 맞추기가 설정·훅 신뢰까지 걷는다.
+    managed = [];
+    failWrites = 1;
+    const failedRemoval = await homes.syncPlugins("codex", codexHome);
+    expect(failedRemoval.failed[0]?.reason).toContain("injected write failure");
+    expect(Object.keys(stateOf(stateFile))).toEqual(["removing:tool"]);
+    expect(codex.config.plugins).toEqual({ "tool@fleet": { enabled: false } });
+    const opens = codex.opened.length;
+    expect((await homes.syncPlugins("codex", codexHome)).failed).toEqual([]);
+    expect(codex.opened.length).toBe(opens + 1);
+    expect(codex.config.plugins).toEqual({});
+    expect((codex.config.hooks as { state: object }).state).toEqual({});
+    expect(stateOf(stateFile)).toEqual({});
+    expect((await homes.syncPlugins("codex", codexHome)).changed).toBe(false);
+    expect(codex.opened.length).toBe(opens + 1);
+  });
 });

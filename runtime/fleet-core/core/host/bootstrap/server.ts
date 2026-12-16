@@ -858,13 +858,20 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (objectiveRecords.getChild(objectiveId)) return false;
     return deletionCoordinator.deleteObjective(objectiveId) !== null;
   }
+  const chatHistory = createChatHistoryStore({ consoleDataDir: durablePaths.dir, resolveObjective: objectiveRecords.get });
+  const childHistoryCleanup = new Set<Promise<void>>();
   function deleteChildForPlugin(id: string, requesterPluginId?: string): boolean {
     const found = objectiveRecords.getChild(id);
     if (!found) return false;
-    // 요청 플러그인이 없는 호출은 코어 실행 호스트의 롤백·정리뿐이다 — feature 표면은 조합이 늘 호출 소유자를 묶는다.
+    // 자식 삭제 뒤에는 부모를 찾을 수 없다. 좌표만 먼저 잡고 저장 실패 시에는 기록도 그대로 둔다.
+    const removeHistory = chatHistory.prepareRemoval(id);
     const before = objectiveRecords.list();
-    objectiveRecords.deleteChild(id, requesterPluginId);
-    try { persistDurableState(); } catch (error) { objectiveRecords.replace(before); throw error; }
+    // 요청 플러그인이 없는 호출은 코어 실행 호스트의 롤백·정리뿐이다 — feature 표면은 조합이 늘 호출 소유자를 묶는다.
+    if (!objectiveRecords.deleteChild(id, requesterPluginId)) return false;
+    try { saveDurableState(deletionCoordinator.list()); } catch (error) { objectiveRecords.replace(before); throw error; }
+    const cleanup = removeHistory().catch((error) => recordFailure("child_history_cleanup_failed", error));
+    childHistoryCleanup.add(cleanup);
+    void cleanup.finally(() => childHistoryCleanup.delete(cleanup));
     publishPluginEvent(OBJECTIVE_DELETED_EVENT_CHANNEL, { objectiveId: id, pluginId: null, type: "agent" });
     publishPluginEvent("objective:purged", { objectiveId: id, pluginId: null, type: "agent" });
     broadcastObjectiveChanged(objectiveRecords.get(found.parent.id)!);
@@ -2661,6 +2668,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       try { await cleanup(); } catch (error) { console.warn("[fleet-console] Execution cleanup failed:", error); }
     }
     executionCleanupCallbacks.clear();
+    await Promise.allSettled(childHistoryCleanup);
     consoleControl.dispose();
     useRequests.dispose();
     try { await Promise.all([recordMcp?.dispose(), computerUseMcp.dispose(), browserMcp.dispose(), pluginMcp.dispose()]); } finally { await mcpHttp.dispose(); }
@@ -3480,7 +3488,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         isLocalCliRequest, resolveAgy: () => resolveAgyForAuth(quotaProcesses), syncAntigravityAuth: quotaFeature.syncAntigravityAuth,
       }, {
         commodoreSystemPrompts,
-        chatHistory: createChatHistoryStore({ consoleDataDir: durablePaths.dir, resolveObjective: objectiveRecords.get }),
+        chatHistory,
         pluginHomes: () => commodore?.pluginHomes,
         syncPlugins: async (provider, home) => {
           if (!commodore) throw new Error("plugins_unavailable");

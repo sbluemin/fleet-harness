@@ -707,8 +707,10 @@ async function openLoop(
         current.result = !event.isError && event.source === "message"
           ? { status: "success", ...(event.detail === undefined ? {} : { answer: event.detail }), ...(usage ? { usage } : {}) }
           : { status: "failed", ...(usage ? { usage } : {}), failure: {
-              code: event.source === "message" ? "failed" : "incomplete",
-              ...(event.source === "message" ? {} : { reason: event.source }),
+              code: event.source !== "message" ? "incomplete"
+                : event.error === "authentication_failed" ? "authentication-required"
+                  : event.error === "rate_limit" ? "rate-limited" : "failed",
+              ...(event.source === "message" ? (event.error === undefined ? {} : { reason: event.error }) : { reason: event.source }),
               ...(event.detail === undefined ? {} : { lastMessage: event.detail }),
             } };
         return;

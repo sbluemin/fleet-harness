@@ -33,7 +33,7 @@ describe("execution event decoder", () => {
     const decoder = createClaudeExecutionEventDecoder();
     expect(decoder.decode({ type: "assistant", message: { content: [] }, error: "authentication_failed" })).toEqual([]);
     expect(decoder.decode({ type: "result", is_error: true, session_id: "child-session" })).toEqual([
-      { kind: "result", isError: true, detail: "authentication_failed", source: "message" },
+      { kind: "result", isError: true, detail: "authentication_failed", source: "message", error: "authentication_failed" },
     ]);
     // 다음 턴에는 이전 assistant 오류가 따라가지 않는다.
     expect(decoder.decode({ type: "result", is_error: false, session_id: "child-session" })).toEqual([

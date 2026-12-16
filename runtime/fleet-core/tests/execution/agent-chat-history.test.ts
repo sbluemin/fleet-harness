@@ -19,9 +19,10 @@ async function fixture() {
   const cwd = path.join(root, "theater");
   await fs.mkdir(objective, { recursive: true });
   await fs.mkdir(cwd);
-  const store = () => createChatHistoryStore({
+  const store = (memberExists = () => true) => createChatHistoryStore({
     consoleDataDir, legacyProjectsDir,
-    resolveObjective: (id) => ({ commodoreId: "owner", ...(id === "commander" ? {} : { parentObjectiveId: "commander" }) }),
+    resolveObjective: (id) => id === "commander" ? { commodoreId: "owner" }
+      : memberExists() ? { commodoreId: "owner", parentObjectiveId: "commander" } : null,
   });
   return { store, objective, legacyProjectsDir, cwd };
 }
@@ -90,15 +91,29 @@ it("projects pre-upgrade Claude history read-only, rejects unrelated files and r
 
 it("keeps sibling history on removal and never writes through a replaced or purged Objective directory", async () => {
   const { store, objective, cwd } = await fixture();
-  const host = store();
+  let memberExists = true;
+  const host = store(() => memberExists);
   const member = host.open("member", { cwd });
   const commander = host.open("commander", { cwd });
   member.append({ kind: "text", text: "member" }, 1);
   commander.append({ kind: "text", text: "commander" }, 2);
-  await host.remove("member");
-  member.append({ kind: "text", text: "late" }, 3);
-  await Promise.all([member.flush(), commander.flush()]);
+  // A failed durable save restores the record and discards the prepared cleanup.
+  host.prepareRemoval("member");
+  memberExists = false;
+  await member.flush();
+  memberExists = true;
+  expect((await member.page(undefined, 1)).entries[0]?.event).toEqual({ kind: "text", text: "member" });
+  member.append({ kind: "text", text: "pending" }, 3);
+  const remove = host.prepareRemoval("member");
+  memberExists = false;
+  await remove();
+  await commander.flush();
   expect((await store().open("member", { cwd }).page(undefined, 1)).entries).toEqual([]);
+  memberExists = true;
+  member.append({ kind: "text", text: "late" }, 4);
+  const retry = host.open("member", { cwd });
+  retry.append({ kind: "text", text: "retry" }, 5);
+  expect((await retry.page(undefined, 10)).entries.map(({ event }) => event)).toEqual([{ kind: "text", text: "retry" }]);
   expect((await commander.page(undefined, 1)).entries[0]?.event).toEqual({ kind: "text", text: "commander" });
   await fs.rm(objective, { recursive: true });
   commander.append({ kind: "text", text: "purged" }, 4);

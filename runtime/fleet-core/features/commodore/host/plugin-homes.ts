@@ -102,6 +102,7 @@ export interface PluginHomesOptions {
 }
 
 const STATE_FILE = "fleet-plugins.json";
+const REMOVING = "removing:";
 const CODEX_MARKETPLACE = "fleet";
 const CODEX_VERSION_DIR = "local";
 const CODEX_CONVERTER = "codex-1";
@@ -143,7 +144,9 @@ interface HomeState {
 export function createPluginHomes(options: PluginHomesOptions) {
   const queues = new Map<string, Promise<unknown>>();
   const lastFailures = new Map<string, PluginHomeSyncReport>();
-  const baseEnv = () => isolatedAgentEnv(options.env?.() ?? process.env);
+  // 실행 파일 찾기는 걷기 전 환경(`CODEX_BIN`·`AGY_BIN` 대체값 포함)으로 하고, 자식에게는 인증을 걷은 환경만 준다.
+  const rawEnv = () => options.env?.() ?? process.env;
+  const baseEnv = () => isolatedAgentEnv(rawEnv());
 
   const serialHome = <T>(key: string, task: () => Promise<T>): Promise<T> => {
     const previous = queues.get(key) ?? Promise.resolve();
@@ -163,6 +166,27 @@ export function createPluginHomes(options: PluginHomesOptions) {
       out.push({ ...plugin, path: realOrResolved(plugin.path) });
     }
     return out;
+  };
+
+  /**
+   * 지우는 중인 Fleet 설치분은 정리(캐시·설정·훅 신뢰)가 끝날 때까지 `removing:<이름>` 키로 기록에 남긴다 — 중간에 실패해도
+   * 다음 맞추기가 다시 지우고, 같은 id 가 새 이름으로 다시 쓰여도 옛 이름의 소유가 사라지지 않는다.
+   */
+  const preserveRemoved = (removed: readonly (readonly [string, StateEntry])[]): Record<string, StateEntry> =>
+    Object.fromEntries(removed.map(([, entry]) => [`${REMOVING}${entry.name}`, { ...entry, stale: true as const }]));
+
+  /**
+   * 파일을 바꾸기 전에 쓰는 기록 — 바꿀 항목은 이름을 소유한 채 stale 로, 지울 항목은 `removing:`으로 남긴다. 이후 어느 단계가
+   * 실패해도(마지막 기록 쓰기 포함) 다음 맞추기는 그 자리를 비관리로 오인하지 않고, 세션은 바꾸는 중인 설치본을 내지 않는다.
+   */
+  const pendingState = (stateFile: string, state: HomeState, next: Record<string, StateEntry>, work: readonly WorkItem[], removed: readonly (readonly [string, StateEntry])[]): Record<string, StateEntry> => {
+    const pending: Record<string, StateEntry> = { ...next, ...preserveRemoved(removed) };
+    for (const item of work) {
+      const previous = state.plugins[item.plugin.id];
+      pending[item.plugin.id] = { name: item.name, source: item.plugin.path, sourceHash: previous?.sourceHash ?? "", installedHash: previous?.installedHash ?? "", stale: true };
+    }
+    writeAtomically(stateFile, `${JSON.stringify({ version: 1, plugins: pending } satisfies HomeState, null, 2)}\n`);
+    return pending;
   };
 
   async function syncCodex(home: string): Promise<PluginHomeSyncReport> {
@@ -201,11 +225,11 @@ export function createPluginHomes(options: PluginHomesOptions) {
     const configHash = hashText(readText(configFile));
     if (!work.length && !removed.length && (!plan.length || state.configHash === configHash)) return finish(stateFile, report, { version: 1, plugins: next, ...(state.configHash ? { configHash: state.configHash } : {}) });
 
-    if (work.length && !options.openCodexConfig && !locateCodex(baseEnv())) {
+    if (work.length && !options.openCodexConfig && !locateCodex(rawEnv())) {
       for (const item of work) { fail(report, item.plugin.id, "codex_unavailable"); keepStale(next, state, item.plugin.id); }
-      for (const [id, entry] of removed) next[id] = entry;
-      return finish(stateFile, report, { version: 1, plugins: next, ...(state.configHash ? { configHash: state.configHash } : {}) });
+      return finish(stateFile, report, { version: 1, plugins: { ...next, ...preserveRemoved(removed) }, ...(state.configHash ? { configHash: state.configHash } : {}) });
     }
+    const pending = pendingState(stateFile, state, next, work, removed);
     // 새 이름은 파일을 넣기 전에 꺼 둔다 — 설정 항목이 없는 캐시가 켜진 채 보이는 틈을 두지 않는다.
     const missingHeaders = work.map(({ name }) => `${name}@${CODEX_MARKETPLACE}`).filter((id) => !hasTomlTable(readText(configFile), `plugins."${id}"`));
     if (missingHeaders.length) {
@@ -228,7 +252,7 @@ export function createPluginHomes(options: PluginHomesOptions) {
         report.changed = true;
       } catch (error) {
         fail(report, item.plugin.id, messageOf(error));
-        keepStale(next, state, item.plugin.id);
+        next[item.plugin.id] = pending[item.plugin.id]!;
       }
     }
     for (const [id, entry] of removed) {
@@ -237,14 +261,14 @@ export function createPluginHomes(options: PluginHomesOptions) {
         await fsp.rm(path.join(cacheRoot, entry.name), { recursive: true, force: true });
         report.changed = true;
       }
-      if (!planned.has(id)) report.removed.push(id);
+      if (!planned.has(id) && !id.startsWith(REMOVING)) report.removed.push(id);
     }
 
     const removedIds = removed.filter(([, entry]) => !plannedNames.has(entry.name)).map(([, entry]) => `${entry.name}@${CODEX_MARKETPLACE}`);
     const installedIds = [...new Set(Object.values(next).filter((entry) => plannedNames.has(entry.name)).map((entry) => `${entry.name}@${CODEX_MARKETPLACE}`))];
     let port: CodexConfigPort | null = null;
     try {
-      port = options.openCodexConfig ? await options.openCodexConfig(home, installedIds) : await openCodexAppServer(home, installedIds, baseEnv());
+      port = options.openCodexConfig ? await options.openCodexConfig(home, installedIds) : await openCodexAppServer(home, installedIds, locateCodex(rawEnv()), baseEnv());
       if (!port) throw new Error("codex_unavailable");
       const config = await port.read();
       const plugins = isRecord(config.plugins) ? config.plugins : {};
@@ -271,7 +295,7 @@ export function createPluginHomes(options: PluginHomesOptions) {
       // 이번에 바꾼 설치본은 설정·훅 신뢰를 확인하지 못했으므로 세션에 내지 않고(stale) 다음 맞추기가 다시 한다.
       for (const id of touched) { fail(report, id, `config: ${messageOf(error)}`); next[id] = { ...next[id]!, stale: true }; }
       if (!touched.size) fail(report, "*", `config: ${messageOf(error)}`);
-      return finish(stateFile, report, { version: 1, plugins: next });
+      return finish(stateFile, report, { version: 1, plugins: { ...next, ...preserveRemoved(removed) } });
     } finally {
       await port?.close().catch(() => undefined);
     }
@@ -313,8 +337,9 @@ export function createPluginHomes(options: PluginHomesOptions) {
     const disabledOk = plan.every(({ name }) => isRecord(enabledMap[name]) && enabledMap[name].enabled === false);
     if (!work.length && !removed.length && disabledOk) return finish(stateFile, report, { version: 1, plugins: next });
 
-    const agy = work.length && !options.agyConvert ? locateAgy(baseEnv()) : undefined;
+    const agy = work.length && !options.agyConvert ? locateAgy(rawEnv()) : undefined;
     if (work.length && !options.agyConvert && !agy) for (const item of work.splice(0)) { fail(report, item.plugin.id, "agy_unavailable"); keepStale(next, state, item.plugin.id); }
+    const pending = pendingState(stateFile, state, next, work, removed);
     // 비활성 표시를 먼저 쓴다 — 폴더가 들어온 순간에도 홈 단위로는 꺼져 있게.
     const wantDisabled = plan.filter(({ plugin }) => next[plugin.id] || work.some((item) => item.plugin.id === plugin.id)).map(({ name }) => name);
     const wantRemoved = removed.map(([, entry]) => entry.name).filter((name) => !wantDisabled.includes(name));
@@ -340,7 +365,7 @@ export function createPluginHomes(options: PluginHomesOptions) {
         report.changed = true;
       } catch (error) {
         fail(report, item.plugin.id, messageOf(error));
-        keepStale(next, state, item.plugin.id);
+        next[item.plugin.id] = pending[item.plugin.id]!;
       }
     }
     for (const [id, entry] of removed) {
@@ -349,22 +374,29 @@ export function createPluginHomes(options: PluginHomesOptions) {
         await fsp.rm(path.join(pluginsDir, entry.name), { recursive: true, force: true });
         report.changed = true;
       }
-      if (!planned.has(id)) report.removed.push(id);
+      if (!planned.has(id) && !id.startsWith(REMOVING)) report.removed.push(id);
     }
-    if (writeAgyConfig(configFile, [], wantRemoved)) report.changed = true;
-    return finish(stateFile, report, { version: 1, plugins: next });
+    let dropped = true;
+    try { if (writeAgyConfig(configFile, [], wantRemoved)) report.changed = true; }
+    catch (error) { dropped = false; fail(report, "*", messageOf(error)); }
+    return finish(stateFile, report, { version: 1, plugins: dropped ? next : { ...next, ...preserveRemoved(removed) } });
   }
 
   /** 이 프로세스의 마지막 맞추기가 홈 전체를 맞추지 못했다(링크·깨진 설정 등). 그 홈의 Fleet 설치분은 세션에 내지 않는다. */
   const homeBroken = (provider: PluginHomeProvider, home: string): boolean =>
     lastFailures.get(`${provider}:${home}`)?.failed.some((row) => row.id === "*") ?? false;
 
+  /** 같은 홈의 맞추기와 세션 선택을 프로세스 안 줄과 잠금 폴더로 한 줄에 세운다 — 세션은 바꾸는 중인 설치본을 읽지 않는다. */
+  const withHome = <T>(provider: PluginHomeProvider, resolved: string, task: () => Promise<T>): Promise<T> =>
+    serialHome(`${provider}:${resolved}`, async () => {
+      const release = await acquireLock(path.join(provider === "codex" ? resolved : path.dirname(resolved), `${STATE_FILE}.lock`));
+      try { return await task(); } finally { await release(); }
+    });
+
   const syncPlugins = (provider: PluginHomeProvider, home: string): Promise<PluginHomeSyncReport> => {
     const resolved = path.resolve(home);
     const key = `${provider}:${resolved}`;
-    return serialHome(key, async () => {
-      const lockDir = path.join(provider === "codex" ? resolved : path.dirname(resolved), `${STATE_FILE}.lock`);
-      const release = await acquireLock(lockDir);
+    return withHome(provider, resolved, async () => {
       try {
         const report = provider === "codex" ? await syncCodex(resolved) : await syncAgy(resolved);
         if (report.failed.length) lastFailures.set(key, report); else lastFailures.delete(key);
@@ -374,8 +406,6 @@ export function createPluginHomes(options: PluginHomesOptions) {
         report.failed.push({ id: "*", reason: messageOf(error) });
         lastFailures.set(key, report);
         return report;
-      } finally {
-        await release();
       }
     });
   };
@@ -394,63 +424,71 @@ export function createPluginHomes(options: PluginHomesOptions) {
     failures(): readonly PluginHomeSyncReport[] {
       return [...lastFailures.values()];
     },
-    async codexSessionPlugins(home: string, allow: readonly string[]): Promise<CodexSessionPlugins> {
+    codexSessionPlugins(home: string, allow: readonly string[]): Promise<CodexSessionPlugins> {
       const resolved = path.resolve(home);
-      const stateFile = path.join(resolved, STATE_FILE);
-      const state = linkFree(resolved, stateFile) ? readState(stateFile, codexNameOf) : { version: 1 as const, plugins: {} };
-      const allowSet = new Set(allow.map(realOrResolved));
-      const broken = homeBroken("codex", resolved);
-      const plugins: Record<string, { enabled: boolean }> = {};
-      for (const id of unmanagedCodexIds(resolved)) plugins[id] = { enabled: false };
-      const matched = new Set<string>();
-      for (const entry of Object.values(state.plugins)) {
-        const dir = path.join(resolved, "plugins", "cache", CODEX_MARKETPLACE, entry.name, CODEX_VERSION_DIR);
-        // 맞추기에 실패한 이전 설치본(stale)과 링크로 바뀐 자리는 내지 않는다 — allow 에 있어도 missing 으로 알린다.
-        const enabled = !broken && allowSet.has(entry.source) && !entry.stale && linkFree(resolved, dir) && fs.existsSync(dir);
-        if (enabled) matched.add(entry.source);
-        plugins[`${entry.name}@${CODEX_MARKETPLACE}`] = { enabled };
-      }
-      return { config: { plugins }, missing: [...allowSet].filter((source) => !matched.has(source)) };
+      return withHome("codex", resolved, async () => codexSession(resolved, allow));
     },
-    async agySessionPlugins(home: string, allow: readonly string[], sessionOptions: { readonly tempRoot?: string; readonly signal?: AbortSignal } = {}): Promise<AgySessionPlugins> {
+    agySessionPlugins(home: string, allow: readonly string[], sessionOptions: { readonly tempRoot?: string; readonly signal?: AbortSignal } = {}): Promise<AgySessionPlugins> {
       const resolved = path.resolve(home);
-      const stateFile = path.join(path.dirname(resolved), STATE_FILE);
-      const state = linkFree(path.dirname(resolved), stateFile) ? readState(stateFile, agyFolderOf) : { version: 1 as const, plugins: {} };
-      const allowSet = new Set(allow.map(realOrResolved));
-      const broken = homeBroken("antigravity", resolved);
-      const entries = Object.values(state.plugins).filter((entry) => {
-        const dir = path.join(resolved, "config", "plugins", entry.name);
-        return !broken && allowSet.has(entry.source) && !entry.stale && linkFree(resolved, dir) && fs.existsSync(dir);
-      });
-      const missing = [...allowSet].filter((source) => !entries.some((entry) => entry.source === source));
-      if (!entries.length) return { additionalRoots: [], plugins: [], missing, dispose: async () => undefined };
-      const temp = await fsp.mkdtemp(path.join(sessionOptions.tempRoot ?? os.tmpdir(), "fleet-agy-session-plugins-"));
-      let released: Promise<void> | null = null;
-      const dispose = () => released ??= fsp.rm(temp, { recursive: true, force: true });
-      try {
-        await fsp.chmod(temp, 0o700);
-        const base = await fsp.realpath(temp);
-        const root = path.join(base, "workspace");
-        const target = path.join(root, ".agents", "plugins");
-        await fsp.mkdir(target, { recursive: true });
-        const plugins: { source: string; folder: string }[] = [];
-        const mcp: Record<string, ExternalMcpServer> = {};
-        for (const entry of entries) {
-          if (sessionOptions.signal?.aborted) break;
-          const from = path.join(resolved, "config", "plugins", entry.name);
-          const folder = `${AGY_SESSION_PREFIX}${entry.name}`;
-          await copyTree(from, path.join(target, folder));
-          await rewriteJsonPaths(path.join(target, folder, "hooks.json"), from, path.join(target, folder));
-          plugins.push({ source: entry.source, folder });
-          for (const server of options.mcpServersOf(entry.source, entry.name)) if (!(server.name in mcp)) mcp[server.name] = server.config;
-        }
-        return { additionalRoots: [root], plugins, ...(Object.keys(mcp).length ? { externalMcpServers: mcp } : {}), missing, dispose };
-      } catch (error) {
-        await dispose();
-        throw error;
-      }
+      return withHome("antigravity", resolved, () => agySession(resolved, allow, sessionOptions));
     },
   };
+
+  function codexSession(resolved: string, allow: readonly string[]): CodexSessionPlugins {
+    const stateFile = path.join(resolved, STATE_FILE);
+    const state = linkFree(resolved, stateFile) ? readState(stateFile, codexNameOf) : { version: 1 as const, plugins: {} };
+    const allowSet = new Set(allow.map(realOrResolved));
+    const broken = homeBroken("codex", resolved);
+    const plugins: Record<string, { enabled: boolean }> = {};
+    for (const id of unmanagedCodexIds(resolved)) plugins[id] = { enabled: false };
+    const matched = new Set<string>();
+    for (const entry of Object.values(state.plugins)) {
+      const dir = path.join(resolved, "plugins", "cache", CODEX_MARKETPLACE, entry.name, CODEX_VERSION_DIR);
+      // 맞추기에 실패한 이전 설치본(stale)과 링크로 바뀐 자리는 내지 않는다 — allow 에 있어도 missing 으로 알린다.
+      const enabled = !broken && allowSet.has(entry.source) && !entry.stale && linkFree(resolved, dir) && fs.existsSync(dir);
+      if (enabled) matched.add(entry.source);
+      plugins[`${entry.name}@${CODEX_MARKETPLACE}`] = { enabled };
+    }
+    return { config: { plugins }, missing: [...allowSet].filter((source) => !matched.has(source)) };
+  }
+
+  async function agySession(resolved: string, allow: readonly string[], sessionOptions: { readonly tempRoot?: string; readonly signal?: AbortSignal }): Promise<AgySessionPlugins> {
+    const stateFile = path.join(path.dirname(resolved), STATE_FILE);
+    const state = linkFree(path.dirname(resolved), stateFile) ? readState(stateFile, agyFolderOf) : { version: 1 as const, plugins: {} };
+    const allowSet = new Set(allow.map(realOrResolved));
+    const broken = homeBroken("antigravity", resolved);
+    const entries = Object.values(state.plugins).filter((entry) => {
+      const dir = path.join(resolved, "config", "plugins", entry.name);
+      return !broken && allowSet.has(entry.source) && !entry.stale && linkFree(resolved, dir) && fs.existsSync(dir);
+    });
+    const missing = [...allowSet].filter((source) => !entries.some((entry) => entry.source === source));
+    if (!entries.length) return { additionalRoots: [], plugins: [], missing, dispose: async () => undefined };
+    const temp = await fsp.mkdtemp(path.join(sessionOptions.tempRoot ?? os.tmpdir(), "fleet-agy-session-plugins-"));
+    let released: Promise<void> | null = null;
+    const dispose = () => released ??= fsp.rm(temp, { recursive: true, force: true });
+    try {
+      await fsp.chmod(temp, 0o700);
+      const base = await fsp.realpath(temp);
+      const root = path.join(base, "workspace");
+      const target = path.join(root, ".agents", "plugins");
+      await fsp.mkdir(target, { recursive: true });
+      const plugins: { source: string; folder: string }[] = [];
+      const mcp: Record<string, ExternalMcpServer> = {};
+      for (const entry of entries) {
+        if (sessionOptions.signal?.aborted) break;
+        const from = path.join(resolved, "config", "plugins", entry.name);
+        const folder = `${AGY_SESSION_PREFIX}${entry.name}`;
+        await copyTree(from, path.join(target, folder));
+        await rewriteJsonPaths(path.join(target, folder, "hooks.json"), from, path.join(target, folder));
+        plugins.push({ source: entry.source, folder });
+        for (const server of options.mcpServersOf(entry.source, entry.name)) if (!(server.name in mcp)) mcp[server.name] = server.config;
+      }
+      return { additionalRoots: [root], plugins, ...(Object.keys(mcp).length ? { externalMcpServers: mcp } : {}), missing, dispose };
+    } catch (error) {
+      await dispose();
+      throw error;
+    }
+  }
 }
 
 export type PluginHomes = ReturnType<typeof createPluginHomes>;
@@ -699,20 +737,22 @@ async function acquireLock(lockDir: string): Promise<() => Promise<void>> {
   }
 }
 
-function locateCodex(env: Record<string, string>) {
+/** `CODEX_BIN`이 있으면 그것만 쓴다(`locateCodexExecutable` 기본값). */
+function locateCodex(env: NodeJS.ProcessEnv) {
   return locateCodexExecutable({ env });
 }
 
-function locateAgy(env: Record<string, string>) {
-  return locateAgyExecutable({ env });
+/** `AGY_BIN`이 있으면 그것만 쓴다 — 세션 실행(`agyExecutableOverride`)과 같은 자리. */
+function locateAgy(env: NodeJS.ProcessEnv) {
+  const override = env.AGY_BIN?.trim() || undefined;
+  return locateAgyExecutable({ env, ...(override ? { override } : {}) });
 }
 
 /**
  * 그 홈의 `codex app-server`를 잠깐 띄운다. Fleet 관리 플러그인은 `-c`로 이 프로세스에서만 켜 `hooks/list`가 훅을 보이게
  * 한다(스레드를 열지 않으므로 MCP 는 뜨지 않는다 — 0.177.4 실측). 설정은 `config/batchWrite`로만 고친다.
  */
-async function openCodexAppServer(home: string, enableIds: readonly string[], env: Record<string, string>): Promise<CodexConfigPort | null> {
-  const codex = locateCodex(env);
+async function openCodexAppServer(home: string, enableIds: readonly string[], codex: ReturnType<typeof locateCodex>, env: Record<string, string>): Promise<CodexConfigPort | null> {
   if (!codex) return null;
   const args = [...codex.prefixArgs, "app-server", ...enableIds.flatMap((id) => ["-c", `plugins.${id}.enabled=true`])];
   const child: ChildProcess = spawn(codex.command, args, withHidden({ env: { ...env, CODEX_HOME: home }, cwd: home, stdio: ["pipe", "pipe", "ignore"] as ("pipe" | "ignore")[] }));

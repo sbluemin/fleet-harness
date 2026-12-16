@@ -123,6 +123,18 @@ describe("Console-owned plugin Agent", () => {
     await host.dispose();
   });
 
+  it("reports a signed-out account home as authentication_failed so the caller does not retry the same input", async () => {
+    const events: AgentEvent[] = [];
+    const engine = sdk(async () => run([
+      { type: "result", subtype: "success", is_error: true, error: "authentication_failed", result: "Not logged in · Please run /login" },
+    ]));
+    const host = createPluginAgentHost({ runtimes: { homes: accountHome(await sandbox()) }, createSdk: async () => engine });
+    const session = await host.createSession({ ...options, onEvent: event => events.push(event) });
+    await session.send("one");
+    expect(events.at(-1)).toEqual({ kind: "result", isError: true, detail: "authentication_failed", source: "message" });
+    await host.dispose();
+  });
+
   it("loads the resident agy tool profile from a private additional root, never from the user home", async () => {
     vi.stubEnv("FLEET_CONSOLE_WORKSPACE_SESSION_ID", "inherited-parent-objective");
     const root = await sandbox();

@@ -1387,6 +1387,13 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         if (!session) {
           const event = rotate ?? "opened";
           session = await openSession(runner, event);
+          // 인증 확인·기동을 기다리는 동안 계정이 바뀌면 큐를 소비하지 않고 새 좌표로 다시 연다.
+          if (!runner.stopping && coordinatesChanged(runner)) {
+            runner.rotateNext = "replaced";
+            runner.immediateNext = true;
+            setPhase(runner, "idle");
+            return;
+          }
           runner.rotateNext = null;
           runner.idleReclaimed = false;
           if (event === "replaced" && !silentIdle) wake(runner, "rotated");
@@ -1916,7 +1923,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       const message: QueuedMessage = { seq: entry.seq, text, ...(entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : {}), mentions: mentionsOf(entry), ...(entry.messageId ? { messageId: entry.messageId, attachments: entry.attachments, imageBytes: entry.imageBytes } : {}) };
       // 턴이 돌고 있으면 그 턴에 건넨다 — 다음 도구 경계에서 같은 턴이 읽는다. 이미지가 붙은 말은 보관·예산을 지는 다음 턴에 싣는다.
       const id = `m${entry.seq}`;
-      if (!message.messageId && runner.phase === "turn" && !runner.stopping && !runner.turnStopRequested && runner.session?.steer(text, id, entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : undefined)) { runner.hosted.set(id, message); return; }
+      if (!message.messageId && runner.phase === "turn" && !runner.stopping && !runner.turnStopRequested
+        && !runner.rotateNext && !coordinatesChanged(runner) && runner.session?.steer(text, id, entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : undefined)) { runner.hosted.set(id, message); return; }
       runner.messages.push(message);
       if (runner.turnStopRequested && !runner.stopping) runner.postStopMessageArrived = true;
       wake(runner, "message");

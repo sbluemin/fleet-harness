@@ -277,6 +277,7 @@ const JOURNAL_PAGE_KINDS: ReadonlySet<string> = new Set(["dispatch", "text", "to
  */
 const SESSION_MESSAGE_TOOL = "SendMessage";
 /** 채팅에 승인 카드가 없는 Codex 권한 요청(명령 실행·파일 변경)에 돌려주는 거절 사유. */
+const STALE_ACCOUNT_WORK_DETAILS = "Background work started on the previously selected account or provider is still running. Stop it or wait for it to finish, then send again; new messages are never sent on the previous account.";
 const CODEX_APPROVAL_UNAVAILABLE = "Fleet chat cannot approve this command or file change. The request was declined; continue without it or ask the person to run it.";
 /** 이 세션을 나중에 다시 깨우도록 예약하는 도구 — 성공한 호출이 있으면 그 턴은 외부 대기를 건 채 닫힌 것이다. */
 const WAKE_SCHEDULING_TOOLS: ReadonlySet<string> = new Set(["ScheduleWakeup", "CronCreate"]);
@@ -1081,6 +1082,8 @@ class AgentChatSession {
     if (!this.turnOpen || this.settlingStoppedTurn || !this.turnReachedChild) return false;
     const session = this.session;
     if (session === null || !session.steer) return false;
+    // 도는 턴의 자식이 지금 고른 공급자·계정이 아니면 새 말을 그 자식에 건네지 않는다 — 줄에 세워 턴 경계에서 새 세션이 받거나 거절한다.
+    if (this.staleFor(this.coordinates.model) !== null) return false;
     const display = presentation.display ?? text;
     const attachments = presentation.attachments ?? [];
     // 칩은 그대로 선다. 다만 이 칩은 "아직 우리 손에 있다"가 아니라 "건넸고 곧 집혀간다"이므로
@@ -2310,16 +2313,28 @@ class AgentChatSession {
   }
 
   /**
-   * 공급자·계정이 바뀌었으면 지금 자식을 접어 다음 턴이 새 CLI 세션을 열게 한다. 턴 경계에서만 부른다 — 도는 턴은 바꾸지 않는다.
-   * 살아 있는 백그라운드 작업이 있으면 그것이 끝날 때까지 미룬다. 자식을 접으면 그 작업도 함께 죽는다.
+   * 공급자·계정이 바뀌었으면 지금 자식을 접어 이 턴이 새 CLI 세션을 열게 한다. 턴 경계(디스패치 직전)에서만 부른다 — 도는 턴은 바꾸지 않는다.
+   *
+   * 새 입력은 어떤 경우에도 이전 공급자·계정의 자식에 가지 않는다. 그 자식에 아직 살아 있는 백그라운드 작업이 있으면 자식을 접는 것이
+   * 그 작업을 죽이므로 조용히 접지도, 이전 계정으로 보내지도 않고 `blocked`를 돌려준다 — 호출자가 이 입력을 명시적으로 거절한다.
    */
-  private rotateIfStale(): void {
+  private rotateIfStale(): "current" | "rotated" | "blocked" {
     const session = this.session;
-    if (!session || this.sessionFlight || this.turnOpen || this.commandLane !== null || this.liveJobs.size > 0) return;
+    if (!session) return "current";
     const reason = this.staleFor(this.coordinates.model);
-    if (reason === null) return;
+    if (reason === null) return "current";
+    if (this.liveJobs.size > 0 || this.turnOpen || this.commandLane !== null) return "blocked";
     this.nextOpenReason = reason;
     this.retireSession(session);
+    return "rotated";
+  }
+
+  /** 이전 공급자·계정의 백그라운드 작업이 남아 새 입력을 받지 못한 턴을 사유와 함께 닫는다. */
+  private refuseForStaleAccount(lane: string | null): void {
+    this.push({ kind: "error", code: "chat_account_switch_pending" });
+    this.endCommandLane({ ok: false });
+    this.closeTurn({ ok: false, failure: { error: "account_switch_pending", error_details: STALE_ACCOUNT_WORK_DETAILS } });
+    if (lane !== null) this.seed.reportActivity(false);
   }
 
   /**
@@ -3142,7 +3157,10 @@ class AgentChatSession {
    * 잡을 `stopped`로 닫는 이유: 그 작업들은 자식과 함께 사라졌다. 원장에 "도는 중"으로 남겨 두면
    * 화면은 오지 않을 결말을 기다리고, 그 조용한 거짓말이 이 원장이 고치려던 바로 그것이다.
    */
-  private retireSession(session: RuntimeSession): void {
+  /**
+   * `keepTurn`은 디스패치가 보내기 직전에 낡은 자식을 갈아 끼울 때만 쓴다 — 그 턴은 아직 자식에 닿지 않았고 새 자식이 이어 받는다.
+   */
+  private retireSession(session: RuntimeSession, options: { readonly keepTurn?: true } = {}): void {
     // 이미 정산한 자식이다(런타임이 바뀌는 좌표 변경이 먼저 접었다). 그 리더가 늦게 끝나도 지금 대화의 턴·잡·건넨 말은 다음 자식의
     // 것이므로 건드리지 않고 닫기만 한다.
     if (this.retiredSessions.has(session)) {
@@ -3190,6 +3208,7 @@ class AgentChatSession {
     // 정비 줄도 여기서 함께 정산해야 한다: 그 줄은 `turnOpen`을 세우지 않으므로 `closeTurn`이
     // 곧바로 되돌아가고, 그러면 `awaitingTurn`이 영영 풀리지 않아 `turnFlight`가 멈춘 채 이
     // 세션의 다음 메시지가 전부 대기열에 갇힌다.
+    if (options.keepTurn) return;
     this.settlingStoppedTurn = false;
     this.endCommandLane({ ok: false });
     this.closeTurn({ ok: false });
@@ -3217,8 +3236,8 @@ class AgentChatSession {
     await this.awaitTurnClose();
     // 기다리는 동안 세션이 접혔거나 중지가 눌렸다면 이 턴은 시작하지 않는다.
     if (this.disposed || stopped()) return;
-    // 지난 턴 동안 공급자·계정이 바뀌었으면 이 턴은 새 CLI 세션에서 돈다.
-    this.rotateIfStale();
+    // 지난 턴 동안 공급자·계정이 바뀌었으면 이 턴은 새 CLI 세션에서 돈다. 이전 계정의 작업이 남아 접을 수 없으면 아래에서 거절한다.
+    let rotation = this.rotateIfStale();
     // 정비 명령은 말풍선도 턴도 세우지 않는다 — 자기 줄 하나가 지시와 진행과 결말을 함께 진다.
     const lane = readChatCommandLaneName(text);
     if (lane === null) {
@@ -3280,15 +3299,27 @@ class AgentChatSession {
         this.closeTurn(stopped() ? { stopped: true } : { ok: false });
         return;
       }
-      if (lane === null) this.requestContextSnapshot(session, "start");
-      await session.send({ id: randomUUID(), content: tagChatOrigin(text, by, presentation.display, presentation.format) });
+      // 보내기 직전에 판을 다시 본다 — 여는 사이(prepare·sessionFlight)나 좌표 비행 사이에 계정·공급자가 바뀌었을 수 있다.
+      // 바뀌었으면 이 자식에는 보내지 않는다. 접을 수 있으면 새 자식을 열어 거기로 보내고, 접을 수 없으면 거절한다.
+      let target = session;
+      for (let attempt = 0; rotation !== "blocked" && this.staleFor(this.coordinates.model) !== null; attempt++) {
+        if (attempt >= 2 || this.liveJobs.size > 0) { rotation = "blocked"; break; }
+        this.nextOpenReason = this.staleFor(this.coordinates.model);
+        this.retireSession(target, { keepTurn: true });
+        target = await this.ensureSession();
+        if (stopped()) { this.endCommandLane({ ok: false }); this.closeTurn({ stopped: true }); return; }
+      }
+      if (rotation === "blocked") { this.refuseForStaleAccount(lane); return; }
+      const sendTo = target;
+      if (lane === null) this.requestContextSnapshot(sendTo, "start");
+      await sendTo.send({ id: randomUUID(), content: tagChatOrigin(text, by, presentation.display, presentation.format) });
       // 이제부터 이 턴은 자식의 것이기도 하다 — 중지해도 자식이 결말을 낸다.
       this.turnReachedChild = true;
       this.seed.onTurnDelivered?.();
       await settled;
       // 문맥을 바꾼 명령의 결과는 계기에 곧바로 실린다 — 압축이 얼마를 되찾았는지, 초기화 뒤
       // 창이 얼마나 비었는지는 지금 물어야 알 수 있다.
-      if (lane !== null && this.session === session) this.requestContextSnapshot(session, "end");
+      if (lane !== null && this.session === sendTo) this.requestContextSnapshot(sendTo, "end");
     } catch (error) {
       // 중지는 실패가 아니다 — 오류 줄을 세우면 사용자가 스스로 한 일을 고장으로 읽는다.
       this.endCommandLane({ ok: !stopped() ? false : true });

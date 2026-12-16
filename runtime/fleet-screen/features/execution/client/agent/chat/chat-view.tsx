@@ -834,9 +834,11 @@ export function AgentChatView({
           ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">
               {t("terminal.chat.modelUnsupported")}{state.modelRefusal ? ` ${state.modelRefusal}` : null}
             </div>
-          : state.errorCode === "chat_turn_failed"
-            ? <div className="agent-chat-sys agent-chat-sys--error">{t("terminal.chat.turnFailed")}</div>
-            : null}
+          : state.errorCode === "chat_account_switch_pending"
+            ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{t("terminal.chat.accountSwitchPending")}</div>
+            : state.errorCode === "chat_turn_failed"
+              ? <div className="agent-chat-sys agent-chat-sys--error">{t("terminal.chat.turnFailed")}</div>
+              : null}
       {stopFailed
         ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{t("terminal.chat.stopFailed")}</div>
         : null}

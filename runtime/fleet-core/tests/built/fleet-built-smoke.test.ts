@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { REAPER_DRAIN_MAX_MS } from "@fleet-console/lifecycle";
+import { accountIdentity, createProviderAuthService, createRuntimeAccountStore, newRuntimeAccount } from "@fleet-console/models";
 import { CONSOLE_SERVE_EXIT_LOCK_HELD, CONSOLE_STOP_DEADLINE_MS, CONSOLE_STOP_REQUEST_REVISION, ESCALATION_MARGIN_MS, EXTERNAL_ESCALATION_MS, OWNED_GROUP_TERM_GRACE_MS, PROCESS_TABLE_TIMEOUT_MS, consoleExitRecordPath, parseConsoleExitRecord } from "@fleet-console/protocol/lifecycle";
 
 import { resolveSiblingConsoleCliPath } from "../../cli/update/stop-console.js";
@@ -216,7 +217,7 @@ afterEach(async () => {
   // I2 main path: `fleet console stop` while an agent is mid-turn and ignores SIGTERM. The Console must account for that
   // agent and everything else it started before it is gone, although stop returns as soon as the lock is released.
   it.skipIf(process.platform === "win32")("stops with an agent mid-turn and leaves no process behind", async () => {
-    const run = createRun("graceful");
+    const run = await createRun("graceful");
     const consoleProcess = spawnConsole(run);
     const startedAt = Date.now();
     const endpoint = await waitForReady(run, consoleProcess.pid!);
@@ -237,7 +238,7 @@ afterEach(async () => {
   // and after the lock is released while the SDK still reaps an agent that ignored SIGTERM. A serve that died in the second
   // stretch would take the SDK's SIGKILL timer with it and orphan the agent and its MCP child.
   it.skipIf(process.platform === "win32")("finishes its shutdown and leaves no process behind when SIGTERM and SIGINT arrive again mid-cleanup and after the lock is released", async () => {
-    const run = createRun("resignal");
+    const run = await createRun("resignal");
     const stalled = path.join(run.dir, "stalled");
     const release = path.join(run.dir, "release");
     // Test-only preload: the last cleanup step (lock release) waits for the release file, so the repeated signals land
@@ -287,7 +288,7 @@ afterEach(async () => {
   // allows a busy loop), which moves the reap to about 10.6s; stop must still not SIGKILL the Console first. The signature is the order, not the orphan: a reaper would hide the orphan before
   // stop's own fix lands. The Console shares a process group with a parent and a sibling, as a Desktop sidecar does.
   it.skipIf(process.platform === "win32")("lets the Console's own shutdown deadline finish before stop escalates", async () => {
-    const run = createRun("escalation");
+    const run = await createRun("escalation");
     const stall = stallShutdownWithLockHeld(run, { freezeBeforeDeadline: true });
     const group = spawnGroup(run, { preload: stall.preload });
     const consolePid = await group.consolePid;
@@ -314,7 +315,7 @@ afterEach(async () => {
   // for 2.5s when the stop signal arrives, so its own deadline lands after any external escalation: whatever kills the
   // Console then, nothing it started may outlive it.
   it.skipIf(process.platform === "win32")("leaves no process behind when stop has to escalate past a Console stalled at the signal", async () => {
-    const run = createRun("frozen");
+    const run = await createRun("frozen");
     const stall = stallShutdownWithLockHeld(run, { freezeOnSignalMs: 2_500 });
     const consoleProcess = spawnConsole(run, { preload: stall.preload });
     const startedAt = Date.now();
@@ -335,7 +336,7 @@ afterEach(async () => {
   // within its budget. The agent CLI ignores SIGTERM, so its group's leader is still this Console's child: the deadline must
   // end that group without the table, and stop must still let the deadline finish first.
   it.skipIf(process.platform === "win32")("ends a live agent group at the deadline without a process table", async () => {
-    const run = createRun("no-ps");
+    const run = await createRun("no-ps");
     const stall = stallShutdownWithLockHeld(run);
     const consoleProcess = spawnConsole(run, { preload: stall.preload, env: { PATH: [hangingProcessTable(run), run.env.PATH].join(":") } });
     const startedAt = Date.now();
@@ -359,7 +360,7 @@ afterEach(async () => {
   // started may outlive it. Both need the Console's (slow) process table, which the deadline reads once, so it ends within
   // one table budget of its own and the external escalation keeps its margin.
   it.skipIf(process.platform === "win32")("reports a Console that ended by its own deadline as not cleanly stopped", async () => {
-    const run = createRun("outcome");
+    const run = await createRun("outcome");
     const stall = stallShutdownWithLockHeld(run, { strayChild: true, recordSignal: true });
     const psCalls = path.join(run.dir, "console-ps-calls");
     const consoleProcess = spawnConsole(run, { preload: stall.preload, env: { PATH: [slowProcessTable(run, 400, psCalls), run.env.PATH].join(":"), FAKE_AGENT_LEADER_EXITS: "1" } });
@@ -396,7 +397,7 @@ afterEach(async () => {
   // instead of a SIGKILL right after SIGTERM. Production start waits CONSOLE_START_TIMEOUT_MS (60s); this case injects a
   // shorter budget through FLEET_TEST_CONSOLE_START_TIMEOUT_MS. The unset default is asserted in cli.test.ts.
   it.skipIf(process.platform === "win32")("lets a starting Console that holds the lock stop by itself when start gives up on it", async () => {
-    const run = createRun("starting");
+    const run = await createRun("starting");
     const marker = path.join(run.dir, "starting-stalled");
     const exited = path.join(run.dir, "exited");
     // Remote-listener activation is awaited before ready. Unlike an incidental mkdir, this enabled startup step
@@ -441,7 +442,7 @@ afterEach(async () => {
   // L5, d48e62ac (I2; L3 and I1 as guards). An uncaught exception while serving ends the Console at once; the next Console
   // must find the slot usable, nothing the crashed one started may still run, and whatever reaps it stays inside its tree.
   it.skipIf(process.platform === "win32")("leaves no process behind and a reclaimable lock after a crash while serving", async () => {
-    const run = createRun("crash");
+    const run = await createRun("crash");
     const preload = writePreload(run, "crash.mjs", [
       "process.on('SIGUSR2', () => setImmediate(() => { throw new Error('lifecycle suite injected crash'); }));",
     ]);
@@ -467,7 +468,7 @@ afterEach(async () => {
   // The killed Console reached its slot through a symlinked parent (as /var reaches /private/var on macOS) and the next one
   // through the real path: both spellings name one slot, so the killed Console's leftovers are the next one's to reclaim.
   it.skipIf(process.platform === "win32")("leaves no process behind and reclaims the lock and leftovers after an external SIGKILL", async () => {
-    const run = createRun("sigkill");
+    const run = await createRun("sigkill");
     const linked = path.join(run.dir, "linked-root");
     fs.symlinkSync(run.root, linked, "dir");
     const group = spawnGroup(run, { env: { FLEET_DATA_DIR: linked, FLEET_CONSOLE_DATA_DIR: path.join(linked, "console") } });
@@ -501,7 +502,7 @@ afterEach(async () => {
     const sdkCloseMaxMs = 2_000 + 5_000;
     expect(Math.max(sdkCloseMaxMs, OWNED_GROUP_TERM_GRACE_MS) + PROCESS_TABLE_TIMEOUT_MS + ESCALATION_MARGIN_MS,
       "정지 grace는 SDK 종료와 겹쳐야 하고, 증명 조회와 스케줄링 여유까지 B_int 안에 들어야 한다").toBeLessThan(CONSOLE_STOP_DEADLINE_MS);
-    const run = createRun("plugin-stop");
+    const run = await createRun("plugin-stop");
     run.env.FAKE_AGENT_SHUTDOWN_RESIDUAL = "1";
     const consoleProcess = spawnConsole(run);
     const startedAt = Date.now();
@@ -529,7 +530,7 @@ afterEach(async () => {
   // is broken anyway (the lock file removed by hand, or by a legacy shell), the Console that then wins may reclaim only what a
   // dead Console left: the attachments of a Console that is still serving are not leftovers.
   it.skipIf(process.platform === "win32")("never lets another Console write or remove what a live Console owns", async () => {
-    const run = createRun("exclusive");
+    const run = await createRun("exclusive");
     const owner = spawnConsole(run);
     const endpoint = await waitForReady(run, owner.pid!);
     const attachment = await uploadAttachment(run, endpoint);
@@ -558,7 +559,7 @@ afterEach(async () => {
   // delivery (202 → exit record clean with stopReason request) with no escalation. Requires built dist artifacts
   // (FLEET_BUILT_SMOKE=1).
   it("delivers a token-authenticated stop request on the Windows client path and records clean without signals", async () => {
-    const run = createRun("win-request-stop");
+    const run = await createRun("win-request-stop");
     const consoleProcess = spawnConsole(run);
     const endpoint = await waitForReady(run, consoleProcess.pid!);
     expect(endpoint).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
@@ -590,7 +591,7 @@ afterEach(async () => {
   // W2. An uncaught exception while a fake agent, its MCP child, and a detached grandchild are running. The job closes
   // with the process, so none of them is still the process we recorded.
   it.skipIf(process.platform !== "win32")("leaves no grandchild after a crash", async () => {
-    const run = createRun("win-crash");
+    const run = await createRun("win-crash");
     const crashFile = path.join(run.dir, "crash");
     const consoleProcess = spawnConsole(run, {
       preload: writePreload(run, "crash.mjs", crashPreload(crashFile)),
@@ -624,7 +625,7 @@ afterEach(async () => {
   // (not registered), are still the same processes after the Console is killed. A second Console is not booted: the
   // sentinel is already an unrelated pid.
   it.skipIf(process.platform !== "win32")("does not signal a sentinel or a detached hand-off when the Console is killed", async () => {
-    const run = createRun("win-sentinel");
+    const run = await createRun("win-sentinel");
     const handoffFile = path.join(run.dir, "handoff.json");
     const consoleProcess = spawnConsole(run, { preload: writePreload(run, "handoff.mjs", handoffPreload(handoffFile)) });
     await waitForReady(run, consoleProcess.pid!);
@@ -647,7 +648,7 @@ afterEach(async () => {
   // W6. The representative degraded path: koffi will not load. The Console still becomes ready and records
   // containment_degraded. Create and assign failures are the same record kind, locked on the port itself.
   it.skipIf(process.platform !== "win32")("boots and records containment_degraded when koffi will not load", async () => {
-    const run = createRun("win-degraded");
+    const run = await createRun("win-degraded");
     // The same injection the host already trusts. The directory is outside the checkout, so module lookup cannot
     // walk back into this repo's node_modules and find koffi. No test-only product hook.
     const fakeRoot = path.join(run.tmp, "empty-console-package");
@@ -688,7 +689,7 @@ function handoffPreload(handoffFile: string): readonly string[] {
 }
 
 async function expectWindowsExternalKill(kind: "terminate" | "taskkill"): Promise<void> {
-  const run = createRun(kind === "taskkill" ? "win-taskkill" : "win-terminate");
+  const run = await createRun(kind === "taskkill" ? "win-taskkill" : "win-terminate");
   const consoleProcess = spawnConsole(run, { env: { FAKE_AGENT_DETACHED_GRANDCHILD: "1" } });
   const endpoint = await waitForReady(run, consoleProcess.pid!);
   await openWorkload(run, endpoint);
@@ -791,7 +792,7 @@ interface LifecycleRun {
  * Development Data) and TMPDIR outside the checkout. The child environment is built from nothing, never inherited, so a
  * Console that launched this suite cannot lend it its slot, resume port or child-session marker.
  */
-function createRun(name: string): LifecycleRun {
+async function createRun(name: string): Promise<LifecycleRun> {
   const base = path.join(repoRoot, ".fleet", "isolated", "lifecycle");
   fs.mkdirSync(base, { recursive: true });
   const dir = fs.mkdtempSync(path.join(base, `${name}-`));
@@ -827,6 +828,7 @@ function createRun(name: string): LifecycleRun {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       CLAUDE_BIN: FAKE_AGENT,
       FAKE_AGENT_DIR: agentDir,
+      FAKE_AGENT_EMAIL: FAKE_ACCOUNT_EMAIL,
     },
   };
   RUNS.push(run);
@@ -837,7 +839,21 @@ function createRun(name: string): LifecycleRun {
     // The agent stand-in is a `#!/usr/bin/env node` script: only this Node goes on PATH, never a directory of real CLIs.
     fs.symlinkSync(process.execPath, path.join(pathbin, "node"));
   }
+  await seedClaudeAccount(path.join(root, "console"));
   return run;
+}
+
+/** The address the agent stand-in reports from `auth status`; a reserved domain, never a real account. */
+const FAKE_ACCOUNT_EMAIL = "lifecycle@fixture.invalid";
+
+/**
+ * Claude launches run only in the selected account's isolated home, signed in as the account recorded for it.
+ * Select one through the product's own account store before the Console starts; the stand-in answers as that account.
+ */
+async function seedClaudeAccount(consoleDataDir: string): Promise<void> {
+  const accounts = createRuntimeAccountStore(createProviderAuthService({ dataDir: consoleDataDir }));
+  const row = { ...newRuntimeAccount(true), email: FAKE_ACCOUNT_EMAIL, identity: accountIdentity(FAKE_ACCOUNT_EMAIL) };
+  await accounts.save("claude", await accounts.list("claude"), [row], row.id);
 }
 
 /**
@@ -959,6 +975,7 @@ function windowsRunEnv(home: string, tmp: string, claudeTmp: string, pathbin: st
     FAKE_AGENT_NODE: process.execPath,
     FAKE_AGENT_SCRIPT: FAKE_AGENT,
     FAKE_AGENT_DIR: agentDir,
+    FAKE_AGENT_EMAIL: FAKE_ACCOUNT_EMAIL,
     FAKE_AGENT_LOG: path.join(pathbin, "claude-fake.log"),
   };
 }

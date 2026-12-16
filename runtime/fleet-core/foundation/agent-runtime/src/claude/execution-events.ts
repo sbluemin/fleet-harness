@@ -20,6 +20,8 @@ export type ClaudeExecutionEvent =
       readonly isError: boolean;
       readonly detail?: string;
       readonly source: "message" | "incomplete" | "watchdog";
+      /** 자식이 결과나 앞선 assistant에 실은 API 오류 코드(예: `authentication_failed`). 없으면 생략한다. */
+      readonly error?: string;
       /** 자식이 보고한 턴의 사용량. 결과 메시지가 싣지 않으면 없다. */
       readonly usage?: ClaudeExecutionUsage;
     }
@@ -178,11 +180,13 @@ function decodeResult(message: Record<string, unknown>, contextTokens: number | 
   const usage = decoded === null || contextTokens === null ? decoded : { ...decoded, contextTokens };
   // 결과가 원문을 싣지 않아도 assistant가 실은 오류 코드로 원인을 말한다(미로그인은 이 자리뿐일 수 있다).
   const detail = typeof message.result === "string" ? message.result : assistantError ?? undefined;
+  const error = typeof message.error === "string" && message.error.trim().length > 0 ? message.error.trim() : assistantError ?? undefined;
   return [{
     kind: "result",
     isError: message.is_error === true,
     ...(detail !== undefined ? { detail } : {}),
     source: "message",
+    ...(message.is_error === true && error !== undefined ? { error } : {}),
     ...(usage === null ? {} : { usage }),
   }];
 }

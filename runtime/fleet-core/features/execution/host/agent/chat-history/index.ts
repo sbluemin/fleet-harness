@@ -20,7 +20,8 @@ export interface ChatHistory {
 }
 export interface ChatHistoryStore {
   open(objectiveId: string, context: HistoryContext): ChatHistory;
-  remove(objectiveId: string): Promise<void>;
+  /** Capture before deleting the record; call only after the durable deletion succeeds. */
+  prepareRemoval(objectiveId: string): () => Promise<void>;
 }
 interface StoreOptions {
   readonly consoleDataDir: string;
@@ -101,7 +102,9 @@ async function snapshot(file: string, context: HistoryContext, projects: string,
 export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
   const projects = path.resolve(opts.legacyProjectsDir ?? path.join(process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(homedir(), ".claude"), "projects"));
   const writers = new Map<string, { lines: string[]; done: Promise<void> }>();
-  const removed = new Set<string>();
+  // Each committed removal invalidates old handles. A retry that recreates the
+  // same member id must wait for the unlink before reading or writing its file.
+  const removals = new Map<string, Promise<void>>();
   function locate(id: string) {
     const record = segment(id) ? opts.resolveObjective(id) : null;
     const owner = record?.commodoreId;
@@ -113,8 +116,10 @@ export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
     const current = writers.get(file);
     if (current) { current.lines.push(line); return; }
     const lines = [line];
+    const previousRemoval = removals.get(file);
     const done = Promise.resolve().then(async () => {
       try {
+        await previousRemoval;
         while (lines.length) {
           const safe = await scopedFile(opts.consoleDataDir, file);
           await appendLine(safe, lines.splice(0).join("\n"));
@@ -125,7 +130,7 @@ export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
       } finally {
         // Retire synchronously with the final queue check so that a subsequent
         // append always has either a running drain or a new one.
-        writers.delete(file);
+        if (writers.get(file)?.lines === lines) writers.delete(file);
       }
     });
     writers.set(file, { lines, done });
@@ -133,8 +138,11 @@ export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
   return {
     open(id, context) {
       const file = locate(id);
-      const flush = async () => { if (file) await writers.get(file)?.done; };
-      const active = () => file && !removed.has(file) && locate(id) === file ? file : null;
+      const previousRemoval = file ? removals.get(file) : undefined;
+      const flush = async () => {
+        if (file) await Promise.all([removals.get(file), writers.get(file)?.done]);
+      };
+      const active = () => file && removals.get(file) === previousRemoval && locate(id) === file ? file : null;
       async function read(options: PageOptions, signal?: AbortSignal) {
         await flush();
         const target = active();
@@ -190,18 +198,27 @@ export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
         flush,
       };
     },
-    async remove(id) {
+    prepareRemoval(id) {
       const file = locate(id);
-      if (!file) return;
-      removed.add(file);
-      await writers.get(file)?.done;
-      try {
-        const safe = await scopedFile(opts.consoleDataDir, file);
-        const stat = await fs.lstat(safe);
-        if (stat.isFile() && stat.nlink === 1) await fs.unlink(safe);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
+      if (!file) return async () => {};
+      const previousRemoval = removals.get(file);
+      return () => {
+        const current = removals.get(file);
+        if (current && current !== previousRemoval) return current;
+        const pending = writers.get(file)?.done;
+        writers.delete(file);
+        const removal = Promise.all([previousRemoval, pending]).then(async () => {
+          try {
+            const safe = await scopedFile(opts.consoleDataDir, file);
+            const stat = await fs.lstat(safe);
+            if (stat.isFile() && stat.nlink === 1) await fs.unlink(safe);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+        });
+        removals.set(file, removal);
+        return removal;
+      };
     },
   };
 }

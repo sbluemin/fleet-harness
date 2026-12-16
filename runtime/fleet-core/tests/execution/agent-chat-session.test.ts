@@ -1651,6 +1651,79 @@ describe("AgentChatRegistry — idle child eviction", () => {
     }
   });
 
+  it("never sends new input on the previous account while its background work lives, and switches once that work ends", async () => {
+    const home = tempDir("chat-switch-bg-");
+    const homes = fakeHomes(home);
+    const { factory, openSession, sends, liveSession } = createFakeSdkFactory([
+      { messages: [
+        { type: "system", subtype: "task_started", task_id: "shell-a", task_type: "local_bash", description: "watch on account A" },
+        { type: "result", subtype: "success", is_error: false, duration_ms: 1 },
+      ] },
+      { messages: [{ type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+    ]);
+    const registry = new AgentChatRegistry(factory, { idleTtlMs: null });
+    try {
+      const chat = await registry.ensure("switch-bg", () => ({ ...seedFor(), runtimes: runtimesFor(home, homes) }));
+      const events: AgentChatStreamEvent[] = [];
+      chat.subscribe((entry) => events.push(entry.event));
+      chat.send("start job on A");
+      await drainTurn(registry, "switch-bg");
+
+      // 계정 B를 고르고(A 로그아웃 포함) 새 말을 보낸다. A의 작업이 살아 있으므로 A 자식에 보내지도, 몰래 접지도 않고 거절한다.
+      homes.bump("claude");
+      chat.send("on account B");
+      await drainTurn(registry, "switch-bg");
+      expect(sends).toEqual(["start job on A"]);
+      expect(openSession).toHaveBeenCalledTimes(1);
+      expect(events.filter((event) => event.kind === "error").map((event) => (event as { code: string }).code)).toContain("chat_account_switch_pending");
+      expect(events.findLast((event) => event.kind === "turn-end")).toMatchObject({ ok: false, failure: { error: "account_switch_pending" } });
+
+      // A의 작업이 끝나면 다음 말은 새 CLI 세션(계정 B)에서 돈다.
+      liveSession()!.emit({ type: "system", subtype: "task_notification", task_id: "shell-a", status: "completed", summary: "done" });
+      await vi.waitFor(() => expect(events.some((event) => event.kind === "job-end")).toBe(true));
+      chat.send("on account B again");
+      await drainTurn(registry, "switch-bg");
+      expect(openSession).toHaveBeenCalledTimes(2);
+      expect(sends).toEqual(["start job on A", "on account B again"]);
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
+  it("re-checks the account right before sending when it changes while the child is opening", async () => {
+    const home = tempDir("chat-switch-open-");
+    const homes = fakeHomes(home);
+    const { factory, sends } = createFakeSdkFactory([
+      { messages: [{ type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+    ]);
+    let opens = 0;
+    const switchingFactory = vi.fn(async (options: Record<string, unknown>) => {
+      const sdk = await (factory as (opts: Record<string, unknown>) => Promise<{ openSession: (req: Record<string, unknown>) => Promise<unknown> }>)(options);
+      return {
+        ...sdk,
+        openSession: vi.fn(async (req: Record<string, unknown>) => {
+          const opened = await sdk.openSession(req);
+          // 첫 자식이 열리는 사이 사람이 계정을 바꾼다.
+          if (opens++ === 0) homes.bump("claude");
+          return opened;
+        }),
+      };
+    }) as never;
+    const recorded = fakeHistory();
+    const registry = new AgentChatRegistry(switchingFactory);
+    try {
+      const chat = await registry.ensure("switch-open", () => ({ ...seedFor(), runtimes: runtimesFor(home, homes), history: recorded.history }));
+      chat.send("hello");
+      await drainTurn(registry, "switch-open");
+      // 이전 계정으로 연 자식에는 보내지 않고, 새 계정의 자식이 그 말을 한 번만 받는다.
+      expect(opens).toBe(2);
+      expect(sends).toEqual(["hello"]);
+      expect(recorded.boundaries.map((boundary) => boundary.reason)).toEqual(["open", "account-switch"]);
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
   it("reclaims an idle Antigravity child and reopens it as a new ACP session without loading history", async () => {
     const cwd = tempDir("chat-idle-agy-");
     const methodLog = path.join(cwd, "methods.log");

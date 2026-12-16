@@ -506,6 +506,11 @@ function agentResultOf(result: RuntimeTurnResult): AgentEvent | null {
     return { kind: "result", isError: false, ...(result.answer === undefined ? {} : { detail: result.answer }), source: "message", ...(usage ? { usage } : {}) };
   }
   const { code, reason, lastMessage } = result.failure;
+  // 로그인이 없는 계정 홈은 런타임 어휘(`authentication-required`)로 온다. 사유 문장은 런타임마다 다르므로 그대로 넘기지 않고
+  // 미로그인의 정확한 이름(`authentication_failed`)으로 말한다 — 호출자가 그것을 로그인 원인으로 분류해 같은 입력을 재시도하지 않는다.
+  if (code === "authentication-required") {
+    return { kind: "result", isError: true, detail: "authentication_failed", source: "message", ...(usage ? { usage } : {}) };
+  }
   if (reason === "error" || code === "disconnected" || (code === "incomplete" && reason === undefined)) return null;
   const source = reason === "watchdog" ? "watchdog" as const : reason === "incomplete" ? "incomplete" as const : "message" as const;
   return { kind: "result", isError: true, ...(lastMessage === undefined ? {} : { detail: lastMessage }), source, ...(usage ? { usage } : {}) };

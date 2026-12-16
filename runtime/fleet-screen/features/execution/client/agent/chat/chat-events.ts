@@ -1090,6 +1090,7 @@ const TRANSIENT_TURN_ERROR_CODES: ReadonlySet<string> = new Set([
   "chat_cli_signed_out",
   "chat_turn_failed",
   "chat_model_unsupported",
+  "chat_account_switch_pending",
 ]);
 
 /** 지휘관 채팅의 CLI 원인 오류 코드 → C2 원인 카드가 읽는 원인. */
