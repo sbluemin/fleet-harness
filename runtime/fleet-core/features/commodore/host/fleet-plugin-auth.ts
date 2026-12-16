@@ -77,7 +77,8 @@ export function createFleetPluginAuth(options: Options) {
       if (start) return { ...row, state: "pending", authUrl: (await start).url, local: true };
       const client = await oauth.clientInfo(id, url);
       const view = { ...row, ...(client ? { client } : {}) };
-      if (failures.get(id) === "locked") failures.delete(id);
+      // 첫 저장이 거절되면 아직 읽을 파일이 없다. 자동 폴링으로 잠금 오류를 지우지 않는다.
+      if (refresh && failures.get(id) === "locked") failures.delete(id);
       const failure = failures.get(id);
       if (failure && !refresh) return { ...view, state: "failed", failure };
       if (await oauth.connected(id)) {
@@ -175,6 +176,7 @@ export function createFleetPluginAuth(options: Options) {
           async accessToken() {
             try {
               const token = await oauth.accessToken(id);
+              if (token && ["timeout", "unreachable", "error"].includes(failures.get(id) ?? "")) failures.delete(id);
               authenticated = !!token;
               return token;
             } catch (error) {

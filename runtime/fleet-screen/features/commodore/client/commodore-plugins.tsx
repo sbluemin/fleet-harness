@@ -726,6 +726,7 @@ function usePluginAuth(installedKey: string) {
   const [view, setView] = useState<CommodorePluginAuthView | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [round, setRound] = useState(0);
+  const manualRefresh = useRef(false);
   const sent = useRef(0);
   const applied = useRef(0);
   const track = () => {
@@ -737,7 +738,9 @@ function usePluginAuth(installedKey: string) {
     let live = true;
     const apply = track();
     const seq = sent.current;
-    void postCommodorePlugins<CommodorePluginAuthView>("/commodore/plugins/auth/status", {})
+    const refresh = manualRefresh.current;
+    manualRefresh.current = false;
+    void postCommodorePlugins<CommodorePluginAuthView>("/commodore/plugins/auth/status", refresh ? { refresh } : {})
       .then((next) => { if (live) apply(next); }, () => { if (live && seq === sent.current) setUnavailable(true); });
     return () => { live = false; };
   }, [installedKey, round]);
@@ -747,7 +750,7 @@ function usePluginAuth(installedKey: string) {
     const timer = window.setTimeout(() => setRound((n) => n + 1), AUTH_POLL_MS);
     return () => window.clearTimeout(timer);
   }, [pending, view]);
-  return { view, track, unavailable, refresh: () => setRound((n) => n + 1) };
+  return { view, track, unavailable, refresh: () => { manualRefresh.current = true; setRound((n) => n + 1); } };
 }
 
 function serverNeedsAttention(server: ServerAuth): boolean {
