@@ -17,7 +17,7 @@ import {
 } from "@fleet-console/protocol/features/models/shared/quota";
 import type { CliAuthProvider } from "@fleet-console/protocol/features/models/shared/oauth";
 import { isLoginProvider, isHostQuotaProvider, PROVIDER_ORDER_DEFAULT, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { AccountIdentity, AccountUsagePreview, ProviderAccounts, providerAccounts, CurrentAccount } from "./codex-accounts.js";
+import { AccountIdentity, AccountUsagePreview, ProviderAccounts, providerAccounts, needsAccountLogin, CurrentAccount } from "./codex-accounts.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
 import { clampPercent, displayPercent, isFinitePercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
@@ -1281,7 +1281,7 @@ export function QuotaPanel({ api, locale, labelId, spotlightProvider = null, spo
     const accounts = providerAccounts(data, id);
     const selected = accounts?.rows.find((row) => row.id === accounts.selectedId);
     const accountsId = `${accountsPrefix}-${id}`;
-    const accountsOpen = openAccounts[id] ?? false;
+    const accountsOpen = openAccounts[id] ?? (!!selected && needsAccountLogin(id, selected));
     const renderReadings = ({ quota }: { quota: ProviderDto }) => <>
       {quota.status === "stale" && <StatusStrip kind="stale">{t("quota.stale", { provider: providerName(id), t: elapsed(quota.fetchedAt, now) })}</StatusStrip>}
       {hasReadableWindows(quota) && <QuotaReadings provider={quota} now={now} locale={locale} t={t} />}
@@ -1310,7 +1310,8 @@ export function QuotaPanel({ api, locale, labelId, spotlightProvider = null, spo
           }}>
           <div>
             <ProviderAccounts provider={id} key={quotaServerGeneration()} accounts={accounts} api={api} t={t} signingIn={logins[id].phase !== "idle"}
-              spotlightAccount={activeSpotlight === id ? child : null} meters={renderReadings} />
+              spotlightAccount={activeSpotlight === id ? child : null} meters={renderReadings} onOpenProviderModels={onOpenProviderModels} />
+            {!onOpenProviderModels && <LoginProgress api={api} provider={id} login={logins[id]} now={now} t={t} />}
             {onOpenProviderModels && <button type="button" className="quota-disconnect" onClick={onOpenProviderModels}>{t("quota.accounts.manage")}</button>}
           </div>
         </div>
