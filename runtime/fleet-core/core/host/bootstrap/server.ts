@@ -3491,7 +3491,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         chatHistory,
         pluginHomes: () => commodore?.pluginHomes,
         syncPlugins: async (provider, home) => {
-          if (!commodore) throw new Error("plugins_unavailable");
+          // 기동 중 사령관 기능이 준비되기 전에는 이번 홈 동기화만 건너뛴다.
+          if (!commodore) return;
           const report = await commodore.pluginHomes.syncPlugins(provider, home);
           if (report.failed.length) recordFailure("plugin_home_sync_failed", new Error("plugin_sync_incomplete"));
         },
