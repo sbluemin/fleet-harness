@@ -89,6 +89,7 @@ enum class ConsoleRoute(internal val path: String) {
   FOLLOWUP_DISCARD("/api/v1/objectives/followup/discard"),
   FOLLOWUP_RETRY("/api/v1/objectives/followup/retry"),
   QUOTA_ANTIGRAVITY_REFRESH("/api/v1/quota/antigravity/refresh"),
+  QUOTA_CODEX_SELECT("/api/v1/quota/codex/select"),
   UPDATES_CHECK("/api/v1/updates/check"),
   COMMODORE_STATE("/api/v1/commodore/state"),
   COMMODORE_ASK_ANSWER("/api/v1/commodore/ask/answer"),

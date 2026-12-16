@@ -84,13 +84,18 @@ struct SettingsUsageDetailView: View {
           .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(extrasStore.quotaLoading)
+        .disabled(extrasStore.isQuotaBusy)
       }
 
       if let error = extrasStore.quotaError {
         errorBanner(message: error, strings: strings) {
           Task { await extrasStore.loadQuotaSummary(force: true) }
         }
+      }
+
+      if let selectError = extrasStore.codexSelectError,
+         !(extrasStore.quotaSummary?.providers.contains(where: { $0.id == "codex" }) ?? false) {
+        codexSelectErrorBanner(selectError)
       }
 
       if let summary = extrasStore.quotaSummary {
@@ -135,9 +140,14 @@ struct SettingsUsageDetailView: View {
 
       ExtrasCardGroup {
         if !codexAccounts.isEmpty {
+          let allowSelection = codexAccounts.count > 1
           ForEach(Array(codexAccounts.enumerated()), id: \.element.id) { index, row in
             if index > 0 { extrasDivider }
-            codexAccountRow(row, isSelected: row.id == summary.codexSelectedId)
+            codexAccountRow(
+              row,
+              isSelected: row.id == summary.codexSelectedId,
+              allowSelection: allowSelection
+            )
           }
         } else {
           if let spend = provider.spend, provider.hasReadableWindows {
@@ -187,15 +197,45 @@ struct SettingsUsageDetailView: View {
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(extrasStore.antigravityRefreshing)
+            .disabled(extrasStore.isQuotaBusy)
           }
         }
+      }
+
+      if provider.id == "codex", let selectError = extrasStore.codexSelectError {
+        codexSelectErrorBanner(selectError)
       }
     }
   }
 
-  private func codexAccountRow(_ row: SettingsCodexAccountRow, isSelected: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
+  private func codexSelectErrorBanner(_ error: SettingsCodexAccountSelectError) -> some View {
+    Text(codexSelectErrorMessage(error))
+      .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+      .foregroundStyle(.red)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 10)
+      .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+  }
+
+  private func codexSelectErrorMessage(_ error: SettingsCodexAccountSelectError) -> String {
+    switch error {
+    case .accountsChanged: return strings.usageCodexAccountsChanged
+    case .failed: return strings.usageCodexSelectFailed
+    }
+  }
+
+  private func codexAccountRow(
+    _ row: SettingsCodexAccountRow,
+    isSelected: Bool,
+    allowSelection: Bool
+  ) -> some View {
+    let isSelectionBlocked = extrasStore.isQuotaBusy
+    let isSelectingThis = extrasStore.codexSelectingAccountId == row.id
+    let usesSelectionHeader = allowSelection && !row.needsLogin
+    let canSelect = usesSelectionHeader && !isSelected
+
+    return VStack(alignment: .leading, spacing: usesSelectionHeader ? 2 : 8) {
       HStack(spacing: 8) {
         Text(row.email ?? row.shortTag)
           .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
@@ -206,15 +246,43 @@ struct SettingsUsageDetailView: View {
             .foregroundStyle(.secondary)
         }
         Spacer(minLength: 0)
-        if isSelected {
+        if usesSelectionHeader {
+          ZStack(alignment: .trailing) {
+            codexSelectButtonLabel(isSelectingThis: false, isSelectionBlocked: false)
+              .hidden()
+              .accessibilityHidden(true)
+            if isSelected {
+              Text(strings.usageUsingBadge)
+                .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+                .foregroundStyle(Color.accentColor)
+            } else if canSelect {
+              Button {
+                Task { await extrasStore.selectCodexAccount(id: row.id) }
+              } label: {
+                codexSelectButtonLabel(
+                  isSelectingThis: isSelectingThis,
+                  isSelectionBlocked: isSelectionBlocked
+                )
+              }
+              .buttonStyle(.plain)
+              .disabled(isSelectionBlocked)
+              .opacity(isSelectionBlocked && !isSelectingThis ? 0.5 : 1)
+              .accessibilityLabel("\(row.email ?? row.shortTag), \(strings.usageSelectAccount)")
+            }
+          }
+          .layoutPriority(1)
+        } else if isSelected {
           Text(strings.usageUsingBadge)
             .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
             .foregroundStyle(Color.accentColor)
+            .layoutPriority(1)
         }
       }
       if row.quota.hasReadableWindows {
-        ForEach(row.quota.windows) { window in
-          windowMeterContent(window)
+        VStack(alignment: .leading, spacing: 8) {
+          ForEach(row.quota.windows) { window in
+            windowMeterContent(window)
+          }
         }
       } else {
         Text(providerStatusMessage(row.quota))
@@ -223,7 +291,32 @@ struct SettingsUsageDetailView: View {
       }
     }
     .padding(.horizontal, 16)
-    .padding(.vertical, 12)
+    .padding(.top, usesSelectionHeader ? 2 : 12)
+    .padding(.bottom, 12)
+  }
+
+  private func codexSelectButtonLabel(
+    isSelectingThis: Bool,
+    isSelectionBlocked: Bool
+  ) -> some View {
+    Group {
+      if isSelectingThis {
+        ProgressView()
+          .controlSize(.small)
+      } else {
+        Text(strings.usageSelectAccount)
+          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .foregroundStyle(Color.accentColor)
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 6)
+    .background(
+      Color.accentColor.opacity(isSelectionBlocked ? 0.06 : 0.12),
+      in: Capsule()
+    )
+    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+    .contentShape(Rectangle())
   }
 
   private func windowMeterRow(_ window: SettingsQuotaWindow) -> some View {
