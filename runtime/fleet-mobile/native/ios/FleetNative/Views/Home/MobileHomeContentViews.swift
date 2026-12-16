@@ -1254,7 +1254,7 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
             .fleetFont(.subheadline, weight: .semibold)
             .foregroundStyle(.primary)
             .lineLimit(1)
-          if profileSession != nil { Image(systemName: "chevron.down").font(.caption2) }
+          if profileSession != nil { Image(systemName: "chevron.right").font(.caption2) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
@@ -1284,7 +1284,7 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
       Spacer(minLength: 8)
 
       if let profileSession, showBody {
-        CommodoreToolsMenu(session: profileSession, commodoreId: commodore.commodoreId, isKorean: isKorean, request: $ownerRequest) {
+        CommodoreToolsMenu(session: profileSession, commodore: commodore, isKorean: isKorean, request: $ownerRequest, avatar: { avatar(commodore) }) {
           title
         }
         .id(commodore.commodoreId)

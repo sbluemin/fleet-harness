@@ -918,7 +918,8 @@ internal fun HomeConversationHeader(
     if (onOpenDrawer != null) {
       HomeFloatingMenuButton(onOpenDrawer, if (isKorean) "탐색 서랍 열기" else "Open navigation drawer", Modifier.align(Alignment.TopEnd))
     }
-    CommodoreToolsMenu(profileSession, commodore.id, profileKorean, onRequest) {
+    // Avatar and name open the commodore detail screen (6272638ac), not a menu.
+    CommodoreToolsMenu(profileSession, commodore, profileKorean, commodoreAvatar, onRequest) {
       Column(
         modifier = Modifier.padding(horizontal = 54.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -946,7 +947,14 @@ internal fun HomeConversationHeader(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = "${commodore.name}, ${commodore.status.labelKo}" },
             )
-            if (profileSession != null) Text("⌄", color = palette.primaryText)
+            if (profileSession != null) {
+              Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = palette.mutedText,
+                modifier = Modifier.size(16.dp),
+              )
+            }
           }
         }
       }

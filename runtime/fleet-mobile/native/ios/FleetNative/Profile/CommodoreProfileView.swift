@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// A part of the profile form the detail screen can open directly.
+enum CommodoreProfileFocus: Hashable {
+  case theaters
+}
+
 struct CommodoreProfileView: View {
   @StateObject private var store: CommodoreProfileStore
 
@@ -9,9 +14,18 @@ struct CommodoreProfileView: View {
   @State private var showFolderBrowserSheet = false
   @State private var showDeleteSheet = false
   @State private var pendingRemovalTheater: ProfileTheaterSummary?
+  @State private var didApplyFocus = false
+  private let focus: CommodoreProfileFocus?
 
   init(session: ConsoleSessionHandle, commodoreId: String) {
     _store = StateObject(wrappedValue: CommodoreProfileStore(session: session, commodoreId: commodoreId))
+    self.focus = nil
+  }
+
+  /// The Commodore detail screen owns the store so its rows keep showing the values edited here.
+  init(store: CommodoreProfileStore, focus: CommodoreProfileFocus? = nil) {
+    _store = StateObject(wrappedValue: store)
+    self.focus = focus
   }
 
   private var strings: ProfileStrings { store.strings }
@@ -148,6 +162,17 @@ struct CommodoreProfileView: View {
   }
 
   private var profileForm: some View {
+    ScrollViewReader { proxy in
+      profileFormContent
+        .onAppear {
+          guard let focus, !didApplyFocus else { return }
+          didApplyFocus = true
+          DispatchQueue.main.async { proxy.scrollTo(focus, anchor: .top) }
+        }
+    }
+  }
+
+  private var profileFormContent: some View {
     Form {
       if let err = store.errorMessage {
         Section {
@@ -333,6 +358,7 @@ struct CommodoreProfileView: View {
     } footer: {
       Text(strings.theatersHint)
     }
+    .id(CommodoreProfileFocus.theaters)
   }
 
   private var modelsSection: some View {
@@ -461,7 +487,7 @@ struct CommodoreProfileView: View {
 
 // MARK: - Alias Editor Sheet
 
-private struct ProfileAliasSheet: View {
+struct ProfileAliasSheet: View {
   @State private var draft: String
   let strings: ProfileStrings
   let isSaving: Bool

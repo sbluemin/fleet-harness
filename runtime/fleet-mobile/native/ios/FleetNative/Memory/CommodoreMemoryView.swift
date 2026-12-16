@@ -18,6 +18,17 @@ struct CommodoreMemoryView: View {
     self.onRequestReview = onRequestReview
   }
 
+  /// The Commodore detail screen owns the store: its row counts entries and its back button walks the trail.
+  init(
+    store: CommodoreMemoryStore,
+    onOpenObjective: ((String) -> Void)? = nil,
+    onRequestReview: ((String) -> Void)? = nil
+  ) {
+    _store = StateObject(wrappedValue: store)
+    self.onOpenObjective = onOpenObjective
+    self.onRequestReview = onRequestReview
+  }
+
   var body: some View {
     Group {
       switch store.phase {

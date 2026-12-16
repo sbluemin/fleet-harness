@@ -17,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -120,6 +119,7 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import com.dotobokuri.fleet.nativeapp.ui.home.ChatChromeGeometry
 import com.dotobokuri.fleet.nativeapp.ui.home.chatDockFade
 import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
@@ -248,7 +248,7 @@ private fun CommanderChatBody(
   val context = LocalContext.current
   val configuration = LocalConfiguration.current
   val density = LocalDensity.current
-  val isDark = isSystemInDarkTheme()
+  val isDark = LocalFleetDarkTheme.current
   val accent = remember(tone, isDark) { commanderAccent(tone, isDark) }
   val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
   val locale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()

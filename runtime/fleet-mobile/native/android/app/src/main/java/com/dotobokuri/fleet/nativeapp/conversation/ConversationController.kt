@@ -262,8 +262,8 @@ internal class ConversationController(
 
   fun discardFailedOriginal(expectedId: String? = pendingSend?.clientSendId) {
     if (disposed || !isActive || access?.valid() == false || _uiState.value.failedOriginal == null) return
-    val pending = pendingSend
-    if (pending?.clientSendId == expectedId) {
+    val pending = pendingSend ?: return
+    if (pending.clientSendId == expectedId) {
       clearPendingSend()
       // An OpenUI answer never carried the composer's attachments.
       if (!pending.detached) onAttachmentsDiscarded?.invoke()

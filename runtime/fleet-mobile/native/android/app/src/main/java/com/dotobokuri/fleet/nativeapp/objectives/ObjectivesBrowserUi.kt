@@ -20,7 +20,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -117,6 +116,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import java.util.Locale
 
 private object ObjectivesMotion {
@@ -2635,7 +2635,7 @@ private fun InlineErrorBanner(
 
 @Composable
 private fun successAccentColor(): Color =
-  if (isSystemInDarkTheme()) Color(0xFF4ADE80) else Color(0xFF15803D)
+  if (LocalFleetDarkTheme.current) Color(0xFF4ADE80) else Color(0xFF15803D)
 
 private fun blockedCopy(
   reason: ObjectivesBlockReason,

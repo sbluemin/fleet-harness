@@ -225,6 +225,7 @@ private struct CommodoreSessionShell: View {
           }
         }
       )
+      .environment(\.commodoreDetailAvatarBook, viewModel.avatarBook)
       .disabled(rootCoordinator.isOpen)
       .allowsHitTesting(!rootCoordinator.isOpen)
       .accessibilityHidden(rootCoordinator.isOpen)

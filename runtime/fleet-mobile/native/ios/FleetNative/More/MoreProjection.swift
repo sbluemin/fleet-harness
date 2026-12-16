@@ -182,7 +182,7 @@ enum MoreProjection {
           key: MoreKeys.settingsSection(modelsSection.id),
           kind: .settingsSection(sectionId: modelsSection.id),
           iconName: modelsSection.iconName ?? "cpu",
-          tone: .plum,
+          tone: .neutral,
           title: modelsSection.title.resolve(for: input.language),
           requiresFullAccess: modelsSection.requiresFullAccess
         ),

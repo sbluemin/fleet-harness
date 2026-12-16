@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +70,7 @@ import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderSendTarget
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderSpeakerKind
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderTargetOutcome
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 
 /**
  * Allowed board-level quick actions shown above the composer before a session starts.
@@ -335,7 +335,7 @@ internal fun CommanderChatComposerArea(
     }
 
     // Composer capsule (preserves Korean 2-beolsik TextFieldValue.composition).
-    val dark = isSystemInDarkTheme()
+    val dark = LocalFleetDarkTheme.current
     var focused by remember { mutableStateOf(false) }
     val recipientLabel = recipientDisplayName(uiState.selectedRecipient, uiState.participants, strings)
     val placeholder = when {

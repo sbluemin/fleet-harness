@@ -3,7 +3,6 @@ package com.dotobokuri.fleet.nativeapp.mongle
 import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -32,6 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 
 @Composable
 fun BindMongleRendererLifecycle() {
@@ -105,7 +105,7 @@ fun MongleAvatarView(
 ) {
   val context = LocalContext.current
   val renderer = remember(context) { MongleSharedRenderer.getInstance(context) }
-  val lightBg = !isSystemInDarkTheme()
+  val lightBg = !LocalFleetDarkTheme.current
 
   val look = remember(renderer, commodoreId, avatarLooks) {
     renderer.spec.resolveCommodoreLook(commodoreId, avatarLooks)

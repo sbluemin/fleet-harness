@@ -13,7 +13,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -113,6 +112,7 @@ import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceStrings
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceSummary
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceVisit
 import com.dotobokuri.fleet.nativeapp.taskforce.taskForceRowTimestamp
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -1324,7 +1324,7 @@ private fun HomeConversationPane(
 ) {
   // The header floats over the transcript (6272638ac): the body runs behind it and up
   // through the status bar, and the list pads its first row clear by the header height.
-  val pageColor = chatPageColor(isSystemInDarkTheme())
+  val pageColor = chatPageColor(LocalFleetDarkTheme.current)
   val density = LocalDensity.current
   var headerHeightPx by remember { mutableIntStateOf(0) }
   Box(modifier = modifier.fillMaxSize().background(pageColor)) {
@@ -1582,7 +1582,7 @@ private fun SinglePaneHomeLayout(
       applyNavigationBarPadding = true,
       moreBadgeCount = attentionRows.size,
       moreBadgeUrgent = hasUrgentAttention,
-      containerColor = if (underConversation) chatPageColor(isSystemInDarkTheme()) else null,
+      containerColor = if (underConversation) chatPageColor(LocalFleetDarkTheme.current) else null,
       showTopHairline = !underConversation,
     )
   }

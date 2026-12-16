@@ -853,9 +853,7 @@ private fun ConnectedHome(
             val windowInfo = LocalWindowInfo.current
             val lifecycleState = lifecycle.currentStateAsState()
             val validation = rememberUpdatedState(state.rosterValidation)
-            Box(pane.clipToBounds().pointerInput(Unit) {
-              awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-            }) {
+            Box(pane.clipToBounds().coverSiblingsBelow()) {
               Box(
                 Modifier.fillMaxSize()
                   .background(background)
@@ -904,9 +902,7 @@ private fun ConnectedHome(
             val lifecycleState = lifecycle.currentStateAsState()
             val validation = rememberUpdatedState(state.rosterValidation)
             // The pane intercepts touches even while the animated content is moving.
-            Box(pane.clipToBounds().pointerInput(Unit) {
-              awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-            }) {
+            Box(pane.clipToBounds().coverSiblingsBelow()) {
               Box(
                 Modifier.fillMaxSize()
                   .graphicsLayer {
@@ -1095,12 +1091,24 @@ private fun SettingsHost(
     )
     if (visible) {
       Box(
-        modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-          awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-        },
+        modifier = Modifier.fillMaxSize().coverSiblingsBelow(),
       ) {
         SettingsPhoneHost(coordinator = vm.settingsCoordinator, onLeaveSettings = { _ -> })
       }
     }
+  }
+}
+
+/**
+ * 덮는 화면(설정·목표·보관함/검색)의 터치 가림막. 이 노드가 있는 것만으로 이 영역이 맞은 것으로 판정되어
+ * Compose는 아래 형제(홈 화면)에 터치를 보내지 않는다. 애니메이션 중 빈 영역도 같이 가린다.
+ *
+ * 이벤트는 소비하지 않는다. 가림막은 덮는 화면 콘텐츠의 조상이므로 Main 패스에서 소비하면
+ * 자식 스크롤·드래그(LazyColumn·verticalScroll)의 터치 슬롭 판정이 Final 패스에서 소비를 보고 매번 취소된다
+ * (버튼 탭은 되고 스크롤만 막히던 원인). 조상 쪽 서랍 스와이프는 덮인 동안 isCoveredByOverlay로 꺼져 있다.
+ */
+private fun Modifier.coverSiblingsBelow(): Modifier = pointerInput(Unit) {
+  awaitPointerEventScope {
+    while (true) awaitPointerEvent()
   }
 }

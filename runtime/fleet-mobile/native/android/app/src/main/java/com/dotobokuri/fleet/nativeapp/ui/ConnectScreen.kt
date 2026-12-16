@@ -8,7 +8,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -177,7 +176,7 @@ fun ConnectScreen(
   val vm: FleetViewModel = viewModel()
   val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
   val strings = remember(appLocale) { ConnectionsStrings.forLocale(appLocale) }
-  val isDark = isSystemInDarkTheme()
+  val isDark = LocalFleetDarkTheme.current
 
   var showScanner by remember { mutableStateOf(false) }
   var showAddSheet by remember { mutableStateOf(false) }
