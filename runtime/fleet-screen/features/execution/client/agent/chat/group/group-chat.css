@@ -929,7 +929,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .group-ledger-back { margin-left: auto; flex: none; padding: 1px var(--space-1); white-space: nowrap; }
 .group-ledger-back:hover { background: var(--control-wash-hover); color: var(--text-primary); }
 .group-ledger-back:active { background: var(--control-wash); }
-.group-ledger-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.group-ledger-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .group-ledger-body > * { flex: 1 1 auto; min-height: 0; }
 
 /* 입력창 — 가운데 칸 바닥의 캡슐. 진행 줄 바로 아래, 대화 열과 같은 폭. */

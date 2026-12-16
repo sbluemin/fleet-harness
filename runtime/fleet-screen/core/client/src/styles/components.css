@@ -4530,6 +4530,14 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   to   { opacity: 0.4; }
 }
 
+/* objective-body-mount: Objective 본문 풀(portal) 마운트가 슬롯 높이를 그대로 물려받는다. */
+.objective-body-mount {
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+
 /* agent-stream-host: 채팅 본문과 Objective edge handle의 absolute offset parent. */
 .agent-stream-host {
   display: flex;
