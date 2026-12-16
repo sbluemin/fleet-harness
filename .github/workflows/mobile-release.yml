@@ -1,20 +1,154 @@
-name: Mobile Release (Disabled)
+name: Mobile Release
 
-# 구 React Native · Expo · WebView 기반 모바일 셸(runtime/fleet-mobile)과 서명 배포 경로
-# (Android Firebase App Distribution, iOS TestFlight)는 제거되었다.
-# 네이티브 모바일 릴리스 및 앱 ID·서명 승계는 사람의 명시적 결정 전까지 허용하지 않으며,
-# 수동 실행 시 의도적으로 사유를 출력하고 오류로 종료한다.
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 배포 대상 (verify는 서명과 업로드 없이 확인만)
+        type: choice
+        options: [verify, both, ios, android]
+        default: verify
+        required: true
+      confirm_sha:
+        description: 배포할 canary 병합 커밋 전체 SHA (verify는 비워 둠)
+        type: string
 
-permissions: {}
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-tester-release
+  cancel-in-progress: false
+
+env:
+  MOBILE_VERSION: '0.32.0'
+  BUILD_NUMBER: '46'
+  TARGET: ${{ inputs.target }}
 
 jobs:
-  disabled:
-    name: Mobile release disabled
-    runs-on: ubuntu-latest
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - name: Reject mobile release request
+      - name: Require exact canary revision and enabled lanes for distribution
+        env:
+          CONFIRM_SHA: ${{ inputs.confirm_sha }}
+          ANDROID: ${{ vars.FLEET_MOBILE_DISTRIBUTION }}
+          IOS: ${{ vars.FLEET_MOBILE_IOS_DISTRIBUTION }}
         run: |
-          echo "::error::Mobile release is disabled. The legacy RN/Expo/WebView shell and its signing/distribution lanes (Firebase App Distribution, TestFlight) were removed. Native mobile release and app ID succession require explicit human decision." >&2
-          exit 1
+          if [[ "$TARGET" == verify ]]; then exit 0; fi
+          [[ "$GITHUB_REF" == refs/heads/canary && "$GITHUB_SHA" == "$CONFIRM_SHA" ]]
+          [[ "$TARGET" == ios || "$ANDROID" == true ]]
+          [[ "$TARGET" == android || "$IOS" == true ]]
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare verification tools
+        run: /usr/bin/python3 -c 'import jwt, cryptography' || sudo apt-get install -y python3-jwt python3-cryptography
+      - name: Check continuity without publishing
+        env:
+          CERT: ${{ secrets.FLEET_IOS_CERTIFICATE_BASE64 }}
+          CERT_PW: ${{ secrets.FLEET_IOS_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.FLEET_IOS_PROFILE_BASE64 }}
+          ASC_KEY: ${{ secrets.FLEET_ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.FLEET_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.FLEET_ASC_ISSUER_ID }}
+          ASC_GROUPS: ${{ secrets.FLEET_ASC_BETA_GROUPS }}
+          KEYSTORE: ${{ secrets.FLEET_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.FLEET_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FLEET_ANDROID_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.FLEET_ANDROID_KEY_PASSWORD }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_TESTER_GROUPS: ${{ secrets.FIREBASE_TESTER_GROUPS }}
+        run: /usr/bin/python3 -I .github/scripts/mobile_preflight.py
+
+  android:
+    needs: preflight
+    if: inputs.target == 'both' || inputs.target == 'android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+          cache-disabled: true
+      - name: Prepare Android SDK and distribution tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          /usr/bin/python3 -c 'import jwt, cryptography' || sudo apt-get install -y python3-jwt python3-cryptography
+      - name: Assemble signed release APK
+        working-directory: runtime/fleet-mobile/native/android
+        env:
+          KEYSTORE: ${{ secrets.FLEET_ANDROID_KEYSTORE_BASE64 }}
+          FLEET_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.FLEET_ANDROID_KEYSTORE_PASSWORD }}
+          FLEET_ANDROID_KEY_ALIAS: ${{ secrets.FLEET_ANDROID_KEY_ALIAS }}
+          FLEET_ANDROID_KEY_PASSWORD: ${{ secrets.FLEET_ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          export FLEET_ANDROID_KEYSTORE="$RUNNER_TEMP/release.jks"
+          printf 'FLEET_ANDROID_KEYSTORE=%s\n' "$FLEET_ANDROID_KEYSTORE" >> "$GITHUB_ENV"
+          printf '%s' "$KEYSTORE" | base64 --decode > "$FLEET_ANDROID_KEYSTORE"
+          unset KEYSTORE
+          gradle --no-daemon --no-configuration-cache :app:assembleRelease
+      - name: Verify signed APK and distribute to Firebase groups
+        env:
+          STORE_PW: ${{ secrets.FLEET_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FLEET_ANDROID_KEY_ALIAS }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_TESTER_GROUPS: ${{ secrets.FIREBASE_TESTER_GROUPS }}
+        run: /usr/bin/python3 .github/scripts/mobile-distribute.py android
+      - if: always()
+        run: rm -f "$FLEET_ANDROID_KEYSTORE"
+
+  ios:
+    needs: preflight
+    if: inputs.target == 'both' || inputs.target == 'ios'
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Archive the native app without signing
+        working-directory: runtime/fleet-mobile/native/ios
+        run: |
+          version=$(xcrun --sdk iphoneos --show-sdk-version)
+          test "${version%%.*}" -ge 27
+          xcodebuild -project FleetNative.xcodeproj -scheme FleetNative -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Fleet.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO archive
+      - name: Sign, verify and upload to TestFlight
+        env:
+          CERT: ${{ secrets.FLEET_IOS_CERTIFICATE_BASE64 }}
+          CERT_PW: ${{ secrets.FLEET_IOS_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.FLEET_IOS_PROFILE_BASE64 }}
+          ASC_KEY: ${{ secrets.FLEET_ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.FLEET_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.FLEET_ASC_ISSUER_ID }}
+        run: python3 -I -u .github/scripts/mobile-ios.py
+
+  testflight:
+    needs: ios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 -c 'import jwt, cryptography' || sudo apt-get install -y python3-jwt python3-cryptography
+      - name: Verify processing, internal group assignment and tester availability
+        env:
+          ASC_KEY: ${{ secrets.FLEET_ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.FLEET_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.FLEET_ASC_ISSUER_ID }}
+          ASC_GROUPS: ${{ secrets.FLEET_ASC_BETA_GROUPS }}
+        run: /usr/bin/python3 -u .github/scripts/mobile-distribute.py ios
