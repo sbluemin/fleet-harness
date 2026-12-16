@@ -1,20 +1,36 @@
-name: Mobile Release (Disabled)
+name: Mobile Release (Preflight only)
 
-# 구 React Native · Expo · WebView 기반 모바일 셸(runtime/fleet-mobile)과 서명 배포 경로
-# (Android Firebase App Distribution, iOS TestFlight)는 제거되었다.
-# 네이티브 모바일 릴리스 및 앱 ID·서명 승계는 사람의 명시적 결정 전까지 허용하지 않으며,
-# 수동 실행 시 의도적으로 사유를 출력하고 오류로 종료한다.
 on:
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
-  disabled:
-    name: Mobile release disabled
-    runs-on: ubuntu-latest
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - name: Reject mobile release request
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare verification tools
         run: |
-          echo "::error::Mobile release is disabled. The legacy RN/Expo/WebView shell and its signing/distribution lanes (Firebase App Distribution, TestFlight) were removed. Native mobile release and app ID succession require explicit human decision." >&2
-          exit 1
+          /usr/bin/python3 -c 'import jwt, cryptography' || sudo apt-get install -y python3-jwt python3-cryptography
+      - name: Check continuity without publishing
+        env:
+          CERT: ${{ secrets.FLEET_IOS_CERTIFICATE_BASE64 }}
+          CERT_PW: ${{ secrets.FLEET_IOS_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.FLEET_IOS_PROFILE_BASE64 }}
+          ASC_KEY: ${{ secrets.FLEET_ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.FLEET_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.FLEET_ASC_ISSUER_ID }}
+          ASC_GROUPS: ${{ secrets.FLEET_ASC_BETA_GROUPS }}
+          KEYSTORE: ${{ secrets.FLEET_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.FLEET_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FLEET_ANDROID_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.FLEET_ANDROID_KEY_PASSWORD }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_TESTER_GROUPS: ${{ secrets.FIREBASE_TESTER_GROUPS }}
+        run: /usr/bin/python3 -I .github/scripts/mobile-preflight.py
