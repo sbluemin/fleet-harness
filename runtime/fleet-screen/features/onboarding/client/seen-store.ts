@@ -58,6 +58,8 @@ export const DESKTOP_COMPANION_INTRO_SEEN_KEY = "desktop-companion-intro";
  */
 export const OBJECTIVE_PANEL_INTRO_SEEN_KEY = "objective-panel-intro";
 
+export const PROVIDER_SIGN_IN_SEEN_KEY = "provider-sign-in";
+
 export function appendSeen(seen: readonly string[], key: string): readonly string[] {
   return seen.includes(key) ? seen : [...seen, key].slice(-SEEN_LIMIT);
 }
