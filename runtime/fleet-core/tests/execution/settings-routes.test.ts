@@ -66,7 +66,8 @@ describe("terminal settings routes", () => {
     const original = { mode: "off" as const, body: "legacy rules" };
     let data = sanitizeAgentOptionsData({ claudeCodeTheaterSystemPrompts: { t1: original }, claudeCodeTheaterSubagents: { t1: true } }).data;
     const service = createCommodoreAgentSettings({ load: () => data, update: (mutate) => (data = sanitizeAgentOptionsData(mutate(data)).data) }, () => true);
-    const owners = [{ commodoreId: "c1", theaterIds: ["t1"] }, { commodoreId: "c2", theaterIds: [] }, { commodoreId: "c3", theaterIds: ["t1", "t2"] }];
+    service.markNewCommodore("fresh");
+    const owners = [{ commodoreId: "fresh", theaterIds: ["t1"] }, { commodoreId: "c1", theaterIds: ["t1"] }, { commodoreId: "c2", theaterIds: [] }, { commodoreId: "c3", theaterIds: ["t1", "t2"] }];
     service.migrate(owners);
     expect(data.claudeCodeCommodoreSystemPrompts).toEqual({ c1: original });
     const first = JSON.stringify(data); service.migrate(owners); expect(JSON.stringify(data)).toBe(first);

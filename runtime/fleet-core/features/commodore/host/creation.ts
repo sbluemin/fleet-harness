@@ -38,6 +38,7 @@ export function createCommodoreCreator(deps: {
   readonly store: CommodoreStore;
   readonly sendMessage: (from: string, input: CommodoreMessageInput) => { readonly messageId: string; readonly to: string; readonly delivered: boolean };
   readonly models?: Pick<ModelRosterHost, "personModel" | "roster" | "enabled">;
+  readonly created?: (commodoreId: string) => void;
 }) {
   return async (sourceId: string, input: CommodoreCreateInput) => {
     deps.ownership.assertWritable(sourceId);
@@ -93,10 +94,11 @@ export function createCommodoreCreator(deps: {
       for (const entry of memories) staged.memory.copy(newId, { ...entry, links: entry.links.filter((ref) => refs.has(ref)) });
     });
     try {
+      deps.created?.(id);
       deps.sendMessage(sourceId, { to: id, text: handoff });
     }
     catch (error) {
-      // 첫 인계 전달이 실패하면 공개된 새 UUID를 거둔다. 기존 사령관에는 손대지 않는다.
+      // 호스트 초기화나 첫 인계 전달이 실패하면 공개된 새 UUID를 거둔다. 기존 사령관에는 손대지 않는다.
       const retired = entities.remove(id);
       deps.store.forget(id);
       fs.rmSync(retired, { recursive: true, force: true });

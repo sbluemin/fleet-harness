@@ -16,6 +16,7 @@ export interface CommodoreAgentSettings {
   readonly subagentsKept: (commodoreId: string | undefined) => boolean;
   readonly keepSubagents: (commodoreId: string, kept: boolean) => boolean;
   readonly purge: (theaterId: string) => void;
+  readonly markNewCommodore: (commodoreId: string) => void;
   readonly migrate: (owners: readonly { readonly commodoreId: string; readonly theaterIds: readonly string[] }[]) => void;
 }
 
@@ -34,7 +35,12 @@ export function createCommodoreAgentSettings(options: AgentOptionsService, exist
       });
       return updated.claudeCodeCommodoreSubagents?.[id] === true;
     },
+    markNewCommodore(id) {
+      // A new owner can later register the same Theater. Its archived text belongs only to the old owner.
+      if (options.load().claudeCodeTheaterSystemPrompts) options.update((current) => mark(current, id));
+    },
     migrate(owners) {
+      if (!owners.length) return;
       // Only carry over archived user text. New sessions never read it or store a prompt preference.
       const saved = options.load();
       if (!saved.claudeCodeTheaterSystemPrompts || !owners.some((owner) => !saved.commodoreSettingsMigrated?.[owner.commodoreId])) return;

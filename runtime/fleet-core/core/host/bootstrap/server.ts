@@ -3651,6 +3651,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             ...current, commodoreSidebar: layout, ...(order ? { commodoreOrder: [...order] } : {}),
           })); },
         },
+        created: commodoreAgentSettings.markNewCommodore,
         beforeTheatersChange: (id) => archiveStorage.assertTheatersMutable(id),
         // 사령관 턴 실패의 원문은 Console의 로컬 오류 로그(errors.jsonl)에 남는다 — feature는 이 포트로만 닿는다.
         recordFailure,
