@@ -636,8 +636,11 @@ struct CommodoreLogView: View {
             .disabled(store.isLoadingOlder)
             .accessibilityIdentifier("commodoreLogOlderButton")
           }
+          // A lazy row can outlive the first, empty ownership lookup. Give it the resolved
+          // snapshot as a value; a closure reading the same store is not itself a change.
+          let ownerIds = store.ownerObjectiveIds
           ForEach(store.lines) { line in
-            row(line).id(line.id)
+            row(line, ownerIds: ownerIds).id(line.id)
           }
           if store.isTurning {
             HStack(spacing: 6) {
@@ -665,7 +668,7 @@ struct CommodoreLogView: View {
   }
 
   @ViewBuilder
-  private func row(_ line: CommodoreLogLine) -> some View {
+  private func row(_ line: CommodoreLogLine, ownerIds: Set<String>) -> some View {
     switch line.kind {
     case .wake(let reasons):
       HStack(spacing: 6) {
@@ -706,8 +709,9 @@ struct CommodoreLogView: View {
       FleetMessageBodyView(
         raw: text, isStreaming: false, openui: true, isKorean: isKorean,
         fontSize: fleetFontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize,
-        ports: openUIPorts
+        ports: openUIPorts(ownerIds)
       )
+      .id(ownerIds)
       .padding(12)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -747,13 +751,13 @@ struct CommodoreLogView: View {
 
   /// Read-only ledger: no send or draft. `@Open` opens only this owner's objective, checked again at tap time,
   /// through the conversation's `OwnerConversationRequest` (which validates the id and the login once more).
-  private var openUIPorts: OpenUIPorts {
+  private func openUIPorts(_ displayedIds: Set<String>) -> OpenUIPorts {
     let store = store
     let session = session
     let onRequest = onRequest
     return OpenUIPorts(
       canOpen: { raw in
-        CommodoreLogOpenUI.objectiveId(raw, ownerObjectiveIds: store.ownerObjectiveIds,
+        CommodoreLogOpenUI.objectiveId(raw, ownerObjectiveIds: displayedIds,
                                        sessionAllowed: session.isValid && session.accessGrade == .full) != nil
       },
       open: { raw in
