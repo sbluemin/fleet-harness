@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-/** 정제된 카드 하나. 뺀 요소가 있으면 하단에 개수를, 동작 요소가 있으면 읽기 전용 안내를 적는다. */
+/** 정제된 카드 하나. 뺀 요소가 있으면 하단에 개수를 적는다. 동작 상태는 [LocalOpenUiBlock]이 블록 단위로 쥔다. */
 @Composable
 internal fun OpenUiCardView(card: OpenUiNode.Card, dropped: Int) {
   val labels = LocalOpenUiLabels.current
@@ -65,20 +65,15 @@ internal fun OpenUiCardView(card: OpenUiNode.Card, dropped: Int) {
           card.subtitle?.let { MutedText(it) }
         }
       }
-      card.children.forEach { OpenUiNodeView(it) }
-      if (dropped > 0 || card.hasInteractive()) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          if (card.hasInteractive()) MutedText(labels.readOnly, small = true)
-          if (dropped > 0) MutedText(labels.omitted(dropped), small = true)
-        }
-      }
+      card.children.forEachIndexed { i, child -> OpenUiNodeView(child, "c$i") }
+      if (dropped > 0) MutedText(labels.omitted(dropped), small = true)
     }
   }
 }
 
-/** 요소 하나를 그린다. Tabs·Collapsible 안의 자식도 이 함수를 쓴다. */
+/** 요소 하나를 그린다. Tabs·Collapsible 안의 자식도 이 함수를 쓴다. [key]는 블록 안 위치(보냄·채워짐 표시용)다. */
 @Composable
-internal fun OpenUiNodeView(node: OpenUiNode) {
+internal fun OpenUiNodeView(node: OpenUiNode, key: String) {
   when (node) {
     is OpenUiNode.Card -> OpenUiCardView(node, 0)
     is OpenUiNode.Stats -> StatsView(node)
@@ -96,12 +91,12 @@ internal fun OpenUiNodeView(node: OpenUiNode) {
     is OpenUiNode.Snippet -> SnippetView(node)
     is OpenUiNode.EntityCard -> EntityCardView(node)
     is OpenUiNode.EntityList -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { node.items.forEach { EntityCardView(it) } }
-    is OpenUiNode.Button -> ActionsView(listOf(node))
-    is OpenUiNode.Actions -> ActionsView(node.items)
-    is OpenUiNode.Tabs -> TabsView(node)
-    is OpenUiNode.Collapsible -> CollapsibleView(node)
-    is OpenUiNode.Checklist -> ChecklistView(node)
-    is OpenUiNode.Form -> FormView(node)
+    is OpenUiNode.Button -> ButtonView(node, key, inActions = false)
+    is OpenUiNode.Actions -> ActionsView(node.items, key)
+    is OpenUiNode.Tabs -> TabsView(node, key)
+    is OpenUiNode.Collapsible -> CollapsibleView(node, key)
+    is OpenUiNode.Checklist -> ChecklistView(node, key)
+    is OpenUiNode.Form -> FormView(node, key)
   }
 }
 

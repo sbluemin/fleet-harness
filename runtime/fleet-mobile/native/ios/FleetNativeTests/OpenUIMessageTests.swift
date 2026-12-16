@@ -184,7 +184,7 @@ final class OpenUIMessageTests: XCTestCase {
 
   // MARK: - 읽기 전용 상호작용
 
-  func testButtonsEntitiesAndFormsAreReadOnlyDescriptions() throws {
+  func testButtonsEntitiesAndFormsKeepTheirActionsAndTargets() throws {
     let source = [
       #"root = Card("다음", [acts, ents, form, Button("명령", @ToAssistant("/clear"))])"#,
       #"acts = Actions([Button("요약 요청", @ToAssistant("요약해 주세요")), Button("고치기", @ToAssistant("고쳐 줘"), "draft"), Button("문서", @OpenUrl("https://example.com/a"))])"#,
@@ -197,11 +197,11 @@ final class OpenUIMessageTests: XCTestCase {
       .actions([
         OpenUIButton(label: "요약 요청", effect: .send("요약해 주세요"), primary: false),
         OpenUIButton(label: "고치기", effect: .draft("고쳐 줘"), primary: false),
-        OpenUIButton(label: "문서", effect: .open(.link(host: "example.com")), primary: false),
+        OpenUIButton(label: "문서", effect: .open(raw: "https://example.com/a", target: .link(host: "example.com")), primary: false),
       ]),
       .entities([
-        OpenUIEntity(target: .objective, title: "목표 제목", subtitle: nil, badge: "진행 중", tone: .warn),
-        OpenUIEntity(target: .mission(3), title: nil, subtitle: nil, badge: nil, tone: nil),
+        OpenUIEntity(raw: "objective:0b3a8a7e-1111-4222-8333-944455556666", target: .objective, title: "목표 제목", subtitle: nil, badge: "진행 중", tone: .warn),
+        OpenUIEntity(raw: "mission:3", target: .mission(3), title: nil, subtitle: nil, badge: nil, tone: nil),
       ]),
       .form(OpenUIForm(fields: [.input(name: "name", label: "이름", placeholder: nil), .select(name: "tone", label: "어조", options: ["짧게", "길게"])],
                        template: "{name}에게 {tone} 답해 주세요", submit: "보내기")),
@@ -222,12 +222,105 @@ final class OpenUIMessageTests: XCTestCase {
     XCTAssertEqual(list.items.map(\.checked), [false, true])
   }
 
+  func testStandaloneInternalOpenButtonBecomesEntityAndCheckItemKeepsValue() throws {
+    let source = [
+      #"root = Card("다음", [Button("목표 열기", @OpenUrl("objective:0b3a8a7e-1111-4222-8333-944455556666")), Actions([Button("임무", @OpenUrl("mission:2"))]), c])"#,
+      #"c = Checklist([CheckItem("하나", "one"), CheckItem("둘")], "{selected} 진행", "확인")"#,
+    ].joined(separator: "\n")
+    let (card, omitted) = try XCTUnwrap(card(source))
+    XCTAssertEqual(omitted, 0)
+    XCTAssertEqual(card.children[0], .entities([OpenUIEntity(raw: "objective:0b3a8a7e-1111-4222-8333-944455556666", target: .objective, title: "목표 열기", subtitle: nil, badge: nil, tone: nil)]))
+    XCTAssertEqual(card.children[1], .actions([OpenUIButton(label: "임무", effect: .open(raw: "mission:2", target: .mission(2)), primary: false)]))
+    guard case .checklist(let list) = card.children[2] else { return XCTFail("checklist missing") }
+    XCTAssertEqual(list.items.map(\.selectedValue), ["one", "둘"])
+  }
+
+  // MARK: - 상호작용(웹 openui-library.tsx·openui-actions.ts와 같은 판정)
+
+  func testCanonicalHTTPSTargetsMatchWeb() {
+    XCTAssertEqual(OpenUIText.target("https://example.com/a?b=1#c"), .link(host: "example.com"))
+    XCTAssertEqual(OpenUIText.target("https://docs.example.com/"), .link(host: "docs.example.com"))
+    for refused in [
+      "https://example.com", "http://example.com/", "https://Example.com/", "https://user@example.com/",
+      "https://example.com:8443/", "https://127.0.0.1/", "https://localhost/", "https://example.com/a b",
+      "https://example.com/../x", "https://example.com/\\x", "https://예시.com/", "https://example.com/<x>",
+      "javascript:alert(1)", "objective:0B3A8A7E-1111-4222-8333-944455556666",
+    ] {
+      XCTAssertEqual(OpenUIText.target(refused), .unknown, refused)
+    }
+  }
+
+  func testComposeDraftAndChecklistMatchWeb() {
+    XCTAssertEqual(OpenUIText.composeDraft(template: "{name}에게 {tone} 답해 주세요", values: ["name": "  민\n수  ", "tone": "짧게"]), "민 수에게 짧게 답해 주세요")
+    XCTAssertEqual(OpenUIText.composeDraft(template: "{name} 확인", values: ["name": "{tone}"]), "{tone} 확인")
+    XCTAssertEqual(OpenUIText.cleanFieldValue(String(repeating: "가", count: 90), max: 80).count, 80)
+    XCTAssertNil(OpenUIText.composeDraft(template: "{name}", values: ["name": "/clear"]))
+    XCTAssertNil(OpenUIText.composeDraft(template: "{name}", values: ["name": "@누군가"]))
+    XCTAssertEqual(OpenUIText.composeChecklistDraft(template: "{selected} 진행", selected: ["a", " ", "b"]), "a, b 진행")
+    XCTAssertNil(OpenUIText.composeChecklistDraft(template: "{selected} 진행", selected: []))
+  }
+
+  @MainActor
+  func testControllerSendsOncePerBlockOnlyWhenFinal() {
+    var sent: [String] = []
+    let ports = OpenUIPorts(send: { sent.append($0) })
+    let controller = OpenUIBlockController()
+    XCTAssertTrue(controller.isDisabled(.send("요약해 주세요", max: 200), isFinal: false, ports: ports))
+    XCTAssertFalse(controller.activate(.send("요약해 주세요", max: 200), key: "a", isFinal: false, ports: ports, openExternal: { _ in }))
+    XCTAssertFalse(controller.isDisabled(.send("요약해 주세요", max: 200), isFinal: true, ports: ports))
+    XCTAssertTrue(controller.activate(.send("요약해 주세요", max: 200), key: "a", isFinal: true, ports: ports, openExternal: { _ in }))
+    XCTAssertFalse(controller.activate(.send("다른 말", max: 200), key: "b", isFinal: true, ports: ports, openExternal: { _ in }))
+    XCTAssertEqual(sent, ["요약해 주세요"])
+    XCTAssertEqual(controller.sentKey, "a")
+    XCTAssertTrue(controller.isDisabled(.send("다른 말", max: 200), isFinal: true, ports: ports))
+    // 포트가 없거나 명령·과대 문장이면 보내지 않는다.
+    let other = OpenUIBlockController()
+    XCTAssertTrue(other.isDisabled(.send("x", max: 200), isFinal: true, ports: OpenUIPorts()))
+    XCTAssertFalse(other.activate(.send("/clear", max: 200), key: "c", isFinal: true, ports: ports, openExternal: { _ in }))
+    XCTAssertFalse(other.activate(.send(String(repeating: "가", count: 201), max: 200), key: "c", isFinal: true, ports: ports, openExternal: { _ in }))
+    XCTAssertTrue(other.activate(.send(String(repeating: "가", count: 480), max: 480), key: "c", isFinal: true, ports: ports, openExternal: { _ in }))
+  }
+
+  @MainActor
+  func testControllerDraftFillsInputWithoutSendingOrLocking() {
+    var sent: [String] = []
+    var drafted: [String] = []
+    let ports = OpenUIPorts(send: { sent.append($0) }, draft: { drafted.append($0) })
+    let controller = OpenUIBlockController()
+    XCTAssertTrue(controller.activate(.draft("고쳐 줘", max: 200), key: "d", isFinal: true, ports: ports, openExternal: { _ in }))
+    XCTAssertTrue(controller.activate(.draft("한 번 더", max: 200), key: "d", isFinal: true, ports: ports, openExternal: { _ in }))
+    XCTAssertEqual(drafted, ["고쳐 줘", "한 번 더"])
+    XCTAssertEqual(sent, [])
+    XCTAssertEqual(controller.draftedKey, "d")
+    XCTAssertNil(controller.sentKey)
+    XCTAssertTrue(controller.isDisabled(.draft("x", max: 200), isFinal: true, ports: OpenUIPorts(send: { _ in })))
+  }
+
+  @MainActor
+  func testControllerOpensLinksExternallyAndInternalTargetsThroughPorts() {
+    var opened: [String] = []
+    var external: [URL] = []
+    let objective = "objective:0b3a8a7e-1111-4222-8333-944455556666"
+    let ports = OpenUIPorts(canOpen: { $0 == objective }, open: { opened.append($0) })
+    let controller = OpenUIBlockController()
+    XCTAssertTrue(controller.activate(.open("https://example.com/a"), key: "o", isFinal: true, ports: ports, openExternal: { external.append($0) }))
+    XCTAssertTrue(controller.activate(.open(objective), key: "o", isFinal: true, ports: ports, openExternal: { external.append($0) }))
+    XCTAssertFalse(controller.activate(.open("commodore:0b3a8a7e-1111-4222-8333-944455556666"), key: "o", isFinal: true, ports: ports, openExternal: { external.append($0) }))
+    XCTAssertFalse(controller.activate(.open("https://example.com"), key: "o", isFinal: true, ports: ports, openExternal: { external.append($0) }))
+    XCTAssertFalse(controller.activate(.open("https://example.com/b"), key: "o", isFinal: false, ports: ports, openExternal: { external.append($0) }))
+    XCTAssertEqual(external, [URL(string: "https://example.com/a")!])
+    XCTAssertEqual(opened, [objective])
+    XCTAssertTrue(OpenUIBlockController.canOpen("https://example.com/a", ports: OpenUIPorts()))
+    XCTAssertFalse(OpenUIBlockController.canOpen("mission:3", ports: OpenUIPorts()))
+    XCTAssertFalse(controller.isDisabled(.open("mission:3"), isFinal: true, ports: OpenUIPorts(canOpen: { _ in true })))
+  }
+
   func testLabelsDoNotExposeRawIdentifiers() {
     let labels = OpenUILabels(korean: true)
     XCTAssertEqual(labels.targetLabel(.objective), "목표")
     XCTAssertEqual(labels.targetLabel(.mission(3)), "임무 3")
     XCTAssertEqual(labels.targetLabel(.link(host: "example.com")), "example.com")
-    XCTAssertFalse(labels.readOnlyNote.isEmpty)
+    XCTAssertFalse(labels.unavailable.contains("-"))
     XCTAssertEqual(OpenUILabels(korean: false).targetLabel(.commodore), "Commodore")
   }
 }

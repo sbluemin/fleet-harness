@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-// OpenUI 네이티브 뷰 — 판정은 OpenUIParser.swift가 하고 여기서는 읽기 전용으로 그린다.
-// 버튼·폼·체크리스트·엔티티는 내용과 제약만 보여 주며 전송·초안·링크 열기를 하지 않는다. 로컬 복사만 허용한다.
+// OpenUI 네이티브 뷰 — 판정은 OpenUIParser.swift가 하고 여기서는 그린다.
+// 상호작용은 웹(openui-library.tsx)과 같다: 확정된 메시지에서 사람이 누를 때만 동작하고, 전송은 블록당 한 번이다.
+// 전송·초안·내부 대상 열기는 호출부 포트(OpenUIPorts)로, 정식 HTTPS 링크는 openURL로 외부에서 연다.
 
 /// 메시지 본문 래퍼. 그릴 `openui-lang` 펜스가 없으면(일반 글·일반 코드만 있거나 openui가 false) 원문을 그대로 prose에 넘긴다.
 /// OpenUI 펜스가 있을 때만 나눠서 글은 prose 클로저, 같은 메시지의 일반 코드 펜스는 코드 상자, OpenUI 펜스는 카드로 그린다.
@@ -14,6 +15,7 @@ struct FleetMessageBodyView<Prose: View>: View {
   let labels: OpenUILabels
   let fontSize: CGFloat
   let foreground: Color
+  let ports: OpenUIPorts
   let prose: (String) -> Prose
 
   init(
@@ -23,6 +25,7 @@ struct FleetMessageBodyView<Prose: View>: View {
     isKorean: Bool,
     fontSize: CGFloat = UIFont.preferredFont(forTextStyle: .body).pointSize,
     foreground: Color = .primary,
+    ports: OpenUIPorts = OpenUIPorts(),
     @ViewBuilder prose: @escaping (String) -> Prose
   ) {
     self.raw = raw
@@ -31,6 +34,7 @@ struct FleetMessageBodyView<Prose: View>: View {
     self.labels = OpenUILabels(korean: isKorean)
     self.fontSize = fontSize
     self.foreground = foreground
+    self.ports = ports
     self.prose = prose
   }
 
@@ -44,7 +48,7 @@ struct FleetMessageBodyView<Prose: View>: View {
           case .code(let language, let content, _):
             OpenUICodeBlockView(language: language, content: content, labels: labels, fontSize: fontSize, foreground: foreground)
           case .openUI(let source, let closed):
-            OpenUIBlockView(source: source, closed: closed, isStreaming: isStreaming, labels: labels, fontSize: fontSize, foreground: foreground)
+            OpenUIBlockView(source: source, closed: closed, isStreaming: isStreaming, labels: labels, fontSize: fontSize, foreground: foreground, ports: ports)
           }
         }
       }
@@ -62,6 +66,8 @@ struct OpenUIBlockView: View {
   let labels: OpenUILabels
   let fontSize: CGFloat
   let foreground: Color
+  var ports: OpenUIPorts = OpenUIPorts()
+  @StateObject private var controller = OpenUIBlockController()
 
   var body: some View {
     switch OpenUIBlockJudge.judge(source: source, closed: closed, isStreaming: isStreaming) {
@@ -75,6 +81,9 @@ struct OpenUIBlockView: View {
     case .card(let card, let omitted):
       VStack(alignment: .leading, spacing: 6) {
         OpenUICardView(card: card, labels: labels, fontSize: fontSize, foreground: foreground)
+          // 흐르는 중에는 닫힌 블록도 누를 수 없다 — 확정된 메시지에서만 동작한다.
+          .environment(\.openUIInteraction, OpenUIInteraction(isFinal: closed && !isStreaming, ports: ports))
+          .environmentObject(controller)
         if omitted > 0 {
           OpenUISourceDisclosure(note: labels.omittedNote, source: source, labels: labels, fontSize: fontSize)
         }
@@ -193,6 +202,16 @@ enum OpenUIStyle {
     case .waiting: return .blue
     case .blocked: return .red
     case .todo, nil: return .secondary
+    }
+  }
+
+  static func symbol(_ target: OpenUITargetKind) -> String {
+    switch target {
+    case .commodore: return "person.crop.circle"
+    case .objective: return "target"
+    case .mission: return "flag"
+    case .link: return "globe"
+    case .unknown: return "nosign"
     }
   }
 
@@ -419,26 +438,8 @@ struct OpenUIElementView: View {
     case .entities(let entities):
       VStack(alignment: .leading, spacing: 6) {
         ForEach(Array(entities.enumerated()), id: \.offset) { _, entity in
-          HStack(spacing: 8) {
-            Image(systemName: symbol(entity.target)).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 1) {
-              Text(verbatim: entity.title ?? labels.targetLabel(entity.target)).font(.system(size: small, weight: .semibold))
-              Text(verbatim: [labels.targetLabel(entity.target), entity.subtitle].compactMap { $0 }.filter { $0 != entity.title }.joined(separator: " · "))
-                .font(.system(size: small * 0.92)).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-            if let badge = entity.badge {
-              Text(verbatim: badge).font(.system(size: small * 0.9, weight: .medium))
-                .foregroundStyle(OpenUIStyle.color(entity.tone))
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(OpenUIStyle.color(entity.tone).opacity(0.14), in: Capsule())
-            }
-          }
-          .padding(8)
-          .background(OpenUIStyle.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-          .accessibilityElement(children: .combine)
+          OpenUIEntityRow(entity: entity, labels: labels, fontSize: fontSize)
         }
-        readOnlyNote
       }
 
     case .snippet(let label, let code, let kind):
@@ -448,76 +449,23 @@ struct OpenUIElementView: View {
       }
 
     case .actions(let buttons):
-      VStack(alignment: .leading, spacing: 6) {
-        OpenUIFlowLayout(spacing: 6) {
-          ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
-            VStack(alignment: .leading, spacing: 1) {
-              Text(verbatim: button.label).font(.system(size: small, weight: .semibold))
-              Text(verbatim: labels.effect(button.effect)).font(.system(size: small * 0.88)).foregroundStyle(.secondary).lineLimit(2)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(button.primary ? Color.accentColor : OpenUIStyle.stroke, lineWidth: 1))
-            .accessibilityElement(children: .combine)
-          }
+      OpenUIFlowLayout(spacing: 6) {
+        ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
+          OpenUIActionButton(button: button, labels: labels, fontSize: fontSize)
         }
-        readOnlyNote
       }
 
     case .form(let form):
-      VStack(alignment: .leading, spacing: 6) {
-        ForEach(Array(form.fields.enumerated()), id: \.offset) { _, field in
-          switch field {
-          case .input(_, let label, let placeholder):
-            VStack(alignment: .leading, spacing: 2) {
-              Text(verbatim: label).font(.system(size: small, weight: .medium))
-              Text(verbatim: placeholder ?? " ").font(.system(size: small)).foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(6)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(OpenUIStyle.stroke, lineWidth: 1))
-            }
-          case .select(_, let label, let options):
-            VStack(alignment: .leading, spacing: 2) {
-              Text(verbatim: label).font(.system(size: small, weight: .medium))
-              Text(verbatim: "\(labels.options): \(options.joined(separator: " · "))").font(.system(size: small)).foregroundStyle(.secondary)
-            }
-          }
-        }
-        submitLine(template: form.template, submit: form.submit)
-      }
-      .accessibilityElement(children: .combine)
+      OpenUIFormView(form: form, labels: labels, fontSize: fontSize)
 
     case .checklist(let list):
-      VStack(alignment: .leading, spacing: 6) {
-        ForEach(Array(list.items.enumerated()), id: \.offset) { _, item in
-          HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: item.checked ? "checkmark.square" : "square").foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 1) {
-              Text(verbatim: item.label).font(.system(size: small))
-              if let note = item.note { Text(verbatim: note).font(.system(size: small * 0.9)).foregroundStyle(.secondary) }
-            }
-          }
-        }
-        submitLine(template: list.template, submit: list.submit)
-      }
-      .accessibilityElement(children: .combine)
+      OpenUIChecklistView(list: list, labels: labels, fontSize: fontSize)
 
     case .tabs(let tabs):
       OpenUITabsView(tabs: tabs, labels: labels, fontSize: fontSize)
 
     case .collapsible(let label, let children, let open):
       OpenUICollapsibleView(label: label, children: children, initiallyOpen: open, labels: labels, fontSize: fontSize)
-    }
-  }
-
-  private var readOnlyNote: some View {
-    Text(labels.readOnlyNote).font(.system(size: small * 0.88)).foregroundStyle(.tertiary)
-  }
-
-  private func submitLine(template: String, submit: String) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(verbatim: "\(labels.templatePrefix): \(template)").font(.system(size: small * 0.92)).foregroundStyle(.secondary)
-      Text(verbatim: "\(labels.submitPrefix): \(submit)").font(.system(size: small * 0.92, weight: .medium)).foregroundStyle(.secondary)
-      readOnlyNote
     }
   }
 
@@ -537,16 +485,6 @@ struct OpenUIElementView: View {
       }
     }
     .accessibilityElement(children: .combine)
-  }
-
-  private func symbol(_ target: OpenUITargetKind) -> String {
-    switch target {
-    case .commodore: return "person.crop.circle"
-    case .objective: return "target"
-    case .mission: return "checklist"
-    case .link: return "link"
-    case .unknown: return "questionmark.circle"
-    }
   }
 }
 
@@ -657,6 +595,392 @@ private struct OpenUIFlowLayout: Layout {
       subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
       x += size.width + spacing
       row = max(row, size.height)
+    }
+  }
+}
+
+// MARK: - 상호작용
+
+/// 블록의 확정 여부와 포트. OpenUIBlockView가 카드에 주입한다.
+struct OpenUIInteraction {
+  var isFinal = false
+  var ports = OpenUIPorts()
+}
+
+private struct OpenUIInteractionKey: EnvironmentKey {
+  static var defaultValue: OpenUIInteraction { OpenUIInteraction() }
+}
+
+extension EnvironmentValues {
+  var openUIInteraction: OpenUIInteraction {
+    get { self[OpenUIInteractionKey.self] }
+    set { self[OpenUIInteractionKey.self] = newValue }
+  }
+}
+
+/// 누를 수 없는 대상(거부된 링크·이 화면에서 열 수 없는 내부 대상) — 웹의 openui-inert.
+/// 새 이동 경로를 만들지 않는다. 동작 없는 비활성 단추로 두어 눈으로도 흐리게 보이고 VoiceOver도 “흐리게 표시됨”으로 읽는다.
+private struct OpenUIInertLabel: View {
+  let title: String
+  let subtitle: String?
+  let labels: OpenUILabels
+  let fontSize: CGFloat
+
+  var body: some View {
+    Button {} label: { content }
+      .buttonStyle(.plain)
+      .disabled(true)
+      .accessibilityLabel(Text(verbatim: "\(title), \(labels.unavailable)"))
+      .accessibilityHint(Text(verbatim: subtitle ?? ""))
+  }
+
+  private var content: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "nosign").foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 6) {
+          Text(verbatim: title).font(.system(size: fontSize * 0.82, weight: .semibold))
+          Text(labels.unavailable).font(.system(size: fontSize * 0.72, weight: .medium)).foregroundStyle(.secondary)
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(OpenUIStyle.surface, in: Capsule())
+        }
+        if let subtitle, !subtitle.isEmpty {
+          Text(verbatim: subtitle).font(.system(size: fontSize * 0.75)).foregroundStyle(.secondary)
+        }
+      }
+    }
+    .padding(8)
+    .foregroundStyle(.secondary)
+    .opacity(0.6)
+  }
+}
+
+/// 사령관·목표·임무·링크 카드. 열 수 있으면 누르면 열고, 아니면 웹처럼 “열 수 없음”으로 둔다.
+private struct OpenUIEntityRow: View {
+  let entity: OpenUIEntity
+  let labels: OpenUILabels
+  let fontSize: CGFloat
+  @Environment(\.openUIInteraction) private var interaction
+  @Environment(\.openURL) private var openURL
+  @EnvironmentObject private var controller: OpenUIBlockController
+  @State private var key = UUID().uuidString
+
+  private var small: CGFloat { fontSize * 0.82 }
+
+  var body: some View {
+    let kind = labels.targetLabel(entity.target)
+    if !OpenUIBlockController.canOpen(entity.raw, ports: interaction.ports) {
+      OpenUIInertLabel(title: entity.title ?? kind, subtitle: entity.subtitle, labels: labels, fontSize: fontSize)
+    } else {
+      Button {
+        controller.activate(.open(entity.raw), key: key, isFinal: interaction.isFinal, ports: interaction.ports) { openURL($0) }
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: OpenUIStyle.symbol(entity.target)).foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+              Text(verbatim: entity.title ?? kind).font(.system(size: small, weight: .semibold)).foregroundStyle(.primary)
+              if let badge = entity.badge {
+                Text(verbatim: badge).font(.system(size: small * 0.88, weight: .medium))
+                  .foregroundStyle(OpenUIStyle.color(entity.tone))
+                  .padding(.horizontal, 6).padding(.vertical, 1)
+                  .background(OpenUIStyle.color(entity.tone).opacity(0.14), in: Capsule())
+              }
+            }
+            Text(verbatim: entity.subtitle ?? kind).font(.system(size: small * 0.92)).foregroundStyle(.secondary)
+          }
+          Spacer(minLength: 4)
+          HStack(spacing: 3) {
+            if case .link(let host) = entity.target {
+              Text(verbatim: host).font(.system(size: small * 0.88))
+              Image(systemName: "arrow.up.right")
+            } else {
+              Text(labels.open).font(.system(size: small * 0.88))
+              Image(systemName: "chevron.right")
+            }
+          }
+          .font(.system(size: small * 0.88, weight: .medium))
+          .foregroundStyle(Color.accentColor)
+        }
+        .padding(8)
+        .background(OpenUIStyle.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .disabled(!interaction.isFinal)
+      .opacity(interaction.isFinal ? 1 : 0.6)
+    }
+  }
+}
+
+/// @ToAssistant 전송·초안, @OpenUrl 열기 단추.
+private struct OpenUIActionButton: View {
+  let button: OpenUIButton
+  let labels: OpenUILabels
+  let fontSize: CGFloat
+  @Environment(\.openUIInteraction) private var interaction
+  @Environment(\.openURL) private var openURL
+  @EnvironmentObject private var controller: OpenUIBlockController
+  @State private var key = UUID().uuidString
+
+  private var action: OpenUIAction {
+    switch button.effect {
+    case .send(let message): return .send(message, max: 200)
+    case .draft(let message): return .draft(message, max: 200)
+    case .open(let raw, _): return .open(raw)
+    }
+  }
+
+  var body: some View {
+    if case .open(let raw, let target) = button.effect, !OpenUIBlockController.canOpen(raw, ports: interaction.ports) {
+      OpenUIInertLabel(title: button.label, subtitle: target == .unknown ? nil : labels.targetLabel(target), labels: labels, fontSize: fontSize)
+    } else {
+      let done = controller.sentKey == key || controller.draftedKey == key
+      let disabled = controller.isDisabled(action, isFinal: interaction.isFinal, ports: interaction.ports)
+      Button {
+        controller.activate(action, key: key, isFinal: interaction.isFinal, ports: interaction.ports) { openURL($0) }
+      } label: {
+        HStack(spacing: 5) {
+          Image(systemName: done ? "checkmark" : glyph)
+          Text(verbatim: button.label).font(.system(size: fontSize * 0.82, weight: .semibold))
+          if case .open(_, .link(let host)) = button.effect {
+            Text(verbatim: host).font(.system(size: fontSize * 0.72)).foregroundStyle(.secondary)
+          }
+        }
+        .font(.system(size: fontSize * 0.78, weight: .semibold))
+        .padding(.horizontal, 11).padding(.vertical, 7)
+        .foregroundStyle(button.primary ? Color.white : Color.accentColor)
+        .background(button.primary ? Color.accentColor : Color.accentColor.opacity(0.1), in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .disabled(disabled)
+      // 보낸 단추는 체크로 남기고, 그 밖의 비활성은 흐리게 보인다(VoiceOver는 비활성 단추로 읽는다).
+      .opacity(disabled && !done ? 0.45 : 1)
+      .accessibilityHint(Text(verbatim: hint))
+      .accessibilityAddTraits(done ? .isSelected : [])
+    }
+  }
+
+  private var glyph: String {
+    switch button.effect {
+    case .send: return "paperplane"
+    case .draft: return "square.and.pencil"
+    case .open(_, .link): return "arrow.up.right"
+    case .open: return "chevron.right"
+    }
+  }
+
+  private var hint: String {
+    switch button.effect {
+    case .send(let message), .draft(let message): return message
+    case .open(_, let target): return labels.targetLabel(target)
+    }
+  }
+}
+
+/// 폼·체크리스트 아래의 초안·제출 단추 줄(웹 openui-form-actions).
+private struct OpenUISubmitRow: View {
+  let message: String?
+  let submit: String
+  let fieldsDisabled: Bool
+  let labels: OpenUILabels
+  let fontSize: CGFloat
+  @Environment(\.openUIInteraction) private var interaction
+  @EnvironmentObject private var controller: OpenUIBlockController
+  @State private var sendKey = UUID().uuidString
+  @State private var draftKey = UUID().uuidString
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Spacer(minLength: 0)
+      if interaction.ports.draft != nil {
+        let drafted = controller.draftedKey == draftKey
+        Button {
+          if let message { controller.activate(.draft(message, max: 480), key: draftKey, isFinal: interaction.isFinal, ports: interaction.ports) { _ in } }
+        } label: {
+          Label(drafted ? labels.draftFilled : labels.fillDraft, systemImage: drafted ? "checkmark" : "square.and.pencil")
+            .font(.system(size: fontSize * 0.78, weight: .semibold))
+            .padding(.horizontal, 11).padding(.vertical, 7)
+            .foregroundStyle(Color.accentColor)
+            .background(Color.accentColor.opacity(0.1), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!interaction.isFinal || message == nil)
+        .opacity(!interaction.isFinal || message == nil ? 0.45 : 1)
+      }
+      let sent = controller.sentKey == sendKey
+      Button {
+        if let message { controller.activate(.send(message, max: 480), key: sendKey, isFinal: interaction.isFinal, ports: interaction.ports) { _ in } }
+      } label: {
+        Label {
+          Text(verbatim: sent ? labels.sent : submit)
+        } icon: {
+          Image(systemName: sent ? "checkmark" : "paperplane")
+        }
+        .font(.system(size: fontSize * 0.78, weight: .semibold))
+        .padding(.horizontal, 11).padding(.vertical, 7)
+        .foregroundStyle(Color.white)
+        .background(Color.accentColor, in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .disabled(fieldsDisabled || message == nil)
+      .opacity((fieldsDisabled || message == nil) && !sent ? 0.45 : 1)
+      .accessibilityHint(Text(verbatim: message ?? submit))
+      .accessibilityAddTraits(sent ? .isSelected : [])
+    }
+  }
+}
+
+private struct OpenUIPreview: View {
+  let label: String
+  let text: String
+  let fontSize: CGFloat
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(verbatim: label).font(.system(size: fontSize * 0.72, weight: .medium)).foregroundStyle(.secondary)
+      Text(verbatim: text).font(.system(size: fontSize * 0.82)).fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(8)
+    .background(OpenUIStyle.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// 몇 칸을 채워 한 문장을 만든다. 웹처럼 모든 칸이 차야 초안·제출이 켜진다(제출 최대 480자).
+private struct OpenUIFormView: View {
+  let form: OpenUIForm
+  let labels: OpenUILabels
+  let fontSize: CGFloat
+  @Environment(\.openUIInteraction) private var interaction
+  @EnvironmentObject private var controller: OpenUIBlockController
+  @State private var values: [String: String]
+
+  init(form: OpenUIForm, labels: OpenUILabels, fontSize: CGFloat) {
+    self.form = form
+    self.labels = labels
+    self.fontSize = fontSize
+    var initial: [String: String] = [:]
+    for field in form.fields {
+      switch field {
+      case .input(let name, _, _): initial[name] = ""
+      case .select(let name, _, let options): initial[name] = options.first ?? ""
+      }
+    }
+    _values = State(initialValue: initial)
+  }
+
+  private var disabled: Bool { !interaction.isFinal || interaction.ports.send == nil || controller.sentKey != nil }
+  private var complete: Bool {
+    form.fields.allSatisfy { field in
+      switch field {
+      case .input(let name, _, _), .select(let name, _, _):
+        return !(values[name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      }
+    }
+  }
+
+  var body: some View {
+    let draft = complete ? OpenUIText.composeDraft(template: form.template, values: values) : nil
+    VStack(alignment: .leading, spacing: 8) {
+      ForEach(Array(form.fields.enumerated()), id: \.offset) { _, field in
+        switch field {
+        case .input(let name, let label, let placeholder):
+          VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: label).font(.system(size: fontSize * 0.78, weight: .medium)).foregroundStyle(.secondary)
+            TextField(placeholder ?? "", text: binding(name))
+              .font(.system(size: fontSize * 0.88))
+              .textInputAutocapitalization(.never)
+              .autocorrectionDisabled()
+              .submitLabel(.done)
+              .padding(.horizontal, 8).padding(.vertical, 6)
+              .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(OpenUIStyle.stroke, lineWidth: 1))
+              .accessibilityLabel(Text(verbatim: label))
+          }
+        case .select(let name, let label, let options):
+          HStack {
+            Text(verbatim: label).font(.system(size: fontSize * 0.78, weight: .medium)).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Picker(selection: binding(name)) {
+              ForEach(options, id: \.self) { option in Text(verbatim: option).tag(option) }
+            } label: {
+              Text(verbatim: label)
+            }
+            .pickerStyle(.menu)
+          }
+        }
+      }
+      .disabled(disabled)
+      if let draft {
+        OpenUIPreview(label: labels.previewLabel, text: draft, fontSize: fontSize)
+      }
+      OpenUISubmitRow(message: draft, submit: form.submit, fieldsDisabled: disabled, labels: labels, fontSize: fontSize)
+    }
+  }
+
+  /// 입력 칸은 웹 maxLength=80(UTF-16)과 같게 자른다.
+  private func binding(_ name: String) -> Binding<String> {
+    Binding(
+      get: { values[name] ?? "" },
+      set: { newValue in
+        var clipped = ""
+        var units = 0
+        for ch in newValue {
+          let size = String(ch).utf16.count
+          if units + size > 80 { break }
+          clipped.append(ch)
+          units += size
+        }
+        values[name] = clipped
+      }
+    )
+  }
+}
+
+/// 여러 항목을 골라 한 문장을 만든다. 하나 이상 골라야 초안·제출이 켜진다(제출 최대 480자).
+private struct OpenUIChecklistView: View {
+  let list: OpenUIChecklist
+  let labels: OpenUILabels
+  let fontSize: CGFloat
+  @Environment(\.openUIInteraction) private var interaction
+  @EnvironmentObject private var controller: OpenUIBlockController
+  @State private var checked: [Bool]
+
+  init(list: OpenUIChecklist, labels: OpenUILabels, fontSize: CGFloat) {
+    self.list = list
+    self.labels = labels
+    self.fontSize = fontSize
+    _checked = State(initialValue: list.items.map(\.checked))
+  }
+
+  private var disabled: Bool { !interaction.isFinal || interaction.ports.send == nil || controller.sentKey != nil }
+
+  var body: some View {
+    let selected = list.items.indices.filter { checked[$0] }.map { list.items[$0].selectedValue }
+    let draft = OpenUIText.composeChecklistDraft(template: list.template, selected: selected)
+    VStack(alignment: .leading, spacing: 8) {
+      ForEach(Array(list.items.enumerated()), id: \.offset) { index, item in
+        Button {
+          checked[index].toggle()
+        } label: {
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: checked[index] ? "checkmark.square.fill" : "square")
+              .foregroundStyle(checked[index] ? Color.accentColor : Color.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(verbatim: item.label).font(.system(size: fontSize * 0.86)).foregroundStyle(.primary)
+              if let note = item.note { Text(verbatim: note).font(.system(size: fontSize * 0.75)).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityAddTraits(checked[index] ? .isSelected : [])
+      }
+      OpenUIPreview(label: labels.selectedCount(selected.count), text: draft ?? labels.selectOneHint, fontSize: fontSize)
+      OpenUISubmitRow(message: draft, submit: list.submit, fieldsDisabled: disabled, labels: labels, fontSize: fontSize)
     }
   }
 }

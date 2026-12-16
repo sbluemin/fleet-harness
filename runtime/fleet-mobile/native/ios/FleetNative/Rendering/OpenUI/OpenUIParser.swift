@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 // OpenUI 네이티브 판정 — SwiftUI·UIKit 의존 없이 메시지 본문을 나누고 `openui-lang` 블록을 읽기 전용 트리로 바꾼다.
@@ -5,7 +6,8 @@ import Foundation
 // 기준은 웹이다: runtime/fleet-openui/openui-guide.ts(모델 문법), openui-prune.ts(위치 인자 순서·상한·정제),
 // runtime/fleet-screen/foundation/markdown/core.ts(펜스 언어 `openui-lang`, 별칭 `openui`).
 // 웹처럼 틀린 요소만 빼고 나머지를 그린다. 그릴 것이 남지 않으면 호출부가 안내와 접힌 원문으로 대체한다.
-// 네이티브 앱은 버튼·폼·엔티티를 실행하지 않는다 — 내용과 제약만 보여 주는 읽기 전용이다.
+// 상호작용은 웹(openui-library.tsx)과 같다: 확정된 블록에서 사람이 누를 때만, 블록당 전송 1회, 초안은 입력창만 채운다.
+// 내부 대상(사령관·목표·임무)은 호출부 포트가, 정식 HTTPS 링크는 렌더러가 외부로 연다.
 // 상한은 Android(openui/OpenUiParser.kt)와 같게 둔다: 원문 16KB, 토큰 2만, 식 깊이 32, 참조 깊이 24, 요소 400.
 
 enum OpenUILimits {
@@ -147,9 +149,19 @@ enum OpenUITargetKind: Equatable, Sendable {
   case mission(Int)
   case link(host: String)
   case unknown
+
+  /// 호출부 포트(canOpen/open)가 맡는 내부 대상.
+  var isInternal: Bool {
+    switch self {
+    case .commodore, .objective, .mission: return true
+    case .link, .unknown: return false
+    }
+  }
 }
 
 struct OpenUIEntity: Equatable, Sendable {
+  /// 원문 대상(`objective:<uuid>` 등). 화면에는 쓰지 않고 열기 포트에만 넘긴다.
+  let raw: String
   let target: OpenUITargetKind
   let title: String?
   let subtitle: String?
@@ -158,12 +170,12 @@ struct OpenUIEntity: Equatable, Sendable {
 }
 
 enum OpenUIButtonEffect: Equatable, Sendable {
-  /// 누르면 이 문장을 보낸다(앱에서는 실행하지 않는다).
+  /// 누르면 이 문장을 보낸다(최대 200자).
   case send(String)
-  /// 입력창에 초안으로 채운다(앱에서는 실행하지 않는다).
+  /// 입력창에 초안으로 채운다(전송하지 않는다).
   case draft(String)
-  /// 대상을 연다(앱에서는 열지 않는다).
-  case open(OpenUITargetKind)
+  /// 대상을 연다. target이 .unknown이면 누를 수 없는 라벨로 남는다(웹의 거부된 @OpenUrl).
+  case open(raw: String, target: OpenUITargetKind)
 }
 
 struct OpenUIButton: Equatable, Sendable { let label: String; let effect: OpenUIButtonEffect; let primary: Bool }
@@ -174,7 +186,14 @@ enum OpenUIField: Equatable, Sendable {
 }
 
 struct OpenUIForm: Equatable, Sendable { let fields: [OpenUIField]; let template: String; let submit: String }
-struct OpenUICheckItem: Equatable, Sendable { let label: String; let checked: Bool; let note: String? }
+struct OpenUICheckItem: Equatable, Sendable {
+  let label: String
+  /// 고를 때 보낼 값. 없으면 label을 쓴다.
+  let value: String?
+  let checked: Bool
+  let note: String?
+  var selectedValue: String { value ?? label }
+}
 struct OpenUIChecklist: Equatable, Sendable { let items: [OpenUICheckItem]; let template: String; let submit: String }
 struct OpenUITab: Equatable, Sendable { let label: String; let children: [OpenUIElement] }
 
@@ -806,7 +825,12 @@ private struct OpenUITreeBuilder {
     case "Actions":
       return children(args.array(0), name: "Button", arity: 3, min: 1, max: 4) { builder, a in builder.button(a) }.map(OpenUIElement.actions)
     case "Button":
-      return button(args).map { .actions([$0]) }
+      guard let button = button(args) else { return nil }
+      // 카드 직속의 내부 대상 열기 단추는 웹처럼 엔티티 카드로 승격한다(Actions 안의 단추는 그대로).
+      if case .open(let raw, let target) = button.effect, target.isInternal {
+        return .entities([OpenUIEntity(raw: raw, target: target, title: button.label, subtitle: nil, badge: nil, tone: nil)])
+      }
+      return .actions([button])
     case "Form":
       forms += 1
       guard forms == 1 else { return nil }
@@ -842,7 +866,7 @@ private struct OpenUITreeBuilder {
           let subtitle = a.optional(2, { OpenUIText.line(a.string($0), max: 120) }),
           let badge = a.optional(3, { OpenUIText.short(a.string($0), max: 24) }),
           let tone = tone(a, 4, extended: true) else { return nil }
-    return OpenUIEntity(target: OpenUIText.target(target), title: title, subtitle: subtitle, badge: badge, tone: tone)
+    return OpenUIEntity(raw: target, target: OpenUIText.target(target), title: title, subtitle: subtitle, badge: badge, tone: tone)
   }
 
   private func button(_ a: Args) -> OpenUIButton? {
@@ -862,7 +886,7 @@ private struct OpenUITreeBuilder {
         effect = draft ? .draft(message) : .send(message)
       case "OpenUrl":
         guard !draft else { return nil }
-        effect = .open(OpenUIText.target(raw))
+        effect = .open(raw: raw, target: OpenUIText.target(raw))
       default:
         return nil
       }
@@ -914,9 +938,9 @@ private struct OpenUITreeBuilder {
       guard case .node("CheckItem", let values) = item else { return nil }
       let c = Args(values: values, arity: 4)
       guard !c.tooMany, !c.hasBad, let label = OpenUIText.line(c.string(0), max: 60),
-            c.optional(1, { OpenUIText.line(c.string($0), max: 80) }) != nil,
+            let value = c.optional(1, { OpenUIText.line(c.string($0), max: 80) }),
             let checked = c.optional(2, c.bool), let note = c.optional(3, c.text) else { return nil }
-      items.append(OpenUICheckItem(label: label, checked: checked ?? false, note: note))
+      items.append(OpenUICheckItem(label: label, value: value, checked: checked ?? false, note: note))
     }
     return OpenUIChecklist(items: items, template: template, submit: submit)
   }
@@ -990,13 +1014,80 @@ enum OpenUIText {
     if raw.range(of: "^commodore:\(uuid)$", options: .regularExpression) != nil { return .commodore }
     if raw.range(of: "^objective:\(uuid)$", options: .regularExpression) != nil { return .objective }
     if raw.range(of: "^mission:[1-9][0-9]{0,2}$", options: .regularExpression) != nil, let n = Int(raw.dropFirst(8)) { return .mission(n) }
-    if raw.hasPrefix("https://"), !hasControl(raw), !raw.contains(where: { $0.isWhitespace }),
-       let url = URL(string: raw), url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
-       let host = url.host, host.range(of: "^[a-z0-9.-]+\\.[a-z0-9.-]+$", options: .regularExpression) != nil,
-       host.range(of: "^[0-9.]+$", options: .regularExpression) == nil {
-      return .link(host: host)
-    }
+    if let host = canonicalHTTPSHost(raw) { return .link(host: host) }
     return .unknown
+  }
+
+  /// 웹 parseOpenUIOpenTarget의 https 판정 — WHATWG URL이 다시 쓰지 않는 정식 원문만 받는다(`href === raw`).
+  /// ASCII 출력 문자만, 자격 증명·포트 없이, 소문자 도메인(점 포함, IP 아님), 비지 않은 경로("/"부터), 점 경로 조각 없음.
+  static func canonicalHTTPSHost(_ raw: String) -> String? {
+    guard raw.utf16.count <= 8192, raw.hasPrefix("https://") else { return nil }
+    guard raw.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7f }) else { return nil }
+    if raw.contains(where: { "\\\"<>`{}".contains($0) }) { return nil }
+    let rest = raw.dropFirst("https://".count)
+    let authorityEnd = rest.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? rest.endIndex
+    let host = String(rest[..<authorityEnd])
+    let tail = rest[authorityEnd...]
+    guard tail.first == "/" else { return nil }
+    guard host.range(of: "^[a-z0-9-]+(\\.[a-z0-9-]+)+$", options: .regularExpression) != nil,
+          host.range(of: "^[0-9.]+$", options: .regularExpression) == nil else { return nil }
+    let pathEnd = tail.firstIndex(where: { $0 == "?" || $0 == "#" }) ?? tail.endIndex
+    for segment in tail[..<pathEnd].split(separator: "/", omittingEmptySubsequences: false) {
+      let lowered = segment.lowercased()
+      if [".", "..", "%2e", "%2e%2e", ".%2e", "%2e."].contains(lowered) { return nil }
+    }
+    if let queryStart = tail.firstIndex(of: "?") {
+      let queryEnd = tail[queryStart...].firstIndex(of: "#") ?? tail.endIndex
+      if tail[queryStart..<queryEnd].contains("'") { return nil }
+    }
+    guard URL(string: raw) != nil else { return nil }
+    return host
+  }
+
+  /// 웹 cleanFieldValue — 제어 문자·줄 구분을 공백으로, 공백을 하나로 모아 다듬고 max(UTF-16)로 자른다.
+  static func cleanFieldValue(_ value: String, max: Int) -> String {
+    var spaced = ""
+    for scalar in value.unicodeScalars {
+      let category = scalar.properties.generalCategory
+      if scalar.value < 0x20 || scalar.value == 0x7f || category == .lineSeparator || category == .paragraphSeparator {
+        spaced.unicodeScalars.append(" ")
+      } else {
+        spaced.unicodeScalars.append(scalar)
+      }
+    }
+    let collapsed = spaced.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    var out = ""
+    var units = 0
+    for ch in collapsed {
+      let size = String(ch).utf16.count
+      if units + size > max { break }
+      out.append(ch)
+      units += size
+    }
+    return out
+  }
+
+  /// 웹 composeDraft — `{name}`을 한 번만 치환하고 완성 문장을 초안 판정(480자)한다.
+  static func composeDraft(template: String, values: [String: String]) -> String? {
+    guard let regex = try? NSRegularExpression(pattern: "\\{([a-z][a-z0-9_]{0,15})\\}") else { return nil }
+    let ns = template as NSString
+    var out = ""
+    var cursor = 0
+    for match in regex.matches(in: template, range: NSRange(location: 0, length: ns.length)) {
+      out += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+      let name = ns.substring(with: match.range(at: 1))
+      out += cleanFieldValue(values[name] ?? "", max: 80)
+      cursor = match.range.location + match.range.length
+    }
+    out += ns.substring(from: cursor)
+    return sendable(out, max: 480)
+  }
+
+  /// 웹 composeChecklistDraft — 고른 값을 ", "로 이어 `{selected}`에 한 번 치환한다.
+  static func composeChecklistDraft(template: String, selected: [String]) -> String? {
+    let joined = selected.map { cleanFieldValue($0, max: 80) }.filter { !$0.isEmpty }.joined(separator: ", ")
+    guard !joined.isEmpty else { return nil }
+    return sendable(template.replacingOccurrences(of: "{selected}", with: joined), max: 480)
   }
 }
 
@@ -1021,7 +1112,14 @@ struct OpenUILabels: Equatable, Sendable {
   }
   var omittedNote: String { korean ? "일부 항목은 앱에서 표시할 수 없어 생략했어요." : "Some items can’t be shown in the app and were left out." }
   var showSource: String { korean ? "원문 보기" : "Show source" }
-  var readOnlyNote: String { korean ? "앱에서는 읽기 전용이에요. 필요하면 직접 입력해 주세요." : "Read-only in the app. Type your reply yourself if needed." }
+  var open: String { korean ? "열기" : "Open" }
+  var unavailable: String { korean ? "열 수 없음" : "Unavailable" }
+  var fillDraft: String { korean ? "입력창에서 고치기" : "Edit in input" }
+  var draftFilled: String { korean ? "채웠어요" : "Filled" }
+  var sent: String { korean ? "보냈어요" : "Sent" }
+  var previewLabel: String { korean ? "보낼 메시지" : "Message to send" }
+  func selectedCount(_ count: Int) -> String { korean ? "\(count)개 선택" : "\(count) selected" }
+  var selectOneHint: String { korean ? "하나 이상 골라 주세요" : "Select at least one item" }
   var copy: String { korean ? "복사" : "Copy" }
   var copied: String { korean ? "복사됨" : "Copied" }
   var codeLabel: String { "code" }
@@ -1056,7 +1154,105 @@ struct OpenUILabels: Equatable, Sendable {
     switch effect {
     case .send(let message): return "\(sendsPrefix): \(message)"
     case .draft(let message): return "\(draftPrefix): \(message)"
-    case .open(let target): return "\(opensPrefix): \(targetLabel(target))"
+    case .open(_, let target): return "\(opensPrefix): \(targetLabel(target))"
+    }
+  }
+}
+
+// MARK: - 상호작용 포트와 블록 상태
+
+/// 화면 담당이 연결하는 포트. 내부 대상(`commodore:`·`objective:`·`mission:` 원문)만 canOpen/open으로 받는다.
+/// 정식 HTTPS 링크는 렌더러가 직접 판정해 외부로 연다.
+struct OpenUIPorts {
+  var send: ((String) -> Void)?
+  var draft: ((String) -> Void)?
+  var canOpen: (String) -> Bool
+  var open: (String) -> Void
+
+  init(
+    send: ((String) -> Void)? = nil,
+    draft: ((String) -> Void)? = nil,
+    canOpen: @escaping (String) -> Bool = { _ in false },
+    open: @escaping (String) -> Void = { _ in }
+  ) {
+    self.send = send
+    self.draft = draft
+    self.canOpen = canOpen
+    self.open = open
+  }
+}
+
+/// 사람이 누른 동작. max는 웹과 같다: 단추 200자, 폼·체크리스트 480자.
+enum OpenUIAction: Equatable, Sendable {
+  case send(String, max: Int)
+  case draft(String, max: Int)
+  case open(String)
+}
+
+/// 블록 하나의 상호작용 상태 — 웹 OpenUIView의 sent·drafted·locked와 같다.
+/// 확정된 블록에서만 동작하고, 전송은 블록당 한 번이며, 초안은 입력창만 채우고 잠시 뒤 표시를 되돌린다.
+@MainActor
+final class OpenUIBlockController: ObservableObject {
+  @Published private(set) var sentKey: String?
+  @Published private(set) var draftedKey: String?
+  private var locked = false
+  private var draftGeneration = 0
+  static let draftFlashSeconds: Double = 1.8
+
+  init() {}
+
+  /// 대상을 이 블록에서 열 수 있는가. 정식 HTTPS는 렌더러가, 내부 대상은 포트가 판정한다.
+  static func canOpen(_ raw: String, ports: OpenUIPorts) -> Bool {
+    let target = OpenUIText.target(raw)
+    if case .link = target { return true }
+    return target.isInternal && ports.canOpen(raw)
+  }
+
+  /// 단추를 눌러도 아무 일도 일어나지 않을 때 true(웹의 disabled와 aria-disabled를 합친 것).
+  func isDisabled(_ action: OpenUIAction, isFinal: Bool, ports: OpenUIPorts) -> Bool {
+    guard isFinal else { return true }
+    switch action {
+    case .send(let message, let max): return ports.send == nil || sentKey != nil || OpenUIText.sendable(message, max: max) == nil
+    case .draft(let message, let max): return ports.draft == nil || OpenUIText.sendable(message, max: max) == nil
+    case .open(let raw): return !Self.canOpen(raw, ports: ports)
+    }
+  }
+
+  /// 사람의 탭 하나로만 부른다. 실제로 무언가를 했으면 true.
+  @discardableResult
+  func activate(_ action: OpenUIAction, key: String, isFinal: Bool, ports: OpenUIPorts, openExternal: (URL) -> Void) -> Bool {
+    guard isFinal else { return false }
+    switch action {
+    case .draft(let raw, let max):
+      guard let draft = ports.draft, let message = OpenUIText.sendable(raw, max: max) else { return false }
+      draft(message)
+      draftedKey = key
+      draftGeneration += 1
+      let generation = draftGeneration
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.draftFlashSeconds) { [weak self] in
+        guard let self, self.draftGeneration == generation else { return }
+        self.draftedKey = nil
+      }
+      return true
+    case .send(let raw, let max):
+      guard !locked, let send = ports.send, let message = OpenUIText.sendable(raw, max: max) else { return false }
+      locked = true
+      sentKey = key
+      send(message)
+      return true
+    case .open(let raw):
+      switch OpenUIText.target(raw) {
+      case .link:
+        guard let url = URL(string: raw) else { return false }
+        openExternal(url)
+        return true
+      case let target where target.isInternal:
+        guard ports.canOpen(raw) else { return false }
+        ports.open(raw)
+        return true
+      default:
+        return false
+      }
     }
   }
 }

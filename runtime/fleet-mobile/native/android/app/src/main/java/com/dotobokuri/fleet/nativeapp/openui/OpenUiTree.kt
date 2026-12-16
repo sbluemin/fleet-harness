@@ -3,18 +3,23 @@ package com.dotobokuri.fleet.nativeapp.openui
 /**
  * 정제된 OpenUI 트리와 판정. 웹 runtime/fleet-openui/openui-prune.ts의 LIMITS·자식 자리·Form/Checklist 규칙을 따른다.
  * 틀린 요소만 빼고 나머지를 그린다. 웹은 그릴 것이 없는 확정 블록을 숨기지만 네이티브는 [OpenUiVerdict.Fallback]으로 읽을 수 있게 대체한다.
- * 네이티브 렌더는 읽기 전용이다: 단추·폼·체크리스트·대상 카드는 동작 종류만 [OpenUiAction]으로 보존하고 실행하지 않는다.
+ * 단추·대상 카드·Form·Checklist는 웹 openui-library.tsx와 같은 조건으로 동작한다([OpenUiActionGate]). 트리는 동작에 필요한 원문(대상 문자열·필드 이름·템플릿)을 보존한다.
  */
 enum class OpenUiTone { GOOD, WARN, BAD, WAIT }
 enum class OpenUiState { TODO, RUNNING, WAITING, DONE, BLOCKED }
 enum class OpenUiSnippetKind { PATH, COMMAND, DIFF, CODE }
 
-/** 웹에서 이 단추가 했을 일. 네이티브는 표시만 한다. */
+/** 단추의 동작. 웹 sourceAction(openui-prune.ts)과 같은 판정이다. */
 sealed interface OpenUiAction {
+  /** 대화로 보낸다(최대 200자). */
   data class Send(val message: String) : OpenUiAction
+  /** 입력창만 채운다(보내지 않음). */
   data class Draft(val message: String) : OpenUiAction
-  data class Open(val target: OpenUiTarget) : OpenUiAction
-  /** 웹에서도 실행되지 않는 동작(@Run 등, 거부된 대상). 라벨만 남긴다. */
+  /** 대상을 연다. [url]은 원문 그대로(`commodore:<uuid>`·`objective:<uuid>`·`mission:N`·정식 https). */
+  data class Open(val url: String, val target: OpenUiTarget) : OpenUiAction
+  /** 형태는 단일 @OpenUrl인데 대상이 거부됨 — 웹처럼 누를 수 없는 라벨 + "열 수 없음". */
+  data object Unavailable : OpenUiAction
+  /** 리터럴 하나가 아닌 동작(@Run, 인자 여럿, draft+OpenUrl). 웹은 단추를 빼지만 네이티브는 읽을 수 있게 비활성 라벨로 남긴다. */
   data object Unsupported : OpenUiAction
 }
 
@@ -41,19 +46,20 @@ sealed interface OpenUiNode {
   data class Segment(val label: String, val value: Double, val tone: OpenUiTone?)
   data class Breakdown(val label: String, val segments: List<Segment>, val note: String?) : OpenUiNode
   data class Snippet(val label: String, val code: String, val kind: OpenUiSnippetKind) : OpenUiNode
-  data class EntityCard(val target: OpenUiTarget?, val title: String?, val subtitle: String?, val badge: String?, val tone: OpenUiTone?) : OpenUiNode
+  data class EntityCard(val raw: String, val target: OpenUiTarget?, val title: String?, val subtitle: String?, val badge: String?, val tone: OpenUiTone?) : OpenUiNode
   data class EntityList(val items: List<EntityCard>) : OpenUiNode
-  data class Button(val label: String, val action: OpenUiAction, val draft: Boolean) : OpenUiNode
+  data class Button(val label: String, val action: OpenUiAction, val draft: Boolean, val primary: Boolean = false) : OpenUiNode
   data class Actions(val items: List<Button>) : OpenUiNode
   data class Tab(val label: String, val children: List<OpenUiNode>)
   data class Tabs(val items: List<Tab>) : OpenUiNode
   data class Collapsible(val label: String, val children: List<OpenUiNode>, val open: Boolean) : OpenUiNode
-  data class CheckItem(val label: String, val checked: Boolean, val note: String?)
-  data class Checklist(val items: List<CheckItem>, val submit: String) : OpenUiNode
-  sealed interface Field { val label: String }
-  data class Input(override val label: String, val placeholder: String?) : Field
-  data class Select(override val label: String, val options: List<String>) : Field
-  data class Form(val fields: List<Field>, val submit: String) : OpenUiNode
+  /** [value]가 있으면 고른 값으로, 없으면 [label]을 쓴다(웹과 같다). */
+  data class CheckItem(val label: String, val value: String?, val checked: Boolean, val note: String?)
+  data class Checklist(val items: List<CheckItem>, val template: String, val submit: String) : OpenUiNode
+  sealed interface Field { val name: String; val label: String }
+  data class Input(override val name: String, override val label: String, val placeholder: String?) : Field
+  data class Select(override val name: String, override val label: String, val options: List<String>) : Field
+  data class Form(val fields: List<Field>, val template: String, val submit: String) : OpenUiNode
 }
 
 sealed interface OpenUiVerdict {
@@ -356,6 +362,7 @@ private class Pruner {
     if (raw.isEmpty() || raw.length > 8192) drop()
     val badge = optStr(p, "badge")?.let { short(it, 24) }
     return OpenUiNode.EntityCard(
+      raw = raw,
       target = OpenUiText.target(raw),
       title = line(optStr(p, "title"), 80),
       subtitle = line(optStr(p, "subtitle"), 120),
@@ -377,14 +384,14 @@ private class Pruner {
         val arg = (action.args[0] as OpenUiValue.Str).value
         when (action.name) {
           "ToAssistant" -> OpenUiText.sendableReply(arg)?.let { if (isDraft) OpenUiAction.Draft(it) else OpenUiAction.Send(it) } ?: drop()
-          "OpenUrl" -> if (isDraft) OpenUiAction.Unsupported else OpenUiText.target(arg)?.let { OpenUiAction.Open(it) } ?: OpenUiAction.Unsupported
-          // 사령관 요청: 미지원 동작은 실행하지 않되 라벨은 읽을 수 있게 남긴다(웹은 단추를 뺀다).
+          "OpenUrl" -> if (isDraft) OpenUiAction.Unsupported else OpenUiText.target(arg)?.let { OpenUiAction.Open(arg, it) } ?: OpenUiAction.Unavailable
+          // 미지원 동작은 실행하지 않되 라벨은 읽을 수 있게 남긴다(웹은 단추를 뺀다).
           else -> OpenUiAction.Unsupported
         }
       }
       else -> OpenUiAction.Unsupported
     }
-    return OpenUiNode.Button(label, resolved, isDraft)
+    return OpenUiNode.Button(label, resolved, isDraft, variant == "primary")
   }
 
   private fun tabs(el: OpenUiValue.Element): OpenUiNode.Tabs {
@@ -421,11 +428,11 @@ private class Pruner {
       if (!FIELD_NAME.matches(name)) drop()
       val label = line(str(fp, "label"), 40)!!
       val built = if (field.name == "Input") {
-        OpenUiNode.Input(label, line(optStr(fp, "placeholder"), 60))
+        OpenUiNode.Input(name, label, line(optStr(fp, "placeholder"), 60))
       } else {
         val options = strings(fp, "options")
         if (options.size < 2 || options.size > 6 || options.toSet().size != options.size || options.any { !OpenUiText.line(it, 40) }) drop()
-        OpenUiNode.Select(label, options)
+        OpenUiNode.Select(name, label, options)
       }
       names.add(name) // 통과한 필드만 템플릿 판정에 넣는다.
       built
@@ -438,7 +445,7 @@ private class Pruner {
     val used = TEMPLATE_FIELD.findAll(template).map { it.groupValues[1] }.toSet()
     val rest = TEMPLATE_FIELD.replace(template, "")
     if (rest.contains('{') || rest.contains('}') || used != names.toSet()) drop()
-    return OpenUiNode.Form(fields, submit)
+    return OpenUiNode.Form(fields, template, submit)
   }
 
   private fun checklist(el: OpenUiValue.Element): OpenUiNode.Checklist {
@@ -446,8 +453,8 @@ private class Pruner {
     val items = children(p, "items", setOf("CheckItem"), 8, min = 2) { item ->
       val ip = props(item)
       val label = line(str(ip, "label"), 60)!!
-      line(optStr(ip, "value"), 80)
-      OpenUiNode.CheckItem(label, optBool(ip, "checked") == true, optText(ip, "note"))
+      val value = line(optStr(ip, "value"), 80)
+      OpenUiNode.CheckItem(label, value, optBool(ip, "checked") == true, optText(ip, "note"))
     }
     str(p, "template")
     val submit = line(str(p, "submit"), 24)!!
@@ -456,7 +463,7 @@ private class Pruner {
     val hits = Regex("\\{selected\\}").findAll(template).count()
     val rest = template.replace("{selected}", "")
     if (hits != 1 || rest.contains('{') || rest.contains('}')) drop()
-    return OpenUiNode.Checklist(items, submit)
+    return OpenUiNode.Checklist(items, template, submit)
   }
 }
 

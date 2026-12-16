@@ -21,6 +21,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import kotlinx.coroutines.delay
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -39,11 +43,45 @@ import androidx.compose.ui.unit.sp
 internal val LocalOpenUiLabels = staticCompositionLocalOf { OpenUiLabels.EN }
 
 /**
+ * 블록 하나의 동작 상태. 보냄·채워짐 표시는 Compose 상태로 두고, 실행 판정은 매번 [OpenUiActionGate]로 한다.
+ * [sentKey]는 rememberSaveable로 보존해 목록 밖으로 스크롤했다 돌아와도 블록당 전송 1회가 유지된다.
+ */
+internal class OpenUiBlockState(
+  val final: Boolean,
+  private val ports: OpenUiPorts,
+  private val openExternal: (String) -> Unit,
+  private val sent: MutableState<String?>,
+  private val drafted: MutableState<String?>,
+) {
+  val sentKey: String? get() = sent.value
+  val draftedKey: String? get() = drafted.value
+  val gate: OpenUiActionGate get() = OpenUiActionGate(final, ports, openExternal, sent.value)
+
+  fun send(key: String, message: String, max: Int) {
+    // 클릭 처리는 한 스레드에서 차례로 돈다. 첫 전송이 sent를 세우면 다음 탭의 문지기는 이미 잠겨 있다.
+    if (gate.send(key, message, max)) sent.value = key
+  }
+
+  fun draft(key: String, message: String, max: Int) {
+    if (gate.draft(message, max)) drafted.value = key
+  }
+
+  fun open(raw: String) {
+    gate.open(raw)
+  }
+}
+
+internal val LocalOpenUiBlock = staticCompositionLocalOf<OpenUiBlockState> {
+  OpenUiBlockState(false, OpenUiPorts(), {}, mutableStateOf(null), mutableStateOf(null))
+}
+
+/**
  * AI 응답 본문. `openui-lang`/`openui` 펜스는 네이티브 카드로 그리고, 그 밖의 글은 [markdown]에 그대로 넘긴다.
  *
  * 사령관·지휘관 화자에만 쓴다. 사람·구성원 글은 기존 평문 렌더를 유지한다.
  *
- * 읽기 전용이다: 전송·초안·열기 포트가 없고 단추·폼·체크리스트는 동작을 글로만 보인다.
+ * 동작은 웹과 같다: 확정 메시지(`streaming == false`)에서만, 전송은 블록당 한 번, 초안은 입력창만 채운다.
+ * 전송·초안·내부 대상 열기는 화면이 [ports]로 준다. 정식 https는 이 렌더러가 직접 외부 브라우저로 연다.
  * OpenUI 펜스가 없으면 [markdown]을 원문 그대로 한 번만 부른다(기존 렌더와 같다).
  */
 @Composable
@@ -51,6 +89,7 @@ fun OpenUiMessageBody(
   raw: String,
   streaming: Boolean = false,
   modifier: Modifier = Modifier,
+  ports: OpenUiPorts = OpenUiPorts(),
   markdown: @Composable (String) -> Unit,
 ) {
   val segments = remember(raw) { splitOpenUiSegments(raw) }
@@ -73,7 +112,7 @@ fun OpenUiMessageBody(
                 else -> OpenUiVerdict.Fallback(OpenUiFallbackReason.INCOMPLETE)
               }
             }
-            OpenUiBlockView(segment.source, verdict)
+            OpenUiBlockView(segment.source, verdict, final = segment.closed && !streaming, ports = ports)
           }
         }
       }
@@ -82,9 +121,27 @@ fun OpenUiMessageBody(
 }
 
 @Composable
-private fun OpenUiBlockView(source: String, verdict: OpenUiVerdict) {
+private fun OpenUiBlockView(source: String, verdict: OpenUiVerdict, final: Boolean, ports: OpenUiPorts) {
   when (verdict) {
-    is OpenUiVerdict.Render -> OpenUiCardView(verdict.card, verdict.dropped)
+    is OpenUiVerdict.Render -> {
+      val uriHandler = LocalUriHandler.current
+      val sent = rememberSaveable(source) { mutableStateOf<String?>(null) }
+      val drafted = remember(source) { mutableStateOf<String?>(null) }
+      LaunchedEffect(drafted.value) {
+        if (drafted.value != null) {
+          delay(1800)
+          drafted.value = null
+        }
+      }
+      val openExternal: (String) -> Unit = { url ->
+        // 정식 https만 여기로 온다(OpenUiActionGate.route). 외부 앱이 없어도 화면은 그대로 둔다.
+        if (OpenUiText.canonicalHttps(url) != null) runCatching { uriHandler.openUri(url) }
+      }
+      val state = OpenUiBlockState(final, ports, openExternal, sent, drafted)
+      CompositionLocalProvider(LocalOpenUiBlock provides state) {
+        OpenUiCardView(verdict.card, verdict.dropped)
+      }
+    }
     OpenUiVerdict.Pending -> OpenUiPendingView()
     is OpenUiVerdict.Fallback -> OpenUiFallbackView(source, verdict.reason)
   }

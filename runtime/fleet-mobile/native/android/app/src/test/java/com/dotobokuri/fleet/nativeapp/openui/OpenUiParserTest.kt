@@ -93,7 +93,9 @@ class OpenUiParserTest {
     val acts = r.card.children[1] as OpenUiNode.Actions
     assertEquals(OpenUiAction.Send("진행해 줘"), acts.items[0].action)
     assertEquals(OpenUiAction.Draft("수정 후 보낼 말"), acts.items[1].action)
-    assertEquals(OpenUiAction.Open(OpenUiTarget.Https("github.com")), acts.items[2].action)
+    assertEquals(OpenUiAction.Open("https://github.com/o/r/pull/1", OpenUiTarget.Https("github.com")), acts.items[2].action)
+    assertTrue(acts.items[0].primary)
+    assertTrue(acts.items[1].draft)
     val tabs = r.card.children[2] as OpenUiNode.Tabs
     assertEquals(listOf(2, 3), tabs.items.map { it.children.size })
     val snip = r.card.children[4] as OpenUiNode.Snippet
@@ -121,12 +123,14 @@ class OpenUiParserTest {
   }
 
   @Test
-  fun unsupportedActionsStayReadableButInert() {
+  fun unsupportedAndRefusedActionsStayReadableButInert() {
     val r = render(
       """root = Card("x", [Button("실행", @Run("anything")), Button("둘", @ToAssistant("a", "b")), Button("초안 열기", @OpenUrl("https://example.com/"), "draft"), Button("나쁜 링크", @OpenUrl("javascript:alert(1)"))])""",
     )
     assertEquals(0, r.dropped)
-    assertTrue(r.card.children.all { (it as OpenUiNode.Button).action == OpenUiAction.Unsupported })
+    val actions = r.card.children.map { (it as OpenUiNode.Button).action }
+    // 거부된 @OpenUrl 대상은 웹처럼 "열 수 없음" 라벨, 그 밖의 비리터럴 동작은 미지원 라벨.
+    assertEquals(listOf(OpenUiAction.Unsupported, OpenUiAction.Unsupported, OpenUiAction.Unsupported, OpenUiAction.Unavailable), actions)
   }
 
   @Test

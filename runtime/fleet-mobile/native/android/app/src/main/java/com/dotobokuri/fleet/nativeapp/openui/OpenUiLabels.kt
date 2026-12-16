@@ -1,6 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.openui
 
-/** OpenUI 뷰 문구. 웹 DEFAULT_OPENUI_LABELS와 같은 뜻을 쓰고, 네이티브 전용(읽기 전용·대체) 문구를 더한다. */
+/**
+ * OpenUI 뷰 문구. 웹 terminal.markdown.openui.* (fleet-screen/features/execution/client/agent/i18n)와 같은 문구를 쓰고,
+ * 네이티브 전용(대체 표시·미지원 동작) 문구를 더한다.
+ */
 data class OpenUiLabels(
   val pending: String,
   val states: Map<OpenUiState, String>,
@@ -8,39 +11,44 @@ data class OpenUiLabels(
   val copy: String,
   val copied: String,
   val omitted: (Int) -> String,
-  val readOnly: String,
-  val actionSend: String,
-  val actionDraft: String,
-  val actionOpen: String,
+  val open: String,
+  val unavailable: String,
+  val fillDraft: String,
+  val draftFilled: String,
+  val sent: String,
+  val previewLabel: String,
+  val selectedCount: (Int) -> String,
+  val selectOneHint: String,
   val actionUnsupported: String,
   val entityKinds: EntityKinds,
-  val unknownTarget: String,
   val fallbackTitle: String,
   val fallbackReasons: Map<OpenUiFallbackReason, String>,
   val showSource: String,
   val hideSource: String,
-  val selectHint: String,
 ) {
-  data class EntityKinds(val commodore: String, val objective: String, val mission: (Int) -> String, val link: String)
+  data class EntityKinds(val commodore: String, val objective: String, val mission: String, val link: String)
 
   companion object {
     val KO = OpenUiLabels(
-      pending = "그리는 중…",
+      pending = "화면을 그리는 중…",
       states = mapOf(
-        OpenUiState.TODO to "대기", OpenUiState.RUNNING to "진행 중", OpenUiState.WAITING to "확인 대기",
+        OpenUiState.TODO to "대기열", OpenUiState.RUNNING to "진행 중", OpenUiState.WAITING to "사람 확인 대기",
         OpenUiState.DONE to "완료", OpenUiState.BLOCKED to "막힘",
       ),
       tones = mapOf(OpenUiTone.GOOD to "양호", OpenUiTone.WARN to "주의", OpenUiTone.BAD to "문제", OpenUiTone.WAIT to "대기"),
       copy = "복사",
       copied = "복사됨",
       omitted = { "표시할 수 없는 항목 ${it}개를 생략했습니다" },
-      readOnly = "앱에서는 읽기 전용입니다. 단추와 입력은 실행되지 않습니다.",
-      actionSend = "보낼 말",
-      actionDraft = "초안",
-      actionOpen = "열기",
+      open = "열기",
+      unavailable = "열 수 없음",
+      fillDraft = "입력창에 채우기",
+      draftFilled = "채워짐",
+      sent = "보냄",
+      previewLabel = "전송될 메시지",
+      selectedCount = { "${it}개 선택" },
+      selectOneHint = "항목을 하나 이상 선택하세요",
       actionUnsupported = "앱에서 지원하지 않는 동작",
-      entityKinds = EntityKinds("사령관", "목표", { "미션 $it" }, "링크"),
-      unknownTarget = "알 수 없는 대상",
+      entityKinds = EntityKinds("사령관", "목표", "임무", "링크"),
       fallbackTitle = "화면 블록을 표시할 수 없습니다",
       fallbackReasons = mapOf(
         OpenUiFallbackReason.EMPTY to "블록이 비어 있습니다.",
@@ -51,7 +59,6 @@ data class OpenUiLabels(
       ),
       showSource = "원문 보기",
       hideSource = "원문 접기",
-      selectHint = "선택 항목",
     )
 
     val EN = OpenUiLabels(
@@ -64,13 +71,16 @@ data class OpenUiLabels(
       copy = "Copy",
       copied = "Copied",
       omitted = { if (it == 1) "1 item could not be shown" else "$it items could not be shown" },
-      readOnly = "Read-only in the app. Buttons and inputs do not run.",
-      actionSend = "Message",
-      actionDraft = "Draft",
-      actionOpen = "Opens",
+      open = "Open",
+      unavailable = "Unavailable",
+      fillDraft = "Edit in input",
+      draftFilled = "Filled",
+      sent = "Sent",
+      previewLabel = "Message to send",
+      selectedCount = { "$it selected" },
+      selectOneHint = "Select at least one item",
       actionUnsupported = "Action not supported in the app",
-      entityKinds = EntityKinds("Commodore", "Objective", { "Mission $it" }, "Link"),
-      unknownTarget = "Unknown target",
+      entityKinds = EntityKinds("Commodore", "Objective", "Mission", "Link"),
       fallbackTitle = "This visual block can't be shown",
       fallbackReasons = mapOf(
         OpenUiFallbackReason.EMPTY to "The block is empty.",
@@ -81,36 +91,17 @@ data class OpenUiLabels(
       ),
       showSource = "Show source",
       hideSource = "Hide source",
-      selectHint = "Selected",
     )
 
     fun forLanguage(isKo: Boolean): OpenUiLabels = if (isKo) KO else EN
   }
 }
 
-/** 대상 카드의 종류 라벨. UUID는 쓰지 않는다. */
-internal fun OpenUiLabels.targetLabel(target: OpenUiTarget?): String = when (target) {
+/** 대상의 기본 이름(웹 EntitySurface defaultTitle). UUID는 쓰지 않는다. */
+internal fun OpenUiLabels.targetTitle(target: OpenUiTarget?): String = when (target) {
   OpenUiTarget.Commodore -> entityKinds.commodore
   OpenUiTarget.Objective -> entityKinds.objective
-  is OpenUiTarget.Mission -> entityKinds.mission(target.number)
+  is OpenUiTarget.Mission -> "${entityKinds.mission} #${target.number}"
   is OpenUiTarget.Https -> target.host
-  null -> unknownTarget
-}
-
-/** 단추가 웹에서 했을 일을 한 줄로 설명한다(실행하지 않는다). */
-internal fun OpenUiLabels.actionCaption(action: OpenUiAction): String = when (action) {
-  is OpenUiAction.Send -> "$actionSend · ${OpenUiText.withoutUuid(action.message)}"
-  is OpenUiAction.Draft -> "$actionDraft · ${OpenUiText.withoutUuid(action.message)}"
-  is OpenUiAction.Open -> "$actionOpen · ${targetLabel(action.target)}"
-  OpenUiAction.Unsupported -> actionUnsupported
-}
-
-/** 카드 트리에 단추·폼·체크리스트·대상 카드처럼 웹에서 동작하는 요소가 있는가. */
-internal fun OpenUiNode.hasInteractive(): Boolean = when (this) {
-  is OpenUiNode.Card -> children.any { it.hasInteractive() }
-  is OpenUiNode.Button, is OpenUiNode.Actions, is OpenUiNode.Form, is OpenUiNode.Checklist,
-  is OpenUiNode.EntityCard, is OpenUiNode.EntityList -> true
-  is OpenUiNode.Tabs -> items.any { tab -> tab.children.any { it.hasInteractive() } }
-  is OpenUiNode.Collapsible -> children.any { it.hasInteractive() }
-  else -> false
+  null -> unavailable
 }
