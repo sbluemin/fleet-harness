@@ -268,9 +268,7 @@ const JOURNAL_PAGE_KINDS: ReadonlySet<string> = new Set(["dispatch", "text", "to
  * 말이 부모 이름으로 남는다.
  */
 const SESSION_MESSAGE_TOOL = "SendMessage";
-/** 채팅에 승인 카드가 없는 Codex 권한 요청(명령 실행·파일 변경)에 돌려주는 거절 사유. */
 const STALE_ACCOUNT_WORK_DETAILS = "Background work started on the previously selected account or provider is still running. Stop it or wait for it to finish, then send again; new messages are never sent on the previous account.";
-const CODEX_APPROVAL_UNAVAILABLE = "Fleet chat cannot approve this command or file change. The request was declined; continue without it or ask the person to run it.";
 /** 이 세션을 나중에 다시 깨우도록 예약하는 도구 — 성공한 호출이 있으면 그 턴은 외부 대기를 건 채 닫힌 것이다. */
 const WAKE_SCHEDULING_TOOLS: ReadonlySet<string> = new Set(["ScheduleWakeup", "CronCreate"]);
 /** 결말을 기다리는 발신 호출의 상한. 도구 결과는 보통 곧바로 오므로 넉넉한 창이다. */
@@ -2723,12 +2721,6 @@ class AgentChatSession {
    * 거두면(턴 종료) 기다리던 카드도 접는다.
    */
   private answerPermission(session: RuntimeSession, request: Extract<RuntimeEvent, { kind: "permission-requested" }>["request"]): void {
-    // Codex의 명령 실행·파일 변경 승인은 대화형 질문이 아니라 권한 판정이다. 채팅에는 그 승인 카드가 없으므로 자동으로 허용하지 않고
-    // 명시적으로 거절한다 — `askUser`의 기본 통과(질문 도구 밖은 허용)에 실리면 사람 승인 없이 명령이 돈다.
-    if (request.kind === "codex-command" || request.kind === "codex-file-change") {
-      void session.respondToPermission(request.id, { decision: "deny", reason: CODEX_APPROVAL_UNAVAILABLE }).catch(() => undefined);
-      return;
-    }
     const controller = new AbortController();
     this.permissionAborts.set(request.id, controller);
     this.clearIdleTimer();
