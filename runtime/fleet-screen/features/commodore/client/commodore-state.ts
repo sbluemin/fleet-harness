@@ -506,13 +506,17 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       }
       return;
     }
+    // `boardReady`는 전체 view 읽기로만 온다 — 증분 사건은 실어 오지 않으므로 아래 분기들은 들고 있던 값을 그대로 잇는다.
+    // 그래서 보드가 서기 전에 읽은 view(`boardReady:false`)는 잠정값이고, 사건이 왔다는 건 서버가 살아 있다는 뜻이다. 다시 읽는다.
+    const boardProvisional = !current.view.boardReady;
     if (event.op === "state") {
       setTheaterInBucket(bucket, server, commodoreId, { view: { ...current.view, state: event.state, active: current.view.boardReady && current.view.enabled } }, false);
+      if (boardProvisional && canFetchForServer(server)) void loadCommodore(commodoreId, true);
       return;
     }
     if (event.op === "run") {
       setTheaterInBucket(bucket, server, commodoreId, { view: { ...current.view, run: event.run, active: current.view.boardReady && current.view.enabled } }, false);
-      if (((event.run.phase === "off" && current.view.active) || (event.run.phase !== "off" && !current.view.boardReady)) && canFetchForServer(server)) {
+      if (((event.run.phase === "off" && current.view.active) || boardProvisional) && canFetchForServer(server)) {
         void loadCommodore(commodoreId, true);
       }
     }
