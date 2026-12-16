@@ -1334,7 +1334,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       }
       expect(root.querySelector(".conversation-column")).toBeNull();
       expect(root.querySelector(".conversation-stage-view")).toBeNull();
-      expect(stageCard?.querySelector('.screen-status-switch-btn[data-server-id="home"]')).not.toBeNull();
+      expect(stageCard?.querySelector('.screen-server-btn[data-server-id="home"]')).not.toBeNull();
     }
 
     // Clicking a home commodore in the still-active left sidebar seamlessly returns to home!

@@ -677,7 +677,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       await waitUntil(() => rootEl.querySelector('[data-screen-state="unauthorized"] .screen-server-add-form') !== null, 2_000, "unauthorized screen");
       expect(getServerStatus(slotsHandle, "Closed Server")).toBe("open");
       // Return to `Home Mac` through the scoped stage card's "Return to this computer" button.
-      const returnHomeBtn = rootEl.querySelector<HTMLButtonElement>('[data-screen-state="unauthorized"] .screen-status-switch-btn[data-server-id="home"]');
+      const returnHomeBtn = rootEl.querySelector<HTMLButtonElement>('[data-screen-state="unauthorized"] .screen-server-btn[data-server-id="home"]');
       expect(returnHomeBtn).not.toBeNull();
       await act(async () => { returnHomeBtn!.click(); await flush(20); });
       expect(isServerActive(rootEl, "Home Mac")).toBe(true);
