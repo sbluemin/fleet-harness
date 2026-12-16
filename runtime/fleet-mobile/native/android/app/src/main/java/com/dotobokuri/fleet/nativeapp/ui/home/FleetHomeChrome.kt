@@ -814,11 +814,7 @@ private fun HomeCommodoreObjectiveChip(
     HomeObjectiveTone.RUNNING -> palette.statusLive
     HomeObjectiveTone.IDLE -> palette.statusOffline
   }
-  val toneLabel = when (item.tone) {
-    HomeObjectiveTone.AWAITING -> if (isKorean) "확인 대기" else "Needs attention"
-    HomeObjectiveTone.RUNNING -> if (isKorean) "진행 중" else "In progress"
-    HomeObjectiveTone.IDLE -> if (isKorean) "대기" else "Idle"
-  }
+  val toneLabel = item.tone.label(isKorean)
   val a11yText = buildList {
     add(item.title)
     if (showOwnerName) add(item.commodoreName)
@@ -946,7 +942,7 @@ internal fun HomeConversationHeader(
               color = palette.primaryText,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = "${commodore.name}, ${commodore.status.labelKo}" },
+              modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = "${commodore.name}, ${commodore.status.label(isKorean)}" },
             )
             if (profileSession != null) {
               Icon(

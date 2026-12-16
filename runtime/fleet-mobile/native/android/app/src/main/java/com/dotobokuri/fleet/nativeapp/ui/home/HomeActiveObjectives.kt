@@ -24,10 +24,17 @@ import kotlinx.coroutines.isActive
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class HomeObjectiveTone(val rank: Int, val labelKo: String) {
-  AWAITING(0, "확인 대기"),
-  RUNNING(1, "진행 중"),
-  IDLE(2, "대기"),
+enum class HomeObjectiveTone(val rank: Int, val labelKo: String, val labelEn: String) {
+  AWAITING(0, "확인 대기", "Needs attention"),
+  RUNNING(1, "진행 중", "In progress"),
+  IDLE(2, "대기", "Idle");
+
+  fun label(isKorean: Boolean): String = if (isKorean) labelKo else labelEn
+}
+
+enum class HomeActiveObjectivesErrorReason {
+  LOAD_FAILED,
+  ROSTER_FAILED,
 }
 
 @Immutable
@@ -53,9 +60,9 @@ sealed interface HomeActiveObjectivesState {
   data object Loading : HomeActiveObjectivesState
   data class Ready(
     val items: List<HomeActiveObjectiveItem>,
-    val errorMessage: String? = null,
+    val hasPartialFailure: Boolean = false,
   ) : HomeActiveObjectivesState
-  data class Error(val message: String) : HomeActiveObjectivesState
+  data class Error(val reason: HomeActiveObjectivesErrorReason) : HomeActiveObjectivesState
 }
 
 internal typealias ObjectiveStateFetcher = suspend (commodoreId: String, body: ByteArray) -> ConsoleJSONResponse
@@ -198,7 +205,7 @@ internal class HomeActiveObjectivesLoader(private val maxConcurrency: Int = 3) {
     current.value = when {
       !session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL -> HomeActiveObjectivesState.Unavailable
       rosterLoading -> HomeActiveObjectivesState.Loading
-      rosterError != null -> HomeActiveObjectivesState.Error(rosterError)
+      rosterError != null -> HomeActiveObjectivesState.Error(HomeActiveObjectivesErrorReason.ROSTER_FAILED)
       commodores.isEmpty() -> HomeActiveObjectivesState.Ready(emptyList())
       else -> HomeActiveObjectivesState.Loading
     }
@@ -225,11 +232,11 @@ internal class HomeActiveObjectivesLoader(private val maxConcurrency: Int = 3) {
         }
       }
       val next = if (rows.isEmpty() && failures > 0) {
-        HomeActiveObjectivesState.Error("진행 중인 목표를 불러오지 못했습니다.")
+        HomeActiveObjectivesState.Error(HomeActiveObjectivesErrorReason.LOAD_FAILED)
       } else {
         HomeActiveObjectivesState.Ready(
-          HomeActiveObjectivesCodec.sort(rows.distinctBy { it.id }),
-          if (failures > 0) "일부 사령관의 목표를 불러오지 못했습니다." else null,
+          items = HomeActiveObjectivesCodec.sort(rows.distinctBy { it.id }),
+          hasPartialFailure = failures > 0,
         )
       }
       publish(session, next)
@@ -262,13 +269,13 @@ internal class HomeActiveObjectivesLoader(private val maxConcurrency: Int = 3) {
       when (response.status) {
         200 -> HomeActiveObjectivesState.Ready(HomeActiveObjectivesCodec.decode(response.body, owner.id, owner.name))
         403 -> HomeActiveObjectivesState.Unavailable
-        else -> HomeActiveObjectivesState.Error("목표를 불러오지 못했습니다.")
+        else -> HomeActiveObjectivesState.Error(HomeActiveObjectivesErrorReason.LOAD_FAILED)
       }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       if (e is FleetException && e.code == FleetErrorCode.ACCESS_DENIED) HomeActiveObjectivesState.Unavailable
-      else HomeActiveObjectivesState.Error("목표를 불러오지 못했습니다.")
+      else HomeActiveObjectivesState.Error(HomeActiveObjectivesErrorReason.LOAD_FAILED)
     }
   }
 }

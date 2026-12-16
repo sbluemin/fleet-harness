@@ -100,7 +100,7 @@ internal class ConsoleSessionCoordinator(
   fun clearError() = synchronized(stateLock) {
     when (val s = _uiState.value) {
       is FleetUiState.Disconnected -> _uiState.value = s.copy(errorMessage = null)
-      is FleetUiState.Connected -> _uiState.value = s.copy(errorMessage = null)
+      is FleetUiState.Connected -> _uiState.value = s.copy(errorMessage = null, managerError = null)
     }
   }
 
@@ -118,7 +118,7 @@ internal class ConsoleSessionCoordinator(
 
   fun showConsoleManager(visible: Boolean) = synchronized(stateLock) {
     val current = _uiState.value as? FleetUiState.Connected ?: return
-    _uiState.value = current.copy(managerVisible = visible)
+    _uiState.value = current.copy(managerVisible = visible, managerError = null)
   }
 
   fun connect() {
@@ -145,7 +145,14 @@ internal class ConsoleSessionCoordinator(
     val target = try {
       AccessLink.parse(trimmed)
     } catch (e: FleetException) {
-      synchronized(stateLock) { setErrorInCurrentStateLocked(strings.describeError(e)) }
+      val message = strings.describeError(e)
+      synchronized(stateLock) {
+        when (val s = _uiState.value) {
+          // A bad link typed into the console manager leaves the live connection untouched.
+          is FleetUiState.Connected -> _uiState.value = s.copy(managerError = message)
+          is FleetUiState.Disconnected -> _uiState.value = s.copy(errorMessage = message)
+        }
+      }
       return
     }
 

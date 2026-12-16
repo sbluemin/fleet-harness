@@ -41,6 +41,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -775,6 +776,49 @@ class ConnectionTest {
         st != null && !st.isConnecting && st.errorMessage != null
       }
       assertTrue(store.snapshot.consoles.isEmpty())
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun unreadableLinkInConsoleManagerKeepsTheLiveConnection() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    val store = InMemoryConsoleStore()
+    val transport = FakeConsoleTransport(
+      onJoin = { target, _, _, _ ->
+        JoinResult(cookies = cookiesFor(target.port, "sess_m", "pair_m"), access = "full")
+      },
+    )
+
+    try {
+      val coord = ConsoleSessionCoordinator(
+        scope = scope,
+        store = store,
+        transport = transport,
+        deviceNameProvider = { "TestDevice" },
+        stringsProvider = { ConnectionsStrings.EN },
+        ioDispatcher = Dispatchers.Unconfined,
+      )
+      coord.initialize()
+      coord.connectWithLink(buildJoinLink())
+      awaitCondition {
+        val st = coord.uiState.value as? FleetUiState.Connected
+        st != null && !st.isRefreshing
+      }
+      val live = coord.uiState.value as FleetUiState.Connected
+      coord.showConsoleManager(true)
+
+      coord.connectWithLink("not an access link")
+
+      val afterBadLink = coord.uiState.value as FleetUiState.Connected
+      assertEquals(live.sessionKey, afterBadLink.sessionKey)
+      assertNull(afterBadLink.errorMessage)
+      assertNotNull(afterBadLink.managerError)
+      assertTrue(afterBadLink.session.isValid)
+
+      coord.showConsoleManager(false)
+      assertNull((coord.uiState.value as FleetUiState.Connected).managerError)
     } finally {
       scope.cancel()
     }

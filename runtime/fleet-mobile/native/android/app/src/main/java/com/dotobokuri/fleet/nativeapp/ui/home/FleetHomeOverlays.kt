@@ -105,7 +105,6 @@ import com.dotobokuri.fleet.nativeapp.taskforce.selectRecentMixedActivity
 import com.dotobokuri.fleet.nativeapp.taskforce.taskForceRowTimestamp
 import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -294,9 +293,9 @@ internal fun HomeGlassDrawerOverlay(
               ) {
                 Text(
                   text = if (commodores.isNotEmpty()) {
-                    "대화를 시작할 사령관을 선택해 주세요."
+                    if (isKorean) "대화를 시작할 사령관을 선택해 주세요." else "Select a Commodore to start chatting."
                   } else {
-                    "대화를 시작할 사령관이 없습니다."
+                    if (isKorean) "대화를 시작할 사령관이 없습니다." else "No Commodores available to chat."
                   },
                   style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                   color = palette.primaryText,
@@ -526,13 +525,17 @@ private fun DrawerCommodoreRow(
   }
 }
 
-internal fun filterHomeCommodores(commodores: List<CommodoreItem>, query: String): List<CommodoreItem> {
+internal fun filterHomeCommodores(
+  commodores: List<CommodoreItem>,
+  query: String,
+  isKorean: Boolean = true,
+): List<CommodoreItem> {
   val trimmed = query.trim()
   if (trimmed.isEmpty()) return commodores
   return commodores.filter { item ->
     item.name.contains(trimmed, ignoreCase = true) ||
       item.preview?.contains(trimmed, ignoreCase = true) == true ||
-      item.status.labelKo.contains(trimmed, ignoreCase = true)
+      item.status.label(isKorean).contains(trimmed, ignoreCase = true)
   }
 }
 
@@ -553,7 +556,7 @@ internal fun HomeSearchOverlay(
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
 
-  val filtered = remember(query, commodores) { filterHomeCommodores(commodores, query) }
+  val filtered = remember(query, commodores, isKorean) { filterHomeCommodores(commodores, query, isKorean) }
 
   LaunchedEffect(Unit) {
     focusRequester.requestFocus()
@@ -790,7 +793,7 @@ internal fun HomeSplitOverviewPane(
       ) {
         HomeFloatingMenuButton(
           onClick = onOpenDrawer,
-          contentDescriptionText = "탐색 서랍 열기",
+          contentDescriptionText = if (isKorean) "탐색 서랍 열기" else "Open navigation drawer",
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -803,7 +806,11 @@ internal fun HomeSplitOverviewPane(
           )
           Spacer(modifier = Modifier.height(2.dp))
           Text(
-            text = "${connectionStatus.labelKo} · 사령관 ${commodores.size}명",
+            text = if (isKorean) {
+              "${connectionStatus.label(true)} · 사령관 ${commodores.size}명"
+            } else {
+              "${connectionStatus.label(false)} · ${commodores.size} Commodores"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = palette.mutedText,
             maxLines = 1,
@@ -863,7 +870,7 @@ internal fun HomeSplitOverviewPane(
       if (workingItems.isNotEmpty()) {
         item(key = "__split_working__") {
           SplitOverviewSection(
-            title = "작업 중인 사령관",
+            title = if (isKorean) "작업 중인 사령관" else "Working Commodores",
             dotColor = palette.statusLive,
             emptyMessage = "",
             items = workingItems,
@@ -875,8 +882,8 @@ internal fun HomeSplitOverviewPane(
 
       item(key = "__split_recent__") {
         SplitMixedRecentSection(
-          title = "최근 활동",
-          emptyMessage = "아직 최근 대화가 없습니다.",
+          title = if (isKorean) "최근 활동" else "Recent activity",
+          emptyMessage = if (isKorean) "아직 최근 대화가 없습니다." else "No recent chats yet.",
           items = recentMixed,
           selectedTaskForceId = selectedTaskForceId,
           avatarLooks = avatarLooks,
@@ -961,6 +968,7 @@ private fun SplitActiveObjectivesSection(
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
 ) {
   val palette = rememberHomePalette()
+  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
   val itemCount = (state as? HomeActiveObjectivesState.Ready)?.items?.size ?: 0
 
   Column(modifier = Modifier.fillMaxWidth()) {
@@ -970,7 +978,7 @@ private fun SplitActiveObjectivesSection(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Text(
-        text = "진행 중인 목표",
+        text = if (isKorean) "진행 중인 목표" else "Active objectives",
         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         color = palette.primaryText,
         modifier = Modifier.semantics { heading() },
@@ -984,7 +992,6 @@ private fun SplitActiveObjectivesSection(
       }
       Spacer(modifier = Modifier.weight(1f))
       if (onOpenObjectives != null && state != HomeActiveObjectivesState.Unavailable) {
-        val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
         val allLabel = if (isKorean) "전체 목표" else "All objectives"
         TextButton(
           onClick = onOpenObjectives,
@@ -1010,7 +1017,7 @@ private fun SplitActiveObjectivesSection(
     when (state) {
       HomeActiveObjectivesState.Unavailable -> {
         Text(
-          text = "읽기 전용 세션에서는 진행 목표를 조회할 수 없습니다.",
+          text = if (isKorean) "읽기 전용 세션에서는 진행 목표를 조회할 수 없습니다." else "Active objectives aren't available in a read-only session.",
           style = MaterialTheme.typography.bodyMedium,
           color = palette.mutedText,
         )
@@ -1027,23 +1034,29 @@ private fun SplitActiveObjectivesSection(
             color = palette.primaryText,
           )
           Text(
-            text = "진행 중인 목표를 불러오는 중...",
+            text = if (isKorean) "진행 중인 목표를 불러오는 중..." else "Loading active objectives...",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.mutedText,
           )
         }
       }
       is HomeActiveObjectivesState.Error -> {
+        val localizedError = when (state.reason) {
+          HomeActiveObjectivesErrorReason.LOAD_FAILED ->
+            if (isKorean) "진행 중인 목표를 불러오지 못했습니다." else "Couldn't load active objectives."
+          HomeActiveObjectivesErrorReason.ROSTER_FAILED ->
+            if (isKorean) "목표를 불러오지 못했습니다." else "Couldn't load objectives."
+        }
         HomeErrorBanner(
-          message = state.message,
+          message = localizedError,
           onRetry = onRetry,
           modifier = Modifier.padding(horizontal = 0.dp),
         )
       }
       is HomeActiveObjectivesState.Ready -> {
-        if (state.errorMessage != null) {
+        if (state.hasPartialFailure) {
           HomeErrorBanner(
-            message = state.errorMessage,
+            message = if (isKorean) "일부 사령관의 목표를 불러오지 못했습니다." else "Couldn't load objectives for some Commodores.",
             onRetry = onRetry,
             modifier = Modifier.padding(horizontal = 0.dp),
           )
@@ -1051,7 +1064,7 @@ private fun SplitActiveObjectivesSection(
         }
         if (state.items.isEmpty()) {
           Text(
-            text = "진행 중인 목표가 없습니다.",
+            text = if (isKorean) "진행 중인 목표가 없습니다." else "No active objectives.",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.mutedText,
           )
@@ -1081,10 +1094,11 @@ private fun SplitActiveObjectiveRow(
     HomeObjectiveTone.RUNNING -> palette.statusLive
     HomeObjectiveTone.IDLE -> palette.statusOffline
   }
+  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
   val meta = buildString {
     append(item.commodoreName)
     append(" · ")
-    append(item.tone.labelKo)
+    append(item.tone.label(isKorean))
     if (!item.progressLabel.isNullOrBlank()) {
       append(" · ")
       append(item.progressLabel)
@@ -1231,28 +1245,26 @@ internal object HomeCreationApi {
   const val MIN_TASKFORCE_MEMBERS = 2
   const val MAX_TASKFORCE_MEMBERS = 32
 
-  private fun isKorean(): Boolean = Locale.getDefault().language.equals("ko", ignoreCase = true)
-
   private fun parseErrorCode(body: ByteArray, status: Int): String =
     runCatching { JSONObject(body.decodeToString()).optString("error").trim() }
       .getOrNull()
       ?.takeIf { it.isNotEmpty() }
       ?: "http_$status"
 
-  private fun serverErrorMessage(code: String): String {
-    val ko = isKorean()
-    return when (code) {
-      "commodore_unavailable" ->
-        if (ko) "지금은 사령관을 만들 수 없습니다." else "Cannot create a Commodore right now."
-      "invalid_request" ->
-        if (ko) "입력 내용을 다시 확인해 주세요." else "Please check your input."
-      else ->
-        if (ko) "생성에 실패했습니다 ($code)." else "Creation failed ($code)."
-    }
+  private fun serverErrorMessage(code: String, ko: Boolean): String = when (code) {
+    "commodore_unavailable" ->
+      if (ko) "지금은 사령관을 만들 수 없습니다." else "Cannot create a Commodore right now."
+    "invalid_request" ->
+      if (ko) "입력 내용을 다시 확인해 주세요." else "Please check your input."
+    else ->
+      if (ko) "생성에 실패했습니다 ($code)." else "Creation failed ($code)."
   }
 
-  suspend fun createCommodore(session: ConsoleSessionHandle, alias: String): String {
-    val ko = isKorean()
+  suspend fun createCommodore(
+    session: ConsoleSessionHandle,
+    alias: String,
+    ko: Boolean,
+  ): String {
     val trimmed = alias.trim()
     if (trimmed.isEmpty()) {
       throw HomeCreationException(if (ko) "사령관 이름을 입력해 주세요." else "Enter a Commodore name.")
@@ -1260,7 +1272,7 @@ internal object HomeCreationApi {
     val payload = JSONObject().put("alias", trimmed).toString().encodeToByteArray()
     val response = session.post(ConsoleRoute.COMMODORE_CREATE, payload)
     if (response.status != 200) {
-      throw HomeCreationException(serverErrorMessage(parseErrorCode(response.body, response.status)))
+      throw HomeCreationException(serverErrorMessage(parseErrorCode(response.body, response.status), ko))
     }
     val createdId = runCatching {
       JSONObject(response.body.decodeToString()).optString("commodoreId").trim()
@@ -1276,8 +1288,8 @@ internal object HomeCreationApi {
     name: String,
     topic: String,
     memberIds: List<String>,
+    ko: Boolean,
   ): String {
-    val ko = isKorean()
     val trimmedName = name.trim()
     val trimmedTopic = topic.trim()
     val uniqueMembers = memberIds.distinct()
@@ -1305,7 +1317,7 @@ internal object HomeCreationApi {
       .encodeToByteArray()
     val response = session.post(ConsoleRoute.TASK_FORCE_CREATE, payload)
     if (response.status != 200) {
-      throw HomeCreationException(serverErrorMessage(parseErrorCode(response.body, response.status)))
+      throw HomeCreationException(serverErrorMessage(parseErrorCode(response.body, response.status), ko))
     }
     val createdId = runCatching {
       JSONObject(response.body.decodeToString())
@@ -1370,11 +1382,11 @@ internal fun HomeCreateSheet(
         try {
           when (kind) {
             HomeCreateKind.COMMODORE -> {
-              val createdId = HomeCreationApi.createCommodore(session, alias)
+              val createdId = HomeCreationApi.createCommodore(session, alias, ko = isKorean)
               onCreatedCommodore(createdId)
             }
             HomeCreateKind.TASK_FORCE -> {
-              val createdId = HomeCreationApi.createTaskForce(session, name, topic, members)
+              val createdId = HomeCreationApi.createTaskForce(session, name, topic, members, ko = isKorean)
               onCreatedTaskForce(createdId)
             }
           }

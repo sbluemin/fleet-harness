@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dotobokuri.fleet.nativeapp.attention.AttentionSessionRegistry
 import com.dotobokuri.fleet.nativeapp.attention.AttentionStore
+import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionCoordinator
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
@@ -63,6 +64,8 @@ sealed interface FleetUiState {
     val consoles: List<ConsoleEntry> = emptyList(),
     val session: ConsoleSessionHandle,
     val managerVisible: Boolean = false,
+    /** A console-manager form error, such as an unreadable link. Not the live connection's health. */
+    val managerError: String? = null,
     val avatarLooks: Map<String, AvatarLook> = emptyMap(),
     val sessionId: Long,
     val rosterValidation: RosterValidation = RosterValidation(0L, RosterValidationPhase.VERIFYING),
@@ -81,6 +84,7 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
     store = EncryptedFileConsoleStore(application),
     transport = FleetRemoteClient(),
     deviceNameProvider = ::buildDeviceName,
+    stringsProvider = { ConnectionsStrings.forLocale(settingsCoordinator.state.value.resolvedLanguage.toLocale()) },
   )
 
   val uiState: StateFlow<FleetUiState> = coordinator.uiState
