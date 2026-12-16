@@ -405,12 +405,164 @@ final class OpenUIMessageTests: XCTestCase {
     let rows = (1...450).map { "| \($0) | \(String(repeating: "가", count: 40)) | x | y |" }
     let raw = (["| 번호 | 긴 설명 | c | d |", "|---|---|---|---|"] + rows).joined(separator: "\n")
     let table = try XCTUnwrap(tables(raw).first)
-    XCTAssertEqual(table.rows.count, 450)
-    XCTAssertGreaterThan(table.rows.count, MarkdownTable.maxRenderedRows)
+    XCTAssertEqual(table.totalRows, 450)
+    XCTAssertEqual(table.rows.count, MarkdownTable.maxRenderedRows) // 그릴 행만 할당한다
+    XCTAssertTrue(table.isTruncated)
+    XCTAssertTrue(table.source.hasSuffix("| 450 | \(String(repeating: "가", count: 40)) | x | y |"))
     let widths = MarkdownTableLayout.columnWidths(table, columns: 4, fontSize: 15)
     XCTAssertEqual(widths.count, 4)
     XCTAssertEqual(widths[1], max(160, 15 * 14)) // 긴 칸은 상한에서 줄바꿈
     XCTAssertGreaterThanOrEqual(widths[0], MarkdownTableLayout.estimatedWidth("번호", fontSize: 15))
     XCTAssertEqual(MarkdownTableLayout.estimatedWidth("가", fontSize: 10), ceil(10 + 9))
+  }
+
+  func testWideTableAllocatesOnlyRenderedColumns() throws {
+    let columns = 300
+    let header = "|" + (1...columns).map { " h\($0) |" }.joined()
+    let delimiter = "|" + String(repeating: "---|", count: columns)
+    let row = "|" + (1...columns).map { " c\($0) |" }.joined()
+    let table = try XCTUnwrap(tables([header, delimiter, row].joined(separator: "\n")).first)
+    XCTAssertEqual(table.totalColumns, columns)
+    XCTAssertEqual(table.header.count, MarkdownTable.maxRenderedColumns)
+    XCTAssertEqual(table.rows.first?.count, MarkdownTable.maxRenderedColumns)
+    XCTAssertEqual(table.header.last, "h16")
+    let long = String(repeating: "아주 긴 머리글 ", count: 40)
+    let wide = try XCTUnwrap(tables("| \(long) | b | c | d |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |").first)
+    let widths = MarkdownTableLayout.columnWidths(wide, columns: 4, fontSize: 15)
+    XCTAssertEqual(widths[0], max(160, 15 * 14) * 2) // 긴 머리글은 2배 상한에서 줄바꿈(잘리지 않음)
+  }
+
+  // MARK: - 공통 마크다운 블록
+
+  func testMarkdownBlocksHeadingsRulesQuotesAndCode() {
+    let raw = [
+      "# 하나", "#### 넷 ###", "###### 여섯", "####### 일곱", "세텍스 제목", "===", "둘째 제목", "---",
+      "문단 첫 줄", "둘째 줄<br>셋째", "", "***", "> 인용 **굵게**", "> > 중첩", "",
+      "```swift", "let a = 1", "```", "", "    들여쓴 코드", "", "끝",
+    ].joined(separator: "\n")
+    let blocks = MarkdownBlockParser.parse(raw)
+    XCTAssertEqual(Array(blocks.prefix(3)), [.heading(level: 1, text: "하나"), .heading(level: 4, text: "넷"), .heading(level: 6, text: "여섯")])
+    XCTAssertEqual(blocks[3], .heading(level: 1, text: "####### 일곱\n세텍스 제목"))
+    XCTAssertEqual(blocks[4], .heading(level: 2, text: "둘째 제목"))
+    XCTAssertEqual(blocks[5], .paragraph("문단 첫 줄\n둘째 줄<br>셋째"))
+    XCTAssertEqual(blocks[6], .rule)
+    XCTAssertEqual(blocks[7], .quote([.paragraph("인용 **굵게**"), .quote([.paragraph("중첩")])]))
+    XCTAssertEqual(blocks[8], .code(language: "swift", content: "let a = 1"))
+    XCTAssertEqual(blocks[9], .code(language: nil, content: "들여쓴 코드"))
+    XCTAssertEqual(blocks[10], .paragraph("끝"))
+    XCTAssertEqual(blocks.count, 11)
+  }
+
+  func testMarkdownListsNestedTaskPlusAndOrdered() {
+    let raw = [
+      "- 하나", "  + 둘(중첩)", "    * 셋", "- [ ] 할 일", "- [x] 끝난 일", "  이어지는 줄", "",
+      "1. 첫째", "2) 둘째", "   - 안쪽", "", "뒤 문단",
+    ].joined(separator: "\n")
+    let blocks = MarkdownBlockParser.parse(raw)
+    XCTAssertEqual(blocks, [
+      .list([
+        MarkdownListItem(depth: 0, marker: "•", task: nil, text: "하나"),
+        MarkdownListItem(depth: 1, marker: "•", task: nil, text: "둘(중첩)"),
+        MarkdownListItem(depth: 2, marker: "•", task: nil, text: "셋"),
+        MarkdownListItem(depth: 0, marker: "•", task: false, text: "할 일"),
+        MarkdownListItem(depth: 0, marker: "•", task: true, text: "끝난 일\n이어지는 줄"),
+        MarkdownListItem(depth: 0, marker: "1.", task: nil, text: "첫째"),
+        MarkdownListItem(depth: 0, marker: "2.", task: nil, text: "둘째"),
+        MarkdownListItem(depth: 1, marker: "•", task: nil, text: "안쪽"),
+      ]),
+      .paragraph("뒤 문단"),
+    ])
+  }
+
+  func testInlineLinksAreFilteredAndBreaksNormalized() throws {
+    XCTAssertEqual(MarkdownInline.normalizeBreaks("a<br>b<BR/>c<br />d"), "a\nb\nc\nd")
+    // 코드 구간과 이스케이프 안의 <br>은 그대로 둔다.
+    XCTAssertEqual(MarkdownInline.normalizeBreaks("`a<br>b` x<br>y ``c`<br>`d``"), "`a<br>b` x\ny ``c`<br>`d``")
+    XCTAssertEqual(MarkdownInline.normalizeBreaks("\\<br> 그대로 <brx> <b>"), "\\<br> 그대로 <brx> <b>")
+    let attributed = try XCTUnwrap(MarkdownInline.attributed("[안전](https://example.com/a) [위험](javascript:alert(1)) [파일](file:///etc/passwd) ![그림](https://example.com/x.png) <b>굵게</b>"))
+    let links = attributed.runs.compactMap(\.link)
+    XCTAssertEqual(links, [URL(string: "https://example.com/a")!])
+    XCTAssertTrue(attributed.runs.allSatisfy { $0.imageURL == nil })
+    XCTAssertTrue(String(attributed.characters).contains("위험"))
+  }
+
+  func testLinkAllowListRequiresClearHostWithoutUserInfo() {
+    XCTAssertTrue(MarkdownInline.isSafeLink(URL(string: "https://example.com/a?b=1")!))
+    XCTAssertTrue(MarkdownInline.isSafeLink(URL(string: "http://docs.example.com")!))
+    XCTAssertTrue(MarkdownInline.isSafeLink(URL(string: "mailto:a@example.com")!))
+    for refused in ["https://user:pw@example.com/", "https://user@example.com", "https:example.com", "https:///path",
+                    "ftp://example.com", "javascript:alert(1)", "fleet://join", "mailto:", "https://exa_mple.com/", "https://example.com/%5Cx"] {
+      if let url = URL(string: refused) { XCTAssertFalse(MarkdownInline.isSafeLink(url), refused) }
+    }
+  }
+
+  func testAutolinkSkipsCodeExistingLinksAndTrailingPunctuation() throws {
+    let attributed = try XCTUnwrap(MarkdownInline.attributed("보기: https://example.com/a(b)). 그리고 `https://code.example.com` 와 [링크](https://x.example.com) http://y.example.com/z, 끝 https://user@bad.example.com"))
+    let links = attributed.runs.compactMap(\.link).map(\.absoluteString)
+    XCTAssertEqual(links, ["https://example.com/a(b)", "https://x.example.com", "http://y.example.com/z"])
+    XCTAssertEqual(MarkdownInline.autolinkRanges(in: "abchttps://example.com").count, 0) // 단어 중간
+  }
+
+  func testSimpleListThenTableBlocks() {
+    let blocks = MarkdownBlockParser.parse(["- 가", "- 나", "", "| 열 | 값 |", "|:--|--:|", "| a | 1 |"].joined(separator: "\n"))
+    XCTAssertEqual(blocks.count, 2)
+    XCTAssertEqual(blocks[0], .list([MarkdownListItem(depth: 0, marker: "•", task: nil, text: "가"), MarkdownListItem(depth: 0, marker: "•", task: nil, text: "나")]))
+    guard case .table(let table) = blocks[1] else { return XCTFail("table") }
+    XCTAssertEqual(table.alignments, [.leading, .trailing])
+    XCTAssertEqual(table.rows, [["a", "1"]])
+  }
+
+  func testMarkdownKeepsOpenUIAndTablesSeparateFromProse() {
+    let raw = ["## 요약", "| a | b |", "|---|---|", "| 1 | 2 |", "", fence([#"root = Card("x", [Callout("y")])"#]), "- 끝"].joined(separator: "\n")
+    let segments = OpenUIMessageSplitter.openUISegments(raw, openUI: true) ?? []
+    XCTAssertEqual(segments.count, 4)
+    XCTAssertEqual(segments[0], .prose("## 요약"))
+    if case .table = segments[1] {} else { XCTFail("table") }
+    if case .openUI = segments[2] {} else { XCTFail("openui") }
+    XCTAssertEqual(MarkdownBlockParser.parse("- 끝"), [.list([MarkdownListItem(depth: 0, marker: "•", task: nil, text: "끝")])])
+    // 사람 글이나 OpenUI가 꺼진 경로에서 OpenUI 펜스는 코드로만 남는다.
+    XCTAssertEqual(MarkdownBlockParser.parse(fence([#"root = Card("x", [])"#])), [.code(language: "openui-lang", content: #"root = Card("x", [])"#)])
+  }
+
+  // MARK: - 자동 링크·취소선·참조형 링크·머리말
+
+  func testEmailWwwAndSingleTildeMatchWebGFM() throws {
+    let a = try XCTUnwrap(MarkdownInline.attributed("메일 a.b+c@x.co.kr. 사이트 www.example.com/a, ~취소~ `d@e.com www.code.com` [l](mailto:a@b.com?cc=x) [m](mailto:a@b.com,c@d.com)"))
+    let links = a.runs.compactMap(\.link).map(\.absoluteString)
+    XCTAssertEqual(links, ["mailto:a.b+c@x.co.kr", "http://www.example.com/a"])
+    XCTAssertTrue(a.runs.contains { String(a[$0.range].characters) == "취소" && $0.inlinePresentationIntent?.contains(.strikethrough) == true })
+    XCTAssertTrue(MarkdownInline.isSafeLink(URL(string: "mailto:a@b.com")!))
+    for refused in ["mailto:a@b.com?subject=x", "mailto:a@b.com,c@d.com", "mailto:a", "mailto:a@b.com#x"] {
+      XCTAssertFalse(MarkdownInline.isSafeLink(URL(string: refused)!), refused)
+    }
+  }
+
+  func testReferenceLinksResolveOutsideCode() {
+    let raw = [
+      "[문서][doc]와 [Doc][]와 [doc] 그리고 `[doc]` 와 ![그림][doc] 와 [없음][x] 와 [인라인](https://i.example.com)",
+      "",
+      "[doc]: https://docs.example.com/a \"제목\"",
+      "[bad]: javascript:alert(1)",
+      "- 목록 [bad] 항목",
+    ].joined(separator: "\n")
+    let blocks = MarkdownBlockParser.parse(raw)
+    XCTAssertEqual(blocks.count, 2) // 정의 줄은 그리지 않는다
+    XCTAssertEqual(blocks[0], .paragraph("[문서](<https://docs.example.com/a>)와 [Doc](<https://docs.example.com/a>)와 [doc](<https://docs.example.com/a>) 그리고 `[doc]` 와 ![그림][doc] 와 [없음][x] 와 [인라인](https://i.example.com)"))
+    XCTAssertEqual(blocks[1], .list([MarkdownListItem(depth: 0, marker: "•", task: nil, text: "목록 [bad](<javascript:alert(1)>) 항목")]))
+    // 위험한 정의 주소는 렌더 때 링크로 남지 않는다.
+    let rendered = MarkdownInline.attributed("목록 [bad](<javascript:alert(1)>) 항목")
+    XCTAssertEqual(rendered?.runs.compactMap(\.link), [])
+    XCTAssertEqual(MarkdownBlockParser.referenceDefinitions(in: "```\n[x]: https://a.example.com\n```"), [:]) // 펜스 안 정의 무시
+  }
+
+  func testFrontmatterOnlyForLeadingKeyValueBlock() throws {
+    let front = try XCTUnwrap(MarkdownFrontmatter.extract("---\ntitle: 보고\ntags:\n  - a\n  - b\n---\n본문"))
+    XCTAssertEqual(front.entries, [MarkdownFrontmatter.Entry(key: "title", value: "보고"), MarkdownFrontmatter.Entry(key: "tags", value: "- a - b")])
+    XCTAssertEqual(front.content, "본문")
+    XCTAssertNil(MarkdownFrontmatter.extract("---\n그냥 문단입니다\n---\n끝")) // 구분선 사이 일반 글은 머리말이 아니다
+    XCTAssertNil(MarkdownFrontmatter.extract("---\nhttps://example.com\n---"))
+    XCTAssertNil(MarkdownFrontmatter.extract("---\ntitle: 흐르는 중")) // 닫히지 않음
+    XCTAssertNil(MarkdownFrontmatter.extract("앞 글\n---\ntitle: x\n---")) // 맨 앞만
+    XCTAssertEqual(MarkdownBlockParser.parse("---\n그냥 문단입니다\n---\n끝"), [.rule, .heading(level: 2, text: "그냥 문단입니다"), .paragraph("끝")])
   }
 }

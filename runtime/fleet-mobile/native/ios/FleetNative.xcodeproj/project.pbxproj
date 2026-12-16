@@ -28,6 +28,7 @@
 		A100000C0000000000000001 /* MongleSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000D0000000000000001 /* MongleSpec.swift */; };
 		0E1A00000000000000000001 /* OpenUIParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000011 /* OpenUIParser.swift */; };
 		0E1A00000000000000000002 /* OpenUIViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000012 /* OpenUIViews.swift */; };
+		0E1A00000000000000000004 /* MarkdownBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000014 /* MarkdownBlocks.swift */; };
 		0E1A00000000000000000003 /* OpenUIMessageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000013 /* OpenUIMessageTests.swift */; };
 		A100000D0000000000000001 /* MongleMetalEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000E0000000000000001 /* MongleMetalEngine.swift */; };
 		A100000E0000000000000001 /* MongleAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000F0000000000000001 /* MongleAvatarView.swift */; };
@@ -182,6 +183,7 @@
 		B100000D0000000000000001 /* MongleSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleSpec.swift; sourceTree = "<group>"; };
 		0E1A00000000000000000011 /* OpenUIParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenUIParser.swift; sourceTree = "<group>"; };
 		0E1A00000000000000000012 /* OpenUIViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenUIViews.swift; sourceTree = "<group>"; };
+		0E1A00000000000000000014 /* MarkdownBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownBlocks.swift; sourceTree = "<group>"; };
 		0E1A00000000000000000013 /* OpenUIMessageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenUIMessageTests.swift; sourceTree = "<group>"; };
 		B100000E0000000000000001 /* MongleMetalEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleMetalEngine.swift; sourceTree = "<group>"; };
 		B100000F0000000000000001 /* MongleAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleAvatarView.swift; sourceTree = "<group>"; };
@@ -497,6 +499,7 @@
 			children = (
 				0E1A00000000000000000011 /* OpenUIParser.swift */,
 				0E1A00000000000000000012 /* OpenUIViews.swift */,
+				0E1A00000000000000000014 /* MarkdownBlocks.swift */,
 			);
 			path = OpenUI;
 			sourceTree = "<group>";
@@ -790,6 +793,7 @@
 				A100000C0000000000000001 /* MongleSpec.swift in Sources */,
 				0E1A00000000000000000001 /* OpenUIParser.swift in Sources */,
 				0E1A00000000000000000002 /* OpenUIViews.swift in Sources */,
+				0E1A00000000000000000004 /* MarkdownBlocks.swift in Sources */,
 				A100000D0000000000000001 /* MongleMetalEngine.swift in Sources */,
 				A100000E0000000000000001 /* MongleAvatarView.swift in Sources */,
 				A80000000000000000000001 /* CommanderChatModel.swift in Sources */,

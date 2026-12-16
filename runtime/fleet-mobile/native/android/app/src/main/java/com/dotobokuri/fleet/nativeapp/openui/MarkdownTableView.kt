@@ -13,16 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +27,10 @@ import androidx.compose.ui.unit.sp
  * - 칸 글은 어절 경계에서만 줄을 바꾼다(keep-all). 열이 넷 이상이면 머리칸은 한 줄로 두고, 셋 이하면 문장형 머리칸만 줄을 바꾼다.
  * - 행마다 아래 가는 선, 머리칸은 보통보다 굵게. 정렬은 구분줄의 `:`를 따른다(웹 CSS는 모두 왼쪽 — 남은 차이로 보고).
  */
+private val MAX_CELL_MIN_WIDTH = 280.dp
+private val MAX_CELL_MAX_WIDTH = 420.dp
+private const val MAX_LAYOUT_PX = 8_000_000L
+
 @Composable
 internal fun MarkdownTableView(table: MarkdownTable, modifier: Modifier = Modifier) {
   val ink = LocalContentColor.current
@@ -69,7 +66,6 @@ internal fun MarkdownTableView(table: MarkdownTable, modifier: Modifier = Modifi
                 text = text,
                 style = if (r == 0) headerStyle else bodyStyle,
                 textAlign = aligns.getOrElse(c) { TextAlign.Start },
-                softWrap = !(r == 0 && nowrapHeader),
                 modifier = Modifier.padding(start = if (c == 0) 0.dp else 6.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
               )
             }
@@ -82,14 +78,18 @@ internal fun MarkdownTableView(table: MarkdownTable, modifier: Modifier = Modifi
         val cellMeasurables = measurables.subList(0, columns * rowCount)
         val dividers = measurables.subList(columns * rowCount, measurables.size)
 
+        // 칸 폭 상한: 끊을 자리 없는 긴 토큰이 표를 끝없이 넓히지 않게 한다(그보다 긴 토큰은 칸 안에서 강제로 꺾인다).
+        // 표 폭은 열 24 × 상한 안이라 Constraints가 표현할 수 있는 범위에 든다.
+        val leastCap = MAX_CELL_MIN_WIDTH.roundToPx()
+        val mostCap = MAX_CELL_MAX_WIDTH.roundToPx()
         val minW = IntArray(columns)
         val maxW = IntArray(columns)
         for (r in 0 until rowCount) {
           for (c in 0 until columns) {
             val m = cellMeasurables[r * columns + c]
-            val most = m.maxIntrinsicWidth(Constraints.Infinity)
-            // 열이 넷 이상이면 머리칸은 한 줄 — 머리칸의 최소 폭이 곧 한 줄 폭이다.
-            val least = if (r == 0 && nowrapHeader) most else m.minIntrinsicWidth(Constraints.Infinity)
+            val most = m.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(mostCap)
+            // 열이 넷 이상이면 머리칸은 한 줄 — 머리칸의 최소 폭이 곧 한 줄 폭이다(상한 안에서).
+            val least = (if (r == 0 && nowrapHeader) most else m.minIntrinsicWidth(Constraints.Infinity)).coerceAtMost(leastCap)
             if (least > minW[c]) minW[c] = least
             if (most > maxW[c]) maxW[c] = most
           }
@@ -101,9 +101,10 @@ internal fun MarkdownTableView(table: MarkdownTable, modifier: Modifier = Modifi
         val rowHeights = IntArray(rowCount) { r -> (0 until columns).maxOf { c -> placeables[r * columns + c].height } }
         val lineHeight = 1.dp.roundToPx().coerceAtLeast(1)
         val dividerPlaceables = dividers.map { it.measure(Constraints.fixed(tableWidth, lineHeight)) }
-        val totalHeight = rowHeights.sum() + lineHeight * rowCount
+        // 칸 글자·칸 수 상한(MarkdownTableLimits)으로 높이도 유한하지만, 레이아웃 크기 한도(2^24) 안으로 한 번 더 묶는다.
+        val totalHeight = (rowHeights.fold(0L) { a, b -> a + b } + lineHeight.toLong() * rowCount).coerceAtMost(MAX_LAYOUT_PX).toInt()
 
-        layout(tableWidth, totalHeight) {
+        layout(tableWidth.coerceAtMost(MAX_LAYOUT_PX.toInt()), totalHeight) {
           var y = 0
           for (r in 0 until rowCount) {
             var x = 0
@@ -118,20 +119,5 @@ internal fun MarkdownTableView(table: MarkdownTable, modifier: Modifier = Modifi
         }
       }
     }
-  }
-}
-
-private fun InlineText.toAnnotated(codeBackground: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
-  append(text)
-  for (span in spans) {
-    if (span.start >= span.end) continue
-    val style = when (span.style) {
-      InlineStyle.BOLD -> SpanStyle(fontWeight = FontWeight.SemiBold)
-      InlineStyle.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
-      InlineStyle.CODE -> SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)
-      InlineStyle.STRIKE -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-      InlineStyle.LINK -> SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
-    }
-    addStyle(style, span.start, span.end)
   }
 }

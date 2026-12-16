@@ -62,6 +62,8 @@ struct TaskForceRoomView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.fleetFontScale) private var fleetFontScale
 
   @State private var leaving = false
   @State private var detailsSheetTab: DetailsTab?
@@ -393,10 +395,11 @@ struct TaskForceRoomView: View {
           }
         }
         if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          FleetMessageBodyView(raw: entry.text, isStreaming: false, openui: true, isKorean: strings.isKorean) { prose in
-            Text(verbatim: prose)
-              .fleetFont(.body).foregroundStyle(.primary).textSelection(.enabled)
-          }
+          // 사령관 대화와 같은 공통 마크다운 렌더러(제목·목록·표·코드·OpenUI)를 쓴다.
+          FleetMessageBodyView(
+            raw: entry.text, isStreaming: false, openui: true, isKorean: strings.isKorean,
+            fontSize: fleetFontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize
+          )
           .padding(.horizontal, 12).padding(.vertical, 8)
           .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }

@@ -17,6 +17,8 @@ struct FleetMessageBodyView<Prose: View>: View {
   let foreground: Color
   let ports: OpenUIPorts
   let prose: (String) -> Prose
+  /// 공통 마크다운 모드에서 메시지 맨 앞 머리말(웹 frontmatter 카드). 그 밖에서는 비어 있다.
+  var frontmatter: [MarkdownFrontmatter.Entry] = []
 
   init(
     raw: String,
@@ -39,6 +41,18 @@ struct FleetMessageBodyView<Prose: View>: View {
   }
 
   var body: some View {
+    if frontmatter.isEmpty {
+      content
+    } else {
+      VStack(alignment: .leading, spacing: 8) {
+        MarkdownFrontmatterView(entries: frontmatter, fontSize: fontSize, foreground: foreground)
+        content
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var content: some View {
     if let segments = OpenUIMessageSplitter.openUISegments(raw, openUI: openui) {
       VStack(alignment: .leading, spacing: 8) {
         ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
@@ -1001,7 +1015,7 @@ struct MarkdownTableView: View {
   private var cellSize: CGFloat { fontSize * 0.93 }
   private var columns: Int { min(table.header.count, MarkdownTable.maxRenderedColumns) }
   private var shownRows: ArraySlice<[String]> { table.rows.prefix(MarkdownTable.maxRenderedRows) }
-  private var truncated: Bool { table.rows.count > MarkdownTable.maxRenderedRows || table.header.count > MarkdownTable.maxRenderedColumns }
+  private var truncated: Bool { table.isTruncated }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -1035,6 +1049,7 @@ struct MarkdownTableView: View {
       HStack(alignment: .top, spacing: 0) {
         ForEach(0..<columns, id: \.self) { index in
           cell(index < cells.count ? cells[index] : "", column: index, header: header)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: frameAlignment(index))
         }
       }
@@ -1049,9 +1064,8 @@ struct MarkdownTableView: View {
       GridRow {
         ForEach(0..<columns, id: \.self) { index in
           cell(table.header[index], column: index, header: true)
-            .lineLimit(1)
-            .fixedSize()
-            .frame(minWidth: widths[index], alignment: frameAlignment(index))
+            .frame(width: widths[index], alignment: frameAlignment(index))
+            .fixedSize(horizontal: false, vertical: true)
             .gridColumnAlignment(gridAlignment(index))
         }
       }
@@ -1111,14 +1125,138 @@ struct MarkdownTableView: View {
   }
 }
 
-/// 칸 안 인라인 서식(굵게·기울임·취소선·코드·링크). 해석에 실패하면 글자 그대로 둔다.
+/// 인라인 서식(굵게·기울임·취소선·코드·안전한 링크, `<br>` 줄바꿈). 해석에 실패하면 글자 그대로 둔다.
 enum MarkdownInlineText {
   private static let syntax = CharacterSet(charactersIn: "*_~`[]<&\\")
 
   static func text(_ raw: String) -> Text {
-    guard raw.rangeOfCharacter(from: syntax) != nil else { return Text(verbatim: raw) }
-    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    if let attributed = try? AttributedString(markdown: raw, options: options) { return Text(attributed) }
+    guard raw.rangeOfCharacter(from: syntax) != nil || raw.contains("@") || raw.contains("www.") || raw.contains("http") else { return Text(verbatim: raw) }
+    if let attributed = MarkdownInline.attributed(raw) { return Text(attributed) }
     return Text(verbatim: raw)
+  }
+}
+
+// MARK: - 공통 마크다운 본문
+
+extension FleetMessageBodyView where Prose == MarkdownProseView {
+  /// 사령관·지휘관·TF AI 본문의 공통 렌더러. 글은 MarkdownProseView가, 표·OpenUI·코드는 같은 래퍼가 그린다.
+  init(raw: String, isStreaming: Bool, openui: Bool, isKorean: Bool, fontSize: CGFloat, foreground: Color = .primary, ports: OpenUIPorts = OpenUIPorts()) {
+    let labels = OpenUILabels(korean: isKorean)
+    // 맨 앞 머리말은 카드로 떼고, 참조형 링크 정의는 표·OpenUI로 나뉜 조각 모두에 넘긴다.
+    let front = MarkdownFrontmatter.extract(raw)
+    let body = front?.content ?? raw
+    let references = MarkdownBlockParser.referenceDefinitions(in: body)
+    self.init(raw: body, isStreaming: isStreaming, openui: openui, isKorean: isKorean, fontSize: fontSize, foreground: foreground, ports: ports) { prose in
+      MarkdownProseView(markdown: prose, references: references, fontSize: fontSize, foreground: foreground, labels: labels)
+    }
+    self.frontmatter = front?.entries ?? []
+  }
+}
+
+/// 마크다운 글 한 덩어리(펜스·표 포함 가능). 블록 판정은 캐시한다.
+struct MarkdownProseView: View {
+  let markdown: String
+  var references: [String: String] = [:]
+  let fontSize: CGFloat
+  let foreground: Color
+  let labels: OpenUILabels
+
+  var body: some View {
+    MarkdownBlocksView(blocks: MarkdownBlockParser.parseCached(markdown, references: references), fontSize: fontSize, foreground: foreground, labels: labels)
+  }
+}
+
+/// 머리말 카드 — 키·값을 두 열로 짧게 보여 준다(웹 dl.frontmatter).
+struct MarkdownFrontmatterView: View {
+  let entries: [MarkdownFrontmatter.Entry]
+  let fontSize: CGFloat
+  let foreground: Color
+
+  var body: some View {
+    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {
+      ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+        GridRow {
+          Text(verbatim: entry.key).font(.system(size: fontSize * 0.82, weight: .medium)).foregroundStyle(foreground.opacity(0.7))
+          Text(verbatim: entry.value).font(.system(size: fontSize * 0.86)).foregroundStyle(foreground)
+            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+      }
+    }
+    .padding(10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(OpenUIStyle.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    .accessibilityElement(children: .combine)
+  }
+}
+
+struct MarkdownBlocksView: View {
+  let blocks: [MarkdownBlock]
+  let fontSize: CGFloat
+  let foreground: Color
+  let labels: OpenUILabels
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: fontSize * 0.55) {
+      ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+        switch block {
+        case .paragraph(let text):
+          inline(text, size: fontSize, weight: .regular)
+
+        case .heading(let level, let text):
+          let scales: [CGFloat] = [1.22, 1.12, 1.05, 1.0, 0.95, 0.9]
+          inline(text, size: fontSize * scales[max(0, min(level, 6) - 1)], weight: .semibold)
+            .opacity(level >= 6 ? 0.8 : 1)
+            .accessibilityAddTraits(.isHeader)
+
+        case .quote(let inner):
+          HStack(alignment: .top, spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5).fill(Color.accentColor.opacity(0.65)).frame(width: 3)
+            MarkdownBlocksView(blocks: inner, fontSize: fontSize * 0.95, foreground: foreground.opacity(0.86), labels: labels)
+          }
+          .padding(.vertical, 2)
+
+        case .list(let items):
+          VStack(alignment: .leading, spacing: fontSize * 0.3) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+              HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if let done = item.task {
+                  Image(systemName: done ? "checkmark.square" : "square")
+                    .font(.system(size: fontSize * 0.9))
+                    .foregroundStyle(foreground.opacity(0.7))
+                    .accessibilityLabel(Text(done ? "✓" : "☐"))
+                } else {
+                  Text(verbatim: item.marker)
+                    .font(.system(size: fontSize, weight: .medium))
+                    .foregroundStyle(foreground.opacity(0.7))
+                    .monospacedDigit()
+                }
+                inline(item.text, size: fontSize, weight: .regular)
+              }
+              .padding(.leading, CGFloat(item.depth) * fontSize * 1.1)
+            }
+          }
+
+        case .code(let language, let content):
+          OpenUICodeBlockView(language: language, content: content, labels: labels, fontSize: fontSize, foreground: foreground)
+
+        case .rule:
+          Rectangle().fill(foreground.opacity(0.18)).frame(height: 1).padding(.vertical, fontSize * 0.2)
+            .accessibilityHidden(true)
+
+        case .table(let table):
+          MarkdownTableView(table: table, labels: labels, fontSize: fontSize, foreground: foreground)
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func inline(_ text: String, size: CGFloat, weight: Font.Weight) -> some View {
+    MarkdownInlineText.text(text)
+      .font(.system(size: size, weight: weight))
+      .lineSpacing(size * 0.25)
+      .foregroundStyle(foreground)
+      .textSelection(.enabled)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }

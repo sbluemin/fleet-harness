@@ -108,9 +108,17 @@ class MarkdownTablesTest {
   @Test
   fun largeTablesReportCellCount() {
     val rows = (1..600).joinToString("\n") { "| $it | x | y |" }
-    val t = tables("| a | b | c |\n|---|---|---|\n$rows").single()
-    assertEquals(601 * 3, t.cellCount)
-    assertTrue(t.cellCount > MarkdownTableLimits.MAX_CELLS)
+    val source = "| a | b | c |\n|---|---|---|\n$rows"
+    val t = tables(source).single()
+    // 칸 한도를 넘으면 칸을 만들기 전에 막고 원문을 그대로 넘긴다(유실 없음).
+    assertTrue(t.oversized)
+    assertTrue(t.rows.isEmpty())
+    assertEquals(source, t.raw)
+    val wide = tables("|" + (1..30).joinToString("|") { "c$it" } + "|\n|" + (1..30).joinToString("|") { "---" } + "|\n| x |").single()
+    assertTrue(wide.oversized)
+    assertEquals(MarkdownTableLimits.MAX_COLUMNS, wide.header.size)
+    val longCell = tables("| a |\n|---|\n| ${"가".repeat(MarkdownTableLimits.MAX_CELL_CHARS + 1)} |").single()
+    assertTrue(longCell.oversized)
   }
 
   // ---- 인라인 서식
@@ -123,6 +131,7 @@ class MarkdownTablesTest {
       listOf(InlineStyle.BOLD, InlineStyle.ITALIC, InlineStyle.CODE, InlineStyle.STRIKE, InlineStyle.LINK),
       r.spans.map { it.style },
     )
+    assertEquals("https://x.y/", r.spans[4].url)
     val bold = r.spans[0]
     assertEquals("굵게", r.text.substring(bold.start, bold.end))
     val code = r.spans[2]

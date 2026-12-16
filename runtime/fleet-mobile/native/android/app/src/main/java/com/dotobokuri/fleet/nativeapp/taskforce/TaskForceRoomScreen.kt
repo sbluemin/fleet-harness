@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.focus.focusProperties
@@ -88,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
 import com.dotobokuri.fleet.nativeapp.ui.home.KeepLastRowClearOnResize
 import com.dotobokuri.fleet.nativeapp.ui.home.chatDockFade
@@ -715,7 +717,12 @@ private fun TaskForceLedgerItem(
           if (entry.text.isNotBlank()) {
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
               OpenUiMessageBody(raw = entry.text, streaming = false) { segment ->
-                Text(segment, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                MarkdownBody(
+                  text = segment,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = LocalContentColor.current,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
               }
             }
           }

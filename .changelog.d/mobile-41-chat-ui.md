@@ -4,8 +4,10 @@ branch: mobile/41-chat-ui
 
 ### fleet-mobile
 #### Added
-- View progress and tables in AI replies on Android and iOS. Use buttons, checklists and forms to send a reply or edit it in the message box first.
-  ko: Android와 iOS에서 AI 응답의 진행 상황과 표를 확인하고, 버튼·체크리스트·양식으로 답변을 바로 보내거나 입력창에서 먼저 편집할 수 있습니다.
+- On Android and iOS, use buttons, checklists and forms in AI replies to send a response or edit it in the message box first.
+  ko: Android와 iOS에서 AI 응답의 버튼·체크리스트·양식으로 답변을 바로 보내거나 입력창에서 먼저 편집할 수 있습니다.
+- Read Markdown tables in AI replies and scroll wide tables sideways to see the last column.
+  ko: AI 응답의 마크다운 표를 행과 열로 읽고, 넓은 표는 좌우로 움직여 마지막 열까지 볼 수 있습니다.
 
 #### Changed
 - Tap a Commodore's avatar to see their details and open their profile, memory, routines or Theaters. Go back one screen at a time without leaving the conversation.

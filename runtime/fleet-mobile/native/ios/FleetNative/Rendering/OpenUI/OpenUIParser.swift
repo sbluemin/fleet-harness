@@ -1283,12 +1283,27 @@ final class OpenUIBlockController: ObservableObject {
 struct MarkdownTable: Equatable, Sendable {
   enum Alignment: Equatable, Sendable { case leading, center, trailing }
 
+  /// 그릴 머리칸(최대 maxRenderedColumns개).
   let header: [String]
   let alignments: [Alignment]
-  /// 모든 행은 머리와 같은 칸 수로 맞춘다(모자라면 빈 칸, 넘치면 버림 — GFM 규칙).
+  /// 그릴 행(최대 maxRenderedRows개). 행마다 그릴 머리칸 수로 맞춘다(모자라면 빈 칸, 넘치면 버림 — GFM 규칙).
   let rows: [[String]]
+  /// 원문의 전체 열·행 수. 큰 표도 그리는 부분만 할당한다.
+  let totalColumns: Int
+  let totalRows: Int
   /// 표 원문(접힌 원문 보기와 복사용).
   let source: String
+
+  init(header: [String], alignments: [Alignment], rows: [[String]], source: String, totalColumns: Int? = nil, totalRows: Int? = nil) {
+    self.header = header
+    self.alignments = alignments
+    self.rows = rows
+    self.source = source
+    self.totalColumns = totalColumns ?? header.count
+    self.totalRows = totalRows ?? rows.count
+  }
+
+  var isTruncated: Bool { totalRows > rows.count || totalColumns > header.count }
 
   /// 이보다 큰 표는 앞부분만 그리고 전체 원문을 접어 둔다.
   static let maxRenderedRows = 200
@@ -1309,21 +1324,9 @@ enum MarkdownTableScanner {
     }
     var index = 0
     while index < lines.count {
-      if index + 1 < lines.count,
-         let header = headerCells(lines[index]),
-         let alignments = delimiter(lines[index + 1]),
-         header.count == alignments.count {
-        var rows: [[String]] = []
-        var end = index + 2
-        while end < lines.count, !endsTable(lines[end]) {
-          var cells = cells(lines[end]) ?? [unescape(lines[end].trimmingCharacters(in: .whitespaces))]
-          if cells.count < header.count { cells += Array(repeating: "", count: header.count - cells.count) }
-          rows.append(Array(cells.prefix(header.count)))
-          end += 1
-        }
+      if let (table, end) = table(in: lines, at: index) {
         flush()
-        let source = lines[index..<end].joined(separator: "\n")
-        out.append(.table(MarkdownTable(header: header, alignments: alignments, rows: rows, source: source)))
+        out.append(.table(table))
         index = end
         continue
       }
@@ -1334,6 +1337,28 @@ enum MarkdownTableScanner {
     return out.isEmpty ? [.prose(prose)] : out
   }
 
+  /// lines[index]에서 표가 시작하면 표와 다음 줄 번호를 돌려준다. 그릴 행·열만 할당한다.
+  static func table(in lines: [String], at index: Int) -> (MarkdownTable, Int)? {
+    guard index + 1 < lines.count, let headerCount = headerCellCount(lines[index]),
+          let alignments = delimiter(lines[index + 1]), headerCount == alignments.count else { return nil }
+    let columns = min(headerCount, MarkdownTable.maxRenderedColumns)
+    let header = cells(lines[index], limit: columns) ?? []
+    var rows: [[String]] = []
+    var end = index + 2
+    while end < lines.count, !endsTable(lines[end]) {
+      if rows.count < MarkdownTable.maxRenderedRows {
+        var cells = cells(lines[end], limit: columns) ?? [unescape(lines[end].trimmingCharacters(in: .whitespaces))]
+        if cells.count < columns { cells += Array(repeating: "", count: columns - cells.count) }
+        rows.append(Array(cells.prefix(columns)))
+      }
+      end += 1
+    }
+    let source = lines[index..<end].joined(separator: "\n")
+    let table = MarkdownTable(header: header, alignments: Array(alignments.prefix(columns)), rows: rows, source: source,
+                              totalColumns: headerCount, totalRows: end - index - 2)
+    return (table, end)
+  }
+
   private static func indent(_ line: String) -> Int {
     var count = 0
     for ch in line { if ch == " " { count += 1 } else if ch == "\t" { count += 4 } else { break } }
@@ -1341,16 +1366,16 @@ enum MarkdownTableScanner {
   }
 
   /// 머리 줄 — 들여쓰기 3칸 이하, 인용·목록이 아니며 이스케이프되지 않은 `|`가 있다.
-  private static func headerCells(_ line: String) -> [String]? {
+  private static func headerCellCount(_ line: String) -> Int? {
     guard indent(line) <= 3 else { return nil }
     let trimmed = line.trimmingCharacters(in: .whitespaces)
     if trimmed.hasPrefix(">") || trimmed.hasPrefix("#") { return nil }
-    return cells(line)
+    return cells(line, limit: Int.max, countOnly: true)?.count
   }
 
   /// 구분 줄 — 칸마다 `:?-+:?`. 정렬을 돌려준다.
   static func delimiter(_ line: String) -> [MarkdownTable.Alignment]? {
-    guard indent(line) <= 3, let parts = cells(line), !parts.isEmpty else { return nil }
+    guard indent(line) <= 3, line.count <= 4096, let parts = cells(line), !parts.isEmpty else { return nil }
     var out: [MarkdownTable.Alignment] = []
     for part in parts {
       guard part.range(of: "^:?-+:?$", options: .regularExpression) != nil else { return nil }
@@ -1361,23 +1386,28 @@ enum MarkdownTableScanner {
   }
 
   /// 칸 나누기 — 이스케이프된 `\|`만 글자로 남긴다(웹 Marked splitCells와 같다). `|`가 없으면 nil.
-  static func cells(_ line: String) -> [String]? {
+  /// limit칸까지만 글자를 모은다(넘친 칸은 세지도 않는다). countOnly면 칸 글자 대신 빈 문자열을 넣어 개수만 센다.
+  static func cells(_ line: String, limit: Int = Int.max, countOnly: Bool = false) -> [String]? {
     var trimmed = Substring(line.trimmingCharacters(in: .whitespaces))
     var pieces: [String] = []
     var current = ""
+    var currentBlank = true
     var sawPipe = false
     var escaped = false
     if trimmed.hasPrefix("|") { trimmed = trimmed.dropFirst(); sawPipe = true }
     for ch in trimmed {
-      if escaped { current.append(ch); escaped = false; continue }
-      if ch == "\\" { current.append(ch); escaped = true; continue }
-      if ch == "|" { pieces.append(current); current = ""; sawPipe = true; continue }
-      current.append(ch)
+      if !countOnly && pieces.count >= limit { break }
+      if escaped { if !countOnly { current.append(ch) }; currentBlank = false; escaped = false; continue }
+      if ch == "\\" { if !countOnly { current.append(ch) }; currentBlank = false; escaped = true; continue }
+      if ch == "|" { pieces.append(current); current = ""; currentBlank = true; sawPipe = true; continue }
+      if !countOnly { current.append(ch) }
+      if ch != " " && ch != "\t" { currentBlank = false }
     }
     guard sawPipe else { return nil }
     // 끝의 `|` 뒤 빈 칸은 칸이 아니다.
-    if !current.trimmingCharacters(in: .whitespaces).isEmpty || pieces.isEmpty { pieces.append(current) }
-    return pieces.map { unescape($0.trimmingCharacters(in: .whitespaces)) }
+    if pieces.count < limit || countOnly, !currentBlank || pieces.isEmpty { pieces.append(current) }
+    if countOnly { return pieces }
+    return pieces.prefix(limit).map { unescape($0.trimmingCharacters(in: .whitespaces)) }
   }
 
   private static func unescape(_ cell: String) -> String {
@@ -1412,12 +1442,13 @@ enum MarkdownTableLayout {
     return ceil(units * fontSize + fontSize * 0.9)
   }
 
-  /// 열마다 max(머리칸 한 줄 폭, min(가장 긴 칸, 상한)). 상한은 글자 14개 폭(최소 160pt)이다.
+  /// 열마다 max(머리칸 한 줄 폭(상한 2배까지), min(가장 긴 칸, 상한)). 상한은 글자 14개 폭(최소 160pt)이다.
+  /// 머리칸이 2배 상한보다 길면 그 폭에서 줄을 바꾼다(잘리지 않는다).
   static func columnWidths(_ table: MarkdownTable, columns: Int, fontSize: CGFloat) -> [CGFloat] {
     let cap = max(160, fontSize * 14)
     let floor = fontSize * 3
     return (0..<columns).map { column in
-      let header = column < table.header.count ? estimatedWidth(table.header[column], fontSize: fontSize) : 0
+      let header = column < table.header.count ? min(estimatedWidth(table.header[column], fontSize: fontSize), cap * 2) : 0
       var longest: CGFloat = 0
       for row in table.rows.prefix(MarkdownTable.maxRenderedRows) where column < row.count {
         longest = max(longest, estimatedWidth(row[column], fontSize: fontSize))

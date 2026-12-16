@@ -117,6 +117,7 @@ import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderTimelineFilter
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
@@ -1176,7 +1177,7 @@ private fun CommanderTimelineRow(
             // Selection wraps only the prose, so OpenUI buttons and fields stay separate touch and TalkBack targets.
             OpenUiMessageBody(raw = entry.text, streaming = entry.isStreaming, ports = openUiPorts) { segment ->
               SelectionContainer {
-                Text(text = segment, style = bodyStyle, color = bodyInk, modifier = bodyModifier)
+                MarkdownBody(text = segment, style = bodyStyle, color = bodyInk, modifier = bodyModifier)
               }
             }
           } else {

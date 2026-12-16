@@ -17,6 +17,7 @@ struct CommanderChatView: View {
   @Environment(\.locale) private var locale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.fleetFontScale) private var fleetFontScale
   @AccessibilityFocusState private var focusedMissionId: String?
 
   @State private var showParticipantsSheet = false
@@ -750,12 +751,12 @@ struct CommanderChatView: View {
       VStack(alignment: .leading, spacing: 4) {
         // OpenUI renders only for the AI commodore/commander; people and members stay plain.
         if item.speaker.kind == .commander || item.speaker.kind == .commodore {
+          // 사령관 대화와 같은 공통 마크다운 렌더러(제목·목록·표·코드·OpenUI)를 쓴다.
           FleetMessageBodyView(
             raw: item.text, isStreaming: item.isStreaming, openui: true, isKorean: strings.isKorean,
+            fontSize: fleetFontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize,
             ports: openUIPorts(replyingTo: item.speaker.kind)
-          ) { prose in
-            messageText(prose, isHuman: isHuman)
-          }
+          )
         } else {
           messageText(item.text, isHuman: isHuman)
         }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -104,10 +105,11 @@ fun OpenUiMessageBody(
       segments.forEach { segment ->
         when (segment) {
           is MessageSegment.Markdown -> markdown(segment.text)
+          is MessageSegment.Frontmatter -> FrontmatterCard(segment.entries)
           is MessageSegment.Table -> {
             val table = segment.table
             // 큰 표는 네이티브 표 대신 원문을 기존 렌더러로 보인다(성능 경계).
-            if (table.columnCount > MarkdownTableLimits.MAX_COLUMNS || table.cellCount > MarkdownTableLimits.MAX_CELLS) {
+            if (table.oversized) {
               markdown(table.raw)
             } else {
               MarkdownTableView(table)
@@ -228,5 +230,25 @@ internal fun OpenUiSurface(content: @Composable () -> Unit) {
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
   ) {
     Box(Modifier.padding(12.dp)) { content() }
+  }
+}
+
+/** 메시지 첫머리 메타데이터(웹 `dl.frontmatter`). 값은 서식 없이 글자 그대로. */
+@Composable
+private fun FrontmatterCard(entries: List<FrontmatterEntry>) {
+  OpenUiSurface {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      entries.forEach { entry ->
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            entry.key,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.widthIn(max = 120.dp),
+          )
+          Text(entry.value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+        }
+      }
+    }
   }
 }
