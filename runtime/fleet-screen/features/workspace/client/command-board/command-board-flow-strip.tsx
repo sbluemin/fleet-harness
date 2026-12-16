@@ -9,7 +9,7 @@ import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
 
 /**
  * 목표 상세 입력창 바로 위에 고정되는 목표 흐름 한 줄.
- * - 접힌 머리는 최신 흐름 묶음의 시각과 현재 상태(dispatch liveStatus 문구·색)만 보인다.
+ * - 처음에는 펼친 상태로 시작한다. 접힌 머리는 최신 흐름 묶음의 시각과 현재 상태(dispatch liveStatus 문구·색)만 보인다.
  * - 누르면 위로 펼쳐 모든 묶음을 오래된 것부터 쌓는다(최신이 아래). 본문은 DispatchFlowBlock 임베드를 재사용한다.
  * - 대화 서랍과는 하나만 열린다(서랍 상태와 같은 저장소).
  */
