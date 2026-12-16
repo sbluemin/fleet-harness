@@ -170,11 +170,10 @@ def firebase(token, folder):
         require(badging.startswith(f"package: name='{APP}' versionCode='{old['buildVersion']}'"))
 
     def signer():
-        signature = command(tools / 'apksigner', 'verify', '--print-certs', apk).decode()
-        digests = re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})', signature)
-        print('Android signer count:', len(digests))
-        digest, = digests
-        return digest
+        cert = command('java', '-cp', tools / 'lib/apksigner.jar',
+                       Path(__file__).with_name('ApkSignerCert.java'), apk)
+        require(cert)
+        return hashlib.sha256(cert).hexdigest()
 
     check('Firebase Android package', package)
     check('Firebase tester groups and release permission', access)
