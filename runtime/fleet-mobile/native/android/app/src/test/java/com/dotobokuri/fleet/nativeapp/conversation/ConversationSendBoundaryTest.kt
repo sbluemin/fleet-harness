@@ -17,6 +17,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -41,7 +42,7 @@ class ConversationSendBoundaryTest {
     """{"commodoreId":"$cid","entries":[],"hasMore":false,"clearedThrough":$clearedThrough}"""
 
   private fun receiptJson(cid: String, seq: Long, text: String, at: Long = seq * 1000L): String =
-    """{"commodoreId":"$cid","entry":{"seq":$seq,"at":$at,"kind":"message","text":"$text"}}"""
+    """{"commodoreId":"$cid","entry":{"seq":$seq,"at":$at,"kind":"message","text":${JSONObject.quote(text)}}}"""
 
   @Test
   fun consecutiveUneditedFailures_reuseSameUuid_noDuplicateUi_andSucceedsOnRetry() = runBlocking {
