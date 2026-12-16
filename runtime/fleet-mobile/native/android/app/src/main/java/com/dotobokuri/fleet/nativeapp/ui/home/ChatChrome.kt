@@ -31,7 +31,7 @@ internal val LocalChatChromeTop = compositionLocalOf { 0.dp }
 internal fun chatPageColor(dark: Boolean): Color = if (dark) Color(0xFF050505) else Color(0xFFFCFCFC)
 
 /**
- * Header veil: holds 0.70 across the status bar inset, then clears over 12dp
+ * Header veil: holds 0.90 across the status bar inset, then clears over 12dp
  * right above the floating buttons so transcript text shows through.
  */
 @Composable
@@ -40,7 +40,7 @@ internal fun Modifier.chatTopFade(color: Color): Modifier {
   return drawWithCache {
     val statusBarPx = statusBars.getTop(this).toFloat()
     val brush = Brush.verticalGradient(
-      colors = listOf(color.copy(alpha = 0.70f), color.copy(alpha = 0f)),
+      colors = listOf(color.copy(alpha = 0.90f), color.copy(alpha = 0f)),
       startY = statusBarPx,
       endY = statusBarPx + 12.dp.toPx(),
     )
