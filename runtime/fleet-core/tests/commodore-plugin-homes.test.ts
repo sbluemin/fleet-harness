@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -255,6 +256,43 @@ describe("plugin homes", () => {
     } finally {
       await session.dispose();
     }
+  });
+
+  it("skips a home another live process has locked without blocking sessions, and reclaims a dead owner's lock at once", async () => {
+    const root = await tempDir();
+    const source = path.join(root, "src", "tool");
+    claudePlugin(source, "tool", "V1");
+    const home = path.join(root, "agy", ".gemini");
+    write(path.join(home, "config", "config.json"), "{}");
+    const codexHome = path.join(root, "codex");
+    fs.mkdirSync(codexHome, { recursive: true });
+    const lockOf = (dir: string) => path.join(dir, "fleet-plugins.json.lock");
+    const agyConvert = async (from: string, tempHome: string) => {
+      await fsp.cp(from, path.join(tempHome, ".gemini", "config", "plugins", "tool"), { recursive: true });
+      return { ok: true, output: "" };
+    };
+    const codex = fakeCodex();
+    const homes = createPluginHomes({ managed: () => [{ id: "tool@m", name: "tool", path: source }], listPluginHomes: async () => [], mcpServersOf: pluginMcpServers, agyConvert, openCodexConfig: codex.open });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    // 같은 머신의 살아 있는 다른 프로세스(여기서는 부모)가 쥔 잠금 — 기다리지 않고 이번 맞추기만 건너뛰며, 세션 선택은 플러그인 없이 돌아온다.
+    for (const dir of [path.dirname(home), codexHome]) write(path.join(lockOf(dir), "owner"), `${process.ppid}\n${os.hostname()}\n`);
+    const busy = await homes.syncPlugins("antigravity", home);
+    expect(busy).toMatchObject({ failed: [], installed: [], warnings: [expect.stringContaining("busy")] });
+    expect(await homes.agySessionPlugins(home, [source])).toMatchObject({ additionalRoots: [], missing: [source] });
+    expect((await homes.agySessionPlugins(home, [])).missing).toEqual([]);
+    expect((await homes.syncPlugins("codex", codexHome)).failed).toEqual([]);
+    expect(await homes.codexSessionPlugins(codexHome, [source])).toEqual({ config: { plugins: {} }, missing: [source] });
+    expect(fs.readFileSync(path.join(lockOf(path.dirname(home)), "owner"), "utf8")).toBe(`${process.ppid}\n${os.hostname()}\n`);
+
+    // 싱크 중 죽은 Console 이 남긴 잠금(이전 형식: pid 한 줄)은 10분을 기다리지 않고 바로 회수한다.
+    const dead = spawn(process.execPath, ["-e", ""]);
+    await new Promise((resolve) => dead.once("exit", resolve));
+    write(path.join(lockOf(path.dirname(home)), "owner"), `${dead.pid}\n`);
+    expect((await homes.syncPlugins("antigravity", home)).installed).toEqual(["tool@m"]);
+    expect(fs.existsSync(lockOf(path.dirname(home)))).toBe(false);
+    const session = await homes.agySessionPlugins(home, [source]);
+    try { expect(session.missing).toEqual([]); } finally { await session.dispose(); }
   });
 
   it("never follows links out of a home, preserves unmanaged and unreadable state, and hides a failed update until a retry repairs it", async () => {

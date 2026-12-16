@@ -115,8 +115,10 @@ const AGY_SESSION_PREFIX = "fleet--";
 const AGY_OWNER_MARKER = ".fleet-plugin-id";
 const SKIP_NAMES = new Set([".in_use", ".DS_Store"]);
 const CLI_TIMEOUT_MS = 60_000;
+/** 주인을 확인할 수 없는 잠금(다른 머신·표식 없음)을 버려진 것으로 보는 나이. 같은 머신의 죽은 주인은 바로 회수한다. */
 const LOCK_STALE_MS = 10 * 60_000;
-const LOCK_WAIT_MS = 120_000;
+/** `mkdir` 직후 주인 표식을 쓰기 전의 잠금은 이만큼 지나야 버려진 것으로 본다. */
+const LOCK_OWNERLESS_MS = 10_000;
 const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]{0,127})(?::-[^}]*)?\}/g;
 const ONLY_PLACEHOLDER = /^\$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
 const BEARER_PLACEHOLDER = /^Bearer \$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
@@ -399,10 +401,19 @@ export function createPluginHomes(options: PluginHomesOptions) {
   const homeBroken = (provider: PluginHomeProvider, home: string): boolean =>
     lastFailures.get(`${provider}:${home}`)?.failed.some((row) => row.id === "*") ?? false;
 
-  /** 같은 홈의 맞추기와 세션 선택을 프로세스 안 줄과 잠금 폴더로 한 줄에 세운다 — 세션은 바꾸는 중인 설치본을 읽지 않는다. */
-  const withHome = <T>(provider: PluginHomeProvider, resolved: string, task: () => Promise<T>): Promise<T> =>
+  /**
+   * 같은 홈의 맞추기와 세션 선택을 프로세스 안 줄과 잠금 폴더로 한 줄에 세운다 — 세션은 바꾸는 중인 설치본을 읽지 않는다.
+   * 살아 있는 다른 프로세스가 잠금을 쥐었거나 잠금을 잡을 수 없으면 기다리지 않고 `busy`로 이번 몫만 건너뛴다(세션은 연다).
+   */
+  const withHome = <T>(provider: PluginHomeProvider, resolved: string, task: () => Promise<T>, busy: () => T): Promise<T> =>
     serialHome(`${provider}:${resolved}`, async () => {
-      const release = await acquireLock(path.join(provider === "codex" ? resolved : path.dirname(resolved), `${STATE_FILE}.lock`));
+      let release: (() => Promise<void>) | null;
+      try { release = await acquireLock(path.join(provider === "codex" ? resolved : path.dirname(resolved), `${STATE_FILE}.lock`)); }
+      catch (error) { release = null; console.warn(`[commodore] ${provider} plugin home lock unavailable: ${messageOf(error)}`); }
+      if (!release) {
+        console.warn(`[commodore] ${provider} plugin home ${resolved} is busy; its Fleet plugins are skipped this time`);
+        return busy();
+      }
       try { return await task(); } finally { await release(); }
     });
 
@@ -420,6 +431,10 @@ export function createPluginHomes(options: PluginHomesOptions) {
         lastFailures.set(key, report);
         return report;
       }
+    }, () => {
+      const report = newReport(provider, resolved);
+      report.warnings.push("plugin home is busy; sync skipped");
+      return report;
     });
   };
 
@@ -439,11 +454,16 @@ export function createPluginHomes(options: PluginHomesOptions) {
     },
     codexSessionPlugins(home: string, allow: readonly string[]): Promise<CodexSessionPlugins> {
       const resolved = path.resolve(home);
-      return withHome("codex", resolved, async () => codexSession(resolved, allow));
+      // 바쁜 홈에서도 관리분·비관리분을 모두 끈 설정은 낸다(기록·설정은 원자적으로 쓰이므로 읽기만은 안전하다).
+      return withHome("codex", resolved, async () => codexSession(resolved, allow), () => {
+        const { config } = codexSession(resolved, []);
+        return { config, missing: [...new Set(allow.map(realOrResolved))] };
+      });
     },
     agySessionPlugins(home: string, allow: readonly string[], sessionOptions: { readonly tempRoot?: string; readonly signal?: AbortSignal } = {}): Promise<AgySessionPlugins> {
       const resolved = path.resolve(home);
-      return withHome("antigravity", resolved, () => agySession(resolved, allow, sessionOptions));
+      return withHome("antigravity", resolved, () => agySession(resolved, allow, sessionOptions),
+        () => ({ additionalRoots: [], plugins: [], missing: [...new Set(allow.map(realOrResolved))], dispose: async () => undefined }));
     },
   };
 
@@ -770,22 +790,34 @@ async function hashTree(root: string): Promise<string> {
   return hash.digest("hex");
 }
 
-async function acquireLock(lockDir: string): Promise<() => Promise<void>> {
-  const started = Date.now();
+/** 잠금을 잡으면 해제 함수, 살아 있는 다른 주인이 쥐고 있으면 null. 죽은 주인의 잠금은 기다리지 않고 회수한다. */
+async function acquireLock(lockDir: string): Promise<(() => Promise<void>) | null> {
   await fsp.mkdir(path.dirname(lockDir), { recursive: true });
-  for (;;) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await fsp.mkdir(lockDir);
-      await fsp.writeFile(path.join(lockDir, "owner"), `${process.pid}\n`).catch(() => undefined);
+      await fsp.writeFile(path.join(lockDir, "owner"), `${process.pid}\n${os.hostname()}\n`).catch(() => undefined);
       return () => fsp.rm(lockDir, { recursive: true, force: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const stat = await fsp.stat(lockDir).catch(() => null);
-      if (stat && Date.now() - stat.mtimeMs > LOCK_STALE_MS) { await fsp.rm(lockDir, { recursive: true, force: true }); continue; }
-      if (Date.now() - started > LOCK_WAIT_MS) throw new Error("plugin home is busy");
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      if (!await lockAbandoned(lockDir)) return null;
+      await fsp.rm(lockDir, { recursive: true, force: true });
     }
   }
+  return null;
+}
+
+/** 같은 머신에서 주인 pid 가 없거나, 주인을 확인할 수 없는 채로 오래된 잠금. 이전 형식(pid 한 줄)은 같은 머신으로 본다. */
+async function lockAbandoned(lockDir: string): Promise<boolean> {
+  const stat = await fsp.stat(lockDir).catch(() => null);
+  if (!stat) return true;
+  const age = Date.now() - stat.mtimeMs;
+  const [pidText, host] = readText(path.join(lockDir, "owner")).split(/\r?\n/);
+  const pid = Number(pidText);
+  if (!Number.isInteger(pid) || pid <= 0) return age > LOCK_OWNERLESS_MS;
+  // 다른 머신의 주인과 이 프로세스 자신(해제에 실패한 잠금)은 확인할 수 없으니 나이로만 판단한다.
+  if ((host && host !== os.hostname()) || pid === process.pid) return age > LOCK_STALE_MS;
+  try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
 }
 
 /** `CODEX_BIN`이 있으면 그것만 쓴다(`locateCodexExecutable` 기본값). */
