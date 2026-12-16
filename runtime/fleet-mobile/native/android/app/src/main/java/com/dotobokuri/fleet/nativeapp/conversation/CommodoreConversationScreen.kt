@@ -56,7 +56,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -591,7 +590,7 @@ private fun CommodoreConversationBody(
           LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = chromeTop + 12.dp, bottom = dockHeight + 12.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = chromeTop + 12.dp, bottom = dockHeight + 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             if (uiState.hasMore) {
@@ -824,7 +823,7 @@ private fun CommodoreConversationBody(
       modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
         .onSizeChanged { dockHeightPx = it.height }
         .chatDockFade(pageColor)
-        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = if (bottomOverlapPx > 0) 6.dp else 4.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       if (showHistory) {
@@ -846,56 +845,16 @@ private fun CommodoreConversationBody(
           onSkipFailed = controller::skipFailedMessage,
         )
       }
-      if (showHistory && (uiState.isWorking || (uiState.canCompose && uiState.hasClearableHistory))) {
-        Row(
+      if (showHistory && uiState.isWorking) {
+        WorkingIndicatorRow(
+          label = strings.working(uiState.commodoreDisplayName),
+          reducedMotion = reducedMotion,
+          canStop = uiState.canCompose,
+          isStopping = uiState.isStoppingTurn,
+          strings = strings,
+          onStop = controller::stopTurn,
           modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          if (uiState.isWorking) {
-            WorkingIndicatorRow(
-              label = strings.working(uiState.commodoreDisplayName),
-              reducedMotion = reducedMotion,
-              canStop = uiState.canCompose,
-              isStopping = uiState.isStoppingTurn,
-              strings = strings,
-              onStop = controller::stopTurn,
-              modifier = Modifier.weight(1f),
-            )
-          } else {
-            Spacer(Modifier.weight(1f))
-          }
-          if (uiState.canCompose && uiState.hasClearableHistory) {
-            Surface(
-              onClick = controller::requestClearHistory,
-              enabled = !uiState.isClearingHistory,
-              shape = RoundedCornerShape(999.dp),
-              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                if (uiState.isClearingHistory) {
-                  CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.8.dp)
-                } else {
-                  Icon(
-                    Icons.Outlined.DeleteOutline,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-                Text(
-                  text = if (uiState.isClearingHistory) strings.clearingHistory else strings.clearHistory,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            }
-          }
-        }
+        )
       }
       // The conversation edits only while it holds the composer; the log's dock locks this field.
       SideEffect { composer.showHistory = showHistory }
@@ -1777,7 +1736,7 @@ private fun ComposerCapsule(
     border = BorderStroke(1.dp, if (focused) accent.bubble else if (dark) Color(0xFF3D3D3D) else Color(0xFFD3D3D3)),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(start = if (attachmentState != null) 4.dp else 16.dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
+      modifier = Modifier.fillMaxWidth().padding(start = if (attachmentState != null) 4.dp else 16.dp, end = 1.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       if (attachmentState != null) {

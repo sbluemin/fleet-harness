@@ -80,7 +80,6 @@ data class ConversationUiState(
     if (runPhase != CommodoreRunPhase.RETRYING && runPhase != CommodoreRunPhase.ERROR) return false
     return runReason !in CLI_ERROR_CODES
   }
-  val hasClearableHistory: Boolean get() = entries.isNotEmpty() || isWorking
 
   companion object {
     private val CLI_ERROR_CODES = setOf(

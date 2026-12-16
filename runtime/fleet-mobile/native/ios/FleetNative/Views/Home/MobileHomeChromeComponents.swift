@@ -195,15 +195,15 @@ struct MobileHomeBottomTabBar: View {
               .opacity(isSelected ? 1 : 0)
           }
           .frame(maxWidth: .infinity)
-          .frame(height: 50)
+          .frame(height: 44)
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
       }
     }
     .padding(.horizontal, 12)
-    .padding(.top, 4)
-    .padding(.bottom, 6)
+    .padding(.top, underConversation ? 2 : 4)
+    .padding(.bottom, 2)
     .background(
       (underConversation ? ConversationCanvas.color : MobileHomePalette.canvas)
         .overlay(alignment: .top) {
@@ -410,18 +410,20 @@ extension View {
   }
 }
 
-/// `--m-fade-top-portrait`: near-opaque over the status bar, clear by the header's foot.
+/// Lighter, shorter top veil over the status bar and floating header so
+/// transcript content remains faintly visible behind the chrome while
+/// elevated buttons and the title capsule keep their own contrast.
 struct MobileHomeTopVeil: View {
   let color: Color
 
   var body: some View {
     LinearGradient(
       stops: [
-        .init(color: color.opacity(0.9), location: 0),
-        .init(color: color.opacity(0.8), location: 0.36),
-        .init(color: color.opacity(0.52), location: 0.62),
-        .init(color: color.opacity(0.2), location: 0.84),
-        .init(color: color.opacity(0), location: 1),
+        .init(color: color.opacity(0.76), location: 0),
+        .init(color: color.opacity(0.54), location: 0.28),
+        .init(color: color.opacity(0.24), location: 0.52),
+        .init(color: color.opacity(0.06), location: 0.72),
+        .init(color: color.opacity(0), location: 0.82),
       ],
       startPoint: .top,
       endPoint: .bottom
@@ -432,28 +434,28 @@ struct MobileHomeTopVeil: View {
   }
 }
 
-/// `--m-fade-up` with `--m-bottom-fade-tail`: a short fade above the dock's top edge,
-/// then the canvas down through the dock and the home indicator.
+/// Short bottom veil inside the dock's top edge so transcript content flows
+/// cleanly down to and behind the composer's top edge before blending into
+/// the canvas under the tab bar and home indicator.
 struct MobileHomeBottomVeil: View {
   let color: Color
-  static let tail: CGFloat = 28
+  static let fadeHeight: CGFloat = 28
 
   var body: some View {
     VStack(spacing: 0) {
       LinearGradient(
         stops: [
           .init(color: color.opacity(0), location: 0),
-          .init(color: color.opacity(0.26), location: 0.3),
-          .init(color: color.opacity(0.72), location: 0.65),
+          .init(color: color.opacity(0.24), location: 0.38),
+          .init(color: color.opacity(0.72), location: 0.76),
           .init(color: color, location: 1),
         ],
         startPoint: .top,
         endPoint: .bottom
       )
-      .frame(height: Self.tail)
+      .frame(height: Self.fadeHeight)
       color
     }
-    .padding(.top, -Self.tail)
     .ignoresSafeArea(.container, edges: .bottom)
     .allowsHitTesting(false)
     .accessibilityHidden(true)

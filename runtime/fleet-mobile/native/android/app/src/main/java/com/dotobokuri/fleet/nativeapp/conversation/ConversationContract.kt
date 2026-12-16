@@ -58,8 +58,6 @@ internal class ConversationStrings(locale: Locale?) {
   val retryNewSession get() = if (isKo) "새 세션으로 재시도" else "Retry in new session"
   val skipFailed get() = if (isKo) "실패 메시지 건너뛰기" else "Skip failed"
   val errorLabel get() = if (isKo) "오류" else "Error"
-  val clearHistory get() = if (isKo) "기록 지우기" else "Clear history"
-  val clearingHistory get() = if (isKo) "지우는 중…" else "Clearing…"
   val clearHistoryConfirmTitle get() = if (isKo) "대화 기록을 지울까요?" else "Clear conversation history?"
   val clearHistoryConfirmMessage get() = if (isKo) {
     "현재 턴을 중단하고 세션 문맥과 대화 기록을 삭제해요. 사령관 설정과 보드, 루틴은 그대로 유지돼요."

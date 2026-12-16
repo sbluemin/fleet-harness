@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -10,6 +11,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -28,28 +30,40 @@ internal val LocalChatChromeTop = compositionLocalOf { 0.dp }
 /** The chat page color. Header and dock veils and the tab bar under a chat use it so no seam shows. */
 internal fun chatPageColor(dark: Boolean): Color = if (dark) Color(0xFF050505) else Color(0xFFFCFCFC)
 
-/** Header veil: solid at the status bar, clear at the header's lower edge (6272638ac --m-fade-top). */
-internal fun Modifier.chatTopFade(color: Color): Modifier = background(
-  Brush.verticalGradient(
-    0f to color,
-    0.5f to color.copy(alpha = 0.94f),
-    1f to color.copy(alpha = 0f),
-  ),
-)
+/**
+ * Header veil: holds 0.90 across the status bar inset, then clears over 12dp
+ * right above the floating buttons so transcript text shows through.
+ */
+@Composable
+internal fun Modifier.chatTopFade(color: Color): Modifier {
+  val statusBars = WindowInsets.statusBars
+  return drawWithCache {
+    val statusBarPx = statusBars.getTop(this).toFloat()
+    val brush = Brush.verticalGradient(
+      colors = listOf(color.copy(alpha = 0.90f), color.copy(alpha = 0f)),
+      startY = statusBarPx,
+      endY = statusBarPx + 12.dp.toPx(),
+    )
+    onDrawBehind {
+      drawRect(brush = brush)
+    }
+  }
+}
 
 /**
- * Dock veil: a short fade above the dock, then the solid page color down to the
- * pane's edge (6272638ac --m-fade-up with its 28px tail). Rows behind the dock
- * stay reachable because the list pads them clear of it.
+ * Dock veil: a short, light fade right above the dock, then solid page color
+ * behind the lower half of the composer down to the pane's edge so transcript
+ * rows stay visible up to and behind the input capsule while remaining reachable
+ * via bottom content padding.
  */
-internal fun Modifier.chatDockFade(color: Color, tail: Dp = 28.dp, solidAfter: Dp = 40.dp): Modifier = drawBehind {
+internal fun Modifier.chatDockFade(color: Color, tail: Dp = 6.dp, solidAfter: Dp = 30.dp): Modifier = drawBehind {
   val tailPx = tail.toPx()
   val solidPx = solidAfter.toPx()
   drawRect(
     brush = Brush.verticalGradient(
       0f to color.copy(alpha = 0f),
-      (12f / 40f) to color.copy(alpha = 0.26f),
-      (26f / 40f) to color.copy(alpha = 0.72f),
+      0.25f to color.copy(alpha = 0.14f),
+      0.60f to color.copy(alpha = 0.56f),
       1f to color,
       startY = -tailPx,
       endY = -tailPx + solidPx,

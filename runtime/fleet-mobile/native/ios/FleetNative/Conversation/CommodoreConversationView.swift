@@ -679,41 +679,16 @@ private struct ConversationBody: View {
             .padding(.bottom, 2)
           }
 
-          if showHistory && (viewModel.isTurning || (viewModel.canSend && viewModel.hasClearableHistory)) {
+          if showHistory && viewModel.isTurning {
             HStack(spacing: 8) {
-              if viewModel.isTurning {
-                ConversationWorkingCapsule(
-                  label: viewModel.strings.workingLabel(name: viewModel.commodoreName),
-                  canStop: viewModel.canSend,
-                  isStopping: viewModel.isStoppingTurn,
-                  strings: viewModel.strings,
-                  onStop: { viewModel.stopTurn() }
-                )
-              }
+              ConversationWorkingCapsule(
+                label: viewModel.strings.workingLabel(name: viewModel.commodoreName),
+                canStop: viewModel.canSend,
+                isStopping: viewModel.isStoppingTurn,
+                strings: viewModel.strings,
+                onStop: { viewModel.stopTurn() }
+              )
               Spacer(minLength: 0)
-              if viewModel.canSend && viewModel.hasClearableHistory && viewModel.composerLease == nil {
-                Button {
-                  viewModel.requestClearHistory()
-                } label: {
-                  HStack(spacing: 4) {
-                    if viewModel.isClearingHistory {
-                      ProgressView().controlSize(.mini)
-                    } else {
-                      Image(systemName: "trash")
-                        .font(.system(size: 11, weight: .medium))
-                    }
-                    Text(viewModel.isClearingHistory ? viewModel.strings.clearingHistoryLabel : viewModel.strings.clearHistoryLabel)
-                      .fleetFont(.caption2, weight: .medium)
-                  }
-                  .foregroundStyle(.secondary)
-                  .padding(.horizontal, 10)
-                  .padding(.vertical, 5)
-                  .background(.ultraThinMaterial, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(viewModel.isClearingHistory)
-                .accessibilityIdentifier("conversationClearHistoryButton")
-              }
             }
             .frame(maxWidth: columnMaxWidth)
             .padding(.horizontal, 16)
