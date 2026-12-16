@@ -1,15 +1,11 @@
-import { contextBreakdownOf, contextWindowOf, type ContextFrame } from "./context-breakdown.js";
-import type { ModelSpeedChoice } from "@fleet-console/models";
+import { contextBreakdownOf, contextFrame, contextWindowOf, type ContextFrame } from "./context-breakdown.js";
+import type { CompactCeiling, ModelSpeedChoice } from "@fleet-console/models";
 import { resolveNativeClaudeModelAlias } from "@fleet-console/agent-runtime/fleet";
 import { RuntimeError, type RuntimeCommand, type RuntimeAgent, type RuntimeContextUsage, type RuntimeEvent, type RuntimePermissionDecision, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
-import {
-  compactThresholdTokens,
-  type CompactCeiling,
-} from "@fleet-console/models";
 import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
 import { countReplayedTurns, type ChatHistory } from "./chat-history/index.js";
 
@@ -2135,11 +2131,7 @@ class AgentChatSession {
   private realWindow(): ContextFrame | undefined {
     const max = this.coordinates.contextWindow;
     if (typeof max !== "number" || !Number.isFinite(max) || max <= 0) return undefined;
-    const ceiling = this.seed.compactCeiling ?? null;
-    return {
-      max,
-      compactAt: compactThresholdTokens(max, ceiling),
-    };
+    return contextFrame(max, this.seed.compactCeiling ?? null);
   }
 
   private push(event: AgentChatStreamEvent, at = Date.now(), options?: { readonly replayed?: true }): void {

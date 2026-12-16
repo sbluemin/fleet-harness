@@ -107,6 +107,21 @@ export function runtimeProvider(model: string): "claude" | "anthropic" | "antigr
   throw new RuntimeError("invalid-request", "Unknown model");
 }
 
+/**
+ * 카탈로그가 창을 정하는 모델(구독 Claude 밖)이면 그 실제 창(모르면 `null`), 구독 Claude 모델이면 `undefined`.
+ *
+ * 창은 카탈로그 조회다. 자식은 1M 좌표로 광고된 채 토큰을 실제 점유로 말하므로, 여기서 다시 스케일하지 않는다.
+ */
+export function catalogModelWindow(model: string): number | null | undefined {
+  let provider: ReturnType<typeof runtimeProvider>;
+  try { provider = runtimeProvider(model); }
+  catch { return undefined; }
+  // 구독 Claude 모델은 자식이 제 창을 직접 말한다.
+  if (provider === "claude") return undefined;
+  const window = findCatalogModel(model)?.contextWindow;
+  return typeof window === "number" && Number.isFinite(window) && window > 0 ? window : null;
+}
+
 export function runtimeRevision(runtimes: RuntimeHosts | undefined, model: string): number {
   return runtimes?.homes?.revision(runtimeProvider(model)) ?? 0;
 }

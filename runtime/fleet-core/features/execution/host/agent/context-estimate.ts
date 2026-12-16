@@ -7,7 +7,7 @@ export const ESTIMATED_MCP_TOOLS_LABEL = "MCP tools";
 export const ESTIMATED_SKILLS_LABEL = "Skills";
 export const ESTIMATED_CONVERSATION_LABEL = "Conversation and other";
 
-/** One MCP tool entry whose description/schema is actually loaded into the model context. */
+/** One visible MCP catalog entry, e.g. a server name when tools are deferred. */
 export interface EstimatedMcpToolMaterial {
   readonly name: string;
   readonly server?: string;
@@ -37,15 +37,15 @@ export interface ContextEstimateMaterials {
 }
 
 /** Coarse, dependency-free UTF-8 token estimate (~4 bytes per token). */
-export function estimateTextTokens(text: string | undefined): number {
+function estimateTextTokens(text: string | undefined): number {
   if (!text || !text.trim()) return 0;
   return Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 4));
 }
 
 type WeightedItem =
   | { readonly kind: "system"; readonly raw: number }
-  | { readonly kind: "mcp"; readonly raw: number; readonly tool: EstimatedMcpToolMaterial }
-  | { readonly kind: "skill"; readonly raw: number; readonly skill: EstimatedSkillMaterial };
+  | { readonly kind: "mcp"; readonly raw: number; readonly tool: Omit<EstimatedMcpToolMaterial, "text"> }
+  | { readonly kind: "skill"; readonly raw: number; readonly skill: Omit<EstimatedSkillMaterial, "text"> };
 
 /**
  * Scales positive integer weights proportionally so their integer sum equals `target` exactly
@@ -68,26 +68,8 @@ function scaleToTarget(weights: readonly number[], target: number): number[] {
   return floored;
 }
 
-/**
- * Populates an estimated breakdown on `RuntimeContextUsage` when no measured breakdown is present.
- * Preserves any existing breakdown untouched, keeps `totalSource` as measured, marks `breakdownSource`
- * as estimated, deduplicates MCP/skill entries, proportionally scales on overflow, and places the
- * remainder in "Conversation and other" so the slice sum always equals `usedTokens`.
- */
-export function withEstimatedContextBreakdown(
-  usage: RuntimeContextUsage,
-  materials: ContextEstimateMaterials,
-): RuntimeContextUsage {
-  if (usage.breakdown && usage.breakdown.length > 0) return usage;
-  if (usage.usedTokens === undefined || !Number.isFinite(usage.usedTokens) || usage.usedTokens < 0) {
-    return usage;
-  }
-  const total = Math.round(usage.usedTokens);
-  const totalSource = usage.totalSource ?? "measured";
-  if (total === 0) {
-    return usage.totalSource === totalSource ? usage : { ...usage, totalSource };
-  }
-
+/** Size the fixed portion only once per session. Keep neither instructions nor tool text in the estimator. */
+function prepareEstimate(materials: ContextEstimateMaterials) {
   const items: WeightedItem[] = [];
   const systemRaw = estimateTextTokens(materials.systemPrompt);
   if (systemRaw > 0) items.push({ kind: "system", raw: systemRaw });
@@ -101,7 +83,7 @@ export function withEstimatedContextBreakdown(
     if (seenMcp.has(key)) continue;
     seenMcp.add(key);
     const raw = estimateTextTokens(tool.text);
-    if (raw > 0) items.push({ kind: "mcp", raw, tool: { ...tool, name, ...(server ? { server } : {}) } });
+    if (raw > 0) items.push({ kind: "mcp", raw, tool: { name, ...(server ? { server } : {}) } });
   }
 
   const seenSkills = new Set<string>();
@@ -111,11 +93,26 @@ export function withEstimatedContextBreakdown(
     const key = `${(skill.plugin ?? "").trim().toLowerCase()}\0${name.toLowerCase()}`;
     if (seenSkills.has(key)) continue;
     seenSkills.add(key);
-    const raw = estimateTextTokens(skill.text);
-    if (raw > 0) items.push({ kind: "skill", raw, skill: { ...skill, name } });
+    const { text, ...metadata } = skill;
+    const raw = estimateTextTokens(text);
+    if (raw > 0) items.push({ kind: "skill", raw, skill: { ...metadata, name } });
   }
 
   const rawSum = items.reduce((sum, item) => sum + item.raw, 0);
+  return { items, rawSum };
+}
+
+export function withEstimatedContextBreakdown(usage: RuntimeContextUsage, materials: ContextEstimateMaterials) {
+  return applyEstimate(usage, prepareEstimate(materials));
+}
+
+function applyEstimate(usage: RuntimeContextUsage, { items, rawSum }: ReturnType<typeof prepareEstimate>): RuntimeContextUsage {
+  if (usage.breakdown?.length) return usage;
+  const total = usage.usedTokens;
+  if (total === undefined || !Number.isSafeInteger(total) || total < 0) return usage;
+  const totalSource = usage.totalSource ?? "measured";
+  if (total === 0) return { ...usage, totalSource };
+
   const allocated = rawSum > total ? scaleToTarget(items.map((item) => item.raw), total) : items.map((item) => item.raw);
   const remainder = rawSum > total ? 0 : total - rawSum;
 
@@ -173,18 +170,19 @@ export function withEstimatedContextSession(
   session: RuntimeSession,
   materials: ContextEstimateMaterials,
 ): RuntimeSession {
+  const prepared = prepareEstimate(materials);
   return delegate(session, {
     events: (async function* () {
       for await (const event of session.events) {
         yield event.kind === "context"
-          ? { ...event, usage: withEstimatedContextBreakdown(event.usage, materials) }
+          ? { ...event, usage: applyEstimate(event.usage, prepared) }
           : event;
       }
     })(),
     ...(session.getContextUsage ? {
       async getContextUsage() {
         const usage = await session.getContextUsage!();
-        return usage ? withEstimatedContextBreakdown(usage, materials) : usage;
+        return usage ? applyEstimate(usage, prepared) : usage;
       },
     } : {}),
   });

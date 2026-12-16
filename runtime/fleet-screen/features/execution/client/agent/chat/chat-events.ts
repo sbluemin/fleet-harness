@@ -1148,9 +1148,10 @@ export function reduceContextLive(
   previous: AgentChatContext | null,
   event: { readonly total: number; readonly max: number },
 ): AgentChatContext {
-  return previous
-    ? { ...previous, liveTotal: event.total }
-    : { total: 0, max: event.max, liveTotal: event.total, slices: [], memoryFiles: [], mcpTools: [], skills: [] };
+  // 창이 바뀌거나 사용량이 줄면 이전 내역과 새 총량을 한 창에 섞지 않는다.
+  return previous && previous.max === event.max && event.total >= previous.total
+    ? { ...previous, totalSource: "measured", liveTotal: event.total }
+    : { total: 0, totalSource: "measured", max: event.max, liveTotal: event.total, slices: [], memoryFiles: [], mcpTools: [], skills: [] };
 }
 
 /**

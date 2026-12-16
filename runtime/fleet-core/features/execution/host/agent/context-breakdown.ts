@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { compactThresholdTokens, type CompactCeiling } from "@fleet-console/models";
 import type { RuntimeContextUsage } from "@fleet-console/agent-runtime/canonical";
 import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
@@ -63,6 +64,11 @@ export interface ContextProvenance {
 export interface ContextFrame {
   readonly max: number;
   readonly compactAt: number;
+}
+
+export function contextFrame(max: number, ceiling: CompactCeiling | null, limit?: number): ContextFrame {
+  const threshold = compactThresholdTokens(max, ceiling);
+  return { max, compactAt: limit === undefined ? threshold : Math.min(limit, threshold) };
 }
 
 export type ContextMcpRow = AgentContextBreakdown["mcpTools"][number];
@@ -390,7 +396,7 @@ export function contextBreakdownOf(
   provenance?: ContextProvenance,
 ): AgentContextBreakdown | null {
   const max = contextWindowOf(usage, frame);
-  if (max === undefined) return null;
+  if (max === undefined || !Number.isFinite(max) || max <= 0) return null;
   const categories = usage.breakdown ?? [];
   const breakdownSource = usage.breakdownSource ?? "measured";
   const slices = categories
@@ -398,7 +404,7 @@ export function contextBreakdownOf(
     .map(({ label, tokens }) => ({ name: label, tokens }));
   const useSlices = slices.length > 0 && (breakdownSource === "measured" || usage.usedTokens === undefined);
   const total = useSlices ? slices.reduce((sum, slice) => sum + slice.tokens, 0) : usage.usedTokens;
-  if (total === undefined) return null;
+  if (total === undefined || !Number.isFinite(total) || total < 0) return null;
 
   // Claude의 예약분은 자식 좌표에서 가져오지 않고 실제 창과 정책 지점의 차이로 바꾼다.
   const compactAt = usage.compactAtTokens == null ? null

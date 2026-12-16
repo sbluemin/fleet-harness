@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { RuntimeInput, RuntimeSession, RuntimeTurnResult } from "@fleet-console/agent-runtime/canonical";
-import { contextBreakdownOf, type ContextProvenance } from "./context-breakdown.js";
+import { contextBreakdownOf, contextFrame, type ContextProvenance } from "./context-breakdown.js";
 import {
   CLAUDE_AUTO_COMPACT_RESERVE,
-  compactThresholdTokens,
-  findCatalogModel,
   type CompactCeiling,
 } from "@fleet-console/models";
 import path from "node:path";
@@ -12,7 +10,7 @@ import type { ClaudeExternalMcpServer, ClaudeLocalPlugin } from "@fleet-console/
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
 import { FLEET_BROWSER_MCP_SERVER, type BrowserPluginConnection, type BrowserPluginOptions } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type ComputerUsePluginOptions } from "../../../computer-use/host/mcp.js";
-import { AGENT_RESERVED_TOOL_GROUPS, mcpToolPrefix, runtimeOfModel, runtimeProvider, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
+import { AGENT_RESERVED_TOOL_GROUPS, mcpToolPrefix, runtimeOfModel, catalogModelWindow, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
 
 export { CLAUDE_AUTO_COMPACT_RESERVE };
 
@@ -277,12 +275,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           if (catalogWindow === null && usage.windowSource === "host") return null;
           if (catalogWindow == null) return contextBreakdownOf(usage, undefined, provenanceForContext());
           // 호스트 좌표를 요청한 런타임에만 카탈로그 압축 정책을 적용한다.
-          const ceiling = deps.compactCeiling?.() ?? null;
-          const threshold = compactThresholdTokens(catalogWindow, ceiling);
-          return contextBreakdownOf(usage, {
-            max: catalogWindow,
-            compactAt: options.compactAt === undefined ? threshold : Math.min(options.compactAt, threshold),
-          }, provenanceForContext());
+          const frame = contextFrame(catalogWindow, deps.compactCeiling?.() ?? null, options.compactAt);
+          return contextBreakdownOf(usage, frame, provenanceForContext());
         },
         steer(input: AgentInput, id: string) {
           if (closed || !active || cancelled || !runtime?.steer) return false;
@@ -422,21 +416,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
 }
 
 /**
- * 카탈로그가 창을 정하는 모델(구독 Claude 밖)이면 그 실제 창(모르면 `null`), 구독 Claude 모델이면 `undefined`.
- *
- * 창은 카탈로그 조회다. 자식은 1M 좌표로 광고된 채 토큰을 실제 점유로 말하므로, 여기서 다시 스케일하지 않는다.
- */
-function catalogModelWindow(model: string): number | null | undefined {
-  let provider: ReturnType<typeof runtimeProvider>;
-  try { provider = runtimeProvider(model); }
-  catch { return undefined; }
-  // 구독 Claude 모델은 자식이 제 창을 직접 말한다.
-  if (provider === "claude") return undefined;
-  const window = findCatalogModel(model)?.contextWindow;
-  return typeof window === "number" && Number.isFinite(window) && window > 0 ? window : null;
-}
-
-/**
  * 카탈로그 모델 세션의 결과에 실제 창과 압축 지점을 싣는다. 토큰은 다시 스케일하지 않는다.
  * 세션이 지점을 요청했으면 정책 지점과 요청 중 이른 쪽이 실제 지점이다. 창을 모르면 지점은 `null`이다.
  */
@@ -445,8 +424,8 @@ function inCatalogFrame(event: AgentEvent, window: number | null, ceiling: Compa
     return event.kind === "result" && event.usage ? { ...event, usage: { ...event.usage, context: { window: null, compactAt: null } } } : event;
   }
   if (event.kind !== "result" || !event.usage) return event;
-  const threshold = compactThresholdTokens(window, ceiling);
-  return { ...event, usage: { ...event.usage, context: { window, compactAt: compactAt === undefined ? threshold : Math.min(compactAt, threshold) } } };
+  const frame = contextFrame(window, ceiling, compactAt);
+  return { ...event, usage: { ...event.usage, context: { window, compactAt: frame.compactAt } } };
 }
 
 function validateOptions(options: InternalSessionOptions, policy: AgentSessionHostPolicy): void {
