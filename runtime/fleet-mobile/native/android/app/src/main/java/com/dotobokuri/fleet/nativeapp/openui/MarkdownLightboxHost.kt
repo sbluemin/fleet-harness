@@ -77,10 +77,11 @@ fun MarkdownLightboxHost(
     Box(modifier = modifier.fillMaxSize()) {
       content()
       val active = hostState.currentContent
-      BackHandler(enabled = hostState.isActive) {
-        hostState.dismissFromHost()
-      }
       if (active != null) {
+        // 열릴 때 동적으로 등록해 아래 대화·TF 화면의 BackHandler보다 항상 우선 실행되게 한다.
+        BackHandler {
+          hostState.dismissFromHost()
+        }
         Box(
           modifier = Modifier
             .fillMaxSize()
