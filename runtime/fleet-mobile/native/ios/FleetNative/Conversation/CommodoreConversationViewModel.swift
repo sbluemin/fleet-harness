@@ -144,9 +144,42 @@ final class CommodoreConversationViewModel: ObservableObject {
   }
 
   func discardFailedOriginal(_ id: UUID) {
-    guard failedOriginal?.id == id else { return }
+    guard let original = failedOriginal, original.id == id else { return }
     eventHub.outbox.remove(scopeKey.commodoreId)
-    onAttachmentsDiscarded?()
+    // An OpenUI reply never carried the composer's attachments.
+    if !original.detached { onAttachmentsDiscarded?() }
+  }
+
+  // MARK: - OpenUI ports (web commodore-chat-pane sendOpenUI / draftOpenUI)
+
+  /// Whether an OpenUI button may send right now. Same gate as the composer's send
+  /// button, so a send in flight, a failed submission, read-only or an expired login
+  /// leave the buttons inert.
+  var canSendOpenUIReply: Bool {
+    isActive && !revoked && canSubmit && access?.valid() != false
+  }
+
+  /// Whether an OpenUI button may fill the composer.
+  var canFillOpenUIDraft: Bool {
+    isActive && !revoked && canSend && access?.valid() != false
+  }
+
+  /// Sends the button's text as the person's message through the composer's outbox,
+  /// guards and failure handling. The draft, quotes and attachments stay untouched.
+  /// The renderer has already validated the text and its length.
+  func sendOpenUIReply(_ text: String) {
+    guard canSendOpenUIReply else { return }
+    let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !message.isEmpty,
+          let sendId = eventHub.outbox.beginDetached(scopeKey, store: store, text: message) else { return }
+    startSend(sendId: sendId, targetScope: scopeKey, payloadText: message, retry: nil, detached: true)
+  }
+
+  /// Fills the composer like the web draft button: the text replaces the draft and is
+  /// not sent. Quotes and attachments stay.
+  func fillOpenUIDraft(_ text: String) {
+    guard canFillOpenUIDraft, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    draftText = text
   }
 
   func addQuote(_ quote: ConversationQuote) {
@@ -620,10 +653,22 @@ final class CommodoreConversationViewModel: ObservableObject {
       attachmentIds: existingAttachmentIds
     ) else { return }
     let targetScope = scopeKey
+    let payloadText = eventHub.outbox.pending(targetScope)?.composedText ?? composed
+    startSend(sendId: sendId, targetScope: targetScope, payloadText: payloadText, retry: retry, detached: false)
+  }
+
+  /// The one send pipeline for the composer and OpenUI replies. A detached reply skips
+  /// the composer's attachments and quotes, and its receipt cannot clear the draft.
+  private func startSend(
+    sendId: UUID,
+    targetScope: ConversationScopeKey,
+    payloadText: String,
+    retry: RetryPrompt?,
+    detached: Bool
+  ) {
     let sender = messageSender
     let richSender = richMessageSender
-    let prepare = prepareAttachments
-    let payloadText = eventHub.outbox.pending(targetScope)?.composedText ?? composed
+    let prepare = detached ? nil : prepareAttachments
 
     sendTask?.cancel()
     // The explicit send belongs to this login even if SwiftUI releases the screen
@@ -664,8 +709,10 @@ final class CommodoreConversationViewModel: ObservableObject {
           throw ConversationValidationError.invalidReceiptKind
         }
         guard self.eventHub.outbox.confirm(sendId, owner: targetScope.commodoreId) else { return }
-        self.clearQuotes()
-        self.onAttachmentsSent?()
+        if !detached {
+          self.clearQuotes()
+          self.onAttachmentsSent?()
+        }
         self.eventHub.confirmed(decoded.entry, for: targetScope.commodoreId)
         self.applyConfirmedEntry(decoded.entry, isOwnSend: true)
       } catch {

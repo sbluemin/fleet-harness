@@ -230,6 +230,17 @@ enum ConversationCanvas {
   })
 }
 
+/// Home's route to another owner's conversation (web openCommodoreConversation), used by
+/// OpenUI `@Open commodore:<id>`. `canOpen` must be side-effect free: it runs while rendering.
+struct ConversationCommodoreOpener {
+  let canOpen: @MainActor (String) -> Bool
+  let open: @MainActor (String) -> Void
+}
+
+extension EnvironmentValues {
+  @Entry var conversationCommodoreOpener: ConversationCommodoreOpener? = nil
+}
+
 /// Home owns the header and navigation. A rotated login replaces all jobs,
 /// while the account-scoped draft and reading anchor survive the change.
 struct CommodoreConversationView: View {
@@ -243,6 +254,8 @@ struct CommodoreConversationView: View {
   var attentionStore: AttentionStore? = nil
   var focusedAskId: String? = nil
   var ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil)
+  /// This owner's current objective ids, read when OpenUI asks whether `objective:<id>` opens.
+  var ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil
 
   var body: some View {
     if session.isValid && session.activeConsoleId == consoleId {
@@ -256,7 +269,8 @@ struct CommodoreConversationView: View {
         onOpenObjective: onOpenObjective,
         attentionStore: attentionStore,
         focusedAskId: focusedAskId,
-        ownerRequest: ownerRequest
+        ownerRequest: ownerRequest,
+        ownerObjectiveIds: ownerObjectiveIds
       )
       .id([consoleId, session.accountKey, commodoreId, session.sessionKey])
     }
@@ -274,7 +288,9 @@ private struct ConversationBody: View {
   let attentionStore: AttentionStore?
   let explicitFocusedAskId: String?
   let ownerRequest: Binding<OwnerConversationRequest?>
+  let ownerObjectiveIds: (@MainActor () -> Set<String>)?
   @Environment(\.locale) private var locale
+  @Environment(\.conversationCommodoreOpener) private var commodoreOpener
   @Environment(\.attentionFocusedAskId) private var envFocusedAskId
 
   @StateObject private var viewModel: CommodoreConversationViewModel
@@ -306,7 +322,8 @@ private struct ConversationBody: View {
     onOpenObjective: (@MainActor (_ objectiveId: String) -> Void)?,
     attentionStore: AttentionStore? = nil,
     focusedAskId: String? = nil,
-    ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil)
+    ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil),
+    ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil
   ) {
     self.session = session
     self.consoleId = consoleId
@@ -318,6 +335,7 @@ private struct ConversationBody: View {
     self.attentionStore = attentionStore
     self.explicitFocusedAskId = focusedAskId
     self.ownerRequest = ownerRequest
+    self.ownerObjectiveIds = ownerObjectiveIds
     _attentionItems = State(initialValue: attentionStore?.items ?? [])
     _attentionAccess = State(initialValue: attentionStore?.access)
     let scope = ConversationScopeKey(consoleKey: session.activeConsoleId, accountKey: session.accountKey,
@@ -361,6 +379,37 @@ private struct ConversationBody: View {
     isActive && isVisible && scenePhase == .active && (!canSend || activation != nil)
   }
   private var showHistory: Bool { effectiveActive && viewModel.canPresentHistory(in: activation) }
+  /// Web commodore-chat-pane: send and draft only while the composer itself could act;
+  /// `@Open` takes this owner's listed objectives and commodores Home can open.
+  private var openUIPorts: OpenUIPorts {
+    let vm = viewModel
+    let openObjective = openObjectiveAction
+    let objectiveIds = ownerObjectiveIds
+    let commodores = showHistory && canSend ? commodoreOpener : nil
+    let canOpen: (String) -> Bool = { raw in
+      ConversationOpenUIRouting.commodoreAccepts(
+        raw,
+        ownerObjectiveIds: objectiveIds?() ?? [],
+        canOpenObjective: openObjective != nil,
+        canOpenCommodore: { commodores?.canOpen($0) == true }
+      )
+    }
+    return OpenUIPorts(
+      send: showHistory && vm.canSendOpenUIReply ? { vm.sendOpenUIReply($0) } : nil,
+      draft: showHistory && vm.canFillOpenUIDraft ? { vm.fillOpenUIDraft($0) } : nil,
+      canOpen: canOpen,
+      open: { raw in
+        // Re-check against the current list at click time, not the rendered one.
+        guard canOpen(raw) else { return }
+        switch ConversationOpenUITarget.parse(raw) {
+        case .objective(let id): openObjective?(id)
+        case .commodore(let id): commodores?.open(id)
+        case .mission, nil: break
+        }
+      }
+    )
+  }
+
   private var openObjectiveAction: (@MainActor (String) -> Void)? {
     guard let callback = onOpenObjective,
           showHistory,
@@ -480,7 +529,8 @@ private struct ConversationBody: View {
                       attachmentStrings: attachmentStrings,
                       isRecentlySent: viewModel.recentlySentSeq == row.seq && row.item.isHumanBubble,
                       onOpenObjective: openObjectiveAction,
-                      onQuote: viewModel.canSend ? { quote in viewModel.addQuote(quote) } : nil
+                      onQuote: viewModel.canSend ? { quote in viewModel.addQuote(quote) } : nil,
+                      openUIPorts: openUIPorts
                     )
                     .id(row.id)
                     .background(
@@ -959,6 +1009,7 @@ private struct ConversationRowView: View {
   let isRecentlySent: Bool
   let onOpenObjective: (@MainActor (String) -> Void)?
   let onQuote: ((ConversationQuote) -> Void)?
+  var openUIPorts = OpenUIPorts()
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1119,6 +1170,8 @@ private struct ConversationRowView: View {
           && objectives.contains { $0.openableObjectiveId != nil }
         let spokenGoals = hasInteractiveObjectives ? [] : objectives.map(strings.reportObjectiveText)
         let spokenText = spokenGoals.isEmpty ? text : (spokenGoals + [text]).filter { !$0.isEmpty }.joined(separator: ", ")
+        // An OpenUI reply exposes its own buttons and fields; VoiceOver must not read the source.
+        let hasOpenUI = !text.isEmpty && OpenUIMessageSplitter.openUISegments(text, openUI: true) != nil
         HStack(spacing: 0) {
           VStack(alignment: .leading, spacing: 8) {
             if !objectives.isEmpty {
@@ -1151,7 +1204,7 @@ private struct ConversationRowView: View {
               let ink = Color(white: colorScheme == .dark ? 245/255 : 28/255)
               FleetMessageBodyView(
                 raw: text, isStreaming: isStreaming, openui: true, isKorean: strings.language == .ko,
-                fontSize: scaledMessageSize, foreground: ink
+                fontSize: scaledMessageSize, foreground: ink, ports: openUIPorts
               ) { prose in
                 ConversationFormattedBodyView(
                   raw: prose,
@@ -1191,8 +1244,10 @@ private struct ConversationRowView: View {
           .frame(maxWidth: 680, alignment: .leading)
           Spacer(minLength: 36)
         }
-        .accessibilityElement(children: hasInteractiveObjectives ? .contain : .combine)
-        .accessibilityLabel("\(strings.commodoreName), \(strings.clockTime(ms: at)), \(spokenText)")
+        .accessibilityElement(children: hasInteractiveObjectives || hasOpenUI ? .contain : .combine)
+        .accessibilityLabel(hasOpenUI
+          ? "\(strings.commodoreName), \(strings.clockTime(ms: at))"
+          : "\(strings.commodoreName), \(strings.clockTime(ms: at)), \(spokenText)")
 
       case .note(_, _, _, let text, let isWarning):
         Text(text)

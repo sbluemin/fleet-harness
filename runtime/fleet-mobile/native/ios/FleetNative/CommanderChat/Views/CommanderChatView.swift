@@ -654,6 +654,40 @@ struct CommanderChatView: View {
     }
   }
 
+  /// Web group RootConversation + objectiveOpenUIPort: replies go to the speaker through the
+  /// composer's send path, drafts fill the composer, and `@Open` takes a mission of this
+  /// objective (or the objective itself). Other objectives have no route here and stay inert.
+  private func openUIPorts(replyingTo speakerKind: CommanderChatSpeakerKind) -> OpenUIPorts {
+    let model = model
+    let objectiveId = activeObjective.id
+    let missions = activeObjective.missions
+    let detail = onDetail
+    let canOpen: (String) -> Bool = { raw in
+      !model.isSessionUnavailable
+        && ConversationOpenUIRouting.commanderAccepts(raw, objectiveId: objectiveId, missionCount: missions.count)
+    }
+    return OpenUIPorts(
+      send: model.canSendOpenUIReply(to: speakerKind)
+        ? { text in Task { await model.sendOpenUIReply(text, speakerKind: speakerKind) } }
+        : nil,
+      draft: model.canFillOpenUIDraft ? { model.fillOpenUIDraft($0) } : nil,
+      canOpen: canOpen,
+      open: { raw in
+        guard canOpen(raw) else { return }
+        switch ConversationOpenUITarget.parse(raw) {
+        case .mission(let number):
+          let missionId = missions[number - 1].id
+          lastOpenedMissionId = missionId
+          detail(missionId)
+        case .objective:
+          detail(nil)
+        case .commodore, nil:
+          break
+        }
+      }
+    )
+  }
+
   private func messageText(_ text: String, isHuman: Bool) -> some View {
     Text(text)
       .fleetFont(.body)
@@ -716,7 +750,10 @@ struct CommanderChatView: View {
       VStack(alignment: .leading, spacing: 4) {
         // OpenUI renders only for the AI commodore/commander; people and members stay plain.
         if item.speaker.kind == .commander || item.speaker.kind == .commodore {
-          FleetMessageBodyView(raw: item.text, isStreaming: item.isStreaming, openui: true, isKorean: strings.isKorean) { prose in
+          FleetMessageBodyView(
+            raw: item.text, isStreaming: item.isStreaming, openui: true, isKorean: strings.isKorean,
+            ports: openUIPorts(replyingTo: item.speaker.kind)
+          ) { prose in
             messageText(prose, isHuman: isHuman)
           }
         } else {

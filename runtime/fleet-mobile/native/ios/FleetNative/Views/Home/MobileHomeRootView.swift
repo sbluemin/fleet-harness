@@ -1363,6 +1363,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         )
         .id("\(scopeKey.activeConsoleId)::\(scopeKey.accountKey)::\(selected.commodoreId)")
         .environment(\.attentionFocusedAskId, store.focusedQuestionAskId)
+        .environment(\.conversationCommodoreOpener, conversationCommodoreOpener)
         .environment(\.scenePhase, mounted ? scenePhase : .inactive)
       }
     }
@@ -1553,6 +1554,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       )
       .id("\(scopeKey.activeConsoleId)::\(scopeKey.accountKey)::\(selected.commodoreId)")
       .environment(\.attentionFocusedAskId, store.focusedQuestionAskId)
+      .environment(\.conversationCommodoreOpener, conversationCommodoreOpener)
     } else {
       MobileHomeSplitOverviewView(
         console: console,
@@ -1870,6 +1872,19 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       validCommodoreIds: validIds
     )
     archiveSearchAssembler.updateAccessContext(context)
+  }
+
+  /// OpenUI `@Open commodore:<id>` from a conversation: only an owner on the verified roster
+  /// of this scope opens, through the same route as the drawer.
+  private var conversationCommodoreOpener: ConversationCommodoreOpener {
+    let canOpen: @MainActor (String) -> Bool = { id in
+      isScopeAligned && isRosterVerified && session.isValid
+        && commodores.contains(where: { $0.commodoreId == id })
+    }
+    return ConversationCommodoreOpener(canOpen: canOpen, open: { id in
+      guard canOpen(id), let owner = commodores.first(where: { $0.commodoreId == id }) else { return }
+      openCommodoreWithMotion(owner)
+    })
   }
 
   private func openCommodoreWithMotion(_ commodore: CommodoreSummary) {

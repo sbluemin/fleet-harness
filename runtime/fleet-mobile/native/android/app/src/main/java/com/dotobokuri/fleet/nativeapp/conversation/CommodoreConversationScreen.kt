@@ -151,6 +151,9 @@ import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiSegment
+import com.dotobokuri.fleet.nativeapp.openui.splitOpenUiSegments
 import com.dotobokuri.fleet.nativeapp.ui.home.ChatChromeGeometry
 import com.dotobokuri.fleet.nativeapp.ui.home.LocalChatChromeTop
 import com.dotobokuri.fleet.nativeapp.ui.home.OwnerConversationRequest
@@ -231,12 +234,20 @@ fun CommodoreConversationScreen(
   tone: String? = null,
   onOpenObjective: ((objectiveId: String) -> Unit)? = null,
   ownerRequest: MutableState<OwnerConversationRequest?>? = null,
+  /** OpenUI `objective:<id>` opens only an objective this commodore owns (checked at render and click). */
+  canOpenObjective: (objectiveId: String) -> Boolean = { false },
+  /** OpenUI `commodore:<id>` opens only a commodore in the current roster. */
+  canOpenCommodore: (commodoreId: String) -> Boolean = { false },
+  onOpenCommodore: ((commodoreId: String) -> Unit)? = null,
 ) {
   if (!session.isValid || consoleId != session.activeConsoleId) return
   val scope = ConversationScopeKey(consoleId, session.accountKey, commodoreId)
   // Recreate the network jobs on login rotation, not the account's draft or anchor.
   key(scope, session.sessionKey) {
-    CommodoreConversationBody(scope, session, modifier, commodoreName, isActive, tone, onOpenObjective, ownerRequest)
+    CommodoreConversationBody(
+      scope, session, modifier, commodoreName, isActive, tone, onOpenObjective, ownerRequest,
+      canOpenObjective, canOpenCommodore, onOpenCommodore,
+    )
   }
 }
 
@@ -250,6 +261,9 @@ private fun CommodoreConversationBody(
   tone: String?,
   onOpenObjective: ((objectiveId: String) -> Unit)?,
   ownerRequest: MutableState<OwnerConversationRequest?>?,
+  canOpenObjective: (objectiveId: String) -> Boolean,
+  canOpenCommodore: (commodoreId: String) -> Boolean,
+  onOpenCommodore: ((commodoreId: String) -> Unit)?,
 ) {
   val readOnly = session.accessGrade != "full"
   val context = LocalContext.current
@@ -661,8 +675,33 @@ private fun CommodoreConversationBody(
                       )
                     }
                   } else null
+                  val sessionWritable = session.isValid &&
+                    session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+                    session.activeConsoleId == scopeKey.consoleId &&
+                    session.accountKey == scopeKey.accountKey &&
+                    uiState.sessionKey == session.sessionKey
+                  // Web: send/draft only on writable records; open checks ownership again at click time.
+                  val openUiLive = commodoreOpenUiActionsEnabled(
+                    state = uiState,
+                    isHuman = item.isHuman,
+                    isStreaming = item.isStreaming,
+                    sessionWritable = sessionWritable,
+                    visible = showHistory && isActive && resumed && !uiState.isRemoved,
+                  )
+                  val openUiNavigator = CommodoreOpenUiNavigator(
+                    ownsObjective = canOpenObjective,
+                    listsCommodore = canOpenCommodore,
+                    openObjective = openObjective,
+                    openCommodore = onOpenCommodore?.takeIf { sessionWritable && !item.isStreaming },
+                  )
                   MessageBubbleRow(
                     item = item,
+                    openUiPorts = OpenUiPorts(
+                      send = if (openUiLive) controller::sendOpenUiReply else null,
+                      draft = if (openUiLive) controller::fillDraftFromOpenUi else null,
+                      canOpen = openUiNavigator::canOpen,
+                      open = openUiNavigator::open,
+                    ),
                     commodoreId = scopeKey.commodoreId,
                     commodoreName = uiState.commodoreDisplayName,
                     strings = strings,
@@ -1032,6 +1071,7 @@ private fun MessageBubbleRow(
   accent: ConversationAccent,
   onOpenObjective: ((String) -> Unit)? = null,
   onQuote: ((ConversationQuote) -> Unit)? = null,
+  openUiPorts: OpenUiPorts = OpenUiPorts(),
   modifier: Modifier = Modifier,
 ) {
   val clipboard = LocalClipboardManager.current
@@ -1046,6 +1086,9 @@ private fun MessageBubbleRow(
       item.segments.any { it is ConversationMessageSegment.Reference && it.openableObjectiveId != null } ||
       item.reportObjectives.any { it.openableObjectiveId != null }
     )
+  val hasOpenUi = !item.isHuman && remember(item.text) {
+    splitOpenUiSegments(item.text).any { it is OpenUiSegment.Block }
+  }
   val a11y = remember(speaker, item.text, item.reportObjectives, item.deliveryNote, item.isStreaming, strings) {
     buildString {
       append(speaker).append(": ")
@@ -1083,7 +1126,8 @@ private fun MessageBubbleRow(
           )
         } else it
       }
-      .let { if (hasInteractiveRefs) it else it.semantics(mergeDescendants = true) { contentDescription = a11y } }
+      // An OpenUI reply keeps its buttons and fields as separate nodes and never reads the fence source aloud.
+      .let { if (hasInteractiveRefs || hasOpenUi) it else it.semantics(mergeDescendants = true) { contentDescription = a11y } }
     val inkColor = if (item.isHuman) accent.ink else agentInk
     Box {
       Surface(
@@ -1268,7 +1312,7 @@ private fun MessageBubbleRow(
               color = inkColor,
             )
           } else {
-            OpenUiMessageBody(raw = item.text, streaming = item.isStreaming) { segment ->
+            OpenUiMessageBody(raw = item.text, streaming = item.isStreaming, ports = openUiPorts) { segment ->
               ConversationFormattedBody(
                 raw = segment,
                 bodyStyle = bubbleBodyStyle,

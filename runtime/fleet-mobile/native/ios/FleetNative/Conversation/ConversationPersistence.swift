@@ -37,6 +37,9 @@ final class ConversationOutbox {
     var error: String?
     // A subsequent rejection cannot prove an earlier attempt wasn't recorded.
     var unconfirmed = false
+    /// A reply sent by an OpenUI button: not the composer's draft. Its revision is never
+    /// the store's, so confirming it cannot clear the draft, and it owns no attachments.
+    var detached = false
   }
 
   private var slots: [String: Submission] = [:]
@@ -76,6 +79,25 @@ final class ConversationOutbox {
     }
     changes.send((owner, nil))
     return slots[owner]?.id
+  }
+
+  /// Starts a reply that is separate from the composer (OpenUI send). The same one-slot
+  /// guard applies: it cannot start while another submission for this owner is pending.
+  func beginDetached(_ scope: ConversationScopeKey, store: ConversationMemoryStore, text: String) -> UUID? {
+    guard slots[scope.commodoreId] == nil else { return nil }
+    var item = Submission(
+      id: UUID(),
+      original: text,
+      composedText: text,
+      attachmentIds: [],
+      revision: UUID(),
+      scope: scope,
+      store: store
+    )
+    item.detached = true
+    slots[scope.commodoreId] = item
+    changes.send((scope.commodoreId, nil))
+    return item.id
   }
 
   func setAttachmentIds(_ ids: [String], for id: UUID, owner: String) {

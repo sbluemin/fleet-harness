@@ -679,6 +679,61 @@ final class CommanderChatTests: XCTestCase {
     model.selectScope(.group)
   }
 
+  // MARK: - OpenUI reply and draft ports (web group RootConversation)
+
+  func testOpenUIReplyGoesToSpeakerWithoutTouchingDraftAndOnlyInGroup() async {
+    let memberA = ObjectiveMember(id: "mem-a", role: "가", brief: nil, sessionName: nil, model: nil, effort: nil, outcome: nil)
+    let objG = makeObjective(id: "obj-g", commodoreId: "cmd-1", members: [memberA])
+    let session = FakeCommanderChatSession()
+    session.sessions = [
+      CommanderChatAgentSessionInfo(sessionId: "obj-g", status: "registered", turnState: "ended", chatActive: true, generation: "gen-g"),
+      CommanderChatAgentSessionInfo(sessionId: "mem-a", status: "registered", turnState: "ended", chatActive: true, generation: "gen-a"),
+    ]
+    session.holdSend = true
+    let model = CommanderChatModel(objective: objG, session: session, persistence: CommanderChatMemoryStore())
+    model.activate()
+    await settleTasks()
+
+    XCTAssertFalse(model.canSendOpenUIReply(to: .member))
+    XCTAssertFalse(model.canSendOpenUIReply(to: .human))
+    model.updateDraft("작성 중")
+    let reply = Task { await model.sendOpenUIReply("승인", speakerKind: .commander) }
+    await settleTasks()
+    XCTAssertEqual(session.sendCalls.map(\.route), [.commanderMessage(objectiveId: "obj-g", memberId: nil, text: "승인", attachmentIds: [])])
+    // The send in flight blocks a second reply and the composer, like the composer's own send.
+    XCTAssertFalse(model.canSendOpenUIReply(to: .commander))
+    let blocked = await model.sendOpenUIReply("다시", speakerKind: .commander)
+    XCTAssertFalse(blocked)
+    session.resolveNextSend(.success(CommanderChatSendResponse(
+      targets: [CommanderChatTargetResult(targetId: "obj-g", outcome: .sent)], humanId: "h-1", commanderNotified: nil
+    )))
+    let sent = await reply.value
+    XCTAssertTrue(sent)
+    XCTAssertEqual(model.draftText, "작성 중")
+    XCTAssertEqual(session.sendCalls.count, 1)
+
+    // A commodore's words are answered to the owner.
+    let toOwner = Task { await model.sendOpenUIReply("네", speakerKind: .commodore) }
+    await settleTasks()
+    XCTAssertEqual(session.sendCalls.last?.route, .commodoreMessage(commodoreId: "cmd-1", objectiveId: "obj-g", text: "네", attachmentIds: []))
+    session.resolveNextSend(.success(CommanderChatSendResponse(
+      targets: [CommanderChatTargetResult(targetId: "cmd-1", outcome: .sent)], humanId: "h-2", commanderNotified: nil
+    )))
+    _ = await toOwner.value
+    XCTAssertEqual(model.draftText, "작성 중")
+
+    // Draft replaces the composer text and does not send.
+    model.fillOpenUIDraft("이 초안으로")
+    XCTAssertEqual(model.draftText, "이 초안으로")
+    XCTAssertEqual(session.sendCalls.count, 2)
+
+    // A participant ledger has no OpenUI send or draft.
+    model.selectScope(.participant(objectiveId: "mem-a"))
+    XCTAssertFalse(model.canSendOpenUIReply(to: .commander))
+    XCTAssertFalse(model.canFillOpenUIDraft)
+    model.selectScope(.group)
+  }
+
   // MARK: - 6. J3 Broadcast Partial Success, Total Failure & Explicit Commodore Route
 
   func testJ3BroadcastPartialSuccessTotalFailureAndExplicitCommodoreRoute() async {

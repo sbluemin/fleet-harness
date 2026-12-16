@@ -104,6 +104,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderChatController
+import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderOpenUiNavigator
+import com.dotobokuri.fleet.nativeapp.commanderchat.commanderOpenUiActionsEnabled
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderChatUiState
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderParticipantActivity
 import com.dotobokuri.fleet.nativeapp.commanderchat.CommanderParticipantLifecycle
@@ -117,6 +119,7 @@ import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
 import com.dotobokuri.fleet.nativeapp.ui.home.ChatChromeGeometry
 import com.dotobokuri.fleet.nativeapp.ui.home.chatDockFade
 import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
@@ -451,6 +454,16 @@ private fun CommanderChatBody(
     belowPanePx = belowPanePx,
   )
   val bgColor = chatPageColor(isDark)
+  // OpenUI opens this objective's missions and its info only; Android has no route from here to another objective.
+  val latestObjective by rememberUpdatedState(objective)
+  val latestOnDetail by rememberUpdatedState(onDetail)
+  val openUiNavigator = remember {
+    CommanderOpenUiNavigator(
+      objective = { latestObjective },
+      openMission = { missionId -> latestOnDetail(missionId) },
+      openObjectiveInfo = { latestOnDetail(null) },
+    )
+  }
   var topChromePx by remember { mutableIntStateOf(0) }
   var bottomChromePx by remember { mutableIntStateOf(0) }
   var composerPx by remember { mutableIntStateOf(0) }
@@ -577,8 +590,21 @@ private fun CommanderChatBody(
                   }
                 },
               ) { entry ->
+                val message = entry as? CommanderTimelineEntry.Message
+                val openUiPorts = if (message == null) OpenUiPorts() else {
+                  // Web world-bridge: send/draft only on the root conversation, and a reply goes back to its speaker.
+                  val live = commanderOpenUiActionsEnabled(uiState, message.speaker.kind, message.isStreaming)
+                  val toCommodore = message.speaker.kind == CommanderSpeakerKind.COMMODORE
+                  OpenUiPorts(
+                    send = if (live) ({ text -> controller.sendOpenUiReply(text, toCommodore) }) else null,
+                    draft = if (live) controller::fillDraftFromOpenUi else null,
+                    canOpen = openUiNavigator::canOpen,
+                    open = openUiNavigator::open,
+                  )
+                }
                 CommanderTimelineRow(
                   entry = entry,
+                  openUiPorts = openUiPorts,
                   accent = accent,
                   isDark = isDark,
                   humanMaxWidth = humanWidth,
@@ -1083,6 +1109,7 @@ private fun CommanderTimelineRow(
   strings: CommanderChatStrings,
   reducedMotion: Boolean,
   onOpenDelegation: (CommanderTimelineEntry.Delegation) -> Unit,
+  openUiPorts: OpenUiPorts = OpenUiPorts(),
 ) {
   val timeText = entry.at?.takeIf { it > 0L }?.let { timeFormat.format(Date(it)) }
 
@@ -1140,17 +1167,20 @@ private fun CommanderTimelineRow(
           shape = BubbleShape,
           modifier = Modifier.widthIn(max = if (isHuman) humanMaxWidth else agentMaxWidth),
         ) {
-          SelectionContainer {
-            val bodyStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp)
-            val bodyInk = if (isHuman) accent.ink else agentInk
-            val bodyModifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)
-            val rendersOpenUi = entry.speaker.kind == CommanderSpeakerKind.COMMANDER ||
-              entry.speaker.kind == CommanderSpeakerKind.COMMODORE
-            if (rendersOpenUi) {
-              OpenUiMessageBody(raw = entry.text, streaming = entry.isStreaming) { segment ->
+          val bodyStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp)
+          val bodyInk = if (isHuman) accent.ink else agentInk
+          val bodyModifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)
+          val rendersOpenUi = entry.speaker.kind == CommanderSpeakerKind.COMMANDER ||
+            entry.speaker.kind == CommanderSpeakerKind.COMMODORE
+          if (rendersOpenUi) {
+            // Selection wraps only the prose, so OpenUI buttons and fields stay separate touch and TalkBack targets.
+            OpenUiMessageBody(raw = entry.text, streaming = entry.isStreaming, ports = openUiPorts) { segment ->
+              SelectionContainer {
                 Text(text = segment, style = bodyStyle, color = bodyInk, modifier = bodyModifier)
               }
-            } else {
+            }
+          } else {
+            SelectionContainer {
               Text(text = entry.text, style = bodyStyle, color = bodyInk, modifier = bodyModifier)
             }
           }

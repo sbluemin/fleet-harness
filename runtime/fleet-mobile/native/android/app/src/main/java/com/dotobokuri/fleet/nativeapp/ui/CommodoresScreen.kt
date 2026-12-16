@@ -65,6 +65,7 @@ import com.dotobokuri.fleet.nativeapp.conversation.RosterPrivacy
 import com.dotobokuri.fleet.nativeapp.mongle.BindMongleRendererLifecycle
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailResolution
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBrowserScreen
 import com.dotobokuri.fleet.nativeapp.settings.SettingsMoreProvider
@@ -833,6 +834,16 @@ private fun ConnectedHome(
               onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
                 open(ObjectiveSelectionKey(commodoreId, objectiveId))
               }),
+              // OpenUI targets: an objective this commodore owns on the board, a commodore in the roster.
+              // These run while drawing; the open paths below re-verify the session at click time.
+              canOpenObjective = { objectiveId ->
+                !state.isReadOnly &&
+                  vm.objectiveBoardFor(state)?.resolveDetail(ObjectiveSelectionKey(commodoreId, objectiveId)) is ObjectiveDetailResolution.Found
+              },
+              canOpenCommodore = { targetId -> !state.isReadOnly && state.commodores.any { it.id == targetId } },
+              onOpenCommodore = { targetId ->
+                if (verified(targetId) && state.commodores.any { it.id == targetId }) pendingOpenCommodoreId = targetId
+              },
             )
           }
         },

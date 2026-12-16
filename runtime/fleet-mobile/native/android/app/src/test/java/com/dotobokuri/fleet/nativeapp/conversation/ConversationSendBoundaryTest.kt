@@ -968,4 +968,137 @@ class ConversationSendBoundaryTest {
     assertEquals(MessageDeliveryState.NORMAL, stateOf(afterDelivered, 19L))
     assertEquals(MessageDeliveryState.UNDELIVERED, stateOf(afterDelivered, 21L))
   }
+
+  @Test
+  fun openUiAnswerUsesTheComposerOutboxAndLeavesDraftQuotesAndAttachments() = runBlocking {
+    val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+    val cs = CoroutineScope(SupervisorJob() + dispatcher)
+    val sent = CopyOnWriteArrayList<Pair<String, List<String>>>()
+    val gate = CompletableDeferred<Unit>()
+    val failNext = AtomicBoolean(false)
+    val attachmentsSent = AtomicInteger(0)
+    val attachmentsDiscarded = AtomicInteger(0)
+    val prepared = AtomicInteger(0)
+    val ctrl = ConversationController(
+      coroutineScope = cs,
+      memoryStore = ConversationMemoryStore(),
+      scope = ConversationScopeKey("c1", "acc1", "a"),
+      sessionKey = "s1",
+      initialCommodoreName = "Alpha",
+      initialReadOnly = false,
+      strings = ConversationStrings(Locale.KOREAN),
+      transcriptFetcher = { _, _ -> emptyTranscript("a") },
+      messageSender = { _, _ -> throw AssertionError("rich sender expected") },
+      eventHub = null,
+      ioDispatcher = dispatcher,
+      richMessageSender = { text, attachmentIds, _ ->
+        sent.add(text to attachmentIds)
+        gate.await()
+        if (failNext.getAndSet(false)) throw ConversationSendRejected()
+        receiptJson("a", seq = sent.size.toLong(), text = text)
+      },
+      prepareAttachments = { prepared.incrementAndGet(); listOf("att-1") },
+      onAttachmentsSent = { attachmentsSent.incrementAndGet() },
+      onAttachmentsDiscarded = { attachmentsDiscarded.incrementAndGet() },
+    )
+    ctrl.setActive(true)
+    waitUntil { ctrl.uiState.value.historyVerified }
+
+    ctrl.onDraftChanged("작성 중")
+    ctrl.addQuote(ConversationQuote(excerpt = "인용", sourceLabel = "문서"))
+    assertTrue(ctrl.uiState.value.canUseOpenUiActions)
+
+    // In flight: the composer, a second click and a draft fill all wait on the same outbox.
+    ctrl.sendOpenUiReply("승인")
+    waitUntil { sent.size == 1 }
+    assertTrue(ctrl.uiState.value.isSending)
+    assertFalse(ctrl.uiState.value.canSendNow)
+    assertFalse(ctrl.uiState.value.canUseOpenUiActions)
+    ctrl.sendDraft()
+    ctrl.sendOpenUiReply("승인")
+    ctrl.fillDraftFromOpenUi("전송 중 초안")
+    gate.complete(Unit)
+    waitUntil { !ctrl.uiState.value.isSending }
+    assertEquals(listOf("승인" to emptyList<String>()), sent.toList())
+    assertEquals(0, prepared.get())
+    assertEquals(0, attachmentsSent.get())
+    assertEquals("작성 중", ctrl.uiState.value.draftText)
+    assertEquals(1, ctrl.uiState.value.quotes.size)
+    assertEquals("c1", ctrl.uiState.value.recentSentAnchorKey)
+    assertTrue(ctrl.uiState.value.entries.any { it is TranscriptEntry.HumanMessage && it.seq == 1L })
+    assertTrue(ctrl.uiState.value.canSendNow)
+
+    // A refused answer surfaces as a failed original; discarding it keeps the composer's attachments.
+    failNext.set(true)
+    ctrl.sendOpenUiReply("거절될 답")
+    waitUntil { ctrl.uiState.value.failedOriginal != null }
+    assertEquals("거절될 답", ctrl.uiState.value.failedOriginal)
+    assertFalse(ctrl.uiState.value.canSendNow)
+    assertFalse(ctrl.uiState.value.canUseOpenUiActions)
+    ctrl.discardFailedOriginal(ctrl.uiState.value.failedOriginalId)
+    assertNull(ctrl.uiState.value.failedOriginal)
+    assertEquals(0, attachmentsDiscarded.get())
+    assertEquals("작성 중", ctrl.uiState.value.draftText)
+
+    // The composer still sends its own draft, quotes and attachments afterwards.
+    ctrl.sendDraft()
+    waitUntil { !ctrl.uiState.value.isSending && ctrl.uiState.value.draftText.isEmpty() }
+    assertEquals(listOf("att-1"), sent.last().second)
+    assertEquals(1, attachmentsSent.get())
+    assertTrue(ctrl.uiState.value.quotes.isEmpty())
+
+    // Draft replaces the composer text and asks the editor to resync.
+    val nonce = ctrl.uiState.value.draftSyncNonce
+    ctrl.fillDraftFromOpenUi("PR 2905를 병합")
+    assertEquals("PR 2905를 병합", ctrl.uiState.value.draftText)
+    assertTrue(ctrl.uiState.value.draftSyncNonce > nonce)
+    val sends = sent.size
+
+    // Message-level gate: final AI replies on a writable, visible conversation only.
+    val state = ctrl.uiState.value
+    assertTrue(commodoreOpenUiActionsEnabled(state, isHuman = false, isStreaming = false, sessionWritable = true, visible = true))
+    assertFalse(commodoreOpenUiActionsEnabled(state, isHuman = true, isStreaming = false, sessionWritable = true, visible = true))
+    assertFalse(commodoreOpenUiActionsEnabled(state, isHuman = false, isStreaming = true, sessionWritable = true, visible = true))
+    assertFalse(commodoreOpenUiActionsEnabled(state, isHuman = false, isStreaming = false, sessionWritable = false, visible = true))
+    assertFalse(commodoreOpenUiActionsEnabled(state.copy(readOnly = true), isHuman = false, isStreaming = false, sessionWritable = true, visible = true))
+
+    // Read-only conversations neither send nor fill.
+    ctrl.updatePresentation("Alpha", readOnly = true, strings = ConversationStrings(Locale.KOREAN))
+    ctrl.sendOpenUiReply("읽기 전용")
+    ctrl.fillDraftFromOpenUi("읽기 전용 초안")
+    assertEquals(sends, sent.size)
+    assertEquals("PR 2905를 병합", ctrl.uiState.value.draftText)
+
+    ctrl.dispose()
+    cs.cancel()
+  }
+
+  @Test
+  fun commodoreOpenUiOpensOwnedObjectivesAndListedCommodoresOnly() {
+    val owned = "00000000-0000-4000-8000-0000000000a1"
+    val foreign = "00000000-0000-4000-8000-0000000000a2"
+    val listed = "00000000-0000-4000-8000-0000000000c1"
+    val opened = mutableListOf<String>()
+    var ownership = setOf(owned)
+    val navigator = CommodoreOpenUiNavigator(
+      ownsObjective = { it in ownership },
+      listsCommodore = { it == listed },
+      openObjective = { opened += "objective:$it" },
+      openCommodore = { opened += "commodore:$it" },
+    )
+    assertTrue(navigator.canOpen("objective:$owned"))
+    assertFalse(navigator.canOpen("objective:$foreign"))
+    assertTrue(navigator.canOpen("commodore:$listed"))
+    assertFalse(navigator.canOpen("commodore:00000000-0000-4000-8000-0000000000c2"))
+    assertFalse(navigator.canOpen("mission:1"))
+    assertFalse(navigator.canOpen("https://example.com/"))
+    assertFalse(navigator.canOpen("objective:not-a-uuid"))
+    navigator.open("commodore:$listed")
+    ownership = emptySet()
+    navigator.open("objective:$owned") // ownership is re-checked at click time
+    assertEquals(listOf("commodore:$listed"), opened)
+    val inert = CommodoreOpenUiNavigator({ true }, { true }, openObjective = null, openCommodore = null)
+    assertFalse(inert.canOpen("objective:$owned"))
+    assertFalse(inert.canOpen("commodore:$listed"))
+  }
 }
