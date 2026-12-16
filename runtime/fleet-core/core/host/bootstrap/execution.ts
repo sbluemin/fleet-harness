@@ -15,7 +15,7 @@ import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/co
 import { stdioRuntimeHost, locateAgy, openAgentRuntime, runtimeProvider, type RuntimeHosts } from "../../../features/execution/host/agent/runtime-port.js";
 import { createAgentChatTransport } from "../../../features/execution/host/agent/chat-transport.js";
 import { registerTerminalSettingsRoutes } from "../../../features/settings/host/execution-settings-routes.js";
-import type { CommodoreSystemPromptService } from "../../../features/settings/host/agent-options.js";
+import type { CommodoreAgentSettings } from "../../../features/settings/host/agent-options.js";
 
 export const CORE_AGENT_SENSITIVE_FIELDS = ["cwd", "canonicalCwd", "providerTitle", "transcriptPath", "token", "ticket", "prompt", "persona", "toolAllowlist"] as const;
 const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
@@ -32,7 +32,7 @@ export async function startConsoleExecution(
     readonly syncAntigravityAuth: (signedIn: boolean) => Promise<void>;
   },
   commodoreLaunch: {
-    readonly commodoreSystemPrompts: CommodoreSystemPromptService;
+    readonly commodoreAgentSettings: CommodoreAgentSettings;
     readonly chatHistory: ChatHistoryStore;
     readonly pluginHomes: NonNullable<RuntimeHosts["pluginHomes"]>;
     readonly syncPlugins: (provider: "codex" | "antigravity", home: string) => Promise<void>;
@@ -41,7 +41,7 @@ export async function startConsoleExecution(
     readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
   },
 ) {
-  const { commodoreSystemPrompts, commodorePluginDirs, commodorePluginEnv, commodoreAutoMemoryEnabled } = commodoreLaunch;
+  const { commodoreAgentSettings, commodorePluginDirs, commodorePluginEnv, commodoreAutoMemoryEnabled } = commodoreLaunch;
   const agentCliPaths = createAgentCliPathStore(ctx.dataDir);
   // 런치·채팅·플러그인 에이전트가 같은 실행 파일을 쓰도록 한 자리에서 푼다. Windows cmd shim은 SDK가 직접 못 띄운다.
   const resolveClaudeExecutable = async (): Promise<string | undefined> => {
@@ -68,7 +68,10 @@ export async function startConsoleExecution(
     openJudge: (request, accounts, recordCost) => openAgentRuntime({
       spawnProcess: ctx.spawnAgentProcess,
       runtimes: { stdio: agy, homes: accounts, recordAnthropicCost: recordCost, modelSpeed },
-    }, { ...request, resident: false, isolateTools: true, judge: true, builtins: [], inputs: {}, settlement: "result-required" }),
+    }, {
+      ...request, instructions: { mode: "replace", text: request.instructions },
+      resident: false, isolateTools: true, judge: true, builtins: [], inputs: {}, settlement: "result-required",
+    }),
     // Claude alias의 버전은 런치가 쓰는 바로 그 실행 파일에게 묻는다.
     resolveClaudeExecutable,
   });
@@ -93,7 +96,7 @@ export async function startConsoleExecution(
   ctx.host.lifecycle.registerCleanup(onClaudeNativeModelsChanged(modelRoster.notify));
   ctx.host.lifecycle.registerCleanup(subscribeProviderStatus(modelRoster.notify));
   registerTerminalSettingsRoutes(ctx, {
-    commodoreSystemPrompts,
+    commodoreAgentSettings,
     modelSettingsStore,
     readProviderStatuses,
     ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}),
@@ -115,7 +118,7 @@ export async function startConsoleExecution(
   const agent = await registerAgentRoutes(ctx, chatTransport, {
     organize,
     agentOptionsService: ctx.agentOptions,
-    commodoreSystemPrompts,
+    commodoreAgentSettings,
     ...(commodorePluginDirs ? { commodorePluginDirs } : {}),
     ...(commodorePluginEnv ? { commodorePluginEnv } : {}),
     ...(commodoreAutoMemoryEnabled ? { commodoreAutoMemoryEnabled } : {}),

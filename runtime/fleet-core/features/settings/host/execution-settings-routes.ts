@@ -11,7 +11,7 @@ interface ExecutionSettingsContext {
   registerRouter(path: string, handler: RouteHandler, catalog?: ApiCatalogEntry | readonly ApiCatalogEntry[]): void;
 }
 import type http from "node:http";
-import type { CommodoreSystemPromptService } from "./agent-options.js";
+import type { CommodoreAgentSettings } from "./agent-options.js";
 
 import {
   buildModelCatalog,
@@ -26,7 +26,7 @@ import {
 } from "@fleet-console/models";
 
 interface TerminalSettingsRouteDeps {
-  readonly commodoreSystemPrompts: CommodoreSystemPromptService;
+  readonly commodoreAgentSettings: CommodoreAgentSettings;
   readonly modelSettingsStore: ModelSettingsStore;
   /** Resolves Claude alias entries to the installed CLI's versions before the catalog is shown. */
   readonly ensureClaudeNativeModels?: () => Promise<void>;
@@ -128,46 +128,6 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
     { method: "PUT", path: "", summary: "Save Agent execution settings.", category: "Console Execution", gate: "origin-write", transport: "http" },
   ]);
 
-  ctx.registerRouter("agent/commodore-system-prompt", async ({ req, res }) => {
-    if (req.method !== "GET" && req.method !== "PUT") {
-      ctx.host.http.writeJson(res, 405, { error: "Method not allowed" });
-      return true;
-    }
-    if (req.method === "PUT" && !ctx.host.security.isTerminalAuthorized(req)) {
-      ctx.host.http.writeJson(res, 401, { error: "unauthorized" });
-      return true;
-    }
-    const commodoreId = new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("commodoreId");
-    if (!commodoreId || !deps.commodoreSystemPrompts.exists(commodoreId)) {
-      ctx.host.http.writeJson(res, 404, { error: "commodore_not_found" });
-      return true;
-    }
-    if (req.method === "GET") {
-      ctx.host.http.writeJson(res, 200, { commodoreId, basePromptEnabled: deps.commodoreSystemPrompts.basePromptEnabled(commodoreId) });
-      return true;
-    }
-    if (!isJsonRequest(req)) {
-      ctx.host.http.writeJson(res, 415, { error: "unsupported_media_type" });
-      return true;
-    }
-    const body = await ctx.host.http.readJsonBody<unknown>(req);
-    const enabled = body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === 1 ? (body as { basePromptEnabled?: unknown }).basePromptEnabled : undefined;
-    if (typeof enabled !== "boolean") {
-      ctx.host.http.writeJson(res, 400, { error: "invalid_commodore_system_prompt" });
-      return true;
-    }
-    // readJsonBody yields: the Commodore may have been removed while the body was arriving.
-    if (!deps.commodoreSystemPrompts.exists(commodoreId)) {
-      ctx.host.http.writeJson(res, 404, { error: "commodore_not_found" });
-      return true;
-    }
-    ctx.host.http.writeJson(res, 200, { commodoreId, basePromptEnabled: deps.commodoreSystemPrompts.setBasePromptEnabled(commodoreId, enabled) });
-    return true;
-  }, [
-    { method: "GET", path: "", summary: "Read whether a Commodore's Claude Code sessions load Claude Code's base system prompt.", category: "Console Execution", gate: "loopback", transport: "http" },
-    { method: "PUT", path: "", summary: "Choose whether a Commodore's Claude Code sessions load Claude Code's base system prompt.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  ]);
-
   ctx.registerRouter("agent/commodore-subagents", async ({ req, res }) => {
     if (req.method !== "GET" && req.method !== "PUT") {
       ctx.host.http.writeJson(res, 405, { error: "Method not allowed" });
@@ -178,7 +138,7 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
       return true;
     }
     const commodoreId = new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("commodoreId");
-    const settings = deps.commodoreSystemPrompts;
+    const settings = deps.commodoreAgentSettings;
     if (!commodoreId || !settings.exists(commodoreId)) {
       ctx.host.http.writeJson(res, 404, { error: "commodore_not_found" });
       return true;

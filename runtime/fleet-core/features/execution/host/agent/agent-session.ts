@@ -374,7 +374,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         ...(options.effort ? { effort: options.effort } : {}),
         ...(options.sessionName === undefined ? {} : { sessionName: options.sessionName }),
         ...(options.callerSessionId === undefined ? {} : { callerSessionId: options.callerSessionId }),
-        instructions: options.systemPrompt,
+        instructions: { mode: resources.resident ? "append" : "replace", text: options.systemPrompt },
         cwd, resident: resources.resident,
         ...(resources.isolateTools ? { isolateTools: true as const } : {}),
         settlement: options.settlement,

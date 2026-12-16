@@ -34,7 +34,7 @@ import { maskChatText, neutralizeChatOriginTag, readChatCommandLaneName, splitDi
 import { attachAgentChatSocket } from "./chat-ws.js";
 import { createWorkspaceContextTracker } from "./workspace-context.js";
 import { type CapturedAgentSession, type AgentProviderTitleMarker, type AgentSessionAttentionEvent, type AgentSessionInfo, type AgentSessionUpdatedEvent, type AgentLabelSource } from "./types.js";
-import type { CommodoreSystemPromptService } from "../../../settings/host/agent-options.js";
+import type { CommodoreAgentSettings } from "../../../settings/host/agent-options.js";
 type SessionCreateBody = { readonly commodoreId?: unknown; readonly cliId?: unknown; readonly theaterId?: unknown; readonly objectiveId?: unknown; readonly model?: unknown; readonly effort?: unknown; readonly prompt?: unknown; readonly attachmentIds?: unknown; readonly geometry?: unknown };
 type ObjectiveRenamedEvent = {
   readonly objectiveId: string;
@@ -58,7 +58,7 @@ export interface AgentExecutionActions {
 interface AgentRouteDeps {
   readonly organize?: AgentOrganizeActions;
   readonly agentOptionsService: AgentOptionsService;
-  readonly commodoreSystemPrompts?: CommodoreSystemPromptService;
+  readonly commodoreAgentSettings?: CommodoreAgentSettings;
   /** 직접 만드는 새 지휘관의 정책. 기존·재개 세션에는 읽지 않는다. */
   readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
   /** 전역 설치 플러그인 중 목표 세션에 실을 로컬 디렉터리 — 목표 세션이 새로 열릴 때 싣는다. */
@@ -1382,11 +1382,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     // 채팅 중 게이트웨이 모델로 바꿀 수 있으므로 압축 정책은 네이티브로 연 세션에도 함께 싣는다.
     // 창이 없는 좌표에서는 쓰이지 않는다(되돌릴 창이 없으면 정책도 읽지 않는다).
     const compactCeiling = deps.compactCeiling ? deps.compactCeiling() : undefined;
-    // 터미널 런치와 같은 설정을 읽는다. 이 값이 두 표면에서 어떤 인자·옵션이 되는지는
-    // admiral이 정한다 — CLI는 기본 프롬프트를 쓸 때 플래그를 싣지 않고 SDK는 그때 preset을
-    // 싣는, 서로 뒤집힌 표현이라 호스트가 각자 사상하면 한쪽만 따라온다.
     const additionalDirectories = ctx.host.paths.resolveObjectiveAdditionalDirectories?.(node.id);
-    const chatBasePromptEnabled = deps.commodoreSystemPrompts?.basePromptEnabled(node.commodoreId) ?? true;
     const chatDisableAutoMemory = readAgentSession(node)?.disableAutoMemory;
     const chatModelSpeed = readAgentSession(node)?.modelSpeed;
     const mcpTokenLabel = `chat:${node.id}`;
@@ -1482,13 +1478,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         // Read at every new SDK child, not when the resident chat is created.
         resolveAdditionalDisallowedTools: () => {
           if (node.parentObjectiveId) return ["Agent", "Task"];
-          if (ctx.isCommanderSession?.(node.id) && !deps.commodoreSystemPrompts?.subagentsKept(node.commodoreId)) return ["Agent", "Task"];
+          if (ctx.isCommanderSession?.(node.id) && !deps.commodoreAgentSettings?.subagentsKept(node.commodoreId)) return ["Agent", "Task"];
           return [];
         },
         // 세션의 능력 표면(플러그인·스킬 억제·설정 층·시스템 프롬프트 정책)만 확정한다. CLI 세션 좌표는 정하지 않는다 — 늘 새 세션이다.
         resolveClaudeSession: () => prepareChatClaudeSession({
           cwd,
-          ...(chatBasePromptEnabled ? {} : { claudeCodeSystemPrompt: "off" as const }),
           ...(chatDisableAutoMemory !== undefined ? { disableAutoMemory: chatDisableAutoMemory } : {}),
           ...(node.parentObjectiveId || ctx.isCommanderSession?.(node.id) ? { objectiveMessaging: true as const } : {}),
           ...(node.commodoreId && deps.commodorePluginDirs ? { pluginDirs: deps.commodorePluginDirs(node.commodoreId) } : {}),

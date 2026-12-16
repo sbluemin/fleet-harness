@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { z } from "zod";
-import { RuntimeError, type RuntimeModelSelection, type RuntimeOpenRequest, type RuntimePort, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
+import { RuntimeError, type RuntimeInstructions, type RuntimeModelSelection, type RuntimeOpenRequest, type RuntimePort, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { createAntigravityRuntime, locateAgyExecutable, type AgyExecutable, type AgyProcessSpawner } from "@fleet-console/agent-runtime/antigravity";
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import {
@@ -283,8 +283,7 @@ export interface AgentRuntimeRequest {
   readonly sessionName?: string;
   /** Console 내부 상주 세션(사령관)의 런타임 중립 호출자 신원. 비상주 에이전트는 생략한다. */
   readonly callerSessionId?: string;
-  /** 이 세션의 지시 전부 — 런타임 기본 프롬프트를 대신한다. */
-  readonly instructions: string;
+  readonly instructions: RuntimeInstructions;
   readonly cwd: string;
   /** Console 내부 상주 대화. 장수 자식을 쓴다. */
   readonly resident: boolean;
@@ -342,8 +341,7 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
         ...(request.effort ? { effort: request.effort } : {}),
         cwd: request.cwd,
         ...(request.sessionName === undefined ? {} : { title: request.sessionName }),
-        // 이 세션의 지시 전부를 그대로 덧붙인다 — 대체할 수 없는 런타임에도 같은 본문이 간다.
-        instructions: { mode: "replace", text: request.instructions },
+        instructions: request.instructions,
         inputs: {
           embeddedToolGroups: [
             ...(inputs.embeddedToolGroups ?? []),
@@ -375,7 +373,7 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
     cwd: request.cwd,
     ...(request.inputs.additionalDirectories ? { additionalRoots: [...request.inputs.additionalDirectories] } : {}),
     ...(request.sessionName === undefined ? {} : { title: request.sessionName }),
-    instructions: { mode: "replace", text: request.instructions },
+    instructions: request.instructions,
   } satisfies RuntimeOpenRequest), request.model, deps.runtimes);
 }
 

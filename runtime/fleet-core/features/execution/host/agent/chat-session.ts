@@ -14,8 +14,6 @@ import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, runtimePr
 import { countReplayedTurns, type ChatHistory } from "./chat-history/index.js";
 
 export { createChatSdkFactory, type CreateChatSdk };
-/** 세션 정책이 고르는 시스템 프롬프트 탑재 방식 — 정책 핸들이 같은 값을 싣는다. */
-type ChatSystemPrompt = { readonly mode: "replace" | "append"; readonly text: string } | { readonly mode: "preset" };
 type ServedMcpServer = NonNullable<RuntimeSessionInputs["servedMcpServers"]>[number];
 
 import {
@@ -127,12 +125,6 @@ export interface AgentChatSessionSeed {
    * 없으면 지난 기록 없이 열고 라이브 이벤트도 남기지 않는다(테스트·구세대 배선).
    */
   readonly history?: ChatHistory;
-  /**
-   * Claude Code 자신의 기본 시스템 프롬프트를 이 세션에 실을지. `{ mode: "preset" }`이면 켜고,
-   * `undefined`는 결함이 아니라 사용자의 설정(`off`)이다 — SDK는 이 필드가 없으면 그 프롬프트를
-   * 아예 붙이지 않는다. 터미널에서 같은 Objective을 열면 같은 설정이 CLI 플래그로 나타난다.
-   */
-  readonly systemPrompt?: ChatSystemPrompt;
   /**
    * Fleet MCP 좌표를 이 세션 수명에 맞춰 발급한다. 값이 아니라 함수인 이유는 발급물이 세션
    * 토큰이기 때문이다 — seed를 만드는 쪽은 세션이 실제로 생겼는지 모르므로, 여기서 발급하면

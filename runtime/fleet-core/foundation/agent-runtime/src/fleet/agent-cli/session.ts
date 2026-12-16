@@ -28,7 +28,6 @@ export interface ClaudeSessionSdkProjection {
 
 export interface ClaudeSessionHandle {
   readonly skillOverrides?: Readonly<Record<string, ClaudeSkillOverride>>;
-  readonly claudeCodeSystemPrompt: "on" | "off";
   /** 이 세션에서 끈 내장 서브에이전트 이름들. 생략은 전부 남는다는 뜻이다. */
   /** 이 세션에서 뺀 도구 이름들. 생략은 뺀 것이 없다는 뜻이다. */
   readonly claudeCodeDisabledTools?: readonly string[];
@@ -45,14 +44,6 @@ export interface ClaudeSessionHandle {
 export interface PrepareClaudeSessionOptions {
   readonly cliId: string;
   readonly cwd: string;
-  /**
-   * 이 세션에 Claude Code 기본 시스템 프롬프트를 실을지. 생략하면 `on`, `off`는 시스템 프롬프트 없이 연다.
-   *
-   * SDK에서 `systemPrompt`를 생략하면 기본 프롬프트가 실리는 것이 아니라 최소 프롬프트가 된다
-   * (실측: 턴당 총 입력 토큰 생략 18,272 / preset 24,632). 그래서 `on`은 `{ mode: "preset" }`을 싣고
-   * `off`는 필드를 생략한다.
-   */
-  readonly claudeCodeSystemPrompt?: "on" | "off";
   /**
    * 이 세션에서 뺄 도구 이름들(예: `AskUserQuestion`). 무엇을 뺄지는 호출자 정책이며
    * SDK의 `disallowedTools`로 실린다.
@@ -85,14 +76,12 @@ export interface PrepareClaudeSessionOptions {
 export async function prepareClaudeSession(
   options: PrepareClaudeSessionOptions,
 ): Promise<ClaudeSessionHandle> {
-  const claudeCodeSystemPrompt = options.claudeCodeSystemPrompt ?? "on";
   const claudeCodeDisabledTools = [...new Set(options.claudeCodeDisabledTools ?? [])];
   const denyRules = buildClaudeDenyRules(claudeCodeDisabledTools);
   const skillOverrides = buildDisabledSkillOverrides(CATALOG_DISABLED_CLAUDE_SKILLS);
   const pluginDirs = [...new Set(options.pluginDirs ?? [])];
   return {
     ...(skillOverrides ? { skillOverrides } : {}),
-    claudeCodeSystemPrompt,
     ...(claudeCodeDisabledTools.length > 0 ? { claudeCodeDisabledTools } : {}),
     ...(options.disableAutoMemory !== undefined ? { disableAutoMemory: options.disableAutoMemory } : {}),
     ...(pluginDirs.length > 0 ? { pluginDirs } : {}),
@@ -110,8 +99,8 @@ export async function prepareClaudeSession(
         // 채팅 세션의 `canUseTool`은 권한 게이트가 아니라
         // 질문 통로이고, 그 집합 밖의 도구는 콜백 첫 줄에서 그대로 허용된다.
         permissionMode: "bypassPermissions",
-        // 사용자가 고른 탑재 여부를 SDK 어휘로 옮긴다.
-        ...buildSdkSystemPrompt(claudeCodeSystemPrompt),
+        // SDK는 생략하면 최소 프롬프트로 열리므로 Claude Code 기본 지침을 명시한다.
+        systemPrompt: { mode: "preset" },
         // 옵트아웃한 내장 서브에이전트와 뺀 도구는 SDK 표면에서도 같은 목록으로 빠진다. 실측(SDK 0.3.269):
         // `canUseTool`이 대화형 도구를 싣더라도 여기 적힌 `AskUserQuestion`은 init 도구 목록에서 빠진다.
         ...(denyRules.length > 0 ? { disallowedTools: denyRules } : {}),
@@ -119,16 +108,4 @@ export async function prepareClaudeSession(
       },
     },
   };
-}
-
-/**
- * 사용자가 고른 탑재 여부를 SDK의 `systemPrompt` 모양으로 옮긴다.
- *
- * 이 표면에서 필드를 **생략**하는 것은 기본 프롬프트를 싣는다는 뜻이 아니라 최소 프롬프트로
- * 연다는 뜻이다 — 그래서 `on`은 생략이 아니라 `preset`이어야 하고, 기본 프롬프트를 원하지 않는
- * `off`가 생략 쪽이다. CLI가 `--system-prompt ""`로 표현하는 "프롬프트 없음"을 이 표면에서는
- * 생략이 맡는다(`replace` 본문은 비어 있을 수 없다).
- */
-function buildSdkSystemPrompt(claudeCodeSystemPrompt: "on" | "off"): { systemPrompt?: ClaudeSystemPrompt } {
-  return claudeCodeSystemPrompt === "off" ? {} : { systemPrompt: { mode: "preset" } };
 }

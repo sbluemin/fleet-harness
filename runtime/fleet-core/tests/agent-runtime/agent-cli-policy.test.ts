@@ -72,26 +72,6 @@ describe("prepareClaudeSession SDK projection", () => {
     for (const key of ["sessionId", "resume", "forkSession"]) expect(untouched.sdk.request).not.toHaveProperty(key);
   });
 
-  it("maps the base system prompt switch onto the SDK projection", async () => {
-    const root = path.resolve("workspace-fixture");
-
-    // 기본 프롬프트 켬: SDK는 생략 시 최소 프롬프트가 되므로 preset을 명시한다.
-    const preset = await prepareClaudeSession({
-      cliId: "claude",
-      cwd: root,
-      claudeCodeSystemPrompt: "on",
-    });
-    expect(preset.sdk.request.systemPrompt).toEqual({ mode: "preset" });
-
-    // 기본 프롬프트 끔: SDK는 빈 본문을 실을 수 없어 필드 생략이 그 자리다.
-    const cleared = await prepareClaudeSession({
-      cliId: "claude",
-      cwd: root,
-      claudeCodeSystemPrompt: "off",
-    });
-    expect(cleared.sdk.request).not.toHaveProperty("systemPrompt");
-  });
-
   it("turns gateway-disabled built-in Claude skills off", () => {
     const overrides = buildDisabledSkillOverrides(CATALOG_DISABLED_CLAUDE_SKILLS);
     expect(overrides).toEqual({ "claude-api": "off" });

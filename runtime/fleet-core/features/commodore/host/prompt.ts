@@ -2,8 +2,8 @@
  * 사령관의 시스템 프롬프트 — Objectives 제품이 소유하는 구조화된 베이스(정체성) 하나. 버전은 이 파일의 이력이다.
  * 사령관의 「설명」은 세션을 열 때 본문이 있으면 `# Description` 절로 여기 실린다.
  *
- * `mode: "replace"` 로 넘기므로 Claude Code 기본 지침은 실리지 않는다. Theater 들은 추가 폴더로 주어져 파일을 읽을 수
- * 있지만, 그 프로젝트 스킬과 어느 폴더의 CLAUDE.md·규칙도 싣지 않는다. 사령관이 받는 시스템 지침은 이것뿐이다.
+ * 런타임 기본 지침에 한 번 덧붙인다. Theater 들은 추가 폴더로 주어져 파일을 읽을 수 있지만,
+ * 그 프로젝트 스킬과 어느 폴더의 CLAUDE.md·규칙도 싣지 않는다.
  */
 
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";

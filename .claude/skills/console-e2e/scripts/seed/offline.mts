@@ -3,8 +3,7 @@
 // by running the product's own storage code (not a copy of its JSON shapes). Invoke via seed.mjs --profile advanced --offline.
 //
 // Values are "on" | "off" | "unset". "unset" runs none of the product's setters, so the stored key stays absent (what a
-// commodore saved before the option existed looks like). The product's Console-start hooks that store auto memory false and
-// base prompt off at creation (commodore/host/index.ts `create`, bootstrap `created`) are the ones deliberately not run.
+// commodore saved before the option existed looks like). This bypasses the live creation step that stores auto memory false.
 // Never run it against a Console that is up: its store caches state.
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
@@ -17,19 +16,17 @@ const args = process.argv.slice(2);
 const option = (name: string) => args[args.indexOf(name) + 1];
 const dir = option("--dir");
 const replies = args.includes("--replies");
-const states = replies ? [] : JSON.parse(option("--states") ?? "[]") as { alias: string; autoMemory: string; basePrompt: string }[];
+const states = replies ? [] : JSON.parse(option("--states") ?? "[]") as { alias: string; autoMemory: string }[];
 if (!dir || (!replies && !states.length)) throw new Error("expected --dir and either --states or --replies");
 if (existsSync(join(dir, "console.lock"))) throw new Error(`${dir} has a console.lock: offline seeding is only for a data dir whose Console has not started`);
 if (replies && existsSync(dir) && readdirSync(dir).length) throw new Error("replies requires an empty Console slot");
-for (const state of states) for (const key of ["autoMemory", "basePrompt"] as const) {
-  if (!["on", "off", "unset"].includes(state[key])) throw new Error(`${key} must be on, off or unset`);
+for (const state of states) {
+  if (!["on", "off", "unset"].includes(state.autoMemory)) throw new Error("autoMemory must be on, off or unset");
 }
 
 const { createConsoleDataPaths } = await load("core/host/bootstrap/paths.ts");
 const { createCommodoreEntities } = await load("features/commodore/host/entities.ts");
 const { createCommodoreStore } = await load("features/commodore/host/store.ts");
-const { createConsoleSettingsStore } = await load("features/settings/host/settings-domain.ts");
-const { createAgentOptionsService, createCommodoreSystemPromptService } = await load("features/settings/host/agent-options.ts");
 const { workspaceHash } = await load("features/workspace/host/theaters/theater-domain.ts");
 
 const paths = createConsoleDataPaths({ env: { FLEET_CONSOLE_DATA_DIR: dir } });
@@ -88,23 +85,17 @@ if (replies) {
   process.exit(0);
 }
 
-const options = createAgentOptionsService({ store: createConsoleSettingsStore({ paths }), legacyDirs: [] });
-const prompts = createCommodoreSystemPromptService(options, (id: string) => entities.dirOf(id) != null);
-
 const out = [];
 for (const state of states) {
   const id: string = entities.create();
   store.setAlias(id, state.alias);
   // Auto memory: the store ignores `true` while the field is absent, so "on" is the product's own false -> true transition.
   if (state.autoMemory !== "unset") { store.setAutoMemoryEnabled(id, false); if (state.autoMemory === "on") store.setAutoMemoryEnabled(id, true); }
-  if (state.basePrompt !== "unset") prompts.setBasePromptEnabled(id, state.basePrompt === "on");
-  // Read back through the product's own readers. `stored` is what is on disk (absent is not "never saved": setting a default deletes the key);
-  // `effective` is the product's interpretation. "on"/"off" requests are not raw true/false keys.
-  const agent = options.load();
+  // Read back both the stored field and the effective value when the field is absent.
   out.push({
     commodoreId: id, alias: state.alias,
-    stored: { autoMemoryEnabled: store.read(id)?.autoMemoryEnabled ?? "absent", systemPromptMode: agent.claudeCodeCommodoreSystemPrompts?.[id]?.mode ?? "absent", migrated: agent.commodoreSettingsMigrated?.[id] === true },
-    effective: { autoMemory: store.read(id)?.autoMemoryEnabled !== false, basePrompt: prompts.basePromptEnabled(id) },
+    stored: { autoMemoryEnabled: store.read(id)?.autoMemoryEnabled ?? "absent" },
+    effective: { autoMemory: store.read(id)?.autoMemoryEnabled !== false },
   });
 }
 console.log(JSON.stringify(out));

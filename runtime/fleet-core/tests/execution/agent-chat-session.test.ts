@@ -316,14 +316,8 @@ function freshSeedFor(_home?: string): AgentChatSessionSeed {
 /**
  * admiral이 돌려주는 세션 핸들의 대역. 좌표와 능력 표면이 한 곳에서 나온다는 계약만 재현한다.
  */
-function fakeClaudeSession(
-  overrides: {
-    readonly claudeCodeSystemPrompt?: "on" | "off";
-  } = {},
-): ClaudeSessionHandle {
-  const claudeCodeSystemPrompt = overrides.claudeCodeSystemPrompt ?? "off";
+function fakeClaudeSession(): ClaudeSessionHandle {
   return {
-    claudeCodeSystemPrompt,
     sdk: {
       options: {
         allowAmbientMcpServers: true,
@@ -332,7 +326,7 @@ function fakeClaudeSession(
       },
       request: {
         permissionMode: "bypassPermissions",
-        ...(claudeCodeSystemPrompt === "on" ? { systemPrompt: { mode: "preset" } as const } : {}),
+        systemPrompt: { mode: "preset" },
       },
     },
   };
