@@ -1016,6 +1016,14 @@ struct MarkdownTableView: View {
   private var columns: Int { min(table.header.count, MarkdownTable.maxRenderedColumns) }
   private var shownRows: ArraySlice<[String]> { table.rows.prefix(MarkdownTable.maxRenderedRows) }
   private var truncated: Bool { table.isTruncated }
+  /// 넓은 표에서 칸이 줄을 바꾸기 시작하는 폭(글자 14개 폭, 최소 160pt).
+  private var wrapCap: CGFloat { max(160, cellSize * 14) }
+
+  /// 가로 스크롤 상태 — 가려진 쪽이 바뀔 때만 갱신한다(스크롤 픽셀마다 표를 다시 그리지 않는다).
+  @State private var hiddenEdges = MarkdownTableHiddenEdges()
+  private static let scrollSpace = "markdownTableScroll"
+  private var hiddenLeading: Bool { hiddenEdges.leading }
+  private var hiddenTrailing: Bool { hiddenEdges.trailing }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -1023,8 +1031,19 @@ struct MarkdownTableView: View {
         narrowTable
       } else {
         ScrollView(.horizontal, showsIndicators: true) {
-          wideTable.padding(.bottom, 2)
+          wideTable
+            .padding(.bottom, 2)
+            // 보이는 창(스크롤 뷰 좌표계)을 표 좌표로 받아 양 끝에 가려진 내용이 있는지만 Bool로 낸다.
+            .onGeometryChange(for: MarkdownTableHiddenEdges.self) { proxy in
+              guard let viewport = proxy.bounds(of: .named(Self.scrollSpace)) else { return MarkdownTableHiddenEdges() }
+              return MarkdownTableHiddenEdges(leading: viewport.minX > 1, trailing: proxy.size.width > viewport.maxX + 1)
+            } action: { edges in
+              hiddenEdges = edges
+            }
         }
+        .coordinateSpace(.named(Self.scrollSpace))
+        // 더 볼 내용이 남은 쪽만 투명도로 흐린다(배경색과 무관한 mask).
+        .mask { edgeFadeMask }
       }
       if truncated {
         OpenUISourceDisclosure(note: labels.tableTruncated, source: table.source, labels: labels, fontSize: fontSize)
@@ -1057,15 +1076,28 @@ struct MarkdownTableView: View {
     }
   }
 
-  /// 4열 이상 — 머리칸은 한 줄, 칸은 최대 폭까지 줄을 바꾸고 표 상자 안에서 가로 스크롤.
+  private var edgeFadeMask: some View {
+    let fade: CGFloat = 28
+    return HStack(spacing: 0) {
+      LinearGradient(colors: [Color.black.opacity(hiddenLeading ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing)
+        .frame(width: fade)
+      Rectangle().fill(Color.black)
+      LinearGradient(colors: [.black, Color.black.opacity(hiddenTrailing ? 0 : 1)], startPoint: .leading, endPoint: .trailing)
+        .frame(width: fade)
+    }
+    .animation(.easeOut(duration: 0.15), value: hiddenLeading)
+    .animation(.easeOut(duration: 0.15), value: hiddenTrailing)
+  }
+
+  /// 4열 이상 — 짧은 칸·머리칸은 실제 한 줄 폭을 그대로 쓰고(추정 폭이 모자라 줄이 꺾이지 않게),
+  /// 상한보다 긴 칸만 상한 폭에서 줄을 바꾼다. 열 폭은 Grid가 열의 가장 넓은 칸에 맞춘다. 표 상자 안에서 가로 스크롤.
   private var wideTable: some View {
-    let widths = MarkdownTableLayout.columnWidths(table, columns: columns, fontSize: cellSize)
+    // 추정 열 폭은 최소 폭으로만 쓴다 — 실제 글자가 더 넓으면 칸이 그만큼 넓어진다.
+    let minWidths = MarkdownTableLayout.columnWidths(table, columns: columns, fontSize: cellSize)
     return Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
       GridRow {
         ForEach(0..<columns, id: \.self) { index in
-          cell(table.header[index], column: index, header: true)
-            .frame(width: widths[index], alignment: frameAlignment(index))
-            .fixedSize(horizontal: false, vertical: true)
+          sizedCell(table.header[index], column: index, header: true, limit: wrapCap * 2, minWidth: minWidths[index])
             .gridColumnAlignment(gridAlignment(index))
         }
       }
@@ -1073,13 +1105,25 @@ struct MarkdownTableView: View {
       ForEach(Array(shownRows.enumerated()), id: \.offset) { _, cells in
         GridRow {
           ForEach(0..<columns, id: \.self) { index in
-            cell(cells[index], column: index, header: false)
-              .frame(width: widths[index], alignment: frameAlignment(index))
-              .fixedSize(horizontal: false, vertical: true)
+            sizedCell(cells[index], column: index, header: false, limit: wrapCap, minWidth: minWidths[index])
           }
         }
         hairline.gridCellUnsizedAxes(.horizontal)
       }
+    }
+  }
+
+  @ViewBuilder
+  private func sizedCell(_ text: String, column: Int, header: Bool, limit: CGFloat, minWidth: CGFloat) -> some View {
+    if MarkdownTableLayout.estimatedWidth(text, fontSize: cellSize) <= limit {
+      // 한 줄로 실제 글자 폭만큼(최소 열 폭 이상) — 잘리지도 꺾이지도 않는다.
+      cell(text, column: column, header: header)
+        .fixedSize()
+        .frame(minWidth: minWidth, alignment: frameAlignment(column))
+    } else {
+      cell(text, column: column, header: header)
+        .frame(width: max(limit, minWidth), alignment: frameAlignment(column))
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 
@@ -1123,6 +1167,11 @@ struct MarkdownTableView: View {
     case .trailing: return .trailing
     }
   }
+}
+
+private struct MarkdownTableHiddenEdges: Equatable {
+  var leading = false
+  var trailing = false
 }
 
 /// 인라인 서식(굵게·기울임·취소선·코드·안전한 링크, `<br>` 줄바꿈). 해석에 실패하면 글자 그대로 둔다.
