@@ -34,9 +34,11 @@ import type { TheaterRegistration } from "../features/workspace/host/theaters/th
 import { createChatUpgradeHandler } from "../features/execution/host/agent/chat-transport.js";
 import { accountIdentity, createProviderAuthService, createRuntimeAccountStore, newRuntimeAccount } from "@fleet-console/models";
 
+type ExecutionArgs = Parameters<typeof import("../core/host/bootstrap/execution.js").startConsoleExecution>;
+
 const fleetAdmiralMock = vi.hoisted(() => ({
   agentRuntimeQueue: [] as unknown[],
-  startupGate: null as null | (() => Promise<void>),
+  startupGate: null as null | ((...args: ExecutionArgs) => Promise<void>),
   cleanupHooks: new Map<string, () => void | Promise<void>>(),
 }));
 
@@ -52,8 +54,8 @@ vi.mock("@fleet-console/agent-runtime/fleet", async (importOriginal) => {
 // The startup hold point sits just before execution starts, after the lock, migration and listener are up.
 vi.mock("../core/host/bootstrap/execution.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/host/bootstrap/execution.js")>();
-  return { ...actual, startConsoleExecution: async (...args: Parameters<typeof actual.startConsoleExecution>) => {
-    await fleetAdmiralMock.startupGate?.();
+  return { ...actual, startConsoleExecution: async (...args: ExecutionArgs) => {
+    await fleetAdmiralMock.startupGate?.(...args);
     return actual.startConsoleExecution(...args);
   } };
 });
@@ -131,6 +133,16 @@ afterEach(async () => {
 });
 
 describe("console agent observability", () => {
+
+  it("allows agy and Codex home preparation before Commodore plugin homes are ready", async () => {
+    fleetAdmiralMock.startupGate = async (ctx, _actions, _quota, launch) => {
+      expect(launch.pluginHomes()).toBeUndefined();
+      for (const provider of ["antigravity", "codex"] as const) {
+        await expect.soft(launch.syncPlugins(provider, path.join(ctx.dataDir, provider)), provider).resolves.toBeUndefined();
+      }
+    };
+    await startFixture();
+  });
 
   it("serves GET/HEAD /api/v1/contract with a persistent server-id across restarts, port changes, and corrupt-file recovery", async () => {
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
