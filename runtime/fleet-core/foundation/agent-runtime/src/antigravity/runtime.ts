@@ -12,6 +12,11 @@ export interface AntigravityRuntimeOptions {
   readonly spawnProcess: AgyProcessSpawner;
   /** The Console's single isolated agy home. Never let the CLI default to the user's .gemini. */
   readonly geminiDir: string;
+  /** Opt in to requesting /compact at a host-selected occupancy. Prefer the window reported by ACP. */
+  readonly autoCompact?: {
+    readonly fallbackWindow?: number;
+    readonly threshold: (windowTokens: number) => number;
+  };
   /** Name of a main agent provisioned by the host. ACP workers preserve session-supplied HTTP MCP with this profile. */
   readonly mainAgent?: string;
   /** Child environment; defaults to this process's environment. */
@@ -54,7 +59,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): Ru
       } catch {
         throw new RuntimeError("failed", "The installed agy could not be started.");
       }
-      const session = new AgySession(request, child, clientInfo);
+      const session = new AgySession(request, child, clientInfo, options.autoCompact);
       const abort = (): void => { void session.dispose({ code: "cancelled" }).catch(() => {}); };
       request.signal?.addEventListener("abort", abort, { once: true });
       try {

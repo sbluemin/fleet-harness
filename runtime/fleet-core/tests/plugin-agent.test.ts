@@ -1,11 +1,14 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeMessage, ClaudeSdk, ClaudeTurn } from "@fleet-console/agent-runtime/claude";
 import { createConsoleResidentAgentHost } from "../features/execution/host/agent/console-resident.js";
 import { createPluginAgentHost } from "../features/execution/host/agent/plugin-agent.js";
+import { openAgentRuntime } from "../features/execution/host/agent/runtime-port.js";
 import type { AgentEvent } from "../features/execution/shared/agent.js";
 
 const roots: string[] = [];
@@ -182,6 +185,99 @@ describe("Console-owned plugin Agent", () => {
     } finally {
       await host.dispose();
     }
+  });
+
+  it("requests agy compaction once per resident threshold crossing, between prompts and without reporting completion", async () => {
+    const root = await sandbox();
+    async function open(resident: boolean, compactAt?: number) {
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+      child.stdin.on("finish", () => child.emit("exit", 0, null));
+      const write = (frame: object) => child.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+      const prompts: string[] = [];
+      let promptId: number;
+      child.stdin.on("data", (line) => {
+        const { method, id, params } = JSON.parse(line);
+        if (method === "initialize") write({ id, result: { protocolVersion: 1, agentCapabilities: {
+          sessionCapabilities: { additionalDirectories: {} }, _meta: { antigravity: { systemPrompt: { append: true } } },
+        } } });
+        if (method === "session/new") write({ id, result: { sessionId: "fixture", configOptions: [
+          { id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "medium" },
+        ] } });
+        if (method === "session/prompt") {
+          prompts.push(params.prompt[0].text);
+          promptId = id;
+        }
+      });
+      const session = await openAgentRuntime({ runtimes: { homes: accountHome(root, "antigravity"), stdio: {
+        agyExecutableOverride: () => process.execPath, spawnProcess: () => child as unknown as ChildProcess,
+      } } }, {
+        model: "antigravity--gemini-4-neon", effort: "medium", instructions: { mode: "append", text: "test" },
+        cwd: root, resident, compactAt, settlement: "result", builtins: [], inputs: {},
+      });
+      const events = (async () => {
+        const kinds = [];
+        for await (const event of session.events) kinds.push(event.kind);
+        return kinds;
+      })();
+      return {
+        session, prompts, events,
+        send: (id: string) => session.send({ id, content: id }),
+        usage: (used: number, size?: number) => write({ method: "session/update", params: {
+          sessionId: "fixture", update: { sessionUpdate: "usage_update", used, size },
+        } }),
+        end: () => write({ id: promptId, result: { stopReason: "end_turn" } }),
+        reject: () => write({ id: promptId, error: { code: -32602 } }),
+      };
+    }
+
+    const live = await open(true);
+    try {
+      await live.send("below");
+      live.usage(0, 1_048_576);
+      expect(await live.session.getContextUsage?.()).toMatchObject({
+        usedTokens: 0, totalSource: "measured", windowTokens: 1_048_576, compactAtTokens: 524_288,
+      });
+      live.usage(524_287, 1_048_576);
+      live.end();
+      expect(live.prompts).toEqual(["below"]);
+      await live.send("at");
+      live.usage(524_288, 1_048_576);
+      live.usage(524_288, 1_048_576);
+      expect(live.prompts).toEqual(["below", "at"]);
+      live.end();
+      expect(live.prompts.at(-1)).toBe("/compact");
+      const next = live.send("above");
+      expect(live.prompts.at(-1)).toBe("/compact");
+      live.reject();
+      await next;
+      live.usage(524_289, 1_048_576);
+      live.end();
+      expect(live.prompts).toEqual(["below", "at", "/compact", "above"]);
+      // Late usage can outlive a turn, and the provider can change the window.
+      live.usage(49, 100);
+      live.usage(55, 100);
+      live.usage(56, 100);
+      live.end();
+      await live.send("still above");
+      live.usage(57, 100);
+      live.end();
+      live.usage(12, 100);
+      expect(live.prompts).toEqual(["below", "at", "/compact", "above", "/compact", "still above"]);
+    } finally { await live.session.close(); }
+    expect(await live.events).not.toContain("compaction");
+
+    const early = await open(true, 40);
+    try {
+      early.usage(40);
+      expect(await early.session.getContextUsage?.()).toMatchObject({ windowTokens: 500_000, compactAtTokens: 40 });
+      expect(early.prompts).toEqual(["/compact"]);
+      early.end();
+    } finally { await early.session.close(); }
+    const other = await open(false);
+    try {
+      other.usage(90, 100);
+      expect(other.prompts).toEqual([]);
+    } finally { await other.session.close(); }
   });
 
   it("keeps a resident Claude conversation in memory without adopting or deleting the ambient home", async () => {

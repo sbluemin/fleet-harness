@@ -6,6 +6,7 @@ import {
   type RuntimeTurn, type RuntimeTurnResult,
 } from "../canonical/index.js";
 import type { AgyProcess } from "./process.js";
+import type { AntigravityRuntimeOptions } from "./runtime.js";
 import { AGY_MIN_VERSION, isSupportedAgyVersion, parseAgyVersion } from "./version.js";
 import { AcpWire, array, count, disconnected, object, text, type Fields, type RpcId } from "./wire.js";
 
@@ -61,13 +62,15 @@ export class AgySession implements RuntimeSession {
   private commands?: RuntimeCommand[];
   private context?: RuntimeContextUsage;
   private turn?: Turn;
-  private compacting?: Promise<unknown>;
+  private compacting?: Promise<void>;
+  private compactState: "armed" | "pending" | "requested" = "armed";
   private configuring = false;
   private readonly inputIds = new Set<string>();
   private readonly mcpServers: readonly string[];
 
   constructor(private readonly request: RuntimeOpenRequest, private readonly child: AgyProcess,
-    private readonly clientInfo: { readonly name: string; readonly version: string }) {
+    private readonly clientInfo: { readonly name: string; readonly version: string },
+    private readonly autoCompact?: AntigravityRuntimeOptions["autoCompact"]) {
     // Longest first, so `mcp_fleet_role_x` is attributed to `fleet_role` before `fleet`.
     this.mcpServers = (request.mcp ?? []).map((endpoint) => endpoint.name).sort((a, b) => b.length - a.length);
     this.wire = new AcpWire(child, (method, params, id) => this.onMessage(method, params, id),
@@ -158,7 +161,7 @@ export class AgySession implements RuntimeSession {
   async send(turn: RuntimeTurn): Promise<void> {
     if (turn.output) throw unsupported("Antigravity does not return structured output.");
     if (turn.limits) throw unsupported("Antigravity does not accept turn or budget limits.");
-    if (this.compacting) await this.compacting.catch(() => {});
+    while (this.compacting) await this.compacting;
     this.ensureIdle();
     if (turn.signal?.aborted) throw new RuntimeError("cancelled", "The turn was cancelled before it started.");
     const prompt = this.prompt(turn);
@@ -260,12 +263,13 @@ export class AgySession implements RuntimeSession {
     turn.clearAbort?.();
     if (this.turn === turn) this.turn = undefined;
     turn.resolveDone();
+    if (result.status === "success") this.compactIfIdle();
   }
 
   // ── model, commands, context ────────────────────────────────────────────
 
   async configure(selection: RuntimeModelSelection): Promise<void> {
-    if (this.compacting) await this.compacting.catch(() => {});
+    while (this.compacting) await this.compacting;
     this.ensureIdle();
     await this.applySelection(selection);
   }
@@ -297,7 +301,10 @@ export class AgySession implements RuntimeSession {
     } catch (error) {
       await this.restore(before).catch(() => {});
       throw error;
-    } finally { this.configuring = false; }
+    } finally {
+      this.configuring = false;
+      this.compactIfIdle();
+    }
   }
 
   private async restore(before: { readonly model?: string; readonly effort?: string }): Promise<void> {
@@ -311,12 +318,22 @@ export class AgySession implements RuntimeSession {
   async listCommands(): Promise<readonly RuntimeCommand[] | undefined> { return this.commands; }
   async getContextUsage(): Promise<RuntimeContextUsage | undefined> { return this.context; }
 
+  // A second prompt during a turn would steer it. Consume each crossing only at an idle boundary,
+  // even if the request fails. Only a measured drop below the threshold arms the next crossing.
+  private compactIfIdle(): void {
+    if (this.compactState !== "pending" || this.turn || this.compacting || this.configuring || this.closing || this.wire.ended) return;
+    this.compactState = "requested";
+    void this.requestCompaction();
+  }
+
   /** Sends `/compact` as agy's own command. agy reports neither start nor completion, so nothing is synthesized. */
   async requestCompaction(): Promise<void> {
     this.ensureIdle();
-    const pending = this.wire.call("session/prompt", { sessionId: this.coordinate, prompt: [{ type: "text", text: "/compact" }] });
-    this.compacting = pending;
-    void pending.catch(() => {}).finally(() => { if (this.compacting === pending) this.compacting = undefined; });
+    this.compacting = this.wire.call("session/prompt", { sessionId: this.coordinate, prompt: [{ type: "text", text: "/compact" }] })
+      .catch(() => {}).then(() => {
+        this.compacting = undefined;
+        this.compactIfIdle();
+      });
   }
 
   private currentModel(): string | undefined { return text(this.option("model")?.currentValue); }
@@ -374,8 +391,19 @@ export class AgySession implements RuntimeSession {
   private onUpdate(row: Fields, duringOpen: boolean): void {
     switch (row.sessionUpdate) {
       case "usage_update": {
-        this.context = { ...optional("usedTokens", count(row.used)), ...optional("windowTokens", count(row.size)) };
+        const used = count(row.used);
+        const size = count(row.size) || this.autoCompact?.fallbackWindow;
+        const threshold = size ? this.autoCompact?.threshold(size) : undefined;
+        this.context = {
+          ...(used === undefined ? {} : { usedTokens: used, totalSource: "measured" }),
+          ...optional("windowTokens", size), ...optional("compactAtTokens", threshold),
+        };
         this.emit({ kind: "context", usage: this.context });
+        if (!duringOpen && used !== undefined && threshold !== undefined) {
+          if (used < threshold) this.compactState = "armed";
+          else if (this.compactState === "armed") this.compactState = "pending";
+          this.compactIfIdle();
+        }
         return;
       }
       case "session_info_update": {
