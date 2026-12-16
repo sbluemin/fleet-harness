@@ -1000,12 +1000,12 @@ internal fun HomeBottomTabBar(
     BoxWithConstraints(
       modifier = Modifier
         .fillMaxWidth()
-        .height(60.dp)
+        .height(48.dp)
         .padding(horizontal = 8.dp),
     ) {
       val slotWidthPx = constraints.maxWidth / tabs.size.toFloat()
       val pillWidth = 64.dp
-      val pillHeight = 44.dp
+      val pillHeight = 40.dp
 
       // Sliding active capsule behind the active icon.
       Box(

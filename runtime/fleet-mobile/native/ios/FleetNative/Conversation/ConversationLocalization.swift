@@ -74,7 +74,6 @@ struct ConversationStrings: Sendable {
   var retryNewSessionLabel: String { ko ? "새 세션으로 재시도" : "Retry in new session" }
   var skipFailedLabel: String { ko ? "실패 메시지 건너뛰기" : "Skip failed" }
   var errorLabel: String { ko ? "오류" : "Error" }
-  var clearHistoryLabel: String { ko ? "기록 지우기" : "Clear history" }
   var clearHistoryConfirmTitle: String { ko ? "대화 기록을 지울까요?" : "Clear conversation history?" }
   var clearHistoryConfirmMessage: String {
     ko ? "현재 턴을 중단하고 세션 문맥과 대화 기록을 삭제해요. 사령관 설정과 보드, 루틴은 그대로 유지돼요."

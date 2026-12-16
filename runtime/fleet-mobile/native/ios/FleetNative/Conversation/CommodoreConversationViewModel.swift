@@ -100,10 +100,6 @@ final class CommodoreConversationViewModel: ObservableObject {
     }
   }
 
-  var hasClearableHistory: Bool {
-    !rows.isEmpty || isTurning
-  }
-
   var canSendWithCurrentInput: Bool {
     canSubmit && (!draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !quotes.isEmpty)
   }

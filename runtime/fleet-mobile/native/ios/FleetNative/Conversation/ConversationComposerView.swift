@@ -256,19 +256,20 @@ struct ConversationComposerView: View {
         }
         .padding(.leading, attachmentStore == nil ? 14 : 4)
         .padding(.trailing, 2)
-        .padding(.vertical, 3)
-        .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
+        .padding(.vertical, 2)
+        .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
       }
     }
     .padding(.horizontal, 16)
-    .padding(.top, 4)
-    .padding(.bottom, 10)
+    .padding(.top, 2)
+    .padding(.bottom, 6)
     .animation(reduceMotion ? .easeOut(duration: 0.06) : .easeInOut(duration: 0.18), value: sendError)
   }
 
   private var capsuleBackground: Color {
     Color(white: colorScheme == .dark ? 44/255 : 1)
+      .opacity(colorScheme == .dark ? 0.92 : 0.94)
   }
 
   private var capsuleBorder: Color {
@@ -328,7 +329,7 @@ private struct KoreanSafeComposerTextView: UIViewRepresentable {
   let dismissAccessibilityIdentifier: String
   let onSend: (String) -> Void
 
-  static let verticalInset: CGFloat = 8
+  static let verticalInset: CGFloat = 6
   static let horizontalPadding: CGFloat = 5
 
   static func minHeight(for font: UIFont) -> CGFloat {
