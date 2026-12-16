@@ -105,7 +105,8 @@ const STATE_FILE = "fleet-plugins.json";
 const REMOVING = "removing:";
 const CODEX_MARKETPLACE = "fleet";
 const CODEX_VERSION_DIR = "local";
-const CODEX_CONVERTER = "codex-1";
+/** 변환 규칙이 바뀌면 올린다 — `sourceHash`에 들어가 이미 설치된 변환본도 다음 맞추기에서 다시 변환된다. codex-2: 루트 `plugin.json`을 뺀다. */
+const CODEX_CONVERTER = "codex-2";
 const AGY_CONVERTER = "agy-1";
 const AGY_SESSION_PREFIX = "fleet--";
 const SKIP_NAMES = new Set([".in_use", ".DS_Store"]);
@@ -551,7 +552,7 @@ function unmanagedCodexIds(home: string): string[] {
 }
 
 /**
- * Claude 형식 사본을 Codex 플러그인으로 — `.codex-plugin/plugin.json`을 세우고 `.claude-plugin`을 걷는다. MCP 는 원본 선언을
+ * Claude 형식 사본을 Codex 플러그인으로 — `.codex-plugin/plugin.json`을 세우고 `.claude-plugin`과 루트 `plugin.json`을 걷는다. MCP 는 원본 선언을
  * 최종 위치 절대 경로로 펼쳐 루트 `.mcp.json`에 다시 쓴다. 옮길 수 없는 서버는 빼고 경고로 돌려준다(값은 기록하지 않는다).
  */
 async function convertForCodex(staging: string, finalRoot: string, plugin: ManagedPluginSource, name: string, mcpServersOf: PluginHomesOptions["mcpServersOf"]): Promise<string[]> {
@@ -585,6 +586,9 @@ async function convertForCodex(staging: string, finalRoot: string, plugin: Manag
     codex.mcpServers = "./.mcp.json";
   }
   await fsp.rm(path.join(staging, ".claude-plugin"), { recursive: true, force: true });
+  // 루트 `plugin.json`(Agent Plugins 매니페스트)이 있으면 Codex 는 플러그인을 Agent Plugins 형식으로 읽어 `.codex-plugin`의
+  // `mcpServers`를 버리고 루트 `mcp.json`만 본다 — 그 파일이 Agent Plugins MCP 형식이 아니면 MCP 가 하나도 붙지 않는다.
+  await fsp.rm(path.join(staging, "plugin.json"), { force: true });
   await fsp.mkdir(path.join(staging, ".codex-plugin"), { recursive: true });
   await fsp.writeFile(path.join(staging, ".codex-plugin", "plugin.json"), `${JSON.stringify(codex, null, 2)}\n`);
   return warnings;

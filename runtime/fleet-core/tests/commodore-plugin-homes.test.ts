@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -34,6 +35,37 @@ function claudePlugin(dir: string, name: string, marker: string): void {
     local: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/server.mjs"], env: { TOOL_KEY: "${TOOL_KEY}" } },
     remote: { type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer ${REMOTE_TOKEN}" } },
   } }));
+}
+
+/** Figma 처럼 루트에 Agent Plugins 매니페스트(`plugin.json`)와 그 형식이 아닌 `mcp.json`을 함께 둔 Claude 원본. */
+function agentPluginsRootPlugin(dir: string, name: string): void {
+  write(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name, version: "2.0.0", description: "root manifest" }));
+  write(path.join(dir, "plugin.json"), JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name, version: "2.0.0" }));
+  write(path.join(dir, "skills", "s", "SKILL.md"), "---\nname: s\ndescription: R\n---\n");
+  const servers = { mcpServers: { design: { type: "http", url: "https://design.example.test/mcp", headers: { "X-Bundle": "b@2" } } } };
+  write(path.join(dir, ".mcp.json"), JSON.stringify(servers));
+  write(path.join(dir, "mcp.json"), JSON.stringify(servers));
+}
+
+/** `plugin-homes`의 설치본 해시와 같은 규칙 — 이전 converter 가 남긴 설치본을 기록과 함께 꾸미는 데 쓴다. */
+async function treeHash(root: string): Promise<string> {
+  const hash = createHash("sha256");
+  const walk = async (dir: string, rel: string): Promise<void> => {
+    const entries = (await fsp.readdir(dir, { withFileTypes: true })).filter((entry) => entry.name !== ".in_use" && entry.name !== ".DS_Store").sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) hash.update(`l\0${relPath}\0${await fsp.readlink(full)}\0`);
+      else if (entry.isDirectory()) { hash.update(`d\0${relPath}\0`); await walk(full, relPath); }
+      else if (entry.isFile()) {
+        const stat = await fsp.stat(full);
+        hash.update(`f\0${relPath}\0${stat.mode & 0o111 ? "x" : "-"}\0${stat.size}\0`);
+        hash.update(await fsp.readFile(full));
+      }
+    }
+  };
+  await walk(root, "");
+  return hash.digest("hex");
 }
 
 /** app-server 의 설정 창구 흉내 — `config.toml`을 고치는 대신 편집을 모아 다시 읽힌다. */
@@ -308,5 +340,61 @@ describe("plugin homes", () => {
     expect(stateOf(stateFile)).toEqual({});
     expect((await homes.syncPlugins("codex", codexHome)).changed).toBe(false);
     expect(codex.opened.length).toBe(opens + 1);
+  });
+
+  it("drops a root Agent Plugins plugin.json so Codex reads the converted MCP servers", async () => {
+    const root = await tempDir();
+    const source = path.join(root, "commodore-plugins", "cache", "m", "design", "2.0.0");
+    agentPluginsRootPlugin(source, "design");
+    const home = path.join(root, "agent-runtime", "codex", "accounts", "a1");
+    const codex = fakeCodex();
+    const homes = createPluginHomes({ managed: () => [{ id: "design@m", name: "design", path: source }], listPluginHomes: async () => [{ provider: "codex", home }], mcpServersOf: pluginMcpServers, openCodexConfig: codex.open });
+
+    const report = await homes.syncPlugins("codex", home);
+    expect(report.failed).toEqual([]);
+    expect(report.installed).toEqual(["design@m"]);
+    const installed = path.join(home, "plugins", "cache", "fleet", "design", "local");
+    // 루트 plugin.json 이 남으면 Codex 0.177 은 `.codex-plugin`의 mcpServers 를 버리고 Agent Plugins 형식으로 읽는다.
+    expect(fs.existsSync(path.join(installed, "plugin.json"))).toBe(false);
+    expect(fs.existsSync(path.join(installed, ".claude-plugin"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(installed, ".codex-plugin", "plugin.json"), "utf8"))).toEqual({ name: "design", version: "2.0.0", description: "root manifest", skills: "./skills/", mcpServers: "./.mcp.json" });
+    expect(JSON.parse(fs.readFileSync(path.join(installed, ".mcp.json"), "utf8")).mcpServers).toEqual({ design: { url: "https://design.example.test/mcp", http_headers: { "X-Bundle": "b@2" } } });
+    // 원본은 그대로 둔다.
+    expect(fs.existsSync(path.join(source, "plugin.json"))).toBe(true);
+  });
+
+  it("reconverts a copy installed by an earlier Codex converter", async () => {
+    const root = await tempDir();
+    const source = path.join(root, "commodore-plugins", "cache", "m", "design", "2.0.0");
+    agentPluginsRootPlugin(source, "design");
+    const home = path.join(root, "agent-runtime", "codex", "accounts", "a1");
+    const codex = fakeCodex();
+    const homes = createPluginHomes({ managed: () => [{ id: "design@m", name: "design", path: source }], listPluginHomes: async () => [{ provider: "codex", home }], mcpServersOf: pluginMcpServers, openCodexConfig: codex.open });
+    expect((await homes.syncPlugins("codex", home)).installed).toEqual(["design@m"]);
+    const installed = path.join(home, "plugins", "cache", "fleet", "design", "local");
+    const stateFile = path.join(home, "fleet-plugins.json");
+    const state = JSON.parse(fs.readFileSync(stateFile, "utf8")) as { plugins: Record<string, { sourceHash: string; installedHash: string }> };
+    const [converter, sourceTree] = state.plugins["design@m"]!.sourceHash.split(":");
+    expect(converter).not.toBe("codex-1");
+
+    // 이전 converter(codex-1)가 남긴 설치본 — 루트 plugin.json 이 함께 복사되어 있고 기록도 그때 값이다.
+    fs.copyFileSync(path.join(source, "plugin.json"), path.join(installed, "plugin.json"));
+    const oldInstalledHash = await treeHash(installed);
+    const recordAs = (prefix: string) => {
+      state.plugins["design@m"] = { ...state.plugins["design@m"]!, sourceHash: `${prefix}:${sourceTree}`, installedHash: oldInstalledHash };
+      write(stateFile, JSON.stringify(state));
+    };
+    // 해시 규칙이 같은지 먼저 확인한다 — 현재 converter 로 기록하면 설치본을 그대로 믿는다.
+    recordAs(converter!);
+    expect((await homes.syncPlugins("codex", home)).changed).toBe(false);
+    expect(fs.existsSync(path.join(installed, "plugin.json"))).toBe(true);
+
+    recordAs("codex-1");
+    const report = await homes.syncPlugins("codex", home);
+    expect(report.failed).toEqual([]);
+    expect(report.updated).toEqual(["design@m"]);
+    expect(fs.existsSync(path.join(installed, "plugin.json"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(stateFile, "utf8")).plugins["design@m"].sourceHash).toBe(`${converter}:${sourceTree}`);
+    expect((await homes.syncPlugins("codex", home)).changed).toBe(false);
   });
 });
