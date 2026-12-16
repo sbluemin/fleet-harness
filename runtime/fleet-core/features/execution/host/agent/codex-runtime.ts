@@ -8,6 +8,7 @@ import {
 } from "@fleet-console/models";
 
 import { buildAntigravityRuntimeInputs } from "../runtime-inputs/antigravity.js";
+import { withEstimatedContextSession } from "./context-estimate.js";
 import { chatChildEnv, withCallerSessionId } from "./launch-env.js";
 import type { AgentRuntimeRequest, StdioHost, ChatRuntimeRequest } from "./runtime-port.js";
 import { delegate, unavailableTransport } from "./runtime-session.js";
@@ -62,7 +63,8 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
   });
   const dispose = async () => { lifetime.abort(); await built.dispose(); };
   try {
-    checkMcp(built.mcp, new Set([...(inputs.servedMcpServers ?? []), ...groups].map(({ name }) => name)));
+    const internalMcp = new Set([...(inputs.servedMcpServers ?? []), ...groups].map(({ name }) => name));
+    checkMcp(built.mcp, internalMcp);
     // The same tool scope a Claude session of this role gets: chat removes tools from the full set
     // (bypassPermissions), an agent lists its builtins (dontAsk). Neither asks the person.
     const disabled = chat ? new Set([...(request.policy.sdk.request?.disallowedTools ?? []), ...request.disallowedTools ?? []]) : undefined;
@@ -98,11 +100,20 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
       ...(prompt && prompt.mode !== "preset" ? { instructions: prompt } : {}),
       ...(request.effort ? { effort: request.effort } : {}), ...(request.signal ? { signal: request.signal } : {}),
     });
-    return delegate(session, {
+    // Codex 0.177.4 loads only "- mcp__<server>" names (no tool descriptions/schemas) and omits
+    // skill descriptions/bodies; plugin skill names/paths are not in session inputs so they stay excluded.
+    const fleetMcp = built.mcp
+      .filter((endpoint) => internalMcp.has(endpoint.name))
+      .map((endpoint) => ({ server: endpoint.name, name: `mcp__${endpoint.name}`, text: `- mcp__${endpoint.name}` }));
+    const estimated = withEstimatedContextSession(session, {
+      ...(prompt && prompt.mode !== "preset" && prompt.text ? { systemPrompt: prompt.text } : {}),
+      ...(fleetMcp.length > 0 ? { mcpTools: fleetMcp } : {}),
+    });
+    return delegate(estimated, {
       // AgentHost appends every text event, whereas chat needs both live deltas and a complete ledger block.
       ...(!chat ? { events: (async function* () {
         let streamed = false;
-        for await (const event of session.events) {
+        for await (const event of estimated.events) {
           if (event.kind === "text") {
             const duplicate = event.complete && streamed;
             streamed = !event.complete;
@@ -111,7 +122,7 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
           yield event;
         }
       })() } : {}),
-      async close() { try { await session.close(); } finally { await dispose(); } },
+      async close() { try { await estimated.close(); } finally { await dispose(); } },
     });
   } catch (error) { await dispose(); throw error; }
 }
