@@ -128,7 +128,7 @@ fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
         onCancel = { scanning = false })
     }
     adding -> AddConsoleSheet(
-      state = FleetUiState.Disconnected(linkInput = link, errorMessage = state.errorMessage),
+      state = FleetUiState.Disconnected(linkInput = link, errorMessage = state.managerError ?: state.errorMessage),
       strings = strings, isRepair = entry != null, onLinkChange = { link = it },
       onSubmit = { vm.connectWithLink(link) }, onScanQr = { scanning = true },
       onDismiss = { adding = false; link = ""; selected = null },
@@ -149,7 +149,7 @@ fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
             Icon(Icons.Outlined.Close, contentDescription = strings.close)
           }
         }
-        state.errorMessage?.let { NoticeCallout(it, isError = true) }
+        (state.managerError ?: state.errorMessage)?.let { NoticeCallout(it, isError = true) }
         state.consoles.forEach { item ->
           ConsoleRowCard(item, strings, isConnecting = false, enabled = true,
             onClick = {
