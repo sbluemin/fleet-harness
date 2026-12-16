@@ -79,7 +79,13 @@ export class CodexSession implements RuntimeSession {
   }
 
   async open(request: RuntimeOpenRequest, config: Fields): Promise<void> {
-    const handshake = await this.wire.call("initialize", { clientInfo: { name: "fleet", version: "1.0.0" }, capabilities: { experimentalApi: false } });
+    // Codex replaces the default workspace roots when the experimental field is present.
+    const roots = [...new Set([request.cwd, ...(request.additionalRoots ?? [])])];
+    const multiRoot = roots.length > 1;
+    if (multiRoot && roots.some((root) => !path.isAbsolute(root))) throw invalid();
+    const handshake = await this.wire.call("initialize", {
+      clientInfo: { name: "fleet", version: "1.0.0" }, capabilities: { experimentalApi: multiRoot },
+    });
     const home = text(handshake.codexHome);
     if (!home || !path.isAbsolute(home) || path.relative(this.options.codexHome, home)) {
       throw new RuntimeError("failed", "Codex did not open the selected account home.");
@@ -99,6 +105,7 @@ export class CodexSession implements RuntimeSession {
     // Never route an approval to the person or to Codex's reviewer agent: Fleet answers none of them.
     const result = await this.wire.call("thread/start", {
       cwd: request.cwd, model, serviceTier, ephemeral: true, approvalPolicy: "never", approvalsReviewer: "user",
+      ...(multiRoot ? { runtimeWorkspaceRoots: roots } : {}),
       sandbox: this.options.fullAccess ? "danger-full-access" : "read-only",
       config: { ...config, model_reasoning_effort: effort },
       ...(request.instructions?.mode === "replace" ? { baseInstructions: request.instructions.text } : { developerInstructions: request.instructions?.text }),
@@ -110,6 +117,12 @@ export class CodexSession implements RuntimeSession {
     }
     if (result.model !== model || result.reasoningEffort !== effort || (result.serviceTier ?? "default") !== serviceTier) {
       throw new RuntimeError("unsupported", "Codex did not accept the selected model, reasoning effort or speed.");
+    }
+    if (multiRoot) {
+      const applied = array(result.runtimeWorkspaceRoots).filter((value): value is string => typeof value === "string" && path.isAbsolute(value));
+      if (roots.some((root) => !applied.some((value) => !path.relative(root, value)))) {
+        throw new RuntimeError("unsupported", "Codex did not apply the requested workspace roots.");
+      }
     }
     const sandbox = object(result.sandbox);
     if (result.approvalPolicy !== "never" || result.approvalsReviewer !== "user"
