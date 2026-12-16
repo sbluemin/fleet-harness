@@ -271,18 +271,17 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       },
       ...(resources.resident ? {
         async contextUsage() {
-          // 창을 모르는 카탈로그 모델은 되돌릴 자가 없다 — 자식 좌표의 숫자를 실제 창의 것처럼 싣지 않는다.
-          if (closed || active || catalogWindow === null || !runtime?.getContextUsage) return null;
+          if (closed || active || !runtime?.getContextUsage) return null;
           const usage = await runtime.getContextUsage();
           if (!usage) return null;
-          if (catalogWindow === undefined) return contextBreakdownOf(usage, undefined, provenanceForContext());
-          // 자식이 말한 토큰은 실제 점유다. 창과 압축 지점만 카탈로그·정책으로 붙인다.
+          if (catalogWindow === null && usage.windowSource === "host") return null;
+          if (catalogWindow == null) return contextBreakdownOf(usage, undefined, provenanceForContext());
+          // 호스트 좌표를 요청한 런타임에만 카탈로그 압축 정책을 적용한다.
           const ceiling = deps.compactCeiling?.() ?? null;
           const threshold = compactThresholdTokens(catalogWindow, ceiling);
           return contextBreakdownOf(usage, {
             max: catalogWindow,
             compactAt: options.compactAt === undefined ? threshold : Math.min(options.compactAt, threshold),
-            unproject: (tokens) => tokens,
           }, provenanceForContext());
         },
         steer(input: AgentInput, id: string) {

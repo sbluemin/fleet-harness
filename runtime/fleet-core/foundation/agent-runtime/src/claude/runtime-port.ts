@@ -72,7 +72,7 @@ function claudeInput(content: RuntimeInput["content"]): ClaudeInput {
 function contextOf(usage: ClaudeContextUsage | null): RuntimeContextUsage | undefined {
   if (!usage) return undefined;
   return {
-    usedTokens: usage.total, windowTokens: usage.max, compactAtTokens: usage.compactAt,
+    windowSource: "host", usedTokens: usage.total, windowTokens: usage.max, compactAtTokens: usage.compactAt,
     breakdown: usage.categories.map((row) => ({ label: row.name, tokens: row.tokens, deferred: row.deferred })),
     memoryFiles: usage.memoryFiles.map((file) => ({ ...file })),
     mcpTools: usage.mcpTools.map((tool) => ({ ...tool })),
@@ -321,7 +321,7 @@ async function openSession(
           if (used === undefined || used === liveTokens) return;
           liveTokens = used;
           const window = observedWindow ?? options.contextWindow?.(model);
-          emit({ kind: "context", usage: { usedTokens: used, ...(window === undefined ? {} : { windowTokens: window }) } });
+          emit({ kind: "context", usage: { windowSource: "host", usedTokens: used, ...(window === undefined ? {} : { windowTokens: window }) } });
         }
         return;
       }

@@ -236,7 +236,22 @@ describe("chat SDK job mapping", () => {
   });
 });
 
-describe("contextBreakdownOf provenance", () => {
+describe("session context", () => {
+  it("keeps runtime occupancy and compaction independent of an estimated split and catalog defaults", () => {
+    const frame = { max: 500_000, compactAt: 400_000 };
+    const usage = { windowTokens: 200_000, compactAtTokens: 90_000 };
+    expect(contextBreakdownOf(usage, frame)).toBeNull();
+    expect(contextBreakdownOf({ ...usage, usedTokens: 0 }, frame)).toMatchObject({ total: 0, totalSource: "measured" });
+    expect(contextBreakdownOf({
+      ...usage, usedTokens: 40, breakdownSource: "estimated", breakdown: [{ label: "Messages", tokens: 100 }],
+    }, frame)).toMatchObject({
+      total: 40, totalSource: "measured", breakdownSource: "estimated",
+      max: 200_000, compactAt: 90_000, reserved: 110_000, slices: [{ name: "Messages", tokens: 100 }],
+    });
+    expect(contextBreakdownOf({ ...usage, usedTokens: 75, totalSource: "estimated", breakdown: [{ label: "Free space", tokens: 100 }] }, frame))
+      .toMatchObject({ total: 75, totalSource: "estimated" });
+  });
+
   it("classifies MCP and skill origins by Fleet, plugin, home, and theater without leaking filesystem paths", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-ctx-prov-"));
     try {
@@ -254,9 +269,14 @@ describe("contextBreakdownOf provenance", () => {
       fs.writeFileSync(path.join(fleetPluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "agent-browser" }));
       const breakdown = contextBreakdownOf(
         {
-          usedTokens: 50_000,
+          windowSource: "host", usedTokens: 24_948,
           windowTokens: 500_000,
-          breakdown: [{ label: "MCP tools", tokens: 45_000 }, { label: "Skills", tokens: 5_000 }],
+          compactAtTokens: 490_000,
+          breakdown: [
+            { label: "MCP tools", tokens: 45_000 }, { label: "Skills", tokens: 5_000 },
+            { label: "Free space", tokens: 440_000 }, { label: "Autocompact buffer", tokens: 10_000 },
+            { label: "Deferred", tokens: 100, deferred: true },
+          ],
           mcpTools: [
             { name: "mcp__fleet-commander__objective_read", server: "fleet-commander", tokens: 800 },
             { name: "mcp__plugin_pdfm-mcp_pdfm-mcp__list_vms", server: "plugin_pdfm-mcp_pdfm-mcp", tokens: 1200 },
@@ -272,7 +292,7 @@ describe("contextBreakdownOf provenance", () => {
             { name: "pr-check", source: "projectSettings", path: path.join(worktreeDir, ".claude", "skills", "pr-check", "SKILL.md"), tokens: 190 },
           ],
         },
-        undefined,
+        { max: 200_000, compactAt: 180_000 },
         {
           fleetMcpServers: ["fleet-commander"],
           fleetPluginDirs: [fleetPluginDir],
@@ -286,6 +306,11 @@ describe("contextBreakdownOf provenance", () => {
         },
       );
 
+      if (!breakdown) throw new Error("Missing gateway context");
+      expect(breakdown).toMatchObject({
+        total: 50_000, totalSource: "measured", breakdownSource: "measured",
+        max: 200_000, compactAt: 180_000, reserved: 20_000,
+      });
       expect(breakdown.mcpTools.map((row) => ({ origin: row.origin, originKind: row.originKind, groupLabel: row.groupLabel }))).toEqual([
         { origin: "fleet", originKind: undefined, groupLabel: "fleet-commander" },
         { origin: "fleet_plugin", originKind: "plugin", groupLabel: "pdfm-mcp" },

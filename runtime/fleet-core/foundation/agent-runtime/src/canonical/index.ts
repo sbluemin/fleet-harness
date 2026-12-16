@@ -91,6 +91,8 @@ export interface RuntimeContextUsage {
   readonly breakdownSource?: RuntimeContextSource;
   /** Context occupancy, not the sum of input tokens billed across model calls. Omitted values are unknown. */
   readonly usedTokens?: number;
+  /** Host-framed reports use the host window and threshold when available. Defaults to runtime coordinates. */
+  readonly windowSource?: "runtime" | "host";
   readonly windowTokens?: number;
   /** Null means automatic compaction is disabled; omitted means the threshold is unknown. */
   readonly compactAtTokens?: number | null;
