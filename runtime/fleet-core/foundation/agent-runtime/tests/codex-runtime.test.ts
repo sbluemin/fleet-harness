@@ -28,6 +28,8 @@ function fixture(account: string, options: {
     switch (method) {
       case "initialize": reply({ codexHome: options.mismatch ? path.resolve("other") : spawn.env.CODEX_HOME }); break;
       case "model/list": reply({ data: [{ id: "selected", model: "native", supportedReasoningEfforts: [{ reasoningEffort: "max" }], serviceTiers: [{ id: "priority" }] }] }); break;
+      case "skills/extraRoots/set": reply({}); break;
+      case "skills/list": reply({ data: [] }); break;
       case "thread/start": reply({ thread: { id: "thread", ephemeral: !options.persistent }, model: params.model, serviceTier: params.serviceTier,
         runtimeWorkspaceRoots: options.ignoreRoots ? [params.cwd] : params.runtimeWorkspaceRoots,
         approvalPolicy: params.approvalPolicy, approvalsReviewer: "user", reasoningEffort: params.config.model_reasoning_effort,
@@ -46,7 +48,8 @@ function fixture(account: string, options: {
     resolveModel: (selection) => ({ ...selection, serviceTier: "priority" }),
     spawnProcess(request) { spawn = request; return child as unknown as ChildProcess; },
   });
-  const open = () => runtime.open({ model: "selected", effort: "max", cwd: process.cwd(),
+  const open = (extra: { readonly skillRoots?: readonly string[] } = {}) => runtime.open({ model: "selected", effort: "max", cwd: process.cwd(),
+    ...(extra.skillRoots ? { skillRoots: extra.skillRoots } : {}),
     mcp: [{ name: "internal", transport: "http", url: "http://127.0.0.1:1", headers: { Authorization: `Bearer ${account}` } }],
     ...(options.additionalRoots ? { additionalRoots: options.additionalRoots } : {}),
   });
@@ -156,4 +159,28 @@ it("runs like Claude's bypassPermissions: unsandboxed, never asking, approving M
   expect(final[1]).toMatchObject({ turnId: "second", result: { status: "failed", failure: { code: "disconnected" } } });
   expect(JSON.stringify(final)).not.toContain("private error");
   await session.close();
+});
+
+it("sets extra skill roots and reloads skills before thread/start without enabling home plugins, and rejects relative skill roots", async () => {
+  const server = fixture("alpha");
+  const skillRoot = path.resolve("fixture", "staged-skills");
+  const session = await server.open({ skillRoots: [skillRoot, skillRoot] });
+  const methods = server.frames.map((frame) => frame.method);
+  const setIndex = methods.indexOf("skills/extraRoots/set");
+  const listIndex = methods.indexOf("skills/list");
+  const startIndex = methods.indexOf("thread/start");
+  expect(setIndex).toBeGreaterThan(-1);
+  expect(listIndex).toBeGreaterThan(setIndex);
+  expect(startIndex).toBeGreaterThan(listIndex);
+  expect(server.frames[setIndex]?.params).toEqual({ extraRoots: [skillRoot] });
+  expect(server.frames[listIndex]?.params).toEqual({ cwds: [process.cwd()], forceReload: true });
+  expect(server.frames[startIndex]?.params).toMatchObject({
+    config: { features: { plugins: false, hooks: false } },
+  });
+  expect((server.frames[startIndex]?.params as { config?: Record<string, unknown> }).config).not.toHaveProperty("plugins");
+  await session.close();
+
+  const invalid = fixture("beta");
+  await expect(invalid.open({ skillRoots: ["relative/skills"] })).rejects.toMatchObject({ code: "invalid-request" });
+  expect(invalid.frames).toEqual([]);
 });

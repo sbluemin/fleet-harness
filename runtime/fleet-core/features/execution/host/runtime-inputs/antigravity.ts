@@ -14,6 +14,8 @@ export interface ClaudeSessionInputs {
   readonly servedMcpServers?: readonly ClaudeServedMcpServer[];
   /** 프로세스 안 서버로 싣던 도구 묶음(AgentHost `tools.custom`, Browser·Computer Use 연결의 `tools`). */
   readonly embeddedToolGroups?: readonly AgentToolGroup[];
+  /** 이미 조립된 세션 MCP 엔드포인트(로컬 중계 HTTP·전개 완료 플러그인 MCP). `${VAR}` 재전개를 거치지 않는다. */
+  readonly preparedMcpEndpoints?: readonly RuntimeMcpEndpoint[];
   /** 외부 MCP 선언(AgentHost `workspace.mcpServers`). 값의 `${VAR}`는 `env`로 채운다. */
   readonly externalMcpServers?: Readonly<Record<string, ClaudeExternalMcpServer>>;
   /** `${VAR}`에 채울 값 — `workspace.env` 또는 `pluginEnv`. */
@@ -67,6 +69,9 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
       });
       releases.push(served.dispose);
       for (const server of served.servers) push({ name: server.name, transport: "http", url: server.url, headers: { ...server.headers } });
+    }
+    for (const endpoint of inputs.preparedMcpEndpoints ?? []) {
+      push(endpoint);
     }
     const env = inputs.env ?? {};
     const baseEnv = isolatedAgentEnv(deps.env ?? process.env);

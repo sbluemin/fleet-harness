@@ -202,6 +202,8 @@ export interface RuntimeOpenRequest extends RuntimeModelSelection {
   readonly cwd: string;
   /** Additional work locations; not a filesystem sandbox. */
   readonly additionalRoots?: readonly string[];
+  /** Additional skill parent directories (`<root>/<skill-name>/SKILL.md`) for runtimes with native extra skill roots (e.g. Codex). */
+  readonly skillRoots?: readonly string[];
   readonly title?: string;
   readonly instructions?: RuntimeInstructions;
   readonly mcp?: readonly RuntimeMcpEndpoint[];

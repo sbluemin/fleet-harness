@@ -102,6 +102,11 @@ export class CodexSession implements RuntimeSession {
     } while (cursor);
     this.selected = selectModel(this.models, this.options, request);
     const { model, effort, serviceTier } = this.selected;
+    if (request.skillRoots?.length) {
+      const extraRoots = [...new Set(request.skillRoots.map((root) => path.resolve(root)))];
+      await this.wire.call("skills/extraRoots/set", { extraRoots });
+      await this.wire.call("skills/list", { cwds: [request.cwd], forceReload: true });
+    }
     // Never route an approval to the person or to Codex's reviewer agent: Fleet answers none of them.
     const result = await this.wire.call("thread/start", {
       cwd: request.cwd, model, serviceTier, ephemeral: true, approvalPolicy: "never", approvalsReviewer: "user",
