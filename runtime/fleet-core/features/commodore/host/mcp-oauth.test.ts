@@ -513,6 +513,12 @@ describe("createMcpOAuth", () => {
     expect(await oauth.accessToken("srv-static")).toBeNull();
     expect(await oauth.clientInfo("srv-static", staticServer.mcpUrl)).toMatchObject({ configured: true });
 
+    // 같은 MCP 주소라도 등록했던 발급자가 바뀌면 저장된 앱 비밀값을 다시 보내지 않는다.
+    const registration = mem.store.get("srv-static")!;
+    mem.store.set("srv-static", JSON.stringify({ ...JSON.parse(registration), authorizationServerUrl: "https://previous.invalid" }));
+    await expect(oauth.start({ id: "srv-static", url: staticServer.mcpUrl })).rejects.toMatchObject({ code: "client" });
+    mem.store.set("srv-static", registration);
+
     const reauthFlow = await oauth.start({ id: "srv-static", url: staticServer.mcpUrl });
     await driveBrowserRedirect(reauthFlow.url);
     await reauthFlow.done;
@@ -650,6 +656,14 @@ describe("createMcpOAuth", () => {
     expect(await inflightRefresh).toBeNull();
     expect(await oauth.connected("srv-race-disc")).toBe(false);
     expect(mem.store.has("srv-race-disc")).toBe(false);
+
+    // 첫 조회와 해제가 같은 턴에 시작돼도 삭제된 연결이 되살아나지 않는다.
+    await login("srv-clear-on-read");
+    nowMs += 70_000;
+    const earlyRefresh = oauth.accessToken("srv-clear-on-read");
+    await oauth.disconnect("srv-clear-on-read", { clearClient: true });
+    expect(await earlyRefresh).toBeNull();
+    expect(mem.store.has("srv-clear-on-read")).toBe(false);
 
     // 5) 갱신 도중 새 로그인 완료 경합: 이전 갱신이 새 토큰을 덮어쓰지 않는다.
     mock.setRefreshBehavior({ kind: "ok", delayMs: 80 });

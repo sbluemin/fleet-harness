@@ -1448,6 +1448,10 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
       }
 
       const discovery = await discoverServer(serverUrl, loopbackMode);
+      if (!providedClientId && existing?.clientSource === "static" &&
+          normalizeIssuer(existing.authorizationServerUrl) !== normalizeIssuer(discovery.authorizationServerUrl)) {
+        throw new McpOAuthError("client", "The authorization server changed. Enter the app registration for the new issuer.");
+      }
       const secretRequired = inferSecretRequired(discovery.metadata, knownStatic);
       const isStaticRequest =
         providedClientId !== undefined || Boolean(knownStatic) || existing?.clientSource === "static";
@@ -1657,7 +1661,12 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     },
 
     async accessToken(id: string, callOptions?: { readonly forceRefresh?: boolean }): Promise<string | null> {
-      const record = await readVault(id);
+      // 해제가 첫 조회 도중 시작되면 이전 레코드를 새 연결의 세대로 취급하지 않는다.
+      // 이미 해제 중이면 삭제가 끝난 뒤 조회한다. 네트워크 요청은 잠금 밖에서 수행한다.
+      const startGen = generationOf(id);
+      const readCurrent = () => withVaultLock(id, () => readVault(id));
+      const record = await readCurrent();
+      if (generationOf(id) !== startGen) return (await readCurrent())?.tokens?.access_token ?? null;
       if (!record) return null;
       if (!record.tokens?.access_token) {
         if (record.expired) {
@@ -1677,7 +1686,6 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
 
       if (!record.tokens.refresh_token) {
         if (!forceRefresh && !isExpired) return record.tokens.access_token;
-        const startGen = generationOf(id);
         await withVaultLock(id, async () => {
           if (generationOf(id) !== startGen) return;
           await writeVault(id, {
@@ -1697,8 +1705,8 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
       if (existingRefresh) return existingRefresh;
 
       const work = (async (): Promise<string | null> => {
-        const startGen = generationOf(id);
-        const latest = await readVault(id);
+        const latest = await readCurrent();
+        if (generationOf(id) !== startGen) return (await readCurrent())?.tokens?.access_token ?? null;
         if (!latest) return null;
         if (!latest.tokens?.access_token) {
           if (latest.expired) {
@@ -1797,14 +1805,14 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
           });
           if (superseded) {
             // 갱신 도중 disconnect 또는 새 로그인이 발생했으므로 이전 갱신 결과는 버리고 현재 상태를 따른다.
-            const current = await readVault(id);
+            const current = await readCurrent();
             return current?.tokens?.access_token ?? null;
           }
           log("info", `mcp-oauth refreshed id=${id}`, secrets);
           return nextTokens.access_token;
         } catch (error) {
           if (generationOf(id) !== startGen) {
-            const current = await readVault(id);
+            const current = await readCurrent();
             return current?.tokens?.access_token ?? null;
           }
           if (

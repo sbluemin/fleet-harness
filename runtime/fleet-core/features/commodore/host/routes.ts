@@ -328,7 +328,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       hooks.pluginsChanged?.([pluginId]);
       return result;
     }, false) },
-    { name: "commodore/plugins/auth/status", method: "POST", summary: "Read whether global plugin MCP servers need a sign-in or a key; uses the Claude account only for Figma.", handler: json(pluginAuthStatusSchema, ({ refresh }) => {
+    { name: "commodore/plugins/auth/status", method: "POST", summary: "Read whether global plugin MCP servers need a sign-in or a key; checks Figma and native transports through Claude.", handler: json(pluginAuthStatusSchema, ({ refresh }) => {
       const { key, ids } = authScope();
       return pluginAuth().status(key, ids, refresh === true);
     }, false) },

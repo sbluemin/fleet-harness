@@ -16,8 +16,9 @@ type Options = CommodorePluginAuthOptions & {
   readonly relay: ReturnType<typeof createMcpRelay>;
 };
 
-function figma(config: ClaudeExternalMcpServer) {
-  return config.type !== "stdio" && isFigmaMcpUrl(config.url);
+function usesClaudeConnection(config: ClaudeExternalMcpServer) {
+  // Streamable HTTP 이외의 전송과 동적 헤더 명령은 기존 Claude 자식이 처리한다.
+  return config.type !== "stdio" && (isFigmaMcpUrl(config.url) || config.type !== "http" || config.headersHelper !== undefined);
 }
 
 // 앱 등록과 토큰은 같은 리소스에만 재사용한다. CLI 계정과 플러그인 표시 이름은 키가 아니다.
@@ -44,7 +45,7 @@ function classify(error: unknown): PluginAuthFailure {
 export function createFleetPluginAuth(options: Options) {
   const { oauth, relay } = options;
   const legacy = createCommodorePluginAuth({
-    ...options, servers: ids => options.servers(ids).filter(s => figma(s.config)),
+    ...options, servers: ids => options.servers(ids).filter(s => usesClaudeConnection(s.config)),
   });
   const pending = new Map<string, Promise<Flow>>();
   const failures = new Map<string, PluginAuthFailure>();
@@ -55,7 +56,7 @@ export function createFleetPluginAuth(options: Options) {
     const item = options.servers(ids).find(s => s.pluginId === pluginId && s.server === server);
     if (!item) throw new CommodoreStoreError("plugin_not_found");
     if (item.mode !== "oauth") throw new CommodoreStoreError("invalid_request");
-    if (figma(item.config)) return;
+    if (usesClaudeConnection(item.config)) return;
     const key = resource(item.config);
     if (!key) throw new CommodoreStoreError("auth_unsupported");
     return key;
@@ -100,8 +101,8 @@ export function createFleetPluginAuth(options: Options) {
   async function status(scope: string, ids: readonly string[], refresh = false): Promise<CommodorePluginAuthView> {
     const servers = options.servers(ids);
     const [claude, fleet] = await Promise.all([
-      servers.some(s => figma(s.config)) ? legacy.status(scope, ids, refresh) : undefined,
-      Promise.all(servers.filter(s => !figma(s.config)).map(async server => [server, await describe(server, refresh)] as const)),
+      servers.some(s => usesClaudeConnection(s.config)) ? legacy.status(scope, ids, refresh) : undefined,
+      Promise.all(servers.filter(s => !usesClaudeConnection(s.config)).map(async server => [server, await describe(server, refresh)] as const)),
     ]);
     const rows = new Map(fleet);
     const plugins = ids.flatMap(pluginId => {
@@ -159,7 +160,7 @@ export function createFleetPluginAuth(options: Options) {
         const installed = allowed.find(s => s.name === name && (!pluginId || s.pluginId === pluginId)
           && s.config.type !== "stdio" && s.config.url === config.url);
         if (!installed) return [];
-        if (figma(installed.config)) {
+        if (usesClaudeConnection(installed.config)) {
           claudeOauthCanonicalNames.push(name);
           return [];
         }

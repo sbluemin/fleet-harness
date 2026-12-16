@@ -87,7 +87,7 @@ export interface ResolvedPlugin {
 }
 
 /**
- * 플러그인 MCP 서버 하나의 인증 방식. `oauth`는 Fleet이 인증을 중계하는 원격 서버와 Claude 인증을 유지하는 Figma,
+ * 플러그인 MCP 서버 하나의 인증 방식. `oauth`는 Fleet이 인증을 중계하는 서버와 Claude가 직접 연결하는 원격 서버,
  * `key`는 선언이 `${VAR}`로 사람의 키를 받는 서버다. 헤더에 고정 자격이 있거나 키 없는 stdio 는 목록에 없다.
  */
 export interface PluginAuthServer {

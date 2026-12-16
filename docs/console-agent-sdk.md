@@ -74,7 +74,7 @@ await session.dispose();
 Console의 플러그인 목록에서 설치한 플러그인을 열고 **MCP 연결**에서 서비스별로 인증한다. 계정 로그인은 각 CLI가 관리한다. 같은 Console에서 같은 MCP 주소를 쓰는 세션은 Claude·Codex 계정을 바꿔도 연결을 공유한다. 연결 후 새 세션을 열면 적용된다.
 
 - 일반 Streamable HTTP MCP는 Fleet이 OAuth 앱 등록과 토큰 갱신을 맡는다. GitHub와 Asana처럼 사전 등록이 필요한 서비스는 **앱 정보 입력**에서 표시한 콜백 주소를 해당 앱에 등록한 뒤 앱 정보를 입력한다. 동적 등록이 거부되면 서비스의 앱 등록 정책을 확인한다.
-- Figma는 기존 Claude 로그인을 유지하며 Codex와 agy에는 주입하지 않는다. 정적 키나 별도 명령으로 실행하는 MCP의 설정은 OAuth 연결과 구분한다.
+- Figma는 기존 Claude 로그인을 유지하며 Codex와 agy에는 주입하지 않는다. 기존 SSE·WebSocket 전송과 동적 헤더 명령도 Claude에서 직접 처리한다. 정적 키나 별도 명령으로 실행하는 MCP의 설정은 OAuth 연결과 구분한다.
 - 연결을 해제하면 해당 주소의 기존 중계 권한도 회수한다. 저장소가 잠겨 있으면 운영체제 로그인 세션에서 잠금을 풀고 연결을 다시 확인한다. [열쇠 위치와 보호 범위](mcp-vault.md)를 참고한다.
 
 각 CLI를 열 때 선택한 플러그인의 스킬과 MCP만 주입한다. 플러그인의 훅·명령어·에이전트는 주입하지 않는다. 목표에서 제외한 플러그인은 지휘관·구성원 세션에 전달하지 않는다. [공통 주입 목록](../runtime/fleet-protocol/features/execution/shared/session-injection.ts)은 스킬 이름과 MCP 출처, 실제 등록 이름을 담는다. 토큰·헤더·원본 URL·파일 경로는 담지 않는다.
