@@ -47,9 +47,12 @@ import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 
 /**
  * AI 응답의 마크다운 본문(표·OpenUI 밖). 사령관·지휘관·TF 대화가 같은 서식을 쓴다.
- * 블록은 [parseMarkdownBlocks], 인라인은 [parseInline]. 링크는 [safeLinkUrl]을 통과한 https만 누를 수 있고,
- * 누를 때만 기기 브라우저로 연다(자동 요청·이미지 불러오기·HTML 실행 없음).
- * [style]·[color]는 호출 화면의 본문 글자 모양을 그대로 받는다.
+ * 블록은 [parseMarkdownDocument], 인라인은 [parseInline].
+ * - 외부 링크는 [safeLinkUrl]을 통과한 주소만 누를 수 있고, 누를 때만 기기 브라우저로 연다.
+ * - 목표 링크(`objective:<uuid>`)는 [OpenUiPorts.canOpen]이 허용할 때만 앱 내 목표 상세로 이동한다.
+ * - 파일 링크는 경로·행·열을 보존한 비클릭 코드 표기로, 미해결 위키 링크(`[[wiki:id]]`)는 원문 평문으로 남긴다.
+ * - 이미지는 페어링된 콘솔 출처와 안전한 로컬 래스터 data URI만 디코딩하고, 제3자 외부 이미지는 자동 다운로드하지 않는다.
+ * - Mermaid 펜스는 순수 네이티브 Canvas로 그리며, 코드 블록은 O(n) 문법 색상을 적용한다.
  */
 @Composable
 fun MarkdownBody(
@@ -58,16 +61,24 @@ fun MarkdownBody(
   color: Color,
   modifier: Modifier = Modifier,
 ) {
-  val document = remember(text) { parseMarkdownDocument(text) }
+  val ctx = LocalMarkdownContext.current
+  val document = remember(text, ctx.streaming) { parseMarkdownDocument(text, streaming = ctx.streaming) }
+  val mergedRefs = remember(ctx.refs, document.refs) {
+    if (ctx.refs.isEmpty()) document.refs
+    else if (document.refs.isEmpty()) ctx.refs
+    else document.refs + ctx.refs
+  }
   val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
   val palette = MarkdownPalette(
     ink = color,
     codeInline = color.copy(alpha = 0.08f),
-    codeBlock = if (dark) Color(0xFF161616) else Color(0xFFE0E0E0),
+    codeBlock = if (dark) Color(0xFF161616) else Color(0xFFEAECEF),
     link = MaterialTheme.colorScheme.primary,
-    refs = document.refs,
     rule = MaterialTheme.colorScheme.outlineVariant,
     quoteBar = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+    dark = dark,
+    refs = mergedRefs,
+    ports = ctx.ports,
   )
   Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
     MdBlocks(document.blocks, style, palette, depth = 0)
@@ -81,8 +92,10 @@ internal data class MarkdownPalette(
   val link: Color,
   val rule: Color,
   val quoteBar: Color,
-  /** 같은 글 구간의 참조형 링크 정의. */
+  val dark: Boolean = false,
+  /** 메시지 전역 + 현재 구간의 참조형 링크 정의. */
   val refs: Map<String, String> = emptyMap(),
+  val ports: OpenUiPorts = OpenUiPorts(),
 )
 
 @Composable
@@ -92,14 +105,30 @@ private fun MdBlocks(blocks: List<MdBlock>, style: TextStyle, palette: MarkdownP
 
 @Composable
 private fun InlineText(source: String, style: TextStyle, palette: MarkdownPalette, modifier: Modifier = Modifier) {
-  val annotated = remember(source, palette) { parseInline(source, palette.refs).toAnnotated(palette.codeInline, palette.link) }
+  val annotated = remember(source, palette.refs, palette.codeInline, palette.link, palette.ports) {
+    parseInline(source, palette.refs, shortenBareUrls = true).toAnnotated(palette.codeInline, palette.link, palette.ports)
+  }
   Text(text = annotated, style = style, color = palette.ink, modifier = modifier)
 }
 
 @Composable
 private fun MdBlockView(block: MdBlock, style: TextStyle, palette: MarkdownPalette, depth: Int) {
   when (block) {
-    is MdBlock.Paragraph -> InlineText(block.text, style, palette)
+    is MdBlock.Paragraph -> {
+      val pieces = remember(block.text, palette.refs) { splitParagraphImages(block.text, palette.refs) }
+      if (pieces.size == 1 && pieces[0] is ParagraphPiece.Text) {
+        InlineText((pieces[0] as ParagraphPiece.Text).markdown, style, palette)
+      } else {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          pieces.forEach { piece ->
+            when (piece) {
+              is ParagraphPiece.Text -> InlineText(piece.markdown, style, palette)
+              is ParagraphPiece.Image -> MarkdownImageBlock(piece.alt, piece.src, palette.ports)
+            }
+          }
+        }
+      }
+    }
     is MdBlock.Heading -> {
       val scale = when (block.level) { 1 -> 1.22f; 2 -> 1.12f; 3 -> 1.05f; else -> 1f }
       InlineText(
@@ -123,6 +152,8 @@ private fun MdBlockView(block: MdBlock, style: TextStyle, palette: MarkdownPalet
     }
     is MdBlock.Rule -> HorizontalDivider(color = palette.rule, modifier = Modifier.padding(vertical = 4.dp))
     is MdBlock.Code -> CodeBlock(block, style, palette)
+    is MdBlock.Mermaid -> MermaidBlockView(block.source)
+    is MdBlock.Table -> MarkdownTableView(block.table, refs = palette.refs, ports = palette.ports)
     is MdBlock.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
       block.items.forEachIndexed { index, item ->
         val marker = when {
@@ -153,6 +184,9 @@ private fun CodeBlock(block: MdBlock.Code, style: TextStyle, palette: MarkdownPa
   val clipboard = LocalClipboardManager.current
   var copied by remember(block) { mutableStateOf(false) }
   val ko = isAppKorean()
+  val highlighted = remember(block.language, block.content, palette.dark, palette.ink) {
+    highlightCode(block.content, block.language, palette.dark)
+  }
   Surface(color = palette.codeBlock, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Row(modifier = Modifier.fillMaxWidth()) {
@@ -174,7 +208,7 @@ private fun CodeBlock(block: MdBlock.Code, style: TextStyle, palette: MarkdownPa
       }
       Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
         Text(
-          text = block.content,
+          text = highlighted,
           style = style.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp),
           color = palette.ink,
           softWrap = false,
@@ -184,15 +218,69 @@ private fun CodeBlock(block: MdBlock.Code, style: TextStyle, palette: MarkdownPa
   }
 }
 
-/** 인라인 서식 → AnnotatedString. 링크는 안전 판정을 통과한 주소만 누를 수 있다(누를 때만 연다). 표 칸도 같이 쓴다. */
-internal fun InlineText.toAnnotated(codeBackground: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
+private fun highlightCode(code: String, language: String?, dark: Boolean): AnnotatedString {
+  val tokens = MarkdownSyntaxHighlighter.tokenize(code, language)
+  if (tokens.isEmpty()) return AnnotatedString(code)
+  return buildAnnotatedString {
+    append(code)
+    for (token in tokens) {
+      if (token.start >= token.end || token.end > code.length) continue
+      val color = syntaxColor(token.kind, dark) ?: continue
+      val span = when (token.kind) {
+        SyntaxTokenKind.KEYWORD -> SpanStyle(color = color, fontWeight = FontWeight.Medium)
+        SyntaxTokenKind.COMMENT -> SpanStyle(color = color, fontStyle = FontStyle.Italic)
+        SyntaxTokenKind.DIFF_ADD -> SpanStyle(color = color, background = color.copy(alpha = 0.14f))
+        SyntaxTokenKind.DIFF_DEL -> SpanStyle(color = color, background = color.copy(alpha = 0.14f))
+        else -> SpanStyle(color = color)
+      }
+      addStyle(span, token.start, token.end)
+    }
+  }
+}
+
+private fun syntaxColor(kind: SyntaxTokenKind, dark: Boolean): Color? = if (dark) {
+  when (kind) {
+    SyntaxTokenKind.KEYWORD -> Color(0xFFC792EA)
+    SyntaxTokenKind.TYPE -> Color(0xFFFFCB6B)
+    SyntaxTokenKind.STRING -> Color(0xFFA5D6A7)
+    SyntaxTokenKind.COMMENT -> Color(0xFF8B949E)
+    SyntaxTokenKind.NUMBER -> Color(0xFFF78C6C)
+    SyntaxTokenKind.PROPERTY -> Color(0xFF82AAFF)
+    SyntaxTokenKind.DIFF_ADD -> Color(0xFF7EE787)
+    SyntaxTokenKind.DIFF_DEL -> Color(0xFFFF7B72)
+    SyntaxTokenKind.PLAIN -> null
+  }
+} else {
+  when (kind) {
+    SyntaxTokenKind.KEYWORD -> Color(0xFF7C3AED)
+    SyntaxTokenKind.TYPE -> Color(0xFFB45309)
+    SyntaxTokenKind.STRING -> Color(0xFF15803D)
+    SyntaxTokenKind.COMMENT -> Color(0xFF64748B)
+    SyntaxTokenKind.NUMBER -> Color(0xFFC2410C)
+    SyntaxTokenKind.PROPERTY -> Color(0xFF1D4ED8)
+    SyntaxTokenKind.DIFF_ADD -> Color(0xFF15803D)
+    SyntaxTokenKind.DIFF_DEL -> Color(0xFFB91C1C)
+    SyntaxTokenKind.PLAIN -> null
+  }
+}
+
+/** 인라인 서식 → AnnotatedString. 외부 링크는 안전 판정을 통과한 주소만, 목표 링크는 [ports]가 허용한 대상만 누를 수 있다. */
+internal fun InlineText.toAnnotated(
+  codeBackground: Color,
+  linkColor: Color,
+  ports: OpenUiPorts = OpenUiPorts(),
+): AnnotatedString = buildAnnotatedString {
   append(text)
   for (span in spans) {
     if (span.start >= span.end || span.end > text.length) continue
     when (span.style) {
       InlineStyle.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), span.start, span.end)
       InlineStyle.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), span.start, span.end)
-      InlineStyle.CODE -> addStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground), span.start, span.end)
+      InlineStyle.CODE, InlineStyle.FILE_REF -> addStyle(
+        SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground),
+        span.start,
+        span.end,
+      )
       InlineStyle.STRIKE -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), span.start, span.end)
       InlineStyle.LINK -> span.url?.let { url ->
         addLink(
@@ -200,6 +288,19 @@ internal fun InlineText.toAnnotated(codeBackground: Color, linkColor: Color): An
           span.start,
           span.end,
         )
+      }
+      InlineStyle.OBJECTIVE_LINK -> span.url?.let { rawTarget ->
+        if (runCatching { ports.canOpen(rawTarget) }.getOrDefault(false)) {
+          addLink(
+            LinkAnnotation.Clickable(
+              tag = rawTarget,
+              styles = TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium)),
+              linkInteractionListener = { ports.open(rawTarget) },
+            ),
+            span.start,
+            span.end,
+          )
+        }
       }
     }
   }

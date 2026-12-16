@@ -66,6 +66,7 @@ import com.dotobokuri.fleet.nativeapp.mongle.BindMongleRendererLifecycle
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailResolution
+import com.dotobokuri.fleet.nativeapp.openui.ObjectiveLinkPreview
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBrowserScreen
 import com.dotobokuri.fleet.nativeapp.ui.home.CommodoreSessionEntries
@@ -789,6 +790,24 @@ private fun ConnectedHome(
         commodoreId.isNotBlank() && objectiveId.isNotBlank() && vm.objectiveBoardFor(liveState) != null &&
           requestAfterFocus(PendingSessionEntry.Session(ObjectiveSelectionKey(commodoreId, objectiveId)))
       },
+      resolveObjective = { owner, goal ->
+        if (liveState.isReadOnly) null
+        else (vm.objectiveBoardFor(liveState)?.resolveDetail(ObjectiveSelectionKey(owner, goal)) as? ObjectiveDetailResolution.Found)
+          ?.objective?.let { obj ->
+            ObjectiveLinkPreview(
+              title = obj.title.ifBlank { goal.take(8) },
+              subtitle = obj.note.trim().takeIf { it.isNotEmpty() },
+              badge = when {
+                obj.doneAt != null -> "Done"
+                obj.stoppedAt != null -> "Stopped"
+                obj.awaitingReview -> "Review"
+                obj.awaitingHandoff -> "Handoff"
+                obj.commenced -> "Active"
+                else -> null
+              },
+            )
+          }
+      },
     )
   }
 
@@ -930,6 +949,24 @@ private fun ConnectedHome(
               canOpenObjective = { objectiveId ->
                 !state.isReadOnly &&
                   vm.objectiveBoardFor(state)?.resolveDetail(ObjectiveSelectionKey(commodoreId, objectiveId)) is ObjectiveDetailResolution.Found
+              },
+              resolveObjective = { objectiveId ->
+                if (state.isReadOnly) null
+                else (vm.objectiveBoardFor(state)?.resolveDetail(ObjectiveSelectionKey(commodoreId, objectiveId)) as? ObjectiveDetailResolution.Found)
+                  ?.objective?.let { obj ->
+                    ObjectiveLinkPreview(
+                      title = obj.title.ifBlank { objectiveId.take(8) },
+                      subtitle = obj.note.trim().takeIf { it.isNotEmpty() },
+                      badge = when {
+                        obj.doneAt != null -> "Done"
+                        obj.stoppedAt != null -> "Stopped"
+                        obj.awaitingReview -> "Review"
+                        obj.awaitingHandoff -> "Handoff"
+                        obj.commenced -> "Active"
+                        else -> null
+                      },
+                    )
+                  }
               },
               canOpenCommodore = { targetId -> !state.isReadOnly && state.commodores.any { it.id == targetId } },
               onOpenCommodore = { targetId ->
