@@ -77,17 +77,36 @@ def signing():
     return der
 
 
-def apple():
+ASC = 'https://api.appstoreconnect.apple.com/v1/'
+
+
+def apple_token():
     now = int(time.time())
-    token = jwt.encode({'iss': ENV['ASC_ISSUER_ID'], 'iat': now, 'exp': now + 600,
-                        'aud': 'appstoreconnect-v1'}, b64decode(ENV['ASC_KEY']),
-                       algorithm='ES256', headers={'kid': ENV['ASC_KEY_ID']})
-    def get(path):
-        return api('https://api.appstoreconnect.apple.com/v1/' + path, token)['data']
-    app, = get('apps?filter[bundleId]=' + APP)
+    return jwt.encode({'iss': ENV['ASC_ISSUER_ID'], 'iat': now, 'exp': now + 600,
+                       'aud': 'appstoreconnect-v1'}, b64decode(ENV['ASC_KEY']),
+                      algorithm='ES256', headers={'kid': ENV['ASC_KEY_ID']})
+
+
+def testflight_target():
+    token = apple_token()
+    app, = api(ASC + 'apps?filter[bundleId]=' + APP, token)['data']
     require(app['attributes']['bundleId'] == APP)
     query = '?filter[app]=' + app['id']
-    url = 'https://api.appstoreconnect.apple.com/v1/builds' + query + '&limit=200'
+    groups = api(ASC + 'betaGroups' + query + '&limit=200', token)['data']
+    internal = {g['attributes']['name']: g['id'] for g in groups if g['attributes']['isInternalGroup']}
+    return query, [internal[name] for name in names('ASC_GROUPS')]
+
+
+def build_ceiling(platform, highest):
+    print(platform, 'maximum build:', highest)
+    if ENV['TARGET'] in (platform, 'both'):
+        require(int(ENV['BUILD_NUMBER']) > highest)
+
+
+def apple():
+    query, _ = testflight_target()
+    token = apple_token()
+    url = ASC + 'builds' + query + '&limit=200'
     builds = []
     while url:
         require(url.startswith('https://api.appstoreconnect.apple.com/v1/builds?'))
@@ -95,9 +114,7 @@ def apple():
         builds.extend(b['attributes'] for b in page['data'])
         url = page['links'].get('next')
     require(any(b['version'] == '45' and b['processingState'] == 'VALID' for b in builds))
-    print('TestFlight maximum build:', max(int(b['version']) for b in builds))
-    groups = get('betaGroups' + query + '&limit=200')
-    require(names('ASC_GROUPS') <= {g['attributes']['name'] for g in groups})
+    build_ceiling('ios', max(int(b['version']) for b in builds))
 
 
 def google():
@@ -110,6 +127,19 @@ def google():
     data = urlencode({'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion': assertion})
     with urlopen(endpoint, data.encode(), timeout=30) as response:
         return json.load(response)['access_token']
+
+
+def apk_digest(tools, apk):
+    cert = command('java', '-cp', tools / 'lib/apksigner.jar',
+                   Path(__file__).with_name('ApkSignerCert.java'), apk)
+    require(cert)
+    return hashlib.sha256(cert).digest()
+
+
+def store_digest(store):
+    cert = command('keytool', '-exportcert', '-keystore', store, '-storepass:env', 'STORE_PW',
+                   '-alias', ENV['KEY_ALIAS'])
+    return hashlib.sha256(cert).digest()
 
 
 def firebase(token, folder):
@@ -139,7 +169,7 @@ def firebase(token, folder):
                 break
             params['pageToken'] = page['nextPageToken']
         print('Firebase release count:', len(releases))
-        print('Firebase maximum build:', max(int(r['buildVersion']) for r in releases))
+        build_ceiling('android', max(int(r['buildVersion']) for r in releases))
         old = max(releases, key=lambda r: r['createTime'])
         require(re.fullmatch(r'[0-9.]+', old['displayVersion']))
         print('Firebase latest version and build:', old['displayVersion'], int(old['buildVersion']))
@@ -149,9 +179,7 @@ def firebase(token, folder):
         require(all(ENV[k] for k in ('KEY_PW', 'STORE_PW', 'KEY_ALIAS', 'KEYSTORE')))
         store = folder / 'release.jks'
         store.write_bytes(b64decode(ENV['KEYSTORE']))
-        cert = command('keytool', '-exportcert', '-keystore', store, '-storepass:env', 'STORE_PW',
-                       '-alias', ENV['KEY_ALIAS'])
-        return hashlib.sha256(cert).hexdigest()
+        return store_digest(store)
 
     def build_tools():
         return max(p for p in (Path(ENV['ANDROID_HOME']) / 'build-tools').iterdir()
@@ -170,10 +198,7 @@ def firebase(token, folder):
         require(badging.startswith(f"package: name='{APP}' versionCode='{old['buildVersion']}'"))
 
     def signer():
-        cert = command('java', '-cp', tools / 'lib/apksigner.jar',
-                       Path(__file__).with_name('ApkSignerCert.java'), apk)
-        require(cert)
-        return hashlib.sha256(cert).hexdigest()
+        return apk_digest(tools, apk)
 
     check('Firebase Android package', package)
     check('Firebase tester groups and release permission', access)

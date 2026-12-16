@@ -240,12 +240,7 @@ jobs:
           " "$pkg_version" "$bump")
           emit true "$next" true
 
-      # 구 RN·Expo·WebView 모바일 셸과 서명 배포 경로는 제거되었다.
-      # 네이티브 모바일 릴리스 및 앱 ID·서명 승계는 사람의 명시적 결정 전까지 비활성 상태를 유지한다.
-      - name: Note mobile release disabled
-        if: steps.version.outputs.should_release == 'true'
-        run: |
-          echo "Mobile release is disabled: legacy RN/Expo/WebView shell was removed; native mobile release and app ID succession require explicit human decision."
+      # 모바일 테스터 배포는 별도 Mobile Release 워크플로에서 수동으로만 실행한다.
 
       - name: Update version and changelog
         if: steps.version.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true'

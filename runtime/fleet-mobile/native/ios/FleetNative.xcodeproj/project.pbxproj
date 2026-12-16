@@ -31,6 +31,8 @@
 		A100000F0000000000000001 /* spec.json in Resources */ = {isa = PBXBuildFile; fileRef = B10000100000000000000001 /* spec.json */; };
 		A10000100000000000000001 /* mongle.msl in Resources */ = {isa = PBXBuildFile; fileRef = B10000110000000000000001 /* mongle.msl */; };
 		A20000010000000000000001 /* FleetNativeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* FleetNativeTests.swift */; };
+		AE1EA5E00000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BE1EA5E00000000000000001 /* Assets.xcassets */; };
+		AE1EA5E00000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BE1EA5E00000000000000002 /* PrivacyInfo.xcprivacy */; };
 		A40000000000000000000001 /* ConnectionStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000001 /* ConnectionStrings.swift */; };
 		A40000000000000000000002 /* ConsoleConnectionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000002 /* ConsoleConnectionModels.swift */; };
 		A40000000000000000000003 /* ConsoleManagerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000003 /* ConsoleManagerViews.swift */; };
@@ -171,6 +173,8 @@
 		B50000000000000000000005 /* MobileHomeRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeRootView.swift; sourceTree = "<group>"; };
 		B50000000000000000000006 /* MobileHomeStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeStateStore.swift; sourceTree = "<group>"; };
 		B50000000000000000000007 /* MobileHomeObjectives.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeObjectives.swift; sourceTree = "<group>"; };
+		BE1EA5E00000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BE1EA5E00000000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B100000C0000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B100000D0000000000000001 /* MongleSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleSpec.swift; sourceTree = "<group>"; };
 		B100000E0000000000000001 /* MongleMetalEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MongleMetalEngine.swift; sourceTree = "<group>"; };
@@ -343,6 +347,8 @@
 				9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */,
 				B10000010000000000000001 /* FleetNativeApp.swift */,
 				B100000C0000000000000001 /* Info.plist */,
+				BE1EA5E00000000000000001 /* Assets.xcassets */,
+				BE1EA5E00000000000000002 /* PrivacyInfo.xcprivacy */,
 				G40000000000000000000001 /* Connections */,
 				G80000000000000000000001 /* CommanderChat */,
 				G60000000000000000000001 /* Conversation */,
@@ -683,6 +689,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AE1EA5E00000000000000001 /* Assets.xcassets in Resources */,
+				AE1EA5E00000000000000002 /* PrivacyInfo.xcprivacy in Resources */,
 				A100000F0000000000000001 /* spec.json in Resources */,
 				A10000100000000000000001 /* mongle.msl in Resources */,
 			);
@@ -877,9 +885,12 @@
 		X20000010000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGNING_ALLOWED = NO;
+				CURRENT_PROJECT_VERSION = 46;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = FleetNative/Info.plist;
+				MARKETING_VERSION = 0.32.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dotobokuri.fleet.mobile.native;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
@@ -890,10 +901,13 @@
 		X20000020000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGNING_ALLOWED = NO;
+				CURRENT_PROJECT_VERSION = 46;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = FleetNative/Info.plist;
-				PRODUCT_BUNDLE_IDENTIFIER = com.dotobokuri.fleet.mobile.native;
+				MARKETING_VERSION = 0.32.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dotobokuri.fleet.mobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
 				TARGETED_DEVICE_FAMILY = "1,2";
