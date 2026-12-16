@@ -9,7 +9,9 @@ import { createCodexRuntime, type CodexProcessSpawner } from "../src/codex/index
 
 // The fixture speaks both sides of app-server stdio, including server-initiated requests. No installed CLI,
 // local credentials, disk writes or network. Deliberately use the same provider IDs in both processes.
-function fixture(account: string, options: { mismatch?: boolean; persistent?: boolean; sandboxed?: boolean } = {}) {
+function fixture(account: string, options: {
+  mismatch?: boolean; persistent?: boolean; sandboxed?: boolean; additionalRoots?: string[]; ignoreRoots?: boolean;
+} = {}) {
   const home = path.resolve("fixture", account);
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
   const send = (frame: object) => child.stdout.write(`${JSON.stringify(frame)}\n`);
@@ -27,6 +29,7 @@ function fixture(account: string, options: { mismatch?: boolean; persistent?: bo
       case "initialize": reply({ codexHome: options.mismatch ? path.resolve("other") : spawn.env.CODEX_HOME }); break;
       case "model/list": reply({ data: [{ id: "selected", model: "native", supportedReasoningEfforts: [{ reasoningEffort: "max" }], serviceTiers: [{ id: "priority" }] }] }); break;
       case "thread/start": reply({ thread: { id: "thread", ephemeral: !options.persistent }, model: params.model, serviceTier: params.serviceTier,
+        runtimeWorkspaceRoots: options.ignoreRoots ? [params.cwd] : params.runtimeWorkspaceRoots,
         approvalPolicy: params.approvalPolicy, approvalsReviewer: "user", reasoningEffort: params.config.model_reasoning_effort,
         sandbox: params.sandbox === "danger-full-access" && !options.sandboxed ? { type: "dangerFullAccess" } : { type: "readOnly", networkAccess: false } }); break;
       case "turn/start":
@@ -45,6 +48,7 @@ function fixture(account: string, options: { mismatch?: boolean; persistent?: bo
   });
   const open = () => runtime.open({ model: "selected", effort: "max", cwd: process.cwd(),
     mcp: [{ name: "internal", transport: "http", url: "http://127.0.0.1:1", headers: { Authorization: `Bearer ${account}` } }],
+    ...(options.additionalRoots ? { additionalRoots: options.additionalRoots } : {}),
   });
   return { open, frames, notify, child, get closed() { return closed; }, get spawn() { return spawn; }, home };
 }
@@ -61,8 +65,13 @@ async function through(events: AsyncIterator<RuntimeEvent>, kind: RuntimeEvent["
 
 it("opens separate non-persistent Codex threads and binds streamed model and MCP results to the host turn", async () => {
   const a = fixture("alpha");
-  const b = fixture("beta");
+  const extra = [path.resolve("fixture", "one"), path.resolve("fixture", "two")];
+  const b = fixture("beta", { additionalRoots: [...extra, process.cwd(), ...extra] });
   const [first, second] = await Promise.all([a.open(), b.open()]);
+  expect(a.frames.find((frame) => frame.method === "initialize")?.params.capabilities).toMatchObject({ experimentalApi: false });
+  expect(a.frames.find((frame) => frame.method === "thread/start")?.params).not.toHaveProperty("runtimeWorkspaceRoots");
+  expect(b.frames.find((frame) => frame.method === "initialize")?.params.capabilities).toMatchObject({ experimentalApi: true });
+  expect(b.frames.find((frame) => frame.method === "thread/start")?.params.runtimeWorkspaceRoots).toEqual([process.cwd(), ...extra]);
   expect(a.spawn.env).toEqual({ CODEX_HOME: a.home });
   expect(b.spawn.env).toEqual({ CODEX_HOME: b.home });
   expect(a.spawn.args).toEqual(expect.arrayContaining(["app-server", "--disable", "shell_snapshot"]));
@@ -95,7 +104,7 @@ it("opens separate non-persistent Codex threads and binds streamed model and MCP
   expect(result[7]).toMatchObject({ result: { status: "success", answer: "yes", usage: { inputTokens: 98, outputTokens: 2, contextTokens: 40 } } });
 });
 
-it("rejects and reaps a child that changed account, enabled transcript persistence or kept a sandbox before any input", async () => {
+it("rejects and reaps a child that changed account, enabled persistence, kept a sandbox or ignored workspace roots before any input", async () => {
   const wrong = fixture("alpha", { mismatch: true });
   await expect(wrong.open()).rejects.toMatchObject({ code: "failed" });
   expect(wrong.closed).toBe(true);
@@ -106,6 +115,9 @@ it("rejects and reaps a child that changed account, enabled transcript persisten
   const sandboxed = fixture("gamma", { sandboxed: true });
   await expect(sandboxed.open()).rejects.toMatchObject({ code: "unsupported" });
   expect(sandboxed.closed).toBe(true);
+  const ignored = fixture("delta", { additionalRoots: [path.resolve("fixture", "extra")], ignoreRoots: true });
+  await expect(ignored.open()).rejects.toMatchObject({ code: "unsupported" });
+  expect(ignored.closed).toBe(true);
 });
 
 it("runs like Claude's bypassPermissions: unsandboxed, never asking, approving MCP tools, and settles once on disconnect", async () => {
