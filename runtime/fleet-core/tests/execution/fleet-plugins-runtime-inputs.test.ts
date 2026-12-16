@@ -188,7 +188,7 @@ describe("Fleet plugin loading boundaries across agy and Claude", () => {
           require("node:fs").writeFileSync(process.argv[1], JSON.stringify(params));
           send({ id, result: { thread: { id: "thread-1", ephemeral: true }, model: params.model, reasoningEffort: params.config.model_reasoning_effort,
             serviceTier: params.serviceTier, approvalPolicy: params.approvalPolicy, approvalsReviewer: "user",
-            sandbox: { type: params.sandbox === "workspace-write" ? "workspaceWrite" : "readOnly" } } });
+            sandbox: { type: params.sandbox.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()) } } });
         } else send({ id, result: {} });
       });
     `;
