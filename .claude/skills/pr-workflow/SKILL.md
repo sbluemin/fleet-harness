@@ -5,7 +5,9 @@ description: Deliver a fleet-harness change through commit, PR publication, Code
 
 # PR Workflow
 
-Deliver the change on a topic branch to `sbluemin/fleet-harness` through a squash PR into `canary`. PR Target Guard closes PRs aimed elsewhere. Moving `main` is a [release](../release-version-update/SKILL.md), not an ordinary merge. For a local-only change, draft or review-only request, follow that narrower outcome.
+Deliver the change on a topic branch to `sbluemin/fleet-harness` through a squash PR into `canary`. Moving `main` is a [release](../release-version-update/SKILL.md), not an ordinary merge. For a local-only change, draft or review-only request, follow that narrower outcome.
+
+For targets other than `canary`, PR Target Guard comments and closes same-repository PRs when its token can write. On read-only fork PRs it fails the check with instructions to target `canary` instead. The guard won't run if there is a merge conflict or the PR merge commit lacks the `pull_request` workflow (for example, when both branches still carry only the old guard).
 
 Start where the work is:
 

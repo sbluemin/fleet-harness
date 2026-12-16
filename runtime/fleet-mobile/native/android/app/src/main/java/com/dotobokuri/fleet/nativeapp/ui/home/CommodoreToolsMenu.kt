@@ -88,6 +88,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownLightboxHost
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -375,7 +376,8 @@ private fun CommodoreDetailHost(
       }
       .testTag("commodore-detail"),
   ) {
-    Column(Modifier.fillMaxSize()) {
+    MarkdownLightboxHost {
+      Column(Modifier.fillMaxSize()) {
       Box(
         Modifier
           .fillMaxWidth()
@@ -488,6 +490,7 @@ private fun CommodoreDetailHost(
           }
         }
       }
+    }
     }
     val view = summary.view
     if (editing && view != null && canEdit) {

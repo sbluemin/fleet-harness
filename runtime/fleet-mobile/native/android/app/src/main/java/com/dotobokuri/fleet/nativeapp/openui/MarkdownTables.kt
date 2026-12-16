@@ -27,10 +27,13 @@ data class MarkdownTable(
 }
 
 object MarkdownTableLimits {
-  /** 이보다 큰 표는 칸을 만들기 전에 막고 원문을 기존 렌더러로 보인다(성능 경계, 원문 유실 없음). */
-  const val MAX_COLUMNS = 24
-  const val MAX_CELLS = 800
-  /** 칸 하나의 글자 상한. 넘으면 표 전체를 원문으로 보인다(측정 비용·높이 한도). */
+  /** 초대형 표 안전 상한(64열 · 5,000칸). 이 안의 표는 행 페이지네이션 + 가로 스크롤 네이티브 표로 전부 읽을 수 있다. */
+  const val MAX_COLUMNS = 64
+  const val MAX_CELLS = 5_000
+  /** 긴 표의 초기 표시 행 수와 추가 펼치기 단위. */
+  const val INITIAL_VISIBLE_ROWS = 60
+  const val ROW_PAGE_SIZE = 60
+  /** 긴 칸 참조 임계값(2,000자 초과 칸도 누락 없이 칸 안에서 줄바꿈해 표시한다). */
   const val MAX_CELL_CHARS = 2_000
   /** 인라인 서식 중첩 상한(괄호·강조 재귀). 넘는 부분은 글자로 둔다. */
   const val MAX_INLINE_DEPTH = 12
@@ -237,30 +240,26 @@ private fun delimiterAlign(line: String): List<TableAlign>? {
 }
 
 /** [start] 줄에서 표가 시작하면 (표, 다음 줄 번호)를 돌려준다. */
-private fun tableAt(lines: List<String>, start: Int, previousBlank: Boolean): Pair<MarkdownTable, Int>? {
+internal fun tableAt(lines: List<String>, start: Int, previousBlank: Boolean): Pair<MarkdownTable, Int>? {
   val headerLine = lines[start]
   if (headerLine.isBlank() || !headerLine.contains('|')) return null
   val indent = leadingSpaces(headerLine)
-  // 빈 줄 뒤 4칸 들여쓰기는 코드 블록이다. 인용·목록 안은 이번 범위 밖이라 글로 둔다.
+  // 빈 줄 뒤 4칸 들여쓰기는 코드 블록이다.
   if (indent >= 4 && previousBlank) return null
   val trimmed = headerLine.trimStart()
   if (trimmed.startsWith(">") || LIST_ITEM.containsMatchIn(headerLine) || HEADING.containsMatchIn(headerLine)) return null
   val align = delimiterAlign(lines[start + 1]) ?: return null
   val header = splitTableRow(headerLine)
   if (header.size != align.size) return null
-  // 본문 줄의 끝을 먼저 찾고(할당 없음) 한도를 본 뒤에만 칸을 만든다.
+  // 본문 줄의 끝을 먼저 찾고(할당 없음) 극단 안전 한도(64열·5,000칸)를 본 뒤에만 칸을 만든다.
   var end = start + 2
-  var longest = headerLine.length
   while (end < lines.size && !startsOtherBlock(lines[end])) {
-    if (lines[end].length > longest) longest = lines[end].length
     end++
   }
   val raw = lines.subList(start, end).joinToString("\n")
   val bodyRows = end - (start + 2)
   val cells = header.size.toLong() * (bodyRows + 1)
-  if (header.size > MarkdownTableLimits.MAX_COLUMNS || cells > MarkdownTableLimits.MAX_CELLS ||
-    (longest > MarkdownTableLimits.MAX_CELL_CHARS && lines.subList(start, end).any { row -> splitTableRow(row).any { it.length > MarkdownTableLimits.MAX_CELL_CHARS } })
-  ) {
+  if (header.size > MarkdownTableLimits.MAX_COLUMNS || cells > MarkdownTableLimits.MAX_CELLS) {
     return MarkdownTable(header.take(MarkdownTableLimits.MAX_COLUMNS), align.take(MarkdownTableLimits.MAX_COLUMNS), emptyList(), raw, oversized = true) to end
   }
   val rows = ArrayList<List<String>>(bodyRows)
@@ -273,7 +272,7 @@ private fun tableAt(lines: List<String>, start: Int, previousBlank: Boolean): Pa
 
 // ---- 칸 안 인라인 서식
 
-enum class InlineStyle { BOLD, ITALIC, CODE, STRIKE, LINK }
+enum class InlineStyle { BOLD, ITALIC, CODE, STRIKE, LINK, OBJECTIVE_LINK, FILE_REF }
 
 /** [url]은 링크일 때만, 안전 판정([safeLinkUrl])을 통과한 주소다. */
 data class InlineSpan(val start: Int, val end: Int, val style: InlineStyle, val url: String? = null)
@@ -308,24 +307,30 @@ fun safeLinkUrl(raw: String): String? {
 }
 
 private fun isWordChar(c: Char) = c.isLetterOrDigit()
-private fun isEmailChar(c: Char) = c.code < 128 && (c.isLetterOrDigit() || c in "._+-")
+private fun isEmailChar(c: Char) = c.code < 128 && (c.isLetterOrDigit() || c in "._+-%")
 
 /**
- * 인라인 서식: 코드(`…`), 굵게(**…**·__…__), 기울임(*…*·단어 경계의 _…_), 취소선(~~…~~), 링크([글](주소)),
- * 이미지(![대체](주소) — 불러오지 않고 대체 글을 링크로), 참조형 링크([글][이름]·[이름]), 맨 주소(http(s)://·www.),
- * 맨 이메일(주소 하나), 단일·이중 물결 취소선, 역슬래시 이스케이프, `<br>` 줄바꿈(코드 밖만).
+ * 인라인 서식: 코드(`…`), 굵게(**…**·__…__), 기울임(*…*·단어 경계의 _…_), 굵은 기울임(***…***·___…___),
+ * 취소선(~~…~~·~…~), 링크([글](주소)), 목표 링크(objective:<uuid>), 파일 링크(경로·행·열 보존 코드 표기),
+ * 미해결 위키 링크([[wiki:id]] 원문 보존), 참조형 링크([글][이름]·[이름]), 맨 주소(http(s)://·www.),
+ * 맨 이메일(주소 하나), 역슬래시 이스케이프, `<br>` 줄바꿈(코드 밖만).
  * 코드 안은 서식을 보지 않는다. 짝이 없는 기호는 글자로 남긴다. 중첩은 [MarkdownTableLimits.MAX_INLINE_DEPTH]까지.
- * 링크는 [safeLinkUrl]을 통과한 주소만 url을 달고, 아니면 글만 남긴다(밑줄도 없음). HTML은 실행하지 않고 글자로 둔다.
+ * HTML은 실행하지 않고 글자로 둔다.
  */
 /** 참조형 링크 정의의 이름 정규화(대소문자·공백 무시, CommonMark). */
 fun normalizeLinkLabel(label: String): String = label.trim().lowercase().replace(Regex("\\s+"), " ")
 
-private val EMAIL = java.util.regex.Pattern.compile("[A-Za-z0-9._+-]+@[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+")
+private val EMAIL = java.util.regex.Pattern.compile("[A-Za-z0-9._+%-]+@[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+")
 
 /**
- * [refs]는 같은 글 구간의 참조형 링크 정의(정규화한 이름 → 원문 주소)다. 주소는 쓸 때 [safeLinkUrl]로 다시 판정한다.
+ * [refs]는 메시지 전역 참조형 링크 정의(정규화한 이름 → 원문 주소)다. 주소는 쓸 때 [safeLinkUrl]·[parseObjectiveLinkId]로 다시 판정한다.
+ * [shortenBareUrls]가 true면 맨 `http(s)://`·`www.` 주소를 데스크톱 [shortLinkLabel] 규칙대로 줄여 표시한다.
  */
-fun parseInline(source: String, refs: Map<String, String> = emptyMap()): InlineText {
+fun parseInline(
+  source: String,
+  refs: Map<String, String> = emptyMap(),
+  shortenBareUrls: Boolean = false,
+): InlineText {
   val text = StringBuilder()
   val spans = ArrayList<InlineSpan>()
   val src = source
@@ -358,7 +363,7 @@ fun parseInline(source: String, refs: Map<String, String> = emptyMap()): InlineT
           val url = safeLinkUrl(inner) ?: if (EMAIL.matcher(inner).matches()) safeLinkUrl("mailto:$inner") else null
           if (url != null) {
             val start = text.length
-            text.append(inner)
+            text.append(if (shortenBareUrls && !url.startsWith("mailto:", ignoreCase = true)) shortLinkLabel(url) else inner)
             spans.add(InlineSpan(start, text.length, InlineStyle.LINK, url))
             i = close + 1
             continue
@@ -381,6 +386,15 @@ fun parseInline(source: String, refs: Map<String, String> = emptyMap()): InlineT
         i += ticks
         continue
       }
+      // 미해결 위키 링크 `[[wiki:id]]`: 원문 그대로 평문 보존(참조형 링크 파서가 깨뜨리지 않게 보호).
+      if (c == '[' && i + 1 < to && src[i + 1] == '[') {
+        val closeWiki = src.indexOf("]]", i + 2)
+        if (closeWiki in (i + 2) until minOf(to, i + 256) && !src.substring(i + 2, closeWiki).contains('\n')) {
+          text.append(src, i, closeWiki + 2)
+          i = closeWiki + 2
+          continue
+        }
+      }
       val image = c == '!' && i + 1 < to && src[i + 1] == '['
       if (c == '[' || image) {
         val open = if (image) i + 1 else i
@@ -388,11 +402,26 @@ fun parseInline(source: String, refs: Map<String, String> = emptyMap()): InlineT
         if (close > 0 && close + 1 < to && src[close + 1] == '(') {
           val paren = findClosing(src, close + 2, to, '(', ')')
           if (paren > 0) {
-            val target = src.substring(close + 2, paren).trim().substringBefore(' ').removePrefix("<").removeSuffix(">")
-            val url = safeLinkUrl(target)
+            val target = extractInlineLinkTarget(src.substring(close + 2, paren))
+            val objId = if (!image) parseObjectiveLinkId(target) else null
+            val url = if (objId == null) safeLinkUrl(target) else null
+            val fileRef = if (!image && objId == null && url == null) parseFileRef(target) else null
             val start = text.length
-            if (image && close == open + 1) text.append(url?.let { java.net.URI(it).host } ?: target) else parse(open + 1, close, depth + 1, true)
-            if (url != null) spans.add(InlineSpan(start, text.length, InlineStyle.LINK, url))
+            when {
+              objId != null -> {
+                if (close == open + 1) text.append("objective:$objId") else parse(open + 1, close, depth + 1, true)
+                spans.add(InlineSpan(start, text.length, InlineStyle.OBJECTIVE_LINK, "objective:$objId"))
+              }
+              fileRef != null -> {
+                val rawLabel = src.substring(open + 1, close)
+                text.append(formatFileRefLabel(rawLabel, fileRef))
+                spans.add(InlineSpan(start, text.length, InlineStyle.FILE_REF))
+              }
+              else -> {
+                if (image && close == open + 1) text.append(url?.let { java.net.URI(it).host } ?: target) else parse(open + 1, close, depth + 1, true)
+                if (url != null) spans.add(InlineSpan(start, text.length, InlineStyle.LINK, url))
+              }
+            }
             i = paren + 1
             continue
           }
@@ -411,17 +440,44 @@ fun parseInline(source: String, refs: Map<String, String> = emptyMap()): InlineT
           }
           val target = refs[normalizeLinkLabel(label)]
           if (target != null) {
-            val url = safeLinkUrl(target)
+            val objId = if (!image) parseObjectiveLinkId(target) else null
+            val url = if (objId == null) safeLinkUrl(target) else null
+            val fileRef = if (!image && objId == null && url == null) parseFileRef(target) else null
             val start = text.length
-            if (image && close == open + 1) text.append(url?.let { java.net.URI(it).host } ?: label) else parse(open + 1, close, depth + 1, true)
-            if (url != null) spans.add(InlineSpan(start, text.length, InlineStyle.LINK, url))
+            when {
+              objId != null -> {
+                if (close == open + 1) text.append("objective:$objId") else parse(open + 1, close, depth + 1, true)
+                spans.add(InlineSpan(start, text.length, InlineStyle.OBJECTIVE_LINK, "objective:$objId"))
+              }
+              fileRef != null -> {
+                val rawLabel = src.substring(open + 1, close)
+                text.append(formatFileRefLabel(rawLabel, fileRef))
+                spans.add(InlineSpan(start, text.length, InlineStyle.FILE_REF))
+              }
+              else -> {
+                if (image && close == open + 1) text.append(url?.let { java.net.URI(it).host } ?: label) else parse(open + 1, close, depth + 1, true)
+                if (url != null) spans.add(InlineSpan(start, text.length, InlineStyle.LINK, url))
+              }
+            }
             i = after
             continue
           }
         }
       }
+      // 맨 목표 링크: objective:<uuid>
+      if (!inLink && (c == 'o' || c == 'O') && src.startsWith("objective:", i, ignoreCase = true) && (i == from || !isWordChar(src[i - 1]))) {
+        val m = BARE_OBJECTIVE_REGEX.matchAt(src, i)
+        if (m != null && m.range.last < to) {
+          val uuid = m.groupValues[1].lowercase()
+          val start = text.length
+          text.append("objective:$uuid")
+          spans.add(InlineSpan(start, text.length, InlineStyle.OBJECTIVE_LINK, "objective:$uuid"))
+          i = m.range.last + 1
+          continue
+        }
+      }
       // 자동 링크는 웹(Marked 16 gfm)처럼 단어 경계를 요구하지 않는다(`가https://…`, `x-www.…`도 링크). 링크 글 안에서는 하지 않는다.
-      // 맨 이메일은 주소 글자(영문·숫자·`._+-`) 묶음이 시작하는 자리에서만 본다.
+      // 맨 이메일은 주소 글자(영문·숫자·`._+-%`) 묶음이 시작하는 자리에서만 본다.
       if (!inLink && isEmailChar(c) && (i == from || !isEmailChar(src[i - 1]))) {
         // 맨 이메일(주소 하나): 끝이 `-`·`_`면 링크가 아니다(GFM).
         val m = EMAIL.matcher(src).region(i, minOf(to, i + 320))
@@ -453,13 +509,30 @@ fun parseInline(source: String, refs: Map<String, String> = emptyMap()): InlineT
         val url = safeLinkUrl(bare + raw)
         if (url != null) {
           val start = text.length
-          text.append(raw)
+          text.append(if (shortenBareUrls) shortLinkLabel(url) else raw)
           spans.add(InlineSpan(start, text.length, InlineStyle.LINK, url))
           i = end
           continue
         }
       }
       val underscoreOk = c == '_' && (i == from || !isWordChar(src[i - 1]))
+      // 다중 강조(***굵은 기울임*** / ___굵은 기울임___)를 ** / * 보다 먼저 처리해 잔여 기호를 남기지 않는다.
+      if (src.startsWith("***", i) || (src.startsWith("___", i) && underscoreOk)) {
+        val tripleMark = if (c == '*') "***" else "___"
+        val contentStart = i + 3
+        var end = src.indexOf(tripleMark, contentStart)
+        while (tripleMark[0] == '_' && end in contentStart until to && end + 3 < to && isWordChar(src[end + 3])) {
+          end = src.indexOf(tripleMark, end + 1)
+        }
+        if (end in (contentStart + 1) until to && !src[contentStart].isWhitespace() && !src[end - 1].isWhitespace()) {
+          val start = text.length
+          parse(contentStart, end, depth + 1, inLink)
+          spans.add(InlineSpan(start, text.length, InlineStyle.BOLD))
+          spans.add(InlineSpan(start, text.length, InlineStyle.ITALIC))
+          i = end + 3
+          continue
+        }
+      }
       val pair = when {
         src.startsWith("**", i) -> "**" to InlineStyle.BOLD
         src.startsWith("__", i) && underscoreOk -> "__" to InlineStyle.BOLD

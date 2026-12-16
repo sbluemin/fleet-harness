@@ -15,6 +15,8 @@ import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownImagePolicy
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -114,10 +116,11 @@ class ConsoleSessionHandle internal constructor(
   private val onRosterEvent: (HomeRosterEvent, String?) -> Unit = { _, _ -> },
   private val onUnauthorized: (Boolean) -> Unit,
   private val onAvatarBook: (Map<String, AvatarLook>) -> Unit = { },
-) : AttachmentTransport {
+) : AttachmentTransport, MarkdownImageLoader {
   private val lifetime = RequestLifetime()
   @Volatile private var credentials = cookies.toMap()
   val isValid: Boolean get() = lifetime.isValid
+  override val consoleOrigin: String get() = target.origin
 
   internal fun reportRosterEvent(event: HomeRosterEvent, commodoreId: String? = null) {
     if (!isValid || accessGrade != ConsoleEntry.ACCESS_FULL) return
@@ -333,6 +336,16 @@ class ConsoleSessionHandle internal constructor(
       503 -> throw FleetException(FleetErrorCode.SERVER_BUSY, httpStatus = 503)
       else -> throw FleetException(FleetErrorCode.UNREACHABLE, httpStatus = res.status)
     }
+  }
+
+  override suspend fun fetchConsoleImage(pathAndQuery: String): ByteArray? {
+    if (!isValid || accessGrade != ConsoleEntry.ACCESS_FULL) return null
+    if (!MarkdownImagePolicy.isSafeConsolePath(pathAndQuery)) return null
+    val pinned = client as? FleetRemoteClient ?: return null
+    val res = perform { request -> pinned.fetchConsoleImage(target, credentials, pathAndQuery, request) }
+    if (res.status !in 200..299 || res.body.isEmpty()) return null
+    if (AttachmentWire.sniffImageFormat(res.body) == null) return null
+    return res.body
   }
 
   private suspend fun attachmentRequest(

@@ -148,6 +148,7 @@ import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
+import com.dotobokuri.fleet.nativeapp.openui.ObjectiveLinkPreview
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiSegment
@@ -235,6 +236,8 @@ fun CommodoreConversationScreen(
   ownerRequest: MutableState<OwnerConversationRequest?>? = null,
   /** OpenUI `objective:<id>` opens only an objective this commodore owns (checked at render and click). */
   canOpenObjective: (objectiveId: String) -> Boolean = { false },
+  /** Resolves objective metadata in memory for destination preview cards (zero network). */
+  resolveObjective: (objectiveId: String) -> ObjectiveLinkPreview? = { null },
   /** OpenUI `commodore:<id>` opens only a commodore in the current roster. */
   canOpenCommodore: (commodoreId: String) -> Boolean = { false },
   onOpenCommodore: ((commodoreId: String) -> Unit)? = null,
@@ -245,7 +248,7 @@ fun CommodoreConversationScreen(
   key(scope, session.sessionKey) {
     CommodoreConversationBody(
       scope, session, modifier, commodoreName, isActive, tone, onOpenObjective, ownerRequest,
-      canOpenObjective, canOpenCommodore, onOpenCommodore,
+      canOpenObjective, resolveObjective, canOpenCommodore, onOpenCommodore,
     )
   }
 }
@@ -261,6 +264,7 @@ private fun CommodoreConversationBody(
   onOpenObjective: ((objectiveId: String) -> Unit)?,
   ownerRequest: MutableState<OwnerConversationRequest?>?,
   canOpenObjective: (objectiveId: String) -> Boolean,
+  resolveObjective: (objectiveId: String) -> ObjectiveLinkPreview?,
   canOpenCommodore: (commodoreId: String) -> Boolean,
   onOpenCommodore: ((commodoreId: String) -> Unit)?,
 ) {
@@ -707,6 +711,8 @@ private fun CommodoreConversationBody(
                       draft = if (openUiLive) controller::fillDraftFromOpenUi else null,
                       canOpen = openUiNavigator::canOpen,
                       open = openUiNavigator::open,
+                      resolveObjective = resolveObjective,
+                      imageLoader = session,
                     ),
                     commodoreId = scopeKey.commodoreId,
                     commodoreName = uiState.commodoreDisplayName,
@@ -737,6 +743,10 @@ private fun CommodoreConversationBody(
                     reportObjectives = uiState.liveReply?.reportObjectives.orEmpty(),
                     isContinuedFromSameSpeaker = continued,
                     isStreaming = true,
+                  ),
+                  openUiPorts = OpenUiPorts(
+                    resolveObjective = resolveObjective,
+                    imageLoader = session,
                   ),
                   commodoreId = scopeKey.commodoreId,
                   commodoreName = uiState.commodoreDisplayName,

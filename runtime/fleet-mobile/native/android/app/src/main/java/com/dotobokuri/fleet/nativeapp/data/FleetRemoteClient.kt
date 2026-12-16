@@ -3,6 +3,7 @@ package com.dotobokuri.fleet.nativeapp.data
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveRecordsRequest
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentEndpoint
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownImagePolicy
 import com.dotobokuri.fleet.nativeapp.objectives.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleReadRoute
@@ -272,6 +273,29 @@ internal class FleetRemoteClient(
       cookies = cookies,
       includeOrigin = true,
       maxResponseBytes = if (isPreview) MAX_ATTACHMENT_BYTES else MAX_RESPONSE_BODY_BYTES,
+      request = request,
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
+  }
+
+  fun fetchConsoleImage(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+    pathAndQuery: String,
+    request: RequestLifetime,
+  ): ConsoleJSONResponse {
+    require(MarkdownImagePolicy.isSafeConsolePath(pathAndQuery)) { "Unsafe console image path" }
+    val response = executeRaw(
+      target = target,
+      url = target.origin + pathAndQuery,
+      method = "GET",
+      body = null,
+      contentType = null,
+      accept = "image/png, image/jpeg, image/gif, image/webp",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = MAX_ATTACHMENT_BYTES,
       request = request,
     )
     if (response.code == 401) throw FleetException(response.authError(), 401)

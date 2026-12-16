@@ -19,6 +19,8 @@ struct FleetMessageBodyView<Prose: View>: View {
   let prose: (String) -> Prose
   /// 공통 마크다운 모드에서 메시지 맨 앞 머리말(웹 frontmatter 카드). 그 밖에서는 비어 있다.
   var frontmatter: [MarkdownFrontmatter.Entry] = []
+  /// 메시지 전체에서 수집한 참조형 링크 정의(최상위 표 칸과 목적지 미리보기에서도 공유).
+  var references: [String: String] = [:]
 
   init(
     raw: String,
@@ -41,14 +43,26 @@ struct FleetMessageBodyView<Prose: View>: View {
   }
 
   var body: some View {
-    if frontmatter.isEmpty {
-      content
-    } else {
-      VStack(alignment: .leading, spacing: 8) {
+    let destinations = MarkdownLinkClassifier.extractDestinations(from: raw, references: references, ports: ports)
+    VStack(alignment: .leading, spacing: 8) {
+      if !frontmatter.isEmpty {
         MarkdownFrontmatterView(entries: frontmatter, fontSize: fontSize, foreground: foreground)
-        content
+      }
+      content
+      if !destinations.isEmpty {
+        MarkdownLinkPreviewsView(destinations: destinations, ports: ports, labels: labels, fontSize: fontSize)
       }
     }
+    .environment(\.openURL, OpenURLAction { url in
+      if let objId = MarkdownLinkClassifier.objectiveId(fromInternalURL: url) {
+        let target = "objective:\(objId)"
+        if ports.canOpen(target) {
+          ports.open(target)
+        }
+        return .handled
+      }
+      return .systemAction
+    })
   }
 
   @ViewBuilder
@@ -59,12 +73,22 @@ struct FleetMessageBodyView<Prose: View>: View {
           switch segment {
           case .prose(let text):
             prose(text)
-          case .code(let language, let content, _):
-            OpenUICodeBlockView(language: language, content: content, labels: labels, fontSize: fontSize, foreground: foreground)
+          case .code(let language, let content, let closed):
+            if language?.lowercased() == "mermaid", (!isStreaming || closed) {
+              MermaidBlockView(source: content, labels: labels, fontSize: fontSize, foreground: foreground)
+            } else {
+              OpenUICodeBlockView(language: language, content: content, labels: labels, fontSize: fontSize, foreground: foreground)
+            }
           case .openUI(let source, let closed):
             OpenUIBlockView(source: source, closed: closed, isStreaming: isStreaming, labels: labels, fontSize: fontSize, foreground: foreground, ports: ports)
           case .table(let table):
-            MarkdownTableView(table: table, labels: labels, fontSize: fontSize, foreground: foreground)
+            MarkdownTableView(
+              table: MarkdownBlockParser.resolveTableReferences(table, references),
+              labels: labels,
+              fontSize: fontSize,
+              foreground: foreground,
+              ports: ports
+            )
           }
         }
       }
@@ -165,11 +189,12 @@ struct OpenUICodeBlockView: View {
         Spacer(minLength: 8)
         OpenUICopyButton(text: content, labels: labels, fontSize: fontSize)
       }
-      ScrollView(.horizontal, showsIndicators: false) {
-        Text(verbatim: content)
+      ScrollView(.horizontal, showsIndicators: true) {
+        Text(MarkdownSyntaxHighlighter.highlight(content, language: language, isDark: colorScheme == .dark))
           .font(.system(size: max(12, fontSize * 0.86), design: .monospaced))
           .foregroundStyle(foreground)
           .textSelection(.enabled)
+          .fixedSize(horizontal: true, vertical: false)
           .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
@@ -1017,16 +1042,19 @@ struct MarkdownTableView: View {
   let labels: OpenUILabels
   let fontSize: CGFloat
   let foreground: Color
+  var ports: OpenUIPorts = OpenUIPorts()
 
   private var cellSize: CGFloat { fontSize * 0.93 }
   private var columns: Int { min(table.header.count, MarkdownTable.maxRenderedColumns) }
-  private var shownRows: ArraySlice<[String]> { table.rows.prefix(MarkdownTable.maxRenderedRows) }
+  private var shownRows: ArraySlice<[String]> { table.rows.prefix(visibleRowLimit) }
+  private var remainingRows: Int { max(0, table.rows.count - visibleRowLimit) }
   private var truncated: Bool { table.isTruncated }
   /// 넓은 표에서 칸이 줄을 바꾸기 시작하는 폭(글자 14개 폭, 최소 160pt).
   private var wrapCap: CGFloat { max(160, cellSize * 14) }
 
   /// 가로 스크롤 상태 — 가려진 쪽이 바뀔 때만 갱신한다(스크롤 픽셀마다 표를 다시 그리지 않는다).
   @State private var hiddenEdges = MarkdownTableHiddenEdges()
+  @State private var visibleRowLimit: Int = MarkdownTable.initialPageRows
   private static let scrollSpace = "markdownTableScroll"
   private var hiddenLeading: Bool { hiddenEdges.leading }
   private var hiddenTrailing: Bool { hiddenEdges.trailing }
@@ -1050,6 +1078,27 @@ struct MarkdownTableView: View {
         .coordinateSpace(.named(Self.scrollSpace))
         // 더 볼 내용이 남은 쪽만 투명도로 흐린다(배경색과 무관한 mask).
         .mask { edgeFadeMask }
+      }
+      if remainingRows > 0 {
+        HStack(spacing: 8) {
+          Button(labels.tableShowMore(min(MarkdownTable.pageStepRows, remainingRows))) {
+            visibleRowLimit = min(table.rows.count, visibleRowLimit + MarkdownTable.pageStepRows)
+          }
+          .font(.system(size: max(11, fontSize * 0.78), weight: .semibold))
+          .buttonStyle(.bordered)
+          .tint(.primary)
+          .controlSize(.mini)
+
+          if remainingRows > MarkdownTable.pageStepRows {
+            Button(labels.tableShowAll) {
+              visibleRowLimit = table.rows.count
+            }
+            .font(.system(size: max(11, fontSize * 0.78), weight: .medium))
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+          }
+        }
+        .padding(.top, 2)
       }
       if truncated {
         OpenUISourceDisclosure(note: labels.tableTruncated, source: table.source, labels: labels, fontSize: fontSize)
@@ -1134,7 +1183,7 @@ struct MarkdownTableView: View {
   }
 
   private func cell(_ text: String, column: Int, header: Bool) -> some View {
-    MarkdownInlineText.text(text)
+    MarkdownInlineText.text(text, ports: ports)
       .font(.system(size: cellSize, weight: header ? .medium : .regular))
       .multilineTextAlignment(textAlignment(column))
       .textSelection(.enabled)
@@ -1180,13 +1229,15 @@ private struct MarkdownTableHiddenEdges: Equatable {
   var trailing = false
 }
 
-/// 인라인 서식(굵게·기울임·취소선·코드·안전한 링크, `<br>` 줄바꿈). 해석에 실패하면 글자 그대로 둔다.
+/// 인라인 서식(굵게·기울임·취소선·코드·안전한 링크·목표 링크·파일 좌표, `<br>` 줄바꿈). 해석에 실패하면 글자 그대로 둔다.
 enum MarkdownInlineText {
   private static let syntax = CharacterSet(charactersIn: "*_~`[]<&\\")
 
-  static func text(_ raw: String) -> Text {
-    guard raw.rangeOfCharacter(from: syntax) != nil || raw.contains("@") || raw.contains("www.") || raw.contains("http") else { return Text(verbatim: raw) }
-    if let attributed = MarkdownInline.attributed(raw) { return Text(attributed) }
+  static func text(_ raw: String, ports: OpenUIPorts = OpenUIPorts()) -> Text {
+    guard raw.rangeOfCharacter(from: syntax) != nil || raw.contains("@") || raw.contains("www.") || raw.contains("http") || raw.lowercased().contains("objective:") else {
+      return Text(verbatim: raw)
+    }
+    if let attributed = MarkdownInline.attributed(raw, ports: ports) { return Text(attributed) }
     return Text(verbatim: raw)
   }
 }
@@ -1202,9 +1253,18 @@ extension FleetMessageBodyView where Prose == MarkdownProseView {
     let body = front?.content ?? raw
     let references = MarkdownBlockParser.referenceDefinitions(in: body)
     self.init(raw: body, isStreaming: isStreaming, openui: openui, isKorean: isKorean, fontSize: fontSize, foreground: foreground, ports: ports) { prose in
-      MarkdownProseView(markdown: prose, references: references, fontSize: fontSize, foreground: foreground, labels: labels)
+      MarkdownProseView(
+        markdown: prose,
+        references: references,
+        isStreaming: isStreaming,
+        fontSize: fontSize,
+        foreground: foreground,
+        labels: labels,
+        ports: ports
+      )
     }
     self.frontmatter = front?.entries ?? []
+    self.references = references
   }
 }
 
@@ -1212,12 +1272,20 @@ extension FleetMessageBodyView where Prose == MarkdownProseView {
 struct MarkdownProseView: View {
   let markdown: String
   var references: [String: String] = [:]
+  var isStreaming: Bool = false
   let fontSize: CGFloat
   let foreground: Color
   let labels: OpenUILabels
+  var ports: OpenUIPorts = OpenUIPorts()
 
   var body: some View {
-    MarkdownBlocksView(blocks: MarkdownBlockParser.parseCached(markdown, references: references), fontSize: fontSize, foreground: foreground, labels: labels)
+    MarkdownBlocksView(
+      blocks: MarkdownBlockParser.parseCached(markdown, references: references, isStreaming: isStreaming),
+      fontSize: fontSize,
+      foreground: foreground,
+      labels: labels,
+      ports: ports
+    )
   }
 }
 
@@ -1249,6 +1317,7 @@ struct MarkdownBlocksView: View {
   let fontSize: CGFloat
   let foreground: Color
   let labels: OpenUILabels
+  var ports: OpenUIPorts = OpenUIPorts()
 
   var body: some View {
     VStack(alignment: .leading, spacing: fontSize * 0.55) {
@@ -1266,14 +1335,18 @@ struct MarkdownBlocksView: View {
         case .quote(let inner):
           HStack(alignment: .top, spacing: 8) {
             RoundedRectangle(cornerRadius: 1.5).fill(Color.accentColor.opacity(0.65)).frame(width: 3)
-            MarkdownBlocksView(blocks: inner, fontSize: fontSize * 0.95, foreground: foreground.opacity(0.86), labels: labels)
+            MarkdownBlocksView(blocks: inner, fontSize: fontSize * 0.95, foreground: foreground.opacity(0.86), labels: labels, ports: ports)
           }
           .padding(.vertical, 2)
 
         case .list(let items):
-          VStack(alignment: .leading, spacing: fontSize * 0.3) {
+          VStack(alignment: .leading, spacing: fontSize * 0.35) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-              HStack(alignment: .firstTextBaseline, spacing: 6) {
+              let singleParagraph: String? = {
+                if item.blocks.count == 1, case .paragraph(let text) = item.blocks[0] { return text }
+                return nil
+              }()
+              HStack(alignment: singleParagraph != nil ? .firstTextBaseline : .top, spacing: 6) {
                 if let done = item.task {
                   Image(systemName: done ? "checkmark.square" : "square")
                     .font(.system(size: fontSize * 0.9))
@@ -1285,7 +1358,11 @@ struct MarkdownBlocksView: View {
                     .foregroundStyle(foreground.opacity(0.7))
                     .monospacedDigit()
                 }
-                inline(item.text, size: fontSize, weight: .regular)
+                if let singleParagraph {
+                  inline(singleParagraph, size: fontSize, weight: .regular)
+                } else if !item.blocks.isEmpty {
+                  MarkdownBlocksView(blocks: item.blocks, fontSize: fontSize, foreground: foreground, labels: labels, ports: ports)
+                }
               }
               .padding(.leading, CGFloat(item.depth) * fontSize * 1.1)
             }
@@ -1294,12 +1371,18 @@ struct MarkdownBlocksView: View {
         case .code(let language, let content):
           OpenUICodeBlockView(language: language, content: content, labels: labels, fontSize: fontSize, foreground: foreground)
 
+        case .mermaid(let source):
+          MermaidBlockView(source: source, labels: labels, fontSize: fontSize, foreground: foreground)
+
+        case .image(let alt, let source):
+          MarkdownImageView(alt: alt, source: source, labels: labels, fontSize: fontSize, imageLoader: ports.imageLoader)
+
         case .rule:
           Rectangle().fill(foreground.opacity(0.18)).frame(height: 1).padding(.vertical, fontSize * 0.2)
             .accessibilityHidden(true)
 
         case .table(let table):
-          MarkdownTableView(table: table, labels: labels, fontSize: fontSize, foreground: foreground)
+          MarkdownTableView(table: table, labels: labels, fontSize: fontSize, foreground: foreground, ports: ports)
         }
       }
     }
@@ -1307,7 +1390,7 @@ struct MarkdownBlocksView: View {
   }
 
   private func inline(_ text: String, size: CGFloat, weight: Font.Weight) -> some View {
-    MarkdownInlineText.text(text)
+    MarkdownInlineText.text(text, ports: ports)
       .font(.system(size: size, weight: weight))
       .lineSpacing(size * 0.25)
       .foregroundStyle(foreground)
