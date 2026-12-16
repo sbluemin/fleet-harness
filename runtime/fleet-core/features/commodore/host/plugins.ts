@@ -156,6 +156,12 @@ const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]{0,127})(:-[^}]*)?\}/g;
 const RESERVED_KEY = /^(?:PATH|HOME|SHELL|USER|LOGNAME|PWD|TMPDIR|TEMP|TMP|NODE_OPTIONS|NODE_PATH|(?:LD|DYLD|CLAUDE|ANTHROPIC|FLEET|FLEET_CONSOLE|NPM|npm)_[A-Za-z0-9_]*)$/;
 export const MAX_PLUGIN_KEY_BYTES = 8_192;
 const GLOBAL_FILE = "global.json";
+/**
+ * `loaded/` 사본 형식 표식(`.claude-plugin/` 안). 표식이 이 값이 아닌 사본은 다시 만든다 — 상대 링크를 절대 링크로 바꿔 복사하던
+ * 이전 사본(agy 가 "points outside"로 거부한다)이 다음 읽기에서 고쳐지게.
+ */
+const LOADED_COPY_MARKER = ".fleet-loaded-copy";
+const LOADED_COPY_FORMAT = "2";
 const KEYS_FILE = "keys.json";
 const PRESET_REFRESH_MS = 24 * 60 * 60_000;
 /**
@@ -214,6 +220,9 @@ export function detectMarketplaceSource(raw: string, rawRef?: string): { readonl
   return null;
 }
 
+const readText = (file: string): string => {
+  try { return fs.readFileSync(file, "utf8"); } catch { return ""; }
+};
 const readJson = (file: string): unknown => {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return undefined; }
 };
@@ -980,10 +989,11 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     if (ownManifest || entry?.strict !== false) return install.installPath;
     const { plugin, marketplace } = splitPluginId(id);
     const target = path.join(loadedRoot, marketplace, plugin, path.basename(install.installPath));
-    if (fs.existsSync(path.join(target, ".claude-plugin", "plugin.json"))) return target;
+    if (fs.existsSync(path.join(target, ".claude-plugin", "plugin.json")) && readText(path.join(target, ".claude-plugin", LOADED_COPY_MARKER)) === LOADED_COPY_FORMAT) return target;
     fs.rmSync(path.join(loadedRoot, marketplace, plugin), { recursive: true, force: true });
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.cpSync(install.installPath, target, { recursive: true, dereference: false, filter: (source) => path.basename(source) !== ".in_use" });
+    // 링크는 쓰인 그대로 옮긴다 — 상대 링크가 원본 캐시를 가리키는 절대 링크로 바뀌면 사본 밖을 가리키게 된다.
+    fs.cpSync(install.installPath, target, { recursive: true, dereference: false, verbatimSymlinks: true, filter: (source) => path.basename(source) !== ".in_use" });
     const manifest: Record<string, unknown> = { name: plugin };
     if (typeof entry.version === "string") manifest.version = entry.version;
     if (typeof entry.description === "string") manifest.description = entry.description;
@@ -993,6 +1003,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     fs.mkdirSync(metaDir, { recursive: true });
     fs.rmSync(path.join(metaDir, "marketplace.json"), { force: true });
     fs.writeFileSync(path.join(metaDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
+    fs.writeFileSync(path.join(metaDir, LOADED_COPY_MARKER), LOADED_COPY_FORMAT);
     return target;
   };
 
@@ -1452,7 +1463,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   const homes = createPluginHomes({
     managed: () => resolve(readGlobalRecord().plugins).map(({ id, name, path: dir }) => ({ id, name, path: dir })),
     listPluginHomes: options.listPluginHomes ?? (async () => []),
-    mcpServersOf: (dir, name) => pluginMcpServers(dir, name),
+    mcpServersOf: (dir, name, manifest) => pluginMcpServers(dir, name, manifest),
     ...(options.env ? { env: options.env } : {}),
   });
 

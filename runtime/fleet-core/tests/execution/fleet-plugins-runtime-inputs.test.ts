@@ -75,7 +75,7 @@ describe("Fleet plugin loading boundaries across agy and Claude", () => {
     expect(fs.existsSync(path.join(claudeHome, "plugins"))).toBe(false);
   });
 
-  it("starts agy with the chosen home, without injecting a second plugin tree or Claude MCP", async () => {
+  it("starts agy with the chosen home and its synced plugins, skipping an unsynced one without a second plugin tree or Claude MCP", async () => {
     const root = await makeTempDir("fleet-agy-isolated-home-");
     const claudeDir = path.join(root, ".claude");
     const isolatedGeminiDir = path.join(root, "isolated-agy");
@@ -113,6 +113,9 @@ describe("Fleet plugin loading boundaries across agy and Claude", () => {
       await fsp.writeFile(path.join(theater, ".claude", "skills", "theater-skill", "SKILL.md"), "---\nname: theater-skill\n---\nTheater skill.\n");
 
       const plugin = path.join(root, "commodore-plugins", "source");
+      // 홈에 맞추지 못한 플러그인(예: 변환 실패로 stale)은 그 플러그인만 빼고 세션을 연다.
+      const unsynced = path.join(root, "commodore-plugins", "unsynced");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const selectedRoot = path.join(isolatedGeminiDir, "selected");
       await fsp.mkdir(selectedRoot, { recursive: true });
       const runtimes = {
@@ -120,9 +123,9 @@ describe("Fleet plugin loading boundaries across agy and Claude", () => {
           codexSessionPlugins: async () => { throw new Error("unexpected_codex_plugins"); },
           agySessionPlugins: async (home: string, paths: readonly string[]) => {
             expect(home).toBe(isolatedGeminiDir);
-            expect(paths).toEqual([plugin]);
+            expect(paths).toEqual([plugin, unsynced]);
             return {
-              additionalRoots: [selectedRoot], missing: [],
+              additionalRoots: [selectedRoot], missing: [unsynced],
               externalMcpServers: { managed: { type: "http" as const, url: "https://managed.invalid/mcp" } },
               dispose: async () => {},
             };
@@ -139,7 +142,7 @@ describe("Fleet plugin loading boundaries across agy and Claude", () => {
         },
       };
       const controller = new AbortController();
-      const policy = await prepareClaudeSession({ cliId: "claude", cwd: root, pluginDirs: [plugin] });
+      const policy = await prepareClaudeSession({ cliId: "claude", cwd: root, pluginDirs: [plugin, unsynced] });
       session = await openChatRuntime({
         createSdk: async () => { throw new Error("unexpected_claude_sdk"); },
         runtimes,
@@ -158,8 +161,72 @@ describe("Fleet plugin loading boundaries across agy and Claude", () => {
       expect(seenGeminiDirs).toEqual([isolatedGeminiDir]);
       expect(newParams.mcpServers).toEqual([expect.objectContaining({ name: "managed", url: "https://managed.invalid/mcp" })]);
       expect(newParams.additionalDirectories).toEqual([theater, selectedRoot]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(unsynced));
     } finally {
       await session?.close();
+    }
+  });
+  it("opens Codex with the synced plugins enabled, skipping an unsynced one", async () => {
+    const root = await makeTempDir("fleet-codex-plugins-");
+    const codexHome = path.join(root, "codex-home");
+    await fsp.mkdir(codexHome, { recursive: true });
+    const plugin = path.join(root, "commodore-plugins", "tool");
+    const unsynced = path.join(root, "commodore-plugins", "unsynced");
+    const paramsFile = path.join(root, "thread-start-params.json");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // app-server 의 initialize·model/list·thread/start 만 흉내 낸다. 받은 thread/start 를 파일로 남긴다.
+    const appServer = `
+      const input = require("node:readline").createInterface({ input: process.stdin });
+      const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n");
+      input.on("line", (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) return;
+        if (method === "initialize") send({ id, result: { codexHome: process.env.CODEX_HOME } });
+        else if (method === "model/list") send({ id, result: { data: [{ id: "gpt-6.2-sol", model: "gpt-6.2-sol", defaultReasoningEffort: "medium",
+          supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"].map((reasoningEffort) => ({ reasoningEffort })) }] } });
+        else if (method === "thread/start") {
+          require("node:fs").writeFileSync(process.argv[1], JSON.stringify(params));
+          send({ id, result: { thread: { id: "thread-1", ephemeral: true }, model: params.model, reasoningEffort: params.config.model_reasoning_effort,
+            serviceTier: params.serviceTier, approvalPolicy: params.approvalPolicy, approvalsReviewer: "user",
+            sandbox: { type: params.sandbox.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()) } } });
+        } else send({ id, result: {} });
+      });
+    `;
+    vi.stubEnv("CODEX_BIN", process.execPath);
+    const policy = await prepareClaudeSession({ cliId: "claude", cwd: root, pluginDirs: [plugin, unsynced] });
+    const session = await openChatRuntime({
+      createSdk: async () => { throw new Error("unexpected_claude_sdk"); },
+      runtimes: {
+        pluginHomes: () => ({
+          codexSessionPlugins: async (home: string, paths: readonly string[]) => {
+            expect(home).toBe(codexHome);
+            expect(paths).toEqual([plugin, unsynced]);
+            return { config: { plugins: { "tool@fleet": { enabled: true } } }, missing: [unsynced] };
+          },
+          agySessionPlugins: async () => { throw new Error("unexpected_agy_plugins"); },
+        }),
+        homes: { resolve: async () => ({ home: codexHome }), revision: () => 0 },
+        stdio: {
+          spawnProcess: ({ env }: { readonly env?: NodeJS.ProcessEnv }) =>
+            spawn(process.execPath, ["-e", appServer, paramsFile], { stdio: "pipe", env: { CODEX_HOME: env?.CODEX_HOME ?? "" } }),
+        },
+      },
+      onUnavailable: () => { throw new Error("unexpected_unavailable"); },
+    }, {
+      objectiveId: "obj-codex-plugins",
+      model: "codex--gpt-6.2-sol",
+      cwd: root,
+      policy,
+      inputs: async () => ({ plugins: policy.sdk.request.plugins! }),
+      label: "chat:codex-plugins",
+      signal: new AbortController().signal,
+    });
+    try {
+      const params = JSON.parse(await fsp.readFile(paramsFile, "utf8")) as { config: { plugins?: unknown } };
+      expect(params.config.plugins).toEqual({ "tool@fleet": { enabled: true } });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(unsynced));
+    } finally {
+      await session.close();
     }
   });
 });
