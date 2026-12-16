@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Command a fleet of coding agents from one calm, local-first console.</b><br/>
-  Delegate to standing Commodores, orchestrate autonomous Objectives across Claude Code and Antigravity,<br/>
+  Delegate to standing Commodores, orchestrate autonomous Objectives across Claude Code, Codex, and Antigravity,<br/>
   and oversee work from your desktop, a 3D village, your desktop overlay, or your phone.
 </p>
 
@@ -47,7 +47,7 @@ Most agent tools trap you in one chat tab per task. **Fleet** turns your machine
 | **The World & Desktop Companion** | Explore your fleet in an opt-in 3D snow-covered village (**The World**) with a War Room, Roundtable meetings, and 3D Git worktree flags—or keep Commodores right on your macOS/Windows desktop via **Desktop Companion** (`Alt+Shift+M`). |
 | **Neural Map** | Inspect and search each Commodore's persistent memory graph, jump straight to source objective conversations, filter entries due for review, and consolidate memories while keeping your own words protected. |
 | **Shared Browser & Computer Use** | Share space-isolated **Fleet Browser** tabs with live chat previews and guarded batches, and run **multi-agent Computer Use** concurrently across native macOS and Windows apps in the background without moving your pointer. |
-| **Dual Runtime & Model Gateway** | Run natively on **Claude Agent SDK** (Claude Code CLI) **and** **Antigravity (`agy` CLI)**—Antigravity chats need no Claude Code CLI—and route across Codex, Gemini, Anthropic API, and Claude with quota-aware selection. |
+| **Accounts and models** | Run Claude Code, Codex, and Antigravity directly. Choose a model and reasoning effort per role or let Fleet route by available quota. |
 
 ### Command Architecture
 
@@ -59,8 +59,8 @@ Commodores (Standing Coordinators · Theaters · Neural Map · Routines · Plugi
   ├── TaskForce (GA) ──────► Multi-Commodore consensus ──► Instant Objectives
   └── Objectives ──────────► Commander (Mission Graph Dock · Vertical Flow · OpenUI)
                                └── Members (Per-role Model & Reasoning Effort)
-                                     ├── Dual Runtime: Claude Agent SDK · Antigravity (agy CLI)
-                                     ├── Model Gateway: Claude · Anthropic · Codex · Gemini
+                                     ├── Runtimes: Claude Code · Codex · Antigravity (agy)
+                                     ├── API key: Anthropic (Claude Code)
                                      └── Shared Surfaces: Fleet Browser · Multi-Agent Computer Use
 ```
 
@@ -147,18 +147,16 @@ Give agents real eyes and hands on your desktop—safely, transparently, and wit
   <img src=".github/browser.webp" alt="Fleet Browser opened beside a Commodore conversation showing live tab previews with active agent badges, space-isolated tab rail, page handoff controls, and docked/detached workspace view" width="100%" />
 </p>
 
-### 7. Dual Runtime & Model Gateway
+### 7. Accounts and models
 
-Fleet is no longer tied to a single agent runtime or provider. Combine the best coding runtimes and frontier models under one roof using the subscriptions and keys you already own.
+Add an account and enable models in Console settings. **After upgrading, sign in again for each subscription account.** Fleet does not import logins or plugins from your personal CLI home.
 
-- **Claude Agent SDK + Antigravity (`agy` CLI) Dual Runtime:** Run Claude Code sessions alongside native **Antigravity** sessions (such as Gemini 4 Neon / Carbon / Hydrogen and Claude models via `agy`) with on-demand Fleet tool loading. **Antigravity Commodore and Commander chats work without Claude Code CLI installed.** Both runtimes automatically pick up the skills, plugins, and MCP servers in your own CLI homes alongside Fleet plugins.
-- **Unified Model Gateway:** Route across **Claude**, **Anthropic API**, **Codex** (with live credit balance), **Gemini**, and **Antigravity**. Configure per-role models and reasoning effort, and let routing prioritize enabled models by remaining quota while credentials stay local.
-- **Predictable API Budgets:** Gemini and Anthropic API key budgets track cumulative spend without automatic weekly resets—saving a budget starts spending cleanly at zero.
+- **Claude Code and Codex:** Each account has its own home. The CLI handles sign-in and renewal. All five existing Codex models keep their selection IDs (`codex--<modelId>`), 500,000-token context windows, reasoning efforts, and supported fast/ultrafast options.
+- **Antigravity:** `agy` uses one dedicated home and works without Claude Code.
+- **Anthropic API:** Claude Code runs in a separate, signed-out home with fast mode disabled. The key is passed only through the launch environment.
+- **Switching accounts or providers** starts a fresh CLI session, as does restarting Console. Fleet keeps its records and Objective boards, but does not restore the previous CLI conversation context.
+- **Fleet plugins:** Claude reads the original plugin directories. Codex and Antigravity install plugins in each home, including Codex accounts added later. Start a new session to pick up updates.
 - **Multi-Server Bundled Screen:** Fleet Desktop (`fleet-desktop://app`) and Mobile bundle the Console UI directly inside the app and switch between your local home Console, managed WSL Consoles, and remote HTTPS Consoles without reloading.
-
-<p align="center">
-  <img src=".github/gateway.webp" alt="Model Gateway settings showing Dual Runtime configuration for Claude Agent SDK and Antigravity CLI, enabled frontier providers, per-provider quota rings, and non-resetting Gemini and Anthropic API budgets" width="100%" />
-</p>
 
 ### 8. Anywhere, From Desktop to Phone
 
@@ -192,13 +190,13 @@ fleet console
 ### Prerequisites
 
 - **Node.js 20.19+** (for CLI installation; Desktop manages its own verified Node runtime)
-- **At least one signed-in agent CLI:** **Claude Code CLI** and/or **Antigravity CLI (`agy`)**
+- **At least one agent CLI:** Claude Code, Codex, or Antigravity (`agy`). Connect your account in Console after installation.
 
 ### Essential CLI Commands
 
 ```bash
+fleet models [--json]  # List models (read-only; make changes in Console settings)
 fleet console          # Start local Console server (also: start | stop | restart | status)
-fleet gateway          # Configure Model Gateway interactively (also: models | status | set)
 fleet update           # Update Fleet Console (add --check to inspect without installing)
 fleet status           # Check local Console server status
 ```
@@ -209,7 +207,7 @@ fleet status           # Check local Console server status
 
 - **Loopback only until you opt in:** The Console server binds exclusively to localhost until you explicitly enable Remote Access.
 - **15-minute one-use pairing links:** Remote Access pairs devices using QR codes and one-use `fleet://join?code=...` links that expire in 15 minutes, with live TLS certificate fingerprint verification and explicit confirmation before any remote traffic is sent.
-- **Your data stays on your disk:** Sessions, Neural Map memories, settings, gateway credentials, and history remain locally under `~/.fleet`. In Desktop, server origins, pins, lock tokens, and encrypted relay cookies stay isolated in the main process away from renderer code.
+- **Your data stays on your disk:** Sessions, Neural Map memories, settings, and history remain locally under `~/.fleet`. In Desktop, server origins, pins, lock tokens, and encrypted relay cookies stay isolated in the main process away from renderer code.
 
 ---
 

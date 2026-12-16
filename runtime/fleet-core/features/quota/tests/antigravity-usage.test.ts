@@ -39,7 +39,7 @@ function scripted(outputs: Record<string, Partial<AntigravityCommandRunResult>>)
   return { calls, runCommand };
 }
 
-const base = { platform: "linux" as const, env: {} as NodeJS.ProcessEnv, locateExecutable: FIXED_EXEC };
+const base = { runtimeHome: path.resolve("fixture"), platform: "linux" as const, env: {} as NodeJS.ProcessEnv, locateExecutable: FIXED_EXEC };
 
 describe("readAntigravityUsage (mock CLI)", () => {
   it("runs --version, login --status, then exactly one usage --json with auto-update disabled", async () => {
@@ -51,6 +51,8 @@ describe("readAntigravityUsage (mock CLI)", () => {
     expect(dto.windows).toHaveLength(2);
     expect(calls.map((c) => c.args)).toEqual([["--version"], ["login", "--status"], ["usage", "--json"]]);
     for (const call of calls) {
+      expect(call.env.HOME).toBe(base.runtimeHome);
+      expect(call.env.USERPROFILE).toBe(base.runtimeHome);
       expect(call.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
       expect(call.signal).toBe(signal);
     }
@@ -256,7 +258,7 @@ describe("readAntigravityUsage (mock CLI)", () => {
   it("does not wake a stopped WSL distro for a UNC AGY_BIN", async () => {
     const { calls, runCommand } = scripted({});
     const dto = await readAntigravityUsage({
-      platform: "win32",
+      runtimeHome: base.runtimeHome, platform: "win32",
       env: { AGY_BIN: "\\\\wsl.localhost\\Ubuntu\\home\\u\\.local\\bin\\agy" },
       listRunningWslDistros: async () => [],
       runCommand,
@@ -291,7 +293,7 @@ else { process.stdout.write(${JSON.stringify(USAGE_JSON)}); }
       return Object.assign(child, { killGroup: (signal?: NodeJS.Signals) => registry.killGroup(child, signal) });
     } };
     const dto = await readAntigravityUsage({
-      processes,
+      processes, runtimeHome: dir,
       platform: "linux",
       env: { PATH: process.env.PATH, agy_cli_disable_auto_update: "false" },
       locateExecutable: () => ({ command: process.execPath, prefixArgs: [script] }),

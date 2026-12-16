@@ -1,8 +1,8 @@
 import {
   RuntimeError,
   type RuntimeCapabilities, type RuntimeCommand, type RuntimeContextUsage, type RuntimeEvent, type RuntimeFailure,
-  type RuntimeInput, type RuntimeInputBlock, type RuntimeMcpEndpoint, type RuntimeModelSelection, type RuntimeOpenRequest,
-  type RuntimeSession, type RuntimeSessionId, type RuntimeTool, type RuntimeToolCall,
+  type RuntimeInput, type RuntimeMcpEndpoint, type RuntimeModelSelection, type RuntimeOpenRequest,
+  type RuntimeSession, type RuntimeTool, type RuntimeToolCall,
   type RuntimeTurn, type RuntimeTurnResult,
 } from "../canonical/index.js";
 import type { AgyProcess } from "./process.js";
@@ -11,10 +11,9 @@ import { AcpWire, array, count, disconnected, object, text, type Fields, type Rp
 
 type Event = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "sequence"> : never : never;
 
-const RUNTIME = "antigravity" as const;
 const INTERRUPT_DEADLINE_MS = 10_000;
 const CLOSE_RPC_DEADLINE_MS = 2_000;
-/** Buffered notifications while a session is opening; a long transcript replay is large but bounded. */
+/** Bound notifications received before session/new returns its id. */
 const MAX_OPENING_UPDATES = 100_000;
 
 export const invalid = (message: string): RuntimeError => new RuntimeError("invalid-request", message);
@@ -75,7 +74,6 @@ export class AgySession implements RuntimeSession {
       (error) => { void this.dispose(asFailure(error)).catch(() => {}); });
   }
 
-  get id(): RuntimeSessionId { return { runtime: RUNTIME, id: this.coordinate }; }
   get capabilities(): RuntimeCapabilities { return { ...this.supports }; }
 
   // ── open ────────────────────────────────────────────────────────────────
@@ -98,94 +96,36 @@ export class AgySession implements RuntimeSession {
     const promptCaps = object(this.caps.promptCapabilities);
     const appendable = object(object(object(this.caps._meta).antigravity).systemPrompt).append === true;
     this.supports = {
-      load: this.caps.loadSession === true, resume: "resume" in sessionCaps,
       "image-input": promptCaps.image === true, steer: true, "change-model": true, "change-effort": true,
       "command-catalog": true, "compact-request": true, "compact-events": false,
-      "assign-session-id": false, "replace-instructions": false, "structured-output": false, "turn-limit": false,
+      "replace-instructions": false, "structured-output": false, "turn-limit": false,
       "budget-limit": false, "context-breakdown": false, tasks: false, "stop-task": false,
     };
 
-    const origin = request.origin;
-    if (origin.mode !== "new" && !this.supports[origin.mode]) throw unsupported(`The installed agy cannot ${origin.mode} a saved session.`);
     if (request.additionalRoots?.length && !("additionalDirectories" in sessionCaps)) {
       throw unsupported("The installed agy does not accept additional work directories.");
     }
     if (request.instructions && !appendable) throw unsupported("The installed agy does not accept appended instructions.");
 
-    const saved = origin.mode === "new" ? undefined : origin.session.id;
-    let replayEnd = 0;
-    const opened = await this.wire.call(`session/${origin.mode}`, {
-      ...(saved === undefined ? {} : { sessionId: saved }),
+    const opened = await this.wire.call("session/new", {
       cwd: request.cwd,
       ...(request.additionalRoots?.length ? { additionalDirectories: [...request.additionalRoots] } : {}),
       mcpServers: (request.mcp ?? []).map(wireMcp),
       ...(request.instructions ? { _meta: { antigravity: { systemPrompt: { append: request.instructions.text } } } } : {}),
-    }, () => { replayEnd = this.openingUpdates.length; });
-    const coordinate = saved ?? text(opened.sessionId);
+    });
+    const coordinate = text(opened.sessionId);
     if (!coordinate) throw disconnected();
     this.coordinate = coordinate;
     this.readConfig(opened.configOptions);
     const current = this.currentModel();
-    if (current !== undefined && !this.defaultEffort.has(current) && origin.mode === "new") {
+    if (current !== undefined && !this.defaultEffort.has(current)) {
       this.defaultEffort.set(current, text(this.option("thought_level")?.currentValue));
     }
 
     const buffered = this.openingUpdates.splice(0);
-    if (origin.mode === "load") this.replay(buffered.slice(0, replayEnd));
     this.opening = false;
-    for (const update of buffered) this.onUpdate(update, true);
+    for (const params of buffered) if (params.sessionId === coordinate) this.onUpdate(object(params.update), true);
     await this.applySelection(request);
-  }
-
-  /** Load streams transcript snapshots before its reply. Keep each call at its first appearance, with its final data. */
-  private replay(updates: readonly Fields[]): void {
-    const tools = new Map<string, { row: Fields; status: ReturnType<typeof toolOutcome> }>();
-    for (const update of updates) {
-      if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") continue;
-      const id = text(update.toolCallId);
-      if (!id) continue;
-      const previous = tools.get(id);
-      const row = previous ? { ...previous.row, ...update } : update;
-      const status = toolOutcome(update.status) ?? previous?.status;
-      tools.set(id, { row, status });
-    }
-
-    let role: "user" | "assistant" | undefined;
-    let blocks: RuntimeInputBlock[] = [];
-    const flush = (): void => {
-      if (role && blocks.length) {
-        const content = blocks.every((block) => block.kind === "text")
-          ? blocks.map((block) => (block as { text: string }).text).join("")
-          : mergeText(blocks);
-        this.emit({ kind: "history-message", role, content });
-      }
-      blocks = [];
-    };
-    for (const update of updates) {
-      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-        const id = text(update.toolCallId);
-        if (!id) continue;
-        const saved = tools.get(id);
-        if (!saved) continue;
-        tools.delete(id);
-        flush();
-        const { row, status } = saved;
-        const result = status && { status, ...optional("output", row.rawOutput ?? contentText(array(row.content))) };
-        const { tool, input } = this.describeTool(row);
-        this.emit({ kind: "history-tool", call: { id, tool },
-          ...optional("input", input), ...optional("result", result) });
-        continue;
-      }
-      const next = update.sessionUpdate === "user_message_chunk" ? "user"
-        : update.sessionUpdate === "agent_message_chunk" ? "assistant" : undefined;
-      if (!next) continue;
-      const block = inputBlock(object(update.content));
-      if (!block) continue;
-      if (next !== role) { flush(); role = next; }
-      blocks.push(block);
-    }
-    flush();
-    this.emit({ kind: "history-end" });
   }
 
   // ── events ──────────────────────────────────────────────────────────────
@@ -424,10 +364,8 @@ export class AgySession implements RuntimeSession {
     if (method !== "session/update") return;
     const update = object(params.update);
     if (this.opening) {
-      const origin = this.request.origin;
-      if (origin.mode === "load" && params.sessionId !== origin.session.id) return;
       if (this.openingUpdates.length >= MAX_OPENING_UPDATES) { this.wire.end(disconnected()); return; }
-      this.openingUpdates.push(update);
+      this.openingUpdates.push(params);
       return;
     }
     if (params.sessionId === this.coordinate && !this.closing) this.onUpdate(update, false);
@@ -591,26 +529,6 @@ function lazyMcpCall(rawInput: unknown): { tool: RuntimeTool; input: unknown } |
 function toolName(row: Fields): string {
   const meta = object(object(row._meta).antigravity);
   return text(row.name) ?? text(meta.toolName) ?? text(meta.name) ?? text(row.kind) ?? "unknown";
-}
-
-function inputBlock(content: Fields): RuntimeInputBlock | undefined {
-  if (content.type === "text" && typeof content.text === "string") return { kind: "text", text: content.text };
-  const mediaType = text(content.mimeType);
-  if (content.type === "image" && typeof content.data === "string"
-    && (mediaType === "image/png" || mediaType === "image/jpeg" || mediaType === "image/gif" || mediaType === "image/webp")) {
-    return { kind: "image", mediaType, base64: content.data };
-  }
-  return undefined;
-}
-
-function mergeText(blocks: readonly RuntimeInputBlock[]): RuntimeInputBlock[] {
-  const merged: RuntimeInputBlock[] = [];
-  for (const block of blocks) {
-    const last = merged.at(-1);
-    if (block.kind === "text" && last?.kind === "text") merged[merged.length - 1] = { kind: "text", text: last.text + block.text };
-    else merged.push(block);
-  }
-  return merged;
 }
 
 function renderDiff(content: readonly unknown[]): string | undefined {

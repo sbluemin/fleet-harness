@@ -2,7 +2,7 @@ import {
   canonicalModelId,
   findRosterRow,
   type ModelRoster,
-} from "@fleet-console/protocol/features/ai-gateway/shared/models";
+} from "@fleet-console/protocol/features/models/shared/models";
 import type {
   CommodoreRunStatus,
   CommodoreRunStep,

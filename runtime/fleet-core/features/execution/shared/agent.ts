@@ -1,4 +1,5 @@
 import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import type { ModelSpeedChoice } from "@fleet-console/models";
 import type { ConsoleMcpTool } from "./tools.js";
 
 export type AgentInputBlock =
@@ -23,7 +24,7 @@ export interface AgentUsage {
   /** 이 턴의 마지막 호출이 읽은 입력(캐시 포함) — 다음 턴이 이어받는 대화의 크기. 관찰하지 못했으면 없다. */
   readonly contextTokens?: number;
   /**
-   * 압축 지점을 호출자가 아니라 실행 경로가 정하는 세션(Gateway 모델)에서, `contextTokens`와 같은 단위의 창과 실제 압축 지점.
+   * 압축 지점을 호출자가 아니라 실행 경로가 정하는 세션(카탈로그 모델)에서, `contextTokens`와 같은 단위의 창과 실제 압축 지점.
    * 호스트는 그 세션의 토큰을 공급자의 실제 토큰으로 되돌려 싣는다. `null`은 호스트도 모른다는 뜻이다(토큰은 실행기가 말한 그대로다).
    * 없으면 세션이 요청한 `compactAt`이 압축 지점이다.
    */
@@ -69,17 +70,18 @@ export interface AgentSessionOptions {
   readonly systemPrompt: string;
   /** 발견 목록과 SendMessage 주소에 쓰는 표시 이름. 생략하면 실행기가 작업 폴더 이름으로 정한다. */
   readonly sessionName?: string;
-  readonly continuation: "conversation" | "oneshot";
+  /** 사람이 그 모델에 고른 속도. 그 모델의 런타임 실행 환경에만 실린다. */
+  readonly modelSpeed?: ModelSpeedChoice;
   readonly settlement: "result" | "result-required";
   readonly timeoutMs?: number;
   readonly maxTurns?: number;
   readonly maxBudgetUsd?: number;
   /**
-   * `conversation` 세션이 대화를 요약해 이어 갈 문맥 토큰 수. 생략하면 실행기의 기본 지점이다.
+   * 세션이 대화를 요약해 이어 갈 문맥 토큰 수. 생략하면 실행기의 기본 지점이다.
    *
    * 호스트는 이 값을 자식의 자동 압축 창으로 옮긴다 — 네이티브 Claude 모델에서는 대화가 이 크기에 닿을 때 압축된다.
-   * Gateway 모델(비-Claude)은 이 값을 Gateway가 사용량을 투영할 때 쓰는 같은 자로 투영해 옮기므로, 실제 압축은
-   * 이 값과 Gateway compact 정책 지점 중 이른 쪽에서 일어난다. Gateway 기본 지점이 이미 이 값 안이면 창을 덮지 않는다.
+   * 카탈로그 모델(비-Claude)은 이 값을 모델 호스트가 사용량을 투영할 때 쓰는 같은 자로 투영해 옮기므로, 실제 압축은
+   * 이 값과 모델 compact 정책 지점 중 이른 쪽에서 일어난다. 모델 기본 지점이 이미 이 값 안이면 창을 덮지 않는다.
    */
   readonly compactAt?: number;
   /** 내장 Read는 요청한 세션에만 실린다. 셸·하위 Agent는 제공하지 않는다. */
@@ -129,7 +131,7 @@ export interface AgentSession {
    */
   revokeComputerUse?(): void;
   /**
-   * 지금 문맥 창의 내역. 턴이 도는 동안과 상주 세션이 아닌 경우, Gateway 모델 세션(공급자 창으로 되돌릴 근거가 이 경로에 없다)에서는
+   * 지금 문맥 창의 내역. 턴이 도는 동안과 상주 세션이 아닌 경우, 카탈로그 모델 세션(공급자 창으로 되돌릴 근거가 이 경로에 없다)에서는
    * 묻지 못하므로 `null`이다 — 없는 값을 꾸미지 않는다.
    */
   contextUsage?(): Promise<AgentContextBreakdown | null>;

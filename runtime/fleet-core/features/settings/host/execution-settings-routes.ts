@@ -14,47 +14,45 @@ import type http from "node:http";
 import type { CommodoreSystemPromptService } from "./agent-options.js";
 
 import {
-  buildAiGatewayCatalog,
+  buildModelCatalog,
   normalizeCompactCeiling,
-  parseAiGatewayUpdate,
-  type AiGatewayCatalog,
-  type AiGatewaySettingsStore,
-  type AiGatewayStoredSettings,
-  type AiGatewayUpdateValue,
+  parseModelPoolUpdate,
+  type ModelCatalog,
+  type ModelSettingsStore,
+  type StoredModelSettings,
+  type ModelPoolUpdateValue,
   type CompactCeiling,
   type ProviderStatusMap,
-} from "@fleet-console/ai-gateway";
+} from "@fleet-console/models";
 
 interface TerminalSettingsRouteDeps {
   readonly commodoreSystemPrompts: CommodoreSystemPromptService;
-  readonly aiGatewayStore: AiGatewaySettingsStore;
+  readonly modelSettingsStore: ModelSettingsStore;
   /** Resolves Claude alias entries to the installed CLI's versions before the catalog is shown. */
   readonly ensureClaudeNativeModels?: () => Promise<void>;
-  readonly wireLogRuntime: {
-    readonly enabled: () => boolean;
-    readonly apply: (stored: boolean | undefined) => void;
-  };
-  /** AI Gateway 설정을 쓴 직후. 모델 로스터가 그 파일에서 투영되므로 열린 화면에 다시 읽으라고 알린다. */
-  readonly onAiGatewayChanged?: () => void;
+  /** Model catalog 설정을 쓴 직후. 모델 로스터가 그 파일에서 투영되므로 열린 화면에 다시 읽으라고 알린다. */
+  readonly onModelPoolChanged?: () => void;
   /** 공급자 로그인 상태. 없으면 화면은 미상(로그인 필요로 보지 않음)으로 그린다. */
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
 }
 
 interface TerminalSettingsBody {
-  readonly aiGateway?: unknown;
-  readonly wireLogEnabled?: unknown;
+  readonly modelPool?: unknown;
   readonly compactCeiling?: unknown;
 }
 
 type TerminalSettingsUpdate =
-  | { readonly aiGateway: AiGatewayUpdateValue | undefined }
-  | { readonly wireLogEnabled: boolean }
+  | { readonly modelPool: ModelPoolUpdateValue | undefined }
   | { readonly compactCeiling: CompactCeiling | undefined };
 
 export interface TerminalSettingsState {
-  readonly aiGateway: AiGatewayUpdateValue | null;
-  readonly aiGatewayCatalog: AiGatewayCatalog;
-  readonly wireLogEnabled: boolean;
+  readonly modelPool: ModelPoolUpdateValue | null;
+  readonly modelCatalog: ModelCatalog;
+  /**
+   * @deprecated 중계 기록은 없어졌다. 출시된 Desktop/Mobile 2.x 구 파서 호환용으로 `false`만 고정 반환하고,
+   * PUT 입력으로는 거절한다.
+   */
+  readonly wireLogEnabled: false;
   readonly compactCeiling: CompactCeiling | null;
   /**
    * @deprecated 출시된 Desktop/Mobile 2.x 구 파서가 필수 필드로 검사하므로 호환용 과거 기본값만 고정 반환한다.
@@ -62,7 +60,7 @@ export interface TerminalSettingsState {
    */
   readonly xaiEndpoint: "cli-proxy";
   /** 공급자별 로그인 상태. null은 아직 모름(숨기지 않음). */
-  readonly aiGatewayLogin: Readonly<Record<string, string | null>>;
+  readonly modelLogin: Readonly<Record<string, string | null>>;
 }
 
 const CLAUDE_CATALOG_WAIT_MS = 5_000;
@@ -83,8 +81,7 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
       // 원격 리스너에서 온 GET도 여기 닿고, 원격 세션은 이 콘솔의 설정 화면을 그리는 주체이므로
       // 그래야 한다. 플러그인 컨텍스트에는 콘솔 포트가 없어 여기서 Host를 다시 볼 수도 없다.
       ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-        deps.aiGatewayStore.read(),
-        deps.wireLogRuntime.enabled(),
+        deps.modelSettingsStore.read(),
         deps.readProviderStatuses,
       ));
       return true;
@@ -104,41 +101,19 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
         ctx.host.http.writeJson(res, 400, { error: "invalid_terminal_settings" });
         return true;
       }
-      if ("aiGateway" in update) {
-        // AI Gateway 선별은 Fleet 전역 옵션이 아니라 core-ai-gateway가 소유하는 자기 축이다.
-        const stored = deps.aiGatewayStore.write(update.aiGateway);
-        deps.onAiGatewayChanged?.();
+      if ("modelPool" in update) {
+        // Model catalog 선별은 Fleet 전역 옵션이 아니라 core-models가 소유하는 자기 축이다.
+        const stored = deps.modelSettingsStore.write(update.modelPool);
+        deps.onModelPoolChanged?.();
         ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-          stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses,
-        ));
-        return true;
-      }
-      if ("wireLogEnabled" in update) {
-        const previous = deps.aiGatewayStore.read();
-        let stored: AiGatewayStoredSettings;
-        try {
-          stored = deps.aiGatewayStore.writeWireLogEnabled(update.wireLogEnabled);
-          deps.wireLogRuntime.apply(stored.wireLogEnabled);
-        } catch {
-          // Durable state and the live target must move together. Restore the prior raw value
-          // when applying the new target fails, including absence for env fallback.
-          try {
-            deps.aiGatewayStore.writeWireLogEnabled(previous.wireLogEnabled);
-          } catch {
-            // Preserve the original 500; the store's writer has already reported the failure.
-          }
-          ctx.host.http.writeJson(res, 500, { error: "wire_log_runtime_apply_failed" });
-          return true;
-        }
-        ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-          stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses,
+          stored, deps.readProviderStatuses,
         ));
         return true;
       }
       if ("compactCeiling" in update) {
-        const stored = deps.aiGatewayStore.writeCompactCeiling(update.compactCeiling);
+        const stored = deps.modelSettingsStore.writeCompactCeiling(update.compactCeiling);
         ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-          stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses,
+          stored, deps.readProviderStatuses,
         ));
         return true;
       }
@@ -234,39 +209,38 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
   ]);
 }
 
-const AI_GATEWAY_LOGIN_PROVIDERS = ["anthropic", "claude", "codex", "gemini", "antigravity"] as const;
+const MODEL_LOGIN_PROVIDERS = ["anthropic", "claude", "codex", "antigravity"] as const;
 
 function toTerminalSettingsState(
-  aiGateway: AiGatewayStoredSettings,
-  wireLogEnabled: boolean,
+  modelPool: StoredModelSettings,
   readProviderStatuses?: () => ProviderStatusMap | undefined,
 ): TerminalSettingsState {
-  const configured = (aiGateway.models?.length ?? 0) > 0
-    || (aiGateway.providerPriority?.length ?? 0) > 0;
+  const configured = (modelPool.models?.length ?? 0) > 0
+    || (modelPool.providerPriority?.length ?? 0) > 0;
   return {
-    aiGateway: configured
+    modelPool: configured
       ? {
-        ...(aiGateway.models?.length ? { models: aiGateway.models } : {}),
-        ...(aiGateway.providerPriority?.length ? { providerPriority: aiGateway.providerPriority } : {}),
+        ...(modelPool.models?.length ? { models: modelPool.models } : {}),
+        ...(modelPool.providerPriority?.length ? { providerPriority: modelPool.providerPriority } : {}),
       }
       : null,
-    aiGatewayCatalog: buildAiGatewayCatalog(),
-    wireLogEnabled,
-    compactCeiling: aiGateway.compactCeiling ?? null,
+    modelCatalog: buildModelCatalog(),
+    wireLogEnabled: false,
+    compactCeiling: modelPool.compactCeiling ?? null,
     // 출시된 Desktop/Mobile 2.x 구 파서 호환용 고정 기본값 — 저장값은 읽지 않는다.
     xaiEndpoint: "cli-proxy",
-    aiGatewayLogin: aiGatewayLogin(readProviderStatuses),
+    modelLogin: modelLogin(readProviderStatuses),
   };
 }
 
-function aiGatewayLogin(read: (() => ProviderStatusMap | undefined) | undefined): Record<string, string | null> {
+function modelLogin(read: (() => ProviderStatusMap | undefined) | undefined): Record<string, string | null> {
   let statuses: ProviderStatusMap | undefined;
   try {
     statuses = read?.();
   } catch {
     statuses = undefined;
   }
-  return Object.fromEntries(AI_GATEWAY_LOGIN_PROVIDERS.map((id) => [id, statuses?.[id] ?? null]));
+  return Object.fromEntries(MODEL_LOGIN_PROVIDERS.map((id) => [id, statuses?.[id] ?? null]));
 }
 
 function parseTerminalSettingsBody(value: unknown): TerminalSettingsUpdate | null {
@@ -275,14 +249,9 @@ function parseTerminalSettingsBody(value: unknown): TerminalSettingsUpdate | nul
   const keys = Object.keys(value);
   if (keys.length !== 1) return null;
   const body = value as TerminalSettingsBody;
-  if (keys[0] === "aiGateway") {
-    const parsed = parseAiGatewayUpdate(body.aiGateway);
-    return parsed.ok ? { aiGateway: parsed.value } : null;
-  }
-  if (keys[0] === "wireLogEnabled") {
-    return typeof body.wireLogEnabled === "boolean"
-      ? { wireLogEnabled: body.wireLogEnabled }
-      : null;
+  if (keys[0] === "modelPool") {
+    const parsed = parseModelPoolUpdate(body.modelPool);
+    return parsed.ok ? { modelPool: parsed.value } : null;
   }
   if (keys[0] === "compactCeiling") {
     if (body.compactCeiling === null) return { compactCeiling: undefined };

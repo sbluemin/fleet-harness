@@ -1,13 +1,11 @@
-import { parseConsoleCliInvocation, runConsolePublishedCommand } from "../core/host/bootstrap/console-lifecycle.js";
-
 import { buildFleetHelpText, buildFleetVersionText, isFleetVersionArg } from "./cli-args.js";
-import { dispatchGatewayCommand } from "./gateway/dispatcher.js";
+import { listModels } from "./models.js";
 import { dispatchUpdateCommand } from "./update/dispatcher.js";
 import { resolveSiblingConsoleCliPath } from "./update/stop-console.js";
 
 export type FleetDispatch =
   | { readonly kind: "update"; readonly argv: readonly string[] }
-  | { readonly kind: "gateway"; readonly gatewayArgv: readonly string[] }
+  | { readonly kind: "models"; readonly argv: readonly string[] }
   | { readonly kind: "console"; readonly consoleArgv: readonly string[] }
   | { readonly kind: "help" }
   | { readonly kind: "version" }
@@ -22,20 +20,19 @@ export interface FleetDispatchOptions {
     io: { readonly stdout: { write(chunk: string): boolean }; readonly stderr: { write(chunk: string): boolean } },
     options?: { readonly siblingCliPath?: string },
   ) => Promise<number>;
-  readonly dispatchGatewayCommand?: typeof dispatchGatewayCommand;
   readonly siblingCliPath?: string;
   readonly moduleUrl?: string;
 }
 
 /**
- * fleet.mjs precedence: update > gateway > console > status > help > version > unknown.
+ * fleet.mjs precedence: update > models > console > status > help > version > unknown.
  * Bare `fleet` prints help. Anything else, including the retired `cli` spelling, stops here.
  */
 export function classifyFleetArgv(argv: readonly string[]): FleetDispatch {
   const command = argv[0];
   if (command === undefined || command === "--help" || command === "-h") return { kind: "help" };
   if (command === "update") return { kind: "update", argv };
-  if (command === "gateway") return { kind: "gateway", gatewayArgv: argv.slice(1) };
+  if (command === "models") return { kind: "models", argv: argv.slice(1) };
   if (command === "console") return { kind: "console", consoleArgv: argv.slice(1) };
   if (command === "status") return { kind: "console", consoleArgv: ["status", ...argv.slice(1)] };
   if (isFleetVersionArg(command)) return { kind: "version" };
@@ -58,12 +55,22 @@ export async function dispatchFleetArgv(
     return await update(dispatch.argv, io, { siblingCliPath });
   }
 
-  if (dispatch.kind === "gateway") {
-    return await (options.dispatchGatewayCommand ?? dispatchGatewayCommand)(dispatch.gatewayArgv, io);
+  if (dispatch.kind === "models") {
+    if (dispatch.argv.length === 1 && ["--help", "-h"].includes(dispatch.argv[0]!)) {
+      io.stdout.write("Usage: fleet models [--json]\nChange the selection in Fleet Console.\n");
+      return 0;
+    }
+    if (dispatch.argv.length > 1 || (dispatch.argv.length === 1 && dispatch.argv[0] !== "--json")) {
+      io.stderr.write("Usage: fleet models [--json]\n");
+      return 1;
+    }
+    io.stdout.write(listModels(env, dispatch.argv[0] === "--json"));
+    return 0;
   }
 
   if (dispatch.kind === "console") {
     try {
+      const { parseConsoleCliInvocation, runConsolePublishedCommand } = await import("../core/host/bootstrap/console-lifecycle.js");
       const invocation = parseConsoleCliInvocation(dispatch.consoleArgv);
       await runConsolePublishedCommand(invocation.mode, { stdout: io.stdout, env }, { recover: invocation.recover });
       return 0;

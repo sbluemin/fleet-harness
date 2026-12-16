@@ -1,47 +1,48 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 import {
   RuntimeError,
   type RuntimeCapabilities, type RuntimeContextUsage, type RuntimeEvent, type RuntimeFailure, type RuntimeInput,
-  type RuntimeOpenRequest, type RuntimePermissionDecision, type RuntimePort, type RuntimeSession, type RuntimeSessionId,
+  type RuntimeOpenRequest, type RuntimePermissionDecision, type RuntimePort, type RuntimeSession,
   type RuntimeTaskStep, type RuntimeTool, type RuntimeTurn, type RuntimeTurnResult, type RuntimeTurnUsage,
 } from "../canonical/index.js";
 import {
-  CLAUDE_GATEWAY_EFFORTS,
-  type ClaudeGatewayContextUsage, type ClaudeGatewayEffort, type ClaudeGatewayExternalMcpServer, type ClaudeGatewayInput,
-  type ClaudeGatewayMessage, type ClaudeGatewaySdk, type ClaudeGatewaySdkOptions, type ClaudeGatewayServedMcpServer,
-  type ClaudeGatewaySession, type ClaudeGatewaySessionRequest, type ClaudeGatewaySystemPrompt, type ClaudeGatewayToolPermission,
+  CLAUDE_CATALOG_EFFORTS,
+  type ClaudeContextUsage, type ClaudeEffort, type ClaudeExternalMcpServer, type ClaudeInput,
+  type ClaudeMessage, type ClaudeSdk, type ClaudeSdkOptions, type ClaudeServedMcpServer,
+  type ClaudeSession, type ClaudeSessionRequest, type ClaudeSystemPrompt, type ClaudeToolPermission,
 } from "./contracts.js";
 import { createClaudeExecutionLoop, type ClaudeExecutionLoop, type ClaudeExecutionTurn } from "./execution-loop.js";
 import type { ClaudeExecutionEvent } from "./execution-events.js";
 import { createClaudeResidentLoop, type ClaudeResidentEvent, type ClaudeResidentLoop } from "./resident-loop.js";
-import { createClaudeGatewaySdk } from "./sdk.js";
+import { createClaudeSdk } from "./sdk.js";
 
 /**
  * How the port runs Claude. These are the three ways Fleet already ran the SDK; the port wraps each unchanged.
  *
  * - `session`: one live child per open session (`openSession`) — background work outlives a turn, input can be steered in.
- * - `loop`: one child per turn (`createClaudeExecutionLoop`), resumed between turns for `conversation`.
+ * - `loop`: one fresh child per turn (`createClaudeExecutionLoop`).
  * - `resident-loop`: a live, non-persisting child (`createClaudeResidentLoop`).
  */
 export type ClaudeRuntimeExecution =
   | { readonly kind: "session" }
-  | { readonly kind: "loop"; readonly continuation: "conversation" | "oneshot"; readonly settlement: "result" | "result-required"; readonly watchdogMs?: number }
+  | { readonly kind: "loop"; readonly settlement: "result" | "result-required"; readonly watchdogMs?: number }
   | { readonly kind: "resident-loop"; readonly settlement: "result" | "result-required" };
 
-/** Claude-only session policy. Model, effort, cwd, roots, title, instructions, MCP endpoints and coordinates come from the open request. */
-export type ClaudeRuntimeSessionOptions = Omit<ClaudeGatewaySessionRequest,
-  "model" | "effort" | "cwd" | "additionalDirectories" | "resume" | "sessionId" | "forkSession" | "sessionName"
+/** Claude-only session policy. Model, effort, cwd, roots, title, instructions, and MCP endpoints come from the open request. */
+export type ClaudeRuntimeSessionOptions = Omit<ClaudeSessionRequest,
+  "model" | "effort" | "cwd" | "additionalDirectories" | "sessionName"
   | "canUseTool" | "abortController" | "maxTurns" | "maxBudgetUsd" | "outputFormat">;
 
 export interface ClaudeRuntimePortOptions {
   /** SDK instance policy (home, plugins, setting layers, executable, env, model policy). Read once per opened session. */
-  readonly sdkOptions: ClaudeGatewaySdkOptions | (() => Promise<ClaudeGatewaySdkOptions>);
+  readonly sdkOptions: ClaudeSdkOptions | (() => Promise<ClaudeSdkOptions>);
   /** Test seam and process-ownership seam; defaults to the real SDK. */
-  readonly createSdk?: (options: ClaudeGatewaySdkOptions) => Promise<ClaudeGatewaySdk>;
+  readonly createSdk?: (options: ClaudeSdkOptions) => Promise<ClaudeSdk>;
   readonly execution: ClaudeRuntimeExecution;
   /** Tools, plugins, embedded/external MCP servers, permission mode. `systemPrompt` applies only when the request has no instructions. */
-  readonly session?: ClaudeRuntimeSessionOptions & { readonly systemPrompt?: ClaudeGatewaySystemPrompt };
+  readonly session?: ClaudeRuntimeSessionOptions & { readonly systemPrompt?: ClaudeSystemPrompt };
   /** The window a live occupancy reading is measured against until the child reports its own. */
   readonly contextWindow?: (model: string) => number | undefined;
 }
@@ -57,18 +58,18 @@ export function claudeRuntimeTool(name: string): RuntimeTool {
   return match ? { source: "mcp", server: match[1]!, name: match[2]! } : { source: "builtin", name };
 }
 
-function claudeEffort(value: string): ClaudeGatewayEffort {
-  if ((CLAUDE_GATEWAY_EFFORTS as readonly string[]).includes(value)) return value as ClaudeGatewayEffort;
+function claudeEffort(value: string): ClaudeEffort {
+  if ((CLAUDE_CATALOG_EFFORTS as readonly string[]).includes(value)) return value as ClaudeEffort;
   throw new RuntimeError("invalid-request", "Unsupported Claude effort");
 }
 
-function claudeInput(content: RuntimeInput["content"]): ClaudeGatewayInput {
+function claudeInput(content: RuntimeInput["content"]): ClaudeInput {
   return typeof content === "string" ? content : content.map((block) => block.kind === "text"
     ? { type: "text" as const, text: block.text }
     : { type: "image" as const, source: { type: "base64" as const, media_type: block.mediaType, data: block.base64 } });
 }
 
-function contextOf(usage: ClaudeGatewayContextUsage | null): RuntimeContextUsage | undefined {
+function contextOf(usage: ClaudeContextUsage | null): RuntimeContextUsage | undefined {
   if (!usage) return undefined;
   return {
     usedTokens: usage.total, windowTokens: usage.max, compactAtTokens: usage.compactAt,
@@ -105,9 +106,9 @@ function eventStream() {
       if (ended) return;
       backlog.push({ ...event, sequence: ++sequence } as RuntimeEvent);
       if (event.kind === "session-ended") ended = true;
-      const resume = wake;
+      const notify = wake;
       wake = undefined;
-      resume?.();
+      notify?.();
     },
     events: { async *[Symbol.asyncIterator]() {
       if (consumed) throw new RuntimeError("invalid-request", "The runtime stream already has a consumer");
@@ -124,8 +125,8 @@ function eventStream() {
 
 /** Fleet MCP endpoints from the request, in Claude's two shapes. Names may not collide with the session's own servers. */
 function bindEndpoints(request: RuntimeOpenRequest, session: ClaudeRuntimePortOptions["session"]) {
-  const served: ClaudeGatewayServedMcpServer[] = [...(session?.servedMcpServers ?? [])];
-  const external: Record<string, ClaudeGatewayExternalMcpServer> = { ...session?.externalMcpServers };
+  const served: ClaudeServedMcpServer[] = [...(session?.servedMcpServers ?? [])];
+  const external: Record<string, ClaudeExternalMcpServer> = { ...session?.externalMcpServers };
   for (const endpoint of request.mcp ?? []) {
     const taken = served.some((server) => server.name === endpoint.name) || Object.hasOwn(external, endpoint.name)
       || Object.hasOwn(session?.mcpServers ?? {}, endpoint.name);
@@ -141,8 +142,8 @@ function bindEndpoints(request: RuntimeOpenRequest, session: ClaudeRuntimePortOp
   return { served, external };
 }
 
-/** The Claude session policy plus the canonical request, as one Claude request without coordinates. */
-function claudeRequest(options: ClaudeRuntimePortOptions, request: RuntimeOpenRequest, model: string, effort: ClaudeGatewayEffort | undefined): Omit<ClaudeGatewaySessionRequest, "resume" | "sessionId"> {
+/** The Claude session policy plus the canonical request, as one Claude request. */
+function claudeRequest(options: ClaudeRuntimePortOptions, request: RuntimeOpenRequest, model: string, effort: ClaudeEffort | undefined): ClaudeSessionRequest {
   const { systemPrompt: presetPrompt, servedMcpServers: _served, externalMcpServers: _external, ...session } = options.session ?? {};
   const { served, external } = bindEndpoints(request, options.session);
   const systemPrompt = request.instructions ? { mode: request.instructions.mode, text: request.instructions.text } : presetPrompt;
@@ -162,24 +163,23 @@ function claudeRequest(options: ClaudeRuntimePortOptions, request: RuntimeOpenRe
 export function createClaudeRuntimePort(options: ClaudeRuntimePortOptions): RuntimePort {
   const kind = options.execution.kind;
   const capabilities: RuntimeCapabilities = Object.freeze({
-    resume: kind === "session", "assign-session-id": kind === "session", "replace-instructions": true, "image-input": true,
+    "replace-instructions": true, "image-input": true,
     "compact-events": true, "context-breakdown": kind !== "loop",
     ...(kind === "session" ? {
       steer: true, "change-model": true, "change-effort": true, "command-catalog": true, tasks: true, "stop-task": true,
-      "agent-catalog": true, "skill-catalog": true, "background-tasks": true, "complete-text": true, fork: true,
+      "agent-catalog": true, "skill-catalog": true, "background-tasks": true, "complete-text": true,
     } : kind === "resident-loop" ? { steer: true, "turn-limit": true, "budget-limit": true } : { "turn-limit": true, "budget-limit": true }),
   });
   return {
     id: "claude",
     capabilities,
     async open(request) {
-      if (request.origin.mode === "load") throw new RuntimeError("unsupported", "Claude sessions resume without replay");
       if (request.signal?.aborted) throw new RuntimeError("cancelled");
       const effort = request.effort == null ? undefined : claudeEffort(request.effort);
       const sdkOptions = typeof options.sdkOptions === "function" ? await options.sdkOptions() : options.sdkOptions;
-      const createSdk = () => (options.createSdk ?? createClaudeGatewaySdk)(sdkOptions);
+      const createSdk = () => (options.createSdk ?? createClaudeSdk)(sdkOptions);
       return kind === "session"
-        ? openSession(options, request, effort, createSdk, capabilities)
+        ? openSession(options, request, effort, createSdk, capabilities, sdkOptions.home.configDir)
         : openLoop(options, request, effort, createSdk, capabilities);
     },
   };
@@ -187,17 +187,22 @@ export function createClaudeRuntimePort(options: ClaudeRuntimePortOptions): Runt
 
 // ── session: one live child ────────────────────────────────────────────────────
 
+/** Claude CLI 2.1.322 project key, including its long-path suffix. This is a hint for live job
+ * details, not a transcript lookup: never scan other homes or restore a provider session. */
+function projectKey(cwd: string): string {
+  const encoded = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+  if (encoded.length <= 200) return encoded;
+  let hash = 0;
+  for (let i = 0; i < cwd.length; i++) hash = (Math.imul(hash, 31) + cwd.charCodeAt(i)) | 0;
+  return `${encoded.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
+}
+
 async function openSession(
-  options: ClaudeRuntimePortOptions, request: RuntimeOpenRequest, effort: ClaudeGatewayEffort | undefined,
-  createSdk: () => Promise<ClaudeGatewaySdk>, capabilities: RuntimeCapabilities,
+  options: ClaudeRuntimePortOptions, request: RuntimeOpenRequest, effort: ClaudeEffort | undefined,
+  createSdk: () => Promise<ClaudeSdk>, capabilities: RuntimeCapabilities, configDir: string,
 ): Promise<RuntimeSession> {
-  const origin = request.origin;
-  const coordinate = origin.mode === "new" || origin.mode === "fork" ? origin.requestedId : origin.session;
-  for (const value of [coordinate, origin.mode === "fork" ? origin.session : undefined]) {
-    if (value && (value.runtime !== "claude" || value.id.length === 0)) throw new RuntimeError("invalid-request", "Invalid Claude session coordinate");
-  }
-  let id: RuntimeSessionId = coordinate ?? { runtime: "claude", id: randomUUID() };
   let model = request.model;
+  let totalCost = 0;
   const stream = eventStream();
   const emit = stream.emit;
   type Turn = { readonly id: string; started: boolean; settled?: () => void; readonly done: Promise<void> };
@@ -209,7 +214,6 @@ async function openSession(
   const startedTools = new Set<string>();
   /** The API error class an assistant frame carried; the next main result reports it when its own `error` is absent. */
   let turnApiError: string | undefined;
-  let lastSession: string | undefined;
   let observedWindow: number | undefined;
   let liveTokens: number | undefined;
   let closing: Promise<void> | undefined;
@@ -243,14 +247,11 @@ async function openSession(
   };
 
   const sdk = await createSdk();
-  let child: ClaudeGatewaySession;
+  let child: ClaudeSession;
   try {
     if (request.signal?.aborted) throw new RuntimeError("cancelled");
     child = await sdk.openSession({
       ...claudeRequest(options, request, model, effort),
-      ...(origin.mode === "resume" ? { resume: id.id }
-        : origin.mode === "fork" ? { resume: origin.session.id, ...(coordinate ? { sessionId: coordinate.id } : {}), forkSession: true }
-          : coordinate ? { sessionId: id.id } : {}),
       canUseTool: (name, input, context) => askPermission(name, input, context),
     });
     if (request.signal?.aborted) { child.close(); throw new RuntimeError("cancelled"); }
@@ -261,7 +262,7 @@ async function openSession(
   }
 
   async function askPermission(name: string, input: Readonly<Record<string, unknown>>,
-    context: { readonly toolUseId: string; readonly signal: AbortSignal }): Promise<ClaudeGatewayToolPermission> {
+    context: { readonly toolUseId: string; readonly signal: AbortSignal }): Promise<ClaudeToolPermission> {
     if (closing || context.signal.aborted) return { behavior: "deny", message: TURN_ENDED };
     const current = turn();
     const requestId = randomUUID();
@@ -281,12 +282,7 @@ async function openSession(
     return { behavior: "deny", message: answer === null ? TURN_ENDED : answer.reason ?? "Permission denied" };
   }
 
-  function observe(message: ClaudeGatewayMessage): void {
-    if (typeof message.session_id === "string" && message.session_id.length > 0 && message.session_id !== lastSession) {
-      lastSession = message.session_id;
-      id = { runtime: "claude", id: message.session_id };
-      emit({ kind: "session", session: id });
-    }
+  function observe(message: ClaudeMessage): void {
     const parent = text(message.parent_tool_use_id);
     const withParent = parent ? { parentToolCallId: parent } : {};
     switch (message.type) {
@@ -373,7 +369,14 @@ async function openSession(
       case "result": {
         if (parent) return;
         turn();
-        endTurn(resultOf(message, turnApiError));
+        // The SDK reports cumulative USD for this live child. Charge each turn only its share.
+        const cost = message.total_cost_usd;
+        let costUsd: number | undefined;
+        if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) {
+          costUsd = Math.max(0, cost - totalCost);
+          totalCost = Math.max(totalCost, cost);
+        }
+        endTurn(resultOf(message, turnApiError, costUsd));
         turnApiError = undefined;
         liveTokens = undefined;
         return;
@@ -383,9 +386,14 @@ async function openSession(
     }
   }
 
-  function observeSystem(message: ClaudeGatewayMessage, withParent: { readonly parentToolCallId?: string }): void {
+  function observeSystem(message: ClaudeMessage, withParent: { readonly parentToolCallId?: string }): void {
     switch (message.subtype) {
       case "init": {
+        const id = message.session_id;
+        if (!withParent.parentToolCallId && typeof id === "string" && UUID.test(id)
+          && path.isAbsolute(configDir) && path.isAbsolute(request.cwd)) {
+          emit({ kind: "artifacts", dir: path.join(configDir, "projects", projectKey(request.cwd), id) });
+        }
         const names = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : undefined;
         const tools = names(message.tools);
         const skills = names(message.skills);
@@ -440,7 +448,7 @@ async function openSession(
     }
   }
 
-  function emitTask(taskId: string, message: ClaudeGatewayMessage): void {
+  function emitTask(taskId: string, message: ClaudeMessage): void {
     const usage = record(message.usage);
     const taskUsage = {
       ...(count(usage.total_tokens) === undefined ? {} : { tokens: count(usage.total_tokens)! }),
@@ -503,7 +511,6 @@ async function openSession(
   };
 
   return {
-    get id() { return id; },
     capabilities,
     events: stream.events,
     async send(next: RuntimeTurn) {
@@ -560,9 +567,9 @@ async function openSession(
   };
 }
 
-function resultOf(message: ClaudeGatewayMessage, apiError: string | undefined): RuntimeTurnResult {
+function resultOf(message: ClaudeMessage, apiError: string | undefined, costUsd: number | undefined): RuntimeTurnResult {
   const durationMs = typeof message.duration_ms === "number" && Number.isFinite(message.duration_ms) ? { durationMs: message.duration_ms } : {};
-  const usage = usageOf(message);
+  const usage = usageOf(message, costUsd);
   const extras = { ...durationMs, ...(usage ? { usage } : {}) };
   const result = message.result;
   if (message.is_error !== true) return { ...extras, status: "success", ...(typeof result === "string" ? { answer: result } : {}) };
@@ -579,12 +586,12 @@ function resultOf(message: ClaudeGatewayMessage, apiError: string | undefined): 
   } };
 }
 
-function usageOf(message: ClaudeGatewayMessage): RuntimeTurnUsage | undefined {
+function usageOf(message: ClaudeMessage, costUsd: number | undefined): RuntimeTurnUsage | undefined {
   const usage = record(message.usage);
-  if (typeof usage.input_tokens !== "number" || typeof usage.output_tokens !== "number") return undefined;
+  if (typeof usage.input_tokens !== "number" || typeof usage.output_tokens !== "number") return costUsd === undefined ? undefined : { costUsd };
   const cached = (count(usage.cache_read_input_tokens) ?? 0) + (count(usage.cache_creation_input_tokens) ?? 0);
   return { inputTokens: usage.input_tokens + cached, outputTokens: usage.output_tokens,
-    ...(typeof message.total_cost_usd === "number" && Number.isFinite(message.total_cost_usd) ? { costUsd: message.total_cost_usd } : {}) };
+    ...(costUsd === undefined ? {} : { costUsd }) };
 }
 
 /** Occupied input of one model call: the three fields the child itself sums for its compaction decision. */
@@ -628,12 +635,11 @@ function taskSteps(value: unknown): readonly RuntimeTaskStep[] | undefined {
 // ── loop / resident-loop: the existing execution loops ─────────────────────────
 
 async function openLoop(
-  options: ClaudeRuntimePortOptions, request: RuntimeOpenRequest, effort: ClaudeGatewayEffort | undefined,
-  createSdk: () => Promise<ClaudeGatewaySdk>, capabilities: RuntimeCapabilities,
+  options: ClaudeRuntimePortOptions, request: RuntimeOpenRequest, effort: ClaudeEffort | undefined,
+  createSdk: () => Promise<ClaudeSdk>, capabilities: RuntimeCapabilities,
 ): Promise<RuntimeSession> {
   const execution = options.execution;
   if (execution.kind === "session") throw new RuntimeError("invalid-request");
-  if (request.origin.mode !== "new" || request.origin.requestedId) throw new RuntimeError("unsupported", "This Claude execution assigns its own coordinate");
   const stream = eventStream();
   const emit = stream.emit;
   const base = claudeRequest(options, request, request.model, effort);
@@ -701,8 +707,10 @@ async function openLoop(
         current.result = !event.isError && event.source === "message"
           ? { status: "success", ...(event.detail === undefined ? {} : { answer: event.detail }), ...(usage ? { usage } : {}) }
           : { status: "failed", ...(usage ? { usage } : {}), failure: {
-              code: event.source === "message" ? "failed" : "incomplete",
-              ...(event.source === "message" ? {} : { reason: event.source }),
+              code: event.source !== "message" ? "incomplete"
+                : event.error === "authentication_failed" ? "authentication-required"
+                  : event.error === "rate_limit" ? "rate-limited" : "failed",
+              ...(event.source === "message" ? (event.error === undefined ? {} : { reason: event.error }) : { reason: event.source }),
               ...(event.detail === undefined ? {} : { lastMessage: event.detail }),
             } };
         return;
@@ -714,7 +722,6 @@ async function openLoop(
     ? createClaudeResidentLoop({ createSdk, buildSession: build, settlement: execution.settlement, onEvent: observe })
     : createClaudeExecutionLoop({
         createSdk, buildTurn: build,
-        continuation: { kind: execution.continuation === "conversation" ? "resume-child" : "oneshot" },
         settlement: execution.settlement === "result-required" ? { kind: "result-required", watchdogMs: execution.watchdogMs } : { kind: "result" },
         onEvent: observe,
       });
@@ -722,7 +729,6 @@ async function openLoop(
   try { await loop.start(); }
   catch (error) { await loop.dispose().catch(() => undefined); throw error; }
   const resident = execution.kind === "resident-loop" ? loop as ClaudeResidentLoop : null;
-  const id: RuntimeSessionId = { runtime: "claude", id: randomUUID() };
 
   const settle = (current: Turn, result: RuntimeTurnResult): void => {
     if (active !== current) return;
@@ -734,7 +740,6 @@ async function openLoop(
   };
 
   return {
-    id,
     capabilities,
     events: stream.events,
     async send(next) {
@@ -781,4 +786,4 @@ async function openLoop(
   };
 }
 
-export type { ClaudeGatewaySdkOptions };
+export type { ClaudeSdkOptions };

@@ -44,7 +44,6 @@ function checkSpecifier(file, specifier) {
 for (const foundation of foundations) {
   if (!existsSync(foundation)) report(foundation, "foundation directory is missing");
   for (const file of files(foundation)) {
-    // Gateway integration fixtures belong with the consuming feature, never the substrate suite.
     if (file.endsWith("package.json")) {
       const manifest = JSON.parse(readFileSync(file, "utf8"));
       for (const field of ["dependencies", "devDependencies", "peerDependencies"]) {

@@ -32,7 +32,7 @@ export default defineConfig([
         ...options.alias,
         "@fleet-console/agent-runtime/claude": path.join(workspaceRoot, "runtime/fleet-core/foundation/agent-runtime/src/claude"),
         "@fleet-console/agent-runtime": path.join(workspaceRoot, "runtime/fleet-core/foundation/agent-runtime/src"),
-        "@fleet-console/ai-gateway": path.join(workspaceRoot, "runtime/fleet-core/features/ai-gateway/runtime/src"),
+        "@fleet-console/models": path.join(workspaceRoot, "runtime/fleet-core/features/models/runtime/src"),
         "@fleet-console/process": path.join(workspaceRoot, "runtime/fleet-core/foundation/process/src"),
         "@fleet-console/agent-runtime/fleet": path.join(workspaceRoot, "runtime/fleet-core/foundation/agent-runtime/src/fleet"),
         "@fleet-console/infra/data-dir": path.join(workspaceRoot, "runtime/fleet-core/foundation/infra/src/data-dir/paths.ts"),

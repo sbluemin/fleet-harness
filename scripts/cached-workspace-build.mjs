@@ -29,7 +29,7 @@ const OUTPUT_MARKERS = {
   "@fleet-console/agent-runtime": ["dist/index.js", "dist/index.d.ts", "dist/claude/index.js"],
   "@fleet-console/process": ["dist/index.js", "dist/index.d.ts"],
   "@fleet-console/infra": ["dist/index.js", "dist/index.d.ts"],
-  "@fleet-console/ai-gateway": ["dist/index.js", "dist/index.d.ts"],
+  "@fleet-console/models": ["dist/index.js", "dist/index.d.ts"],
 };
 
 const EXTRA_INPUTS = {

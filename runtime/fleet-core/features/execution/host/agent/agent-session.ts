@@ -2,42 +2,29 @@ import { randomUUID } from "node:crypto";
 import type { RuntimeInput, RuntimeSession, RuntimeTurnResult } from "@fleet-console/agent-runtime/canonical";
 import { contextBreakdownOf, type ContextProvenance } from "./context-breakdown.js";
 import {
-  AI_GATEWAY_MODEL_ENV,
   CLAUDE_AUTO_COMPACT_RESERVE,
-  claudeGatewayModelPolicy,
   compactThresholdTokens,
-  findGatewayModel,
-  type CodexExecutionSlot,
-  type CodexPinnedSelection,
+  findCatalogModel,
   type CompactCeiling,
-} from "@fleet-console/ai-gateway";
+} from "@fleet-console/models";
 import path from "node:path";
-import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin } from "@fleet-console/agent-runtime/claude";
+import type { ClaudeExternalMcpServer, ClaudeLocalPlugin } from "@fleet-console/agent-runtime/claude";
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
 import { FLEET_BROWSER_MCP_SERVER, type BrowserPluginConnection, type BrowserPluginOptions } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type ComputerUsePluginOptions } from "../../../computer-use/host/mcp.js";
-import { userClaudeHome } from "../runtime-inputs/claude-user-layer.js";
-import { AGENT_RESERVED_TOOL_GROUPS, mcpToolPrefix, runtimeOfModel, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
+import { AGENT_RESERVED_TOOL_GROUPS, mcpToolPrefix, runtimeOfModel, runtimeProvider, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
 
 export { CLAUDE_AUTO_COMPACT_RESERVE };
 
 export interface AgentSessionHostDeps extends AgentRuntimeDeps {
-  readonly baseUrl: () => string | null;
   /** 컴퓨터 사용 서버. 없는 호스트(테스트·실험 없는 구성)나 실험이 꺼진 동안에는 `tools.computerUse` 요청이 조용히 빠진다. */
   readonly computerUseMcp?: { connectPlugin(options: ComputerUsePluginOptions): ComputerUsePluginConnection | null };
   readonly browserMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection };
   readonly recordMcp?: Pick<import("../../../record/host/mcp.js").RecordMcpHost, "bindCommodore">;
 }
 
-export interface InternalAgentSendOptions {
-  /** 자동 재시도 턴이 이전 실패 턴의 Codex 계정 고정을 승계할 때 넘긴다. */
-  readonly codexTurnCarry?: CodexPinnedSelection;
-  /** 이 턴이 고정한 Codex 선택 상태를 호출자에게 알린다. */
-  readonly onCodexTurnBound?: (selection: CodexPinnedSelection) => void;
-}
-
 export interface InternalAgentSession extends AgentSession {
-  send(input: AgentInput, options?: InternalAgentSendOptions): Promise<void>;
+  send(input: AgentInput): Promise<void>;
   cancel(mode?: "close"): void;
   steer?(input: AgentInput, id: string): boolean;
 }
@@ -54,14 +41,14 @@ export type WorkspaceBuiltin = (typeof WORKSPACE_BUILTINS)[number];
  */
 export interface AgentWorkspace {
   readonly additionalDirectories: readonly string[];
-  readonly mcpServers?: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
+  readonly mcpServers?: Readonly<Record<string, ClaudeExternalMcpServer>>;
   /**
    * `mcpServers` 값의 `${VAR}`에 채울 키 — 자식 환경에만 얹고 자식이 펼친다. 값이 argv(`--mcp-config`)에 실리지 않게
    * 선언은 자리표시를 그대로 둔다. 실행 환경을 바꾸는 이름(PATH·CLAUDE_* 등)은 호출자가 걸러서 넘긴다.
    */
   readonly env?: Readonly<Record<string, string>>;
   /** 사람이 고른 로컬 플러그인 디렉터리. 세션을 여는 순간의 목록이고, 바뀌면 다음 세션부터 실린다. */
-  readonly plugins?: readonly ClaudeGatewayLocalPlugin[];
+  readonly plugins?: readonly ClaudeLocalPlugin[];
   /** 컨텍스트 창 MCP·스킬 출처 분류용 메타(서버 전용, 브라우저 미전송). */
   readonly contextProvenance?: ContextProvenance;
 }
@@ -109,8 +96,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
 
   async function create(options: InternalSessionOptions): Promise<InternalAgentSession> {
     validateOptions(options, policy);
-    const baseUrl = deps.baseUrl();
-    if (!baseUrl) throw new Error("agent_gateway_unavailable");
     if (disposed) throw new Error("agent_host_disposed");
     const resources = await prepare(options);
     const { cwd } = resources;
@@ -128,20 +113,10 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let closing: Promise<void> | null = null;
     let runtime: RuntimeSession | null = null;
     let reader: Promise<void> | null = null;
-    const codexSlot: CodexExecutionSlot | undefined = deps.codexTurns && runtimeOfModel(options.model) === "claude"
-      ? deps.codexTurns.issueSlot()
-      : undefined;
-    const isCodexTurn = (): boolean => {
-      if (!codexSlot) return false;
-      const override = process.env[AI_GATEWAY_MODEL_ENV]?.trim();
-      return findGatewayModel(override || options.model)?.provider === "codex";
-    };
-
     let computerConnection: ComputerUsePluginConnection | undefined;
     let browserConnection: BrowserPluginConnection | undefined;
-    // 대화 자리 전체(홈·작업 디렉터리)를 가린다. 홈 경로가 먼저 가려지도록 긴 뿌리부터 지운다.
-    const claudeHome = resources.resident && runtimeOfModel(options.model) === "claude" ? userClaudeHome() : undefined;
-    const hidden = claudeHome ? [claudeHome.configDir, cwd] : [cwd];
+    // 대화 자리(작업 디렉터리)를 가린다. 긴 뿌리부터 지운다.
+    const hidden = [cwd];
     const redactRoots = [...new Set(hidden.flatMap((root) => [root, root.replaceAll("\\", "/"), root.replaceAll("/", "\\")]))].sort((a, b) => b.length - a.length);
     const redact = (value: unknown): unknown => {
       if (typeof value === "string") return redactRoots.reduce((text, root) => text.split(root).join("[workspace]"), value);
@@ -149,13 +124,13 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redact(item)]));
       return value;
     };
-    const gateway = gatewayModelWindow(options.model);
+    const catalogWindow = catalogModelWindow(options.model);
     const emit = (event: AgentEvent) => {
       // 건넨 말의 행방과 백그라운드 작업 활성은 턴 중지 뒤에도 호출자에게 닿아야 한다.
       if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started" && event.kind !== "background-tasks")) return;
-      // 좌표를 바꾸는 것은 압축과 사용량을 실은 결과뿐이다 — 스트림 delta마다 Gateway 설정을 읽지 않는다.
+      // 좌표를 바꾸는 것은 압축과 사용량을 실은 결과뿐이다 — 스트림 delta마다 모델 설정을 읽지 않는다.
       const reframes = event.kind === "compacted" || (event.kind === "result" && event.usage !== undefined);
-      const framed = gateway === undefined || !reframes ? event : inGatewayFrame(event, gateway, deps.compactCeiling?.() ?? null, options.compactAt);
+      const framed = catalogWindow === undefined || !reframes ? event : inCatalogFrame(event, catalogWindow, deps.compactCeiling?.() ?? null, options.compactAt);
       options.onEvent?.(redact(framed) as typeof framed);
     };
     // 이 세션이 보낸 턴 — 그 턴 자신의 시작·취소는 호출자에게 건넨 말이 아니므로 싣지 않는다.
@@ -255,11 +230,10 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let fleetMcpServers: readonly string[] = [];
     const provenanceForContext = (): ContextProvenance => ({
       ...options.workspace?.contextProvenance,
-      ...(claudeHome ? { readsUserClaudeHome: true, claudeHomeDir: claudeHome.configDir } : {}),
       fleetMcpServers: [...(options.workspace?.contextProvenance?.fleetMcpServers ?? []), ...fleetMcpServers],
     });
     const session: InternalAgentSession = {
-      send(input, sendOptions) {
+      send(input) {
         // 호출자 입력을 Canonical 값으로 옮긴다. 큐 대기 중 호출자의 변경이 턴을 바꾸지 않는다.
         const content = runtimeContent(input);
         if (closed) return Promise.reject(new Error("Session disposed"));
@@ -274,26 +248,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           cancelled = false;
           // 턴의 중지 신호는 여기서 턴마다 새로 세운다.
           turnController = new AbortController();
-          let turnBound = false;
           try {
-            if (codexSlot && isCodexTurn()) {
-              const bound = await codexSlot.beginTurn(
-                sendOptions?.codexTurnCarry ? { selection: sendOptions.codexTurnCarry } : undefined,
-              );
-              if (closed) throw new Error("Session disposed");
-              if (cancelled || turnController.signal.aborted) {
-                codexSlot.cancelTurn({ draining: false });
-                if (interrupting) {
-                  interrupting = false;
-                  options.onEvent?.({ kind: "cancelled" });
-                }
-                return;
-              }
-              if (bound) {
-                turnBound = true;
-                sendOptions?.onCodexTurnBound?.(bound);
-              }
-            }
             await runTurn(content);
           } finally {
             while (interruptFlight) {
@@ -301,8 +256,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
               interruptFlight = null;
               await flight;
             }
-            if (turnBound) codexSlot?.endTurn({ draining: false });
-            else codexSlot?.settleDraining();
             active = false;
             browserConnection?.endTurn();
             computerConnection?.revoke();
@@ -318,16 +271,16 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       },
       ...(resources.resident ? {
         async contextUsage() {
-          // 창을 모르는 Gateway 모델은 되돌릴 자가 없다 — 자식 좌표의 숫자를 실제 창의 것처럼 싣지 않는다.
-          if (closed || active || gateway === null || !runtime?.getContextUsage) return null;
+          // 창을 모르는 카탈로그 모델은 되돌릴 자가 없다 — 자식 좌표의 숫자를 실제 창의 것처럼 싣지 않는다.
+          if (closed || active || catalogWindow === null || !runtime?.getContextUsage) return null;
           const usage = await runtime.getContextUsage();
           if (!usage) return null;
-          if (gateway === undefined) return contextBreakdownOf(usage, undefined, provenanceForContext());
+          if (catalogWindow === undefined) return contextBreakdownOf(usage, undefined, provenanceForContext());
           // 자식이 말한 토큰은 실제 점유다. 창과 압축 지점만 카탈로그·정책으로 붙인다.
           const ceiling = deps.compactCeiling?.() ?? null;
-          const threshold = compactThresholdTokens(gateway, ceiling);
+          const threshold = compactThresholdTokens(catalogWindow, ceiling);
           return contextBreakdownOf(usage, {
-            max: gateway,
+            max: catalogWindow,
             compactAt: options.compactAt === undefined ? threshold : Math.min(options.compactAt, threshold),
             unproject: (tokens) => tokens,
           }, provenanceForContext());
@@ -346,7 +299,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           return;
         }
         cancelled = true;
-        codexSlot?.cancelTurn({ draining: true });
         browserConnection?.endTurn();
         computerConnection?.revoke();
         turnController?.abort();
@@ -361,7 +313,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       dispose() {
         if (closing) return closing;
         closed = true;
-        codexSlot?.revoke();
         lifetime.abort();
         browserConnection?.endTurn();
         turnController?.abort();
@@ -426,12 +377,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         instructions: options.systemPrompt,
         cwd, resident: resources.resident,
         ...(resources.isolateTools ? { isolateTools: true as const } : {}),
-        continuation: options.continuation, settlement: options.settlement,
+        settlement: options.settlement,
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...(options.compactAt === undefined ? {} : { compactAt: options.compactAt }),
         ...(options.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: options.autoMemoryEnabled }),
         builtins: [...(options.tools?.builtins ?? [])],
-        ...(codexSlot ? { codexSlot } : {}),
         inputs: {
           embeddedToolGroups: groups.map(guarded),
           embeddedServers,
@@ -442,7 +392,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           ...(options.workspace ? { additionalDirectories: [...options.workspace.additionalDirectories] } : {}),
         },
       };
-      const opened = await openAgentRuntime(baseUrl, deps, request);
+      const opened = await openAgentRuntime({ ...deps, ...(options.modelSpeed ? { modelSpeed: options.modelSpeed } : {}) }, request);
       // 여는 사이 접혔으면 방금 연 자식을 여기서 거둔다 — 접는 쪽은 아직 이 세션을 몰랐다.
       if (disposed || closed) { await opened.close().catch(() => undefined); throw new Error("agent_host_disposed"); }
       runtime = opened;
@@ -473,22 +423,25 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
 }
 
 /**
- * Gateway 카탈로그 모델(비-Claude)이면 그 실제 창(모르면 `null`), 아니면 `undefined`.
+ * 카탈로그가 창을 정하는 모델(구독 Claude 밖)이면 그 실제 창(모르면 `null`), 구독 Claude 모델이면 `undefined`.
  *
  * 창은 카탈로그 조회다. 자식은 1M 좌표로 광고된 채 토큰을 실제 점유로 말하므로, 여기서 다시 스케일하지 않는다.
  */
-function gatewayModelWindow(model: string): number | null | undefined {
-  try { if (claudeGatewayModelPolicy.resolve(model).discovery === undefined) return undefined; }
+function catalogModelWindow(model: string): number | null | undefined {
+  let provider: ReturnType<typeof runtimeProvider>;
+  try { provider = runtimeProvider(model); }
   catch { return undefined; }
-  const window = findGatewayModel(model)?.contextWindow;
+  // 구독 Claude 모델은 자식이 제 창을 직접 말한다.
+  if (provider === "claude") return undefined;
+  const window = findCatalogModel(model)?.contextWindow;
   return typeof window === "number" && Number.isFinite(window) && window > 0 ? window : null;
 }
 
 /**
- * Gateway 모델 세션의 결과에 실제 창과 압축 지점을 싣는다. 토큰은 다시 스케일하지 않는다.
+ * 카탈로그 모델 세션의 결과에 실제 창과 압축 지점을 싣는다. 토큰은 다시 스케일하지 않는다.
  * 세션이 지점을 요청했으면 정책 지점과 요청 중 이른 쪽이 실제 지점이다. 창을 모르면 지점은 `null`이다.
  */
-function inGatewayFrame(event: AgentEvent, window: number | null, ceiling: CompactCeiling | null, compactAt?: number): AgentEvent {
+function inCatalogFrame(event: AgentEvent, window: number | null, ceiling: CompactCeiling | null, compactAt?: number): AgentEvent {
   if (window === null) {
     return event.kind === "result" && event.usage ? { ...event, usage: { ...event.usage, context: { window: null, compactAt: null } } } : event;
   }
@@ -499,7 +452,7 @@ function inGatewayFrame(event: AgentEvent, window: number | null, ceiling: Compa
 
 function validateOptions(options: InternalSessionOptions, policy: AgentSessionHostPolicy): void {
   if (!options || typeof options.model !== "string" || !options.model.trim() || typeof options.systemPrompt !== "string") throw new Error("agent_options_invalid");
-  if (!["conversation", "oneshot"].includes(options.continuation) || !["result", "result-required"].includes(options.settlement)) throw new Error("agent_policy_invalid");
+  if (!["result", "result-required"].includes(options.settlement)) throw new Error("agent_policy_invalid");
   if (options.effort && !["low", "medium", "high", "xhigh", "max"].includes(options.effort)) throw new Error("agent_effort_invalid");
   for (const value of [options.timeoutMs, options.maxTurns, options.maxBudgetUsd]) if (value !== undefined && (!Number.isFinite(value) || value <= 0)) throw new Error("agent_limit_invalid");
   if (options.timeoutMs !== undefined && options.settlement !== "result-required") throw new Error("agent_timeout_requires_result_settlement");
@@ -553,6 +506,11 @@ function agentResultOf(result: RuntimeTurnResult): AgentEvent | null {
     return { kind: "result", isError: false, ...(result.answer === undefined ? {} : { detail: result.answer }), source: "message", ...(usage ? { usage } : {}) };
   }
   const { code, reason, lastMessage } = result.failure;
+  // 로그인이 없는 계정 홈은 런타임 어휘(`authentication-required`)로 온다. 사유 문장은 런타임마다 다르므로 그대로 넘기지 않고
+  // 미로그인의 정확한 이름(`authentication_failed`)으로 말한다 — 호출자가 그것을 로그인 원인으로 분류해 같은 입력을 재시도하지 않는다.
+  if (code === "authentication-required") {
+    return { kind: "result", isError: true, detail: "authentication_failed", source: "message", ...(usage ? { usage } : {}) };
+  }
   if (reason === "error" || code === "disconnected" || (code === "incomplete" && reason === undefined)) return null;
   const source = reason === "watchdog" ? "watchdog" as const : reason === "incomplete" ? "incomplete" as const : "message" as const;
   return { kind: "result", isError: true, ...(lastMessage === undefined ? {} : { detail: lastMessage }), source, ...(usage ? { usage } : {}) };

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { assertClaudeGatewayInput } from "./input.js";
-import type { ClaudeGatewayContextUsage, ClaudeGatewayInput, ClaudeGatewayMessage, ClaudeGatewaySdk, ClaudeGatewaySession } from "./contracts.js";
+import { assertClaudeInput } from "./input.js";
+import type { ClaudeContextUsage, ClaudeInput, ClaudeMessage, ClaudeSdk, ClaudeSession } from "./contracts.js";
 import { createClaudeExecutionEventDecoder, type ClaudeExecutionEvent, type ClaudeExecutionEventDecoder } from "./execution-events.js";
 import type { ClaudeExecutionTurn } from "./execution-loop.js";
 
@@ -15,7 +15,7 @@ export type ClaudeResidentEvent =
   | { readonly kind: "session-ended" };
 
 export interface ClaudeResidentLoopOptions {
-  readonly createSdk: () => Promise<ClaudeGatewaySdk>;
+  readonly createSdk: () => Promise<ClaudeSdk>;
   /** 자식 하나를 여는 실행 정책. 프롬프트는 별도 입력이며 디스크 좌표는 받지 않는다. */
   readonly buildSession: () => ClaudeExecutionTurn | Promise<ClaudeExecutionTurn>;
   readonly settlement: "result" | "result-required";
@@ -24,20 +24,20 @@ export interface ClaudeResidentLoopOptions {
 
 export interface ClaudeResidentLoop {
   start(): Promise<void>;
-  run(prompt: ClaudeGatewayInput): Promise<void>;
+  run(prompt: ClaudeInput): Promise<void>;
   /** 도는 턴에 말을 건넨다. 도는 턴이 없으면 false. */
-  steer(prompt: ClaudeGatewayInput, id: string): boolean;
+  steer(prompt: ClaudeInput, id: string): boolean;
   cancel(): void;
   /**
    * 살아 있는 자식의 문맥 내역. 자식이 없거나 턴이 도는 동안(control 채널이 닫힌다) 묻지 못하면 `null`이다.
    * 묻는 것 자체는 자식을 띄우지 않는다.
    */
-  contextUsage(): Promise<ClaudeGatewayContextUsage | null>;
+  contextUsage(): Promise<ClaudeContextUsage | null>;
   dispose(): Promise<void>;
 }
 
 interface Child {
-  readonly session: ClaudeGatewaySession;
+  readonly session: ClaudeSession;
 }
 
 type ResultEvent = Extract<ClaudeExecutionEvent, { kind: "result" }>;
@@ -61,11 +61,11 @@ const HELD_RESULT_MS = 60_000;
 /**
  * 자식 하나를 턴 사이에도 살려 두는 Claude 실행 루프 — `createClaudeExecutionLoop`의 상주판이다.
  *
- * 자식이 살아 있는 동안만 대화를 잇는다. CLI에는 기록이나 resume 좌표를 남기지 않는다.
+ * 자식이 살아 있는 동안만 대화를 잇는다. CLI에는 기록을 남기지 않는다.
  * 자식이 끝나면 호스트가 Fleet 원장에서 새 세션의 첫 입력을 조립한다.
  */
 export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): ClaudeResidentLoop {
-  let sdk: ClaudeGatewaySdk | null = null;
+  let sdk: ClaudeSdk | null = null;
   let startFlight: Promise<void> | null = null;
   let disposed = false;
   let childEnded = false;
@@ -101,7 +101,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     if (!owned || disposed) throw new Error("Session disposed");
     const built = await options.buildSession();
     assertLoopOwnedKeysAbsent(built);
-    const session = await owned.openSession({ ...built, persistSession: false });
+    const session = await owned.openSession(built);
     if (disposed) { session.close(); throw new Error("Session disposed"); }
     const opened: Child = { session };
     childCost = 0;
@@ -137,7 +137,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     }
   }
 
-  function handle(message: ClaudeGatewayMessage): void {
+  function handle(message: ClaudeMessage): void {
     if (message.type === "command_lifecycle") { lifecycle(message); return; }
     if (handleSystemTask(message)) return;
     const turn = current;
@@ -166,7 +166,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     }
   }
 
-  function handleSystemTask(message: ClaudeGatewayMessage): boolean {
+  function handleSystemTask(message: ClaudeMessage): boolean {
     if (message.type !== "system") return false;
     switch (message.subtype) {
       case "task_started": {
@@ -206,7 +206,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     }
   }
 
-  function lifecycle(message: ClaudeGatewayMessage): void {
+  function lifecycle(message: ClaudeMessage): void {
     const messageId = message["command_uuid"];
     const phase = message["state"];
     if (typeof messageId !== "string" || typeof phase !== "string") return;
@@ -239,10 +239,10 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     hosted.clear();
   }
 
-  function run(prompt: ClaudeGatewayInput): Promise<void> {
+  function run(prompt: ClaudeInput): Promise<void> {
     if (disposed) return Promise.reject(new Error("Session disposed"));
     if (!sdk) return Promise.reject(new Error("Session not started"));
-    try { assertClaudeGatewayInput(prompt); }
+    try { assertClaudeInput(prompt); }
     catch (error) { return Promise.reject(error); }
     const request = { cancelled: false };
     requests.push(request);
@@ -251,7 +251,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     return work;
   }
 
-  async function runTurn(prompt: ClaudeGatewayInput, request: { cancelled: boolean }): Promise<void> {
+  async function runTurn(prompt: ClaudeInput, request: { cancelled: boolean }): Promise<void> {
     if (disposed || request.cancelled) return;
     const owner = await ensureChild();
     // 여는 동안 멈췄으면 프롬프트를 보내지 않는다. 열린 유휴 자식과 그 대화는 다음 요청이 그대로 쓴다.
@@ -286,11 +286,11 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     if (pending !== null && !disposed) options.onEvent?.(pending);
   }
 
-  function steer(prompt: ClaudeGatewayInput, id: string): boolean {
+  function steer(prompt: ClaudeInput, id: string): boolean {
     const turn = current;
     const owner = child;
     if (disposed || !turn || !owner || turn.owner !== owner || turn.held) return false;
-    try { assertClaudeGatewayInput(prompt); } catch { return false; }
+    try { assertClaudeInput(prompt); } catch { return false; }
     const messageId = randomUUID();
     turn.hosted.set(messageId, id);
     try { owner.session.send(prompt, { messageId }); }
@@ -358,8 +358,5 @@ function mergeResults(first: ResultEvent, next: ResultEvent): ResultEvent {
 }
 
 function assertLoopOwnedKeysAbsent(built: ClaudeExecutionTurn): void {
-  const record = built as unknown as Record<string, unknown>;
-  for (const key of ["prompt", "resume", "sessionId", "forkSession"]) {
-    if (Object.hasOwn(record, key)) throw new TypeError(`buildSession must not set ${key}; it is loop-owned.`);
-  }
+  if (Object.hasOwn(built, "prompt")) throw new TypeError("buildSession must not set prompt; it is loop-owned.");
 }

@@ -57,7 +57,6 @@ describe("Claude MCP control child", () => {
       env: { PATH: process.env.PATH, ANTHROPIC_API_KEY: "sk-never", FAKE_CLI_LOG: log },
       configDir: path.join(root, "home"),
       cwd: root,
-      credentials: "shared",
       servers: { "plugin:fixture:remote": { type: "ws", url: "wss://mcp.example.test/mcp", headers: { "X-Client": "fleet" }, headersHelper: "node /plugin/headers.cjs" } },
       spawnProcess: (request) => {
         spawned.push({ ...request.env });
@@ -80,8 +79,9 @@ describe("Claude MCP control child", () => {
     expect(requests[4]).toMatchObject({ serverName: "plugin:fixture:remote" });
     // 원격 전송 방식과 동적 인증 명령도 실제 CLI 인자로 보존한다. 헬퍼를 이 프로세스에서 실행하지 않는다.
     expect(configs).toEqual([{ mcpServers: { "plugin:fixture:remote": { type: "ws", url: "wss://mcp.example.test/mcp", headers: { "X-Client": "fleet" }, headersHelper: "node /plugin/headers.cjs" } } }]);
-    // 기본 보안 저장소 항목을 쓰고, 모델 자격은 싣지 않는다.
-    expect(spawned[0]).toMatchObject({ CLAUDE_CONFIG_DIR: path.join(root, "home"), CLAUDE_SECURESTORAGE_CONFIG_DIR: "" });
+    // 격리 보안 저장소 항목을 쓰고, 모델 자격은 싣지 않는다.
+    expect(spawned[0]).toMatchObject({ CLAUDE_CONFIG_DIR: path.join(root, "home") });
+    expect(spawned[0]).not.toHaveProperty("CLAUDE_SECURESTORAGE_CONFIG_DIR");
     expect(spawned[0]?.ANTHROPIC_API_KEY).toBeUndefined();
   });
 });

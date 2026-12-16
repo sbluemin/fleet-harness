@@ -49,19 +49,18 @@ import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
 import { CHAT_FILE_PREVIEW_PATH } from "@fleet-console/protocol/features/workspace/shared/chat-file";
 import { createWorkspaceRoutes } from "../../../features/workspace/host/routes.js";
 import { createMcpHttpTransport } from "../transport/mcp-http.js";
+import { createChatHistoryStore } from "../../../features/execution/host/agent/chat-history/index.js";
 import { consoleRuntimeHosts } from "../../../features/execution/host/agent/runtime-port.js";
 import { createConsoleRuntimeContext } from "../transport/runtime-context.js";
 import type { RequestLifetime } from "../../../features/execution/host/context.js";
 import { CORE_AGENT_SENSITIVE_FIELDS, startConsoleExecution } from "./execution.js";
 
-import { createAiGatewaySettingsStore } from "@fleet-console/ai-gateway";
 import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
 import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
 import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
-import { COMMANDER_MODELS_INSTRUCTIONS, createGatewayModelsTool, FLEET_AI_GATEWAY_MCP_SERVER } from "../../../features/ai-gateway/host/models-tool.js";
-import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
-import { createModelRosterHost } from "../../../features/ai-gateway/host/model-roster.js";
+import { COMMANDER_MODELS_INSTRUCTIONS, createCatalogModelsTool, FLEET_MODELS_MCP_SERVER } from "../../../features/models/host/models-tool.js";
+import { createModelRosterHost } from "../../../features/models/host/model-roster.js";
 import { createConsoleControl } from "../../../features/execution/host/console-control.js";
 import { createAdmiralMcpHost } from "../../../features/execution/host/admiral-mcp.js";
 
@@ -705,11 +704,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const executionApiCatalog: ApiCatalogEntry[] = [];
   let coreLaunchKinds: ObjectiveLaunchCatalogProvider = () => [];
   // 실행 기능이 서야 생긴다. 그 전의 별칭 고정은 받은 값을 돌려준다.
+  let runtimeHomes: Awaited<ReturnType<typeof startConsoleExecution>>["homes"] | undefined;
   let ensureClaudeNativeModels: (() => Promise<void>) | undefined;
   let resolveClaudeExecutable: (() => Promise<string | undefined>) | undefined;
-  let readGatewayCompactCeiling: Awaited<ReturnType<typeof startConsoleExecution>>["readGatewayCompactCeiling"] | undefined;
-  let readGatewayProviderStatuses: Awaited<ReturnType<typeof startConsoleExecution>>["readProviderStatuses"] | undefined;
-  let readGatewaySettings: Awaited<ReturnType<typeof startConsoleExecution>>["readGatewaySettings"] | undefined;
+  let readModelCompactCeiling: Awaited<ReturnType<typeof startConsoleExecution>>["readModelCompactCeiling"] | undefined;
+  let readCatalogProviderStatuses: Awaited<ReturnType<typeof startConsoleExecution>>["readProviderStatuses"] | undefined;
+  let readModelSettings: Awaited<ReturnType<typeof startConsoleExecution>>["readModelSettings"] | undefined;
   let attachmentsForPlugin: Awaited<ReturnType<typeof startConsoleExecution>>["attachmentsForPlugin"] | undefined;
   const executionCleanupCallbacks = new Set<() => void | Promise<void>>();
   const pluginLaunchCatalogProviders = new Map<string, ObjectiveLaunchCatalogProvider[]>();
@@ -858,13 +858,20 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (objectiveRecords.getChild(objectiveId)) return false;
     return deletionCoordinator.deleteObjective(objectiveId) !== null;
   }
+  const chatHistory = createChatHistoryStore({ consoleDataDir: durablePaths.dir, resolveObjective: objectiveRecords.get });
+  const childHistoryCleanup = new Set<Promise<void>>();
   function deleteChildForPlugin(id: string, requesterPluginId?: string): boolean {
     const found = objectiveRecords.getChild(id);
     if (!found) return false;
-    // 요청 플러그인이 없는 호출은 코어 실행 호스트의 롤백·정리뿐이다 — feature 표면은 조합이 늘 호출 소유자를 묶는다.
+    // 자식 삭제 뒤에는 부모를 찾을 수 없다. 좌표만 먼저 잡고 저장 실패 시에는 기록도 그대로 둔다.
+    const removeHistory = chatHistory.prepareRemoval(id);
     const before = objectiveRecords.list();
-    objectiveRecords.deleteChild(id, requesterPluginId);
-    try { persistDurableState(); } catch (error) { objectiveRecords.replace(before); throw error; }
+    // 요청 플러그인이 없는 호출은 코어 실행 호스트의 롤백·정리뿐이다 — feature 표면은 조합이 늘 호출 소유자를 묶는다.
+    if (!objectiveRecords.deleteChild(id, requesterPluginId)) return false;
+    try { saveDurableState(deletionCoordinator.list()); } catch (error) { objectiveRecords.replace(before); throw error; }
+    const cleanup = removeHistory().catch((error) => recordFailure("child_history_cleanup_failed", error));
+    childHistoryCleanup.add(cleanup);
+    void cleanup.finally(() => childHistoryCleanup.delete(cleanup));
     publishPluginEvent(OBJECTIVE_DELETED_EVENT_CHANNEL, { objectiveId: id, pluginId: null, type: "agent" });
     publishPluginEvent("objective:purged", { objectiveId: id, pluginId: null, type: "agent" });
     broadcastObjectiveChanged(objectiveRecords.get(found.parent.id)!);
@@ -892,13 +899,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   let unsubscribeUpdateCheckChanges = updateCheck.onChange?.(() => {
     broadcastUpdateAvailable();
   }) ?? null;
-  // MCP 로스터가 읽는 선별. 설정 화면이 쓰는 자리와 **같은 파일**이어야 한다 — 자리가
-  // 갈리면 사용자가 켠 모델이 위임 로스터에 영영 나타나지 않는다. 같은 파일을 두 스토어가
-  // 보지만 락과 승계 표식(목적지 파일의 존재)이 같아 서로를 덮지 않는다.
-  const gatewaySettings = createAiGatewaySettingsStore({
-    dataDir: durablePaths.dir,
-    legacyDirs: [fleetDataDir],
-  });
   const mcpHttp = createMcpHttpTransport(() => consoleFeaturePorts.server.origin());
   const consoleAgentOwners = new Set<string>();
   const consoleControl = createConsoleControl({ legacyAutomationScope: (theaterId) => {
@@ -1454,14 +1454,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       },
     },
     paths: workspacePaths,
-    // 플러그인의 모델 좌표 해석. Gateway 설정 파일을 플러그인이 직접 열지 않도록 같은 파일의 로스터 투영만 내준다.
+    // 플러그인의 모델 좌표 해석. 모델 설정 파일을 플러그인이 직접 열지 않도록 같은 파일의 로스터 투영만 내준다.
     models: createModelRosterHost({
-      readProviderStatuses: () => readGatewayProviderStatuses?.(),
+      readProviderStatuses: () => readCatalogProviderStatuses?.(),
       readClaudeLogin: async () => {
-        const executable = await resolveClaudeExecutable?.();
-        return executable ? (await probeClaudeAuth(executable, { home: "shared" })) !== "signedout" : null;
+        const state = await runtimeHomes?.claude.auth();
+        return !state || state.status === "unknown" ? null : state.status === "signed_in";
       },
-      readGatewaySettings: () => readGatewaySettings?.(),
+      readModelSettings: () => readModelSettings?.(),
       ensureClaudeNativeModels: async () => { await ensureClaudeNativeModels?.(); },
     }),
     experiments: {
@@ -1518,7 +1518,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     isNextOpenFresh: (objectiveId) => consoleControl.isNextOpenFresh?.(objectiveId) ?? false,
     consumeFreshNotice: (objectiveId) => consoleControl.consumeFreshNotice?.(objectiveId) ?? false,
     disposeChat: async (objectiveId, options) => { await consoleControl.disposeChat?.(objectiveId, options); },
-    armRecoveryRetry: (objectiveId, generation, revision, text) => consoleControl.armRecoveryRetry({ kind: "plugin", pluginId }, objectiveId, generation, revision, text),
   });
   async function resolveObjectiveCatalog(): Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }> {
     const result: ObjectiveCatalogPlugin[] = [{ id: "agent", title: "Agent", kinds: await coreLaunchKinds() }];
@@ -2669,6 +2668,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       try { await cleanup(); } catch (error) { console.warn("[fleet-console] Execution cleanup failed:", error); }
     }
     executionCleanupCallbacks.clear();
+    await Promise.allSettled(childHistoryCleanup);
     consoleControl.dispose();
     useRequests.dispose();
     try { await Promise.all([recordMcp?.dispose(), computerUseMcp.dispose(), browserMcp.dispose(), pluginMcp.dispose()]); } finally { await mcpHttp.dispose(); }
@@ -3461,10 +3461,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const isLocalCliRequest = (req: http.IncomingMessage) => isLoopbackListener(req) && isWriteAdmitted(req)
         && (req.method === "GET" ? isSameOriginConsoleRead(req) : isExactConsoleOrigin(req));
       const quotaFeature = createQuotaFeature({
+        getClaudeAccounts: () => execution.homes.claude,
         isLocalCliRequest,
         server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
         antigravityCache: antigravityQuotaCache,
-        readAntigravityUsage: (signal) => readAntigravityUsage({ processes: quotaProcesses, signal }),
+        readAntigravityUsage: async (signal) => readAntigravityUsage({ processes: quotaProcesses, signal, runtimeHome: await execution.homes.antigravityHome() }),
         http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
       });
       featureCleanupCallbacks.add(() => quotaFeature.dispose());
@@ -3483,21 +3484,29 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       }), consoleActions, {
         storage: consoleFeaturePorts.storage, readAntigravityQuota: quotaFeature.readAntigravityQuota,
         // 인증 자식은 실패 시 stderr를 기록하는 에이전트 진단 경로에 태우지 않는다.
-        spawnCliAuthProcess: processesFor("feature:ai-gateway").spawnOwned,
+        spawnCliAuthProcess: processesFor("feature:models").spawnOwned,
         isLocalCliRequest, resolveAgy: () => resolveAgyForAuth(quotaProcesses), syncAntigravityAuth: quotaFeature.syncAntigravityAuth,
       }, {
         commodoreSystemPrompts,
+        chatHistory,
+        pluginHomes: () => commodore?.pluginHomes,
+        syncPlugins: async (provider, home) => {
+          if (!commodore) throw new Error("plugins_unavailable");
+          const report = await commodore.pluginHomes.syncPlugins(provider, home);
+          if (report.failed.length) recordFailure("plugin_home_sync_failed", new Error("plugin_sync_incomplete"));
+        },
         commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
         commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
         commodoreAutoMemoryEnabled: (commodoreId) => commodore?.commanderAutoMemoryEnabled(commodoreId) ?? true,
       });
+      runtimeHomes = execution.homes;
       coreLaunchKinds = execution.launchKinds;
       attachmentsForPlugin = execution.attachmentsForPlugin;
       ensureClaudeNativeModels = execution.ensureClaudeNativeModels;
       resolveClaudeExecutable = execution.resolveClaudeExecutable;
-      readGatewayCompactCeiling = execution.readGatewayCompactCeiling;
-      readGatewayProviderStatuses = execution.readProviderStatuses;
-      readGatewaySettings = execution.readGatewaySettings;
+      readModelCompactCeiling = execution.readModelCompactCeiling;
+      readCatalogProviderStatuses = execution.readProviderStatuses;
+      readModelSettings = execution.readModelSettings;
       stopForArchive = execution.stopForArchive;
       purgeCoreObjective = execution.purgeObjective;
       // 통합 이벤트 WebSocket 구독자에게 에이전트 관측 이벤트를 직접 방송한다(구 앱은 `/api/v1/agent/events` SSE 어댑터를 계속 쓴다).
@@ -3508,8 +3517,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           broadcastConsoleEvent("session:attention", { session: event.session, reason: event.reason }, (subscriber) => subscriber.transport === "ws");
         }
       }));
-      // 사령관·지휘관만 받는 Gateway 후보 도구 — 사령관은 세션 묶음으로, 지휘관은 예약 HTTP 서버로 받는다.
-      const gatewayModelsTool = createGatewayModelsTool(execution.readGatewayEnabledModels);
+      // 사령관·지휘관만 받는 모델 후보 도구 — 사령관은 세션 묶음으로, 지휘관은 예약 HTTP 서버로 받는다.
+      const catalogModelsTool = createCatalogModelsTool(execution.readEnabledModels);
       const deletedOwnerKeys = new Map<string, { objectives: Set<string>; avatars: Set<string> }>();
       const ownerRecords = (id: string) => [...new Map([
         ...objectiveRecords.list(), ...archiveStorage.entries().map((entry) => entry.objectiveRecord),
@@ -3552,11 +3561,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           }
           return consoleRosterCommanders(sources);
         },
-        gatewayTools: { name: FLEET_AI_GATEWAY_MCP_SERVER, tools: [gatewayModelsTool], alwaysLoad: true },
+        modelTools: { name: FLEET_MODELS_MCP_SERVER, tools: [catalogModelsTool], alwaysLoad: true },
         ownership,
         folderGrants,
         deletion: {
-          claudeProjectsDirectory: path.join(process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".claude"), "projects"),
           preview: (id) => {
             const boards = objectives?.listAll().filter((objective) => objective.commodoreId === id) ?? [];
             const records = ownerRecords(id);
@@ -3648,6 +3656,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         // 사령관 턴 실패의 원문은 Console의 로컬 오류 로그(errors.jsonl)에 남는다 — feature는 이 포트로만 닿는다.
         recordFailure,
         // 사령관 채팅의 CLI 문 — 세션을 여는 리졸버·자식 환경과 같은 자리에서 읽기 전용으로 판정한다.
+        listPluginHomes: execution.homes.listPluginHomes,
         readCliStatus: execution.readCliStatus,
         paths: consoleFeaturePorts.paths, events: consoleFeaturePorts.events,
         experiments: consoleFeaturePorts.experiments, models: consoleFeaturePorts.models,
@@ -3655,7 +3664,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
         processes: processesFor("feature:commodore"),
         agent: {
-          baseUrl: () => { const origin = consoleFeaturePorts.server.origin(); return origin ? `${origin}/api/v1/ai-gateway` : null; },
           computerUseMcp,
           recordMcp,
           browserMcp: { connectPlugin: (options) => browserMcp.connectPlugin({ ...options, pluginId: "commodore" }) },
@@ -3665,10 +3673,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             if (!executable) throw new Error("agent_cli_unavailable");
             return executable;
           },
-          compactCeiling: () => readGatewayCompactCeiling?.(),
-          codexTurns: execution.codexTurns,
+          compactCeiling: () => readModelCompactCeiling?.(),
           // Claude 밖 런타임의 사령관 세션 — 채팅과 같은 런타임 호스트 묶음(agy: Console 데이터 폴더의 고정 `--gemini-dir`, 같은 owned spawner).
-          runtimes: consoleRuntimeHosts({ dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure), host: { mcpTransport: mcpHttp.transport } }),
+          runtimes: consoleRuntimeHosts({ pluginHomes: () => commodore?.pluginHomes, homes: execution.homes, recordAnthropicCost: execution.recordAnthropicCost, modelSpeed: execution.modelSpeed, dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure), host: { mcpTransport: mcpHttp.transport } }),
         },
       });
       consoleAgentOwners.add("commodore");
@@ -3696,7 +3703,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       consoleAgentOwners.add("objectives");
       // 구성원 세션에는 토큰을 내지 않고, 직접 불러도 실행 전에 거절한다.
       const objectivesFeature = objectives;
-      featureCleanupCallbacks.add(pluginMcp.registerReserved(FLEET_AI_GATEWAY_MCP_SERVER, [gatewayModelsTool], {
+      featureCleanupCallbacks.add(pluginMcp.registerReserved(FLEET_MODELS_MCP_SERVER, [catalogModelsTool], {
         admit: (caller) => caller.kind === "objectiveRecord" && objectivesFeature.isCommanderSession(caller.objectiveId),
         refusal: "not_commander",
         alwaysLoad: true,

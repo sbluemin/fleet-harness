@@ -470,6 +470,7 @@ describe("Console daemon lifecycle integration", () => {
       fs.rmSync(workerPidFile, { force: true });
       let parentPid = 0;
       const runtime = createAntigravityRuntime({
+        geminiDir: dir,
         executable: { command: "fixture-agy", prefixArgs: [] },
         spawnProcess: (request) => {
           const child = spawnOwned({
@@ -483,7 +484,7 @@ describe("Console daemon lifecycle integration", () => {
           return child;
         },
       });
-      const session = await runtime.open({ origin: { mode: "new" }, model: "fixture-model", cwd: dir });
+      const session = await runtime.open({ model: "fixture-model", cwd: dir });
       const workerPid = Number(fs.readFileSync(workerPidFile, "utf8").trim());
       CHILD_PIDS.add(workerPid);
       expect(isRunning(parentPid)).toBe(true);

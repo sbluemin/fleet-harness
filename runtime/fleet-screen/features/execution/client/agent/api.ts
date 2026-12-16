@@ -287,7 +287,6 @@ export function assertSessionInfo(value: unknown, status: number): SessionInfo {
     theaterId: typeof payload.theaterId === "string" ? payload.theaterId : undefined,
     tenantId: typeof payload.tenantId === "string" ? payload.tenantId : undefined,
     registrationId: typeof payload.registrationId === "string" ? payload.registrationId : undefined,
-    resumeAvailable: payload.resumeAvailable === true,
     ...(typeof payload.generation === "string" && payload.generation ? { generation: payload.generation } : {}),
   };
 }

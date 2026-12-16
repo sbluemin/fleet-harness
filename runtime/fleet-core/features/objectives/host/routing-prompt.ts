@@ -3,7 +3,7 @@ import type { Objective, ObjectiveMember } from "@fleet-console/protocol/feature
 /**
  * 구성원 하나의 라우팅 판단에 건넬 프롬프트.
  *
- * Gateway 는 목표를 모른다 — 이 문자열이 그 구성원의 일 전부다. 구역은 고정 순서이고, 비어 있는 선택 구역은 뺀다.
+ * 모델 호스트는 목표를 모른다 — 이 문자열이 그 구성원의 일 전부다. 구역은 고정 순서이고, 비어 있는 선택 구역은 뺀다.
  * 전체는 {@link MEMBER_ROUTING_PROMPT_MAX} 자를 넘지 않으며, 넘는 부분은 맨 끝의 목표 노트만 자른다.
  */
 

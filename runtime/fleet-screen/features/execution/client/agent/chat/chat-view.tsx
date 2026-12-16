@@ -48,7 +48,7 @@ import {
   rosterSenderLabel,
   type AgentChatQueueEntry,
 } from "./chat-events.js";
-import type { ClientModelsCapability } from "../../../../ai-gateway/shared/model-ports.js";
+import type { ClientModelsCapability } from "../../../../models/shared/model-ports.js";
 import { readAgentChatSessionCoordinates, type AgentChatSessionCoordinates } from "./session-coordinates.js";
 import { CoordinateFace, SessionCoordinateMenu, type CoordinateMenuOpenRequest, type CoordinateMenuStage } from "./coordinate-menu.js";
 import { AgentChatComposer, type AgentChatQueueCancelOutcome } from "./composer.js";
@@ -212,7 +212,7 @@ export function AgentChatView({
 
   // 아직 아무 턴도 오가지 않은 세션. 재생 중이거나 연결 전에는 판단을 미룬다 — 그때의 "비어
   // 있음"은 아직 모른다는 뜻이고, 그것을 초대로 읽으면 과거가 있는 세션에도 초대가 잠깐 스친다.
-  const blockedError = state.errorCode === "chat_transcript_missing" || state.errorCode === "session_id_conflict";
+  const blockedError = state.errorCode === "chat_transcript_missing";
   const cliFailure = agentChatCliFailure(state.errorCode);
   const awaitingFirstTurn = state.turns.length === 0 && !state.replaying && state.connection === "open" && !blockedError;
   // C2 원인 카드 「다시 보내기」는 마지막 턴에 사람이 보낸 지시를 같은 길로 한 번 더 보낸다 — 새 턴이 서고, 지난 턴은
@@ -761,8 +761,6 @@ export function AgentChatView({
           상태가 아니다: 무엇이 없고 어디로 가야 하는지 말하고, 위 터미널 전환 칩이 그 출구다. */}
       {state.errorCode === "chat_transcript_missing"
         ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{t("terminal.chat.transcriptMissing")}</div>
-        : state.errorCode === "session_id_conflict" && turns.length === 0
-          ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{t("terminal.chat.sessionIdConflict")}</div>
           : state.connection === "connecting" && turns.length === 0
             ? <div className="agent-chat-sys">{t("terminal.chat.connecting")}</div>
             : null}
@@ -830,14 +828,17 @@ export function AgentChatView({
       {/* 예약된 사람 말 — 컴포저 위 목록은 취소 자리로 남고, 대화에는 아직 처리 전인 말로 선다.
           서버가 시작·취소 때 큐를 통째로 바꾸므로, 처리가 시작되면 이 자리는 걷히고 확정 말이 잇는다. */}
       <PendingPrompts queue={state.queue} language={language} />
-      {state.errorCode === "session_id_conflict" && turns.length > 0
-        ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{t("terminal.chat.sessionIdConflict")}</div>
-        : null}
       {cliFailure !== null
         ? <CliFailureCard t={getCommodoreT(language)} cause={cliFailure} {...(readObjectiveLaunch(context.objectiveRecord).model ? { model: readObjectiveLaunch(context.objectiveRecord).model } : {})} canResend={retryText !== null} onResend={retry} />
-        : state.errorCode === "chat_turn_failed"
-          ? <div className="agent-chat-sys agent-chat-sys--error">{t("terminal.chat.turnFailed")}</div>
-          : null}
+        : state.errorCode === "chat_model_unsupported"
+          ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">
+              {t("terminal.chat.modelUnsupported")}{state.modelRefusal ? ` ${state.modelRefusal}` : null}
+            </div>
+          : state.errorCode === "chat_account_switch_pending"
+            ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{t("terminal.chat.accountSwitchPending")}</div>
+            : state.errorCode === "chat_turn_failed"
+              ? <div className="agent-chat-sys agent-chat-sys--error">{t("terminal.chat.turnFailed")}</div>
+              : null}
       {stopFailed
         ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{t("terminal.chat.stopFailed")}</div>
         : null}
@@ -3259,10 +3260,10 @@ function Stage({
  * 어느 모델인지는 말하지 않는데, 모든 행의 앞자리를 같은 문자열로 채워 정작 다른 부분이
  * 먼저 말줄임에 잘린다. 원본은 셀의 `title`이 계속 진다.
  */
-const GATEWAY_MODEL_PREFIX = "claude-gateway--";
+const CATALOG_MODEL_PREFIX = "claude-gateway--";
 
 function modelLabel(model: string): string {
-  return model.startsWith(GATEWAY_MODEL_PREFIX) ? model.slice(GATEWAY_MODEL_PREFIX.length) : model;
+  return model.startsWith(CATALOG_MODEL_PREFIX) ? model.slice(CATALOG_MODEL_PREFIX.length) : model;
 }
 
 /** 토큰 수는 자릿수가 커서 그대로 쓰면 표가 흔들린다 — 천 단위로 접는다. */

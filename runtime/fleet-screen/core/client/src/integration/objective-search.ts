@@ -8,7 +8,7 @@ import type { PaneSearchProvider, PaneSearchResult } from "../../../../features/
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { TheaterInboxSectionDescriptor } from "../../../../features/workspace/shared/theater-inbox.js";
 
-import { launchProviderFromModelId, type LaunchProviderGlyphId } from "../../../../features/ai-gateway/client/components/launch-provider-glyphs.js";
+import { launchProviderFromModelId, type LaunchProviderGlyphId } from "../../../../features/models/client/components/launch-provider-glyphs.js";
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { getDisplaySettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { resolveObjectiveActivity } from "../../../../features/execution/client/objective-activity.js";

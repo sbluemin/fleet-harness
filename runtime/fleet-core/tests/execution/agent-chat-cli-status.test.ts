@@ -1,25 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
+import { RuntimeError } from "@fleet-console/agent-runtime/canonical";
 
 import { AgentChatRegistry, type AgentChatSessionSeed } from "../../features/execution/host/agent/chat-session.js";
 import { chatReplayFromTranscriptLine } from "../../features/execution/host/agent/chat-events.js";
-import { probeClaudeAuth } from "../../features/execution/host/agent/claude-auth-status.js";
 import type { AgentChatStreamEvent } from "../../features/execution/host/agent/chat-events.js";
 
 function baseSeed(overrides: Partial<AgentChatSessionSeed> = {}): AgentChatSessionSeed {
   return {
-    baseUrl: "http://127.0.0.1:9/gateway",
     cwd: "/tmp/workspace",
-    claudeConfigDir: "/tmp/claude-home",
     model: "claude-opus-4-6",
-    origin: { kind: "fresh" },
+    runtimes: { homes: { resolve: async () => ({ home: "/tmp/claude-home" }), revision: () => 0 } as never },
     reportActivity: () => true,
     canReportActivity: () => true,
     reportAwaiting: () => {},
     reportBackgroundPending: () => {},
-    onProviderSessionUpdate: () => undefined,
     resolveClaudeSession: async () => ({
-      sessionId: "sid-auth",
-      coordinate: { kind: "new", sessionId: "sid-auth" },
       claudeCodeSystemPrompt: "off",
       sdk: { options: {} },
       pluginEnv: {},
@@ -46,6 +41,28 @@ describe("commander chat CLI failure classification", () => {
     expect(errors.map((event) => event.code)).toEqual(["chat_cli_unavailable"]);
     unsub();
     await registry.disposeAll();
+  });
+
+  it("names a runtime refusal of the chosen model or account instead of a generic turn failure", async () => {
+    // 고른 Codex 모델·강도·속도를 그 계정이 받지 않거나 계정 홈에 로그인이 없으면 세션이 열리지 않는다 — 사람이 고칠 수 있는 사유다.
+    for (const [refusal, code] of [
+      [new RuntimeError("unsupported", "This Codex model does not support the selected reasoning effort."), "chat_model_unsupported"],
+      [new RuntimeError("authentication-required", "Sign in to Codex to continue."), "chat_cli_signed_out"],
+    ] as const) {
+      const events: AgentChatStreamEvent[] = [];
+      const registry = new AgentChatRegistry(vi.fn() as never);
+      const session = await registry.ensure("obj-refused", () => baseSeed({
+        model: "codex--gpt-6.2-sol",
+        runtimes: { stdio: {} as never, homes: { resolve: async () => { throw refusal; }, revision: () => 0 } as never },
+      }));
+      const unsub = session.subscribe((entry) => { events.push(entry.event); });
+      session.send("hello");
+      await vi.waitFor(() => expect(events.some((event) => event.kind === "turn-end")).toBe(true));
+      expect(events.filter((event) => event.kind === "error").map((event) => (event as { code: string }).code)).toEqual([code]);
+      expect(events.find((event) => event.kind === "turn-end")).toMatchObject({ ok: false, failure: { error_details: refusal.message } });
+      unsub();
+      await registry.disposeAll();
+    }
   });
 
   it("emits chat_cli_signed_out when a turn ends with authentication_failed", async () => {
@@ -140,32 +157,5 @@ describe("commander chat CLI failure classification", () => {
       },
     });
     expect(chatReplayFromTranscriptLine(line).events).toEqual([{ kind: "error", code: "chat_cli_signed_out" }]);
-  });
-
-  // 지휘관 채팅 자식(공유 홈)은 두 변수를 상속 그대로 둔다. 판정이 기본 홈 경로라도 명시로 세우면 macOS keychain 항목이
-  // 갈려 로그인된 사람을 미로그인으로 본다 — 상속이 없으면 없는 대로, 있으면(Linux/WSL 사용자 지정 홈) 있는 그대로 둔다.
-  it("probes the inherited shared home like the Commander chat child, without a temp dir or config-dir overrides", async () => {
-    const createConfigDir = vi.fn();
-    const removeConfigDir = vi.fn();
-    const seen: NodeJS.ProcessEnv[] = [];
-    const probe = (env: NodeJS.ProcessEnv) => probeClaudeAuth("/fake/claude", {
-      home: "shared",
-      env,
-      createConfigDir,
-      removeConfigDir,
-      run: async (_bin, _args, childEnv) => {
-        seen.push(childEnv);
-        return { stdout: JSON.stringify({ loggedIn: true }) };
-      },
-    });
-    expect(await probe({ PATH: "/usr/bin", ANTHROPIC_API_KEY: "secret" })).toBe("ready");
-    expect(await probe({ PATH: "/usr/bin", CLAUDE_CONFIG_DIR: "/home/u/.claude-work" })).toBe("ready");
-    expect(createConfigDir).not.toHaveBeenCalled();
-    expect(removeConfigDir).not.toHaveBeenCalled();
-    expect("CLAUDE_CONFIG_DIR" in seen[0]!).toBe(false);
-    expect("CLAUDE_SECURESTORAGE_CONFIG_DIR" in seen[0]!).toBe(false);
-    expect(seen[0]?.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(seen[1]?.CLAUDE_CONFIG_DIR).toBe("/home/u/.claude-work");
-    expect("CLAUDE_SECURESTORAGE_CONFIG_DIR" in seen[1]!).toBe(false);
   });
 });

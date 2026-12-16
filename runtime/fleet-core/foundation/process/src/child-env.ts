@@ -25,7 +25,7 @@ const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1"] as const;
 /**
  * 프록시가 설정된 환경에서도 자식이 루프백 주소는 직접 부르게 한다.
  *
- * Fleet 자식은 호스트가 루프백에 연 자리(플러그인 zip, AI Gateway, MCP)를 부른다. 실측(Claude
+ * Fleet 자식은 호스트가 루프백에 연 자리(플러그인 zip, Model catalog, MCP)를 부른다. 실측(Claude
  * Code 2.1.283): 죽은 `HTTP_PROXY`만 있고 `NO_PROXY`가 없으면 `--plugin-url`의 루프백 fetch까지
  * 프록시로 나가 실패하고, 세션은 오류 한 줄 없이 플러그인만 빠진 채 뜬다. 루프백을 프록시로
  * 보내서 성공하는 구성은 없으므로 예외 목록에 더하는 것은 사용자의 프록시 선택을 바꾸지 않는다.

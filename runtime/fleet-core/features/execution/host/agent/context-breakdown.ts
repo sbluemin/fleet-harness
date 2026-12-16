@@ -1,11 +1,9 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import type { RuntimeContextUsage } from "@fleet-console/agent-runtime/canonical";
 import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
-import { readUserClaudeHomeProvenance, type ClaudeHomeLocation } from "../runtime-inputs/claude-user-layer.js";
 import { pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentContextBreakdown } from "../../shared/agent.js";
 
@@ -26,7 +24,6 @@ const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
   "fleet-browser",
   "fleet-computer-use",
   "fleet-record",
-  "fleet-ai-gateway",
 ]);
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -52,16 +49,12 @@ export interface ContextProvenance {
   readonly fleetPluginDirs?: readonly string[];
   /** 이 세션에 실린 Fleet 플러그인 MCP 선언들. */
   readonly fleetPluginMcpServers?: readonly ContextPluginMcpEntry[];
-  /** 사용자 Claude 홈 설정 디렉터리(`~/.claude`). 경로 매칭·사용자 홈 읽기에 쓴다. */
-  readonly claudeHomeDir?: string;
   /** 사령관에 등록된 작전 구역(Theater) 폴더들. */
   readonly theaterDirs?: readonly string[];
   /** 세션의 작업 폴더(`cwd`). */
   readonly cwd?: string;
   /** `true`이면 `cwd`가 내부 관리 폴더(예: `commodore/<id>/objectives`)라 프로젝트 이름으로 쓰지 않는다. */
   readonly ignoreCwdAsProject?: boolean;
-  /** `true`이면 자식이 사용자 Claude 홈·프로젝트 `.mcp.json`을 직접 읽는 세션(지휘관·구성원)이다. */
-  readonly readsUserClaudeHome?: boolean;
 }
 
 /**
@@ -78,7 +71,6 @@ export type ContextSkillRow = AgentContextBreakdown["skills"][number];
 
 const fold = (value: string): string => value.toLowerCase();
 const normalizeMcpServerName = (name: string): string => name.replace(/[^a-zA-Z0-9_-]/g, "_");
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function safeRealpath(target: string): string {
   const resolved = path.resolve(target);
@@ -140,16 +132,6 @@ function fallbackPluginServerLabel(server: string, knownPlugins: readonly string
   return { label: rest || server };
 }
 
-function claudeHomeFromDir(configDir: string): ClaudeHomeLocation {
-  const legacy = path.join(configDir, ".config.json");
-  if (fs.existsSync(legacy)) return { configDir, configFile: legacy };
-  const defaultDir = path.join(os.homedir(), ".claude");
-  const configFile = path.resolve(configDir) === path.resolve(defaultDir)
-    ? path.join(os.homedir(), ".claude.json")
-    : path.join(configDir, ".claude.json");
-  return { configDir, configFile };
-}
-
 /** Git worktree 의 `.git` 파일(`gitdir: <repo>/.git/worktrees/<name>`)에서 원본 저장소 루트를 읽는다. */
 function gitMainWorktreeRoot(startDir: string): string | null {
   let current = safeRealpath(startDir);
@@ -189,29 +171,9 @@ interface ResolvedProvenance {
   readonly fleetPlugins: readonly string[];
   readonly fleetPluginDirs: readonly string[];
   readonly fleetPluginMcpMap: ReadonlyMap<string, { readonly plugin: string; readonly server: string }>;
-  readonly homeMcpMap: ReadonlyMap<string, string>;
-  readonly homePluginSet: ReadonlySet<string>;
-  readonly homePlugins: readonly string[];
-  readonly homePluginMcpMap: ReadonlyMap<string, { readonly plugin: string; readonly server: string }>;
-  readonly projectMcpMap: ReadonlyMap<string, { readonly projectLabel?: string; readonly server: string }>;
-  readonly claudeHomeDir?: string;
   readonly projects: readonly ProjectRootEntry[];
   /** `cwd`가 등록된 작전 구역의 외부 worktree 일 때 `cwd` 경로 → 해당 작전 구역 라벨. */
   readonly projectAliases: readonly ProjectRootEntry[];
-  readonly readsUserClaudeHome: boolean;
-}
-
-function readProjectMcpKeys(dir: string): readonly string[] {
-  try {
-    const raw: unknown = JSON.parse(fs.readFileSync(path.join(dir, ".mcp.json"), "utf8"));
-    const table = isRecord(raw) && isRecord(raw.mcpServers) ? raw.mcpServers : isRecord(raw) ? raw : null;
-    if (!table) return [];
-    return Object.entries(table)
-      .filter(([name, value]) => name.length > 0 && isRecord(value))
-      .map(([name]) => name);
-  } catch {
-    return [];
-  }
 }
 
 function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProvenance {
@@ -241,32 +203,6 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
       const key = normalizeMcpServerName(server.name);
       if (!fleetPluginMcpMap.has(key)) fleetPluginMcpMap.set(key, { plugin: name, server: server.server });
     }
-  }
-
-  const readsUserClaudeHome = provenance?.readsUserClaudeHome === true;
-  const userHome = readsUserClaudeHome && provenance?.claudeHomeDir
-    ? readUserClaudeHomeProvenance(claudeHomeFromDir(provenance.claudeHomeDir))
-    : null;
-
-  const homePlugins: string[] = [];
-  const homePluginSet = new Set<string>();
-  const addHomePlugin = (name: string) => {
-    if (!name || homePluginSet.has(fold(name))) return;
-    homePluginSet.add(fold(name));
-    homePlugins.push(name);
-  };
-  for (const name of userHome?.homePlugins ?? []) addHomePlugin(name);
-
-  const homePluginMcpMap = new Map<string, { readonly plugin: string; readonly server: string }>();
-  for (const entry of userHome?.homePluginMcpServers ?? []) {
-    const key = normalizeMcpServerName(entry.name);
-    if (!homePluginMcpMap.has(key)) homePluginMcpMap.set(key, { plugin: entry.plugin, server: entry.server });
-  }
-
-  const homeMcpMap = new Map<string, string>();
-  for (const name of userHome?.homeMcpServers ?? []) {
-    const key = normalizeMcpServerName(name);
-    if (!homeMcpMap.has(key)) homeMcpMap.set(key, name);
   }
 
   // 작전 구역(Theater) + cwd 프로젝트 루트 목록 (충돌하는 폴더명만 상위 1단계로 구분, 절대 경로 미노출)
@@ -308,57 +244,14 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
     if (matched) projectAliases.push({ root: cwdCanon, label: matched.label });
   }
 
-  const projectMcpMap = new Map<string, { readonly projectLabel?: string; readonly server: string }>();
-  if (readsUserClaudeHome) {
-    // 현재 세션의 활성 프로젝트(`cwd` 및 그 소속 작전 구역)의 `.mcp.json`을 최우선으로 판별한다.
-    const activeEntries: ProjectRootEntry[] = [];
-    if (cwdCanon) {
-      const activeProject = projects.find((entry) => entry.root === (cwdMatchedRoot ?? cwdCanon));
-      if (activeProject) {
-        activeEntries.push({ root: cwdCanon, label: activeProject.label });
-        if (cwdCanon !== activeProject.root) activeEntries.push(activeProject);
-      }
-    }
-    const activeRoots = new Set(activeEntries.map((entry) => entry.root));
-    for (const entry of activeEntries) {
-      for (const server of readProjectMcpKeys(entry.root)) {
-        const key = normalizeMcpServerName(server);
-        if (!projectMcpMap.has(key)) projectMcpMap.set(key, { projectLabel: entry.label, server });
-      }
-    }
-    // 활성 프로젝트에 없는 서버는 나머지 작전 구역 중 단 하나에만 선언된 경우 그 작전 구역을 붙이고, 둘 이상에 겹치면 임의의 작전 구역을 붙이지 않는다.
-    const otherCandidates = new Map<string, { readonly server: string; readonly labels: Set<string> }>();
-    for (const entry of projects) {
-      if (activeRoots.has(entry.root)) continue;
-      for (const server of readProjectMcpKeys(entry.root)) {
-        const key = normalizeMcpServerName(server);
-        if (projectMcpMap.has(key)) continue;
-        const held = otherCandidates.get(key);
-        if (held) held.labels.add(entry.label);
-        else otherCandidates.set(key, { server, labels: new Set([entry.label]) });
-      }
-    }
-    for (const [key, candidate] of otherCandidates) {
-      const projectLabel = candidate.labels.size === 1 ? [...candidate.labels][0] : undefined;
-      projectMcpMap.set(key, { ...(projectLabel ? { projectLabel } : {}), server: candidate.server });
-    }
-  }
-
   return {
     fleetMcpSet,
     fleetPluginSet,
     fleetPlugins,
     fleetPluginDirs,
     fleetPluginMcpMap,
-    homeMcpMap,
-    homePluginSet,
-    homePlugins,
-    homePluginMcpMap,
-    projectMcpMap,
-    ...(provenance?.claudeHomeDir ? { claudeHomeDir: safeRealpath(provenance.claudeHomeDir) } : {}),
     projects,
     projectAliases,
-    readsUserClaudeHome,
   };
 }
 
@@ -416,28 +309,14 @@ function classifyMcpTool(
   if (fleetPluginMcp) {
     return { ...base, origin: "fleet_plugin", originKind: "plugin", groupLabel: formatPluginServerLabel(fleetPluginMcp.plugin, fleetPluginMcp.server) };
   }
-  const homePluginMcp = resolved.homePluginMcpMap.get(norm);
-  if (homePluginMcp) {
-    return { ...base, origin: "home", originKind: "plugin", groupLabel: formatPluginServerLabel(homePluginMcp.plugin, homePluginMcp.server) };
-  }
   if (server.startsWith("claude_ai_") || server.startsWith("claude.ai ")) {
     return { ...base, origin: "home", originKind: "account", groupLabel: formatClaudeAiLabel(server) };
-  }
-  const projectMcp = resolved.projectMcpMap.get(norm);
-  if (projectMcp) {
-    return { ...base, origin: "project", groupLabel: projectMcp.projectLabel ? `${projectMcp.projectLabel} · ${projectMcp.server}` : projectMcp.server };
-  }
-  const homeMcp = resolved.homeMcpMap.get(norm);
-  if (homeMcp) {
-    return { ...base, origin: "home", originKind: "user", groupLabel: homeMcp };
   }
   if (server.startsWith("plugin_")) {
     const fleetFallback = fallbackPluginServerLabel(server, resolved.fleetPlugins);
     if (fleetFallback.matchedPlugin) {
       return { ...base, origin: "fleet_plugin", originKind: "plugin", groupLabel: fleetFallback.label };
     }
-    const homeFallback = fallbackPluginServerLabel(server, resolved.homePlugins);
-    return { ...base, origin: "home", originKind: "plugin", groupLabel: homeFallback.label };
   }
   return base;
 }
@@ -469,17 +348,9 @@ function classifySkill(
     if (canonPath && resolved.fleetPluginDirs.some((dir) => isPathInside(dir, canonPath))) {
       return withOrigin("fleet_plugin", { originKind: "plugin", ...(pluginName ? { plugin: pluginName, groupLabel: pluginName } : {}) });
     }
-    if (canonPath && resolved.claudeHomeDir && isPathInside(resolved.claudeHomeDir, canonPath)) {
-      return withOrigin("home", { originKind: "plugin", ...(pluginName ? { plugin: pluginName, groupLabel: pluginName } : {}) });
-    }
     if (pluginName && resolved.fleetPluginSet.has(fold(pluginName))) {
       return withOrigin("fleet_plugin", { originKind: "plugin", plugin: pluginName, groupLabel: pluginName });
     }
-    if (pluginName && resolved.homePluginSet.has(fold(pluginName))) {
-      return withOrigin("home", { originKind: "plugin", plugin: pluginName, groupLabel: pluginName });
-    }
-    const fallbackOrigin: ContextRowOrigin = resolved.readsUserClaudeHome ? "home" : "fleet_plugin";
-    return withOrigin(fallbackOrigin, { originKind: "plugin", ...(pluginName ? { plugin: pluginName, groupLabel: pluginName } : {}) });
   }
   if (skill.source === "userSettings") {
     return withOrigin("home", { originKind: "user" });

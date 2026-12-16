@@ -27,16 +27,18 @@
  * check, never resolvable). `window.open` is replaced by a recorder, so the URL is never opened.
  *
  * Protected scope (a request is never passed to nativeFetch, whatever the method, Request/URL/string input or case):
- *   /api/v1/quota[/...], /api/v1/ai-gateway/oauth[/...], /api/v1/ai-gateway/quota[/...], /api/v1/commodore/cli-status
+ *   /api/v1/quota[/...], /api/v1/models/oauth[/...], /api/v1/models/quota[/...], /api/v1/models/accounts[/...], /api/v1/commodore/cli-status
  *   (also with encoded or doubled slashes, a trailing slash, or an absolute URL on another origin). Inside it only the
  *   routes the client really calls are answered, with the product's methods:
  *     POST /api/v1/commodore/cli-status    POST /api/v1/quota/connect   GET /api/v1/quota/summary
+ *     GET  /api/v1/quota/claude/auth       POST /api/v1/quota/claude/select
  *     POST /api/v1/quota/claude/start      GET  /api/v1/quota/claude/status?loginId=
  *     POST /api/v1/quota/claude/paste      POST /api/v1/quota/claude/cancel
- *   Everything else in the scope (other providers, logout, budgets, the direct Gateway routes, a wrong method, extra
+ *   Everything else in the scope (other providers, logout, budgets, the direct model routes, a wrong method, extra
  *   body fields or query keys) is refused locally with 4xx and recorded as "rejected". Requests outside the scope go to
  *   nativeFetch unchanged. `quota/summary` and `quota/connect` return a status skeleton only (no usage numbers; Quota
- *   numbers stay each objective's own mock).
+ *   numbers stay each objective's own mock). New accounts do not consent to usage collection. Connect with
+ *   { provider: "claude", connected: boolean, id } for the selected account; selection does not transfer consent.
  *
  * Verify without a browser or host:
  *   pnpm --filter @fleet-console/screen exec vitest run tests/claude-auth-client-fixture.test.ts
@@ -49,7 +51,7 @@
  *   - It covers fetch only. XMLHttpRequest, sendBeacon, EventSource, WebSocket, a navigation, another tab and a request
  *     made by the host itself are not intercepted.
  *   - It does not start, isolate or block a Console host. A normal host boot already makes its own external calls (for
- *     example the all-provider Quota read at ai-gateway start-up and the post-sign-in refresh); the init-script alone does
+ *     example the all-provider Quota read at host start-up and the post-sign-in refresh); the init-script alone does
  *     not make that safe. Pointing a browser at a booted host needs its own prior safety basis, outside this file.
  *   - A synthetic success is a client-contract result: not an account sign-in, not real CLI behavior, and not evidence
  *     about the host routes or adapter (those are covered by claude-auth-fixture.test.ts and claude-login.test.ts).
@@ -68,7 +70,7 @@ export function createClaudeAuthFixture(options) {
   const STATES = ["missing", "signedout", "success", "fail"];
   const LOGIN_URL = "https://auth-fixture.invalid/synthetic-login";
   const CODE = "synthetic-code#synthetic-state";
-  const PROVIDERS = ["anthropic", "claude", "codex", "gemini"];
+  const PROVIDERS = ["anthropic", "claude", "codex", "antigravity"];
   const state = options && options.state;
   if (!STATES.includes(state)) throw new Error("claude-auth-fixture: unknown state");
   const origin = String(options.origin);
@@ -78,6 +80,8 @@ export function createClaudeAuthFixture(options) {
     { method: "POST", path: "/api/v1/commodore/cli-status" },
     { method: "GET", path: "/api/v1/quota/summary" },
     { method: "POST", path: "/api/v1/quota/connect" },
+    { method: "GET", path: "/api/v1/quota/claude/auth" },
+    { method: "POST", path: "/api/v1/quota/claude/select" },
     { method: "POST", path: "/api/v1/quota/claude/start" },
     { method: "GET", path: "/api/v1/quota/claude/status" },
     { method: "POST", path: "/api/v1/quota/claude/paste" },
@@ -85,12 +89,13 @@ export function createClaudeAuthFixture(options) {
   ];
   const hits = [];
   const opened = [];
-  let connected = false;
-  let signedIn = false;
+  let selected = null;
+  let revision = 0;
+  const accounts = [];
   let sequence = 0;
   let login = null; // { id, status }
 
-  const protectedPath = (path) => /^\/api\/v1\/(quota|ai-gateway\/(oauth|quota)|commodore\/cli-status)(\/|$)/.test(path);
+  const protectedPath = (path) => /^\/api\/v1\/(quota|models\/(oauth|quota|accounts)|commodore\/cli-status)(\/|$)/.test(path);
   const normalize = (path) => {
     let decoded = path;
     try { decoded = decodeURIComponent(path); } catch { /* keep the raw path: still matched below */ }
@@ -98,7 +103,8 @@ export function createClaudeAuthFixture(options) {
   };
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const skeleton = () => ({
-    providers: Object.fromEntries(PROVIDERS.map((id) => [id, { status: id === "claude" && connected ? "signed_out" : "not_connected" }])),
+    providers: Object.fromEntries(PROVIDERS.map((id) => [id, id === "claude" && selected ? selected.quota : { status: "not_connected" }])),
+    ...(selected ? { claudeAccounts: { revision, selectedId: selected.id, rows: accounts } } : {}),
   });
   const parseBody = (text) => {
     try {
@@ -121,26 +127,45 @@ export function createClaudeAuthFixture(options) {
     if (path === "/api/v1/commodore/cli-status") {
       if (!body || typeof body.commodoreId !== "string" || keys.length > 0
         || Object.keys(body).some((key) => key !== "commodoreId" && key !== "language")) return { status: 400, body: { error: "invalid_request" }, rejected: true };
-      return { status: 200, body: { status: state === "missing" ? "missing" : signedIn ? "ready" : "signedout" } };
+      return { status: 200, body: { status: state === "missing" ? "missing" : accounts.length ? "ready" : "signedout" } };
     }
     if (path === "/api/v1/quota/summary") {
       if (keys.some((key) => key !== "stale" && key !== "force")) return { status: 400, body: { error: "invalid_request" }, rejected: true };
       return { status: 200, body: skeleton() };
     }
+    if (path === "/api/v1/quota/claude/auth") {
+      if (keys.length > 0) return { status: 400, body: { error: "invalid_request" }, rejected: true };
+      return { status: 200, body: {
+        provider: "claude",
+        status: state === "missing" ? "missing" : selected ? "signed_in" : "signed_out",
+        ...(selected ? { accountId: selected.id, email: selected.email } : {}),
+        usageConnected: selected?.quota.status === "ok",
+      } };
+    }
+    if (path === "/api/v1/quota/claude/select") {
+      const account = accounts.find((row) => row.id === body?.id);
+      if (!account || !exactKeys(body, ["id"]) || keys.length > 0) return { status: 400, body: { error: "invalid_request" }, rejected: true };
+      if (selected !== account) { selected = account; revision++; }
+      return { status: 200, body: skeleton() };
+    }
     if (path === "/api/v1/quota/connect") {
-      if (!body || !exactKeys(body, ["provider", "connected"]) || body.provider !== "claude" || typeof body.connected !== "boolean" || keys.length > 0) {
+      if (!body || !exactKeys(body, ["provider", "connected", "id"]) || !idOk(body.id) || body.provider !== "claude" || typeof body.connected !== "boolean" || keys.length > 0) {
         return { status: 400, body: { error: "invalid_connect_request" }, rejected: true };
       }
-      connected = body.connected;
+      if (body.id !== selected?.id) return { status: 409, body: { error: "status_changed" }, rejected: true };
+      const status = body.connected ? "ok" : "not_connected";
+      if (selected.quota.status !== status) { selected.quota.status = status; revision++; }
       return { status: 200, body: skeleton() };
     }
     if (path === "/api/v1/quota/claude/start") {
-      if (!body || Object.keys(body).length !== 0 || keys.length > 0) return { status: 400, body: { error: "invalid_login_request" }, rejected: true };
+      const add = body?.mode === "add" && exactKeys(body, ["mode"]);
+      const reauth = body?.mode === "reauth" && exactKeys(body, ["mode", "id"]) && accounts.some((row) => row.id === body.id);
+      if (!body || (!add && !reauth && Object.keys(body).length !== 0) || keys.length > 0) return { status: 400, body: { error: "invalid_login_request" }, rejected: true };
       // A missing CLI never starts a sign-in: the real host would fall back to a bundled CLI here, this fixture never does.
       if (state === "missing") return { status: 502, body: { error: "login_start_failed" } };
       if (!login || login.status.state !== "pending") {
         sequence += 1;
-        login = { id: `fixture-login-${sequence}`, status: { state: "pending" } };
+        login = { id: `fixture-login-${sequence}`, create: add || !accounts.length, status: { state: "pending" } };
       }
       return { status: 200, body: { loginId: login.id, userCode: "", verificationUri: LOGIN_URL, expiresAt: Date.now() + 10 * 60_000, interval: 1 } };
     }
@@ -157,7 +182,16 @@ export function createClaudeAuthFixture(options) {
       if (!login || login.id !== body.loginId) return { status: 404, body: { error: "login_not_found" } };
       if (login.status.state !== "pending") return { status: 409, body: { error: "not_pending" } };
       if (body.code !== CODE) return { status: 400, body: { error: "invalid_code" } };
-      if (state === "success") { login.status = { state: "signed_in" }; signedIn = true; }
+      if (state === "success") {
+        login.status = { state: "signed_in" };
+        if (login.create) {
+          const id = `fake${String(sequence).padStart(4, "0")}`;
+          const row = { id, primary: accounts.length === 0, shortTag: id, email: `${id}@fixture.invalid`, quota: { status: "not_connected" } };
+          accounts.push(row);
+          selected ??= row;
+          revision++;
+        }
+      }
       else if (state === "fail") login.status = { state: "failed", message: "Sign-in failed. Please try again." };
       return { status: 200, body: { accepted: true } };
     }

@@ -109,7 +109,7 @@ const documentContext = (commodoreId: string) => ({ commodoreId, legacyTheaterId
 /** 사람이 고른 구성원 모델 — 모델 없는 구성원은 띄우지 않으므로 띄울 구성원에는 이 선택을 준다. */
 const SONNET = { mode: "model" as const, model: "sonnet[1m]" };
 /** 지휘관이 구성원 모델을 확인하는 enabled-models — 루프백 origin 이 있는 harness 와 함께 쓴다. */
-const stubEnabledModels = () => vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/api/v1/ai-gateway/enabled-models")
+const stubEnabledModels = () => vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/api/v1/models/enabled-models")
   ? Response.json({ models: [
       { model: "sonnet[1m]", fast: false, efforts: ["low"], summary: "Sonnet" },
       { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
@@ -372,7 +372,7 @@ title: input.title});
     paths: { workspaceHash: () => "t1", resolveCommodoreTheaterPath: () => theaterPath, resolveObjectiveOwner: () => "c1", listCommodoreTheaters: () => [{ id: "t1", label: "Project" }], resolveObjectivePath: () => theaterPath },
   } as unknown as ObjectivesFeatureDeps;
   const launchOptions = { now: () => clock, commodoreAutoMemoryEnabled: options?.commodoreAutoMemoryEnabled, ...(options?.reportQuietMs !== undefined ? { reportQuietMs: options.reportQuietMs } : {}), ...(options?.commodoreCommander ? { commodoreCommander: options.commodoreCommander } : {}), ...(options?.commodoreSession ? { commodoreSession: options.commodoreSession } : {}), ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}) };
-  vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/api/v1/ai-gateway/enabled-models")
+  vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/api/v1/models/enabled-models")
     ? Response.json({ models: [
         { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
         { model: "sonnet[1m]", fast: false, efforts: ["low", "high"], summary: "Sonnet" },
@@ -876,7 +876,7 @@ describe("Objectives contract", () => {
     assign(routedMember.id);
     const routingBodies: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
-      if (String(url).endsWith("/api/v1/ai-gateway/routing-assign")) {
+      if (String(url).endsWith("/api/v1/models/routing-assign")) {
         routingBodies.push(String(init?.body ?? ""));
         return Response.json({ decisions: [{ key: routedMember.id, model: "sonnet[1m]", effort: "low", via: "route", because: "fit" }] });
       }
@@ -896,7 +896,7 @@ describe("Objectives contract", () => {
     const racedMember = store.memberAdd(objective.id, { role: "raced" }, "human").members.at(-1)!;
     assign(racedMember.id);
     vi.stubGlobal("fetch", async (url: string) => {
-      if (!String(url).endsWith("/api/v1/ai-gateway/routing-assign")) return new Response("", { status: 404 });
+      if (!String(url).endsWith("/api/v1/models/routing-assign")) return new Response("", { status: 404 });
       store.memberPatch(objective.id, racedMember.id, { launch: { mode: "model", model: "opus[1m]", effort: "high" } }, "human");
       return Response.json({ decisions: [{ key: racedMember.id, model: "sonnet[1m]", effort: "low", via: "route", because: "fit" }] });
     });
@@ -975,7 +975,7 @@ describe("Objectives contract", () => {
           { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }, { id: "high", label: "HIGH", launch: { effort: "high" } }] },
         ] }] }] }] });
       }
-      if (target.endsWith("/api/v1/ai-gateway/enabled-models")) {
+      if (target.endsWith("/api/v1/models/enabled-models")) {
         return Response.json({ models: [
           { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
           { model: "sonnet[1m]", fast: false, efforts: ["low", "high"], summary: "Sonnet" },
@@ -1678,7 +1678,7 @@ describe("Objectives contract", () => {
     const fetched: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
       fetched.push(url);
-      return url.endsWith("/api/v1/ai-gateway/enabled-models") ? Response.json({ models: [
+      return url.endsWith("/api/v1/models/enabled-models") ? Response.json({ models: [
         { model: "sonnet[1m]", fast: false, efforts: ["low"], summary: "Sonnet" },
         { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
       ] }) : new Response("", { status: 404 });
@@ -2435,7 +2435,7 @@ describe("Objectives contract", () => {
     const catalog = { plugins: [{ id: "agent", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
       { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }, { id: "high", label: "HIGH", launch: { effort: "high" } }] },
       { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
-    ] }, { id: "gateway:gemini", label: "Gemini", rows: [
+    ] }, { id: "provider:gemini", label: "Gemini", rows: [
       { id: "gemini--gemini-4-carbon", label: "Gemini", launch: { model: "gemini--gemini-4-carbon" } },
     ] }] }] }] };
     const enabled = { models: [
@@ -2449,9 +2449,9 @@ describe("Objectives contract", () => {
     vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
       const target = String(url);
       if (target.endsWith("/api/v1/objectives/records/catalog")) return Response.json(catalog);
-      if (target.endsWith("/api/v1/ai-gateway/enabled-models")) return Response.json(enabled);
-      if (target.endsWith("/api/v1/ai-gateway/routing-session/dispose")) { disposed.push(String(init?.body ?? "")); return Response.json({ ok: true }); }
-      if (target.endsWith("/api/v1/ai-gateway/routing-assign")) {
+      if (target.endsWith("/api/v1/models/enabled-models")) return Response.json(enabled);
+      if (target.endsWith("/api/v1/models/routing-session/dispose")) { disposed.push(String(init?.body ?? "")); return Response.json({ ok: true }); }
+      if (target.endsWith("/api/v1/models/routing-assign")) {
         routingBodies.push(String(init?.body ?? ""));
         if (routingStatus !== 200) return new Response("unavailable", { status: routingStatus });
         if (switchJudge) running = { model: "antigravity--gemini-4-neon", effort: "low" };
@@ -2484,7 +2484,7 @@ describe("Objectives contract", () => {
     expect(reloaded.pending(id)).not.toHaveProperty("model");
     expect(reloaded.find(id)!.commander).not.toHaveProperty("model");
     const refused = await again({ action: "plan", objectiveId: id });
-    expect(refused.structuredContent).toMatchObject({ error: "gateway_models_unavailable", hint: "AI Gateway routing could not assign a model." });
+    expect(refused.structuredContent).toMatchObject({ error: "gateway_models_unavailable", hint: "Automatic model routing could not assign a model." });
     expect(launches).toHaveLength(0);
     expect(JSON.parse(routingBodies.at(-1) ?? "{}")).toMatchObject({ objectiveId: id, judge, items: [expect.objectContaining({ key: id })] });
     expect(JSON.parse(routingBodies.at(-1) ?? "{}")).not.toHaveProperty("commander");
@@ -2529,7 +2529,7 @@ describe("Objectives contract", () => {
     expect(disposed).toHaveLength(disposedBeforeArchive);
     expect(reloaded.find(shelvedId)).toMatchObject({ hasSession: true, commander: { started: false } });
     expect(reloaded.find(shelvedId)!.commander).not.toHaveProperty("model");
-    expect((await again({ action: "plan", objectiveId: shelvedId })).structuredContent).toMatchObject({ error: "gateway_models_unavailable", hint: "AI Gateway routing could not assign a model." });
+    expect((await again({ action: "plan", objectiveId: shelvedId })).structuredContent).toMatchObject({ error: "gateway_models_unavailable", hint: "Automatic model routing could not assign a model." });
     expect(reloaded.find(shelvedId)!.commander).not.toHaveProperty("model");
     expect((await again({ action: "plan", objectiveId: shelvedId, commanderModel: "opus[1m]", commanderEffort: "high" })).structuredContent).toMatchObject({ ok: true });
     expect(objectiveRecords.get(shelvedId)!.session).toMatchObject({ model: "opus[1m]", effort: "high" });
@@ -2624,7 +2624,7 @@ describe("Objectives contract", () => {
     const catalog = { plugins: [{ id: "agent", title: "Agent", kinds: [{ id: "claude", type: "agent", title: "Claude", variants: [{ id: "native", label: "Claude", rows: [
       { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }] },
       { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
-    ] }, { id: "gateway:gemini", label: "Gemini", rows: [
+    ] }, { id: "provider:gemini", label: "Gemini", rows: [
       { id: "gemini--gemini-4-carbon", label: "Gemini", launch: { model: "gemini--gemini-4-carbon" }, quotaPool: "gemini:shared" },
     ] }] }, { id: "antigravity", type: "agent", title: "Antigravity", disabled: true, disabledReason: "Not installed" }] }] };
     const quota = { providers: { gemini: { status: "ok", windows: [
@@ -2635,8 +2635,8 @@ describe("Objectives contract", () => {
     const judged: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
       if (url.endsWith("/api/v1/objectives/records/catalog")) return Response.json(catalog);
-      if (url.endsWith("/api/v1/ai-gateway/enabled-models")) return Response.json(enabled);
-      if (url.endsWith("/api/v1/ai-gateway/routing-assign")) { judged.push(String(init?.body ?? "")); return new Response("unavailable", { status: 503 }); }
+      if (url.endsWith("/api/v1/models/enabled-models")) return Response.json(enabled);
+      if (url.endsWith("/api/v1/models/routing-assign")) { judged.push(String(init?.body ?? "")); return new Response("unavailable", { status: 503 }); }
       return Response.json(quota);
     });
     // 이번 턴의 전달 권한은 감독자 계약에서 검증한다. 이 경계는 목표로 복사하는 저장·편집 트랜잭션을 검증한다.
@@ -2674,7 +2674,7 @@ describe("Objectives contract", () => {
     const unmodeledId = unmodeled.objectiveId as string;
     expect(store.find(unmodeledId)!.commander).not.toHaveProperty("model");
     const offPlan = async (args: Record<string, unknown>) => ((await commodore.execute({ action: "plan", objectiveId: unmodeledId, ...args }, { cwd: workspace })) as { structuredContent: Record<string, unknown> }).structuredContent;
-    expect(await offPlan({})).toMatchObject({ error: "gateway_models_unavailable", hint: "AI Gateway routing could not assign a model." });
+    expect(await offPlan({})).toMatchObject({ error: "gateway_models_unavailable", hint: "Automatic model routing could not assign a model." });
     expect(JSON.parse(judged[0] ?? "{}")).toMatchObject({ judge, items: [expect.objectContaining({ key: unmodeledId })] });
     expect(await offPlan({ commanderModel: "gemini--gemini-4-carbon" })).toMatchObject({ error: "model_not_in_gateway_models", model: "gemini--gemini-4-carbon" });
     expect(await offPlan({ commanderModel: "antigravity--gemini-4-neon" })).toMatchObject({
@@ -4179,7 +4179,7 @@ describe("Objectives contract", () => {
   it("reads legacy single quotaScope string into quotaScopes on saved launch variants", () => {
     const groups = readLaunchVariantGroups([
       {
-        id: "gateway:antigravity",
+        id: "provider:antigravity",
         label: "Antigravity",
         rows: [
           {

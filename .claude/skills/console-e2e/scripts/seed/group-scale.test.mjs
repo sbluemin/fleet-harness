@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { MARKER_FILE, planGroups, validateTurns } from './group-scale.mjs';
-import { writeTranscript } from './transcript.mjs';
+import { MARKER_FILE, journalFile, planGroups, validateTurns, writeJournal } from './group-scale.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, 'group-scale.mjs');
@@ -15,7 +14,7 @@ const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gs-')));
 after(() => rmSync(base, { recursive: true, force: true }));
 
 let counter = 0;
-/** A slot shaped like the ledger profile's output: seed-ids.json, objective records binding transcripts, and the 2-turn transcripts. */
+/** A slot shaped like the ledger profile's output: seed-ids.json, Objective records, and Fleet display journals. */
 function makeSlot() {
   counter += 1;
   const root = path.join(base, `slot${counter}`);
@@ -27,13 +26,12 @@ function makeSlot() {
   const objectives = [['Ledger Alpha', ['planner', 'builder']], ['Ledger Beta', ['scout', 'writer']]].map(([title, roles]) => {
     const objectiveId = randomUUID();
     const members = roles.map((role) => ({ id: randomUUID(), role, sessionId: '' }));
-    const sessions = [objectiveId, ...members.map((member) => member.id)].map((id) => ({
-      id,
-      session: { id, harness: 'claude-code', transcriptPath: writeTranscript({ configDir: config, cwd: theater, sessionId: id, turns: [{ user: 'seed note', assistant: 'seed reply' }] }).path },
-    }));
     const recordDir = path.join(dir, 'commodore', commodoreId, 'objectives', objectiveId);
     mkdirSync(recordDir, { recursive: true });
-    writeFileSync(path.join(recordDir, 'objective.json'), JSON.stringify({ id: objectiveId, session: sessions[0].session, sessions: sessions.slice(1) }));
+    for (const id of [objectiveId, ...members.map((member) => member.id)]) {
+      writeJournal(journalFile(recordDir, id), [{ user: 'seed note', assistant: 'seed reply' }], Date.now());
+    }
+    writeFileSync(path.join(recordDir, 'objective.json'), JSON.stringify({ id: objectiveId, sessions: members.map(({ id }) => ({ id })) }));
     return { objectiveId, title, sessionId: objectiveId, members, turns: 1 };
   });
   writeFileSync(path.join(dir, 'seed-ids.json'), JSON.stringify({ profile: 'ledger', commodores: [{ commodoreId, theaters: [{ theaterId: 't', path: theater }], objectives }] }));
@@ -41,11 +39,11 @@ function makeSlot() {
 }
 // The wrapper's environment, built by hand from the temp slot: the test never reads or uses the real home.
 const wrapperEnv = (slot) => ({ PATH: process.env.PATH, HOME: slot.root, FLEET_CONSOLE_DATA_DIR: slot.dir, CLAUDE_CONFIG_DIR: slot.config });
-const run = (slot, extra = [], env = wrapperEnv(slot)) => spawnSync(process.execPath, [script, '--dir', slot.dir, '--claude-config-dir', slot.config, ...extra], { encoding: 'utf8', env });
+const run = (slot, extra = [], env = wrapperEnv(slot)) => spawnSync(process.execPath, [script, '--dir', slot.dir, ...extra], { encoding: 'utf8', env });
 const recordFile = (slot, objective) => path.join(slot.dir, 'commodore', slot.commodoreId, 'objectives', objective.objectiveId, 'objective.json');
 const transcripts = (slot) => slot.objectives.flatMap((objective) => {
-  const record = JSON.parse(readFileSync(recordFile(slot, objective), 'utf8'));
-  return [record.session.transcriptPath, ...record.sessions.map((row) => row.session.transcriptPath)];
+  const folder = path.dirname(recordFile(slot, objective));
+  return [objective.objectiveId, ...objective.members.map(({ id }) => id)].map(id => journalFile(folder, id));
 });
 const snapshotOf = (slot) => JSON.stringify(transcripts(slot).map((file) => readFileSync(file, 'utf8')));
 const lines = (file) => readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
@@ -71,11 +69,11 @@ describe('group-scale', () => {
     assert.equal(JSON.stringify(alpha.participants.map((person) => person.turns)), JSON.stringify([167, 167, 166]));
     for (const person of alpha.participants) {
       const rows = lines(person.transcriptPath);
-      assert.equal(rows.length, person.rows);
-      assert.ok(rows[0].message.content.startsWith(person.firstMarker));
+      assert.equal(rows.length, person.turns * 3);
+      assert.ok(rows[0].event.text.startsWith(person.firstMarker));
     }
     assert.equal('transcriptPath' in alpha.expect.participants[0], false, 'expect carries only what the gate judges');
-    const stamps = alpha.participants.flatMap((person) => lines(person.transcriptPath).slice(0, 4).map((row) => row.timestamp));
+    const stamps = alpha.participants.flatMap((person) => lines(person.transcriptPath).slice(0, 4).map((row) => row.at));
     assert.equal(new Set(stamps).size, stamps.length, 'merged timeline has no timestamp ties');
   });
 
@@ -100,7 +98,7 @@ describe('group-scale', () => {
 
     // The second group's last participant is bad: the first group must stay untouched too.
     const linked = makeSlot();
-    const last = JSON.parse(readFileSync(recordFile(linked, linked.objectives[1]), 'utf8')).sessions[1].session.transcriptPath;
+    const last = transcripts(linked).at(-1);
     const target = path.join(linked.root, 'victim.jsonl');
     writeFileSync(target, readFileSync(last, 'utf8'));
     rmSync(last);
@@ -108,14 +106,11 @@ describe('group-scale', () => {
     refuse(linked, /regular file/);
 
     const elsewhere = makeSlot();
-    const record = JSON.parse(readFileSync(recordFile(elsewhere, elsewhere.objectives[1]), 'utf8'));
-    for (const place of [path.join(elsewhere.root, 'outside.jsonl'), path.join(elsewhere.config, 'projects', 'other', path.basename(record.session.transcriptPath))]) {
-      mkdirSync(path.dirname(place), { recursive: true });
-      writeFileSync(place, readFileSync(record.session.transcriptPath, 'utf8'));
-      const moved = { ...record, session: { ...record.session, transcriptPath: place } };
-      writeFileSync(recordFile(elsewhere, elsewhere.objectives[1]), JSON.stringify(moved));
-      refuse(elsewhere, /is not the expected/);
-    }
+    const folder = path.dirname(recordFile(elsewhere, elsewhere.objectives[1]));
+    const outside = path.join(elsewhere.root, 'outside');
+    renameSync(folder, outside);
+    symlinkSync(outside, folder, 'dir');
+    refuse(elsewhere, /unexpected Objective directory/);
 
     const again = makeSlot();
     assert.equal(run(again).status, 0);

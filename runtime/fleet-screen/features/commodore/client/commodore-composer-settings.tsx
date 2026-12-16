@@ -6,8 +6,8 @@ import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopu
 import type { Translate } from "@fleet-console/i18n";
 import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
-import { modelCoordinateDisplay } from "../../ai-gateway/client/components/model-coordinate-picker.js";
-import { ModelCoordinateList } from "../../ai-gateway/client/components/model-coordinate-list.js";
+import { modelCoordinateDisplay } from "../../models/client/components/model-coordinate-picker.js";
+import { ModelCoordinateList } from "../../models/client/components/model-coordinate-list.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import {

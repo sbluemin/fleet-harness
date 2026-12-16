@@ -3,9 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { OwnedProcessPort } from "@fleet-console/process";
-import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";
+import type { ClaudeExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 
 import { inside, staysInside } from "./contained-path.js";
+import { createPluginHomes, type PluginHome } from "./plugin-homes.js";
 import { CommodoreStoreError } from "./errors.js";
 import {
   MAX_CUSTOM_MARKETPLACES,
@@ -58,6 +59,8 @@ export interface CommodorePluginsOptions {
    * 안전하게 읽는다.
    */
   readonly fetchAvatar?: (owner: string) => Promise<{ readonly bytes: Buffer; readonly mime: string } | null>;
+  /** 플러그인을 실복사로 맞출 Codex·agy 계정 홈. 생략하면 맞출 홈이 없다(Claude 는 홈 설치 없이 원본 경로를 받는다). */
+  readonly listPluginHomes?: () => Promise<readonly PluginHome[]>;
 }
 
 /** 플러그인 단위 업데이트 결과 — 성공한 CLI 가 알린 이전·새 버전과 바뀐 카탈로그. */
@@ -79,7 +82,7 @@ export interface ResolvedPlugin {
    * 자리표시 그대로 두고 키는 `pluginEnv`로 자식 환경에 얹는다 — 그래야 목표 세션(자식이 플러그인을 직접 읽는다)과
    * 이름·`{type,url,headers}`가 글자 그대로 같아 CLI 보안 저장소의 OAuth 토큰을 함께 쓰고, 키가 argv 에 실리지 않는다.
    */
-  readonly mcpServers: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
+  readonly mcpServers: Readonly<Record<string, ClaudeExternalMcpServer>>;
   /** 그 선언의 `${VAR}`에 채울, 사람이 Console 에 넣은 키. 세션 자식의 환경에만 얹는다. */
   readonly env: Readonly<Record<string, string>>;
 }
@@ -94,7 +97,7 @@ export interface PluginAuthServer {
   readonly server: string;
   /** 세션이 쓰는 서버 이름(`plugin:<플러그인>:<서버>`). */
   readonly name: string;
-  readonly config: ClaudeGatewayExternalMcpServer;
+  readonly config: ClaudeExternalMcpServer;
   readonly mode: "oauth" | "key";
   /** 이 서버가 받는 키 이름(기본값 없는 `${VAR}`). */
   readonly keys: readonly string[];
@@ -1442,6 +1445,17 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     });
   };
 
+  /**
+   * 전역 설치본을 Codex·agy 계정 홈에 맞춘다(`plugin-homes.ts`). 설치·제거·업데이트·마켓 제거가 끝나면 기다려 맞추고,
+   * 실패는 보고·경고와 `homes.failures()`로 남긴다 — 세션 시작 전 맞추기가 다시 시도한다.
+   */
+  const homes = createPluginHomes({
+    managed: () => resolve(readGlobalRecord().plugins).map(({ id, name, path: dir }) => ({ id, name, path: dir })),
+    listPluginHomes: options.listPluginHomes ?? (async () => []),
+    mcpServersOf: (dir, name) => pluginMcpServers(dir, name),
+    ...(options.env ? { env: options.env } : {}),
+  });
+
   return {
     /**
      * 목록을 처음 읽을 때 없는 기본 제공 행을 세운다. 켜진 곳만 받는 중으로 두고 배경에서 등록·갱신한다.
@@ -1525,7 +1539,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
           if (result.outcome === "ok") updated.push(...await updateInstalledOf(target));
         }
       });
-      if (updated.length) onUpdated?.(updated);
+      if (updated.length) { await homes.syncAll(); onUpdated?.(updated); }
       return catalog();
     },
     enable(name: string, enabled: boolean): PluginCatalogView {
@@ -1543,6 +1557,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
         if (result.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
         update((registry) => ({ ...registry, marketplaces: registry.marketplaces.filter((item) => item.name !== name) }));
       });
+      // 마켓과 함께 지워진 설치본은 홈에서도 걷는다.
+      await homes.syncAll();
       return catalog();
     },
     inspect,
@@ -1560,13 +1576,18 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     },
     /** 플러그인 단위 업데이트 — `updateOne` 을 다른 CLI 작업과 줄 세워 돈다. */
     async updatePlugin(id: string, trustedFlag: boolean, reviewedVersion?: string, reviewedRuns?: PluginCatalogEntry["runs"]): Promise<PluginUpdateResult> {
-      return await serial(() => updateOne(id, trustedFlag, reviewedVersion, reviewedRuns));
+      const result = await serial(() => updateOne(id, trustedFlag, reviewedVersion, reviewedRuns));
+      // 같은 버전의 내용 변경도 있으므로 결과와 무관하게 맞춘다. 차이가 없으면 홈에 쓰지 않는다.
+      await homes.syncAll();
+      return result;
     },
     /**
      * 세션을 여는 순간 고른 플러그인을 경로와 MCP 선언으로 푼다. 받지 않았거나 사라진 것은 건너뛴다 — 세션을 막지 않는다.
      * 마켓플레이스를 꺼도 이미 설치한 것은 실린다(끄기는 새 설치만 막는다).
      */
     resolve,
+    /** Codex·agy 계정 홈 맞추기와 세션별 허용 구성(`plugin-homes.ts`). */
+    homes,
     /** 설치된 플러그인의 사람용 표시 이름(카탈로그·설치본 plugin.json `displayName` 우선, 없으면 name). */
     displayName(id: string): string | undefined {
       const entry = catalog().plugins.find((plugin) => plugin.id === id);
@@ -1662,7 +1683,7 @@ export interface PluginMcpServer {
   readonly server: string;
   /** 세션이 쓰는 서버 이름(`plugin:<플러그인>:<서버>`). */
   readonly name: string;
-  readonly config: ClaudeGatewayExternalMcpServer;
+  readonly config: ClaudeExternalMcpServer;
 }
 
 /**
@@ -1684,7 +1705,7 @@ export function pluginMcpServers(dir: string, pluginName: string, manifest?: Rec
  * Claude Code MCP 선언 하나를 세션의 외부 서버 선언으로 옮긴다. http·sse·ws 가 아니면 명령 없는 URL 은 http, 아니면 stdio 다.
  * 필드가 맞지 않는 선언은 null.
  */
-export function externalMcpServerOf(config: Record<string, unknown>, wrapHeadersHelper: (command: string) => string = (command) => command): ClaudeGatewayExternalMcpServer | null {
+export function externalMcpServerOf(config: Record<string, unknown>, wrapHeadersHelper: (command: string) => string = (command) => command): ClaudeExternalMcpServer | null {
   const type = config.type === "http" || config.type === "sse" || config.type === "ws" ? config.type : typeof config.url === "string" && config.command === undefined ? "http" : "stdio";
   if (type === "stdio") {
     if (typeof config.command !== "string") return null;
@@ -1705,7 +1726,7 @@ function pluginHeadersHelper(command: string, root: string): string {
  * 선언의 문자열 값에서 기본값 없는 `${VAR}` 이름. `headersHelper`는 넣지 않는다 — CLI 는 그 문자열을 펼치지 않고 셸에
  * 넘기므로(CLI 2.1.312 실측: 헬퍼 안의 지역 변수는 그대로 쓰이고, 없는 환경 변수는 빈 값이 된다) 그 안의 `${…}`는 키가 아니다.
  */
-function placeholdersOf(config: ClaudeGatewayExternalMcpServer): string[] {
+function placeholdersOf(config: ClaudeExternalMcpServer): string[] {
   const values = config.type === "stdio"
     ? [config.command, ...(config.args ?? []), ...Object.values(config.env ?? {})]
     : [config.url, ...Object.values(config.headers ?? {})];
@@ -1718,7 +1739,7 @@ function placeholdersOf(config: ClaudeGatewayExternalMcpServer): string[] {
 }
 
 /** 사람이 Console 에 넣을 수 있는 키 — 실행 환경 이름은 키가 아니다. */
-function keyNamesOf(config: ClaudeGatewayExternalMcpServer): string[] {
+function keyNamesOf(config: ClaudeExternalMcpServer): string[] {
   return placeholdersOf(config).filter((name) => !RESERVED_KEY.test(name));
 }
 export type CommodorePlugins = ReturnType<typeof createCommodorePlugins>;

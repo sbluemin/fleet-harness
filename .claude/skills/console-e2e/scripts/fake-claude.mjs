@@ -10,18 +10,17 @@
 //   release          a chat message containing "SLOW" keeps its turn open until this file appears (max 120 s)
 //   tool             optional one-shot JSON {sessionId?: string, name: string, input?: object}: emits a tool_use block
 //                    and holds the turn open until `release` appears (max 120 s), then emits tool_result.
-//   tool-<sessionId> same hold, scoped to this launch's --session-id/--resume (use with a shared directory)
+//   tool-<sessionId> same hold, scoped to this launch's effective session ID (use with a shared directory)
 //   wake             optional JSON with wake options (kind: "peer"|"task", taskId, silenceMs, thinking, first, retry, error: "synthetic"|"result-only")
 //   ask              one-shot ExitPlanMode approval hold on the next turn, or while initialized and idle
-//   ask-<sessionId>  same hold, scoped to this launch's --session-id/--resume (use with a shared directory)
+//   ask-<sessionId>  same hold, scoped to this launch's effective session ID (use with a shared directory)
 //                    empty file or JSON {sessionId?: string}; mismatched targets leave the file untouched
-//   fault            one-shot failure for the next SDK child of this directory: JSON {mode, exitCode?, onlyOnResume?, nonstandard?}
-//   fault-<sessionId>   the same spec scoped to this launch's --session-id/--resume and tried first; another launch's file is left in place
+//   fault            one-shot failure for the next SDK child of this directory: JSON {mode, exitCode?, nonstandard?}
+//   fault-<sessionId>   the same spec scoped to this launch's effective session ID and tried first; another launch's file is left in place
 //                    mode "exit-on-spawn" exits at child start and "exit-mid-turn" at the first host turn (exitCode, default 1);
 //                    "result-error" and "compact-failed-error" answer that turn with an error result carrying a valid errors
 //                    array (a string instead when nonstandard is true), and a compact failure also reports compact_result
-//                    "failed". onlyOnResume: true skips a non-resume launch without consuming the file, then tries the
-//                    next candidate. A spec is selected once and deleted at child start; it governs that child's lifetime.
+//                    "failed". A spec is selected once and deleted at child start; it governs that child’s lifetime.
 //                    Later host turns are logged but unanswered, and ask/wake/sdk-calls stay unconsumed. Each new SDK child
 //                    selects again. An unreadable, unconsumable, malformed or unknown spec is a fixture setup failure:
 //                    stderr, exit 2, file kept.
@@ -29,7 +28,7 @@
 //                    each server's advertised tools with description and inputSchema (field limits included)
 //   sdk-calls        one-shot in-process tool calls on the next turn: {"sessionId"?: string, "calls": [{"server", "tool", "args"?}]};
 //                    taken only by a launch holding every named server (log `sdk-calls-skipped` otherwise)
-//   sdk-calls-<sessionId>  same, scoped to this launch's --session-id/--resume
+//   sdk-calls-<sessionId>  same, scoped to this launch's effective session ID
 //   reply.md            one-shot chat reply for the next turn in this directory, streamed then consumed
 //   reply-<sessionId>.md  same, scoped to this launch; tried before reply.md. Empty files are discarded.
 //                    FAKE_CLAUDE_REPLIES wins when it matches; otherwise reply.md, else the fixed canned reply.
@@ -48,7 +47,7 @@
 //
 // Sign-in fixture (`auth` argv). Opt-in: it is active only when FAKE_CLAUDE_AUTH_MODE is set (success|fail|unconfirmed|no-url).
 //   Without it `auth ...` keeps its earlier behavior, so a CLAUDE_BIN-only fixture is never turned into a signed-out CLI.
-//   Active, the only accepted forms are exactly `auth login` and `auth status --json`; anything else exits 2 and only its
+//   Active, accepts `auth login`, `auth status --json` and account-scoped `auth logout`; anything else exits 2 and only its
 //   reason is logged, never the raw argv or mode. Synthetic state only: no child process, network, browser, Keychain, model or account.
 //   Each FAKE_CLAUDE_DIR owns its own state, so two directories never share a sign-in, and removing the directory
 //   removes the state. It starts signed out. Success here means "the fake received a code-shaped input and its own
@@ -71,12 +70,9 @@
 //   a `~/.claude*` or `~/.config` tree, or the branch exits 2 before reading or writing anything. The lexical path and the
 //   realpath of its nearest existing ancestor are both checked, so a symlink in the middle of the path does not hide a protected
 //   location (best effort; a path swapped after the check is not covered). The only file it writes
-//   is <FAKE_CLAUDE_DIR>/auth-state.json (plus log.jsonl). Use a per-objective directory or the isolated Console's own;
+//   is <FAKE_CLAUDE_DIR>/auth-state[-<account-home-hash>].json (plus log.jsonl). Use an owned directory per run;
 //   this is an owned slot, not a sandbox: a symlinked directory or state/log/mode file is refused (exit 2), nothing more is claimed.
 //   Without FAKE_CLAUDE_AUTH_MODE, none of the auth state, guard or modes above exist.
-//   Reuse scope: the argv, code shape, URL line and exit-code semantics mirror the unit-test fake
-//   runtime/fleet-core/features/ai-gateway/runtime/tests/fixtures/fake-claude-cli.mjs, which stays unchanged and
-//   keeps owning product unit tests. This branch only adds directory-owned state, modes and the argv guard.
 //   Safe check (runs the product adapter against this file with a guarded executor, no real CLI/Keychain/browser/network):
 //     pnpm --filter @fleet-console/core exec vitest run tests/execution/claude-auth-fixture.test.ts
 //   Not executed or verified here, so never claim them from this fixture: the deployed host's executable fallback to the
@@ -90,7 +86,7 @@
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
@@ -155,7 +151,12 @@ if (authFixture) {
     authLog({ event: "auth-exit", code, reason });
     process.exit(code);
   };
-  const stateFile = join(dir, "auth-state.json");
+  // Select fixture state by the Console account home, never by reading or writing that home.
+  const config = process.env.CLAUDE_CONFIG_DIR;
+  const account = config && basename(dirname(config)) === "accounts" && basename(dirname(dirname(config))) === "claude"
+    ? createHash("sha256").update(config).digest("hex").slice(0, 16) : null;
+  const stateFile = join(dir, account ? `auth-state-${account}.json` : "auth-state.json");
+  if (isLink(stateFile)) refuse("auth state");
   const loggedIn = () => {
     try {
       return JSON.parse(readFileSync(stateFile, "utf8"))?.loggedIn === true;
@@ -172,9 +173,10 @@ if (authFixture) {
   })();
   const isLogin = args.length === 2 && args[1] === "login";
   const isStatus = args.length === 3 && args[1] === "status" && args[2] === "--json";
-  if (!isLogin && !isStatus) {
+  const isLogout = account && args.length === 2 && args[1] === "logout";
+  if (!isLogin && !isStatus && !isLogout) {
     authLog({ event: "auth-rejected", reason: "argv" });
-    process.stderr.write("fake-claude: only `auth login` and `auth status --json` are accepted\n");
+    process.stderr.write("fake-claude: unsupported auth invocation\n");
     process.exit(2);
   }
   if (!["success", "fail", "unconfirmed", "no-url"].includes(mode)) {
@@ -182,11 +184,15 @@ if (authFixture) {
     process.stderr.write("fake-claude: unknown auth mode\n");
     process.exit(2);
   }
-  authLog({ event: "auth-launch", argv: isLogin ? "auth login" : "auth status --json" });
+  authLog({ event: "auth-launch", argv: isLogin ? "auth login" : isLogout ? "auth logout" : "auth status --json" });
+  if (isLogout) {
+    if (existsSync(stateFile)) unlinkSync(stateFile);
+    authExit(0, "logout");
+  }
   if (isStatus) {
     const signedIn = loggedIn();
     authLog({ event: "auth-status", loggedIn: signedIn });
-    process.stdout.write(`${JSON.stringify({ loggedIn: signedIn, authMethod: signedIn ? "claude.ai" : "none" })}\n`);
+    process.stdout.write(`${JSON.stringify({ loggedIn: signedIn, authMethod: signedIn ? "claude.ai" : "none", ...(signedIn && account ? { email: `${account}@fixture.invalid` } : {}) })}\n`);
     authExit(signedIn ? 0 : 1, "status");
   }
   const cancel = (signal) => {
@@ -321,15 +327,16 @@ const withStructured = structuredOutput !== undefined && argAfter("--json-schema
 const sdk = argAfter("--input-format") === "stream-json";
 let model = argAfter("--model") ?? "default";
 const sessionIdArg = argAfter("--session-id") ?? null;
-const resumeArg = argAfter("--resume") ?? null;
-const sessionId = sessionIdArg ?? resumeArg ?? randomUUID();
+const callerSessionId = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID ?? null;
+const sessionId = sessionIdArg ?? randomUUID();
 log({
   event: "launch",
   mode: sdk ? "sdk" : "terminal",
   cwd: process.cwd(),
   model,
   sessionIdArg,
-  resume: resumeArg,
+  sessionId,
+  callerSessionId,
   mcpServers,
   // Flag names only: values and positional arguments (the launch prompt, inline settings) can hold sensitive input.
   // A prompt can itself start with "--", so keep only tokens shaped like a bare option name.
@@ -360,21 +367,19 @@ const fault = (() => {
       fail(name, "not JSON");
     }
     if (spec === null || typeof spec !== "object" || Array.isArray(spec)) fail(name, "not an object");
-    const allowed = ["mode", "exitCode", "onlyOnResume", "nonstandard"];
+    const allowed = ["mode", "exitCode", "nonstandard"];
     if (Object.keys(spec).some((key) => !allowed.includes(key))) fail(name, "unknown option");
     if (!["exit-on-spawn", "exit-mid-turn", "result-error", "compact-failed-error"].includes(spec.mode)) fail(name, "unknown mode");
     const exitMode = spec.mode === "exit-on-spawn" || spec.mode === "exit-mid-turn";
     if (spec.exitCode !== undefined && (!exitMode || !Number.isInteger(spec.exitCode) || spec.exitCode < 0 || spec.exitCode > 255)) fail(name, "bad exitCode");
     if (spec.nonstandard !== undefined && (exitMode || typeof spec.nonstandard !== "boolean")) fail(name, "bad nonstandard");
-    if (spec.onlyOnResume !== undefined && typeof spec.onlyOnResume !== "boolean") fail(name, "bad onlyOnResume");
-    if (spec.onlyOnResume === true && !resumeArg) continue;
     try {
       unlinkSync(file);
     } catch {
       // An unconsumed spec could run again on a later child, so setup fails instead of injecting it.
       fail(name, "not consumable");
     }
-    log({ event: "fault-launch", file: name, mode: spec.mode, exitCode: spec.exitCode ?? null, sessionId, sessionIdArg, resume: resumeArg });
+    log({ event: "fault-launch", file: name, mode: spec.mode, exitCode: spec.exitCode ?? null, sessionId, sessionIdArg, callerSessionId });
     return spec;
   }
   return null;

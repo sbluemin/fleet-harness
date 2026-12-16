@@ -33,6 +33,11 @@
       "import": "./dist/canonical/index.js",
       "require": "./dist/canonical/index.cjs"
     },
+    "./codex": {
+      "types": "./dist/codex/index.d.ts",
+      "import": "./dist/codex/index.js",
+      "require": "./dist/codex/index.cjs"
+    },
     "./antigravity": {
       "types": "./dist/antigravity/index.d.ts",
       "import": "./dist/antigravity/index.js",

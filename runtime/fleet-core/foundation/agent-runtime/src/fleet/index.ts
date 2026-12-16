@@ -35,8 +35,6 @@ export {
 export {
   prepareClaudeSession,
   type ClaudeSessionHandle,
-  type ClaudeSessionOrigin,
-  type ClaudeSessionCoordinate,
   type ClaudeSessionSdkOptions,
   type ClaudeSessionSdkProjection,
   type ClaudeSessionSdkRequest,
@@ -46,19 +44,19 @@ export {
 export { reclaimLegacyTrees } from "./agent-cli/plugin/legacy-trees.js";
 
 export {
-  GATEWAY_DISABLED_CLAUDE_SKILLS,
+  CATALOG_DISABLED_CLAUDE_SKILLS,
   SDK_CLAUDE_SKILL_OVERRIDES,
   buildDisabledSkillOverrides,
   type ClaudeSkillOverride,
-} from "./agent-cli/gateway-skills.js";
+} from "./agent-cli/skill-policy.js";
 export { OBJECTIVE_PEER_TOOLS } from "./agent-cli/claude-agent-rules.js";
 
 // Fleet 에이전트 in-process MCP 런타임 라이프사이클
 export {
-  createFleetGatewayAgentRuntimeLifecycle,
-  type FleetGatewayAgentRuntimeLifecycle,
-  type FleetGatewayAgentRuntimeLifecycleDeps,
-} from "./agent-runtime/gateway-runtime.js";
+  createFleetAgentRuntimeLifecycle,
+  type FleetAgentRuntimeLifecycle,
+  type FleetAgentRuntimeLifecycleDeps,
+} from "./agent-runtime/agent-lifecycle.js";
 
 export {
   EXECUTION_CONTRACT_PLACEHOLDER,

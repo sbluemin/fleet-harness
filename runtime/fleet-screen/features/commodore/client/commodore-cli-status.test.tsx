@@ -18,9 +18,7 @@ vi.mock("./commodore-chat.js", () => ({
     return code === "agent_cli_unavailable" ? "missing" : code === "agent_signed_out" ? "signedout" : null;
   },
 }));
-vi.mock("../../settings/client/settings-door.js", () => ({ openSettingsSurface: vi.fn() }));
-vi.mock("../../quota/client/summary-store.js", () => ({ getQuotaApi: () => ({ fetch: vi.fn() }) }));
-vi.mock("../../quota/client/toolbar-summary.js", () => ({ requestQuotaPanelOpen: openPanel }));
+vi.mock("../../models/client/models-page-nav.js", () => ({ openModelsPage: openPanel }));
 vi.mock("../../quota/client/provider-login.js", () => ({
   startLogin: beginLogin,
   getLoginStates: () => ({ claude: { phase: login.phase } }),
@@ -91,14 +89,14 @@ describe("commodore CLI status gate", () => {
     expect(seen).toBe("signedout");
   });
 
-  it("starts the shared Claude login and opens the Quota panel from the status line", async () => {
+  it("lets the user choose a provider account rather than starting Claude login from the status line", async () => {
     const t = getT("en");
     root = mount(createElement(CommodoreCliGate, { t, status: "signedout", checking: false, recheck: () => undefined }));
     const signIn = [...document.querySelectorAll("button")].find((button) => button.textContent === "Sign in");
     expect(signIn).toBeTruthy();
     act(() => signIn!.click());
-    expect(beginLogin).toHaveBeenCalledTimes(1);
-    expect(openPanel).toHaveBeenCalledTimes(1);
+    expect(beginLogin).not.toHaveBeenCalled();
+    expect(openPanel).toHaveBeenCalledWith("providers");
   });
 
   it("renders the shared CliFailureCard for missing and signedout causes without a CLI path picker", () => {
@@ -116,8 +114,8 @@ describe("commodore CLI status gate", () => {
     const signedOutButtons = [...document.querySelectorAll("button")].map((b) => b.textContent);
     expect(signedOutButtons).toEqual(["로그인", "다시 보내기"]);
     act(() => { document.querySelectorAll("button")[0]!.click(); });
-    expect(beginLogin).toHaveBeenCalledTimes(1);
-    expect(openPanel).toHaveBeenCalledTimes(1);
+    expect(beginLogin).not.toHaveBeenCalled();
+    expect(openPanel).toHaveBeenCalledWith("providers");
   });
 
   it("supports custom status readers via useCliStatusProbe for commander chat", async () => {

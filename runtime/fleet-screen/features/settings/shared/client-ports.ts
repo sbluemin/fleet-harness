@@ -16,7 +16,7 @@ export interface ClientExperimentsCapability {
   saving(): boolean;
   /**
    * 모델 선택지 — 모델 로스터(`agent` 대상)를 옛 옵션 모양으로 편 것.
-   * @deprecated `ctx.models.read("agent")`와 `AI Gateway ModelCoordinatePicker`를 쓴다.
+   * @deprecated `ctx.models.read("agent")`와 `Model catalog ModelCoordinatePicker`를 쓴다.
    * Fleet 1.215.0에서 제거한다.
    */
   modelOptions(): Promise<readonly ExperimentModelOption[]>;

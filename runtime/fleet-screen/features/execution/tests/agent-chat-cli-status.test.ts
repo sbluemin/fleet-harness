@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   agentChatCliFailure,
   initialAgentChatLogState,
+  readChatJournalEvent,
   reduceAgentChatLog,
 } from "../client/agent/chat/chat-events.js";
 import {
@@ -26,6 +27,18 @@ describe("commander chat client CLI failure state", () => {
 
     state = reduceAgentChatLog(state, { kind: "turn-end", ok: true });
     expect(agentChatCliFailure(state.errorCode)).toBeNull();
+  });
+
+  it("exposes only a model refusal from the failed turn and clears it on retry", () => {
+    const failed = (error: string) => readChatJournalEvent(JSON.stringify({ seq: 3, event: {
+      kind: "turn-end", ok: false, failure: { error, error_details: "Speed unavailable" },
+    } }))!.event;
+    let state = reduceAgentChatLog(initialAgentChatLogState, { kind: "dispatch", text: "hi" });
+    state = reduceAgentChatLog(state, { kind: "error", code: "chat_model_unsupported" });
+    expect(reduceAgentChatLog(state, failed("other")).modelRefusal).toBeNull();
+    state = reduceAgentChatLog(state, failed("model_unsupported"));
+    expect(state.modelRefusal).toBe("Speed unavailable");
+    expect(reduceAgentChatLog(state, { kind: "dispatch", text: "retry" })).toMatchObject({ errorCode: null, modelRefusal: null });
   });
 
   it("projects cliFailure and cliFailurePrompt into GroupTimelineSnapshot", () => {

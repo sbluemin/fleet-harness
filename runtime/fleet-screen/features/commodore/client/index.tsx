@@ -7,7 +7,7 @@ import type { CommodoreClientHost, CommodoreClientSnapshot } from "../shared/con
 import { commodoreInboxSection } from "./commodore-inbox-section.js";
 import { GlobalPluginsEntry, GlobalPluginsStage, installCommodorePluginCatalog } from "./commodore-plugins.js";
 import { installGlobalPlugins } from "./global-plugins.js";
-import { installModels, modelsSidebarEntry, modelsStageView } from "../../ai-gateway/client/models-feature.js";
+import { installModels, modelsSidebarEntry, modelsStageView } from "../../models/client/models-feature.js";
 import { commodoreTheaterContribution } from "./commodore-header.js";
 import { commodoreMentionTargets, messageCommodoreMention } from "./commodore-mention.js";
 import { installCommodoreList, readCommodoreList, subscribeCommodoreList, waitForInflightCommodoreListRefresh } from "./commodore-list.js";

@@ -60,7 +60,7 @@ export interface BuildSettingsSearchItemsInput {
   readonly hasCompanion: boolean;
 }
 
-const GATEWAY_SECTION_ID = pluginSettingsSectionId(null, "agent-cli");
+const CATALOG_SECTION_ID = pluginSettingsSectionId(null, "agent-cli");
 
 /** 모달 검색 이동 시 활성 섹션이 접힘 영역을 자동으로 펼칠 수 있도록 전달하는 컨텍스트. */
 export const SettingsRevealContext = createContext<SettingsRevealRequest | null>(null);
@@ -270,44 +270,35 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     }
   }
 
-  if (available.has(GATEWAY_SECTION_ID)) {
-    const gatewaySection = pluginSections.find((section) => section.id === GATEWAY_SECTION_ID);
-    const gatewayLabel = gatewaySection?.sectionTitle ?? getTerminalT(locale)("terminal.settings.agentCli");
+  if (available.has(CATALOG_SECTION_ID)) {
+    const modelsSection = pluginSections.find((section) => section.id === CATALOG_SECTION_ID);
+    const modelsLabel = modelsSection?.sectionTitle ?? getTerminalT(locale)("terminal.settings.agentCli");
     const terminalT = getTerminalT(locale);
     const compactLabel = terminalT("terminal.settings.compactTiming");
-    const diagLabel = terminalT("terminal.settings.aiGatewayDiagnostics");
     items.push(
       makeItem({
-        id: "gateway-models",
-        sectionId: GATEWAY_SECTION_ID,
-        label: terminalT("terminal.settings.aiGatewayProviders"),
-        path: gatewayLabel,
+        id: "models-pool",
+        sectionId: CATALOG_SECTION_ID,
+        label: terminalT("terminal.settings.modelProviders"),
+        path: modelsLabel,
         directAliases: ["모델 열기", "공급자 로그인", "라우팅 풀", "model providers", "routing pool"],
-        keywords: ["model gateway provider login claude codex gemini antigravity api key 공급자 모델 로그인 키 배정 위임"],
+        keywords: ["model provider login claude codex antigravity api key 공급자 모델 로그인 키 배정 위임"],
       }),
       makeItem({
-        id: "gateway-compact",
-        sectionId: GATEWAY_SECTION_ID,
+        id: "models-compact",
+        sectionId: CATALOG_SECTION_ID,
         label: compactLabel,
-        path: `${gatewayLabel} › ${compactLabel}`,
+        path: `${modelsLabel} › ${compactLabel}`,
         directAliases: ["압축 시점", "compact timing", "auto compact"],
         keywords: ["compact auto early late custom context window token 컨텍스트 창 토큰"],
       }),
       makeItem({
-        id: "gateway-preview",
-        sectionId: GATEWAY_SECTION_ID,
+        id: "models-preview",
+        sectionId: CATALOG_SECTION_ID,
         label: terminalT("terminal.settings.compactTimingPreview"),
-        path: `${gatewayLabel} › ${compactLabel}`,
+        path: `${modelsLabel} › ${compactLabel}`,
         directAliases: ["미리보기 모델", "preview model"],
         keywords: ["preview model context window 컨텍스트 창"],
-      }),
-      makeItem({
-        id: "gateway-wirelog",
-        sectionId: GATEWAY_SECTION_ID,
-        label: terminalT("terminal.settings.aiGatewayWireLog"),
-        path: `${gatewayLabel} › ${diagLabel}`,
-        directAliases: ["와이어 로그", "wire log"],
-        keywords: ["diagnostics debug plain text 게이트웨이 진단 디버그 평문"],
       }),
     );
   }
@@ -502,7 +493,7 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
 
   // 그 밖의 동적 플러그인 섹션도 빠짐없이 검색 대상에 올린다.
   for (const plugin of pluginSections) {
-    if (plugin.group === "experiments" || plugin.id === GATEWAY_SECTION_ID || !available.has(plugin.id)) continue;
+    if (plugin.group === "experiments" || plugin.id === CATALOG_SECTION_ID || !available.has(plugin.id)) continue;
     items.push(
       makeItem({
         id: `plugin-${plugin.id}`,

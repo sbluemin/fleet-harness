@@ -271,7 +271,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     }
   });
 
-  it("keeps every Chrome primary hold overlay strictly inside the browser pane with zero Console overlap across vertical/horizontal tabs, detached window, and zoom 1.0/1.5", () => {
+  describe("Chrome primary hold overlays", () => {
     interface LayoutCase {
       readonly name: string;
       readonly layout: PreviewOptions["layout"];
@@ -505,8 +505,9 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
 
     const ZOOMS = [1.0, 1.5] as const;
 
+    // Give each pool its own afterEach cleanup instead of retaining six sets of slot documents.
     for (const layoutCase of LAYOUT_CASES) {
-      for (const zoom of ZOOMS) {
+      it.each(ZOOMS)(`keeps every overlay inside ${layoutCase.name} with zero Console overlap at zoom %s`, (zoom) => {
         const { fixtures, popupsHandle } = createViewPoolRig(layoutCase.viewport);
         const container = document.createElement("div");
         document.body.appendChild(container);
@@ -587,7 +588,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
           restoreRects();
           container.remove();
         }
-      }
+      });
     }
   });
 

@@ -1,13 +1,12 @@
 // Ledger profile: one commodore's commenced objectives, each with several members,
 // and several synthetic turns on every commander and member. The commodore transcript is not extended.
-// People and turn text stay here. transcript.mjs owns the jsonl shape and the capture registration.
-import { readFileSync } from "node:fs";
+// The running Console records fake turns in its own journals. Never write into a running host’s journal.
+import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { addSeedObjectives } from "./commodore.mjs";
 import { until } from "./lib.mjs";
-import { registerTranscript, writeTranscript } from "./transcript.mjs";
 
 const OBJECTIVES = [
   { title: "Ledger Alpha", roles: ["planner", "builder"] },
@@ -31,32 +30,26 @@ function logRows(fakeDir) {
 }
 
 function commanderLaunch(fakeDir, objectiveId) {
-  return logRows(fakeDir).reverse().find((row) => row.event === "launch" && row.sessionIdArg === objectiveId && row.mcpServers?.some((server) => server.name === "fleet-commander")) ?? null;
+  return logRows(fakeDir).reverse().find((row) => row.event === "launch" && row.callerSessionId === objectiveId && row.mcpServers?.some((server) => server.name === "fleet-commander")) ?? null;
 }
 
-function readRecord(consoleDir, commodoreId, objectiveId) {
-  const file = path.join(consoleDir, "commodore", commodoreId, "objectives", objectiveId, "objective.json");
-  return JSON.parse(readFileSync(file, "utf8"));
+async function seedTurns(api, fakeDir, id, label) {
+  for (const { user, assistant } of turnsFor(label)) {
+    const child = await until(() => logRows(fakeDir).reverse().find((row) => row.event === "launch" && row.callerSessionId === id), 30_000, `fake launch ${label}`);
+    if (!/^[0-9a-f-]{36}$/i.test(child.sessionId)) throw new Error(`missing fake session ID for ${label}`);
+    const file = `reply-${child.sessionId}.md`;
+    const offset = logRows(fakeDir).length;
+    writeFileSync(path.join(fakeDir, file), assistant, { flag: "wx" });
+    await api("POST", `/api/v1/agent/sessions/${id}/message`, { text: user });
+    await until(() => {
+      const rows = logRows(fakeDir).slice(offset).filter((row) => row.pid === child.pid);
+      const reply = rows.findIndex((row) => row.event === "scripted-reply" && row.file === file);
+      return reply >= 0 && rows.slice(reply + 1).some((row) => row.event === "turn-end" && !row.error && !row.interrupted);
+    }, 30_000, `fake turn ${user}`);
+  }
 }
 
-function recordPresent(doc, sessionId) {
-  if (!doc || typeof doc !== "object") return false;
-  if (doc.id === sessionId) return true;
-  return Array.isArray(doc.sessions) && doc.sessions.some((row) => row && row.id === sessionId);
-}
-
-function sessionCwd(doc, sessionId) {
-  const rows = [doc, ...(Array.isArray(doc.sessions) ? doc.sessions : [])];
-  const hit = rows.find((row) => row && row.id === sessionId);
-  if (!hit) throw new Error(`no session record for ${sessionId}`);
-  // A stored child has no cwd of its own; the product projects the parent's cwd onto it.
-  const own = typeof hit.cwd === "string" && hit.cwd.length > 0 ? hit.cwd : null;
-  const cwd = own ?? (sessionId !== doc.id && typeof doc.cwd === "string" ? doc.cwd : null);
-  if (!cwd || !path.isAbsolute(cwd)) throw new Error(`no absolute session cwd for ${sessionId}`);
-  return cwd;
-}
-
-export async function seedLedger({ make, commodoreId, theater, fakeDir, configDir, consoleDir, turn }) {
+export async function seedLedger({ api, make, commodoreId, theater, fakeDir, turn }) {
   const model = await make.model();
   const mcp = fileURLToPath(new URL("../fake-claude-mcp.mjs", import.meta.url));
   const objectives = [];
@@ -95,24 +88,8 @@ export async function seedLedger({ make, commodoreId, theater, fakeDir, configDi
       return body;
     };
     tool("member_muster");
-    const doc = await until(() => {
-      try {
-        const current = readRecord(consoleDir, commodoreId, entry.objectiveId);
-        const ready = recordPresent(current, entry.sessionId) && entry.members.every((member) => recordPresent(current, member.sessionId));
-        return ready ? current : null;
-      } catch {
-        return null;
-      }
-    }, 60_000, `session records ${entry.title}`);
-    const bind = async (sessionId, label) => {
-      const turns = turnsFor(label);
-      const { path: transcriptPath } = writeTranscript({ configDir, cwd: sessionCwd(doc, sessionId), sessionId, turns });
-      await registerTranscript({ dataDir: consoleDir, recordId: sessionId, sessionId, transcriptPath });
-      // The bind message can make the host rewrite the same file. Put the synthetic turns back.
-      writeTranscript({ configDir, cwd: sessionCwd(doc, sessionId), sessionId, turns });
-    };
-    await bind(entry.sessionId, `Commander ${entry.title}`);
-    for (const member of entry.members) await bind(member.sessionId, member.role);
+    await seedTurns(api, fakeDir, entry.sessionId, `Commander ${entry.title}`);
+    for (const member of entry.members) await seedTurns(api, fakeDir, member.sessionId, member.role);
   }
   return objectives;
 }

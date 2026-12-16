@@ -5,8 +5,8 @@ import path from "node:path";
 /**
  * `@fleet-console/core` 테스트 실행마다 Claude 홈과 임시 폴더를 `os.tmpdir()` 아래 새 경로로 격리한다.
  *
- * 격리 없이 테스트를 돌리면 `writeGatewayModelCacheForHome` 같은 경로가 실행 기계의 실제
- * `~/.claude/cache/gateway-models.json`을 덮어쓴다. 셸에서 물려받은 `CLAUDE_CONFIG_DIR`·
+ * 격리 없이 테스트를 돌리면 `writeCatalogModelCacheForHome` 같은 경로가 실행 기계의 실제
+ * `~/.claude`을 덮어쓴다. 셸에서 물려받은 `CLAUDE_CONFIG_DIR`·
  * `CLAUDE_CODE_TMPDIR`도 실제 사용자 홈을 가리킬 수 있으므로 항상 임시 경로로 덮어쓰고,
  * 스위트 종료 시 `teardown`에서 원래 환경 변수 복원과 함께 임시 폴더를 지운다.
  */

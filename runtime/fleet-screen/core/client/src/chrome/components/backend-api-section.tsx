@@ -36,7 +36,7 @@ const SILENT_TRANSPORT: ApiCatalogEntry["transport"] = "http";
 
 /**
  * 칩이 서는 차례. 카탈로그가 실제로 가진 메서드만 이 차례대로 선다 — 목록이 아니라 순서다.
- * 와일드카드(`*`)도 선언될 수 있는 값이라(AI Gateway 프록시가 그렇게 선언한다) 함께 세운다.
+ * 와일드카드(`*`)도 선언될 수 있는 값이라(Model catalog 프록시가 그렇게 선언한다) 함께 세운다.
  * 빠뜨리면 그 라우트는 메서드로 좁힐 수 없고, 나머지 메서드를 모두 골라도 조용히 빠진다.
  */
 const METHOD_FACET_ORDER: readonly ApiCatalogEntry["method"][] = ["GET", "POST", "PUT", "PATCH", "DELETE", "*"];

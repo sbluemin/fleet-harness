@@ -6,14 +6,17 @@
  * vendor 타입이 형제 모듈의 `.d.ts`로 새면 소비자 해석 그래프가 다시 vendor를 요구하게 되고,
  * 그것이 이 패키지가 막으려는 바로 그 상태다.
  */
-import { assertClaudeGatewayInput } from "./input.js";
+import { assertClaudeInput } from "./input.js";
+import { claudeLaunchEnv } from "./launch-env.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { toVendorProcessSpawner } from "./process-spawn.js";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 
 import {
   createSdkMcpServer as vendorCreateSdkMcpServer,
-  getSessionInfo as vendorGetSessionInfo,
   query as vendorQuery,
   tool as vendorTool,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -25,25 +28,25 @@ import {
   type ClaudeMcpServerState,
 } from "./contracts.js";
 import type {
-  ClaudeGatewayInput,
-  ClaudeGatewayAgent,
-  ClaudeGatewayCommand,
-  ClaudeGatewayContextUsage,
-  ClaudeGatewayMcpServer,
-  ClaudeGatewayMessage,
-  ClaudeGatewayRun,
-  ClaudeGatewaySendOptions,
-  ClaudeGatewaySession,
-  ClaudeGatewayTool,
-  ClaudeGatewayToolExtras,
-  ClaudeGatewayToolResult,
+  ClaudeInput,
+  ClaudeAgent,
+  ClaudeCommand,
+  ClaudeContextUsage,
+  ClaudeMcpServer,
+  ClaudeMessage,
+  ClaudeRun,
+  ClaudeSendOptions,
+  ClaudeSession,
+  ClaudeTool,
+  ClaudeToolExtras,
+  ClaudeToolResult,
   ClaudeSupportedModel,
   ReadClaudeSupportedModelsOptions,
 } from "./contracts.js";
 
 /** 이미 조립이 끝난 vendor `query()` 인자. 조립 책임은 `./sdk.ts`에 있다. */
 export interface VendorQueryInput {
-  readonly prompt: ClaudeGatewayInput;
+  readonly prompt: ClaudeInput;
   readonly options: Readonly<Record<string, unknown>>;
 }
 
@@ -192,7 +195,7 @@ function withResolvedExecutable(
 }
 
 /** vendor 응답에서 이 패키지의 어휘만 꺼낸다. 모양이 어긋나면 값이 아니라 `null`이다. */
-function readVendorContextUsage(response: unknown): ClaudeGatewayContextUsage | null {
+function readVendorContextUsage(response: unknown): ClaudeContextUsage | null {
   if (typeof response !== "object" || response === null) return null;
   const usage = response as {
     totalTokens?: unknown;
@@ -254,7 +257,7 @@ function readVendorContextUsage(response: unknown): ClaudeGatewayContextUsage | 
   };
 }
 
-export function runVendorQuery(input: VendorQueryInput): ClaudeGatewayRun {
+export function runVendorQuery(input: VendorQueryInput): ClaudeRun {
   const run = vendorQuery({
     prompt: typeof input.prompt === "string" ? input.prompt : (async function* () { yield vendorUserMessage(input.prompt); })(),
     options: withResolvedExecutable(input.options),
@@ -265,7 +268,7 @@ export function runVendorQuery(input: VendorQueryInput): ClaudeGatewayRun {
 
   let closed = false;
   return {
-    async getContextUsage(): Promise<ClaudeGatewayContextUsage | null> {
+    async getContextUsage(): Promise<ClaudeContextUsage | null> {
       // 닫힌 뒤의 호출은 물어볼 상대가 없다. transport 오류를 기다리느니 여기서 접는다.
       if (closed || typeof run.getContextUsage !== "function") return null;
       try {
@@ -275,14 +278,14 @@ export function runVendorQuery(input: VendorQueryInput): ClaudeGatewayRun {
         return null;
       }
     },
-    [Symbol.asyncIterator](): AsyncIterator<ClaudeGatewayMessage> {
+    [Symbol.asyncIterator](): AsyncIterator<ClaudeMessage> {
       const iterator = run[Symbol.asyncIterator]();
       return {
-        async next(): Promise<IteratorResult<ClaudeGatewayMessage>> {
+        async next(): Promise<IteratorResult<ClaudeMessage>> {
           const result = await iterator.next();
           return result.done === true
             ? { done: true, value: undefined }
-            : { done: false, value: result.value as ClaudeGatewayMessage };
+            : { done: false, value: result.value as ClaudeMessage };
         },
       };
     },
@@ -364,8 +367,8 @@ class VendorInputQueue implements AsyncIterable<unknown> {
  * 확인: 대화형 사용자 메시지 생성부가 이 값으로 고정되어 있고, `"now"`는 한 번도 쓰이지 않으며
  * `"later"`는 시스템 알림 전용이다). 이 값을 바꾸면 Console이 CLI와 다른 제품이 된다.
  */
-function vendorUserMessage(text: ClaudeGatewayInput, messageId?: string): Record<string, unknown> {
-  assertClaudeGatewayInput(text);
+function vendorUserMessage(text: ClaudeInput, messageId?: string): Record<string, unknown> {
+  assertClaudeInput(text);
   return {
     type: "user",
     session_id: "",
@@ -380,7 +383,7 @@ function vendorUserMessage(text: ClaudeGatewayInput, messageId?: string): Record
  * 벤더의 `SlashCommand[]`를 계약 레코드로 옮긴다. `name`이 없는 항목은 부를 수 없으므로
  * 통째로 버린다 — 이름 없는 행을 목록에 세우면 고를 수는 있는데 보낼 수는 없는 항목이 된다.
  */
-function readVendorCommands(response: unknown): readonly ClaudeGatewayCommand[] | null {
+function readVendorCommands(response: unknown): readonly ClaudeCommand[] | null {
   if (!Array.isArray(response)) return null;
   return response.flatMap((row: unknown) => {
     const entry = row as { name?: unknown; description?: unknown; argumentHint?: unknown; aliases?: unknown };
@@ -403,7 +406,7 @@ function readVendorCommands(response: unknown): readonly ClaudeGatewayCommand[] 
  * `inherit`만 벤더 어휘라서 계약의 `null`(부모를 따른다)로 옮긴다 — 남기면 화면이 그 낱말을
  * 모델 이름으로 그린다.
  */
-function readVendorAgents(response: unknown): readonly ClaudeGatewayAgent[] | null {
+function readVendorAgents(response: unknown): readonly ClaudeAgent[] | null {
   if (!Array.isArray(response)) return null;
   return response.flatMap((row: unknown) => {
     const entry = row as { name?: unknown; description?: unknown; model?: unknown };
@@ -448,7 +451,7 @@ export function computeAmbientMcpRules(
   return rules.sort();
 }
 
-export interface VendorSession extends ClaudeGatewaySession {
+export interface VendorSession extends ClaudeSession {
   /**
    * `dontAsk` 세션에서 CLI가 실제로 활성화해 연 비-SDK(사용자·플러그인·계정) MCP 서버만 flag-tier
    * allow(`mcp__<server>__*`)로 등록한다. 초기 `t=0` 스냅샷 이후 각 턴의 `system/init`에서 보고되는
@@ -534,7 +537,7 @@ export function runVendorSession(input: VendorSessionInput): VendorSession {
       if (Object.keys(flags).length === 0) return;
       await run.applyFlagSettings(flags);
     },
-    send(text: ClaudeGatewayInput, options?: ClaudeGatewaySendOptions): void {
+    send(text: ClaudeInput, options?: ClaudeSendOptions): void {
       if (closed) return;
       queue.push(vendorUserMessage(text, options?.messageId));
     },
@@ -556,7 +559,7 @@ export function runVendorSession(input: VendorSessionInput): VendorSession {
       }
       return await run.backgroundTasks(toolUseId);
     },
-    async getContextUsage(): Promise<ClaudeGatewayContextUsage | null> {
+    async getContextUsage(): Promise<ClaudeContextUsage | null> {
       if (closed || typeof run.getContextUsage !== "function") return null;
       try {
         return readVendorContextUsage(await run.getContextUsage());
@@ -565,7 +568,7 @@ export function runVendorSession(input: VendorSessionInput): VendorSession {
         return null;
       }
     },
-    async supportedCommands(): Promise<readonly ClaudeGatewayCommand[] | null> {
+    async supportedCommands(): Promise<readonly ClaudeCommand[] | null> {
       if (closed || typeof run.supportedCommands !== "function") return null;
       try {
         return readVendorCommands(await run.supportedCommands());
@@ -574,7 +577,7 @@ export function runVendorSession(input: VendorSessionInput): VendorSession {
         return null;
       }
     },
-    async supportedAgents(): Promise<readonly ClaudeGatewayAgent[] | null> {
+    async supportedAgents(): Promise<readonly ClaudeAgent[] | null> {
       if (closed || typeof run.supportedAgents !== "function") return null;
       try {
         return readVendorAgents(await run.supportedAgents());
@@ -582,7 +585,7 @@ export function runVendorSession(input: VendorSessionInput): VendorSession {
         return null;
       }
     },
-    async reloadSkills(): Promise<readonly ClaudeGatewayCommand[] | null> {
+    async reloadSkills(): Promise<readonly ClaudeCommand[] | null> {
       if (closed || typeof run.reloadSkills !== "function") return null;
       try {
         const response = await run.reloadSkills();
@@ -592,13 +595,13 @@ export function runVendorSession(input: VendorSessionInput): VendorSession {
         return null;
       }
     },
-    [Symbol.asyncIterator](): AsyncIterator<ClaudeGatewayMessage> {
+    [Symbol.asyncIterator](): AsyncIterator<ClaudeMessage> {
       const iterator = run[Symbol.asyncIterator]();
       return {
-        async next(): Promise<IteratorResult<ClaudeGatewayMessage>> {
+        async next(): Promise<IteratorResult<ClaudeMessage>> {
           const result = await iterator.next();
           if (result.done === true) return { done: true, value: undefined };
-          const message = result.value as ClaudeGatewayMessage;
+          const message = result.value as ClaudeMessage;
           if (
             !closed
             && ambientExclude !== null
@@ -721,9 +724,9 @@ export function defineVendorTool<TInput extends Record<string, unknown>>(
   name: string,
   description: string,
   inputSchema: Readonly<Record<string, unknown>>,
-  handler: (args: TInput, extra: unknown) => Promise<ClaudeGatewayToolResult>,
-  extras?: ClaudeGatewayToolExtras,
-): ClaudeGatewayTool {
+  handler: (args: TInput, extra: unknown) => Promise<ClaudeToolResult>,
+  extras?: ClaudeToolExtras,
+): ClaudeTool {
   const definition = vendorTool(
     name,
     description,
@@ -731,7 +734,7 @@ export function defineVendorTool<TInput extends Record<string, unknown>>(
     handler as never,
     extras as never,
   );
-  return definition as unknown as ClaudeGatewayTool;
+  return definition as unknown as ClaudeTool;
 }
 
 export function createVendorMcpServer(options: {
@@ -741,7 +744,7 @@ export function createVendorMcpServer(options: {
   readonly tools?: readonly unknown[];
   readonly resources?: readonly import("../mcp/types.js").McpResource[];
   readonly alwaysLoad?: boolean;
-}): ClaudeGatewayMcpServer {
+}): ClaudeMcpServer {
   const server = vendorCreateSdkMcpServer(options as never);
   for (const resource of options.resources ?? []) {
     server.instance.registerResource(resource.name, resource.uri, {
@@ -749,22 +752,29 @@ export function createVendorMcpServer(options: {
       mimeType: resource.mimeType,
     }, async () => ({ contents: [{ uri: resource.uri, mimeType: resource.mimeType, text: await resource.read() }] }));
   }
-  return server as unknown as ClaudeGatewayMcpServer;
+  return server as unknown as ClaudeMcpServer;
 }
 
-/** 자식이 남긴 세션 기록에서 사람이 읽을 제목만 꺼낸다. 없으면 null. */
 const SUPPORTED_MODELS_TIMEOUT_MS = 20_000;
 
 /**
  * 설치된 Claude Code가 alias를 어느 모델로 푸는지 CLI 자신에게 묻는다.
  *
  * 사용자 메시지를 보내지 않는 control 요청이라 추론 비용이 없다. 입력 스트림은 끝나지 않고
- * 기다리기만 하며, 답을 받으면 자식을 바로 접는다. 사용자 설정 층은 연다 — 모델 표는 사용자가
- * 터미널에서 보는 그것이어야 한다.
+ * 기다리기만 하며, 답을 받으면 자식을 바로 접는다. 로그인·설정이 없는 임시 홈만 쓴다.
  */
 export async function readVendorSupportedModels(
   options: ReadClaudeSupportedModelsOptions = {},
 ): Promise<readonly ClaudeSupportedModel[]> {
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "fleet-claude-models-"));
+  try {
+    return await queryModels(options, configDir);
+  } finally {
+    await rm(configDir, { recursive: true, force: true });
+  }
+}
+
+async function queryModels(options: ReadClaudeSupportedModelsOptions, configDir: string): Promise<readonly ClaudeSupportedModel[]> {
   const idle = new AbortController();
   async function* waitForever(): AsyncGenerator<never, void> {
     await new Promise<void>((resolve) => idle.signal.addEventListener("abort", () => resolve(), { once: true }));
@@ -773,9 +783,11 @@ export async function readVendorSupportedModels(
     prompt: waitForever(),
     options: withResolvedExecutable({
       ...(options.executablePath === undefined ? {} : { pathToClaudeCodeExecutable: options.executablePath }),
-      ...(options.env === undefined ? {} : { env: { ...options.env } }),
+      cwd: configDir,
+      env: claudeLaunchEnv(options.env ?? process.env, { kind: "subscription", configDir }),
       ...(options.spawnProcess === undefined ? {} : { spawnClaudeCodeProcess: toVendorProcessSpawner(options.spawnProcess) }),
-      settingSources: ["user"],
+      settingSources: [],
+      strictMcpConfig: true,
       persistSession: false,
     }),
   } as never) as { supportedModels(): Promise<unknown>; close(): void };
@@ -810,23 +822,4 @@ function readVendorSupportedModel(row: unknown): ClaudeSupportedModel[] {
       ? model.supportedEffortLevels.filter((level): level is string => typeof level === "string")
       : [],
   }];
-}
-
-export interface ClaudeSessionTitle {
-  readonly customTitle: string | null;
-  readonly summary: string | null;
-  readonly firstPrompt: string | null;
-}
-
-export async function readVendorSessionTitle(
-  sessionId: string,
-  cwd: string,
-): Promise<ClaudeSessionTitle | null> {
-  const info = await vendorGetSessionInfo(sessionId, { dir: cwd });
-  if (!info) return null;
-  return {
-    customTitle: info.customTitle ?? null,
-    summary: info.summary ?? null,
-    firstPrompt: info.firstPrompt ?? null,
-  };
 }

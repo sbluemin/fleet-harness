@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fleet: multi-agent coding console on your machine</title>
-<meta name="description" content="Delegate coding objectives to standing Commodores on Claude Agent SDK and Antigravity CLI, from desktop, 3D World, browser, or phone.">
+<meta name="description" content="Delegate coding objectives to standing Commodores on Claude Code, Codex, and Antigravity CLI, from desktop, 3D World, browser, or phone.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Fleet: multi-agent coding console on your machine">
-<meta property="og:description" content="Commodores run objectives, TaskForces decide together, Desktop Companion overlays approve work, and dual runtimes stay local on your machine.">
+<meta property="og:description" content="Commodores run objectives, TaskForces decide together, Desktop Companion overlays approve work, and agent runtimes stay local on your machine.">
 <meta property="og:image" content="https://sbluemin.github.io/fleet-harness/assets/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='10' fill='%23ffffff' stroke='%23111111' stroke-width='2'/%3E%3Cpath d='M18.25 14.5H48.25L43.25 20L48.25 25.5H26V45.75L18.25 50Z' fill='%23111111'/%3E%3Cpath d='M29 29.5H44.5L40.5 38H29Z' fill='%231a4be0'/%3E%3C/svg%3E" type="image/svg+xml">
@@ -264,7 +264,7 @@
               <p class="t-label" data-ko="실행과 기기">Execution &amp; Devices</p>
               <a href="#anywhere" data-ko-html="로컬 우선 원격 접속<span>루프백 기본과 15분 페어링 링크</span>">Local-First Remote<span>Loopback default and 15-min links</span></a>
               <a href="#companion" data-ko-html="데스크톱 컴패니언<span>Alt+Shift+M 오버레이와 인라인 승인</span>">Desktop Companion<span>Overlay mode and inline approvals</span></a>
-              <a href="#runtime" data-ko-html="브라우저와 듀얼 런타임<span>실시간 탭 미리보기와 공급자 예산</span>">Browser &amp; Dual Runtime<span>Live tab previews and API budgets</span></a>
+              <a href="#runtime" data-ko-html="브라우저와 에이전트 런타임<span>실시간 탭 미리보기와 계정 격리</span>">Browser &amp; Agent Runtimes<span>Live tab previews and account isolation</span></a>
             </div>
           </div>
         </div>
@@ -292,7 +292,7 @@
         <div class="hero__text span-5">
           <p class="hero__kicker" data-ko-html='<span class="dot" aria-hidden="true"></span>v1.330 · MIT · Node.js 20.19+'><span class="dot" aria-hidden="true"></span>v1.330 · MIT · Node.js 20.19+</p>
           <h1 id="hero-h" data-ko="내 머신에서 돌리는 멀티 에이전트 콘솔">Multi-agent coding console on your machine</h1>
-          <p class="hero__lead" data-ko="사령관에게 코딩 목표를 맡기면 Claude Agent SDK와 Antigravity CLI에서 최대 50개 임무를 실행합니다. 데스크톱과 폰 어디서나 제어하세요.">Hand coding objectives to standing Commodores running Claude Agent SDK and Antigravity CLI across up to 50 missions, from desktop or phone.</p>
+          <p class="hero__lead" data-ko="사령관에게 코딩 목표를 맡기면 Claude Code·Codex·Antigravity CLI에서 최대 50개 임무를 실행합니다. 데스크톱과 폰 어디서나 제어하세요.">Hand coding objectives to standing Commodores running Claude Code, Codex, and Antigravity CLI across up to 50 missions, from desktop or phone.</p>
           <div class="btn-row">
             <a class="btn btn--primary" href="#install" data-ko-html='Fleet Console 받기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet Console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
             <a class="btn btn--secondary" href="https://github.com/sbluemin/fleet-harness" data-ko="GitHub 보기">View GitHub</a>
@@ -365,7 +365,7 @@
             <div class="ui-head">
               <span class="ui-agent" aria-hidden="true"></span>
               <div class="ui-title">Commodore Atlas</div>
-              <span class="ui-chat__online">Claude SDK + AGY</span>
+              <span class="ui-chat__online">Claude · Codex · AGY</span>
               <span class="ui-spacer"></span>
             </div>
             <div class="ui-chat__body">
@@ -405,7 +405,7 @@
       <ul class="rows statement-rows">
         <li><span class="rows__name" data-ko="영속 저장 경로">Durable state</span><span class="rows__value">~/.fleet</span></li>
         <li><span class="rows__name" data-ko="기본 네트워크 바인드">Default bind</span><span class="rows__value" data-ko="127.0.0.1 루프백">127.0.0.1 loopback</span></li>
-        <li><span class="rows__name" data-ko="듀얼 에이전트 런타임">Agent runtimes</span><span class="rows__value">Claude SDK + AGY CLI</span></li>
+        <li><span class="rows__name" data-ko="에이전트 런타임">Agent runtimes</span><span class="rows__value">Claude · Codex · AGY CLI</span></li>
         <li><span class="rows__name" data-ko="원격 페어링 링크">Remote pair link</span><span class="rows__value" data-ko="일회용 · 15분 만료">One-use · 15 min</span></li>
       </ul>
     </div>
@@ -514,11 +514,11 @@
     </div>
   </section>
 
-  <!-- 8. BROWSER + COMPUTER USE + DUAL RUNTIME (1 screen, .ground-surface — Beat 3: line-carries-colour + painterly-landscape card ground) -->
+  <!-- 8. BROWSER + COMPUTER USE + AGENT RUNTIMES (1 screen, .ground-surface — Beat 3: line-carries-colour + painterly-landscape card ground) -->
   <section class="section ground-surface" id="runtime" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}' aria-labelledby="runtime-h">
     <div class="wrap">
       <div class="section-head">
-        <h2 id="runtime-h" data-ko-html='플릿 브라우저와 듀얼 런타임. <span class="muted">구독 모델과 도구를 한 콘솔에.</span>'>Fleet Browser and dual runtimes. <span class="muted">Your subscriptions in one console.</span></h2>
+        <h2 id="runtime-h" data-ko-html='플릿 브라우저와 에이전트 런타임. <span class="muted">구독 모델과 도구를 한 콘솔에.</span>'>Fleet Browser and agent runtimes. <span class="muted">Your subscriptions in one console.</span></h2>
       </div>
       <div class="grid">
         <article class="card card--row card--open m-nolift span-6">
@@ -532,14 +532,13 @@
           </div>
         </article>
         <article class="card card--row card--open m-nolift span-6">
-          <h3 data-ko="Claude SDK·AGY CLI와 모델 게이트웨이">Claude SDK, AGY CLI, and Model Gateway</h3>
-          <p data-ko="Claude SDK와 Antigravity(agy)를 같은 풀에서 라우팅하고 Codex, Gemini 예산을 관리합니다.">Run Claude SDK and Antigravity (agy) together across Codex and Gemini.</p>
-          <div class="panel" data-fx="painterly-landscape" data-fx-seed="37" data-fx-params='{"drift":0,"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62}' data-fx-palette='{"bg":"#c6d3df","surface":"#d6e0e9","ink":"#25303a","accent":"#3f6a92"}'>
-            <!-- CLIENT FILE gateway: assets/gateway.webp (1600x1000, 16:10) -->
-            <img class="panel-shot" src="assets/gateway.webp" srcset="assets/gateway-800.webp 800w, assets/gateway.webp 1600w" sizes="(max-width: 1023px) 100vw, 600px" width="1600" height="1000" loading="lazy" decoding="async"
-                 alt="Model Gateway settings showing Claude Agent SDK, Antigravity CLI, provider routing pool, and API spending budgets"
-                 data-alt-ko="Claude Agent SDK, Antigravity CLI, 공급자 라우팅 풀, API 예산 설정이 표시된 모델 게이트웨이 화면">
-          </div>
+          <h3 data-ko="계정별로 분리한 CLI 홈">Separate CLI homes</h3>
+          <p data-ko="Claude Code와 Codex는 계정마다, Antigravity는 하나의 전용 홈을 사용합니다. 계정을 바꾸면 새 대화가 시작됩니다.">Claude Code and Codex use a separate home for each account. Antigravity uses one dedicated home. Switching accounts starts a fresh conversation.</p>
+          <dl>
+            <dt>Claude Code</dt><dd data-ko="구독 계정과 Anthropic API 키를 분리합니다.">Subscription accounts and Anthropic API keys run separately.</dd>
+            <dt>Codex</dt><dd data-ko="기존 모델 선택과 50만 토큰 문맥 창을 유지합니다.">Keep your model selection and 500,000-token context window.</dd>
+            <dt>Antigravity</dt><dd data-ko="Claude Code 없이 agy로 실행합니다.">Run agy without Claude Code.</dd>
+          </dl>
         </article>
       </div>
     </div>
@@ -551,7 +550,7 @@
       <div class="grid">
         <div class="span-5">
           <h2 id="install-h" data-ko="로컬 Fleet Console 설치">Install Fleet Console locally</h2>
-          <p class="t-lead" style="margin-top: var(--s-4);" data-ko-html="Node.js 20.19 이상과 로그인된 Claude Code 또는 Antigravity CLI(<code>agy</code>)가 필요합니다. 업데이트는 <code>fleet update</code>로 진행합니다.">Requires Node.js 20.19+ and a signed-in Claude Code or Antigravity CLI (<code>agy</code>). Update with <code>fleet update</code>.</p>
+          <p class="t-lead" style="margin-top: var(--s-4);" data-ko-html="Node.js 20.19 이상과 Claude Code, Codex 또는 Antigravity CLI(<code>agy</code>)가 필요합니다. 업데이트는 <code>fleet update</code>로 진행합니다.">Requires Node.js 20.19+ and Claude Code, Codex, or Antigravity CLI (<code>agy</code>). Update with <code>fleet update</code>.</p>
           <ul class="cmd-list" aria-label="Install commands">
             <li class="cmd-item">
               <code>npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz</code>
@@ -585,12 +584,12 @@
                   </li>
                   <li class="ui-app is-on">
                     <span class="ui-logo ui-logo--sm"><img data-icon="gemini" src="assets/kit/icons/gemini.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
-                    <span class="ui-app__text"><span class="ui-app__name">Antigravity CLI (agy)</span><span class="ui-app__sub">Dual runtime in same model pool</span></span>
+                    <span class="ui-app__text"><span class="ui-app__name">Antigravity CLI (agy)</span><span class="ui-app__sub">Single dedicated home</span></span>
                     <span class="ui-app__state"><span class="ui-chip ui-app__on">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span>Connect</span></button></span>
                   </li>
                   <li class="ui-app" data-apps-target>
                     <span class="ui-logo ui-logo--sm"><img data-icon="openai" src="assets/kit/icons/openai.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
-                    <span class="ui-app__text"><span class="ui-app__name">Model Gateway</span><span class="ui-app__sub">Codex, Gemini</span></span>
+                    <span class="ui-app__text"><span class="ui-app__name">Codex CLI</span><span class="ui-app__sub">One home per account</span></span>
                     <span class="ui-app__state"><span class="ui-chip ui-app__on">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span>Connect</span></button></span>
                   </li>
                   <li class="ui-app is-on">
@@ -623,13 +622,13 @@
       <div class="grid">
         <div class="span-5 stack-4">
           <h2 id="faq-h" data-ko="자주 묻는 질문">Questions</h2>
-          <p class="t-lead" data-ko="지원 런타임, OS 범위, 원격 접속 보안, 공급자 예산 정책을 정리했습니다.">Runtime requirements, supported platforms, remote pairing, and spending budgets.</p>
+          <p class="t-lead" data-ko="지원 런타임, OS 범위, 원격 접속 보안, 계정 격리 정책을 정리했습니다.">Runtime requirements, supported platforms, remote pairing, and account isolation.</p>
           <p><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/fleet-development-reference.md" data-ko="개발 참고서 읽기">Read development reference</a></p>
         </div>
         <div class="faq span-6 start-7">
           <div class="faq__item">
             <h3 data-ko="Claude Code가 반드시 필요한가요?">Does Fleet require Claude Code?</h3>
-            <p data-ko="아닙니다. Claude Agent SDK와 Antigravity CLI(agy)를 함께 지원하며, Antigravity 세션은 Claude Code 없이 실행됩니다.">No. Fleet runs Claude Agent SDK and Antigravity CLI (agy); Antigravity sessions work without Claude Code.</p>
+            <p data-ko="아닙니다. Claude Code·Codex·Antigravity CLI(agy)를 함께 지원하며, Antigravity 세션은 Claude Code 없이 실행됩니다.">No. Fleet runs Claude Code, Codex, and Antigravity CLI (agy); Antigravity sessions work without Claude Code.</p>
           </div>
           <div class="faq__item">
             <h3 data-ko="어떤 데스크톱 OS를 지원하나요?">Which desktop platforms are supported?</h3>
@@ -640,8 +639,8 @@
             <p data-ko="네. macOS와 Windows에서 여러 에이전트가 다른 앱을 동시에 쓰고, 사령관 채팅에서 조작자별 미리보기와 개별 중지를 지원합니다.">Yes. Agents control separate apps simultaneously on macOS and Windows, with per-operator previews and stop controls.</p>
           </div>
           <div class="faq__item">
-            <h3 data-ko="Fleet 원격 링크와 API 예산은 어떻게 동작하나요?">How do Fleet remote links work?</h3>
-            <p data-ko="원격 페어링은 15분 만료 일회용 링크를 쓰며, Gemini·Anthropic 예산은 주간 초기화 없이 저장 시 0부터 셉니다.">Remote pairing uses one-use links expiring in 15 minutes. Gemini and Anthropic budgets stay cumulative until re-saved.</p>
+            <h3 data-ko="Fleet 원격 링크는 어떻게 동작하나요?">How do Fleet remote links work?</h3>
+            <p data-ko="원격 페어링은 15분 만료 일회용 링크를 사용합니다.">Remote pairing uses one-use links expiring in 15 minutes.</p>
           </div>
         </div>
       </div>
@@ -687,7 +686,7 @@
           <ul>
             <li><a href="#anywhere" data-ko="모바일·원격">Anywhere</a></li>
             <li><a href="#companion" data-ko="컴패니언">Companion</a></li>
-            <li><a href="#runtime" data-ko="브라우저·게이트웨이">Runtime</a></li>
+            <li><a href="#runtime" data-ko="브라우저·런타임">Runtime</a></li>
           </ul>
         </div>
         <div class="span-2 footer__col">
@@ -728,8 +727,8 @@
     ko: 'Fleet: 내 머신에서 돌리는 멀티 에이전트 콘솔'
   };
   var DESCS = {
-    en: 'Delegate coding objectives to standing Commodores on Claude Agent SDK and Antigravity CLI, from desktop, 3D World, browser, or phone.',
-    ko: 'Claude Agent SDK와 Antigravity CLI에서 동작하는 사령관에게 코딩 목표를 맡기고, 데스크톱·더 월드·브라우저·모바일에서 지휘하세요.'
+    en: 'Delegate coding objectives to standing Commodores on Claude Code, Codex, and Antigravity CLI, from desktop, 3D World, browser, or phone.',
+    ko: 'Claude Code·Codex·Antigravity CLI에서 동작하는 사령관에게 코딩 목표를 맡기고, 데스크톱·더 월드·브라우저·모바일에서 지휘하세요.'
   };
 
   function applyLang(next, updateUrl) {

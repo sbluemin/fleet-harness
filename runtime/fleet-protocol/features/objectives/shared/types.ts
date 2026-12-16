@@ -5,7 +5,7 @@ export type ObjectiveRequestSource =
   | { kind: "direct" }
   | { kind: "taskforce"; taskforceId: string; seq?: number | undefined };
 import type { ConsoleCoordinatesFailureCause, ConsoleTurnFailure } from "../../execution/shared/control.js";
-import { canonicalModelId } from "../../ai-gateway/shared/models.js";
+import { canonicalModelId } from "../../models/shared/models.js";
 
 /** 살아 있는 구성원의 직전 실패와 표시 횟수. acknowledge는 inbox만 해소한다. */
 export interface ObjectiveMemberFailure extends ConsoleTurnFailure {
@@ -616,7 +616,7 @@ export function readObjectiveModelSpeed(value: unknown): ObjectiveModelSpeed | u
 export interface PendingCommander {
   /** 생성 시 고정하는 자동 메모리 정책. 옛 레코드의 생략은 기존 설정을 보존한다. */
   readonly disableAutoMemory?: boolean;
-  /** 사람이 사령관 설정에서 그 지휘관 모델에 고른 속도. 그 모델 요청에만 AI Gateway 설정보다 앞선다. */
+  /** 사람이 사령관 설정에서 그 지휘관 모델에 고른 속도. 그 모델 요청에만 Model catalog 설정보다 앞선다. */
   readonly modelSpeed?: ObjectiveModelSpeed;
   readonly commodoreId: string;
   readonly cwd: string;

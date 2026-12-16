@@ -14,10 +14,10 @@ import {
   type QuotaSummaryDto,
   type QuotaWindow,
   type ResetCredits,
-} from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import type { CliAuthProvider } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+} from "@fleet-console/protocol/features/models/shared/quota";
+import type { CliAuthProvider } from "@fleet-console/protocol/features/models/shared/oauth";
 import { isLoginProvider, isHostQuotaProvider, PROVIDER_ORDER_DEFAULT, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { AccountIdentity, AccountUsagePreview, CodexAccounts, CurrentAccount } from "./codex-accounts.js";
+import { AccountIdentity, AccountUsagePreview, ProviderAccounts, providerAccounts, CurrentAccount } from "./codex-accounts.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
 import { clampPercent, displayPercent, isFinitePercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
@@ -25,7 +25,6 @@ import { getT, type QuotaMessageKey } from "./i18n/index.js";
 import {
   cancelLogin,
   getLoginStates,
-  logoutQuotaProvider,
   openExternal,
   resetLogin,
   startLogin,
@@ -49,18 +48,16 @@ import {
 import { useCliAuth } from "./cli-auth.js";
 import "./cli-auth-controls.css";
 import { getQuotaToolbarSetting, restoreQuotaProviderOrder, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
-import { MODEL_PROVIDER_ORDER } from "../../ai-gateway/client/model-provider-order.js";
+import { MODEL_PROVIDER_ORDER } from "../../models/client/model-provider-order.js";
 
 type T = Translate<QuotaMessageKey>;
 /** Console이 관리하는 로그인만 해당한다. CLI 로그아웃에는 별도 확인이 필요하다. */
-export type LogoutProvider = "codex";
 
 export const PROVIDER_NAME: Readonly<Record<ProviderId, string>> = {
   anthropic: "Anthropic",
   antigravity: "Antigravity",
   claude: "Claude Code",
   codex: "Codex",
-  gemini: "Gemini",
 };
 
 export function providerName(id: ProviderId): string {
@@ -97,18 +94,17 @@ export const SIGNED_OUT_KEY: Readonly<Record<Exclude<ProviderId, "claude">, Quot
   anthropic: "quota.anthropic.signedOut",
   antigravity: "quota.antigravity.signedOut",
   codex: "quota.codex.signedOut",
-  gemini: "quota.gemini.signedOut",
 };
 
 /** 만료를 말하는 공급자 — API 키 두 곳은 만료 개념이 없어 이 표에 없다. */
-export const EXPIRED_KEY: Readonly<Record<Exclude<ProviderId, "gemini" | "anthropic" | "claude">, QuotaMessageKey>> = {
+export const EXPIRED_KEY: Readonly<Record<Exclude<ProviderId, "anthropic" | "claude">, QuotaMessageKey>> = {
   antigravity: "quota.expired.antigravity",
   codex: "quota.expired.codex",
 };
 
 export function expiredMessageKey(id: ProviderId): QuotaMessageKey | undefined {
-  // Gemini·Anthropic은 API 키(만료 개념 없음)라 이 줄을 쓰지 않는다. Claude는 로그인 카드가 말한다.
-  if (id === "gemini" || id === "anthropic" || id === "claude") return undefined;
+  // Anthropic은 API 키(만료 개념 없음)라 이 줄을 쓰지 않는다. Claude는 로그인 카드가 말한다.
+  if (id === "anthropic" || id === "claude") return undefined;
   return EXPIRED_KEY[id];
 }
 
@@ -122,10 +118,9 @@ export const NO_SUBSCRIPTION_KEY: Readonly<Record<ProviderId, QuotaMessageKey>> 
   antigravity: "quota.noSubscription",
   claude: "quota.noSubscription",
   codex: "quota.noSubscription",
-  gemini: "quota.noSubscription",
 };
 
-/** 이 Gateway가 아직 보고하지 않는 공급자 — 카드를 빼지 않고 읽을 수 없음으로 둔다. */
+/** 이 모델 호스트가 아직 보고하지 않는 공급자 — 카드를 빼지 않고 읽을 수 없음으로 둔다. */
 export const UNREPORTED_PROVIDER: ProviderDto = { status: "error" };
 
 /** 호스트가 직접 읽는 공급자(Antigravity)의 첫 조회 전 상태(구버전 서버에서 필드가 빠진 경우도 동일). */
@@ -728,17 +723,18 @@ function previewWindowsFor(quota: ProviderDto | undefined, usageAllowed: boolean
 }
 
 /** 사용량 조회 여부와 CLI 인증은 다르다. 원격에서는 기존 Claude 로그인과 사용량 동의만 허용한다. */
-export function CliAuthControls({ provider, api, status, quota, layout = "inline", t, now, children }: {
+export function CliAuthControls({ provider, api, status, quota, selectedId = null, layout = "inline", t, now, children }: {
   readonly provider: CliAuthProvider;
   readonly api: ClientApiCapability | null;
   readonly status: string | null;
   readonly quota?: ProviderDto;
-  readonly layout?: "inline" | "panel" | "models";
+  readonly selectedId?: string | null;
+  readonly layout?: "inline" | "panel" | "models" | "consent";
   readonly t: T;
   readonly now?: number;
   readonly children?: React.ReactNode;
 }) {
-  const { auth, restricted, working, error, refresh, logout, setUsageConnected } = useCliAuth(provider, api);
+  const { auth, restricted, working, error, refresh, logout, setUsageConnected } = useCliAuth(provider, api, selectedId);
   const login = useStoreSnapshot(subscribeLogins, getLoginStates)[provider];
   const [clock, setClock] = useState(Date.now);
   useEffect(() => {
@@ -749,7 +745,9 @@ export function CliAuthControls({ provider, api, status, quota, layout = "inline
   }, [now, login.phase]);
   const remoteUsage = status === "not_connected" ? false
     : status === "ok" || status === "stale" || status === "expired" ? true : undefined;
-  const usage = restricted ? remoteUsage : auth?.usageConnected;
+  // 요약과 CLI 상태는 따로 도착한다. 계정이 일치하기 전에는 이전 동의를 표시하지 않는다.
+  const usage = !selectedId ? undefined : restricted ? remoteUsage
+    : auth?.status === "signed_in" && auth.accountId === selectedId ? auth.usageConnected : undefined;
   const showConsent = provider === "claude" && typeof usage === "boolean";
   const loginButton = <button type="button" className="quota-button quota-button--primary" disabled={!api || working}
     title={t(LOGIN_BODY_KEY[provider])} onClick={() => { if (api) void startLogin(api, provider); }}>
@@ -771,6 +769,7 @@ export function CliAuthControls({ provider, api, status, quota, layout = "inline
       {error === "logout" && auth?.status === "signed_in" && check}
     </div>
   ) : null;
+  if (layout === "consent") return <>{consentControl}{errorBanner}</>;
   function controls() {
     if (restricted && provider === "antigravity") return <span>{t("quota.cli.localOnly")}</span>;
     if (api && login.phase !== "idle") return <div className="quota-connect-card">
@@ -850,8 +849,8 @@ export function CliAuthControls({ provider, api, status, quota, layout = "inline
       ? displayPlanName(provider, quota.plan)
       : "";
     return <>
-      {consentControl && <span className="ai-gateway-login-control">{consentControl}</span>}
-      <div className="ai-gateway-codex-accounts quota-cli-accounts" data-cli={provider} aria-busy={working}>
+      {consentControl && <span className="models-login-control">{consentControl}</span>}
+      <div className="models-codex-accounts quota-cli-accounts" data-cli={provider} aria-busy={working}>
         <div className="quota-accounts" data-layout="models">
           <div className="quota-account">
             <div className="quota-account-row">
@@ -1028,7 +1027,7 @@ function QuotaReadings({ provider, now, locale, t }: {
 }
 
 /**
- * `revalidating`은 `stale=1` 요청이 만료된 캐시를 먼저 받았고 Gateway가 뒤에서 다시 읽는
+ * `revalidating`은 `stale=1` 요청이 만료된 캐시를 먼저 받았고 모델 호스트가 뒤에서 다시 읽는
  * 중이라는 뜻이다 — 공유 DTO가 아니라 이 플러그인 응답에만 있다.
  */
 type SummaryResponse = QuotaSummaryDto & { readonly revalidating?: boolean };
@@ -1079,20 +1078,9 @@ export function useQuotaData(api: ClientApiCapability) {
     void refreshAntigravityQuota(api);
   }, [api]);
 
-  const logout = useCallback((provider: LogoutProvider) => {
-    const server = quotaServerGeneration();
-    const generation = beginRequestGeneration(requestGenerationRef);
-    setRequestError(null);
-    void logoutQuotaProvider(provider, api).then((ok) => {
-      if (!ok && server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) {
-        setRequestError("quota.error.summary");
-      }
-    });
-  }, [api]);
-
   /**
    * 지출 원장의 월 예산 저장·삭제(`usd: null`). 공급자마다 라우트가 하나이고(`quota/<provider>-budget`),
-   * 성공하면 Gateway가 저장된 예산이 반영된 요약을 돌려주므로 곧바로 그린다 — 막대가 서고, 지우면
+   * 성공하면 모델 호스트가 저장된 예산이 반영된 요약을 돌려주므로 곧바로 그린다 — 막대가 서고, 지우면
    * 금액만 남는다. 실패는 입력 자리가 말한다.
    */
   const saveBudget = useCallback((provider: SpendProvider, usd: string | null): Promise<boolean> => {
@@ -1138,7 +1126,7 @@ export function useQuotaData(api: ClientApiCapability) {
       .then((result) => {
         if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) {
           if (!adoptSummary(result, agyRevision, result.revalidating === true)) return;
-          // 뒤에서 도는 갱신에 일반 요청으로 합류한다 — Gateway가 single-flight로 묶어 upstream을
+          // 뒤에서 도는 갱신에 일반 요청으로 합류한다 — 모델 호스트가 single-flight로 묶어 upstream을
           // 다시 부르지 않고, 그 갱신이 끝나는 순간 답이 온다.
           if (result.revalidating === true) refresh(false);
         }
@@ -1207,7 +1195,6 @@ export function useQuotaData(api: ClientApiCapability) {
     now,
     requestError,
     refresh,
-    logout,
     saveBudget,
     antigravityRefreshing: antigravityState.inFlight,
     refreshAntigravity,
@@ -1243,8 +1230,8 @@ export function QuotaPanel({ api, locale, labelId, spotlightProvider = null, spo
     selectedId: string | null;
   } | null>(null);
   const activeSpotlight = spotlight?.provider;
-  const [accountsOpen, setAccountsOpen] = useState(false);
-  const accountsId = useId();
+  const [openAccounts, setOpenAccounts] = useState<Partial<Record<ProviderId, boolean>>>({});
+  const accountsPrefix = useId();
   const panelOrder = hasPersonalOrder ? providerOrder : MODEL_PROVIDER_ORDER;
   const hasData = data !== null;
 
@@ -1252,8 +1239,7 @@ export function QuotaPanel({ api, locale, labelId, spotlightProvider = null, spo
   const updatedMinutes = Math.max(0, Math.floor((now - fetchedAt) / 60_000));
   const checkedMinutes = Math.max(0, Math.floor((now - checkedAt) / 60_000));
   const providerFor = (id: ProviderId): ProviderDto => providerDtoOf(data, id) ?? (isHostQuotaProvider(id) ? UNQUERIED_HOST_PROVIDER : UNREPORTED_PROVIDER);
-  const accounts = data?.codexAccounts;
-  const selected = accounts?.rows.find((row) => row.id === accounts.selectedId);
+  const accounts = providerAccounts(data, spotlightProvider);
   const targetId = accounts?.rows.find((row) => row.id === spotlightAccount)?.id ?? null;
   const child = spotlight && spotlight.selectedId === accounts?.selectedId ? spotlight.child : null;
 
@@ -1261,7 +1247,7 @@ export function QuotaPanel({ api, locale, labelId, spotlightProvider = null, spo
   const startSpotlight = useEffectEvent((provider: ProviderId, target: string | null) => {
     const selectedId = accounts?.selectedId ?? null;
     const child = target !== selectedId ? target : null;
-    if (child !== null) setAccountsOpen(true);
+    if (child !== null) setOpenAccounts((open) => ({ ...open, [provider]: true }));
     setSpotlight({ provider, child, selectedId });
   });
 
@@ -1291,53 +1277,60 @@ export function QuotaPanel({ api, locale, labelId, spotlightProvider = null, spo
     refreshAntigravity();
   };
 
-  const renderReadings = ({ quota }: { quota: ProviderDto }) => <>
-    {quota.status === "stale" && <StatusStrip kind="stale">{t("quota.stale", { provider: "Codex", t: elapsed(quota.fetchedAt, now) })}</StatusStrip>}
-    {hasReadableWindows(quota) && <QuotaReadings provider={quota} now={now} locale={locale} t={t} />}
-  </>;
-  const renderProvider = (id: ProviderId) => id === "codex" && accounts?.rows.length ? (
-    <section key={id} className={`quota-provider${activeSpotlight === id ? " quota-provider--spotlight" : ""}`} data-provider={id}>
-      <header className="quota-provider__header">
-        <h3>
-          <button type="button" className="quota-account-toggle" aria-expanded={accountsOpen} aria-controls={accountsId}
-            onClick={() => setAccountsOpen(!accountsOpen)}>
-            <span className="quota-account-toggle__top">
-              <span className="quota-provider__mark quota-provider__mark--codex">{providerGlyph(id)}</span>
-              <span className="quota-account-toggle__name">{providerName(id)}</span>
-              <span className="quota-plan">{t(accounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: accounts.rows.length })}</span>
-              <span aria-hidden="true" className="quota-account-chevron" />
-            </span>
-            <CurrentAccount accounts={accounts} t={t} />
-          </button>
-        </h3>
-      </header>
-      {selected && renderReadings(selected)}
-      <div id={accountsId} className="quota-account-fold" inert={!accountsOpen} aria-hidden={!accountsOpen}
-        onTransitionEnd={(event) => {
-          if (event.propertyName === "grid-template-rows" && accountsOpen && child && activeSpotlight === id) scrollToSpotlight();
-        }}>
-        <div>
-          <CodexAccounts key={quotaServerGeneration()} accounts={accounts} api={api} t={t} signingIn={logins.codex.phase !== "idle"}
-            spotlightAccount={activeSpotlight === id ? child : null} meters={renderReadings} />
-          {onOpenProviderModels && <button type="button" className="quota-disconnect" onClick={onOpenProviderModels}>{t("quota.accounts.manage")}</button>}
+  const renderProvider = (id: ProviderId) => {
+    const accounts = providerAccounts(data, id);
+    const selected = accounts?.rows.find((row) => row.id === accounts.selectedId);
+    const accountsId = `${accountsPrefix}-${id}`;
+    const accountsOpen = openAccounts[id] ?? false;
+    const renderReadings = ({ quota }: { quota: ProviderDto }) => <>
+      {quota.status === "stale" && <StatusStrip kind="stale">{t("quota.stale", { provider: providerName(id), t: elapsed(quota.fetchedAt, now) })}</StatusStrip>}
+      {hasReadableWindows(quota) && <QuotaReadings provider={quota} now={now} locale={locale} t={t} />}
+    </>;
+    return (id === "codex" || id === "claude") && accounts?.rows.length ? (
+      <section key={id} className={`quota-provider${activeSpotlight === id ? " quota-provider--spotlight" : ""}`} data-provider={id}>
+        <header className="quota-provider__header">
+          <h3>
+            <button type="button" className="quota-account-toggle" aria-expanded={accountsOpen} aria-controls={accountsId}
+              onClick={() => setOpenAccounts((open) => ({ ...open, [id]: !accountsOpen }))}>
+              <span className="quota-account-toggle__top">
+                <span className={`quota-provider__mark quota-provider__mark--${id}`}>{providerGlyph(id)}</span>
+                <span className="quota-account-toggle__name">{providerName(id)}</span>
+                <span className="quota-plan">{t(accounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: accounts.rows.length })}</span>
+                <span aria-hidden="true" className="quota-account-chevron" />
+              </span>
+              <CurrentAccount accounts={accounts} t={t} />
+            </button>
+          </h3>
+        </header>
+        {selected && renderReadings(selected)}
+        {id === "claude" && <CliAuthControls provider={id} api={api} t={t} status={providerFor(id).status} selectedId={accounts.selectedId} layout="consent" />}
+        <div id={accountsId} className="quota-account-fold" inert={!accountsOpen} aria-hidden={!accountsOpen}
+          onTransitionEnd={(event) => {
+            if (event.propertyName === "grid-template-rows" && accountsOpen && child && activeSpotlight === id) scrollToSpotlight();
+          }}>
+          <div>
+            <ProviderAccounts provider={id} key={quotaServerGeneration()} accounts={accounts} api={api} t={t} signingIn={logins[id].phase !== "idle"}
+              spotlightAccount={activeSpotlight === id ? child : null} meters={renderReadings} />
+            {onOpenProviderModels && <button type="button" className="quota-disconnect" onClick={onOpenProviderModels}>{t("quota.accounts.manage")}</button>}
+          </div>
         </div>
-      </div>
-    </section>
-  ) : (
-    <ProviderCard
-      key={id}
-      id={id}
-      provider={providerFor(id)}
-      spotlight={activeSpotlight === id}
-      now={now}
-      locale={locale}
-      t={t}
-      api={api}
-      saveBudget={saveBudget}
-      {...(isHostQuotaProvider(id) ? { manualRefreshing: antigravityRefreshing } : {})}
-      {...(onOpenProviderModels !== undefined ? { onOpenProviderModels } : {})}
-    />
-  );
+      </section>
+    ) : (
+      <ProviderCard
+        key={id}
+        id={id}
+        provider={providerFor(id)}
+        spotlight={activeSpotlight === id}
+        now={now}
+        locale={locale}
+        t={t}
+        api={api}
+        saveBudget={saveBudget}
+        {...(isHostQuotaProvider(id) ? { manualRefreshing: antigravityRefreshing } : {})}
+        {...(onOpenProviderModels !== undefined ? { onOpenProviderModels } : {})}
+      />
+    );
+  };
   return (
     <div className="quota-root">
       <header className="quota-head">

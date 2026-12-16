@@ -27,9 +27,9 @@ Keep the server and run-specific pnpm helpers inside the wrapper, but run browse
 
 ### Read the lock without the token
 
-`node "$S/isolated-lock.mjs" "$R/console"` prints only `pid` and `port`. A lock may still be publishing at startup; retry or check the run's `serve.log`. The raw lock, process arguments and environment can contain bearer tokens. Open `http://127.0.0.1:<port>/console/objectives`, not the installed Console or canary. A responding URL alone once pointed at yesterday's build: compare the served asset name with `runtime/fleet-console/dist/client/index.html`. Rebuild and reload for client edits; restart the test host for server edits. For service status, run `node "$W/runtime/fleet-console/dist/fleet.mjs" console status` or `gateway status` through the same wrapper.
+`node "$S/isolated-lock.mjs" "$R/console"` prints only `pid` and `port`. A lock may still be publishing at startup; retry or check the run's `serve.log`. The raw lock, process arguments and environment can contain bearer tokens. Open `http://127.0.0.1:<port>/console/objectives`, not the installed Console or canary. A responding URL alone once pointed at yesterday's build: compare the served asset name with `runtime/fleet-console/dist/client/index.html`. Rebuild and reload for client edits; restart the test host for server edits. For service status, run `node "$W/runtime/fleet-console/dist/fleet.mjs" console status` or `node "$W/runtime/fleet-console/dist/fleet.mjs" models --json` through the same wrapper.
 
-A `404` from `/observer/status` or `/api/v1/ai-gateway/status` was a guessed route, not a Gateway failure. For a direct health check use `GET /api/v1/health` with the test lock's bearer inside the probe process. The status CLI can fall back to `/health`. `gateway status` reports configuration, not credential validity.
+For a direct health check use `GET /api/v1/health` with the test lock's bearer inside the probe process. The status CLI can fall back to `/health`. Listing models does not verify credentials.
 
 ### Run lifetime and reclamation
 
@@ -51,7 +51,7 @@ When implementation and verification are split, prepare the baseline, fixtures a
 
 ## Before a paid or long run
 
-A stale [serve bundle](live-agent-prompt-testing.md#serve-bundle-freshness) wasted real turns. Check the artifact actually executed (for a standalone runner, [its package `dist/index.js`](../../ai-gateway-loop-optimization/references/execution.md#standalone-provider-loop-runner)), pick a fake when testing the protocol, and size the managed process lifetime for setup **and** sampling. A runner timeout during sampling can look like a server disconnect.
+A stale [serve bundle](live-agent-prompt-testing.md#serve-bundle-freshness) wasted real turns. Check the artifact actually executed, pick a fake when testing the protocol, and size the managed process lifetime for setup **and** sampling. A runner timeout during sampling can look like a server disconnect.
 
 ## First start with existing data
 
@@ -67,9 +67,9 @@ node "$S/isolated-env.mjs" --run-dir "$R" --bin pnpm -- pnpm --dir "$W/runtime/f
 
 ## No-cost fake Claude
 
-The launch above uses [fake-claude](../scripts/fake-claude.mjs). Its `log.jsonl` under `$R/fake-claude` shows launch, resume, turn and exit. This exercises real host plumbing without model replies, hooks or login. For a blocked turn send `SLOW`; create `release` there to continue (120 s cap). For a question create `ask-<sessionId>` using the launch's `sessionIdArg` or `resume`. For custom replies and boards see [seeding](seed.md).
+The launch above uses [fake-claude](../scripts/fake-claude.mjs). Its `log.jsonl` under `$R/fake-claude` shows launch, turn and exit. This exercises real host plumbing without model replies, hooks or login. For a blocked turn send `SLOW`; create `release` there to continue (120 s cap). For a question create `ask-<sessionId>` using the launch's `sessionId`. For custom replies and boards see [seeding](seed.md).
 
-- A quiet log didn't prove autonomy stayed off. Correlate one known turn with the target, then count **new `turn-start`** records in the action interval, including on existing processes. A new launch isn't a turn. After an autonomy restart compare effective session IDs and `resume`.
+- A quiet log didn't prove autonomy stayed off. Correlate one known turn with the target, then count **new `turn-start`** records in the action interval, including on existing processes. A new launch isn't a turn. After an autonomy restart compare launch PIDs and effective session IDs.
 - For HTTP MCP use `node "$S/fake-claude-mcp.mjs" --dir "$R/fake-claude" --list`, then `--server fleet-objectives --tools` or `--tool <name> --args '<json>'` with the same directory. After a server restart use a new launch: old tokens expire even if the port stays fixed.
 - `fleet-commodore` didn't appear in that list because it's an in-process SDK server. Read `sdk-mcp/tools-<pid>.json`, put `{"calls":[{"server":"fleet-commodore","tool":"<name>","args":{}}]}` in `sdk-calls-<sessionId>` and send a message. The next turn writes results in `sdk-mcp/calls-*.json`. This tests the host tool, not what a real CLI chooses. Use synthetic local inputs.
 - A Computer Use call can wait on the Console's use-request card. The managing Desktop supplies the helper; setting `FLEET_COMPUTER_USE_HELPER` on the web host didn't start one.
@@ -80,4 +80,4 @@ The launch above uses [fake-claude](../scripts/fake-claude.mjs). Its `log.jsonl`
 - On 2026-10-21 CLI 2.1.302 omitted `ExitPlanMode` in both tested modes under `CONSOLE_DISABLED_TOOLS`. The fake can still force a question via `can_use_tool`; `AskUserQuestion` didn't create the waiting state. Use `chat-answer` on the active Objective with the emitted ask ID. An empty rejection gives `400 invalid_answer`. A completed conversation without that synthetic card isn't a regression.
 - `FAKE_CLAUDE_TOOLS`, `FAKE_CLAUDE_MODELS`, `FAKE_CLAUDE_REPLIES` and schema-only `FAKE_CLAUDE_STRUCTURED_OUTPUT` supply canned inputs. A listed tool doesn't mean the host executed it. Inspect the call result and the change it made.
 - The standard fake has no `complete-on-cancel`, `fail-turn`, `hold-experiments` or `calls/<name>.json` controls. Use a protocol fixture for those races. For an actually retrying runner, `POST /api/v1/commodore/retry` takes `{commodoreId}`.
-- For a real roster event on a clean **credential-free** slot, `GET /api/v1/ai-gateway/quota?forceProvider=codex` exposes `gateway:codex` in `error`; `POST /api/v1/ai-gateway/oauth/codex/logout` with `{}` returns it to `not_connected`. Repeating logout emits no change. This isn't a signed-in provider; use a fresh fixture to repeat.
+- Check roster changes in an isolated slot with synthetic account metadata and fake CLIs. A page-only fixture cannot demonstrate a host event. Never import subscription tokens or rely on a personal CLI login.

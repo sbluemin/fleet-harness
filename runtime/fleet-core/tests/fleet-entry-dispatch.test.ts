@@ -2,15 +2,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  createAiGatewaySettingsStore,
-  createProviderAuthService,
-  SUBSCRIPTION_SIGNED_OUT_ENTRY,
-  CODEX_ACCOUNTS_STORE_ID,
-  CODEX_AUTH_PROVIDER_ID,
-} from "@fleet-console/ai-gateway";
-
-import { dispatchGatewayCommand } from "../cli/gateway/dispatcher.js";
 import { classifyFleetArgv, dispatchFleetArgv } from "../cli/fleet-dispatch.js";
 
 function createIo() {
@@ -41,12 +32,29 @@ function createIo() {
 
 describe("dual-entry dispatch", () => {
 
-  it("reserves fleet gateway and treats a bare invocation as help", () => {
-    expect(classifyFleetArgv(["gateway"])).toEqual({ kind: "gateway", gatewayArgv: [] });
-    expect(classifyFleetArgv(["gateway", "set", "wire-log", "on"])).toEqual({
-      kind: "gateway",
-      gatewayArgv: ["set", "wire-log", "on"],
-    });
+  it("lists the active slot without migrating old files or enabling removed providers", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-models-"));
+    try {
+      const snapshot = JSON.stringify({ version: 1, models: [
+        { id: "claude-gateway--codex--gpt-6.2-sol[1m]", speed: "ultrafast" },
+        { id: "gemini--gemini-4-hydrogen" },
+      ] });
+      const file = path.join(dir, "ai-gateway.json");
+      fs.writeFileSync(file, snapshot);
+      const io = createIo();
+      expect(await dispatchFleetArgv(["models", "--json"], { ...io, env: { FLEET_CONSOLE_DATA_DIR: dir } })).toBe(0);
+      const { models } = JSON.parse(io.stdout.toString());
+      expect(models.filter((model: { enabled: boolean }) => model.enabled)).toEqual([
+        expect.objectContaining({ id: "codex--gpt-6.2-sol", speed: "ultrafast", contextWindow: 500_000 }),
+      ]);
+      expect(fs.readFileSync(file, "utf8")).toBe(snapshot);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects retired commands and treats a bare invocation as help", () => {
+    expect(classifyFleetArgv(["gateway"])).toEqual({ kind: "unknown", command: "gateway" });
     expect(classifyFleetArgv([])).toEqual({ kind: "help" });
     expect(classifyFleetArgv(["--help"])).toEqual({ kind: "help" });
     expect(classifyFleetArgv(["cli", "gateway"])).toEqual({ kind: "unknown", command: "cli" });
@@ -90,90 +98,5 @@ describe("dual-entry dispatch", () => {
     expect(source).not.toContain("basename");
     expect(source).toContain("process.exitCode = status");
     expect(source).not.toContain("process.exit(status)");
-  });
-});
-
-describe("fleet gateway status credentials", () => {
-  it("reports a CLI-only Codex sign-in and not a signed-out marker", async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-gateway-status-"));
-    const codexHome = path.join(directory, "codex");
-    const dataDir = path.join(directory, "console");
-    fs.mkdirSync(codexHome);
-    fs.mkdirSync(dataDir);
-    fs.writeFileSync(path.join(codexHome, "auth.json"), `${JSON.stringify({
-      tokens: { access_token: "cli-access", account_id: "acct-cli" },
-    })}\n`);
-    const authService = createProviderAuthService({ dataDir });
-    const store = createAiGatewaySettingsStore({ dataDir });
-    const env = { CODEX_HOME: codexHome };
-    async function states(): Promise<Record<string, string>> {
-      const io = createIo();
-      const status = await dispatchGatewayCommand(["status", "--json"], io, {
-        env,
-        dataDir,
-        createAuthService: () => authService,
-        createStore: () => store,
-      });
-      expect(status).toBe(0);
-      const report = JSON.parse(io.stdout.toString()) as { credentials: Array<{ provider: string; state: string }> };
-      return Object.fromEntries(report.credentials.map((item) => [item.provider, item.state]));
-    }
-    try {
-      await expect(states()).resolves.toEqual({ codex: "present", gemini: "absent", anthropic: "absent" });
-      await authService.setEntry(CODEX_AUTH_PROVIDER_ID, { ...SUBSCRIPTION_SIGNED_OUT_ENTRY });
-      await expect(states()).resolves.toEqual({ codex: "absent", gemini: "absent", anthropic: "absent" });
-      expect(fs.readFileSync(path.join(codexHome, "auth.json"), "utf8")).toContain("cli-access");
-
-      // 1번이 로그아웃이어도 추가 계정이 선택돼 있으면 present, 명시 미선택(null)이면 absent다.
-      await authService.setEntry(CODEX_ACCOUNTS_STORE_ID, {
-        key: "",
-        type: "codex-accounts",
-        version: 1,
-        selectedId: "acc_extra",
-        primaryEpoch: 1,
-        order: ["acc_extra"],
-        accounts: {
-          acc_extra: {
-            id: "acc_extra",
-            key: "extra-access",
-            type: "oauth",
-            refreshToken: "extra-refresh",
-            accessExpiresAt: Date.now() + 3_600_000,
-            accountId: "acct-extra",
-            version: 1,
-            connectionKey: "conn-extra",
-            shortTag: "7K2F",
-            generation: 1,
-          },
-        },
-      });
-      await expect(states()).resolves.toEqual({ codex: "present", gemini: "absent", anthropic: "absent" });
-
-      await authService.setEntry(CODEX_ACCOUNTS_STORE_ID, {
-        key: "",
-        type: "codex-accounts",
-        version: 1,
-        selectedId: null,
-        primaryEpoch: 1,
-        order: ["acc_extra"],
-        accounts: {
-          acc_extra: {
-            id: "acc_extra",
-            key: "extra-access",
-            type: "oauth",
-            refreshToken: "extra-refresh",
-            accessExpiresAt: Date.now() + 3_600_000,
-            accountId: "acct-extra",
-            version: 1,
-            connectionKey: "conn-extra",
-            shortTag: "7K2F",
-            generation: 1,
-          },
-        },
-      });
-      await expect(states()).resolves.toEqual({ codex: "absent", gemini: "absent", anthropic: "absent" });
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
   });
 });

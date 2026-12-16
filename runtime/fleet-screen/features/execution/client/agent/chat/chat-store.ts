@@ -45,7 +45,6 @@ export interface AgentChatViewState extends AgentChatLogState {
 const OPEN_READY_STATE = 1;
 const CLOSED_READY_STATE = 3;
 const COMMAND_WAIT_MS = 8_000;
-const TERMINAL_CHAT_ERROR_CODES = new Set(["chat_transcript_missing", "session_id_conflict"]);
 
 /**
  * Objective 하나의 채팅 소켓.
@@ -232,7 +231,7 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
           const inner = (parsed as { readonly event?: unknown }).event;
           if (inner && typeof inner === "object" && (inner as { readonly kind?: unknown }).kind === "error") {
             const code = (inner as { readonly code?: unknown }).code;
-            if (typeof code === "string" && TERMINAL_CHAT_ERROR_CODES.has(code)) {
+            if (code === "chat_transcript_missing") {
               terminalError = true;
             }
           }
@@ -275,7 +274,7 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
             // `ServerStore.socket`이 이미 읽기 전용 안내를 알렸다. 반복 거절을 막기 위해 재연결을 멈춘다.
             return;
           }
-          if (error.kind === "refused" && error.code !== null && TERMINAL_CHAT_ERROR_CODES.has(error.code)) {
+          if (error.kind === "refused" && error.code === "chat_transcript_missing") {
             options.onEvent(JSON.stringify({ seq: 0, event: { kind: "error", code: error.code } }));
             return;
           }

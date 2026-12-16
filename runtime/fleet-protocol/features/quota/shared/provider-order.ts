@@ -1,4 +1,4 @@
-export const PROVIDER_ORDER_DEFAULT = ["claude", "anthropic", "codex", "gemini", "antigravity"] as const;
+export const PROVIDER_ORDER_DEFAULT = ["claude", "anthropic", "codex", "antigravity"] as const;
 export type ProviderId = (typeof PROVIDER_ORDER_DEFAULT)[number];
 
 /**
@@ -8,30 +8,30 @@ export type ProviderId = (typeof PROVIDER_ORDER_DEFAULT)[number];
  */
 export const HOST_QUOTA_PROVIDERS = ["antigravity"] as const satisfies readonly ProviderId[];
 export type HostQuotaProviderId = (typeof HOST_QUOTA_PROVIDERS)[number];
-export type GatewayQuotaProviderId = Exclude<ProviderId, HostQuotaProviderId>;
+export type ModelQuotaProviderId = Exclude<ProviderId, HostQuotaProviderId>;
 
 export function isHostQuotaProvider(value: unknown): value is HostQuotaProviderId {
   return (HOST_QUOTA_PROVIDERS as readonly unknown[]).includes(value);
 }
 
-export function isGatewayQuotaProviderId(value: unknown): value is GatewayQuotaProviderId {
+export function isModelQuotaProviderId(value: unknown): value is ModelQuotaProviderId {
   return isProviderId(value) && !isHostQuotaProvider(value);
 }
 
 /**
  * Console이 로그인 카드를 세우는 공급자 — 키가 없거나 만료되면 한도 대신 로그인 카드가 선다.
- * 플러그인 경로와 Gateway 마운트(`ai-gateway/oauth/<id>`)의 조각이기도 하다.
- * Claude와 Antigravity는 공식 CLI가 로그인을 소유한다. 로그아웃은 해당 CLI에도 적용된다.
+ * 플러그인 경로와 모델 API 마운트(`models/oauth/<id>`)의 조각이기도 하다.
+ * 공식 CLI가 로그인을 소유한다. 로그아웃은 해당 CLI에도 적용된다.
  */
 export const LOGIN_PROVIDERS = ["claude", "codex", "antigravity"] as const satisfies readonly ProviderId[];
 export type LoginProvider = (typeof LOGIN_PROVIDERS)[number];
 
 /** 로그인 라우트의 동작. 공급자마다 가진 것이 다르다 — Claude만 코드를 붙여 넣는다. */
-export type LoginAction = "auth" | "start" | "status" | "cancel" | "logout" | "paste" | "select" | "discover-local";
+export type LoginAction = "auth" | "start" | "status" | "cancel" | "logout" | "paste" | "select";
 
 export function loginActionsOf(provider: LoginProvider): readonly LoginAction[] {
-  if (provider === "codex") return ["start", "status", "cancel", "logout", "select", "discover-local"];
-  return ["auth", "start", "status", "cancel", "logout", ...(provider === "claude" ? ["paste" as const] : [])];
+  if (provider === "codex") return ["start", "status", "cancel", "logout", "select"];
+  return ["auth", "start", "status", "cancel", "logout", ...(provider === "claude" ? ["paste" as const, "select" as const] : [])];
 }
 
 export function isLoginProvider(value: unknown): value is LoginProvider {

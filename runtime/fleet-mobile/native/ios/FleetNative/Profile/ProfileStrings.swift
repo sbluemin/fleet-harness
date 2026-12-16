@@ -79,13 +79,13 @@ struct ProfileStrings: Sendable {
     isKorean ? "일부 폴더만 표시되었습니다." : "Showing a subset of folders."
   }
 
-  var trustConfirmTitle: String { isKorean ? "폴더 신뢰 확인" : "Confirm Folder Trust" }
+  var trustConfirmTitle: String { isKorean ? "폴더 작업 권한 확인" : "Allow Folder Access?" }
   func trustConfirmMessage(path: String) -> String {
     isKorean
-      ? "'\(path)' 폴더를 신뢰하고 이 사령관의 작전 구역으로 연결하시겠습니까?\n\n연결 시 Claude Code가 해당 프로젝트의 설정·도구를 신뢰하도록 동의(claudeTrustConsent)합니다."
-      : "Trust '\(path)' and link it as a theater for this Commodore?\n\nLinking confirms Claude Code project trust consent for this folder."
+      ? "'\(path)' 폴더를 이 사령관의 작전 구역으로 연결하시겠습니까?\n\n연결하면 Fleet이 이 폴더에서 작업할 수 있습니다."
+      : "Link '\(path)' as a theater for this Commodore?\n\nLinking allows Fleet to work in this folder."
   }
-  var trustConfirmAction: String { isKorean ? "신뢰하고 연결" : "Trust & Link" }
+  var trustConfirmAction: String { isKorean ? "허용하고 연결" : "Allow & Link" }
 
   var modelSection: String { isKorean ? "모델 설정" : "Model Settings" }
   var commodoreModelLabel: String { isKorean ? "사령관 모델" : "Commodore Model" }
@@ -99,7 +99,7 @@ struct ProfileStrings: Sendable {
       : "Default Commander model for objectives created by this Commodore."
   }
   var defaultTag: String { isKorean ? "기본값" : "Default" }
-  var routingLabel: String { isKorean ? "AI Gateway 자동 라우팅" : "AI Gateway Routing" }
+  var routingLabel: String { isKorean ? "자동 라우팅" : "Automatic routing" }
   var useDefaultModel: String { isKorean ? "기본값 사용" : "Use Default" }
   var useAutoRouting: String { isKorean ? "자동 라우팅 사용" : "Use Auto Routing" }
   var effortLabel: String { isKorean ? "추론 강도" : "Effort" }

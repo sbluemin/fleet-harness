@@ -151,10 +151,10 @@
   color: var(--text-primary);
 }
 .quota-cli-consent:has(:focus-visible) { box-shadow: var(--focus-face); }
-.ai-gateway-login-row > .quota-cli-auth { flex: 1 1 215px; margin-left: auto; }
-.ai-gateway-login-row:has(.quota-cli-auth) .ai-gateway-provider-heading { flex-wrap: wrap; gap: 3px 8px; }
-.ai-gateway-login-row:has(.quota-cli-auth) .ai-gateway-transport { flex-shrink: 1; white-space: normal; overflow-wrap: anywhere; }
-.ai-gateway-login-row .quota-cli-consent { justify-self: end; }
+.models-login-row > .quota-cli-auth { flex: 1 1 215px; margin-left: auto; }
+.models-login-row:has(.quota-cli-auth) .models-provider-heading { flex-wrap: wrap; gap: 3px 8px; }
+.models-login-row:has(.quota-cli-auth) .models-transport { flex-shrink: 1; white-space: normal; overflow-wrap: anywhere; }
+.models-login-row .quota-cli-consent { justify-self: end; }
 .quota-account > .quota-cli-error { margin-top: 6px; }
 .quota-cli-accounts .quota-account-local-only { color: var(--text-secondary); font: var(--weight-regular) var(--t-xs)/1.4 var(--font-ui); }
 .quota-m .quota-cli-auth { padding: 10px 16px; }

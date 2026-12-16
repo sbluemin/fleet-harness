@@ -4972,9 +4972,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .objective-launch-variant-caption.is-codex,
 .launch-pop-band.is-codex,
 .fc-composer-deck-band.is-codex { --launch-provider-tone: var(--provider-codex); }
-.objective-launch-variant-caption.is-gemini,
-.launch-pop-band.is-gemini,
-.fc-composer-deck-band.is-gemini { --launch-provider-tone: var(--provider-gemini); }
 .objective-launch-variant-caption.is-antigravity,
 .launch-pop-band.is-antigravity,
 .fc-composer-deck-band.is-antigravity { --launch-provider-tone: var(--provider-antigravity); }
@@ -4984,7 +4981,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 /* 설정의 ModelPicker는 런치 메뉴와 같은 공급자 톤을 글리프에 입힌다 — 같은 모델이 두 표면에서 같은 색으로 보여야 한다. */
 .fc-model-picker__glyph.is-claude { --launch-provider-tone: var(--provider-claude); }
 .fc-model-picker__glyph.is-codex { --launch-provider-tone: var(--provider-codex); }
-.fc-model-picker__glyph.is-gemini { --launch-provider-tone: var(--provider-gemini); }
 .fc-model-picker__glyph.is-antigravity { --launch-provider-tone: var(--provider-antigravity); }
 .fc-model-picker__glyph.is-anthropic { --launch-provider-tone: var(--provider-anthropic); }
 
@@ -5013,14 +5009,12 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 .launch-kind-icon.is-claude,
 .launch-kind-icon.is-codex,
-.launch-kind-icon.is-gemini,
 .launch-kind-icon.is-antigravity,
 .launch-kind-icon.is-anthropic {
   color: var(--launch-provider-tone);
 }
 .launch-kind-icon.is-claude { --launch-provider-tone: var(--provider-claude); }
 .launch-kind-icon.is-codex { --launch-provider-tone: var(--provider-codex); }
-.launch-kind-icon.is-gemini { --launch-provider-tone: var(--provider-gemini); }
 .launch-kind-icon.is-antigravity { --launch-provider-tone: var(--provider-antigravity); }
 .launch-kind-icon.is-anthropic { --launch-provider-tone: var(--provider-anthropic); }
 
@@ -5127,7 +5121,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 /* 자동은 사다리 위의 한 단이 아니라 사다리를 쓰지 않는 상태다. 파선 테두리는 이 앱에서 "아직
-   확정되지 않은 자리"의 어휘이고(AI Gateway 컴포저의 파선 상자와 같다), 채움 0·빈 손잡이와
+   확정되지 않은 자리"의 어휘이고(Model catalog 컴포저의 파선 상자와 같다), 채움 0·빈 손잡이와
    묶여 최소 단과 확실히 갈린다. */
 .effort-track[data-auto="true"] {
   border-style: dashed;
@@ -10060,7 +10054,7 @@ button.fc-inline-ref:focus-visible {
 .fc-coord-trigger.is-glyph { padding: 0; margin: 0; width: 22px; height: 22px; display: inline-grid; place-items: center; color: var(--text-tertiary); border-color: transparent; }
 .fc-coord-trigger.is-glyph:hover, .fc-coord-trigger.is-glyph[aria-expanded="true"] { color: var(--brass-ink); background: color-mix(in oklch, var(--brass) 12%, transparent); }
 /* 행 값 — 설정 행 오른쪽 끝에 붙는 값 텍스트(「[글리프] 모델 · 강도 ⌄」, 「⏱ 1시간 ⌄」). 쉴 때는 테두리·면이 없어 행과 한 몸으로
-   읽히고, hover·열림 때만 옅은 면이 깔린다. 기준 문법은 AI Gateway 「우선 소진 — 순위 없음 ⌄」(Select compact)이다.
+   읽히고, hover·열림 때만 옅은 면이 깔린다. 기준 문법은 Model catalog 「우선 소진 — 순위 없음 ⌄」(Select compact)이다.
    모델 좌표 선택기의 field 변형이 값 자리 계약(fc-row-value)을 쓴다. 패딩은 끝 여백을
    음수로 상쇄해 글자 끝선이 같은 행의 토글·세그먼트 끝선과 맞는다. */
 .fc-row-value, .fc-coord-trigger.is-field {
@@ -10101,7 +10095,6 @@ button.fc-inline-ref:focus-visible {
 .fc-coord-trigger-badge { padding: 0 5px; border: 1px solid color-mix(in oklch, var(--warn) 40%, transparent); border-radius: var(--radius-pill); color: var(--warn-ink); font-size: var(--t-2xs); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 .fc-coord-trigger-provider.is-claude { --launch-provider-tone: var(--provider-claude); }
 .fc-coord-trigger-provider.is-codex { --launch-provider-tone: var(--provider-codex); }
-.fc-coord-trigger-provider.is-gemini { --launch-provider-tone: var(--provider-gemini); }
 .fc-coord-trigger-provider.is-antigravity { --launch-provider-tone: var(--provider-antigravity); }
 .fc-coord-trigger-provider.is-anthropic { --launch-provider-tone: var(--provider-anthropic); }
 /* 빈 로스터의 폴백 띠 머리 — 새 세션·캔버스·채팅 좌표가 공급자 띠 대신 그린다. 폴백은 상태라 warn이 말하고, 길 안내는 brass 잉크다.
@@ -10367,7 +10360,7 @@ button.fc-inline-ref:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* 연속값을 고르는 하나의 문법 — 설정의 연속값 행(흐리기·유리 효과)과 AI Gateway 압축
+/* 연속값을 고르는 하나의 문법 — 설정의 연속값 행(흐리기·유리 효과)과 Model catalog 압축
    시점이 같은 손잡이를 쓴다. 채움 끝 위치는 소비처가 --slider-fill로 싣고, 폭·정렬 같은 배치는 소비처가
    따로 소유한다. 두 벌로 두면 같은 조작이 표면마다 다른 물건으로 보이고, 한쪽만 고쳐지는 날이 온다.
    Doctrine: 손잡이는 추론 강도 트랙(.effort-track-knob)과 같은 계기 면이다 — --gauge-face 20px 원형에

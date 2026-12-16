@@ -6,7 +6,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { readObjectiveLaunch, type ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { type ObjectiveDescription } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";

@@ -1,5 +1,5 @@
 import type { ClientConversationCapability } from "../../../../features/workspace/shared/conversation-surfaces.js";
-import type { ClientModelsCapability } from "../../../../features/ai-gateway/shared/model-ports.js";
+import type { ClientModelsCapability } from "../../../../features/models/shared/model-ports.js";
 import type { ClientExperimentsCapability } from "../../../../features/settings/shared/client-ports.js";
 import type { ClientConsoleEventsCapability } from "../../../../features/workspace/shared/navigation-ports.js";
 import type { ClientRailCapability } from "../../../../features/workspace/shared/navigation-ports.js";

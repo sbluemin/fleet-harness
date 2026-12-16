@@ -48,7 +48,7 @@ const reason = z.string().trim().min(1).max(MAX_REMOVAL_REASON).optional();
 export const MAX_REMARK = 600;
 const remark = z.string().trim().min(1).max(MAX_REMARK).describe("What you judged and why.");
 const context = z.string().max(MAX_REMARK).optional().describe("What you judged and why.");
-const commanderModelInput = z.string().trim().min(1).max(128).optional().describe("Initial launch only; omit for routing, else from fleet-ai-gateway models. Ignored if session or person-set; use edit.");
+const commanderModelInput = z.string().trim().min(1).max(128).optional().describe("Initial launch only; omit for routing, else from fleet-models models. Ignored if session or person-set; use edit.");
 const commanderEffortInput = z.string().trim().min(1).max(32).optional().describe("Only with commanderModel, from its efforts; omitted uses its default.");
 /** edit 가 세션 없는 목표의 모델·강도를 거절할 때만 붙인다. 전사 읽기의 not_started 와 공유하지 않는다. */
 const NO_COMMANDER_SESSION_HINT = `No Commander session yet; use ${BOARD_RUN_TOOL} with action plan or commence for initial model selection.`;
@@ -188,7 +188,7 @@ const sessionEditInput = z.object({
   brief: z.string().max(20_000).optional().describe("Replaces the brief; existing images stay."),
   dueDate: dueDate.optional(),
   attachmentIds: attachmentIds.optional().describe("Image IDs from the person (1:1 or TaskForce) or this turn's mail; requires brief. Save before plan/steer."),
-  commanderModel: z.string().trim().min(1).max(128).optional().describe("From fleet-ai-gateway models. Applies now if dormant/idle, next turn if running; can change person-set models."),
+  commanderModel: z.string().trim().min(1).max(128).optional().describe("From fleet-models models. Applies now if dormant/idle, next turn if running; can change person-set models."),
   commanderEffort: z.string().trim().min(1).max(32).optional().describe("From the new or current model's efforts. Omitted keeps current; unsupported effort is refused."),
 }).strict();
 // 실행 스키마를 복사하지 않고 사령관에게 광고할 동작만 묶는다. 각 묶음의 이름·동작은 실행 경계에도 쓴다.
@@ -241,8 +241,8 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     budget_exceeded: "Too many calls in 10 minutes; wait before calling again.",
     followup_changed: `That candidate was revised; call ${bound ? BOARD_VIEW_TOOL : "console_objectives_detail"} with action read and use its current rev.`,
     held_for_person: "You handed this to the person. It is theirs until they answer it or return it to you; either wakes you.",
-    model_not_in_catalog: "The model is unavailable in the launch catalog; check fleet-ai-gateway models.",
-    model_not_enabled: "That model is off in the person's AI Gateway settings; see fleet-ai-gateway models for enabled choices.",
+    model_not_in_catalog: "The model is unavailable in the launch catalog; check fleet-models models.",
+    model_not_enabled: "That model is off in the person's model settings; see fleet-models models for enabled choices.",
     invalid_effort: "Pick one of efforts for that model, or omit commanderEffort.",
   };
   const { languageOf, sessions } = createBoardViews(ctx, store);

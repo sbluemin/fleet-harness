@@ -1,16 +1,17 @@
+import path from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createClaudeExecutionEventDecoder,
   createClaudeExecutionLoop,
   createClaudeRuntimePort,
-  type ClaudeExecutionContinuation,
   type ClaudeExecutionEvent,
   type ClaudeExecutionLoopOptions,
   type ClaudeExecutionSettlement,
   type ClaudeExecutionTurn,
 } from "../src/claude/index.js";
-import type { ClaudeGatewayMessage, ClaudeGatewayRun, ClaudeGatewaySdk, ClaudeGatewaySession, ClaudeGatewayTurn } from "../src/claude/index.js";
+import type { ClaudeMessage, ClaudeRun, ClaudeSdk, ClaudeSession, ClaudeTurn } from "../src/claude/index.js";
 import type { RuntimeEvent } from "../src/canonical/index.js";
 import * as root from "../src/index.js";
 
@@ -32,7 +33,7 @@ describe("execution event decoder", () => {
     const decoder = createClaudeExecutionEventDecoder();
     expect(decoder.decode({ type: "assistant", message: { content: [] }, error: "authentication_failed" })).toEqual([]);
     expect(decoder.decode({ type: "result", is_error: true, session_id: "child-session" })).toEqual([
-      { kind: "result", isError: true, detail: "authentication_failed", source: "message" },
+      { kind: "result", isError: true, detail: "authentication_failed", source: "message", error: "authentication_failed" },
     ]);
     // 다음 턴에는 이전 assistant 오류가 따라가지 않는다.
     expect(decoder.decode({ type: "result", is_error: false, session_id: "child-session" })).toEqual([
@@ -43,7 +44,7 @@ describe("execution event decoder", () => {
 
 describe("createClaudeExecutionLoop lifecycle", () => {
   it("is start-idempotent and concurrent-call safe, creating one SDK", async () => {
-    const created = deferred<ClaudeGatewaySdk>();
+    const created = deferred<ClaudeSdk>();
     const createSdk = vi.fn(() => created.promise);
     const loop = makeLoop({ createSdk });
     const first = loop.start();
@@ -57,8 +58,8 @@ describe("createClaudeExecutionLoop lifecycle", () => {
   });
 });
 
-describe("createClaudeExecutionLoop continuation", () => {
-  it("resumes a child session only after observing the first session_id", async () => {
+describe("createClaudeExecutionLoop isolation", () => {
+  it("starts every child fresh even after observing a session_id", async () => {
     const sdk = fakeSdk({
       startTurn: async () => immediateRun([
         { type: "system", subtype: "init", session_id: "child-session" },
@@ -67,13 +68,11 @@ describe("createClaudeExecutionLoop continuation", () => {
     });
     const loop = makeLoop({
       createSdk: async () => sdk,
-      continuation: { kind: "resume-child" },
     });
     await loop.start();
     await loop.run("first");
     await loop.run("second");
-    expect(sdk.startTurn.mock.calls[0]?.[0].resume).toBeUndefined();
-    expect(sdk.startTurn.mock.calls[1]?.[0].resume).toBe("child-session");
+    expect(sdk.startTurn.mock.calls[1]?.[0]).toEqual({ model: "sonnet", prompt: "second" });
     expect(sdk.startTurn.mock.calls[0]?.[0].prompt).toBe("first");
     await loop.dispose();
   });
@@ -105,7 +104,7 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
 
   it("closes an active turn on dispose, skips queued turns, and disposes the SDK once", async () => {
     const active = hangingRun({ throwOnClose: true });
-    const startTurn = vi.fn(async (turn: ClaudeGatewayTurn) => {
+    const startTurn = vi.fn(async (turn: ClaudeTurn) => {
       if (turn.prompt === "active") return active;
       return immediateRun([resultMessage()]);
     });
@@ -126,16 +125,16 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
     expect(sdk.dispose).toHaveBeenCalledOnce();
   });
 
-  it("forwards resident-loop background task lifecycle events during and between turns", async () => {
-    const queue: ClaudeGatewayMessage[] = [];
+  it.each(["session", "resident-loop"] as const)("%s forwards background tasks between turns and bills each turn once", async (kind) => {
+    const queue: ClaudeMessage[] = [];
     let wake: (() => void) | null = null;
     let closed = false;
-    const push = (message: ClaudeGatewayMessage) => {
+    const push = (message: ClaudeMessage) => {
       queue.push(message);
       wake?.();
       wake = null;
     };
-    const fakeSession: ClaudeGatewaySession = {
+    const fakeSession: ClaudeSession = {
       send() {},
       async interrupt() {},
       async setModel() {},
@@ -162,17 +161,17 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
     const sdk = {
       ...fakeSdk(),
       openSession: vi.fn(async () => fakeSession),
-    } as unknown as ClaudeGatewaySdk;
+    } as unknown as ClaudeSdk;
     const port = createClaudeRuntimePort({
-      execution: { kind: "resident-loop", settlement: "result" },
+      execution: kind === "session" ? { kind } : { kind, settlement: "result" },
       createSdk: async () => sdk,
       sdkOptions: {
-        baseUrl: "http://127.0.0.1:1/v1",
+        home: { kind: "subscription", configDir: process.cwd() },
         models: ["sonnet"],
-        modelPolicy: { resolve: (model: string) => ({ id: model, wire: model }) } as never,
       },
     });
-    const runtime = await port.open({ origin: { mode: "new" }, model: "sonnet", cwd: process.cwd() });
+    const cwd = path.join(path.parse(process.cwd()).root, "theater");
+    const runtime = await port.open({ model: "sonnet", cwd });
     const received: RuntimeEvent[] = [];
     const reader = (async () => {
       for await (const event of runtime.events) received.push(event);
@@ -180,9 +179,14 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
     try {
       await runtime.send({ id: "t1", content: "Run background job" });
       await vi.waitFor(() => expect(sdk.openSession).toHaveBeenCalledOnce());
+      const id = "abcdabcd-0000-4000-a000-0123456789ab";
+      push({ type: "system", subtype: "init", session_id: "../other-home" });
+      push({ type: "system", subtype: "init", session_id: id, parent_tool_use_id: "subagent" });
+      push({ type: "system", subtype: "init", session_id: id, cwd: "not-the-launch-cwd" });
       push({ type: "system", subtype: "task_started", task_id: "bg-1", task_type: "local_bash" });
       push({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bg-1", task_type: "local_bash" }] });
-      push(resultMessage("started"));
+      const usage = { input_tokens: 23, output_tokens: 12 };
+      push({ ...resultMessage("started"), usage, total_cost_usd: 0.125 });
       await vi.waitFor(() => expect(received.some((event) => event.kind === "turn-ended")).toBe(true));
 
       push({ type: "system", subtype: "task_updated", task_id: "bg-1", patch: { status: "completed" } });
@@ -190,11 +194,21 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
       push({ type: "system", subtype: "background_tasks_changed", tasks: [] });
       await vi.waitFor(() => expect(received.filter((event) => event.kind === "tasks")).toHaveLength(2));
 
+      await runtime.send({ id: "t2", content: "Read the result" });
+      push({ ...resultMessage("done"), usage, total_cost_usd: 0.375 });
+      await vi.waitFor(() => expect(received.filter((event) => event.kind === "turn-ended")
+        .map((event) => event.result.usage?.costUsd)).toEqual([0.125, 0.25]));
+      expect(sdk.openSession).toHaveBeenCalledOnce();
+      if (kind === "session") {
+        const key = process.platform === "win32" ? `${cwd[0]}--theater` : "-theater";
+        expect(received.filter((event) => event.kind === "artifacts").map((event) => event.dir))
+          .toEqual([path.join(process.cwd(), "projects", key, id)]);
+      }
       expect(received.filter((event) => event.kind === "task" || event.kind === "tasks").map((event) =>
         event.kind === "task" ? { kind: event.kind, phase: event.phase, taskId: event.taskId } : { kind: event.kind, tasks: event.tasks },
       )).toEqual([
         { kind: "task", phase: "started", taskId: "bg-1" },
-        { kind: "tasks", tasks: [{ taskId: "bg-1" }] },
+        { kind: "tasks", tasks: [expect.objectContaining({ taskId: "bg-1" })] },
         { kind: "task", phase: "ended", taskId: "bg-1" },
         { kind: "task", phase: "ended", taskId: "bg-1" },
         { kind: "tasks", tasks: [] },
@@ -207,20 +221,18 @@ describe("createClaudeExecutionLoop cancel and dispose", () => {
 });
 
 function makeLoop(overrides: Partial<ClaudeExecutionLoopOptions> = {}) {
-  const continuation: ClaudeExecutionContinuation = overrides.continuation ?? { kind: "resume-child" };
   const settlement: ClaudeExecutionSettlement = overrides.settlement ?? { kind: "result" };
   return createClaudeExecutionLoop({
     createSdk: overrides.createSdk ?? (async () => fakeSdk()),
     buildTurn: overrides.buildTurn ?? (() => ({ model: "sonnet" })),
-    continuation,
     settlement,
     ...(overrides.onEvent ? { onEvent: overrides.onEvent } : {}),
   });
 }
 
 function fakeSdk(overrides: {
-  startTurn?: (turn: ClaudeGatewayTurn) => Promise<ClaudeGatewayRun>;
-} = {}): ClaudeGatewaySdk & {
+  startTurn?: (turn: ClaudeTurn) => Promise<ClaudeRun>;
+} = {}): ClaudeSdk & {
   readonly dispose: ReturnType<typeof vi.fn>;
   readonly startTurn: ReturnType<typeof vi.fn>;
 } {
@@ -238,14 +250,14 @@ function fakeSdk(overrides: {
   };
 }
 
-type FakeRun = ClaudeGatewayRun & { readonly close: ReturnType<typeof vi.fn> };
+type FakeRun = ClaudeRun & { readonly close: ReturnType<typeof vi.fn> };
 
 /**
  * 실 SDK와 같이, 앞 턴의 close() 전에는 다음 startTurn을 거부한다.
  * next() 거절만으로는 슬롯이 풀리지 않는 계약을 테스트가 그대로 재현한다.
  */
-function exclusiveSdk(createRun: (turn: ClaudeGatewayTurn) => FakeRun): {
-  readonly sdk: ClaudeGatewaySdk & {
+function exclusiveSdk(createRun: (turn: ClaudeTurn) => FakeRun): {
+  readonly sdk: ClaudeSdk & {
     readonly dispose: ReturnType<typeof vi.fn>;
     readonly startTurn: ReturnType<typeof vi.fn>;
   };
@@ -278,7 +290,7 @@ function throwingIteratorFactory(error: unknown): FakeRun {
   return {
     close,
     getContextUsage: async () => null,
-    [Symbol.asyncIterator](): AsyncIterator<ClaudeGatewayMessage> {
+    [Symbol.asyncIterator](): AsyncIterator<ClaudeMessage> {
       throw error;
     },
   };
@@ -298,9 +310,9 @@ function resultThenThrowOnClose(error: unknown = new Error("close failed")): Fak
 }
 
 function immediateRun(
-  messages: readonly ClaudeGatewayMessage[],
+  messages: readonly ClaudeMessage[],
   iterateError?: unknown,
-): ClaudeGatewayRun & { readonly close: ReturnType<typeof vi.fn> } {
+): ClaudeRun & { readonly close: ReturnType<typeof vi.fn> } {
   const close = vi.fn();
   return {
     close,
@@ -312,13 +324,13 @@ function immediateRun(
   };
 }
 
-function hangFirstNext(): ClaudeGatewayRun & {
+function hangFirstNext(): ClaudeRun & {
   readonly close: ReturnType<typeof vi.fn>;
   readonly started: Promise<void>;
-  releaseNext(message: ClaudeGatewayMessage): void;
+  releaseNext(message: ClaudeMessage): void;
 } {
   const started = deferred<void>();
-  const nextGate = deferred<ClaudeGatewayMessage>();
+  const nextGate = deferred<ClaudeMessage>();
   let yielded = false;
   const close = vi.fn();
   return {
@@ -348,8 +360,8 @@ function hangFirstNext(): ClaudeGatewayRun & {
 }
 
 function hangUntilReleasedThenMessages(
-  messages: readonly ClaudeGatewayMessage[],
-): ClaudeGatewayRun & {
+  messages: readonly ClaudeMessage[],
+): ClaudeRun & {
   readonly close: ReturnType<typeof vi.fn>;
   readonly started: Promise<void>;
   release(): void;
@@ -372,7 +384,7 @@ function hangUntilReleasedThenMessages(
   };
 }
 
-function resultThenHang(): ClaudeGatewayRun & { readonly close: ReturnType<typeof vi.fn> } {
+function resultThenHang(): ClaudeRun & { readonly close: ReturnType<typeof vi.fn> } {
   const close = vi.fn();
   return {
     close,
@@ -389,7 +401,7 @@ function resultThenHang(): ClaudeGatewayRun & { readonly close: ReturnType<typeo
  * 생성기가 아니라 수동 이터레이터. 첫 next는 result를 주고 return()은 호출 측이 풀어 주기 전에는
  * 끝나지 않는다. 생성기 return()은 yield 자리에서 바로 끝나서 약한 가짜다.
  */
-function resultThenHangReturn(): ClaudeGatewayRun & {
+function resultThenHangReturn(): ClaudeRun & {
   readonly close: ReturnType<typeof vi.fn>;
   releaseReturn(): void;
 } {
@@ -422,7 +434,7 @@ function resultThenHangReturn(): ClaudeGatewayRun & {
 }
 
 /** close()가 next/return 어느 쪽도 풀지 않는다. 취소·폐기가 EOF를 기다리면 멈춘다. */
-function neverUnblockOnClose(options: { throwFromClose?: boolean } = {}): ClaudeGatewayRun & {
+function neverUnblockOnClose(options: { throwFromClose?: boolean } = {}): ClaudeRun & {
   readonly close: ReturnType<typeof vi.fn>;
   readonly started: Promise<void>;
 } {
@@ -450,7 +462,7 @@ function neverUnblockOnClose(options: { throwFromClose?: boolean } = {}): Claude
   };
 }
 
-function hangPastClose(): ClaudeGatewayRun & {
+function hangPastClose(): ClaudeRun & {
   readonly close: ReturnType<typeof vi.fn>;
   readonly started: Promise<void>;
 } {
@@ -468,7 +480,7 @@ function hangPastClose(): ClaudeGatewayRun & {
   };
 }
 
-function hangingRun(options: { throwOnClose?: boolean } = {}): ClaudeGatewayRun & {
+function hangingRun(options: { throwOnClose?: boolean } = {}): ClaudeRun & {
   readonly close: ReturnType<typeof vi.fn>;
   readonly started: Promise<void>;
 } {
@@ -491,7 +503,7 @@ function hangingRun(options: { throwOnClose?: boolean } = {}): ClaudeGatewayRun 
   };
 }
 
-function resultMessage(result?: string): ClaudeGatewayMessage {
+function resultMessage(result?: string): ClaudeMessage {
   return {
     type: "result",
     is_error: false,
@@ -500,7 +512,7 @@ function resultMessage(result?: string): ClaudeGatewayMessage {
   };
 }
 
-function textDelta(text: string): ClaudeGatewayMessage {
+function textDelta(text: string): ClaudeMessage {
   return {
     type: "stream_event",
     event: { type: "content_block_delta", delta: { type: "text_delta", text } },

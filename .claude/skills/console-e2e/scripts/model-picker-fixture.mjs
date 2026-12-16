@@ -7,7 +7,7 @@
  *   node model-picker-fixture.mjs --out <absolute-path.js>
  *
  * The groups come from the product catalog via buildModelRoster — host source,
- * loaded through the worktree's tsx, not a product change. @fleet-console/ai-gateway is
+ * loaded through the worktree's tsx, not a product change. @fleet-console/models is
  * redirected to its src, so a stale built dist cannot supply an old model list.
  * The generated wrapper still forwards every roster request to the real host and
  * appends only missing fixture groups.
@@ -20,12 +20,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const ROSTER_SOURCE = 'runtime/fleet-core/features/ai-gateway/host/model-roster.ts';
+const ROSTER_SOURCE = 'runtime/fleet-core/features/models/host/model-roster.ts';
 const TSX_REGISTER = 'runtime/fleet-core/node_modules/tsx/dist/esm/index.mjs';
-const GATEWAY_SRC = 'runtime/fleet-core/features/ai-gateway/runtime/src';
-const SYNTHETIC_IDS = ['gateway:codex'];
+const MODELS_SRC = 'runtime/fleet-core/features/models/runtime/src';
 
 function fail(message) {
   process.stderr.write(`model-picker-fixture: ${message}\n`);
@@ -46,7 +45,7 @@ function parseArgs(argv) {
 }
 
 function worktreeRoot() {
-  let dir = path.dirname(new URL(import.meta.url).pathname);
+  let dir = path.dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 8; i += 1) {
     if (path.basename(dir) === '.claude') return path.dirname(dir);
     dir = path.dirname(dir);
@@ -54,17 +53,16 @@ function worktreeRoot() {
   return fail('could not resolve the worktree from this script');
 }
 
-// @fleet-console/ai-gateway normally resolves to its built dist, which can be older than
+// @fleet-console/models normally resolves to its built dist, which can be older than
 // the checkout's src (a stale catalog). Redirect the bare specifier to src so the
 // catalog always comes from the checkout under verification; no build is needed.
-function gatewaySrcHook(root) {
-  const entry = path.join(root, GATEWAY_SRC, 'index.ts');
-  const subpaths = { '@fleet-console/ai-gateway/model-family': path.join(root, GATEWAY_SRC, 'model-family.ts') };
-  if (!existsSync(entry)) fail(`ai-gateway src entry missing: ${entry}`);
+function modelsSrcHook(root) {
+  const entry = path.join(root, MODELS_SRC, 'index.ts');
+  if (!existsSync(entry)) fail(`models src entry missing: ${entry}`);
   const hook = `
-    const MAP = ${JSON.stringify({ '@fleet-console/ai-gateway': entry, ...subpaths })};
+    const entry = ${JSON.stringify(pathToFileURL(entry).href)};
     export async function resolve(specifier, context, next) {
-      if (Object.hasOwn(MAP, specifier)) return next('file://' + MAP[specifier], context);
+      if (specifier === '@fleet-console/models') return next(entry, context);
       return next(specifier, context);
     }
   `;
@@ -74,14 +72,14 @@ function gatewaySrcHook(root) {
 function catalogGroups(root) {
   const rosterFile = path.join(root, ROSTER_SOURCE);
   const tsx = path.join(root, TSX_REGISTER);
-  const hookUrl = gatewaySrcHook(root);
+  const hookUrl = modelsSrcHook(root);
   const loader = `
     import { register } from 'node:module';
     register(${JSON.stringify(hookUrl)});
-    const { buildModelRoster } = await import(${JSON.stringify(pathToFileURL(rosterFile).href)});
+    const { buildModelRoster, modelRosterGroupId } = await import(${JSON.stringify(pathToFileURL(rosterFile).href)});
     const statuses = { claude: 'ok', codex: 'ok' };
-    const want = new Set(${JSON.stringify(SYNTHETIC_IDS)});
-    const pick = (target) => buildModelRoster(target, statuses).filter((group) => want.has(group.id));
+    const codex = modelRosterGroupId('codex');
+    const pick = (target) => buildModelRoster(target, statuses).filter((group) => group.id === codex);
     process.stdout.write(JSON.stringify({ launch: pick('launch'), agent: pick('agent') }));
   `;
   let raw;
@@ -104,8 +102,8 @@ function catalogGroups(root) {
   }
   for (const target of ['launch', 'agent']) {
     const groups = parsed[target];
-    if (!Array.isArray(groups) || groups.map((group) => group.id).join(',') !== SYNTHETIC_IDS.join(',')) {
-      return fail(`${target} catalog groups were ${JSON.stringify(groups?.map?.((group) => group?.id))}, expected ${SYNTHETIC_IDS.join(',')}`);
+    if (!Array.isArray(groups) || groups.length !== 1) {
+      return fail(`${target} catalog groups were ${JSON.stringify(groups?.map?.((group) => group?.id))}, expected the Codex group`);
     }
     for (const group of groups) {
       if (!Array.isArray(group.rows) || group.rows.length === 0) fail(`${target} ${group.id} has no rows`);

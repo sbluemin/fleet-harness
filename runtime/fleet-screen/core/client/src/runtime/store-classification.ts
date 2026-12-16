@@ -72,7 +72,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/settings/client/global-settings-store.ts", category: "per-server", owner: "feature-b", retainKey: "settings:global" },
   { path: "features/the-world/client/world-store.ts", category: "per-server", owner: "feature-b", retainKey: "the-world:state" },
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
-  { path: "features/ai-gateway/client/model-auth.ts", category: "per-server", owner: "feature-a", retainKey: "ai-gateway:model-auth" },
+  { path: "features/models/client/model-auth.ts", category: "per-server", owner: "feature-a", retainKey: "models:model-auth" },
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/commander-ledger.ts", category: "per-server", owner: "feature-a", retainKey: "execution:commander-ledger" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
@@ -110,12 +110,12 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/settings/client/settings-door.ts", category: "device", owner: "feature-b", note: "일시적 설정 모달 열림 상태(전환 시 닫음)" },
   { path: "features/settings/client/taskforce-highlight.ts", category: "device", owner: "feature-b", note: "일시적 설정 행 강조 신호" },
   { path: "features/workspace/client/conversation/arena-insets.ts", category: "device", owner: "feature-a", note: "현재 창의 레이아웃 인셋 측정치" },
-  { path: "features/ai-gateway/client/models-page-nav.ts", category: "device", owner: "feature-a", note: "모델 페이지가 열 탭(라우팅 풀·공급자 연결) 요청 — 일시적 화면 이동 상태" },
+  { path: "features/models/client/models-page-nav.ts", category: "device", owner: "feature-a", note: "모델 페이지가 열 탭(라우팅 풀·공급자 연결) 요청 — 일시적 화면 이동 상태" },
   { path: "features/workspace/client/conversation/stage-view-store.ts", category: "device", owner: "feature-a", note: "일시적 독립 본문 스테이지 전환 상태(서버·대화 전환 시 닫음)" },
   { path: "features/workspace/client/sidebar/commander-row-menu-store.ts", category: "device", owner: "feature-a", note: "일시적 사이드바 행 팝오버 메뉴(전환 시 닫음)" },
 
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 A 소유, M3·M4 이관 예정) ──
-  { path: "features/ai-gateway/client/model-roster-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('ai-gateway:model-roster') 등록" },
+  { path: "features/models/client/model-roster-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('models:model-roster') 등록" },
   { path: "features/execution/client/agent/chat/group-timeline-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:group-timeline') 등록" },
   { path: "features/execution/client/agent/experiments-api.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:objective-reveals') 등록" },
   { path: "features/objectives/client/shared-folder-count.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:shared-folder-count') 등록" },

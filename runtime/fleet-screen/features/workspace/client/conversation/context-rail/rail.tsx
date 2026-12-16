@@ -914,7 +914,7 @@ const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
   "fleet-member",
   "fleet-browser",
   "fleet-computer-use",
-  "fleet-ai-gateway",
+  "fleet-models",
 ]);
 
 function originSectionLabel(section: OriginSection, t: Translate): string {

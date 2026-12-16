@@ -1,4 +1,4 @@
-/* AI Gateway 설정 카드. 대화 중심 화면의 설정 모달과 같은 결로 선다 — 공급자 로그인과
+/* Model catalog 설정 카드. 대화 중심 화면의 설정 모달과 같은 결로 선다 — 공급자 로그인과
    특수 설정만 컴팩트한 행으로 남고, 위임에 쓸 모델(라우팅 풀)은 사령관 대화 입력창에서 다룬다.
    글자는 문장형이고 대문자·자간·테두리 칩을 쓰지 않는다. 프로바이더 정체성은
    박스 없는 순수 글리프(사령관·지휘관 칩의 ProviderMark와 같은 클래스)로만 말한다. */
@@ -6,32 +6,31 @@
 /* 공급자 마크의 색 대조표는 --provider-* 하나뿐이다 — 여기 빠진 공급자는 톤이 미정의가 되어
    color-mix()가 통째로 무효화되고, 글리프 테두리·배경만 사라진 채 마크가 회색으로 남는다. Quota
    레일의 대조표(.quota-provider__mark--*)와 같은 축을 써야 두 화면이 같은 공급자를 같은 색으로 부른다.
-   로스터 묶음과 팔레트 머리글이 .ai-gateway-provider.is-* 두 클래스를 함께 달아 이 톤을 받는다. */
-.ai-gateway-provider.is-claude { --ai-gateway-provider-tone: var(--provider-claude); }
-.ai-gateway-provider.is-codex { --ai-gateway-provider-tone: var(--provider-codex); }
-.ai-gateway-provider.is-gemini { --ai-gateway-provider-tone: var(--provider-gemini); }
-.ai-gateway-provider.is-antigravity { --ai-gateway-provider-tone: var(--provider-antigravity); }
-.ai-gateway-provider.is-anthropic { --ai-gateway-provider-tone: var(--provider-anthropic); }
+   로스터 묶음과 팔레트 머리글이 .models-provider.is-* 두 클래스를 함께 달아 이 톤을 받는다. */
+.models-provider.is-claude { --models-provider-tone: var(--provider-claude); }
+.models-provider.is-codex { --models-provider-tone: var(--provider-codex); }
+.models-provider.is-antigravity { --models-provider-tone: var(--provider-antigravity); }
+.models-provider.is-anthropic { --models-provider-tone: var(--provider-anthropic); }
 
-.ai-gateway-provider-glyph {
+.models-provider-glyph {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
   width: 22px;
   height: 22px;
-  border: 1px solid color-mix(in oklch, var(--ai-gateway-provider-tone) 30%, transparent);
+  border: 1px solid color-mix(in oklch, var(--models-provider-tone) 30%, transparent);
   border-radius: var(--radius-xs);
-  background: color-mix(in oklch, var(--ai-gateway-provider-tone) 12%, transparent);
-  color: var(--ai-gateway-provider-tone);
+  background: color-mix(in oklch, var(--models-provider-tone) 12%, transparent);
+  color: var(--models-provider-tone);
 }
 
-.ai-gateway-provider-glyph svg {
+.models-provider-glyph svg {
   width: 12px;
   height: 12px;
 }
 
-.ai-gateway-provider-name {
+.models-provider-name {
   min-width: 0;
   overflow: hidden;
   color: var(--text-primary);
@@ -44,13 +43,13 @@
 
 /* 머리 줄 — 팔레트의 기준 상자다: 기준을 버튼으로 두면 fit-content의 가용 폭이 버튼 폭이 되어
    팔레트가 하한으로 접힌다. */
-.ai-gateway-palette-anchor {
+.models-palette-anchor {
   position: static;
 }
 
 /* 우선 소진 순위는 상태가 아니라 선호라 신호색도 brass도 빌리지 않는다 — 묶음 왼쪽 가장자리의
    잉크 선 하나로만 되비친다. 순번은 머리글 셀렉트가 말한다. */
-.ai-gateway-provider-group.is-ranked::before {
+.models-provider-group.is-ranked::before {
   content: "";
   position: absolute;
   top: 14px;
@@ -64,7 +63,7 @@
 /* 추론 강도 사다리 — 설정 모달의 범위 선택(settings-pane.css .segmented)과 같은 평평한 글자 줄이다.
    켜진 단계는 진한 잉크와 brass 밑줄로 말한다 — 여기서 brass는 상태가 아니라 사다리 위의 위치다.
    여럿을 켤 수 있으므로 자리(thumb)를 세우지 않는다. 다섯 칸이 좁은 카드보다 넓어지면 감추지 않고 접힌다. */
-.ai-gateway-effort {
+.models-effort {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -72,7 +71,7 @@
   min-width: 0;
 }
 
-.ai-gateway-effort-level {
+.models-effort-level {
   padding: 4px 0;
   border: 0;
   background: none;
@@ -85,16 +84,16 @@
   transition: color var(--duration-fast) var(--ease-spring), text-decoration-color var(--duration-fast) var(--ease-spring);
 }
 
-.ai-gateway-effort-level:hover:not(:disabled):not(.is-on) {
+.models-effort-level:hover:not(:disabled):not(.is-on) {
   color: var(--text-primary);
 }
 
-.ai-gateway-effort-level:focus-visible {
+.models-effort-level:focus-visible {
   border-radius: 2px;
   box-shadow: var(--focus-face);
 }
 
-.ai-gateway-effort-level.is-on {
+.models-effort-level.is-on {
   color: var(--text-primary);
   font-weight: var(--weight-medium);
   text-decoration-color: var(--brass);
@@ -102,18 +101,18 @@
 
 /* 마지막 한 단계는 끌 수 없다. 켜진 채로 잠긴 상태이므로 흐리게 만들지 않는다 —
    흐려지면 꺼진 것으로 읽힌다. */
-.ai-gateway-effort-level.is-on:disabled {
+.models-effort-level.is-on:disabled {
   cursor: not-allowed;
 }
 
-.ai-gateway-effort-level:disabled:not(.is-on) {
+.models-effort-level:disabled:not(.is-on) {
   cursor: not-allowed;
   opacity: var(--control-disabled-opacity);
 }
 
 /* 1차 버튼 — 모델 추가(머리 줄·팔레트 바닥)·로그인 제출이 쓴다. 다른 팝업·대화상자의 1차 동작과 같은 문장이다:
    중립 컨트롤 면 + 금색 글자, 13px/600, 라운드 10px, 테두리 없음. */
-.ai-gateway-add-button {
+.models-add-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -131,23 +130,23 @@
   transition: background var(--duration-fast) var(--ease-spring);
 }
 
-.ai-gateway-add-button:hover:not(:disabled),
-.ai-gateway-add-button[aria-expanded="true"] {
+.models-add-button:hover:not(:disabled),
+.models-add-button[aria-expanded="true"] {
   background: var(--control-rest-hover);
 }
 
-.ai-gateway-add-button:focus-visible,
-.ai-gateway-remove:focus-visible,
-.ai-gateway-model-open:focus-visible { box-shadow: var(--focus-face);
+.models-add-button:focus-visible,
+.models-remove:focus-visible,
+.models-model-open:focus-visible { box-shadow: var(--focus-face);
 }
 
-.ai-gateway-add-button:disabled,
-.ai-gateway-remove:disabled {
+.models-add-button:disabled,
+.models-remove:disabled {
   opacity: var(--control-disabled-opacity);
   cursor: not-allowed;
 }
 
-.ai-gateway-remove {
+.models-remove {
   flex: none;
   padding: 4px 8px;
   border: 0;
@@ -159,13 +158,13 @@
   cursor: pointer;
 }
 
-.ai-gateway-remove:hover:not(:disabled) {
+.models-remove:hover:not(:disabled) {
   background: color-mix(in oklab, var(--coral) 10%, transparent);
   color: var(--coral-ink);
 }
 
 /* 폰의 모델 행 끝 펼침 표시 — 행 전체가 누름 영역이고 이 버튼이 하위 화면을 연다. */
-.ai-gateway-model-open {
+.models-model-open {
   display: inline-grid;
   place-items: center;
   width: 32px;
@@ -183,7 +182,7 @@
    아래 로스터 글자가 비쳐 읽기를 방해한다. 검색 알약, 공급자별 목록, 변형 줄 세 층을 가는 선 하나가 가른다.
    크기는 사용자가 정한다: 기본 720px × 목록 460px, 변·모서리를 끌어 바꾸고 브라우저가 기억한다.
    폭의 상한은 기준 상자(머리 줄)라 카드 밖으로 나가지 않는다. */
-.ai-gateway-palette {
+.models-palette {
   position: absolute;
   /* 코어 Select 팝업과 같은 층(--z-select-popover)이다 — 그 토큰은 코어 시트 스코프라 여기서는 값을 적는다. */
   z-index: 40;
@@ -192,7 +191,7 @@
   left: 0;
   display: flex;
   flex-direction: column;
-  width: var(--ai-gateway-palette-width, 720px);
+  width: var(--models-palette-width, 720px);
   max-width: 100%;
   /* 공통 팝업 표면(theme.css --popover-*) — 다른 팝업과 같은 불투명 면 한 장이다. */
   border: 0;
@@ -201,19 +200,19 @@
   box-shadow: var(--popover-surface-shadow);
 }
 
-.ai-gateway-palette.is-resizing {
+.models-palette.is-resizing {
   user-select: none;
 }
 
 /* 크기 손잡이 — 오른쪽 변은 폭, 아래 변은 목록 높이, 모서리는 둘 다. 변은 보이지 않는 띠이고
    모서리만 빗금 둘로 자리를 말한다. 끄는 동안 잡은 손잡이는 잉크 워시로 답한다. */
-.ai-gateway-palette-resize {
+.models-palette-resize {
   position: absolute;
   z-index: 2;
   touch-action: none;
 }
 
-.ai-gateway-palette-resize.is-e {
+.models-palette-resize.is-e {
   top: var(--space-3);
   right: -4px;
   bottom: var(--space-3);
@@ -221,7 +220,7 @@
   cursor: ew-resize;
 }
 
-.ai-gateway-palette-resize.is-s {
+.models-palette-resize.is-s {
   right: var(--space-3);
   bottom: -4px;
   left: var(--space-3);
@@ -229,7 +228,7 @@
   cursor: ns-resize;
 }
 
-.ai-gateway-palette-resize.is-se {
+.models-palette-resize.is-se {
   right: -2px;
   bottom: -2px;
   width: 18px;
@@ -238,7 +237,7 @@
   cursor: nwse-resize;
 }
 
-.ai-gateway-palette-resize.is-se::after {
+.models-palette-resize.is-se::after {
   content: "";
   position: absolute;
   right: 5px;
@@ -258,12 +257,12 @@
   );
 }
 
-.ai-gateway-palette-resize.is-e:hover,
-.ai-gateway-palette-resize.is-s:hover {
+.models-palette-resize.is-e:hover,
+.models-palette-resize.is-s:hover {
   background: var(--control-hover-fill);
 }
 
-.ai-gateway-palette-resize.is-se:hover::after {
+.models-palette-resize.is-se:hover::after {
   background: linear-gradient(
     135deg,
     transparent 45%,
@@ -278,7 +277,7 @@
 }
 
 /* 검색은 설정 모달의 검색과 같은 알약이다 — 면이 한 단 밝아지는 것으로 포커스를 말한다. */
-.ai-gateway-palette-search {
+.models-palette-search {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -289,16 +288,16 @@
   background: color-mix(in oklch, var(--text-primary) 6%, transparent);
 }
 
-.ai-gateway-palette-search:focus-within {
+.models-palette-search:focus-within {
   box-shadow: var(--field-focus-edge);
 }
 
-.ai-gateway-palette-search-glyph {
+.models-palette-search-glyph {
   display: inline-flex;
   color: var(--text-tertiary);
 }
 
-.ai-gateway-palette-input {
+.models-palette-input {
   flex: 1 1 auto;
   min-width: 0;
   padding: 6px 0;
@@ -311,19 +310,19 @@
 }
 
 /* 팔레트 안의 인증 오류 — 검색 알약과 같은 안쪽 여백에 선다. */
-.ai-gateway-palette-error {
+.models-palette-error {
   margin: 0 8px 8px;
 }
 
-.ai-gateway-palette-input::placeholder {
+.models-palette-input::placeholder {
   color: var(--text-tertiary);
 }
 
-.ai-gateway-palette-input::-webkit-search-cancel-button {
+.models-palette-input::-webkit-search-cancel-button {
   appearance: none;
 }
 
-.ai-gateway-palette-kbd {
+.models-palette-kbd {
   padding: 1px 6px;
   border-radius: var(--radius-xs);
   background: var(--control-wash);
@@ -334,14 +333,14 @@
 
 /* 터치 화면에는 방향키·Enter가 없다 — 힌트를 세우지 않는다. */
 @media (pointer: coarse) {
-  .ai-gateway-palette-kbd {
+  .models-palette-kbd {
     display: none;
   }
 }
 
-.ai-gateway-palette-list {
+.models-palette-list {
   flex: none;
-  height: var(--ai-gateway-palette-list-height, 460px);
+  height: var(--models-palette-list-height, 460px);
   min-width: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -349,7 +348,7 @@
 }
 
 /* 공급자 머리글은 선택지가 아니다 — 대화 모델 메뉴의 공급자 캡션과 같은 문장형 글자로 서고 스크롤에 붙는다. */
-.ai-gateway-palette-group {
+.models-palette-group {
   position: sticky;
   z-index: 1;
   top: 0;
@@ -362,19 +361,19 @@
   background: var(--popover-face);
 }
 
-.ai-gateway-palette-group .ai-gateway-provider-glyph {
+.models-palette-group .models-provider-glyph {
   width: 18px;
   height: 18px;
   border-radius: 5px;
 }
 
-.ai-gateway-palette-group .ai-gateway-provider-glyph svg {
+.models-palette-group .models-provider-glyph svg {
   width: 10px;
   height: 10px;
 }
 
 /* 구역 머리는 공통 팝업의 머리 문법이다 — 공유 머리글(.objective-launch-variant-caption)과 같은 12px 보통 굵기 보조색. */
-.ai-gateway-palette-group-name {
+.models-palette-group-name {
   color: var(--text-secondary);
   font-family: var(--font-ui);
   font-size: var(--t-sm);
@@ -384,7 +383,7 @@
 
 /* 머리글 오른쪽의 프로바이더 인증 — [구독/API key] [로그인·로그아웃]. 순위와 엔드포인트는
    켠 모델이 있어야 뜻이 있는 값이라 로스터 묶음 머리글에 선다. */
-.ai-gateway-palette-group-controls {
+.models-palette-group-controls {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -396,7 +395,7 @@
 
 /* API key 글자가 곧 로그인 버튼이다 — 라벨과 버튼을 따로 세우면 머리글이 두 마디로 늘어난다.
    부제와 같은 잉크로 서고 hover에서만 밑줄로 눌림을 예고한다. */
-.ai-gateway-palette-signin {
+.models-palette-signin {
   padding: 0;
   border: 0;
   background: transparent;
@@ -409,30 +408,30 @@
   cursor: pointer;
 }
 
-.ai-gateway-palette-signin:hover:not(:disabled),
-.ai-gateway-palette-signin[aria-expanded="true"] {
+.models-palette-signin:hover:not(:disabled),
+.models-palette-signin[aria-expanded="true"] {
   color: var(--text-primary);
   text-decoration-style: solid;
 }
 
-.ai-gateway-palette-signin:focus-visible { box-shadow: var(--focus-face);
+.models-palette-signin:focus-visible { box-shadow: var(--focus-face);
 }
 
-.ai-gateway-palette-signin:disabled {
+.models-palette-signin:disabled {
   cursor: not-allowed;
   opacity: var(--control-disabled-opacity);
 }
 
 /* 순위 셀렉트의 말풍선 — 라벨은 축 이름만 말하고, hover·키보드 포커스에서 뜻을 말한 뒤 목록이
    열리면 물러난다(열린 목록 위에 겹치면 두 층이 같은 자리를 다툰다). 기준 상자는 이 래퍼다. */
-.ai-gateway-priority-wrap {
+.models-priority-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
 }
 
-.ai-gateway-priority-tip {
+.models-priority-tip {
   position: absolute;
   z-index: 1;
   top: calc(100% + var(--space-1));
@@ -454,25 +453,25 @@
   pointer-events: none;
 }
 
-.ai-gateway-priority-wrap:hover:not(:has([aria-expanded="true"])) .ai-gateway-priority-tip,
-.ai-gateway-priority-wrap:has(:focus-visible):not(:has([aria-expanded="true"])) .ai-gateway-priority-tip {
+.models-priority-wrap:hover:not(:has([aria-expanded="true"])) .models-priority-tip,
+.models-priority-wrap:has(:focus-visible):not(:has([aria-expanded="true"])) .models-priority-tip {
   visibility: visible;
 }
 
 /* 머리글 아래 접히는 키 입력 줄 — 항목과 같은 들여쓰기로 그 프로바이더에 속함을 말한다. */
-.ai-gateway-palette-list .ai-gateway-key-form {
+.models-palette-list .models-key-form {
   display: flex;
   flex-wrap: nowrap;
   padding: var(--space-1) var(--space-2) var(--space-2) 34px;
 }
 
-.ai-gateway-palette-list .ai-gateway-key-input {
+.models-palette-list .models-key-input {
   flex: 1 1 auto;
   max-width: none;
 }
 
 /* 항목: 이름 → 등급·창 한 줄. 공급자는 머리글이 말하므로 접두를 두지 않는다. 활성은 중립 워시 하나로만 말한다. */
-.ai-gateway-palette-hit {
+.models-palette-hit {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -485,15 +484,15 @@
 }
 
 /* 행 상태는 공통 팝업의 중립 워시다 — hover 7%, 고른 행 9%. */
-.ai-gateway-palette-hit:hover {
+.models-palette-hit:hover {
   background: var(--wash-hover);
 }
 
-.ai-gateway-palette-hit.is-active {
+.models-palette-hit.is-active {
   background: var(--wash-selected);
 }
 
-.ai-gateway-palette-hit-name {
+.models-palette-hit-name {
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-ui);
@@ -502,7 +501,7 @@
   white-space: nowrap;
 }
 
-.ai-gateway-palette-hit-hint {
+.models-palette-hit-hint {
   min-width: 0;
   overflow: hidden;
   color: var(--text-tertiary);
@@ -514,7 +513,7 @@
   white-space: nowrap;
 }
 
-.ai-gateway-palette-empty {
+.models-palette-empty {
   margin: 0;
   padding: var(--space-6);
   color: var(--text-tertiary);
@@ -525,7 +524,7 @@
 
 /* 바닥 줄 — 변형 줄과 추가 버튼이 한 줄에 선다. 넓을 때는 접지 않는다: 버튼이 아래로 내려가면
    변형과 버튼이 한 문장("이 변형을 추가")으로 읽히지 않는다. */
-.ai-gateway-palette-foot {
+.models-palette-foot {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
@@ -535,7 +534,7 @@
   border-top: 1px solid var(--popover-divider);
 }
 
-.ai-gateway-palette-foot-label {
+.models-palette-foot-label {
   color: var(--text-tertiary);
   font-family: var(--font-ui);
   font-size: var(--t-sm);
@@ -543,14 +542,14 @@
 
 /* 변형 줄 — 컨텍스트 창과 Fast를 사다리와 같은 평평한 글자 칸으로 펼치고 하나만 고른다.
    고른 칸만 brass 밑줄(위치), 이미 켠 칸은 옅은 잉크와 점 하나로 구분한다. */
-.ai-gateway-variant-row {
+.models-variant-row {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px var(--space-4);
   min-width: 0;
 }
 
-.ai-gateway-variant {
+.models-variant {
   padding: 4px 0;
   border: 0;
   background: transparent;
@@ -565,43 +564,43 @@
   transition: color var(--duration-fast) var(--ease-spring), text-decoration-color var(--duration-fast) var(--ease-spring);
 }
 
-.ai-gateway-variant:hover:not(.is-on) {
+.models-variant:hover:not(.is-on) {
   color: var(--text-primary);
 }
 
-.ai-gateway-variant:focus-visible {
+.models-variant:focus-visible {
   border-radius: 2px;
   box-shadow: var(--focus-face);
 }
 
-.ai-gateway-variant.is-enabled {
+.models-variant.is-enabled {
   color: var(--text-tertiary);
 }
 
-.ai-gateway-variant.is-enabled::after {
+.models-variant.is-enabled::after {
   content: " ·";
   color: var(--text-tertiary);
 }
 
-.ai-gateway-variant.is-on {
+.models-variant.is-on {
   color: var(--text-primary);
   font-weight: var(--weight-medium);
   text-decoration-color: var(--brass);
 }
 
-/* 추가 버튼은 바닥 줄의 마지막 칸이다 — 면·글자는 1차 버튼(.ai-gateway-add-button) 그대로다. */
-.ai-gateway-palette-add {
+/* 추가 버튼은 바닥 줄의 마지막 칸이다 — 면·글자는 1차 버튼(.models-add-button) 그대로다. */
+.models-palette-add {
   margin-left: auto;
 }
 
 /* ── 프로바이더 설정 컨트롤(로스터 머리글) ─────────────────────── */
 /* 순위가 있는 셀렉트는 트리거 글자만 한 단계 진한 잉크 — 순번 배지와 같은 농도 문법이다. */
-.ai-gateway-priority-select.is-ranked {
+.models-priority-select.is-ranked {
   --fc-select-compact-tone: var(--text-primary);
 }
 
 /* API key 로그인 폼 — 서비스 행의 컨트롤 자리와 팔레트 머리글 아래에 접히는 줄로 선다. */
-.ai-gateway-key-form {
+.models-key-form {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -609,11 +608,11 @@
   min-width: 0;
 }
 
-.ai-gateway-key-form.is-compact {
+.models-key-form.is-compact {
   flex: 1 1 auto;
 }
 
-.ai-gateway-key-input {
+.models-key-input {
   flex: 1 1 140px;
   min-width: 0;
   max-width: 260px;
@@ -627,24 +626,24 @@
   font-size: var(--font-code-size);
 }
 
-.ai-gateway-key-input::placeholder {
+.models-key-input::placeholder {
   color: var(--text-tertiary);
 }
 
-.ai-gateway-key-input:hover:not(:disabled) {
+.models-key-input:hover:not(:disabled) {
   border-color: var(--control-hover-rim);
 }
 
-.ai-gateway-key-input:focus-visible { box-shadow: var(--focus-face);
+.models-key-input:focus-visible { box-shadow: var(--focus-face);
 }
 
-.ai-gateway-key-input:disabled {
+.models-key-input:disabled {
   cursor: not-allowed;
   opacity: var(--control-disabled-opacity);
 }
 
 /* 머리글의 로그아웃 — 상태 점 없이 글자 하나. 로그인됨은 로그아웃 버튼이 있다는 사실이 말한다. */
-.ai-gateway-key-signout {
+.models-key-signout {
   padding: 2px var(--space-2);
   border: 0;
   border-radius: var(--radius-pill);
@@ -656,37 +655,37 @@
   transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 
-.ai-gateway-key-signout:hover:not(:disabled) {
+.models-key-signout:hover:not(:disabled) {
   background: var(--control-wash);
   color: var(--text-primary);
 }
 
-.ai-gateway-key-signout:focus-visible { box-shadow: var(--focus-face);
+.models-key-signout:focus-visible { box-shadow: var(--focus-face);
 }
 
-.ai-gateway-key-signout:disabled {
+.models-key-signout:disabled {
   cursor: not-allowed;
   opacity: var(--control-disabled-opacity);
 }
 
 @container (max-width: 720px) {
   /* 좁은 카드에서는 팔레트가 카드 폭을 다 쓰고, 폭 손잡이는 뜻이 없어 접힌다. */
-  .ai-gateway-palette {
+  .models-palette {
     width: 100%;
   }
 
-  .ai-gateway-palette-resize.is-e,
-  .ai-gateway-palette-resize.is-se {
+  .models-palette-resize.is-e,
+  .models-palette-resize.is-se {
     display: none;
   }
 
   /* 좁은 카드에서는 변형 줄이 한 줄을 다 쓰고 칸이 접힌다 — 넓은 폭의 "한 줄" 규율은 폭이
      있을 때의 이야기이고, 여기서 nowrap을 고집하면 추가 버튼이 카드 밖으로 나간다. */
-  .ai-gateway-palette-foot {
+  .models-palette-foot {
     flex-wrap: wrap;
   }
 
-  .ai-gateway-variant-row {
+  .models-variant-row {
     flex: 1 1 100%;
   }
 }
@@ -828,13 +827,13 @@
 
 /* 고대비(forced-colors) — 워시·밑줄이 걷히는 환경에서는 켜짐을 시스템 선택색으로 말한다. */
 @media (forced-colors: active) {
-  .ai-gateway-variant.is-on,
-  .ai-gateway-effort-level.is-on {
+  .models-variant.is-on,
+  .models-effort-level.is-on {
     background: SelectedItem;
     color: SelectedItemText;
   }
   /* 고대비 — 면이 걷히므로 쉬는 컨트롤의 테두리를 시스템색으로 되살린다(Quiet Controls C′). */
-  .ai-gateway-add-button { border: 1px solid ButtonBorder; }
+  .models-add-button { border: 1px solid ButtonBorder; }
 }
 
 /* 패널 안 허용 요청 — 컴퓨터 사용 승인 카드가 대화 면 바닥에 떠서 레이아웃을 밀지 않는다. */
@@ -861,64 +860,64 @@
 .session-watch-bubble__text { min-width: 0; }
 .session-watch-bubble.is-reveal { color: var(--text-primary); }
 
-/* AI Gateway 설정 화면 안만 — 채운 면, 테두리 없음. 공유 컨트롤의 전역 규칙은 바꾸지 않는다. */
-.ai-gateway-models,
-.ai-gateway-field-trigger {
+/* Model catalog 설정 화면 안만 — 채운 면, 테두리 없음. 공유 컨트롤의 전역 규칙은 바꾸지 않는다. */
+.models-models,
+.models-field-trigger {
   --agw-fill: var(--control-rest-hover);
   --agw-fill-hover: color-mix(in oklab, var(--text-primary) 14%, transparent);
   --agw-fill-on: color-mix(in oklab, var(--text-primary) 20%, transparent);
 }
 /* 공급자 로그인 행 — [박스 없는 글리프] 이름 … 상태. SettingsItem의 icon 슬롯은
    서지 않아 직접 행을 그린다. */
-.ai-gateway-login-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; min-height: 48px; padding: 8px 2px; }
-.ai-gateway-login-row + .ai-gateway-login-row { border-top: 1px solid var(--hairline); }
+.models-login-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; min-height: 48px; padding: 8px 2px; }
+.models-login-row + .models-login-row { border-top: 1px solid var(--hairline); }
 /* 이름 · 연결 방식(ACP / OAuth API / API 키) · 필요할 때만 「?」 — 한 줄 머리로 묶어 남는 폭을 차지한다. */
-.ai-gateway-provider-heading { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; }
-.ai-gateway-login-row > .settings-help-line { flex: 1 0 100%; box-sizing: border-box; margin: -4px 0 0; padding-left: 24px; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.45; }
-.ai-gateway-transport { flex: none; color: var(--text-tertiary); font-family: var(--font-ui); font-size: var(--t-xs); white-space: nowrap; }
-.ai-gateway-login-control { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; min-width: 0; }
+.models-provider-heading { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; }
+.models-login-row > .settings-help-line { flex: 1 0 100%; box-sizing: border-box; margin: -4px 0 0; padding-left: 24px; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.45; }
+.models-transport { flex: none; color: var(--text-tertiary); font-family: var(--font-ui); font-size: var(--t-xs); white-space: nowrap; }
+.models-login-control { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; min-width: 0; }
 /* 키 입력 폼은 내용 폭(최대 260px 입력)이 아니라 작은 기준 폭으로 줄 바꿈을 판단하고, 남는 폭만큼 다시 자란다. */
-.ai-gateway-login-control:has(> .ai-gateway-key-form) { flex: 1 1 200px; }
-.ai-gateway-login { font-size: var(--t-xs); color: var(--text-secondary); }
-button.ai-gateway-login { border: 0; padding: 0; background: transparent; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; transition: color 120ms ease; }
-button.ai-gateway-login:hover { color: var(--text-primary); }
-.ai-gateway-login.is-needed { color: var(--warn, var(--text-secondary)); }
-.ai-gateway-login.is-unknown { color: var(--text-tertiary); }
+.models-login-control:has(> .models-key-form) { flex: 1 1 200px; }
+.models-login { font-size: var(--t-xs); color: var(--text-secondary); }
+button.models-login { border: 0; padding: 0; background: transparent; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; transition: color 120ms ease; }
+button.models-login:hover { color: var(--text-primary); }
+.models-login.is-needed { color: var(--warn, var(--text-secondary)); }
+.models-login.is-unknown { color: var(--text-tertiary); }
 /* 라우팅 풀 안내 행 — [겹친 글리프] 제목·설명 … 대화에서 열기. */
-.ai-gateway-pool-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; min-height: 56px; padding: 10px 2px; }
-.ai-gateway-pool-text { flex: 1 1 180px; display: grid; gap: 2px; min-width: 0; }
-.ai-gateway-pool-title { margin: 0; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-base); font-weight: var(--weight-medium); }
-.ai-gateway-pool-help { margin: 0; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-sm); line-height: 1.45; }
-.ai-gateway-pool-row .ai-gateway-add-button { margin-left: auto; }
+.models-pool-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; min-height: 56px; padding: 10px 2px; }
+.models-pool-text { flex: 1 1 180px; display: grid; gap: 2px; min-width: 0; }
+.models-pool-title { margin: 0; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-base); font-weight: var(--weight-medium); }
+.models-pool-help { margin: 0; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-sm); line-height: 1.45; }
+.models-pool-row .models-add-button { margin-left: auto; }
 /* 풀의 공급자 겹침 — 3개까지 -5px씩 겹치고, 넘은 몫은 +N 하나로 말한다. 비면 ＋ 하나가 칸을 지킨다. */
-.ai-gateway-pool-stack { display: inline-flex; align-items: center; flex: none; }
-.ai-gateway-pool-stack > span + span { margin-left: -5px; }
-.ai-gateway-pool-stack > .ai-gateway-pool-more { margin-left: 3px; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
-.ai-gateway-pool-empty { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--text-tertiary); font-size: var(--t-sm); }
-.ai-gateway-field-trigger.fc-coord-trigger.is-field {
+.models-pool-stack { display: inline-flex; align-items: center; flex: none; }
+.models-pool-stack > span + span { margin-left: -5px; }
+.models-pool-stack > .models-pool-more { margin-left: 3px; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+.models-pool-empty { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--text-tertiary); font-size: var(--t-sm); }
+.models-field-trigger.fc-coord-trigger.is-field {
   border: 0; border-radius: 10px; background: var(--agw-fill);
   margin: 0 0 0 auto; padding: 6px 28px 6px 12px; gap: 8px;
   transition: background 120ms ease, color 120ms ease;
 }
-.ai-gateway-field-trigger.fc-coord-trigger.is-field:hover,
-.ai-gateway-field-trigger.fc-coord-trigger.is-field[aria-expanded="true"] { background: var(--agw-fill-hover); color: var(--text-primary); }
-.ai-gateway-models .ai-gateway-key-input { border: 0; border-radius: 10px; background: var(--agw-fill); transition: background 120ms ease; }
-.ai-gateway-models .ai-gateway-key-input:hover:not(:disabled),
-.ai-gateway-models .ai-gateway-key-input:focus-visible { border: 0; background: var(--agw-fill-hover); }
-.ai-gateway-models .ai-gateway-add-button,
-.ai-gateway-models .ai-gateway-signout {
+.models-field-trigger.fc-coord-trigger.is-field:hover,
+.models-field-trigger.fc-coord-trigger.is-field[aria-expanded="true"] { background: var(--agw-fill-hover); color: var(--text-primary); }
+.models-models .models-key-input { border: 0; border-radius: 10px; background: var(--agw-fill); transition: background 120ms ease; }
+.models-models .models-key-input:hover:not(:disabled),
+.models-models .models-key-input:focus-visible { border: 0; background: var(--agw-fill-hover); }
+.models-models .models-add-button,
+.models-models .models-signout {
   border: 0; border-radius: var(--radius-pill); background: var(--agw-fill); color: var(--text-primary);
   min-height: 32px; padding: 6px 14px; font: inherit; cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
-.ai-gateway-models .ai-gateway-add-button:hover:not(:disabled),
-.ai-gateway-models .ai-gateway-signout:hover:not(:disabled) { background: var(--agw-fill-hover); color: var(--text-primary); }
-.ai-gateway-models .ai-gateway-add-button:focus-visible,
-.ai-gateway-models .ai-gateway-signout:focus-visible,
-.ai-gateway-models .ai-gateway-key-input:focus-visible { box-shadow: var(--focus-face); }
+.models-models .models-add-button:hover:not(:disabled),
+.models-models .models-signout:hover:not(:disabled) { background: var(--agw-fill-hover); color: var(--text-primary); }
+.models-models .models-add-button:focus-visible,
+.models-models .models-signout:focus-visible,
+.models-models .models-key-input:focus-visible { box-shadow: var(--focus-face); }
 @media (forced-colors: active) {
-  .ai-gateway-field-trigger.fc-coord-trigger.is-field,
-  .ai-gateway-models .ai-gateway-key-input,
-  .ai-gateway-models .ai-gateway-add-button,
-  .ai-gateway-models .ai-gateway-signout { border: 1px solid ButtonBorder; }
+  .models-field-trigger.fc-coord-trigger.is-field,
+  .models-models .models-key-input,
+  .models-models .models-add-button,
+  .models-models .models-signout { border: 1px solid ButtonBorder; }
 }

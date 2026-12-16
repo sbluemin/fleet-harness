@@ -1,7 +1,7 @@
-import type { ClaudeGatewayInput } from "./contracts.js";
+import type { ClaudeInput } from "./contracts.js";
 
 /** 사용자 입력만 받는다 — URL·파일 경로·vendor 객체는 이 경계를 넘지 않는다. */
-export function assertClaudeGatewayInput(input: unknown): asserts input is ClaudeGatewayInput {
+export function assertClaudeInput(input: unknown): asserts input is ClaudeInput {
   if (typeof input === "string" && input.trim()) return;
   if (Array.isArray(input) && input.length > 0 && input.every((block) => {
     if (!block || typeof block !== "object") return false;

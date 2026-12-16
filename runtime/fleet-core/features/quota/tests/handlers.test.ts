@@ -4,8 +4,8 @@ import path from "node:path";
 import type { QuotaRouteContext } from "../host/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import type { ProviderDto, QuotaService } from "@fleet-console/ai-gateway";
-import { ANTIGRAVITY_POLL_INTERVAL_MS } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderDto, QuotaService } from "@fleet-console/models";
+import { ANTIGRAVITY_POLL_INTERVAL_MS } from "@fleet-console/protocol/features/models/shared/quota";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -20,7 +20,7 @@ import {
 import { createQuotaFeature } from "../host/index.js";
 import { handleAntigravityRefresh, handleConnect, handleProviderLogin, handleSpendBudget, handleSummary } from "../host/handlers.js";
 import { PROVIDER_ORDER_DEFAULT, sanitizeProviderOrder, shiftProviderOrder } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import type { LoginGateway, SettingsSerializer, SpendBudgetGateway } from "../host/handlers.js";
+import type { LoginPort, SettingsSerializer, SpendBudgetPort } from "../host/handlers.js";
 
 function createSerializer(): SettingsSerializer {
   let chain = Promise.resolve();
@@ -43,6 +43,10 @@ function harness(
   const ctx = {
     host: {
       isLocalCliRequest: () => true,
+      getClaudeAccounts: () => ({
+        auth: async () => ({ status: "signed_in", accountId: "aa1122334455" }),
+        list: async () => ({ selectedId: "aa1122334455", rows: [{ id: "aa1122334455" }, { id: "bb1122334455" }] }),
+      }),
       security: { isTerminalAuthorized: () => true },
       storage: { read: readJson, write: writeJson },
       http: {
@@ -92,7 +96,7 @@ describe("quota route handlers", () => {
   });
 
   it("guards the settings-writing connect route with method, auth, and media-type gates", async () => {
-    const request = { provider: "claude", connected: true };
+    const request = { provider: "claude", connected: true, id: "aa1122334455" };
     const wrongMethod = harness("GET", "/api/v1/quota/connect", request);
     await handleConnect(wrongMethod.req, wrongMethod.res, wrongMethod.ctx, wrongMethod.service, wrongMethod.serializeSettings);
     expect(wrongMethod.writes).toEqual([{ status: 405, payload: { error: "method_not_allowed" } }]);
@@ -112,11 +116,20 @@ describe("quota route handlers", () => {
     await handleConnect(pending.req, pending.res, pending.ctx, pending.service, pending.serializeSettings);
     expect(pending.writes).toEqual([{ status: 409, payload: { error: "quota_migration_pending" } }]);
     expect(pending.service.getSummary).not.toHaveBeenCalled();
+
+    const stale = harness("POST", "/api/v1/quota/connect", { ...request, id: "bb1122334455" });
+    await handleConnect(stale.req, stale.res, stale.ctx, stale.service, stale.serializeSettings);
+    expect(stale.writes[0]?.status).toBe(409);
+    expect(stale.writeJson).not.toHaveBeenCalled();
+
+    const own = harness("POST", "/api/v1/quota/connect", request);
+    await handleConnect(own.req, own.res, own.ctx, own.service, own.serializeSettings);
+    expect(own.writeJson).toHaveBeenCalledWith({ claudeAccountIds: [request.id] });
   });
 
   it("forwards provider sign-in calls to Console only for authorized callers", async () => {
     // 프록시는 서버 자신의 Origin으로 Gateway를 부른다 — 브라우저 호출자를 거르는 문은 이 라우트뿐이다.
-    const gateway = { call: vi.fn(async () => ({ status: 200, payload: { signedIn: false } })) } satisfies LoginGateway;
+    const gateway = { call: vi.fn(async () => ({ status: 200, payload: { signedIn: false } })) } satisfies LoginPort;
     for (const [method, url, action] of [
       ["POST", "/api/v1/quota/codex/logout", "logout"],
       ["GET", "/api/v1/quota/codex/status?loginId=abc", "status"],
@@ -146,9 +159,9 @@ describe("quota route handlers", () => {
   });
 
   it("forwards budget saves and clears to the gateway and returns the refreshed summary", async () => {
-    const gateway = { setBudget: vi.fn(async () => ({ status: 200, payload: { ok: true } })) } satisfies SpendBudgetGateway;
+    const gateway = { setBudget: vi.fn(async () => ({ status: 200, payload: { ok: true } })) } satisfies SpendBudgetPort;
     for (const [provider, body] of [
-      ["gemini", { usd: "10" }],
+      ["anthropic", { usd: "10" }],
       ["anthropic", { usd: null }],
     ] as const) {
       const test = harness("POST", `/api/v1/quota/${provider}-budget`, body);
@@ -158,8 +171,8 @@ describe("quota route handlers", () => {
       expect(test.service.getSummary).toHaveBeenCalledTimes(1);
     }
 
-    const bad = harness("POST", "/api/v1/quota/gemini-budget", { usd: 10 });
-    await handleSpendBudget(bad.req, bad.res, bad.ctx, "gemini", gateway, bad.service);
+    const bad = harness("POST", "/api/v1/quota/anthropic-budget", { usd: 10 });
+    await handleSpendBudget(bad.req, bad.res, bad.ctx, "anthropic", gateway, bad.service);
     expect(bad.writes).toEqual([{ status: 400, payload: { error: "invalid_budget_request" } }]);
     expect(gateway.setBudget).toHaveBeenCalledTimes(2);
   });
@@ -167,7 +180,7 @@ describe("quota route handlers", () => {
 
 describe("Claude sign-in through the quota routes", () => {
   it("preserves paste and refuses unconfirmed or remote CLI actions before proxying", async () => {
-    const gateway = { call: vi.fn(async () => ({ status: 200, payload: { accepted: true } })) } satisfies LoginGateway;
+    const gateway = { call: vi.fn(async () => ({ status: 200, payload: { accepted: true } })) } satisfies LoginPort;
     const confirmation = { confirmed: true, authRevision: "observed-a" };
     for (const body of [{}, { confirmed: true }, { ...confirmation, extra: true }]) {
       const logout = harness("POST", "/api/v1/quota/claude/logout", body);
@@ -196,7 +209,6 @@ describe("Claude sign-in through the quota routes", () => {
 describe("provider order", () => {
   it("drops unknown ids, keeps the saved sequence, and appends missing providers in the default order", () => {
     expect(sanitizeProviderOrder(["gemini", "retired", "gemini", "claude"])).toEqual([
-      "gemini",
       "claude",
       "anthropic",
       "codex",
@@ -207,11 +219,10 @@ describe("provider order", () => {
   });
 
   it("moves a provider one step and leaves the ends alone", () => {
-    expect(shiftProviderOrder(["claude", "gemini", "codex"], "gemini", -1)).toEqual([
-      "gemini",
+    expect(shiftProviderOrder(["claude", "anthropic", "codex"], "anthropic", -1)).toEqual([
+      "anthropic",
       "claude",
       "codex",
-      "anthropic",
       "antigravity",
     ]);
     expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "claude", -1)).toEqual([...PROVIDER_ORDER_DEFAULT]);
@@ -625,6 +636,10 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
 
     const feature = createQuotaFeature({
       isLocalCliRequest: () => true,
+      getClaudeAccounts: () => ({
+        auth: async () => ({ status: "signed_in", accountId: "aa1122334455" }),
+        list: async () => ({ selectedId: "aa1122334455", rows: [{ id: "aa1122334455" }, { id: "bb1122334455" }] }),
+      }),
       server: { origin: () => "http://127.0.0.1:1" },
       storage: { read: async () => ({}), write: async () => {} },
       antigravityCache: store,

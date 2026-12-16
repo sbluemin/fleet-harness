@@ -6,8 +6,8 @@ import type { CommodoreCoordinates } from "@fleet-console/protocol/features/comm
 import { MAX_TRANSCRIPT_TEXT } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CommodoreStoreError } from "./errors.js";
 import type { CommodoreMessageInput } from "./messaging.js";
-import { canonicalModelId, clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
-import type { ModelRosterHost } from "../../ai-gateway/host/model-ports.js";
+import { canonicalModelId, clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts, type ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
+import type { ModelRosterHost } from "../../models/host/model-ports.js";
 
 /** 생성 도구에서 모델을 생략했을 때의 사령관·지휘관 기본 좌표. */
 const CREATE_DEFAULTS = { model: "opus[1m]", effort: "high", commanderEffort: "medium" } as const;

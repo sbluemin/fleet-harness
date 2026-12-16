@@ -1,4 +1,4 @@
-import { lowestQualifyingEffort, type AiGatewayRole, type AiGatewayRoleThresholds } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
+import { lowestQualifyingEffort, type ModelPoolRole, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { Translate } from "@fleet-console/i18n";
 
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -8,7 +8,7 @@ import type { CommodoreMessageKey } from "./i18n/index.js";
  * 지능 점수 안내 — 사령관·지휘관 선택기와 라우팅 풀이 같이 쓰는 표시 부품.
  *
  * 점수·기준값은 Gateway 레지스트리가 원천이고(로스터 칩의 `intelligence`, 카탈로그의 `intelligence`·`roleThresholds`),
- * 「기준에 닿는 가장 낮은 강도」 규칙은 `@fleet-console/ai-gateway/model-family` 한 곳에 있다. 표시 전용이다 —
+ * 「기준에 닿는 가장 낮은 강도」 규칙은 `@fleet-console/models/model-family` 한 곳에 있다. 표시 전용이다 —
  * 라우팅·저장값은 이 모듈을 읽지 않는다. 점수가 없는 강도·모델은 낮은 점수로 치지 않는다(추천도 경고도 없다).
  * 어조는 제안이다 — Fleet가 권하는 모델을 담백하게 보여 줄 뿐, 기준 아래를 경고하거나 고치라고 하지 않는다.
  */
@@ -19,11 +19,11 @@ export type IntelligenceScores = Readonly<Partial<Record<string, number>>>;
 
 /** 화면에 기준선을 그릴 역할과 그 기준값. 기준값을 아직 모르면 안내 전체가 서지 않는다. */
 export interface RoleGuide {
-  readonly role: AiGatewayRole;
+  readonly role: ModelPoolRole;
   readonly threshold: number;
 }
 
-export function roleGuide(role: AiGatewayRole, thresholds: AiGatewayRoleThresholds | null): RoleGuide | null {
+export function roleGuide(role: ModelPoolRole, thresholds: ModelPoolRoleThresholds | null): RoleGuide | null {
   return thresholds ? { role, threshold: thresholds[role] } : null;
 }
 
@@ -55,7 +55,7 @@ export function qualifying(scores: IntelligenceScores, efforts: readonly string[
 }
 
 /** 위쪽을 가리키는 셰브런 — 지휘관 추천은 한 줄, 사령관 추천은 두 줄. */
-export function RankMark({ role, className = "" }: { readonly role: AiGatewayRole; readonly className?: string }) {
+export function RankMark({ role, className = "" }: { readonly role: ModelPoolRole; readonly className?: string }) {
   return (
     <svg className={`commodore-intel-rank${className ? ` ${className}` : ""}`} viewBox="0 0 12 12" aria-hidden="true">
       {role === "overseer" ? <><path d="M2.5 5.5 6 2.5l3.5 3" /><path d="M2.5 9.5 6 6.5l3.5 3" /></> : <path d="M2.5 8 6 4.5 9.5 8" />}

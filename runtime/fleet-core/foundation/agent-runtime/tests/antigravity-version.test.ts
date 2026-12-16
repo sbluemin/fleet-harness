@@ -18,9 +18,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 
 function open(agentInfo: unknown) {
   return createAntigravityRuntime({
+    geminiDir: process.cwd(),
     executable: { command: "fixture-agy", prefixArgs: [] },
     spawnProcess: ({ cwd }) => spawn(process.execPath, ["-e", fakeAgy(agentInfo)], { cwd, env: {}, stdio: ["pipe", "pipe", "pipe"] }),
-  }).open({ origin: { mode: "new" }, model: "fixture-model", cwd: process.cwd() });
+  }).open({ model: "fixture-model", cwd: process.cwd() });
 }
 
 it("compares agy versions against the 1.5.28 floor", () => {

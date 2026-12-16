@@ -39,7 +39,7 @@ export interface AgentSession {
   readonly sessionName?: string;
   /** 생성 시 고정한 auto-memory 정책(true=끔, false=켬). 생략은 기존 설정이며 재개·재기동도 그대로 따른다. */
   readonly disableAutoMemory?: boolean;
-  /** 사람이 그 모델에 고른 속도(일반·Fast·Ultrafast). 그 모델 요청에만 AI Gateway 설정보다 앞서고, 재개·재기동도 그대로 따른다. */
+  /** 사람이 그 모델에 고른 속도(일반·Fast·Ultrafast). 그 모델 요청에만 Model catalog 설정보다 앞서고, 재개·재기동도 그대로 따른다. */
   readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" };
   readonly id?: string;
   /** `id`를 낸 런타임. 생략은 Claude다 — 전사록(`transcriptPath`)을 남기지 않는 런타임의 좌표만 적는다. */
@@ -47,6 +47,8 @@ export interface AgentSession {
   readonly transcriptPath?: string;
   readonly source?: string;
   readonly capturedAt?: string;
+  /** Fleet이 이 Objective의 첫 턴을 CLI 자식에 건넨 시각. CLI 좌표 없이 "시작됨"을 말한다. */
+  readonly startedAt?: string;
   readonly previousSessions?: readonly CapturedAgentSession[];
 }
 

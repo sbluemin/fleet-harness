@@ -1,4 +1,4 @@
-import type { ClaudeGatewayMessage } from "./contracts.js";
+import type { ClaudeMessage } from "./contracts.js";
 
 export type ClaudeExecutionEvent =
   | { readonly kind: "text"; readonly text: string }
@@ -20,12 +20,14 @@ export type ClaudeExecutionEvent =
       readonly isError: boolean;
       readonly detail?: string;
       readonly source: "message" | "incomplete" | "watchdog";
+      /** 자식이 결과나 앞선 assistant에 실은 API 오류 코드(예: `authentication_failed`). 없으면 생략한다. */
+      readonly error?: string;
       /** 자식이 보고한 턴의 사용량. 결과 메시지가 싣지 않으면 없다. */
       readonly usage?: ClaudeExecutionUsage;
     }
   /**
    * 자식이 대화를 요약해 이어 갔다(`compact_boundary`). 턴 시작이든 도구 루프 중간이든 그 자리에서 온다.
-   * 토큰은 자식이 말한 그대로다 — 게이트웨이 모델이면 게이트웨이가 투영한 Claude 좌표다.
+   * 토큰은 자식이 말한 그대로다.
    */
   | {
       readonly kind: "compacted";
@@ -53,7 +55,7 @@ export interface ClaudeExecutionUsage {
 }
 
 export interface ClaudeExecutionEventDecoder {
-  decode(message: ClaudeGatewayMessage): readonly ClaudeExecutionEvent[];
+  decode(message: ClaudeMessage): readonly ClaudeExecutionEvent[];
 }
 
 /**
@@ -75,7 +77,7 @@ export function createClaudeExecutionEventDecoder(): ClaudeExecutionEventDecoder
    */
   let assistantError: string | null = null;
   return {
-    decode(message: ClaudeGatewayMessage): readonly ClaudeExecutionEvent[] {
+    decode(message: ClaudeMessage): readonly ClaudeExecutionEvent[] {
       if (!isRecord(message)) return [];
       if (message.type === "stream_event") return decodeStreamEvent(message);
       if (message.type === "assistant") {
@@ -178,11 +180,13 @@ function decodeResult(message: Record<string, unknown>, contextTokens: number | 
   const usage = decoded === null || contextTokens === null ? decoded : { ...decoded, contextTokens };
   // 결과가 원문을 싣지 않아도 assistant가 실은 오류 코드로 원인을 말한다(미로그인은 이 자리뿐일 수 있다).
   const detail = typeof message.result === "string" ? message.result : assistantError ?? undefined;
+  const error = typeof message.error === "string" && message.error.trim().length > 0 ? message.error.trim() : assistantError ?? undefined;
   return [{
     kind: "result",
     isError: message.is_error === true,
     ...(detail !== undefined ? { detail } : {}),
     source: "message",
+    ...(message.is_error === true && error !== undefined ? { error } : {}),
     ...(usage === null ? {} : { usage }),
   }];
 }

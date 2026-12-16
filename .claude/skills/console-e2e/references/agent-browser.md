@@ -50,7 +50,7 @@ Use the port from [isolated-lock](setup.md#read-the-lock-without-the-token). The
 })();
 ```
 
-Check `window.__fleetE2EMockHits` **and** the rendered state on a free request. A forced `429` can trigger retries. They can inflate hits, reloads reset them, and a synthetic response never reaches the network. A page mock is not a barrier against real provider calls or evidence of host events. For picker states use [model-picker-fixture](../scripts/model-picker-fixture.mjs); for sign-in use [claude-auth-fixture](../scripts/claude-auth-fixture.mjs). On 2026-11-15 `/console/settings?section=agent-cli` opened Appearance; click **AI Gateway** to reach the provider login card.
+Check `window.__fleetE2EMockHits` **and** the rendered state on a free request. A forced `429` can trigger retries. They can inflate hits, reloads reset them, and a synthetic response never reaches the network. A page mock is not a barrier against real provider calls or evidence of host events. For picker states use [model-picker-fixture](../scripts/model-picker-fixture.mjs); for sign-in use [claude-auth-fixture](../scripts/claude-auth-fixture.mjs). Use the account controls in Console settings to reach the provider login card.
 
 ## Driver pitfalls
 

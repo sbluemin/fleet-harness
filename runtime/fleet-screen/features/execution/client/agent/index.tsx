@@ -6,7 +6,7 @@ import { OpenUINavigationContext } from "./openui-boundary.js";
 import { MarkdownLinkBoundary } from "./markdown-link-boundary.js";
 import "@fleet-console/font-picker/styles.css";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../../../workspace/client/components/caption-actions.js";
-import type { ClientModelsCapability } from "../../../ai-gateway/shared/model-ports.js";
+import type { ClientModelsCapability } from "../../../models/shared/model-ports.js";
 import { defineNotificationKind } from "../notifications.js";
 import type { ClientFeatureDescriptor } from "../../../workspace/shared/feature-surfaces.js";
 import type { ObjectiveMenuContext, ObjectiveRenderContext } from "../../shared/client-contract.js";
@@ -26,7 +26,7 @@ import { OBJECTIVE_REVEAL_EVENT_CHANNEL, clearObjectiveReveal, getObjectiveRevea
 import { getT } from "./i18n/index.js";
 
 
-import { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-gateway/client/settings.js";
+import { modelPoolSettingsSection as agentSettingsSection } from "../../../models/client/settings.js";
 import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
 import { installGroupTimeline, useGroupClusters } from "./chat/group-timeline-store.js";
@@ -52,7 +52,7 @@ export const agentObjectiveKind: ObjectiveKindDescriptor = ({
   ],
 });
 
-export { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-gateway/client/settings.js";
+export { modelPoolSettingsSection as agentSettingsSection } from "../../../models/client/settings.js";
 
 export const agentAttentionNotification = defineNotificationKind({
   id: "agent.attention",

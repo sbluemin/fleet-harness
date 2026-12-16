@@ -17,6 +17,13 @@ if (args.includes("--version")) {
   process.stdout.write("2.1.999 (Claude Code)\n");
   process.exit(0);
 }
+// The Console checks the selected account home before every Claude launch. Answer as the seeded account
+// (FAKE_AGENT_EMAIL); this short probe is not an agent and records nothing.
+if (args[0] === "auth" && args[1] === "status") {
+  const email = process.env.FAKE_AGENT_EMAIL;
+  process.stdout.write(`${JSON.stringify(email ? { loggedIn: true, authMethod: "claude.ai", email } : { loggedIn: false, authMethod: "none" })}\n`);
+  process.exit(email ? 0 : 1);
+}
 
 const dir = process.env.FAKE_AGENT_DIR;
 if (!dir) {

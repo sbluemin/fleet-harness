@@ -1,3 +1,5 @@
+import path from "node:path";
+import { isolatedAgentEnv } from "@fleet-console/agent-runtime";
 import os from "node:os";
 
 import {
@@ -8,14 +10,14 @@ import {
   type AgyExecutable,
 } from "@fleet-console/agent-runtime/antigravity";
 import {
-  GATEWAY_MODELS,
+  CATALOG_MODELS,
   HOUR_MS,
   WEEK_MS,
   object as asRecord,
   poolQuotaScope,
   safeTimestamp,
   windowPeriod,
-} from "@fleet-console/ai-gateway";
+} from "@fleet-console/models";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import type {
   ProviderDto,
@@ -24,7 +26,7 @@ import type {
   QuotaWindowPeriod,
   WindowDurationBasis,
   WindowId,
-} from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+} from "@fleet-console/protocol/features/models/shared/quota";
 
 import { ANTIGRAVITY_MAX_WINDOWS, type AntigravityErrorCode } from "./antigravity-cache.js";
 
@@ -67,6 +69,7 @@ export type AntigravityUsageDeps = ({ processes: OwnedProcessPort; runCommand?: 
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly homeDir?: string;
+  readonly runtimeHome: string;
   readonly cwd?: string;
   readonly signal?: AbortSignal;
   readonly now?: () => number;
@@ -114,7 +117,7 @@ export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<
     return errorResult("antigravity_model_turn_latched");
   }
 
-  const childEnv = withAgyAutoUpdateDisabled(env);
+  const childEnv = agyAuthEnv(env, deps.runtimeHome);
   const cwd = deps.cwd ?? os.tmpdir();
   const versionTimeoutMs = positiveTimeout(deps.versionTimeoutMs, ANTIGRAVITY_VERSION_TIMEOUT_MS);
   const loginStatusTimeoutMs = positiveTimeout(deps.loginStatusTimeoutMs, ANTIGRAVITY_LOGIN_STATUS_TIMEOUT_MS);
@@ -302,13 +305,21 @@ export function decodeWslListOutput(buffer: Buffer): string[] {
 // ── Resolution & WSL sleep protection ─────────────────────────────────────────
 
 /** Login uses the same executable, including the stopped-WSL guard, as quota. */
+/** login, logout and usage lack acp's --gemini-dir switch. Do not change the ACP process HOME. */
+export function agyAuthEnv(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  if (!home || !path.isAbsolute(home)) throw new Error("Invalid Antigravity home");
+  const clean = isolatedAgentEnv(env);
+  for (const key of Object.keys(clean)) if (/^(HOME|USERPROFILE)$/i.test(key)) delete clean[key];
+  return withAgyAutoUpdateDisabled({ ...clean, HOME: home, USERPROFILE: home });
+}
+
 export async function resolveAgyForAuth(processes: OwnedProcessPort): Promise<AgyExecutable | undefined> {
   const result = await resolveAntigravityCommand({ processes }, process.platform, process.env, (request) => runAgyProcess(processes, request));
   return "failure" in result ? undefined : result.executable;
 }
 
 async function resolveAntigravityCommand(
-  deps: AntigravityUsageDeps,
+  deps: Omit<AntigravityUsageDeps, "runtimeHome">,
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
   runCommand: RunCommand,
@@ -877,7 +888,7 @@ function usedPercentFromRemainingFraction(fraction: number): number {
 function catalogModelScope(value: unknown): QuotaScope | undefined {
   if (typeof value !== "string") return undefined;
   const key = value.trim().toLowerCase().replace(/ +/g, "-");
-  const model = GATEWAY_MODELS.find(entry => entry.provider === "antigravity" && (
+  const model = CATALOG_MODELS.find(entry => entry.provider === "antigravity" && (
     entry.id === key || entry.upstreamId === key || entry.displayName.toLowerCase() === `antigravity-${key}`
   ));
   return model?.upstreamId ? `model:${model.upstreamId}` : undefined;

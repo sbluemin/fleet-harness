@@ -129,8 +129,8 @@ internal fun buildBuiltInConsoleSections(
       title = { lang -> SettingsStrings.forLanguage(lang).modelsTitle },
       summary = { lang -> SettingsStrings.forLanguage(lang).modelsSubtitle },
       keywords = listOf(
-        "models", "model", "roster", "provider", "gateway", "claude", "codex", "gemini", "antigravity",
-        "모델", "로스터", "공급자", "게이트웨이",
+        "models", "model", "roster", "provider", "claude", "codex", "antigravity",
+        "모델", "로스터", "공급자",
       ),
       isPromotedTopCard = true,
       isAccessible = fullAccessOnly,
@@ -148,7 +148,7 @@ internal fun buildBuiltInConsoleSections(
         extrasController.quotaSummaryLine(strings) ?: strings.usageSubtitle
       },
       keywords = listOf(
-        "usage", "quota", "limit", "claude", "codex", "antigravity", "gemini", "anthropic", "credit",
+        "usage", "quota", "limit", "claude", "codex", "antigravity", "anthropic", "credit",
         "사용량", "한도", "구독", "크레딧", "지출",
       ),
       isAccessible = fullAccessOnly,

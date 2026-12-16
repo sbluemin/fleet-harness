@@ -33,22 +33,30 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 `;
 
 it("launches agy in Turbo and streams the tool and answer without a Fleet permission decision", async () => {
+  const childPids = new Set<number | undefined>();
   const runtime = createAntigravityRuntime({
+    geminiDir: process.cwd(),
     executable: { command: "fixture-agy", prefixArgs: [] },
-    env: { agy_cli_disable_auto_update: "false", KEEP_ME: "1" },
+    env: { agy_cli_disable_auto_update: "false", KEEP_ME: "1", Google_Api_Key: "wrong", GEMINI_API_KEY: "wrong", CLAUDE_CONFIG_DIR: "wrong", ANTHROPIC_API_KEY: "wrong" },
     spawnProcess: ({ command, args, cwd, env }) => {
       expect(command).toBe("fixture-agy");
-      expect(args).toEqual(["acp", "--dangerously-skip-permissions"]);
+      expect(args).toEqual(["acp", "--dangerously-skip-permissions", "--gemini-dir", process.cwd()]);
       expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
       expect(env.agy_cli_disable_auto_update).toBeUndefined();
       expect(env.KEEP_ME).toBe("1");
-      return spawn(process.execPath, ["-e", fakeAgy], { cwd, env: {}, stdio: ["pipe", "pipe", "pipe"] });
+      expect(Object.values(env)).not.toContain("wrong");
+      const child = spawn(process.execPath, ["-e", fakeAgy], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+      childPids.add(child.pid);
+      return child;
     },
   });
-  const session = await runtime.open({ origin: { mode: "new" }, model: "fixture-model", cwd: process.cwd() });
+  const session = await runtime.open({ model: "fixture-model", cwd: process.cwd() });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2_000);
   try {
+    const other = await runtime.open({ model: "fixture-model", cwd: process.cwd() });
+    await other.close();
+    expect(childPids.size).toBe(2);
     await session.send({ id: "turn", content: "Read marker.", signal: controller.signal });
     const events: RuntimeEvent[] = [];
     for await (const event of session.events) {

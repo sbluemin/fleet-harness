@@ -668,12 +668,12 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 }
 
 /* 모델 게이트웨이 — 상단 모델 열기 행 40px 좌측선 정렬 및 압축 트랙 평탄화. */
-.settings-modal .settings-pane .ai-gateway-moved-row {
+.settings-modal .settings-pane .models-moved-row {
   padding: 9px 10px;
   margin: 0 -10px;
   border-radius: var(--radius-md);
 }
-.settings-modal .settings-pane .ai-gateway-moved-row:hover {
+.settings-modal .settings-pane .models-moved-row:hover {
   background: var(--settings-modal-row-hover);
 }
 .settings-modal .settings-pane .compact-timing-body {

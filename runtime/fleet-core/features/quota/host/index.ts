@@ -1,6 +1,6 @@
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
-import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderDto } from "@fleet-console/protocol/features/models/shared/quota";
 import type { QuotaSettingsHost } from "./storage.js";
 import type { ServerOriginPort } from "@fleet-console/infra/http/host-ports";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
@@ -18,12 +18,12 @@ import {
   handleSummary,
   LOGIN_PROVIDERS,
   loginActionsOf,
-  type GatewayQuotaSummary,
+  type ModelQuotaSummary,
   type LoginAction,
-  type LoginGateway,
+  type LoginPort,
   type LoginProvider,
   type QuotaSummarySource,
-  type SpendBudgetGateway,
+  type SpendBudgetPort,
 } from "./handlers.js";
 
 const LOGIN_LABEL: Readonly<Record<LoginProvider, string>> = {
@@ -33,8 +33,7 @@ const LOGIN_LABEL: Readonly<Record<LoginProvider, string>> = {
 };
 
 const LOGIN_ROUTES: readonly { readonly action: LoginAction; readonly method: "GET" | "POST"; readonly summary: (label: string) => string }[] = [
-  { action: "select", method: "POST", summary: () => "Select a ChatGPT account for new turns." },
-  { action: "discover-local", method: "POST", summary: () => "Find the primary ChatGPT sign-in locally." },
+  { action: "select", method: "POST", summary: (label) => `Select a ${label} account for new turns.` },
   { action: "start", method: "POST", summary: (label) => `Start ${label} sign-in from the quota panel.` },
   { action: "auth", method: "GET", summary: (label) => `Read local ${label} CLI authentication.` },
   { action: "status", method: "GET", summary: (label) => `Read ${label} sign-in progress for the quota panel.` },
@@ -46,6 +45,10 @@ const LOGIN_ROUTES: readonly { readonly action: LoginAction; readonly method: "G
 export type QuotaFeatureDeps = {
   readonly server: ServerOriginPort;
   readonly storage: QuotaSettingsHost;
+  readonly getClaudeAccounts: () => {
+    auth(): Promise<{ status: string; accountId?: string }>;
+    list(): Promise<{ selectedId: string | null; rows: readonly { id: string; needsLogin?: boolean }[] }>;
+  };
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   readonly isLocalCliRequest: (req: import("node:http").IncomingMessage) => boolean;
@@ -78,13 +81,13 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     settingsMutation = result.then(() => undefined, () => undefined);
     return result;
   };
-  // Antigravity를 뺀 공급자 수집과 캐시는 Gateway가 소유한다. 플러그인은 Claude 연결 동의와 명시적 새로고침만 전달한다.
+  // Antigravity를 뺀 공급자 수집과 캐시는 모델 호스트가 소유한다. 플러그인은 Claude 연결 동의와 명시적 새로고침만 전달한다.
   // Antigravity CLI 사용량은 이 기능이 15분 자동 조회와 수동 새로고침으로 직접 읽어 캐시한다.
   const service: QuotaSummarySource = {
     async getSummary(options = {}) {
       const origin = ctx.host.server.origin();
       if (!origin) throw new Error("Console is not listening");
-      const url = new URL("/api/v1/ai-gateway/quota", origin);
+      const url = new URL("/api/v1/models/quota", origin);
       url.searchParams.set("codexAccounts", "1");
       if (options.force) url.searchParams.set("force", "1");
       if (options.forceProvider) url.searchParams.set("forceProvider", options.forceProvider);
@@ -94,16 +97,16 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
         redirect: "error",
         signal: AbortSignal.timeout(25_000),
       });
-      if (!response.ok) throw new Error("Gateway quota lookup failed");
-      return await response.json() as GatewayQuotaSummary;
+      if (!response.ok) throw new Error("Model quota lookup failed");
+      return await response.json() as ModelQuotaSummary;
     },
   };
-  // 공급자 로그인은 Console(Gateway)이 소유한다. 플러그인은 getSummary처럼 공개 라우트를 옮겨 부를 뿐이다.
-  const login: LoginGateway = {
+  // 공급자 로그인은 Console이 소유한다. 플러그인은 getSummary처럼 공개 라우트를 옮겨 부를 뿐이다.
+  const login: LoginPort = {
     async call(provider, action, request) {
       const origin = ctx.host.server.origin();
       if (!origin) throw new Error("Console is not listening");
-      const url = new URL(`/api/v1/ai-gateway/oauth/${provider}/${action}`, origin);
+      const url = new URL(`/api/v1/models/oauth/${provider}/${action}`, origin);
       if (request.loginId !== undefined) url.searchParams.set("loginId", request.loginId);
       const response = await fetch(url, {
         method: action === "status" || action === "auth" ? "GET" : "POST",
@@ -132,13 +135,13 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     await handleConnect(req, res, ctx, service, serializeSettings, antigravity);
     return true;
   }, { method: "POST", path: "", summary: "Update provider quota connection state.", category: "Quota", gate: "origin-write", transport: "http" });
-  // 지출 예산은 지출 원장과 같은 파일에 살고 원장은 Gateway가 소유한다. 플러그인은 저장하지 않고
-  // Gateway의 판정을 옮긴 뒤, 저장·초기화된 예산이 반영된 요약을 돌려준다(연결·로그아웃과 같은 규칙).
-  const budget: SpendBudgetGateway = {
+  // 지출 예산은 지출 원장과 같은 파일에 살고 원장은 모델 호스트가 소유한다. 플러그인은 저장하지 않고
+  // 모델 호스트의 판정을 옮긴 뒤, 저장·초기화된 예산이 반영된 요약을 돌려준다(연결·로그아웃과 같은 규칙).
+  const budget: SpendBudgetPort = {
     async setBudget(provider, request) {
       const origin = ctx.host.server.origin();
       if (!origin) throw new Error("Console is not listening");
-      const url = new URL(`/api/v1/ai-gateway/quota/${provider}-budget`, origin);
+      const url = new URL(`/api/v1/models/quota/${provider}-budget`, origin);
       const response = await fetch(url, {
         method: "POST",
         headers: { Origin: origin, Accept: "application/json", "Content-Type": "application/json" },

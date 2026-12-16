@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createEmbeddedMcpServer, defineTool, type ClaudeGatewayMcpServer } from "@fleet-console/agent-runtime/claude";
+import { createEmbeddedMcpServer, defineTool, type ClaudeMcpServer } from "@fleet-console/agent-runtime/claude";
 import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
 import { z } from "zod";
@@ -161,7 +161,7 @@ export interface BrowserPluginOptions {
 
 export interface BrowserPluginConnection {
   recordCaller(): (BrowserCaller & { readonly browserId: string }) | null;
-  readonly embeddedServer: ClaudeGatewayMcpServer;
+  readonly embeddedServer: ClaudeMcpServer;
   /** `embeddedServer`와 같은 도구·같은 핸들러를 정의 목록으로 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP 로 내줄 때 쓴다. */
   readonly tools: readonly ConsoleMcpTool[];
   readonly toolNames: readonly string[];

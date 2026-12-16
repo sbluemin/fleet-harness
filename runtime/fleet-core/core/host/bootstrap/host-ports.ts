@@ -8,7 +8,7 @@ import type { WorkspacePaths } from "../../../features/workspace/host/path-port.
 import type { QuotaSettingsHost } from "../../../features/quota/host/storage.js";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import type { ObjectiveRecordsHost } from "../../../features/objectives/host/records/ports.js";
-import type { ModelRosterHost } from "../../../features/ai-gateway/host/model-ports.js";
+import type { ModelRosterHost } from "../../../features/models/host/model-ports.js";
 export interface ConsoleHostPorts {
   readonly attachments?: AttachmentHost;
   readonly admiralMcp: Pick<AdmiralMcpHost, "connect">;

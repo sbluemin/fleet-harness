@@ -1,10 +1,10 @@
 import type http from "node:http";
 
 import type { QuotaRouteContext } from "./index.js";
-import { parseCliLogout, parseCodexMutation } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
-import type { ProviderDto, QuotaService, QuotaSummaryDto } from "@fleet-console/ai-gateway";
+import { parseCliLogout, parseCodexMutation } from "@fleet-console/protocol/features/models/shared/oauth";
+import type { ProviderDto, QuotaService, QuotaSummaryDto } from "@fleet-console/models";
 
-import { isGatewayQuotaProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { isModelQuotaProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
 export { LOGIN_PROVIDERS, loginActionsOf, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
@@ -20,9 +20,9 @@ export interface AntigravityQuotaHost {
 }
 
 function withAntigravityCache(
-  summary: GatewayQuotaSummary,
+  summary: ModelQuotaSummary,
   antigravity?: Pick<AntigravityQuotaHost, "read">,
-): GatewayQuotaSummary {
+): ModelQuotaSummary {
   if (!antigravity) return summary;
   return {
     ...summary,
@@ -34,32 +34,15 @@ function withAntigravityCache(
 }
 
 /**
- * Gateway quota 라우트를 읽는 창구. `stale`이면 만료된 캐시라도 먼저 받고, 그렇게 받은 응답은
+ * Model quota 라우트를 읽는 창구. `stale`이면 만료된 캐시라도 먼저 받고, 그렇게 받은 응답은
  * `revalidating`으로 갱신이 뒤에서 돌고 있음을 알린다 — 공유 DTO가 아니라 이 응답에만 있다.
  */
 export interface QuotaSummarySource {
   getSummary(options?: NonNullable<Parameters<QuotaService["getSummary"]>[0]> & { readonly stale?: boolean }):
-    Promise<GatewayQuotaSummary>;
+    Promise<ModelQuotaSummary>;
 }
 
-export type GatewayQuotaSummary = QuotaSummaryDto & { readonly revalidating?: boolean };
-
-interface StoredSettings {
-  readonly claudeConnected?: unknown;
-}
-
-async function readStoredSettings(ctx: QuotaRouteContext): Promise<StoredSettings> {
-  const stored = await ctx.host.storage.read();
-  return stored !== null && typeof stored === "object" && !Array.isArray(stored)
-    ? stored as StoredSettings
-    : {};
-}
-
-// 저장 문서에 남길 키의 화이트리스트. 카드 순서·접힘이 없어진 뒤 남은 옛 키(providerOrder·foldedProviders)와
-// claudeConnected는 Gateway(ai-gateway host start.ts)도 직접 읽는다.
-function retainedSettings(settings: StoredSettings): Record<string, unknown> {
-  return typeof settings.claudeConnected === "boolean" ? { claudeConnected: settings.claudeConnected } : {};
-}
+export type ModelQuotaSummary = QuotaSummaryDto & { readonly revalidating?: boolean };
 
 function rejectUnlessJsonPost(
   req: http.IncomingMessage,
@@ -102,9 +85,9 @@ export async function handleSummary(
   }
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   const force = url.searchParams.get("force") === "1";
-  // 한 공급자만 강제로 다시 읽는다(로그인 직후). Gateway 대상이 아닌 id(Antigravity 포함)는 무시해 평소 읽기로 둔다.
+  // 한 공급자만 강제로 다시 읽는다(로그인 직후). 모델 호스트 대상이 아닌 id(Antigravity 포함)는 무시해 평소 읽기로 둔다.
   const requested = url.searchParams.get("forceProvider");
-  const forceProvider = !force && isGatewayQuotaProviderId(requested) ? requested : undefined;
+  const forceProvider = !force && isModelQuotaProviderId(requested) ? requested : undefined;
   const stale = !force && forceProvider === undefined && url.searchParams.get("stale") === "1";
   const summary = await service.getSummary({
     force,
@@ -148,7 +131,7 @@ export async function handleConnect(
   antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
   if (rejectUnlessJsonPost(req, res, ctx)) return;
-  let body: { readonly provider?: unknown; readonly connected?: unknown } | null;
+  let body: { readonly provider?: unknown; readonly connected?: unknown; readonly id?: unknown } | null;
   try {
     body = await ctx.host.http.readJsonBody(req);
   } catch {
@@ -156,22 +139,35 @@ export async function handleConnect(
   }
   if (
     !body
-    || Object.keys(body).length !== 2
+    || Object.keys(body).length !== 3
+    || typeof body.id !== "string" || !/^[a-f0-9]{12}$/.test(body.id)
     || body.provider !== "claude"
     || typeof body.connected !== "boolean"
   ) {
     ctx.host.http.writeJson(res, 400, { error: "invalid_connect_request" });
     return;
   }
-  const connected = body.connected;
+  const { connected, id } = body;
   try {
-    await serializeSettings(async () => {
-      const next = {
-        ...retainedSettings(await readStoredSettings(ctx)),
-        claudeConnected: connected,
-      };
-      await ctx.host.storage.write(next);
+    const accepted = await serializeSettings(async () => {
+      const stored = await ctx.host.storage.read();
+      const controller = ctx.host.getClaudeAccounts();
+      if (connected) {
+        const state = await controller.auth();
+        if (state.status !== "signed_in" || state.accountId !== id) return false;
+      }
+      const claudeAccounts = await controller.list();
+      if (claudeAccounts.selectedId !== id || !claudeAccounts.rows.some((row) => row.id === id && (!connected || !row.needsLogin))) return false;
+      const ids = new Set(claudeAccounts.rows.map((row) => row.id).filter((key) => stored.claudeAccountIds?.includes(key)));
+      if (connected) ids.add(id);
+      else ids.delete(id);
+      await ctx.host.storage.write({ claudeAccountIds: [...ids] });
+      return true;
     });
+    if (!accepted) {
+      ctx.host.http.writeJson(res, 409, { error: "account_conflict" });
+      return;
+    }
   } catch (error) {
     if (!(error instanceof Error) || error.message !== "quota_migration_pending") throw error;
     ctx.host.http.writeJson(res, 409, { error: "quota_migration_pending" });
@@ -187,16 +183,16 @@ export type { LoginAction } from "@fleet-console/protocol/features/quota/shared/
  * 지출 원장의 예산을 가진 공급자 — Quota 화면에서 지출 카드를 그리는 둘뿐이다. 플러그인 라우트
  * 이름(`<id>-budget`)과 게이트웨이 라우트 이름이 이 id로 함께 세워지므로 표가 아니라 타입으로 묶는다.
  */
-export type BudgetProvider = Extract<ProviderId, "gemini" | "anthropic">;
+export type BudgetProvider = Extract<ProviderId, "anthropic">;
 
-export const BUDGET_PROVIDERS = ["gemini", "anthropic"] as const satisfies readonly BudgetProvider[];
+export const BUDGET_PROVIDERS = ["anthropic"] as const satisfies readonly BudgetProvider[];
 
 /**
- * 공급자 지출 원장의 예산 라우트(`/api/v1/ai-gateway/quota/<provider>-budget`)로 가는 창구. 예산은
- * 지출 원장과 같은 파일에 살고 원장은 Gateway가 소유하므로, 플러그인은 저장하지 않고 Gateway의
+ * 공급자 지출 원장의 예산 라우트(`/api/v1/models/quota/<provider>-budget`)로 가는 창구. 예산은
+ * 지출 원장과 같은 파일에 살고 원장은 모델 호스트가 소유하므로, 플러그인은 저장하지 않고 모델 호스트의
  * 판정만 옮긴다.
  */
-export interface SpendBudgetGateway {
+export interface SpendBudgetPort {
   /** `usd: null`은 삭제다. */
   setBudget(
     provider: BudgetProvider,
@@ -214,7 +210,7 @@ export async function handleSpendBudget(
   res: http.ServerResponse,
   ctx: QuotaRouteContext,
   provider: BudgetProvider,
-  gateway: SpendBudgetGateway,
+  port: SpendBudgetPort,
   service: QuotaSummarySource,
   antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
@@ -241,7 +237,7 @@ export async function handleSpendBudget(
   }
   let result: { readonly status: number; readonly payload: unknown };
   try {
-    result = await gateway.setBudget(provider, { usd });
+    result = await port.setBudget(provider, { usd });
   } catch {
     ctx.host.http.writeJson(res, 502, { error: "budget_unavailable" });
     return;
@@ -256,10 +252,10 @@ export async function handleSpendBudget(
 const LOGIN_ID_MAX = 128;
 
 /**
- * Console이 소유하는 로그인 라우트(`/api/v1/ai-gateway/oauth/<provider>/*`)로 가는 창구.
- * 플러그인은 자격·device code·폴링을 갖지 않고 Gateway의 응답(상태 코드와 공개 DTO)을 그대로 옮긴다.
+ * Console이 소유하는 로그인 라우트(`/api/v1/models/oauth/<provider>/*`)로 가는 창구.
+ * 플러그인은 자격·device code·폴링을 갖지 않고 모델 호스트의 응답(상태 코드와 공개 DTO)을 그대로 옮긴다.
  */
-export interface LoginGateway {
+export interface LoginPort {
   call(
     provider: LoginProvider,
     action: LoginAction,
@@ -280,7 +276,7 @@ export async function handleProviderLogin(
   ctx: QuotaRouteContext,
   provider: LoginProvider,
   action: LoginAction,
-  gateway: LoginGateway,
+  port: LoginPort,
   service: QuotaSummarySource,
   antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
@@ -323,7 +319,7 @@ export async function handleProviderLogin(
     }
     const fields = Object.keys(body);
     if (action === "paste") {
-      // 코드는 응답·오류에 되돌려 싣지 않는다. 모양은 Gateway가 판정한다.
+      // 코드는 응답·오류에 되돌려 싣지 않는다. 모양은 모델 호스트가 판정한다.
       if (fields.length !== 2 || !isLoginId(body.loginId) || typeof body.code !== "string") {
         ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
         return;
@@ -335,15 +331,15 @@ export async function handleProviderLogin(
         return;
       }
       request = { body: { loginId: body.loginId } };
-    } else if (action === "logout" && provider !== "codex") {
+    } else if (action === "logout" && provider === "antigravity") {
       const confirmation = parseCliLogout(body);
       if (!confirmation) {
         ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
         return;
       }
       request = { body: confirmation };
-    } else if (provider === "codex") {
-      if (!parseCodexMutation(action, body)) {
+    } else if (provider !== "antigravity") {
+      if (!parseCodexMutation(action, body) || (provider === "claude" && action === "logout" && !body.id)) {
         ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
         return;
       }
@@ -358,12 +354,12 @@ export async function handleProviderLogin(
   }
   let result: { readonly status: number; readonly payload: unknown };
   try {
-    result = await gateway.call(provider, action, request);
+    result = await port.call(provider, action, request);
   } catch {
     ctx.host.http.writeJson(res, 502, { error: "login_unavailable" });
     return;
   }
-  if (provider === "codex" && (action === "logout" || action === "select" || action === "discover-local") && result.status === 200) {
+  if (provider !== "antigravity" && (action === "logout" || action === "select") && result.status === 200) {
     const summary = action === "logout" && !request.body?.id
       ? await service.getSummary() : await service.getSummary({ stale: true });
     ctx.host.http.writeJson(res, 200, withAntigravityCache(summary, antigravity));

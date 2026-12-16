@@ -1,10 +1,10 @@
 .quota-accounts { display: grid; min-width: 0; gap: 3px; container-type: inline-size; }
 .quota-account { min-width: 0; padding: 10px 12px; border-radius: var(--radius-md); }
-.quota-account-row, .quota-account-empty, .quota-account-confirm, .quota-account-actions, .quota-account-identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.quota-account-row, .quota-account-confirm, .quota-account-actions, .quota-account-identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .quota-account-row { display: grid; grid-template-columns: minmax(164px,1fr) minmax(144px,1fr) minmax(160px,.62fr) auto; gap: 16px; }
-.quota-account-empty, .quota-account-confirm, .quota-account-actions { justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
+.quota-account-confirm, .quota-account-actions { justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
 .quota-account-confirm { margin-top: 8px; border-top: 1px solid var(--hairline); padding-top: 8px; }
-.quota-account-confirm > span, .quota-account-empty strong { flex: 1 1 135px; font-size: var(--t-sm); overflow-wrap: anywhere; }
+.quota-account-confirm > span { flex: 1 1 135px; font-size: var(--t-sm); overflow-wrap: anywhere; }
 .quota-account-identity { text-align: left; }
 .quota-account-symbol { display: grid; place-items: center; flex: none; width: 30px; height: 30px; color: var(--text-secondary); border-radius: var(--radius-md); }
 .quota-account-label { display: flex; flex-direction: column; font: var(--weight-medium) var(--t-md)/1.4 var(--font-ui); min-width: 0; overflow-wrap: anywhere; white-space: normal; color: var(--text-primary); }

@@ -1,4 +1,4 @@
-import { stripCodexExecutionSlotHeader } from "@fleet-console/ai-gateway";
+import { isolatedAgentEnv } from "@fleet-console/agent-runtime";
 
 /**
  * Console이 띄우는 에이전트 자식(Claude·Antigravity 공통)에 런타임 포트가 명시 주입하는
@@ -7,7 +7,7 @@ import { stripCodexExecutionSlotHeader } from "@fleet-console/ai-gateway";
  */
 export const FLEET_CALLER_SESSION_ID_ENV = "FLEET_CONSOLE_WORKSPACE_SESSION_ID";
 
-const CONSOLE_INTERNAL_ENV_KEYS = [
+const CONSOLE_INTERNAL_ENV_KEYS = new Set([
   "FLEET_CONSOLE_OWNER_ID",
   "FLEET_CONSOLE_OWNER_KIND",
   "FLEET_CONSOLE_PROTOCOL_VERSION",
@@ -28,23 +28,20 @@ const CONSOLE_INTERNAL_ENV_KEYS = [
   "FLEET_COMPACT_HOOK_TOKEN",
   "FLEET_COMPACT_BASE_URL",
   "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS",
-] as const;
+]);
 
 // 데스크톱 셸이 sidecar에 주입하는 프로토콜 마커와 호스트 내부 힌트가 자식 프로세스로 새어 나가면,
 // 그 안에서 실행된 다른 fleet console이 자신을 desktop sidecar로 오인하거나(리소스 루트 검증 실패)
 // 잘못된 desktop 소유 잠금에 붙는다.
 export function stripConsoleInternalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const next: NodeJS.ProcessEnv = { ...env };
-  for (const key of CONSOLE_INTERNAL_ENV_KEYS) delete next[key];
-  const cleanedCustomHeaders = stripCodexExecutionSlotHeader(next.ANTHROPIC_CUSTOM_HEADERS);
-  if (cleanedCustomHeaders !== undefined) next.ANTHROPIC_CUSTOM_HEADERS = cleanedCustomHeaders;
-  else delete next.ANTHROPIC_CUSTOM_HEADERS;
+  const next = isolatedAgentEnv(env);
+  for (const key of Object.keys(next)) if (CONSOLE_INTERNAL_ENV_KEYS.has(key.toUpperCase())) delete next[key];
   return next;
 }
 
 /**
  * 호스트가 정한 호출자 신원만 자식 환경에 싣는다. 플러그인 env 합병 뒤에 불러 덮어쓰기를 막고,
- * 신원이 없는 세션(비상주 에이전트·이력 재생·인증 프로브 등)에서는 같은 키를 확실히 비운다.
+ * 신원이 없는 세션(비상주 에이전트 등)에서는 같은 키를 확실히 비운다.
  */
 export function withCallerSessionId(
   env: Readonly<Record<string, string | undefined>>,

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { expect, it } from "vitest";
 
 import { createAntigravityRuntime } from "../src/antigravity/index.js";
-import type { RuntimeEvent, RuntimeMcpEndpoint, RuntimeOpenRequest } from "../src/canonical/index.js";
+import type { RuntimeEvent, RuntimeMcpEndpoint } from "../src/canonical/index.js";
 
 // Same child boundary as antigravity-permissions.test.ts. Rows follow agy 1.5.27 ACP as measured in the pre-check
 // (lazy `call_mcp_tool` with ServerName/ToolName/Arguments, and `<server>_<8 hex>` for a second same-named server).
@@ -16,17 +16,8 @@ const lazy = (id, ServerName, ToolName, Arguments) => ({ sessionUpdate: "tool_ca
 const raw = (id, name, rawInput) => ({ sessionUpdate: "tool_call", toolCallId: id, name, status: "completed", rawInput, rawOutput: "ok" });
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const { method, id } = JSON.parse(line);
-  if (method === "initialize") write({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  if (method === "initialize") write({ id, result: { protocolVersion: 1, agentCapabilities: {  } } });
   if (method === "session/new") write({ id, result: { sessionId: "fixture", configOptions: [{ id: "model", currentValue: "fixture-model" }] } });
-  if (method === "session/load") {
-    update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "Report." } });
-    update({ ...lazy("h1", "fleet-commander", "member_message", { to: "Verifier", text: "Check build" }), status: "in_progress" });
-    update({ sessionUpdate: "tool_call_update", toolCallId: "h1", status: "completed", rawOutput: "sent" });
-    update(lazy("h2", "fleet-tools", "use_tool", { server: "fleet-browser", name: "act", arguments: { action: "click" } }));
-    update(raw("h3", "call_mcp_tool", { ServerName: "fleet-commander" }));
-    update(raw("h4", "mcp_blender_9c96adbb_m2_mock_blender_probe", { toolSummary: "probe" }));
-    write({ id, result: { configOptions: [{ id: "model", currentValue: "fixture-model" }] } });
-  }
   if (method === "session/prompt") {
     update(lazy("l1", "fleet-commander", "member_message", { to: "Verifier", text: "Check build" }));
     update(lazy("l2", "fleet-tools", "use_tool", { server: "fleet-commander", name: "followup", arguments: { withdraw: { id: "fu" } } }));
@@ -52,6 +43,7 @@ const mcp: RuntimeMcpEndpoint[] = ["blender", "fleet-commander", "fleet-tools"].
 
 function runtime() {
   return createAntigravityRuntime({
+    geminiDir: process.cwd(),
     executable: { command: "fixture-agy", prefixArgs: [] },
     spawnProcess: ({ cwd }) => spawn(process.execPath, ["-e", fakeAgy], { cwd, env: {}, stdio: ["pipe", "pipe", "pipe"] }),
   });
@@ -66,7 +58,7 @@ async function collect(session: { events: AsyncIterable<RuntimeEvent> }, until: 
   return events;
 }
 
-function byCall(events: readonly RuntimeEvent[], kind: "tool-start" | "history-tool") {
+function byCall(events: readonly RuntimeEvent[], kind: "tool-start") {
   const calls = new Map<string, { tool: unknown; input: unknown }>();
   for (const event of events) {
     if (event.kind === kind) calls.set(event.call.id, { tool: event.call.tool, input: event.input });
@@ -75,7 +67,7 @@ function byCall(events: readonly RuntimeEvent[], kind: "tool-start" | "history-t
 }
 
 it("attributes live call_mcp_tool rows to the wrapped MCP tool and splits agy-renamed `<server>_<8hex>` servers", async () => {
-  const session = await runtime().open({ origin: { mode: "new" }, model: "fixture-model", cwd: process.cwd(), mcp });
+  const session = await runtime().open({ model: "fixture-model", cwd: process.cwd(), mcp });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2_000);
   try {
@@ -120,35 +112,6 @@ it("attributes live call_mcp_tool rows to the wrapped MCP tool and splits agy-re
     expect(calls.get("b1")).toEqual({ tool: { source: "builtin", name: "run_command" }, input: { CommandLine: "ls" } });
   } finally {
     clearTimeout(timer);
-    await session.close();
-  }
-});
-
-it("attributes replayed call_mcp_tool rows the same way in loaded history", async () => {
-  const request: RuntimeOpenRequest = {
-    origin: { mode: "load", session: { runtime: "antigravity", id: "fixture" } }, model: "fixture-model", cwd: process.cwd(), mcp,
-  };
-  const session = await runtime().open(request);
-  try {
-    const events = await collect(session, "history-end");
-    const calls = byCall(events, "history-tool");
-    expect(calls.get("h1")).toEqual({
-      tool: { source: "mcp", server: "fleet-commander", name: "member_message" },
-      input: { to: "Verifier", text: "Check build" },
-    });
-    expect(events).toContainEqual(expect.objectContaining({
-      kind: "history-tool", call: { id: "h1", tool: { source: "mcp", server: "fleet-commander", name: "member_message" } },
-      result: { status: "success", output: "sent" },
-    }));
-    expect(calls.get("h2")).toEqual({
-      tool: { source: "mcp", server: "fleet-tools", name: "use_tool" },
-      input: { server: "fleet-browser", name: "act", arguments: { action: "click" } },
-    });
-    expect(calls.get("h3")).toEqual({ tool: { source: "builtin", name: "call_mcp_tool" }, input: { ServerName: "fleet-commander" } });
-    expect(calls.get("h4")).toEqual({
-      tool: { source: "mcp", server: "blender_9c96adbb", name: "m2_mock_blender_probe" }, input: { toolSummary: "probe" },
-    });
-  } finally {
     await session.close();
   }
 });

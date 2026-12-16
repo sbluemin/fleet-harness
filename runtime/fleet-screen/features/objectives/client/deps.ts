@@ -4,7 +4,7 @@ import type { ClientComposerCapability } from "../../execution/shared/composer-p
 import type { ClientConsoleEventsCapability, ClientExpandedSurfacesCapability, ClientNavigationCapability, ClientRailCapability } from "../../workspace/shared/navigation-ports.js";
 import type { ClientConsoleStateCapability } from "../../workspace/shared/console-state.js";
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
-import type { ClientModelsCapability } from "../../ai-gateway/shared/model-ports.js";
+import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
 import type { ClientNotificationsCapability } from "../../execution/shared/notification-ports.js";
 import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability } from "../../execution/shared/client-contract.js";
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";

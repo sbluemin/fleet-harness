@@ -1,41 +1,31 @@
 import path from "node:path";
-import { assertClaudeGatewayInput } from "./input.js";
+import { assertClaudeInput } from "./input.js";
 
 import { withLoopbackProxyBypass } from "@fleet-console/process";
 
 import {
-  CLAUDE_GATEWAY_EFFORTS,
-  CLAUDE_GATEWAY_SESSION_KEYS,
-  CLAUDE_GATEWAY_TURN_KEYS,
-  type ClaudeGatewayCanUseTool,
-  type ClaudeModelResolution,
-  type ClaudeGatewayMessage,
-  type ClaudeGatewayRun,
-  type ClaudeGatewayServedMcpServer,
-  type ClaudeGatewaySdk,
-  type ClaudeGatewaySdkOptions,
-  type ClaudeGatewaySession,
-  type ClaudeGatewaySessionRequest,
-  type ClaudeGatewaySystemPrompt,
-  type ClaudeGatewayTurn,
+  CLAUDE_CATALOG_SESSION_KEYS,
+  CLAUDE_CATALOG_TURN_KEYS,
+  type ClaudeCanUseTool,
+  type ClaudeMessage,
+  type ClaudeRun,
+  type ClaudeServedMcpServer,
+  type ClaudeSdk,
+  type ClaudeSdkOptions,
+  type ClaudeSession,
+  type ClaudeSessionRequest,
+  type ClaudeSystemPrompt,
+  type ClaudeTurn,
 } from "./contracts.js";
 
-import { createIsolatedClaudeConfigDir, createPersistentClaudeConfigHome, createSharedClaudeConfigHome } from "./config-dir.js";
-import { claudeGatewayLaunchEnv } from "./launch-env.js";
+import { claudeLaunchEnv } from "./launch-env.js";
 import { runVendorQuery, runVendorSession } from "./vendor-sdk.js";
 import { toVendorProcessSpawner } from "./process-spawn.js";
 
-type AcceptedModel = ClaudeModelResolution;
-
-/**
- * core-ai-gateway의 모델 카탈로그 위에서 도는 Claude Agent SDK를 만든다.
- *
- * 이 패키지는 HTTP listener를 만들지 않는다. 호스트가 `createAiGatewayRouter`를 서빙한 뒤 그
- * 주소를 `baseUrl`로 넘긴다. 값이 없으면 Anthropic 공개 endpoint로 조용히 내려가지 않고 거부한다.
- */
-export async function createClaudeGatewaySdk(
-  options: ClaudeGatewaySdkOptions,
-): Promise<ClaudeGatewaySdk> {
+/** 호스트가 선택한 로그인 홈 또는 API 키로 Claude Code를 직접 실행한다. */
+export async function createClaudeSdk(
+  options: ClaudeSdkOptions,
+): Promise<ClaudeSdk> {
   if (options.executablePath !== undefined && (typeof options.executablePath !== "string" || !path.isAbsolute(options.executablePath) || options.executablePath.includes("\0"))) {
     throw new TypeError("executablePath must be an absolute executable path.");
   }
@@ -46,33 +36,23 @@ export async function createClaudeGatewaySdk(
       }
     }
   }
-  const baseUrl = normalizeBaseUrl(options.baseUrl);
-  const accepted = resolveModels(options.models, options.modelPolicy.resolve);
-  // 캐시는 카탈로그 별칭을 유효하게 만드는 장치다. 네이티브 모델은 실을 것이 없다.
-  const catalogModels = accepted
-    .flatMap((entry) => entry.discovery ? [entry.discovery] : []);
-  const inherited = options.env ?? process.env;
-
-  const configDir = options.home?.kind === "shared"
-    ? createSharedClaudeConfigHome(options.home.configDir)
-    : options.home?.kind === "persistent"
-      ? await createPersistentClaudeConfigHome(options.home.configDir)
-      : await createIsolatedClaudeConfigDir(options.tempRoot);
+  if (!Array.isArray(options.models) || !options.models.length || options.models.some((id) => typeof id !== "string" || !id.trim())) {
+    throw new TypeError("models must list at least one model id.");
+  }
+  const models = Object.freeze([...new Set<string>(options.models)]);
+  const requireModel = (id: string): string => {
+    if (!models.includes(id)) throw new TypeError("turn.model is not one of this instance's models.");
+    return id;
+  };
+  const env = withLoopbackProxyBypass(claudeLaunchEnv(options.env ?? process.env, options.home));
   let disposed = false;
   // 슬롯 하나를 턴과 세션이 함께 쓴다. 담기는 것이 무엇이든 이 인스턴스가 접을 수 있어야 하므로
   // 필요한 능력만 붙들고, 나머지는 각자의 계약이 갖는다.
   let active: { close(): void } | null = null;
 
-  /**
-   * 자식을 세우기 **전에** 슬롯을 잡는다.
-   *
-   * 검사와 예약 사이에 `await`가 있으면 배타는 없는 것과 같다: 두 호출자가 나란히 빈 슬롯을 보고
-   * 둘 다 준비 단계에서 양보한 뒤, 같은 config dir 위에 자식을 하나씩 세운다. 나중 대입이 앞의
-   * 것을 가려 `dispose()`도 그것을 접지 못한다. 그래서 자리표시자를 먼저 앉히고, 실제 핸들이
-   * 생기면 갈아 끼운다 — 실패하면 앉힌 자리를 돌려준다.
-   */
+  // 주입된 spawn이 동기적으로 재진입하거나 dispose를 부를 수 있으므로 자식을 세우기 전에 슬롯을 잡는다.
   const reserveSlot = (kind: "turn" | "session"): { close(): void } => {
-    if (disposed) throw new Error("This Claude gateway SDK instance has been disposed.");
+    if (disposed) throw new Error("This Claude SDK instance has been disposed.");
     if (active) {
       throw new Error(kind === "turn"
         ? "A turn is already running on this instance. Await it, or create another instance."
@@ -86,29 +66,14 @@ export async function createClaudeGatewaySdk(
   };
 
   /**
-   * spawn 직전 준비. discovery 캐시를 다시 쓰고 자식 환경을 만든다 — 턴과 세션이 같은 준비를
-   * 거쳐야 두 경로가 같은 자식을 얻는다.
-   */
-  const prepareLaunch = async (): Promise<ReturnType<typeof claudeGatewayLaunchEnv>> => {
-    await configDir.writeModelCache({ baseUrl, models: catalogModels, fetchedAt: Date.now() });
-    // 자식은 게이트웨이와 플러그인 zip을 루프백에서 부른다. 사용자 프록시가 그 요청을 삼키지 않게 한다.
-    return withLoopbackProxyBypass(claudeGatewayLaunchEnv(inherited, {
-      baseUrl,
-      configDir: configDir.path,
-      homeKind: options.home?.kind === "shared" ? "shared" : "isolated",
-    }));
-  };
-
-  /**
    * 호출자가 고른 실행 정책을 vendor 옵션으로 옮긴다. 프롬프트는 여기 없다 — 턴은 문자열로,
    * 세션은 입력 스트림으로 서로 다르게 싣기 때문이다.
    */
   const vendorRunOptions = (
-    request: ClaudeGatewaySessionRequest,
+    request: ClaudeSessionRequest,
     model: string,
-    env: ReturnType<typeof claudeGatewayLaunchEnv>,
   ): Record<string, unknown> => ({
-    env: options.autoMemoryEnabled === undefined ? env : { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: options.autoMemoryEnabled ? "0" : "1" },
+    env: { ...env, ...(options.autoMemoryEnabled === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: options.autoMemoryEnabled ? "0" : "1" }) },
     model,
     ...(options.executablePath === undefined ? {} : { pathToClaudeCodeExecutable: options.executablePath }),
     ...(request.systemPrompt === undefined
@@ -118,20 +83,15 @@ export async function createClaudeGatewaySdk(
     // 고르지 않으면 아무것도 붙지 않는다. 두 기본값이 그 규율을 구조로 만든다:
     // `settingSources: []`가 사용자·프로젝트 설정과 CLAUDE.md를 끄고, `strictMcpConfig`가
     // 그와 별개인 ambient .mcp.json·플러그인 MCP를 막는다.
-    settingSources: options.settingSources ? [...options.settingSources] : [],
+    settingSources: [],
     strictMcpConfig: options.allowAmbientMcpServers !== true,
     // `--settings`와 같은 자리다. flag 소스로 병합되므로 사용자·프로젝트 설정을 대체하지 않는다.
     // 명시한 키만 연다 — settings 전체를 열면 호출자가 쓰지 않은 지시가 들어온다.
     ...vendorFlagSettings(options),
-    // 훅과 에이전트 정의도 인스턴스가 소유한다. 세션마다 새 인스턴스를 만들므로 세션별 정책이
-    // 그대로 반영되고, turn 요청의 allowlist는 넓어지지 않는다.
     ...(request.effort === undefined ? {} : { effort: request.effort }),
     ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
     ...(request.additionalDirectories === undefined ? {} : { additionalDirectories: [...request.additionalDirectories] }),
-    ...(request.resume === undefined ? {} : { resume: request.resume }),
-    ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
-    ...(request.forkSession === undefined ? {} : { forkSession: request.forkSession }),
-    ...(request.persistSession === undefined ? {} : { persistSession: request.persistSession }),
+    persistSession: false,
     // SDK에 필드가 없는 세션 이름을 CLI 인자로 싣는다. 임의 인자 통로(`extraArgs`)는 계약에
     // 열지 않고 이 한 키만 옮긴다.
     ...vendorExtraArgs(request.sessionName),
@@ -157,33 +117,30 @@ export async function createClaudeGatewaySdk(
     ...(options.spawnProcess === undefined ? {} : { spawnClaudeCodeProcess: toVendorProcessSpawner(options.spawnProcess, request.stderr) }),
   });
 
-  const sdk: ClaudeGatewaySdk = {
-    configDir: configDir.path,
-    models: Object.freeze(accepted.map((entry) => entry.id)),
+  const sdk: ClaudeSdk = {
+    configDir: options.home.configDir,
+    models,
 
-    async startTurn(turn: ClaudeGatewayTurn): Promise<ClaudeGatewayRun> {
-      // 한 격리 config dir을 두 자식이 동시에 쓰면 세션 상태가 서로를 덮는다. 병렬 턴이 필요하면
-      // 인스턴스를 따로 만든다 — 그쪽은 디렉터리도 따로 갖는다.
+    async startTurn(turn: ClaudeTurn): Promise<ClaudeRun> {
       const reservation = reserveSlot("turn");
       try {
         assertKnownTurnKeys(turn);
-        assertClaudeGatewayInput(turn.prompt);
-        const model = resolveTurnModel(turn.model, accepted, options.modelPolicy.resolve);
-        const env = await prepareLaunch();
+        assertClaudeInput(turn.prompt);
+        const model = requireModel(turn.model);
         const run = runVendorQuery({
           prompt: turn.prompt,
-          options: vendorRunOptions(turn, model, env),
+          options: vendorRunOptions(turn, model),
         });
 
         // 슬롯은 close()로도, 스트림이 끝까지 소진되어도 돌아온다. 후자가 정상 경로다.
         const release = (): void => {
           if (active === tracked) active = null;
         };
-        const tracked: ClaudeGatewayRun = {
-          [Symbol.asyncIterator](): AsyncIterator<ClaudeGatewayMessage> {
+        const tracked: ClaudeRun = {
+          [Symbol.asyncIterator](): AsyncIterator<ClaudeMessage> {
             const iterator = run[Symbol.asyncIterator]();
             return {
-              async next(): Promise<IteratorResult<ClaudeGatewayMessage>> {
+              async next(): Promise<IteratorResult<ClaudeMessage>> {
                 const result = await iterator.next();
                 if (result.done === true) release();
                 return result;
@@ -202,7 +159,7 @@ export async function createClaudeGatewaySdk(
         // 준비 중에 dispose가 자리표시자를 걷어 갔다면 그 판정을 존중한다 — 자식은 여기서 접는다.
         if (active !== reservation) {
           run.close();
-          throw new Error("This Claude gateway SDK instance has been disposed.");
+          throw new Error("This Claude SDK instance has been disposed.");
         }
         active = tracked;
         return tracked;
@@ -212,20 +169,16 @@ export async function createClaudeGatewaySdk(
       }
     },
 
-    async openSession(request: ClaudeGatewaySessionRequest): Promise<ClaudeGatewaySession> {
+    async openSession(request: ClaudeSessionRequest): Promise<ClaudeSession> {
       const reservation = reserveSlot("session");
       try {
         assertKnownSessionKeys(request);
-        const model = resolveTurnModel(request.model, accepted, options.modelPolicy.resolve);
-        const env = await prepareLaunch();
-        // 기동 준비를 기다리는 사이 dispose가 슬롯을 거뒀으면 자식을 띄우지 않는다 — 띄운 뒤 닫으면
-        // 그 짧은 순간 같은 Claude 세션을 이어 쓰는 다음 필자와 겹친다.
-        if (active !== reservation) throw new Error("This Claude gateway SDK instance has been disposed.");
-        const session = runVendorSession({ options: vendorRunOptions(request, model, env) });
+        const model = requireModel(request.model);
+        const session = runVendorSession({ options: vendorRunOptions(request, model) });
 
         // 세션의 슬롯은 `close()`로만 돌아온다. 턴과 달리 스트림이 스스로 끝나지 않기 때문이며,
         // 자식이 먼저 죽어 스트림이 끝나는 경우에도 소유자가 close를 부르는 것이 정상 경로다.
-        const tracked: ClaudeGatewaySession = {
+        const tracked: ClaudeSession = {
           send: (text, options) => session.send(text, options),
           interrupt: () => session.interrupt(),
           stopTask: (taskId) => session.stopTask(taskId),
@@ -234,14 +187,7 @@ export async function createClaudeGatewaySdk(
           supportedCommands: () => session.supportedCommands(),
           supportedAgents: () => session.supportedAgents(),
           reloadSkills: () => session.reloadSkills(),
-          // 시작 모델과 같은 판정을 거친다. 격리 홈은 이 인스턴스의 모델만 discovery 캐시에 실으므로
-          // 그 밖의 게이트웨이 별칭은 자식이 알지 못한다 — 공유 홈은 호스트가 캐시를 소유한다.
-          setModel: async (model) => {
-            const next = options.home?.kind === "shared"
-              ? options.modelPolicy.resolve(model).id
-              : resolveTurnModel(model, accepted, options.modelPolicy.resolve);
-            await session.setModel(next);
-          },
+          setModel: async (model) => session.setModel(requireModel(model)),
           applySessionSettings: (settings) => session.applySessionSettings(settings),
           [Symbol.asyncIterator]: () => session[Symbol.asyncIterator](),
           close(): void {
@@ -254,7 +200,7 @@ export async function createClaudeGatewaySdk(
         };
         if (active !== reservation) {
           session.close();
-          throw new Error("This Claude gateway SDK instance has been disposed.");
+          throw new Error("This Claude SDK instance has been disposed.");
         }
         // 제어 RPC를 기다리는 동안에도 dispose가 살아 있는 자식을 즉시 접을 수 있게 먼저 슬롯을 넘긴다.
         active = tracked;
@@ -269,7 +215,7 @@ export async function createClaudeGatewaySdk(
           }
           if (disposed || active !== tracked) {
             tracked.close();
-            throw new Error("This Claude gateway SDK instance has been disposed.");
+            throw new Error("This Claude SDK instance has been disposed.");
           }
         }
         return tracked;
@@ -284,63 +230,10 @@ export async function createClaudeGatewaySdk(
       disposed = true;
       active?.close();
       active = null;
-      await configDir.dispose();
     },
   };
 
   return sdk;
-}
-
-function normalizeBaseUrl(raw: string): string {
-  if (typeof raw !== "string" || raw.length === 0) {
-    throw new TypeError("baseUrl is required: this package never falls back to the public Anthropic endpoint.");
-  }
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new TypeError(`baseUrl must be an absolute URL, got: ${raw}`);
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new TypeError(`baseUrl must be http(s), got: ${url.protocol}`);
-  }
-  // 캐시의 baseUrl과 자식의 ANTHROPIC_BASE_URL은 글자 단위로 같아야 한다. 정규화는 여기서 한 번만
-  // 하고, 그 결과 문자열을 두 곳에 함께 쓴다. 후행 슬래시는 Claude Code가 붙이는 경로와 겹친다.
-  return raw.replace(/\/+$/, "");
-}
-
-/**
- * 요청된 id를 카탈로그 모델과 네이티브 통과 모델로 가른다.
- *
- * 판정은 게이트웨이 라우터의 규칙을 그대로 옮긴 것이다: `claude-gateway--` 접두를 달고도
- * 카탈로그에 없으면 거부하고(라우터는 여기서 400을 낸다), 접두가 없으면 네이티브 Anthropic
- * 모델로 보고 통과시킨다(라우터는 호출자 자격증명으로 원문 중계한다). 판정을 라우터보다 좁히면
- * 게이트웨이가 실제로 서빙하는 모델을 이 패키지만 거부하게 된다.
- */
-function resolveModels(requested: readonly string[], resolveModelId: (id: string) => AcceptedModel): readonly AcceptedModel[] {
-  if (!Array.isArray(requested) || requested.length === 0) {
-    throw new TypeError("models must list at least one model id.");
-  }
-  const resolved: AcceptedModel[] = [];
-  const seen = new Set<string>();
-  for (const requestedId of requested) {
-    const entry = resolveModelId(requestedId);
-    if (seen.has(entry.id)) continue;
-    seen.add(entry.id);
-    resolved.push(entry);
-  }
-  return resolved;
-}
-
-function resolveTurnModel(requested: string, accepted: readonly AcceptedModel[], resolveModelId: (id: string) => AcceptedModel): string {
-  const entry = resolveModelId(requested);
-  if (!accepted.some((allowed) => allowed.id === entry.id)) {
-    throw new TypeError(
-      `turn.model is not one of this instance's models: ${requested}. `
-      + `Allowed: ${accepted.map((allowed) => allowed.id).join(", ")}`,
-    );
-  }
-  return entry.id;
 }
 
 /**
@@ -352,7 +245,7 @@ function resolveTurnModel(requested: string, accepted: readonly AcceptedModel[],
  * 막히는데(권한 요청에는 park deadline이 없다), 그 정지는 호출자에게 아무 신호도 남기지 않는다.
  */
 function vendorCanUseTool(
-  canUseTool: ClaudeGatewayCanUseTool,
+  canUseTool: ClaudeCanUseTool,
 ): (toolName: string, input: Record<string, unknown>, options: Record<string, unknown>) => Promise<unknown> {
   return async (toolName, input, options) => {
     try {
@@ -376,13 +269,12 @@ function vendorCanUseTool(
  * 호출자가 고른 flag 설정만 모은다. 빈 객체는 키 자체를 생략한다 — `{}`를 넘기면 vendor가
  * 빈 설정으로 병합해 호출자가 쓰지 않은 기본값을 심을 수 있다.
  */
-function vendorFlagSettings(options: ClaudeGatewaySdkOptions): { readonly settings: Record<string, unknown> } | Record<string, never> {
+function vendorFlagSettings(options: ClaudeSdkOptions): { readonly settings: Record<string, unknown> } | Record<string, never> {
   const settings: Record<string, unknown> = {};
   if (options.skillOverrides && Object.keys(options.skillOverrides).length > 0) {
     settings.skillOverrides = { ...options.skillOverrides };
   }
   if (options.disableBundledSkills === true) settings.disableBundledSkills = true;
-  if (options.claudeMdExcludes && options.claudeMdExcludes.length > 0) settings.claudeMdExcludes = [...options.claudeMdExcludes];
   if (options.autoMemoryEnabled !== undefined) settings.autoMemoryEnabled = options.autoMemoryEnabled;
   if (options.modelAutoCompactWindows && Object.keys(options.modelAutoCompactWindows).length > 0) {
     settings.modelSettings = Object.fromEntries(
@@ -394,7 +286,7 @@ function vendorFlagSettings(options: ClaudeGatewaySdkOptions): { readonly settin
 
 /** 호출자가 고른 모드를 vendor가 아는 모양으로 옮긴다. 텍스트는 이 패키지가 만들지 않는다. */
 function vendorSystemPrompt(
-  systemPrompt: ClaudeGatewaySystemPrompt,
+  systemPrompt: ClaudeSystemPrompt,
 ): string | { type: "preset"; preset: "claude_code"; append?: string } {
   // `preset`은 이어붙일 텍스트가 없는 모드다. 텍스트 검사보다 먼저 걸러야 한다.
   if (systemPrompt?.mode === "preset") return { type: "preset", preset: "claude_code" };
@@ -415,8 +307,8 @@ function vendorSystemPrompt(
  * 주입 통로다)를 넘겨도 아무 신호 없이 무시될 수 있다. denylist가 아니라 allowlist인 이유는
  * SDK가 새 주입 통로를 추가해도 fail-closed로 남기 위해서다.
  */
-function assertKnownTurnKeys(turn: ClaudeGatewayTurn): void {
-  const unknown = Object.keys(turn).filter((key) => !CLAUDE_GATEWAY_TURN_KEYS.includes(key));
+function assertKnownTurnKeys(turn: ClaudeTurn): void {
+  const unknown = Object.keys(turn).filter((key) => !CLAUDE_CATALOG_TURN_KEYS.includes(key));
   if (unknown.length > 0) {
     throw new TypeError(
       `Unsupported turn option(s): ${unknown.join(", ")}. `
@@ -427,8 +319,8 @@ function assertKnownTurnKeys(turn: ClaudeGatewayTurn): void {
 }
 
 /** 세션도 같은 allowlist를 지난다 — 수명이 길다고 주입 통로가 넓어지지는 않는다. */
-function assertKnownSessionKeys(request: ClaudeGatewaySessionRequest): void {
-  const unknown = Object.keys(request).filter((key) => !CLAUDE_GATEWAY_SESSION_KEYS.includes(key));
+function assertKnownSessionKeys(request: ClaudeSessionRequest): void {
+  const unknown = Object.keys(request).filter((key) => !CLAUDE_CATALOG_SESSION_KEYS.includes(key));
   if (unknown.length > 0) {
     throw new TypeError(
       `Unsupported session option(s): ${unknown.join(", ")}. `
@@ -446,7 +338,7 @@ function assertKnownSessionKeys(request: ClaudeGatewaySessionRequest): void {
  * vendor가 1000 미만 값을 조용히 무시해 설정한 적 없는 기본 타임아웃으로 돈다.
  */
 function vendorServedMcpServers(
-  servers: readonly ClaudeGatewayServedMcpServer[] | undefined,
+  servers: readonly ClaudeServedMcpServer[] | undefined,
 ): Record<string, unknown> {
   if (!servers?.length) return {};
   return Object.fromEntries(servers.map((server) => [server.name, {
@@ -461,7 +353,7 @@ function vendorServedMcpServers(
 /**
  * 세 갈래 MCP 좌표를 vendor의 한 레코드로 모은다. 이름이 겹치면 한쪽이 조용히 덮이므로 거부한다.
  */
-function vendorMcpServers(request: ClaudeGatewaySessionRequest): Record<string, unknown> {
+function vendorMcpServers(request: ClaudeSessionRequest): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...request.mcpServers };
   const add = (name: string, value: unknown) => {
     if (Object.hasOwn(merged, name)) throw new TypeError(`Duplicate MCP server name: ${name}`);

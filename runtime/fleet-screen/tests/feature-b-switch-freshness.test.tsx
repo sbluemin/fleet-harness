@@ -341,7 +341,6 @@ function makeMutableServer(initial: MutableServerState): {
               }],
             },
             codex: idleProvider,
-            gemini: idleProvider,
           },
         }), { status: 200 });
       }

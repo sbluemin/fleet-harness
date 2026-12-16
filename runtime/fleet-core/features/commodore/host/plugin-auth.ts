@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { ClaudeMcpControlUnsupportedError, type ClaudeGatewayExternalMcpServer, type ClaudeMcpControl, type ClaudeMcpServerState } from "@fleet-console/agent-runtime/claude";
+import { ClaudeMcpControlUnsupportedError, type ClaudeExternalMcpServer, type ClaudeMcpControl, type ClaudeMcpServerState } from "@fleet-console/agent-runtime/claude";
 
+import type { RuntimeHosts } from "../../execution/host/agent/runtime-port.js";
 import { CommodoreStoreError } from "./errors.js";
 import type { PluginAuthServer } from "./plugins.js";
 import type { CommodorePluginAuthView, PluginAuthFailure, PluginServerAuthView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -20,15 +21,17 @@ import type { CommodorePluginAuthView, PluginAuthFailure, PluginServerAuthView }
 
 export interface PluginAuthControlPort {
   /** 서버들을 붙인 인증 확인 자식을 연다. `env`는 선언의 `${VAR}` 키다. 닫기는 `release`다. */
-  open(servers: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>, env: Readonly<Record<string, string>>): Promise<{ readonly control: ClaudeMcpControl; release(): Promise<void> }>;
+  open(servers: Readonly<Record<string, ClaudeExternalMcpServer>>, env: Readonly<Record<string, string>>,
+    configDir: string, checkAccount: () => void): Promise<{ readonly control: ClaudeMcpControl; release(): Promise<void> }>;
 }
 
 export interface CommodorePluginAuthOptions {
   readonly servers: (pluginIds: readonly string[]) => readonly PluginAuthServer[];
   readonly env: (pluginIds: readonly string[]) => Readonly<Record<string, string>>;
   readonly control: PluginAuthControlPort;
+  readonly homes: RuntimeHosts["homes"];
   /** OAuth 서버의 MCP 표준 신호를 직접 읽는다. 생략하면 `readMcpAuthSignal`이다. */
-  readonly signal?: (config: ClaudeGatewayExternalMcpServer) => Promise<"needs-auth" | PluginAuthFailure>;
+  readonly signal?: (config: ClaudeExternalMcpServer) => Promise<"needs-auth" | PluginAuthFailure>;
   /** 토큰이 생기거나 지워진 플러그인 — 그 플러그인을 고른 사령관의 다음 턴이 새 세션으로 이어지게 한다. */
   readonly changed: (pluginIds: readonly string[]) => void;
   readonly now?: () => number;
@@ -55,7 +58,7 @@ const SIGNAL_TIMEOUT_MS = 8_000;
  * Claude Code 는 401 뒤에 보안 저장소를 엄격하게 한 번 더 읽는데, 그 읽기가 실패하는 Mac 에서는 로그인 전 서버를
  * `needs-auth`가 아니라 `failed`로 보고한다(CLI 2.1.312 실측). 그때 이 신호로 다시 판정한다. 응답 본문은 읽지 않는다.
  */
-export async function readMcpAuthSignal(config: ClaudeGatewayExternalMcpServer): Promise<"needs-auth" | PluginAuthFailure> {
+export async function readMcpAuthSignal(config: ClaudeExternalMcpServer): Promise<"needs-auth" | PluginAuthFailure> {
   // WebSocket 과 동적 헤더는 이 HTTP 탐침으로 재현할 수 없다. 헬퍼는 Claude 자식만 실행하고 그 자식의 상태를 따른다.
   if (config.type === "stdio" || config.type === "ws" || config.headersHelper !== undefined) return "error";
   // 펼치지 않은 자리표시가 남은 주소·헤더는 보내지 않는다.
@@ -72,6 +75,7 @@ export async function readMcpAuthSignal(config: ClaudeGatewayExternalMcpServer):
 }
 
 interface Broker {
+  readonly revision: number;
   readonly commodoreId: string;
   readonly signature: string;
   /** 서버 이름 → 그 서버의 서명(이름·설정·그 서버가 참조하는 키 값의 해시). */
@@ -117,6 +121,8 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
   const checks = new Map<string, PluginAuthFailure>();
   const signal = options.signal ?? readMcpAuthSignal;
   let disposed = false;
+  const revision = () => options.homes?.revision("claude") ?? 0;
+  let activeRevision = revision();
 
   /** 확인 자식에 붙일 서버 — OAuth 원격 서버와 값이 다 있는 키 원격 서버. stdio 는 띄우지 않는다(플러그인 명령이 돈다). */
   const targets = (servers: readonly PluginAuthServer[]) => servers.filter((server) => server.config.type !== "stdio" && server.missing.length === 0 && server.unsupported.length === 0);
@@ -150,6 +156,25 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
     live.delete(broker);
     broker.control.close();
     void broker.release().catch(() => undefined);
+  };
+  // 서버 이름이 같아도 계정 전환·재로그인 전의 인증, 콜백, 판정은 모두 무효다.
+  // 대기 중이던 RPC는 돌아오는 즉시 세대를 다시 검사한다. 자식이 기다리는 loopback도 함께 닫는다.
+  const syncAccount = () => {
+    const current = revision();
+    if (activeRevision !== current) {
+      activeRevision = current;
+      for (const flow of flows.values()) if (flow.timer) clearTimeout(flow.timer);
+      flows.clear();
+      cache.clear();
+      failures.clear();
+      checks.clear();
+      wanted.clear();
+      for (const broker of [...live]) close(broker);
+    }
+    return current;
+  };
+  const checkAccount = (expected: number) => {
+    if (disposed || syncAccount() !== expected) throw new CommodoreStoreError("auth_unsupported");
   };
   /** 물러난 자식은 쥔 흐름과 사용이 끝나면 바로, 지금의 자식은 할 일이 끝나고 잠시 뒤 접는다. */
   const settle = (broker: Broker) => {
@@ -201,6 +226,7 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
 
   /** 그 사령관의 확인 자식을 빌린다. 쓴 뒤 `unlease`로 돌려준다. */
   const lease = async (commodoreId: string, pluginIds: readonly string[]): Promise<{ readonly broker: Broker; readonly servers: readonly PluginAuthServer[] }> => {
+    const generation = syncAccount();
     const { servers, env, signatures, signature } = plan(pluginIds);
     revalidate(commodoreId, signatures);
     if (!servers.length) throw new CommodoreStoreError("invalid_request");
@@ -209,14 +235,18 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
     const current = brokers.get(commodoreId);
     if (current && current.control.alive && current.signature === signature) return take(current);
     if (current) retire(current, (name, kept) => kept !== undefined && signatures.get(name) === kept);
-    const key = `${commodoreId}\0${signature}`;
+    const key = `${generation}\0${commodoreId}\0${signature}`;
     let work = opening.get(key);
     if (!work) {
       work = (async () => {
-        const opened = await options.control.open(Object.fromEntries(servers.map(({ name, config }) => [name, config])), env);
-        const broker: Broker = { commodoreId, signature, servers: signatures, names: new Set(signatures.keys()), control: opened.control, release: opened.release, idle: null, uses: 0, retired: false, closed: false };
+        const selected = await options.homes?.resolve("claude").catch(() => undefined);
+        checkAccount(generation);
+        if (!selected?.home) throw new CommodoreStoreError("auth_unsupported");
+        const opened = await options.control.open(Object.fromEntries(servers.map(({ name, config }) => [name, config])),
+          env, selected.home, () => checkAccount(generation));
+        const broker: Broker = { revision: generation, commodoreId, signature, servers: signatures, names: new Set(signatures.keys()), control: opened.control, release: opened.release, idle: null, uses: 0, retired: false, closed: false };
         live.add(broker);
-        if (disposed) { close(broker); throw new CommodoreStoreError("commodore_unavailable"); }
+        if (disposed || syncAccount() !== generation) { close(broker); throw new CommodoreStoreError("auth_unsupported"); }
         // 여는 동안 더 새로운 계획이 왔으면 이 자식은 지금의 자식이 되지 못한다 — 빌린 호출이 끝나면 접힌다.
         if (wanted.get(commodoreId) !== signature) broker.retired = true;
         else {
@@ -229,7 +259,9 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
       opening.set(key, work);
       void work.then(() => opening.delete(key), () => opening.delete(key));
     }
-    return take(await work);
+    const broker = await work;
+    checkAccount(generation);
+    return take(broker);
   };
 
   /** 붙기를 기다려 상태를 읽는다. 기다리는 이름이 있으면 그것만 본다. */
@@ -237,7 +269,9 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
     const until = now() + SETTLE_MS;
     let states = new Map<string, ClaudeMcpServerState["status"]>();
     for (;;) {
+      checkAccount(broker.revision);
       states = new Map((await broker.control.status()).filter(({ name }) => broker.names.has(name)).map(({ name, status }) => [name, status]));
+      checkAccount(broker.revision);
       const waiting = only ? states.get(only) === "pending" || !states.has(only) : [...broker.names].some((name) => states.get(name) === "pending" || !states.has(name));
       if (!waiting || now() >= until || !broker.control.alive) return states;
       await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
@@ -245,13 +279,14 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
   };
 
   const probe = (commodoreId: string, pluginIds: readonly string[], refresh: boolean): Promise<States> => {
+    const generation = syncAccount();
     const { servers, signatures, signature } = plan(pluginIds);
     revalidate(commodoreId, signatures);
     if (!servers.length) return Promise.resolve(new Map());
     const hit = cache.get(commodoreId);
     const active = servers.some(({ name }) => flows.has(name));
     if (!refresh && !active && hit && hit.signature === signature && now() - hit.at < STATUS_FRESH_MS) return Promise.resolve(hit.states);
-    const key = `${commodoreId}\0${signature}`;
+    const key = `${generation}\0${commodoreId}\0${signature}`;
     const inflight = probing.get(key);
     if (inflight) return inflight;
     const work = (async () => {
@@ -261,9 +296,11 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
         // 실패로 보고된 OAuth 서버는 표준 신호로 다시 판정한다 — 로그인 요구면 「인증 필요」, 아니면 그 이유로 실패다.
         await Promise.all(servers.filter((server) => server.mode === "oauth" && states.get(server.name) === "failed").map(async (server) => {
           const judged = await signal(server.config).catch((): PluginAuthFailure => "error");
+          checkAccount(generation);
           if (judged === "needs-auth") { states.set(server.name, "needs-auth"); checks.delete(server.name); }
           else checks.set(server.name, judged);
         }));
+        checkAccount(generation);
         for (const server of servers) if (states.get(server.name) !== "failed") checks.delete(server.name);
         // 그사이 계획이 바뀌었으면 기억하지 않는다 — 옛 키의 결과가 새 키의 기억을 덮지 않게.
         if (wanted.get(commodoreId) === signature) cache.set(commodoreId, { at: now(), signature, states });
@@ -308,10 +345,10 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
   /** 브라우저에서 돌아오기를 기다린다 — 붙으면 성공이고, 상한을 넘거나 자식이 끝나면 실패다. */
   const watch = (name: string, flow: Flow) => {
     flow.timer = setTimeout(async () => {
-      if (flows.get(name) !== flow) return;
+      if (syncAccount() !== flow.broker.revision || flows.get(name) !== flow) return;
       let status: ClaudeMcpServerState["status"] | undefined;
       try { status = (await flow.broker.control.status()).find((state) => state.name === name)?.status; } catch { status = undefined; }
-      if (flows.get(name) !== flow) return;
+      if (syncAccount() !== flow.broker.revision || flows.get(name) !== flow) return;
       if (status === "connected") { completeFlow(name, flow); return; }
       if (!flow.broker.control.alive || now() >= flow.deadline) { endFlow(name, flow, flow.broker.control.alive ? "timeout" : "error"); return; }
       watch(name, flow);
@@ -326,7 +363,7 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
     return found;
   };
 
-  const view = (pluginIds: readonly string[], states: ReadonlyMap<string, ClaudeMcpServerState["status"]>, checked: boolean): CommodorePluginAuthView => {
+  const view = (pluginIds: readonly string[], states: ReadonlyMap<string, ClaudeMcpServerState["status"]>, checked: boolean, unavailable = false): CommodorePluginAuthView => {
     const servers = options.servers(pluginIds);
     const plugins = pluginIds.flatMap((pluginId) => {
       const own = servers.filter((server) => server.pluginId === pluginId);
@@ -342,6 +379,7 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
           if (status === "needs-auth" || status === "failed") return { ...key, state: "failed", failure: "key" };
           return { ...key, state: "key-set" };
         }
+        if (unavailable) return { server: server.server, mode: "oauth", state: "failed", failure: "unsupported" };
         const flow = flows.get(server.name);
         if (flow) return { server: server.server, mode: "oauth", state: "pending", authUrl: flow.authUrl, ...(flow.local ? { local: true } : {}) };
         const failure = status === "connected" ? undefined : failureOf(server.name);
@@ -357,17 +395,24 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
 
   /** 고른 플러그인의 인증 상태. 확인 자식을 띄울 수 없으면 키 상태만 알고, OAuth 는 모르는 상태다. */
   const status = async (commodoreId: string, pluginIds: readonly string[], refresh = false): Promise<CommodorePluginAuthView> => {
-    let states: ReadonlyMap<string, ClaudeMcpServerState["status"]> = new Map();
-    let checked = true;
-    try { states = await probe(commodoreId, pluginIds, refresh); }
-    catch (error) { checked = false; if (!(error instanceof CommodoreStoreError)) console.warn(`[commodore] plugin auth status unavailable: ${error instanceof Error ? error.name : "error"}`); }
-    return view(pluginIds, states, checked);
+    const generation = syncAccount();
+    try {
+      const states = await probe(commodoreId, pluginIds, refresh);
+      checkAccount(generation);
+      return view(pluginIds, states, true);
+    } catch (error) {
+      // 첫 로그인 확인도 세대를 한 번 올릴 수 있다. 읽기만 새 계정에서 한 번 다시 시도한다.
+      if (!disposed && generation !== syncAccount() && !refresh) return status(commodoreId, pluginIds, true);
+      if (!(error instanceof CommodoreStoreError)) console.warn(`[commodore] plugin auth status unavailable: ${error instanceof Error ? error.name : "error"}`);
+      return view(pluginIds, new Map(), false, error instanceof CommodoreStoreError && error.code === "auth_unsupported");
+    }
   };
 
   return {
     status,
     /** 인증을 시작한다. 사람이 열 주소가 있으면 돌려주고, 콜백과 완료 판정은 이 모듈이 맡는다. */
     async start(commodoreId: string, pluginIds: readonly string[], pluginId: string, server: string): Promise<{ readonly authUrl?: string; readonly view: CommodorePluginAuthView }> {
+      const generation = syncAccount();
       const target = find(pluginIds, pluginId, server);
       if (target.mode !== "oauth") throw new CommodoreStoreError("invalid_request");
       revalidate(commodoreId, plan(pluginIds).signatures);
@@ -378,8 +423,10 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
       let authUrl: string | undefined;
       try {
         const states = await settled(broker, target.name);
+        checkAccount(generation);
         if (states.get(target.name) !== "connected") {
           const started = await broker.control.authenticate(target.name);
+          checkAccount(generation);
           if (started.requiresUserAction && started.authUrl) {
             authUrl = started.authUrl;
             const flow: Flow = { broker, pluginId, authUrl, local: started.redirectScheme === "localhost", deadline: now() + FLOW_MS, timer: null };
@@ -387,15 +434,17 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
             watch(target.name, flow);
           }
         }
-      } catch (error) { fail(target.name, classify(error)); }
+      } catch (error) { checkAccount(generation); fail(target.name, classify(error)); }
       finally { unlease(broker); }
       invalidate();
       const states = await probe(commodoreId, pluginIds, true).catch(() => new Map<string, ClaudeMcpServerState["status"]>());
+      checkAccount(generation);
       if (!authUrl && states.get(target.name) === "connected") options.changed([pluginId]);
       return { ...(authUrl ? { authUrl } : {}), view: view(pluginIds, states, true) };
     },
     /** 진행 중인 인증을 그만둔다. 콜백을 기다리던 자식을 접어 loopback 포트를 닫는다. */
     async cancel(commodoreId: string, pluginIds: readonly string[], pluginId: string, server: string): Promise<CommodorePluginAuthView> {
+      syncAccount();
       const target = find(pluginIds, pluginId, server);
       const flow = flows.get(target.name);
       if (flow) endFlow(target.name, flow);
@@ -405,14 +454,18 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
     },
     /** 저장된 토큰을 지운다(Claude Code 보안 저장소). 그 서버를 쓰는 모든 세션이 다음 세션부터 다시 인증을 요구한다. */
     async clear(commodoreId: string, pluginIds: readonly string[], pluginId: string, server: string): Promise<CommodorePluginAuthView> {
+      const generation = syncAccount();
       const target = find(pluginIds, pluginId, server);
       if (target.mode !== "oauth") throw new CommodoreStoreError("invalid_request");
       const { broker } = await lease(commodoreId, pluginIds);
       try {
+        checkAccount(generation);
         await broker.control.clearAuth(target.name);
+        checkAccount(generation);
         await broker.control.reconnect(target.name).catch(() => undefined);
       } catch (error) { throw new CommodoreStoreError(classify(error) === "unsupported" ? "auth_unsupported" : "auth_failed"); }
       finally { unlease(broker); }
+      checkAccount(generation);
       staleEverywhere(target.name, broker);
       failures.delete(target.name);
       invalidate();
@@ -421,16 +474,21 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
     },
     /** loopback 콜백이 닿지 않는 기기(원격 접속)에서 사람이 옮겨 온 콜백 주소를 진행 중인 흐름에 건넨다. */
     async callback(commodoreId: string, pluginIds: readonly string[], pluginId: string, server: string, callbackUrl: string): Promise<CommodorePluginAuthView> {
+      const generation = syncAccount();
       const target = find(pluginIds, pluginId, server);
       const flow = flows.get(target.name);
       if (!flow) throw new CommodoreStoreError("invalid_request");
       let parsed: URL;
       try { parsed = new URL(callbackUrl); } catch { throw new CommodoreStoreError("invalid_request"); }
       if (parsed.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname) || !parsed.searchParams.has("state")) throw new CommodoreStoreError("invalid_request");
+      const expectedState = new URL(flow.authUrl).searchParams.get("state");
+      if (expectedState && parsed.searchParams.get("state") !== expectedState) throw new CommodoreStoreError("invalid_request");
       try { await flow.broker.control.submitCallbackUrl(target.name, parsed.href); }
-      catch { endFlow(target.name, flow, "callback"); return await status(commodoreId, pluginIds, true); }
+      catch { checkAccount(generation); endFlow(target.name, flow, "callback"); return await status(commodoreId, pluginIds, true); }
       // 건넨 주소로 자식이 토큰을 바꿔 저장했다. 그 자식은 이 경로에서 토큰 없이 다시 붙는 일이 있어(CLI 2.1.312 실측) 완료로
       // 치고 접는다 — 새 자식이 저장된 토큰으로 읽는다. 그래도 붙지 않으면 그 주소가 받아들여지지 않은 것이다.
+      checkAccount(generation);
+      if (flows.get(target.name) !== flow) throw new CommodoreStoreError("invalid_request");
       completeFlow(target.name, flow);
       const connected = (next: CommodorePluginAuthView) => next.plugins.find((plugin) => plugin.pluginId === pluginId)?.servers.find((row) => row.server === server)?.state === "connected";
       let next = await status(commodoreId, pluginIds, true);
@@ -438,6 +496,7 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
         await new Promise((resolve) => setTimeout(resolve, CALLBACK_SETTLE_MS));
         next = await status(commodoreId, pluginIds, true);
       }
+      checkAccount(generation);
       if (!connected(next) && next.checked) { fail(target.name, "callback"); next = await status(commodoreId, pluginIds); }
       return next;
     },

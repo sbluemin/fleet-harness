@@ -18,9 +18,9 @@ import { closeSettingsModal } from "../../settings/client/settings-door.js";
 import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
-import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
 import { sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { accountLabels } from "./codex-accounts.js";
+import { accountLabels, providerAccounts } from "./codex-accounts.js";
 import { displayPercent, isFinitePercent } from "./meter.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
@@ -92,7 +92,7 @@ export interface QuotaToolbarReading {
    */
   readonly lines: readonly MeasuredQuotaWindow[];
   /**
-   * 창이 아니라 금액으로만 아는 공급자(Gemini·Anthropic)의 예산 사용률. 창을 만들지 않고 이 칸에만 싣는다 —
+   * 창이 아니라 금액으로만 아는 공급자(Anthropic)의 예산 사용률. 창을 만들지 않고 이 칸에만 싣는다 —
    * 지출을 QuotaWindow로 만들면 routing이 그것으로 압박도를 계산한다.
    */
   readonly spendPercent?: number;
@@ -347,7 +347,7 @@ function readingAriaLabel(
   }
   const windowsText = reading.lines.length === 0
     ? (reading.spendPercent !== undefined
-      ? t("quota.gemini.budget.used", { pct: displayPercent(reading.spendPercent) })
+      ? t("quota.anthropic.budget.used", { pct: displayPercent(reading.spendPercent) })
       : "–")
     : reading.lines.map((window) => `${windowLabel(window, t)} ${t("quota.meter.used", { pct: displayPercent(window.usedPercent) })}`).join(" · ");
   return t("quota.toolbar.reading", { provider: name, windows: windowsText });
@@ -706,7 +706,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: Quo
     if (inRail && !api) return;
     // 모든 링은 한 창을 토글한다. 다른 링으로 닫아도 처음 연 링이 접힘의 기준이다.
     setActive((current) => current ? null : {
-      id: accountId ? `codex:${accountId}` : providerId ?? "summary",
+      id: accountId ? `${providerId}:${accountId}` : providerId ?? "summary",
       anchor: trigger,
       value: { providerId, accountId },
     });
@@ -832,17 +832,17 @@ export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: Quo
       : readings.map((reading) => readingAriaLabel(reading, snapshot.data, t)).join(" / ");
 
   // 계정은 공급자 한 칸으로 함께 이동하지만 링·말풍선·사용 한도 진입점은 같은 계정의 자료를 쓴다.
-  const accounts = inRail ? snapshot.data?.codexAccounts : undefined;
   const groups = readings.map((reading) => {
-    const rows = reading.id === "codex" ? accounts?.rows : undefined;
+    const accounts = inRail ? providerAccounts(snapshot.data, reading.id) : undefined;
+    const rows = accounts?.rows;
     const entries: QuotaToolbarReading[] = rows?.length
       ? [...rows].sort((a, b) => Number(b.id === accounts?.selectedId) - Number(a.id === accounts?.selectedId)).map((row) => {
           const selected = row.id === accounts?.selectedId;
           const identity = accountLabels(row, t, rows).name;
           const state = selected ? t("quota.accounts.using") : !accounts?.selectedId ? t("quota.accounts.none") : null;
-          const name = [providerName("codex"), identity, state].filter(Boolean).join(" · ");
+          const name = [providerName(reading.id), identity, state].filter(Boolean).join(" · ");
           return {
-            id: "codex", account: { id: row.id, name, quota: row.quota, selected },
+            id: reading.id, account: { id: row.id, name, quota: row.quota, selected },
             lines: summaryLines(readableWindows(row.quota)),
           };
         })
@@ -850,7 +850,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: Quo
     return {
       id: reading.id,
       entries: entries.map((entry) => ({
-        key: entry.account ? `codex:${entry.account.id}` : entry.id,
+        key: entry.account ? `${entry.id}:${entry.account.id}` : entry.id,
         reading: entry,
         ring: ringPresentationOf(entry, snapshot.data, placement),
       })),

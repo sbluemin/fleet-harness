@@ -33,7 +33,7 @@ export const DEFAULT_PANEL_WIDTH = 312;
  * - `wide` — 안에서 2열 격자가 서야 하는 본문. 코어 CSS의 설정 테마 격자 문턱(420px)을
  *   반드시 넘는다.
  * - `broad` — 제목·컨트롤 행이 한 줄에 서는 본문(설정). 설정 행이 세로로 접히는 문턱(640px)과
- *   고급 섹션의 Backend API 행 문턱(720px)을 넘는다. AI Gateway 모델 행은
+ *   고급 섹션의 Backend API 행 문턱(720px)을 넘는다. Model catalog 모델 행은
  *   스위치·이름·Fast·high/xhigh/max를 두며, 폭이 모자라면 컨트롤을 다음 줄로 접는다.
  *   화면이 좁으면 레일이 예산으로 클램프한다.
  */

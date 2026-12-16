@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import type { RuntimeEvent, RuntimeHistoryEntry, RuntimeTaskStep, RuntimeTool } from "@fleet-console/agent-runtime/canonical";
+import type { RuntimeEvent, RuntimeTaskStep, RuntimeTool } from "@fleet-console/agent-runtime/canonical";
 import type { ConsoleActionInput } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
@@ -236,7 +236,7 @@ export type AgentChatStreamEvent =
   /**
    * 도구 이름이 인자보다 먼저 알려지는 경로. 프로바이더는 이름을 올린 뒤 인자 JSON을 몇 초에
    * 걸쳐 흘리고(실측 8.5s), 게이트웨이는 그 자리에서 content_block_start를 낸다
-   * (core-ai-gateway anthropic/protocol.ts).
+   * (core-models anthropic/protocol.ts).
    *
    * 다만 **오늘 이 이벤트는 실제로 도착하지 않는다**: Agent SDK 0.3.212의 `stream_event`는
    * 타입상 BetaRawMessageStreamEvent 전부를 실을 수 있지만, 실측(2026-08-16, 34초짜리 Write
@@ -934,17 +934,6 @@ export function chatEventsFromRuntimeEvent(event: RuntimeEvent, options: ChatEve
     default:
       return [];
   }
-}
-
-/** 재생 도구는 표시만 한다. 라이브 호출 추적은 거치지 않고, 같은 입력·결과 마스킹을 쓴다. */
-export function chatEventsFromHistoryTool(event: Extract<RuntimeHistoryEntry, { kind: "history-tool" }>, options: ChatEventMapOptions): readonly AgentChatStreamEvent[] {
-  if (event.call.parentToolCallId) return [];
-  const { id, tool } = event.call;
-  const name = runtimeToolDisplayName(tool);
-  const start: AgentChatStreamEvent = event.input === undefined
-    ? { kind: "tool-start", id, name }
-    : toolCallEvent(id, name, event.input, options);
-  return event.result ? [start, toolResultEvent(id, event.result.status !== "success", event.result.output, options, name)] : [start];
 }
 
 /** Fleet가 도구를 부르는 이름 — MCP 도구는 `mcp__<서버>__<도구>`다. 원장·세션 간 메시지 규칙이 이 이름 위에 있다. */

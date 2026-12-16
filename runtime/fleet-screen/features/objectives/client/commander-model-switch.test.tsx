@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import type { ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { installLaunchRoster } from "./launch-control.js";
 import { getT } from "./i18n/index.js";

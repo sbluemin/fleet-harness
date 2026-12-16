@@ -9,12 +9,12 @@ import { fileURLToPath } from "node:url";
  * 데이터 루트를 보게 만드는 것이 이 런처의 전부다.
  *
  * 격리가 필요한 이유는 이 셋이 기본값으로는 사용자의 실제 `~/.fleet`을 읽고 쓰기 때문이다 —
- * 자격 증명·전역 설정·AI Gateway 선별·워크스페이스가 전부 거기 산다. 개발 실행이 그 자리를
+ * 자격 증명·전역 설정·모델 선별·워크스페이스가 전부 거기 산다. 개발 실행이 그 자리를
  * 공유하면 테스트가 실사용자 환경을 오염시킨다.
  *
  * 배치는 프로덕션과 같은 모양을 격리 루트 밑에 그대로 재현한다:
  *
- *   <checkout>/.fleet/isolated/          FLEET_DATA_DIR         (auth·settings·ai-gateway·workspaces)
+ *   <checkout>/.fleet/isolated/          FLEET_DATA_DIR         (auth·settings·models·workspaces)
  *   <checkout>/.fleet/isolated/console/  FLEET_CONSOLE_DATA_DIR (durable state·잠금)
  *   <checkout>/.fleet/isolated/desktop/  FLEET_DESKTOP_DATA_DIR (owner·userData)
  *
@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 const FLEET_ENTRY = "runtime/fleet-console/dist/fleet.mjs";
 
 const TARGETS = {
-  // `fleet`은 설치본과 같은 진입점이다 — `pnpm fleet gateway status`는 `fleet gateway status`가
+  // `fleet`은 설치본과 같은 진입점이다 — `pnpm fleet models`는 `fleet models`가
   // 하는 일을 격리 루트에 대고 한다. `cli`는 이 타겟의 옛 이름이라 같은 진입점을 연다.
   fleet: [process.execPath, FLEET_ENTRY],
   cli: [process.execPath, FLEET_ENTRY],

@@ -1,0 +1,130 @@
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+
+import { expect, it } from "vitest";
+import type { RuntimeEvent } from "../src/canonical/index.js";
+import { createCodexRuntime, type CodexProcessSpawner } from "../src/codex/index.js";
+
+// The fixture speaks both sides of app-server stdio, including server-initiated requests. No installed CLI,
+// local credentials, disk writes or network. Deliberately use the same provider IDs in both processes.
+function fixture(account: string, options: { mismatch?: boolean; persistent?: boolean } = {}) {
+  const home = path.resolve("fixture", account);
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+  const send = (frame: object) => child.stdout.write(`${JSON.stringify(frame)}\n`);
+  const notify = (method: string, params: object, id?: number) => send({ id, method, params: { threadId: "thread", turnId: "turn", ...params } });
+  let spawn!: Parameters<CodexProcessSpawner>[0];
+  let closed = false;
+  const frames: { method: string; id: number; result?: object; params: Record<string, unknown> }[] = [];
+  child.stdin.on("finish", () => { closed = true; child.emit("exit", 0); });
+  child.stdin.on("data", (chunk: Buffer) => {
+    const frame = JSON.parse(chunk.toString());
+    frames.push(frame);
+    const { id, method, params } = frame;
+    const reply = (result: object) => send({ id, result });
+    switch (method) {
+      case "initialize": reply({ codexHome: options.mismatch ? path.resolve("other") : spawn.env.CODEX_HOME }); break;
+      case "model/list": reply({ data: [{ id: "selected", model: "native", supportedReasoningEfforts: [{ reasoningEffort: "max" }], serviceTiers: [{ id: "priority" }] }] }); break;
+      case "thread/start": reply({ thread: { id: "thread", ephemeral: !options.persistent }, model: params.model, serviceTier: params.serviceTier,
+        approvalPolicy: params.approvalPolicy, approvalsReviewer: "user", reasoningEffort: params.config.model_reasoning_effort, sandbox: { type: "readOnly" } }); break;
+      case "turn/start":
+        reply({ turn: { id: "turn" } });
+        notify("item/started", { item: { id: "msg", type: "userMessage", clientId: params.clientUserMessageId } });
+        break;
+      case "turn/interrupt": reply({}); notify("turn/completed", { turn: { id: "turn", status: "interrupted" } }); break;
+    }
+  });
+  const runtime = createCodexRuntime({
+    codexHome: home, executable: { command: "codex", prefixArgs: [] }, env: {
+      CODEX_HOME: "ambient", Codex_Api_Key: "foreign", OPENAI_API_KEY: "foreign", ANTHROPIC_API_KEY: "foreign", OPENAI_BASE_URL: "foreign",
+    }, contextWindow: 500_000, compactAt: 484_000, interactiveApprovals: true,
+    resolveModel: (selection) => ({ ...selection, serviceTier: "priority" }),
+    spawnProcess(request) { spawn = request; return child as unknown as ChildProcess; },
+  });
+  const open = () => runtime.open({ model: "selected", effort: "max", cwd: process.cwd(),
+    mcp: [{ name: "internal", transport: "http", url: "http://127.0.0.1:1", headers: { Authorization: `Bearer ${account}` } }],
+  });
+  return { open, frames, notify, child, get closed() { return closed; }, get spawn() { return spawn; }, home };
+}
+
+async function through(events: AsyncIterator<RuntimeEvent>, kind: RuntimeEvent["kind"]) {
+  const result: RuntimeEvent[] = [];
+  for (;;) {
+    const next = await events.next();
+    if (next.done) throw new Error(`Missing ${kind}`);
+    result.push(next.value);
+    if (next.value.kind === kind) return result;
+  }
+}
+
+it("opens separate non-persistent Codex threads and binds streamed model and MCP results to the host turn", async () => {
+  const a = fixture("alpha");
+  const b = fixture("beta");
+  const [first, second] = await Promise.all([a.open(), b.open()]);
+  expect(a.spawn.env).toEqual({ CODEX_HOME: a.home });
+  expect(b.spawn.env).toEqual({ CODEX_HOME: b.home });
+  expect(a.spawn.args).toEqual(expect.arrayContaining(["app-server", "--disable", "shell_snapshot"]));
+  expect(a.frames.find((frame) => frame.method === "thread/start")?.params).toMatchObject({
+    ephemeral: true, model: "native", serviceTier: "priority", config: { features: { shell_snapshot: false },
+      model_context_window: 537778, model_auto_compact_token_limit: 484000,
+      mcp_servers: { internal: { http_headers: { Authorization: "Bearer alpha" } } } },
+  });
+  expect(JSON.stringify(b.frames)).not.toContain("alpha");
+  await first.close();
+  expect(b.closed).toBe(false);
+  await expect(second.configure!({ model: "selected", effort: "unsupported" })).rejects.toMatchObject({ code: "unsupported" });
+  const events = second.events[Symbol.asyncIterator]();
+  await second.send({ id: "host", content: "hello" });
+  expect(b.frames.at(-1)?.params).toMatchObject({ model: "native", effort: "max", serviceTier: "priority" });
+  b.notify("item/agentMessage/delta", { threadId: "other-thread", delta: "wrong" });
+  const item = { type: "mcpToolCall", id: "tool", server: "internal", tool: "lookup", arguments: { key: "item" } };
+  b.notify("item/started", { item });
+  b.notify("item/completed", { item: { ...item, result: { content: [] } } });
+  b.notify("item/agentMessage/delta", { delta: "yes" });
+  b.notify("item/completed", { item: { id: "answer", type: "agentMessage", text: "yes" } });
+  b.notify("thread/tokenUsage/updated", { tokenUsage: { modelContextWindow: 510889, total: { inputTokens: 98, outputTokens: 2 }, last: { totalTokens: 40 } } });
+  b.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+  await second.close();
+  const result = await through(events, "session-ended");
+  expect(result.map((e) => e.kind)).toEqual(["context", "input-started", "tool-start", "tool-end", "text", "text", "context", "turn-ended", "session-ended"]);
+  expect(result[2]).toMatchObject({ turnId: "host", call: { tool: { source: "mcp", server: "internal", name: "lookup" } } });
+  expect(result[5]).toMatchObject({ text: "yes", complete: true });
+  expect(result[6]).toMatchObject({ usage: { windowTokens: 500000, compactAtTokens: 484000, usedTokens: 40 } });
+  expect(result[7]).toMatchObject({ result: { status: "success", answer: "yes", usage: { inputTokens: 98, outputTokens: 2, contextTokens: 40 } } });
+});
+
+it("rejects and reaps a child that changed account or enabled transcript persistence before any input", async () => {
+  const wrong = fixture("alpha", { mismatch: true });
+  await expect(wrong.open()).rejects.toMatchObject({ code: "failed" });
+  expect(wrong.closed).toBe(true);
+  expect(JSON.stringify(wrong.frames)).not.toContain("Bearer");
+  const persistent = fixture("beta", { persistent: true });
+  await expect(persistent.open()).rejects.toMatchObject({ code: "unsupported" });
+  expect(persistent.closed).toBe(true);
+});
+
+it("denies permission escalation, withdraws pending approvals on interrupt, and settles once on disconnect", async () => {
+  const server = fixture("alpha");
+  const session = await server.open();
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send({ id: "first", content: "run" });
+  server.notify("item/permissions/requestApproval", { permissions: { network: { enabled: true } } }, 1);
+  expect(server.frames.at(-1)?.result).toEqual({ permissions: {}, scope: "turn" });
+  server.notify("item/commandExecution/requestApproval", { itemId: "command", command: "pwd" }, 2);
+  const pending = await through(events, "permission-requested");
+  expect(pending.at(-1)).toMatchObject({ request: { kind: "codex-command", input: { command: "pwd" } } });
+  await session.interrupt();
+  expect(server.frames).toContainEqual(expect.objectContaining({ id: 2, result: { decision: "decline" } }));
+  const cancelled = await through(events, "turn-ended");
+  expect(cancelled[0]).toMatchObject({ kind: "permission-ended", outcome: "cancelled" });
+  expect(cancelled.at(-1)).toMatchObject({ turnId: "first", result: { status: "cancelled" } });
+  await session.send({ id: "second", content: "next" });
+  server.child.stderr.write("private error details");
+  server.child.stdout.end();
+  const final = await through(events, "session-ended");
+  expect(final.map((e) => e.kind)).toEqual(["input-started", "turn-ended", "session-ended"]);
+  expect(final[1]).toMatchObject({ turnId: "second", result: { status: "failed", failure: { code: "disconnected" } } });
+  expect(JSON.stringify(final)).not.toContain("private error");
+  await session.close();
+});

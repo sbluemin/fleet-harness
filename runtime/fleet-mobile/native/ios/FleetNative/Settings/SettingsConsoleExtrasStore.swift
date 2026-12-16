@@ -115,7 +115,7 @@ enum SettingsConsoleExtrasCodecError: Error, Equatable, Sendable {
 
 enum SettingsConsoleExtrasCodec {
   private static let defaultProviderOrder: [String] = [
-    "claude", "codex", "antigravity", "gemini", "anthropic",
+    "claude", "codex", "antigravity", "anthropic",
   ]
 
   static func decodeConsoleStatus(status: Int, body: Data) throws -> SettingsConsoleStatusInfo {

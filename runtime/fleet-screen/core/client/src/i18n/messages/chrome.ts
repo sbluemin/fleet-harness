@@ -144,7 +144,7 @@ export const chromeEn = {
   "chrome.directoryBrowser.locked": "Locked",
   "chrome.directoryBrowser.truncated": "Showing the first 500 folders.",
   "chrome.directoryBrowser.addTheater": "Add Theater",
-  "chrome.directoryBrowser.trustNotice": "Adding this folder also trusts it in Claude Code. Only this folder and its descendants are affected.",
+  "chrome.directoryBrowser.trustNotice": "By adding this folder, you agree to let Fleet work in it.",
   "chrome.directoryBrowser.trustFailure": "Claude Code trust could not be saved. Open a terminal in this folder and run claude. If the folder trust dialog appears, choose “Yes, I trust this folder”, then retry adding the Theater. If it still fails, check the Claude Code global settings file.",
   "chrome.directoryBrowser.trustLocked": "Claude Code settings are locked by another process. Wait a moment and retry adding this Theater.",
 
@@ -870,7 +870,7 @@ export const chromeKo: Record<keyof typeof chromeEn, string> = {
   "chrome.directoryBrowser.locked": "잠김",
   "chrome.directoryBrowser.truncated": "처음 500개 폴더만 보여요.",
   "chrome.directoryBrowser.addTheater": "작전 구역 추가",
-  "chrome.directoryBrowser.trustNotice": "추가하면 Claude Code가 이 폴더를 바로 신뢰해요. 이 폴더와 그 아래 경로에만 적용돼요.",
+  "chrome.directoryBrowser.trustNotice": "이 폴더를 추가하면 Fleet이 이 폴더에서 작업하는 데 동의하는 거예요.",
   "chrome.directoryBrowser.trustFailure": "Claude Code 신뢰 설정을 저장하지 못했어요. 그 폴더에서 터미널을 열고 claude를 실행해 신뢰 확인 화면에서 “Yes, I trust this folder”를 고른 뒤 작전 구역을 다시 추가해 주세요. 계속 안 되면 Claude Code 전역 설정 파일을 확인해 주세요.",
   "chrome.directoryBrowser.trustLocked": "다른 프로세스가 Claude Code 설정을 쓰고 있어요. 잠시 뒤 작전 구역을 다시 추가해 주세요.",
 

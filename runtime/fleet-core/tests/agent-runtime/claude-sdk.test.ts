@@ -1,5 +1,3 @@
-import { claudeGatewayModelPolicy } from "@fleet-console/ai-gateway";
-import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,11 +37,10 @@ vi.mock("../../foundation/agent-runtime/src/claude/vendor-sdk.js", () => ({
   createVendorMcpServer: vi.fn(),
 }));
 
-const { createClaudeGatewaySdk } = await import("../../foundation/agent-runtime/src/claude/sdk.js");
+const { createClaudeSdk } = await import("../../foundation/agent-runtime/src/claude/sdk.js");
 
-const BASE_URL = "http://127.0.0.1:43210/api/v1/ai-gateway";
-const LUNA = "claude-gateway--codex--gpt-6-luna";
-const SOL = "claude-gateway--codex--gpt-6.2-sol";
+const MODEL = "claude-sonnet-5-5";
+const home = { kind: "subscription", configDir: path.resolve("account") } as const;
 
 async function drain(run: AsyncIterable<unknown>): Promise<void> {
   for await (const _ of run) { /* 스트림을 끝까지 읽어 실행 슬롯을 돌려준다 */ }
@@ -55,17 +52,46 @@ beforeEach(() => {
   vendorClose = () => {};
 });
 
-describe("construction", () => {
-  it("refuses a missing baseUrl rather than falling back to the public endpoint", async () => {
-    await expect(createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: "", models: [LUNA] })).rejects.toThrow(/baseUrl is required/);
+describe("direct Claude sessions", () => {
+  it("keeps account and key sessions isolated even when launched from an authenticated shell", async () => {
+    const env = {
+      CLAUDE_CONFIG_DIR: "parent", CLAUDE_SECURESTORAGE_CONFIG_DIR: "", CLAUDE_CODE_OAUTH_TOKEN: "parent",
+      Claude_code_oauth_token_fd: "123", ANTHROPIC_API_KEY: "parent", anthropic_api_key: "parent",
+      ANTHROPIC_AUTH_TOKEN: "parent", ANTHROPIC_BASE_URL: "https://example.invalid", ANTHROPIC_CUSTOM_HEADERS: "parent",
+      CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_DISABLE_FAST_MODE: "0", OPENAI_API_KEY: "parent", GEMINI_API_KEY: "parent",
+    };
+    const configDir = path.resolve("api-key");
+    const account = await createClaudeSdk({ home, models: [MODEL], env });
+    const api = await createClaudeSdk({ home: { kind: "api-key", configDir, apiKey: "fixture-key" }, models: [MODEL], env });
+    try {
+      const plugin = path.resolve("commodore-plugins", "tool");
+      await account.openSession({ model: MODEL, plugins: [{ path: plugin }] });
+      await drain(await api.startTurn({ model: MODEL, prompt: "hi" }));
+      const sub = runVendorSession.mock.calls[0]![0].options;
+      const keyed = runVendorQuery.mock.calls[0]![0].options;
+      for (const options of [sub, keyed]) {
+        expect(options).toMatchObject({ model: MODEL, persistSession: false, settingSources: [] });
+        expect(JSON.stringify(options.env)).not.toContain("parent");
+        expect(options.env).not.toHaveProperty("CLAUDE_SECURESTORAGE_CONFIG_DIR");
+        expect(options.env).not.toHaveProperty("CLAUDE_CODE_USE_BEDROCK");
+        expect(options.env).not.toHaveProperty("Claude_code_oauth_token_fd");
+        expect(options.env).not.toHaveProperty("ANTHROPIC_BASE_URL");
+      }
+      expect(sub.plugins).toEqual([{ type: "local", path: plugin }]);
+      expect(sub.env.CLAUDE_CONFIG_DIR).toBe(home.configDir);
+      expect(sub.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+      expect(keyed.env).toMatchObject({ CLAUDE_CONFIG_DIR: configDir, ANTHROPIC_API_KEY: "fixture-key", CLAUDE_CODE_DISABLE_FAST_MODE: "1" });
+      const { env: _env, ...outsideEnv } = keyed;
+      expect(JSON.stringify(outsideEnv)).not.toContain("fixture-key");
+      expect(env.ANTHROPIC_API_KEY).toBe("parent");
+    } finally {
+      await Promise.all([account.dispose(), api.dispose()]);
+    }
   });
 
-  it("owns an isolated config directory", async () => {
-    const sdk = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA] });
-    expect(existsSync(sdk.configDir)).toBe(true);
-    expect(sdk.configDir).not.toContain(".claude");
-    await sdk.dispose();
-    expect(existsSync(sdk.configDir)).toBe(false);
+  it("refuses an ambiguous home or empty key rather than falling back to a login", async () => {
+    await expect(createClaudeSdk({ home: { ...home, configDir: "relative" }, models: [MODEL] })).rejects.toThrow(/absolute/);
+    await expect(createClaudeSdk({ home: { kind: "api-key", configDir: path.resolve("key"), apiKey: "" }, models: [MODEL] })).rejects.toThrow(/key/);
   });
 });
 
@@ -73,10 +99,10 @@ describe("turn assembly", () => {
 
   it("folds a throwing permission callback into a denial so the tool is never left parked", async () => {
     const executablePath = path.resolve("host-selected-claude");
-    const sdk = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA], executablePath });
+    const sdk = await createClaudeSdk({ home, models: [MODEL], executablePath });
     await drain(await sdk.startTurn({
       prompt: "hi",
-      model: LUNA,
+      model: MODEL,
       additionalDirectories: [path.resolve("project-a"), path.resolve("project-b")],
       canUseTool: async () => { throw new Error("host blew up"); },
     }));
@@ -98,10 +124,10 @@ describe("turn assembly", () => {
 // 명시한 스킬·메모리 정책이 vendor 설정으로 전달되고, 메모리는 상속 환경과 충돌해도 일치해야 한다.
 it("relays explicit skill and memory policy while aligning the child memory environment", async () => {
   for (const enabled of [false, true]) {
-    const sdk = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA],
+    const sdk = await createClaudeSdk({ home, models: [MODEL],
       autoMemoryEnabled: enabled, disableBundledSkills: true, skillOverrides: { "plugin-authoring": "off" }, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: enabled ? "1" : "0" } });
     try {
-      const session = await sdk.openSession({ model: LUNA });
+      const session = await sdk.openSession({ model: MODEL });
       expect(runVendorSession.mock.calls.at(-1)?.[0].options).toMatchObject({
         settings: { autoMemoryEnabled: enabled, disableBundledSkills: true, skillOverrides: { "plugin-authoring": "off" } },
         env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: enabled ? "0" : "1" },
@@ -114,13 +140,13 @@ it("relays explicit skill and memory policy while aligning the child memory envi
 
 it("forwards native launch denies without hooks and defaults Claude spawn depth to one", async () => {
   for (const override of [undefined, "0"]) {
-    const sdk = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA],
+    const sdk = await createClaudeSdk({ home, models: [MODEL],
       env: override === undefined ? {} : { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: override } });
     try {
-      const session = await sdk.openSession({ model: LUNA, resume: "transcript-id", disallowedTools: ["AskUserQuestion", "Agent", "Task"] });
+      const session = await sdk.openSession({ model: MODEL, disallowedTools: ["AskUserQuestion", "Agent", "Task"] });
       const options = runVendorSession.mock.calls.at(-1)?.[0].options;
       expect(options).toMatchObject({
-        resume: "transcript-id", disallowedTools: ["AskUserQuestion", "Agent", "Task"],
+        disallowedTools: ["AskUserQuestion", "Agent", "Task"],
         env: { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: override ?? "1" },
       });
       expect(options).not.toHaveProperty("hooks");
@@ -132,22 +158,13 @@ it("forwards native launch denies without hooks and defaults Claude spawn depth 
 describe("fail-closed refusals", () => {
 
   it("refuses a second concurrent turn on one instance", async () => {
-    const sdk = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA] });
-    const first = await sdk.startTurn({ prompt: "hi", model: LUNA });
-    await expect(sdk.startTurn({ prompt: "hi", model: LUNA })).rejects.toThrow(/already running/);
+    const sdk = await createClaudeSdk({ home, models: [MODEL] });
+    const first = await sdk.startTurn({ prompt: "hi", model: MODEL });
+    await expect(sdk.startTurn({ prompt: "hi", model: MODEL })).rejects.toThrow(/already running/);
     await drain(first);
     // 슬롯은 스트림 소진으로 돌아온다.
-    await drain(await sdk.startTurn({ prompt: "hi", model: LUNA }));
+    await drain(await sdk.startTurn({ prompt: "hi", model: MODEL }));
     await sdk.dispose();
-  });
-
-  it("never spawns a session child once disposal lands during launch preparation", async () => {
-    const sdk = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA] });
-    // 거절 처리를 dispose보다 먼저 붙인다 — dispose를 기다리는 사이 거절이 도착하면 미처리로 잡힌다.
-    const refused = expect(sdk.openSession({ model: LUNA })).rejects.toThrow(/disposed/);
-    await sdk.dispose();
-    await refused;
-    expect(runVendorSession).not.toHaveBeenCalled();
   });
 
   it("keeps the session usable without ambient grants when the control fails and closes the live child if disposed mid-RPC", async () => {
@@ -158,11 +175,11 @@ describe("fail-closed refusals", () => {
       seenExcluded = excluded;
       throw new TypeError("control API unavailable");
     };
-    const sdk1 = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA], allowAmbientMcpServers: true });
+    const sdk1 = await createClaudeSdk({ home, models: [MODEL], allowAmbientMcpServers: true });
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const live = await sdk1.openSession({
-        model: LUNA,
+        model: MODEL,
         permissionMode: "dontAsk",
         mcpServers: { "fleet-commodore": { name: "fleet-commodore", __brand: "claude-gateway-mcp-server" } as never },
       });
@@ -186,9 +203,9 @@ describe("fail-closed refusals", () => {
       enteredRpc();
       await new Promise<void>((resolve) => { releaseRpc = resolve; });
     };
-    const sdk2 = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA], allowAmbientMcpServers: true });
+    const sdk2 = await createClaudeSdk({ home, models: [MODEL], allowAmbientMcpServers: true });
     try {
-      const opening = expect(sdk2.openSession({ model: LUNA, permissionMode: "dontAsk" })).rejects.toThrow(/disposed/);
+      const opening = expect(sdk2.openSession({ model: MODEL, permissionMode: "dontAsk" })).rejects.toThrow(/disposed/);
       await rpcStarted;
       await sdk2.dispose();
       expect(closed).toHaveBeenCalledTimes(1);
@@ -203,9 +220,9 @@ describe("fail-closed refusals", () => {
 describe("system prompt channel", () => {
 
   it("still refuses every unauthored instruction channel", async () => {
-    const sdk = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA] });
+    const sdk = await createClaudeSdk({ home, models: [MODEL] });
     for (const key of ["agents", "hooks", "settingSources", "plugins", "extraArgs"]) {
-      await expect(sdk.startTurn({ prompt: "hi", model: LUNA, [key]: {} } as never))
+      await expect(sdk.startTurn({ prompt: "hi", model: MODEL, [key]: {} } as never))
         .rejects.toThrow(new RegExp(key));
     }
     expect(runVendorQuery).not.toHaveBeenCalled();

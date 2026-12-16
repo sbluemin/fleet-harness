@@ -13,7 +13,7 @@ import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from 
 import { validCommodoreImageId } from "./images.js";
 
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import type { ModelRosterHost } from "../../ai-gateway/host/model-ports.js";
+import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import { personModelRow } from "./creation.js";
 
 export interface CommodoreRouteContext {
@@ -76,7 +76,7 @@ export interface CommodoreRouteHooks {
   /** 좌측 목록 한 줄의 전체 순서(사령관 + TF). 목록·순서·섹션 응답이 함께 내린다. */
   readonly order?: () => readonly string[];
   readonly summary?: (id: string) => ConsoleCommodoreSummary;
-  readonly addTheater?: (id: string, folderGrantId: string, claudeTrustConsent: boolean) => Promise<string>;
+  readonly addTheater?: (id: string, folderGrantId: string) => Promise<string>;
   readonly removeTheater?: (id: string, theaterId: string) => void;
   readonly createForAlias?: (theaterId: string) => string;
   readonly theaterIds?: (commodoreId: string) => readonly string[];
@@ -272,10 +272,10 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       const commodoreId = hooks.create(alias);
       return { commodoreId, commodore: hooks.summary(commodoreId) };
     }) },
-    { name: "commodore/theaters/add", method: "POST", summary: "Add a granted folder to this Commodore's Theater list.", handler: json(commodoreRef.extend({ folderGrantId: ids, claudeTrustConsent: z.boolean().optional() }).strict(), async ({ commodoreId, folderGrantId, claudeTrustConsent }) => {
+    { name: "commodore/theaters/add", method: "POST", summary: "Add a granted folder to this Commodore's Theater list.", handler: json(commodoreRef.extend({ folderGrantId: ids, claudeTrustConsent: z.boolean().optional() }).strict(), async ({ commodoreId, folderGrantId }) => {
       read(commodoreId);
       if (!hooks.addTheater || !hooks.summary) throw new CommodoreStoreError("commodore_unavailable");
-      const theaterId = await hooks.addTheater(commodoreId, folderGrantId, claudeTrustConsent === true);
+      const theaterId = await hooks.addTheater(commodoreId, folderGrantId);
       return { commodore: hooks.summary(commodoreId), theaterId };
     }, false) },
     { name: "commodore/theaters/remove", method: "POST", summary: "Remove a folder only from this Commodore's Theater list.", handler: json(commodoreRef.extend({ theaterId: ids }).strict(), ({ commodoreId, theaterId }) => {
@@ -313,7 +313,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         if (!latest.includes(pluginId) && latest.length >= MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
       }
       const next = plugins().setGlobal(pluginId, installed);
-      // 목록이 그대로면 쓰지도 알리지도 않았다 — 세션을 헛되이 교체하지 않는다.
+      // 목록이 그대로면 쓰지도 알리지도 않았다 — 세션을 헛되이 교체하지 않는다. 바뀌었으면 Codex·agy 홈을 맞춘 뒤 알린다.
+      if (next.changed) await plugins().homes.syncAll();
       if (next.changed) hooks.globalPluginsChanged?.(next.plugins);
       if (forObjectives !== undefined && plugins().listGlobal().includes(pluginId)) {
         const reach = plugins().setGlobalObjective(pluginId, forObjectives);
@@ -373,7 +374,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       if (language) store.setLanguage(commodoreId, language);
       return view(commodoreId, store.setCoordinates(commodoreId, selected !== null && effort !== null ? { model: selected, effort, ...(selectedSpeed !== undefined ? { speed: selectedSpeed } : {}) } : null));
     }, false) },
-    { name: "commodore/commander", method: "POST", summary: "Set or clear the Commander model for objectives the Commodore creates. A model keeps that coordinate; cleared, AI Gateway routing chooses the Commander model for each objective unless the Commodore passes one.", handler: json(commodoreRef.extend({ model: z.string().trim().min(1).max(128).nullable().optional(), effort: z.string().trim().min(1).max(32).nullable().optional(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), async ({ commodoreId, model, effort, speed, fast, language }) => {
+    { name: "commodore/commander", method: "POST", summary: "Set or clear the Commander model for objectives the Commodore creates. A model keeps that coordinate; cleared, Automatic model routing chooses the Commander model for each objective unless the Commodore passes one.", handler: json(commodoreRef.extend({ model: z.string().trim().min(1).max(128).nullable().optional(), effort: z.string().trim().min(1).max(32).nullable().optional(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), async ({ commodoreId, model, effort, speed, fast, language }) => {
       read(commodoreId);
       if (model === undefined) throw new CommodoreStoreError("invalid_request");
       if (speed !== undefined && fast !== undefined) throw new CommodoreStoreError("invalid_request");
