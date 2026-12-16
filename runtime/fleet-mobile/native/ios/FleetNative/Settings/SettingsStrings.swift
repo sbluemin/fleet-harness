@@ -189,6 +189,13 @@ struct SettingsStrings: Equatable, Sendable {
   var usageStale: String { isKorean ? "이전 조회 결과예요." : "Showing cached data." }
   var usageUnavailable: String { isKorean ? "사용량을 확인할 수 없어요." : "Usage unavailable." }
   var usageUsingBadge: String { isKorean ? "사용 중" : "Active" }
+  var usageSelectAccount: String { isKorean ? "선택" : "Select" }
+  var usageCodexAccountsChanged: String {
+    isKorean ? "계정이 변경되었어요. 다시 선택해 주세요." : "Accounts changed. Select again."
+  }
+  var usageCodexSelectFailed: String {
+    isKorean ? "계정을 선택하지 못했어요." : "Couldn’t select account."
+  }
   var usageUnlimitedCredits: String { isKorean ? "크레딧 무제한" : "Unlimited credits" }
   var usageOverageReached: String { isKorean ? "초과 한도 도달" : "Overage limit reached" }
 

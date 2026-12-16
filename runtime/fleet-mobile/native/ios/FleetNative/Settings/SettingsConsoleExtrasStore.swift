@@ -70,12 +70,26 @@ struct SettingsCodexAccountRow: Identifiable, Equatable, Sendable {
   let workspace: String?
   let quota: SettingsQuotaProvider
   let refreshing: Bool
+
+  var needsLogin: Bool {
+    quota.status == "expired" || quota.status == "signed_out" || quota.status == "not_connected"
+  }
 }
 
 struct SettingsQuotaSummary: Equatable, Sendable {
   let providers: [SettingsQuotaProvider]
   let codexSelectedId: String?
   let codexAccounts: [SettingsCodexAccountRow]
+}
+
+struct SettingsCodexAccountSelectResult: Equatable, Sendable {
+  let summary: SettingsQuotaSummary
+  let revalidating: Bool
+}
+
+enum SettingsCodexAccountSelectError: Equatable, Sendable {
+  case accountsChanged
+  case failed
 }
 
 struct SettingsModelRow: Identifiable, Equatable, Sendable {
@@ -157,8 +171,27 @@ enum SettingsConsoleExtrasCodec {
 
   static func decodeQuotaSummary(status: Int, body: Data) throws -> SettingsQuotaSummary {
     try assertSuccess(status: status, body: body)
+    guard let obj = try parseObject(body) else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+    return try decodeQuotaSummaryObject(obj)
+  }
+
+  static func decodeCodexAccountSelect(status: Int, body: Data) throws -> SettingsCodexAccountSelectResult {
+    try assertSuccess(status: status, body: body)
     guard let obj = try parseObject(body),
-          let providersObj = obj["providers"] as? [String: Any] else {
+          let providersObj = obj["providers"] as? [String: Any],
+          providersObj["codex"] as? [String: Any] != nil,
+          obj["codexAccounts"] as? [String: Any] != nil else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+    let summary = try decodeQuotaSummaryObject(obj)
+    let revalidating = (obj["revalidating"] as? Bool) ?? false
+    return SettingsCodexAccountSelectResult(summary: summary, revalidating: revalidating)
+  }
+
+  private static func decodeQuotaSummaryObject(_ obj: [String: Any]) throws -> SettingsQuotaSummary {
+    guard let providersObj = obj["providers"] as? [String: Any] else {
       throw SettingsConsoleExtrasCodecError.invalidPayload
     }
 
@@ -383,6 +416,7 @@ protocol SettingsConsoleExtrasTransportPort: Sendable {
   func checkConsoleUpdates(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
   func fetchQuotaSummary(session: SettingsBoundSession, force: Bool) async throws -> SettingsHTTPResponse
   func refreshAntigravityQuota(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
+  func selectCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse
   func fetchModelRoster(session: SettingsBoundSession, target: String) async throws -> SettingsHTTPResponse
   func fetchReleaseNotes(session: SettingsBoundSession, locale: String) async throws -> SettingsHTTPResponse
 }
@@ -415,6 +449,13 @@ final class ConsoleSessionExtrasTransport: SettingsConsoleExtrasTransportPort, @
   func refreshAntigravityQuota(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
     try await perform(session: session) { handle in
       try await handle.post(.quotaAntigravityRefresh, body: Data("{}".utf8))
+    }
+  }
+
+  func selectCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse {
+    let body = try JSONSerialization.data(withJSONObject: ["id": accountId], options: [])
+    return try await perform(session: session) { handle in
+      try await handle.post(.quotaCodexSelect, body: body)
     }
   }
 
@@ -475,6 +516,8 @@ final class ConsoleExtrasStore: ObservableObject {
   @Published private(set) var quotaLoading: Bool = false
   @Published private(set) var quotaError: String?
   @Published private(set) var antigravityRefreshing: Bool = false
+  @Published private(set) var codexSelectingAccountId: String?
+  @Published private(set) var codexSelectError: SettingsCodexAccountSelectError?
 
   @Published private(set) var modelGroups: [SettingsModelGroup] = []
   @Published private(set) var modelsLoaded: Bool = false
@@ -498,6 +541,10 @@ final class ConsoleExtrasStore: ObservableObject {
 
   deinit {
     for task in tasks.values { task.cancel() }
+  }
+
+  var isQuotaBusy: Bool {
+    quotaLoading || antigravityRefreshing || codexSelectingAccountId != nil
   }
 
   var effectiveUpdateAvailable: Bool {
@@ -532,6 +579,8 @@ final class ConsoleExtrasStore: ObservableObject {
     quotaLoading = false
     quotaError = nil
     antigravityRefreshing = false
+    codexSelectingAccountId = nil
+    codexSelectError = nil
     modelGroups = []
     modelsLoaded = false
     modelsLoading = false
@@ -626,12 +675,19 @@ final class ConsoleExtrasStore: ObservableObject {
 
   func loadQuotaSummary(force: Bool = false) async {
     if !force && (quotaSummary != nil || quotaLoading) { return }
-    guard let session = boundSession, session.canAccessDisplaySettings else { return }
+    guard codexSelectingAccountId == nil,
+          !antigravityRefreshing,
+          let session = boundSession,
+          session.canAccessDisplaySettings else { return }
     let epoch = sessionEpoch
     let identity = session.identity
     tasks["quota"]?.cancel()
+    tasks["codexRevalidate"]?.cancel()
     quotaLoading = true
     quotaError = nil
+    if force {
+      codexSelectError = nil
+    }
     let task = Task<Void, Never> { [weak self] in
       guard let self else { return }
       do {
@@ -654,9 +710,14 @@ final class ConsoleExtrasStore: ObservableObject {
   }
 
   func refreshAntigravityQuota() async {
-    guard !antigravityRefreshing, let session = boundSession, session.canAccessDisplaySettings else { return }
+    guard !antigravityRefreshing,
+          !quotaLoading,
+          codexSelectingAccountId == nil,
+          let session = boundSession,
+          session.canAccessDisplaySettings else { return }
     let epoch = sessionEpoch
     let identity = session.identity
+    tasks["codexRevalidate"]?.cancel()
     tasks["antigravityRefresh"]?.cancel()
     antigravityRefreshing = true
     quotaError = nil
@@ -686,6 +747,87 @@ final class ConsoleExtrasStore: ObservableObject {
     }
     tasks["antigravityRefresh"] = task
     await task.value
+  }
+
+  func selectCodexAccount(id: String) async {
+    guard codexSelectingAccountId == nil,
+          !quotaLoading,
+          !antigravityRefreshing,
+          let session = boundSession,
+          session.canAccessDisplaySettings,
+          let summary = quotaSummary,
+          let target = summary.codexAccounts.first(where: { $0.id == id }),
+          target.id != summary.codexSelectedId,
+          !target.needsLogin else {
+      return
+    }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    tasks["codexRevalidate"]?.cancel()
+    tasks["codexSelect"]?.cancel()
+    codexSelectingAccountId = id
+    codexSelectError = nil
+    let task = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        let response = try await self.transport.selectCodexAccount(session: session, accountId: id)
+        let result = try SettingsConsoleExtrasCodec.decodeCodexAccountSelect(
+          status: response.status,
+          body: response.body
+        )
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        self.quotaSummary = result.summary
+        self.codexSelectError = nil
+        self.codexSelectingAccountId = nil
+        if result.revalidating {
+          await self.revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
+        }
+      } catch is CancellationError {
+        if self.isCurrent(identity, epoch: epoch) && self.codexSelectingAccountId == id {
+          self.codexSelectingAccountId = nil
+        }
+        return
+      } catch {
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        self.codexSelectError = Self.classifyCodexSelectError(error)
+        self.codexSelectingAccountId = nil
+        await self.revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
+      }
+    }
+    tasks["codexSelect"] = task
+    await task.value
+  }
+
+  private func revalidateQuotaSummary(
+    session: SettingsBoundSession,
+    identity: SettingsSessionIdentity,
+    epoch: UInt64
+  ) async {
+    tasks["codexRevalidate"]?.cancel()
+    let task = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        let response = try await self.transport.fetchQuotaSummary(session: session, force: false)
+        let decoded = try SettingsConsoleExtrasCodec.decodeQuotaSummary(
+          status: response.status,
+          body: response.body
+        )
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        self.quotaSummary = decoded
+      } catch {
+        // Keep the latest summary and any selection error if the follow-up read fails.
+      }
+    }
+    tasks["codexRevalidate"] = task
+    await task.value
+  }
+
+  private static func classifyCodexSelectError(_ error: Error) -> SettingsCodexAccountSelectError {
+    if case .httpStatus(_, let code) = error as? SettingsConsoleExtrasCodecError,
+       code == "account_conflict" || code == "account_not_found" {
+      return .accountsChanged
+    }
+    return .failed
   }
 
   func loadModelRoster(force: Bool = false) async {

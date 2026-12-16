@@ -4,6 +4,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
 
 /**
  * Display-settings and console-extras transport bound strictly to an exact [ConsoleSessionHandle]
@@ -55,6 +56,14 @@ internal class ConsoleSessionDisplaySettingsPort(
 
   override suspend fun refreshAntigravityQuota(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
     performWrite(session) { it.post(ConsoleRoute.QUOTA_ANTIGRAVITY_REFRESH, "{}".encodeToByteArray()) }
+
+  override suspend fun selectCodexAccount(
+    session: SettingsSessionBinding,
+    accountId: String,
+  ): DisplaySettingsHttpResponse {
+    val body = JSONObject().put("id", accountId).toString().encodeToByteArray()
+    return performWrite(session) { it.post(ConsoleRoute.QUOTA_CODEX_SELECT, body) }
+  }
 
   override suspend fun getModelRoster(
     session: SettingsSessionBinding,

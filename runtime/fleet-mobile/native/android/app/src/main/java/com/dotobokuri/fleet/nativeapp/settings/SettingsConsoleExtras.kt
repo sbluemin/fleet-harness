@@ -78,7 +78,15 @@ data class SettingsCodexAccountRow(
   val workspace: String?,
   val quota: SettingsQuotaProvider,
   val refreshing: Boolean,
-)
+) {
+  val needsLogin: Boolean
+    get() = quota.status == "expired" || quota.status == "signed_out" || quota.status == "not_connected"
+}
+
+enum class CodexAccountSelectError {
+  ACCOUNTS_CHANGED,
+  FAILED,
+}
 
 data class SettingsQuotaSummary(
   val providers: List<SettingsQuotaProvider>,
@@ -118,6 +126,7 @@ interface SettingsConsoleExtrasPort {
   suspend fun checkConsoleUpdates(session: SettingsSessionBinding): DisplaySettingsHttpResponse
   suspend fun getQuotaSummary(session: SettingsSessionBinding, force: Boolean): DisplaySettingsHttpResponse
   suspend fun refreshAntigravityQuota(session: SettingsSessionBinding): DisplaySettingsHttpResponse
+  suspend fun selectCodexAccount(session: SettingsSessionBinding, accountId: String): DisplaySettingsHttpResponse
   suspend fun getModelRoster(session: SettingsSessionBinding, target: String): DisplaySettingsHttpResponse
   suspend fun getReleaseNotes(session: SettingsSessionBinding, locale: String): DisplaySettingsHttpResponse
 }
@@ -156,8 +165,37 @@ internal object SettingsConsoleExtrasCodec {
     )
   }
 
-  fun decodeQuotaSummary(status: Int, body: ByteArray): SettingsQuotaSummary {
-    val obj = parseSuccessObject(status, body)
+  internal data class DecodedCodexSelectResponse(
+    val summary: SettingsQuotaSummary,
+    val revalidating: Boolean,
+  )
+
+  internal class CodexAccountSelectException(
+    val errorCode: String?,
+    message: String,
+  ) : IllegalStateException(message)
+
+  fun decodeQuotaSummary(status: Int, body: ByteArray): SettingsQuotaSummary =
+    decodeQuotaSummaryObject(parseSuccessObject(status, body))
+
+  fun decodeCodexSelectResponse(status: Int, body: ByteArray): DecodedCodexSelectResponse {
+    val text = body.decodeToString()
+    if (status !in 200..299) {
+      val errCode = runCatching { JSONObject(text).optStringOrNull("error") }.getOrNull()
+      throw CodexAccountSelectException(errCode, errCode ?: "HTTP $status")
+    }
+    val obj = JSONObject(text)
+    val providersObj = obj.optJSONObject("providers")
+    if (providersObj?.optJSONObject("codex") == null || obj.optJSONObject("codexAccounts") == null) {
+      throw CodexAccountSelectException("invalid_summary", "invalid_summary")
+    }
+    return DecodedCodexSelectResponse(
+      summary = decodeQuotaSummaryObject(obj),
+      revalidating = obj.optBoolean("revalidating", false),
+    )
+  }
+
+  private fun decodeQuotaSummaryObject(obj: JSONObject): SettingsQuotaSummary {
     val providersObj = obj.optJSONObject("providers") ?: throw IllegalArgumentException("Missing providers")
     val providers = mutableListOf<SettingsQuotaProvider>()
     for (id in defaultProviderOrder) {
@@ -400,6 +438,8 @@ data class SettingsConsoleExtrasState(
   val quotaLoading: Boolean = false,
   val quotaError: String? = null,
   val antigravityRefreshing: Boolean = false,
+  val selectingCodexAccountId: String? = null,
+  val codexSelectError: CodexAccountSelectError? = null,
   val modelGroups: List<SettingsModelGroup> = emptyList(),
   val modelsLoaded: Boolean = false,
   val modelsLoading: Boolean = false,
@@ -414,6 +454,9 @@ data class SettingsConsoleExtrasState(
 
   val effectiveLatestVersion: String?
     get() = updateCheckResult?.latestVersion ?: consoleStatus?.latestVersion
+
+  val quotaBusy: Boolean
+    get() = quotaLoading || antigravityRefreshing || selectingCodexAccountId != null
 }
 
 class SettingsConsoleExtrasController(
@@ -518,11 +561,15 @@ class SettingsConsoleExtrasController(
 
   fun loadQuotaSummary(force: Boolean = false) {
     val current = _state.value
-    if (!force && (current.quotaSummary != null || current.quotaLoading)) return
+    if (current.quotaBusy || (!force && current.quotaSummary != null)) return
     val session = boundSession?.takeIf { it.isReadableNow() } ?: return
     val epoch = current.sessionEpoch
     jobs["quota"]?.cancel()
-    _state.value = current.copy(quotaLoading = true, quotaError = null)
+    _state.value = current.copy(
+      quotaLoading = true,
+      quotaError = null,
+      codexSelectError = if (force) null else current.codexSelectError,
+    )
     jobs["quota"] = scope.launch {
       try {
         val response = port.getQuotaSummary(session, force = force)
@@ -547,9 +594,10 @@ class SettingsConsoleExtrasController(
 
   fun refreshAntigravityQuota() {
     val current = _state.value
-    if (current.antigravityRefreshing) return
+    if (current.quotaBusy) return
     val session = boundSession?.takeIf { it.isWritableNow() } ?: return
     val epoch = current.sessionEpoch
+    jobs["quota"]?.cancel()
     jobs["antigravityRefresh"]?.cancel()
     _state.value = current.copy(antigravityRefreshing = true, quotaError = null)
     jobs["antigravityRefresh"] = scope.launch {
@@ -575,6 +623,72 @@ class SettingsConsoleExtrasController(
           antigravityRefreshing = false,
           quotaError = error.message ?: "antigravity_refresh_failed",
         )
+      }
+    }
+  }
+
+  fun selectCodexAccount(accountId: String) {
+    val current = _state.value
+    if (current.quotaBusy) return
+    val summary = current.quotaSummary ?: return
+    val target = summary.codexAccounts.firstOrNull { it.id == accountId } ?: return
+    if (target.id == summary.codexSelectedId || target.needsLogin) return
+    val session = boundSession?.takeIf { it.isWritableNow() } ?: return
+    val epoch = current.sessionEpoch
+    jobs["quota"]?.cancel()
+    jobs["codexSelect"]?.cancel()
+    _state.value = current.copy(selectingCodexAccountId = accountId, codexSelectError = null)
+    jobs["codexSelect"] = scope.launch {
+      try {
+        val response = port.selectCodexAccount(session, accountId)
+        val decoded = SettingsConsoleExtrasCodec.decodeCodexSelectResponse(response.status, response.body)
+        if (!isCurrent(epoch, session)) return@launch
+        jobs["quota"]?.cancel()
+        _state.value = _state.value.copy(
+          quotaSummary = decoded.summary,
+          quotaLoading = false,
+          quotaError = null,
+          selectingCodexAccountId = null,
+          codexSelectError = null,
+        )
+        if (decoded.revalidating) {
+          refreshQuotaSummarySilently(epoch, session)
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Throwable) {
+        if (!isCurrent(epoch, session)) return@launch
+        val selectError = when ((error as? SettingsConsoleExtrasCodec.CodexAccountSelectException)?.errorCode) {
+          "account_conflict", "account_not_found" -> CodexAccountSelectError.ACCOUNTS_CHANGED
+          else -> CodexAccountSelectError.FAILED
+        }
+        _state.value = _state.value.copy(
+          selectingCodexAccountId = null,
+          codexSelectError = selectError,
+        )
+        refreshQuotaSummarySilently(epoch, session)
+      }
+    }
+  }
+
+  private fun refreshQuotaSummarySilently(epoch: Long, session: SettingsSessionBinding) {
+    jobs["quota"]?.cancel()
+    if (_state.value.quotaLoading) {
+      _state.value = _state.value.copy(quotaLoading = false)
+    }
+    jobs["quota"] = scope.launch {
+      try {
+        val response = port.getQuotaSummary(session, force = false)
+        val decoded = SettingsConsoleExtrasCodec.decodeQuotaSummary(response.status, response.body)
+        if (!isCurrent(epoch, session)) return@launch
+        _state.value = _state.value.copy(
+          quotaSummary = decoded,
+          quotaLoading = false,
+        )
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Throwable) {
+        // Silent re-fetch preserves the current summary and any selection error banner.
       }
     }
   }

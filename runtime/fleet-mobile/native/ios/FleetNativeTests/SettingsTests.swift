@@ -62,6 +62,116 @@ private final class StubDisplayTransport: DisplaySettingsTransportPort, @uncheck
   }
 }
 
+private final class OneShotGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var entered = false
+  private let stream: AsyncStream<Void>
+  private let continuation: AsyncStream<Void>.Continuation
+
+  init() {
+    let pair = AsyncStream<Void>.makeStream()
+    self.stream = pair.stream
+    self.continuation = pair.continuation
+  }
+
+  func waitFirstOnly() async {
+    let shouldWait = lock.withLock { () -> Bool in
+      if entered { return false }
+      entered = true
+      return true
+    }
+    guard shouldWait else { return }
+    for await _ in stream { break }
+  }
+
+  func release() {
+    continuation.finish()
+  }
+}
+
+private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @unchecked Sendable {
+  private let lock = NSLock()
+  private var summaryCalls: [Bool] = []
+  private var antigravityCalls = 0
+  private var selectCalls: [String] = []
+  private var summaryBody: Data = Data("{\"providers\":{}}".utf8)
+  private var summaryHandler: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)?
+  private var antigravityHandler: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)?
+  private var selectHandler: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)?
+
+  func setSummaryBody(_ body: Data) {
+    lock.withLock {
+      self.summaryBody = body
+      self.summaryHandler = nil
+    }
+  }
+
+  func setHandlers(
+    summary: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)? = nil,
+    antigravity: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? = nil,
+    select: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil
+  ) {
+    lock.withLock {
+      if let summary { self.summaryHandler = summary }
+      if let antigravity { self.antigravityHandler = antigravity }
+      if let select { self.selectHandler = select }
+    }
+  }
+
+  var recordedSummaryCalls: [Bool] { lock.withLock { summaryCalls } }
+  var recordedAntigravityCalls: Int { lock.withLock { antigravityCalls } }
+  var recordedSelectCalls: [String] { lock.withLock { selectCalls } }
+
+  func fetchConsoleStatus(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+    SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
+  }
+
+  func checkConsoleUpdates(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+    SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
+  }
+
+  func fetchQuotaSummary(session: SettingsBoundSession, force: Bool) async throws -> SettingsHTTPResponse {
+    let (handler, body) = lock.withLock { () -> ((@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)?, Data) in
+      summaryCalls.append(force)
+      return (summaryHandler, summaryBody)
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: body)
+    }
+    return try await handler(session, force)
+  }
+
+  func refreshAntigravityQuota(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? in
+      antigravityCalls += 1
+      return antigravityHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
+    }
+    return try await handler(session)
+  }
+
+  func selectCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? in
+      selectCalls.append(accountId)
+      return selectHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 500, body: Data("{\"error\":\"unconfigured\"}".utf8))
+    }
+    return try await handler(session, accountId)
+  }
+
+  func fetchModelRoster(session: SettingsBoundSession, target: String) async throws -> SettingsHTTPResponse {
+    SettingsHTTPResponse(status: 200, body: Data("{\"roster\":[]}".utf8))
+  }
+
+  func fetchReleaseNotes(session: SettingsBoundSession, locale: String) async throws -> SettingsHTTPResponse {
+    SettingsHTTPResponse(status: 200, body: Data("{\"notes\":[]}".utf8))
+  }
+}
+
 @MainActor
 final class SettingsTests: XCTestCase {
   private func makeSession(
@@ -395,5 +505,163 @@ final class SettingsTests: XCTestCase {
     XCTAssertTrue(ok)
     XCTAssertEqual(FleetAppLanguage.persistedConfirmedPreference, .en)
     XCTAssertFalse(ConnectionStrings.current.isKorean)
+  }
+
+  private func codexSummaryData(
+    selectedId: String?,
+    rows: [(id: String, status: String, pct: Int?)] = [("a", "ok", 10), ("b", "ok", 25)],
+    revalidating: Bool = false
+  ) -> Data {
+    let selectedJSON = selectedId.map { "\"\($0)\"" } ?? "null"
+    let rowsJSON = rows.map { row in
+      let windows = row.pct.map { "[{\"id\":\"session\",\"usedPercent\":\($0)}]" } ?? "[]"
+      return "{\"id\":\"\(row.id)\",\"shortTag\":\"\(row.id)\",\"quota\":{\"status\":\"\(row.status)\",\"windows\":\(windows)}}"
+    }.joined(separator: ",")
+    let extra = revalidating ? ",\"revalidating\":true" : ""
+    return Data(
+      "{\"providers\":{\"codex\":{\"status\":\"ok\",\"windows\":[]}},\"codexAccounts\":{\"selectedId\":\(selectedJSON),\"rows\":[\(rowsJSON)]}\(extra)}"
+        .utf8
+    )
+  }
+
+  private func waitUntil(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<200 {
+      if condition() { return true }
+      try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+    return condition()
+  }
+
+  func testCodexAccountSelectionRevalidatesAndEnforcesGuards() async {
+    let transport = StubExtrasTransport()
+    let rows: [(String, String, Int?)] = [
+      ("a", "ok", 10), ("b", "ok", 25),
+      ("c1", "expired", nil), ("c2", "signed_out", nil), ("c3", "not_connected", nil),
+    ]
+    let revalidatedBody = codexSummaryData(selectedId: "b", rows: [("a", "ok", 10), ("b", "ok", 42)])
+    transport.setSummaryBody(codexSummaryData(selectedId: "a", rows: rows))
+
+    let store = ConsoleExtrasStore(transport: transport)
+    store.syncSession(makeSession(consoleId: "c1"))
+    await store.loadQuotaSummary()
+    XCTAssertEqual(store.quotaSummary?.codexSelectedId, "a")
+
+    // Already selected and all 3 login-required statuses are blocked before transport.
+    for blockedId in ["a", "c1", "c2", "c3"] {
+      await store.selectCodexAccount(id: blockedId)
+    }
+    XCTAssertTrue(transport.recordedSelectCalls.isEmpty)
+
+    // Hold POST open on first entry only so duplicate regressions never deadlock.
+    let selectGate = OneShotGate()
+    defer { selectGate.release() }
+    let selectBody = codexSummaryData(selectedId: "b", revalidating: true)
+    transport.setHandlers(select: { _, _ in
+      await selectGate.waitFirstOnly()
+      return SettingsHTTPResponse(status: 200, body: selectBody)
+    })
+
+    transport.setSummaryBody(revalidatedBody)
+    let selectTask = Task { await store.selectCodexAccount(id: "b") }
+    guard await waitUntil({ transport.recordedSelectCalls == ["b"] }) else {
+      XCTFail("selectCodexAccount did not reach transport")
+      selectGate.release()
+      await selectTask.value
+      return
+    }
+    XCTAssertEqual(store.codexSelectingAccountId, "b")
+
+    await store.selectCodexAccount(id: "b")
+    await store.loadQuotaSummary(force: true)
+    await store.refreshAntigravityQuota()
+    XCTAssertEqual(transport.recordedSelectCalls, ["b"])
+    XCTAssertEqual(transport.recordedSummaryCalls, [false])
+    XCTAssertEqual(transport.recordedAntigravityCalls, 0)
+
+    selectGate.release()
+    await selectTask.value
+
+    XCTAssertNil(store.codexSelectingAccountId)
+    XCTAssertNil(store.codexSelectError)
+    XCTAssertEqual(store.quotaSummary?.codexSelectedId, "b")
+    XCTAssertEqual(transport.recordedSummaryCalls, [false, false])
+    XCTAssertEqual(store.quotaSummary?.codexAccounts.first(where: { $0.id == "b" })?.quota.windows.first?.usedPercent, 42)
+
+    // Selection is blocked while Antigravity refresh or manual summary refresh is in flight.
+    let agyGate = OneShotGate()
+    defer { agyGate.release() }
+    transport.setHandlers(antigravity: { _ in
+      await agyGate.waitFirstOnly()
+      return SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
+    })
+    let agyTask = Task { await store.refreshAntigravityQuota() }
+    guard await waitUntil({ transport.recordedAntigravityCalls == 1 }) else {
+      XCTFail("refreshAntigravityQuota did not reach transport")
+      agyGate.release()
+      await agyTask.value
+      return
+    }
+    XCTAssertTrue(store.antigravityRefreshing)
+    await store.selectCodexAccount(id: "a")
+    XCTAssertEqual(transport.recordedSelectCalls, ["b"])
+    agyGate.release()
+    await agyTask.value
+
+    let refreshGate = OneShotGate()
+    defer { refreshGate.release() }
+    transport.setHandlers(summary: { _, _ in
+      await refreshGate.waitFirstOnly()
+      return SettingsHTTPResponse(status: 200, body: revalidatedBody)
+    })
+    let refreshTask = Task { await store.loadQuotaSummary(force: true) }
+    guard await waitUntil({ transport.recordedSummaryCalls.count == 4 }) else {
+      XCTFail("loadQuotaSummary did not reach transport")
+      refreshGate.release()
+      await refreshTask.value
+      return
+    }
+    XCTAssertTrue(store.quotaLoading)
+    await store.selectCodexAccount(id: "a")
+    XCTAssertEqual(transport.recordedSelectCalls, ["b"])
+    refreshGate.release()
+    await refreshTask.value
+  }
+
+  func testCodexAccountSelectionFailureClassifiesErrorsAndKeepsErrorWhenAccountsDisappear() async {
+    let transport = StubExtrasTransport()
+    let initialBody = codexSummaryData(selectedId: "a")
+    let emptyAccountsBody = codexSummaryData(selectedId: nil, rows: [])
+    transport.setSummaryBody(initialBody)
+
+    let store = ConsoleExtrasStore(transport: transport)
+    store.syncSession(makeSession(consoleId: "c1"))
+    await store.loadQuotaSummary()
+
+    transport.setHandlers(select: { _, _ in
+      SettingsHTTPResponse(status: 409, body: Data("{\"error\":\"account_conflict\"}".utf8))
+    })
+    await store.selectCodexAccount(id: "b")
+    XCTAssertEqual(store.codexSelectError, .accountsChanged)
+    XCTAssertEqual(transport.recordedSummaryCalls.count, 2)
+
+    transport.setSummaryBody(emptyAccountsBody)
+    transport.setHandlers(select: { _, _ in
+      SettingsHTTPResponse(status: 404, body: Data("{\"error\":\"account_not_found\"}".utf8))
+    })
+    await store.selectCodexAccount(id: "b")
+    XCTAssertEqual(store.codexSelectError, .accountsChanged)
+    XCTAssertTrue(store.quotaSummary?.codexAccounts.isEmpty == true)
+    XCTAssertEqual(transport.recordedSummaryCalls.count, 3)
+
+    transport.setSummaryBody(initialBody)
+    await store.loadQuotaSummary(force: true)
+    XCTAssertNil(store.codexSelectError)
+
+    transport.setHandlers(select: { _, _ in
+      SettingsHTTPResponse(status: 500, body: Data("{\"error\":\"server_error\"}".utf8))
+    })
+    await store.selectCodexAccount(id: "b")
+    XCTAssertEqual(store.codexSelectError, .failed)
+    XCTAssertEqual(transport.recordedSummaryCalls.count, 5)
   }
 }

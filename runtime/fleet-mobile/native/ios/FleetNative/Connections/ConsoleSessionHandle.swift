@@ -60,6 +60,7 @@ enum ConsoleRoute: String, Sendable {
   case followupAdopt = "/api/v1/objectives/followup/adopt"
   case followupRetry = "/api/v1/objectives/followup/retry"
   case quotaAntigravityRefresh = "/api/v1/quota/antigravity/refresh"
+  case quotaCodexSelect = "/api/v1/quota/codex/select"
   case updatesCheck = "/api/v1/updates/check"
   case commodoreState = "/api/v1/commodore/state"
   case commodoreAskAnswer = "/api/v1/commodore/ask/answer"

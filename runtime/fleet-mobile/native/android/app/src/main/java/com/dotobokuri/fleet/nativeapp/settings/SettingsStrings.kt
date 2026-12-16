@@ -70,6 +70,9 @@ data class SettingsStrings(
   val usageStale: String,
   val usageUnavailable: String,
   val usageUsingBadge: String,
+  val usageSelectAccount: String,
+  val usageAccountsChanged: String,
+  val usageSelectAccountFailed: String,
   val usageUnlimitedCredits: String,
   val usageOverageReached: String,
   val modelsTitle: String,
@@ -104,6 +107,11 @@ data class SettingsStrings(
   val upToDate: String,
   val updateCheckFailed: String,
 ) {
+  fun codexSelectErrorMessage(error: CodexAccountSelectError): String = when (error) {
+    CodexAccountSelectError.ACCOUNTS_CHANGED -> usageAccountsChanged
+    CodexAccountSelectError.FAILED -> usageSelectAccountFailed
+  }
+
   fun usageUsedPercent(percent: Int): String =
     if (language == ResolvedLanguage.KO) "$percent% 사용" else "$percent% used"
 
@@ -280,6 +288,9 @@ data class SettingsStrings(
       usageStale = "이전 조회 결과예요.",
       usageUnavailable = "사용량을 확인할 수 없어요.",
       usageUsingBadge = "사용 중",
+      usageSelectAccount = "선택",
+      usageAccountsChanged = "계정이 변경되었어요. 다시 선택해 주세요.",
+      usageSelectAccountFailed = "계정을 선택하지 못했어요.",
       usageUnlimitedCredits = "크레딧 무제한",
       usageOverageReached = "초과 한도 도달",
       modelsTitle = "모델",
@@ -386,6 +397,9 @@ data class SettingsStrings(
       usageStale = "Showing cached data.",
       usageUnavailable = "Usage unavailable.",
       usageUsingBadge = "Active",
+      usageSelectAccount = "Select",
+      usageAccountsChanged = "Accounts changed. Select again.",
+      usageSelectAccountFailed = "Couldn\u2019t select account.",
       usageUnlimitedCredits = "Unlimited credits",
       usageOverageReached = "Overage limit reached",
       modelsTitle = "Models",

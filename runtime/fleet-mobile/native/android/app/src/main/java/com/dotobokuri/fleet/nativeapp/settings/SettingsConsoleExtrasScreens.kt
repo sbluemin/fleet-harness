@@ -1,10 +1,12 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,8 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.more.MoreTone
+import com.dotobokuri.fleet.nativeapp.more.moreToneColors
 import kotlin.math.roundToInt
 
 /**
@@ -234,6 +239,7 @@ private fun ExtrasErrorBanner(
   message: String,
   retryLabel: String,
   onRetry: () -> Unit,
+  retryEnabled: Boolean = true,
 ) {
   Surface(
     modifier = Modifier.fillMaxWidth(),
@@ -252,10 +258,26 @@ private fun ExtrasErrorBanner(
         color = MaterialTheme.colorScheme.onErrorContainer,
         modifier = Modifier.weight(1f),
       )
-      TextButton(onClick = onRetry) {
+      TextButton(onClick = onRetry, enabled = retryEnabled) {
         Text(text = retryLabel)
       }
     }
+  }
+}
+
+@Composable
+private fun CodexSelectErrorBanner(message: String) {
+  Surface(
+    modifier = Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.errorContainer,
+  ) {
+    Text(
+      text = message,
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onErrorContainer,
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+    )
   }
 }
 
@@ -265,6 +287,7 @@ internal fun SettingsUsageDetailContent(
   strings: SettingsStrings,
 ) {
   val state by controller.state.collectAsState()
+  val quotaBusy = state.quotaBusy
 
   LaunchedEffect(state.sessionEpoch) {
     controller.loadQuotaSummary(force = false)
@@ -280,7 +303,7 @@ internal fun SettingsUsageDetailContent(
     ) {
       TextButton(
         onClick = { controller.loadQuotaSummary(force = true) },
-        enabled = !state.quotaLoading,
+        enabled = !quotaBusy,
       ) {
         if (state.quotaLoading) {
           CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -297,18 +320,28 @@ internal fun SettingsUsageDetailContent(
         message = error,
         retryLabel = strings.retryAction,
         onRetry = { controller.loadQuotaSummary(force = true) },
+        retryEnabled = !quotaBusy,
       )
     }
 
     val summary = state.quotaSummary
+    val hasCodexProvider = summary?.providers?.any { it.id == "codex" } == true
+    if (state.codexSelectError != null && !hasCodexProvider) {
+      CodexSelectErrorBanner(message = strings.codexSelectErrorMessage(state.codexSelectError!!))
+    }
+
     if (summary != null) {
       summary.providers.forEach { provider ->
         QuotaProviderBlock(
           provider = provider,
           summary = summary,
+          quotaBusy = quotaBusy,
           antigravityRefreshing = state.antigravityRefreshing,
+          selectingCodexAccountId = state.selectingCodexAccountId,
+          codexSelectError = if (provider.id == "codex") state.codexSelectError else null,
           strings = strings,
           onRefreshAntigravity = { controller.refreshAntigravityQuota() },
+          onSelectCodexAccount = { accountId -> controller.selectCodexAccount(accountId) },
         )
       }
     } else if (state.quotaLoading) {
@@ -337,9 +370,13 @@ internal fun SettingsUsageDetailContent(
 private fun QuotaProviderBlock(
   provider: SettingsQuotaProvider,
   summary: SettingsQuotaSummary,
+  quotaBusy: Boolean,
   antigravityRefreshing: Boolean,
+  selectingCodexAccountId: String?,
+  codexSelectError: CodexAccountSelectError?,
   strings: SettingsStrings,
   onRefreshAntigravity: () -> Unit,
+  onSelectCodexAccount: (String) -> Unit,
 ) {
   val isAntigravity = provider.id == "antigravity"
   val codexAccounts = if (provider.id == "codex" && summary.codexAccounts.isNotEmpty()) {
@@ -378,17 +415,30 @@ private fun QuotaProviderBlock(
 
     ExtrasCard {
       if (codexAccounts.isNotEmpty()) {
+        val selectAccent = moreToneColors(MoreTone.CERULEAN)
         codexAccounts.forEachIndexed { index, row ->
           if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+          val isSelected = row.id == summary.codexSelectedId
+          val canSelect = codexAccounts.size > 1 && !isSelected && !row.needsLogin
+          // Multi-account selected and selectable rows share a 48dp header slot so switching
+          // between "Active" and "Select" keeps email y, row height, and card height identical.
+          val hasSelectionHeaderSlot = codexAccounts.size > 1 && (isSelected || !row.needsLogin)
           Column(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+              .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = if (hasSelectionHeaderSlot) 2.dp else 12.dp,
+                bottom = 12.dp,
+              ),
           ) {
             Row(
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier
+                .fillMaxWidth()
+                .then(if (hasSelectionHeaderSlot) Modifier.defaultMinSize(minHeight = 48.dp) else Modifier),
               verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Text(
                 text = row.email ?: row.shortTag,
@@ -396,17 +446,69 @@ private fun QuotaProviderBlock(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
               )
-              if (row.id == summary.codexSelectedId) {
+              if (isSelected) {
                 Text(
                   text = strings.usageUsingBadge,
                   style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                   color = MaterialTheme.colorScheme.primary,
                 )
+              } else if (canSelect) {
+                val isSelectingThis = selectingCodexAccountId == row.id
+                val pillContainer = if (quotaBusy) {
+                  selectAccent.container.copy(alpha = selectAccent.container.alpha * 0.5f)
+                } else {
+                  selectAccent.container
+                }
+                val pillContent = if (quotaBusy && !isSelectingThis) {
+                  selectAccent.content.copy(alpha = 0.5f)
+                } else {
+                  selectAccent.content
+                }
+                Box(
+                  modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(
+                      enabled = !quotaBusy,
+                      role = Role.Button,
+                      onClick = { onSelectCodexAccount(row.id) },
+                    ),
+                  contentAlignment = Alignment.CenterEnd,
+                ) {
+                  Surface(
+                    shape = CircleShape,
+                    color = pillContainer,
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      if (isSelectingThis) {
+                        CircularProgressIndicator(
+                          modifier = Modifier.size(13.dp),
+                          strokeWidth = 2.dp,
+                          color = pillContent,
+                        )
+                      }
+                      Text(
+                        text = strings.usageSelectAccount,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = pillContent,
+                      )
+                    }
+                  }
+                }
               }
             }
+            if (!hasSelectionHeaderSlot) {
+              Spacer(modifier = Modifier.height(8.dp))
+            }
             if (row.quota.hasReadableWindows) {
-              row.quota.windows.forEach { window ->
-                QuotaWindowMeter(window = window, strings = strings)
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.quota.windows.forEach { window ->
+                  QuotaWindowMeter(window = window, strings = strings)
+                }
               }
             } else {
               Text(
@@ -500,7 +602,7 @@ private fun QuotaProviderBlock(
           HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
           TextButton(
             onClick = onRefreshAntigravity,
-            enabled = !antigravityRefreshing,
+            enabled = !quotaBusy,
             modifier = Modifier
               .fillMaxWidth()
               .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -513,6 +615,10 @@ private fun QuotaProviderBlock(
           }
         }
       }
+    }
+
+    if (codexSelectError != null) {
+      CodexSelectErrorBanner(message = strings.codexSelectErrorMessage(codexSelectError))
     }
   }
 }
