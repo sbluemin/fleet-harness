@@ -29,6 +29,8 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  /* 스크롤 막대 유무로 탭마다 본문이 좌우로 밀리지 않게 자리를 늘 잡아 둔다. */
+  scrollbar-gutter: stable;
   padding: calc(var(--conversation-top-row, 52px) + var(--space-3))
     max(var(--space-5), env(safe-area-inset-right))
     max(var(--space-10), env(safe-area-inset-bottom))
@@ -141,7 +143,9 @@
   min-width: 0;
   gap: var(--space-2);
 }
-.commodore-stage-toolbar { flex: 1 1 430px; max-width: 530px; }
+.commodore-stage-toolbar { max-width: 530px; }
+/* 기본 크기는 가로로 놓인 머리말 안에서만 폭으로 쓴다 — 세로 배치(내 플러그인)에서는 높이로 먹는다. */
+.commodore-stage-head > .commodore-stage-toolbar { flex: 1 1 430px; }
 .commodore-stage-toolbar .commodore-palette-search { border-radius: var(--radius-pill); }
 .commodore-stage-toolbar .commodore-palette-input:focus { box-shadow: none; }
 .commodore-stage-toolbar .fc-btn, .commodore-stage-nav .fc-btn { border-radius: var(--radius-pill); }
@@ -310,7 +314,7 @@
 @container (max-width: 660px) {
   .commodore-market-row { grid-template-columns: auto minmax(0,1fr); }
   .commodore-market-row .commodore-stage-row-actions { grid-column: 1 / -1; justify-content: flex-end; }
-  .commodore-market-row .commodore-marketplaces-actions { flex-wrap: wrap; flex: 1 1 auto; }
+  .commodore-market-row .commodore-marketplaces-actions { flex-wrap: wrap; flex: 0 1 auto; justify-content: flex-end; }
 }
 
 .commodore-stage-empty-card {
