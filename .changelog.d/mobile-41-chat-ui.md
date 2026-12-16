@@ -16,6 +16,8 @@ branch: mobile/41-chat-ui
   ko: 대화 내용이 상단 메뉴와 입력창 뒤로 이어집니다. Android에서는 입력창 아래에 있던 보관함 줄을 없애 대화 공간을 넓혔습니다.
 
 #### Fixed
+- The Android app icon and splash screen now show the Fleet flag, as does the first connection screen on Android and iOS.
+  ko: Android 앱 아이콘과 시작 화면, Android와 iOS의 첫 연결 화면에 Fleet 깃발이 표시됩니다.
 - On Android, scroll through long settings and model lists, objectives, archives and search results without the screen blocking swipes.
   ko: Android에서 설정과 모델 목록, 목표, 보관함, 검색 결과가 길 때 화면을 끝까지 스크롤할 수 있습니다.
 - Android conversations and the message box now follow your in-app light or dark mode instead of the device theme.

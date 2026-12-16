@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -86,6 +88,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dotobokuri.fleet.nativeapp.R
 import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleState
@@ -311,19 +314,11 @@ private fun EmptyConnectCardView(
           modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          Box(
-            modifier = Modifier
-              .size(48.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = "F",
-              style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-          }
+          Image(
+            painter = painterResource(R.drawable.fleet_icon),
+            contentDescription = null,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)),
+          )
 
           Spacer(modifier = Modifier.height(22.dp))
 
