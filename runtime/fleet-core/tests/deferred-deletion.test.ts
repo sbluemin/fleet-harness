@@ -399,6 +399,40 @@ describe("Objective archive persistence and deletion", () => {
     });
   });
 
+  it("skips folders whose names cannot be Objective ids instead of holding the whole board", async () => {
+    await withArchiveDirectory(async (directory) => {
+      const h = createArchiveHarness(directory);
+      h.objectiveRecords.create(makeObjective("parent"));
+      h.save();
+      await h.archive.archive("parent");
+      h.objectiveRecords.create(makeObjective("active"));
+      h.save();
+      const board = path.join(directory, "commodore/owner/objectives");
+      const strays = ["~", "stray folder"].map((name) => path.join(board, name));
+      for (const stray of strays) {
+        fs.mkdirSync(path.join(stray, ".claude"), { recursive: true });
+        fs.writeFileSync(path.join(stray, ".claude", "settings.json"), "{}");
+        fs.writeFileSync(path.join(stray, "settings.json.bak"), "{}");
+      }
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const restarted = createArchiveHarness(directory);
+        expect(restarted.storage.ownerRecoveryRequired("c1")).toBe(false);
+        expect(restarted.storage.board.list("c1").map((row) => row.id).sort()).toEqual(["active", "parent"]);
+        expect(restarted.archive.describe("parent")?.location).toBe("archived");
+        expect(() => restarted.storage.assertTheatersMutable("c1")).not.toThrow();
+        restarted.objectiveRecords.create(makeObjective("after"));
+        restarted.save();
+        expect(createArchiveHarness(directory).storage.board.list("c1").map((row) => row.id).sort()).toEqual(["active", "after", "parent"]);
+        expect(warn.mock.calls.flat().join("\n")).toContain('skipped non-objective folder "~"');
+      } finally { warn.mockRestore(); }
+      for (const stray of strays) {
+        expect(fs.readFileSync(path.join(stray, ".claude", "settings.json"), "utf8")).toBe("{}");
+        expect(fs.readFileSync(path.join(stray, "settings.json.bak"), "utf8")).toBe("{}");
+      }
+    });
+  });
+
   it("purges only expired archived roots and leaves manual undo, active, and re-archived entries", async () => {
     await withArchiveDirectory(async (directory) => {
       const h = createArchiveHarness(directory);
@@ -741,3 +775,4 @@ function makeExpiredTombstone(): DurableDeletionTombstone {
 function legacyTheaterTombstone(objectiveRecords: readonly ObjectiveRecord[] = []): Extract<DurableDeletionTombstone, { kind: "theater" }> {
   return { kind: "theater", deletionId: "legacy-theater", targetId: THEATER.id, deletedAt: 1_000, expiresAt: 10_000, theater: THEATER, objectiveRecords };
 }
+
