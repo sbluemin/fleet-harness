@@ -963,6 +963,8 @@ internal fun HomeBottomTabBar(
   applyNavigationBarPadding: Boolean = true,
   moreBadgeCount: Int = 0,
   moreBadgeUrgent: Boolean = false,
+  containerColor: Color? = null,
+  showTopHairline: Boolean = true,
 ) {
   val palette = rememberHomePalette()
   val tabs = HomeTab.entries
@@ -979,7 +981,7 @@ internal fun HomeBottomTabBar(
 
   val barModifier = modifier
     .fillMaxWidth()
-    .background(palette.canvas)
+    .background(containerColor ?: palette.canvas)
     .let { if (applyNavigationBarPadding) it.navigationBarsPadding() else it }
 
   Column(modifier = barModifier) {
@@ -987,7 +989,7 @@ internal fun HomeBottomTabBar(
       modifier = Modifier
         .fillMaxWidth()
         .height(0.5.dp)
-        .background(palette.hairline),
+        .background(if (showTopHairline) palette.hairline else Color.Transparent),
     )
 
     BoxWithConstraints(

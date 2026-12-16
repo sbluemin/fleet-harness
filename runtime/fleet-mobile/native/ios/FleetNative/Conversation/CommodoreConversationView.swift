@@ -222,6 +222,14 @@ private struct ScenePrivacyFrame: UIViewRepresentable {
   }
 }
 
+/// Commodore conversation canvas. The host shell veils its floating header with the
+/// same color so the status bar, the header and the history read as one surface.
+enum ConversationCanvas {
+  static let color = Color(uiColor: UIColor { traits in
+    UIColor(white: traits.userInterfaceStyle == .dark ? 5 / 255 : 252 / 255, alpha: 1)
+  })
+}
+
 /// Home owns the header and navigation. A rotated login replaces all jobs,
 /// while the account-scoped draft and reading anchor survive the change.
 struct CommodoreConversationView: View {
@@ -518,7 +526,6 @@ private struct ConversationBody: View {
             .padding(.top, 12)
             .padding(.bottom, 8)
           }
-          .coordinateSpace(name: Self.scrollSpaceName)
           // The composer and Home tabs separate this scroll view from the
           // keyboard. A history drag should dismiss it even on a short swipe.
           .scrollDismissesKeyboard(.immediately)
@@ -547,6 +554,9 @@ private struct ConversationBody: View {
             handleScroll(frames, proxy: proxy)
           }
         }
+        // The scroll view runs behind the floating header and dock (full bleed), so
+        // row frames are measured against this reader: the band between header and dock.
+        .coordinateSpace(name: Self.scrollSpaceName)
 
         if viewModel.isReconnecting {
           reconnectingPill
@@ -562,7 +572,7 @@ private struct ConversationBody: View {
         }
       }
       .background(canvasBackground.ignoresSafeArea())
-      .safeAreaInset(edge: .bottom, spacing: 0) {
+      .mobileHomeFloatingDock(veil: canvasBackground) {
         VStack(spacing: 0) {
           if showHistory, let actionError = viewModel.turnActionError {
             HStack(spacing: 8) {
@@ -687,7 +697,6 @@ private struct ConversationBody: View {
           .frame(maxWidth: columnMaxWidth)
           .frame(maxWidth: .infinity)
         }
-        .background(canvasBackground.opacity(0.94).overlay(alignment: .top) { Divider().opacity(0.4) })
       }
       .alert(
         viewModel.strings.clearHistoryConfirmTitle,
@@ -935,9 +944,7 @@ private struct ConversationBody: View {
     .accessibilityIdentifier("conversationJumpToBottomButton")
   }
 
-  private var canvasBackground: Color {
-    Color(white: colorScheme == .dark ? 5/255 : 252/255)
-  }
+  private var canvasBackground: Color { ConversationCanvas.color }
 }
 
 private struct ConversationRowView: View {
@@ -1141,12 +1148,18 @@ private struct ConversationRowView: View {
             }
 
             if !text.isEmpty {
-              ConversationFormattedBodyView(
-                raw: text,
-                fontSize: scaledMessageSize,
-                foreground: Color(white: colorScheme == .dark ? 245/255 : 28/255),
-                strings: strings
-              )
+              let ink = Color(white: colorScheme == .dark ? 245/255 : 28/255)
+              FleetMessageBodyView(
+                raw: text, isStreaming: isStreaming, openui: true, isKorean: strings.language == .ko,
+                fontSize: scaledMessageSize, foreground: ink
+              ) { prose in
+                ConversationFormattedBodyView(
+                  raw: prose,
+                  fontSize: scaledMessageSize,
+                  foreground: ink,
+                  strings: strings
+                )
+              }
             }
 
             if isStreaming {

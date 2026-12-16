@@ -103,6 +103,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalView
@@ -149,7 +150,12 @@ import com.dotobokuri.fleet.nativeapp.attention.AttentionQuestionCard
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
+import com.dotobokuri.fleet.nativeapp.ui.home.ChatChromeGeometry
+import com.dotobokuri.fleet.nativeapp.ui.home.LocalChatChromeTop
 import com.dotobokuri.fleet.nativeapp.ui.home.OwnerConversationRequest
+import com.dotobokuri.fleet.nativeapp.ui.home.chatDockFade
+import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -397,12 +403,16 @@ private fun CommodoreConversationBody(
     pendingPrependAnchor = null
   }
 
-  // Re-pin to true bottom when viewport resizes (keyboard open/close or fold resize) while pinned.
+  // Re-pin to true bottom when the area clear of the header and dock resizes
+  // (keyboard open/close, fold resize, a taller dock) while pinned.
   val latestTotalItems by rememberUpdatedState(totalTimelineItems)
   val latestLastIndex by rememberUpdatedState(lastListIndex)
   var lastViewportHeight by remember { mutableIntStateOf(0) }
   LaunchedEffect(listState, uiState.historyEpoch) {
-    snapshotFlow { listState.layoutInfo.viewportSize.height }
+    snapshotFlow {
+      val layout = listState.layoutInfo
+      ChatChromeGeometry.clearViewportPx(layout.viewportSize.height, layout.beforeContentPadding, layout.afterContentPadding)
+    }
       .distinctUntilChanged()
       .collect { height ->
         if (height > 0 && lastViewportHeight > 0 && height != lastViewportHeight && anchorRestored && isNearBottom && latestTotalItems > 0) {
@@ -422,8 +432,14 @@ private fun CommodoreConversationBody(
         null
       } else {
         val last = visible.last()
-        val nearBottom = last.index >= layout.totalItemsCount - 1 &&
-          (last.offset + last.size) - layout.viewportEndOffset <= bottomThresholdPx
+        val nearBottom = ChatChromeGeometry.isLastRowClear(
+          lastIndex = last.index,
+          totalItems = layout.totalItemsCount,
+          lastRowEndPx = last.offset + last.size,
+          viewportEndOffsetPx = layout.viewportEndOffset,
+          afterPaddingPx = layout.afterContentPadding,
+          thresholdPx = bottomThresholdPx,
+        )
         val first = visible.firstOrNull { (it.key as? String)?.startsWith("__") != true }
         val offsetDp = first?.let { (-it.offset).coerceAtLeast(0) / density.density } ?: 0f
         Triple(nearBottom, first?.key as? String, offsetDp)
@@ -496,28 +512,38 @@ private fun CommodoreConversationBody(
     ownerRequest.value = null
   }
 
-  // Home reserves tabs on phones and the navigation bar on split screens. Only
-  // the part of the window's keyboard inset overlapping this pane is ours.
+  // Home reserves tabs on phones; on split screens the pane reaches the bottom edge.
+  // Only the part of the keyboard or navigation bar overlapping this pane is ours.
   val root = LocalView.current.rootView
   var belowPanePx by remember { mutableIntStateOf(0) }
-  val imeOverlapPx = (WindowInsets.ime.getBottom(density) - belowPanePx).coerceAtLeast(0)
-  Column(
-    modifier = modifier.fillMaxSize().background(if (isDarkTheme) Color(0xFF050505) else Color(0xFFFCFCFC))
+  val bottomOverlapPx = ChatChromeGeometry.bottomOverlapPx(
+    imeBottomPx = WindowInsets.ime.getBottom(density),
+    navigationBottomPx = WindowInsets.navigationBars.getBottom(density),
+    belowPanePx = belowPanePx,
+  )
+  // The header and dock float over the transcript (6272638ac). The list fills the pane
+  // and pads its first and last rows clear of them, so the body runs behind both edges.
+  val pageColor = chatPageColor(isDarkTheme)
+  val chromeTop = LocalChatChromeTop.current
+  var dockHeightPx by remember { mutableIntStateOf(0) }
+  val dockHeight = with(density) { dockHeightPx.toDp() }
+  Box(
+    modifier = modifier.fillMaxSize().background(pageColor)
       .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
       .onGloballyPositioned { pane ->
         belowPanePx = (root.height - pane.positionInWindow().y.roundToInt() - pane.size.height).coerceAtLeast(0)
       }
-      .padding(bottom = with(density) { imeOverlapPx.toDp() }),
+      .padding(bottom = with(density) { bottomOverlapPx.toDp() }),
   ) {
     val baseBodyStyle = MaterialTheme.typography.bodyMedium
     val bubbleBodyStyle = remember(baseBodyStyle) { baseBodyStyle.copy(fontSize = 16.sp, lineHeight = 24.sp) }
-    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
       val available = maxWidth - 32.dp
       val humanWidth = minOf(MAX_BUBBLE_DP, available * 0.82f, available - 48.dp).coerceAtLeast(0.dp)
       val agentWidth = minOf(MAX_BUBBLE_DP, available - 36.dp).coerceAtLeast(0.dp)
       when {
         uiState.isInitialLoading && totalTimelineItems == 0 -> {
-          Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Box(Modifier.fillMaxSize().padding(top = chromeTop, bottom = dockHeight), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
               CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
               Spacer(Modifier.height(10.dp))
@@ -526,7 +552,10 @@ private fun CommodoreConversationBody(
           }
         }
         totalTimelineItems == 0 && ownerQuestions.isEmpty() -> {
-          Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
+          Box(
+            Modifier.fillMaxSize().padding(top = chromeTop, bottom = dockHeight).padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+          ) {
             if (uiState.loadError != null) {
               InlineNoticeBanner(uiState.loadError!!, true, strings.retry, controller::retryLoad, null, null)
             } else {
@@ -538,7 +567,7 @@ private fun CommodoreConversationBody(
           LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = chromeTop + 12.dp, bottom = dockHeight + 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             if (uiState.hasMore) {
@@ -708,7 +737,7 @@ private fun CommodoreConversationBody(
         visible = !isNearBottom && totalTimelineItems > 0,
         enter = fadeIn(tween(if (reducedMotion) REDUCED_FADE_MS else 160)),
         exit = fadeOut(tween(if (reducedMotion) REDUCED_FADE_MS else 140)),
-        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = dockHeight + 10.dp),
       ) {
         Surface(
           onClick = {
@@ -751,7 +780,10 @@ private fun CommodoreConversationBody(
     }
 
     Column(
-      modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+      modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        .onSizeChanged { dockHeightPx = it.height }
+        .chatDockFade(pageColor)
+        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       if (showHistory) {
@@ -951,7 +983,7 @@ private suspend fun scrollToTrueBottom(listState: LazyListState, targetIndex: In
   val layout = listState.layoutInfo
   val last = layout.visibleItemsInfo.lastOrNull() ?: return
   if (last.index == targetIndex) {
-    val overflow = (last.offset + last.size) - layout.viewportEndOffset
+    val overflow = ChatChromeGeometry.lastRowOverflowPx(last.offset + last.size, layout.viewportEndOffset, layout.afterContentPadding)
     if (overflow > 0) listState.scrollBy(overflow.toFloat())
   }
 }
@@ -1236,13 +1268,15 @@ private fun MessageBubbleRow(
               color = inkColor,
             )
           } else {
-            ConversationFormattedBody(
-              raw = item.text,
-              bodyStyle = bubbleBodyStyle,
-              inkColor = inkColor,
-              isDarkTheme = isDarkTheme,
-              strings = strings,
-            )
+            OpenUiMessageBody(raw = item.text, streaming = item.isStreaming) { segment ->
+              ConversationFormattedBody(
+                raw = segment,
+                bodyStyle = bubbleBodyStyle,
+                inkColor = inkColor,
+                isDarkTheme = isDarkTheme,
+                strings = strings,
+              )
+            }
           }
         }
       }

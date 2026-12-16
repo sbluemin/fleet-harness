@@ -83,42 +83,48 @@ struct CommanderChatView: View {
 
   var body: some View {
     GeometryReader { proxy in
-      VStack(spacing: 0) {
-        topChrome
-
+      // Full bleed (6272638ac commander-flow): the ledger runs behind the floating
+      // top chrome up through the status bar and down behind the mission/composer dock.
+      Group {
         if model.isSessionUnavailable {
           unavailableBarrier
         } else {
           timelineSection
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .mobileHomeFloatingHeader(veil: CommanderChatPalette.canvas) { topChrome }
+      .mobileHomeFloatingDock(veil: CommanderChatPalette.canvas) {
+        if !model.isSessionUnavailable {
+          VStack(spacing: 0) {
+            if shouldShowMissionDock {
+              CommanderMissionDockView(
+                objectiveId: activeObjective.id,
+                planning: activeObjective.planning,
+                objectiveDone: activeObjective.isDone,
+                awaitingReview: activeObjective.awaitingReview,
+                nodes: model.missionNodes,
+                participantsById: participantsById,
+                availableHeight: max(220, proxy.size.height - 140),
+                strings: strings,
+                avatarBook: avatarBook,
+                focusedMissionId: $focusedMissionId,
+                onSelectMission: { missionId in
+                  lastOpenedMissionId = missionId
+                  onDetail(missionId)
+                }
+              )
+              .id(activeObjective.id)
+            }
 
-          if shouldShowMissionDock {
-            CommanderMissionDockView(
-              objectiveId: activeObjective.id,
-              planning: activeObjective.planning,
-              objectiveDone: activeObjective.isDone,
-              awaitingReview: activeObjective.awaitingReview,
-              nodes: model.missionNodes,
-              participantsById: participantsById,
-              availableHeight: max(220, proxy.size.height - 140),
+            CommanderChatComposerView(
+              model: model,
+              objective: activeObjective,
+              canSend: canSend,
               strings: strings,
-              avatarBook: avatarBook,
-              focusedMissionId: $focusedMissionId,
-              onSelectMission: { missionId in
-                lastOpenedMissionId = missionId
-                onDetail(missionId)
-              }
+              showRecipientPicker: $showRecipientPicker
             )
-            .id(activeObjective.id)
           }
-
-          CommanderChatComposerView(
-            model: model,
-            objective: activeObjective,
-            canSend: canSend,
-            strings: strings,
-            showRecipientPicker: $showRecipientPicker
-          )
         }
       }
       .background(CommanderChatPalette.canvas.ignoresSafeArea())
@@ -399,7 +405,6 @@ struct CommanderChatView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
           }
-          .coordinateSpace(name: Self.scrollSpaceName)
           .scrollDismissesKeyboard(.interactively)
           .simultaneousGesture(DragGesture(minimumDistance: 1).onChanged { drag in
             if abs(drag.translation.height) > abs(drag.translation.width) {
@@ -429,6 +434,9 @@ struct CommanderChatView: View {
             handleScroll(snapshot, proxy: proxy)
           }
         }
+        // The scroll view runs behind the floating chrome and dock (full bleed), so
+        // row frames are measured against this reader: the band between them.
+        .coordinateSpace(name: Self.scrollSpaceName)
 
         if !isAtBottom && !model.ledgerEntries.isEmpty {
           Button {
@@ -646,6 +654,14 @@ struct CommanderChatView: View {
     }
   }
 
+  private func messageText(_ text: String, isHuman: Bool) -> some View {
+    Text(text)
+      .fleetFont(.body)
+      .foregroundStyle(isHuman ? CommanderChatPalette.humanBubbleInk : .primary)
+      .textSelection(.enabled)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+
   private func messageRow(_ item: CommanderChatMessageItem, at: Double?) -> some View {
     let isHuman = item.speaker.kind == .human
     return VStack(alignment: isHuman ? .trailing : .leading, spacing: 4) {
@@ -698,11 +714,14 @@ struct CommanderChatView: View {
       }
 
       VStack(alignment: .leading, spacing: 4) {
-        Text(item.text)
-          .fleetFont(.body)
-          .foregroundStyle(isHuman ? CommanderChatPalette.humanBubbleInk : .primary)
-          .textSelection(.enabled)
-          .fixedSize(horizontal: false, vertical: true)
+        // OpenUI renders only for the AI commodore/commander; people and members stay plain.
+        if item.speaker.kind == .commander || item.speaker.kind == .commodore {
+          FleetMessageBodyView(raw: item.text, isStreaming: item.isStreaming, openui: true, isKorean: strings.isKorean) { prose in
+            messageText(prose, isHuman: isHuman)
+          }
+        } else {
+          messageText(item.text, isHuman: isHuman)
+        }
 
         if item.isPending || item.isStreaming {
           Text(item.isStreaming ? strings.streamingBadge : strings.pendingBadge)

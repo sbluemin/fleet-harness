@@ -6,9 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -81,7 +79,6 @@ import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchStrings
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveToastKind
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveUndoToastBar
-import com.dotobokuri.fleet.nativeapp.archivesearch.CommodoreArchivedFinishedSectionHost
 import com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget
 import kotlinx.coroutines.delay
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHomeEntry
@@ -825,37 +822,18 @@ private fun ConnectedHome(
           if (consoleId == session.activeConsoleId && selected != null && session.isValid) {
             val spec = MongleSharedRenderer.getInstance(LocalContext.current).spec
             val look = spec.resolveCommodoreLook(commodoreId, state.avatarLooks)
-            Column(Modifier.fillMaxSize()) {
-              Box(Modifier.weight(1f)) {
-                CommodoreConversationScreen(
-                  consoleId = consoleId,
-                  commodoreId = commodoreId,
-                  session = session,
-                  commodoreName = selected.name,
-                  ownerRequest = request,
-                  tone = look.tone ?: spec.preset(look.base).tone,
-                  onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
-                    open(ObjectiveSelectionKey(commodoreId, objectiveId))
-                  }),
-                )
-              }
-              val shared = archiveSharedState
-              if (matchedAssembly != null && archiveCoordinator != null && shared != null && !state.isReadOnly && verified(commodoreId)) {
-                CommodoreArchivedFinishedSectionHost(
-                  session = session,
-                  commodoreId = commodoreId,
-                  activeObjectiveIds = matchedAssembly.activeObjectiveIdsByCommodore()[commodoreId].orEmpty(),
-                  sharedState = shared,
-                  controller = matchedAssembly.controller,
-                  api = matchedAssembly.api,
-                  onOpenReadOnly = { ownerId, objectiveId, gen ->
-                    verified(ownerId) && archiveCoordinator.openArchivedFinishedDetailDirect(ownerId, objectiveId, gen)
-                  },
-                  reducedMotionOverride = reducedMotion,
-                  modifier = Modifier.heightIn(max = 220.dp),
-                )
-              }
-            }
+            // The archive stays reachable from More, search and the drawer. Nothing sits below the conversation dock.
+            CommodoreConversationScreen(
+              consoleId = consoleId,
+              commodoreId = commodoreId,
+              session = session,
+              commodoreName = selected.name,
+              ownerRequest = request,
+              tone = look.tone ?: spec.preset(look.base).tone,
+              onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
+                open(ObjectiveSelectionKey(commodoreId, objectiveId))
+              }),
+            )
           }
         },
         objectiveOverlay = { pane, displayedTaskForces, handleOpenTaskForce, openDrawer ->

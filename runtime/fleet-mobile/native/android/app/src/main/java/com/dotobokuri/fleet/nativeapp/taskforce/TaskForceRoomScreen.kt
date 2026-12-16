@@ -49,7 +49,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,6 +88,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
+import com.dotobokuri.fleet.nativeapp.ui.home.KeepLastRowClearOnResize
+import com.dotobokuri.fleet.nativeapp.ui.home.chatDockFade
+import com.dotobokuri.fleet.nativeapp.ui.home.chatTopFade
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.launch
@@ -330,26 +334,27 @@ internal fun TaskForceRoomScreen(
     }
     val underSheet = if (activeTab != null) Modifier.clearAndSetSemantics { hideFromAccessibility() }
       .focusProperties { canFocus = false } else Modifier
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().then(underSheet)) {
-      TaskForceTopBar(
-        roomName = roomName,
-        memberIds = state.members,
-        judgingIds = state.judging.toSet(),
-        avatarLooks = avatarLooks,
-        memberLabel = memberLabel,
-        isSplitLayout = isSplitLayout,
-        strings = strings,
-        onBack = handleBack,
-        onOpenMenu = onOpenMenu,
-        onOpenMembers = { store.openSheet(TaskForceSheetTab.MEMBERS) },
-        onOpenOverview = { store.openSheet(TaskForceSheetTab.OVERVIEW) },
-      )
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-      Box(Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = strings.logAria }) {
+    // The top bar floats over the ledger and up through the status bar; the judging strip and
+    // composer float over its lower edge (6272638ac). The ledger pads its rows clear of both.
+    val pageColor = MaterialTheme.colorScheme.background
+    val density = LocalDensity.current
+    var topChromePx by remember { mutableIntStateOf(0) }
+    var bottomChromePx by remember { mutableIntStateOf(0) }
+    val topChrome = with(density) { topChromePx.toDp() }
+    val bottomChrome = with(density) { bottomChromePx.toDp() }
+    KeepLastRowClearOnResize(
+      listState = listState,
+      enabled = state.entries.isNotEmpty(),
+      thresholdPx = with(density) { 24.dp.toPx() },
+    ) {
+      val lastIndex = listState.layoutInfo.totalItemsCount - 1
+      if (lastIndex >= 0) listState.scrollToItem(lastIndex, Int.MAX_VALUE / 2)
+    }
+    Box(modifier = Modifier.fillMaxSize().then(underSheet).imePadding()) {
+      Box(Modifier.fillMaxSize().semantics { contentDescription = strings.logAria }) {
         when {
           state.isLoadingInitial && state.entries.isEmpty() -> {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().padding(top = topChrome, bottom = bottomChrome), contentAlignment = Alignment.Center) {
               Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.height(10.dp))
@@ -358,7 +363,10 @@ internal fun TaskForceRoomScreen(
             }
           }
           state.entries.isEmpty() -> {
-            Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
+            Box(
+              Modifier.fillMaxSize().padding(top = topChrome, bottom = bottomChrome).padding(horizontal = 24.dp),
+              contentAlignment = Alignment.Center,
+            ) {
               Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                   text = if (state.loadError != null) strings.loadFailed else strings.empty,
@@ -377,7 +385,7 @@ internal fun TaskForceRoomScreen(
             LazyColumn(
               state = listState,
               modifier = Modifier.fillMaxSize(),
-              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topChrome + 12.dp, bottom = bottomChrome + 12.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               if (state.hasMore) {
@@ -415,36 +423,67 @@ internal fun TaskForceRoomScreen(
         }
       }
 
-      if (state.judging.isNotEmpty()) {
-        TaskForceJudgingStrip(state.judging, avatarLooks, memberLabel, strings)
+      Column(
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .fillMaxWidth()
+          .onSizeChanged { topChromePx = it.height }
+          .chatTopFade(pageColor)
+          .statusBarsPadding(),
+      ) {
+        TaskForceTopBar(
+          roomName = roomName,
+          memberIds = state.members,
+          judgingIds = state.judging.toSet(),
+          avatarLooks = avatarLooks,
+          memberLabel = memberLabel,
+          isSplitLayout = isSplitLayout,
+          strings = strings,
+          onBack = handleBack,
+          onOpenMenu = onOpenMenu,
+          onOpenMembers = { store.openSheet(TaskForceSheetTab.MEMBERS) },
+          onOpenOverview = { store.openSheet(TaskForceSheetTab.OVERVIEW) },
+        )
       }
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      TaskForceComposer(
-        state = state,
-        avatarLooks = avatarLooks,
-        memberLabel = memberLabel,
-        strings = strings,
-        pickerOpen = recipientPickerOpen,
-        onTogglePicker = { recipientPickerOpen = !recipientPickerOpen },
-        onDraftChange = store::updateDraft,
-        onToggleRecipient = store::toggleRecipient,
-        onRemoveRecipient = store::removeRecipient,
-        onClearRecipients = store::clearRecipients,
-        onDismissNotice = store::dismissSendNotice,
-        onRetryLoad = { scope.launch { store.loadInitial() } },
-        onSend = { recipientPickerOpen = false; scope.launch { store.send() } },
-        attachmentComposer = attachmentComposer,
-        attachmentStrings = attachmentStrings,
-        onLaunchPicker = onLaunchHoistedPicker?.let { launcher ->
-          { remainingSlots ->
-            val currentItems = attachmentComposer.items.value.map { it.bytes to it.fileName }
-            val launched = launcher(state.roomId, remainingSlots, state.draftText, currentItems, state.selectedRecipientIds)
-            if (!launched) {
-              attachmentComposer.reportError(attachmentStrings.pickerUnavailableMessage)
+
+      Column(
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .fillMaxWidth()
+          .onSizeChanged { bottomChromePx = it.height }
+          .chatDockFade(pageColor)
+          .navigationBarsPadding(),
+      ) {
+        if (state.judging.isNotEmpty()) {
+          TaskForceJudgingStrip(state.judging, avatarLooks, memberLabel, strings)
+        }
+        TaskForceComposer(
+          state = state,
+          avatarLooks = avatarLooks,
+          memberLabel = memberLabel,
+          strings = strings,
+          pickerOpen = recipientPickerOpen,
+          onTogglePicker = { recipientPickerOpen = !recipientPickerOpen },
+          onDraftChange = store::updateDraft,
+          onToggleRecipient = store::toggleRecipient,
+          onRemoveRecipient = store::removeRecipient,
+          onClearRecipients = store::clearRecipients,
+          onDismissNotice = store::dismissSendNotice,
+          onRetryLoad = { scope.launch { store.loadInitial() } },
+          onSend = { recipientPickerOpen = false; scope.launch { store.send() } },
+          attachmentComposer = attachmentComposer,
+          attachmentStrings = attachmentStrings,
+          onLaunchPicker = onLaunchHoistedPicker?.let { launcher ->
+            { remainingSlots ->
+              val currentItems = attachmentComposer.items.value.map { it.bytes to it.fileName }
+              val launched = launcher(state.roomId, remainingSlots, state.draftText, currentItems, state.selectedRecipientIds)
+              if (!launched) {
+                attachmentComposer.reportError(attachmentStrings.pickerUnavailableMessage)
+              }
             }
-          }
-        },
-      )
+          },
+        )
+      }
     }
 
     // Stay inside the roster's protected window. A dialog steals focus and revokes the lease.
@@ -675,7 +714,9 @@ private fun TaskForceLedgerItem(
           }
           if (entry.text.isNotBlank()) {
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-              Text(entry.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+              OpenUiMessageBody(raw = entry.text, streaming = false) { segment ->
+                Text(segment, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+              }
             }
           }
           if (previewTargets.isNotEmpty()) {
@@ -769,7 +810,7 @@ private fun TaskForceComposer(
   val placeholder = remember(state.members, memberLabel) { taskForceComposerPlaceholder(state.members, memberLabel) }
 
   Column(
-    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     if (state.loadError != null && state.entries.isNotEmpty()) {
