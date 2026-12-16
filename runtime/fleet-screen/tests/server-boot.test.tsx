@@ -283,7 +283,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(root.querySelector(".screen-readonly-notice")).toBeNull();
 
       // Switching back to Open Alpha via the StoppedConnectionCard server switcher restores retained records immediately without reopening core:sse
-      const openAlphaBtn = root.querySelector<HTMLButtonElement>('.screen-status-switch-btn[data-server-id="srv-open"]');
+      const openAlphaBtn = root.querySelector<HTMLButtonElement>('.screen-server-btn[data-server-id="srv-open"]');
       expect(openAlphaBtn).not.toBeNull();
       act(() => { openAlphaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });

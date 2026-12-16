@@ -287,7 +287,7 @@ export function StoppedConnectionCard({
           {homeStore !== null && homeStore.id !== store.id ? (
             <button
               type="button"
-              className="screen-server-btn screen-status-switch-btn"
+              className="screen-server-btn"
               data-server-id={homeStore.id}
               onClick={() => serverRegistry.select(homeStore.id)}
             >
