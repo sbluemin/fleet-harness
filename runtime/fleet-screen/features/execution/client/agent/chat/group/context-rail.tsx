@@ -8,6 +8,7 @@ import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.j
 import { ObjectiveAvatar, objectiveRecordMongleState } from "../../../../../workspace/client/avatars.js";
 import { useConversationClusters } from "../../../../../workspace/client/conversation/conversation-slots.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../../../../workspace/client/conversation/context-rail/registry.js";
+import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailSession } from "../../../../../workspace/shared/context-rail.js";
 import {
   isCommanderObjectivePanelVisible,
@@ -170,9 +171,10 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
 export function measureOf(context: AgentChatContext | null): ContextRailMeasure | null {
   if (!context) return null;
   const occupied = context.liveTotal ?? context.total;
-  if (occupied <= 0 && context.slices.length === 0) return null;
+  if (occupied <= 0 && !context.totalSource && context.slices.length === 0) return null;
   return {
     occupied,
+    ...contextSources(context),
     max: context.max,
     ...(context.reserved !== undefined ? { reserved: context.reserved } : {}),
     ...(context.compactAt !== undefined ? { compactAt: context.compactAt } : {}),

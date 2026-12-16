@@ -12,6 +12,8 @@ import type { ConsoleActionInput } from "@fleet-console/protocol/features/execut
 import {
   CONTEXT_ROW_ORIGIN_KINDS,
   CONTEXT_ROW_ORIGINS,
+  contextSources,
+  type ContextSources,
   type ContextRowOrigin,
   type ContextRowOriginKind,
 } from "@fleet-console/protocol/features/workspace/shared/context-origin";
@@ -143,7 +145,7 @@ export type AgentChatStreamEvent =
    * 측정된 문맥 창 내역. control 채널만이 카테고리 분해를 알고, 그 왕복은 30초쯤 걸린다(실측).
    * `asOf`가 그 값이 언제의 것인지 말한다 — 부재는 `"start"`이며 옛 저널의 뜻이기도 하다.
    */
-  | {
+  | ContextSources & {
       readonly kind: "context";
       /** 실제로 쓰인 몫의 합. 예약분과 남은 자리는 여기 들어가지 않는다. */
       readonly total: number;
@@ -330,6 +332,7 @@ export function readChatJournalEvent(raw: string): AgentChatJournalEvent | null 
           max: event.max,
           ...(typeof event.reserved === "number" ? { reserved: event.reserved } : {}),
           ...(typeof event.compactAt === "number" ? { compactAt: event.compactAt } : {}),
+          ...contextSources({ totalSource: event.totalSource, breakdownSource: event.breakdownSource }),
           slices: readContextSlices(event.slices),
           ...(Array.isArray(event.memoryFiles) ? { memoryFiles: readContextSlices(event.memoryFiles) } : {}),
           ...(Array.isArray(event.mcpTools) ? { mcpTools: readContextSlices(event.mcpTools) } : {}),
@@ -861,7 +864,7 @@ export interface AgentChatTurn {
 }
 
 /** 지금 문맥 창의 내역. 마지막으로 끝난 턴 시점의 값이다. */
-export interface AgentChatContext {
+export interface AgentChatContext extends ContextSources {
   /** 내역과 짝이 맞는 **측정된** 총량. 예약분과 남은 자리는 여기 들어가지 않는다. */
   readonly total: number;
   readonly max: number;
@@ -1132,6 +1135,7 @@ export function reduceContextSnapshot(
     ...(live === undefined ? {} : { liveTotal: live }),
     ...(event.reserved !== undefined ? { reserved: event.reserved } : {}),
     ...(event.compactAt !== undefined ? { compactAt: event.compactAt } : {}),
+    ...contextSources(event),
     slices: event.slices,
     memoryFiles: event.memoryFiles ?? [],
     mcpTools: event.mcpTools ?? [],

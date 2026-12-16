@@ -1,3 +1,4 @@
+import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import type { CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { ContextRailMeasure, ContextRailSession } from "../../workspace/shared/context-rail.js";
 import type { getT } from "./i18n/index.js";
@@ -14,10 +15,11 @@ export function measureOf(context: CommodoreRunStatus["context"]): ContextRailMe
   if (!context) return null;
   const detail = context.detail;
   // 내역이 있으면 카드의 합계와 칩·비율이 같은 수여야 한다 — 마지막 호출의 입력은 같은 창을 다른 자로 잰 값이다.
-  const occupied = detail ? detail.total : context.inputTokens;
-  if (context.window <= 0 || occupied <= 0) return null;
+  const occupied = detail?.total ?? context.inputTokens;
+  if (context.window <= 0 || (occupied <= 0 && !detail?.totalSource)) return null;
   return {
     occupied,
+    ...contextSources(detail ?? {}),
     max: context.window,
     ...(context.compactAt !== undefined ? { compactAt: context.compactAt } : {}),
     ...(detail?.reserved !== undefined ? { reserved: detail.reserved } : {}),

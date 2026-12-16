@@ -26,6 +26,7 @@ import { COMMODORE_CLI_FAILURE_CODES } from "@fleet-console/protocol/features/co
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_TURN_MESSAGE_CHARS } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { TaskforceAction, TaskforceEvent, TaskforceJudgingStatus, TaskforceLedgerEntry, TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { TaskforceStore } from "./taskforce/store.js";
+import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import { commodoreCompactAt, EMPTY_RUN_TOTALS, type CommodoreContextDetail, MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_PAGE, type CommodoreEvent, type CommodoreRunStatus, type CommodoreRunTurn, type CommodoreTranscriptEntry, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /**
@@ -549,7 +550,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
   });
 
-  const statusOf = (runner: Runner): Omit<CommodoreRunStatus, "totals"> => ({ phase: runner.phase, ...(runner.step ? { step: runner.step } : {}), ...(runner.phase === "turn" && runner.currentTurn ? { turn: runner.currentTurn } : {}), routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, routineNextRuns: Object.fromEntries([...runner.routineTimes].map(([id, value]) => [id, value.at])), ...(runner.reason ? { reason: runner.reason } : {}), ...(runner.nextWakeAt ? { nextWakeAt: runner.nextWakeAt } : {}), ...(runner.stalledReported.size ? { stalled: [...runner.stalledReported] } : {}), ...(runner.contextWindow > 0 && runner.lastInputTokens > 0 ? { context: { window: runner.contextWindow, inputTokens: runner.lastInputTokens, ...(runner.compactAt !== null ? { compactAt: runner.compactAt } : {}), ...(runner.contextDetail ? { detail: runner.contextDetail } : {}) } } : {}), ...(runner.session && runner.coordinates ? { session: { model: runner.coordinates.model, ...(runner.coordinates.effort ? { effort: runner.coordinates.effort } : {}) } } : {}), ...((() => { const failed = runner.failedBatch !== null ? runner.messages.find((message) => message.seq === runner.failedBatch) ?? runner.messages[0] : undefined; return (runner.phase === "retrying" || runner.phase === "error") && failed ? { failedMessage: { seq: failed.seq, code: runner.reason ?? "turn_failed" } } : {}; })()) });
+  const statusOf = (runner: Runner): Omit<CommodoreRunStatus, "totals"> => ({ phase: runner.phase, ...(runner.step ? { step: runner.step } : {}), ...(runner.phase === "turn" && runner.currentTurn ? { turn: runner.currentTurn } : {}), routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, routineNextRuns: Object.fromEntries([...runner.routineTimes].map(([id, value]) => [id, value.at])), ...(runner.reason ? { reason: runner.reason } : {}), ...(runner.nextWakeAt ? { nextWakeAt: runner.nextWakeAt } : {}), ...(runner.stalledReported.size ? { stalled: [...runner.stalledReported] } : {}), ...(runner.contextWindow > 0 && (runner.lastInputTokens > 0 || runner.contextDetail !== null) ? { context: { window: runner.contextWindow, inputTokens: runner.lastInputTokens, ...(runner.compactAt !== null ? { compactAt: runner.compactAt } : {}), ...(runner.contextDetail ? { detail: runner.contextDetail } : {}) } } : {}), ...(runner.session && runner.coordinates ? { session: { model: runner.coordinates.model, ...(runner.coordinates.effort ? { effort: runner.coordinates.effort } : {}) } } : {}), ...((() => { const failed = runner.failedBatch !== null ? runner.messages.find((message) => message.seq === runner.failedBatch) ?? runner.messages[0] : undefined; return (runner.phase === "retrying" || runner.phase === "error") && failed ? { failedMessage: { seq: failed.seq, code: runner.reason ?? "turn_failed" } } : {}; })()) });
   const publish = (runner: Runner) => {
     const totals = deps.store.read(runner.commodoreId)?.run ?? EMPTY_RUN_TOTALS;
     deps.emit({ op: "run", commodoreId: runner.commodoreId, theaterIds: deps.theaterIds(runner.commodoreId), run: { ...statusOf(runner), totals } });
@@ -1715,7 +1716,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (!session || runner.stopping || disposed) return;
     void session.contextUsage().then((usage) => {
       if (!usage || runner.session !== session || disposed) return;
+      // 세션이 직접 보고한 창과 압축 기준은 시작 시점의 기본값보다 정확하다.
+      if (usage.max > 0) runner.contextWindow = usage.max;
+      if (usage.compactAt !== undefined) runner.compactAt = usage.compactAt;
       runner.contextDetail = {
+        ...contextSources(usage),
         total: usage.total, max: usage.max, ...(usage.reserved !== undefined ? { reserved: usage.reserved } : {}),
         slices: usage.slices, memoryFiles: usage.memoryFiles, mcpTools: usage.mcpTools, skills: usage.skills,
       };

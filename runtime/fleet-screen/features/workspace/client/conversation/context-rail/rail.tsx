@@ -739,6 +739,7 @@ function formatPreciseTokens(tokens: number): string {
 /** 호스트가 보내는 범주 이름. 모르면 회색이다. */
 const CATEGORY_CLASS: Readonly<Record<string, string>> = {
   Messages: "is-messages",
+  "Conversation and other": "is-messages",
   "MCP tools": "is-mcp",
   "System prompt": "is-prompt",
   Skills: "is-skills",
@@ -797,6 +798,17 @@ function ContextBody({ sessionId, measure, footnote, state, t }: {
   readonly t: Translate;
 }) {
   const rows = [...measure.slices].sort((left, right) => right.tokens - left.tokens);
+  const estimated = measure.breakdownSource === "estimated";
+  const labelOf = (name: string) => {
+    if (!estimated) return name;
+    switch (name) {
+      case "Conversation and other": return t("conversation.rail.conversationOther");
+      case "System prompt": return t("conversation.rail.systemPrompt");
+      case "MCP tools": return t("conversation.rail.mcpTools");
+      case "Skills": return t("conversation.rail.skills");
+      default: return name;
+    }
+  };
   const reserved = measure.reserved ?? 0;
   // 내역은 마지막 측정의 것이고 총량은 그보다 새롭다. 그 차이는 아직 분해를 모르는 몫이므로 한 행으로 세운다.
   const measured = rows.reduce((sum, row) => sum + row.tokens, 0);
@@ -809,7 +821,7 @@ function ContextBody({ sessionId, measure, footnote, state, t }: {
     <>
       <div className="context-rail-big">
         <strong>{t("conversation.rail.usedBig", { percent: String(percentOf(measure)) })}</strong>
-        <span>{formatPreciseTokens(measure.occupied)} / {formatTokens(measure.max)}</span>
+        <span>{measure.totalSource === "estimated" ? t("conversation.rail.estimate") + " " : null}{formatPreciseTokens(measure.occupied)} / {formatTokens(measure.max)}</span>
       </div>
       <div className="context-rail-bar" role="img" aria-label={summaryOf(measure)}>
         {hasBreakdown
@@ -818,12 +830,13 @@ function ContextBody({ sessionId, measure, footnote, state, t }: {
         {pending > 0 ? <i className="is-pending" style={widthOf(pending)} /> : null}
         {reserved > 0 ? <i className="is-reserved" style={widthOf(reserved)} /> : null}
       </div>
+      {estimated && hasBreakdown ? <p className="context-rail-muted">{t("conversation.rail.estimatedBreakdown")}</p> : null}
       <ul className="context-rail-rows">
         {hasBreakdown
           ? rows.map((row) => (
             <li key={row.name}>
               <span className={`context-rail-swatch ${categoryClass(row.name)}`} aria-hidden="true" />
-              <span className="context-rail-name" title={row.name}>{row.name}</span>
+              <span className="context-rail-name" title={labelOf(row.name)}>{labelOf(row.name)}</span>
               <span className="context-rail-tokens">{formatTokens(row.tokens)}</span>
               <span className="context-rail-share">{share(row.tokens)}</span>
             </li>

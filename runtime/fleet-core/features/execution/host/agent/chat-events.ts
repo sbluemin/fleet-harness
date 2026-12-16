@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import type { RuntimeEvent, RuntimeTaskStep, RuntimeTool } from "@fleet-console/agent-runtime/canonical";
 import type { ConsoleActionInput } from "@fleet-console/protocol/features/execution/shared/control";
-import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
 import { isChatCommandLane, type ChatCommandConsoleTarget } from "./chat-command-policy.js";
 import { splitQuotedPrompt, type ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
@@ -141,10 +141,8 @@ export type AgentChatStreamEvent =
    * 저널에 남는 이유는 두 가지다: 재접속한 브라우저가 지금 총량을 되찾고, 지나간 턴이 각자
    * 자기 시작 시점의 총량을 간직해 턴별 증가분이 재생에서도 같은 값으로 읽힌다.
    */
-  | {
+  | ContextSources & {
       readonly kind: "context";
-      readonly totalSource?: "measured" | "estimated";
-      readonly breakdownSource?: "measured" | "estimated";
       /** 실제로 쓰인 몫의 합. 예약분과 남은 자리는 여기 들어가지 않는다. */
       readonly total: number;
       readonly max: number;
