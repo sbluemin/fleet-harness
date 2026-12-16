@@ -246,6 +246,7 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
       fleetPluginMcpServers: [{ plugin: "linear", server: "offline", name: "plugin:linear:offline" }],
       injected: manifest,
     });
+    if (!breakdown) throw new Error("Missing context for a valid session window");
     expect(breakdown.mcpTools[0]).toMatchObject({ origin: "fleet_plugin", originKind: "plugin", groupLabel: "linear" });
     // Skipped offline MCP is not re-added from overlapping fleetPlugin* provenance when `injected` is authoritative.
     expect(breakdown.mcpTools[1]).not.toHaveProperty("groupLabel", "linear · offline");
@@ -399,6 +400,7 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
     };
 
     const policy = await prepareClaudeSession({ cliId: "claude", cwd: root, pluginDirs: [linearPlugin] });
+    let manifest: SessionInjectionManifest | undefined;
     const session = await openChatRuntime({
       createSdk: async () => { throw new Error("unexpected_claude_sdk"); },
       runtimes: {
@@ -413,6 +415,7 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
       onUnavailable: () => { throw new Error("unexpected_unavailable"); },
     }, {
       objectiveId: "obj-codex",
+      onInjectionManifest: (value) => { manifest = value; },
       model: "codex--gpt-6.2-sol",
       cwd: root,
       policy,
@@ -425,6 +428,8 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
     const setFrame = frames.find((f) => f.method === "skills/extraRoots/set");
     const listFrame = frames.find((f) => f.method === "skills/list");
     const startFrame = frames.find((f) => f.method === "thread/start");
+    expect(manifest?.skills).toMatchObject([{ plugin: "linear", name: "triage" }]);
+    expect(manifest?.mcpServers).toMatchObject([{ sessionName: "plugin_linear_linear", delivery: "relay" }]);
     expect(setFrame).toBeDefined();
     expect(listFrame).toBeDefined();
     const extraRoots = (setFrame?.params as { extraRoots: string[] }).extraRoots;

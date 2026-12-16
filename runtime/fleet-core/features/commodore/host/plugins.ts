@@ -272,13 +272,6 @@ function readmeOf(dir: string, declared: readonly unknown[]): { readonly text: s
   return undefined;
 }
 
-/** 선택된 설치본에서 목록에 노출되는 이름만 읽는다. SKILL.md 본문은 열지 않는다. */
-export function pluginSkillCatalog(root: string, declared: unknown = "skills") {
-  const dir = inside(root, declared);
-  if (!dir) return [];
-  return partNames(root, [dir], (_, full) => staysInside(root, path.join(full, "SKILL.md")));
-}
-
 /** 폴더 안 이름만. 밖을 가리키는 링크는 건너뛴다. 경로는 이름에 넣지 않는다. */
 function partNames(root: string, dirs: readonly string[], accept: (name: string, full: string) => boolean): string[] {
   const names: string[] = [];
