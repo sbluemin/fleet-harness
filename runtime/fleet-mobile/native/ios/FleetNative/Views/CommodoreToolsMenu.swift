@@ -384,9 +384,9 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
       HStack(spacing: 12) {
         Image(systemName: section.icon)
           .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(Color.accentColor)
+          .foregroundStyle(Color.secondary)
           .frame(width: 30, height: 30)
-          .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           .accessibilityHidden(true)
 
         if stacked {

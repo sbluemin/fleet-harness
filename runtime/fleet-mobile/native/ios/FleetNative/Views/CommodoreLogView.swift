@@ -353,6 +353,8 @@ final class CommodoreLogStore: ObservableObject {
   @Published private(set) var isLoadingOlder = false
   @Published private(set) var olderFailed = false
   @Published private(set) var isTurning = false
+  /// This Commodore's listed objectives: the only `@Open objective:<id>` targets the log may open.
+  @Published private(set) var ownerObjectiveIds: Set<String> = []
 
   private let session: ConsoleSessionHandle
   private let commodoreId: String
@@ -366,6 +368,8 @@ final class CommodoreLogStore: ObservableObject {
   private var unsubscribe: (() -> Void)?
   private var stopInvalidation: (@Sendable () -> Void)?
   private var coalesce: Task<Void, Never>?
+  private var ownerReload: Task<Void, Never>?
+  private var ownerIdsLoaded = false
   private static let pageSize = 80
 
   init(session: ConsoleSessionHandle, commodoreId: String, isKorean: Bool, isTurning: Bool) {
@@ -384,6 +388,7 @@ final class CommodoreLogStore: ObservableObject {
       guard attempt == generation else { return }
       applyLatest(page)
       phase = .loaded
+      if !ownerIdsLoaded { reloadOwnerObjectives() }
     } catch is CancellationError {
       return
     } catch {
@@ -439,6 +444,9 @@ final class CommodoreLogStore: ObservableObject {
       case .opened:
         // After a gap the latest page decides whether what is shown still connects (`applyLatest`).
         self.scheduleReload()
+        self.reloadOwnerObjectives()
+      case .objective(let owner, _, _) where owner == self.commodoreId:
+        self.reloadOwnerObjectives()
       default:
         break
       }
@@ -452,6 +460,24 @@ final class CommodoreLogStore: ObservableObject {
     stopInvalidation = nil
     coalesce?.cancel()
     coalesce = nil
+    ownerReload?.cancel()
+    ownerReload = nil
+  }
+
+  /// Same source as the conversation's `ownerObjectiveIds` (this owner's active-listed board), read once per
+  /// open and again on board changes. A failed read keeps the previous set; access loss clears it in `wipe`.
+  private func reloadOwnerObjectives() {
+    ownerReload?.cancel()
+    let window = epoch
+    ownerReload = Task { [weak self, session, commodoreId, isKorean] in
+      try? await Task.sleep(nanoseconds: 250_000_000)
+      guard !Task.isCancelled,
+            let rows = try? await CommodoreSessionsLoader.objectives(session: session, commodoreId: commodoreId, isKorean: isKorean),
+            let self, !Task.isCancelled, window == self.epoch, session.isValid, session.accessGrade == .full else { return }
+      self.ownerIdsLoaded = true
+      let ids = Set(rows.filter { $0.commodoreId == commodoreId && $0.isActiveListed }.map(\.id))
+      if ids != self.ownerObjectiveIds { self.ownerObjectiveIds = ids }
+    }
   }
 
   private func scheduleReload() {
@@ -505,6 +531,9 @@ final class CommodoreLogStore: ObservableObject {
     generation &+= 1
     epoch &+= 1
     coalesce?.cancel()
+    ownerReload?.cancel()
+    ownerIdsLoaded = false
+    ownerObjectiveIds = []
     entries = [:]
     lines = []
     hasMore = false
@@ -531,7 +560,8 @@ struct CommodoreLogView: View {
   let onRequest: (OwnerConversationRequest) -> Void
 
   @StateObject private var store: CommodoreLogStore
-  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.fleetFontScale) private var fleetFontScale
   private static let bottomId = "commodoreLogBottom"
 
   init(session: ConsoleSessionHandle, commodore: CommodoreSummary, isKorean: Bool, onRequest: @escaping (OwnerConversationRequest) -> Void) {
@@ -673,9 +703,11 @@ struct CommodoreLogView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     case .commodore(let text):
-      FleetMessageBodyView(raw: text, isStreaming: false, openui: true, isKorean: isKorean) { prose in
-        Text(Self.markdown(prose)).fleetFont(.body).textSelection(.enabled)
-      }
+      FleetMessageBodyView(
+        raw: text, isStreaming: false, openui: true, isKorean: isKorean,
+        fontSize: fleetFontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize,
+        ports: openUIPorts
+      )
       .padding(12)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -713,12 +745,38 @@ struct CommodoreLogView: View {
     }
   }
 
+  /// Read-only ledger: no send or draft. `@Open` opens only this owner's objective, checked again at tap time,
+  /// through the conversation's `OwnerConversationRequest` (which validates the id and the login once more).
+  private var openUIPorts: OpenUIPorts {
+    let store = store
+    let session = session
+    let onRequest = onRequest
+    return OpenUIPorts(
+      canOpen: { raw in
+        CommodoreLogOpenUI.objectiveId(raw, ownerObjectiveIds: store.ownerObjectiveIds,
+                                       sessionAllowed: session.isValid && session.accessGrade == .full) != nil
+      },
+      open: { raw in
+        guard let id = CommodoreLogOpenUI.objectiveId(raw, ownerObjectiveIds: store.ownerObjectiveIds,
+                                                       sessionAllowed: session.isValid && session.accessGrade == .full) else { return }
+        onRequest(OwnerConversationRequest(objectiveId: id))
+      }
+    )
+  }
+
   private static func toolName(_ name: String) -> String {
     // `mcp__fleet-objectives__create` reads as `create`.
     name.components(separatedBy: "__").last.flatMap { $0.isEmpty ? nil : $0 } ?? name
   }
 
-  private static func markdown(_ text: String) -> AttributedString {
-    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+}
+
+/// The log's `@Open` rule: the conversation's owner check, objectives only (no commodore or mission targets).
+enum CommodoreLogOpenUI {
+  static func objectiveId(_ raw: String, ownerObjectiveIds: Set<String>, sessionAllowed: Bool) -> String? {
+    guard ConversationOpenUIRouting.commodoreAccepts(
+      raw, ownerObjectiveIds: ownerObjectiveIds, canOpenObjective: sessionAllowed, canOpenCommodore: { _ in false }
+    ), case .objective(let id) = ConversationOpenUITarget.parse(raw) else { return nil }
+    return id
   }
 }

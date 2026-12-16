@@ -70,4 +70,15 @@ final class CommodoreSessionsLogTests: XCTestCase {
       .note(text: "턴 실패: rate limited", warning: true),
     ])
   }
+
+  func testLogOpensOnlyThisOwnersObjectives() {
+    let mine = "11111111-1111-4111-8111-111111111111"
+    let foreign = "22222222-2222-4222-8222-222222222222"
+    let owned: Set<String> = [mine]
+    XCTAssertEqual(CommodoreLogOpenUI.objectiveId("objective:\(mine)", ownerObjectiveIds: owned, sessionAllowed: true), mine)
+    XCTAssertNil(CommodoreLogOpenUI.objectiveId("objective:\(foreign)", ownerObjectiveIds: owned, sessionAllowed: true))
+    XCTAssertNil(CommodoreLogOpenUI.objectiveId("objective:\(mine)", ownerObjectiveIds: owned, sessionAllowed: false))
+    XCTAssertNil(CommodoreLogOpenUI.objectiveId("commodore:\(mine)", ownerObjectiveIds: owned, sessionAllowed: true))
+    XCTAssertNil(CommodoreLogOpenUI.objectiveId("mission:1", ownerObjectiveIds: owned, sessionAllowed: true))
+  }
 }
