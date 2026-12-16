@@ -1242,7 +1242,10 @@ describe("console static and terminal ticket boundary", () => {
         }], [{ id: workspaceHash(registered), path: registered, realpath: registered, label: "B", registeredAt: "2026-09-25T00:00:00.000Z", lastOpenedAt: "2026-09-25T00:00:01.000Z" }]);
         const ownerId = storage.board.owners()[0]!.commodoreId;
         // 기존 UUID 저장값 true는 지휘관 허용이며, 키가 없으면 비허용이다.
-        fs.writeFileSync(path.join(fleetDataDir, "console", "settings.json"), JSON.stringify({ version: 1, agent: { claudeCodeCommodoreSubagents: { [ownerId]: true } } }));
+        fs.writeFileSync(path.join(fleetDataDir, "console", "settings.json"), JSON.stringify({ version: 1, agent: {
+          claudeCodeCommodoreSubagents: { [ownerId]: true },
+          claudeCodeCommodoreSystemPrompts: { [ownerId]: { mode: "off", body: "archived instructions" } },
+        } }));
         storage.board.save(ownerId, {
           ...storage.board.list(ownerId)[0]!,
           rank: 0,
@@ -1280,7 +1283,10 @@ describe("console static and terminal ticket boundary", () => {
     expect(requests[0]?.disallowedTools).not.toContain("Agent");
     expect(requests[0]?.disallowedTools).not.toContain("Task");
     expect(requests[1]?.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
-    for (const request of requests) expect(request.disallowedTools).toContain("AskUserQuestion");
+    for (const request of requests) {
+      expect(request.systemPrompt).toEqual({ mode: "preset" });
+      expect(request.disallowedTools).toContain("AskUserQuestion");
+    }
     await keepSubagents(false);
     expect(await getSubagentSetting()).toEqual({ commodoreId: ownerId, subagentsKept: false });
     expect(requests).toHaveLength(2);

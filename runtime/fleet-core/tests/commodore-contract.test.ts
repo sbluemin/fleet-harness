@@ -907,11 +907,10 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   store.setAlias(sourceId, "Source"); store.setTheaters(sourceId, [{ path: theater }]);
   const memory = store.memory.save(sourceId, { branch: "lessons", topic: "Browser", slug: "isolation", title: "Isolation", description: "Use disposable state", why: "Protect user data", how: "Use an isolated root", sources: [{ objectiveId: "o1", title: "Browser work" }], links: ["lessons/Browser/unselected"] });
   const sourceBytes = fs.readFileSync(path.join(entities.dirOf(sourceId)!, "state.json"), "utf8");
-  const created = vi.fn();
   let status: "ok" | "no_subscription" = "no_subscription";
   const models = { ...createModelRosterHost({ readProviderStatuses: () => ({ codex: status }) }), enabled: () => new Set(["opus[1m]"]) };
-  const sendMessage = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: () => true });
-  const create = createCommodoreCreator({ ownership, store, sendMessage, created, models });
+  const sendMessage = vi.fn(createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: () => true }));
+  const create = createCommodoreCreator({ ownership, store, sendMessage, models });
   const tool = createCommodoreManagementTools({ hasPersonMessage: () => true, stopping: () => false, list: () => entities.ids().map((id) => ({ commodoreId: id, theaters: entities.theatersOf(id) })), create: (input) => create(sourceId, input) })[0]!;
   const schemaProps = (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
   expect(schemaProps).toHaveProperty("handoff");
@@ -929,7 +928,7 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   expect(entities.ids()).toEqual([sourceId]);
   expect(fs.readdirSync(path.join(dir, "commodore"))).toEqual([sourceId]);
   expect(store.transcriptRead(sourceId).entries).toEqual([]);
-  expect(events).toEqual([]); expect(created).not.toHaveBeenCalled();
+  expect(events).toEqual([]); expect(sendMessage).not.toHaveBeenCalled();
   // 소유하지 않은 실제 폴더도 새 세션 경계로 넘기지 않는다.
   expect(await call({ ...input, theaters: [dir] })).toMatchObject({ isError: true, structuredContent: { error: "theater_not_owned" } });
   // 거절된 생성은 UUID·사건을 남기지 않는다. 라우팅 OFF 자체는 거절 사유가 아니다.
@@ -946,8 +945,8 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   finally { fault.mockRestore(); }
   expect(entities.ids()).toEqual([sourceId]);
   expect(fs.readdirSync(path.join(dir, "commodore"))).toEqual([sourceId]);
-  expect(events).toEqual([]); expect(created).not.toHaveBeenCalled();
-  created.mockImplementationOnce(() => { throw new Error("injected_host_failure"); });
+  expect(events).toEqual([]); expect(sendMessage).not.toHaveBeenCalled();
+  sendMessage.mockImplementationOnce(() => { throw new Error("injected_host_failure"); });
   expect(await call(input)).toMatchObject({ isError: true, structuredContent: { error: "injected_host_failure" } });
   expect(entities.ids()).toEqual([sourceId]);
   expect(fs.readdirSync(path.join(dir, "commodore"))).toEqual([sourceId]);

@@ -7,7 +7,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDeferredDeletionCoordinator, DeferredDeletionError } from "../features/workspace/host/deferred-deletion.js";
-import { createCommodoreSystemPromptService } from "../features/settings/host/agent-options.js";
+import { createCommodoreAgentSettings } from "../features/settings/host/agent-options.js";
 import type { AgentOptionsData } from "@fleet-console/infra";
 import { STATE_VERSION, type DurableConsoleState, type DurableDeletionTombstone } from "../features/workspace/host/durable-state.js";
 import { createDurableJsonStore, type DurableJsonStore } from "@fleet-console/infra";
@@ -57,7 +57,7 @@ describe("deferred deletion coordinator", () => {
   it("purges retired Theater settings without deleting the owning Commodore settings", async () => {
     const harness = createHarness();
     let data: AgentOptionsData = { claudeCodeTheaterSystemPrompts: { [THEATER.id]: { mode: "off", body: "private instructions" } } };
-    const prompts = createCommodoreSystemPromptService({ load: () => data, update: (mutate) => (data = mutate(data)) }, (id) => id === "c1");
+    const prompts = createCommodoreAgentSettings({ load: () => data, update: (mutate) => (data = mutate(data)) }, (id) => id === "c1");
     prompts.migrate([{ commodoreId: "c1", theaterIds: [THEATER.id] }]);
     harness.beforePurge.value = (_nodes, tombstone) => { if (tombstone.kind === "theater") prompts.purge(tombstone.targetId); };
     const deletion = legacyTheaterTombstone();

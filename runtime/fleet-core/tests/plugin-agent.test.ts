@@ -158,6 +158,7 @@ describe("Console-owned plugin Agent", () => {
           require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
             const { id, method, params } = JSON.parse(line);
             if (method === "session/new") {
+              if (params._meta?.antigravity?.systemPrompt?.append !== "test") process.exit(3);
               const profile = path.join(params.additionalDirectories.at(-1), ".agents", "agents", process.argv[1] + ".md");
               const text = fs.readFileSync(profile, "utf8");
               if (!text.includes('tools: ["read_file","run_command"]') || !text.includes("inheritMcp: true")) process.exit(2);
@@ -247,6 +248,7 @@ describe("Console-owned plugin Agent", () => {
     expect(session.steer!("late", "m2")).toBe(false);
     expect(events.filter((event) => event.kind === "result")).toEqual([expect.objectContaining({ isError: false, usage: expect.objectContaining({ inputTokens: 30, outputTokens: 3, costUsd: 0.25 }) })]);
     expect(events.findIndex((event) => event.kind === "input-started" && event.id === "m1")).toBeLessThan(events.findIndex((event) => event.kind === "text" && event.text === "and that"));
+    expect(opened[0]?.systemPrompt).toEqual({ mode: "append", text: options.systemPrompt });
     expect(opened[0]).toMatchObject({ additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }], permissionMode: "dontAsk" });
     expect(JSON.stringify(events)).not.toContain(dataRoot);
     expect(events).toContainEqual({ kind: "text", text: `on first at [workspace] with [workspace]${path.sep}account` });

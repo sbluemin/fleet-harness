@@ -97,7 +97,7 @@ import { createRemoteEndpointStore } from "../../../features/remote-access/host/
 import { createRemoteHostStore } from "../../../features/remote-access/host/remote-hosts.js";
 import { createRemoteIdentityStore, fingerprintsMatch } from "../../../features/remote-access/host/remote-identity.js";
 import { createRemoteJoinGuard } from "../../../features/remote-access/host/remote-join-guard.js";
-import { createAgentOptionsService, createCommodoreSystemPromptService } from "../../../features/settings/host/agent-options.js";
+import { createAgentOptionsService, createCommodoreAgentSettings } from "../../../features/settings/host/agent-options.js";
 import { REMOTE_AUTO_PORT_ATTEMPTS, REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, acknowledgmentMatches, createConsoleSettingsStore, createGlobalSettingsRouter, createSettingsDocumentRouter, effectiveRemoteAccessAdvertisedTuple, readArchiveRetentionDays, readExperimentSettings, type ConsoleRemoteAccessSettings, type ConsoleThemeId, type RemoteAccessSettingsChange } from "../../../features/settings/host/settings-domain.js";
 import { createConsoleReleaseNotesService, type ConsoleReleaseNotesService } from "../../../features/updates/host/release-notes/release-notes.js";
 import { createConsoleUpdateApplyService, type ConsoleUpdateApplyService } from "../../../features/updates/host/update-apply.js";
@@ -654,7 +654,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   // Agent 실행 옵션은 Console 설정 파일의 한 섹션이다. 옛 자리(Fleet 루트의 settings.json)는
   // 인스턴스를 가리지 않는 한 벌이었으므로 이 슬롯으로 한 번 승계한다.
   const agentOptions = createAgentOptionsService({ store: consoleSettingsStore, legacyDirs: [fleetDataDir] });
-  const commodoreSystemPrompts = createCommodoreSystemPromptService(agentOptions, (id) => !ownership?.isDeleting(id) && ownership?.entities.dirOf(id) != null);
+  const commodoreAgentSettings = createCommodoreAgentSettings(agentOptions, (id) => !ownership?.isDeleting(id) && ownership?.entities.dirOf(id) != null);
   const tryServeStaticConsole = createStaticConsoleHandler(release.packageRoot, {
     getActiveTheme: () => consoleSettingsStore.load().general?.theme ?? "dark",
   });
@@ -795,7 +795,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     beforePurge: (purged, tombstone) => {
       if (!purgeCoreObjective) throw new ObjectiveArchiveError(503, "archive_recovery_required");
       for (const objectiveRecord of purged.flatMap(archiveSessionNodes)) purgeCoreObjective(objectiveRecord.id);
-      if (tombstone.kind === "theater") commodoreSystemPrompts.purge(tombstone.targetId);
+      if (tombstone.kind === "theater") commodoreAgentSettings.purge(tombstone.targetId);
     },
     // 삭제·복원은 화면 사건이기도 하다. 누른 창은 스스로 다시 조회하지만 다른 창과 에이전트가 닫은
     // 경우는 이 스트림이 유일한 길이다 — 안 흘리면 그 Objective 은 다음 재수화까지 화면에 남는다.
@@ -2682,7 +2682,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const state = archiveStorage.load();
     if (ownership) {
       const owners = ownership.entities.ids().map((commodoreId) => ({ commodoreId, theaterIds: ownership!.theaterIds(commodoreId) }));
-      commodoreSystemPrompts.migrate(owners);
+      commodoreAgentSettings.migrate(owners);
     }
     objectiveRecords.replace(state.objectiveRecords);
     consoleControl.migrateLegacyAutomations();
@@ -3487,7 +3487,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         spawnCliAuthProcess: processesFor("feature:models").spawnOwned,
         isLocalCliRequest, resolveAgy: () => resolveAgyForAuth(quotaProcesses), syncAntigravityAuth: quotaFeature.syncAntigravityAuth,
       }, {
-        commodoreSystemPrompts,
+        commodoreAgentSettings,
         chatHistory,
         pluginHomes: () => commodore?.pluginHomes,
         syncPlugins: async (provider, home) => {
@@ -3651,7 +3651,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             ...current, commodoreSidebar: layout, ...(order ? { commodoreOrder: [...order] } : {}),
           })); },
         },
-        created: (id) => { commodoreSystemPrompts.setBasePromptEnabled(id, false); },
         beforeTheatersChange: (id) => archiveStorage.assertTheatersMutable(id),
         // 사령관 턴 실패의 원문은 Console의 로컬 오류 로그(errors.jsonl)에 남는다 — feature는 이 포트로만 닿는다.
         recordFailure,

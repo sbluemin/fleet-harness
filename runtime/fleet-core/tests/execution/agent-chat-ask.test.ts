@@ -99,7 +99,6 @@ function seedFor(awaitingLog: boolean[]): AgentChatSessionSeed {
     // 계정 홈 선택기의 대역 — Claude 자식이 뜰 홈만 돌려준다.
     runtimes: { homes: { resolve: async () => ({ home }), revision: () => 0 } as never },
     resolveClaudeSession: async () => ({
-      claudeCodeSystemPrompt: "off",
       sdk: {
         options: { allowAmbientMcpServers: true, disableBundledSkills: true, skillOverrides: { "plugin-authoring": "off" } },
         request: { permissionMode: "bypassPermissions" },

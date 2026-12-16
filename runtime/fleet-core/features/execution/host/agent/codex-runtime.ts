@@ -88,7 +88,7 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
         return { ...native, ...(speed === "standard" ? {} : { serviceTier: speed === "fast" ? "priority" : "ultrafast" }) };
       },
     });
-    const prompt = chat ? request.policy.sdk.request?.systemPrompt : { mode: "replace" as const, text: request.instructions };
+    const prompt = chat ? request.policy.sdk.request?.systemPrompt : request.instructions;
     const session = await port.open({
       model: request.model, cwd: request.cwd, mcp: built.mcp, additionalRoots: built.additionalRoots,
       ...(prompt && prompt.mode !== "preset" ? { instructions: prompt } : {}),

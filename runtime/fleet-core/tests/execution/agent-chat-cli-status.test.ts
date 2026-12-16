@@ -15,7 +15,6 @@ function baseSeed(overrides: Partial<AgentChatSessionSeed> = {}): AgentChatSessi
     reportAwaiting: () => {},
     reportBackgroundPending: () => {},
     resolveClaudeSession: async () => ({
-      claudeCodeSystemPrompt: "off",
       sdk: { options: {} },
       pluginEnv: {},
     }) as never,

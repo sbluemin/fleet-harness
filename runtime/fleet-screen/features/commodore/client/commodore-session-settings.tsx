@@ -5,7 +5,7 @@ import type { CommodoreState } from "@fleet-console/protocol/features/commodore/
 
 import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
 import { SettingsRow, SettingsToggle } from "../../settings/client/preferences-context.js";
-import { CommanderSubagentsSection, CommodoreBasePromptSection, useCommanderSubagents, useCommodoreBasePrompt } from "../../settings/client/commodore-session-settings.js";
+import { CommanderSubagentsSection, useCommanderSubagents } from "../../settings/client/commodore-session-settings.js";
 import { setCommodoreAutoMemory } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 
@@ -27,27 +27,24 @@ export function CommodoreSessionSettings({ t, commodoreId, state, inline = false
     // 성공한 서버 상태만 그린다. 쓰기 실패 시 이전 선택은 그대로 남는다.
     void setCommodoreAutoMemory(commodoreId, next).catch(() => setMemoryFailed(true)).finally(() => setMemorySaving(false));
   };
-  const basePrompt = useCommodoreBasePrompt(commodoreId);
   const subagents = useCommanderSubagents(commodoreId);
-  const promptT = useConsoleT();
+  const consoleT = useConsoleT();
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
-  const loading = basePrompt.state === "loading" || subagents.state === "loading";
-  const failed = basePrompt.state === "loadFailed" || subagents.state === "loadFailed";
-  const summary = loading ? promptT("sidebar.commodore.setting.loading") : failed ? t("commodore.settings.advancedLoadFailed") : t("commodore.settings.advancedSummary", {
-    prompt: promptT(basePrompt.value ? "sidebar.commodore.basePrompt.on" : "sidebar.commodore.basePrompt.off"),
-    memory: promptT(autoMemoryEnabled ? "sidebar.commodore.basePrompt.on" : "sidebar.commodore.basePrompt.off"),
-    subagents: promptT(subagents.value ? "sidebar.commodore.basePrompt.on" : "sidebar.commodore.basePrompt.off"),
+  const loading = subagents.state === "loading";
+  const failed = subagents.state === "loadFailed";
+  const summary = loading ? consoleT("sidebar.commodore.setting.loading") : failed ? t("commodore.settings.advancedLoadFailed") : t("commodore.settings.advancedSummary", {
+    memory: consoleT(autoMemoryEnabled ? "sidebar.commodore.setting.on" : "sidebar.commodore.setting.off"),
+    subagents: consoleT(subagents.value ? "sidebar.commodore.setting.on" : "sidebar.commodore.setting.off"),
   });
   if (!commodoreId) return null;
   const options = (
     <>
-      <CommodoreBasePromptSection controller={basePrompt} />
       <div className="commodore-session-setting">
         <SettingsRow label={t("commodore.settings.autoMemory")} hint={t(autoMemoryEnabled ? "commodore.settings.autoMemoryOnHint" : "commodore.settings.autoMemoryOffHint")}>
           <SettingsToggle checked={autoMemoryEnabled} busy={memorySaving} ariaLabel={t("commodore.settings.autoMemoryAria")} onChange={changeMemory} />
         </SettingsRow>
-        {memoryFailed ? <p className="commodore-session-setting-status is-error" role="alert">{promptT("sidebar.commodore.setting.saveFailed")}</p> : null}
+        {memoryFailed ? <p className="commodore-session-setting-status is-error" role="alert">{consoleT("sidebar.commodore.setting.saveFailed")}</p> : null}
       </div>
       <CommanderSubagentsSection controller={subagents} />
     </>
@@ -63,7 +60,7 @@ export function CommodoreSessionSettings({ t, commodoreId, state, inline = false
         <ChevronGlyph direction="right" className={`objectives-commodore-advanced-chevron${expanded ? " is-open" : ""}`} />
       </button>
       <div id={bodyId} className="objectives-commodore-commander-options" hidden={!expanded}>{options}</div>
-      {!expanded && (memoryFailed || basePrompt.state === "saveFailed" || subagents.state === "saveFailed") ? <p className="objectives-commodore-hint is-error" role="alert">{promptT("sidebar.commodore.setting.saveFailed")}</p> : null}
+      {!expanded && (memoryFailed || subagents.state === "saveFailed") ? <p className="objectives-commodore-hint is-error" role="alert">{consoleT("sidebar.commodore.setting.saveFailed")}</p> : null}
     </div>
   );
 }

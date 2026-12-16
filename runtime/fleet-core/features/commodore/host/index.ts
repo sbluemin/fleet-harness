@@ -51,7 +51,6 @@ export interface CommodoreFeatureDeps {
   readonly folderGrants?: Pick<FolderGrantStore, "consume">;
   readonly deletion?: CommodoreDeletionHost;
   readonly ownership?: ReturnType<typeof createCommodoreOwnership>;
-  readonly created?: (commodoreId: string) => void;
   readonly beforeTheatersChange?: (commodoreId: string) => void;
   /** Console 단위 설정 저장소의 주입 포트. 엔티티의 strict state에는 표시 순서를 쓰지 않는다. */
   readonly order?: { readonly read: () => readonly string[]; readonly write: (commodoreIds: readonly string[]) => void };
@@ -163,7 +162,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     },
     onDeleted: forgetTaskforceRow,
   });
-  const createFromCommodore = createCommodoreCreator({ ownership, store, sendMessage: (from, input) => messageFromCommodore(from, input), ...(deps.models ? { models: deps.models } : {}), ...(deps.created ? { created: deps.created } : {}) });
+  const createFromCommodore = createCommodoreCreator({ ownership, store, sendMessage: (from, input) => messageFromCommodore(from, input), ...(deps.models ? { models: deps.models } : {}) });
   const supervisor = createCommodoreSupervisor({
     accountRevision: (model) => runtimeRevision(deps.agent.runtimes, model),
     store, agent, isolatedAgent, board: () => board, theaterIds, cwd: entities.dirOf, isDeleting: ownership.isDeleting,
@@ -382,7 +381,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       if (first && state) emit({ op: "state", commodoreId: first, theaterIds: theaterIds(first), state, change: "order" });
       else deps.events.publish(COMMODORE_SIDEBAR_CHANNEL, { op: "changed" });
     },
-    create: (alias) => { const id = ownership.create(); deps.created?.(id); store.setAutoMemoryEnabled(id, false); store.setAlias(id, alias); store.announceCreated(id); return id; },
+    create: (alias) => { const id = ownership.create(); store.setAutoMemoryEnabled(id, false); store.setAlias(id, alias); store.announceCreated(id); return id; },
     addTheater: async (id, folderGrantId) => {
       const root = deps.folderGrants?.consume(folderGrantId);
       if (!root) throw new CommodoreStoreError("invalid_folder_grant");

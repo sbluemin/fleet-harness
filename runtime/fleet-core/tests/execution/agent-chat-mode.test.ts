@@ -101,7 +101,7 @@ describe("agent chat mode routes", () => {
   it("routes an opted-in Console message through the existing Chat session and records its result", async () => {
     const windowStart = Date.now();
     let autoMemoryEnabled = false;
-    const harness = await createHarness({ basePromptEnabled: false, autoMemoryEnabled: () => autoMemoryEnabled });
+    const harness = await createHarness({ autoMemoryEnabled: () => autoMemoryEnabled });
     const sessionId = await harness.createSession();
     harness.attachProviderSession(sessionId);
     harness.allowConsoleUse(sessionId);
@@ -112,8 +112,7 @@ describe("agent chat mode routes", () => {
     await vi.waitFor(() => expect(harness.sends).toEqual(["Inspect the build"]));
     // 목표 밖의 평범한 채팅 Objective도 사람에게 묻는 도구와 계획 모드 도구 없이 연다.
     expect(harness.openSession.mock.calls[0]?.[0]).toMatchObject({ disallowedTools: ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"] });
-    // 사령관이 기본 시스템 지침을 끄면 SDK 표면은 systemPrompt 를 싣지 않는다.
-    expect(harness.openSession.mock.calls[0]?.[0]).not.toHaveProperty("systemPrompt");
+    expect(harness.openSession.mock.calls[0]?.[0]).toMatchObject({ systemPrompt: { mode: "preset" } });
     expect(harness.sdkOptions[0]?.autoMemoryEnabled).toBe(false);
     expect(harness.objectiveRecord(sessionId)?.session).toMatchObject({ disableAutoMemory: true });
     expect(harness.sdkOptions[0]?.executablePath).toBe(resolveAgentCliBinary({ cliCommand: "claude", env: process.env, userPaths: {} }).resolved?.bin);
@@ -586,7 +585,7 @@ describe("agent chat mode routes", () => {
 });
 
 
-async function createHarness(options: { readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; readonly basePromptEnabled?: boolean; readonly autoMemoryEnabled?: () => boolean } = {}) {
+async function createHarness(options: { readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; readonly autoMemoryEnabled?: () => boolean } = {}) {
   const cliId = options.cliId ?? "claude-gateway";
   const transitioning = new Set<string>();
   const fleetDataDir = mkdtempSync(path.join(os.tmpdir(), "fleet-terminal-chat-"));
@@ -802,7 +801,6 @@ ts: { createdAt, updatedAt: createdAt }};
     chatHistory,
     agentOptionsService: agentOptionsStub,
     commodoreAutoMemoryEnabled: () => options.autoMemoryEnabled?.() ?? true,
-    ...(options.basePromptEnabled !== undefined ? { commodoreSystemPrompts: { exists: (id: string) => id === "owner-1", basePromptEnabled: (id: string | undefined) => id === "owner-1" ? options.basePromptEnabled! : true, setBasePromptEnabled: () => true, subagentsKept: () => false, keepSubagents: () => false, purge: () => {}, migrate: () => {} } } : {}),
   });
   let api = await start();
   cleanups.push(async () => {

@@ -48,7 +48,7 @@ if (spec.ledger && (spec.commodores !== 1 || spec.theaters !== 1 || spec.objecti
 
 if (offline && !spec.advanced && !spec.replies) fail("--offline applies to advanced or replies only");
 const states = spec.advanced ? ADVANCED_STATES.slice(0, spec.commodores) : [];
-if (spec.advanced && !offline && states.some((state) => Object.values(state).includes("unset"))) fail('a running Console cannot be seeded "unset" (creation already stored auto memory false and base prompt off): use --offline on a data dir before its Console starts, or --commodores 2 for on/off only');
+if (spec.advanced && !offline && states.some((state) => Object.values(state).includes("unset"))) fail('a running Console cannot be seeded "unset" (creation already stored auto memory false): use --offline on a data dir before its Console starts, or --commodores 2 for on/off only');
 
 if (offline) {
   try {

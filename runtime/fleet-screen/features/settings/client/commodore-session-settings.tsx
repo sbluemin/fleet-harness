@@ -7,8 +7,6 @@ import { getActiveServer, requestServer } from "../../../core/client/src/runtime
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import "./commodore-session-settings.css";
 
-export interface CommodoreBasePromptState { readonly commodoreId: string; readonly basePromptEnabled: boolean }
-
 async function requestCommodoreSetting<T>(
   route: string,
   commodoreId: string,
@@ -24,8 +22,6 @@ async function requestCommodoreSetting<T>(
   if (result?.commodoreId !== commodoreId) throw new Error("invalid_commodore_settings");
   return result as T;
 }
-const fetchCommodoreBasePrompt = (commodoreId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<CommodoreBasePromptState> => requestCommodoreSetting("commodore-system-prompt", commodoreId, undefined, signal, targetStore);
-const saveCommodoreBasePrompt = (commodoreId: string, basePromptEnabled: boolean, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<CommodoreBasePromptState> => requestCommodoreSetting("commodore-system-prompt", commodoreId, { basePromptEnabled }, signal, targetStore);
 
 type CommodoreToggleState = "loading" | "ready" | "saving" | "loadFailed" | "saveFailed";
 
@@ -80,15 +76,6 @@ function useCommodoreToggle(
   return { value, state, change };
 }
 
-/** 이 사령관의 새 Claude Code 세션에 Claude Code 기본 시스템 지침을 실을지. 기본은 켬이다. */
-export function useCommodoreBasePrompt(commodoreId: string): CommodoreToggleController {
-  return useCommodoreToggle(
-    commodoreId,
-    async (id, signal, targetStore) => (await fetchCommodoreBasePrompt(id, signal, targetStore)).basePromptEnabled,
-    async (id, next, targetStore) => (await saveCommodoreBasePrompt(id, next, undefined, targetStore)).basePromptEnabled,
-  );
-}
-
 export function useCommanderSubagents(commodoreId: string): CommodoreToggleController {
   return useCommodoreToggle(
     commodoreId,
@@ -117,22 +104,6 @@ function CommodoreToggleRow({ controller, label, ariaLabel, onHint, offHint, loa
       </SettingsRow>
       {state === "saveFailed" ? <p className="commodore-session-setting-status is-error" role="alert">{saveFailed}</p> : null}
     </div>
-  );
-}
-
-/** Claude Code 기본 시스템 지침 탑재 여부. 사령관의 지휘관·구성원 모두의 새 세션에 적용된다. */
-export function CommodoreBasePromptSection({ controller }: { readonly controller: CommodoreToggleController }) {
-  const t = useT();
-  return (
-    <CommodoreToggleRow
-      controller={controller}
-      label={t("sidebar.commodore.basePrompt.toggle")}
-      ariaLabel={t("sidebar.commodore.basePrompt.ariaLabel")}
-      onHint={t("sidebar.commodore.basePrompt.onHint")}
-      offHint={t("sidebar.commodore.basePrompt.offHint")}
-      loadFailed={t("sidebar.commodore.basePrompt.loadFailed")}
-      saveFailed={t("sidebar.commodore.setting.saveFailed")}
-    />
   );
 }
 

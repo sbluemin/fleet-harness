@@ -8,20 +8,8 @@
  * 있었다. 저장 자리는 주입으로만 건너온다.
  */
 
-/**
- * Whether a new Claude Code session loads Claude Code's own base system prompt.
- *
- * - `on` — load it, which is what a launch without any prompt flag already does. The key
- *   being absent means this.
- * - `off` — run without a system prompt.
- * - `append` — a stored value from when users could write their own instructions. It is
- *   read as `on`; the toggle only ever writes `on` or `off`.
- *
- * `body` is the user-authored text from that retired feature. Sessions no longer load it,
- * but storage keeps it as written so removing the feature does not delete the user's data.
- * The mode and body form one Commodore-scoped setting; legacy Theater keys remain migration sources.
- */
-export type ClaudeCodeSystemPromptMode = "on" | "append" | "off";
+/** Archived user-authored text only. The old mode is retained with the body, never applied to a session. */
+type ClaudeCodeSystemPromptMode = "on" | "append" | "off";
 
 /**
  * Upper bound on a stored body, in characters. Bodies are no longer written, but stored ones
@@ -29,12 +17,7 @@ export type ClaudeCodeSystemPromptMode = "on" | "append" | "off";
  */
 const MAX_CLAUDE_CODE_CUSTOM_SYSTEM_PROMPT_CHARS = 16_000;
 
-/** Whether a stored setting loads Claude Code's base system prompt. */
-export function claudeCodeBasePromptEnabled(prompt: ClaudeCodeTheaterSystemPrompt | null | undefined): boolean {
-  return prompt?.mode !== "off";
-}
-
-export interface ClaudeCodeTheaterSystemPrompt {
+interface ClaudeCodeTheaterSystemPrompt {
   readonly mode: ClaudeCodeSystemPromptMode;
   readonly body: string;
 }
@@ -90,8 +73,8 @@ function sanitizeTheaterSystemPrompts(value: unknown): Readonly<Record<string, C
     if (!id || id.length > 128 || !isRecord(raw)) continue;
     const mode = sanitizeClaudeCodeSystemPrompt(raw.mode);
     if (!mode || typeof raw.body !== "string" || raw.body.length > MAX_CLAUDE_CODE_CUSTOM_SYSTEM_PROMPT_CHARS) continue;
-    const body = sanitizeClaudeCodeCustomSystemPrompt(raw.body) ?? "";
-    if (mode === "on" && !body) continue;
+    const body = sanitizeClaudeCodeCustomSystemPrompt(raw.body);
+    if (!body) continue;
     entries.push([id, { mode, body }]);
   }
   return entries.length ? Object.fromEntries(entries) : undefined;

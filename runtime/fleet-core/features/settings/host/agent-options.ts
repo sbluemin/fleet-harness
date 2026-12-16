@@ -1,7 +1,6 @@
 import path from "node:path";
 
 import {
-  claudeCodeBasePromptEnabled,
   createStoreCarryOver,
   sanitizeAgentOptionsData,
   type AgentOptionsData,
@@ -12,22 +11,18 @@ import {
 import type { ConsoleSettingsData } from "./settings-domain.js";
 
 /** Host-side UUID admission keeps the schema independent of the Commodore feature. */
-export interface CommodoreSystemPromptService {
+export interface CommodoreAgentSettings {
   readonly exists: (commodoreId: string) => boolean;
-  /** Whether new Claude Code sessions of this Commodore load Claude Code's base system prompt. Default on. */
-  readonly basePromptEnabled: (commodoreId: string | undefined) => boolean;
-  readonly setBasePromptEnabled: (commodoreId: string, enabled: boolean) => boolean;
   readonly subagentsKept: (commodoreId: string | undefined) => boolean;
   readonly keepSubagents: (commodoreId: string, kept: boolean) => boolean;
   readonly purge: (theaterId: string) => void;
   readonly migrate: (owners: readonly { readonly commodoreId: string; readonly theaterIds: readonly string[] }[]) => void;
 }
 
-export function createCommodoreSystemPromptService(options: AgentOptionsService, exists: (id: string) => boolean): CommodoreSystemPromptService {
+export function createCommodoreAgentSettings(options: AgentOptionsService, exists: (id: string) => boolean): CommodoreAgentSettings {
   const mark = (current: AgentOptionsData, id: string): AgentOptionsData => ({ ...current, commodoreSettingsMigrated: { ...current.commodoreSettingsMigrated, [id]: true } });
   return {
     exists,
-    basePromptEnabled: (id) => !id || !exists(id) || claudeCodeBasePromptEnabled(options.load().claudeCodeCommodoreSystemPrompts?.[id]),
     subagentsKept: (id) => !!id && exists(id) && options.load().claudeCodeCommodoreSubagents?.[id] === true,
     keepSubagents(id, kept) {
       if (!exists(id)) throw new Error("commodore_not_found");
@@ -39,22 +34,10 @@ export function createCommodoreSystemPromptService(options: AgentOptionsService,
       });
       return updated.claudeCodeCommodoreSubagents?.[id] === true;
     },
-    setBasePromptEnabled(id, enabled) {
-      if (!exists(id)) throw new Error("commodore_not_found");
-      const updated = options.update((current) => {
-        const prompts = { ...current.claudeCodeCommodoreSystemPrompts };
-        // Only the mode changes. A body written with the retired custom-instructions feature stays
-        // in storage as the user's data; an entry left with no body and the default mode is dropped.
-        const body = prompts[id]?.body ?? "";
-        if (enabled && !body.trim()) delete prompts[id];
-        else prompts[id] = { mode: enabled ? "on" : "off", body };
-        const { claudeCodeCommodoreSystemPrompts: _previous, ...rest } = mark(current, id);
-        return Object.keys(prompts).length ? { ...rest, claudeCodeCommodoreSystemPrompts: prompts } : rest;
-      });
-      return claudeCodeBasePromptEnabled(updated.claudeCodeCommodoreSystemPrompts?.[id]);
-    },
     migrate(owners) {
-      if (!owners.some((owner) => !options.load().commodoreSettingsMigrated?.[owner.commodoreId])) return;
+      // Only carry over archived user text. New sessions never read it or store a prompt preference.
+      const saved = options.load();
+      if (!saved.claudeCodeTheaterSystemPrompts || !owners.some((owner) => !saved.commodoreSettingsMigrated?.[owner.commodoreId])) return;
       options.update((current) => {
         let next = current;
         for (const { commodoreId: id, theaterIds } of owners) {
