@@ -86,8 +86,9 @@ export function cardDraftKey(commodoreId: string, objectiveId: string): string {
 }
 
 // 접거나 시트를 나가도 각각 읽던 자리를 유지한다. 스크롤은 렌더링을 일으키지 않는다.
+// 목표 흐름 줄은 처음 열 때 펼쳐 둔다. 사람이 접거나 대화 서랍을 열면 그 값을 같은 서버 세션 동안 유지한다.
 function createConversationDrawer() {
-  let current = { open: false, seen: false, decisionsOnly: false, expanded: EMPTY_SET, flowOpen: false };
+  let current = { open: false, seen: false, decisionsOnly: false, expanded: EMPTY_SET, flowOpen: true };
   const subscribers = new Set<() => void>();
   const update = (patch: Partial<typeof current>) => {
     current = { ...current, ...patch };

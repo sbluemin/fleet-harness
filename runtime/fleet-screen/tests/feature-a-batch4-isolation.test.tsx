@@ -617,6 +617,18 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(resumed.scroll.conversation).toBe(120);
   });
 
+  it("starts the objective flow strip expanded and keeps the person's fold per objective", () => {
+    const server = makeServer("srv-flow");
+    const drawer = getQuickDraft(cardDraftKey("comm", "flow"), server).drawer;
+    expect(drawer.read().flowOpen).toBe(true);
+    drawer.setFlowOpen(false);
+    expect(getQuickDraft(cardDraftKey("comm", "flow"), server).drawer.read().flowOpen).toBe(false);
+    expect(getQuickDraft(cardDraftKey("comm", "other"), server).drawer.read().flowOpen).toBe(true);
+    drawer.setFlowOpen(true);
+    drawer.setOpen(true);
+    expect(drawer.read()).toMatchObject({ open: true, flowOpen: false });
+  });
+
   it("dismisses CommandBoard filter popover and create modal when PopupLayerController.dismissAllLayers() runs", () => {
     const storeA = makeServer("srv-a");
     act(() => {
