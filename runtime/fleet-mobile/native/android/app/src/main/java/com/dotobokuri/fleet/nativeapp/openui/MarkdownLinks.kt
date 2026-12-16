@@ -45,6 +45,30 @@ private val FILE_REF_ANY_SCHEME = Regex("^[a-z][a-z\\d+.-]*:", RegexOption.IGNOR
 private val FILE_REF_WINDOWS_DRIVE = Regex("^[a-z]:[/\\\\]", RegexOption.IGNORE_CASE)
 private val FILE_REF_TRAILING_PUNCT = Regex("[.,;!?]+$")
 private val FILE_REF_HAS_EXT = Regex("\\.[A-Za-z0-9_]{1,12}$")
+private val CONSOLE_RELAY_PATH = Regex("^/+(?:s|_multi)(?:[/?#]|$)", RegexOption.IGNORE_CASE)
+private val INLINE_LINK_TITLE = Regex("\\s+(?:\"[^\"]*\"|'[^']*'|\\([^)]*\\))\\s*$")
+
+/**
+ * 인라인 링크 `[label](...)`의 괄호 안 문자열에서 선택적 제목(`"..."`·`'...'`·`(...)`)만 떼어 내고
+ * 본문 대상을 돌려준다. `C:\work\a.kt(7, 3)`처럼 좌표 안에 공백이 있는 파일 참조는 자르지 않는다.
+ */
+internal fun extractInlineLinkTarget(rawInsideParens: String): String {
+  val trimmed = rawInsideParens.trim()
+  if (trimmed.startsWith('<')) {
+    val closeAngle = trimmed.indexOf('>')
+    if (closeAngle > 0) return trimmed.substring(1, closeAngle)
+  }
+  return INLINE_LINK_TITLE.replace(trimmed, "").trim()
+}
+
+private fun isBlockedConsoleRelayPath(normalizedSlashPath: String): Boolean {
+  var pathPart = normalizedSlashPath.substringBefore('?').substringBefore('#')
+  repeat(2) {
+    pathPart = safeDecodeComponent(pathPart)
+  }
+  val collapsed = pathPart.replace('\\', '/').replace(Regex("/+"), "/")
+  return CONSOLE_RELAY_PATH.containsMatchIn(collapsed)
+}
 
 private val FILE_REF_PAIRS = mapOf(
   '"' to '"',
@@ -83,7 +107,6 @@ fun parseFileRef(text: String): FileRef? {
     }
   }
   if (value.isEmpty() || FILE_REF_BLOCKED_SCHEME.containsMatchIn(value)) return null
-  if (MarkdownImagePolicy.isBlockedConsolePath(value)) return null
 
   val coord = FILE_REF_COORDINATE.find(value)
   var line: Int? = null
@@ -103,7 +126,7 @@ fun parseFileRef(text: String): FileRef? {
   if (value.isEmpty()) return null
   if (FILE_REF_ANY_SCHEME.containsMatchIn(value) && !FILE_REF_WINDOWS_DRIVE.containsMatchIn(value)) return null
   val normalizedPath = value.replace('\\', '/')
-  if (MarkdownImagePolicy.isBlockedConsolePath(normalizedPath)) return null
+  if (isBlockedConsoleRelayPath(normalizedPath)) return null
   // 단순 영단어나 조각이 아닌 실제 파일 경로 모양(구분자·확장자·행 번호 중 하나 이상)만 파일 참조로 인정.
   val looksLikeFile = normalizedPath.contains('/') || line != null || FILE_REF_HAS_EXT.containsMatchIn(normalizedPath)
   if (!looksLikeFile) return null

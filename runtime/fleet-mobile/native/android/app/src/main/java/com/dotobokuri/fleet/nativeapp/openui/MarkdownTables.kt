@@ -402,7 +402,7 @@ fun parseInline(
         if (close > 0 && close + 1 < to && src[close + 1] == '(') {
           val paren = findClosing(src, close + 2, to, '(', ')')
           if (paren > 0) {
-            val target = src.substring(close + 2, paren).trim().substringBefore(' ').removePrefix("<").removeSuffix(">")
+            val target = extractInlineLinkTarget(src.substring(close + 2, paren))
             val objId = if (!image) parseObjectiveLinkId(target) else null
             val url = if (objId == null) safeLinkUrl(target) else null
             val fileRef = if (!image && objId == null && url == null) parseFileRef(target) else null
