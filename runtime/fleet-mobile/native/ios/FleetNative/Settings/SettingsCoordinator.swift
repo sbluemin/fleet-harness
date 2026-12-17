@@ -145,6 +145,7 @@ final class SettingsCoordinator: ObservableObject {
   @Published private(set) var registeredSections: [SettingsRegisteredSection] = []
 
   @Published private(set) var isOpen: Bool = false
+  @Published private(set) var openedDirectDetail: Bool = false
   @Published private(set) var activeSectionId: String?
   @Published private(set) var subScreens: [SettingsSubScreen] = []
   @Published var activeChoicePopup: SettingsChoicePopup?
@@ -218,6 +219,7 @@ final class SettingsCoordinator: ObservableObject {
       self.activeChoicePopup = nil
       self.pendingDrawerOpen = nil
       self.activeSectionId = nil
+      self.openedDirectDetail = false
       self.subScreens = []
       self.savedDetailScrollAnchors = [:]
       self.returnOrigin = nil
@@ -235,14 +237,19 @@ final class SettingsCoordinator: ObservableObject {
       self.pendingDrawerOpen = nil
       if !rootRegistered && nextLayout == .phone {
         self.isOpen = false
+        self.openedDirectDetail = false
         self.activeSectionId = nil
         self.subScreens = []
         self.savedDetailScrollAnchors = [:]
         self.returnOrigin = nil
       } else if let currentId = self.activeSectionId, !self.isSectionAvailable(currentId) {
+        self.openedDirectDetail = false
         self.activeSectionId = nil
         self.subScreens = []
         self.savedDetailScrollAnchors = [:]
+      }
+      if nextLayout == .split {
+        self.openedDirectDetail = false
       }
     }
   }
@@ -281,6 +288,7 @@ final class SettingsCoordinator: ObservableObject {
       returnOrigin = (origin?.visitGeneration == sessionGeneration) ? origin : nil
       isOpen = true
     }
+    openedDirectDetail = false
     activeSectionId = nil
     subScreens = []
     savedDetailScrollAnchors = [:]
@@ -335,6 +343,9 @@ final class SettingsCoordinator: ObservableObject {
       savedListFocusId = nil
       returnOrigin = (origin?.visitGeneration == sessionGeneration) ? origin : nil
       isOpen = true
+      openedDirectDetail = true
+    } else {
+      openedDirectDetail = false
     }
     activeSectionId = section.id
     subScreens = []
@@ -417,9 +428,14 @@ final class SettingsCoordinator: ObservableObject {
       return .poppedSubScreen(restoredScrollAnchorId: popSubScreen())
     }
     if activeSectionId != nil {
+      let wasDirectDetail = openedDirectDetail
       activeSectionId = nil
+      openedDirectDetail = false
       savedDetailScrollAnchors = [:]
       if layoutMode == .split { return .returnedToSplitMenu }
+      if wasDirectDetail && isOpen {
+        return exitToOrigin()
+      }
       return .returnedToList(
         restoredSearchQuery: searchQuery,
         restoredScrollAnchorId: savedListScrollAnchorId,
@@ -427,16 +443,21 @@ final class SettingsCoordinator: ObservableObject {
       )
     }
     if layoutMode == .phone && isOpen {
-      let capturedOrigin = returnOrigin
-      returnOrigin = nil
-      isOpen = false
-      searchQuery = ""
-      savedListScrollAnchorId = nil
-      savedListFocusId = nil
-      visitVersion &+= 1
-      let validOrigin = (capturedOrigin?.visitGeneration == sessionGeneration) ? capturedOrigin : nil
-      return .exitedToOrigin(validOrigin)
+      return exitToOrigin()
     }
     return .noop
+  }
+
+  private func exitToOrigin() -> SettingsBackOutcome {
+    let capturedOrigin = returnOrigin
+    returnOrigin = nil
+    isOpen = false
+    openedDirectDetail = false
+    searchQuery = ""
+    savedListScrollAnchorId = nil
+    savedListFocusId = nil
+    visitVersion &+= 1
+    let validOrigin = (capturedOrigin?.visitGeneration == sessionGeneration) ? capturedOrigin : nil
+    return .exitedToOrigin(validOrigin)
   }
 }

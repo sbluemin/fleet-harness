@@ -459,14 +459,43 @@ final class SettingsTests: XCTestCase {
 
     let origin = SettingsReturnOrigin(id: "more", tabId: "more", visitGeneration: 1)
     XCTAssertTrue(coordinator.openSection("quota:usage", from: origin, expectedGeneration: 1))
+    XCTAssertTrue(coordinator.openedDirectDetail)
     coordinator.pushSubScreen(SettingsSubScreen(id: "sub", title: "Sub"))
     XCTAssertEqual(coordinator.handleBack(), .poppedSubScreen(restoredScrollAnchorId: nil))
+    XCTAssertTrue(coordinator.openedDirectDetail)
+    XCTAssertEqual(coordinator.handleBack(), .exitedToOrigin(origin))
+    XCTAssertFalse(coordinator.isOpen)
+    XCTAssertFalse(coordinator.openedDirectDetail)
+    XCTAssertNil(coordinator.activeSectionId)
+    XCTAssertEqual(coordinator.handleBack(), .noop)
+
+    // Opening from the Settings list returns to the list before exiting to origin.
+    XCTAssertTrue(coordinator.openRoot(from: origin, expectedGeneration: 1))
+    XCTAssertFalse(coordinator.openedDirectDetail)
+    XCTAssertTrue(coordinator.openSection("quota:usage", expectedGeneration: 1))
+    XCTAssertFalse(coordinator.openedDirectDetail)
     XCTAssertEqual(
       coordinator.handleBack(),
       .returnedToList(restoredSearchQuery: "", restoredScrollAnchorId: nil, restoredFocusId: nil)
     )
+    XCTAssertTrue(coordinator.isOpen)
     XCTAssertEqual(coordinator.handleBack(), .exitedToOrigin(origin))
     XCTAssertEqual(coordinator.handleBack(), .noop)
+
+    // Root navigation and session changes clear the direct-entry flag.
+    XCTAssertTrue(coordinator.openSection("quota:usage", from: origin, expectedGeneration: 1))
+    XCTAssertTrue(coordinator.openRoot(expectedGeneration: 1))
+    XCTAssertFalse(coordinator.openedDirectDetail)
+    XCTAssertEqual(coordinator.handleBack(), .exitedToOrigin(origin))
+    XCTAssertTrue(coordinator.openSection("quota:usage", from: origin, expectedGeneration: 1))
+    coordinator.syncRegistration(
+      rootRegistered: true,
+      sections: [usage],
+      sessionGeneration: 2,
+      accessGrade: .full
+    )
+    XCTAssertFalse(coordinator.openedDirectDetail)
+    XCTAssertNil(coordinator.activeSectionId)
   }
 
   /// Only confirmed server choices persist. A rejected optimistic write must not change the next launch.
