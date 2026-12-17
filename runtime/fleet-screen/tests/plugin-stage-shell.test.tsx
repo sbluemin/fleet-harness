@@ -551,7 +551,7 @@ describe("plugin stage shell integration", () => {
     unloadTheWorld();
   });
 
-  it("ObjectiveSearch dispatches commodore, commander, and member selections through the screen context dispatcher", () => {
+  it("ObjectiveSearch dispatches commodore, commander, and member selections through the screen context dispatcher and syncs browser space", () => {
     const testStorage = bindTestStorage();
     cleanups.push(() => testStorage.unbind());
 
@@ -561,7 +561,7 @@ describe("plugin stage shell integration", () => {
       status: "open",
       onRequest: () => Response.json({}),
     });
-    const fake = createFakeScreenSlots({ connections: [conn] });
+    const fake = createFakeScreenSlots({ connections: [conn], withPages: true });
     cleanups.push(bindScreenSlotsForTest(fake.slots));
 
     const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
@@ -573,29 +573,32 @@ describe("plugin stage shell integration", () => {
       shortcuts: {},
     } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
 
+    const cmdAlpha = "11111111-2222-4333-8444-555555555551";
+    const cmdBeta = "11111111-2222-4333-8444-555555555552";
+    const browserSurface = { connectionId: "srv-palette", surfaceId: "global" };
     const now = Date.now();
     replaceCommodoreList([
       {
-        commodoreId: "cmd-alpha",
+        commodoreId: cmdAlpha,
         label: "Alpha Commodore",
         alias: "Alpha Commodore",
         run: { phase: "idle" },
         theaters: [],
       } as never,
       {
-        commodoreId: "cmd-beta",
+        commodoreId: cmdBeta,
         label: "Beta Commodore",
         alias: "Beta Commodore",
         run: { phase: "idle" },
         theaters: [],
       } as never,
     ]);
-    setZoneCommodore("cmd-alpha");
+    setZoneCommodore(cmdAlpha);
     setState({
       objectiveRecords: [
         {
           id: "obj-beta",
-          commodoreId: "cmd-beta",
+          commodoreId: cmdBeta,
           theaterId: "th-beta",
           title: "Beta Camp",
           sessions: [
@@ -658,26 +661,29 @@ describe("plugin stage shell integration", () => {
       act(() => { target!.click(); });
     };
 
-    // 1. World context: selecting commodore, commander objective, and member routes through theWorld focus ports.
+    // 1. World context: selecting commodore, commander objective, and member routes through theWorld focus ports and syncs browser space.
     act(() => { openObjectiveSearch(); });
     clickOption("Beta Commodore");
     expect(focusCommodore).toHaveBeenCalledTimes(1);
-    expect(focusCommodore).toHaveBeenCalledWith("cmd-beta");
+    expect(focusCommodore).toHaveBeenCalledWith(cmdBeta);
+    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     act(() => { openObjectiveSearch(); });
     clickOption("Beta Camp");
     expect(focusObjective).toHaveBeenCalledTimes(1);
-    expect(focusObjective).toHaveBeenCalledWith("cmd-beta", "obj-beta");
+    expect(focusObjective).toHaveBeenCalledWith(cmdBeta, "obj-beta");
     expect(getState().activeObjectiveId).toBe("obj-beta");
+    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     act(() => { openObjectiveSearch("mem-beta"); });
     clickOption("mem-beta");
     expect(focusObjective).toHaveBeenCalledTimes(2);
-    expect(focusObjective).toHaveBeenLastCalledWith("cmd-beta", "obj-beta");
+    expect(focusObjective).toHaveBeenLastCalledWith(cmdBeta, "obj-beta");
     expect(getState().activeObjectiveId).toBe("obj-beta");
     expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
+    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
-    // 2. Console context: world focus ports must not fire while console selection still works.
+    // 2. Console context: world focus ports must not fire while console selection and browser space sync still work.
     worldActiveRef.current = false;
     focusCommodore.mockClear();
     focusObjective.mockClear();
@@ -686,17 +692,20 @@ describe("plugin stage shell integration", () => {
     act(() => { openObjectiveSearch(); });
     clickOption("Alpha Commodore");
     expect(focusCommodore).not.toHaveBeenCalled();
+    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdAlpha}` });
 
     act(() => { openObjectiveSearch(); });
     clickOption("Beta Camp");
     expect(focusObjective).not.toHaveBeenCalled();
     expect(getState().activeObjectiveId).toBe("obj-beta");
+    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     act(() => { openObjectiveSearch("mem-beta"); });
     clickOption("mem-beta");
     expect(focusObjective).not.toHaveBeenCalled();
     expect(getState().activeObjectiveId).toBe("obj-beta");
     expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
+    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     act(() => { closeObjectiveSearch(); });
   });
