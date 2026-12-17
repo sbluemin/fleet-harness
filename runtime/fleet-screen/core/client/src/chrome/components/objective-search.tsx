@@ -17,6 +17,7 @@ import { useTaskforces } from "../../../../../features/commodore/client/taskforc
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { openCommodoreConversation } from "../../../../../features/commodore/client/commodore-conversation.js";
+import { selectBrowserSpaceForCommodore } from "../../../../../features/browser/client/browser-surface.js";
 import { fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
 import { useCommodoreList, setZoneCommodore, useZoneCommodore, useCommodoreSidebarLayout } from "../../../../../features/commodore/client/commodore-list.js";
 import { commodoreSectionName } from "../../../../../features/commodore/client/sidebar-sections.js";
@@ -459,6 +460,7 @@ export function ObjectiveSearch({
     theWorld: registry.theWorld,
     openCommodoreInConsole: (commodoreId) => {
       setZoneCommodore(commodoreId);
+      selectBrowserSpaceForCommodore(commodoreId);
       // 입력 가능한 대화로 바로 간다. Inbox 상세 패널이 아니라 컴포저가 포커스를 받는다.
       openCommodoreConversation(commodoreId, { focusComposer: true });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
@@ -466,11 +468,13 @@ export function ObjectiveSearch({
     reselectCommodoreInConsole: () => {},
     syncCommodoreInWorld: (commodoreId) => {
       setZoneCommodore(commodoreId);
+      selectBrowserSpaceForCommodore(commodoreId);
       openCommodoreConversation(commodoreId);
     },
-    openObjectiveInConsole: (_commodoreId, objectiveId) => {
+    openObjectiveInConsole: (commodoreId, objectiveId) => {
       // 최대화 해제는 이동 경로(objectiveRecords.tsx의 pendingObjectiveFocus 소비)에 위임한다 — 최대화 중이면 유지·교체.
       focusObjective(objectiveId);
+      selectBrowserSpaceForCommodore(commodoreId);
       navigate("/objectives");
     },
     openTaskforceInConsole: (taskforceId) => {
@@ -520,6 +524,7 @@ export function ObjectiveSearch({
       case "switch-theater": {
         if (current) break;
         setZoneCommodore(action.commodoreId);
+        selectBrowserSpaceForCommodore(action.commodoreId);
         // Theater 전환은 대화 화면으로 포커스 문맥을 넘기므로 selectEntry처럼 이전 포커스 복원을 억제한다.
         previousFocusRef.current = null;
         closeConversationSurface();
