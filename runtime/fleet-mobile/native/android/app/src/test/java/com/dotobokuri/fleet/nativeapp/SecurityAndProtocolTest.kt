@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp
 
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveRecordsRequest
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.data.AccessLink
 import com.dotobokuri.fleet.nativeapp.data.AvatarBookSync
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
@@ -11,6 +13,8 @@ import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import com.dotobokuri.fleet.nativeapp.mongle.MonglePoseState
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
+import com.dotobokuri.fleet.nativeapp.objectives.AgentReadRoute
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.job
@@ -270,5 +274,34 @@ class SecurityAndProtocolTest {
     request(2, 4, "failed")
     awaitRequests()
     assertEquals(listOf(16), applied)
+  }
+
+  @Test
+  fun largeBoardRoutesUseElevatedBoundedResponseLimit() {
+    assertEquals(FleetRemoteClient.MAX_LARGE_JSON_RESPONSE_BYTES, FleetRemoteClient.maxResponseBytesFor(ConsoleRoute.OBJECTIVES_STATE))
+    assertEquals(FleetRemoteClient.MAX_LARGE_JSON_RESPONSE_BYTES, FleetRemoteClient.maxResponseBytesFor(ConsoleRoute.TRANSCRIPT))
+    assertEquals(FleetRemoteClient.MAX_LARGE_JSON_RESPONSE_BYTES, FleetRemoteClient.maxResponseBytesFor(ConsoleRoute.COMMODORE_MEMORY))
+    assertEquals(FleetRemoteClient.MAX_LARGE_JSON_RESPONSE_BYTES, FleetRemoteClient.maxResponseBytesFor(ArchiveRecordsRequest.finished("c1")))
+    assertEquals(FleetRemoteClient.MAX_LARGE_JSON_RESPONSE_BYTES, FleetRemoteClient.maxResponseBytesFor(AgentReadRoute.Sessions))
+    assertEquals(FleetRemoteClient.MAX_RESPONSE_BODY_BYTES, FleetRemoteClient.maxResponseBytesFor(ConsoleRoute.COMMODORE_LIST))
+    assertEquals(FleetRemoteClient.MAX_RESPONSE_BODY_BYTES, FleetRemoteClient.maxResponseBytesFor(ConsoleRoute.MESSAGE))
+    assertEquals(FleetRemoteClient.MAX_RESPONSE_BODY_BYTES, FleetRemoteClient.maxResponseBytesFor(ArchiveRecordsRequest.archive("obj-1")))
+
+    val payload = ByteArray(FleetRemoteClient.MAX_RESPONSE_BODY_BYTES + 1024) { 'a'.code.toByte() }
+    val accepted = FleetRemoteClient.readBytesBounded(
+      ByteArrayInputStream(payload),
+      FleetRemoteClient.maxResponseBytesFor(ConsoleRoute.OBJECTIVES_STATE),
+      null,
+    )
+    assertEquals(payload.size, accepted.size)
+
+    val rejected = assertThrows(FleetException::class.java) {
+      FleetRemoteClient.readBytesBounded(
+        ByteArrayInputStream(payload),
+        FleetRemoteClient.maxResponseBytesFor(ConsoleRoute.COMMODORE_LIST),
+        null,
+      )
+    }
+    assertEquals(FleetErrorCode.INVALID_RESPONSE, rejected.code)
   }
 }

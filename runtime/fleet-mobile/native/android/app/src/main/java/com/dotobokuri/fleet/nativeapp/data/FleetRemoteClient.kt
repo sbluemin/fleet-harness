@@ -110,10 +110,20 @@ internal class FleetRemoteClient(
   fun archiveRecords(target: SavedConsole, cookies: Map<String, String>,
                      call: ArchiveRecordsRequest,
                      request: RequestLifetime): ConsoleJSONResponse {
-    val response = execute(target, target.origin + call.path, call.method, call.body,
-      cookies, includeOrigin = true, request = request)
+    val response = executeRaw(
+      target = target,
+      url = target.origin + call.path,
+      method = call.method,
+      body = call.body?.toByteArray(Charsets.UTF_8),
+      contentType = if (call.body != null) "application/json" else null,
+      accept = "application/json",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = maxResponseBytesFor(call),
+      request = request,
+    )
     if (response.code == 401) throw FleetException(response.authError(), 401)
-    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
   }
 
   override fun displaySettings(target: SavedConsole, cookies: Map<String, String>, patch: String?,
@@ -146,17 +156,40 @@ internal class FleetRemoteClient(
   }
 
   fun agentRead(target: SavedConsole, cookies: Map<String, String>, route: AgentReadRoute, request: RequestLifetime): ConsoleJSONResponse {
-    val response = execute(target, target.origin + route.path, "GET", null, cookies, includeOrigin = true, request = request)
+    val response = executeRaw(
+      target = target,
+      url = target.origin + route.path,
+      method = "GET",
+      body = null,
+      contentType = null,
+      accept = "application/json",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = maxResponseBytesFor(route),
+      request = request,
+    )
     if (response.code == 401) throw FleetException(response.authError(), 401)
-    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
   }
 
   override fun post(target: SavedConsole, cookies: Map<String, String>, route: ConsoleRoute,
                     body: ByteArray, clientSendId: UUID?, request: RequestLifetime): ConsoleJSONResponse {
-    val response = execute(target, target.origin + route.path, "POST", body.decodeToString(throwOnInvalidSequence = true),
-      cookies, includeOrigin = true, clientSendId = clientSendId, request = request)
+    body.decodeToString(throwOnInvalidSequence = true)
+    val response = executeRaw(
+      target = target,
+      url = target.origin + route.path,
+      method = "POST",
+      body = body,
+      contentType = "application/json",
+      accept = "application/json",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = maxResponseBytesFor(route),
+      clientSendId = clientSendId,
+      request = request,
+    )
     if (response.code == 401) throw FleetException(response.authError(), 401)
-    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
   }
 
   fun eventFrames(target: SavedConsole, cookies: Map<String, String>, ticket: String): kotlinx.coroutines.flow.Flow<ConsoleEventFrame> {
@@ -445,25 +478,6 @@ internal class FleetRemoteClient(
     }
   }
 
-  private fun readBytesBounded(stream: InputStream, maxBytes: Int, request: RequestLifetime?): ByteArray {
-    stream.use { input ->
-      val out = ByteArrayOutputStream()
-      val buffer = ByteArray(8192)
-      var total = 0
-      while (true) {
-        request?.checkValid()
-        val read = input.read(buffer)
-        if (read == -1) break
-        total += read
-        if (total > maxBytes) {
-          throw FleetException(FleetErrorCode.INVALID_RESPONSE)
-        }
-        out.write(buffer, 0, read)
-      }
-      return out.toByteArray()
-    }
-  }
-
   private fun requireExpectedAuthority(target: SavedConsole, value: String) {
     val uri = try { URI(value) } catch (_: Exception) { throw FleetException(FleetErrorCode.CERT_UNVERIFIED) }
     val port = if (uri.port == -1) 443 else uri.port
@@ -603,10 +617,49 @@ internal class FleetRemoteClient(
   companion object {
     private const val DEFAULT_TIMEOUT_MS = 10_000
     internal const val MAX_RESPONSE_BODY_BYTES = 2 * 1024 * 1024
+    internal const val MAX_LARGE_JSON_RESPONSE_BYTES = 32 * 1024 * 1024
     internal const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
     private val ALLOWED_ATTACHMENT_MIME_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
     private const val MAX_AVATAR_ENTRIES = 5000
     private val AVATAR_KEY_REGEX = Regex("^(?:theater|objective):[A-Za-z0-9._:-]{1,160}$")
+
+    internal fun maxResponseBytesFor(route: ConsoleRoute): Int = when (route) {
+      ConsoleRoute.OBJECTIVES_STATE,
+      ConsoleRoute.TRANSCRIPT,
+      ConsoleRoute.COMMODORE_MEMORY,
+      ConsoleRoute.TASK_FORCE_READ -> MAX_LARGE_JSON_RESPONSE_BYTES
+      else -> MAX_RESPONSE_BODY_BYTES
+    }
+
+    internal fun maxResponseBytesFor(call: ArchiveRecordsRequest): Int = when (call.path) {
+      "/api/v1/objectives/finished",
+      "/api/v1/objectives/records",
+      "/api/v1/objectives/records/archive",
+      "/api/v1/objectives/objective/get" -> MAX_LARGE_JSON_RESPONSE_BYTES
+      else -> MAX_RESPONSE_BODY_BYTES
+    }
+
+    internal fun maxResponseBytesFor(@Suppress("UNUSED_PARAMETER") route: AgentReadRoute): Int =
+      MAX_LARGE_JSON_RESPONSE_BYTES
+
+    internal fun readBytesBounded(stream: InputStream, maxBytes: Int, request: RequestLifetime?): ByteArray {
+      stream.use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+          request?.checkValid()
+          val read = input.read(buffer)
+          if (read == -1) break
+          total += read
+          if (total > maxBytes) {
+            throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+          }
+          out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+      }
+    }
 
     fun parseAvatarBookResponse(rawBody: String?): Map<String, AvatarLook> {
       val root = try {
