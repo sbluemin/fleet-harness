@@ -199,7 +199,7 @@ fun SettingsPhoneScreen(
           else -> strings.settingsTitle
         },
         leadingIsMenu = false,
-        leadingContentDescription = if (activeSection != null || activeSubScreen != null) {
+        leadingContentDescription = if (activeSection != null && activeSubScreen == null && !uiState.phoneOpenedDirectDetail) {
           strings.backToSettings
         } else {
           strings.backLabel

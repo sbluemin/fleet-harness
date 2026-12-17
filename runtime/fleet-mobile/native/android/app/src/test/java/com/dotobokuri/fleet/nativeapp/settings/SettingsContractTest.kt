@@ -329,18 +329,25 @@ class SettingsContractTest {
       assertFalse(coordinator.openSettingsSection("settings:quota:usage"))
       assertTrue(coordinator.projectList().groups.flatMap { it.rows }.none { it.id == "commodore:models" })
 
-      // Direct detail entry on phone: sub-screen -> detail -> list -> first valid origin once
+      // Direct detail entry on phone: sub-screen -> detail -> first valid origin once
       val origin = SettingsReturnOrigin(originId = "more-tab", consoleId = "A", accountKey = "red", sessionGeneration = "1")
       assertTrue(coordinator.openSettingsSection("quota:usage", origin = origin, openedFromList = false))
       assertTrue(coordinator.pushPhoneSubScreen(SettingsSubScreenEntry("sub1", { "Sub" })))
       assertEquals(SettingsBackOutcome.PoppedSubScreen, coordinator.navigateBackPhone())
-      assertEquals(SettingsBackOutcome.ReturnedToList, coordinator.navigateBackPhone())
-      assertNull(coordinator.state.value.phoneActiveSectionId)
-      assertTrue(coordinator.state.value.isPhoneOpen)
       val left = coordinator.navigateBackPhone() as SettingsBackOutcome.LeftSettings
       assertNotNull(left.returnOrigin)
       assertEquals("more-tab", left.returnOrigin?.originId)
       assertEquals(SettingsBackOutcome.Ignored, coordinator.navigateBackPhone())
+      assertFalse(coordinator.state.value.isPhoneOpen)
+      assertNull(coordinator.state.value.phoneActiveSectionId)
+
+      // A detail opened from the list returns to that list first.
+      assertTrue(coordinator.openSettingsRoot(origin))
+      assertTrue(coordinator.openSettingsSection("quota:usage", openedFromList = true))
+      assertEquals(SettingsBackOutcome.ReturnedToList, coordinator.navigateBackPhone())
+      assertNull(coordinator.state.value.phoneActiveSectionId)
+      assertTrue(coordinator.state.value.isPhoneOpen)
+      assertEquals(SettingsBackOutcome.LeftSettings(origin), coordinator.navigateBackPhone())
 
       // Split right pane opens independently without opening phone settings
       assertTrue(coordinator.openSplitSection("quota:usage"))

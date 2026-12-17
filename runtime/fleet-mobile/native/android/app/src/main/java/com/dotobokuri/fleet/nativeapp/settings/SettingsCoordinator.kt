@@ -797,7 +797,7 @@ class SettingsCoordinator(
 
   /**
    * Phone back chain:
-   * choice popup -> sub-screen -> section detail -> settings list (even for direct detail entry!) -> first valid return origin (once).
+   * choice popup -> sub-screen -> section detail -> settings list (only for list entry) -> first valid return origin (once).
    */
   fun navigateBackPhone(expectedVisitEpoch: Long? = null): SettingsBackOutcome {
     val current = _state.value
@@ -812,7 +812,7 @@ class SettingsCoordinator(
       popPhoneSubScreen()
       return SettingsBackOutcome.PoppedSubScreen
     }
-    if (current.phoneActiveSectionId != null) {
+    if (current.phoneActiveSectionId != null && !current.phoneOpenedDirectDetail) {
       phoneDetailSavedScrolls.clear()
       _state.value = current.copy(
         phoneActiveSectionId = null,

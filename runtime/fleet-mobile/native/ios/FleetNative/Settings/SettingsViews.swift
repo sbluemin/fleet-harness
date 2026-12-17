@@ -65,6 +65,7 @@ struct SettingsRootView: View {
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @FocusState private var isSearchFocused: Bool
+  @State private var exitingDetailSection: SettingsRegisteredSection?
 
   init(
     coordinator: SettingsCoordinator,
@@ -100,11 +101,17 @@ struct SettingsRootView: View {
     motionState.isReducedMotion ? nil : .snappy(duration: 0.24)
   }
 
+  /// Keeps the departing direct-entry detail mounted during the overlay slide-out so the
+  /// Settings list does not flash when `isOpen` and `activeSectionId` clear together.
+  private var displayedSection: SettingsRegisteredSection? {
+    coordinator.isOpen ? coordinator.activeSection : exitingDetailSection
+  }
+
   var body: some View {
     let goBack = backAction
     VStack(spacing: 0) {
       topBar
-      if let active = coordinator.activeSection,
+      if let active = displayedSection,
          let provider = active.handler.bodyProvider(for: .phone) {
         detailContent(section: active, provider: provider)
       } else {
@@ -124,8 +131,13 @@ struct SettingsRootView: View {
           goBack()
         }
     )
-    .animation(transitionAnimation, value: coordinator.activeSectionId)
+    .animation(transitionAnimation, value: displayedSection?.id)
     .animation(transitionAnimation, value: coordinator.subScreens.count)
+    .onChange(of: coordinator.isOpen) { _, isOpen in
+      if isOpen {
+        exitingDetailSection = nil
+      }
+    }
     .sheet(item: $coordinator.activeChoicePopup) { popup in
       let capturedOwnerEpoch = displayStore.ownerEpoch
       SettingsChoiceSheetView(
@@ -159,6 +171,7 @@ struct SettingsRootView: View {
     let capturedReg = coordinator.registrationVersion
     let capturedVisit = coordinator.visitVersion
     return {
+      let previousSection = coordinator.activeSection
       let outcome = coordinator.handleBack(
         expectedGeneration: capturedGen,
         expectedRegistrationVersion: capturedReg,
@@ -166,6 +179,9 @@ struct SettingsRootView: View {
       )
       switch outcome {
       case .exitedToOrigin(let origin):
+        if let previousSection, previousSection.handler.bodyProvider(for: .phone) != nil {
+          exitingDetailSection = previousSection
+        }
         onExitSettings(origin)
       case .returnedToList(_, _, let focusId):
         isSearchFocused = (focusId == "search")
@@ -184,7 +200,7 @@ struct SettingsRootView: View {
           .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(coordinator.activeSectionId != nil ? strings.backToSettings : strings.back)
+      .accessibilityLabel(backAccessibilityLabel)
 
       Spacer(minLength: 0)
 
@@ -208,9 +224,15 @@ struct SettingsRootView: View {
     .padding(.vertical, 10)
   }
 
+  private var backAccessibilityLabel: String {
+    (coordinator.activeSectionId != nil && !coordinator.openedDirectDetail && coordinator.subScreens.isEmpty)
+      ? strings.backToSettings
+      : strings.back
+  }
+
   private var topBarTitle: String {
     if let sub = coordinator.topSubScreen { return sub.title }
-    if let active = coordinator.activeSection { return active.title }
+    if let active = displayedSection { return active.title }
     return strings.settingsTitle
   }
 
