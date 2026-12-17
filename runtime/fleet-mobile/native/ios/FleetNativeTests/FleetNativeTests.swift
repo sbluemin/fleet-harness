@@ -75,6 +75,24 @@ final class FleetNativeTests: XCTestCase {
     XCTAssertThrowsError(try PinnedHTTPClient.parseHTTPResponse(truncatedContentLength))
   }
 
+  func testLargeBoardRoutesUseElevatedBoundedResponseLimit() throws {
+    XCTAssertEqual(PinnedHTTPClient.maxBodyBytes(for: .objectivesState), PinnedHTTPClient.maxLargeJSONBodyBytes)
+    XCTAssertEqual(PinnedHTTPClient.maxBodyBytes(for: .transcript), PinnedHTTPClient.maxLargeJSONBodyBytes)
+    XCTAssertEqual(PinnedHTTPClient.maxBodyBytes(for: .commodoreMemory), PinnedHTTPClient.maxLargeJSONBodyBytes)
+    XCTAssertEqual(PinnedHTTPClient.maxBodyBytes(forArchivePath: "/api/v1/objectives/finished"), PinnedHTTPClient.maxLargeJSONBodyBytes)
+    XCTAssertEqual(PinnedHTTPClient.maxBodyBytes(for: .sessions), PinnedHTTPClient.maxLargeJSONBodyBytes)
+    XCTAssertEqual(PinnedHTTPClient.maxBodyBytes(for: .commodoreList), PinnedHTTPClient.maxBodyBytes)
+    XCTAssertEqual(PinnedHTTPClient.maxBodyBytes(for: .message), PinnedHTTPClient.maxBodyBytes)
+    XCTAssertEqual(PinnedHTTPClient.maxBodyBytes(forArchivePath: "/api/v1/objectives/records/o1/archive"), PinnedHTTPClient.maxBodyBytes)
+
+    let largeBody = Data(repeating: 0x61, count: PinnedHTTPClient.maxBodyBytes + 1024)
+    var raw = Data("HTTP/1.1 200 OK\r\nContent-Length: \(largeBody.count)\r\n\r\n".utf8)
+    raw.append(largeBody)
+    let parsed = try PinnedHTTPClient.parseHTTPResponse(raw, maxBodyBytes: PinnedHTTPClient.maxBodyBytes(for: .objectivesState))
+    XCTAssertEqual(parsed.body.count, largeBody.count)
+    XCTAssertThrowsError(try PinnedHTTPClient.parseHTTPResponse(raw, maxBodyBytes: PinnedHTTPClient.maxBodyBytes(for: .commodoreList)))
+  }
+
   func testCertificatePinningRejectsPinMismatchAndAcceptsMatchingLeaf() throws {
     let der = Self.makeSelfSignedLeafDER(ipBytes: [127, 0, 0, 1], isCA: false)
     let actualPin = CertificatePinning.sha256Hex(der)

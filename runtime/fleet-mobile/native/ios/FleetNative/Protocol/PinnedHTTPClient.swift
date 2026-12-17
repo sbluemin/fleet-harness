@@ -94,7 +94,33 @@ final class PinnedHTTPClient: @unchecked Sendable {
   static let attachmentTimeoutSeconds: TimeInterval = 30.0
   static let maxHeaderBytes = 64 * 1024
   static let maxBodyBytes = 2 * 1024 * 1024
+  static let maxLargeJSONBodyBytes = 32 * 1024 * 1024
   static let maxAttachmentBytes = 10 * 1024 * 1024
+
+  static func maxBodyBytes(for route: ConsoleRoute) -> Int {
+    switch route {
+    case .objectivesState, .transcript, .commodoreMemory, .taskForceRead:
+      return maxLargeJSONBodyBytes
+    default:
+      return maxBodyBytes
+    }
+  }
+
+  static func maxBodyBytes(forArchivePath path: String) -> Int {
+    switch path {
+    case "/api/v1/objectives/finished",
+         "/api/v1/objectives/records",
+         "/api/v1/objectives/records/archive",
+         "/api/v1/objectives/objective/get":
+      return maxLargeJSONBodyBytes
+    default:
+      return maxBodyBytes
+    }
+  }
+
+  static func maxBodyBytes(for _: AgentReadRoute) -> Int {
+    maxLargeJSONBodyBytes
+  }
 
   let cookieStore: FleetCookieStore
   private let lifetime = RequestLifetime()
@@ -161,7 +187,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
   func archiveRecords(endpoint: ConsoleEndpoint, call: ArchiveRecordsRequest,
                       request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let response = try await performRequest(endpoint: endpoint, method: call.method, path: call.path,
-      includeOrigin: true, body: call.body, request: request)
+      includeOrigin: true, body: call.body, maxBodyBytes: Self.maxBodyBytes(forArchivePath: call.path), request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
@@ -184,7 +210,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
   func agentRead(endpoint: ConsoleEndpoint, route: AgentReadRoute, request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let response = try await performRequest(endpoint: endpoint, method: "GET", path: route.path,
-      includeOrigin: true, body: nil, request: request)
+      includeOrigin: true, body: nil, maxBodyBytes: Self.maxBodyBytes(for: route), request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
@@ -192,7 +218,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
   func post(endpoint: ConsoleEndpoint, route: ConsoleRoute, body: Data, clientSendId: UUID?,
             request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let response = try await performRequest(endpoint: endpoint, method: "POST", path: route.rawValue,
-      includeOrigin: true, body: body, clientSendId: clientSendId, request: request)
+      includeOrigin: true, body: body, clientSendId: clientSendId, maxBodyBytes: Self.maxBodyBytes(for: route), request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
