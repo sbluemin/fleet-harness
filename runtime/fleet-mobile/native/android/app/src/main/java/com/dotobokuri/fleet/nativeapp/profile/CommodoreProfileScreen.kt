@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.profile
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -32,8 +35,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -42,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -303,8 +306,9 @@ private fun ProfileContentBody(
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     if (uiState.errorMessage != null) {
-      Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
         modifier = Modifier.fillMaxWidth(),
       ) {
         Row(
@@ -325,8 +329,9 @@ private fun ProfileContentBody(
         }
       }
     } else if (uiState.statusNotice != null) {
-      Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
         modifier = Modifier.fillMaxWidth(),
       ) {
         Row(
@@ -349,93 +354,121 @@ private fun ProfileContentBody(
     }
 
     // Profile Header Card
-    Card(modifier = Modifier.fillMaxWidth()) {
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.End,
-        ) {
-          IconButton(onClick = onRefresh, enabled = !uiState.isLoading && !uiState.isSaving) {
-            Icon(imageVector = Icons.Filled.Refresh, contentDescription = strings.refresh)
-          }
-        }
-
-        MongleAvatarView(
-          commodoreId = commodoreId,
-          avatarLooks = emptyMap(),
-          runPhase = view?.run?.phase,
-          runStep = view?.run?.step,
-          fallbackInitial = displayName.take(1).uppercase(),
-          size = 84.dp,
-        )
-
-        Text(
-          text = displayName,
-          style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.SemiBold,
-        )
-
-        if (view != null) {
-          Text(
-            text = statusLabel(view, strings),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (view.run.phase == "error") {
-              MaterialTheme.colorScheme.error
-            } else {
-              MaterialTheme.colorScheme.onSurfaceVariant
-            },
-          )
-          Text(
-            text = strings.usageLine(view.run.sessionCount, view.run.costUsd, view.run.actions),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-
-        OutlinedButton(
-          onClick = onEditAlias,
-          enabled = !uiState.isSaving,
+    ProfileCard {
+      Box(modifier = Modifier.fillMaxWidth()) {
+        IconButton(
+          onClick = onRefresh,
+          enabled = !uiState.isLoading && !uiState.isSaving,
+          modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(4.dp),
         ) {
           Icon(
-            imageVector = Icons.Filled.Edit,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
+            imageVector = Icons.Filled.Refresh,
+            contentDescription = strings.refresh,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(strings.editName)
+        }
+
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 20.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          MongleAvatarView(
+            commodoreId = commodoreId,
+            avatarLooks = emptyMap(),
+            runPhase = view?.run?.phase,
+            runStep = view?.run?.step,
+            fallbackInitial = displayName.take(1).uppercase(),
+            size = 84.dp,
+          )
+
+          Text(
+            text = displayName,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+          )
+
+          if (view != null) {
+            Text(
+              text = statusLabel(view, strings),
+              style = MaterialTheme.typography.bodySmall,
+              color = if (view.run.phase == "error") {
+                MaterialTheme.colorScheme.error
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+            )
+            Text(
+              text = strings.usageLine(view.run.sessionCount, view.run.costUsd, view.run.actions),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+
+          OutlinedButton(
+            onClick = onEditAlias,
+            enabled = !uiState.isSaving,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Edit,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(strings.editName)
+          }
         }
       }
     }
 
     // Description Section
-    SectionCard(title = strings.descriptionSection) {
-      OutlinedTextField(
+    SectionCard(
+      title = strings.descriptionSection,
+      footer = strings.descriptionFooter(
+        rev = view?.state?.descriptionRev ?: 0,
+        count = uiState.descriptionDraft.length,
+        max = ProfileConstants.MAX_DESCRIPTION_LENGTH,
+      ),
+    ) {
+      BasicTextField(
         value = uiState.descriptionDraft,
         onValueChange = onDescriptionChanged,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp),
-        placeholder = { Text(strings.descriptionPlaceholder) },
         enabled = !uiState.isSaving,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(
+          color = MaterialTheme.colorScheme.onSurface,
+        ),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 110.dp),
+        decorationBox = { innerTextField ->
+          Box(modifier = Modifier.fillMaxWidth()) {
+            if (uiState.descriptionDraft.isEmpty()) {
+              Text(
+                text = strings.descriptionPlaceholder,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            innerTextField()
+          }
+        },
       )
-      Spacer(modifier = Modifier.height(6.dp))
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = strings.descriptionFooter(
-            rev = view?.state?.descriptionRev ?: 0,
-            count = uiState.descriptionDraft.length,
-            max = ProfileConstants.MAX_DESCRIPTION_LENGTH,
-          ),
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+      if (uiState.isDescriptionDirty) {
+        HorizontalDivider(
+          modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+          thickness = 0.5.dp,
+          color = MaterialTheme.colorScheme.outlineVariant,
         )
-        if (uiState.isDescriptionDirty) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.End,
+        ) {
           Button(
             onClick = onSaveDescription,
             enabled = !uiState.isSaving,
@@ -456,7 +489,13 @@ private fun ProfileContentBody(
         )
       } else {
         uiState.theaters.forEachIndexed { idx, theater ->
-          if (idx > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+          if (idx > 0) {
+            HorizontalDivider(
+              modifier = Modifier.padding(vertical = 8.dp),
+              thickness = 0.5.dp,
+              color = MaterialTheme.colorScheme.outlineVariant,
+            )
+          }
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -490,6 +529,7 @@ private fun ProfileContentBody(
       OutlinedButton(
         onClick = onAddTheater,
         enabled = !uiState.isSaving,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -509,7 +549,11 @@ private fun ProfileContentBody(
           enabled = !uiState.isSaving,
           onClick = onPickCommodoreModel,
         )
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+        HorizontalDivider(
+          modifier = Modifier.padding(vertical = 8.dp),
+          thickness = 0.5.dp,
+          color = MaterialTheme.colorScheme.outlineVariant,
+        )
         ProfileSettingRow(
           title = strings.commanderModelLabel,
           subtitle = strings.commanderModelHint,
@@ -553,6 +597,7 @@ private fun ProfileContentBody(
         onClick = onRequestDelete,
         enabled = !uiState.isSaving,
         modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
       ) {
         Icon(imageVector = Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -566,6 +611,21 @@ private fun ProfileContentBody(
 }
 
 @Composable
+private fun ProfileCard(
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  Surface(
+    modifier = modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+  ) {
+    content()
+  }
+}
+
+@Composable
 private fun SectionCard(
   title: String,
   footer: String? = null,
@@ -574,11 +634,11 @@ private fun SectionCard(
   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Text(
       text = title,
-      style = MaterialTheme.typography.labelLarge,
+      style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(horizontal = 4.dp),
     )
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ProfileCard {
       Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
         content()
       }
