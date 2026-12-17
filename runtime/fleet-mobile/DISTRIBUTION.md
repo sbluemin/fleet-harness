@@ -16,7 +16,7 @@ For an authorized tester release, update the native version settings and workflo
 
 - Android: CI assembles a signed Release APK and verifies the final package, version, non-debuggable manifest and single release signer before distribution to the configured Firebase group aliases.
 - iOS: CI archives without signing, then manually signs during export. It checks the IPA, provisioning profile, certificate and entitlements before uploading. A separate job waits for processing, checks internal group membership and confirms beta availability. Upload acceptance alone is not success.
-- If one lane fails, inspect the last completed step and check the service before retrying. Select only a failed lane that has not uploaded. If the build is already present, do not blindly re-upload or bump the version; reconcile processing and group assignment first.
+- If one lane fails, inspect the last completed step and check the service before retrying. Retry the full lane only if it has not uploaded. If the build is already present, do not blindly re-upload or bump the version; reconcile processing and group assignment first. If `ios` uploaded successfully and only `testflight` failed, check processing status and rerun only `testflight` (as in [run 49805197705](https://github.com/sbluemin/fleet-harness/actions/runs/49805197705)).
 
 ## Signing and privacy
 
