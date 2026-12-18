@@ -12,7 +12,7 @@ Read `stable-release.yml` and `desktop-release.yml` **at the candidate SHA**. Co
 
 From the clean operator canary checkout, fetch both branches and record main before prediction. Immediately before pushing, repeat `node scripts/release-candidate.mjs assess "$requested" "$candidate"`. Compare the returned main with that recorded SHA and confirm HEAD and upstream canary still equal the verified candidate. If refs changed, [reconcile and reassess](prepare.md); for `already-in-main` inspect publication instead.
 
-For a release with `verified` and unchanged main, fast-forward with `git push --porcelain origin "$candidate:refs/heads/main"`. A moving ref could substitute untested commits between check and push. A rejection calls for fresh comparison, not force; “up to date” isn't a new publication. Ignored paths and bot pushes can skip the workflow.
+For a release with `verified` and unchanged main, fast-forward with `git push --porcelain origin "${candidate}:refs/heads/main"`. Keep the braces because zsh reads `:r` as a modifier on an unbraced variable. A moving ref could substitute untested commits between check and push. A rejection calls for fresh comparison, not force; “up to date” isn't a new publication. Ignored paths and bot pushes can skip the workflow.
 
 ## Verify publication
 

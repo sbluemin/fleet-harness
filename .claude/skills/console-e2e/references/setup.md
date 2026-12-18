@@ -2,7 +2,7 @@
 
 ## Isolate the Console
 
-Keep fixture Theaters outside the checkout: even a nested Git repository can load ancestor instructions. A relative `cli.mjs` started the main checkout after the shell changed directories. The startup log looked identical. Start from the target worktree, use absolute paths, and keep the printed run path for subsequent commands. Examples below use `W`, `S` and `R` from this shell; in a new shell set them again to those same paths.
+Keep fixture Theaters outside the checkout: even a nested Git repository can load ancestor instructions. A relative `cli.mjs` started the main checkout after the shell changed directories. The startup log looked identical. Start from the target worktree, use absolute paths, and keep the printed run path for subsequent commands. For seeds that send turns or a message delivery check, include the [fake account setting](#fake-account-for-live-turns) when starting `serve`. Examples below use `W`, `S` and `R` from this shell; in a new shell set them again to those same paths.
 
 ```bash
 W=$(pwd -P)
@@ -67,13 +67,22 @@ node "$S/isolated-env.mjs" --run-dir "$R" --bin pnpm -- pnpm --dir "$W/runtime/f
 
 ## No-cost fake Claude
 
-The launch above uses [fake-claude](../scripts/fake-claude.mjs). Its `log.jsonl` under `$R/fake-claude` shows launch, turn and exit. This exercises real host plumbing without model replies, hooks or login. For a blocked turn send `SLOW`; create `release` there to continue (120 s cap). For a question create `ask-<sessionId>` using the launch's `sessionId`. For custom replies and boards see [seeding](seed.md).
+The launch above uses [fake-claude](../scripts/fake-claude.mjs). Its `log.jsonl` under `$R/fake-claude` shows launch, turn and exit. This exercises real host plumbing without real login, model replies or hooks. For a blocked turn send `SLOW`; create `release` there to continue (120 s cap). For a question create `ask-<sessionId>` using the launch's `sessionId`. For custom replies and boards see [seeding](seed.md).
 
 - A quiet log didn't prove autonomy stayed off. Correlate one known turn with the target, then count **new `turn-start`** records in the action interval, including on existing processes. A new launch isn't a turn. After an autonomy restart compare launch PIDs and effective session IDs.
 - For HTTP MCP use `node "$S/fake-claude-mcp.mjs" --dir "$R/fake-claude" --list`, then `--server fleet-objectives --tools` or `--tool <name> --args '<json>'` with the same directory. After a server restart use a new launch: old tokens expire even if the port stays fixed.
 - `fleet-commodore` didn't appear in that list because it's an in-process SDK server. Read `sdk-mcp/tools-<pid>.json`, put `{"calls":[{"server":"fleet-commodore","tool":"<name>","args":{}}]}` in `sdk-calls-<sessionId>` and send a message. The next turn writes results in `sdk-mcp/calls-*.json`. This tests the host tool, not what a real CLI chooses. Use synthetic local inputs.
 - A Computer Use call can wait on the Console's use-request card. The managing Desktop supplies the helper; setting `FLEET_COMPUTER_USE_HELPER` on the web host didn't start one.
 - For harmless input, dialog, fake login and popup targets, `node "$S/page-fixture-server.mjs" --port 0` prints the actual loopback URL and PID. A `window.close()` call isn't an exit; look at the remaining tabs.
+
+### Fake account for live turns
+
+In a fresh slot, add `--set FAKE_CLAUDE_AUTH_MODE=success` alongside **both** fake settings in [the serve command](#isolate-the-console). This enables synthetic login but starts signed out. Before running `activity` or testing message delivery, use [openConsole](../scripts/seed/lib.mjs) on `$R/console` to call these routes on that fake-backed host only:
+
+1. POST `/api/v1/quota/claude/start` with `{}`. Keep the returned `loginId` and leave the URL unopened.
+2. POST `/api/v1/quota/claude/paste` with that `loginId` and `code: "fixture#only"`. Poll GET `/api/v1/quota/claude/status?loginId=<id>` until `state` leaves `pending`. Expect `signed_in`.
+
+Without a selected account, the seed warm-up and an Objective conversation can both log `undelivered` followed by `agent_signed_out` (`authentication-required`) in the Commodore transcript. A stored `message` with the right `threadObjectiveId` proves attribution only. Match its wake and successful result to a new `turn-start` on the target Commodore’s SDK PID in the fake log.
 
 ### Fake results that looked real
 

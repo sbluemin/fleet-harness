@@ -1,6 +1,6 @@
 # Seed the scene you need
 
-Use `S` and `R` from the [fake-backed server](setup.md#isolate-the-console). Seed a fresh slot once before navigating. Put `THEATERS` in a throwaway folder outside any repository. A changing `cwd` can make the child load unrelated project instructions.
+Use `S` and `R` from the [fake-backed server](setup.md#isolate-the-console). For profiles that drive the fake, [sign it in](setup.md#fake-account-for-live-turns) before seeding. Seed a fresh slot once before navigating. Put `THEATERS` in a throwaway folder outside any repository. A changing `cwd` can make the child load unrelated project instructions.
 
 ```bash
 node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS" --fake-claude-dir "$R/fake-claude"
@@ -11,7 +11,7 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 | First run, one Theater, several owners | `empty`, `basic`, `multi` (3 × 2) |
 | Boards vs real activity | `objectives` creates two boards without member launches. `activity` commences the first; `details` adds criteria, results and files. |
 | Unread work or a taskforce | `inbox` includes a question, proposed criteria, review and follow-up. `taskforce` makes two Commodores without Theaters. |
-| Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. |
+| Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. For one in-progress card see the [offline variant](#show-a-commenced-objective-offline). |
 | Defaults vs explicit values | `advanced --offline` on a new stopped slot preserves unset values. Use the wrapper with `--bin pnpm` for its `tsx` helper. Creation on a live server already writes defaults. |
 | Restored group conversations | `ledger` sends synthetic turns to the fake children and Console records them in Fleet journals. Replay isn't a live model session. |
 
@@ -26,6 +26,12 @@ node "$S/isolated-env.mjs" --run-dir "$R" --fresh --bin pnpm -- node "$S/seed/se
 ```
 
 Start the fake-backed server **without** `--fresh`. At `/console/objectives` select **Seed 1** (`report.objectives`) and **Seed taskforce** (`actions` linked by `replyTo`) in turn. Check the reply above its text for **Release checklist** (steer) and **Archive notes** (edit). The taskforce resolves titles against the speaker's board: transcript IDs alone showed missing goals. This checks restored labels, not live collection or entrance motion.
+
+### Show a commenced Objective offline
+
+For a screen-only check, run only the [offline seed command](#compare-reply-actions) above. Before first `serve`, take the first Commodore and first Objective IDs from `$R/console/seed-ids.json`. In `$R/console/commodore/<owner>/objectives/<id>/objective.json`, remove `pending`, set `commenced` to `true` and keep the generated `session.sessionName` while setting `session.harness` to `"claude-code"` and `session.startedAt` to a current ISO timestamp. Changing `commenced` alone left both goals under “Not started”.
+
+Start without `--fresh` and open **Release checklist** under in-progress in Seed 1’s right panel. **Archive notes** should still be fresh. This simulates the panel state only. Use `activity` to launch the fake.
 
 ## Warm up a live fake turn
 
