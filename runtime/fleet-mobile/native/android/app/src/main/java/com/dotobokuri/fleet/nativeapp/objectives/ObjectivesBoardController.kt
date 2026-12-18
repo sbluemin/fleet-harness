@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import kotlinx.coroutines.withContext
 
 /**
@@ -137,6 +138,88 @@ sealed interface ObjectiveDetailResolution {
   data object Missing : ObjectiveDetailResolution
   data class Error(val cause: Throwable) : ObjectiveDetailResolution
   data class Blocked(val reason: ObjectivesBlockReason) : ObjectiveDetailResolution
+}
+
+/** Result of an on-demand `POST /api/v1/objectives/objective/get` fallback for a direct objective link. */
+internal sealed interface DirectObjectiveFallbackResult {
+  data object Loading : DirectObjectiveFallbackResult
+  data class Archived(val objective: ObjectiveItem) : DirectObjectiveFallbackResult
+  data class Unarchived(val objective: ObjectiveItem) : DirectObjectiveFallbackResult
+  data object Missing : DirectObjectiveFallbackResult
+  data class Blocked(val reason: ObjectivesBlockReason) : DirectObjectiveFallbackResult
+  data class Error(val cause: Throwable) : DirectObjectiveFallbackResult
+}
+
+private val DIRECT_OBJECTIVE_ID_REGEX = Regex("^[A-Za-z0-9._:-]{1,128}$")
+
+internal suspend fun fetchDirectObjectiveFallback(
+  session: ConsoleSessionHandle,
+  selection: ObjectiveSelectionKey,
+  postObjectiveGet: suspend (ByteArray) -> ConsoleJSONResponse = { body ->
+    session.post(ConsoleRoute.OBJECTIVE_GET, body)
+  },
+): DirectObjectiveFallbackResult {
+  val id = selection.objectiveId.trim()
+  val owner = selection.commodoreId.trim()
+  if (owner.isEmpty() || id == "." || id == ".." || !DIRECT_OBJECTIVE_ID_REGEX.matches(id)) {
+    return DirectObjectiveFallbackResult.Missing
+  }
+  if (!session.isValid) {
+    return DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.SESSION_INVALIDATED)
+  }
+  if (session.accessGrade != ConsoleEntry.ACCESS_FULL) {
+    return DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.ACCESS_DENIED)
+  }
+  val requestBody = JSONObject().put("objectiveId", id).toString().toByteArray(Charsets.UTF_8)
+  val response = try {
+    postObjectiveGet(requestBody)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: FleetException) {
+    return when (e.code) {
+      FleetErrorCode.UNAUTHORIZED, FleetErrorCode.SESSION_ENDED ->
+        DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.UNAUTHORIZED)
+      FleetErrorCode.ACCESS_DENIED ->
+        DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.ACCESS_DENIED)
+      else -> DirectObjectiveFallbackResult.Error(e)
+    }
+  } catch (e: Exception) {
+    return DirectObjectiveFallbackResult.Error(e)
+  }
+  if (!session.isValid) {
+    return DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.SESSION_INVALIDATED)
+  }
+  return when (response.status) {
+    in 200..299 -> {
+      try {
+        val parsed = withContext(Dispatchers.Default) {
+          ObjectivesResponseParser.parseDirectObjective(response.body, ObjectiveSelectionKey(owner, id))
+        }
+        when {
+          parsed == null -> DirectObjectiveFallbackResult.Missing
+          parsed.archived -> DirectObjectiveFallbackResult.Archived(parsed)
+          else -> DirectObjectiveFallbackResult.Unarchived(parsed)
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        DirectObjectiveFallbackResult.Error(e)
+      }
+    }
+    401 -> DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.UNAUTHORIZED)
+    403 -> DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.ACCESS_DENIED)
+    404 -> DirectObjectiveFallbackResult.Missing
+    429 -> DirectObjectiveFallbackResult.Error(FleetException(FleetErrorCode.TOO_MANY_ATTEMPTS))
+    503 -> DirectObjectiveFallbackResult.Error(FleetException(FleetErrorCode.SERVER_BUSY))
+    else -> {
+      val serverCode = ObjectivesResponseParser.parseServerErrorCode(response.body)
+      if (serverCode == "unknown_objective" || serverCode == "objective_removed") {
+        DirectObjectiveFallbackResult.Missing
+      } else {
+        DirectObjectiveFallbackResult.Error(FleetException(FleetErrorCode.UNREACHABLE))
+      }
+    }
+  }
 }
 
 /**

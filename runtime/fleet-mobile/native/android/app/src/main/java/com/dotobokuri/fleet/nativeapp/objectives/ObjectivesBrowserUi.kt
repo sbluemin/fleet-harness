@@ -80,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -109,6 +110,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
@@ -332,16 +334,76 @@ internal fun ObjectivesBrowserScreen(
       }
       val resolution = ObjectivesBoardController.resolveDetailFromState(boardState, selection)
       val owner = commodoreNames[selection.commodoreId]
+      val needsDirectFallback = directDetailMode &&
+        resolution == ObjectiveDetailResolution.Missing &&
+        owner != null &&
+        session.isValid &&
+        session.accessGrade == ConsoleEntry.ACCESS_FULL
+      var directFallbackReloadTick by remember(session.sessionKey, selection.commodoreId, selection.objectiveId) {
+        mutableIntStateOf(0)
+      }
+      var directFallback by remember(session.sessionKey, selection.commodoreId, selection.objectiveId) {
+        mutableStateOf<DirectObjectiveFallbackResult>(DirectObjectiveFallbackResult.Loading)
+      }
+      LaunchedEffect(
+        session.sessionKey,
+        selection.commodoreId,
+        selection.objectiveId,
+        needsDirectFallback,
+        directFallbackReloadTick,
+      ) {
+        if (!needsDirectFallback) {
+          directFallback = DirectObjectiveFallbackResult.Loading
+          return@LaunchedEffect
+        }
+        directFallback = DirectObjectiveFallbackResult.Loading
+        val result = fetchDirectObjectiveFallback(session, selection)
+        if (!session.isValid) {
+          directFallback = DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.SESSION_INVALIDATED)
+          return@LaunchedEffect
+        }
+        directFallback = result
+        if (result is DirectObjectiveFallbackResult.Unarchived) {
+          controller.refresh()
+        }
+      }
+      val effectiveResolution = if (needsDirectFallback) {
+        when (val fb = directFallback) {
+          DirectObjectiveFallbackResult.Loading -> ObjectiveDetailResolution.Loading
+          is DirectObjectiveFallbackResult.Archived -> ObjectiveDetailResolution.Found(fb.objective)
+          is DirectObjectiveFallbackResult.Unarchived -> ObjectiveDetailResolution.Found(fb.objective)
+          DirectObjectiveFallbackResult.Missing -> ObjectiveDetailResolution.Missing
+          is DirectObjectiveFallbackResult.Blocked -> ObjectiveDetailResolution.Blocked(fb.reason)
+          is DirectObjectiveFallbackResult.Error -> ObjectiveDetailResolution.Error(fb.cause)
+        }
+      } else {
+        resolution
+      }
+      val isFallbackReadOnly = needsDirectFallback &&
+        (directFallback is DirectObjectiveFallbackResult.Archived || directFallback is DirectObjectiveFallbackResult.Unarchived)
       // Every objective, from Home, sessions, search or attention, opens here: the objective details.
       ObjectiveDetailScreen(
-        resolution, session.sessionKey, owner ?: strings.blockedCommodoreDeletedTitle, theaterNames,
-        strings, reducedMotion, detailScrollState, (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true,
-        handleBack, controller::refresh, controller::retry,
-        onArchiveStandalone = onArchiveStandalone,
-        session = session,
-        boardController = controller,
-        isMutating = isMutating,
-        onTalkToCommodore = if (owner != null) onTalkToCommodore?.let { talk -> { talk(selection.commodoreId) } } else null,
+        resolution = effectiveResolution,
+        sessionKey = session.sessionKey,
+        commodoreName = owner ?: strings.blockedCommodoreDeletedTitle,
+        theaterNames = theaterNames,
+        strings = strings,
+        reducedMotion = reducedMotion,
+        listState = detailScrollState,
+        isRefreshing = if (needsDirectFallback) {
+          directFallback is DirectObjectiveFallbackResult.Loading
+        } else {
+          (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true
+        },
+        onBack = handleBack,
+        onRefresh = if (needsDirectFallback) ({ directFallbackReloadTick += 1 }) else controller::refresh,
+        onRetry = if (needsDirectFallback) ({ directFallbackReloadTick += 1 }) else controller::retry,
+        onArchiveStandalone = if (isFallbackReadOnly) null else onArchiveStandalone,
+        session = if (isFallbackReadOnly) null else session,
+        boardController = if (isFallbackReadOnly) null else controller,
+        isMutating = if (isFallbackReadOnly) false else isMutating,
+        waitingSession = if (isFallbackReadOnly) null else session,
+        onTalkToCommodore = if (!isFallbackReadOnly && owner != null) onTalkToCommodore?.let { talk -> { talk(selection.commodoreId) } } else null,
       )
     }
   }

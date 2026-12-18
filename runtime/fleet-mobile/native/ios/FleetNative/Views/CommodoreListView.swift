@@ -211,20 +211,19 @@ private struct CommodoreSessionShell: View {
               let look = spec.resolveLook(forCommodoreId: commodoreId, in: viewModel.avatarBook)
               return look.tone ?? spec.preset(forBase: look.base).tone
             }
-            CommodoreConversationView(
-              consoleId: consoleId, commodoreId: commodoreId,
-              session: session, commodoreName: owner.displayName, tone: tone,
+            CommodoreConversationLinkHost(
+              consoleId: consoleId,
+              commodoreId: commodoreId,
+              session: session,
+              commodoreName: owner.displayName,
+              tone: tone,
               onOpenObjective: { objectiveId in
                 openObjective(commodoreId, objectiveId)
               },
-              attentionStore: viewModel.attentionStore, ownerRequest: request,
-              ownerObjectiveIds: { [objectiveStore = viewModel.objectiveStore] in
-                Set(objectiveStore?.objectivesByCommodore[commodoreId]?.map(\.id) ?? [])
-              },
-              resolveObjective: { [objectiveStore = viewModel.objectiveStore] objectiveId in
-                guard let item = objectiveStore?.objectivesByCommodore[commodoreId]?.first(where: { $0.id == objectiveId }) else { return nil }
-                return ObjectiveLinkPreview(title: item.title, subtitle: nil, badge: nil)
-              }
+              attentionStore: viewModel.attentionStore,
+              ownerRequest: request,
+              objectiveStore: viewModel.objectiveStore,
+              archiveSearchStore: assembler?.searchStore
             ).id(commodoreId)
           }
         }
@@ -256,6 +255,167 @@ private struct CommodoreSessionShell: View {
     .onDisappear {
       taskForce.setActive(false)
     }
+  }
+}
+
+private struct CommodoreConversationLinkHost: View {
+  let consoleId: String
+  let commodoreId: String
+  let session: ConsoleSessionHandle
+  let commodoreName: String
+  let tone: String?
+  let onOpenObjective: (_ objectiveId: String) -> Void
+  let attentionStore: AttentionStore?
+  let ownerRequest: Binding<OwnerConversationRequest?>
+  let objectiveStore: ObjectiveBrowserStore?
+  let archiveSearchStore: ArchiveSearchStore?
+
+  var body: some View {
+    if let archiveSearchStore {
+      ObservedArchiveConversationLinkHost(
+        consoleId: consoleId,
+        commodoreId: commodoreId,
+        session: session,
+        commodoreName: commodoreName,
+        tone: tone,
+        onOpenObjective: onOpenObjective,
+        attentionStore: attentionStore,
+        ownerRequest: ownerRequest,
+        objectiveStore: objectiveStore,
+        archiveSearchStore: archiveSearchStore
+      )
+    } else {
+      CommodoreConversationView(
+        consoleId: consoleId,
+        commodoreId: commodoreId,
+        session: session,
+        commodoreName: commodoreName,
+        tone: tone,
+        onOpenObjective: onOpenObjective,
+        attentionStore: attentionStore,
+        ownerRequest: ownerRequest,
+        ownerObjectiveIds: {
+          CommodoreObjectiveLinkIndex.objectiveIds(
+            commodoreId: commodoreId,
+            objectiveStore: objectiveStore,
+            archiveData: nil
+          )
+        },
+        resolveObjective: { objectiveId in
+          CommodoreObjectiveLinkIndex.preview(
+            commodoreId: commodoreId,
+            objectiveId: objectiveId,
+            objectiveStore: objectiveStore,
+            archiveData: nil
+          )
+        }
+      )
+    }
+  }
+}
+
+private struct ObservedArchiveConversationLinkHost: View {
+  let consoleId: String
+  let commodoreId: String
+  let session: ConsoleSessionHandle
+  let commodoreName: String
+  let tone: String?
+  let onOpenObjective: (_ objectiveId: String) -> Void
+  let attentionStore: AttentionStore?
+  let ownerRequest: Binding<OwnerConversationRequest?>
+  let objectiveStore: ObjectiveBrowserStore?
+  @ObservedObject var archiveSearchStore: ArchiveSearchStore
+
+  var body: some View {
+    let archiveData = archiveSearchStore.data
+    CommodoreConversationView(
+      consoleId: consoleId,
+      commodoreId: commodoreId,
+      session: session,
+      commodoreName: commodoreName,
+      tone: tone,
+      onOpenObjective: onOpenObjective,
+      attentionStore: attentionStore,
+      ownerRequest: ownerRequest,
+      ownerObjectiveIds: {
+        CommodoreObjectiveLinkIndex.objectiveIds(
+          commodoreId: commodoreId,
+          objectiveStore: objectiveStore,
+          archiveData: archiveSearchStore.data
+        )
+      },
+      resolveObjective: { objectiveId in
+        CommodoreObjectiveLinkIndex.preview(
+          commodoreId: commodoreId,
+          objectiveId: objectiveId,
+          objectiveStore: objectiveStore,
+          archiveData: archiveData
+        )
+      }
+    )
+  }
+}
+
+@MainActor
+enum CommodoreObjectiveLinkIndex {
+  static func objectiveIds(
+    commodoreId: String,
+    objectiveStore: ObjectiveBrowserStore?,
+    archiveData: ArchiveSearchDataInput?
+  ) -> Set<String> {
+    var ids = Set(objectiveStore?.objectivesByCommodore[commodoreId]?.map(\.id) ?? [])
+    if let entries = archiveData?.archiveSnapshot?.entries {
+      for entry in entries where entry.commodoreId == commodoreId {
+        ids.insert(entry.rootObjectiveId)
+      }
+    }
+    if let finished = archiveData?.archivedFinishedByCommodore[commodoreId] {
+      for item in finished where item.commodoreId == commodoreId {
+        ids.insert(item.objectiveId)
+      }
+    }
+    return ids
+  }
+
+  static func owns(
+    commodoreId: String,
+    objectiveId: String,
+    objectiveStore: ObjectiveBrowserStore?,
+    archiveData: ArchiveSearchDataInput?
+  ) -> Bool {
+    if objectiveStore?.objective(for: ObjectiveTargetKey(commodoreId: commodoreId, objectiveId: objectiveId)) != nil {
+      return true
+    }
+    if archiveData?.archiveSnapshot?.entries.contains(where: {
+      $0.commodoreId == commodoreId && $0.rootObjectiveId == objectiveId
+    }) == true {
+      return true
+    }
+    return archiveData?.archivedFinishedByCommodore[commodoreId]?.contains(where: {
+      $0.commodoreId == commodoreId && $0.objectiveId == objectiveId
+    }) == true
+  }
+
+  static func preview(
+    commodoreId: String,
+    objectiveId: String,
+    objectiveStore: ObjectiveBrowserStore?,
+    archiveData: ArchiveSearchDataInput?
+  ) -> ObjectiveLinkPreview? {
+    if let item = objectiveStore?.objectivesByCommodore[commodoreId]?.first(where: { $0.id == objectiveId }) {
+      return ObjectiveLinkPreview(title: item.title, subtitle: nil, badge: nil)
+    }
+    if let finished = archiveData?.archivedFinishedByCommodore[commodoreId]?.first(where: {
+      $0.commodoreId == commodoreId && $0.objectiveId == objectiveId
+    }) {
+      return ObjectiveLinkPreview(title: finished.title, subtitle: nil, badge: nil)
+    }
+    if let entry = archiveData?.archiveSnapshot?.entries.first(where: {
+      $0.commodoreId == commodoreId && $0.rootObjectiveId == objectiveId
+    }) {
+      return ObjectiveLinkPreview(title: entry.title, subtitle: nil, badge: nil)
+    }
+    return nil
   }
 }
 

@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -963,5 +964,95 @@ class ObjectivesBrowserTest {
     )
     assertEquals("batch-10", completeJson.getString("batchId"))
     assertEquals(1, completeJson.getJSONArray("followups").length())
+  }
+
+  @Test
+  fun directObjectiveFallbackOpensArchivedObjectivesAndEnforcesOwnershipAndAuthBoundaries() = runBlocking {
+    val target = SavedConsole(
+      origin = "https://192.168.0.10:47470",
+      hostname = "192.168.0.10",
+      port = 47470,
+      label = "Local",
+      fingerprint = "a".repeat(64),
+    )
+    fun makeSession(grade: String = ConsoleEntry.ACCESS_FULL) = ConsoleSessionHandle(
+      activeConsoleId = "console-1",
+      accountKey = "acc-1",
+      sessionKey = "sess-fb",
+      accessGrade = grade,
+      target = target,
+      client = FleetRemoteClient(),
+      cookies = emptyMap(),
+      onUnauthorized = {},
+    )
+    fun jsonResponse(status: Int, obj: JSONObject) = ConsoleJSONResponse(
+      status = status,
+      body = obj.toString().toByteArray(Charsets.UTF_8),
+    )
+
+    val fullSession = makeSession()
+
+    // Completed archived objective owned by c1 opens read-only.
+    val doneArchived = objectiveJson("obj-done-arch", commodoreId = "c1", archived = true, doneAt = 1_765_000_000_000L)
+    val doneResult = fetchDirectObjectiveFallback(
+      session = fullSession,
+      selection = ObjectiveSelectionKey("c1", "obj-done-arch"),
+      postObjectiveGet = { jsonResponse(200, JSONObject().put("objective", doneArchived)) },
+    )
+    assertTrue(doneResult is DirectObjectiveFallbackResult.Archived)
+    assertEquals("obj-done-arch", (doneResult as DirectObjectiveFallbackResult.Archived).objective.id)
+    assertTrue(doneResult.objective.archived)
+
+    // Unfinished archived objective owned by c1 also opens read-only.
+    val openArchived = objectiveJson("obj-open-arch", commodoreId = "c1", archived = true)
+    val openResult = fetchDirectObjectiveFallback(
+      session = fullSession,
+      selection = ObjectiveSelectionKey("c1", "obj-open-arch"),
+      postObjectiveGet = { jsonResponse(200, JSONObject().put("objective", openArchived)) },
+    )
+    assertTrue(openResult is DirectObjectiveFallbackResult.Archived)
+    assertFalse((openResult as DirectObjectiveFallbackResult.Archived).objective.isDone)
+
+    // Cross-owner, removed, unrecorded, invalid ID, and 404/unknown_objective fail closed as Missing.
+    val foreign = objectiveJson("obj-foreign", commodoreId = "c2", archived = true)
+    assertEquals(
+      DirectObjectiveFallbackResult.Missing,
+      fetchDirectObjectiveFallback(fullSession, ObjectiveSelectionKey("c1", "obj-foreign")) {
+        jsonResponse(200, JSONObject().put("objective", foreign))
+      },
+    )
+    val removed = objectiveJson("obj-rem", commodoreId = "c1", archived = true, removed = true)
+    assertEquals(
+      DirectObjectiveFallbackResult.Missing,
+      fetchDirectObjectiveFallback(fullSession, ObjectiveSelectionKey("c1", "obj-rem")) {
+        jsonResponse(200, JSONObject().put("objective", removed))
+      },
+    )
+    assertEquals(
+      DirectObjectiveFallbackResult.Missing,
+      fetchDirectObjectiveFallback(fullSession, ObjectiveSelectionKey("c1", "..")) {
+        error("must not call network for invalid id")
+      },
+    )
+    assertEquals(
+      DirectObjectiveFallbackResult.Missing,
+      fetchDirectObjectiveFallback(fullSession, ObjectiveSelectionKey("c1", "obj-gone")) {
+        jsonResponse(404, JSONObject().put("error", "unknown_objective"))
+      },
+    )
+
+    // 401/403 and monitoring-only sessions fail closed as Blocked.
+    assertEquals(
+      DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.UNAUTHORIZED),
+      fetchDirectObjectiveFallback(fullSession, ObjectiveSelectionKey("c1", "obj-auth")) {
+        jsonResponse(401, JSONObject().put("error", "unauthorized"))
+      },
+    )
+    assertEquals(
+      DirectObjectiveFallbackResult.Blocked(ObjectivesBlockReason.ACCESS_DENIED),
+      fetchDirectObjectiveFallback(makeSession(ConsoleEntry.ACCESS_MONITORING), ObjectiveSelectionKey("c1", "obj-ro")) {
+        error("must not call network for monitoring session")
+      },
+    )
   }
 }

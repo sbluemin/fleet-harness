@@ -120,6 +120,107 @@ enum ObjectiveStateTransport {
       return .client(error)
     }
   }
+
+  private struct SingleObjectiveResponse: Decodable, Sendable {
+    let objective: ObjectiveItem
+  }
+
+  private struct ServerErrorResponse: Decodable, Sendable {
+    let error: String?
+  }
+
+  private static func isValidObjectiveId(_ id: String) -> Bool {
+    guard !id.isEmpty, id.count <= 128, id != ".", id != ".." else { return false }
+    return id.unicodeScalars.allSatisfy { scalar in
+      (scalar >= "A" && scalar <= "Z") ||
+        (scalar >= "a" && scalar <= "z") ||
+        (scalar >= "0" && scalar <= "9") ||
+        scalar == "." || scalar == "_" || scalar == ":" || scalar == "-"
+    }
+  }
+
+  /// On-demand single-objective lookup (`POST /api/v1/objectives/objective/get`) used when a direct
+  /// objective link targets an objective omitted from the active board (e.g., archived objectives).
+  static func fetchDirectObjective(
+    session: ConsoleSessionHandle,
+    target: ObjectiveTargetKey,
+    strings: ObjectiveStrings = .current,
+    postObjectiveGet: (@Sendable (Data) async throws -> ConsoleJSONResponse)? = nil
+  ) async -> DirectObjectiveFallbackResult {
+    let id = target.objectiveId.trimmingCharacters(in: .whitespacesAndNewlines)
+    let owner = target.commodoreId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !owner.isEmpty, isValidObjectiveId(id) else { return .missing }
+    let (isValid, accessGrade) = await MainActor.run { (session.isValid, session.accessGrade) }
+    guard isValid else { return .blocked(.sessionReplaced) }
+    guard accessGrade == .full else { return .blocked(.forbidden) }
+
+    guard let body = try? JSONSerialization.data(withJSONObject: ["objectiveId": id]) else {
+      return .missing
+    }
+    let response: ConsoleJSONResponse
+    do {
+      if let postObjectiveGet {
+        response = try await postObjectiveGet(body)
+      } else {
+        response = try await session.post(.objectiveGet, body: body)
+      }
+    } catch is CancellationError {
+      return .loading
+    } catch let clientError as ConsoleClientError {
+      let mapped = mapClientError(clientError)
+      switch mapped {
+      case .unauthorized: return .blocked(.unauthorized)
+      case .forbidden: return .blocked(.forbidden)
+      default: return .failed(strings.describeTransientError(mapped))
+      }
+    } catch {
+      return .failed(strings.describeTransientError(.client(.unreachable)))
+    }
+
+    guard !Task.isCancelled else { return .loading }
+    let stillValid = await MainActor.run { session.isValid }
+    guard stillValid else { return .blocked(.sessionReplaced) }
+
+    switch response.status {
+    case 200...299:
+      guard let decoded = try? JSONDecoder().decode(SingleObjectiveResponse.self, from: response.body) else {
+        return .failed(strings.describeTransientError(.invalidResponse))
+      }
+      let item = decoded.objective
+      guard item.id == id,
+            item.commodoreId == owner,
+            item.removed == nil,
+            item.recorded != false else {
+        return .missing
+      }
+      return item.isArchived ? .archived(item) : .unarchived(item)
+    case 401:
+      return .blocked(.unauthorized)
+    case 403:
+      return .blocked(.forbidden)
+    case 404:
+      return .missing
+    case 429:
+      return .failed(strings.describeTransientError(.client(.rateLimited(retryAfterSeconds: nil))))
+    case 503:
+      return .failed(strings.describeTransientError(.client(.serverBusy(retryAfterSeconds: nil))))
+    default:
+      if let code = try? JSONDecoder().decode(ServerErrorResponse.self, from: response.body).error,
+         code == "unknown_objective" || code == "objective_removed" {
+        return .missing
+      }
+      return .failed(strings.describeTransientError(.httpStatus(response.status)))
+    }
+  }
+}
+
+enum DirectObjectiveFallbackResult: Equatable {
+  case loading
+  case archived(ObjectiveItem)
+  case unarchived(ObjectiveItem)
+  case missing
+  case blocked(ObjectiveBlockReason)
+  case failed(String)
 }
 
 // MARK: - Objective Browser Store

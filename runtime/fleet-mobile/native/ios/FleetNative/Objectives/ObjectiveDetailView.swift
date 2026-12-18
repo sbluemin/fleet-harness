@@ -326,7 +326,7 @@ struct ObjectiveDetailView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           // Who waits for the person, read-only; replying happens with the owning Commodore.
-          if let session = store.detailSession {
+          if !isReadOnlyArchivedMode, !objective.isArchived, let session = store.detailSession {
             ObjectiveWaitingInfo(session: session, objective: objective, isKorean: strings.isKorean, onTalk: talkToOwner(objective))
           }
           headerSection(objective)

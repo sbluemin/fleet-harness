@@ -201,15 +201,14 @@ struct ObjectiveBrowserView: View {
     Group {
       if let directTarget = initialTarget {
         NavigationStack {
-          ObjectiveDetailView(
+          DirectObjectiveDetailContainer(
             store: store,
             target: directTarget,
             avatarBook: avatarBook,
             strings: strings,
-            showBackButton: true,
-            onBack: { onReturnToOrigin?() },
             onArchiveStandalone: onArchiveStandalone,
-            onArchiveRootRecord: onArchiveRootRecord
+            onArchiveRootRecord: onArchiveRootRecord,
+            onReturnToOrigin: onReturnToOrigin
           )
         }
       } else {
@@ -232,6 +231,199 @@ struct ObjectiveBrowserView: View {
     }
     .onChange(of: store.rosterCommodores.map(\.commodoreId)) { _, _ in
       screenState.reconcileRoster(store.rosterCommodores)
+    }
+  }
+}
+
+/// Direct objective detail host that falls back to `POST /api/v1/objectives/objective/get`
+/// in read-only mode when the target is omitted from the active board (such as an archived objective).
+private struct DirectObjectiveDetailContainer: View {
+  @ObservedObject var store: ObjectiveBrowserStore
+  let target: ObjectiveTargetKey
+  let avatarBook: [String: MongleLook]
+  let strings: ObjectiveStrings
+  let onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)?
+  let onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)?
+  let onReturnToOrigin: (() -> Void)?
+
+  @State private var fallback: DirectObjectiveFallbackResult = .loading
+  @State private var reloadTick: Int = 0
+
+  private var needsDirectFallback: Bool {
+    guard store.phase == .loaded,
+          store.objective(for: target) == nil,
+          !store.failedCommodoreIds.contains(target.commodoreId),
+          store.scope?.commodore(for: target.commodoreId) != nil,
+          store.detailSession != nil else {
+      return false
+    }
+    return true
+  }
+
+  private var fallbackTaskKey: String {
+    "\(store.scope?.sessionKey ?? "")|\(target.commodoreId)|\(target.objectiveId)|\(needsDirectFallback)|\(reloadTick)"
+  }
+
+  var body: some View {
+    Group {
+      if needsDirectFallback {
+        fallbackContent
+      } else {
+        ObjectiveDetailView(
+          store: store,
+          target: target,
+          avatarBook: avatarBook,
+          strings: strings,
+          showBackButton: true,
+          onBack: { onReturnToOrigin?() },
+          onArchiveStandalone: onArchiveStandalone,
+          onArchiveRootRecord: onArchiveRootRecord
+        )
+      }
+    }
+    .task(id: fallbackTaskKey) {
+      guard needsDirectFallback, let session = store.detailSession else {
+        fallback = .loading
+        return
+      }
+      fallback = .loading
+      let result = await ObjectiveStateTransport.fetchDirectObjective(
+        session: session,
+        target: target,
+        strings: strings
+      )
+      guard !Task.isCancelled else { return }
+      guard store.detailSession === session,
+            store.scope?.commodore(for: target.commodoreId) != nil else {
+        fallback = .blocked(.sessionReplaced)
+        return
+      }
+      fallback = result
+      if case .unarchived = result {
+        store.refresh(reason: .manual)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var fallbackContent: some View {
+    switch fallback {
+    case .loading:
+      VStack(spacing: 12) {
+        ProgressView()
+        Text(strings.loadingObjectives)
+          .fleetFont(.subheadline)
+          .foregroundStyle(.secondary)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(MobileHomePalette.canvas)
+      .navigationTitle(strings.objectivesTitle)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button { onReturnToOrigin?() } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "chevron.backward")
+              Text(strings.backToOrigin)
+            }
+          }
+          .accessibilityIdentifier("objectiveDetailDirectBackButton")
+        }
+      }
+      .accessibilityIdentifier("objectiveDetailLoading")
+
+    case .archived(let item), .unarchived(let item):
+      ObjectiveDetailView(
+        store: store,
+        target: target,
+        avatarBook: avatarBook,
+        strings: strings,
+        showBackButton: true,
+        onBack: { onReturnToOrigin?() },
+        readonlyObjective: item,
+        onRefreshReadOnly: { reloadTick += 1 }
+      )
+
+    case .missing:
+      ObjectiveBlockedStateView(
+        reason: .objectiveRemoved,
+        strings: strings,
+        onReturn: { onReturnToOrigin?() }
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(MobileHomePalette.canvas)
+      .navigationTitle(strings.objectivesTitle)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button { onReturnToOrigin?() } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "chevron.backward")
+              Text(strings.backToOrigin)
+            }
+          }
+          .accessibilityIdentifier("objectiveDetailDirectBackButton")
+        }
+      }
+
+    case .blocked(let reason):
+      ObjectiveBlockedStateView(
+        reason: reason,
+        strings: strings,
+        onReturn: { onReturnToOrigin?() }
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(MobileHomePalette.canvas)
+      .navigationTitle(strings.objectivesTitle)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button { onReturnToOrigin?() } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "chevron.backward")
+              Text(strings.backToOrigin)
+            }
+          }
+          .accessibilityIdentifier("objectiveDetailDirectBackButton")
+        }
+      }
+
+    case .failed(let message):
+      ContentUnavailableView {
+        Label(strings.detailUnavailableTitle, systemImage: "exclamationmark.triangle")
+          .fleetFont(.title2, weight: .semibold)
+      } description: {
+        Text(message)
+          .fleetFont(.body)
+      } actions: {
+        Button(strings.retry) {
+          reloadTick += 1
+        }
+        .fleetFont(.body)
+        .buttonStyle(.borderedProminent)
+        Button(strings.backToOrigin) {
+          onReturnToOrigin?()
+        }
+        .fleetFont(.body)
+        .buttonStyle(.bordered)
+        .tint(.primary)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(MobileHomePalette.canvas)
+      .navigationTitle(strings.objectivesTitle)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button { onReturnToOrigin?() } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "chevron.backward")
+              Text(strings.backToOrigin)
+            }
+          }
+          .accessibilityIdentifier("objectiveDetailDirectBackButton")
+        }
+      }
+      .accessibilityIdentifier("objectiveDetailError")
     }
   }
 }

@@ -782,6 +782,166 @@ final class ObjectiveBrowserTests: XCTestCase {
     XCTAssertFalse(decoded.followupBatches[1].items[0].isRetryable)
     XCTAssertTrue(decoded.followupBatches[1].items[0].isSettled)
   }
+
+  func testDirectObjectiveFallbackOpensArchivedObjectivesAndEnforcesBoundaries() async {
+    let endpoint = ConsoleEndpoint(
+      origin: "https://127.0.0.1:44321",
+      hostname: "127.0.0.1",
+      port: 44321,
+      label: "Test",
+      fingerprint: String(repeating: "A", count: 64)
+    )
+    let client = PinnedHTTPClient()
+    let fullSession = ConsoleSessionHandle(
+      activeConsoleId: "c-console",
+      accountKey: "acct-1",
+      sessionKey: "sess-fb",
+      accessGrade: .full,
+      endpoint: endpoint,
+      client: client,
+      onUnauthorized: { _ in }
+    )
+    let monitoringSession = ConsoleSessionHandle(
+      activeConsoleId: "c-console",
+      accountKey: "acct-1",
+      sessionKey: "sess-ro",
+      accessGrade: .monitoring,
+      endpoint: endpoint,
+      client: client,
+      onUnauthorized: { _ in }
+    )
+    func objectiveBody(
+      id: String,
+      commodoreId: String,
+      archived: Bool,
+      done: Bool = false,
+      removed: Bool = false
+    ) -> Data {
+      let doneFragment = done ? #"{"at": 1765000000000, "by": "human"}"# : "null"
+      let removedFragment = removed ? #"{"at": 1765000000000, "by": "human"}"# : "null"
+      let json = """
+      {"objective": {"id": "\(id)", "commodoreId": "\(commodoreId)", "theaterId": "t1", "title": "Goal \(id)", "archived": \(archived), "done": \(doneFragment), "removed": \(removedFragment), "commander": {"started": false}}}
+      """
+      return Data(json.utf8)
+    }
+
+    // Completed archived objective owned by c1 opens read-only.
+    let doneBody = objectiveBody(id: "obj-done-arch", commodoreId: "c1", archived: true, done: true)
+    let doneResult = await ObjectiveStateTransport.fetchDirectObjective(
+      session: fullSession,
+      target: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-done-arch"),
+      postObjectiveGet: { _ in
+        ConsoleJSONResponse(status: 200, body: doneBody)
+      }
+    )
+    if case .archived(let item) = doneResult {
+      XCTAssertEqual(item.id, "obj-done-arch")
+      XCTAssertTrue(item.isArchived)
+      XCTAssertTrue(item.isDone)
+    } else {
+      XCTFail("Expected .archived, got \(doneResult)")
+    }
+
+    // Unfinished archived objective owned by c1 also opens read-only.
+    let openBody = objectiveBody(id: "obj-open-arch", commodoreId: "c1", archived: true, done: false)
+    let openResult = await ObjectiveStateTransport.fetchDirectObjective(
+      session: fullSession,
+      target: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-open-arch"),
+      postObjectiveGet: { _ in
+        ConsoleJSONResponse(status: 200, body: openBody)
+      }
+    )
+    if case .archived(let item) = openResult {
+      XCTAssertEqual(item.id, "obj-open-arch")
+      XCTAssertFalse(item.isDone)
+    } else {
+      XCTFail("Expected .archived, got \(openResult)")
+    }
+
+    // Foreign owner, removed objective, invalid ID, and 404 fail closed as .missing.
+    let foreignBody = objectiveBody(id: "obj-foreign", commodoreId: "c2", archived: true)
+    let foreignResult = await ObjectiveStateTransport.fetchDirectObjective(
+      session: fullSession,
+      target: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-foreign"),
+      postObjectiveGet: { _ in
+        ConsoleJSONResponse(status: 200, body: foreignBody)
+      }
+    )
+    XCTAssertEqual(foreignResult, .missing)
+
+    let removedBody = objectiveBody(id: "obj-rem", commodoreId: "c1", archived: true, removed: true)
+    let removedResult = await ObjectiveStateTransport.fetchDirectObjective(
+      session: fullSession,
+      target: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-rem"),
+      postObjectiveGet: { _ in
+        ConsoleJSONResponse(status: 200, body: removedBody)
+      }
+    )
+    XCTAssertEqual(removedResult, .missing)
+
+    let invalidIdResult = await ObjectiveStateTransport.fetchDirectObjective(
+      session: fullSession,
+      target: ObjectiveTargetKey(commodoreId: "c1", objectiveId: ".."),
+      postObjectiveGet: { _ in
+        XCTFail("must not send network request for invalid id")
+        return ConsoleJSONResponse(status: 500, body: Data())
+      }
+    )
+    XCTAssertEqual(invalidIdResult, .missing)
+
+    let notFoundResult = await ObjectiveStateTransport.fetchDirectObjective(
+      session: fullSession,
+      target: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-gone"),
+      postObjectiveGet: { _ in
+        ConsoleJSONResponse(status: 404, body: Data(#"{"error":"unknown_objective"}"#.utf8))
+      }
+    )
+    XCTAssertEqual(notFoundResult, .missing)
+
+    // 401 and monitoring-only sessions fail closed as .blocked.
+    let unauthResult = await ObjectiveStateTransport.fetchDirectObjective(
+      session: fullSession,
+      target: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-401"),
+      postObjectiveGet: { _ in ConsoleJSONResponse(status: 401, body: Data()) }
+    )
+    XCTAssertEqual(unauthResult, .blocked(.unauthorized))
+
+    let roResult = await ObjectiveStateTransport.fetchDirectObjective(
+      session: monitoringSession,
+      target: ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-ro"),
+      postObjectiveGet: { _ in
+        XCTFail("must not send network request for monitoring session")
+        return ConsoleJSONResponse(status: 500, body: Data())
+      }
+    )
+    XCTAssertEqual(roResult, .blocked(.forbidden))
+
+    // Link index recognizes archived objectives for the matching owner only.
+    let archiveData = ArchiveSearchDataInput(
+      archiveSnapshot: ArchiveSnapshotInput(
+        revision: 1,
+        total: 2,
+        entries: [
+          ArchiveEntryInput(
+            targetId: "obj-arch-1", rootObjectiveId: "obj-arch-1", commodoreId: "c1",
+            theaterId: "t1", theaterLabel: nil, title: "Archived One", archivedAtMs: 1000,
+            location: "archived", isCompleted: true, avatarBaseId: 1, avatarTone: nil
+          ),
+          ArchiveEntryInput(
+            targetId: "obj-arch-2", rootObjectiveId: "obj-arch-2", commodoreId: "c2",
+            theaterId: "t2", theaterLabel: nil, title: "Foreign Archived", archivedAtMs: 1000,
+            location: "archived", isCompleted: false, avatarBaseId: 1, avatarTone: nil
+          ),
+        ]
+      )
+    )
+    XCTAssertTrue(CommodoreObjectiveLinkIndex.owns(commodoreId: "c1", objectiveId: "obj-arch-1", objectiveStore: nil, archiveData: archiveData))
+    XCTAssertFalse(CommodoreObjectiveLinkIndex.owns(commodoreId: "c1", objectiveId: "obj-arch-2", objectiveStore: nil, archiveData: archiveData))
+    XCTAssertEqual(
+      CommodoreObjectiveLinkIndex.preview(commodoreId: "c1", objectiveId: "obj-arch-1", objectiveStore: nil, archiveData: archiveData)?.title,
+      "Archived One"
+    )
+  }
 }
 
 // MARK: - Concurrency-Safe Test Doubles
