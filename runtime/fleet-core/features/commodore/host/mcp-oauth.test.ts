@@ -46,6 +46,7 @@ function createMemoryVault(options?: { readonly writeDelayMs?: number }) {
 
 interface MockOAuthServerOptions {
   readonly advertisedOrigin?: string;
+  readonly oidcOnly?: boolean;
   readonly mode?: "dcr" | "static" | "dcr-reject";
   readonly staticClientId?: string;
   readonly staticClientSecret?: string;
@@ -64,7 +65,13 @@ interface MockOAuthServerHandle {
     authorizeCalls: number;
     exchangeCalls: number;
     refreshCalls: number;
-    revocations: Array<{ token: string; hint: string | null; authHeader: string | null; clientId: string | null }>;
+    revocations: Array<{
+      token: string;
+      hint: string | null;
+      authHeader: string | null;
+      clientId: string | null;
+      authenticated: boolean;
+    }>;
   };
   setRefreshBehavior(
     behavior:
@@ -97,6 +104,7 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 
 async function startMockOAuthServer(opts: MockOAuthServerOptions = {}): Promise<MockOAuthServerHandle> {
   const mode = opts.mode ?? "dcr";
+  const metadataPath = opts.oidcOnly ? "/.well-known/openid-configuration" : "/.well-known/oauth-authorization-server";
   const authMethods =
     opts.authMethods ?? (mode === "static" ? ["client_secret_basic", "client_secret_post"] : ["none"]);
   const clients = new Map<string, { secret?: string; redirectUris: string[] }>();
@@ -163,12 +171,18 @@ async function startMockOAuthServer(opts: MockOAuthServerOptions = {}): Promise<
       return;
     }
 
-    if (url.pathname === "/.well-known/oauth-authorization-server") {
+    if (url.pathname === metadataPath) {
       sendJson(res, 200, {
         issuer: baseUrl,
         authorization_endpoint: `${baseUrl}/authorize`,
         token_endpoint: `${baseUrl}/token`,
         ...(mode !== "static" ? { registration_endpoint: `${baseUrl}/register` } : {}),
+        ...(opts.oidcOnly ? {
+          jwks_uri: `${baseUrl}/jwks`,
+          subject_types_supported: ["public"],
+          id_token_signing_alg_values_supported: ["RS256"],
+          revocation_endpoint_auth_methods_supported: ["client_secret_post"],
+        } : {}),
         revocation_endpoint: `${baseUrl}/revoke`,
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
@@ -329,14 +343,20 @@ async function startMockOAuthServer(opts: MockOAuthServerOptions = {}): Promise<
 
     if (url.pathname === "/revoke" && req.method === "POST") {
       const params = new URLSearchParams(await readBody(req));
+      const authenticated = verifyClientAuth(req, params).ok;
       const token = params.get("token") ?? "";
-      activeRefreshTokens.delete(token);
       stats.revocations.push({
+        authenticated,
         token,
         hint: params.get("token_type_hint"),
         authHeader: req.headers.authorization ?? null,
         clientId: params.get("client_id"),
       });
+      if (!authenticated) {
+        sendJson(res, 401, { error: "invalid_client" });
+        return;
+      }
+      activeRefreshTokens.delete(token);
       res.writeHead(200);
       res.end();
       return;
@@ -444,7 +464,7 @@ describe("createMcpOAuth", () => {
     expect(mock.stats.revocations.map((entry) => entry.token)).toEqual(["rt-secret-3", "at-secret-3"]);
   });
 
-  it("supports GitHub/Asana and generic static app setup, re-auth after disconnect, DCR-refusal fallback, and excludes Figma", async () => {
+  it("supports GitHub/Asana and OIDC static app setup, revocation and re-auth after disconnect, DCR-refusal fallback, and excludes Figma", async () => {
     const mem = createMemoryVault();
     const fixedPort = 45_891;
     const oauth = trackService(mem.vault, { callbackPort: fixedPort });
@@ -478,6 +498,7 @@ describe("createMcpOAuth", () => {
     // DCR 미지원 일반 정적 서버: 첫 start 실패 후 clientInfo 안내 → 앱 정보 입력 → 연결 → 해제 후 기존 설정으로 재인증.
     const staticServer = await trackServer({
       mode: "static",
+      oidcOnly: true,
       staticClientId: "app-id-1",
       staticClientSecret: "app-secret-1",
       authMethods: ["client_secret_basic"],
@@ -511,6 +532,11 @@ describe("createMcpOAuth", () => {
 
     // disconnect 뒤에도 정적 앱 설정은 유지되고, clientId/clientSecret 없이 재인증할 수 있다.
     await oauth.disconnect("srv-static");
+    // OIDC 설정에서 발급은 Basic, 폐기는 본문 인증만 허용한다.
+    expect(staticServer.stats.revocations).toMatchObject([
+      { token: "rt-secret-1", hint: "refresh_token", authenticated: true, authHeader: null },
+      { token: "at-secret-1", hint: "access_token", authenticated: true, authHeader: null },
+    ]);
     expect(await oauth.connected("srv-static")).toBe(false);
     expect(await oauth.accessToken("srv-static")).toBeNull();
     expect(await oauth.clientInfo("srv-static", staticServer.mcpUrl)).toMatchObject({ configured: true });
