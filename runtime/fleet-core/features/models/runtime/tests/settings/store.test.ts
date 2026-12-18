@@ -11,19 +11,17 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { normalizeModelPoolSettings, parseModelPoolUpdate, resolveModelPoolSelection } from "../../src/settings/index.js";
 import { buildModelCandidates, buildModelLoadout } from "../../src/fleet/model-loadout.js";
 import { decideModelRoutingAssignment } from "../../src/fleet/routing-decision.js";
 import { createModelSettingsStore } from "../../src/settings/store.js";
-import { applyClaudeNativeModels, findCatalogModel } from "../../src/models.js";
-import * as catalog from "../../src/models.js";
+import { applyClaudeNativeModels, catalogModelIntelligence, findCatalogModel } from "../../src/models.js";
 
 const temporaryDirectories: string[] = [];
 
 afterEach(() => {
-  vi.restoreAllMocks();
   applyClaudeNativeModels([]);
   while (temporaryDirectories.length > 0) {
     rmSync(temporaryDirectories.pop()!, { recursive: true, force: true });
@@ -350,8 +348,12 @@ describe("models settings store", () => {
     expect(settings.models).toEqual([{ id, speed: "fast", efforts: ["low", "medium"] }]);
     const exposure = resolveModelPoolSelection(settings);
     expect(buildModelCandidates(exposure).candidates[0]?.efforts).toEqual(["low", "medium"]);
+    const { scores, costPerTaskUsd, timePerTaskMinutes } = catalogModelIntelligence(id)!;
     expect(buildModelLoadout(exposure).models[0]).toMatchObject({
-      efforts: ["low", "medium"], scores: [41, 53], cost: [0.18, 0.41], time: [1.7, 3.7],
+      efforts: ["low", "medium"],
+      scores: [scores.low, scores.medium],
+      cost: [costPerTaskUsd?.low, costPerTaskUsd?.medium],
+      time: [timePerTaskMinutes?.low, timePerTaskMinutes?.medium],
     });
     // deep의 목표 high도 노출 사다리 안의 medium으로 내려간다. 명시 stage 요청도 같은 규칙이다.
     expect(decideModelRoutingAssignment({ surface: "agent", requestedModel: "opus" }, exposure).effort).toBe("medium");
@@ -416,13 +418,6 @@ describe("models settings store", () => {
     resolve();
     const exposure = resolveModelPoolSelection(restarted.read());
     expect(buildModelCandidates(exposure).candidates[0]?.efforts).toEqual(["low", "medium"]);
-    // 일부 강도에만 관측값이 있어도 배열의 위치를 유지하고 숨긴 강도의 값은 보내지 않는다.
-    vi.spyOn(catalog, "catalogModelIntelligence").mockReturnValue({
-      source: "https://example.com/model", scores: { medium: 25 }, costPerTaskUsd: { low: 0 }, timePerTaskMinutes: { high: 6 },
-    });
-    const [partial] = buildModelLoadout(exposure).models;
-    expect(partial).toMatchObject({ efforts: ["low", "medium"], scores: [null, 25], cost: [0, null] });
-    expect(partial).not.toHaveProperty("time");
     // 사다리가 알려지면 없는 단계 제거와 전체 사다리의 키 생략은 종전처럼 적용한다.
     restarted.write({ models: [{ id, efforts: ["low", "medium", "retired"] }] });
     expect(restarted.read().models).toEqual(chosen);

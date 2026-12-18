@@ -49,7 +49,7 @@ export function buildModelCandidates(
   return { candidates };
 }
 
-function loadoutMetrics(efforts: readonly ModelReasoningEffort[], intelligence?: CatalogModelIntelligence) {
+export function loadoutMetrics(efforts: readonly ModelReasoningEffort[], intelligence?: CatalogModelIntelligence) {
   if (!intelligence || !efforts.length) return {};
   const metrics: Partial<Record<"scores" | "cost" | "time", (number | null)[]>> = {};
   for (const [key, values] of [

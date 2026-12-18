@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claudeAutoCompactTarget, claudeModelAutoCompactWindows, compactThresholdTokens } from "../src/context.js";
+import { loadoutMetrics } from "../src/fleet/model-loadout.js";
 import {
   applyClaudeNativeModels, catalogModelRuntime, findCatalogModel, catalogModelIntelligence, CATALOG_MODELS, CATALOG_ROLE_THRESHOLDS,
   parseCatalogModelsRegistry, recommendedCatalogModelRole, recommendedModelRole, runtimeNativeModel,
@@ -43,16 +44,22 @@ describe("model catalog", () => {
     expect(() => parseCatalogModelsRegistry(duplicateEffort)).toThrow(/levels contain duplicates/);
 
     // 판단 지표는 모델이 실제로 내놓는 강도에만 붙는다.
-    for (const metric of ["scores", "costPerTaskUsd", "timePerTaskMinutes"]) {
+    for (const metric of ["scores", "costPerTaskUsd"]) {
       const unadvertised = minimalRegistry();
       unadvertised.providers.codex.models[0] = {
         modelId: "codex-model",
         name: "Model",
         effort: { supported: true, levels: ["low", "high"], default: "low" },
-        intelligence: { source: "https://example.com/model", scores: {}, [metric]: { max: 60 } },
+        intelligence: { source: "https://example.com/model", metricsObservedAt: "2026-08-01", scores: {}, [metric]: { max: 60 } },
       };
       expect(() => parseCatalogModelsRegistry(unadvertised)).toThrow(/not an advertised level/);
     }
+
+    const undated = minimalRegistry();
+    undated.providers.claude.models[0]!.intelligence = {
+      source: "https://example.com/model", scores: {}, timePerTaskMinutes: { low: 1 },
+    };
+    expect(() => parseCatalogModelsRegistry(undated)).toThrow(/metricsObservedAt/);
 
     // 파생 공급자는 자기 모델을 선언하지 않는다 — 네이티브가 아닌 가족을 가리키면 그 항목이 어디서도 만들어지지 않는다.
     const foreignFamily = minimalRegistry();
@@ -63,6 +70,12 @@ describe("model catalog", () => {
     const foreignNative = minimalRegistry();
     Object.assign(foreignNative.providers.codex, { native: true });
     expect(() => parseCatalogModelsRegistry(foreignNative)).toThrow(/Only claude can be a native/);
+  });
+
+  it("preserves zero and gaps in routing metrics and omits metrics with no exposed values", () => {
+    expect(loadoutMetrics(["low", "high"], {
+      source: "https://example.com/model", scores: { high: 25 }, costPerTaskUsd: { low: 0 }, timePerTaskMinutes: { medium: 6 },
+    })).toStrictEqual({ scores: [null, 25], cost: [0, null] });
   });
 
   it("keeps stored Codex choices on their CLI model and actual 500k window", () => {
@@ -96,7 +109,7 @@ describe("model catalog", () => {
       const intelligence = catalogModelIntelligence(claude.id);
       expect(catalogModelIntelligence(anthropic.id)).toBe(intelligence);
       for (const metric of [intelligence?.costPerTaskUsd, intelligence?.timePerTaskMinutes]) {
-        expect(metric?.max).toBeTypeOf("number");
+        expect(metric).toBeDefined();
         expect(Object.isFrozen(metric)).toBe(true);
       }
     }

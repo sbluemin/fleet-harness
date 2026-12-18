@@ -332,7 +332,6 @@ export interface CatalogModelIntelligence {
   readonly scores: EffortMetric;
   readonly costPerTaskUsd?: EffortMetric;
   readonly timePerTaskMinutes?: EffortMetric;
-  readonly metricsObservedAt?: string;
 }
 
 /**
@@ -354,13 +353,12 @@ export const CATALOG_INTELLIGENCE_OBSERVED_SPAN: string = (() => {
 const CATALOG_MODEL_INTELLIGENCE: ReadonlyMap<string, CatalogModelIntelligence> = new Map(
   DECLARING_PROVIDERS.flatMap((provider) => registry.providers[provider].models.flatMap((entry) => {
     if (!entry.intelligence) return [];
-    const { source, scores, costPerTaskUsd, timePerTaskMinutes, metricsObservedAt } = entry.intelligence;
+    const { source, scores, costPerTaskUsd, timePerTaskMinutes } = entry.intelligence;
     const intelligence = Object.freeze({
       source,
       scores: Object.freeze({ ...scores }),
       ...(costPerTaskUsd && { costPerTaskUsd: Object.freeze({ ...costPerTaskUsd }) }),
       ...(timePerTaskMinutes && { timePerTaskMinutes: Object.freeze({ ...timePerTaskMinutes }) }),
-      ...(metricsObservedAt && { metricsObservedAt }),
     });
     const id = provider === NATIVE_PROVIDER ? claudeFamilyModelId(entry.modelId) : scopedModelId(provider, entry.modelId);
     // The API-key entry of a native family shares the same immutable measurements.
@@ -800,6 +798,15 @@ function validateRegistry(value: CatalogModelsRegistry): void {
     }
     if (!modelIds.has(definition.defaultModel)) {
       throw new Error(`Catalog default model is missing: ${provider}/${definition.defaultModel}`);
+    }
+  }
+  if (!value.intelligenceIndex.metricsObservedAt) {
+    for (const provider of DECLARING_PROVIDERS) {
+      for (const { modelId, intelligence } of value.providers[provider].models) {
+        if ((intelligence?.costPerTaskUsd || intelligence?.timePerTaskMinutes) && !intelligence.metricsObservedAt) {
+          throw new Error(`Catalog task metrics require metricsObservedAt: ${provider}/${modelId}`);
+        }
+      }
     }
   }
   // A retired id carries forward only to a model still in the catalog; otherwise the stored value would resolve to nothing.
