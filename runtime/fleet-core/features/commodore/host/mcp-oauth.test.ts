@@ -693,45 +693,68 @@ describe("createMcpOAuth", () => {
     mem.setReadError(null);
   });
 
-  it("confines private HTTP discovery, PKCE, refresh and revocation to the registered MCP host", async () => {
-    const origin = "http://10.12.3.4:8080";
-    const mock = await trackServer({ advertisedOrigin: origin, supportIssParam: true });
+  it.each([
+    { issuer: "http://10.0.0.6:8080", addresses: [], privateAuthHost: "10.0.0.6" },
+    { issuer: "https://login.example.test", addresses: ["8.8.8.8"], privateAuthHost: undefined },
+  ])("uses the advertised issuer $issuer for private MCP login and saved tokens", async ({ issuer, addresses, privateAuthHost }) => {
+    const resource = "http://10.0.0.5/mcp";
+    const mock = await trackServer({ advertisedOrigin: issuer, supportIssParam: true });
     const mem = createMemoryVault();
-    const local = (input: URL | string) => {
-      const target = new URL(input);
-      expect(target.origin).toBe(origin);
+    const local = (target: URL) => {
+      expect(target.origin).toBe(issuer);
       return mock.baseUrl + target.pathname + target.search;
     };
-    const oauth = trackService(mem.vault, {
+    const service = () => trackService(mem.vault, {
       callbackPort: 0, allowLoopback: false,
-      fetch: (input, init) => fetch(local(input), init),
+      lookup: async () => addresses,
+      fetch: async (input, init) => {
+        const target = new URL(input);
+        if (target.href === "http://10.0.0.5/.well-known/oauth-protected-resource/mcp") {
+          return Response.json({ resource, authorization_servers: [issuer] });
+        }
+        return fetch(local(target), init);
+      },
     });
-    const flow = await oauth.start({ id: "private", url: mock.mcpUrl });
-    expect(flow.privateAuthHost).toBe("10.12.3.4");
-    expect((await driveBrowserRedirect(local(flow.url))).status).toBe(200);
+    const oauth = service();
+    const flow = await oauth.start({ id: "private", url: resource });
+    expect(flow.privateAuthHost).toBe(privateAuthHost);
+    expect(new URL(flow.url).searchParams.get("resource")).toBe(resource);
+    expect((await driveBrowserRedirect(local(new URL(flow.url)))).status).toBe(200);
     await flow.done;
-    expect(await oauth.accessToken("private", { forceRefresh: true })).toBe("at-secret-2");
-    await oauth.disconnect("private");
+    oauth.dispose();
+    const restarted = service();
+    expect(await restarted.accessToken("private", { forceRefresh: true })).toBe("at-secret-2");
+    await restarted.disconnect("private");
     expect(mock.stats.revocations.map(entry => entry.token)).toEqual(["rt-secret-2", "at-secret-2"]);
   });
 
   it.each([
     { origin: "https://mcp.internal", before: ["172.18.1.2", "192.168.0.5"], after: ["10.0.0.5", "169.254.169.254"] },
     { origin: "https://mcp.example.test", before: ["8.8.8.8"], after: ["10.0.0.5"] },
-  ])("rejects unsafe DNS changes for saved credentials at $origin", async ({ origin, before, after }) => {
+    { origin: "https://login.example.test", before: ["8.8.8.8"], after: ["10.0.0.6"], resource: "http://10.0.0.5/mcp" },
+    { origin: "https://login.internal", before: ["10.0.0.6"], after: ["8.8.8.8"], resource: "http://10.0.0.5/mcp" },
+  ])("rejects unsafe DNS changes for saved credentials at $origin", async ({ origin, before, after, resource }) => {
     const mock = await trackServer({ advertisedOrigin: origin });
     const mem = createMemoryVault();
     let addresses = before;
     const oauth = trackService(mem.vault, {
       callbackPort: 0,
       lookup: async () => addresses,
-      fetch: (input, init) => fetch(String(input).replace(origin, mock.baseUrl), init),
+      fetch: async (input, init) => {
+        const target = new URL(input);
+        if (resource && target.origin === new URL(resource).origin) {
+          return Response.json({ resource, authorization_servers: [origin] });
+        }
+        expect(target.origin).toBe(origin);
+        return fetch(String(input).replace(origin, mock.baseUrl), init);
+      },
     });
-    const flow = await oauth.start({ id: "dns", url: mock.mcpUrl });
+    const url = resource ?? mock.mcpUrl;
+    const flow = await oauth.start({ id: "dns", url });
     expect((await driveBrowserRedirect(flow.url.replace(origin, mock.baseUrl))).status).toBe(200);
     await flow.done;
     addresses = after;
-    await expect(oauth.start({ id: "dns", url: mock.mcpUrl })).rejects.toMatchObject({ reason: "unsafe_url" });
+    await expect(oauth.start({ id: "dns", url })).rejects.toMatchObject({ reason: "unsafe_url" });
     await expect(oauth.accessToken("dns", { forceRefresh: true })).rejects.toMatchObject({ reason: "unsafe_url" });
     await oauth.disconnect("dns");
     expect(mock.stats.refreshCalls).toBe(0);
@@ -760,24 +783,31 @@ describe("createMcpOAuth", () => {
       });
     }
 
-    // 원격 서버가 PRM 에서 루프백 AS 를 가리키는 SSRF 차단
-    const ssrfPrmOauth = trackService(mem.vault, {
-      callbackPort: 0,
-      fetch: async () =>
-        new Response(
-          JSON.stringify({
-            resource: "https://mcp.example.test/mcp",
-            authorization_servers: ["http://127.0.0.1:9999"],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-    });
-    await expect(ssrfPrmOauth.start({ id: "ssrf-as", url: "https://mcp.example.test/mcp" })).rejects.toMatchObject({
-      code: "unsupported",
-      reason: "unsafe_url",
-    });
+    // 사설 MCP도 루프백·링크 로컬·공인 HTTP를 발급자로 지정하거나 공인 발급자를 통해 사설망으로 돌아갈 수 없다.
+    for (const [resource, issuer] of [
+      ["https://mcp.example.test/mcp", "https://10.0.0.6"],
+      ["http://10.0.0.5/mcp", "http://127.0.0.1:9999"],
+      ["http://10.0.0.5/mcp", "https://169.254.169.254"],
+      ["http://10.0.0.5/mcp", "http://login.example.test"],
+      ["http://10.0.0.5/mcp", "https://login.example.test"],
+    ] as const) {
+      const reached = new Set<string>();
+      const oauth = trackService(mem.vault, {
+        lookup: async () => ["8.8.8.8"],
+        fetch: async input => {
+          const target = new URL(input);
+          reached.add(target.origin);
+          if (target.origin === new URL(resource).origin) {
+            return Response.json({ resource, authorization_servers: [issuer] });
+          }
+          return new Response(null, { status: 302, headers: { location: "https://10.0.0.7/auth" } });
+        },
+      });
+      await expect(oauth.start({ id: "ssrf-as", url: resource })).rejects.toMatchObject({ reason: "unsafe_url" });
+      expect([...reached]).toEqual([new URL(resource).origin, ...(issuer === "https://login.example.test" ? [issuer] : [])]);
+    }
 
-    // 공인 서버 및 다른 사설 호스트에는 사설망 예외를 전파하지 않는다.
+    // 인증 서버로 명시되지 않은 리디렉션에는 사설망 예외를 전파하지 않는다.
     for (const [url, location] of [
       ["https://mcp.example.test/mcp", "https://10.0.0.5/auth"],
       ["https://mcp.example.test/mcp", "https://other.example.test/auth"],
