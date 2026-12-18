@@ -20,8 +20,7 @@ import { getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSett
 import { applySearchParams, navigateConsoleRoute, subscribeConsoleLocation } from "./console-location.js";
 import { closeExpandedSurface, closeExpandedSurfacesOf, isExpandedSurfaceShown, openExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { resolveObjectiveRuntimeActivity } from "../../../../features/execution/client/objective-activity.js";
-import { AgentChatTranscript, AgentConversation, AgentDecisionCard, AgentLedger } from "../../../../features/execution/client/agent/index.js";
-import { ledgerObjectiveId, openLedger, subscribeLedger } from "../../../../features/execution/client/agent/chat/group/index.js";
+import { AgentConversation, AgentDecisionCard } from "../../../../features/execution/client/agent/index.js";
 import { clearObjectiveStatusDetail, setObjectiveStatusDetail } from "../../../../features/execution/client/objective-marks.js";
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "./objective-records-sse.js";
 import { closeRailPanel, getRailStoreSnapshot, isRailPanelOpen, openRailPanel, subscribeRailStore } from "../chrome/rail/rail-store.js";
@@ -263,7 +262,7 @@ export function createHostCapabilities(
       subscribe: (channel, onEvent) => subscribeConsoleChannel(channel, onEvent),
       onReconnect: (listener) => subscribeConsoleReconnect(listener),
     },
-    chat: { Transcript: AgentChatTranscript, Conversation: AgentConversation, DecisionCard: AgentDecisionCard, Ledger: AgentLedger },
+    chat: { Conversation: AgentConversation, DecisionCard: AgentDecisionCard },
     theaterInbox: theaterInboxCapability,
     // 대화 중심 화면 — 가운데 칸의 플러그인 대화.
     conversation: {
@@ -282,9 +281,6 @@ export function createHostCapabilities(
       current: () => publicSurface(getConversationSurface()),
       // 대화 중심 화면의 셸이 conversation-slots에 지금 선 대화의 주인을 싣는다.
       subjectObjectiveId: () => getConversationSubject()?.id ?? null,
-      ledgerObjectiveId: (rootObjectiveId) => ledgerObjectiveId(rootObjectiveId),
-      openLedger: (rootObjectiveId, objectiveId) => openLedger(rootObjectiveId, objectiveId),
-      subscribeLedger: (listener) => subscribeLedger(listener),
     },
     composer: {},
   };

@@ -36,7 +36,7 @@ it("recovers a member's unfinished turn and paged tool summaries across restarts
   history.append({ kind: "turn-start" }, 3);
   const tool = { kind: "tool" as const, id: "call", name: "Read", detail: "notes.txt", raw: "private-stdout", sessionId: "private-id" };
   history.append(tool, 4);
-  history.append({ kind: "tool-result", id: "call", ok: true, summary: "read", toolDetail: { sections: [{ kind: "read", text: "API_KEY=private-key" }] } }, 5);
+  history.append({ kind: "tool-result", id: "call", ok: true, summary: "read", toolDetail: { sections: [{ kind: "result", text: "API_KEY=private-key" }] } }, 5);
   history.append({ kind: "queue", entries: [{ id: "unused", text: "private-queue" }] }, 6);
   history.append({ kind: "text", text: "partial report" }, 7);
   history.append({ kind: "ask", id: "stale", form: "plan", plan: "continue?" }, 8);

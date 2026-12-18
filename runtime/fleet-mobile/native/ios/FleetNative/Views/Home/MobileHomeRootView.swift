@@ -2046,7 +2046,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     case .approvals:
       openApprovalPanel()
 
-    case let .information(ownerId, objectiveId), let .commander(ownerId, objectiveId), let .ledger(ownerId, objectiveId, _):
+    case let .information(ownerId, objectiveId), let .commander(ownerId, objectiveId):
       // Every objective row, including a waiting session, opens the objective detail.
       openObjectiveFromAttention(ownerId: ownerId, objectiveId: objectiveId)
 

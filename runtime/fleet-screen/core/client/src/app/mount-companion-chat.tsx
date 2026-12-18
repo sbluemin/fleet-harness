@@ -143,14 +143,10 @@ import {
   resolveCommodoreStatus,
 } from "../../../../features/the-world/shared/commodore-status-projection.js";
 import {
-  AgentChatTranscript,
   AgentConversation,
   AgentDecisionCard,
-  AgentLedger,
 } from "../../../../features/execution/client/agent/index.js";
 import { stopAgentChatTurn } from "../../../../features/execution/client/agent/api.js";
-import { readChatJournalEvent, type AgentChatCoordinatePair, type AgentChatJournalEvent } from "../../../../features/execution/client/agent/chat/chat-events.js";
-import { createChatSocketSession } from "../../../../features/execution/client/agent/chat/chat-store.js";
 import { CommanderFlowConversation } from "../../../../features/execution/client/agent/chat/group/commander-flow.js";
 import { registerObjectiveContextRail } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
 import { GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
@@ -169,8 +165,6 @@ import {
   type ObjectiveDescription,
 } from "../../../../features/execution/client/objective-records.js";
 import type {
-  AgentChatTranscriptEntry,
-  AgentChatTranscriptEvent,
 } from "../../../../features/execution/shared/chat-renderer.js";
 import { installQuotaClient } from "../../../../features/quota/client/index.js";
 import { QuotaSignInHost } from "../../../../features/quota/client/sign-in-host.js";
@@ -1036,7 +1030,6 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
       objectivesRenameTitle: "제목 수정",
       objectivesRenameSave: "저장",
       objectivesArchiveAction: "보관",
-      objectivesLedgerAction: "원장",
       objectivesRestoreAction: "복원",
       objectivesFilterActive: "진행·완료",
       objectivesFilterArchived: "보관됨",
@@ -1195,7 +1188,6 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
     objectivesRenameTitle: "Rename title",
     objectivesRenameSave: "Save",
     objectivesArchiveAction: "Archive",
-    objectivesLedgerAction: "Ledger",
     objectivesRestoreAction: "Restore",
     objectivesFilterActive: "Active & done",
     objectivesFilterArchived: "Archived",
@@ -3045,263 +3037,6 @@ function CompanionSharedFilesListSection({
   );
 }
 
-function journalEventToTranscriptEntry(row: AgentChatJournalEvent): AgentChatTranscriptEntry | null {
-  const ev = row.event;
-  const at = row.at ?? ("at" in ev && typeof ev.at === "number" ? ev.at : undefined);
-  const withAt = (event: AgentChatTranscriptEvent): AgentChatTranscriptEntry => (
-    at !== undefined ? { event, at } : { event }
-  );
-  switch (ev.kind) {
-    case "dispatch":
-      return withAt({
-        kind: "dispatch",
-        text: ev.text,
-        ...(ev.format ? { format: ev.format } : {}),
-        ...(at !== undefined ? { at } : {}),
-      });
-    case "turn-inject":
-      return withAt({
-        kind: "turn-inject",
-        text: ev.text,
-        ...(ev.format ? { format: ev.format } : {}),
-        ...(at !== undefined ? { at } : {}),
-      });
-    case "received":
-      return withAt({
-        kind: "received",
-        id: ev.id,
-        from: ev.from,
-        text: ev.text,
-        inTurn: ev.inTurn,
-        ...(at !== undefined ? { at } : {}),
-      });
-    case "turn-start":
-      return withAt({ kind: "turn-start", ...(at !== undefined ? { at } : {}) });
-    case "text":
-      return withAt({ kind: "text", text: ev.text });
-    case "text-delta":
-      return withAt({ kind: "text-delta", text: ev.text });
-    case "tool-start":
-      return withAt({ kind: "tool-start", id: ev.id, name: ev.name });
-    case "tool":
-      return withAt({
-        kind: "tool",
-        name: ev.name,
-        detail: ev.detail,
-        ...(ev.id ? { id: ev.id } : {}),
-      });
-    case "tool-result":
-      return withAt({
-        kind: "tool-result",
-        id: ev.id,
-        ok: ev.ok,
-        summary: ev.summary,
-      });
-    case "turn-end":
-      return withAt({
-        kind: "turn-end",
-        ok: ev.ok,
-        ...(ev.durationMs !== undefined ? { durationMs: ev.durationMs } : {}),
-        ...(ev.stopped !== undefined ? { stopped: ev.stopped } : {}),
-      });
-    case "error":
-      return withAt({
-        kind: "note",
-        text: ev.code,
-        tone: "warn",
-        ...(at !== undefined ? { at } : {}),
-      });
-    case "command":
-      return withAt({
-        kind: "note",
-        text: `/${ev.name}`,
-        ...(at !== undefined ? { at } : {}),
-      });
-    default:
-      return null;
-  }
-}
-
-function CompanionObjectiveLedger({
-  store,
-  commodoreId,
-  objective,
-  ledgerObjectiveId,
-  timeline,
-  locale,
-  platform,
-  searchOpen,
-  onCloseSearch,
-  onBack,
-}: {
-  readonly store: ServerStore;
-  readonly commodoreId: string;
-  readonly objective: Objective;
-  readonly ledgerObjectiveId: string;
-  readonly timeline: ReturnType<typeof useGroupTimeline>;
-  readonly locale: CompanionChatLocale;
-  readonly platform: CompanionChatPlatform;
-  readonly searchOpen: boolean;
-  readonly onCloseSearch: () => void;
-  readonly onBack: () => void;
-}) {
-  const ledgerRef = useRef<HTMLDivElement | null>(null);
-  const [dockHostEl, setDockHostEl] = useState<HTMLDivElement | null>(null);
-  const [historyEntries, setHistoryEntries] = useState<readonly AgentChatTranscriptEntry[]>([]);
-  const [liveEntries, setLiveEntries] = useState<readonly AgentChatTranscriptEntry[]>([]);
-  const [sessionCleared, setSessionCleared] = useState(false);
-  const [coordinates, setCoordinates] = useState<AgentChatCoordinatePair | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let historyInvalidated = false;
-    setHistoryEntries([]);
-    setLiveEntries([]);
-    setSessionCleared(false);
-    setCoordinates(null);
-
-    void store
-      .request(`/api/v1/agent/sessions/${encodeURIComponent(ledgerObjectiveId)}/chat-history`, {
-        method: "GET",
-        signal: controller.signal,
-      })
-      .then(async (response) => {
-        if (controller.signal.aborted || historyInvalidated || !response.ok) return;
-        const payload = (await response.json().catch(() => null)) as { readonly entries?: unknown } | null;
-        if (controller.signal.aborted || historyInvalidated || !Array.isArray(payload?.entries)) return;
-        const parsed: AgentChatTranscriptEntry[] = [];
-        let lastCoord: AgentChatCoordinatePair | null = null;
-        for (const raw of payload.entries) {
-          const row = readChatJournalEvent(typeof raw === "string" ? raw : JSON.stringify(raw));
-          if (!row) continue;
-          if (row.event.kind === "coordinates") {
-            lastCoord = { model: row.event.model, effort: row.event.effort };
-          }
-          const mapped = journalEventToTranscriptEntry(row);
-          if (mapped) parsed.push(mapped);
-        }
-        if (controller.signal.aborted || historyInvalidated) return;
-        setHistoryEntries(parsed);
-        if (lastCoord) setCoordinates((prev) => prev ?? lastCoord);
-      })
-      .catch(() => undefined);
-
-    const session = createChatSocketSession({
-      objectiveId: ledgerObjectiveId,
-      serverStore: store,
-      onConnection: (next) => {
-        if (next === "open") {
-          setLiveEntries([]);
-        }
-      },
-      onEvent: (raw) => {
-        const row = readChatJournalEvent(raw);
-        if (!row) return;
-        if (row.event.kind === "cleared") {
-          historyInvalidated = true;
-          controller.abort();
-          setHistoryEntries([]);
-          setLiveEntries([]);
-          setCoordinates(null);
-          setSessionCleared(true);
-          return;
-        }
-        if (row.event.kind === "coordinates") {
-          setCoordinates({ model: row.event.model, effort: row.event.effort });
-          return;
-        }
-        const mapped = journalEventToTranscriptEntry(row);
-        if (mapped) {
-          setSessionCleared(false);
-          setLiveEntries((prev) => [...prev, mapped]);
-        }
-      },
-    });
-    session.start();
-
-    return () => {
-      controller.abort();
-      session.dispose();
-    };
-  }, [store, ledgerObjectiveId]);
-
-  const fallbackEntries = useMemo<readonly AgentChatTranscriptEntry[]>(() => (
-    timeline.entries.flatMap((entry): AgentChatTranscriptEntry[] => {
-      if (entry.kind === "message" && entry.speaker.objectiveId === ledgerObjectiveId) {
-        const ev: AgentChatTranscriptEvent = entry.speaker.kind === "human"
-          ? { kind: "dispatch", text: entry.text, ...(entry.at != null ? { at: entry.at } : {}) }
-          : { kind: "text", text: entry.text };
-        return [{ event: ev, ...(entry.at != null ? { at: entry.at } : {}) }];
-      }
-      if (entry.kind === "delegation" && entry.sender.objectiveId === ledgerObjectiveId) {
-        const toolId = entry.id;
-        const out: AgentChatTranscriptEntry[] = [{
-          event: { kind: "tool", id: toolId, name: "member_message", detail: entry.text },
-          ...(entry.at != null ? { at: entry.at } : {}),
-        }];
-        if (entry.result || entry.ok !== undefined) {
-          out.push({
-            event: { kind: "tool-result", id: toolId, ok: entry.ok !== false, summary: entry.result },
-            ...(entry.at != null ? { at: entry.at } : {}),
-          });
-        }
-        return out;
-      }
-      if (entry.kind === "session-error" && entry.objectiveId === ledgerObjectiveId) {
-        return [{
-          event: { kind: "note", text: entry.code, tone: "warn", ...(entry.at != null ? { at: entry.at } : {}) },
-          ...(entry.at != null ? { at: entry.at } : {}),
-        }];
-      }
-      return [];
-    })
-  ), [timeline.entries, ledgerObjectiveId]);
-
-  const entries = liveEntries.length > 0
-    ? liveEntries
-    : sessionCleared
-      ? []
-      : historyEntries.length > 0
-        ? historyEntries
-        : fallbackEntries;
-
-  const participant = timeline.participants.find((p) => p.speaker.objectiveId === ledgerObjectiveId)?.speaker ?? {
-    kind: (ledgerObjectiveId === objective.id ? "commander" : "member") as "commander" | "member",
-    objectiveId: ledgerObjectiveId,
-    name: objective.title,
-  };
-
-  return (
-    <div
-      ref={ledgerRef}
-      className="companion-objective-drawer-body companion-objective-ledger-wrap"
-      data-companion-objective-ledger={ledgerObjectiveId}
-    >
-      <CompanionInlineSearchBar
-        open={searchOpen}
-        locale={locale}
-        platform={platform}
-        scopeRef={ledgerRef}
-        onClose={onCloseSearch}
-      />
-      <div ref={setDockHostEl} className="companion-conversation-dock-host">
-        <ConversationDockHost.Provider value={dockHostEl}>
-          <ContextRailHost scope={{ kind: "objective", objectiveId: objective.id, bodyObjectiveId: ledgerObjectiveId }}>
-            <AgentLedger
-              speaker={participant}
-              commodoreId={commodoreId}
-              language={locale}
-              onBack={onBack}
-              entries={entries}
-              coordinates={coordinates}
-            />
-          </ContextRailHost>
-        </ConversationDockHost.Provider>
-      </div>
-    </div>
-  );
-}
-
 function CompanionObjectiveDetail({
   store,
   commodoreId,
@@ -3339,7 +3074,6 @@ function CompanionObjectiveDetail({
   const [error, setError] = useState<string | null>(null);
   const [viewingEvidenceId, setViewingEvidenceId] = useState<string | null>(null);
   const [viewingSharedEntry, setViewingSharedEntry] = useState<SharedFolderEntry | null>(null);
-  const [ledgerObjectiveId, setLedgerObjectiveId] = useState<string | null>(null);
   const [planFormOpen, setPlanFormOpen] = useState(false);
   const [planContext, setPlanContext] = useState("");
   const [extendOpen, setExtendOpen] = useState(false);
@@ -3361,7 +3095,6 @@ function CompanionObjectiveDetail({
     setError(null);
     setViewingEvidenceId(null);
     setViewingSharedEntry(null);
-    setLedgerObjectiveId(null);
     setPlanFormOpen(false);
     setPlanContext("");
     setExtendOpen(false);
@@ -3566,23 +3299,6 @@ function CompanionObjectiveDetail({
     );
   }
 
-  if (ledgerObjectiveId) {
-    return (
-      <CompanionObjectiveLedger
-        store={store}
-        commodoreId={commodoreId}
-        objective={objective}
-        ledgerObjectiveId={ledgerObjectiveId}
-        timeline={timeline}
-        locale={locale}
-        platform={platform}
-        searchOpen={searchOpen}
-        onCloseSearch={onCloseSearch}
-        onBack={() => setLedgerObjectiveId(null)}
-      />
-    );
-  }
-
   const chosenFollowups = openFollowupCandidates.filter((candidate) => selectedFollowups.has(candidate.id));
   const hasLiveFlow = timeline.entries.length > 0;
 
@@ -3608,16 +3324,6 @@ function CompanionObjectiveDetail({
           </button>
         </div>
         <div className="companion-objective-subhead-actions">
-          {(objective.commander?.started || objective.commenced || objective.done) ? (
-            <button
-              type="button"
-              className="companion-objective-nav-btn"
-              data-companion-objective-open-ledger={objective.id}
-              onClick={() => setLedgerObjectiveId(objective.id)}
-            >
-              {strings.objectivesLedgerAction}
-            </button>
-          ) : null}
           {!objective.archived ? (
             <button
               type="button"
@@ -3757,7 +3463,6 @@ function CompanionObjectiveDetail({
                 language={locale}
                 variant="thread"
                 awaitingCheckpoint={Boolean(objective.awaitingReview || objective.awaitingHandoff)}
-                onOpenLedger={(targetId) => setLedgerObjectiveId(targetId)}
                 composer={canControlActive ? (
                   <GroupComposer
                     rootObjectiveId={objective.id}
@@ -5250,7 +4955,6 @@ function CompanionCommodoreConversation({
       openBoardAction={openBoardAction}
       openUIOpen={openUIOpen}
       Conversation={AgentConversation}
-      Ledger={AgentLedger}
       failure={composerFailure}
       onFailureChange={setComposerFailure}
       alternateBody={mapScreen}
@@ -6174,10 +5878,8 @@ export function mountCompanionChat(
   const commodoreDeps: CommodoreClientDeps = {
     api: baseCaps.api,
     chat: {
-      Transcript: AgentChatTranscript,
       Conversation: AgentConversation,
       DecisionCard: CompanionDecisionCard,
-      Ledger: AgentLedger,
     },
     rail: baseCaps.rail,
     consoleEvents,
@@ -6223,9 +5925,6 @@ export function mountCompanionChat(
         return selection ? { surfaceId: selection.surfaceId, params: selection.params } : null;
       },
       subjectObjectiveId: () => null,
-      ledgerObjectiveId: () => null,
-      openLedger: () => undefined,
-      subscribeLedger: () => () => undefined,
     },
     objectiveRecords: baseCaps.objectiveRecords,
     navigate: baseCaps.navigate,

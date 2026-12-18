@@ -28,7 +28,7 @@ import type {
  *
  * 타 피처의 내부 구현 경로를 직접 import하지 않고 공개 계약과 주입 포트만 소비한다.
  */
-export type WorldConversationInitialIntent = "chat" | "goals" | "map" | "ledger" | null;
+export type WorldConversationInitialIntent = "chat" | "goals" | "map" | null;
 
 export interface WorldMessageResult {
   readonly ok: boolean;

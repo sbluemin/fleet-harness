@@ -1,8 +1,6 @@
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
-import { commodoreName, renameCommodore, subscribeCommodorePruned, useCommodoreName } from "./commodore-state.js";
-import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
-import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { commodoreName, renameCommodore, useCommodoreName } from "./commodore-state.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -97,51 +95,6 @@ export function CommodoreZoneHost(): null {
     if (commodoreId && COMMODORE_UUID.test(commodoreId)) setZoneCommodore(commodoreId);
   }, [commodoreId]);
   return null;
-}
-
-/* ── 사령관 원장 — 가운데 칸의 읽기 전용 턴 기록 ─────────────────────── */
-
-/**
- * 원장을 연 Theater — 그룹 대화의 지휘관 원장처럼 가운데 칸 상태로만, 페이지 수명 동안 쥔다(저장하지 않고 다른 표면과 나누지 않는다).
- * 원장은 채팅뷰와 같은 펼친 턴 기록(`ctx.chat.Transcript` + `commodoreChatEntries`)이다 — 턴 중 주입·대기·다시 실음이 그 어휘로 선다.
- */
-const ledgers = new Set<string>();
-const ledgerListeners = new Set<() => void>();
-
-subscribeCommodorePruned((commodoreId) => {
-  if (ledgers.delete(commodoreId)) {
-    for (const listener of ledgerListeners) listener();
-  }
-});
-subscribeCommodoreLifecycle((event) => {
-  if (event.op !== "removed") return;
-  let changed = ledgers.delete(event.commodoreId);
-  for (const theaterId of event.theaterIds) {
-    if (ledgers.delete(theaterId)) changed = true;
-  }
-  if (changed) {
-    for (const listener of ledgerListeners) listener();
-  }
-});
-subscribeActiveServer((_store, reason) => {
-  if (reason === "switch" && ledgers.size > 0) {
-    ledgers.clear();
-    for (const listener of ledgerListeners) listener();
-  }
-}, { immediate: false });
-
-function setCommodoreLedger(theaterId: string, open: boolean): void {
-  if (ledgers.has(theaterId) === open) return;
-  if (open) ledgers.add(theaterId); else ledgers.delete(theaterId);
-  for (const listener of ledgerListeners) listener();
-}
-
-function useCommodoreLedger(theaterId: string): boolean {
-  return useSyncExternalStore(
-    (listener) => { ledgerListeners.add(listener); return () => { ledgerListeners.delete(listener); }; },
-    () => ledgers.has(theaterId),
-    () => false,
-  );
 }
 
 /* ── 실패 한 줄 — 가운데 본문과 머리 pill 옆 지우기 단추가 함께 쓴다 ─────────── */
@@ -479,8 +432,6 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
   const activeBoardAsk = readOnly ? null : boardAsk;
   const failure = useConversationFailure(commodoreId);
   const setFailure = useCallback((next: string | null) => setConversationFailure(commodoreId, next), [commodoreId]);
-  const ledgerOpen = useCommodoreLedger(commodoreId);
-  const setLedgerOpen = useCallback((open: boolean) => setCommodoreLedger(commodoreId, open), [commodoreId]);
 
   // 다시 들어오면 채팅으로 시작한다 — 신경망으로 연 대화(없어진 「정보」 칸 주소)만 신경망에서 그 노드를 고른 채 시작한다.
   const startMapRef = useRef(startMap);
@@ -492,10 +443,9 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
     setCommodoreMapSelection(commodoreId, landing.node);
   }, [commodoreId]);
 
-  // 보드에서 질문으로 직행하면 원장·신경망 위에 가려지지 않게 대화 본문으로 돌아온다.
+  // 보드에서 질문으로 직행하면 신경망 위에 가려지지 않게 대화 본문으로 돌아온다.
   useEffect(() => {
     if (!activeBoardAsk) return;
-    setCommodoreLedger(commodoreId, false);
     setCommodoreMapMode(commodoreId, "chat");
   }, [activeBoardAsk, commodoreId]);
 
@@ -567,8 +517,6 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
       chatWidth={chatWidth}
       composerActions={!readOnly}
       separateObjectives={!readOnly}
-      ledgerOpen={ledgerOpen}
-      onLedgerOpenChange={setLedgerOpen}
       failure={failure}
       onFailureChange={setFailure}
       alternateBody={mapScreen}

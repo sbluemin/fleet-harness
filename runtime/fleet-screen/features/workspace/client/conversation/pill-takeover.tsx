@@ -120,7 +120,7 @@ export function ConversationPill({ takeover, label, onPress, expanded, buttonRef
 }) {
   const { shown, phase } = usePillTakeoverPhase(takeover);
   const taken = phase === "in";
-  const detailsButton = Boolean(onPress) || Boolean(taken && shown?.onOwnerPress);
+  const detailsButton = !taken && Boolean(onPress);
   const ref = useRef<HTMLDivElement | null>(null);
   usePillMorphWidth(ref, taken ? shown?.key ?? null : null, phase);
   useLayoutEffect(() => {
@@ -132,7 +132,7 @@ export function ConversationPill({ takeover, label, onPress, expanded, buttonRef
     <div ref={ref} className={`conversation-pill conversation-pill-host${className ? ` ${className}` : ""}`} data-takeover={taken || undefined} data-phase={phase} id={shown?.id} role={shown ? "group" : undefined} aria-label={shown?.label} onKeyDown={taken ? shown?.onKeyDown : undefined}>
       {lead ? <span className="conversation-pill-lead" hidden={taken || undefined}>{lead}</span> : null}
       {detailsButton ? (
-        <button ref={buttonRef} type="button" className="conversation-pill-details" aria-label={taken ? shown?.ownerLabel : label} aria-expanded={taken ? undefined : expanded} onClick={taken ? shown?.onOwnerPress : onPress} inert={(taken && !shown?.onOwnerPress) || undefined}>
+        <button ref={buttonRef} type="button" className="conversation-pill-details" aria-label={label} aria-expanded={expanded} onClick={onPress}>
           {children}
         </button>
       ) : (

@@ -21,10 +21,10 @@ const attachment = z.union([
   z.object({ quote: z.object({ kind: z.enum(["comment", "question"]), excerpt: text, note: text.optional(), source: z.object({ label: text, ref: text.optional() }) }) }),
 ]);
 const dispatch = { text, queueId: text.optional(), format: z.literal("markdown").optional(), attachments: attachment.array().optional(), at, by: origin.optional() };
+// Ignore obsolete detail sections without dropping the surrounding history event.
 const toolDetail = z.object({ sections: z.object({
-  kind: z.enum(["command", "output", "read", "write", "before", "after", "message", "result"]), text,
-  truncated: flag, totalLines: num.optional(), firstLine: num.optional(), masked: z.literal(true).optional(), pair: num.optional(),
-}).array() }).optional();
+  kind: z.enum(["message", "result"]), text,
+}).array() }).optional().catch(undefined);
 const usage = { tokens: num.optional(), tools: num.optional(), durationMs: num.optional() };
 const slices = z.object({
   name: text, tokens: num, server: text.optional(), source: text.optional(), plugin: text.optional(), groupLabel: text.optional(),

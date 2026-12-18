@@ -61,7 +61,6 @@ import {
 } from "../../../commodore/client/commodore-objective-panel-store.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
-import { openLedger } from "../../../execution/client/agent/chat/group/install.js";
 import { PluginObjectiveRenderer } from "../objective-renderer.js";
 import { buildObjectiveHeaderMembers, ConversationAvatarHeader } from "./conversation-avatar-header.js";
 import { publishConversationClusters, publishConversationStandIn, publishConversationSubject, useConversationBodyRenderer, useConversationObjectiveRename, useConversationStandIn, useConversationStandInComposer } from "./conversation-slots.js";
@@ -1626,7 +1625,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   // ── 브라우저 — 메인 창 오른쪽 셸 칸 또는 독립 창에 선다 ──
   const offersBrowser = descriptor?.companions?.some((panel) => panel.id === BROWSER_COMPANION_ID) === true;
   // 칸이 여는 브라우저의 주인은 늘 이 대화의 루트다 — 구성원(자식 세션)은 Objective 이 아니라 루트의 브라우저를 함께 쓰므로,
-  // 구성원 원장을 보는 중에 링크로 열어도 그룹채팅과 같은 탭 집합이 열린다.
+  // 구성원에 초점이 있을 때 링크로 열어도 그룹채팅과 같은 탭 집합이 열린다.
   // 브라우저 표면은 Console 전역 수명이므로 대화를 바꿔도 유지한다.
   const openObjectiveBrowser = useCallback(() => { openBrowserPane(); }, []);
   const closeBrowser = useCallback(() => { closeBrowserSurface(); }, []);
@@ -1727,14 +1726,9 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
     state,
     clusters: clusterIndex.clusters,
     activeMemberId: bodyOwner !== objectiveRecord ? bodyOwner.id : null,
-    formatLedgerAria: (name) => t("conversation.pill.memberLedgerAria", { name }),
     formatCrewAria: (name) => t("conversation.pill.memberCrewAria", { name }),
-    onSelectMember: (member) => {
-      if (member.hasSession) {
-        openLedger(objectiveRecord.id, bodyOwner.id === member.id ? null : member.id);
-      } else {
+    onSelectMember: () => {
         openObjectiveDetail({ objectiveId: objectiveRecord.id, section: "members" });
-      }
     },
   }) : [];
   const clusterHeaderConfig = isObjectiveCluster ? {
@@ -1759,8 +1753,8 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
           state: objectiveMongleState,
           activityObjectiveId: objectiveRecord.id,
           active: bodyOwner === objectiveRecord,
-          ariaLabel: t("conversation.pill.returnGroup"),
-          onPress: () => { openLedger(objectiveRecord.id, null); },
+          ariaLabel: t("conversation.pill.memberCrewAria", { name: t("conversation.pill.roleCommander") }),
+          onPress: () => { openObjectiveDetail({ objectiveId: objectiveRecord.id, section: "members" }); },
         },
       },
     } : {}),

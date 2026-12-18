@@ -3,7 +3,6 @@ import Foundation
 // Navigation and decisions are deliberately separate. Opening a row never answers it.
 enum AttentionDestination: Hashable, Sendable {
   case commander(ownerId: String, objectiveId: String)
-  case ledger(ownerId: String, objectiveId: String, participantId: String)
   case information(ownerId: String, objectiveId: String)
   case question(ownerId: String, askId: String)
   case approvals

@@ -1394,30 +1394,3 @@ function showObjectiveConversation(objectiveId: string, theaterId: string): bool
   // 목표의 theaterId 는 등록 Theater 가 아니다 — 호스트가 오른쪽 패널·도구모음의 Theater 를 사령관으로 고르게 함께 싣는다.
   return conversation.open(FRESH_SURFACE_ID, { objectiveId, theaterId, commodoreId: objective.commodoreId });
 }
-
-/**
- * 구성원 탭 줄의 원장 — 호스트 「구성원」 탭의 줄 누름과 같다(그 탭은 목표가 있는 대화에서 이 탭으로 대신 선다). 지금 연 참여자를 다시
- * 누르면 대화로 돌아간다. 가운데 칸이 그 목표의 대화가 아니면 지휘관 대화부터 세운다. 원장을 열 수 없는 호스트에서는 null·무동작이다.
- */
-export function ledgerObjectiveOf(rootObjectiveId: string): string | null {
-  return installed?.conversation?.ledgerObjectiveId?.(rootObjectiveId) ?? null;
-}
-export function canOpenLedger(): boolean {
-  return !!installed?.conversation?.openLedger && installed.conversation.isActive();
-}
-export function toggleLedger(rootObjectiveId: string, objectiveId: string): void {
-  const host = installed;
-  const conversation = host?.conversation;
-  if (!host || !conversation?.openLedger) return;
-  const subject = conversation.subjectObjectiveId?.() ?? null;
-  const subjectRoot = subject ? host.consoleState.getObjectiveRecords({ nested: true }).find((objectiveRecord) => objectiveRecord.id === subject)?.parentObjectiveId ?? subject : null;
-  if (subjectRoot !== rootObjectiveId) host.objectiveRecords.focus(rootObjectiveId, { snap: "full" });
-  conversation.openLedger(rootObjectiveId, ledgerObjectiveOf(rootObjectiveId) === objectiveId ? null : objectiveId);
-}
-export function subscribeLedger(listener: () => void): () => void {
-  return installed?.conversation?.subscribeLedger?.(listener) ?? (() => undefined);
-}
-export function useLedgerObjective(rootObjectiveId: string): string | null {
-  const read = () => ledgerObjectiveOf(rootObjectiveId);
-  return useSyncExternalStore(subscribeLedger, read, read);
-}

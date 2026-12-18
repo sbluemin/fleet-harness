@@ -30,7 +30,6 @@ import { modelPoolSettingsSection as agentSettingsSection } from "../../../model
 import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
 import { installGroupTimeline, useGroupClusters } from "./chat/group-timeline-store.js";
-import { setCommanderLedger } from "./chat/group/commander-ledger.js";
 import { disposeGroupComposerDraft } from "./chat/group/group-composer.js";
 import { installGroupConversationSurface } from "./chat/group/index.js";
 import { clearSessionActivity, startAgentConnection } from "./connection.js";
@@ -79,7 +78,6 @@ export const agentExecution: ClientFeatureDescriptor = {
       disposeObjectiveViewState(objectiveId, originatingStore);
       disposeGroupComposerDraft(objectiveId, originatingStore);
       clearComposerInbox(objectiveId, originatingStore);
-      setCommanderLedger(objectiveId, false, originatingStore);
       clearObjectiveReveal(objectiveId);
       clearObjectiveMarks(objectiveId, originatingStore);
       clearSessionActivity(objectiveId, originatingStore);
@@ -135,16 +133,12 @@ function takeLaunchAttachmentOrigin(id: string): ServerStore | null {
   return store;
 }
 
-/** 플러그인 소유 에이전트 기록의 채팅 렌더러 — 코어가 플러그인 install 컨텍스트의 `chat.Transcript` 로 넘긴다. */
-export { AgentChatTranscript } from "./chat/chat-transcript.js";
 /** 플러그인 소유 대화의 대화 화면 렌더러 — 코어가 플러그인 install 컨텍스트의 `chat.Conversation` 으로 넘긴다. */
 export { AgentConversation } from "./chat/agent-conversation.js";
 /** 입력창 위 한 줄(왼쪽 진행 줄, 오른쪽 끝 호스트 요약) — 목표 그룹 입력창이 요약 칸으로 쓴다. */
 export { ComposerTopEntries } from "./chat/composer-top-entries.js";
 /** 플러그인이 사람에게 묻는 결정 카드 — 코어가 플러그인 install 컨텍스트의 `chat.DecisionCard` 로 넘긴다. 그룹 대화의 결정 카드와 같은 컴포넌트다. */
 export { AgentDecisionCard } from "./chat/agent-decision-card.js";
-/** 참여자의 원장 — 코어가 플러그인 install 컨텍스트의 `chat.Ledger` 로 넘긴다. 그룹 대화가 지휘관 원장을 여는 그 틀·본문·바닥 줄이다. */
-export { AgentLedger } from "./chat/agent-ledger.js";
 
 export const objectiveRecordKinds = [agentObjectiveKind] as const;
 
@@ -186,7 +180,7 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
       removeSession(id);
     }
   });
-  // 영구 삭제된 Objective 은 복원될 수 없으므로 그룹 초안(로컬 blob: URL 만 해제)·수신함·지휘관 원장·리빌 캐시를 정리한다.
+  // 영구 삭제된 Objective 은 복원될 수 없으므로 그룹 초안(로컬 blob: URL 만 해제)·수신함·리빌 캐시를 정리한다.
   const disposePurged = ctx.consoleEvents.subscribe(OBJECTIVE_PURGED_EVENT, (payload) => {
     const record = payload as { readonly objectiveId?: unknown; readonly objectiveIds?: unknown } | null;
     const ids = [
@@ -196,7 +190,6 @@ export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
     for (const id of ids) {
       disposeGroupComposerDraft(id, undefined, { remoteDiscard: false });
       clearComposerInbox(id);
-      setCommanderLedger(id, false);
       clearObjectiveReveal(id);
     }
   });

@@ -145,7 +145,7 @@ export interface WorldPanelModalProps {
  * 더 월드 좌측(사이드바 오른쪽) 풀하이트 플로팅 글래스 「사령관·지휘관 콘솔」 드로어.
  *
  * 탭 바 없이 콘솔과 동일한 실제 사령관 대화·신경망·우측 ContextRail 카드와
- * 지휘관 플로우(`CommanderFlowConversation`)·읽기 전용 원장·우측 카드를 공유한다.
+ * 지휘관 플로우(`CommanderFlowConversation`)·우측 카드를 공유한다.
  */
 export const WorldPanelModal = memo(function WorldPanelModal({
   actor,
@@ -531,7 +531,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
 
   const initialIntent: WorldConversationInitialIntent = isCommodore
     ? (mode === "goals" ? "goals" : mode === "info" ? "map" : "chat")
-    : (mode === "info" ? "ledger" : "chat");
+    : "chat";
 
   useWorldDrawerComposerFocus({
     drawerRef,
@@ -1041,7 +1041,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </div>
       ) : null}
 
-      {/* 드로어 본문: 사령관(대화·신경망·우측 카드) / 지휘관·구성원(플로우·원장·우측 카드) 공용 콘솔 표면 */}
+      {/* 드로어 본문: 사령관(대화·신경망·우측 카드) / 지휘관·구성원(플로우·우측 카드) 공용 콘솔 표면 */}
       <div className="the-world-drawer-body is-chat">
         {deps.renderActorConversation({
           actor,

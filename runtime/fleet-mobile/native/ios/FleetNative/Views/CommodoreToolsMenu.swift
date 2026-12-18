@@ -74,11 +74,11 @@ private struct CommodoreDetailPresentation<Detail: View>: ViewModifier {
 // MARK: - Detail
 
 /// The detail rows in 6272638ac `CommodoreMobileProfile` order: the first card is map · sessions · theaters ·
-/// log · routines, the second info · settings.
+/// routines, the second info · settings.
 enum CommodoreDetailSection: String, Hashable, CaseIterable {
-  case map, sessions, theaters, log, routines, info, settings
+  case map, sessions, theaters, routines, info, settings
 
-  static let firstCard: [CommodoreDetailSection] = [.map, .sessions, .theaters, .log, .routines]
+  static let firstCard: [CommodoreDetailSection] = [.map, .sessions, .theaters, .routines]
   static let secondCard: [CommodoreDetailSection] = [.info, .settings]
 
   var icon: String {
@@ -86,7 +86,6 @@ enum CommodoreDetailSection: String, Hashable, CaseIterable {
     case .map: "point.3.connected.trianglepath.dotted"
     case .sessions: "scope"
     case .theaters: "folder"
-    case .log: "list.bullet.rectangle"
     case .routines: "clock"
     case .info: "info.circle"
     case .settings: "gearshape"
@@ -99,7 +98,6 @@ enum CommodoreDetailSection: String, Hashable, CaseIterable {
     case .map: ko ? "신경망" : "Network"
     case .sessions: ko ? "지휘관 세션" : "Commander sessions"
     case .theaters: ko ? "작전 구역" : "Theaters"
-    case .log: ko ? "기록" : "Log"
     case .routines: ko ? "활동" : "Tasks"
     case .info: ko ? "정보" : "Info"
     case .settings: ko ? "설정" : "Settings"
@@ -123,7 +121,7 @@ enum CommodoreDetailValues {
 
   static func count(_ n: Int, isKorean: Bool) -> String { isKorean ? "\(n)개" : "\(n)" }
 
-  /// `사용 · 세션 N · 누적 $X.XX` — the foot shows sessions and cost only; handled actions live on the log row.
+  /// `사용 · 세션 N · 누적 $X.XX` — the foot shows sessions and cost only..
   static func usage(sessionCount: Int, costUsd: Double, isKorean: Bool) -> String {
     let cost = String(format: "%.2f", costUsd)
     return isKorean
@@ -474,12 +472,6 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
           }
           .navigationTitle(isKorean ? "보관한 완료 목표" : "Archived completed objectives")
         }
-      case .log:
-        // The old phone log sends from the log: the conversation's own composer, borrowed (not remounted).
-        CommodoreLogView(session: session, commodore: commodore, isKorean: isKorean, onRequest: onRequest)
-          .safeAreaInset(edge: .bottom, spacing: 0) {
-            CommodoreLogComposer(session: session, commodoreId: commodore.commodoreId)
-          }
       case .theaters:
         CommodoreProfileView(store: profile, focus: .theaters, showsDescription: false, title: section.title(isKorean))
       case .settings:
@@ -556,8 +548,6 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     case .theaters:
       let labels = profile.summary.map { $0.theaters.map(\.label) } ?? commodore.theaters.map(\.label)
       return CommodoreDetailValues.theaters(labels, isKorean: isKorean)
-    case .log:
-      return commodoreLogValue(run: profile.view?.run, isKorean: isKorean)
     case .routines:
       guard let snapshot = routines.snapshot else { return nil }
       return CommodoreDetailValues.routines(enabled: snapshot.enabledCount, isKorean: isKorean)

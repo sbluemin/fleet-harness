@@ -1586,14 +1586,6 @@
   flex: 1 1 auto;
 }
 
-.companion-objective-ledger-wrap {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
 
 .companion-switcher-step-btn:hover {
   background: var(--wash-hover);

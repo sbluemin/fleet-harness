@@ -37,12 +37,6 @@ struct ConversationStrings: Sendable {
     ko ? "읽기 전용 세션이라 메시지를 보낼 수 없어요." : "Read-only session. Messages cannot be sent."
   }
   var sendButtonLabel: String { ko ? "보내기" : "Send" }
-  /// Shown in place of the conversation composer while the detail's Log section holds it.
-  var composerLeasedHint: String { ko ? "기록 화면에서 입력하고 있어요." : "You're typing in the Log." }
-  /// Shown in the Log when the conversation's composer is not available to borrow.
-  var composerUnavailableHint: String {
-    ko ? "대화 화면에서 입력하고 있어요. 대화로 돌아가 보내 주세요." : "The conversation is using the composer. Send from the conversation."
-  }
   var retryButtonLabel: String { ko ? "다시 시도" : "Try again" }
   var jumpToBottomLabel: String { ko ? "맨 아래로 이동" : "Jump to latest message" }
   var writingLabel: String { ko ? "작성 중…" : "Writing…" }

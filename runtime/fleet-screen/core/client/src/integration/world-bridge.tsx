@@ -1,14 +1,12 @@
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
-import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useConsoleState } from "../hooks/use-store.js";
 import { useOptionalActiveServerStore } from "../runtime/screen-context.js";
 import { subscribeServerRouteSwitch } from "../runtime/server-route.js";
 import { createServerBucket, getActiveServer, requestServer } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import type { ObjectiveGeometry, ObjectiveRecord } from "./types.js";
-import { useHostCapabilities } from "./use-host-capabilities.js";
+import type { ObjectiveRecord } from "./types.js";
 
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionFailureWord, actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
@@ -71,11 +69,8 @@ import {
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../features/computer-use/client/computer-screen-share.js";
-import { agentObjectiveKind } from "../../../../features/execution/client/agent/index.js";
 import { OpenUINavigationContext, OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
-import { pluginRuntimeState } from "../../../../features/execution/client/objective-activity.js";
-import type { ObjectiveRenderContext } from "../../../../features/execution/shared/client-contract.js";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import { suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
 import { stopAgentChatTurn } from "../../../../features/execution/client/agent/api.js";
@@ -83,7 +78,6 @@ import { getAgentState, getSessionStep, getSessionStepDetail, subscribe as subsc
 import { CommanderFlowConversation } from "../../../../features/execution/client/agent/chat/group/commander-flow.js";
 import { DecisionCard, UseRequestGroupCard } from "../../../../features/execution/client/agent/chat/group/group-cards.js";
 import { fillGroupComposerDraft, GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
-import { MemberLedger } from "../../../../features/execution/client/agent/chat/group/install.js";
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
@@ -913,7 +907,7 @@ function ObjectiveFeedBoundary({ id, ...props }: OriginBoundaryProps) {
   return <WorldLinkBoundary {...props} port={port} />;
 }
 
-/** 혼합 피드는 원장처럼 읽기 전용이다. 열기 포트는 현재 선택이 아니라 원본 대화에서 얻는다. */
+/** 혼합 피드는 읽기 전용이다. 열기 포트는 현재 선택이 아니라 원본 대화에서 얻는다. */
 export function renderChatMarkdown(entry: WorldChatFeedEntry, language: ConsoleLocale): ReactNode {
   const origin = entry.openUIOrigin;
   const body = <StreamedMarkdown text={entry.text} streaming={!!entry.streaming} preserveStreamingDom language={language}
@@ -1101,7 +1095,6 @@ function WorldCommodoreConversationHost({
   const ct = getCommodoreT(locale);
   const { view } = useCommodore(commodoreId);
   const [failure, setFailure] = useState<string | null>(null);
-  const [ledgerOpen, setLedgerOpen] = useState(false);
   const [mapFailure, setMapFailure] = useState<string | null>(null);
 
   const mapMode = useCommodoreMapMode(commodoreId);
@@ -1112,7 +1105,6 @@ function WorldCommodoreConversationHost({
     setCommodoreMapMode(commodoreId, initialIntent === "map" ? "map" : "chat");
     setFailure(null);
     setMapFailure(null);
-    setLedgerOpen(false);
     if (initialIntent === "goals") {
       setContextFlyout(contextRailExtraFlyoutId("goals"));
     } else {
@@ -1202,8 +1194,6 @@ function WorldCommodoreConversationHost({
           inlineWorking
           composerTopEntries
           composerSettings
-          ledgerOpen={ledgerOpen}
-          onLedgerOpenChange={setLedgerOpen}
           failure={failure}
           onFailureChange={setFailure}
           alternateBody={mapScreen}
@@ -1221,62 +1211,6 @@ function WorldCommodoreConversationHost({
 
 function stopObjectiveParticipant(speaker: ConversationSpeaker): Promise<void> {
   return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId, undefined, getActiveServer()) : Promise.resolve();
-}
-
-const WORLD_LEDGER_DEFAULT_GEOMETRY: ObjectiveGeometry = { x: 0, y: 0, width: 560, height: 720, zIndex: 0 };
-function noopLedgerAction(): void {}
-
-/** 더 월드 드로어 안의 읽기 전용 원장 본문 — 콘솔 본문 풀과 충돌하지 않게 `agentObjectiveKind.render`를 직접 감싼다. */
-function WorldObjectiveLedgerBody({
-  objectiveRecord,
-  language,
-  onClose,
-}: {
-  readonly objectiveRecord: ObjectiveRecord;
-  readonly language: ConsoleLocale;
-  readonly onClose: () => void;
-}) {
-  const consoleState = useConsoleState();
-  const capabilities = useHostCapabilities();
-  const runtimeState = pluginRuntimeState(
-    consoleState.objectiveRecordRuntime,
-    consoleState.objectiveRecordRuntimeHydration,
-    objectiveRecord.id,
-  );
-  const renderContext = useMemo<ObjectiveRenderContext>(() => ({
-    objectiveId: objectiveRecord.id,
-    theaterId: objectiveRecord.theaterId,
-    pluginId: null,
-    type: "agent",
-    objectiveRecord,
-    geometry: WORLD_LEDGER_DEFAULT_GEOMETRY,
-    active: true,
-    zoom: 1,
-    theme: consoleState.activeTheme,
-    language,
-    api: capabilities.api,
-    lifecycle: capabilities.lifecycle,
-    notifications: capabilities.notifications,
-    objectiveRecords: capabilities.objectiveRecords,
-    preferences: capabilities.preferences,
-    runtime: capabilities.runtime,
-    runtimeState,
-    bodyLive: true,
-    statusDetail: capabilities.statusDetail,
-    composer: capabilities.composer,
-    navigate: capabilities.navigate,
-    rail: capabilities.rail,
-    onActivate: noopLedgerAction,
-    onClose,
-    onGeometryChange: noopLedgerAction,
-  }), [objectiveRecord, consoleState.activeTheme, language, capabilities, runtimeState, onClose]);
-
-  if (!agentObjectiveKind.render) return null;
-  return (
-    <FeatureErrorBoundary fallback={null}>
-      {agentObjectiveKind.render(renderContext) as ReactNode}
-    </FeatureErrorBoundary>
-  );
 }
 
 function useWorldGroupUseRequests(rootObjectiveId: string): readonly ObjectiveUseRequest[] {
@@ -1297,7 +1231,6 @@ function WorldObjectiveConversationHost({
   actor,
   rootObjectiveId,
   initialFocusObjectiveId = null,
-  initialLedgerObjectiveId = null,
   onOpenObjective,
   onOpenCommodore,
   onClose,
@@ -1305,7 +1238,6 @@ function WorldObjectiveConversationHost({
   readonly actor: WorldActorSpec;
   readonly rootObjectiveId: string;
   readonly initialFocusObjectiveId?: string | null | undefined;
-  readonly initialLedgerObjectiveId?: string | null | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onClose: () => void;
@@ -1318,17 +1250,15 @@ function WorldObjectiveConversationHost({
   const clusters = useGroupClusters();
   const useRequests = useWorldGroupUseRequests(rootObjectiveId);
   const [answered, setAnswered] = useState<readonly string[]>([]);
-  const [openLedgerId, setOpenLedgerId] = useState<string | null>(initialLedgerObjectiveId ?? null);
 
   useEffect(() => {
     ensureObjectiveTimeline(rootObjectiveId);
     setAnswered([]);
-    setOpenLedgerId(initialLedgerObjectiveId ?? null);
     setContextFlyout(null);
     return () => {
       setContextFlyout(null);
     };
-  }, [rootObjectiveId, initialLedgerObjectiveId]);
+  }, [rootObjectiveId]);
 
   const conversation = useMemo(
     () => clusters.find((cluster) => cluster.conversation?.objectiveId === rootObjectiveId)?.conversation ?? null,
@@ -1390,17 +1320,7 @@ function WorldObjectiveConversationHost({
     };
   }, [consoleState.objectiveRecords, consoleState.nestedObjectiveRecords, rootObjectiveId, snapshot.participants, actor.commodoreId, actor.name]);
 
-  const handleOpenLedger = useCallback((objectiveId: string) => {
-    setContextFlyout(null);
-    setOpenLedgerId(objectiveId);
-  }, []);
-
-  const handleCloseLedger = useCallback(() => {
-    setContextFlyout(null);
-    setOpenLedgerId(null);
-  }, []);
-
-  const bodyObjectiveId = openLedgerId ?? initialFocusObjectiveId ?? rootObjectiveId;
+  const bodyObjectiveId = initialFocusObjectiveId ?? rootObjectiveId;
   const railScope = useMemo<ContextRailScope>(
     () => ({ kind: "objective", objectiveId: rootObjectiveId, bodyObjectiveId }),
     [rootObjectiveId, bodyObjectiveId],
@@ -1408,11 +1328,6 @@ function WorldObjectiveConversationHost({
 
   const rootRecord = useMemo(() => resolveRecord(rootObjectiveId, false), [resolveRecord, rootObjectiveId]);
   const rootModel = readObjectiveLaunch(rootRecord).model;
-  const ledgerRecord = useMemo(
-    () => (openLedgerId ? resolveRecord(openLedgerId, openLedgerId !== rootObjectiveId) : null),
-    [openLedgerId, resolveRecord, rootObjectiveId],
-  );
-
   const cards = (
     <>
       {decision ? (
@@ -1455,35 +1370,18 @@ function WorldObjectiveConversationHost({
       railScope={railScope}
     >
       <div className="world-objective-flow-body">
-        {openLedgerId && ledgerRecord ? (
-          <MemberLedger
-            root={rootRecord}
-            member={ledgerRecord}
-            language={locale}
-            onBack={handleCloseLedger}
-          >
-            <WorldObjectiveLedgerBody
-              key={ledgerRecord.id}
-              objectiveRecord={ledgerRecord}
-              language={locale}
-              onClose={onClose}
-            />
-          </MemberLedger>
-        ) : (
           <OpenUINavigationContext.Provider value={worldOpenUIOpen}>
             <CommanderFlowConversation
               snapshot={snapshot}
               language={locale}
               variant="canvas"
               awaitingCheckpoint={Boolean(decision) || useRequests.length > 0}
-              onOpenLedger={handleOpenLedger}
               cards={cards}
               composer={composer}
               browserNotice={<BrowserActivityLines objectiveId={rootObjectiveId} />}
               {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
             />
           </OpenUINavigationContext.Provider>
-        )}
       </div>
     </WorldRealChatHost>
   );
@@ -1497,7 +1395,7 @@ export function renderActorConversation(props: {
   readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onClose: () => void;
 }): ReactNode {
-  // 사령관 드로어 안에서 목표를 클릭해 드릴다운한 경우: 콘솔과 동일한 지휘관 플로우·원장·우측 카드로 전환한다.
+  // 사령관 드로어 안에서 목표를 클릭해 드릴다운한 경우: 콘솔과 동일한 지휘관 플로우·우측 카드로 전환한다.
   if (props.actor.role === "commodore" && props.inspectedObjectiveId) {
     return (
       <WorldObjectiveConversationHost
@@ -1527,16 +1425,12 @@ export function renderActorConversation(props: {
     const memberObjectiveId = props.actor.role === "member" && props.actor.objectiveId && props.actor.objectiveId !== rootObjectiveId
       ? props.actor.objectiveId
       : null;
-    const initialLedgerObjectiveId = props.initialIntent === "ledger"
-      ? (memberObjectiveId ?? rootObjectiveId)
-      : null;
     return (
       <WorldObjectiveConversationHost
         key={`${rootObjectiveId}:${memberObjectiveId ?? ""}`}
         actor={props.actor}
         rootObjectiveId={rootObjectiveId}
         initialFocusObjectiveId={memberObjectiveId}
-        initialLedgerObjectiveId={initialLedgerObjectiveId}
         onOpenObjective={props.onOpenObjective}
         onOpenCommodore={props.onOpenCommodore}
         onClose={props.onClose}

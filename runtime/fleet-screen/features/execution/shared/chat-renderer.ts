@@ -8,26 +8,12 @@ import type { ConversationReference } from "@fleet-console/protocol/features/exe
 import type { ConversationDecision, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry } from "./conversation/types.js";
 import type { MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-/**
- * Agent chat transcript — the Objective chat view's turn renderer, offered to plugins that keep their own agent transcript.
- *
- * The host owns the renderer (ledger, work fold, answer markdown, live line) and its styles; a plugin hands over an ordered
- * event list and gets the same grammar Objective chat uses. The vocabulary is the public subset of the Objective chat stream
- * a plugin-owned session can produce, plus `note` for transcript dividers. Nothing here reaches a provider session.
- */
-
 export interface CommodoreFileTarget {
   readonly commodoreId: string;
   readonly navigate: ClientNavigateCapability;
   readonly theaters: () => readonly { readonly theaterId: string; readonly status: "available" | "missing" }[];
 }
 
-/** Who opened a turn when it was not the person — a plugin acting for them. `label` is the shown name; without it the plugin id shows. */
-export interface AgentChatTranscriptOrigin {
-  readonly kind: "plugin";
-  readonly pluginId: string;
-  readonly label?: string;
-}
 
 /** Reference-only attachments never open the Objective preview route. */
 /** `quote` — 다른 표면이 입력창에 붙여 보낸 인용(`Execution composer quotes`). */
@@ -48,63 +34,6 @@ export interface AgentChatReferenceHost {
   readonly open?: (id: string) => void;
   readonly mark?: (id: string) => ReactNode;
   readonly describe?: (reference: AgentChatTranscriptReference) => string;
-}
-
-export type AgentChatTranscriptEvent =
-  /** Opens a turn. With `by` it is a plugin's line (origin row); without it the person's bubble. */
-  | { readonly kind: "dispatch"; readonly queueId?: string; readonly text: string; readonly format?: "markdown"; readonly references?: readonly AgentChatTranscriptReference[]; readonly attachments?: readonly AgentChatTranscriptAttachment[]; readonly at?: number; readonly by?: AgentChatTranscriptOrigin; readonly undelivered?: true }
-  /** A message a running turn picked up — stays inside that turn. */
-  | { readonly kind: "turn-inject"; readonly queueId?: string; readonly text: string; readonly format?: "markdown"; readonly references?: readonly AgentChatTranscriptReference[]; readonly attachments?: readonly AgentChatTranscriptAttachment[]; readonly at?: number; readonly by?: AgentChatTranscriptOrigin }
-  /** Another agent's words, rendered as the same received-message row as an execution ledger. */
-  | { readonly kind: "received"; readonly id: string; readonly from: string; readonly text: string; readonly inTurn: boolean; readonly at?: number }
-  | { readonly kind: "turn-start"; readonly at?: number }
-  /** A completed text block — markdown. The last one before `turn-end` becomes the answer. */
-  | { readonly kind: "text"; readonly text: string }
-  /** Live-only character delta; the next `text` is its correction anchor. */
-  | { readonly kind: "text-delta"; readonly text: string }
-  /** Live-only: a tool call whose input is still streaming. A later `tool` with the same id fills it. */
-  | { readonly kind: "tool-start"; readonly id: string; readonly name: string }
-  /**
-   * A tool call — name and one human line. Full inputs never belong here. `references` pairs with `CONVERSATION_REFERENCE_MARK`
-   * in `detail` as in a bubble; the line shows each as its plain label, a text button when the host's `references.open` is given.
-   */
-  | { readonly kind: "tool"; readonly name: string; readonly detail: string; readonly id?: string; readonly references?: readonly AgentChatTranscriptReference[] }
-  | { readonly kind: "tool-result"; readonly id: string; readonly ok: boolean; readonly summary: string }
-  | { readonly kind: "turn-end"; readonly ok: boolean; readonly durationMs?: number; readonly stopped?: boolean }
-  /** A divider between turns — a session change, a failure notice. Closes any open turn. */
-  | { readonly kind: "note"; readonly text: string; readonly at?: number; readonly tone?: "warn" };
-
-/** One event and when it happened — the time drives the elapsed clock and thinking gaps. */
-export interface AgentChatTranscriptEntry {
-  readonly event: AgentChatTranscriptEvent;
-  readonly at?: number;
-}
-
-export interface AgentChatTranscriptProps {
-  readonly entries: readonly AgentChatTranscriptEntry[];
-  readonly language: "en" | "ko";
-  /**
-   * Bring the turn that was running at this time into view and mark it briefly. A new `nonce` repeats the request for the
-   * same time.
-   */
-  readonly reveal?: { readonly at: number; readonly nonce: number } | null;
-  /** How the person's inline references open and look. */
-  readonly references?: AgentChatReferenceHost;
-  /**
-   * Draw fenced `openui-lang` blocks in the agent's answers as small generative UI, the way the Console draws them for the
-   * Commodore and Commanders. Off by default: the block stays a code block. A block that cannot be drawn stays a code block.
-   */
-  readonly openui?: boolean;
-  /**
-   * Send the clicked answer as the person's message through this record's normal send path. Called only for a trusted click on a
-   * finished block, once per mounted block; drawing, replay and synthetic clicks never send. Leave the composer's draft untouched.
-   * Without this port, send buttons remain inert (a read-only record).
-   */
-  readonly onOpenUISend?: (text: string) => void;
-  /** Fill the surface composer with the clicked OpenUI draft text without sending. Omit on read-only records. */
-  readonly onOpenUIDraft?: (text: string) => void;
-  /** Plugin-owned objective/mission navigation. Without it those targets are inert. HTTPS uses the host's normal link chooser. */
-  readonly openUIOpen?: OpenUIOpenPort;
 }
 
 /**
@@ -156,12 +85,6 @@ export interface AgentConversationProps {
   readonly older?: { readonly label: string; readonly loading: boolean; readonly load: () => void } | null;
   /** Bring this entry into view and mark it briefly. A new `nonce` repeats the request for the same entry. */
   readonly reveal?: { readonly entryId: string; readonly nonce: number; readonly smoothOnly?: boolean; readonly applied?: () => void } | null;
-  /**
-   * A participant's ledger — the plugin's full turn record for that speaker. When given, the participant's name on its bubbles and
-   * its mark and words on the working line open it, with the hit rules an Objective conversation uses (the name is the tab stop,
-   * the mark a pointer copy). Omit it while there is no ledger to open; nothing then pretends to be pressable.
-   */
-  readonly openLedger?: ((speaker: ConversationSpeaker) => void) | null;
   /** The speaker identifies the owning Commodore in multi-participant rooms. */
   readonly onOpenReportObjective?: ((objectiveId: string, commodoreId?: string) => void) | undefined;
   /** A board-action line's link (`label`) and what it opens. Without it the line only unfolds its reason. */
@@ -210,7 +133,7 @@ export interface AgentConversationProps {
   /** How the person's inline references (a message's `references`) open and look. */
   readonly references?: AgentChatReferenceHost;
   /**
-   * Send a clicked answer as the person's message. Same contract as `AgentChatTranscriptProps.onOpenUISend`: one trusted click,
+   * Send a clicked answer as the person's message. One trusted click,
    * one send, leaving the composer's draft untouched. Omit it on read-only conversations.
    */
   readonly onOpenUISend?: (text: string) => void;
@@ -236,41 +159,8 @@ export interface AgentDecisionCardProps {
   readonly onAnswered: (decisionId: string) => void;
 }
 
-/**
- * A participant's ledger — the read-only frame an Objective conversation opens for its commander: a band with the speaker's mark,
- * "<name>'s ledger · read only" and a way back to the conversation, the turn record as the scrolling log with the Objective log's
- * gutters and full-width column, and the session's read-only model line at the foot. Entries use the
- * transcript vocabulary. The plugin decides when the ledger stands in for its conversation.
- */
-export interface AgentLedgerProps {
-  /** Whose ledger this is — its mark and name in the band. */
-  readonly speaker: ConversationSpeaker;
-  /** The commodore UUID whose face a `commodore` speaker's mongle shows — the same face as the card and list. */
-  readonly commodoreId?: string;
-  readonly language: "en" | "ko";
-  /** Close the ledger and return to the conversation. */
-  readonly onBack: () => void;
-  readonly entries: readonly AgentChatTranscriptEntry[];
-  /** Bring the turn that was running at this time into view and mark it briefly. A new `nonce` repeats the request. */
-  readonly reveal?: { readonly at: number; readonly nonce: number } | null;
-  /** Older entries exist above the first one — a text button at the top of the log reads them. */
-  readonly older?: { readonly label: string; readonly loading: boolean; readonly load: () => void } | null;
-  readonly references?: AgentChatReferenceHost;
-  /**
-   * The model and effort the session actually runs, as the runtime names them (for example `sonnet[1m]`, `medium`) — not a setting
-   * that applies later. A missing effort reads as the model default; `null` when the session is unknown, and no coordinate is shown.
-   */
-  readonly coordinates?: { readonly model: string | null; readonly effort: string | null } | null;
-  /** Draw fenced `openui-lang` blocks in the answers as generative UI — the same opt-in as `AgentChatTranscriptProps.openui`. */
-  readonly openui?: boolean;
-  /** Navigation is available in a read-only ledger too; send actions remain inert. */
-  readonly openUIOpen?: OpenUIOpenPort;
-}
-
 /** Host-provided chat renderer. Plugins receive it on the install context (`ctx.chat`). */
 export interface ClientAgentChatCapability {
-  readonly Transcript: ComponentType<AgentChatTranscriptProps>;
   readonly Conversation: ComponentType<AgentConversationProps>;
   readonly DecisionCard: ComponentType<AgentDecisionCardProps>;
-  readonly Ledger: ComponentType<AgentLedgerProps>;
 }

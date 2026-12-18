@@ -8,7 +8,7 @@ import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/s
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
-import type { CommodoreFileTarget, AgentChatTranscriptProps, AgentConversationProps, AgentDecisionCardProps, AgentLedgerProps } from "../../execution/shared/chat-renderer.js";
+import type { CommodoreFileTarget, AgentConversationProps, AgentDecisionCardProps } from "../../execution/shared/chat-renderer.js";
 import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { useModelRoster } from "../../models/client/use-model-roster.js";
@@ -36,11 +36,11 @@ export { askObjectiveTitle } from "../shared/contracts/client-helpers.js";
 export const COMMODORE_CHANNEL = "commodore";
 export const COMMODORE_STATE_RETAIN_KEY = "commodore:state";
 
-export type CommodoreTab = "log" | "routines" | "info" | "settings";
+export type CommodoreTab = "conversation" | "routines" | "info" | "settings";
 /** 옛 「지시」·「기억」 칸 주소는 둘을 합친 「정보」 칸으로 연다 — 저장된 링크와 다른 표면의 요청이 그대로 닿는다. */
 export function commodoreTabOf(page: string | undefined): CommodoreTab | null {
   if (page === "directive" || page === "memory" || page === "info") return "info";
-  return page === "log" || page === "routines" || page === "settings" ? page : null;
+  return page === "conversation" || page === "routines" || page === "settings" ? page : null;
 }
 
 interface TheaterCommodore {
@@ -797,15 +797,6 @@ export async function loadTranscript(commodoreId: string, options: { readonly ol
   setTheaterInBucket(bucket, server, commodoreId, { entries: [...page.entries, ...tail], hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null, ...(options.reset ? { live: [] } : {}) });
 }
 
-/** 호스트의 채팅 턴 렌더러 — Objective 채팅과 같은 컴포넌트다. 설치 전이면 null. */
-export function commodoreTranscriptRenderer(): ComponentType<AgentChatTranscriptProps> | null {
-  return installed?.chat.Transcript ?? null;
-}
-
-/** 사령관 원장 — 그룹 대화의 지휘관 원장과 같은 틀·본문·바닥 줄(호스트 `ctx.chat.Ledger`). 설치 전이면 null. */
-export function commodoreLedgerRenderer(): ComponentType<AgentLedgerProps> | null {
-  return installed?.chat.Ledger ?? null;
-}
 
 /** 대화 중심 화면의 대화 렌더러 — Objective 대화와 같은 말풍선 화면(호스트 `ctx.chat.Conversation`). */
 export function commodoreConversationRenderer(): ComponentType<AgentConversationProps> | null {

@@ -9,9 +9,6 @@ struct AttentionObjective: Sendable {
   let wait: Wait?
 
   var destination: AttentionDestination {
-    if case let .participant(id) = wait {
-      return .ledger(ownerId: ownerId, objectiveId: self.id, participantId: id)
-    }
     return .commander(ownerId: ownerId, objectiveId: id)
   }
 }
@@ -25,7 +22,7 @@ struct AttentionFeedEntry: Sendable {
 
   var ownerId: String? {
     switch destination {
-    case .commander(let owner, _), .ledger(let owner, _, _), .information(let owner, _), .question(let owner, _): return owner
+    case .commander(let owner, _), .information(let owner, _), .question(let owner, _): return owner
     case .entry(_, _, let owner): return owner
     case .approvals: return nil
     }

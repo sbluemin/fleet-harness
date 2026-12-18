@@ -27,7 +27,7 @@ class AttentionTest {
     val items = listOf(ask, use).map { AttentionEntry(AttentionSelection(login, it, 1), AttentionItemStatus.PENDING) }
     val state = AttentionStoreState(login, AttentionAccessGrade.FULL, true, items, listOf(ask, use), emptyMap(), false, true)
     val projection = AttentionProjection(state, listOf(board.withWaitingSessions(setOf("member"))), listOf(owner), 1, true)
-    assertEquals(listOf(AttentionDestination.Ledger(owner.id, board.id, "member"), AttentionDestination.Approvals,
+    assertEquals(listOf(AttentionDestination.Commander(owner.id, board.id), AttentionDestination.Approvals,
       AttentionDestination.Information(owner.id, board.id), AttentionDestination.Question(owner.id, ask.id)),
       projection.rows.map { it.destination })
     assertEquals("Designer", projection.entries.single().requestedByLabels["member"])

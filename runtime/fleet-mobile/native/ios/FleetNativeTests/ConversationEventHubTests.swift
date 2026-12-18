@@ -127,61 +127,6 @@ final class ConversationEventHubTests: XCTestCase {
     }
   }
 
-  /// The detail's Log borrows the conversation's one composer: same draft and outbox, one owner at a time,
-  /// failure and retry while the covered conversation is inactive, and no change to its reading position.
-  func testLogLeaseSharesOneComposerAndKeepsTheReadingAnchor() async throws {
-    let d = Driver(), box = Outbox(), store = ConversationMemoryStore()
-    let release = d.hub.acquireForeground(); defer { release() }
-    let vm = try await sendingModel(d, box, store)
-    let saved = ConversationReadingAnchor(anchorItemId: "c1", anchorSeq: 1, offsetPt: 4, isAtBottom: false)
-    store.setReadingAnchor(saved, for: vm.scopeKey)
-
-    // Phone: the detail covers the conversation, which goes inactive.
-    vm.setActive(false)
-    vm.draftText = "기록에서"
-    let lease = try XCTUnwrap(vm.acquireComposerLease())
-    XCTAssertNil(vm.acquireComposerLease())
-    vm.sendCurrentDraft()
-    XCTAssertFalse(vm.isSending)
-    vm.sendCurrentDraft(lease: lease)
-    vm.sendCurrentDraft(lease: lease)
-    try await waitFor { box.pending != nil }
-    XCTAssertEqual(box.texts, ["기록에서"])
-
-    box.finish()
-    try await waitFor { !vm.isSending }
-    XCTAssertNotNil(vm.sendError)
-    XCTAssertEqual(store.draft(for: vm.scopeKey), "기록에서")
-    vm.sendCurrentDraft(lease: lease)
-    vm.confirmRetry(try XCTUnwrap(vm.retryPrompt))
-    try await waitFor { box.pending != nil }
-    XCTAssertEqual(box.ids.count, 2)
-    XCTAssertEqual(box.ids[0], box.ids[1])
-    box.finish(7)
-    try await waitFor { !vm.isSending }
-    XCTAssertEqual(vm.draftText, "")
-    XCTAssertNil(vm.sendError)
-    XCTAssertTrue(vm.rows.isEmpty)
-    XCTAssertEqual(store.readingAnchor(for: vm.scopeKey), saved)
-    vm.releaseComposerLease(lease)
-    XCTAssertNil(vm.composerLease)
-
-    // iPad: the conversation stays active beside the Log sheet. A leased send joins its transcript
-    // without rewriting the saved reading position.
-    vm.setActive(true)
-    try await waitFor { !vm.isInitialLoading }
-    let beside = try XCTUnwrap(vm.acquireComposerLease())
-    vm.draftText = "옆에서"
-    vm.sendCurrentDraft(lease: beside)
-    try await waitFor { box.pending != nil }
-    box.finish(8)
-    try await waitFor { !vm.isSending }
-    XCTAssertEqual(vm.rows.last?.seq, 8)
-    XCTAssertEqual(store.readingAnchor(for: vm.scopeKey), saved)
-    vm.releaseComposerLease(beside)
-    vm.setActive(false)
-  }
-
   func testOpenUIReplyUsesOutboxButLeavesDraftAndQuotes() async throws {
     let d = Driver(), box = Outbox(), store = ConversationMemoryStore()
     let release = d.hub.acquireForeground(); defer { release() }

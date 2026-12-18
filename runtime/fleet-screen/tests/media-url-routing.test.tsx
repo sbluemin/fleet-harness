@@ -11,7 +11,7 @@ import {
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
-import { commodoreChatEntries } from "../features/commodore/client/commodore-chat.js";
+import { commodoreConversationEntries } from "../features/commodore/client/commodore-chat.js";
 import { ChatDispatchAttachments } from "../features/execution/client/agent/chat/chat-dispatch-attachments.js";
 import type { AgentChatAttachment } from "../features/execution/client/agent/chat/chat-events.js";
 import { removeObjectiveLocally, upsertObjectiveLocally } from "../features/objectives/client/objectives-state.js";
@@ -74,7 +74,7 @@ function bindPrefixedServer(options: {
 describe("document media URL routing through serverMediaUrl", () => {
   it("renders commodore, taskforce, objectives, and agent chat attachments under prefixed relay (/s/<id>/...) and app-scheme mediaUrl while rejecting untrusted URLs", () => {
     // 1) Commodore transcript projection emits raw contract path, then ChatDispatchAttachments resolves mediaUrl once after allowlist check.
-    const commodoreTranscript = commodoreChatEntries(
+    const commodoreTranscript = commodoreConversationEntries(
       ((key: string) => key) as never,
       "th-1",
       [{
@@ -86,8 +86,9 @@ describe("document media URL routing through serverMediaUrl", () => {
         attachments: [{ id: "cm-img-1", preview: true }],
       }],
       [],
+      [],
     );
-    const dispatchEvent = commodoreTranscript.find((item) => item.event.kind === "dispatch")?.event;
+    const dispatchEvent = commodoreTranscript.find((item) => item.kind === "message");
     const commodoreAttachments = (dispatchEvent && "attachments" in dispatchEvent ? dispatchEvent.attachments : []) as readonly AgentChatAttachment[];
     expect(commodoreAttachments).toEqual([
       { preview: { id: "cm-img-1", url: "/api/v1/commodore/attachment?commodoreId=&messageId=msg-1&attachmentId=cm-img-1" } },

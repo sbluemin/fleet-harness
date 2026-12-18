@@ -3,7 +3,7 @@ import { MenuCheckGlyph, ChevronGlyph } from "@fleet-console/ui/react";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { UseRequestCards } from "../use-request-card.js";
 import { ChatDispatchAttachments } from "./chat-dispatch-attachments.js";
-import { ChatReferenceLinks, ChatReferenceText, referenceLabelText } from "./chat-reference.js";
+import { ChatReferenceText } from "./chat-reference.js";
 import { useCodeBlockCopy } from "./code-block-copy.js";
 import type { ObjectiveRenderContext } from "../../../shared/client-contract.js";
 import { HistoryBand, useHistoryReveal } from "../../components/history-band.js";
@@ -13,19 +13,14 @@ import { getT } from "../i18n/index.js";
 import { messageAgentSession, readAgentChatJobDetail, stopAgentChatJob } from "../api.js";
 import { getComposerDraft } from "../../objective-view-state.js";
 import { StreamedMarkdown } from "../streamed-markdown.js";
-import { ToolDetail } from "./tool-detail.js";
 import { AgentGlyph } from "../agent-glyphs.js";
 import { OriginMark, originExcerpt, type AgentChatPluginOrigin } from "./origin-mark.js";
 import { useAgentChatStream, type AgentChatViewState } from "./chat-store.js";
 import {
-  AGENT_CHAT_JOB_FAMILY,
-  AGENT_CHAT_THINK_FAMILY,
   agentChatCliFailure,
   agentChatMcpCall,
   agentChatToolFamily,
-  agentChatToolLabel,
   openAgentChatJobs,
-  segmentAgentChatLedger,
   splitAgentChatTurn,
   isPendingCompaction,
   type AgentChatAsk,
@@ -37,14 +32,10 @@ import {
   type AgentChatJobDetail,
   type AgentChatJobKind,
   type AgentChatQuestion,
-  type AgentChatLedgerPart,
-  type AgentChatStepGroup,
   type AgentChatTurn,
   type AgentChatTurnItem,
   chatOriginLabel,
   isPersonQueueEntry,
-  OBJECTIVE_MESSAGE_TOOLS,
-  objectiveMessageLedgerDetail,
   rosterSenderLabel,
   type AgentChatQueueEntry,
 } from "./chat-events.js";
@@ -55,7 +46,6 @@ import { AgentChatComposer, type AgentChatQueueCancelOutcome } from "./composer.
 import { SentBubbleContext, useSentBubble } from "../../composer-primitives/sent-bubble.js";
 import { CliFailureCard } from "../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../commodore/client/i18n/index.js";
-import { useCommanderLedgerFramed } from "./group/commander-ledger.js";
 import { isGroupConversationRoot, subscribeGroupClusters } from "./group-timeline-store.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
@@ -82,14 +72,6 @@ const HISTORY_PEEK_PX = 56;
  * 경로다. 모델이 멈춰 서서 물으면 그 자리에 카드가 서고, 카드 안에서 답한다 — 카드의 입력은
  * 새 턴을 만들지 않고 지금 그 질문에만 살며, 답하면 사라진다.
  *
- * 턴의 표현 문법은 두 국면이다. 진행 중에는 **라이브 원장**이 선다 — 이 턴이 건드린 파일이
- * 맨 위에 스트립으로 서고, 그 아래로 스텝이 쌓이며, 각 스텝은 이름·좌표·결과를 차례로
- * 채워 간다. 지나간 스텝과 흘러나온 문장은 화면에서 사라지지 않는다. 끝나면 Answer 앞의
- * 전부가 `{duration} 동안 작업함` 한 줄로 접히고, 그 줄 오른쪽의 아이콘이 다시 편다.
- * 접힌 줄은 **그 턴의 결말**만 말한다 — 끝내 실패했는지, 사용자가 끊었는지, 아직 도는 잡이
- * 있는지. 도중에 넘어진 스텝은 결말이 아니라 과정이므로 그 수를 접힌 줄에 싣지 않고,
- * 펼침 안에서 ✕와 실패 사유로 온전히 선다.
- *
  * 구성원 모드 — `parentObjectiveId`가 있으면 Objectives 구성원이다. 그때는 입력 틀·예약
  * 목록·이미지 투입구를 빼고 바닥 줄(좌표 · 선반 · 문맥 계기 · 중지 · 채팅 폭)만 남긴다.
  */
@@ -109,25 +91,21 @@ export function AgentChatView({
   const shownTurnsRef = React.useRef(state.turns);
   if (!state.snapshotting) shownTurnsRef.current = state.turns;
   const turns = shownTurnsRef.current;
-  // 구성원 모드 — 채팅으로 열린 Objectives 구성원(parentObjectiveId)이거나, 그룹 대화의 「구성원」 탭에서 고른 지휘관 원장이다
-  // (지휘관 본문이 읽기 전용 틀 안에 서 있는 동안만).
   const isMember = typeof context.objectiveRecord.parentObjectiveId === "string" && context.objectiveRecord.parentObjectiveId.length > 0;
-  const commanderLedger = useCommanderLedgerFramed(context.objectiveId);
-  const isMemberChat = isMember || commanderLedger;
-  // 생성형 UI(OpenUI 펜스)는 목표의 지휘관 답에서만 그린다 — 그룹 대화 말풍선과 같은 말이 지휘관 채팅·원장에서 다르게 보이지
+  // 생성형 UI(OpenUI 펜스)는 목표의 지휘관 답에서만 그린다 — 그룹 대화 말풍선과 같은 말이 지휘관 채팅에서 다르게 보이지
   // 않게. 구성원(하위 Objective)과 일반 Objective 채팅은 목표 대화의 뿌리가 아니므로 코드 블록 그대로다.
   const objectiveCommander = useObjectiveCommander(context.objectiveId) && !isMember;
   const activeServer = useOptionalActiveServerStore();
-  // 답 단추(OpenUI)는 사람이 누를 때 이 Objective의 기존 메시지 API로 보낸다. 입력창 초안은 건드리지 않고, 원장은 읽기 전용이다.
+  // 답 단추(OpenUI)는 사람이 누를 때 이 Objective의 기존 메시지 API로 보낸다. 입력창 초안은 건드리지 않는다.
   const objectiveId = context.objectiveId;
   const scrollKey = `agent-chat:${objectiveId}`;
   const sendOpenUI = React.useCallback((text: string) => { void messageAgentSession(objectiveId, text, undefined, undefined, activeServer ?? getActiveServer()).catch(() => {}); }, [objectiveId, activeServer]);
   const draftOpenUI = React.useCallback((text: string) => { getComposerDraft(objectiveId, activeServer ?? undefined).setText(text); }, [objectiveId, activeServer]);
-  const openUISend = objectiveCommander && !commanderLedger ? sendOpenUI : undefined;
-  const openUIDraft = objectiveCommander && !commanderLedger ? draftOpenUI : undefined;
+  const openUISend = objectiveCommander ? sendOpenUI : undefined;
+  const openUIDraft = objectiveCommander ? draftOpenUI : undefined;
   // 대화 중심 화면의 1:1 대화 — 목표가 아닌 일반 채팅은 그룹 대화와 같은 문법(말풍선·캡슐 입력)으로 선다(지휘관은 구성원이
   // 없어도 그룹 대화가 선다). 기능(도구 단계·생각·변경·첨부·예약·모델·중지)은 이 본문이 그대로 진다 — 바뀌는 것은 모양뿐이다.
-  const conversationStyle = !isMemberChat;
+  const conversationStyle = !isMember;
   // 현재 작업 여부의 권위는 호스트가 쥔 런타임 축 하나다 — 이 뷰가 따로 축을 주장하면 열려 있는
   // 동안만 정직해지고, 패널을 닫는 순간 사이드바가 다시 휴면으로 돌아간다. 축이 degraded면 호스트가
   // null 을 건네므로 진행 중이라고 주장하지 않는다(그 사실은 전역 배너가 말한다).
@@ -149,16 +127,6 @@ export function AgentChatView({
   // 열 때마다 로그의 절반을 가져갔다 — 시트는 대화의 아래쪽을 잠시 덮을 뿐 밀어내지 않고,
   // 접으면 로그와 컴포저는 처음 그 자리다. 여는 것이 레이아웃 사건이 아니어야 닫는 것도 가볍다.
   const [workOpen, setWorkOpen] = React.useState(false);
-  // 다음 턴이 시작되면 마지막 턴은 역사 자리로 옮겨진다. 열린 호출 ID를 두 자리 위에서
-  // 보관해야 그 이동과 WebSocket 재연결 때 상세가 닫히지 않는다.
-  const [openedToolIds, setOpenedToolIds] = React.useState<ReadonlySet<string>>(() => new Set());
-  const toggleToolId = React.useCallback((id: string) => setOpenedToolIds((current) => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  }), []);
-  const openToolId = React.useCallback((id: string) => setOpenedToolIds((current) => new Set(current).add(id)), []);
-  React.useEffect(() => setOpenedToolIds(new Set()), [context.objectiveId]);
   // 로그는 마지막 문답만 보여 준다. 앞선 턴은 상단 밴드 뒤에 접혀 있고, 누르거나 맨 위에서
   // 위로 한 번 더 굴리면 펼쳐진다. 새 턴이 서면(팔로우 중일 때) 다시 접힌다.
   const [historyOpen, setHistoryOpen] = React.useState(false);
@@ -252,7 +220,7 @@ export function AgentChatView({
     }
   }, [activeServer, scrollKey]);
   const { begin, active: sendingBubble } = useSentBubble({
-    scope: live && !isMemberChat ? scrollBindingId ?? scrollKey : null,
+    scope: live && !isMember ? scrollBindingId ?? scrollKey : null,
     logRef,
     findBubble: (log, id) => log.querySelector<HTMLElement>(`[data-agent-queue-id="${CSS.escape(id)}"]`),
     onStart: () => {
@@ -546,21 +514,9 @@ export function AgentChatView({
   const [coordinateOpenRequest, setCoordinateOpenRequest] = React.useState<CoordinateMenuOpenRequest | null>(null);
 
   const openJobs = openAgentChatJobs(state);
-  // 원장의 도구 줄과 잡을 잇는 축. 잡을 낳은 스텝은 한 줄이 아니라 카드로 선다.
-  const jobsByToolUse = React.useMemo(() => {
-    const map = new Map<string, AgentChatJob>();
-    for (const job of state.jobs) {
-      if (job.toolUseId !== undefined) map.set(job.toolUseId, job);
-    }
-    return map;
-  }, [state.jobs]);
   const selectedJob = openJobId === null ? null : state.jobs.find((job) => job.id === openJobId) ?? null;
   const language = context.language ?? "en";
 
-  const showJob = React.useCallback((id: string) => {
-    setOpenJobId(id);
-    setWorkOpen(true);
-  }, []);
   // 선반의 작업 상태가 여는 면 — 특정 잡을 고르지 않고 목록(작업 면)을 연다.
   const openWork = React.useCallback(() => {
     setOpenJobId(null);
@@ -657,23 +613,20 @@ export function AgentChatView({
     // 섹션 버블 단계에서만 듣는 것은 그대로라 초점이 이 패널 안에 있을 때만 동작하고, 한 화면에
     // 열린 다른 패널의 턴은 건드리지 않는다. 문맥 계기 팝오버가 열려 있으면 그쪽이 capture 단계에서
     // 전파를 끊어 먼저 닫히므로 여기까지 닿지 않는다.
-    if (!isMemberChat || !turnRunning || stopping) return;
+    if (!isMember || !turnRunning || stopping) return;
     event.preventDefault();
     event.stopPropagation();
     void handleStop();
-  }, [workOpen, collapseWork, isMemberChat, turnRunning, stopping, handleStop]);
+  }, [workOpen, collapseWork, isMember, turnRunning, stopping, handleStop]);
 
-  // 시트가 덮지 않은 대화 위를 누르면 시트가 물러난다 — 콘솔의 팝오버와 같은 문법이다. 원장의
-  // 잡 앵커는 예외다: 그것은 시트를 여는 문이라, 누르는 순간 닫히면 문이 스스로를 지운다.
-  const onLogPointerDown = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+  const onLogPointerDown = React.useCallback(() => {
     if (!workOpen) return;
-    if ((event.target as Element).closest(".agent-chat-job-anchor")) return;
     collapseWork();
   }, [workOpen, collapseWork]);
 
   // 좌표·선반·문맥 계기 — 컴포저와 구성원 바닥 줄이 같은 것을 그린다. 좌표만 갈린다: 구성원의
   // 모델·강도는 지휘관의 축이라 읽기 전용이고, 컴포저의 좌표는 바꾸는 문을 겸한다.
-  const coordinateNode = isMemberChat
+  const coordinateNode = isMember
     ? <SessionCoordinate coordinates={coordinates} t={t} />
     : (
       <SessionCoordinateMenu
@@ -708,7 +661,7 @@ export function AgentChatView({
       /* CLI 행은 코드 축이다. 터미널을 따로 고른 경우에도 채팅은 코드 축을 유지한다. */
       /* 구성원 모드에서만 초점을 받을 수 있다 — tabIndex=-1이라 패널 안을 누르면 브라우저가
          초점을 준다. Tab 순서에는 들지 않는다. 일반 모드에는 속성을 두지 않는다. */
-      {...(isMemberChat ? { tabIndex: -1 } : {})}
+      {...(isMember ? { tabIndex: -1 } : {})}
       style={{ "--agent-chat-font": "var(--font-code)" } as React.CSSProperties}
       aria-label={t("terminal.chat.aria")}
       onKeyDown={onPanelKeyDown}
@@ -736,9 +689,8 @@ export function AgentChatView({
       {/* 아직 아무 말도 오가지 않은 패널이 지는 초대. 빈 로그를 그대로 두면 96%가 빈 면이라
           "아직 아무것도 없는 제품"으로 읽힌다 — 이 한 덩어리가 그 자리를 지고, 바로 아래
           가운데에 선 컴포저가 다음 행동을 말한다. 첫 턴이 오면 함께 사라진다. */}
-      {/* 지휘관 원장에는 구성원 문구(「지휘관의 메시지를 기다립니다」)도 입력 초대도 맞지 않는다 — 빈 원장은 비워 둔다. */}
-      {awaitingFirstTurn && !(commanderLedger && !isMember) ? (
-        isMemberChat ? (
+      {awaitingFirstTurn ? (
+        isMember ? (
           <>
             <div className="agent-chat-member-spring-top" aria-hidden="true" />
             <div className="agent-chat-hero is-member">
@@ -787,18 +739,11 @@ export function AgentChatView({
         {turns.slice(0, -1).map((turn, index) => (
           <ChatTurn
             key={index}
-            objectiveId={context.objectiveId}
             turn={turn}
-            nextContextBefore={turns[index + 1]?.contextBefore}
             language={language}
             timeFormat={timeFormat}
             streaming={false}
-            jobsByToolUse={jobsByToolUse}
-            onOpenJob={showJob}
             onAnswer={state.answerAsk}
-            openedTools={openedToolIds}
-            onToggleTool={toggleToolId}
-            onOpenTool={openToolId}
             openui={objectiveCommander}
             {...(openUISend ? { onOpenUISend: openUISend } : {})}
             {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
@@ -808,18 +753,11 @@ export function AgentChatView({
       {turns.length > 0 ? (
         <ChatTurn
           key={turns.length - 1}
-          objectiveId={context.objectiveId}
           turn={turns[turns.length - 1]!}
-          nextContextBefore={undefined}
           language={language}
           timeFormat={timeFormat}
           streaming={turns[turns.length - 1]!.state === "working"}
-          jobsByToolUse={jobsByToolUse}
-          onOpenJob={showJob}
           onAnswer={state.answerAsk}
-          openedTools={openedToolIds}
-          onToggleTool={toggleToolId}
-          onOpenTool={openToolId}
           openui={objectiveCommander}
           {...(openUISend ? { onOpenUISend: openUISend } : {})}
           {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
@@ -881,10 +819,9 @@ export function AgentChatView({
         ) : null}
         {/* 플릿 브라우저 핸드오프 카드 — 사람 조치가 필요할 때만 타임라인 끝에 선다.
             구성원(자식 세션)은 루트의 브라우저를 함께 쓰므로 루트 대화 하나에만 둔다. */}
-        {!commanderLedger && context.objectiveRecord.parentObjectiveId === undefined ? <BrowserActivityLines objectiveId={context.objectiveId} /> : null}
+        {context.objectiveRecord.parentObjectiveId === undefined ? <BrowserActivityLines objectiveId={context.objectiveId} /> : null}
         {/* 패널 안 허용 요청 — 대화 면 바닥, 컴포저 바로 위에 선다. 초점은 가져가지 않는다. */}
-        {/* 그룹 루트의 허용 요청은 그룹채팅의 카드 하나가 답한다 — 지휘관 원장 틀 안에서는 다시 그리지 않는다. */}
-        {commanderLedger ? null : <UseRequestCards objectiveId={context.objectiveId} childSessionIds={context.objectiveRecord.sessions?.map((child) => child.id)} />}
+        <UseRequestCards objectiveId={context.objectiveId} childSessionIds={context.objectiveRecord.sessions?.map((child) => child.id)} />
         </div>
 
         {/* 이 패널에 귀속된 축약 컴포저 — 읽던 자리에서 바로, 언제나 서 있다. 말풍선 문
@@ -896,7 +833,7 @@ export function AgentChatView({
 
             구성원 모드에서는 이 자리 대신 바닥 줄(MemberChatFooter)이 선다 — 입력 틀·예약
             목록·이미지 투입구는 없고, 좌표 · 선반 · 문맥 계기 · 중지 · 채팅 폭만 남는다. */}
-        {isMemberChat ? (
+        {isMember ? (
           <MemberChatFooter
             coordinate={coordinateNode}
             ledge={ledgeNode}
@@ -930,7 +867,7 @@ export function AgentChatView({
             패널 높이가 사용자 손에 달려 있어서다: 비율로 두면 어떤 높이에서도 같은 자리다.
             구성원 모드에서는 히어로가 위 1 : 아래 1.38 받침으로 같은 자리를 지키므로 이 받침은
             서지 않는다 — 첫 메시지가 오면 제자리에서 대화로 바뀐다(내려앉는 움직임 없음). */}
-        <div className={isMemberChat || !awaitingFirstTurn ? "agent-chat-settle" : "agent-chat-settle is-inviting"} aria-hidden="true" />
+        <div className={isMember || !awaitingFirstTurn ? "agent-chat-settle" : "agent-chat-settle is-inviting"} aria-hidden="true" />
       </div>
     </section>
   );
@@ -1033,7 +970,7 @@ function formatCompactTokens(tokens: number): string {
 }
 
 /**
- * 정비 명령 한 줄. 원장에서 유일하게 턴이 아닌 항목이다.
+ * 정비 명령 한 줄. 일반 턴과 분리한다.
  *
  * 계기가 채우는 것은 **되찾은 문맥**이다. 진척률이 아닌 이유는 그 값이 존재하지 않기 때문이다 —
  * 자식은 압축 중이라는 사실만 말하고 얼마나 남았는지는 말하지 않는다(실측). 그래서 도는 동안은
@@ -1164,112 +1101,32 @@ function PendingPrompts({ queue, language }: { readonly queue: readonly AgentCha
   );
 }
 
-export const ChatTurn = React.memo(function ChatTurn({
-  objectiveId,
+const ChatTurn = React.memo(function ChatTurn({
   turn,
-  nextContextBefore,
   language,
   timeFormat,
   streaming,
-  jobsByToolUse,
-  onOpenJob,
   onAnswer,
-  openedTools,
-  onToggleTool,
-  onOpenTool,
   openui = false,
   onOpenUISend,
   onOpenUIDraft,
 }: {
-  readonly objectiveId: string;
-  /** 답·흐르는 글의 `openui-lang` 펜스를 생성형 UI로 그린다 — 지휘관 채팅과, 플러그인이 켠 기록(사령관 원장·기록)만. */
   readonly openui?: boolean;
-  /** 사람이 누른 OpenUI 답을 이 표면의 기존 전송 경로로 보낸다. 포트 없는 원장은 정적 칩이다. */
+  /** 사람이 누른 OpenUI 답을 이 표면의 기존 전송 경로로 보낸다. */
   readonly onOpenUISend?: (reply: string) => void;
   /** 사람이 누른 OpenUI 초안을 보내지 않고 입력창에 채운다. */
   readonly onOpenUIDraft?: (draft: string) => void;
   readonly turn: AgentChatTurn;
-  readonly openedTools: ReadonlySet<string>;
-  readonly onToggleTool: (id: string) => void;
-  readonly onOpenTool: (id: string) => void;
-  /** 바로 다음 턴이 시작될 때의 문맥 총량. 이 턴이 더한 몫은 그것과의 차이다. */
-  readonly nextContextBefore: number | undefined;
   readonly language: "en" | "ko";
   readonly timeFormat: Intl.DateTimeFormat;
   readonly streaming: boolean;
-  readonly jobsByToolUse: ReadonlyMap<string, AgentChatJob>;
-  readonly onOpenJob: (id: string) => void;
   readonly onAnswer: AgentChatViewState["answerAsk"];
 }) {
   const t = getT(language);
   const view = splitAgentChatTurn(turn);
   const working = turn.state === "working";
-  // 변경 목록의 펼침은 턴이 진다 — 라이브 목록과 접힘 안 목록은 서로 다른 자리에 서므로 목록
-  // 자신이 들고 있으면 완료로 넘어가는 순간 remount되어 다시 접힌다. 턴 노드는 그 전환을 건너
-  // 살아남고, 다음 턴은 제 노드이므로 접힌 채로 시작한다.
   const [changesOpened, setChangesOpened] = React.useState(false);
   const toggleChanges = React.useCallback(() => { setChangesOpened((open) => !open); }, []);
-  // 완료로 넘어가면 WorkFold가 다시 마운트되므로 호출 상태는 채팅 패널이 지닌다.
-  const [workOpened, setWorkOpened] = React.useState<boolean | null>(null);
-  const [revealId, setRevealId] = React.useState<string | null>(null);
-  const turnRef = React.useRef<HTMLDivElement | null>(null);
-  const changeTargets = React.useMemo(() => {
-    const targets = new Map<string, { id?: string; count: number; writes: number }>();
-    for (const item of turn.items) {
-      if (item.type !== "tool" || item.state !== "ok" || item.change === undefined) continue;
-      const earlier = targets.get(item.change.file);
-      targets.set(item.change.file, { ...(item.id && item.toolDetail?.sections.length ? { id: item.id } : {}),
-        count: (earlier?.count ?? 0) + 1, writes: (earlier?.writes ?? 0) + (item.name === "Write" ? 1 : 0) });
-    }
-    return targets;
-  }, [turn.items]);
-  const openChange = React.useCallback((file: string) => {
-    const id = changeTargets.get(file)?.id;
-    if (!id) return;
-    setWorkOpened(true);
-    onOpenTool(id);
-    setRevealId(id);
-  }, [changeTargets, onOpenTool]);
-  React.useEffect(() => {
-    if (!revealId) return;
-    const frame = window.requestAnimationFrame(() => {
-      const target = Array.from(turnRef.current?.querySelectorAll<HTMLElement>("[data-chat-tool-id]") ?? [])
-        .find((node) => node.dataset.chatToolId === revealId);
-      const tally = target?.closest(".agent-chat-tally-fold");
-      if (tally instanceof HTMLDetailsElement) tally.open = true;
-      target?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      target?.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
-      setRevealId(null);
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [revealId, workOpened, turn.state]);
-  const continuityItem = useFastShellContinuity(turn);
-  const holdingContinuity = continuityItem !== null;
-  // 이 턴이 낳은 잡 중 아직 도는 것. 접힘 줄이 이 수를 말하지 않으면, 접힘이 "다 끝났다"를
-  // 뜻하게 되고 그것이 이 표면을 만든 이유인 거짓말이다.
-  const stillRunning = turn.items.reduce((count, item) => {
-    const job = item.id !== undefined ? jobsByToolUse.get(item.id) : undefined;
-    return count + (job?.open === true ? 1 : 0);
-  }, 0);
-  // 이 턴이 더한 몫은 **다음 턴이 시작될 때** 비로소 알 수 있다(자식은 턴 중에 답하지 않는다).
-  // 그래서 마지막 턴에는 증가분이 서지 않고, 다음 지시를 보내면 그때 채워진다 — 어느 한쪽이
-  // 없는데 값을 지어내면 "이 턴이 이만큼 먹었다"는 이 줄의 유일한 주장이 거짓이 된다.
-  const contextGrew = turn.contextBefore !== undefined && nextContextBefore !== undefined
-    ? nextContextBefore - turn.contextBefore
-    : undefined;
-  // 완료된 생각 흔적은 원장에 보이지 않으므로, 그것만 남은 턴에 빈 작업 접힘과 Answer 이음매를
-  // 세우지 않는다. 라이브 "생각 중…"은 working 경로가 별도로 그린다.
-  // 압축 자리는 일이 아니라 문맥의 사건이다 — 그것만 남은 턴에 작업 접힘을 세우지 않고, 아래의
-  // 바깥 줄 하나로 말한다.
-  const hasSettledWork = !working && (view.ledger.some((item) => item.type !== "thought" && item.type !== "compact") || view.changes.length > 0);
-  const foldOpened = workOpened ?? turn.items.some((item) => item.id !== undefined && openedTools.has(item.id));
-  // 끝난 턴의 압축은 접힘 밖, 접힘 뒤·Answer 앞에 선다. 접힘이 원장을 삼키면 경계도 함께 사라지고,
-  // 그것이 이 줄이 고치는 증상이다. 이 자리는 정확한 위치가 아니라 보수적인 위치다 — 압축 뒤에
-  // 한 일까지 "요약된 쪽"으로 읽히지, 압축 전의 일이 원문으로 남은 것처럼 읽히지 않는다. 원장이
-  // 펼쳐져 있으면(접힘을 열었거나 빠른 Shell이 원장을 붙잡고 있을 때) 정확한 자리의 줄이 이미
-  // 보이므로 같은 사건을 두 번 세우지 않는다.
-  const compactions = working ? [] : view.ledger.filter((item) => item.type === "compact");
-  const ledgerShown = holdingContinuity || (hasSettledWork && (stillRunning > 0 || foldOpened));
   // 정비 명령은 대화가 아니다. 말풍선도 턴 노드도 경과 시계도 세우지 않는다 — 그 문법 전체가
   // "모델이 생각하고 있다"를 말하는데, 이 동작들은 세션 상태를 즉시 바꾸고 둘은 모델을 아예
   // 부르지 않는다. 한 줄이 지시와 진행과 결말을 함께 진다.
@@ -1310,79 +1167,30 @@ export const ChatTurn = React.memo(function ChatTurn({
       ) : null}
       {turn.items.length > view.received.length || working || view.answer !== null ? (
         <div className={`agent-chat-turn is-${turn.state}`}>
-          <div className="agent-chat-turn-body" ref={turnRef}>
-            {/* 모델·강도는 상단 세션 바가 이미 말한다 — 진행 중 헤드는 턴의 시간축만 맡는다.
-                완료 턴에는 따로 두지 않는다: 접힘 줄이 같은 시간을 말하므로 두 줄이 겹친다. */}
+          <div className="agent-chat-turn-body">
             {working ? (
               <div className="agent-chat-turn-head">
                 <TurnElapsedLabel turn={turn} language={language} />
               </div>
             ) : null}
-            {working ? (
-              <>
-                <ChangeStrip changes={view.changes} language={language} opened={changesOpened} onToggle={toggleChanges} targets={changeTargets} onOpenChange={openChange} />
-                {/* 아무 스텝도 돌지 않고 글자도 흐르지 않는 구간이 실제로 길다(실측 34초) —
-                    모델이 다음 도구 호출을 짓는 동안이다. 그 사이 원장이 비면 패널은 멈춘 것처럼
-                    읽히므로, 라이브 줄의 꼬리가 "생각 중…"을 말한다(내용은 싣지 않는다). 별도의
-                    행이나 상자가 아니다: 상자는 동사·대상·결과를 담는 그릇이고 생각에는 둘 다 없다. */}
-                <Ledger
-                  objectiveId={objectiveId}
-                  items={view.ledger}
-                  language={language}
-                  jobsByToolUse={jobsByToolUse}
-                  onOpenJob={onOpenJob}
-                  onAnswer={onAnswer}
-                  openedTools={openedTools}
-                  onToggleTool={onToggleTool}
-                  working
-                  continuityItem={continuityItem}
-                  pending={view.streamingText === null
-                    && continuityItem === null
-                    && !view.ledger.some((item) => item.state === "running")
-                    // 압축하는 동안은 모델이 생각하는 것이 아니다 — 압축 줄이 스스로 진행을 말한다.
-                    && !view.ledger.some(isPendingCompaction)
-                    // 답을 기다리는 동안에는 아무도 생각하지 않는다 — 카드 아래에서 링이 계속 돌면
-                    // 화면이 두 사실을 동시에 말하고, 사용자는 자기 차례인지 알 수 없다.
-                    && !view.awaiting}
-                />
-              </>
-            ) : holdingContinuity ? (
-              // 빠른 Shell이 턴과 함께 닫혀도 라이브 줄을 새 접힘으로 바꾸지 않는다. 같은 줄이 같은
-              // 자리에서 완료로 변한 뒤 물러난다 — 명령과 Answer는 이미 도착했고, 늦추는 것은 이
-              // 시각 개체 하나뿐이다.
-              <Ledger
-                objectiveId={objectiveId}
-                items={view.ledger}
-                language={language}
-                jobsByToolUse={jobsByToolUse}
-                onOpenJob={onOpenJob}
-                onAnswer={onAnswer}
-                openedTools={openedTools}
-                onToggleTool={onToggleTool}
-                continuityItem={continuityItem}
-              />
-            ) : hasSettledWork ? (
-              <WorkFold
-                durationMs={turn.durationMs}
-                running={stillRunning}
-                error={turn.state === "error"}
-                stopped={turn.state === "stopped"}
-                contextGrew={contextGrew}
-                changes={view.changes}
-                language={language}
-                leadsToAnswer={view.answer !== null}
-                opened={foldOpened}
-                onToggleOpen={setWorkOpened}
-              >
-                <ChangeStrip changes={view.changes} language={language} opened={changesOpened} onToggle={toggleChanges} targets={changeTargets} onOpenChange={openChange} />
-                <Ledger objectiveId={objectiveId} items={view.ledger} language={language} jobsByToolUse={jobsByToolUse} onOpenJob={onOpenJob} onAnswer={onAnswer} openedTools={openedTools} onToggleTool={onToggleTool} />
-              </WorkFold>
-            ) : null}
-            {compactions.length > 0 && !ledgerShown
-              ? compactions.map((item, index) => <ChatCompactionRow key={`compaction-${index}`} item={item} language={language} />)
-              : null}
-            {/* 중지된 턴에서 흐르던 글도 여기 선다 — Answer가 아니므로 그 이름표를 달지 않고,
-                접힘에 넣지도 않는다. 방금 멈춘 사람이 가장 먼저 보려는 것이 그 글이다. */}
+            <ChangeStrip changes={view.changes} language={language} opened={changesOpened} onToggle={toggleChanges} />
+            {view.messages.map((item, at) => {
+              if (item.type === "text") return <StreamedMarkdown key={at} text={item.text ?? ""} streaming={false} className="agent-chat-stream markdown-body" siteLinks language={language} />;
+              if (item.type === "inject") {
+                return item.by?.kind === "plugin"
+                  ? <OriginLine key={at} by={item.by} text={item.text ?? ""} format={item.format} attachments={item.attachments} at={item.at} language={language} />
+                  : <InjectLine key={at} item={item} language={language} />;
+              }
+              if (item.type === "received") {
+                return <ReceivedLine key={at} item={item} language={language} />;
+              }
+              if (item.type === "compact") {
+                return <ChatCompactionRow key={at} item={item} language={language} />;
+              }
+              return item.type === "ask" && item.ask
+                ? <AskCard key={`ask-${item.ask.id}`} ask={item.ask} language={language} onAnswer={onAnswer} />
+                : null;
+            })}
             {view.streamingText !== null ? (
               <StreamedMarkdown
                 className="agent-chat-stream markdown-body"
@@ -1396,10 +1204,8 @@ export const ChatTurn = React.memo(function ChatTurn({
               />
             ) : null}
             {!working && view.answer !== null ? (
-              <div className={`agent-chat-answer${hasSettledWork ? " has-seam" : ""}`}>
-                {hasSettledWork
-                  ? <span className="agent-chat-sr-only">{t("terminal.chat.answerLabel")}</span>
-                  : <div className="agent-chat-answer-kicker">{t("terminal.chat.answerLabel")}</div>}
+              <div className="agent-chat-answer">
+                <div className="agent-chat-answer-kicker">{t("terminal.chat.answerLabel")}</div>
                 <StreamedMarkdown
                   className="agent-chat-answer-body markdown-body"
                   siteLinks
@@ -1437,15 +1243,13 @@ function TurnElapsedLabel({
   const t = getT(language);
   const elapsedMs = useTurnElapsedMs(turn.startedAt, turn.state === "working");
   return (
-    // 물결을 지지 않는다 — "이 턴이 아직 살아 있다"는 원장의 라이브 줄 하나가 말하고, 이 자리는
-    // 시간축만 맡는다. 같은 사실을 두 자리가 동시에 말하면 은은함이 아니라 소음이다.
     <span className="agent-chat-turn-clock" aria-hidden="true">
       {t("terminal.chat.turnWorking", { elapsed: formatElapsed(elapsedMs) })}
     </span>
   );
 }
 
-/** 목록이 원장을 밀어내기 시작하는 지점. 그 위는 접고, 편 상태는 이 턴이 화면에 있는 동안만 산다. */
+/** 목록이 대화를 밀어내기 시작하는 지점. 그 위는 접고, 편 상태는 이 턴이 화면에 있는 동안만 산다. */
 const CHANGE_ROWS_VISIBLE = 6;
 
 /** 큰 것부터 — 이 턴이 무엇을 크게 건드렸는지가 먼저 읽힌다. 같은 몫이면 이름 순으로 자리를 굳힌다. */
@@ -1470,7 +1274,7 @@ function foldedDirectory(file: string): string {
 }
 
 /**
- * 이 턴이 건드린 파일 — 원장 맨 위에 선다. 도구의 나열보다 먼저 읽히는 것은 "무엇이 남았는가"다.
+ * 이 턴이 건드린 파일 — 턴 맨 위에 선다. 도구의 나열보다 먼저 읽히는 것은 "무엇이 남았는가"다.
  * 줄 수는 쓰기 도구의 입력에서 서버가 접어 보낸 값이고, 파일 본문은 스트림에 실리지 않는다.
  *
  * 파일 하나가 한 줄이다. 칩으로 흩어 놓으면 wrap 때문에 같은 자리에 오는 숫자가 없어 "어느
@@ -1485,15 +1289,11 @@ function ChangeStrip({
   language,
   opened,
   onToggle,
-  targets,
-  onOpenChange,
 }: {
   readonly changes: readonly AgentChatChange[];
   readonly language: "en" | "ko";
   readonly opened: boolean;
   readonly onToggle: () => void;
-  readonly targets: ReadonlyMap<string, { id?: string; count: number; writes: number }>;
-  readonly onOpenChange: (file: string) => void;
 }) {
   const t = getT(language);
   if (changes.length === 0) return null;
@@ -1504,14 +1304,10 @@ function ChangeStrip({
     <div className={`agent-chat-changes${ordered.some((change) => (change.written ?? 0) > 0) ? " has-written" : ""}`} aria-label={t("terminal.chat.changesAria")}>
       {rows.map((change) => {
         const directory = foldedDirectory(change.file);
-        const target = targets.get(change.file);
         const content = <>
           <span className="agent-chat-change-path" title={change.file}>
             {directory.length > 0 ? <span className="agent-chat-change-dir">{directory}</span> : null}
             <span className="agent-chat-change-name">{change.file.slice(change.file.lastIndexOf("/") + 1)}</span>
-            {target && target.count > 1 ? <span className="agent-chat-change-count">{language === "ko"
-              ? target.writes === 0 ? ` · ${target.count}회 고침` : target.writes === target.count ? ` · ${target.count}회 씀` : ` · ${target.count}회 호출`
-              : ` · ${target.count} calls`}</span> : null}
           </span>
           {/* Edit의 old/new와 Write의 입력은 서로 다른 숫자다. 어느 것도 git diff가 아니다. */}
           {change.added > 0 ? <span className="agent-chat-change-add">+{change.added}</span> : null}
@@ -1519,9 +1315,7 @@ function ChangeStrip({
           {(change.written ?? 0) > 0 ? <span className="agent-chat-change-written">{change.added > 0 || change.removed > 0 ? "· " : ""}{t("terminal.chat.writtenLines", { count: change.written ?? 0 })}</span> : null}
           {change.added === 0 && change.removed === 0 && (change.written ?? 0) === 0 ? <span className="agent-chat-change-nil" aria-hidden="true">·</span> : null}
         </>;
-        return target?.id
-          ? <button type="button" key={change.file} className="agent-chat-change is-link" title={t("terminal.chat.changeCounts")} onClick={() => onOpenChange(change.file)}>{content}</button>
-          : <div key={change.file} className="agent-chat-change" title={t("terminal.chat.changeCounts")}>{content}</div>;
+        return <div key={change.file} className="agent-chat-change" title={t("terminal.chat.changeCounts")}>{content}</div>;
       })}
       {hidden > 0 ? (
         <button
@@ -1541,132 +1335,9 @@ function ChangeStrip({
   );
 }
 
-/** 접힌 뒤에도 남는 한 줄 — 파일 수, Edit의 두 합, Write의 별도 합. */
-function changeTotals(changes: readonly AgentChatChange[]): { files: number; added: number; removed: number; written: number } {
-  let added = 0;
-  let removed = 0;
-  let written = 0;
-  for (const change of changes) {
-    added += change.added;
-    removed += change.removed;
-    written += change.written ?? 0;
-  }
-  return { files: changes.length, added, removed, written };
-}
-
-/**
- * 라이브 원장 — 스텝과 문장이 도착한 순서 그대로 쌓인다. 진행 중인 스텝 하나만 링을 돌리고,
- * 끝난 스텝은 자리에 남아 결과를 단다. 여기서 사라지는 것은 없다.
- */
-function Ledger({
-  objectiveId,
-  items,
-  language,
-  jobsByToolUse,
-  onOpenJob,
-  onAnswer,
-  openedTools,
-  onToggleTool,
-  working = false,
-  pending = false,
-  continuityItem = null,
-}: {
-  readonly objectiveId: string;
-  readonly items: readonly AgentChatTurnItem[];
-  readonly openedTools: ReadonlySet<string>;
-  readonly onToggleTool: (id: string) => void;
-  readonly language: "en" | "ko";
-  readonly jobsByToolUse: ReadonlyMap<string, AgentChatJob>;
-  readonly onOpenJob: (id: string) => void;
-  readonly onAnswer: AgentChatViewState["answerAsk"];
-  /** 진행 중인 턴인가 — 마지막 구간을 열어 둘지, 전부 접을지를 가른다. */
-  readonly working?: boolean;
-  /** 라이브 줄의 꼬리에 "생각 중…"을 붙인다 — 도구도 글자도 없는 구간의 유일한 신호다. */
-  readonly pending?: boolean;
-  readonly continuityItem?: AgentChatTurnItem | null;
-}) {
-  const t = getT(language);
-  const hasJob = React.useCallback(
-    (item: AgentChatTurnItem) => item.id !== undefined && jobsByToolUse.has(item.id),
-    [jobsByToolUse],
-  );
-  // continuityItem은 마지막 Shell 하나다. 앞서 끝난 작업은 그대로 남기고, 그 항목만 평소 집계에서
-  // 빼 같은 자리에 전용 상태 행으로 세운다 — 원장 전체가 700ms 동안 사라지면 연속성이 아니다.
-  const ledgerItems = continuityItem !== null ? items.slice(0, -1) : items;
-  const segments = segmentAgentChatLedger(ledgerItems, hasJob);
-  if (segments.length === 0 && !pending && continuityItem === null) return null;
-  return (
-    <div className={`agent-chat-ledger${continuityItem !== null ? " is-continuity" : ""}`}>
-      {segments.map((segment, index) => {
-        // 도는 턴의 마지막 구간만 라이브다 — 그 구간의 꼬리 한 줄이 "지금 무엇을 하는가"를 진다.
-        const live = working && index === segments.length - 1;
-        const hoisted = live ? runningTails(segment.parts) : new Set<AgentChatLedgerPart>();
-        const tails = segment.parts.flatMap((part) => (hoisted.has(part) && part.kind === "step" ? [part.item] : []));
-        const parts = hoisted.size > 0 ? segment.parts.filter((part) => !hoisted.has(part)) : segment.parts;
-        // 꼬리를 떼고 남은 마지막 조각이 집계라면 그 집계가 곧 라이브 줄이고, 꼬리는 그 줄의
-        // 끝에 붙는다. 집계가 아니면(잡 앵커·확인되지 않은 스텝, 또는 구간이 도구로 시작한 경우)
-        // 아래에서 그 줄을 따로 세운다 — 어느 쪽이든 도는 스텝은 자기 행을 갖지 않는다.
-        const liveTallyAt = live && parts.at(-1)?.kind === "tally" ? parts.length - 1 : -1;
-        return (
-          <div className="agent-chat-segment" key={index}>
-            {segment.note !== undefined ? (
-              <StreamedMarkdown
-                className="agent-chat-ledger-note markdown-body"
-                siteLinks
-                text={segment.note}
-                streaming={false}
-                language={language}
-              />
-            ) : null}
-            {parts.map((part, at) => {
-              if (part.kind === "tally") {
-                return (
-                  <Tally
-                    key={at}
-                    groups={part.groups}
-                    folded={part.folded}
-                    language={language}
-                    jobsByToolUse={jobsByToolUse}
-                    onOpenJob={onOpenJob}
-                    openedTools={openedTools}
-                    onToggleTool={onToggleTool}
-                    {...(at === liveTallyAt ? { live: true, tails, thinking: pending } : {})}
-                  />
-                );
-              }
-              if (part.item.type === "inject") {
-                return part.item.by?.kind === "plugin"
-                  ? <OriginLine key={at} by={part.item.by} text={part.item.text ?? ""} format={part.item.format} attachments={part.item.attachments} at={part.item.at} language={language} />
-                  : <InjectLine key={at} item={part.item} language={language} />;
-              }
-              if (part.item.type === "received") {
-                return <ReceivedLine key={at} item={part.item} language={language} />;
-              }
-              if (part.item.type === "compact") {
-                return <ChatCompactionRow key={at} item={part.item} language={language} />;
-              }
-              return part.item.type === "ask" && part.item.ask
-                ? <AskCard key={`ask-${part.item.ask.id}`} ask={part.item.ask} language={language} onAnswer={onAnswer} />
-                : <Step key={at} item={part.item} language={language} live={live} openedTools={openedTools} onToggleTool={onToggleTool} />;
-            })}
-            {live && liveTallyAt < 0 && (tails.length > 0 || pending)
-              ? <Tally groups={[]} folded={[]} language={language} openedTools={openedTools} onToggleTool={onToggleTool} live tails={tails} thinking={pending} />
-              : null}
-          </div>
-        );
-      })}
-      {continuityItem !== null ? <ContinuityTally item={continuityItem} language={language} /> : null}
-      {/* 첫 도구가 나가기 전의 첫 공백 — 세울 구간이 없으므로 빈 집계에 꼬리만 단다. */}
-      {pending && segments.length === 0
-        ? <Tally groups={[]} folded={[]} language={language} openedTools={openedTools} onToggleTool={onToggleTool} live tails={[]} thinking />
-        : null}
-    </div>
-  );
-}
-
 /**
  * 다른 세션이 보낸 메시지 한 줄. 접히면 보낸 세션과 본문의 짧은 첫 줄을 함께 읽고,
- * 펼치면 축약을 숨기고 전체 본문을 읽는다. 별도 카드가 아닌 원장의 한 사건이다.
+ * 펼치면 축약을 숨기고 전체 본문을 읽는다.
  */
 function ReceivedLine({
   item,
@@ -1711,7 +1382,7 @@ const ORIGIN_TIME_FORMATS = {
 };
 
 /**
- * 플러그인이 대신 보낸 말 한 줄 — 받은 메시지와 같은 문법으로 원장 왼편에 선다. 사람의 말풍선이 아니다:
+ * 플러그인이 대신 보낸 말 한 줄 — 받은 메시지와 같은 문법으로 대화 왼편에 선다. 사람의 말풍선이 아니다:
  * 프롬프트는 모델의 몫이라 보이지 않고, 플러그인이 표시 문면으로 준 것(목표라면 사람이 덧붙인 말)만 본문이 된다.
  * 본문이 없으면 출처와 시각만 서고 눌리지 않는다. 본문이 있으면 펼친 채로 서고 접으면 첫 줄 조각이 남는다.
  * 턴을 연 말(dispatch)이든 도는 턴이 도중에 읽은 말(inject)이든 같은 줄이다 — 출처가 같은 말은 같게 읽힌다.
@@ -1762,7 +1433,7 @@ function OriginLine({
  * 도는 턴이 도중에 집어간 사용자의 말 한 줄.
  *
  * 턴을 여는 말풍선과 같은 모양을 쓰지 않는다 — 그 모양은 "여기서 턴이 시작했다"는 뜻이고,
- * 이 말은 이미 돌던 턴이 읽은 것이다. 원장 폭에 맞춰 서되 캡션 하나가 그 차이를 말한다.
+ * 이 말은 이미 돌던 턴이 읽은 것이다. 대화 폭에 맞춰 서되 캡션 하나가 그 차이를 말한다.
  *
  * 색은 중립이다. 신호 채널(aurora·coral)은 상태를 말하는 자리이고, 사용자가 말을 보탠 것은
  * 상태가 아니다 — 그 자리를 빌리면 이 줄이 경보로 읽힌다.
@@ -1784,311 +1455,6 @@ function InjectLine({
         : item.text ? <div className="agent-chat-turn-inject-body"><ChatReferenceText text={item.text} references={item.references} /></div> : null}
     </div>
   );
-}
-
-/**
- * 구간의 꼬리에서 라이브 줄로 걷어 올릴 진행 중 스텝 조각들.
- *
- * 하나만 걷으면 안 된다. 한 assistant 메시지가 tool_use 블록을 여럿 실으면(병렬 배치) 그
- * 스텝들은 다음 메시지가 결과를 실어 올 때까지 **동시에** running으로 남고, 걷히지 않은 것이
- * 그대로 전폭 행으로 선다 — 배치가 클수록 한 줄 원장이 무너진다.
- *
- * 잡 앵커에서 멈추지도 않는다. 같은 배치가 백그라운드 잡을 함께 낳으면 그 호출만 앵커가 되어
- * 도는 스텝 사이에 끼는데, 거기서 멈추면 앞의 스텝이 자기 행을 되찾는다. 앵커는 태어난 자리를
- * 지키는 물건이므로 걷지 않고 지나가기만 한다 — 그래서 반환은 위치가 아니라 조각의 집합이다.
- */
-const FAST_SHELL_PERCEPTION_MS = 480;
-const FAST_SHELL_COMPLETION_MS = 220;
-
-/**
- * 빠른 Shell의 마지막 상태를 잠시 같은 자리에 붙든다. 서버 상태와 Answer는 그대로 앞서가고,
- * 여기서 늦추는 것은 live Tally 하나뿐이다. 시작·결과 시각이 없는 재생 턴이나 다른 도구에는
- * 개입하지 않아 과거 로그를 다시 열 때마다 애니메이션이 되살아나지 않는다.
- */
-function useFastShellContinuity(turn: AgentChatTurn): AgentChatTurnItem | null {
-  // 원장의 시간은 꼬리에서 앞으로 흐르지 않는다. 마지막 항목이 다른 활동이면 앞의 빠른 Shell을
-  // 아래로 옮겨 다시 살리지 않는다 — 이음매는 오직 지금 화면에서 바뀌는 마지막 개체의 것이다.
-  const tail = turn.items.at(-1);
-  const candidate = tail?.type === "tool"
-    && agentChatToolFamily(tail.name) === "run"
-    && tail.startedAt !== undefined
-    && (tail.state === "running" || (
-      tail.settledAt !== undefined
-      && tail.settledAt - tail.startedAt < FAST_SHELL_PERCEPTION_MS
-    ))
-    ? tail
-    : undefined;
-  const perceptionAt = candidate?.startedAt !== undefined ? candidate.startedAt + FAST_SHELL_PERCEPTION_MS : 0;
-  const deadline = perceptionAt + FAST_SHELL_COMPLETION_MS;
-  const [, rerender] = React.useState(0);
-  const now = Date.now();
-  React.useEffect(() => {
-    if (candidate === undefined || candidate.state === "running" || now >= deadline) return;
-    const next = now < perceptionAt ? perceptionAt : deadline;
-    const timer = window.setTimeout(() => rerender((value) => value + 1), Math.max(0, next - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [candidate?.id, candidate?.state, deadline, now < perceptionAt]);
-  if (candidate === undefined) return null;
-  if (candidate.state === "running") return candidate;
-  if (now >= deadline) return null;
-  // 결과가 먼저 돌아와도 480ms까지는 running 모습 그대로다. 그 뒤 같은 줄이 완료형으로 변한다.
-  return now < perceptionAt ? { ...candidate, state: "running" } : candidate;
-}
-
-/** 같은 live Tally가 결과를 받은 뒤 완료형으로 변한 모습. 새 행이나 toast를 만들지 않는다. */
-function ContinuityTally({
-  item,
-  language,
-}: {
-  readonly item: AgentChatTurnItem;
-  readonly language: "en" | "ko";
-}) {
-  const running = item.state === "running";
-  const failed = item.state === "fail";
-  const elapsed = item.startedAt !== undefined && item.settledAt !== undefined
-    ? formatDuration(Math.max(0, item.settledAt - item.startedAt))
-    : null;
-  const verb = running ? runningVerb(item.name ?? "", language) : pastVerb(item.name ?? "", language);
-  return (
-    <div className={`agent-chat-tally is-continuity is-${item.state ?? "done"}`} role="status" aria-atomic="true">
-      {/* 도는 동안은 빈 9px다. 완료 마크와 같은 폭이라 동사 좌표가 안 튄다. 진행은 물결·동사가 말한다. */}
-      <span className="agent-chat-continuity-mark" aria-hidden="true">{running ? null : failed ? "✕" : <MenuCheckGlyph />}</span>
-      <span className={`agent-chat-tally-text${running ? " agent-chat-live-text" : ""}`}>
-        <span className="agent-chat-tally-clause">
-          <span className="agent-chat-tally-glyph" aria-hidden="true"><AgentGlyph name="run" /></span>
-          <span>{`${verb}${item.detail ? ` ${item.detail}` : ""}`}</span>
-        </span>
-      </span>
-      {!running && elapsed !== null ? <span className="agent-chat-continuity-elapsed">{elapsed}</span> : null}
-    </div>
-  );
-}
-
-function runningTails(parts: readonly AgentChatLedgerPart[]): ReadonlySet<AgentChatLedgerPart> {
-  const hoisted = new Set<AgentChatLedgerPart>();
-  for (let at = parts.length - 1; at >= 0; at -= 1) {
-    const part = parts[at];
-    if (part === undefined) break;
-    if (part.kind !== "step") break;
-    if (part.item.type === "ask" || part.item.state !== "running") break;
-    hoisted.add(part);
-  }
-  return hoisted;
-}
-
-/**
- * 끝난 스텝의 한 줄 집계 — "파일 2개 읽음 · 셸 1회 실행". 도구를 하나하나 세우면 긴 턴이
- * 읽히지 않으므로 결과가 온 스텝은 여기로 접히고, 예외(진행 중·확인되지 않음)만 자기 줄을 지킨다.
- *
- * 접힌 것은 감춘 것이 아니라 접은 것이다 — 줄 자체가 열쇠다. 누르면 그 집계가 세고 있던 스텝이
- * 순서대로 펼쳐진다. 그래서 이 줄은 눌린다는 사실을 스스로 말해야 한다: 꺾쇠 하나와 hover에서
- * 밝아지는 잉크.
- */
-function Tally({
-  groups,
-  folded,
-  language,
-  jobsByToolUse,
-  onOpenJob,
-  openedTools,
-  onToggleTool,
-  live = false,
-  tails = [],
-  thinking = false,
-}: {
-  readonly groups: readonly AgentChatStepGroup[];
-  readonly openedTools: ReadonlySet<string>;
-  readonly onToggleTool: (id: string) => void;
-  readonly folded: readonly AgentChatTurnItem[];
-  readonly language: "en" | "ko";
-  /** 접힌 것 중 잡을 낳은 호출을 되찾는 표. 없으면 잡 절은 수만 말하고 펼침은 스텝만 세운다. */
-  readonly jobsByToolUse?: ReadonlyMap<string, AgentChatJob>;
-  readonly onOpenJob?: (id: string) => void;
-  /** 도는 턴의 꼬리 집계인가 — 링과 물결을 얻고, 펼침 안에 진행 중 스텝까지 함께 든다. */
-  readonly live?: boolean;
-  /** 지금 도는 스텝들. 이 줄의 꼬리로 붙어 "무엇을 하는 중인지"를 말한다(병렬 배치는 여럿이다). */
-  readonly tails?: readonly AgentChatTurnItem[];
-  /** 도는 것이 없는 공백 — 꼬리가 "생각 중…"을 말한다. 링과 물결은 이때도 산다. */
-  readonly thinking?: boolean;
-}) {
-  const t = getT(language);
-  const [tallyOpened, setTallyOpened] = React.useState(false);
-  const previouslyOpen = React.useRef<ReadonlySet<string>>(new Set());
-  React.useEffect(() => {
-    const openIds = new Set([...folded, ...tails].flatMap((item) => item.id && openedTools.has(item.id) ? [item.id] : []));
-    if ([...openIds].some((id) => !previouslyOpen.current.has(id))) setTallyOpened(true);
-    previouslyOpen.current = openIds;
-  }, [folded, tails, openedTools]);
-  // 셀 것도 도는 것도 없으면 줄이 아니다. 도는 것만 있는 구간(도구로 시작한 구간)에서는 집계가
-  // 비어도 이 줄이 서야 한다 — 그러지 않으면 그 스텝들이 다시 자기 행을 갖는다. 생각 중인
-  // 공백도 같다: 셀 것이 없어도 살아 있다는 한 줄은 서야 한다.
-  const alive = live && (tails.length > 0 || thinking);
-  if (groups.length === 0 && tails.length === 0 && !alive) return null;
-  // 이 집계가 삼킨 잡들. 절은 수만 말하지만 그 수 안의 **예외**는 절이 함께 말해야 한다 —
-  // 도는 잡과 실패한 잡을 "작업 4건"에 섞어 넣으면, 접기로 줄인 소음이 감춘 사실이 된다.
-  const foldedJobs = jobsByToolUse === undefined
-    ? []
-    : folded.flatMap((item) => {
-      const job = item.id !== undefined ? jobsByToolUse.get(item.id) : undefined;
-      return job !== undefined ? [job] : [];
-    });
-  const jobsRunning = foldedJobs.filter((job) => job.open).length;
-  const jobsFailed = foldedJobs.filter((job) => !job.open && job.status === "failed").length;
-  const clauses = groups.map((group, index) => (
-    <React.Fragment key={`${group.family}-${group.name ?? ""}`}>
-      {index > 0 ? <span className="agent-chat-tally-sep" aria-hidden="true">·</span> : null}
-      <span className={`agent-chat-tally-clause${group.family === AGENT_CHAT_JOB_FAMILY ? " is-jobs" : ""}`}>
-        {/* 잡 절은 도구 계열이 아니라 "배경으로 넘긴 일"이므로 계열 알파벳에 자기 글자가 없다.
-            위임 글자를 빌린다 — 원장의 위임 절과 작업 면의 위임 카드가 이미 쓰는 그 글자이고,
-            잡 절이 말하는 것도 같은 몸짓이다(여기서 넘겼고, 저기서 돈다). */}
-        <span className="agent-chat-tally-glyph" aria-hidden="true">
-          <AgentGlyph name={group.family === AGENT_CHAT_JOB_FAMILY ? "delegate" : group.family} />
-        </span>
-        {/* 알려진 계열은 문구 하나로 끝나지만, 어떤 계열은 주어를 따로 진다 — `other`는 도구
-            이름이, `mcp`는 서버가 그 주어다. 주어를 가진 절은 그것을 그려야 한다: 문구만 남기면
-            "2회"처럼 무엇을 두 번 했는지가 사라진다. 이름은 한 단 밝은 잉크를 쓴다 — 접히지 않은
-            스텝 줄의 동사가 이미 그 잉크를 쓰므로, 이것은 두 줄을 같은 문법으로 되돌리는 것이다. */}
-        {group.name !== undefined
-          ? <span className="agent-chat-tally-name">{group.name}</span>
-          : null}
-        <span>{groupLabel(group, t)}</span>
-        {/* 예외만 덧붙는다. 전부 완료한 절은 수 하나로 끝나는 것이 이 접기의 요점이다. */}
-        {group.family === AGENT_CHAT_JOB_FAMILY && jobsRunning > 0 ? (
-          <span className="agent-chat-tally-jobs-open">{t("terminal.chat.groupJobRunning", { count: jobsRunning })}</span>
-        ) : null}
-        {group.family === AGENT_CHAT_JOB_FAMILY && jobsFailed > 0 ? (
-          <span className="agent-chat-tally-jobs-fail">{t("terminal.chat.groupJobFailed", { count: jobsFailed })}</span>
-        ) : null}
-      </span>
-    </React.Fragment>
-  ));
-  // 라이브 줄은 자기가 살아 있다고 스스로 말해야 한다. 예전에는 최근 여덟 줄이 흘러가는 것
-  // 자체가 그 증거였는데, 그 증거가 읽는 자리의 절반을 먹었다 — 이제 좌→우 물결과
-  // 지금 도는 도구의 이름 하나가 같은 말을 한 줄로 한다. 앞 링은 정착 집계에 없는 칸이라 빼서
-  // 글자 축을 맞춘다.
-  // 도는 스텝은 전부 이 줄의 꼬리가 된다 — 병렬 배치의 N개도 행이 아니라 절이다.
-  // 살아 있는 줄은 턴에 하나뿐이다. 물결은 꼬리가 실제로 무엇인가를 말할 때만 산다 —
-  // 도는 도구든 생각이든. 글자가 흐르는 동안은 꼬리가 비고, 그때 생명은 글 끝의 캐럿이 진다.
-  // 예전에는 도는 턴의 마지막 구간이라는 이유만으로 링이 돌아, 아무것도 안 도는 줄 아래에
-  // 생각 상자가 링을 하나 더 달고 섰다(실측: 링 2개, 애니메이션 6개가 동시에).
-  const running = live ? tails : [];
-  const body = [...folded, ...running];
-  const line = (
-    <>
-      <span className={alive ? "agent-chat-tally-text agent-chat-live-text" : "agent-chat-tally-text"}>
-        {clauses}
-        {alive ? (
-          // 라이브 리전은 이 묶음 하나다 — 절마다 걸면 배치 하나가 N번 낭독된다.
-          <span className="agent-chat-tally-running" role="status">
-            {running.map((item, index) => {
-              const detail = shownToolDetail(item.name, item.detail, language);
-              return (
-              <React.Fragment key={index}>
-                {index > 0 || clauses.length > 0
-                  ? <span className="agent-chat-tally-sep" aria-hidden="true">·</span>
-                  : null}
-                <span className="agent-chat-tally-clause">
-                  <span className="agent-chat-tally-glyph" aria-hidden="true"><AgentGlyph name={agentChatToolFamily(item.name)} /></span>
-                  <span>{`${runningVerb(item.name ?? "", language)}${detail ? ` ${detail}` : ""}`}</span>
-                </span>
-              </React.Fragment>
-              );
-            })}
-            {thinking && running.length === 0 ? (
-              <>
-                {clauses.length > 0 ? <span className="agent-chat-tally-sep" aria-hidden="true">·</span> : null}
-                <span className="agent-chat-tally-clause">
-                  <span className="agent-chat-tally-glyph" aria-hidden="true"><AgentGlyph name={AGENT_CHAT_THINK_FAMILY} /></span>
-                  <span className="agent-chat-thinking-label">
-                    <span>{t("terminal.chat.stepThinking")}</span>
-                    <span className="agent-chat-thinking-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
-                  </span>
-                </span>
-              </>
-            ) : null}
-          </span>
-        ) : null}
-      </span>
-    </>
-  );
-  // 펼칠 것이 없으면 눌리는 척하지 않는다 — 열쇠 없는 자물쇠는 어포던스가 아니라 거짓말이다.
-  if (body.length === 0) return <div className={`agent-chat-tally${alive ? " is-live" : ""}`}>{line}</div>;
-  return (
-    <details className="agent-chat-tally-fold" open={tallyOpened} onToggle={(event) => {
-      if (event.target === event.currentTarget) setTallyOpened(event.currentTarget.open);
-    }}>
-      <summary className={`agent-chat-tally${alive ? " is-live" : ""}`} aria-label={t("terminal.chat.tallyAria")}>
-        {line}
-        <ChevronGlyph direction="down" className="agent-chat-tally-chev" />
-      </summary>
-      {/* 펼침은 줄기 하나다. 예전에는 스텝마다 자기 테두리와 면을 든 상자가 섰고, 여덟 개가
-          이어지면 원장 안에서 가장 시끄러운 덩어리가 됐다(실측 33px/행). 지금은 헤어라인 한 겹이
-          위에서 아래로 흐르고 잎마다 짧은 가지가 붙는다 — 계열은 가지로 가르지 않는다: 그렇게 하면
-          "무엇 다음에 무엇"이 사라지고, 도구 호출을 되짚는 사람이 묻는 것의 절반이 그 순서다.
-          계열은 잎이 자기 글자로 말한다. */}
-      <div className="agent-chat-tally-body">
-        {body.map((item, index) => {
-          const job = item.id !== undefined ? jobsByToolUse?.get(item.id) : undefined;
-          // 잡을 낳은 호출은 잎 자리에서도 스텝이 아니라 문이다 — 절이 삼킨 그 잡으로 가는 길은
-          // 이 펼침 안에만 남아 있다.
-          return job !== undefined && onOpenJob !== undefined
-            ? <JobAnchor key={index} job={job} language={language} onOpenJob={onOpenJob} />
-            : <Step key={item.id ?? index} item={item} language={language} openedTools={openedTools} onToggleTool={onToggleTool} folded />;
-        })}
-      </div>
-    </details>
-  );
-}
-
-/**
- * 집계를 펼쳤을 때 잡이 서는 한 줄 — 그 잡으로 가는 문.
- *
- * 예전에는 여기에 카드가 섰고, 그 뒤로는 원장 본문에 앵커 한 줄이 섰다. 지금은 그 줄이 집계
- * 절로 접히고 이 문은 펼침 안에 산다: 결말 칩의 목록이 되던 꼬리가 절 하나로 줄고, 특정 잡을
- * 찾는 사람은 한 번 더 펼친다. 몸은 여전히 작업 면의 것이다.
- */
-function JobAnchor({
-  job,
-  language,
-  onOpenJob,
-}: {
-  readonly job: AgentChatJob;
-  readonly language: "en" | "ko";
-  readonly onOpenJob: (id: string) => void;
-}) {
-  const t = getT(language);
-  return (
-    <button
-      type="button"
-      className={`agent-chat-job-anchor ${jobStateClass(job)}`}
-      aria-label={t("terminal.chat.workOpenAria")}
-      onClick={() => onOpenJob(job.id)}
-    >
-      {/* 도는 동안은 빈 9px다. 결말 마크와 같은 폭이라 제목 좌표가 안 튄다. 진행은 밑줄·결말 칩이 말한다. */}
-      <span className="agent-chat-job-mark" aria-hidden="true">{job.open ? null : job.status === "failed" ? "✕" : job.status === "completed" ? <MenuCheckGlyph /> : "·"}</span>
-      <span className="agent-chat-job-glyph" aria-hidden="true"><JobGlyph kind={job.kind} /></span>
-      {/* 카드가 제목 자리에 쓰던 값 그대로다. subagent_type(`who`)만 남기면 위임 여러 건이
-          "general-purpose"로 똑같아져, 어느 것이 무엇인지 열어 봐야만 알 수 있다 —
-          `who`는 카드에서도 제목이 아니라 메타 줄의 값이었고, 그 줄은 작업 면이 진다. */}
-      <span className="agent-chat-job-title">{job.title}</span>
-      <span className="agent-chat-job-outcome">{jobOutcome(job, language)}</span>
-      <ChevronGlyph direction="right" className="agent-chat-job-chev" />
-    </button>
-  );
-}
-
-/** 도는 것이 없을 때 스트립·머리가 다는 라벨. 복수형은 관례대로 호출부가 고른다. */
-function settledLabel(count: number, t: ReturnType<typeof getT>): string {
-  return count === 1
-    ? t("terminal.chat.stripSettled_one", { count })
-    : t("terminal.chat.stripSettled_other", { count });
-}
-
-/** 복수형은 이 저장소 관례대로 호출부가 고른다(`_one`/`_other`). */
-function groupLabel(group: AgentChatStepGroup, t: ReturnType<typeof getT>): string {
-  const plural = group.count === 1 ? "one" : "other";
-  const key = `terminal.chat.group.${group.family}_${plural}` as Parameters<typeof t>[0];
-  return t(key, { count: group.count, ...(group.name !== undefined ? { name: group.name } : {}) });
 }
 
 /**
@@ -2363,204 +1729,6 @@ function AskSettled({
   );
 }
 
-/** 스텝 한 줄 — 동사·좌표·결과. 진행 중인 줄만 라이브 리전으로 읽힌다. */
-function Step({
-  item,
-  language,
-  openedTools,
-  onToggleTool,
-  live = false,
-  folded = false,
-}: {
-  readonly item: AgentChatTurnItem;
-  readonly language: "en" | "ko";
-  readonly openedTools: ReadonlySet<string>;
-  readonly onToggleTool: (id: string) => void;
-  /** 도는 턴의 꼬리에 홀로 선 줄인가 — 집계가 없는 구간에서는 이 줄이 라이브 줄을 진다. */
-  readonly live?: boolean;
-  /**
-   * 집계를 펼친 줄기 위의 잎인가. 잎은 상자를 벗고 계열 글자를 하나 더 든다 — 줄기가 계열로
-   * 갈리지 않으므로(시간순을 지키려고) 무슨 계열인지는 잎 자신이 말해야 한다. 원장 본문에
-   * 홀로 서는 스텝은 예외라 상자를 그대로 두고, 그 상자가 곧 "이건 접히지 않았다"는 표시다.
-   */
-  readonly folded?: boolean;
-}) {
-  const t = getT(language);
-  const running = item.state === "running";
-  const failed = item.state === "fail";
-  // 결과를 못 받고 닫힌 스텝은 성공도 실패도 아니다 — 시제도 체크 표시도 붙이지 않는다.
-  // 과거형 동사와 ✓, 그리고 입력에서 뽑은 +N은 셋 다 "그 일이 일어났다"는 주장이고,
-  // 우리가 아는 것은 호출이 나갔다는 사실뿐이다.
-  const unconfirmed = item.state === "done";
-  const name = item.name ?? "";
-  // 확인되지 않은 스텝은 시제를 얻지 못하므로 이름이 곧 동사 자리다 — 그 이름도 줄에 세우는
-  // 표시형(MCP는 서버 접두를 벗은 도구 이름)을 쓴다.
-  const verb = running ? runningVerb(name, language) : unconfirmed ? agentChatToolLabel(name) : pastVerb(name, language);
-  const stepObject = shownToolDetail(name, item.detail, language);
-  // 결과 칩은 변경 장부가 있으면 줄 수를, 없으면 도구가 돌려준 한 줄 요약을 보인다.
-  // 실패는 언제나 요약이 이긴다 — 무엇이 잘못됐는지가 얼마나 썼는지보다 먼저다.
-  const outcome = failed
-    ? item.result?.trim() || t("terminal.chat.stepFailed")
-    : unconfirmed
-      ? t("terminal.chat.stepUnconfirmed")
-      : item.state === "ok" && item.name === "Write" && item.change
-        ? t("terminal.chat.writtenLines", { count: item.change.written ?? item.change.added })
-        : item.state === "ok" && item.change && (item.change.added > 0 || item.change.removed > 0)
-          ? formatChange(item.change)
-          : null;
-  const peerCount = name === "ListAgents" && item.state === "ok"
-    ? /Peer sessions \((\d+)\):/.exec(item.toolDetail?.sections.find((section) => section.kind === "result")?.text ?? "")?.[1]
-    : undefined;
-  const className = `agent-chat-step is-${item.state ?? "done"}${folded ? " is-leaf" : ""}`;
-  const content = (
-    <>
-      {/* 도는 동안은 빈 9px다. 완료 마크와 같은 폭이라 동사 좌표가 안 튄다. 진행은 물결·동사가
-          말한다. 이 칸에 13px 글리프나 궤도 링을 넣으면 완료되는 순간 동사가 밀리고, 닫힌
-          details 안의 링은 화면 밖에서도 합성이 끝나지 않는다. */}
-      <span className="agent-chat-step-mark" aria-hidden="true">{running ? null : failed ? "✕" : unconfirmed ? "·" : <MenuCheckGlyph />}</span>
-      {/* 잎의 계열 글자. 마크 칸은 결말만 지므로, 도는 동안에도 같은 글자를 세워 동사 좌표를 지킨다. */}
-      {folded ? (
-        <span className="agent-chat-step-family" aria-hidden="true"><AgentGlyph name={agentChatToolFamily(name)} /></span>
-      ) : null}
-      <span
-        className={`agent-chat-step-verb${live && running ? " agent-chat-live-text" : ""}`}
-        {...(running ? { role: "status" } : {})}
-      >
-        {verb}
-      </span>
-      {stepObject ? (
-        item.references?.length
-          ? <span className="agent-chat-step-object has-ref" title={referenceLabelText(stepObject, item.references)}><ChatReferenceLinks text={stepObject} references={item.references} /></span>
-          : <span className="agent-chat-step-object" title={stepObject}>{stepObject}</span>
-      ) : null}
-      {peerCount !== undefined ? <span className="agent-chat-step-object">· {t("terminal.chat.peerSessions", { count: peerCount })}</span> : null}
-      {item.outside ? (
-        <span className="agent-chat-step-outside" title={t("terminal.chat.outsideTheaterTitle")}>
-          {t("terminal.chat.outsideTheater")}
-        </span>
-      ) : null}
-      {outcome ? (
-        <span className={`agent-chat-step-out${failed ? " is-error" : ""}${unconfirmed ? " is-unknown" : ""}`} {...(failed ? { title: outcome ?? undefined } : {})}>
-          {outcome}
-        </span>
-      ) : null}
-    </>
-  );
-  const id = item.id;
-  const detail = item.toolDetail;
-  if (!id || !detail || detail.sections.length === 0) return <div className={className}>{content}</div>;
-  const opened = openedTools.has(id);
-  return <details className="agent-chat-tool-fold" data-chat-tool-id={id} open={opened}>
-    <summary className={className} onClick={(event) => { event.preventDefault(); onToggleTool(id); }}>
-      {content}<ChevronGlyph direction="down" className="agent-chat-tool-chevron" />
-    </summary>
-    {opened ? <ToolDetail detail={detail} name={name} path={item.detail ?? ""} state={item.state} language={language} /> : null}
-  </details>;
-}
-
-/**
- * 끝난 턴의 과정 접힘 — 요약 줄이 곧 턴의 소요 시간이고, 펼치기 아이콘은 문구 오른쪽에 선다.
- * 스텝 수는 세지 않는다: 몇 번 도구를 불렀는지는 접어 둔 사람이 궁금해할 값이 아니다.
- * 실패한 스텝 수도 세지 않는다 — 도중에 넘어졌어도 턴이 끝까지 걸어왔다면 그 넘어짐은 결말이
- * 아니라 과정이고, 과정은 펼침 안에 산다(스텝마다 ✕와 실패 사유가 그대로 선다). 요약이 말하는
- * 것은 **턴의 결말**뿐이다: 끝내 실패했거나(턴 실패), 사용자가 끊었거나(중지됨), 아직 도는 잡.
- */
-function WorkFold({
-  durationMs,
-  running,
-  error,
-  stopped,
-  contextGrew,
-  changes,
-  language,
-  leadsToAnswer,
-  opened,
-  onToggleOpen,
-  children,
-}: {
-  readonly durationMs: number | undefined;
-  readonly opened: boolean;
-  readonly onToggleOpen: (open: boolean) => void;
-  /** 이 턴이 낳은 잡 중 아직 도는 것의 수. 접힘이 이것을 삼키면 접힘이 곧 거짓말이 된다. */
-  readonly running: number;
-  /** 턴 자체가 실패로 닫혔는가. 스텝 하나가 넘어진 것과 다르다 — 이쪽은 결말이다. */
-  readonly error: boolean;
-  /** 사용자가 끊은 턴. 실패와 같은 잉크를 쓰지 않는다 — 고칠 것이 없는 결말이다. */
-  readonly stopped: boolean;
-  /** 이 턴이 문맥 창에 더한 토큰. 앞 턴의 좌표가 없으면 undefined이고, 그때는 서지 않는다. */
-  readonly contextGrew: number | undefined;
-  /** 이 턴이 남긴 변경. 목록은 접힘 안에 있고, 머리줄에는 그 합만 선다. */
-  readonly changes: readonly AgentChatChange[];
-  readonly language: "en" | "ko";
-  /** 확정 응답이 바로 뒤에 서는가 — 그때만 접힘과 Answer를 한 완료 경계로 잇는다. */
-  readonly leadsToAnswer: boolean;
-  readonly children: React.ReactNode;
-}) {
-  const t = getT(language);
-  const label = durationMs !== undefined
-    ? t("terminal.chat.workedFor", { duration: formatDuration(durationMs) })
-    : t("terminal.chat.workedLabel");
-  const totals = changeTotals(changes);
-  return (
-    <details className={`agent-chat-fold${leadsToAnswer ? " leads-to-answer" : ""}`} open={running > 0 || opened} onToggle={(event) => {
-      if (event.target === event.currentTarget) onToggleOpen(event.currentTarget.open);
-    }}>
-      <summary>
-        {leadsToAnswer ? (
-          <span className={`agent-chat-completion-node${running > 0 ? " is-running" : error ? " is-error" : stopped ? " is-stopped" : ""}`} aria-hidden="true" />
-        ) : null}
-        <span className="agent-chat-fold-label">{label}</span>
-        {/* 접힌 뒤에도 이 턴이 무엇을 남겼는지는 보여야 한다 — 접힘이 변경을 통째로 삼키면,
-            원장을 열어 보기 전에는 파일이 바뀌었다는 사실 자체를 알 수 없다. 목록은 안에 있고
-            여기 서는 것은 그 합 하나다. */}
-        {totals.files > 0 ? (
-          <span className="agent-chat-fold-changes" title={t("terminal.chat.changeCounts")}>
-            <span className="agent-chat-fold-changed-files">
-              {totals.files === 1
-                ? t("terminal.chat.changedFiles_one", { count: totals.files })
-                : t("terminal.chat.changedFiles_other", { count: totals.files })}
-            </span>
-            {totals.added > 0 ? <span className="agent-chat-change-add">+{totals.added}</span> : null}
-            {totals.removed > 0 ? <span className="agent-chat-change-del">−{totals.removed}</span> : null}
-            {totals.written > 0 ? <span className="agent-chat-change-written">{totals.added > 0 || totals.removed > 0 ? "· " : ""}{t("terminal.chat.writtenLines", { count: totals.written })}</span> : null}
-          </span>
-        ) : null}
-        {running > 0 ? <span className="agent-chat-fold-running">{t("terminal.chat.foldRunning", { count: running })}</span> : null}
-        {stopped ? <span className="agent-chat-fold-stopped">{t("terminal.chat.foldTurnStopped")}</span> : null}
-        {error ? <span className="agent-chat-fold-failed">{t("terminal.chat.foldTurnFailed")}</span> : null}
-        {/* 이 턴이 문맥에 더한 몫. 총량은 위 칩이 말하고, 이 줄은 그 총량이 어디서 왔는지만 말한다.
-            줄어든 턴(압축이 끼어든 경우)도 그대로 부호를 지고 선다 — 압축은 사건이지 오류가 아니다. */}
-        {contextGrew !== undefined && contextGrew !== 0 ? (
-          <span className="agent-chat-fold-context">
-            {contextGrew > 0 ? "+" : "−"}{formatTokens(Math.abs(contextGrew))}
-          </span>
-        ) : null}
-        <ChevronGlyph direction="down" className="agent-chat-fold-chev" />
-        {leadsToAnswer ? (
-          <>
-            <span className="agent-chat-completion-rule" aria-hidden="true" />
-            <span className="agent-chat-completion-answer" aria-hidden="true">{t("terminal.chat.answerLabel")}</span>
-          </>
-        ) : null}
-      </summary>
-      <div className="agent-chat-fold-body">{children}</div>
-      {leadsToAnswer ? (
-        <div className="agent-chat-completion-handoff" aria-hidden="true">
-          <span className="agent-chat-completion-rule" />
-          <span className="agent-chat-completion-answer">{t("terminal.chat.answerLabel")}</span>
-        </div>
-      ) : null}
-    </details>
-  );
-}
-
-// ── 백그라운드 잡 표면 ────────────────────────────────────────────────────────
-
-/**
- * 종류는 상태가 아니다 — 글리프와 모노 라벨이 가르고, 색은 쓰지 않는다. 신호 토큰은 상태만
- * 나르고 식별 색조는 마크로만 칠한다는 Console 채널 규칙이 여기서도 그대로 선다.
- * 글리프는 원장의 계열 알파벳과 같은 글자다 — 위임 잡은 위임 절과, 셸 잡은 셸 절과 같은 표식을 쓴다.
- */
 /**
  * 시트를 접는 ×. 공유 AgentGlyph 표에는 닫기가 없고, 이 한 자리를 위해 그 표를 늘리면 도구
  * 계열 어휘에 창 컨트롤이 섞인다 — 획은 여기서 진다.
@@ -2571,6 +1739,12 @@ function CloseGlyph() {
       <path d="M1.5 1.5 L10.5 10.5 M10.5 1.5 L1.5 10.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none" />
     </svg>
   );
+}
+
+function settledLabel(count: number, t: ReturnType<typeof getT>): string {
+  return count === 1
+    ? t("terminal.chat.stripSettled_one", { count })
+    : t("terminal.chat.stripSettled_other", { count });
 }
 
 function JobGlyph({ kind }: { readonly kind: AgentChatJobKind }) {
@@ -3273,14 +2447,6 @@ function formatCount(value: number): string {
   return `${(value / 1_000_000).toFixed(1)}M`;
 }
 
-/** 메시지 도구의 `→ commander` 만 화면 언어로 바꾸고, 세션 이름·id 는 줄에서 뺀다. 다른 도구의 좌표는 그대로다. */
-function shownToolDetail(name: string | undefined, detail: string | undefined, language: "en" | "ko"): string {
-  if (!detail) return "";
-  const shown = typeof name === "string" && OBJECTIVE_MESSAGE_TOOLS.has(name) ? objectiveMessageLedgerDetail(detail, language) : detail;
-  return shown.trim();
-}
-
-/** 동사는 계열이 정한다 — 집계 줄과 스텝 줄이 같은 어휘를 쓰도록 한 축에서 온다. */
 function runningVerb(name: string, language: "en" | "ko"): string {
   const t = getT(language);
   const family = agentChatToolFamily(name);
@@ -3291,20 +2457,6 @@ function runningVerb(name: string, language: "en" | "ko"): string {
   return family === "other"
     ? t("terminal.chat.activityUsing", { name })
     : t(`terminal.chat.verb.${family}.now` as Parameters<typeof t>[0]);
-}
-
-function pastVerb(name: string, language: "en" | "ko"): string {
-  const t = getT(language);
-  const family = agentChatToolFamily(name);
-  if (family === "other" || family === "mcp") return agentChatToolLabel(name);
-  return t(`terminal.chat.verb.${family}.past` as Parameters<typeof t>[0]);
-}
-
-function formatChange(change: AgentChatChange): string {
-  const parts: string[] = [];
-  if (change.added > 0) parts.push(`+${change.added}`);
-  if (change.removed > 0) parts.push(`−${change.removed}`);
-  return parts.join(" ");
 }
 
 function useTurnElapsedMs(startedAt: number | undefined, working: boolean): number {

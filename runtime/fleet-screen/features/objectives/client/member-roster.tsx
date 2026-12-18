@@ -1,9 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Translate } from "@fleet-console/i18n";
 import { MAX_ROLE, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { canOpenLedger, toggleLedger, useLedgerObjective } from "./objectives-state.js";
 import { ToolbarTipLayer } from "../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberLaunched, memberNotes, memberStatus, launchReason, useLaunchRows, type CommanderLaunchChoice, type MemberLaunchChoice } from "./launch-control.js";
@@ -26,16 +25,6 @@ function MemberMark({ objective, member, objectiveRecordState, still, size }: { 
  */
 function CommanderMark({ objective, objectiveRecordState, size }: { objective: Objective; objectiveRecordState: (objectiveId: string) => string; size?: number }) {
   return <ObjectiveAvatar objectiveId={objective.id} role="commander" state={commanderMongleState(objective, objectiveRecordState(objective.id))} {...(size ? { size } : {})} />;
-}
-
-/**
- * 원장 단추 — 표식을 누르면 그 참여자의 원장(가운데 칸의 읽기 전용 기록)이 열리고, 연 참여자를 다시 누르면 대화로 돌아간다. 호스트 「구성원」
- * 탭의 줄 누름과 같다. 아직 띄운 적 없는 참여자나 원장을 열 수 없는 호스트에서는 표식만 선다.
- */
-function LedgerMark({ rootId, objectiveId, name, open, available, t, children }: { rootId: string; objectiveId: string; name: string; open: boolean; available: boolean; t: T; children: ReactNode }) {
-  if (!available) return <>{children}</>;
-  const label = open ? t("objectives.members.closeLedger") : t("objectives.members.openLedger", { name });
-  return <button type="button" className="objectives-member-ledger" aria-pressed={open} aria-label={label} title={label} onClick={() => toggleLedger(rootId, objectiveId)}>{children}</button>;
 }
 
 const COMMANDER_SLOT_ID = "__commander__";
@@ -106,8 +95,6 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
 }) {
   const rows = useLaunchRows();
   const readOnly = !touchable;
-  const ledger = useLedgerObjective(objective.id);
-  const ledgerReady = canOpenLedger();
   // 빼면 맡던 임무는 지휘관 직접으로 돌아간다 — 달성 기준처럼 되돌리기 없이 바로.
   const remove = (member: ObjectiveMember) => void call("/member/remove", { objectiveId: objective.id, memberId: member.id });
   // picked 는 모델 선택이 거절된 경우 — 그 실패는 칩의 말풍선으로 서고, 나머지는 행 아래 안내로 선다.
@@ -208,10 +195,8 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
   return <div ref={rosterRef} className={`objectives-members${readOnly ? " is-compact" : ""}`}>
     <div id="objectives-sec-members">
     <div className="objectives-member-slot">
-      <div className={`objectives-member is-commander${ledger === objective.id ? " is-ledger" : ""}`} {...(readOnly ? { "data-toolbar-tip": "", "data-tip": t("objectives.commander.brief") } : {})}>
-        <LedgerMark rootId={objective.id} objectiveId={objective.id} name={t("objectives.commander.title")} open={ledger === objective.id} available={ledgerReady && commanderState !== "closed"} t={t}>
+      <div className="objectives-member is-commander" {...(readOnly ? { "data-toolbar-tip": "", "data-tip": t("objectives.commander.brief") } : {})}>
           <CommanderMark objective={objective} objectiveRecordState={objectiveRecordState} size={28} />
-        </LedgerMark>
         <div className="objectives-member-body">
           <span className="objectives-member-name"><span className="objectives-member-role-fit">{t("objectives.commander.title")}</span></span>
           {readOnly ? <span className="objectives-sr">{t("objectives.commander.brief")}</span> : <span className="objectives-member-brief">{t("objectives.commander.brief")}</span>}
@@ -241,10 +226,8 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
       const { text: status, failed } = memberStatus(member, state, objective, t);
       return (
         <div key={member.id} className="objectives-member-slot">
-        <div className={`objectives-member${ledger === member.id ? " is-ledger" : ""}`} {...(readOnly ? { "data-toolbar-tip": "", ...(member.brief ? { "data-tip": member.brief } : {}) } : {})}>
-          <LedgerMark rootId={objective.id} objectiveId={member.id} name={member.role} open={ledger === member.id} available={ledgerReady && state !== "closed"} t={t}>
+        <div className="objectives-member" {...(readOnly ? { "data-toolbar-tip": "", ...(member.brief ? { "data-tip": member.brief } : {}) } : {})}>
             <MemberMark objective={objective} member={member} objectiveRecordState={objectiveRecordState} still={false} size={28} />
-          </LedgerMark>
           <div className="objectives-member-body">
             <span className="objectives-member-name">
               {/* 너비는 글자 수가 아니라 실제 글자 폭으로 — 숨은 복제(data-value)가 칸을 잡는다(한글처럼 넓은 글자도 잘리지 않게). */}

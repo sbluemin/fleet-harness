@@ -24,30 +24,11 @@ export function speakerTone(speaker: ConversationSpeaker): string | null {
   return (speaker.kind === "member" || speaker.kind === "commodore") && tone && TONES.has(tone) ? tone : speaker.kind === "member" ? "teal" : null;
 }
 
-/** 같은 발화자를 가리키는 좌표 — 원장 보기·정지 대상의 키. 사람에게는 Objective 이 없다. */
+/** 같은 발화자를 가리키는 좌표 — 정지 대상의 키. 사람에게는 Objective 이 없다. */
 export function speakerKey(speaker: ConversationSpeaker): string {
   return speaker.commodoreId ? `commodore:${speaker.commodoreId}` : speaker.objectiveId ?? `${speaker.kind}:${speaker.name}`;
 }
 
-/**
- * 발화자가 여는 원장 — 지휘관·구성원이고 그 Objective 이 이 대화의 명부에 있을 때만 그 id, 아니면 null.
- * 말풍선 머리와 「구성원」 탭 줄이 같은 규칙으로 누를 수 있는 대상을 고른다. 명부에 없는 id 로 열면 가운데 칸이 대화에
- * 그대로 남으므로(셸의 본문 주인이 루트로 떨어진다) 눌리는 척하지 않게 그런 발화자는 대상이 아니다.
- */
-export function ledgerTarget(speaker: ConversationSpeaker, participants: readonly ConversationParticipant[]): string | null {
-  const objectiveId = speaker.objectiveId;
-  if (!objectiveId || (speaker.kind !== "member" && speaker.kind !== "commander")) return null;
-  return participants.some((participant) => participant.speaker.objectiveId === objectiveId) ? objectiveId : null;
-}
-
-/** 발화자가 여는 원장을 고르는 규칙 — 대화가 원장 문법을 갖고 있을 때 진행 줄·말풍선 머리·진행 칩이 같은 규칙으로 고른다. */
-export type LedgerTargetRule = (speaker: ConversationSpeaker, participants: readonly ConversationParticipant[]) => string | null;
-
-/**
- * 지금 대화의 원장 규칙. 기본은 Objective 대화의 `ledgerTarget` 이고, 자기 원장을 가진 플러그인 대화(`ctx.chat.Conversation` 의
- * `openLedger`)는 제 발화자를 대상으로 삼는 규칙을 준다 — 그룹 대화의 사령관 줄(원장이 없는 발화자)은 기본 규칙 그대로다.
- */
-export const LedgerTargetContext = React.createContext<LedgerTargetRule>(ledgerTarget);
 
 /**
  * 사령관 표식이 쓸 사령관 UUID — 가운데 칸에 Objective 이 없는 플러그인 대화(사령관 기록)는 대화 subject 가 없으므로 그 대화가 직접 준다.

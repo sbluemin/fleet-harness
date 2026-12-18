@@ -2,7 +2,6 @@ import * as React from "react";
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
-import { selectNestedBody } from "../../../../../../core/client/src/integration/store.js";
 import { useConsoleLocale, useT } from "../../../../../../core/client/src/i18n/index.js";
 import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
 import { ObjectiveAvatar, objectiveRecordMongleState } from "../../../../../workspace/client/avatars.js";
@@ -21,7 +20,6 @@ import { livePersonHolds } from "../../../../../objectives/client/board-commodor
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../../../../objectives/client/unified-detail-nav.js";
 import type { AgentChatContext } from "../chat-events.js";
-import { setCommanderLedger } from "./commander-ledger.js";
 import { useGroupClusters, useGroupConversationStatus, useParticipantContexts } from "../group-timeline-store.js";
 
 const GoalsChipGlyph = () => (
@@ -31,15 +29,10 @@ const GoalsChipGlyph = () => (
   </svg>
 );
 
-function openGroupLedger(rootId: string, objectiveId: string | null): void {
-  const commander = objectiveId === rootId;
-  setCommanderLedger(rootId, commander);
-  selectNestedBody(rootId, commander ? null : objectiveId);
-}
 
 /**
- * 목표(Objective) 대화의 컨텍스트 레일 제공자. 지휘관 카드 하나와 구성원마다 카드 하나를 낸다 — 내용은 원장의 컨텍스트 창과 같은 내역이다.
- * 구성원 원장을 보는 중이면 그 구성원이 보는 세션(`focus`)이라 맨 위에 펼쳐진다. 채팅으로 열리지 않은 목표(터미널)는 그릴 컨텍스트가 없다.
+ * 목표(Objective) 대화의 컨텍스트 레일 제공자. 지휘관 카드 하나와 구성원마다 카드 하나를 낸다 — 내용은 세션의 컨텍스트 창과 같은 내역이다.
+ * 구성원에 초점이 있으면 그 구성원이 보는 세션(`focus`)이라 맨 위에 펼쳐진다. 채팅으로 열리지 않은 목표(터미널)는 그릴 컨텍스트가 없다.
  */
 const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   const t = useT();
@@ -74,7 +67,6 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   };
   if (scope.kind !== "objective" || root === null || !rootRecord) return null;
   const board = clusters.find((cluster) => cluster.conversation?.objectiveId === root)?.conversation;
-  const nestedIds = new Set(nested.map((record) => record.id));
   const sessions: ContextRailSession[] = [{
     id: root,
     name: board ? t("cluster.picker.coordinator") : rootRecord.title,
@@ -82,20 +74,12 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
     measure: measureOf(contexts.get(root) ?? null),
     focus: scope.bodyObjectiveId === root,
     avatar: faceOf(root, "commander"),
-    ...(scope.bodyObjectiveId !== root ? {
-      actions: [{
-        id: "return-group",
-        label: t("conversation.rail.returnGroup"),
-        onPress: () => { openGroupLedger(root, null); },
-      }],
-    } : {}),
   }];
   const seen = new Set<string>([root]);
   for (const member of board?.members ?? []) {
     if (!member.objectiveId || seen.has(member.objectiveId)) continue;
     seen.add(member.objectiveId);
     const memberId = member.objectiveId;
-    const hasSession = nestedIds.has(memberId);
     const viewing = scope.bodyObjectiveId === memberId;
     sessions.push({
       id: memberId,
@@ -104,12 +88,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
       measure: measureOf(contexts.get(memberId) ?? null),
       focus: viewing,
       avatar: faceOf(memberId, "member"),
-      actions: [hasSession ? {
-        id: "ledger",
-        label: viewing ? t("conversation.rail.returnGroup") : t("conversation.rail.openLedger"),
-        active: viewing,
-        onPress: () => { openGroupLedger(root, viewing ? null : memberId); },
-      } : {
+      actions: [{
         id: "crew",
         label: t("conversation.rail.viewCrew"),
         onPress: () => { openObjectiveDetail({ objectiveId: root, section: "members" }); },
@@ -127,12 +106,6 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
       measure: measureOf(contexts.get(record.id) ?? null),
       focus: viewing,
       avatar: faceOf(record.id, "member"),
-      actions: [{
-        id: "ledger",
-        label: viewing ? t("conversation.rail.returnGroup") : t("conversation.rail.openLedger"),
-        active: viewing,
-        onPress: () => { openGroupLedger(root, viewing ? null : record.id); },
-      }],
     });
   }
   const extras: ContextRailExtraItem[] = [];
@@ -167,7 +140,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   return <>{children(sessions, extras.length > 0 ? extras : undefined, { accent, quota: board?.recordedObjective === true })}</>;
 };
 
-/** 원장의 문맥 상태를 레일 카드의 측정으로 옮긴다. 한 턴도 측정되지 않았으면(내역이 비고 총량이 없다) 측정 전이다. */
+/** 세션의 문맥 상태를 레일 카드의 측정으로 옮긴다. 한 턴도 측정되지 않았으면(내역이 비고 총량이 없다) 측정 전이다. */
 export function measureOf(context: AgentChatContext | null): ContextRailMeasure | null {
   if (!context) return null;
   const occupied = context.liveTotal ?? context.total;

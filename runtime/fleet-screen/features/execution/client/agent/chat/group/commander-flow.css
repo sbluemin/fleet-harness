@@ -494,7 +494,9 @@
   transition: transform var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) ease, background var(--duration-fast) ease;
 }
 
-.commander-flow-node:hover {
+.commander-flow-node:disabled, .commander-flow-wire-badge:disabled { cursor: default; }
+
+.commander-flow-node:enabled:hover {
   transform: translateY(-1px);
   background: var(--surface-panel-raised);
   z-index: 3;
@@ -658,7 +660,7 @@
   transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 
-.commander-flow-wire-badge:hover {
+.commander-flow-wire-badge:enabled:hover {
   background: var(--surface-panel-raised);
   color: var(--text-primary);
 }
@@ -1311,17 +1313,6 @@
   font-family: var(--font-ui);
   font-size: var(--t-sm);
   text-align: left;
-  cursor: pointer;
-}
-
-.commander-flow-thread-step:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.commander-flow-thread-step:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
 }
 
 .commander-flow-thread-step .group-chat-name {

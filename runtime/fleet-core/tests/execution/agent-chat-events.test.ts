@@ -31,7 +31,7 @@ const CHAT_JOURNAL_VECTORS = JSON.parse(
 ) as {
   readonly pluginOriginAuthored: unknown;
   readonly pluginOriginWithAttachment: unknown;
-  readonly maskedWriteToolDetail: unknown;
+  readonly writeSummary: unknown;
 };
 
 describe("chat transcript mapping", () => {
@@ -101,7 +101,7 @@ describe("chat transcript mapping", () => {
         role: "user",
         content: [{ type: "tool_result", tool_use_id: "t1", content: "2 tests, OK\ntrailing noise" }],
       },
-    }))).toEqual([{ kind: "tool-result", id: "t1", ok: true, summary: "2 tests, OK", toolDetail: { sections: [{ kind: "result", text: "2 tests, OK\ntrailing noise" }] } }]);
+    }))).toEqual([{ kind: "tool-result", id: "t1", ok: true, summary: "2 tests, OK" }]);
 
     expect(chatEventsFromTranscriptLine(JSON.stringify({
       type: "user",
@@ -109,13 +109,11 @@ describe("chat transcript mapping", () => {
         role: "user",
         content: [{ type: "tool_result", tool_use_id: "t2", is_error: true, content: [{ type: "text", text: "exit 2: no such file" }] }],
       },
-    }))).toEqual([{ kind: "tool-result", id: "t2", ok: false, summary: "exit 2: no such file", toolDetail: { sections: [{ kind: "result", text: "exit 2: no such file" }] } }]);
+    }))).toEqual([{ kind: "tool-result", id: "t2", ok: false, summary: "exit 2: no such file" }]);
     const wrapped = chatEventsFromTranscriptLine(JSON.stringify({ type: "user", message: {
       content: [{ type: "tool_result", tool_use_id: "t3", is_error: true, content: "<tool_use_error>Permission denied</tool_use_error>" }],
     } }));
-    expect(wrapped).toEqual([{ kind: "tool-result", id: "t3", ok: false, summary: "Permission denied", toolDetail: {
-      sections: [{ kind: "result", text: "<tool_use_error>Permission denied</tool_use_error>" }],
-    } }]);
+    expect(wrapped).toEqual([{ kind: "tool-result", id: "t3", ok: false, summary: "Permission denied" }]);
   });
 
   it.each([
@@ -129,7 +127,7 @@ describe("chat transcript mapping", () => {
     expect(chatEventsFromTranscriptLine(JSON.stringify(line))).toEqual([]);
   });
 
-  it("bounds and masks tool detail through live, transcript replay and browser DTOs", () => {
+  it("omits raw tool input and output through live, transcript replay and browser DTOs", () => {
     const cwd = path.join(os.tmpdir(), "fleet-chat-detail");
     const source = `${cwd}/src/example.ts`;
     const input = { file_path: source, content: `const token = "sk-abcdefghijklmnopqrstuvwxyz";\nconst api_key = "private-value";\nconst password = "correct horse battery staple";\nconst private_key = \`-----BEGIN PRIVATE KEY-----\nSYNTHETIC-PEM-BODY-XYZ\n-----END PRIVATE KEY-----\`;\n${"line\n".repeat(240)}` };
@@ -138,53 +136,17 @@ describe("chat transcript mapping", () => {
     const live = chatEventsFromSdkMessage(assistant, opts);
     const replayed = chatEventsFromTranscriptLine(JSON.stringify(assistant), opts);
     expect(live).toEqual(replayed);
-    expect({ seq: 1, event: live[0] }).toEqual(CHAT_JOURNAL_VECTORS.maskedWriteToolDetail);
+    expect({ seq: 1, event: live[0] }).toEqual(CHAT_JOURNAL_VECTORS.writeSummary);
     expect(live[0]?.kind).toBe("tool");
-    const detail = live[0]?.kind === "tool" ? live[0].toolDetail : undefined;
-    expect(detail?.sections[0]?.kind).toBe("write");
-    expect(detail?.sections[0]?.truncated).toBe(true);
-    expect(JSON.stringify(detail)).toContain("[가림]");
-    expect(JSON.stringify(detail)).not.toContain("private-value");
-    expect(JSON.stringify(detail)).not.toContain("horse battery staple");
-    expect(JSON.stringify(detail)).not.toContain("SYNTHETIC-PEM-BODY-XYZ");
-    expect(JSON.stringify(detail)).not.toContain(cwd);
     const result = { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "call-1", content: "Wrote the file." }] } };
     expect(chatEventsFromSdkMessage(result, opts)).toEqual(chatEventsFromTranscriptLine(JSON.stringify(result), opts));
     expect(live[0]).toMatchObject({ change: { added: 0, removed: 0, written: 246 } });
-    const read = chatEventsFromSdkMessage({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "read-1", content: "  100→export const item = 1;\n  101\t</div>\n102→-----BEGIN RSA PRIVATE KEY-----\n103→SYNTHETIC-PEM-BODY-XYZ\n104→-----END RSA PRIVATE KEY-----\n105→const trailer = true;" }] } }, {
-      cwd, toolNames: new Map([["read-1", "Read"]]),
-    })[0];
-    expect(read).toMatchObject({ kind: "tool-result", toolDetail: { sections: [{ kind: "read", firstLine: 100, text: "export const item = 1;\n</div>\n[가림]\n\n\nconst trailer = true;" }] } });
-    const edited = chatEventsFromSdkMessage({ type: "assistant", message: { content: [{ type: "tool_use", id: "edit-1", name: "Edit", input: {
-      file_path: source, old_string: "const path = '/api/v1/x';", new_string: "  /** Optional note */\n  </div>\n  const path = '/api/v1/x';\n  const file = '/var/private-owner/secret.txt';",
-    } }] } }, { cwd })[0];
-    expect(edited).toMatchObject({ kind: "tool", toolDetail: { sections: [
-      { kind: "before", text: "const path = '/api/v1/x';" },
-      { kind: "after", text: "  /** Optional note */\n  </div>\n  const path = '/api/v1/x';\n  const file = '…/private-owner/secret.txt';", masked: true },
-    ] } });
-    const code = "readonly token: string;\npassword?: string;\nexport const config = { auth: true, apiKey: process.env.API_KEY };\nconst fromEnv = { token: env.FLEET_TOKEN };";
-    const maskedCode = chatEventsFromSdkMessage({ type: "assistant", message: { content: [{ type: "tool_use", id: "write-2", name: "Write", input: {
-      file_path: source, content: `${code}\nconst password = \"hunter2secretvalue\";\n\"api_key\": \"abc123secretvalue\"`,
-    } }] } }, { cwd })[0];
-    const displayed = maskedCode?.kind === "tool" ? maskedCode.toolDetail?.sections[0]?.text ?? "" : "";
-    expect(displayed).toContain(code);
-    expect(displayed).not.toContain("hunter2secretvalue");
-    expect(displayed).not.toContain("abc123secretvalue");
-    const yamlRead = chatEventsFromSdkMessage({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "read-yaml", content: "120→password: correct horse battery staple\n121→token: |\n122→  synthetic first\n123→  synthetic second\n124→public: kept\n125→credentials: {password: correct horse battery staple, public: kept}" }] } }, {
-      cwd, toolNames: new Map([["read-yaml", "Read"]]),
-    })[0];
-    expect(yamlRead).toMatchObject({ kind: "tool-result", toolDetail: { sections: [{ kind: "read", firstLine: 120,
-      text: "password: [가림]\ntoken: [가림]\n  [가림]\n  [가림]\npublic: kept\ncredentials: {password: [가림], public: kept}", masked: true,
-    }] } });
-    const longOutput = `${"older\n".repeat(70)}FLEET_TOKEN=private-value\n${"newer\n".repeat(20)}`;
-    const shellResult = chatEventsFromSdkMessage({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "shell-1", content: longOutput }] } }, {
-      cwd, toolNames: new Map([["shell-1", "Bash"]]),
-    })[0];
-    expect(shellResult?.kind).toBe("tool-result");
-    const output = shellResult?.kind === "tool-result" ? shellResult.toolDetail?.sections[0] : undefined;
-    expect(output?.truncated).toBe(true);
-    expect(output?.text.split("\n").length).toBeLessThanOrEqual(60);
-    expect(output?.text).not.toContain("private-value");
+    expect(JSON.stringify(live)).not.toContain("private-value");
+    expect(JSON.stringify(live)).not.toContain(cwd);
+    expect(live[0]).not.toHaveProperty("toolDetail");
+    const relay = chatEventsFromSdkMessage({ type: "assistant", message: { content: [{ type: "tool_use", id: "relay", name: "mcp__fleet-commander__member_message", input: { to: "Verifier", text: "password=private-value" } }] } }, opts);
+    expect(JSON.stringify(relay)).toContain("[가림]");
+    expect(JSON.stringify(relay)).not.toContain("private-value");
   });
 
   it("maps assistant text and tool_use, and never leaks thinking", () => {

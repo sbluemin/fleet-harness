@@ -6,10 +6,7 @@ internal data class AttentionObjective(val id: String, val ownerId: String, val 
     data object Commander : Wait
     data class Participant(val id: String) : Wait
   }
-  val destination get() = when (wait) {
-    is Wait.Participant -> AttentionDestination.Ledger(ownerId, id, wait.id)
-    else -> AttentionDestination.Commander(ownerId, id)
-  }
+  val destination get() = AttentionDestination.Commander(ownerId, id)
 }
 
 internal data class AttentionFeedEntry(
@@ -21,7 +18,6 @@ internal data class AttentionFeedEntry(
 ) {
   val ownerId get() = when (destination) {
     is AttentionDestination.Commander -> destination.ownerId
-    is AttentionDestination.Ledger -> destination.ownerId
     is AttentionDestination.Information -> destination.ownerId
     is AttentionDestination.Question -> destination.ownerId
     is AttentionDestination.Entry -> destination.ownerId

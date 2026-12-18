@@ -80,7 +80,6 @@ export function buildObjectiveHeaderMembers({
   state,
   clusters,
   activeMemberId,
-  formatLedgerAria,
   formatCrewAria,
   onSelectMember,
 }: {
@@ -90,7 +89,6 @@ export function buildObjectiveHeaderMembers({
   readonly state: Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords" | "objectiveRecordRuntime">;
   readonly clusters: readonly ObjectiveCluster[];
   readonly activeMemberId: string | null;
-  readonly formatLedgerAria: (name: string) => string;
   readonly formatCrewAria: (name: string) => string;
   readonly onSelectMember: (member: ResolvedObjectiveRosterMember) => void;
 }): readonly ConversationHeaderMember[] {
@@ -102,7 +100,7 @@ export function buildObjectiveHeaderMembers({
     state: objectiveRecordMongleState(member.id, state, clusters),
     activityObjectiveId: member.hasSession ? member.id : null,
     active: activeMemberId === member.id,
-    ariaLabel: member.hasSession ? formatLedgerAria(member.name) : formatCrewAria(member.name),
+    ariaLabel: formatCrewAria(member.name),
     onPress: () => onSelectMember(member),
   }));
 }
@@ -255,7 +253,6 @@ function ConversationRosterPopover({ title, subtitle, entries, anchorRef, trigge
 export interface ConversationAvatarHeaderProps {
   readonly config: ConversationAvatarHeaderConfig;
   readonly title: string;
-  /** 구성원 원장 보기 표시(`› 구성원명`) 등 이름 알약 안의 보조 표기. */
   readonly subtitle?: ReactNode;
   /** 이름 알약 오른쪽 컨트롤(태스크포스 프로필 수정·대화 폭 전환 등). */
   readonly controls?: ReactNode;

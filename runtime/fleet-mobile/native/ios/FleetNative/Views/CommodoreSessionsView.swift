@@ -59,7 +59,7 @@ extension AttentionDestination {
   /// The owner a destination names; `approvals` names none (Home's projection already filtered it by owner).
   var attentionOwnerId: String? {
     switch self {
-    case .commander(let owner, _), .ledger(let owner, _, _), .information(let owner, _), .question(let owner, _): return owner
+    case .commander(let owner, _), .information(let owner, _), .question(let owner, _): return owner
     case .entry(_, _, let owner): return owner
     case .approvals: return nil
     }
@@ -303,7 +303,7 @@ struct CommodoreSessionsView: View {
     }
   }
 
-  /// Close the detail first, then let Home route the row to its native destination (commander, member ledger,
+  /// Close the detail first, then let Home route the row to its native destination (objective,
   /// objective information, the question card, or the approvals panel).
   private func open(_ row: AttentionRow) {
     onRequest(OwnerConversationRequest())
@@ -494,7 +494,7 @@ struct CommodoreSessionsView: View {
     case .question: return "questionmark.bubble"
     case .approvals: return "checkmark.shield"
     case .information: return "doc.text.magnifyingglass"
-    case .commander, .ledger, .entry: return "bubble.left.and.exclamationmark.bubble.right"
+    case .commander, .entry: return "bubble.left.and.exclamationmark.bubble.right"
     }
   }
 
@@ -517,7 +517,7 @@ struct CommodoreSessionsView: View {
   }
 }
 
-/// Centered loading/empty/error message shared by the sessions and log sections.
+/// Centered loading/empty/error message shared by the sessions section.
 struct CommodoreSectionMessage: View {
   let icon: String
   let text: String

@@ -419,47 +419,7 @@
 /* 표식은 묶음의 마지막 말풍선 옆(묶음 왼쪽 아래)에 서고, 이름은 첫 말풍선 위에 선다 — 표식 칸은 묶음 내내 같은 폭을 비워 둔다. */
 .group-chat-agent-mark { display: flex; align-self: end; padding-bottom: 2px; }
 .group-chat-agent-box { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-/*
- * 발화자 → 원장. 이름·아바타가 한 대상이라 같은 말에 함께 서면 hover 가 둘을 함께 밝힌다(여러 말 묶음은 이름이 첫 말, 아바타가
- * 마지막 말에 서므로 각자 밝아진다). 잉크(톤)는 그대로, 밑줄 없음 — 이름은 링크 낱말이
- * 아니라 신원 칩이다. 원장 머리의 「대화로 돌아가기」도 같은 면·반경·전환을 쓴다.
- * 버튼 초기화는 `.group-chat-agent-name` 보다 앞에 둔다 — 같은 특이도라 뒤에 오면 `font: inherit` 가 이름의 글자 크기를 덮는다.
- */
-.group-chat-speaker-hit,
-.group-ledger-back {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-fast) var(--ease-glide), box-shadow var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
-}
 .group-chat-agent-name { font-size: var(--t-sm); padding-left: var(--space-1); }
-/* 기존 padding-left(--space-1) 자리를 버튼이 대신 진다. 세로 padding 은 두지 않는다 — 이름 줄 높이가 버튼 아닌 이름과 같아야 말풍선이 뜨지 않는다. */
-.group-chat-speaker-hit.is-name { align-self: flex-start; padding: 0 var(--space-1); }
-/* .group-chat-mark 의 7px 과 같은 모서리. */
-.group-chat-speaker-hit.is-mark { position: relative; display: flex; border-radius: var(--group-chat-radius-mark); }
-.group-chat-agent:has(.group-chat-speaker-hit:hover) .group-chat-speaker-hit.is-name { background: var(--control-wash-hover); }
-.group-chat-agent:has(.group-chat-speaker-hit:hover) .group-chat-speaker-hit.is-mark { box-shadow: 0 0 0 3px var(--control-wash-hover); }
-/* 누름 — hover 규칙과 같은 특이도로 그 뒤에 두어, 이름을 누르든 아바타를 누르든 이름 면이 한 단 짙어진다. */
-.group-chat-agent:has(.group-chat-speaker-hit:active) .group-chat-speaker-hit.is-name { background: var(--control-wash); }
-/* 이름 아래 말풍선과의 틈이 3px 이라 링(2px)과 offset 을 합쳐 그 안에 든다. */
-.group-chat-speaker-hit:focus-visible { box-shadow: var(--focus-face); }
-.group-ledger-back:focus-visible { box-shadow: var(--focus-face); }
-/* 22px 아바타는 손가락에 작다 — 거친 포인터에서만 보이지 않는 히트 영역을 넓힌다. */
-@media (pointer: coarse) {
-  .group-chat-speaker-hit.is-mark::before { content: ""; position: absolute; inset: -6px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .group-chat-speaker-hit,
-  .group-ledger-back { transition: none; }
-}
-@media (forced-colors: active) {
-  .group-chat-agent:has(.group-chat-speaker-hit:hover) .group-chat-speaker-hit.is-name,
-  .group-ledger-back:hover { outline: 1px solid Highlight; }
-}
 .group-chat-writing { font-size: var(--t-sm); }
 
 /* 가운데 접힌 줄 — 위임·합류·제거·사령관 행위. 말풍선과 섞이지 않게 작고 흐리게 선다. */
@@ -677,8 +637,6 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
   font-size: var(--t-lg);
   font-weight: var(--weight-medium);
 }
-button.group-relay-party { cursor: pointer; }
-button.group-relay-party:focus-visible { box-shadow: var(--focus-face); }
 .group-relay-party .group-chat-mark.is-lg,
 .group-relay-mark .group-chat-mark.is-lg { width: 30px; height: 30px; }
 
@@ -693,7 +651,7 @@ button.group-relay-party:focus-visible { box-shadow: var(--focus-face); }
 }
 /* 머리 pill 이 보낸 이 ⇄ 받는 이를 맡으면 화면 안 칩이 없다 — 메시지는 맨 위 줄 아래에서 시작한다. */
 .group-relay.is-pill .group-relay-log { padding-top: calc(var(--space-5) + var(--conversation-overlay-top, 0px)); }
-/* 머리 pill 안의 보낸 이 ⇄ 받는 이 — pill 의 글자(굵기·크기)를 그대로 입고, 구성원 이름만 원장을 여는 단추다. 이름은 중립 잉크다. */
+/* 머리 pill 안의 보낸 이 ⇄ 받는 이 — pill 의 글자(굵기·크기)를 그대로 입고, 이름은 중립 잉크다. */
 .group-relay-pill { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .group-relay-pill .group-relay-swap { width: 16px; height: 16px; }
 .group-relay-pill-party {
@@ -708,8 +666,6 @@ button.group-relay-party:focus-visible { box-shadow: var(--focus-face); }
   color: var(--text-primary);
   font: inherit;
 }
-button.group-relay-pill-party { cursor: pointer; }
-button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .group-relay-message { display: flex; flex-direction: column; }
 .group-relay-time { align-self: center; margin: 18px 0 14px; font-size: var(--t-sm); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .group-relay-message:first-child .group-relay-time { margin-top: 0; }
@@ -766,9 +722,8 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
   background: var(--surface-panel);
   color: var(--text-primary);
 }
-.group-chat-line-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-2); }
 
-/* 글자형 동작 — 밑줄 없는 낱말. hover 는 발화자 이름(.group-chat-speaker-hit)과 같은 면이다: 좌우 space-1 면이 글자를 감싸고,
+/* 글자형 동작 — 밑줄 없는 낱말. hover 는 이름을 감싸는 면이다: 좌우 space-1 면이 글자를 감싸고,
    글자 자리는 음수 여백으로 그대로 둔다. */
 .group-chat-link {
   margin: 0 calc(-1 * var(--space-1));
@@ -864,73 +819,16 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 /* 여럿이면 표식 폭의 4분의 1씩 겹친다. */
 .group-chat-working-stack > * + * { margin-left: -8px; }
 .group-chat-working-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/*
- * 진행 줄 → 원장. 표식과 이름은 말풍선 머리의 발화자 → 원장(.group-chat-speaker-hit)과 같은 대상을 연다. 낱말은 물결
- * (배경을 글자 모양으로 클립)이라 이름 단추에 배경을 깔면 그 면이 글자를 덮는다 — 낱말은 안쪽 그림자로 발화자 이름과 같은 면을,
- * 표식은 말풍선 표식과 같은 고리로 밝힌다. 한 명일 때는 단추가 곧 물결 낱말이라 배경 그림·잉크를 덮지 않게 바탕색만
- * 지우고, 잉크는 조각 단추만 물결 상자에서 물려받는다.
- */
-.group-chat-working-hit {
-  padding: 0;
-  border: 0;
-  background-color: transparent;
-  font: inherit;
-  cursor: pointer;
-  border-radius: var(--radius-xs);
-  transition: box-shadow var(--duration-fast) var(--ease-glide);
-}
-.group-chat-working-hit.is-mark { position: relative; display: inline-flex; border-radius: var(--radius-md); }
-.group-chat-working-hit.is-mark:hover { box-shadow: 0 0 0 2px var(--control-wash-hover); }
-.group-chat-working-hit.is-text { margin: 0 calc(-1 * var(--space-1)); padding: 0 var(--space-1); text-align: start; }
-/* 면은 안쪽 그림자로 깐다 — 그림자는 배경 위·글자 아래에 칠해져 물결 글자를 지우지 않고 발화자 이름과 같은 면을 만든다. */
-.group-chat-working-hit.is-text:hover { box-shadow: inset 0 0 0 999px var(--control-wash-hover); }
-.group-chat-working-hit:focus-visible { box-shadow: var(--focus-face); }
-/* 32px 표식도 손가락에는 조금 작다 — 거친 포인터에서만 보이지 않는 히트 영역을 44px 로 넓힌다. */
-@media (pointer: coarse) {
-  .group-chat-working-hit.is-mark::before { content: ""; position: absolute; inset: -6px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .group-chat-working-hit { transition: none; }
-}
-/* 여럿이 일하면 이름마다 단추라 낱말 상자가 조각 줄이 된다. 좁아지면 지금처럼 끝(남은 글자)부터 접히고, 그다음에 이름이 저마다 줄어든다. */
-/* 말줄임 때문에 조각 상자가 넘침을 자르므로, 이름 단추의 포커스 링(선 2px + 간격 1px)이 들어갈 3px 를 사방 padding 으로 클립
-   영역에 넣고 같은 음수 margin 으로 되돌린다 — 줄 높이와 낱말 자리는 그대로다. */
 .group-chat-working-text.is-parts { display: flex; padding: 3px; margin: -3px; }
 .group-chat-working-part { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .group-chat-working-part.is-sep { flex: none; }
 .group-chat-working-part.is-rest { flex-shrink: 1000; }
-.group-chat-working-part.group-chat-working-hit { color: inherit; }
 
 @media (prefers-reduced-motion: reduce) {
   .group-chat-line-chev,
   .group-chat-line-summary { transition: none; }
 }
 
-/* 원장 틀 — 그 참여자의 기존 본문을 그룹 대화 자리에 세운다. 본문이 남은 높이를 모두 가진다. */
-.group-ledger { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-.group-ledger-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  max-width: 720px;
-  width: 100%;
-  margin: var(--space-3) auto 0;
-  padding: var(--space-2) var(--space-3);
-  box-sizing: border-box;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  color: var(--text-secondary);
-}
-.group-ledger-banner { min-width: 0; }
-.group-ledger-back { margin-left: auto; flex: none; padding: 1px var(--space-1); white-space: nowrap; }
-.group-ledger-back:hover { background: var(--control-wash-hover); color: var(--text-primary); }
-.group-ledger-back:active { background: var(--control-wash); }
-.group-ledger-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.group-ledger-body > * { flex: 1 1 auto; min-height: 0; }
 
 /* 입력창 — 가운데 칸 바닥의 캡슐. 진행 줄 바로 아래, 대화 열과 같은 폭. */
 .group-composer-wrap {
@@ -1038,7 +936,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .group-chat-working.is-inline { --group-working-marks: 32px; flex: 0 1000000 auto; min-width: calc(var(--group-working-marks) + 2 * var(--space-2)); padding-inline: 0; }
 .group-chat-working.is-inline .group-chat-working-tool { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* 데스크톱 사령관 작업 칩 — 독이 입력창 높이를 따라가고, 칩만 독 너비와 자신의 너비 차이의 절반을 움직인다.
-   빈 자리는 그대로 기록에 통과시킨다. 위 줄의 숨김 동작과 달리 원장 단추에 초점이 있어도 자리를 바꾼다. */
+   빈 자리는 그대로 기록에 통과시킨다. 위 줄의 숨김 동작과 달리 자리를 바꾼다. */
 .group-chat-working-track { display: flex; container-type: inline-size; }
 .group-chat[data-reading] .group-chat-working-track > .group-chat-working { transform: translateX(calc(50cqi - 50%)); }
 @media (prefers-reduced-motion: no-preference) {
@@ -1046,15 +944,6 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 }
 /* 캡슐의 바탕까지 캔버스가 그린다. 좁은 가운데 칸에서는 양끝의 설정과 요약을 밀지 않는다. */
 .group-chat-working.is-inline.is-capsule { flex: 0 1 81px; min-width: 0; padding: 0; }
-.group-chat-working.is-capsule .group-chat-working-hit { min-width: 0; border-radius: var(--radius-pill); }
-/* 라이트 표면에서는 캡슐 바깥 2px 고리를 두르지 않는다(다크 표면 호버 링과 키보드 :focus-visible 은 유지). */
-:where(
-  :root[data-theme="light"],
-  .the-world-root[data-sky-phase="day"]
-) .group-chat-working.is-capsule .group-chat-working-hit.is-mark:hover:not(:focus-visible) { box-shadow: none; }
-:where(.the-world-root[data-sky-phase]:not([data-sky-phase="day"])) .group-chat-working.is-capsule .group-chat-working-hit.is-mark:hover:not(:focus-visible) { box-shadow: 0 0 0 2px var(--control-wash-hover); }
-/* 사령관의 원장 단추와 입력창이 맞닿지 않게 한다. */
-.group-chat-working.is-capsule > .group-chat-working-hit { margin-bottom: 6px; }
 .group-chat-working-canvas { display: block; width: 81px; height: 36px; max-width: 100%; object-fit: contain; }
 /* 요약은 진행 줄 오른쪽 끝에 붙는다. 진행 줄은 왼쪽에서 시작한다. */
 .conversation-composer-top.is-unified > .conversation-composer-top-content { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow-x: auto; }
@@ -1071,7 +960,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
   .conversation-composer-top.has-start { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--space-2); }
   .conversation-composer-top-center { container: composer-top-center / inline-size; justify-self: stretch; justify-content: center; }
 }
-/* 가운데 칸이 이름 한두 자밖에 담지 못하면 낱말을 접고 표식만 남긴다 — 표식이 원장 입구를 그대로 진다(GroupWorkingLine 의 inline 규칙). */
+/* 가운데 칸이 이름 한두 자밖에 담지 못하면 낱말을 접고 표식만 남긴다. */
 @container composer-top-center (max-width: 96px) {
   .conversation-composer-top-center :is(.group-chat-working-text, .group-chat-working-tool) { display: none; }
 }
@@ -1579,8 +1468,6 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 /* 허용 요청 카드 머리 — 요청한 참여자를 겹친 표식으로. */
 .group-card-stack { display: inline-flex; flex: none; }
 .group-card-stack > * + * { margin-left: -5px; }
-/* 원장 머리 아래의 조작 상태와 중지 버튼. */
-.group-ledger-operators { flex: none; display: flex; align-items: center; gap: var(--space-2); max-width: 720px; width: 100%; margin: var(--space-2) auto 0; padding: 0 var(--space-3); box-sizing: border-box; font-family: var(--font-ui); font-size: var(--t-sm); color: var(--text-secondary); }
 
 /* 사령관·지휘관 이름표만 TF와 같은 잉크를 쓴다. 사람·구성원과 말풍선 면은 바꾸지 않는다. */
 :root :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone { --speaker-name-ink: var(--text-primary); --speaker-name-face: var(--text-primary); color: var(--speaker-name-ink); }

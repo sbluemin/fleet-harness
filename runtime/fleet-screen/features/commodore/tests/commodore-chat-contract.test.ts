@@ -4,7 +4,6 @@ import type { CommodoreEvent, CommodoreState, CommodoreTranscriptEntry } from "@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  commodoreChatEntries,
   commodoreCliFailure,
   commodoreConsultationCutoff,
   commodoreConversationEntries,
@@ -98,10 +97,6 @@ describe("commodore chat failure display", () => {
     expect(commodoreCliFailure([...entries, { seq: 6, at: 1_200, kind: "result", outcome: "ok" }])).toBeNull();
     // 새 말이 서도 지난 실패의 카드는 내린다.
     expect(commodoreCliFailure([...entries, { seq: 6, at: 1_200, kind: "message", text: "다시" }])).toBeNull();
-    // 원장(펼친 기록)은 코드를 정규화한 낱말로 남긴다 — 「오류 · 오류」가 아니다.
-    const chatNotes = commodoreChatEntries(t, "t1", entries, []).flatMap((entry) => (entry.event.kind === "note" ? [entry.event.text] : []));
-    expect(chatNotes).toHaveLength(1);
-    expect(chatNotes[0]).toContain("Claude에 로그인되지 않았어요");
     // CLI가 없어 실패한 경우도 같은 카드다.
     expect(commodoreCliFailure([{ seq: 1, at: 1, kind: "error", code: "agent_cli_unavailable" }])).toBe("missing");
   });
@@ -113,15 +108,11 @@ describe("commodore chat failure display", () => {
       { seq: 2, at: 9_000, kind: "result", outcome: "error", error: "payload_too_large", detail: "API Error: 413 request body too large" },
       { seq: 3, at: 9_001, kind: "error", code: "payload_too_large", retryAt: 129_001 },
     ];
-    const notes = (list: readonly { readonly event: { readonly kind: string; readonly text?: string } }[]) =>
-      list.flatMap((entry) => (entry.event.kind === "note" ? [entry.event.text ?? ""] : []));
-    const chat = notes(commodoreChatEntries(t, "t1", entries, []));
+    const chat = commodoreConversationEntries(t, "t1", entries, [], []).flatMap((entry) => entry.kind === "note" ? [entry.text] : []);
     // 결말 줄과 재시도 예약 줄은 같은 실패다 — 두 줄 경고가 아니라 한 줄이다.
     expect(chat).toHaveLength(1);
     expect(chat[0]).toContain("요청 본문이 모델 한도를 넘었어요(413)");
     expect(chat[0]).toContain("다시 시도");
-    // 대화 화면도 같은 한 줄만 세운다.
-    expect(commodoreConversationEntries(t, "t1", entries, [], []).flatMap((entry) => (entry.kind === "note" ? [entry.text] : []))).toEqual(chat);
     // 분류되지 않은 실패는 「처리하지 못했어요」로 뭉개지 않고 원인 1줄을 보인다.
     expect(failureWord(t, "turn_failed", "동기화 중 TypeError: x is undefined")).toBe("동기화 중 TypeError: x is undefined");
     expect(failureWord(t, undefined, undefined)).toBe(t("commodore.meta.error"));
@@ -149,10 +140,6 @@ describe("commodore chat failure display", () => {
     expect(notes[0]).toContain("건너뛰었어요");
     expect(notes[0]).toContain("첨부 이미지가 API 허용 크기를 넘었어요");
     expect(notes[0]).toContain("다음 대화로 이어갑니다");
-    // 펼친 기록도 같은 단일 안내 줄만 세운다.
-    const chat = commodoreChatEntries(t, "t1", entries, []);
-    expect(chat.some((entry) => entry.event.kind === "dispatch" && entry.event.undelivered === true)).toBe(true);
-    expect(chat.filter((entry) => entry.event.kind === "note").map((entry) => entry.event.kind === "note" ? entry.event.text : "")).toEqual(notes);
   });
 });
 
@@ -333,7 +320,6 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     expect(c3).toBeUndefined();
     expect(c4?.kind === "board-action" ? c4.text : "").toBe("");
     expect(c6).toBeUndefined();
-    expect(commodoreChatEntries(t, "c1", transcript, []).some((entry) => entry.event.kind === "tool-result" && entry.event.id === "c3" && entry.event.ok === false)).toBe(true);
 
     const timeline = buildDispatchTimeline(entries, "ko", false);
     const groups = timeline.filter((item) => item.kind === "dispatch-group");
@@ -404,7 +390,6 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
 
     // 목표당 단일 누적 카드 + 자율 기상(wake) 대화 본류 비노출 + 스트리밍 중 급접힘 방지:
     // 같은 목표(obj-1)가 두 턴에 걸쳐 진행되면 1턴의 중복 카드는 사라지고 2턴의 단일 카드에 단계가 append 되며,
-    // wake 줄은 본류 대화에 세우지 않고 펼친 턴 기록(commodoreChatEntries)에만 남는다.
     const multiTurnTranscript: CommodoreTranscriptEntry[] = [
       { seq: 1, at: 101_000, kind: "message", text: "진행해줘" },
       { seq: 2, at: 101_100, kind: "wake", reasons: ["message"] },
@@ -436,9 +421,7 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     // 스트리밍 말풍선(live)이 뒤에 붙어 있어도 턴 종료 전까지 isLive/forceOpen 이 유지된다.
     expect(onlyGroup.isLive).toBe(true);
     expect(onlyGroup.forceOpen).toBe(true);
-    // wake 줄(c7, c9)은 사령관 채팅 본류에 세우지 않고, 턴 원장(commodoreChatEntries)에만 유지한다.
     expect(liveEntries.some((entry) => entry.kind === "note" && (entry.id === "c7" || entry.id === "c9"))).toBe(false);
-    expect(commodoreChatEntries(t, "c1", multiTurnTranscript, []).some((entry) => entry.event.kind === "dispatch" && entry.event.text.includes("기준 제안 1"))).toBe(true);
 
     // 1분 안에 따로 실행한 criteria_approve 호출은 서로의 기준 문구를 섞지 않고,
     // 단일 approve("all") 호출이 같은 시각에 기록한 묶음은 함께 표시한다.
@@ -485,7 +468,6 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
         consults: [],
       },
     ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
-    const index = { live: boardObjectives, finished: [] };
 
     const writePairs: readonly { readonly oldName: string; readonly newName: string; readonly action: string; readonly summary?: string }[] = [
       { oldName: "console_objectives", newName: "objective_run", action: "add" },
@@ -513,26 +495,6 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     ]);
     expect(buildDispatchTimeline(newConv, "ko", false)).toEqual(buildDispatchTimeline(oldConv, "ko", false));
 
-    const toolDetailsOf = (entries: readonly ReturnType<typeof commodoreChatEntries>[number][]) =>
-      entries.flatMap((entry) => (entry.event.kind === "tool" ? [{ detail: entry.event.detail, references: entry.event.references }] : []));
-    expect(toolDetailsOf(commodoreChatEntries(t, "c1", buildWrites("newName"), [], undefined, index)))
-      .toEqual(toolDetailsOf(commodoreChatEntries(t, "c1", buildWrites("oldName"), [], undefined, index)));
-
-    const reads: readonly { readonly oldName: string; readonly summary: string }[] = [
-      { oldName: "console_objectives", summary: "list" },
-      { oldName: "console_objectives_detail", summary: "read" },
-      { oldName: "objective", summary: "evidence" },
-      { oldName: "objective", summary: "search" },
-    ];
-    const buildReads = (useNew: boolean): CommodoreTranscriptEntry[] => [
-      { seq: 1, at: 20_000, kind: "wake", reasons: ["message"] },
-      ...reads.map((item, idx): CommodoreTranscriptEntry => ({ seq: idx + 2, at: 20_100 + idx * 100, kind: "tool", name: useNew ? "objective_view" : item.oldName, summary: item.summary, ok: true })),
-      { seq: reads.length + 2, at: 21_000, kind: "result", outcome: "ok" },
-    ];
-    const oldRead = toolDetailsOf(commodoreChatEntries(t, "c1", buildReads(false), [], undefined, index));
-    const newRead = toolDetailsOf(commodoreChatEntries(t, "c1", buildReads(true), [], undefined, index));
-    expect(newRead).toEqual(oldRead);
-    expect(newRead.map((item) => item.detail)).toEqual([t("commodore.readAction.list"), t("commodore.readAction.read"), t("commodore.readAction.evidence"), "search"]);
   });
 });
 
@@ -1033,15 +995,6 @@ describe("commodore archive report projection contract", () => {
     expect(split.mainEntries.filter((entry) => entry.kind === "board-action").map((entry) => entry.id)).toEqual(["c8", "c9", "c14", "c17"]);
     expect(split.byObjective.get("obj-new")?.boardActions.map((entry) => entry.id)).toEqual(["c3"]);
 
-    // 펼친 턴 로그(원장)는 보관 목표 참조와 실패 도구(c10)를 모두 유지한다.
-    const ledger = commodoreChatEntries(t, "c1", transcript, [], undefined, { live: liveObjectives, finished: [] });
-    const multiTool = ledger.find((entry) => entry.event.kind === "tool" && entry.event.id === "c7");
-    expect(multiTool?.event.kind === "tool" ? multiTool.event.references : []).toEqual([
-      { id: "obj-b", label: "플로우 이름과 글리프" },
-      { id: "obj-c", label: "사이드바 정리" },
-    ]);
-    expect(ledger.some((entry) => entry.event.kind === "tool-result" && entry.event.id === "c10" && entry.event.ok === false)).toBe(true);
-
     // 진행 중 턴에서 순수 보관 도구 직후 아직 응답이 오기 전에는 별도 '목표 정리' 카드가 깜빡이지 않는다.
     const inFlight: CommodoreTranscriptEntry[] = [
       { seq: 20, at: 5_000, kind: "wake", reasons: ["message"] },
@@ -1086,9 +1039,6 @@ describe("commodore report marker re-entry and live settlement contract", () => 
     expect(main[0]).toMatchObject({ kind: "message", text: expectedText });
     expect(main[0]).not.toHaveProperty("report");
 
-    const ledger = commodoreChatEntries(t, "c1", legacyTranscript, []);
-    const ledgerText = ledger.find((entry) => entry.event.kind === "text");
-    expect(ledgerText?.event).toEqual({ kind: "text", text: expectedText });
   });
 
   it("keeps live-to-confirmed continuity, independent report receivedAt timestamps, and ghost-free settlement across multi-report and steered turns", async () => {

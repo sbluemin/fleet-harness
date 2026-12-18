@@ -539,9 +539,6 @@
 .agent-chat-change-add { grid-column: 2; color: color-mix(in oklch, var(--positive) 72%, var(--text-tertiary)); }
 .agent-chat-change-del { grid-column: 3; color: light-dark(color-mix(in oklch, var(--coral) 72%, var(--text-tertiary)), color-mix(in oklab, var(--coral) 72%, var(--text-tertiary))); }
 .agent-chat-change-written { grid-column: 4; justify-self: end; color: var(--text-secondary); white-space: nowrap; }
-.agent-chat-fold-changes .agent-chat-change-add,
-.agent-chat-fold-changes .agent-chat-change-del,
-.agent-chat-fold-changes .agent-chat-change-written { grid-column: auto; }
 /* 0은 수를 쓰지 않는다 — "+0"은 일어난 일처럼 읽힌다. 자리만 지키는 점이라 잉크도 가장 낮다. */
 .agent-chat-change-nil { color: var(--hairline); }
 
@@ -564,57 +561,6 @@
 .agent-chat-changes-more:focus-visible {
   border-radius: var(--radius-xs);
   box-shadow: var(--focus-face);
-}
-
-/* 라이브 원장 — 스텝과 문장이 도착한 순서대로 쌓인다. 진행 중에도 완료 후에도 같은 문법이다. */
-.agent-chat-ledger {
-  margin-top: var(--space-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-/* 구간 — 모델의 문장 하나와 그 문장으로 한 일. 구간 사이가 구간 안보다 넓어야 쌍으로 읽힌다. */
-.agent-chat-segment {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-/* 구간 사이는 구간 안보다 넓기만 하면 된다. 한 단 더 벌리면 집계 줄 아래에만 본문 한 줄
-   높이의 띠가 생겨, 접힌 줄이 펼칠 자리를 미리 비워 둔 것처럼 읽힌다(실측: 집계 줄 위 4px
-   대 아래 16px). 쌍으로 읽히는 데 필요한 차이만 남긴다 — 위 4px 대 아래 12px. */
-.agent-chat-segment + .agent-chat-segment {
-  margin-top: var(--space-2);
-}
-
-/* 구간의 문장은 공유 마크다운이 그린다. italic은 문법(*강조*)이 질 몫이지 과정 문장
-   전체에 씌우는 가죽이 아니다 — 강제하면 `**굵게**`가 별표 그대로 남고 문장만 기울어진다.
-   답변보다 한 단 작고 단락 잉크만 한 단 옅게 두어, 과정과 결론이 같은 무게로 읽히지 않게 한다.
-   문장 둘레의 간격은 여기서 주지 않는다 — 구간이 이미 gap과 구간 사이 여백으로 같은 호흡을
-   주므로, 한 번 더 주면 두 겹으로 쌓여 집계 줄과 다음 문장 사이가 빈 줄 하나로 읽힌다. */
-.agent-chat .agent-chat-ledger-note.markdown-body {
-  overflow-wrap: anywhere;
-}
-
-.agent-chat .agent-chat-ledger-note.markdown-body > :first-child {
-  margin-top: 0;
-}
-
-.agent-chat .agent-chat-ledger-note.markdown-body > :last-child {
-  margin-bottom: 0;
-}
-
-/* 구간 문장은 이 면에서 가장 밝다. 예전에는 답변보다 한 단 낮춘 tertiary였는데, 집계 줄이
-   같은 tertiary라 스트리밍 중에는 문장과 장부가 한 덩어리 회색으로 읽혔다(사용자 적발).
-   secondary로 한 단만 올리는 것으로는 갈리지 않는다 — 잉크 스케일에서 secondary(L70)와
-   tertiary(L64)는 6포인트뿐이고, 실측에서 둘을 나란히 두면 같은 회색으로 보인다. 세 티어
-   중 갈리는 것은 primary(L94)뿐이다. 답변보다 밝아지는 것은 뒤집힘이 아니다: 도는 동안
-   읽을 것은 이 문장이고, 턴이 끝나면 이 문장은 접힘 안으로 들어간다 — 펼쳐 본 사람은
-   결말이 아니라 과정을 읽으러 온 사람이다. */
-.agent-chat .agent-chat-ledger-note.markdown-body p,
-.agent-chat .agent-chat-ledger-note.markdown-body li {
-  color: var(--text-primary);
 }
 
 /* 끝난 일상 스텝의 한 줄 집계 — 도구를 세우지 않고 "무엇을 몇 번 했는가"만 남긴다.
@@ -663,20 +609,6 @@
   color: var(--text-tertiary);
 }
 
-.agent-chat-tally.is-live .agent-chat-tally-glyph {
-  color: var(--text-secondary);
-}
-
-/* 생각의 점선 원은 라이브 줄에서 천천히 돈다 — 내용 없는 원이 "시간만 흐른다"를 말하는데, 멈춘
-   원은 그 시간을 말하지 않는다. 3초에 한 바퀴라 상태 링이 아니라 숨으로 읽힌다. */
-.agent-chat-tally.is-live .agent-chat-tally-glyph > .agent-glyph[data-glyph="think"] {
-  animation: agent-chat-think-spin 3s linear infinite; animation-name: var(--state-motion, agent-chat-think-spin);
-}
-
-@keyframes agent-chat-think-spin {
-  to { transform: rotate(360deg); }
-}
-
 /* 글리프 알파벳의 한 글자. 24 뷰박스에 1.8 스트로크를 13px로 그리면 12px 모노 활자와
    같은 시각 무게가 된다(실측: 문자 글리프 ▤·❯의 x-높이 자리). */
 .agent-glyph {
@@ -695,97 +627,8 @@
   min-width: 0;
 }
 
-/* 도는 절 묶음. 라이브 리전은 이 하나이고(절마다 걸면 배치 하나가 N번 낭독된다), 그 안의 절은
-   집계 절과 같은 리듬으로 이어진다. display: contents로 감싸면 레이아웃은 같아지지만 role을
-   가진 요소가 접근성 트리에서 떨어질 수 있어, 같은 규칙을 그대로 쓴 평범한 상자로 둔다. */
-.agent-chat-tally-running {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-/* 라이브 꼬리의 긴 수신자·명령도 원장 너비 안에서 줄인다. */
-.agent-chat-tally-running .agent-chat-tally-clause { max-width: 100%; }
-.agent-chat-tally-running .agent-chat-tally-clause > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* 생각의 점은 하나씩 나타나고 모두 찬 뒤 첫 점만 남긴다. 세 칸을 늘 차지해 되풀이할 때
-   뒤 문구나 줄 폭이 흔들리지 않으며, 점은 장식으로 숨겨 라이브 리전이 매 박자 다시 읽히지 않는다. */
-.agent-chat-thinking-dots {
-  display: inline-flex;
-  width: 3ch;
-}
-
-/* 점은 opacity가 아니라 visibility로 숨긴다. 이 점들은 물결(.agent-chat-live-text)의 자식이고,
-   물결은 배경을 글자 모양으로 클립해 그리므로 자식의 opacity가 0이어도 부모의 배경이 그 글자
-   모양대로 그대로 비쳐 세 점이 항상 켜져 있었다(실측: "생각 중..." 고정). visibility: hidden은
-   글자를 아예 그리지 않아 클립 마스크에서도 빠진다 — 자리는 지키므로 폭이 흔들리지 않는다. */
-.agent-chat-thinking-dots > span {
-  width: 1ch;
-  visibility: hidden;
-}
-
-.agent-chat-thinking-dots > span:first-child {
-  visibility: visible;
-}
-
-.agent-chat-thinking-dots > span:nth-child(2) {
-  animation: agent-chat-thinking-dot-mid 1.2s steps(1, end) infinite; animation-name: var(--state-motion, agent-chat-thinking-dot-mid);
-}
-
-.agent-chat-thinking-dots > span:nth-child(3) {
-  animation: agent-chat-thinking-dot-end 1.2s steps(1, end) infinite; animation-name: var(--state-motion, agent-chat-thinking-dot-end);
-}
-
-@keyframes agent-chat-thinking-dot-mid {
-  0%, 33.332% { visibility: hidden; }
-  33.333%, 100% { visibility: visible; }
-}
-
-@keyframes agent-chat-thinking-dot-end {
-  0%, 66.665% { visibility: hidden; }
-  66.666%, 100% { visibility: visible; }
-}
-
-/* 도는 구간의 집계 줄. 예전에는 최근 여덟 스텝이 전폭 행으로 흘러가는 것이 "일하는 중"의
-   증거였고, 실측하면 그 행들이 로그 가시 영역의 58%를 먹었다. 지금은 이 한 줄이 같은 말을
-   한다 — 글자가 좌에서 우로 물결지고, 꼬리가 지금 도는 도구를 부른다. */
-.agent-chat-tally.is-live {
-  color: var(--text-secondary);
-}
-
-/* 빠른 Shell은 이 한 줄을 재사용해 running → completed로 변한다. 새 완료 행으로 바꾸지 않고
-   마크만 같은 폭에서 교체해 텍스트의 좌표를 지킨다. 상태색은 마크만 진다. */
-.agent-chat-tally.is-continuity {
-  width: 100%;
-  color: var(--text-secondary);
-  transition: background-color var(--duration-fast), color var(--duration-fast);
-}
-
-.agent-chat-continuity-mark {
-  width: 9px;
-  flex: none;
-  display: inline-flex;
-  justify-content: center;
-  text-align: center;
-  color: var(--positive);
-}
-
-.agent-chat-continuity-mark > svg,
 .agent-chat-step-mark > svg,
 .agent-chat-job-mark > svg { flex: none; width: 1em; height: 1em; }
-
-.agent-chat-tally.is-continuity.is-fail .agent-chat-continuity-mark {
-  color: var(--coral);
-}
-
-.agent-chat-continuity-elapsed {
-  margin-left: auto;
-  flex: none;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
 
 /* 좌→우 명도 물결.
    [doctrine] 이 물결은 "이 줄이 아직 자라고 있다"를 말하므로 색 채널을 하나도 빌리지 않는다 — 신호(aurora)도,
@@ -1016,29 +859,6 @@
   color: var(--text-tertiary);
 }
 
-/* 도구 줄 속 참조(플러그인 기록의 목표 이름) — 표식 없는 낱말. 글자는 줄의 것을 그대로 받고, hover 는 발화자 이름과 같은 면, 초점은 brass 링이다.
-   단추는 통째로 넘치므로 줄을 가로로 세워 줄어드는 것을 이름 안의 말줄임으로 둔다(앞 글자 조각은 줄지 않는다). */
-.agent-chat-step-object.has-ref { display: flex; align-items: baseline; }
-.agent-chat-step-ref {
-  flex: 0 1 auto;
-  min-width: 0;
-  margin-inline-start: 0.3em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-inline: calc(0.3em - var(--space-1)) calc(-1 * var(--space-1));
-  padding: 0 var(--space-1);
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: none;
-  font: inherit;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
-}
-/* hover 는 발화자 이름과 같은 면 — 밑줄을 쓰지 않는다. */
-.agent-chat-step-ref:hover { background: var(--control-wash-hover); color: var(--text-primary); }
-.agent-chat-step-ref:focus-visible { border-radius: var(--radius-xs); box-shadow: var(--focus-face); }
 
 /* Theater 밖 좌표 — 표시형으로 접히면 안쪽과 구별되지 않으므로 표식이 대신 말한다. */
 .agent-chat-step-outside {
@@ -1350,126 +1170,6 @@
 .agent-chat-ask-settled.is-open .agent-chat-ask-settled-value {
   color: var(--coral-ink);
 }
-/* 끝난 턴의 과정 접힘 — 요약 줄이 곧 소요 시간이고, 펼치기 아이콘은 문구 오른쪽에 선다.
-   바로 뒤에 Answer가 서면 같은 줄이 완료 이음새가 된다: 과정의 결말과 확정 응답이 별개 라벨 두
-   줄로 끊기지 않고, 한 경계의 양끝으로 읽힌다. 과정 자체와 펼침 계약은 그대로 details가 진다. */
-.agent-chat-fold {
-  margin-top: var(--space-2);
-}
-
-.agent-chat-fold.leads-to-answer > summary {
-  display: flex;
-  width: 100%;
-}
-
-/* 완료점은 상태 채널을 쓴다. 접힘 안의 도구 실패가 아니라 턴이 어떤 결말로 Answer에 닿았는지를
-   말한다. 성공=positive, 턴 실패=coral, 사용자 중지=중립이다. 위치·hover 채널인 brass는 쓰지 않는다. */
-.agent-chat-completion-node {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: var(--radius-pill);
-  background: var(--positive);
-  box-shadow: 0 0 0 4px var(--positive-glow);
-}
-
-.agent-chat-completion-node.is-running {
-  background: var(--aurora);
-  box-shadow: 0 0 0 4px var(--aurora-glow);
-}
-
-.agent-chat-completion-node.is-error {
-  background: var(--coral);
-  box-shadow: 0 0 0 4px var(--coral-glow);
-}
-
-.agent-chat-completion-node.is-stopped {
-  background: var(--text-tertiary);
-  box-shadow: 0 0 0 4px color-mix(in oklch, var(--text-tertiary) 13%, transparent);
-}
-
-.agent-chat-completion-rule {
-  min-width: var(--space-4);
-  height: 1px;
-  flex: 1;
-  background: var(--hairline);
-}
-
-.agent-chat-completion-answer {
-  flex: none;
-  font-family: var(--font-content);
-  font-size: calc(var(--font-content-size) * 0.857143);
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--text-tertiary);
-}
-
-/* 펼치면 과정이 이음새 안으로 들어온다. Answer 표식은 summary에 남아 과정을 건너뛰지 않고,
-   펼친 내용의 끝으로 내려가 실제 응답 바로 앞을 계속 가리킨다. */
-.agent-chat-completion-handoff {
-  display: none;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
-.agent-chat-fold.leads-to-answer[open] > summary > .agent-chat-completion-rule,
-.agent-chat-fold.leads-to-answer[open] > summary > .agent-chat-completion-answer {
-  display: none;
-}
-
-.agent-chat-fold.leads-to-answer[open] > .agent-chat-completion-handoff {
-  display: flex;
-}
-
-.agent-chat-fold > summary {
-  list-style: none;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  letter-spacing: 0;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-  transition: color var(--duration-fast);
-}
-
-.agent-chat-fold > summary:hover { color: var(--text-secondary); }
-
-.agent-chat-fold > summary:focus-visible {
-  border-radius: var(--radius-xs);
-  box-shadow: var(--focus-face);
-}
-
-.agent-chat-fold > summary::-webkit-details-marker { display: none; }
-
-.agent-chat-fold-failed { color: var(--coral-ink); }
-
-/* 중지는 실패가 아니다 — 사용자가 스스로 끊은 결말에는 고칠 것이 없으므로 coral을 쓰지 않는다.
-   그렇다고 성공도 아니라 positive도 아니다. 남는 자리는 중립 잉크 한 단이다. */
-.agent-chat-fold-stopped { color: var(--text-secondary); }
-
-.agent-chat-fold-chev {
-  display: block;
-  width: 12px;
-  height: 12px;
-  flex: none;
-  /* 테두리는 컴포저 프레임 하나만 남긴다 — 셰브론은 글자색으로 반응한다. */
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  transition: transform var(--duration-fast), border-color var(--duration-fast);
-}
-
-.agent-chat-fold > summary:hover .agent-chat-fold-chev { border-color: transparent; }
-
-.agent-chat-fold[open] .agent-chat-fold-chev { transform: rotate(180deg); }
-
-.agent-chat-fold-body {
-  margin-top: var(--space-1);
-}
-
 .agent-chat-sr-only {
   position: absolute;
   top: 0;
@@ -2579,16 +2279,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .agent-chat-ask-dot,
-  .agent-chat-step-orbit,
-  /* 점의 순환만 멎고 세 점은 다 켜 둔다 — 하나만 남기면 생각 중이 아니라 문장이 끝난 것처럼 읽힌다. */
-  .agent-chat-thinking-dots > span {
+  .agent-chat-step-orbit {
     animation: none;
     visibility: visible;
-  }
-
-  /* 라이브 규칙과 같은 선택자로 못을 박는다 — 짧은 선택자는 특정성에서 져서 회전이 멎지 않는다. */
-  .agent-chat-tally.is-live .agent-chat-tally-glyph > .agent-glyph[data-glyph="think"] {
-    animation: none;
   }
 
   /* 압축 계기의 왕복 봉인 — 모션만 죽이고 "진행 중"은 남긴다. 띠를 통째로 눕히면 계기가 빈
@@ -2599,9 +2292,6 @@
     background: color-mix(in oklab, var(--aurora) 45%, var(--hairline));
   }
 
-  .agent-chat-fold-chev {
-    transition: none;
-  }
 
   /* 라이브 물결 봉인 — 모션만 죽이고 줄은 남긴다. 그라데이션을 지우면서 채움도 함께 되돌려야
      한다: `color: transparent`가 남으면 글자가 통째로 사라진다(`color: transparent` 함정). */
@@ -2658,58 +2348,6 @@
 }
 
 /* ── 잡 카드 ───────────────────────────────────────────────────────────────── */
-
-/* 잡이 태어난 자리에 남는 한 줄. 카드가 아니라 줄인 이유는 카드의 둘째 줄(종류·누구·토큰·
-   도구·소요)을 작업 면이 이미 더 자세히 지고 있었기 때문이다 — 원장에 남을 몫은 "여기서
-   태어났다"와 거기로 가는 문뿐이다. 상자를 두르지 않으므로 읽는 흐름을 끊지 않는다. */
-.agent-chat-job-anchor {
-  appearance: none;
-  cursor: pointer;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  /* 글자만큼만 넓다. 블록으로 두면 hover 면이 패널을 가로질러 띠로 읽히고, 원장을 끊지 않으려
-     상자를 걷어낸 뜻이 사라진다(실측 확인). */
-  width: max-content;
-  max-width: 100%;
-  padding: 2px var(--space-1);
-  background: none;
-  border: none;
-  /* 밑줄 없이 선다 — 눌린다는 사실은 끝의 꺾쇠와 hover 면(발화자 이름과 같은 면)이 진다. */
-  border-radius: var(--radius-xs);
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  transition: background var(--duration-fast), color var(--duration-fast);
-}
-
-.agent-chat-job-anchor:hover {
-  color: var(--text-secondary);
-  background: var(--control-wash-hover);
-}
-
-.agent-chat-job-anchor:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
-
-.agent-chat-job-anchor.is-done .agent-chat-job-mark { color: var(--positive); }
-.agent-chat-job-anchor.is-fail .agent-chat-job-mark { color: var(--coral); }
-
-.agent-chat-job-anchor .agent-chat-job-title { flex: 0 1 auto; }
-
-.agent-chat-job-anchor .agent-chat-job-outcome { margin-left: 0; }
-.agent-chat-job-anchor.is-open .agent-chat-job-outcome {
-  color: var(--aurora-ink);
-  border-color: color-mix(in oklch, var(--aurora) 40%, var(--hairline));
-}
-.agent-chat-job-anchor.is-done .agent-chat-job-outcome { color: var(--positive); }
-.agent-chat-job-anchor.is-fail .agent-chat-job-outcome { color: var(--coral-ink); }
-.agent-chat-job-anchor.is-stopped .agent-chat-job-outcome { color: var(--warn-ink); }
-
-.agent-chat-job-anchor .agent-chat-job-chev { flex: none; color: var(--text-tertiary); }
 
 /* 작업 면의 잡 한 줄. 카드(테두리 + 두 줄, 실측 57px)를 대신한다 — 열일곱 건이면 목록이
    1,097px이라 62%짜리 시트에 여덟 건이 채 서지 못했다. 테두리 열일곱 겹은 헤어라인 한 겹으로
@@ -2940,7 +2578,6 @@
 
 /* ── 접힘 줄의 "아직 도는 중" ─────────────────────────────────────────────── */
 
-.agent-chat-fold-running { color: var(--aurora-ink); }
 
 /* ── 선반과 시트 ─────────────────────────────────────────────────────────────
    백그라운드 작업의 표면은 두 부품이다. 선반은 컴포저 위에 in-flow로 서는 한 줄이고, 시트는
@@ -3449,25 +3086,6 @@
   .agent-chat-composer-highlight { padding-block: calc((40px - 1.5em) / 2); }
 }
 
-/* 접힘 줄의 증가분. 실패·중지 배지와 같은 줄에 서지만 상태가 아니라 크기이므로 신호 잉크를
-   빌리지 않는다. */
-.agent-chat-fold-context {
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 접힘 머리줄의 변경 합 — 목록은 안에 있고 여기 서는 것은 수 하나다. 목록의 수와 같은
-   어휘(모노·tabular·낮춘 채도)를 써서 두 자리가 같은 것을 센다고 읽힌다. */
-.agent-chat-fold-changes {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  font-family: var(--agent-chat-font);
-  font-variant-numeric: tabular-nums;
-}
-
-.agent-chat-fold-changed-files { color: var(--text-tertiary); }
-
 @media (prefers-reduced-motion: reduce) {
   .agent-chat-strip-orbit { animation: none; }
   .agent-chat-sheet { animation: none; }
@@ -3603,83 +3221,8 @@
   overflow-wrap: anywhere;
 }
 
-/* 호출 상세는 기존 집계 줄기 안의 잎이다. 선택 띠가 아닌 원장 구조선만 유지한다. */
-.agent-chat-tool-fold { min-width: 0; }
-.agent-chat-tool-fold > summary { list-style: none; cursor: pointer; }
-.agent-chat-tool-fold > summary::-webkit-details-marker { display: none; }
-.agent-chat-tool-fold > summary:hover { background: var(--control-rest); }
-.agent-chat-tool-fold > summary:focus-visible,
-.agent-chat-change.is-link:focus-visible,
-.agent-chat-tool-copy:focus-visible { border-radius: var(--radius-xs); box-shadow: var(--focus-face); }
-.agent-chat-tally-body > .agent-chat-tool-fold { position: relative; }
-.agent-chat-tally-body > .agent-chat-tool-fold > summary.agent-chat-step.is-leaf {
-  min-height: 24px; padding: 2px 0; background: none; border: 0; border-radius: 0;
-}
-.agent-chat-tally-body > .agent-chat-tool-fold > summary.agent-chat-step.is-leaf::before {
-  content: ""; position: absolute; left: calc(var(--space-3) * -1); top: 50%; width: 7px; height: 1px; background: var(--hairline);
-}
-.agent-chat-tool-chevron { display: block; width: 12px; height: 12px; flex: none; margin-left: auto; color: var(--text-tertiary); transition: transform var(--duration-fast); }
-.agent-chat-tool-fold[open] .agent-chat-tool-chevron { transform: rotate(180deg); }
-.agent-chat-change.is-link { appearance: none; width: 100%; text-align: left; background: transparent; border-right: 0; border-bottom: 0; border-left: 0; cursor: pointer; }
-.agent-chat-change.is-link:hover { background: var(--control-rest); }
-.agent-chat-change-count { font-family: var(--font-ui); color: var(--text-tertiary); font-size: var(--t-2xs); }
-
-.agent-chat-tool-detail { margin: var(--space-1) 0 var(--space-2) var(--space-3); min-width: 0; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--surface-panel-raised); font-family: var(--font-ui); font-size: var(--t-xs); }
-.agent-chat-tool-section + .agent-chat-tool-section { border-top: 1px solid var(--hairline); }
-.agent-chat-tool-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; padding: 5px var(--space-3); color: var(--text-tertiary); }
-.agent-chat-tool-heading strong { min-width: 0; overflow-wrap: anywhere; color: var(--text-secondary); font-weight: var(--weight-medium); }
-.agent-chat-tool-origin { padding: 0 6px; border: 1px solid var(--hairline-strong); border-radius: var(--radius-pill); font-size: var(--t-2xs); }
-.agent-chat-tool-local-label { font-size: var(--t-2xs); }
-.agent-chat-tool-spacer { flex: 1; }
-.agent-chat-tool-copy { flex: none; font: inherit; color: var(--text-tertiary); border: 0; border-radius: var(--radius-xs); background: transparent; cursor: pointer; }
-.agent-chat-tool-copy:hover { color: var(--text-secondary); background: var(--control-rest-hover); }
-.agent-chat-tool-code { min-width: 0; max-width: 100%; max-height: 260px; overflow: auto; background: var(--surface-panel); color: var(--text-primary); }
-.agent-chat-tool-code table { width: 100%; border-collapse: collapse; font-family: var(--agent-chat-font); font-size: var(--font-code-size); line-height: 1.6; }
-.agent-chat-tool-code td { padding: 0; vertical-align: top; }
-.agent-chat-tool-number { width: 1%; padding: 0 var(--space-2) !important; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-tertiary); user-select: none; }
-.agent-chat-tool-sign { width: 1%; padding: 0 var(--space-1) !important; color: var(--text-tertiary); text-align: center; user-select: none; }
-.agent-chat-tool-code-text { min-width: 100%; white-space: pre; padding-right: var(--space-3) !important; }
-.agent-chat-tool-code-text code.hljs { display: inline; padding: 0; background: none; font: inherit; white-space: pre; }
-.agent-chat-tool-code.is-command .agent-chat-tool-code-text { min-width: 0; }
-.agent-chat-tool-code.is-output .agent-chat-tool-code-text { padding-left: var(--space-3) !important; }
-.agent-chat-tool-code.is-command .agent-chat-tool-code-text,
-.agent-chat-tool-code.is-command .agent-chat-tool-code-text code.hljs { white-space: pre-wrap; overflow-wrap: anywhere; }
-.agent-chat-tool-code tr.is-added { background: color-mix(in oklab, var(--positive) 24%, var(--surface-panel)); }
-.agent-chat-tool-code tr.is-removed { background: color-mix(in oklab, var(--coral) 24%, var(--surface-panel)); }
-.agent-chat-tool-code tr.is-added .agent-chat-tool-sign { color: var(--positive); }
-.agent-chat-tool-code tr.is-removed .agent-chat-tool-sign { color: var(--coral); }
-.agent-chat-tool-recipient { padding: var(--space-2) var(--space-3) 0; overflow-wrap: anywhere; font-family: var(--agent-chat-font); color: var(--text-secondary); background: var(--surface-panel); }
-.agent-chat-tool-message { padding: var(--space-2) var(--space-3); overflow-wrap: anywhere; background: var(--surface-panel); }
-.agent-chat-tool-message > :first-child { margin-top: 0; }
-.agent-chat-tool-message > :last-child { margin-bottom: 0; }
-.agent-chat-tool-truncated, .agent-chat-tool-pending, .agent-chat-tool-mask-note { display: block; padding: 5px var(--space-3); color: var(--text-tertiary); }
-.agent-chat-tool-truncated { border-top: 1px dashed var(--hairline-strong); }
-.agent-chat-tool-warning { margin: 0; padding: var(--space-2) var(--space-3); color: var(--coral-ink); border-bottom: 1px solid var(--hairline); }
-.agent-chat-tool-mask-note { font-size: var(--t-2xs); border-top: 1px solid var(--hairline); }
-.agent-chat-tool-agents { width: 100%; border-collapse: collapse; background: var(--surface-panel); font: inherit; }
-.agent-chat-tool-agents th, .agent-chat-tool-agents td { text-align: left; padding: 4px var(--space-3); border-top: 1px solid var(--hairline); }
-.agent-chat-tool-agents th { font-weight: var(--weight-medium); color: var(--text-tertiary); }
-.agent-chat-tool-agents td { overflow-wrap: anywhere; }
-.agent-chat-tool-agents td:first-child { font-family: var(--agent-chat-font); color: var(--text-primary); }
-.agent-chat-tool-raw > summary { padding: 5px var(--space-3); color: var(--text-tertiary); cursor: pointer; }
-.agent-chat-tool-raw > summary:focus-visible { box-shadow: var(--focus-face); }
-
 /* 산문·입력은 콘텐츠, CLI 행은 코드다. UI 크기와 독립적으로 조절한다. */
 .agent-chat-dispatch-md, .agent-chat-composer-input, .agent-chat-composer-highlight {
   font-family: var(--font-content);
   font-size: var(--font-content-size);
-}
-
-/* 참여자의 원장(SDK `ctx.chat.Ledger`) — 그룹 원장 틀 안에 Objective 채팅 면을 그대로 세운다. 면은 절대 배치(.agent-chat)라
-   그 좌표계가 될 상자가 틀의 본문 자리를 채운다. */
-.agent-ledger-host {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-/* 로그 맨 위의 「이전 기록」 — 대화 화면의 그 단추와 같은 낱말 링크다. 컬럼 가운데에 선다. */
-.agent-chat-log > .agent-ledger-older {
-  display: block;
-  width: auto;
 }

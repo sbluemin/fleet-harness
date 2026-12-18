@@ -37,23 +37,12 @@
       ]
     }
   },
-  "maskedWriteToolDetail": {
+  "writeSummary": {
     "seq": 1,
     "event": {
       "kind": "tool",
       "name": "Write",
       "detail": "src/example.ts",
-      "toolDetail": {
-        "sections": [
-          {
-            "kind": "write",
-            "text": "const token = \"[가림]\";\nconst api_key = \"[가림]\";\nconst password = \"[가림]\";\nconst private_key = `[가림]\n\n`;\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline",
-            "masked": true,
-            "truncated": true,
-            "totalLines": 247
-          }
-        ]
-      },
       "id": "call-1",
       "change": {
         "file": "src/example.ts",

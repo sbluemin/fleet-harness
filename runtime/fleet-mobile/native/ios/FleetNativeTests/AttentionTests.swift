@@ -17,8 +17,7 @@ final class AttentionTests: XCTestCase {
       phase: .ready, canSubmit: true) }
     let projection = AttentionProjection(items: items, objectives: [board.withWaitingSessions(["member"])],
       commodores: [owner], now: 1, english: true)
-    let ledger = AttentionDestination.ledger(ownerId: owner.id, objectiveId: board.id, participantId: "member")
-    XCTAssertEqual(projection.rows.map(\.destination), [ledger, .approvals, .information(ownerId: owner.id, objectiveId: board.id),
+    XCTAssertEqual(projection.rows.map(\.destination), [.commander(ownerId: owner.id, objectiveId: board.id), .approvals, .information(ownerId: owner.id, objectiveId: board.id),
       .question(ownerId: owner.id, askId: ask.id)])
     XCTAssertEqual(projection.cardState(items[1].selection).requesterNames["member"], "Designer")
     let expired = AttentionProjection(items: items, objectives: [board], commodores: [owner], now: 50, english: true)

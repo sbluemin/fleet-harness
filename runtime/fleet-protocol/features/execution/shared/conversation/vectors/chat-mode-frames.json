@@ -7,14 +7,6 @@
       "id": "call-2",
       "ok": false,
       "summary": "no such session",
-      "toolDetail": {
-        "sections": [
-          {
-            "kind": "result",
-            "text": "no such session"
-          }
-        ]
-      },
       "recipientObjectiveId": "obj-dormant"
     }
   },

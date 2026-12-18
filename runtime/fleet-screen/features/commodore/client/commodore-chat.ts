@@ -1,12 +1,12 @@
-import type { AgentChatTranscriptAttachment, AgentChatTranscriptEntry, AgentChatTranscriptEvent, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
+import type { AgentChatTranscriptAttachment, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 import { splitQuotedPrompt } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
-import { CONVERSATION_REFERENCE_MARK, referencePlainText, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { type ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { Translate } from "@fleet-console/i18n";
 
 import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
-import { BOARD_TOOL_NAMES, COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
+import { COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/commodore/shared/report-markers";
 import type { CommodoreAsk, CommodoreLiveEvent, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
@@ -18,155 +18,6 @@ export const clockTime = (at: number): string => new Date(at).toLocaleTimeString
 
 type T = Translate<CommodoreMessageKey>;
 
-/**
- * 사령관 기록 → Objective 채팅 어휘. 화면은 호스트의 채팅 턴 렌더러(`ctx.chat.Transcript`)가 그리고, 여기는 서버가 정제해 쌓은
- * 기록 줄을 그 어휘로 옮기기만 한다. 깨움은 출처 줄로 턴을 열고, 사람의 말은 말풍선(턴 중이면 그 턴 안), 글은 마크다운 답,
- * 도구는 이름과 한 줄 요약(입력 전체는 기록에 없다)이다. 사고는 채팅처럼 내용을 그리지 않는다. 세션 교대와 오류는 구분선이다.
- * 저장하지 않는 라이브 사건(글자 흐름·진행 중 도구 이름)은 마지막 확정 줄 뒤에 이어 붙는다 — 확정 줄이 오면 그 몫은 버려진다.
- */
-export function commodoreChatEntries(t: T, theaterId: string, entries: readonly CommodoreTranscriptEntry[], live: readonly CommodoreLiveEvent[], asks?: readonly CommodoreAsk[], index?: CommodoreObjectiveIndex): readonly AgentChatTranscriptEntry[] {
-  const out: AgentChatTranscriptEntry[] = [];
-  const push = (event: AgentChatTranscriptEvent, at?: number) => out.push(at !== undefined ? { event, at } : { event });
-  const undelivered = undeliveredMessageSeqs(entries);
-  // 다시 보내지 못하고 건너뛴 말 — 말풍선에 「전달되지 않음」을 달고 사유는 안내 줄이 말한다.
-  const skipped = skippedMessageReasons(entries);
-  const hiddenFailures = supersededFailureIndices(entries);
-  const delivered = new Set(entries.flatMap((entry) => (entry.kind === "delivered" ? entry.seqs : [])));
-  let turnAt: number | null = null;
-  // 실패한 턴의 1줄 요약 — 바로 뒤의 재시도 예약(error 줄)이 같은 실패를 한 줄로 잇는다.
-  let failureDetail: string | undefined;
-  // 턴 중에 왔지만 그 턴이 집지 않은 말 — 다음 턴이 읽는다. 턴이 닫힌 뒤 말풍선으로 선다(턴 안에 두면 읽힌 것처럼 보인다).
-  let heldMessages: { readonly event: AgentChatTranscriptEvent; readonly at: number }[] = [];
-  // 턴 안의 압축은 그 턴이 닫힌 뒤 구분선으로 선다 — 턴 한가운데의 구분선은 턴을 둘로 가른다(턴 묶음은 구분선에서 끊긴다).
-  let heldNotes: { readonly text: string; readonly at: number }[] = [];
-  // 읽어 온 기록 창은 아무 줄에서나 시작한다(쪽·보관 상한) — 깨움이 창 밖인 턴의 내용·결말이 먼저 오면 그 자리에서 턴을 연다.
-  // 열지 않으면 결말이 턴을 닫지 못해, 지난 턴이 「작업 중」으로 굳고 답이 가려진다.
-  const resume = (at: number) => {
-    if (turnAt !== null) return;
-    push({ kind: "turn-start", at }, at);
-    turnAt = at;
-  };
-  const end = (at: number, outcome: "ok" | "error" | "cancelled") => {
-    if (turnAt === null) return;
-    push({ kind: "turn-end", ok: outcome !== "error", ...(outcome === "cancelled" ? { stopped: true } : {}), durationMs: Math.max(0, at - turnAt) }, at);
-    turnAt = null;
-    for (const note of heldNotes) push({ kind: "note", text: note.text, at: note.at }, note.at);
-    heldNotes = [];
-    for (const held of heldMessages) { push(held.event, held.at); push({ kind: "turn-end", ok: true }, held.at); }
-    heldMessages = [];
-  };
-  for (const [position, entry] of entries.entries()) {
-    switch (entry.kind) {
-      case "wake":
-        if (turnAt !== null) end(entry.at, "ok");
-        push({ kind: "dispatch", text: entry.reasons.map((reason) => reasonWord(t, reason)).join(" · "), at: entry.at, by: { kind: "plugin", pluginId: "commodore", label: t("commodore.log.woke") } }, entry.at);
-        push({ kind: "turn-start", at: entry.at }, entry.at);
-        turnAt = entry.at;
-        break;
-      case "message": {
-        const { text, references, quotes } = quotedMessageWords(entry);
-        const attachments = [...messageImages(theaterId, entry), ...quotes.map((quote) => ({ quote }))];
-        const missed = undelivered.has(entry.seq) || skipped.has(entry.seq);
-        if (turnAt !== null && delivered.has(entry.seq)) push({ kind: "turn-inject", queueId: `c${entry.seq}`, text, ...(references ? { references } : {}), ...(attachments?.length ? { attachments } : {}), at: entry.at }, entry.at);
-        else if (turnAt !== null) heldMessages.push({ event: { kind: "dispatch", queueId: `c${entry.seq}`, text, ...(references ? { references } : {}), ...(attachments?.length ? { attachments } : {}), at: entry.at, ...(missed ? { undelivered: true as const } : {}) }, at: entry.at });
-        else {
-          // 쉬는 동안 받은 말은 말풍선 하나다 — 그 말이 깨운 턴은 뒤따르는 깨움 줄이 연다. 열린 채 두면 빈 턴이 「작업 중」으로 선다.
-          push({ kind: "dispatch", queueId: `c${entry.seq}`, text, ...(references ? { references } : {}), ...(attachments?.length ? { attachments } : {}), at: entry.at, ...(missed ? { undelivered: true as const } : {}) }, entry.at);
-          push({ kind: "turn-end", ok: true }, entry.at);
-        }
-        break;
-      }
-      case "received": {
-        const event: AgentChatTranscriptEvent = { kind: "received", id: entry.messageId, from: entry.from.alias, text: entry.text, inTurn: false, at: entry.at };
-        if (turnAt !== null) heldMessages.push({ event, at: entry.at }); else push(event, entry.at);
-        break;
-      }
-      case "text": {
-        resume(entry.at);
-        const text = stripCommodoreReportMarkers(entry.text);
-        if (text.trim()) push({ kind: "text", text }, entry.at);
-        break;
-      }
-      case "sent": {
-        resume(entry.at);
-        const id = `c${entry.seq}`;
-        push({ kind: "tool", id, name: "SendMessage", detail: entry.to.alias }, entry.at);
-        push({ kind: "tool-result", id, ok: entry.ok, summary: entry.error ? errorWord(t, entry.error) : "" }, entry.at);
-        break;
-      }
-      case "tool": {
-        if (COMMODORES_TOOL_NAMES.has(entry.name) && entry.summary === "message") break;
-        resume(entry.at);
-        const id = `c${entry.seq}`;
-        push({ kind: "tool", id, name: entry.name, ...toolDetail(t, entry, index) }, entry.at);
-        if (entry.ok !== undefined) push({ kind: "tool-result", id, ok: entry.ok, summary: entry.error ? errorWord(t, entry.error) : "" }, entry.at);
-        break;
-      }
-      case "result":
-        resume(entry.at);
-        end(entry.at, entry.outcome);
-        if (entry.outcome !== "error") break;
-        if (hiddenFailures.has(position)) { failureDetail = undefined; break; }
-        // 바로 뒤의 재시도 예약(error 줄)이 같은 실패다 — 두 줄 경고 대신 그 한 줄에 요약을 실어 보낸다.
-        if (retryTail(entries, position)) { failureDetail = entry.detail; break; }
-        push({ kind: "note", text: t("commodore.log.turnError", { reason: failureWord(t, entry.error, entry.detail) }), at: entry.at, tone: "warn" }, entry.at);
-        break;
-      case "compacted":
-        if (turnAt !== null) heldNotes.push({ text: compactedText(t, entry), at: entry.at });
-        else push({ kind: "note", text: compactedText(t, entry), at: entry.at }, entry.at);
-        break;
-      case "session":
-        end(entry.at, "cancelled");
-        push({ kind: "note", text: [t(`commodore.log.session.${entry.event}`), ...(entry.reason ? [fallbackWord(t, entry.reason)] : [])].filter(Boolean).join(" · "), at: entry.at }, entry.at);
-        break;
-      case "error": {
-        end(entry.at, "error");
-        const detail = failureDetail ?? entry.detail;
-        failureDetail = undefined;
-        if (hiddenFailures.has(position)) break;
-        const code = failureWord(t, entry.code, detail);
-        push({ kind: "note", text: entry.retryAt ? t("commodore.log.errorRetry", { code, time: clockTime(entry.retryAt) }) : t("commodore.log.error", { code }), at: entry.at, tone: "warn" }, entry.at);
-        break;
-      }
-      // 다시 보내도 성공할 수 없어 건너뛴 말 — 말풍선 옆에 사유 한 줄을 남긴다.
-      case "skipped":
-        push({ kind: "note", text: t("commodore.log.skipped", { reason: failureWord(t, entry.code, entry.detail) }), at: entry.at, tone: "warn" }, entry.at);
-        break;
-      // 사령관이 물었다 — 그 턴 안의 글로 선다(이유·질문·선택지). 지금 상태(답을 기다림·답함·거둠)는 상태의 질문에서 읽는다.
-      case "ask":
-        resume(entry.at);
-        push({ kind: "text", text: askMarkdown(t, entry, asks) }, entry.at);
-        break;
-      // 사람이 답했다 — 사람의 말처럼 선다(턴 중이면 그 턴 안).
-      case "ask-answered": {
-        const text = answeredText(entry);
-        if (turnAt !== null) push({ kind: "turn-inject", text, at: entry.at }, entry.at);
-        else {
-          push({ kind: "dispatch", text, at: entry.at }, entry.at);
-          push({ kind: "turn-end", ok: true }, entry.at);
-        }
-        break;
-      }
-      case "thinking":
-      case "undelivered":
-      case "delivered":
-      case "requeued":
-      case "unheard":
-        break;
-    }
-  }
-  if (turnAt !== null) {
-    live.forEach((event, index) => {
-      if (event.kind === "text-delta") {
-        const text = stripCommodoreReportMarkers(event.text);
-        if (text) push({ kind: "text-delta", text });
-      } else {
-        push({ kind: "tool-start", id: `live${index}`, name: event.name });
-      }
-    });
-  }
-  return out;
-}
 
 /**
  * 사람의 말 한 줄의 문면과 참조 — 본문 속 지휘관 참조(`references`)는 그 자리의 토큰이다. 그룹 대화의 '@사령관'이 가리킨 목표
@@ -227,7 +78,7 @@ function quotedMessageWords(entry: Extract<CommodoreTranscriptEntry, { kind: "me
  * 사령관 기록 → 대화 중심 화면의 대화 어휘(SDK `ctx.chat.Conversation`). Objective 대화와 같은 문법이다: 사람의 말은 오른쪽 말풍선,
  * 사령관의 글은 왼쪽 말풍선(턴 안의 글마다 하나 — 그룹 대화의 저널과 같다), 보드에 반영된 행위는 가운데 행위 줄, 턴 중지·실패와 모델 대체는
  * 노트 줄이다. 보드를 읽기만 한 도구와 실패한 도구 시도(`ok === false`)는 실제 보드 변화를 만들지 않으므로 본류에 두지 않는다. 메신저처럼 대화만 남도록
- * 깨움·세션 교대(열림·재시작·멈춤)·문맥 압축 같은 실행 경과도 세우지 않는다 — 그 경과는 펼친 턴 기록(`commodoreChatEntries`)이 보인다.
+ * 깨움·세션 교대(열림·재시작·멈춤)·문맥 압축 같은 실행 경과도 세우지 않는다.
  * 라이브 글자 흐름은 마지막 확정 줄 뒤의 흐르는 말풍선 하나다.
  */
 export function commodoreConversationEntries(t: T, theaterId: string, entries: readonly CommodoreTranscriptEntry[], live: readonly CommodoreLiveEvent[], objectives: readonly Objective[], asks?: readonly CommodoreAsk[], finished: readonly Objective[] | null = null, name = t("commodore.name"), clearedAt: number | null = null): readonly AgentConversationEntry[] {
@@ -385,7 +236,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
 
 /**
  * 대화의 마지막 사건이 CLI 원인(없음·미로그인) 실패인가 — 그때만 원인 카드를 세운다. 뒤에 새 턴·새 말·성공 결말이
- * 서면 지난 실패이므로 카드를 내린다. 기록 자체는 남으므로 원장에서 다시 볼 수 있다.
+ * 서면 지난 실패이므로 카드를 내린다.
  */
 export function commodoreCliFailure(entries: readonly CommodoreTranscriptEntry[]): "missing" | "signedout" | null {
   for (let at = entries.length - 1; at >= 0; at -= 1) {
@@ -505,13 +356,6 @@ export function commodoreConversationLiveEntries(t: T, entries: readonly Commodo
   return messages.length ? [...confirmed, ...messages] : confirmed;
 }
 
-/** 압축 구분선 — 같은 세션이 대화를 요약해 이어 갔다. 압축 전후의 문맥 크기를 함께 말한다. */
-function compactedText(t: T, entry: Extract<CommodoreTranscriptEntry, { kind: "compacted" }>): string {
-  const tokens = entry.postTokens !== undefined
-    ? `${formatContextTokens(entry.preTokens)} → ${formatContextTokens(entry.postTokens)}`
-    : formatContextTokens(entry.preTokens);
-  return t("commodore.log.compacted", { tokens });
-}
 
 /** 문맥 토큰을 사람이 읽는 크기로(1.2k·750k·1M). */
 export function formatContextTokens(tokens: number): string {
@@ -658,96 +502,6 @@ export function commodoreConversationTarget(entries: readonly AgentConversationE
   return found;
 }
 
-/**
- * 시트 기록의 한 턴. 진행 중인 턴과 마지막으로 끝난 턴만 펼치고, 그 전 턴은 이 요약 한 줄로 접는다.
- * `entries`는 그 턴만의 채팅 어휘다. `id`는 시각과 그 시각 안에서의 순번이라, 앞쪽에 이전 기록을 붙여도 바뀌지 않는다.
- */
-export interface CommodoreLogTurn {
-  readonly id: string;
-  readonly at: number;
-  /** 사람의 말풍선이면 참. 깨어남이면 출처 줄이 이미 라벨이라 펼친 본문에서는 출처 줄을 다시 그리지 않는다. */
-  readonly message: boolean;
-  readonly label: string;
-  /** 답의 첫 줄. 답이 없으면 첫 도구 줄. */
-  readonly summary: string;
-  readonly durationMs?: number;
-  readonly failed: boolean;
-  readonly stopped: boolean;
-  readonly working: boolean;
-  readonly entries: readonly AgentChatTranscriptEntry[];
-}
-
-export type CommodoreLogBlock =
-  | { readonly kind: "turn"; readonly turn: CommodoreLogTurn }
-  | { readonly kind: "note"; readonly text: string; readonly at?: number; readonly tone?: "warn" };
-
-/** 채팅 어휘를 턴과 구분선으로 가른다. 접힘은 그리는 쪽이 정하고, 여기서는 줄을 만들기 위한 사실만 뽑는다. */
-export function commodoreLogBlocks(t: T, theaterId: string, entries: readonly CommodoreTranscriptEntry[], live: readonly CommodoreLiveEvent[], asks?: readonly CommodoreAsk[], index?: CommodoreObjectiveIndex): readonly CommodoreLogBlock[] {
-  const chat = commodoreChatEntries(t, theaterId, entries, live, asks, index);
-  const blocks: CommodoreLogBlock[] = [];
-  const ordinal = new Map<number, number>();
-  let bucket: AgentChatTranscriptEntry[] = [];
-  const flush = () => {
-    if (bucket.length === 0) return;
-    const turn = describeTurn(t, bucket, ordinal);
-    if (turn) blocks.push({ kind: "turn", turn });
-    bucket = [];
-  };
-  for (const entry of chat) {
-    const event = entry.event;
-    if (event.kind === "note") {
-      flush();
-      blocks.push({ kind: "note", text: event.text, ...(entry.at !== undefined ? { at: entry.at } : event.at !== undefined ? { at: event.at } : {}), ...(event.tone ? { tone: event.tone } : {}) });
-      continue;
-    }
-    if (event.kind === "dispatch" && bucket.length > 0) flush();
-    bucket.push(entry);
-    if (event.kind === "turn-end") flush();
-  }
-  flush();
-  return blocks;
-}
-
-/** 그 시각에 이미 시작돼 있던 마지막 턴. 곁 칸의 「드러내기」가 접힌 턴을 다시 펼칠 때 쓴다. */
-export function commodoreTurnCovering(blocks: readonly CommodoreLogBlock[], at: number): CommodoreLogTurn | null {
-  let found: CommodoreLogTurn | null = null;
-  for (const block of blocks) {
-    if (block.kind !== "turn") continue;
-    if (block.turn.at <= at) found = block.turn;
-    else break;
-  }
-  return found;
-}
-
-function describeTurn(t: T, bucket: readonly AgentChatTranscriptEntry[], ordinal: Map<number, number>): CommodoreLogTurn | null {
-  const dispatch = bucket.find((entry) => entry.event.kind === "dispatch");
-  const end = bucket.find((entry) => entry.event.kind === "turn-end");
-  const at = dispatch?.at ?? bucket.find((entry) => entry.at !== undefined)?.at;
-  if (at === undefined) return null;
-  const seen = ordinal.get(at) ?? 0;
-  ordinal.set(at, seen + 1);
-  const message = dispatch?.event.kind === "dispatch" && dispatch.event.by === undefined;
-  const dispatchText = dispatch?.event.kind === "dispatch" ? referencePlainText(dispatch.event.text, dispatch.event.references) : "";
-  const answer = [...bucket].reverse().find((entry) => entry.event.kind === "text");
-  const answerText = answer?.event.kind === "text" ? answer.event.text : "";
-  const tool = bucket.find((entry) => entry.event.kind === "tool" && entry.event.detail.trim().length > 0);
-  const toolText = tool?.event.kind === "tool" ? tool.event.detail : "";
-  const summary = message ? plainFirstLine(dispatchText) : plainFirstLine(answerText) || plainFirstLine(toolText);
-  const durationMs = end?.event.kind === "turn-end" ? end.event.durationMs : undefined;
-  return {
-    id: `${at}:${seen}`,
-    at,
-    message,
-    label: message ? t("commodore.log.message") : dispatchText,
-    summary,
-    ...(durationMs !== undefined && durationMs >= 1000 ? { durationMs } : {}),
-    failed: end?.event.kind === "turn-end" && end.event.ok === false,
-    stopped: end?.event.kind === "turn-end" && end.event.stopped === true,
-    working: end === undefined && bucket.some((entry) => entry.event.kind === "turn-start"),
-    entries: bucket,
-  };
-}
-
 function isPureArchivedTool(entry: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): boolean {
   return entry.ok !== false && (entry.action === "archive" || entry.action === "remove") && !!entry.archived?.length && !entry.deletedCount;
 }
@@ -823,33 +577,10 @@ export function plainFirstLine(text: string): string {
     .trim();
 }
 
-/** 메인 대화와 원장이 함께 쓰는 생성 결과의 사령관 참조. */
+/** 생성 결과의 사령관 참조. */
 function createdCommodoreTarget(tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): ConversationReference | undefined {
   return COMMODORES_TOOL_NAMES.has(tool.name) && tool.action === "create" && tool.ok !== false && tool.commodoreId && tool.alias
     ? { id: `commodore:${tool.commodoreId}`, label: tool.alias } : undefined;
-}
-
-/**
- * 도구 줄의 한 줄 — 보드 행위면 「행위 · 목표 이름」, 아니면 기록이 남긴 요약. 목표를 찾을 자리(`index`)가 있으면 이름은 보드에서 읽고,
- * 열 목표면 참조로 실어 그 이름을 누르면 목표가 열린다(얼굴은 싣지 않는다 — 한 줄 단계다).
- */
-function toolDetail(t: T, tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>, index: CommodoreObjectiveIndex | undefined): { readonly detail: string; readonly references?: readonly ConversationReference[] } {
-  if (!tool.action) return { detail: readActionWord(t, tool) };
-  const action = actionWord(t, tool.action);
-  const created = createdCommodoreTarget(tool);
-  if (created) return { detail: `${action} · ${CONVERSATION_REFERENCE_MARK}`, references: [created] };
-  if (tool.archived?.length) {
-    const references = tool.archived.map((item) => ({ id: item.id, label: item.title }));
-    const parts = references.map(() => CONVERSATION_REFERENCE_MARK);
-    if (tool.deletedCount && tool.title && !tool.archived.some((item) => item.id === tool.objectiveId)) {
-      parts.push(tool.title);
-    }
-    return { detail: `${action} · ${parts.join(", ")}`, references };
-  }
-  if (!index) return { detail: [action, tool.title].filter(Boolean).join(" · ") };
-  const target = objectiveTarget(t, index, tool.objectiveId, tool.title);
-  if (target.id && target.label) return { detail: `${action} · ${CONVERSATION_REFERENCE_MARK}`, references: [{ id: target.id, label: target.label }] };
-  return { detail: [action, target.label].filter(Boolean).join(" · ") };
 }
 
 /**
@@ -903,8 +634,7 @@ export function askMarkdown(t: T, entry: AskEntry, asks: readonly CommodoreAsk[]
 }
 
 /**
- * 사람의 답 — 질문은 사령관 쪽 줄(물음)에 이미 서 있으므로 사람의 말풍선에는 고른 답과 쓴 말만 둔다. 지휘관 원장이 사람의 말과
- * 지휘관의 말을 양쪽으로 가르는 것과 같다. 질문이 여럿이면 물음의 번호를 그대로 붙인다.
+ * 사람의 답 — 질문은 사령관 쪽 줄(물음)에 이미 서 있으므로 사람의 말풍선에는 고른 답과 쓴 말만 둔다. 질문이 여럿이면 물음의 번호를 그대로 붙인다.
  */
 export function answeredText(entry: AnsweredEntry): string {
   const many = entry.answers.length > 1;
@@ -986,11 +716,4 @@ export function fallbackWord(t: T, reason: string): string {
 export function actionWord(t: T, action: string): string {
   const key = `commodore.action.${action}`;
   return Object.hasOwn(commodoreEn, key) ? t(key as CommodoreMessageKey) : t("commodore.action.unknown");
-}
-
-/** 보드 도구는 읽기 action 을 요약으로 남긴다 — 그 낱말을 화면 언어로 옮긴다. 다른 도구의 요약(명령 설명·패턴)은 그대로다. */
-function readActionWord(t: T, tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): string {
-  const summary = tool.summary ?? "";
-  const key = `commodore.readAction.${summary}`;
-  return BOARD_TOOL_NAMES.has(tool.name) && Object.hasOwn(commodoreEn, key) ? t(key as CommodoreMessageKey) : summary;
 }

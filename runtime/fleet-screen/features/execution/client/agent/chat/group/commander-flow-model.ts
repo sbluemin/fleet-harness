@@ -9,7 +9,7 @@ import type {
 } from "../../../../shared/conversation/types.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { deliveryFailure } from "./group-relay.js";
-import { ledgerTarget, speakerKey } from "./speaker-mark.js";
+import { speakerKey } from "./speaker-mark.js";
 
 /**
  * 지휘관 Inner Loop Flow 투영 모델 — `GroupTimelineSnapshot` 을 n8n 스타일 노드·베지어 와이어 그래프와
@@ -36,7 +36,6 @@ export interface FlowNode {
   readonly y: number;
   readonly w: number;
   readonly h: number;
-  readonly ledgerObjectiveId: string | null;
   readonly detailTitle?: string;
   readonly detailBody?: string;
   readonly entryId?: string;
@@ -53,7 +52,6 @@ export interface FlowEdge {
   readonly midY: number;
   readonly detailTitle?: string;
   readonly detailBody?: string;
-  readonly ledgerObjectiveId?: string | null;
 }
 
 export interface FlowErrorItem {
@@ -65,7 +63,6 @@ export interface FlowErrorItem {
   readonly title: string;
   readonly detail: string;
   readonly at: number | null;
-  readonly ledgerObjectiveId: string | null;
 }
 
 export interface FlowThreadStep {
@@ -76,7 +73,6 @@ export interface FlowThreadStep {
   readonly summary: string;
   readonly meta: string;
   readonly status: FlowNodeStatus;
-  readonly ledgerObjectiveId: string | null;
   readonly detailBody?: string;
 }
 
@@ -90,7 +86,6 @@ export interface FlowBranchReport {
   readonly summary: string;
   readonly body: string;
   readonly meta: string;
-  readonly ledgerObjectiveId: string | null;
 }
 
 export type FlowPostStageItem =
@@ -558,7 +553,6 @@ export function buildCommanderFlow(
               title: t("group.flow.error.undelivered"),
               detail: entry.deliveryNote || t("group.undelivered"),
               at: entry.at,
-              ledgerObjectiveId: null,
             });
           }
           continue;
@@ -599,7 +593,6 @@ export function buildCommanderFlow(
             summary: conciseLine(entry.text, 90) || (entry.streaming ? t("group.streaming") : t("group.flow.memberDone")),
             meta: entry.streaming ? t("group.flow.running") : formatClock(entry.at, options.language),
             status: entry.streaming ? "live" : "done",
-            ledgerObjectiveId: ledgerTarget(entry.speaker, snapshot.participants),
             detailBody: entry.text,
           });
           continue;
@@ -628,7 +621,6 @@ export function buildCommanderFlow(
             summary: conciseLine(entry.text, 90) || t("group.flow.consultDone"),
             meta: formatClock(entry.at, options.language),
             status: "done",
-            ledgerObjectiveId: null,
             detailBody: entry.text,
           });
         }
@@ -678,7 +670,6 @@ export function buildCommanderFlow(
                 : conciseLine(entry.text, 90) || t(entry.via === "consult" ? "group.relay.consultAsk" : "group.relay.consultReply"),
             meta: failure !== null ? t("group.delegation.failed") : formatClock(entry.at, options.language),
             status: failure !== null ? "error" : "done",
-            ledgerObjectiveId: ledgerTarget(entry.sender, snapshot.participants),
             detailBody: entry.text || entry.result,
           });
         } else if (fromCommander) {
@@ -706,7 +697,6 @@ export function buildCommanderFlow(
               : conciseLine(entry.text, 90) || t("group.flow.edge.delegate"),
             meta: failure !== null ? t("group.delegation.failed") : formatClock(entry.at, options.language),
             status: failure !== null ? "error" : "done",
-            ledgerObjectiveId: ledgerTarget(primaryTarget, snapshot.participants) ?? ledgerTarget(entry.sender, snapshot.participants),
             detailBody: entry.text || entry.result,
           });
         } else {
@@ -739,7 +729,6 @@ export function buildCommanderFlow(
               : conciseLine(entry.text, 90) || t("group.flow.edge.report"),
             meta: failure !== null ? t("group.delegation.failed") : formatClock(entry.at, options.language),
             status: failure !== null ? "error" : "done",
-            ledgerObjectiveId: ledgerTarget(entry.sender, snapshot.participants),
             detailBody: entry.text || entry.result,
           });
         }
@@ -755,7 +744,6 @@ export function buildCommanderFlow(
             title: t("group.flow.error.delivery", { from: entry.sender.name, to: toName }),
             detail: failure || t("group.delegation.failed"),
             at: entry.at,
-            ledgerObjectiveId: ledgerTarget(entry.sender, snapshot.participants),
           });
         }
         continue;
@@ -774,7 +762,6 @@ export function buildCommanderFlow(
             ? `${entry.code} · ${formatDuration(0, entry.durationMs, options.language)}`
             : entry.code,
           at: entry.at,
-          ledgerObjectiveId: ledgerTarget(entry.speaker, snapshot.participants),
         };
         errors.push(item);
 
@@ -792,7 +779,6 @@ export function buildCommanderFlow(
           summary: `${item.title} (${entry.code})`,
           meta: formatClock(entry.at, options.language),
           status: "error",
-          ledgerObjectiveId: item.ledgerObjectiveId,
         });
         continue;
       }
@@ -801,8 +787,6 @@ export function buildCommanderFlow(
         const parsed = classifyPluginNotice(entry.text, snapshot.participants, entry.recipient);
         if (parsed.severity === "error") {
           const targetSpeaker = parsed.memberSpeaker ?? entry.recipient;
-          const targetLedger = ledgerTarget(targetSpeaker, snapshot.participants)
-            ?? ledgerTarget(entry.recipient, snapshot.participants);
           errors.push({
             id: `err:${entry.id}`,
             entryId: entry.id,
@@ -812,7 +796,6 @@ export function buildCommanderFlow(
             title: t("group.flow.error.notice", { name: targetSpeaker.name }),
             detail: parsed.detail,
             at: entry.at,
-            ledgerObjectiveId: targetLedger,
           });
           if (!isCommanderSpeaker(targetSpeaker, snapshot.rootObjectiveId)) {
             const branch = ensureBranch(targetSpeaker, "member", entry.at, entry.id, entryIndex);
@@ -826,7 +809,6 @@ export function buildCommanderFlow(
             summary: parsed.summary,
             meta: formatClock(entry.at, options.language),
             status: "error",
-            ledgerObjectiveId: targetLedger,
             detailBody: entry.text,
           });
         }
@@ -845,7 +827,6 @@ export function buildCommanderFlow(
           title: `${entry.speaker.name} · ${actText}`,
           detail: statusText || conciseLine(entry.text, 160),
           at: entry.at,
-          ledgerObjectiveId: null,
         });
       }
     }
@@ -913,7 +894,7 @@ export function buildCommanderFlow(
     const commanderNotes: FlowMessageEntry[] = [...preDelegationNotes, ...postCommanderEntries.map((item) => item.entry)];
 
     // 분기별 최종 보고 상태 요약 + 위임 이후 실제 시점 순서대로 중간 발화·보고를 엮는다(앞뒤 뒤바뀜/순간이동 방지).
-    const branchStatusMap = new Map<string, { readonly status: FlowNodeStatus; readonly meta: string; readonly ledgerObjectiveId: string | null }>();
+    const branchStatusMap = new Map<string, { readonly status: FlowNodeStatus; readonly meta: string }>();
     const branchReports: FlowBranchReport[] = [];
     for (let index = 0; index < branchList.length; index += 1) {
       const acc = branchList[index]!;
@@ -926,8 +907,7 @@ export function buildCommanderFlow(
       const meta = formatDuration(acc.startedAt, acc.endedAt, options.language)
         || formatClock(acc.endedAt, options.language)
         || t(acc.kind === "consult" ? "group.flow.consultDone" : "group.flow.memberDone");
-      const ledgerId = ledgerTarget(acc.speaker, snapshot.participants);
-      branchStatusMap.set(acc.key, { status, meta, ledgerObjectiveId: ledgerId });
+      branchStatusMap.set(acc.key, { status, meta });
 
       if (!acc.hasReturn) continue;
       if (outcome && acc.latestMessage === outcome) continue;
@@ -941,7 +921,6 @@ export function buildCommanderFlow(
         summary: conciseLine(body, 96),
         body,
         meta,
-        ledgerObjectiveId: ledgerId,
       });
     }
 
@@ -969,7 +948,6 @@ export function buildCommanderFlow(
           summary: conciseLine(ev.body, 96),
           body: ev.body,
           meta: formatClock(ev.at, options.language) || info?.meta || t(ev.kind === "consult" ? "group.flow.consultDone" : "group.flow.memberDone"),
-          ledgerObjectiveId: info?.ledgerObjectiveId ?? ledgerTarget(ev.speaker, snapshot.participants),
         },
       });
     }
@@ -1052,7 +1030,6 @@ export function buildCommanderFlow(
       y: centerY,
       w: TRIGGER_W,
       h: NODE_H,
-      ledgerObjectiveId: null,
       detailTitle: bucket.triggerSpeaker?.name ?? t("group.flow.trigger"),
       detailBody: bucket.triggerMessage?.text ?? prompt,
       ...(bucket.triggerEntryId ? { entryId: bucket.triggerEntryId } : {}),
@@ -1094,7 +1071,6 @@ export function buildCommanderFlow(
       y: centerY,
       w: COMMANDER_W,
       h: NODE_H,
-      ledgerObjectiveId: ledgerTarget(commander, snapshot.participants),
       detailTitle: commander.name,
       detailBody: lastCommanderMsg?.text ?? commanderError?.detail ?? "",
     };
@@ -1108,7 +1084,6 @@ export function buildCommanderFlow(
       status: cliBlocked ? "error" : commanderLive && !hasBranches ? "live" : "done",
       label: cliBlocked ? t("group.flow.edge.cli") : "",
       ...leadWire,
-      ledgerObjectiveId: cmdNode.ledgerObjectiveId,
     });
 
     let lastColRight = cmdX + COMMANDER_W;
@@ -1157,7 +1132,6 @@ export function buildCommanderFlow(
           y: by,
           w: BRANCH_W,
           h: BRANCH_H,
-          ledgerObjectiveId: ledgerTarget(acc.speaker, snapshot.participants),
           detailTitle: acc.speaker.name,
           detailBody: [acc.delegatedText, acc.reportedText, acc.errorText].filter(Boolean).join("\n\n"),
           ...(acc.entryId ? { entryId: acc.entryId } : {}),
@@ -1181,7 +1155,6 @@ export function buildCommanderFlow(
           ...outWire,
           detailTitle: `${commander.name} → ${acc.speaker.name}`,
           detailBody: acc.outgoingFailed || acc.delegatedText || sub,
-          ledgerObjectiveId: bNode.ledgerObjectiveId ?? cmdNode.ledgerObjectiveId,
         });
       });
 
@@ -1202,7 +1175,6 @@ export function buildCommanderFlow(
           y: centerY,
           w: CHECKPOINT_W,
           h: BRANCH_H,
-          ledgerObjectiveId: cmdNode.ledgerObjectiveId,
         };
         nodes.push(cpNode);
         for (const { node, acc } of branchNodes) {
@@ -1214,7 +1186,6 @@ export function buildCommanderFlow(
             status: acc.errorText ? "dim" : "await",
             label: branchNodes.length === 1 ? t("group.flow.edge.await") : "",
             ...w,
-            ledgerObjectiveId: cpNode.ledgerObjectiveId,
           });
         }
         lastColRight = tailX + CHECKPOINT_W;
@@ -1250,7 +1221,6 @@ export function buildCommanderFlow(
           y: centerY,
           w: MERGE_W,
           h: NODE_H,
-          ledgerObjectiveId: cmdNode.ledgerObjectiveId,
           detailTitle: commander.name,
           detailBody: outcome?.text ?? "",
         };
@@ -1275,7 +1245,6 @@ export function buildCommanderFlow(
             ...w,
             detailTitle: `${acc.speaker.name} → ${commander.name}`,
             detailBody: acc.returnFailed || acc.reportedText || "",
-            ledgerObjectiveId: node.ledgerObjectiveId,
           });
         }
         lastColRight = tailX + MERGE_W;
@@ -1294,7 +1263,6 @@ export function buildCommanderFlow(
         y: centerY,
         w: CHECKPOINT_W,
         h: BRANCH_H,
-        ledgerObjectiveId: cmdNode.ledgerObjectiveId,
       };
       nodes.push(cpNode);
       const w = cubicPath(cmdNode.x + cmdNode.w, cmdNode.y + cmdNode.h / 2, cpNode.x, cpNode.y + cpNode.h / 2);
@@ -1305,7 +1273,6 @@ export function buildCommanderFlow(
         status: "await",
         label: t("group.flow.edge.await"),
         ...w,
-        ledgerObjectiveId: cmdNode.ledgerObjectiveId,
       });
       lastColRight = cpX + CHECKPOINT_W;
     }

@@ -277,5 +277,5 @@ export function openCommodoreMap(commodoreId: string, nodeId: string | null): bo
  */
 export function openCommodoreLog(commodoreId: string, theaterId: string | null = null): void {
   if (openCommodoreConversation(commodoreId)) return;
-  if (theaterId) inbox?.open({ theaterId, sectionId: "commodore:commodore", pageId: "log" });
+  if (theaterId) inbox?.open({ theaterId, sectionId: "commodore:commodore", pageId: "conversation" });
 }
