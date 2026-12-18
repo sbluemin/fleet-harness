@@ -73,6 +73,7 @@ enum class ConsoleRoute(internal val path: String) {
   COMMODORE_DELETE_PREVIEW("/api/v1/commodore/delete-preview"),
   COMMODORE_DELETE("/api/v1/commodore/delete"),
   OBJECTIVE_CREATE("/api/v1/objectives/records"),
+  OBJECTIVE_GET("/api/v1/objectives/objective/get"),
   OBJECTIVE_PATCH("/api/v1/objectives/objective/patch"),
   OBJECTIVE_PLAN_REQUEST("/api/v1/objectives/plan/request"),
   COMMANDER_START("/api/v1/objectives/commander/start"),

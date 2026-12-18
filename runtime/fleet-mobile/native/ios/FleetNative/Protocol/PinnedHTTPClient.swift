@@ -99,7 +99,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
   static func maxBodyBytes(for route: ConsoleRoute) -> Int {
     switch route {
-    case .objectivesState, .transcript, .commodoreMemory, .taskForceRead:
+    case .objectivesState, .objectiveGet, .transcript, .commodoreMemory, .taskForceRead:
       return maxLargeJSONBodyBytes
     default:
       return maxBodyBytes

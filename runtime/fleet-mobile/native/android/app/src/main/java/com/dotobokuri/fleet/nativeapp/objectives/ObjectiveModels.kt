@@ -438,6 +438,30 @@ object ObjectivesResponseParser {
     return parseObjective(row, key.objectiveId, key.commodoreId)
   }
 
+  /**
+   * Parses a single `POST /api/v1/objectives/objective/get` response for a direct objective link.
+   * Accepts both completed and unfinished archived objectives owned by [key.commodoreId].
+   * Returns null when the response belongs to another owner, is removed, or is unrecorded.
+   */
+  internal fun parseDirectObjective(rawBody: ByteArray, key: ObjectiveSelectionKey): ObjectiveItem? {
+    val text = try {
+      rawBody.decodeToString(throwOnInvalidSequence = true)
+    } catch (e: Exception) {
+      throw FleetException(FleetErrorCode.INVALID_RESPONSE, cause = e)
+    }
+    val root = try {
+      JSONObject(text)
+    } catch (e: Exception) {
+      throw FleetException(FleetErrorCode.INVALID_RESPONSE, cause = e)
+    }
+    val row = root.optJSONObject("objective") ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    if (key.commodoreId.isBlank() || key.objectiveId.isBlank()) return null
+    if (row.opt("id") != key.objectiveId || row.opt("commodoreId") != key.commodoreId) return null
+    if (!row.isNull("removed")) return null
+    if (!row.isNull("recorded") && row.opt("recorded") != true) return null
+    return parseObjective(row, key.objectiveId, key.commodoreId)
+  }
+
   private fun parseObjective(obj: JSONObject, id: String, commodoreId: String): ObjectiveItem {
     val theaterId = obj.optString("theaterId", "").trim()
     val title = obj.optStringNonBlank("title") ?: id

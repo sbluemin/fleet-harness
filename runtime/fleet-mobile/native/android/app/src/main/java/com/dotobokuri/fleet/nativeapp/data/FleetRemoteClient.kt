@@ -633,6 +633,7 @@ internal class FleetRemoteClient(
 
     internal fun maxResponseBytesFor(route: ConsoleRoute): Int = when (route) {
       ConsoleRoute.OBJECTIVES_STATE,
+      ConsoleRoute.OBJECTIVE_GET,
       ConsoleRoute.TRANSCRIPT,
       ConsoleRoute.COMMODORE_MEMORY,
       ConsoleRoute.TASK_FORCE_READ -> MAX_LARGE_JSON_RESPONSE_BYTES

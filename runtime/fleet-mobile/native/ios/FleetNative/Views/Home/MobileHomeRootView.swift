@@ -745,12 +745,21 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         guard taskForce.snapshot.visit == visit else { return }
         onOpenObjective?(commodoreId, objectiveId)
       },
-      ownsObjective: { [objectiveStore] commodoreId, objectiveId in
-        objectiveStore?.objective(for: ObjectiveTargetKey(commodoreId: commodoreId, objectiveId: objectiveId)) != nil
+      ownsObjective: { [objectiveStore, archiveSearchAssembler] commodoreId, objectiveId in
+        CommodoreObjectiveLinkIndex.owns(
+          commodoreId: commodoreId,
+          objectiveId: objectiveId,
+          objectiveStore: objectiveStore,
+          archiveData: archiveSearchAssembler?.searchStore.data
+        )
       },
-      resolveObjective: { [objectiveStore] commodoreId, objectiveId in
-        guard let item = objectiveStore?.objective(for: ObjectiveTargetKey(commodoreId: commodoreId, objectiveId: objectiveId)) else { return nil }
-        return ObjectiveLinkPreview(title: item.title, subtitle: nil, badge: nil)
+      resolveObjective: { [objectiveStore, archiveSearchAssembler] commodoreId, objectiveId in
+        CommodoreObjectiveLinkIndex.preview(
+          commodoreId: commodoreId,
+          objectiveId: objectiveId,
+          objectiveStore: objectiveStore,
+          archiveData: archiveSearchAssembler?.searchStore.data
+        )
       }
     )
     .id(visit.token)

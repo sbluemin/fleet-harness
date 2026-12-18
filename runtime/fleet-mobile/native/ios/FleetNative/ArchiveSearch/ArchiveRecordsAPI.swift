@@ -233,4 +233,31 @@ struct ArchiveRecordsAPI {
     }
     return ArchiveRestoreOutcome(targetId: target, rootObjectiveId: root, restoredIds: result.restoredIds)
   }
+
+  /// Read-only list of archived root objective `(id, title)` pairs owned by `commodoreId`
+  /// so log/conversation OpenUI links can recognize archived objectives without restoring them.
+  static func archivedReferences(
+    session: ConsoleSessionHandle,
+    commodoreId: String
+  ) async -> [(id: String, title: String)] {
+    guard session.isValid, session.accessGrade == .full, !commodoreId.isEmpty else { return [] }
+    guard let call = try? ArchiveRecordsRequest("records/archive"),
+          let response = try? await session.archiveRecords(call),
+          response.status == 200,
+          let snapshot = try? JSONDecoder().decode(Snapshot.self, from: response.body) else {
+      return []
+    }
+    guard session.isValid else { return [] }
+    var seen = Set<String>()
+    return snapshot.entries.compactMap { entry in
+      let record = entry.objectiveRecord
+      guard entry.location == "archived",
+            record.matches(root: entry.rootObjectiveId, owner: commodoreId),
+            Self.isID(record.id),
+            seen.insert(record.id).inserted else {
+        return nil
+      }
+      return (id: record.id, title: record.title)
+    }
+  }
 }

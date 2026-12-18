@@ -81,7 +81,9 @@ import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveAuthorityContext
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchDestinationHost
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchSharedState
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchStrings
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSnapshotState
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveToastKind
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchivedFinishedState
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveUndoToastBar
 import com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget
@@ -777,13 +779,58 @@ private fun ConnectedHome(
   // Remembered per login, so it must read the live state: the first `state` it saw can predate roster
   // verification, and a board lookup against it stays null for the whole login.
   val liveState by rememberUpdatedState(state)
+  val liveArchiveState by rememberUpdatedState(archiveSharedState)
+  fun findArchivedEntry(owner: String, goal: String) =
+    (liveArchiveState?.archiveState as? ArchiveSnapshotState.Ready)?.entries?.firstOrNull {
+      it.commodoreId == owner && it.rootObjectiveId == goal
+    }
+  fun findArchivedFinished(owner: String, goal: String) =
+    (liveArchiveState?.archivedFinishedByCommodore?.get(owner) as? ArchivedFinishedState.Ready)?.items?.firstOrNull {
+      it.commodoreId == owner && it.objectiveId == goal
+    }
+  fun ownsCommodoreObjective(owner: String, goal: String): Boolean =
+    !liveState.isReadOnly && (
+      vm.objectiveBoardFor(liveState)?.resolveDetail(ObjectiveSelectionKey(owner, goal)) is ObjectiveDetailResolution.Found ||
+        findArchivedEntry(owner, goal) != null ||
+        findArchivedFinished(owner, goal) != null
+      )
+  fun resolveCommodoreObjective(owner: String, goal: String): ObjectiveLinkPreview? {
+    if (liveState.isReadOnly) return null
+    val active = (vm.objectiveBoardFor(liveState)?.resolveDetail(ObjectiveSelectionKey(owner, goal)) as? ObjectiveDetailResolution.Found)
+      ?.objective
+    if (active != null) {
+      return ObjectiveLinkPreview(
+        title = active.title.ifBlank { goal.take(8) },
+        subtitle = active.note.trim().takeIf { it.isNotEmpty() },
+        badge = when {
+          active.doneAt != null -> "Done"
+          active.stoppedAt != null -> "Stopped"
+          active.awaitingReview -> "Review"
+          active.awaitingHandoff -> "Handoff"
+          active.commenced -> "Active"
+          else -> null
+        },
+      )
+    }
+    findArchivedFinished(owner, goal)?.let { finished ->
+      return ObjectiveLinkPreview(
+        title = finished.title.ifBlank { goal.take(8) },
+        subtitle = null,
+        badge = "Done",
+      )
+    }
+    findArchivedEntry(owner, goal)?.let { entry ->
+      return ObjectiveLinkPreview(
+        title = entry.title.ifBlank { goal.take(8) },
+        subtitle = null,
+        badge = null,
+      )
+    }
+    return null
+  }
   val sessionEntries = remember(session, state.sessionId) {
     CommodoreSessionEntries(
-      ownsObjective = { owner, goal ->
-        !liveState.isReadOnly && vm.objectiveBoardFor(liveState)?.resolveDetail(
-          ObjectiveSelectionKey(owner, goal),
-        ) is ObjectiveDetailResolution.Found
-      },
+      ownsObjective = ::ownsCommodoreObjective,
       openBoard = { commodoreId -> vm.objectiveBoardFor(liveState) != null && requestAfterFocus(PendingSessionEntry.Board(commodoreId)) },
       openArchive = { commodoreId -> archiveEntry != null && requestAfterFocus(PendingSessionEntry.Archive(commodoreId)) },
       openAttention = { row -> requestAfterFocus(PendingSessionEntry.Attention(row)) },
@@ -791,24 +838,7 @@ private fun ConnectedHome(
         commodoreId.isNotBlank() && objectiveId.isNotBlank() && vm.objectiveBoardFor(liveState) != null &&
           requestAfterFocus(PendingSessionEntry.Session(ObjectiveSelectionKey(commodoreId, objectiveId)))
       },
-      resolveObjective = { owner, goal ->
-        if (liveState.isReadOnly) null
-        else (vm.objectiveBoardFor(liveState)?.resolveDetail(ObjectiveSelectionKey(owner, goal)) as? ObjectiveDetailResolution.Found)
-          ?.objective?.let { obj ->
-            ObjectiveLinkPreview(
-              title = obj.title.ifBlank { goal.take(8) },
-              subtitle = obj.note.trim().takeIf { it.isNotEmpty() },
-              badge = when {
-                obj.doneAt != null -> "Done"
-                obj.stoppedAt != null -> "Stopped"
-                obj.awaitingReview -> "Review"
-                obj.awaitingHandoff -> "Handoff"
-                obj.commenced -> "Active"
-                else -> null
-              },
-            )
-          }
-      },
+      resolveObjective = ::resolveCommodoreObjective,
     )
   }
 
@@ -946,29 +976,13 @@ private fun ConnectedHome(
               onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
                 openObjectiveLink(ObjectiveSelectionKey(commodoreId, objectiveId))
               }),
-              // OpenUI targets: an objective this commodore owns on the board, a commodore in the roster.
+              // OpenUI targets: an objective this commodore owns (active or archived), a commodore in the roster.
               // These run while drawing; the open paths below re-verify the session at click time.
               canOpenObjective = { objectiveId ->
-                !state.isReadOnly &&
-                  vm.objectiveBoardFor(state)?.resolveDetail(ObjectiveSelectionKey(commodoreId, objectiveId)) is ObjectiveDetailResolution.Found
+                ownsCommodoreObjective(commodoreId, objectiveId)
               },
               resolveObjective = { objectiveId ->
-                if (state.isReadOnly) null
-                else (vm.objectiveBoardFor(state)?.resolveDetail(ObjectiveSelectionKey(commodoreId, objectiveId)) as? ObjectiveDetailResolution.Found)
-                  ?.objective?.let { obj ->
-                    ObjectiveLinkPreview(
-                      title = obj.title.ifBlank { objectiveId.take(8) },
-                      subtitle = obj.note.trim().takeIf { it.isNotEmpty() },
-                      badge = when {
-                        obj.doneAt != null -> "Done"
-                        obj.stoppedAt != null -> "Stopped"
-                        obj.awaitingReview -> "Review"
-                        obj.awaitingHandoff -> "Handoff"
-                        obj.commenced -> "Active"
-                        else -> null
-                      },
-                    )
-                  }
+                resolveCommodoreObjective(commodoreId, objectiveId)
               },
               canOpenCommodore = { targetId -> !state.isReadOnly && state.commodores.any { it.id == targetId } },
               onOpenCommodore = { targetId ->

@@ -44,6 +44,7 @@ enum ConsoleRoute: String, Sendable {
   case commodoreDeletePreview = "/api/v1/commodore/delete-preview"
   case commodoreDelete = "/api/v1/commodore/delete"
   case objectiveCreate = "/api/v1/objectives/records"
+  case objectiveGet = "/api/v1/objectives/objective/get"
   case objectivePatch = "/api/v1/objectives/objective/patch"
   case objectivePlanRequest = "/api/v1/objectives/plan/request"
   case commanderStart = "/api/v1/objectives/commander/start"

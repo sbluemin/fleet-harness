@@ -466,8 +466,8 @@ final class CommodoreLogStore: ObservableObject {
     ownerReload = nil
   }
 
-  /// Same source as the conversation's `ownerObjectiveIds` (this owner's active-listed board), read once per
-  /// open and again on board changes. A failed read keeps the previous set; access loss clears it in `wipe`.
+  /// Same source as the conversation's `ownerObjectiveIds` (active board plus this owner's archived objectives),
+  /// read once per open and again on board changes. A failed read keeps the previous set; access loss clears it in `wipe`.
   private func reloadOwnerObjectives() {
     ownerReload?.cancel()
     let window = epoch
@@ -476,12 +476,20 @@ final class CommodoreLogStore: ObservableObject {
       guard !Task.isCancelled,
             let rows = try? await CommodoreSessionsLoader.objectives(session: session, commodoreId: commodoreId, isKorean: isKorean),
             let self, !Task.isCancelled, window == self.epoch, session.isValid, session.accessGrade == .full else { return }
+      let archived = await ArchiveRecordsAPI.archivedReferences(session: session, commodoreId: commodoreId)
+      guard !Task.isCancelled, window == self.epoch, session.isValid, session.accessGrade == .full else { return }
       self.ownerIdsLoaded = true
       let listed = rows.filter { $0.commodoreId == commodoreId && $0.isActiveListed }
-      let ids = Set(listed.map(\.id))
+      var ids = Set(listed.map(\.id))
       var previews: [String: ObjectiveLinkPreview] = [:]
       for item in listed {
         previews[item.id] = ObjectiveLinkPreview(title: item.title, subtitle: nil, badge: nil)
+      }
+      for entry in archived {
+        ids.insert(entry.id)
+        if previews[entry.id] == nil {
+          previews[entry.id] = ObjectiveLinkPreview(title: entry.title, subtitle: nil, badge: nil)
+        }
       }
       if ids != self.ownerObjectiveIds { self.ownerObjectiveIds = ids }
       if previews != self.ownerObjectivePreviews { self.ownerObjectivePreviews = previews }
