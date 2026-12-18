@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { claudeAutoCompactTarget, claudeModelAutoCompactWindows, compactThresholdTokens } from "../src/context.js";
 import { loadoutMetrics } from "../src/fleet/model-loadout.js";
 import {
-  applyClaudeNativeModels, catalogModelRuntime, findCatalogModel, catalogModelIntelligence, CATALOG_MODELS, CATALOG_ROLE_THRESHOLDS,
+  applyClaudeNativeModels, catalogModelRuntime, catalogProviderDefault, findCatalogModel, catalogModelIntelligence, CATALOG_MODELS, CATALOG_ROLE_THRESHOLDS,
   parseCatalogModelsRegistry, recommendedCatalogModelRole, recommendedModelRole, runtimeNativeModel,
 } from "../src/models.js";
 
@@ -80,7 +80,9 @@ describe("model catalog", () => {
 
   it("keeps stored Codex choices on their CLI model and actual 500k window", () => {
     const models = CATALOG_MODELS.filter((model) => model.provider === "codex");
-    expect(models).toHaveLength(5);
+    expect(catalogProviderDefault("codex").id).toBe("codex--gpt-6.3-astra");
+    expect(models.map((model) => model.id)).not.toContain("codex--gpt-6.2-astra");
+    expect(runtimeNativeModel("codex--gpt-6.2-astra", "high")).toEqual({ runtime: "codex", model: "gpt-6.3-astra", effort: "high" });
     for (const model of models) {
       const legacy = `claude-gateway--${model.id}[1m]`;
       expect(catalogModelRuntime(legacy)).toBe("codex");

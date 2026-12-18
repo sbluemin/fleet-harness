@@ -5,7 +5,7 @@
     "name": "Artificial Analysis Intelligence Index",
     "observedAt": "2026-12-19",
     "metricsObservedAt": "2026-12-19",
-    "note": "Scores, USD per task and minutes per task come from each intelligence.source, except GPT-6.2-Astra task metrics retained from https://artificialanalysis.ai/leaderboards/models. Entry dates override registry dates. Missing values are unknown."
+    "note": "Scores, USD per task and minutes per task come from each intelligence.source. Entry dates override registry dates. Missing values are unknown."
   },
   "roleThresholds": {
     "lead": 50,
@@ -15,7 +15,7 @@
     "codex": {
       "name": "Codex",
       "runtime": "codex",
-      "defaultModel": "gpt-6.2-astra",
+      "defaultModel": "gpt-6.3-astra",
       "source": "Codex current-generation model lineup and reasoning ladders; Fleet exposes one id per model, a fixed 500000-token context window, and optional priority (Fast) and ultrafast service tiers selected per model. Context-window and service-tier variants are not model identities.",
       "models": [
         {
@@ -62,53 +62,6 @@
               "xhigh": 7.0,
               "max": 15.5
             }
-          }
-        },
-        {
-          "modelId": "gpt-6.2-astra",
-          "name": "GPT-6.2-Astra",
-          "description": "Flagship coding and reasoning model.",
-          "contextWindow": 500000,
-          "effort": {
-            "supported": true,
-            "default": "medium",
-            "levels": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
-          },
-          "aliases": [
-            "gpt-6.2-astra"
-          ],
-          "fastSupported": true,
-          "intelligence": {
-            "source": "https://artificialanalysis.ai/models/gpt-6-2-astra",
-            "observedAt": "2026-11-18",
-            "scores": {
-              "low": 46,
-              "medium": 57,
-              "high": 60,
-              "xhigh": 62,
-              "max": 62
-            },
-            "costPerTaskUsd": {
-              "low": 0.66,
-              "medium": 1.62,
-              "high": 2.07,
-              "xhigh": 2.52,
-              "max": 4
-            },
-            "timePerTaskMinutes": {
-              "low": 1.7,
-              "medium": 3.6,
-              "high": 5.4,
-              "xhigh": 7.2,
-              "max": 12.5
-            },
-            "metricsObservedAt": "2026-12-18"
           }
         },
         {
