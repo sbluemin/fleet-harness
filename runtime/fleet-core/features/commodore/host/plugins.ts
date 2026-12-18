@@ -1675,7 +1675,7 @@ export function pluginInstallOf(dir: string) {
   const plugin = path.basename(path.dirname(dir));
   const marketplace = path.basename(path.resolve(dir, "../.."));
   if (!segment.test(marketplace) || !segment.test(plugin)) return undefined;
-  return { id: `${plugin}@${marketplace}`, plugin, marketplace, root, loaded };
+  return { id: `${plugin}@${marketplace}`, plugin, marketplace, root };
 }
 
 /** 자체 선언을 우선하고, 없으면 설치 이름을 쓴다. 일반 로컬 폴더만 폴더 이름으로 부른다. */
@@ -1687,11 +1687,13 @@ export function pluginNameOf(dir: string, fallback = pluginInstallOf(dir)?.plugi
 /** 이전 명령을 현재 스킬로 연결한다. 다른 버전의 폴더나 스킬은 탐색하지 않는다. */
 export function legacySkillNamespace(dir: string): string | undefined {
   const install = pluginInstallOf(dir);
-  if (!install || install.loaded || fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json"))) return undefined;
+  if (!install) return undefined;
   const { root, plugin, marketplace } = install;
   const file = path.join(root, "registry.json");
   const row = staysInside(root, file) ? readPluginRegistry(file).marketplaces.find((item) => item.name === marketplace) : undefined;
-  const previous = row?.legacySkillNamespaces?.[plugin] ?? path.basename(dir);
+  // 새 판에 plugin.json이 생겨도 그 전 설치본의 별칭은 유지한다.
+  const previous = row?.legacySkillNamespaces?.[plugin]
+    ?? (fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json")) ? undefined : path.basename(dir));
   return typeof previous === "string" && segment.test(previous) && previous !== plugin ? previous : undefined;
 }
 
