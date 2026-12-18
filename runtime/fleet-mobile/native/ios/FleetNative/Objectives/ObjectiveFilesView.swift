@@ -163,6 +163,7 @@ struct ObjectiveSharedFolderSectionView: View {
     }
     .padding(.top, 12)
     .padding(.bottom, 4)
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("objectiveSharedFolderSection")
   }
 
@@ -613,6 +614,7 @@ private struct RemoteTextResultViewerView: View {
   @State private var isLoadingMore = false
   @State private var rawAccumulator = Data()
   @State private var textContent: String?
+  @State private var plainTextChunks: [String] = []
   @State private var nextOffset: Int?
   @State private var totalSize: Int?
   @State private var chunkVersion: String?
@@ -621,6 +623,17 @@ private struct RemoteTextResultViewerView: View {
   @State private var copied = false
   @State private var reloadTick = 0
   @State private var shareFileURL: URL?
+
+  private var usesChunkedPlainRenderer: Bool {
+    switch renderMode {
+    case .plain:
+      return true
+    case .json:
+      return rawAccumulator.count > 128 * 1024
+    case .markdown:
+      return false
+    }
+  }
 
   private var renderMode: ObjectiveTextRenderMode {
     ObjectiveFilesContract.textRenderMode(for: fileName, plainOnly: plainOnly)
@@ -674,47 +687,70 @@ private struct RemoteTextResultViewerView: View {
             }
 
             ScrollView {
-              VStack(alignment: .leading, spacing: 12) {
-                switch renderMode {
-                case .markdown:
-                  MarkdownProseView(
-                    markdown: textContent,
-                    fontSize: 15,
-                    foreground: .primary,
-                    labels: OpenUILabels(korean: strings.isKorean)
-                  )
-                case .json:
-                  MarkdownProseView(
-                    markdown: fencedJSONBlock(textContent),
-                    fontSize: 14,
-                    foreground: .primary,
-                    labels: OpenUILabels(korean: strings.isKorean)
-                  )
-                case .plain:
-                  ScrollView(.horizontal, showsIndicators: true) {
-                    Text(verbatim: textContent)
+              if usesChunkedPlainRenderer {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                  ForEach(Array(plainTextChunks.enumerated()), id: \.offset) { _, chunk in
+                    Text(verbatim: chunk)
                       .font(.system(size: 13, design: .monospaced))
                       .foregroundStyle(.primary)
                       .textSelection(.enabled)
-                      .fixedSize(horizontal: true, vertical: true)
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                      .fixedSize(horizontal: false, vertical: true)
                   }
-                }
 
-                if nextOffset != nil {
-                  Button {
-                    Task { await loadMore() }
-                  } label: {
-                    Text(isLoadingMore ? strings.fileViewerLoading : strings.fileViewerLoadMore)
-                      .frame(maxWidth: .infinity)
+                  if nextOffset != nil {
+                    Button {
+                      Task { await loadMore() }
+                    } label: {
+                      Text(isLoadingMore ? strings.fileViewerLoading : strings.fileViewerLoadMore)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.primary)
+                    .disabled(isLoadingMore)
+                    .padding(.top, 12)
+                    .accessibilityIdentifier("objectiveSharedLoadMoreButton")
                   }
-                  .buttonStyle(.bordered)
-                  .tint(.primary)
-                  .disabled(isLoadingMore)
-                  .accessibilityIdentifier("objectiveSharedLoadMoreButton")
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+              } else {
+                VStack(alignment: .leading, spacing: 12) {
+                  switch renderMode {
+                  case .markdown:
+                    MarkdownProseView(
+                      markdown: textContent,
+                      fontSize: 15,
+                      foreground: .primary,
+                      labels: OpenUILabels(korean: strings.isKorean)
+                    )
+                  case .json:
+                    MarkdownProseView(
+                      markdown: fencedJSONBlock(textContent),
+                      fontSize: 14,
+                      foreground: .primary,
+                      labels: OpenUILabels(korean: strings.isKorean)
+                    )
+                  case .plain:
+                    EmptyView()
+                  }
+
+                  if nextOffset != nil {
+                    Button {
+                      Task { await loadMore() }
+                    } label: {
+                      Text(isLoadingMore ? strings.fileViewerLoading : strings.fileViewerLoadMore)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.primary)
+                    .disabled(isLoadingMore)
+                    .accessibilityIdentifier("objectiveSharedLoadMoreButton")
+                  }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
               }
-              .padding(16)
-              .frame(maxWidth: .infinity, alignment: .leading)
             }
           }
         } else {
@@ -794,6 +830,7 @@ private struct RemoteTextResultViewerView: View {
     isLoadingMore = false
     rawAccumulator = Data()
     textContent = nil
+    plainTextChunks = []
     nextOffset = nil
     totalSize = nil
     chunkVersion = nil
@@ -816,7 +853,7 @@ private struct RemoteTextResultViewerView: View {
           return
         }
         rawAccumulator = response.body
-        textContent = String(decoding: response.body, as: UTF8.self)
+        setDecodedText(String(decoding: response.body, as: UTF8.self))
 
       case .shared(let objectiveId, let entry):
         if entry.bytes > ObjectiveFilesContract.sharedChunkThresholdBytes {
@@ -833,7 +870,7 @@ private struct RemoteTextResultViewerView: View {
             errorMessage = strings.describeFileLoadError(code: code, httpStatus: response.status)
           } else {
             rawAccumulator = response.body
-            textContent = String(decoding: response.body, as: UTF8.self)
+            setDecodedText(String(decoding: response.body, as: UTF8.self))
           }
         }
       }
@@ -861,7 +898,7 @@ private struct RemoteTextResultViewerView: View {
     }
     let parsed = try ObjectiveFilesContract.parseSharedChunk(chunkResp.body)
     rawAccumulator = parsed.data
-    textContent = String(decoding: parsed.data, as: UTF8.self)
+    setDecodedText(String(decoding: parsed.data, as: UTF8.self))
     nextOffset = parsed.next
     totalSize = parsed.size
     chunkVersion = parsed.version
@@ -892,7 +929,7 @@ private struct RemoteTextResultViewerView: View {
       }
       let parsed = try ObjectiveFilesContract.parseSharedChunk(resp.body)
       rawAccumulator.append(parsed.data)
-      textContent = String(decoding: rawAccumulator, as: UTF8.self)
+      setDecodedText(String(decoding: rawAccumulator, as: UTF8.self))
       nextOffset = parsed.next
       totalSize = parsed.size
       chunkVersion = parsed.version
@@ -905,6 +942,66 @@ private struct RemoteTextResultViewerView: View {
     } catch {
       errorMessage = strings.describeFileLoadError(code: nil, httpStatus: nil)
     }
+  }
+
+  private func setDecodedText(_ decoded: String) {
+    textContent = decoded
+    plainTextChunks = Self.splitIntoRenderChunks(decoded)
+  }
+
+  /// Splits large plain text into bounded line chunks so each SwiftUI `Text` stays far below
+  /// CoreAnimation's 16,384 px texture limit and renders lazily inside `LazyVStack`.
+  private static func splitIntoRenderChunks(
+    _ text: String,
+    linesPerChunk: Int = 40,
+    maxCharsPerChunk: Int = 6_000
+  ) -> [String] {
+    guard !text.isEmpty else { return [] }
+    var chunks: [String] = []
+    var current = ""
+    var lineCount = 0
+
+    func flush() {
+      if lineCount > 0 {
+        chunks.append(current)
+        current = ""
+        lineCount = 0
+      }
+    }
+
+    var idx = text.startIndex
+    while idx < text.endIndex {
+      let nextNewline = text[idx...].firstIndex(of: "\n")
+      let lineEnd = nextNewline ?? text.endIndex
+      let line = text[idx..<lineEnd]
+
+      if line.count > maxCharsPerChunk {
+        flush()
+        var segStart = line.startIndex
+        while segStart < line.endIndex {
+          let segEnd = line.index(segStart, offsetBy: maxCharsPerChunk, limitedBy: line.endIndex) ?? line.endIndex
+          chunks.append(String(line[segStart..<segEnd]))
+          segStart = segEnd
+        }
+      } else {
+        if lineCount > 0 && (lineCount >= linesPerChunk || current.count + line.count + 1 > maxCharsPerChunk) {
+          flush()
+        }
+        if lineCount > 0 {
+          current.append("\n")
+        }
+        current.append(contentsOf: line)
+        lineCount += 1
+      }
+
+      if let nl = nextNewline {
+        idx = text.index(after: nl)
+      } else {
+        break
+      }
+    }
+    flush()
+    return chunks
   }
 
   private func fencedJSONBlock(_ text: String) -> String {
