@@ -3,8 +3,6 @@ import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { CommodoreScopeItem } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 export type CommodoreAttachmentReader = (ids: readonly string[]) => ReturnType<AttachmentHost["read"]>;
 
-export type CommodorePersonMessageReader = () => boolean;
-
 export type CommodoreBoardWakeCode = "settled" | "status" | "decision" | "review" | "criteria" | "pending" | "planned" | "followup" | "followup-failed" | "member-failed" | "stalled" | "empty" | "answered" | "returned" | "resume-failed" | "consultation";
 
 export interface CommodoreWakeScope {
@@ -15,7 +13,6 @@ export interface CommodoreTurnBindings {
   readonly readAttachments: CommodoreAttachmentReader;
   /** 보내는 사령관이 자기 목표에 붙인 이미지 — 이번 턴 첨부와 같은 ID 공간으로 복사한다. 남의 목표는 읽지 않는다. */
   readonly readBriefImages: CommodoreAttachmentReader;
-  readonly hasPersonMessage: CommodorePersonMessageReader;
   stopping(): boolean;
 }
 

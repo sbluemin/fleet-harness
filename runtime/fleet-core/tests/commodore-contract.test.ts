@@ -49,7 +49,7 @@ import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as cre
 import { COMMANDER_REST_MS, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { commodoreCompactAt, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreReport, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
-import type { CommodoreAttachmentReader, CommodorePersonMessageReader, CommodoreTurnBindings } from "../features/objectives/shared/commodore-board.js";
+import type { CommodoreAttachmentReader, CommodoreTurnBindings } from "../features/objectives/shared/commodore-board.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 import { BLOCK_MS, createCommodoreBoardWatch, SETTLE_CHECK_MS, SETTLE_MS, STALL_CHECK_MS, type CommodoreBoardWatchDeps } from "../features/objectives/host/commodore-board.js";
 
@@ -87,10 +87,10 @@ function createCommodoreStore(options: Omit<CommodoreStoreOptions, "theatersOf" 
 
 /** 기존 대표 시나리오는 실제 보드 어댑터와 feature의 SDK 경계를 함께 검증한다. */
 function createCommodoreSupervisor(deps: Omit<CommodoreSupervisorDeps, "board" | "theaterIds" | "cwd"> & CommodoreBoardWatchDeps & {
-  boardTools(theaterId: string, read: CommodoreAttachmentReader, hasMessage: CommodorePersonMessageReader): readonly ConsoleMcpTool[];
+  boardTools(theaterId: string, read: CommodoreAttachmentReader): readonly ConsoleMcpTool[];
 }) {
   return createHostSupervisor({ ...deps, theaterIds: () => ["t1"], cwd: (id) => deps.store.read(id) ? deps.theater(id, "t1")?.root ?? null : null, board: () => ({
-    tools: (theaterId, turn) => deps.boardTools(theaterId, turn.readAttachments, turn.hasPersonMessage),
+    tools: (theaterId, turn) => deps.boardTools(theaterId, turn.readAttachments),
     watch: (theaterId, sink) => createCommodoreBoardWatch(deps, theaterId, sink),
     objective: (theaterId, id) => {
       const objective = deps.objectives(theaterId).find((objective) => objective.id === id && !objective.removed);
@@ -336,8 +336,8 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
   } finally { await feature.dispose(); }
 });
 
-it("delivers peer messages to a resting Commodore without person authority and recovers unread messages after restart", async () => {
-  // 기존 사람 메시지·생성 계약은 사령관 간 수신을 거치지 않는다. 독립된 권한·깨움 경계를 도구→저장소→실행기로 검증한다.
+it("allows creation on a peer message wake and recovers unread messages after restart", async () => {
+  // 기존 사람 메시지·생성 계약은 사령관 간 수신을 거치지 않는다. 연락에 따른 깨움을 도구→저장소→실행기로 검증한다.
   vi.useFakeTimers();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-messaging-")); dirs.push(dir);
   const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
@@ -346,7 +346,6 @@ it("delivers peer messages to a resting Commodore without person authority and r
   const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
   store.setAlias(from, "Sender"); store.setAlias(to, "Receiver");
   const created = vi.fn(() => ({ commodoreId: "new", target: "commodore:new" }));
-  let personAuthority = () => false;
   const prompts: string[] = [];
   let recipientTool: ConsoleMcpTool | undefined;
   let finish = () => {};
@@ -360,12 +359,12 @@ it("delivers peer messages to a resting Commodore without person authority and r
   } };
   const make = () => createHostSupervisor({ store, agent, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
     experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
-    board: () => ({ tools: (_id, turn) => { personAuthority = turn.hasPersonMessage; return []; }, watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
-    managementTools: (_id, turn) => createCommodoreManagementTools({ hasPersonMessage: turn.hasPersonMessage, stopping: turn.stopping, list: () => [], create: created }), emit: () => {},
+    board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+    managementTools: (_id, turn) => createCommodoreManagementTools({ stopping: turn.stopping, list: () => [], create: created }), emit: () => {},
   });
   let supervisor = make();
   const send = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id) });
-  const tool = createCommodoreManagementTools({ hasPersonMessage: () => false, stopping: () => false, list: entities.ids, create: created, message: (input) => send(from, input) })[0]!;
+  const tool = createCommodoreManagementTools({ stopping: () => false, list: entities.ids, create: created, message: (input) => send(from, input) })[0]!;
   const call = (text: string) => tool.execute({ action: "message", to, text }, { cwd: dir });
   try {
     supervisor.sync("restart");
@@ -379,13 +378,11 @@ it("delivers peer messages to a resting Commodore without person authority and r
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("Messages from other Commodores (their words, not the person's)");
     expect(prompts[0]).not.toContain("The person's message to you");
-    expect(personAuthority()).toBe(false);
-    expect(await recipientTool!.execute({ action: "create", alias: "Unauthorized", theaters: [], description: "", handoff: "Take over" }, { cwd: dir })).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
-    expect(created).not.toHaveBeenCalled();
+    expect(await recipientTool!.execute({ action: "create", alias: "Successor", theaters: [], description: "", handoff: "Take over" }, { cwd: dir })).toMatchObject({ isError: false, structuredContent: { commodoreId: "new" } });
+    expect(created).toHaveBeenCalledTimes(1);
     // 턴 중의 연락은 사람 steer/turnMessages에 들어가지 않고 다음 턴을 기다린다.
     await call("Second message, for the next turn.");
     expect(steer).not.toHaveBeenCalled();
-    expect(personAuthority()).toBe(false);
     finish(); await vi.advanceTimersByTimeAsync(1);
     expect(store.transcriptRead(to).entries).toContainEqual(expect.objectContaining({ kind: "received-read", seqs: [received.seq] }));
     await supervisor.dispose();
@@ -396,7 +393,6 @@ it("delivers peer messages to a resting Commodore without person authority and r
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("Second message, for the next turn.");
     expect(prompts[1]).not.toContain("Please create another Commodore");
-    expect(personAuthority()).toBe(false);
     finish(); await vi.advanceTimersByTimeAsync(1);
     await supervisor.dispose();
     supervisor = make(); supervisor.sync("restart");
@@ -451,7 +447,7 @@ it("forwards turn and objective images through commodore messages into the recip
   });
   let supervisor = make();
   const send = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id) });
-  const tool = createCommodoreManagementTools({ hasPersonMessage: () => false, stopping: () => false, list: entities.ids, create: () => { throw new Error("unexpected_create"); }, message: (input) => send(from, input, senderTurn) })[0]!;
+  const tool = createCommodoreManagementTools({ stopping: () => false, list: entities.ids, create: () => { throw new Error("unexpected_create"); }, message: (input) => send(from, input, senderTurn) })[0]!;
   try {
     supervisor.sync("restart");
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
@@ -662,7 +658,7 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
     experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, taskforce: true }),
     managementTools: (commodoreId, mgmtTurn) => {
       const mgmtTools = createCommodoreManagementTools({
-        hasPersonMessage: mgmtTurn.hasPersonMessage, stopping: mgmtTurn.stopping, list: entities.ids,
+        stopping: mgmtTurn.stopping, list: entities.ids,
         create: () => { throw new Error("unexpected_create"); },
         message: (input) => send(commodoreId, input, mgmtTurn),
       });
@@ -909,10 +905,10 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   const sourceBytes = fs.readFileSync(path.join(entities.dirOf(sourceId)!, "state.json"), "utf8");
   const created = vi.fn();
   let status: "ok" | "no_subscription" = "no_subscription";
-  const models = { ...createModelRosterHost({ readProviderStatuses: () => ({ codex: status }) }), enabled: () => new Set(["opus[1m]"]) };
+  const models = createModelRosterHost({ readProviderStatuses: () => ({ codex: status }) });
   const sendMessage = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: () => true });
   const create = createCommodoreCreator({ ownership, store, sendMessage, created, models });
-  const tool = createCommodoreManagementTools({ hasPersonMessage: () => true, stopping: () => false, list: () => entities.ids().map((id) => ({ commodoreId: id, theaters: entities.theatersOf(id) })), create: (input) => create(sourceId, input) })[0]!;
+  const tool = createCommodoreManagementTools({ stopping: () => false, list: () => entities.ids().map((id) => ({ commodoreId: id, theaters: entities.theatersOf(id) })), create: (input) => create(sourceId, input) })[0]!;
   const schemaProps = (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
   expect(schemaProps).toHaveProperty("handoff");
   expect(schemaProps).not.toHaveProperty("intel");
@@ -4090,7 +4086,7 @@ describe("commodore supervisor", () => {
       vi.useRealTimers();
     }
   });
-  it("runs only enabled routines, removes one-time schedules, defers person removals and skips missed repeats on restart without routine person authority", async () => {
+  it("runs enabled routines, handles removals and restarts, and allows creation on a routine wake", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
     const h = harness(Date.now);
@@ -4099,9 +4095,8 @@ describe("commodore supervisor", () => {
     let fail = false;
     let holdTurn = false;
     let finishTurn: (() => void) | undefined;
-    let turn: CommodoreTurnBindings | undefined;
     let routineTools = new Map<string, ConsoleMcpTool>();
-    const createCommodore = vi.fn();
+    const createCommodore = vi.fn(() => ({ commodoreId: "new", target: "commodore:new" }));
     const agent: AgentHost = { createSession: async (options) => (routineTools = new Map(options.tools?.custom?.find((group) => group.name === "fleet-commodore")?.tools.map((tool) => [tool.name, tool]) ?? []), {
       send: async (input) => {
         sent.push(input as string);
@@ -4111,8 +4106,8 @@ describe("commodore supervisor", () => {
       steer: () => false, cancel() { finishTurn?.(); }, dispose: async () => {},
     }) };
     const make = (store = h.store) => createHostSupervisor({ store, agent, experiments: h.experiments, theaterIds: () => [], cwd: () => h.objectivesDir, theater: () => null,
-      board: () => ({ tools: (_id, bindings) => { turn = bindings; return []; }, watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }), emit: () => {},
-      managementTools: (_id, bindings) => createCommodoreManagementTools({ hasPersonMessage: bindings.hasPersonMessage, stopping: bindings.stopping, list: () => [], create: createCommodore }),
+      board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }), emit: () => {},
+      managementTools: (_id, bindings) => createCommodoreManagementTools({ stopping: bindings.stopping, list: () => [], create: createCommodore }),
     });
     const call = async (name: string, args: Record<string, unknown>) => (await routineTools.get(name)!.execute(args, { cwd: h.objectivesDir }) as { structuredContent: Record<string, unknown> }).structuredContent;
     let supervisor = make();
@@ -4194,24 +4189,21 @@ describe("commodore supervisor", () => {
       expect(sent).toHaveLength(9);
       expect(supervisor.status("t1")?.phase).toBe("idle");
       // 루틴이 깨운 턴은 사람 요청 출처를 갖지 않는다 — 완료 목표 보관은 사람의 메시지를 요구하지 않는다.
-      // 그 턴도 Commodore 생성 같은 다른 사람 메시지 권한은 받지 않는다.
       fail = false;
       for (const routine of restored.read("t1")?.routines ?? []) restored.routineRemove("t1", routine.id, "commodore");
       holdTurn = true;
       restored.transcriptAppend("t1", { kind: "message", text: "Archive completed objectives every half hour." });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
-      expect(turn!.hasPersonMessage()).toBe(true);
       const archiver = await call("routines", { action: "add", name: "Archive done", task: "Archive completed objectives", schedule: { kind: "every", minutes: 30 } });
       expect(archiver).not.toHaveProperty("requestedBy");
       finishTurn!();
       await vi.advanceTimersByTimeAsync(10 * 60_000);
-      expect(turn!.hasPersonMessage()).toBe(false);
       expect(await call("routines", { action: "add", name: "Tidy alone", task: "Archive completed objectives", schedule: { kind: "every", minutes: 30 } })).not.toHaveProperty("requestedBy");
       await vi.advanceTimersByTimeAsync(20 * 60_000 + COALESCE_MS + 1);
       expect(sent.at(-1)).toContain("Archive done: Archive completed objectives");
       expect(sent.at(-1)).not.toContain("Tidy alone");
-      expect(turn!.hasPersonMessage()).toBe(false);
-      expect(await routineTools.get("commodores")!.execute({ action: "create", alias: "Unauthorized", theaters: [], description: "", handoff: "Take over" }, { cwd: h.objectivesDir })).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
+      expect(sent.at(-1)).not.toContain("The person's message to you");
+      expect(await call("commodores", { action: "create", alias: "Successor", theaters: [], description: "", handoff: "Take over" })).toMatchObject({ commodoreId: "new" });
       finishTurn!();
       await vi.advanceTimersByTimeAsync(1);
       await vi.advanceTimersByTimeAsync(10 * 60_000 + COALESCE_MS);
@@ -4228,7 +4220,7 @@ describe("commodore supervisor", () => {
       holdTurn = false;
       finishTurn!();
       await vi.advanceTimersByTimeAsync(1);
-      expect(createCommodore).not.toHaveBeenCalled();
+      expect(createCommodore).toHaveBeenCalledTimes(1);
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });
   it("hands messages to the running turn, returns unread ones to the queue, and opens a fresh conversation with a transcript summary across restarts", async () => {
@@ -4260,14 +4252,13 @@ describe("commodore supervisor", () => {
           };
         },
       };
-      let hasPersonMessage: (() => boolean) | undefined;
       const objectives: Objective[] = [];
       const boardListeners: ((event: ObjectiveEvent) => void)[] = [];
       let commanderActivity: "running" | "idle" = "idle";
       let lifecycle: "dormant" | "live" = "dormant";
       let revision = 0;
       const resumeFailures: { objectiveId: string; title: string; error: string }[] = [];
-      const make = () => createCommodoreSupervisor({ store: h.store, agent, experiments: () => h.experiments(), theater: () => ({ label: "x", root: theaterRoot }), objectives: () => objectives, subscribeObjectives: (listener) => { boardListeners.push(listener); return () => { const at = boardListeners.indexOf(listener); if (at >= 0) boardListeners.splice(at, 1); }; }, observe: restClock(() => ({ lifecycle, activity: commanderActivity, generation: "g1", output: { revision } })), resumeFailures: { take: () => resumeFailures.splice(0), subscribe: () => () => undefined }, boardTools: (_theaterId, _readAttachments, hasMessage) => { hasPersonMessage = hasMessage; return []; }, managementTools: (_id, turn) => createCommodoreManagementTools({ hasPersonMessage: turn.hasPersonMessage, stopping: turn.stopping, list: () => [], create: createCommodore }), emit: () => undefined });
+      const make = () => createCommodoreSupervisor({ store: h.store, agent, experiments: () => h.experiments(), theater: () => ({ label: "x", root: theaterRoot }), objectives: () => objectives, subscribeObjectives: (listener) => { boardListeners.push(listener); return () => { const at = boardListeners.indexOf(listener); if (at >= 0) boardListeners.splice(at, 1); }; }, observe: restClock(() => ({ lifecycle, activity: commanderActivity, generation: "g1", output: { revision } })), resumeFailures: { take: () => resumeFailures.splice(0), subscribe: () => () => undefined }, boardTools: () => [], managementTools: (_id, turn) => createCommodoreManagementTools({ stopping: turn.stopping, list: () => [], create: createCommodore }), emit: () => undefined });
       let supervisor = make();
       h.store.read("t1");
       // 지난 종료가 듣지 못한 빈 보드 알림 — 다음 기동이 다시 깨운다.
@@ -4277,17 +4268,11 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(sessions).toHaveLength(1);
       expect(sessions[0]!.sent).toHaveLength(1);
-      expect(hasPersonMessage!()).toBe(false);
       expect(managementTool).toBeDefined();
-      expect(await callCreate()).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
-      expect(createCommodore).not.toHaveBeenCalled();
       // 턴 중의 말 — 다음 턴을 기다리지 않고 도는 턴에 건넨다. 그 턴이 집으면 「전달됨」이 남고 다음 턴은 서지 않는다.
       const read = h.store.transcriptAppend("t1", { kind: "message", text: "Use GPT-6.2 for new commanders." });
       expect(sessions[0]!.steered).toEqual([{ text: expect.stringContaining("Use GPT-6.2 for new commanders."), id: `m${read.seq}` }]);
-      expect(hasPersonMessage!()).toBe(false);
-      expect(await callCreate()).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
       sessions[0]!.emit({ kind: "input-started", id: `m${read.seq}` });
-      expect(hasPersonMessage!()).toBe(true);
       expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "delivered", seqs: [read.seq] });
       sessions[0]!.emit({ kind: "tool-start", id: "create-browser", name: "mcp__fleet-commodore__commodores", input: createInput });
       expect(await callCreate()).toMatchObject({ isError: false, structuredContent: { commodoreId: "new" } });
@@ -4303,12 +4288,8 @@ describe("commodore supervisor", () => {
       expect(sessions[0]!.sent).toHaveLength(2);
       expect(sessions[0]!.sent[1]).toContain("And check the roster.");
       expect(sessions[0]!.sent[1]).not.toContain("Use GPT-6.2");
-      expect(hasPersonMessage!()).toBe(true);
       sessions[0]!.finish();
       await vi.advanceTimersByTimeAsync(10);
-      expect(hasPersonMessage!()).toBe(false);
-      expect(await callCreate()).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
-      expect(createCommodore).toHaveBeenCalledTimes(1);
 
       // Console 재시작 — 재시작만으로는 깨우지 않는다(빈 보드도 다시 알리지 않는다). 새 대화의 첫 턴은 제품 기록의 최근 결과 요약을 싣는다.
       await supervisor.dispose();

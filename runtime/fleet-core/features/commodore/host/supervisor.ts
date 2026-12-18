@@ -457,7 +457,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       return image;
     });
   };
-  const hasPersonMessage = (runner: Runner) => () => inTurn(runner) && runner.turnMessages.length > 0;
   const boardTools = (runner: Runner): readonly ConsoleMcpTool[] => {
     const readBriefImages: CommodoreAttachmentReader = (ids) => {
       const board = deps.board();
@@ -469,13 +468,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const boardTurn: CommodoreTurnBindings = {
       readAttachments: turnAttachments(runner, { allowTaskforce: true }),
       readBriefImages,
-      hasPersonMessage: hasPersonMessage(runner),
       stopping,
     };
     const managementTurn: CommodoreTurnBindings = {
       readAttachments: turnAttachments(runner),
       readBriefImages,
-      hasPersonMessage: hasPersonMessage(runner),
       stopping,
     };
     return [
