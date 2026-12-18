@@ -261,6 +261,7 @@ internal fun ArchiveSearchDestinationHost(
         onBack = exitDetail,
         onRefresh = boardController::refresh,
         onRetry = boardController::retry,
+        readSession = session,
         onArchiveStandalone = { obj ->
           scope.launch {
             if (controller.archiveStandaloneObjective(obj.commodoreId, obj.id, obj.title)) {
@@ -298,6 +299,7 @@ internal fun ArchiveSearchDestinationHost(
           onBack = exitDetail,
           onRefresh = boardController::refresh,
           onRetry = boardController::retry,
+          readSession = session,
           waitingSession = session,
           // The detail stays read-only; talking goes to the owning commodore's own conversation.
           onTalkToCommodore = { coordinator.openCommodoreFromDestination(routeId, current.commodoreId) },
@@ -471,6 +473,7 @@ internal fun ArchivedFinishedReadOnlyDetailScreen(
     onBack = onBack,
     onRefresh = { reloadTick += 1 },
     onRetry = { reloadTick += 1 },
+    readSession = session,
   )
 }
 

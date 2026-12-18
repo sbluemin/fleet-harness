@@ -223,6 +223,30 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
 
+  func objectiveFileRead(
+    endpoint: ConsoleEndpoint,
+    route: ObjectiveFileRoute,
+    request: RequestLifetime
+  ) async throws -> ConsoleJSONResponse {
+    guard let safePath = route.validatedPathAndQuery,
+          safePath.hasPrefix("/api/v1/objectives/") else {
+      throw ConsoleClientError.invalidRequest
+    }
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: "GET",
+      path: safePath,
+      includeOrigin: true,
+      body: nil,
+      accept: route.acceptHeader,
+      maxBodyBytes: route.maxBodyBytes,
+      timeoutSeconds: Self.attachmentTimeoutSeconds,
+      request: request
+    )
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
   func post(endpoint: ConsoleEndpoint, route: ConsoleRoute, body: Data, clientSendId: UUID?,
             request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let response = try await performRequest(endpoint: endpoint, method: "POST", path: route.rawValue,

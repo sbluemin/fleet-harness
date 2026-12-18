@@ -26,6 +26,9 @@ struct ObjectiveDetailView: View {
   @State private var pendingConfirmation: DetailConfirmation?
   @State private var adoptBatchKeys: [String: String] = [:]
   @State private var activeSheet: DetailActionSheet?
+  @State private var activeViewerTarget: ObjectiveViewerTarget?
+  @State private var sharedFolderState: SharedFolderLoadState = .loading
+  @State private var sharedFolderReloadTick = 0
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.objectiveOwnerPort) private var ownerPort
@@ -274,6 +277,7 @@ struct ObjectiveDetailView: View {
             .accessibilityIdentifier("objectiveDetailOverflowMenu")
           }
           Button {
+            sharedFolderReloadTick += 1
             if let onRefreshReadOnly {
               onRefreshReadOnly()
             } else if !isReadOnlyArchivedMode {
@@ -300,6 +304,9 @@ struct ObjectiveDetailView: View {
       actionNotice = nil
       pendingConfirmation = nil
       activeSheet = nil
+      activeViewerTarget = nil
+      sharedFolderState = .loading
+      sharedFolderReloadTick = 0
     }
     .onDisappear {
       archiveInstanceToken = UUID()
@@ -309,6 +316,16 @@ struct ObjectiveDetailView: View {
     }
     .sheet(item: $activeSheet) { sheet in
       actionSheetView(for: sheet)
+    }
+    .fullScreenCover(item: $activeViewerTarget) { viewerTarget in
+      ObjectiveFileViewerSheet(
+        objectiveId: target.objectiveId,
+        target: viewerTarget,
+        transport: store.detailSession,
+        strings: strings
+      ) {
+        activeViewerTarget = nil
+      }
     }
   }
 
@@ -388,6 +405,18 @@ struct ObjectiveDetailView: View {
             resultsSection(objective)
           }
 
+          if store.detailSession != nil {
+            sectionDivider
+            ObjectiveSharedFolderSectionView(
+              state: sharedFolderState,
+              strings: strings,
+              onRetry: { sharedFolderReloadTick += 1 },
+              onOpenEntry: { entry in
+                activeViewerTarget = .sharedFile(entry)
+              }
+            )
+          }
+
           if let retrospective = objective.handoff?.retrospective, !retrospective.isEmpty {
             sectionDivider
             retrospectiveSection(retrospective)
@@ -397,7 +426,8 @@ struct ObjectiveDetailView: View {
               && objective.criteria.isEmpty
               && objective.missions.isEmpty
               && objective.decisions.isEmpty
-              && objective.results.isEmpty {
+              && objective.results.isEmpty
+              && sharedFolderHasNoFiles {
             sectionDivider
             Text(strings.noBriefDetails)
               .fleetFont(.subheadline)
@@ -411,11 +441,15 @@ struct ObjectiveDetailView: View {
       }
       .background(MobileHomePalette.canvas)
       .refreshable {
+        sharedFolderReloadTick += 1
         if let onRefreshReadOnly {
           onRefreshReadOnly()
         } else if !isReadOnlyArchivedMode {
           store.refresh(reason: .manual)
         }
+      }
+      .task(id: "\(objective.id)#\(objective.boardUpdatedAt ?? 0)#\(store.detailSession?.sessionKey ?? "")#\(sharedFolderReloadTick)") {
+        await loadSharedFolder(objectiveId: objective.id)
       }
       .accessibilityIdentifier("objectiveDetailScroll")
       .onAppear {
@@ -861,6 +895,46 @@ struct ObjectiveDetailView: View {
     .padding(.bottom, 4)
   }
 
+  private var sharedFolderHasNoFiles: Bool {
+    if case .loaded(let list) = sharedFolderState {
+      return list.entries.isEmpty
+    }
+    return true
+  }
+
+  private func loadSharedFolder(objectiveId: String) async {
+    guard let session = store.detailSession, session.isValid else {
+      sharedFolderState = .failed(strings.unauthorizedDescription)
+      return
+    }
+    if case .loaded = sharedFolderState {
+      // Keep previously loaded entries visible while refreshing.
+    } else {
+      sharedFolderState = .loading
+    }
+    do {
+      let response = try await session.objectiveFileRead(.sharedList(objectiveId: objectiveId))
+      guard !Task.isCancelled else { return }
+      guard store.detailSession === session, session.isValid else {
+        sharedFolderState = .failed(strings.sessionReplacedDescription)
+        return
+      }
+      if (200...299).contains(response.status) {
+        let parsed = try ObjectiveFilesContract.parseSharedList(response.body)
+        sharedFolderState = .loaded(parsed)
+      } else {
+        let code = ObjectiveFilesContract.parseServerErrorCode(response.body)
+        sharedFolderState = .failed(strings.describeFileLoadError(code: code, httpStatus: response.status))
+      }
+    } catch is CancellationError {
+      return
+    } catch let clientError as ConsoleClientError {
+      sharedFolderState = .failed(strings.describeTransientError(ObjectiveStateTransport.mapClientError(clientError)))
+    } catch {
+      sharedFolderState = .failed(strings.sharedFolderFailed)
+    }
+  }
+
   // MARK: - Results Section
 
   private func resultsSection(_ objective: ObjectiveItem) -> some View {
@@ -868,39 +942,57 @@ struct ObjectiveDetailView: View {
       sectionHeader(title: strings.resultsTitle, countText: "\(objective.results.count)")
 
       ForEach(Array(objective.results.enumerated()), id: \.element.id) { index, entry in
-        HStack(alignment: .top, spacing: 10) {
-          Image(systemName: resultSymbol(for: entry))
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .frame(width: 28, height: 28)
-            .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .accessibilityHidden(true)
+        let title = resultTitle(for: entry)
+        Button {
+          activeViewerTarget = .result(entry)
+        } label: {
+          HStack(alignment: .center, spacing: 10) {
+            Image(systemName: resultSymbol(for: entry))
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+              .frame(width: 28, height: 28)
+              .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+              .accessibilityHidden(true)
 
-          VStack(alignment: .leading, spacing: 3) {
-            Text(resultTitle(for: entry))
-              .fleetFont(.subheadline, weight: .medium)
-              .foregroundStyle(.primary)
-              .fixedSize(horizontal: false, vertical: true)
-
-            if let subtitle = resultSubtitle(for: entry) {
-              Text(subtitle)
-                .fleetFont(.caption1)
-                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+              Text(title)
+                .fleetFont(.subheadline, weight: .medium)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+
+              if let subtitle = resultSubtitle(for: entry) {
+                Text(subtitle)
+                  .fleetFont(.caption1)
+                  .foregroundStyle(.secondary)
+                  .multilineTextAlignment(.leading)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+
+              if let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+                Text(note)
+                  .fleetFont(.caption1)
+                  .foregroundStyle(.secondary)
+                  .multilineTextAlignment(.leading)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
             }
 
-            if let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
-              Text(note)
-                .fleetFont(.caption1)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
+            Spacer(minLength: 4)
+
+            Image(systemName: "chevron.right")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.tertiary)
+              .accessibilityHidden(true)
           }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 11)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .buttonStyle(.plain)
+        .accessibilityLabel(strings.fileViewerOpenAccessibility(title))
+        .accessibilityIdentifier("objectiveResult:\(entry.id)")
 
         if index < objective.results.count - 1 {
           rowDivider(leading: 54)
@@ -1841,7 +1933,7 @@ extension EnvironmentValues {
 /// approve, adopt, retry): uses `OpenUIStyle.control` fill + `OpenUIStyle.controlInk` foreground
 /// so Light Mode renders white-on-near-black and Dark Mode renders black-on-near-white (never
 /// system blue and never white-on-white).
-private struct ObjectiveNeutralProminentButtonStyle: ButtonStyle {
+struct ObjectiveNeutralProminentButtonStyle: ButtonStyle {
   var compact: Bool = true
   @Environment(\.isEnabled) private var isEnabled
 
