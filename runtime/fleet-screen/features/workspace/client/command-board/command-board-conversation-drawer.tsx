@@ -1,5 +1,4 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
@@ -9,9 +8,13 @@ import { useOptionalActiveServerStore } from "../../../../core/client/src/runtim
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { loadCommodore, loadTranscript, transcriptNeeded, useCommodore, useCommodoreName } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
+import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation-nav.js";
+import { useCommodoreOpenUIPort } from "../../../commodore/client/openui-ports.js";
+import { OpenUIPluginBoundary } from "../../../execution/client/agent/openui-boundary.js";
+import { StreamedMarkdown } from "../../../execution/client/agent/streamed-markdown.js";
 import { SpeakerMark } from "../../../execution/client/agent/chat/group/speaker-mark.js";
 import { getT } from "../../../objectives/client/i18n/index.js";
-import { LinkText, useObjectiveBriefOpenLink } from "../../../objectives/client/link-text.js";
+import { LinkText } from "../../../objectives/client/link-text.js";
 import { projectObjectiveConversation, type ConversationDecision } from "./command-board-conversation.js";
 import { dispatchObjectivePrompt } from "./command-board-data.js";
 import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
@@ -75,7 +78,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const { open, seen, decisionsOnly, expanded } = useSyncExternalStore(drawer.subscribe, drawer.read, drawer.read);
   const { view, entries, live, transcriptLoaded, transcriptError, hasMore } = useCommodore(commodoreId);
   const name = useCommodoreName(commodoreId, ct);
-  const openLink = useObjectiveBriefOpenLink();
+  const openUIOpen = useCommodoreOpenUIPort(commodoreId, undefined, openCommodoreConversation);
   const [error, setError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [activated, setActivated] = useState(false);
@@ -164,21 +167,26 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     if (follow.current) el.scrollTop = el.scrollHeight;
   }, [items, open, loadingOlder, drawer]);
 
-  const send = async () => {
+  const send = async (preset?: string) => {
     const { text, sending } = draft.read();
-    if (!text.trim() || sending) return;
+    if (!(preset ?? text).trim() || sending) return;
     setError(null);
     drawer.setDecisionsOnly(false);
     drawer.setOpen(true);
     input.current?.focus({ preventScroll: true });
     try {
-      await draft.send(onDispatch ?? (async (body) => { await dispatchObjectivePrompt(commodoreId, id, body); }));
+      await draft.send(onDispatch ?? (async (body) => { await dispatchObjectivePrompt(commodoreId, id, body); }), preset);
       if (!list.current || !drawer.read().open || drawer.read().decisionsOnly) return;
       follow.current = true;
       list.current.scrollTop = list.current.scrollHeight;
     } catch (caught) {
       setError(t("commandBoard.error.sendFailed", { code: caught instanceof Error ? caught.message : "failed" }));
     }
+  };
+
+  const fillDraft = (text: string) => {
+    draft.edit(text.replaceAll(CONVERSATION_REFERENCE_MARK, ""));
+    input.current?.focus({ preventScroll: true });
   };
 
   const endDrag = (event: PointerEvent<HTMLElement>) => {
@@ -234,7 +242,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
               }}>{transcriptError ? t("commandBoard.chat.retry") : ct("commodore.log.older")}</button>}
           {!rows.length && <p className="command-board-chat-empty">{decisionsOnly ? t("commandBoard.chat.noDecisions")
             : !transcriptLoaded ? ct("commodore.transcript.loading") : t("commandBoard.chat.empty")}</p>}
-          {activated && rows.map((item) => {
+          {activated && <OpenUIPluginBoundary port={openUIOpen} language={language}>{rows.map((item) => {
             if (item.kind === "date") return <div key={item.id} className="command-board-chat-date">
               {new Date(item.at).toDateString() === today ? t("archive.day.today") : date.format(item.at)}
             </div>;
@@ -256,11 +264,13 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
                   {!item.streaming && <time>{clock.format(item.at)}</time>}
                 </div>
                 <div className="command-board-chat-bubble" data-streaming={item.streaming}>
-                  {human ? <LinkText text={item.text} /> : <BriefMarkdown text={item.text} onOpenLink={openLink} />}
+                  {human ? <LinkText text={item.text} /> : <StreamedMarkdown
+                    text={item.text} streaming={!!item.streaming} preserveStreamingDom className="markdown-body"
+                    language={language} siteLinks openui onOpenUISend={send} onOpenUIDraft={fillDraft} />}
                 </div>
               </div>
             </div>;
-          })}
+          })}</OpenUIPluginBoundary>}
         </div>
       </section>
     </div>

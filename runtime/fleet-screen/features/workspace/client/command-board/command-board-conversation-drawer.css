@@ -169,9 +169,9 @@
   border-radius: 5px 16px 16px;
   background: var(--control-rest);
 }
-.command-board-chat-bubble .brief-markdown { color: inherit; font: inherit; overflow-wrap: anywhere; }
-.command-board-chat-bubble .brief-markdown > :first-child { margin-top: 0; }
-.command-board-chat-bubble .brief-markdown > :last-child { margin-bottom: 0; }
+.command-board-chat-bubble .markdown-body { color: inherit; font: inherit; overflow-wrap: anywhere; }
+.command-board-chat-bubble .markdown-body > :first-child { margin-top: 0; }
+.command-board-chat-bubble .markdown-body > :last-child { margin-bottom: 0; }
 .command-board-chat-line[data-author="human"] { justify-content: flex-end; }
 .command-board-chat-line[data-author="human"] .command-board-chat-message {
   max-width: 94%;
