@@ -22,7 +22,7 @@ import { subscribe as subscribeConsole } from "../../../core/client/src/integrat
 import { subscribeConversationSubject } from "../../workspace/client/conversation/conversation-slots.js";
 import { subscribeConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { getT } from "./i18n/index.js";
-import { finishedObjectives, finishedObjectivesLoaded, isRunningObjective, isCommodoreWaiting, loadFinishedObjectives, subscribeFinishedObjectivesStore, subscribeObjective, useObjectiveTheater } from "./board.js";
+import { finishedObjectives, finishedObjectivesLoaded, isRunningObjective, isCommodoreWaiting, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, subscribeObjective, useObjectiveTheater } from "./board.js";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 
 export { clockTime };
@@ -57,7 +57,7 @@ export const commodoreTheaterContribution: TheaterContribution = {
 /**
  * 머리의 사령관 표식 — 루틴과 무관하게 제 색인 몽글 아바타다. 누르면 사령관 대화를 연다.
  * 얼굴과 몸짓이 지금을 말한다: 오류·재시도면 어지러운 얼굴과 땀방울,
- * 턴을 도는 동안 몽글(이름 물결은 호스트가 함께 흘린다), 사령관이 운영하는 목표가 사람을 기다리면 부름 고리, 그 밖에는 가만히.
+ * 사람이 답할 차례면 결정, 턴을 도는 동안 작업 중, 그 밖에는 쉼이다.
  * 머무는(또는 키보드로 들어온) 동안 사이드바에서 사령관의 목표 표식이 함께 밝아지고, 툴팁이 상태 문장을 말한다.
  */
 function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecisionCount = 0 }: TheaterContributionContext) {
@@ -66,7 +66,6 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
   const commodoreId = theater.id;
   const { view } = useCommodore(commodoreId);
   const board = useObjectiveTheater(commodoreId);
-  const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, () => finishedObjectives(commodoreId), () => finishedObjectives(commodoreId));
   useEffect(() => { if (commodoreId && !finishedObjectivesLoaded(commodoreId)) loadFinishedObjectives(commodoreId); }, [commodoreId]);
   noteCommodoreLanguage(language);
   const loaded = view !== null && view !== undefined;
@@ -82,14 +81,10 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
   // 넘긴다. 채팅을 열어 보고 답 없이 떠나도 머리의 아바타 상태·숫자가 유지된다. 사령관이 직접 묻는
   // 질문(`asks`)도 같은 사람 차례라 얼굴은 함께, 숫자는 합산한다.
   const asks = openAsks(commodoreId).length;
-  const holdCount = useMemo(() => {
-    if (!board.loaded) return boardPersonDecisionCount;
-    const seen = new Set(board.objectives.map((objective) => objective.id));
-    return [...board.objectives, ...finished.filter((objective) => !seen.has(objective.id))].reduce((count, objective) => count + objective.inboxHolds.length, 0);
-  }, [board, finished, boardPersonDecisionCount]);
+  const holds = usePersonHoldCount(commodoreId, board.objectives);
+  const holdCount = board.loaded ? holds : boardPersonDecisionCount;
   const total = asks + holdCount;
-  const personDecision = total > 0;
-  const state = commodoreMongleState(view, board.objectives, personDecision);
+  const state = commodoreMongleState(view, total > 0);
   const glyph = <CommodoreAvatar commodoreId={commodoreId} state={state} size={18} label={name} decorative className="objectives-commodore-mark-glyph" figure />;
   // 숫자 배지와 말풍선은 대기함과 같은 합계다 — 질문 수와 살아있는 넘김 건수.
   const decisionWords = formatCommodoreDecisionWords(t, holdCount, asks);
@@ -128,18 +123,42 @@ export function formatCommodoreDecisionWords(
 
 type CommodoreView = ReturnType<typeof useCommodore>["view"];
 
-/**
- * 사령관의 지금 얼굴 — 사이드바 머리 표식과 대화 중심 화면(머리 pill·오른쪽 패널 머리)이 같은 사실로 고른다. 루틴과 무관하게
- * 메시지 턴도 작업 중이며, 실패·재시도는 오류 얼굴(얼굴 기준 `mongleStateOf` 에 없는 사령관 몫)이다. 그 밖에는 턴을 도는 동안 작업 중, 사람이 답할
- * 차례인 질문·넘긴 항목이 남아 있으면 결정, 사령관이 운영하는 목표가 사람을 기다리면 대기, 아니면 쉼이다. 결정은 열람으로
- * 지워지지 않고 답·철회로만 걷힌다.
- */
-export function commodoreMongleState(view: CommodoreView, objectives: readonly Objective[], personDecision = false): MongleState {
+/** 완료한 목표의 후속도 사람 차례다. 두 목록에 걸친 목표는 현재 보드를 우선한다. */
+function countPersonHolds(objectives: readonly Objective[], finished: readonly Objective[]): number {
+  let count = 0;
+  for (const objective of objectives) count += objective.inboxHolds.length;
+  const seen = new Set(objectives.map((objective) => objective.id));
+  for (const objective of finished) {
+    if (!seen.has(objective.id)) count += objective.inboxHolds.length;
+  }
+  return count;
+}
+
+function usePersonHoldCount(commodoreId: string, objectives: readonly Objective[]): number {
+  const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, () => finishedObjectives(commodoreId), () => finishedObjectives(commodoreId));
+  return useMemo(() => countPersonHolds(objectives, finished), [objectives, finished]);
+}
+
+/** 사령관의 세션과 사람 차례만 얼굴에 반영한다. 실패·재시도는 공통 활동 축에 없는 세션 오류다. */
+export function commodoreMongleState(view: CommodoreView, personTurn: boolean): MongleState {
   if (!view) return "idle";
   if (view.run.phase === "error" || view.run.phase === "retrying") return "error";
-  const waiting = view.active && objectives.some((objective) => isCommodoreWaiting(objective));
-  return mongleStateOf({ activity: view.run.phase === "turn" ? "running" : waiting ? "awaiting" : "idle", personTurn: personDecision });
+  return mongleStateOf({ activity: view.run.phase === "turn" ? "running" : "idle", personTurn });
 }
+
+export function readCommodoreMongleState(commodoreId: string): MongleState {
+  const { view } = readCommodore(commodoreId);
+  const personTurn = openAsks(commodoreId).length > 0 || countPersonHolds(readTheater(commodoreId).objectives, finishedObjectives(commodoreId)) > 0;
+  return commodoreMongleState(view, personTurn);
+}
+
+export function useCommodoreMongleState(commodoreId: string): MongleState {
+  const { view } = useCommodore(commodoreId);
+  const { objectives } = useObjectiveTheater(commodoreId);
+  const holds = usePersonHoldCount(commodoreId, objectives);
+  return commodoreMongleState(view, openAsks(commodoreId).length > 0 || holds > 0);
+}
+
 export type CommodoreMetaPart = { readonly key: string; readonly text: string; readonly tone?: "on" | "warn" };
 
 /**
