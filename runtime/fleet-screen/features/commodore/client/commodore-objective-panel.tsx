@@ -942,6 +942,24 @@ export function CommodoreObjectivePanel({
     return () => window.clearTimeout(timer);
   }, [expandedId, visible]);
   const shownId = expandedId ?? leavingId;
+  // 마운트·사령관 전환 시 이미 펼쳐진 목표 상세를 복원할 때는 사령관 입력창 포커스를 빼앗지 않는다.
+  // 같은 사령관 화면에서 패널이 보인 채 사용자가 목표 상세로 새로 진입할 때만 뒤로 버튼으로 초점을 옮긴다.
+  const [detailAutoFocus, setDetailAutoFocus] = useState<{
+    readonly commodoreId: string;
+    readonly expandedId: string | null;
+    readonly active: boolean;
+  }>(() => ({ commodoreId, expandedId, active: false }));
+  if (
+    detailAutoFocus.commodoreId !== commodoreId
+    || detailAutoFocus.expandedId !== expandedId
+    || (!visible && detailAutoFocus.active)
+  ) {
+    setDetailAutoFocus({
+      commodoreId,
+      expandedId,
+      active: visible && detailAutoFocus.commodoreId === commodoreId && expandedId !== null,
+    });
+  }
   const lastRow = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!expandedId && lastRow.current?.isConnected) {
@@ -1143,7 +1161,7 @@ export function CommodoreObjectivePanel({
                 timeline={split.byObjective.get(shownId)}
                 focusMissionId={panelState.detailFocus?.missionId}
                 section={panelState.detailFocus?.section}
-                autoFocusClose
+                autoFocusClose={detailAutoFocus.active}
                 onClose={() => setExpandedObjective(commodoreId, null)}
                 onOpenCommodore={() => { if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId); }}
                 onOpenObjective={() => handleOpenObjective(shownId)}
