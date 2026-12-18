@@ -46,6 +46,7 @@ export const CATALOG_REASONING_EFFORTS = [
   "high",
   "xhigh",
   "max",
+  "persistent",
 ] as const;
 export type ModelReasoningEffort = typeof CATALOG_REASONING_EFFORTS[number];
 
@@ -495,7 +496,7 @@ export function resolveClaudeNativeModels(rows: readonly ClaudeNativeModelRow[])
       model: picked.model,
       displayName: `${family.name} ${picked.version.join(".")}`,
       effortLevels: picked.row.effortLevels.filter(
-        (level): level is ModelReasoningEffort => CATALOG_REASONING_EFFORTS.includes(level as ModelReasoningEffort),
+        (level): level is ModelReasoningEffort => level !== "persistent" && CATALOG_REASONING_EFFORTS.includes(level as ModelReasoningEffort),
       ),
     }];
   });

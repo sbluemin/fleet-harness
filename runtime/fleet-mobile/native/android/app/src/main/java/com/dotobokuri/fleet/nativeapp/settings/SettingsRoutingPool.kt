@@ -78,7 +78,7 @@ data class SettingsAgentSettings(
 internal object SettingsRoutingPoolCodec {
   val providerOrder: List<String> = listOf("claude", "codex", "antigravity", "anthropic")
   val baseEfforts: Set<String> = setOf("low", "medium")
-  val optInEfforts: List<String> = listOf("high", "xhigh", "max")
+  val optInEfforts: List<String> = listOf("high", "xhigh", "max", "persistent")
 
   fun providerRank(providerId: String?): Int {
     if (providerId.isNullOrEmpty()) return providerOrder.size

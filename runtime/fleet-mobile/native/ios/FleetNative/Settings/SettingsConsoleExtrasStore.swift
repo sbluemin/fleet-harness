@@ -190,7 +190,7 @@ struct SettingsAgentSettings: Equatable, Sendable {
 enum SettingsRoutingPoolRules {
   static let providerOrder: [String] = ["claude", "codex", "antigravity", "anthropic"]
   static let baseEfforts: Set<String> = ["low", "medium"]
-  static let optInEfforts: [String] = ["high", "xhigh", "max"]
+  static let optInEfforts: [String] = ["high", "xhigh", "max", "persistent"]
 
   static func providerRank(_ providerId: String) -> Int {
     providerOrder.firstIndex(of: providerId) ?? providerOrder.count

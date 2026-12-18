@@ -230,11 +230,12 @@ export function useCommodoreObjectiveIndex(theaterId: string): CommodoreObjectiv
   return useMemo(() => ({ live: board.objectives, finished }), [board.objectives, finished]);
 }
 
-function effortDescriptionKey(effort: string): "composer.deck.effort.low" | "composer.deck.effort.medium" | "composer.deck.effort.high" | "composer.deck.effort.xhigh" | "composer.deck.effort.max" {
+function effortDescriptionKey(effort: string): "composer.deck.effort.low" | "composer.deck.effort.medium" | "composer.deck.effort.high" | "composer.deck.effort.xhigh" | "composer.deck.effort.max" | "composer.deck.effort.persistent" {
   switch (effort) {
     case "low": return "composer.deck.effort.low";
     case "medium": return "composer.deck.effort.medium";
     case "xhigh": return "composer.deck.effort.xhigh";
+    case "persistent": return "composer.deck.effort.persistent";
     case "max": return "composer.deck.effort.max";
     default: return "composer.deck.effort.high";
   }
@@ -246,6 +247,7 @@ function effortLabel(effort: string): string {
     case "medium": return "Medium";
     case "high": return "High";
     case "xhigh": return "XHigh";
+    case "persistent": return "Persistent";
     case "max": return "Max";
     default: return effort;
   }
@@ -782,7 +784,7 @@ function CommodoreReferenceDeck({
 
       const supportedEfforts = currentRow?.chips?.length
         ? currentRow.chips.map((chip) => chip.launch.effort).filter((e): e is (typeof COMMODORE_EFFORTS)[number] => typeof e === "string")
-        : [...COMMODORE_EFFORTS];
+        : COMMODORE_EFFORTS.filter((effort) => effort !== "persistent");
       if (supportedEfforts.length > 0) {
         settingItems.push({
           id: "set:effort",

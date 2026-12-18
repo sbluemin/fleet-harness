@@ -42,10 +42,11 @@ export const EFFORT_LABELS: Readonly<Record<string, string>> = {
   high: "HIGH",
   xhigh: "XHIGH",
   max: "MAX",
+  persistent: "PERSISTENT",
 };
 
-/** launch 대상의 일상 축. max는 모델이 실제로 내놓을 때만 선다. */
-const LAUNCH_ORDINARY_AXIS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** launch 대상의 일상 축. max와 persistent는 모델이 실제로 내놓을 때만 선다. */
+const LAUNCH_ORDINARY_AXIS = ["low", "medium", "high", "xhigh", "max", "persistent"] as const;
 
 export function modelRosterGroupId(provider: CatalogProvider): string {
   return `provider:${provider}`;
@@ -138,9 +139,9 @@ function toRosterRow(
       chips: ordinary.map((effort) => effortChip(id, effort, scores[effort])),
     };
   }
-  const hasMax = ordinary.includes("max");
-  const effortAxis: readonly string[] = [...LAUNCH_ORDINARY_AXIS.filter((effort) => effort !== "max" || hasMax)];
-  const gatedEfforts: readonly string[] = hasMax ? ["max"] : [];
+  const gatedEfforts = ordinary.filter((effort) => effort === "max" || effort === "persistent");
+  const effortAxis = LAUNCH_ORDINARY_AXIS.filter((effort) =>
+    (effort !== "max" && effort !== "persistent") || ordinary.includes(effort));
   return {
     ...base,
     effortAxis,

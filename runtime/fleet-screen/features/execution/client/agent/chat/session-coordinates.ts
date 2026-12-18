@@ -37,6 +37,7 @@ const EFFORT_LABELS: Readonly<Record<string, string>> = {
   high: "HIGH",
   xhigh: "XHIGH",
   max: "MAX",
+  persistent: "PERSISTENT",
 };
 
 export interface AgentChatSessionCoordinates {

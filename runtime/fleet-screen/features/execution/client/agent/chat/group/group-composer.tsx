@@ -233,16 +233,18 @@ function effortLabel(effort: string): string {
     case "medium": return "Medium";
     case "high": return "High";
     case "xhigh": return "XHigh";
+    case "persistent": return "Persistent";
     case "max": return "Max";
     default: return effort;
   }
 }
 
-function effortDescKey(effort: string): "composer.deck.effort.low" | "composer.deck.effort.medium" | "composer.deck.effort.high" | "composer.deck.effort.xhigh" | "composer.deck.effort.max" {
+function effortDescKey(effort: string): "composer.deck.effort.low" | "composer.deck.effort.medium" | "composer.deck.effort.high" | "composer.deck.effort.xhigh" | "composer.deck.effort.max" | "composer.deck.effort.persistent" {
   switch (effort) {
     case "low": return "composer.deck.effort.low";
     case "medium": return "composer.deck.effort.medium";
     case "xhigh": return "composer.deck.effort.xhigh";
+    case "persistent": return "composer.deck.effort.persistent";
     case "max": return "composer.deck.effort.max";
     default: return "composer.deck.effort.high";
   }
