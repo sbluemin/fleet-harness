@@ -7,6 +7,8 @@ description: Reproduce and verify Fleet Console in a real browser, Electron Desk
 
 Reproduce the person's action in the build you changed. Match the reported screen state before assuming a bug is host-specific. Testing ⌘K on the web with the Objective list visible missed the focus loss when returning with a detail open in the right panel. Start with the symptom: a menu that looks right but swallows clicks needs a real click and its result, not another screenshot.
 
+Before scoping a visual bug, compare the affected view side by side with a working example under the same input. For avatar animations, trace the activity value from each platform's caller to the shader branch. In [#3427](https://github.com/sbluemin/fleet-harness/pull/3427), web, iOS and Android all suppressed it. The quaker avatar lacked props and held its default pose across all nine activities.
+
 **Keep the person's Console, `~/.fleet`, credentials and canary on 47470 out of the experiment.** A different checkout alone didn't do that: child processes inherited the running Console's data paths. Use a [fresh run](references/setup.md#isolate-the-console) with synthetic data. Leave other people's windows, input and processes alone.
 
 | What are you testing? | Start here |

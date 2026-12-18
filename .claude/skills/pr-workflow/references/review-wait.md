@@ -19,4 +19,6 @@ Otherwise observe the automatic review from `chatgpt-codex-connector[bot]` (some
 | Fresh bot +1 after the push | Completion signal, not a reviewed SHA. An old reaction doesn't cover a new push. |
 | Usage limit or timeout | Record `codex_usage_limit`, `codex_activation_timeout` (no start) or `codex_review_timeout` (started). A limit doesn't cancel a separately running pass. Check the uncovered diff locally, all of it if the SHA is unknown. |
 
+For a usage limit, trace each uncovered behavior change through its callers and error paths. Look for cases the existing tests miss.
+
 Refresh once at the deadline, finish the wait and inspect the result. A late finding changes what needs attention, not the number of review rounds. Return to the [combined change](merge-and-cleanup.md#land-and-verify).
