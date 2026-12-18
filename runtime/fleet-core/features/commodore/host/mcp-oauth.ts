@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
-import { Agent } from "undici";
+import { Agent, fetch as undiciFetch } from "undici";
 
 import {
   discoverAuthorizationServerMetadata,
@@ -895,15 +895,11 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         }) : undefined;
         let response: Response;
         try {
-          response = await baseFetch(currentUrl, {
-            ...init,
-            // Node의 내장 fetch와 설치한 undici의 Dispatcher 타입은 버전이 다르다.
-            ...(dispatcher && { dispatcher: dispatcher as unknown as RequestInit["dispatcher"] }),
-            method,
-            headers,
-            redirect: "manual",
-            signal: combinedSignal,
-          });
+          // Node 내장 fetch와 다른 버전의 Agent를 섞으면 WWW-Authenticate 등 응답 헤더가 유실될 수 있다.
+          const request: RequestInit = { ...init, method, headers, redirect: "manual", signal: combinedSignal };
+          response = dispatcher
+            ? await undiciFetch(currentUrl, { ...request, dispatcher } as Parameters<typeof undiciFetch>[1]) as Response
+            : await baseFetch(currentUrl, request);
         } catch (error) {
           if (cfg.signal?.aborted) {
             throw new McpOAuthError("cancelled", "OAuth request was cancelled.", { cause: error });
