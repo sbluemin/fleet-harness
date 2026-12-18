@@ -1882,7 +1882,7 @@ export class BrowserService {
       }
     } else {
       // 작업 사이(실행 중 호출 없음): 마지막으로 활동한 참가자(`last`)의 실제 대상 탭만 활성 대상으로 유지해
-      // 이전에 다른 탭을 열었던 유휴 참가자의 탭이 보라 테두리로 오인되지 않게 한다.
+      // 이전에 다른 탭을 열었던 유휴 참가자의 탭이 제어 테두리로 오인되지 않게 한다.
       const lastParticipant = space.agentSession.last;
       const lastActivity = space.agentSession.participants.get(lastParticipant);
       const candidate = lastActivity?.target ?? op.currentTabs.get(lastParticipant) ?? null;

@@ -7,7 +7,7 @@ internal sealed class CursorArt : IDisposable
     internal const int Width = 148, Height = 116, Tip = 52;
     private const uint White = 0xffffffff;
     // sRGB conversions of the OKLCH tokens in the macOS CursorTokens.swift.
-    private static readonly uint Badge = Color(.57, .16), Vivid = Color(.57, .24), Lift = Color(.68, .15), Shadow = Color(.28, .12);
+    private static readonly uint Badge = Color(.48, .115, 218), Vivid = Color(.41, .105, 218), Lift = Color(.68, .095, 219), Shadow = Color(.20, .045, 222);
     private static readonly uint[] GradientColors = [Lift, Badge, Vivid];
     private static readonly float[] GradientStops = [0, .55f, 1];
     private static readonly float[] Dashes = [2.5f, 2f]; // GDI+ units are pen widths.
@@ -327,9 +327,9 @@ internal sealed class CursorArt : IDisposable
         return Coord((lo + hi) / 2, y1, y2);
     }
 
-    private static uint Color(double lightness, double chroma)
+    private static uint Color(double lightness, double chroma, double hueDeg)
     {
-        const double hue = 285 * Math.PI / 180;
+        double hue = hueDeg * Math.PI / 180;
         while (true)
         {
             double a = chroma * Math.Cos(hue), b = chroma * Math.Sin(hue);

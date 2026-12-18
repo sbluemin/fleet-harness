@@ -14,7 +14,7 @@ export interface SidebarToolUseTitleProps {
 
 /**
  * 사령관·지휘관 행이 공유하는 브라우저·컴퓨터 제어 제목 표시.
- * 제어 중에는 보라색 dim→vivid 톤과 GPU 합성 물결 마루(aria-hidden 사본)를 겹쳐 긴 제목 말줄임을 유지한다.
+ * 제어 중에는 제어 시그니처 dim→vivid 톤과 GPU 합성 물결 마루(aria-hidden 사본)를 겹쳐 긴 제목 말줄임을 유지한다.
  */
 export function SidebarToolUseTitle({
   text,
