@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 import { Agent, fetch as undiciFetch } from "undici";
 
 import {
+  buildDiscoveryUrls,
   discoverAuthorizationServerMetadata,
   discoverOAuthProtectedResourceMetadata,
   exchangeAuthorization,
@@ -25,6 +26,7 @@ import {
   TooManyRequestsError,
   UnauthorizedClientError,
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { OAuthMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type {
   AuthorizationServerMetadata,
   OAuthClientInformationMixed,
@@ -671,6 +673,29 @@ function writeCallbackResponse(res: ServerResponse, status: number, title: strin
   res.end(callbackHtml(title, body));
 }
 
+// SDK의 OIDC 스키마가 제외하는 폐기 정보만 OAuth와 같은 규칙으로 검증한다.
+const revocationMetadataSchema = OAuthMetadataSchema.pick({
+  revocation_endpoint: true,
+  revocation_endpoint_auth_methods_supported: true,
+}).strip();
+
+async function discoverServerMetadata(issuer: URL, fetchFn: FetchLike): Promise<AuthorizationServerMetadata | undefined> {
+  const oidcUrls = buildDiscoveryUrls(issuer).filter(entry => entry.type === "oidc");
+  let oidcDocument: unknown;
+  const metadata = await discoverAuthorizationServerMetadata(issuer, {
+    fetchFn: async (input, init) => {
+      const response = await fetchFn(input, init);
+      // SDK가 채택하는 첫 성공 응답을 그대로 사용해 다른 탐색 후보의 정보가 섞이지 않게 한다.
+      if (response.ok && oidcUrls.some(({ url }) => url.href === String(input))) {
+        oidcDocument = await response.clone().json();
+      }
+      return response;
+    },
+  });
+  if (!metadata || oidcDocument === undefined) return metadata;
+  return { ...metadata, ...revocationMetadataSchema.parse(oidcDocument) };
+}
+
 async function readBoundedResponse(response: Response, maxBytes: number): Promise<Response> {
   if (!response.body) return response;
   const contentLength = response.headers.get("content-length");
@@ -1054,9 +1079,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         throw new McpOAuthError("unsupported", "Public metadata cannot select a private issuer.", { reason: "unsafe_url" });
       }
       assertSafeUrl(asUrl, authNetwork, "authorization server");
-      const metadata = await discoverAuthorizationServerMetadata(asUrl, {
-        fetchFn: makeSafeFetch(authNetwork, { allowRedirects: true }),
-      });
+      const metadata = await discoverServerMetadata(asUrl, makeSafeFetch(authNetwork, { allowRedirects: true }));
       return { authorizationServerUrl: asUrl.href, authNetwork, resourceMetadata, resource, metadata };
     };
 
