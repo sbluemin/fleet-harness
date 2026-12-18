@@ -12,7 +12,6 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 | Boards vs real activity | `objectives` creates two boards without member launches. `activity` commences the first; `details` adds criteria, results and files. |
 | Unread work or a taskforce | `inbox` includes a question, proposed criteria, review and follow-up. `taskforce` makes two Commodores without Theaters. |
 | Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. For one in-progress card see the [offline variant](#show-a-commenced-objective-offline). |
-| Defaults vs explicit values | `advanced --offline` on a new stopped slot preserves unset values. Use the wrapper with `--bin pnpm` for its `tsx` helper. Creation on a live server already writes defaults. |
 | Restored group conversations | `ledger` sends synthetic turns to the fake children and Console records them in Fleet journals. Replay isn't a live model session. |
 
 `--commodores`, `--theaters`, `--objectives` vary counts where supported; ledger and taskforce have fixed shapes. The fake directory argument points at controls; it doesn't select the running host's executable. For tours use [seed-onboarding](../scripts/seed-onboarding.mts) on the running slot.

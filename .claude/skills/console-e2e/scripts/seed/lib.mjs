@@ -37,16 +37,6 @@ export function assemble(api) {
       const { commodoreId } = await api("POST", "/api/v1/commodore/create", { alias });
       return commodoreId;
     },
-    async advanced(commodoreId, want) {
-      if (want.autoMemory !== "on" && want.autoMemory !== "off") throw new Error('advanced: autoMemory must be "on" or "off" on a running Console; use --offline for "unset".');
-      await api("POST", "/api/v1/commodore/auto-memory", { commodoreId, autoMemoryEnabled: want.autoMemory === "on" });
-      const stored = await api("POST", "/api/v1/commodore/state", { commodoreId });
-      return {
-        requested: want,
-        stored: { autoMemoryEnabled: (stored.state ?? stored).autoMemoryEnabled ?? "absent" },
-        effective: { autoMemory: (stored.state ?? stored).autoMemoryEnabled !== false },
-      };
-    },
     async theater(commodoreId, folder) {
       const grant = await api("POST", "/api/v1/theaters/folder-grants", { path: folder });
       const { theaterId } = await api("POST", "/api/v1/commodore/theaters/add", { commodoreId, folderGrantId: grant.folderGrantId });
