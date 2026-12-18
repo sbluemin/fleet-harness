@@ -357,7 +357,7 @@ export function CommodoreChatPane({
     if (error === null) clearFailure();
     else fail(error);
   }), [commodoreId, fail, clearFailure]);
-  const mongleState = commodoreMongleState(view, board.objectives, decision !== null);
+  const mongleState = commodoreMongleState(view, decision !== null);
 
   const renderComposer = () => (
     <footer ref={dockRef} className="objectives-commodore-foot">

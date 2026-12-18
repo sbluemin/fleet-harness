@@ -10,9 +10,7 @@ import { commanderObjectiveId } from "../objective-clusters.js";
 import { SideBarClusterRow } from "../sidebar/side-bar-cluster-row.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { commodoreSectionLabel, useCommodoreList } from "../../../commodore/client/commodore-list.js";
-import { useCommodore } from "../../../commodore/client/commodore-state.js";
-import { commodoreMongleState } from "../../../commodore/client/commodore-header.js";
-import { useObjectiveTheater } from "../../../commodore/client/board.js";
+import { useCommodoreMongleState } from "../../../commodore/client/commodore-header.js";
 import { isActiveSidebarRow, useCommanderRows } from "./commander-rows.js";
 import "./commander-list.css";
 
@@ -94,11 +92,10 @@ function CommanderSidebarRows({ rows, completed = [], completedDivider = "rule",
 export function useCommanderOwner(commodoreId: string) {
   const t = useT();
   const owner = useCommodoreList().find((item) => item.commodoreId === commodoreId);
-  const { view } = useCommodore(commodoreId);
-  const board = useObjectiveTheater(commodoreId);
+  const state = useCommodoreMongleState(commodoreId);
   return {
     name: owner ? commodoreSectionLabel(owner, t("sidebar.commodore.fallback")) : t("sidebar.commodore.fallback"),
-    state: commodoreMongleState(view, board.objectives),
+    state,
   };
 }
 

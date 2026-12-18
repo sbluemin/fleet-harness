@@ -26,7 +26,7 @@ import {
   subscribeObjectivePanel,
 } from "./commodore-objective-panel-store.js";
 import { useCommodoreReferenceHost } from "./commodore-reference-input.js";
-import { commodoreMongleState } from "./commodore-header.js";
+import { readCommodoreMongleState } from "./commodore-header.js";
 import { CommodoreMapScreen } from "./commodore-map/map-view.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-panel.js";
@@ -55,7 +55,7 @@ import { useGroupClusters } from "../../execution/client/agent/chat/group-timeli
 import { BrowserTabPreviewCard } from "../../browser/client/browser-tab-preview.js";
 import { SpeakerMark } from "../../execution/client/agent/chat/group/speaker-mark.js";
 import { getGroupT } from "../../execution/client/agent/chat/group/group-chat-i18n.js";
-import { findFinishedObjective, readTheater, subscribeObjective, useObjectiveTheater } from "./board.js";
+import { findFinishedObjective, readTheater, subscribeFinishedObjectivesStore, subscribeObjective, useObjectiveTheater } from "./board.js";
 
 /**
  * 대화 중심 화면(Console 실험 기능)의 사령관 — 가운데 칸에 기록과 입력이 서고, 우측 사이드바 없이 채팅창 내부에
@@ -638,7 +638,7 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
     const params = readParams(ctx.params);
     if (!params) return null;
     // 모습은 사령관 UUID 열쇠로 읽고 쓴다 — 만들기 창·사이드바·폰 모습 시트와 같은 열쇠다.
-    return { key: commodoreAvatarKey(params.commodoreId), role: "commodore", label: commodoreName(params.commodoreId, getT(ctx.language)), state: commodoreMongleState(readCommodore(params.commodoreId).view, readTheater(params.commodoreId).objectives) };
+    return { key: commodoreAvatarKey(params.commodoreId), role: "commodore", label: commodoreName(params.commodoreId, getT(ctx.language)), state: readCommodoreMongleState(params.commodoreId) };
   },
   // 메인 데스크톱 사령관 대화(!readOnly)는 독립 아바타 + 이름 알약 헤더를 쓰고, 비우기·대화 폭은 입력창 오른쪽으로 옮긴다.
   avatarHeader: (ctx) => {
@@ -656,18 +656,19 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
         key: commodoreAvatarKey(params.commodoreId),
         role: "commodore",
         label,
-        state: commodoreMongleState(view, readTheater(params.commodoreId).objectives),
+        state: readCommodoreMongleState(params.commodoreId),
       },
     };
   },
   subscribe: (listener) => {
     const offCommodore = subscribeCommodore(listener);
     const offBoard = subscribeObjective(listener);
+    const offFinished = subscribeFinishedObjectivesStore(listener);
     const offList = subscribeCommodoreList(listener);
     // 지도 모드 전환과 목표 패널 토글도 머리·스테이지 다시 그리기가 알아야 한다.
     const offMapMode = subscribeCommodoreMapMode(listener);
     const offObjectivePanel = subscribeObjectivePanel(listener);
-    return () => { offCommodore(); offBoard(); offList(); offMapMode(); offObjectivePanel(); };
+    return () => { offCommodore(); offBoard(); offFinished(); offList(); offMapMode(); offObjectivePanel(); };
   },
   // 사령관 세션은 이 scope 로 Session 브라우저를 얻는다(Console 사령관 feature의 tools.browser). 호스트가 지구본·카드·칸을 그린다.
   sessionBrowser: (ctx) => {

@@ -1,11 +1,10 @@
 import type { MentionTargetDescriptor } from "../../execution/shared/composer-ports.js";
 
 import { CommodoreAvatar } from "./commodore-avatar.js";
-import { commodoreMongleState } from "./commodore-header.js";
-import { commodoreLanguage, commodoreOwnerAlias, messageCommodore, readCommodore, useCommodore } from "./commodore-state.js";
+import { useCommodoreMongleState } from "./commodore-header.js";
+import { commodoreLanguage, commodoreOwnerAlias, messageCommodore, readCommodore } from "./commodore-state.js";
 import { readCommodoreList } from "./commodore-list.js";
 import { getT } from "./i18n/index.js";
-import { useObjectiveTheater } from "./board.js";
 
 const TARGET_PREFIX = "commodore:";
 
@@ -54,9 +53,8 @@ export function commodoreMentionTargets(): readonly MentionTargetDescriptor[] {
  * 무관하게 흐리지 않는다. 호스트 표식 칸(17–20px)이 svg 를 칸에 맞추므로 크기는 그 상한으로 둔다.
  */
 function CommodoreMentionMark({ commodoreId }: { readonly commodoreId: string }) {
-  const { view } = useCommodore(commodoreId);
-  const { objectives } = useObjectiveTheater(commodoreId);
-  return <CommodoreAvatar commodoreId={commodoreId} state={commodoreMongleState(view, objectives)} size={20} label="" decorative />;
+  const state = useCommodoreMongleState(commodoreId);
+  return <CommodoreAvatar commodoreId={commodoreId} state={state} size={20} label="" decorative />;
 }
 
 /** 고른 사령관에게 보낸다 — 사령관 기록 서랍의 입력과 같은 경로(`commodore/message`)다. */

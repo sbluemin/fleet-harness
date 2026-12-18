@@ -7,7 +7,7 @@ import { CommandBoardGlyph } from "../../workspace/client/components/command-boa
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
 import type { ContextRailExtraItem } from "../../workspace/shared/context-rail.js";
-import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { commodoreContextSession } from "./commodore-context.js";
 import { isRunningObjective, useObjectiveTheater } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
@@ -16,7 +16,7 @@ import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
 import { reportCommodoreSettingsOutcome } from "./commodore-settings-outcome.js";
 import { COMMODORE_SURFACE_ID, openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
-import { nextRoutineWord } from "./commodore-header.js";
+import { nextRoutineWord, useCommodoreMongleState } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import {
   hasActiveCommanderSession,
@@ -226,7 +226,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
 
   return <>{children([{
     ...commodoreContextSession(commodoreId, name, view?.run?.context, t),
-    avatar: <CommodoreAvatar commodoreId={commodoreId} state={railMongleState(view)} size={26} label="" decorative />,
+    avatar: <CommodoreRailAvatar commodoreId={commodoreId} />,
   }], extras, {
     accent,
     control: <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" />,
@@ -271,7 +271,7 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
       return {
         ...base,
         focus: false,
-        avatar: <CommodoreAvatar commodoreId={id} state={railMongleState(view)} size={26} label="" decorative />,
+        avatar: <CommodoreRailAvatar commodoreId={id} />,
         actions: [{
           id: "open-commodore",
           label: chromeT("conversation.rail.openCommodore"),
@@ -302,12 +302,9 @@ function subscribeCommodoreRevision(listener: () => void): () => void {
 }
 const getCommodoreRevision = () => commodoreRevision;
 
-/** 칩 얼굴의 상태. 턴이면 작업 중, 실패·재시도면 오류, 아니면 쉼이다. */
-function railMongleState(view: { readonly run: { readonly phase: string } } | null | undefined): MongleState {
-  if (!view) return "idle";
-  if (view.run.phase === "error" || view.run.phase === "retrying") return "error";
-  if (view.run.phase === "turn") return "running";
-  return "idle";
+function CommodoreRailAvatar({ commodoreId }: { readonly commodoreId: string }) {
+  const state = useCommodoreMongleState(commodoreId);
+  return <CommodoreAvatar commodoreId={commodoreId} state={state} size={26} label="" decorative />;
 }
 
 export function registerCommodoreContextRail(): () => void {
