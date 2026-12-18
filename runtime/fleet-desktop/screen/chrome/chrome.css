@@ -61,6 +61,16 @@
   --fc-chrome-divider: var(--hairline);
   --fc-chrome-ink: var(--text-secondary);
 
+  /* Desktop browser agent-control palette (scoped to browser chrome & guard so shared
+   * `--agent-control-badge` for Computer Use, chat, and sidebar stays untouched).
+   * Aurora-derived silvery ice-blue in dark mode with deep ink on bright badges. */
+  --fc-control: oklch(84% 0.068 220);
+  --fc-control-bright: color-mix(in oklab, var(--fc-control) 65%, white);
+  --fc-control-ink: oklch(16% 0.022 225);
+  --fc-control-text: oklch(89% 0.052 220);
+  --fc-control-cursor-stroke: var(--fc-control-ink);
+  --fc-control-badge-edge: oklch(16% 0.025 225 / 32%);
+
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--t-sm);
@@ -96,6 +106,14 @@
   --fc-chrome-tab-hover: var(--ink-abyss);
   --fc-chrome-new: transparent;
   --fc-chrome-new-hover: var(--ink-abyss);
+
+  /* Aurora-derived deep vivid teal-blue in light mode with white ink on solid badges. */
+  --fc-control: oklch(48% 0.115 218);
+  --fc-control-bright: color-mix(in oklab, var(--fc-control) 75%, white);
+  --fc-control-ink: oklch(100% 0 0);
+  --fc-control-text: oklch(41% 0.105 218);
+  --fc-control-cursor-stroke: oklch(100% 0 0);
+  --fc-control-badge-edge: oklch(100% 0 0 / 28%);
 }
 
 .fc-chrome *,
@@ -378,7 +396,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-pill);
-  background: var(--agent-control-badge);
+  background: var(--fc-control);
   box-shadow: 0 0 0 1.5px var(--fc-chrome-toolbar);
 }
 
@@ -428,9 +446,9 @@
   height: 24px;
   max-width: 170px;
   padding: 0 8px;
-  border: 1px solid color-mix(in oklab, var(--agent-control-badge) 45%, transparent);
+  border: 1px solid color-mix(in oklab, var(--fc-control) 45%, transparent);
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--agent-control-badge) 14%, transparent);
+  background: color-mix(in oklab, var(--fc-control) 14%, transparent);
   color: var(--text-primary);
   font-size: var(--t-2xs);
   white-space: nowrap;
@@ -440,8 +458,8 @@
 
 .fc-bg-action-chip:hover,
 .fc-bg-action-chip:focus-visible {
-  background: color-mix(in oklab, var(--agent-control-badge) 22%, transparent);
-  border-color: var(--agent-control-badge);
+  background: color-mix(in oklab, var(--fc-control) 22%, transparent);
+  border-color: var(--fc-control);
   outline: none;
 }
 
@@ -450,7 +468,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--agent-control-badge);
+  background: var(--fc-control);
   animation: fc-pulse 1.6s ease-in-out infinite;
 }
 
@@ -469,7 +487,7 @@
 .fc-bg-action-go {
   flex: none;
   font-weight: var(--weight-medium);
-  color: color-mix(in oklab, var(--agent-control-badge) 80%, var(--text-primary));
+  color: var(--fc-control-text);
 }
 
 /* ---- C1 cross-space handoff jump banner ---- */
@@ -843,7 +861,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-pill);
-  background: var(--agent-control-badge);
+  background: var(--fc-control);
   box-shadow: 0 0 0 1.5px var(--fc-chrome-toolbar);
 }
 
@@ -856,8 +874,8 @@
   background: conic-gradient(
     from var(--fc-guard-beam),
     transparent 0 52%,
-    var(--agent-control-badge) 80%,
-    color-mix(in oklab, var(--agent-control-badge) 60%, white) 96%,
+    var(--fc-control) 80%,
+    var(--fc-control-bright) 96%,
     transparent 100%
   );
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -875,7 +893,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--agent-control-badge);
+  border: 1px solid var(--fc-control);
   animation: fc-guard-pulse 1.8s ease-out infinite;
   pointer-events: none;
 }
@@ -1308,8 +1326,8 @@
   width: 14px;
   height: 14px;
   border-radius: var(--radius-xs);
-  background: var(--agent-control-badge);
-  color: var(--agent-control-badge-ink);
+  background: var(--fc-control);
+  color: var(--fc-control-ink);
 }
 
 .fc-tab-agent svg {
@@ -1322,8 +1340,8 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--agent-control-badge);
-  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--agent-control-badge) 30%, transparent);
+  background: var(--fc-control);
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--fc-control) 30%, transparent);
   animation: fc-pulse 1.5s ease-in-out infinite;
 }
 
@@ -2050,8 +2068,8 @@
 }
 
 .fc-tile-status.is-working {
-  background: color-mix(in oklab, var(--agent-control-badge) 18%, transparent);
-  color: color-mix(in oklab, var(--agent-control-badge) 85%, var(--text-primary));
+  background: color-mix(in oklab, var(--fc-control) 14%, transparent);
+  color: var(--fc-control-text);
 }
 
 .fc-tile-status.is-needs-you {
@@ -2542,16 +2560,20 @@
 
 .fc-guard {
   overflow: hidden;
-  --fc-guard-glow: color-mix(in oklab, var(--agent-control-badge) 46%, transparent);
-  --fc-guard-dot: color-mix(in oklab, var(--agent-control-badge) 60%, transparent);
-  --fc-guard-line: color-mix(in oklab, var(--agent-control-badge) 78%, white);
+  --fc-guard-glow: color-mix(in oklab, var(--fc-control) 44%, transparent);
+  --fc-guard-dot: color-mix(in oklab, var(--fc-control) 58%, transparent);
+  --fc-guard-line: var(--fc-control-bright);
+  --fc-guard-ripple: var(--fc-control);
+  --fc-guard-ripple-edge: oklch(24% 0.045 224 / 38%);
   transition: --fc-guard-x 280ms var(--fc-rail-ease), --fc-guard-y 280ms var(--fc-rail-ease);
 }
 
 :root[data-theme="light"] .fc-guard {
-  --fc-guard-glow: color-mix(in oklab, var(--agent-control-badge) 38%, transparent);
-  --fc-guard-dot: color-mix(in oklab, var(--agent-control-badge) 52%, transparent);
-  --fc-guard-line: var(--agent-control-badge);
+  --fc-guard-glow: color-mix(in oklab, var(--fc-control) 40%, transparent);
+  --fc-guard-dot: color-mix(in oklab, var(--fc-control) 54%, transparent);
+  --fc-guard-line: var(--fc-control);
+  --fc-guard-ripple: var(--fc-control);
+  --fc-guard-ripple-edge: oklch(100% 0 0 / 45%);
 }
 
 .fc-guard.is-agent {
@@ -2579,7 +2601,7 @@
 .fc-guard-edge {
   inset: 0;
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--agent-control-badge) 55%, transparent),
+    inset 0 0 0 1px color-mix(in oklab, var(--fc-control) 60%, transparent),
     inset 0 0 30px -10px var(--fc-guard-glow);
   animation: fc-guard-breathe 4.8s ease-in-out infinite;
 }
@@ -2654,7 +2676,7 @@
   opacity: 0.6;
   background: linear-gradient(
     var(--fc-dir),
-    color-mix(in oklab, var(--agent-control-badge) 62%, transparent) 0%,
+    color-mix(in oklab, var(--fc-control) 56%, transparent) 0%,
     var(--fc-guard-glow) 30%,
     transparent 100%
   );
@@ -2830,7 +2852,8 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  border: 1.5px solid var(--fc-guard-line);
+  border: 1.5px solid var(--fc-guard-ripple);
+  box-shadow: 0 0 0 1px var(--fc-guard-ripple-edge), 0 0 8px var(--fc-guard-glow);
   opacity: 0;
 }
 
@@ -2912,10 +2935,10 @@
   flex: none;
   width: 18px;
   height: 18px;
-  fill: var(--agent-control-badge);
-  stroke: var(--agent-control-badge-ink);
-  stroke-width: 1.1;
-  filter: drop-shadow(0 1px 2px oklch(0% 0 0 / 35%)) drop-shadow(0 0 6px var(--fc-guard-glow));
+  fill: var(--fc-control);
+  stroke: var(--fc-control-cursor-stroke);
+  stroke-width: 1.25;
+  filter: drop-shadow(0 1px 2px oklch(0% 0 0 / 45%)) drop-shadow(0 0 6px var(--fc-guard-glow));
   transform-origin: 20% 16%;
 }
 
@@ -2930,12 +2953,15 @@
   margin-top: 12px;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  background: var(--agent-control-badge);
-  color: var(--agent-control-badge-ink);
+  background: var(--fc-control);
+  color: var(--fc-control-ink);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
-  box-shadow: 0 0 12px -2px var(--fc-guard-glow);
+  box-shadow:
+    0 0 0 1px var(--fc-control-badge-edge),
+    0 2px 6px oklch(0% 0 0 / 24%),
+    0 0 12px -2px var(--fc-guard-glow);
 }
 
 @keyframes fc-guard-click {
@@ -2971,7 +2997,7 @@
 .fc-guard.is-agent .fc-guard-pill {
   box-shadow:
     var(--popover-surface-shadow),
-    0 0 0 1px color-mix(in oklab, var(--agent-control-badge) 38%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--fc-control) 42%, transparent),
     0 10px 30px -12px oklch(0% 0 0 / 55%),
     0 0 22px -6px var(--fc-guard-glow);
 }
@@ -3222,8 +3248,8 @@
   width: 20px;
   height: 20px;
   border-radius: 6px;
-  background: var(--agent-control-badge);
-  color: var(--agent-control-badge-ink);
+  background: var(--fc-control);
+  color: var(--fc-control-ink);
 }
 
 .fc-guard.is-agent .fc-guard-mark::after {
@@ -3231,7 +3257,7 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 1.5px solid var(--agent-control-badge);
+  border: 1.5px solid var(--fc-control);
   animation: fc-guard-pulse 2.4s ease-out infinite;
 }
 
@@ -3279,7 +3305,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--t-2xs);
-  color: color-mix(in oklab, var(--agent-control-badge) 68%, var(--text-primary));
+  color: var(--fc-control-text);
 }
 
 .fc-guard.is-user .fc-guard-status {
