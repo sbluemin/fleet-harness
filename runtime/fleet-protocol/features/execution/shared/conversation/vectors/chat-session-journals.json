@@ -2907,15 +2907,7 @@
         "kind": "tool-result",
         "id": "first",
         "ok": false,
-        "summary": "First read failed",
-        "toolDetail": {
-          "sections": [
-            {
-              "kind": "read",
-              "text": "First read failed"
-            }
-          ]
-        }
+        "summary": "First read failed"
       }
     },
     {

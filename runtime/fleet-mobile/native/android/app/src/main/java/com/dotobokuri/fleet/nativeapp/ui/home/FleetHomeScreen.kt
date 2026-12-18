@@ -113,8 +113,6 @@ import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceSummary
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceVisit
 import com.dotobokuri.fleet.nativeapp.taskforce.taskForceRowTimestamp
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
-import com.dotobokuri.fleet.nativeapp.conversation.ConversationComposerBridge
-import com.dotobokuri.fleet.nativeapp.conversation.LocalConversationComposerBridge
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -1332,11 +1330,8 @@ private fun HomeConversationPane(
   var headerHeightPx by remember { mutableIntStateOf(0) }
   Box(modifier = modifier.fillMaxSize().background(pageColor)) {
     val ownerRequest = remember(profileSession, commodore.id) { mutableStateOf<OwnerConversationRequest?>(null) }
-    // The conversation lends its composer to the log opened from this header (one controller, one draft).
-    val composerBridge = remember(profileSession, commodore.id) { ConversationComposerBridge() }
     CompositionLocalProvider(
       LocalChatChromeTop provides with(density) { headerHeightPx.toDp() },
-      LocalConversationComposerBridge provides composerBridge,
     ) {
       Box(modifier = Modifier.fillMaxSize()) {
         key(consoleId, commodore.id) {
@@ -1344,23 +1339,21 @@ private fun HomeConversationPane(
         }
       }
     }
-    CompositionLocalProvider(LocalConversationComposerBridge provides composerBridge) {
-      HomeConversationHeader(
-        onRequest = { ownerRequest.value = it },
-        profileSession = profileSession,
-        profileKorean = profileKorean,
-        commodore = commodore,
-        commodoreAvatar = commodoreAvatar,
-        avatarLooks = avatarLooks,
-        showBackButton = showBackButton,
-        onBack = onBack,
-        onOpenDrawer = onOpenDrawer,
-        modifier = Modifier
-          .align(Alignment.TopCenter)
-          .onSizeChanged { headerHeightPx = it.height }
-          .chatTopFade(pageColor),
-      )
-    }
+    HomeConversationHeader(
+      onRequest = { ownerRequest.value = it },
+      profileSession = profileSession,
+      profileKorean = profileKorean,
+      commodore = commodore,
+      commodoreAvatar = commodoreAvatar,
+      avatarLooks = avatarLooks,
+      showBackButton = showBackButton,
+      onBack = onBack,
+      onOpenDrawer = onOpenDrawer,
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .onSizeChanged { headerHeightPx = it.height }
+        .chatTopFade(pageColor),
+    )
   }
 }
 

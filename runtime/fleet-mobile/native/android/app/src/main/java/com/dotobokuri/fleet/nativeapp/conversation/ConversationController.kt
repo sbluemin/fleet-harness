@@ -18,9 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-/** Which surface sent a message through the one composer (the conversation, or the commodore log's dock). */
-enum class ConversationSendOrigin { CONVERSATION, LOG }
-
 // Identity, not text or a reusable send ID, distinguishes successive prompts.
 class RetryPrompt internal constructor(internal val sendId: String, internal val epoch: Long)
 
@@ -60,8 +57,6 @@ data class ConversationUiState(
   val draftSyncNonce: Long = 0L,
   val recentSentAnchorKey: String? = null,
   val recentSentNonce: Long = 0L,
-  /** The origin of the send behind [recentSentNonce]; each settled send carries its own. */
-  val recentSentOrigin: ConversationSendOrigin = ConversationSendOrigin.CONVERSATION,
 ) {
   val liveText: String get() = liveReply?.text.orEmpty()
   val isWorking: Boolean get() = runPhase == CommodoreRunPhase.TURN || liveText.isNotBlank()
@@ -468,22 +463,22 @@ internal class ConversationController(
     _uiState.update { if (it.retryPrompt === prompt) it.copy(retryPrompt = null) else it }
   }
 
-  fun confirmRetry(prompt: RetryPrompt, origin: ConversationSendOrigin = ConversationSendOrigin.CONVERSATION) {
+  fun confirmRetry(prompt: RetryPrompt) {
     if (_uiState.value.retryPrompt !== prompt) return
     cancelRetry(prompt)
-    submit(prompt, origin)
+    submit(prompt)
   }
 
-  fun sendDraft(origin: ConversationSendOrigin = ConversationSendOrigin.CONVERSATION) {
+  fun sendDraft() {
     val state = _uiState.value
     if (state.draftText.trim() == "/clear" && state.quotes.isEmpty() && clearHistoryAction != null) {
       requestClearHistory()
       return
     }
-    submit(null, origin)
+    submit(null)
   }
 
-  private fun submit(confirmation: RetryPrompt?, origin: ConversationSendOrigin) {
+  private fun submit(confirmation: RetryPrompt?) {
     val state = _uiState.value
     if (disposed || !isActive || !state.canSendNow || access?.valid() == false) return
     val composed = ConversationQuoteCodec.compose(state.draftText.trim(), state.quotes).trim()
@@ -513,7 +508,6 @@ internal class ConversationController(
       composedText = previous?.composedText ?: composed,
       attachmentIds = previous?.attachmentIds.orEmpty(),
       unconfirmed = previous?.unconfirmed == true,
-      origin = origin,
     )
     startSend(send, confirmation, revision)
   }
@@ -617,7 +611,6 @@ internal class ConversationController(
         quotes = if (send.detached) current.quotes else emptyList(),
         recentSentAnchorKey = anchor,
         recentSentNonce = if (current.recentSentAnchorKey != anchor) current.recentSentNonce + 1L else current.recentSentNonce,
-        recentSentOrigin = send.origin,
       ).withSendBoundary()
     }
     if (gapDetected) syncLatestAndBackfill(resetError = false)

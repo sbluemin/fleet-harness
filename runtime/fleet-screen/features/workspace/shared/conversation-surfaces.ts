@@ -40,7 +40,7 @@ export interface ConversationHeaderRosterConfig {
   /** 알칩과 팝오버 제목에 표시할 총 참여 인원 수. */
   readonly count: number;
   readonly subtitle?: string;
-  /** 지휘관 등 리드까지 명단 맨 앞에 표시할 때(원장 복귀 등). */
+  /** 지휘관 등 리드까지 명단 맨 앞에 표시할 때. */
   readonly leadEntry?: ConversationHeaderMember;
   /**
    * 알칩에서 명단 팝오버를 여는 방식:
@@ -170,12 +170,4 @@ export interface ClientConversationCapability {
    * 그 대화를 실제로 볼 때만 여는 연결이 읽는다. subscribe 가 바뀜을 깨운다.
    */
   subjectObjectiveId?(): string | null;
-  /**
-   * 그룹 대화 참여자의 원장(가운데 칸에 읽기 전용으로 세운 그 참여자의 기존 본문) — 지금 연 참여자 id(지휘관이면 루트 id), 대화를 보고
-   * 있으면 null. `subscribeLedger` 가 바뀜을 깨운다.
-   */
-  ledgerObjectiveId?(rootObjectiveId: string): string | null;
-  /** 원장을 연다 — 루트 id 면 지휘관, 구성원 id 면 그 구성원, null 이면 대화로 돌아간다. 호스트 「구성원」 탭의 줄 누름과 같다. */
-  openLedger?(rootObjectiveId: string, objectiveId: string | null): void;
-  subscribeLedger?(listener: () => void): () => void;
 }

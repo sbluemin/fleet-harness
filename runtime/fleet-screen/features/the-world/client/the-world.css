@@ -11962,7 +11962,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-fast-travel-item,
   .group-card-choice:not(.is-disabled),
   .group-chat-line-summary,
-  .group-chat-speaker-hit,
   .fc-select__trigger:not(:disabled),
   .fc-coord-trigger:not(:disabled)
 ) {

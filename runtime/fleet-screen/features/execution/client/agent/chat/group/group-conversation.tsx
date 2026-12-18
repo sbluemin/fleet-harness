@@ -59,7 +59,7 @@ import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, ty
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
-import { ConversationCommodoreContext, ConversationSpeakerSection, LedgerTargetContext, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
+import { ConversationCommodoreContext, ConversationSpeakerSection, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
 import "@fleet-console/markdown/styles.css";
 import "../chat.css";
 import "./group-chat.css";
@@ -72,14 +72,12 @@ import "./group-chat.css";
  *
  * 문법: 사람 말은 오른쪽 말풍선, 지휘관·구성원 말은 왼쪽 말풍선(표식·이름). 구성원끼리 주고받은 전언은 가운데 한 줄
  * (「보낸 사람 [아바타 이름]」)로 두어 사람에게 한 말과 섞이지 않게 한다 — 누르면 대화 칸 전체를 덮는 대화 화면이 같은 참여자
- * 묶음의 전언 전체를 말풍선으로 보이고, 그 위 칩의 구성원 이름은 이 자리에 그 참여자의 원장(기존 채팅 본문 전체)을 읽기 전용으로
- * 세운다(`GroupLedgerFrame`, 문법은 `group-relay.tsx`). 원장은 걸러 낸 요약이 아니다 — 고르는 일은 셸의 구성원 본문 선택이 지고,
- * 이 컴포넌트는 그 문을 콜백으로 받는다.
+ * 묶음의 전언 전체를 말풍선으로 보인다.
  * 사람·사령관의 말 없이 플러그인이 혼자 보낸 지시(구성원 실패 알림 등)는 발화자가 아니라 출처이므로 같은 가운데 줄로 선다 —
  * 칩에 출처 글리프와 이름. 사람·사령관이 보드 행위에 덧붙인 말은 그 쪽의 말풍선에 「개시하며」 같은 행위를 단다.
  * 진행 줄은 일하는 참여자를 모두 쌓아 보인다.
  *
- * 쓰기(정지·사령관 기록 열기·원장 열기)는 콜백 자리만 둔다. 콜백이 없으면 그 단추도 서지 않는다 — 눌리는 척하지 않는다.
+ * 쓰기(정지·사령관 기록 열기)는 콜백 자리만 둔다. 콜백이 없으면 그 단추도 서지 않는다 — 눌리는 척하지 않는다.
  *
  * 플러그인 대화(SDK `ctx.chat.Conversation`, 사령관 기록)도 이 화면이다 — 그 대화만 쓰는 노트 줄·이전 쪽 읽기·드러내기는 선택 prop 이라
  * 그룹 대화에서는 서지 않는다.
@@ -93,8 +91,6 @@ export interface GroupConversationProps {
   readonly snapshot: ConversationLogSnapshot;
   readonly language: ConsoleLocale | undefined;
   readonly accessibleNames?: AgentConversationProps["accessibleNames"];
-  /** 한 참여자의 원장을 이 자리에 연다 — 셸의 구성원 본문 선택으로 연결한다. */
-  readonly onOpenLedger?: (objectiveId: string) => void;
   /**
    * 사령관 행위 줄에서 그 행위의 기록을 연다.
    * 기록이 없는 줄이면 여는 쪽이 아무 일도 하지 않으므로 단추는 늘 둔다.
@@ -181,7 +177,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, boardActionFlow = false }: GroupConversationProps) {
+export function GroupConversation({ snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, boardActionFlow = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -1195,7 +1191,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     .filter((name): name is string => typeof name === "string");
   const renderedComposer = composer;
   const inlineWorking = Boolean(renderComposerWithWorking || (inlineWorkingRow && renderedComposer));
-  const workingLine = <GroupWorkingLine working={snapshot.working} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} computerActor={computerActor} inline={inlineWorking} workingCapsule={workingCapsule} commodoreActivity={commodoreActivity} />;
+  const workingLine = <GroupWorkingLine working={snapshot.working} language={language} computerActor={computerActor} inline={inlineWorking} workingCapsule={workingCapsule} commodoreActivity={commodoreActivity} />;
   // 입력창 위 줄이 서는 대화면 결정 줄과 펼친 내용이 그 줄 가운데 칸에 함께 선다. 위 줄은 결정 전후로 같은 자리에 남아
   // 설정 칩·쿼터 링이 다시 그려지지 않는다.
   // 그동안 대화 칸은 `data-decision-row`를 단다 — 기록이 독 뒤로 흐르지 않고 독 윗선에서 끝나며, 위로 읽어도 결정 묶음은 선다(group-chat.css).
@@ -1217,7 +1213,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     const time = breaks.has(anchor.id) && anchor.at !== null ? <div className="group-chat-time">{breakLabel(anchor.at, now, language)}</div> : null;
     let body: React.ReactNode;
     if (item.kind === "notes") {
-      body = <TurnNotes item={item} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} rowKey={rowKey} onStickyStateChange={handleRowStickyChange} />;
+      body = <TurnNotes item={item} language={language} rowKey={rowKey} onStickyStateChange={handleRowStickyChange} />;
     } else if (item.kind === "dispatch-group") {
       const prev = items[index - 1];
       const sameSpeakerPrev =
@@ -1230,9 +1226,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           {!showName || sameSpeakerPrev ? null : (
             <DispatchTurnHead
               speaker={item.group.hub}
-              participants={snapshot.participants}
               language={language}
-              onOpenLedger={onOpenLedger}
             />
           )}
           <DispatchFlowBlock
@@ -1280,7 +1274,6 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           live={liveTails.has(item.entry.id)}
           participants={snapshot.participants}
           language={language}
-          onOpenLedger={onOpenLedger}
           onOpenReportObjective={onOpenReportObjective}
           onOpenCommodoreRecord={onOpenCommodoreRecord}
           boardActionLabel={boardActionLabel}
@@ -1519,49 +1512,8 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           ) : null}
         </>}
       </div>
-      <RelayConversation {...relay.layer} entries={entries} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} timeLabel={(at) => breakLabel(at, Date.now(), language)} />
+      <RelayConversation {...relay.layer} entries={entries} language={language} timeLabel={(at) => breakLabel(at, Date.now(), language)} />
       {overlay}
-    </div>
-  );
-}
-
-/**
- * 한 참여자의 원장을 그룹 대화 자리에 세우는 틀 — 위에 「읽기 전용」 머리, 가운데 그 Objective 의 기존 본문(셸이 주는
- * 기본 본문: 채팅이면 도구 스텝까지 담은 구성원 원장, 터미널이면 터미널). 대화로 돌아가는 길은 머리 끝의 「대화로 돌아가기」다 —
- * 원장은 말풍선 머리에서도 열리고 오른쪽 「구성원」 탭은 닫혀 있거나 다른 탭일 수 있으므로, 돌아갈 단서를 틀 안에 둔다.
- * 「구성원」 탭에서 보고 있는 줄을 다시 누르는 길도 그대로 남는다. 콜백이 없으면 그 링크는 서지 않는다.
- * 본문은 셸의 기존 구성원 본문 경로가 그리므로 이 틀은 연결을 만들지 않는다. 사람 입력창은 서지 않는다 — 구성원 본문에는
- * 처음부터 입력 틀이 없다.
- */
-export function GroupLedgerFrame({ speaker, language, onBack, notice, children }: {
-  readonly speaker: ConversationSpeaker;
-  readonly language: ConsoleLocale | undefined;
-  /** 원장을 닫고 그룹 대화로 돌아간다. */
-  readonly onBack?: () => void;
-  /** 원장 머리 아래의 조작 상태와 중지 동작. */
-  readonly notice?: React.ReactNode;
-  readonly children: React.ReactNode;
-}) {
-  const t = getGroupT(language);
-  // 머리 카드 높이(`--group-ledger-head`)를 측정해 본문 위 여백에 반영한다.
-  const ledgerRef = React.useRef<HTMLDivElement | null>(null);
-  const headRef = React.useRef<HTMLDivElement | null>(null);
-  const backRef = React.useRef<HTMLButtonElement | null>(null);
-  useChromeHeightProperty(headRef, ledgerRef, "--group-ledger-head");
-  React.useLayoutEffect(() => {
-    // 전언 화면과 머리 pill 이 모두 걷힌 다음 받는다 — 어느 입구로 열어도 같은 원장 틀이 포커스를 맡는다.
-    const frame = requestAnimationFrame(() => (backRef.current ?? ledgerRef.current)?.focus({ preventScroll: true }));
-    return () => cancelAnimationFrame(frame);
-  }, [speaker.objectiveId]);
-  return (
-    <div ref={ledgerRef} className="group-ledger" tabIndex={-1}>
-      <div ref={headRef} className="group-ledger-head">
-        <SpeakerMark speaker={speaker} size="sm" />
-        <span className="group-ledger-banner" role="status">{t("group.ledger.banner", { name: speaker.name })}</span>
-        {onBack ? <button ref={backRef} type="button" className="group-ledger-back" onClick={onBack}>{t("group.ledger.back")}</button> : null}
-      </div>
-      {notice}
-      <div className="group-ledger-body">{children}</div>
     </div>
   );
 }
@@ -1697,18 +1649,14 @@ function foldTimeline(entries: readonly AgentConversationEntry[], participants: 
 /**
  * 진행 칩 — 발화자 이름과 최신 말의 마지막 줄. 누르면 그 자리에서 전부 펼친다. 흐르는 중이면 그 말이 최신이고 그동안 점이 숨
  * 쉰다(접힌 말이 아직 없으면 이름 뒤에 「쓰는 중」). 개수는 화면 글자에 두지 않는다 — 접근성 이름과 툴팁만 진행 말 개수를 말한다.
- * 칩이 그 턴의 유일한 자취일 수 있으므로(아직 도는 턴) 펼친 칸에 그 발화자의 원장 링크를 둔다 — 머리의 원장 열기와 같은 길이다.
  */
-function TurnNotes({ item, participants, language, onOpenLedger, rowKey, onStickyStateChange }: {
+function TurnNotes({ item, language, rowKey, onStickyStateChange }: {
   readonly item: Extract<TimelineItem, { kind: "notes" }>;
-  readonly participants: GroupTimelineSnapshot["participants"];
   readonly language: ConsoleLocale | undefined;
-  readonly onOpenLedger: GroupConversationProps["onOpenLedger"];
   readonly rowKey?: string | undefined;
   readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
 }) {
   const t = getGroupT(language);
-  const ledgerOf = React.useContext(LedgerTargetContext);
   const [open, setOpen] = React.useState(false);
   React.useEffect(() => {
     if (!rowKey || !onStickyStateChange) return;
@@ -1718,7 +1666,6 @@ function TurnNotes({ item, participants, language, onOpenLedger, rowKey, onStick
   const latest = item.writing ?? item.notes[item.notes.length - 1];
   const live = item.writing !== null;
   const speaker = item.speaker.kind === "commodore" ? { ...item.speaker, name: commodoreDisplayName(item.speaker.name, t("group.commodore")) } : item.speaker;
-  const ledger = onOpenLedger ? ledgerOf(speaker, participants) : null;
   const preview = latest ? tailExcerpt(latest.text, 80) : "";
   const shown = item.writing ? [...item.notes, item.writing] : item.notes;
   const count = shown.length;
@@ -1747,11 +1694,6 @@ function TurnNotes({ item, participants, language, onOpenLedger, rowKey, onStick
                 : <StreamedMarkdown text={note.text} streaming={note.streaming} className="group-chat-md markdown-body" language={language} />}
             </div>
           ))}
-          {ledger ? (
-            <div className="group-chat-line-actions">
-              <button type="button" className="group-chat-link" onClick={() => onOpenLedger!(ledger)}>{t("group.delegation.openLedger", { name: speaker.name })}</button>
-            </div>
-          ) : null}
         </div>
       ) : null}
     </div>
@@ -1844,39 +1786,25 @@ function tailExcerpt(text: string, max: number): string {
 /** 사령관 1:1 턴 통합 머리줄 — 디스패치 플로우와 이어지는 말풍선이 하나의 발화자 이름 아래로 묶이게 한다. */
 function DispatchTurnHead({
   speaker: rawSpeaker,
-  participants,
   language,
-  onOpenLedger,
 }: {
   readonly speaker: ConversationSpeaker;
-  readonly participants: GroupTimelineSnapshot["participants"];
   readonly language: ConsoleLocale | undefined;
-  readonly onOpenLedger: GroupConversationProps["onOpenLedger"];
 }) {
   const t = getGroupT(language);
   const sectionOf = React.useContext(ConversationSpeakerSection);
-  const ledgerOf = React.useContext(LedgerTargetContext);
   const speaker = rawSpeaker.kind === "commodore"
     ? { ...rawSpeaker, name: commodoreDisplayName(rawSpeaker.name, t("group.commodore")) }
     : rawSpeaker;
-  const target = onOpenLedger ? ledgerOf(speaker, participants) : null;
-  const open = target ? () => onOpenLedger!(target) : undefined;
-  const label = open ? t("group.speaker.openLedger", { name: speaker.name }) : undefined;
   const section = sectionOf?.(speaker) ?? null;
   return (
     <div className="dispatch-flow-turn-head">
-      {open ? (
-        <button type="button" className="group-chat-speaker-hit is-name group-chat-agent-name" data-ledger-speaker={speaker.kind} aria-label={label} title={label} onClick={open}>
-          <SpeakerName speaker={speaker} avatarTone section={section} />
-        </button>
-      ) : (
         <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />
-      )}
     </div>
   );
 }
 
-const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, continuedAfterDispatch = false, tail, live, participants, language, onOpenLedger, onOpenReportObjective, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, showName = true, onOpenRelay, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
+const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, continuedAfterDispatch = false, tail, live, participants, language, onOpenReportObjective, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, showName = true, onOpenRelay, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
   readonly entry: AgentConversationEntry;
   readonly previous: AgentConversationEntry | undefined;
   /** 이 말 앞에 가운데 시각 줄이 선다 — 같은 발화자의 이어진 말이어도 새 묶음의 머리다. */
@@ -1887,7 +1815,6 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   readonly live: boolean;
   readonly participants: GroupTimelineSnapshot["participants"];
   readonly language: ConsoleLocale | undefined;
-  readonly onOpenLedger: GroupConversationProps["onOpenLedger"];
   readonly onOpenReportObjective: AgentConversationProps["onOpenReportObjective"];
   readonly onOpenCommodoreRecord: GroupConversationProps["onOpenCommodoreRecord"];
   readonly boardActionLabel: string | undefined;
@@ -1906,7 +1833,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
 }) {
   switch (entry.kind) {
-    case "message": return <MessageBubble entry={entry} continued={(continuedAfterDispatch || sameSpeaker(previous, entry)) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenLedger={onOpenLedger} onOpenReportObjective={onOpenReportObjective} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} showName={showName} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} rowKey={rowKey} onStickyStateChange={onStickyStateChange} />;
+    case "message": return <MessageBubble entry={entry} continued={(continuedAfterDispatch || sameSpeaker(previous, entry)) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenReportObjective={onOpenReportObjective} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} showName={showName} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} rowKey={rowKey} onStickyStateChange={onStickyStateChange} />;
     case "delegation": return <RelayLine entry={entry} language={language} onOpen={onOpenRelay} />;
     case "member-joined":
     case "member-left": return <MembershipLine entry={entry} language={language} />;
@@ -1917,7 +1844,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
     case "note": return <NoteLine entry={entry} language={language} />;
   }
 }, (before, after) => {
-  if (before.entry !== after.entry || before.live !== after.live || before.language !== after.language || before.onOpenLedger !== after.onOpenLedger || before.onOpenReportObjective !== after.onOpenReportObjective || before.onOpenCommodoreRecord !== after.onOpenCommodoreRecord || before.boardActionLabel !== after.boardActionLabel || before.onOpenRelay !== after.onOpenRelay || before.onOpenUISend !== after.onOpenUISend || before.onOpenUIDraft !== after.onOpenUIDraft || before.rowKey !== after.rowKey || before.onStickyStateChange !== after.onStickyStateChange) return false;
+  if (before.entry !== after.entry || before.live !== after.live || before.language !== after.language || before.onOpenReportObjective !== after.onOpenReportObjective || before.onOpenCommodoreRecord !== after.onOpenCommodoreRecord || before.boardActionLabel !== after.boardActionLabel || before.onOpenRelay !== after.onOpenRelay || before.onOpenUISend !== after.onOpenUISend || before.onOpenUIDraft !== after.onOpenUIDraft || before.rowKey !== after.rowKey || before.onStickyStateChange !== after.onStickyStateChange) return false;
   if (before.breakBefore !== after.breakBefore || before.continuedAfterDispatch !== after.continuedAfterDispatch || before.tail !== after.tail || before.capped !== after.capped || before.deferLayout !== after.deferLayout || before.report !== after.report || before.showMark !== after.showMark || before.showName !== after.showName) return false;
   // 결정 답 줄은 받는 이(지휘관)를 참여자에서 읽는다 — 명부가 늦게 와도 그 표식이 선다.
   if (after.entry.kind === "decision-answer") {
@@ -1961,21 +1888,20 @@ function showsSpeakerMarks(participants: readonly ConversationParticipant[]): bo
   return false;
 }
 
-function MessageBubble({ entry, continued, tail, live, participants, language, onOpenLedger, onOpenReportObjective, capped = false, deferLayout, report, showMark = true, showName = true, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
+function MessageBubble({ entry, continued, tail, live, participants, language, onOpenReportObjective, capped = false, deferLayout, report, showMark = true, showName = true, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
   readonly entry: Extract<GroupTimelineEntry, { kind: "message" }>;
   readonly continued: boolean;
   readonly tail: boolean;
   readonly live: boolean;
   readonly participants: GroupTimelineSnapshot["participants"];
   readonly language: ConsoleLocale | undefined;
-  readonly onOpenLedger: GroupConversationProps["onOpenLedger"];
   readonly onOpenReportObjective: AgentConversationProps["onOpenReportObjective"];
   /** 턴 접기 — 구성원 말풍선에 높이 상한을 두고 넘치면 「전체 보기」로 펼친다. 구성원이 아닌 말에는 걸지 않는다. */
   readonly capped?: boolean;
   readonly deferLayout: boolean;
   /** 턴 접기 — 이 말풍선으로 옮긴 보고 줄. 머리의 꼬리표가 되고 누르면 보고 전문이 펼쳐진다. */
   readonly report?: DelegationEntry | undefined;
-  /** 말풍선 옆 아바타. 상대가 하나뿐이면 끄고 이름만 남긴다. 원장을 여는 이름 단추는 그대로다. */
+  /** 말풍선 옆 아바타. 상대가 하나뿐이면 끄고 이름만 남긴다. */
   readonly showMark?: boolean;
   /** 말풍선 위 발화자 이름표. 1:1 사령관 대화에서는 끈다. */
   readonly showName?: boolean;
@@ -1991,7 +1917,6 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   const replySpeaker = entry.speaker;
   const reply = React.useMemo(() => (onOpenUISend ? (text: string) => onOpenUISend(text, replySpeaker) : undefined), [onOpenUISend, replySpeaker]);
   const draft = React.useMemo(() => (onOpenUIDraft ? (text: string) => onOpenUIDraft(text, replySpeaker) : undefined), [onOpenUIDraft, replySpeaker]);
-  const ledgerOf = React.useContext(LedgerTargetContext);
   // 이 대화의 주인 사령관 — 사령관 자기 대화에서는 그 사령관의 말을 왼쪽 자기 말풍선으로 세운다.
   const ownerCommodore = React.useContext(ConversationCommodoreContext);
   // 높이 상한은 구성원 말풍선만. 그 밖의 지휘관·보드 없는 루트·사령관 말은 접기를 켜도 상한 없이 선다.
@@ -2044,16 +1969,10 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   // 지휘관·구성원의 응답은 채팅과 같이 마크다운이다. 흐르는 동안에는 글자 단위로 자란다.
   // 역할 이름인 사령관은 이 화면의 언어로 부른다 — 원장이 실어 오는 이름은 언어를 모른다. 별칭은 그대로 둔다.
   const speaker = entry.speaker.kind === "commodore" ? { ...entry.speaker, name: commodoreDisplayName(entry.speaker.name, t("group.commodore")) } : entry.speaker;
-  // 묶음 머리의 이름과 꼬리의 표식은 그 발화자의 원장을 여는 한 대상이다 — 탭 정지는 이름 하나, 표식은 마우스·터치용 복제 히트
-  // 영역이다. 원장이 없는 발화자(사람·사령관·명부에 없는 id)와 콜백이 없는 대화(플러그인 대화)에서는 눌리는 척하지 않는다.
-  const target = (continued && !tail) || !onOpenLedger ? null : ledgerOf(speaker, participants);
-  const open = target ? () => onOpenLedger!(target) : undefined;
-  const label = open ? t("group.speaker.openLedger", { name: speaker.name }) : undefined;
   // 생성형 UI(OpenUI 펜스)는 사령관·지휘관의 말에서만 그린다 — 구성원의 말은 지금처럼 코드 블록이다.
   const openui = speaker.kind === "commodore" || speaker.kind === "commander";
   // 표식은 묶음 꼬리(마지막으로 서는 말풍선) 옆에 선다 — 묶음 왼쪽 아래.
   const mark = !tail ? null : live ? <LiveSpeakerMark speaker={speaker} participants={participants} /> : <SpeakerMark speaker={speaker} />;
-  // 보드 행위 줄(via)의 발화자는 사람·사령관뿐이라 원장 대상이 아니다 — 단추는 일반 머리 이름에만 선다.
   // 소속 칩 — 사령관·TF 대화가 준 섹션만. 지휘관·구성원 대화는 주지 않아 이름만이다.
   const section = sectionOf?.(speaker) ?? null;
   const markdown = content?.body ?? (text.trim().length === 0
@@ -2062,9 +1981,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   const body = content?.fileTarget
     ? <CommodoreMessageLinks target={content.fileTarget} language={language}>{markdown}</CommodoreMessageLinks>
     : markdown;
-  const name = open
-    ? <button type="button" className="group-chat-speaker-hit is-name group-chat-agent-name" data-ledger-speaker={speaker.kind} aria-label={label} title={label} onClick={open}><SpeakerName speaker={speaker} avatarTone section={section} /></button>
-    : <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />;
+  const name = <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />;
   // 보고 꼬리표 — 은은한 보조 낱말. 말풍선과 문면이 다를 수 있으므로 누르면 보낸 보고 전문이 그 아래에 펼쳐진다.
   const reportTag = report ? (
     <button type="button" className="group-chat-report-tag" aria-expanded={reportOpen} aria-controls={reportOpen ? reportId : undefined} onClick={() => setReportOpen((current) => !current)}>
@@ -2072,7 +1989,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
     </button>
   ) : null;
   // 사령관이 보드로 보낸 말(via — 보드 행위에 덧붙인 말)에만 오른쪽 윤곽 말풍선을 쓴다.
-  // 1:1 사령관 대화의 답이나 태스크포스 말(via 없음)은 왼쪽 경로를 그대로 지난다(원장 이름 단추·표식 포함).
+  // 1:1 사령관 대화의 답이나 태스크포스 말(via 없음)은 왼쪽 경로를 그대로 지난다.
   // via 머리줄의 이름은 왼쪽과 같이 단추가 아닌 글자로 선다.
   if (speaker.kind === "commodore" && entry.via && entry.recipient && !(ownerCommodore && speaker.commodoreId === ownerCommodore)) {
     return (
@@ -2106,7 +2023,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
     <div className={`group-chat-agent${continued ? " is-continued" : ""}${showMark ? "" : " is-solo"}`} data-entry-id={entry.id} data-defer-layout={canDeferLayout || undefined} data-speaker-tone={rowTone ?? undefined} style={speakerNameStyle(rowTone)}>
       {showMark ? (
         <span className="group-chat-agent-mark">
-          {open && mark ? <button type="button" className="group-chat-speaker-hit is-mark" tabIndex={-1} aria-hidden="true" title={label} onClick={open}>{mark}</button> : mark}
+          {mark}
         </span>
       ) : null}
       <div className="group-chat-agent-box">
@@ -2438,34 +2355,27 @@ const WORKING_NAME_SLOT = "\u0000";
 
 /**
  * 진행 줄 — 지금 일하는 참여자(activity=running)를 모두 쌓아 보인다. 받은 전언으로 일한다고 짐작하지 않는다(계약).
- * 표식과 이름은 말풍선 머리와 같은 규칙(`ledgerTarget`)으로 그 참여자의 원장을 연다 — 지휘관이면 루트 id 라 여는 쪽이
- * 지휘관 원장으로 연다. 원장이 없는 참여자와 콜백이 없는 대화에서는 눌리는 척하지 않는다. 진행 줄은 아무도 멈추지 않는다
  * (정지는 입력창과 「구성원」 탭의 몫이다). 표식은 32px 로 서서 사이드바처럼 지금 하는 일(생각·읽기·편집…)을 연기한다.
  * 별도 줄에서는 일하는 이가 없어도 높이를 지킨다. 요약과 같은 줄(inline)에서는 빈 진행 DOM을 만들지 않고 요약이 높이를 지킨다.
  * 이름 뒤에는 지금 하는 일의 계열 낱말(「파일 읽는 중」)이 선다 — 도구 이름·인자 원문은 싣지 않는다. 표식이 연기하는 것과 같은
  * 계열이고, Objective 참여자는 그 세션의 계열을, 사령관은 대화가 넘긴 `commodoreActivity`를 읽는다. 아무의 계열도 모르면 예전
  * 낱말(「작업하는 중」) 그대로다.
  */
-export function GroupWorkingLine({ working, participants, language, onOpenLedger, computerActor = null, inline = false, workingCapsule, commodoreActivity = null }: {
+export function GroupWorkingLine({ working, language, computerActor = null, inline = false, workingCapsule, commodoreActivity = null }: {
   readonly working: readonly ConversationSpeaker[];
-  readonly participants: readonly ConversationParticipant[];
   readonly language: ConsoleLocale | undefined;
-  readonly onOpenLedger?: (objectiveId: string) => void;
   /** 컴퓨터를 지금 조작하는 참여자. 일하는 사람 중에 있으면 낱말 뒤에 도구 꼬리가 붙는다. */
   readonly computerActor?: string | null;
-  /** 같은 줄에서는 빈 높이를 예약하지 않고, 좁아져 이름이 접혀도 표식으로 원장을 열 수 있다. */
+  /** 같은 줄에서는 빈 높이를 예약하지 않는다. */
   readonly inline?: boolean;
   readonly workingCapsule?: AgentConversationProps["workingCapsule"];
   /** 일하는 사령관이 지금 하는 일의 계열(`run.step`). Objective 참여자의 계열은 여기서 세션으로 읽는다. */
   readonly commodoreActivity?: MongleActivity | null;
 }) {
   const t = getGroupT(language);
-  const ledgerOf = React.useContext(LedgerTargetContext);
   const objectiveActivities = useObjectiveMongleActivities(working.map((speaker) => (speaker.kind !== "commodore" && speaker.kind !== "human" ? speaker.objectiveId : null)));
   if (working.length === 0) return inline ? null : <div className="group-chat-working is-empty" aria-hidden="true" />;
   const coreT = getCoreT(language ?? "en");
-  const targets = working.map((speaker) => (onOpenLedger ? ledgerOf(speaker, participants) : null));
-  const openLabel = (speaker: ConversationSpeaker) => t("group.speaker.openLedger", { name: speaker.name });
   if (inline && workingCapsule) {
     // TF가 보내는 것은 발언 예고가 아니라 판단 중인 성원 집합이다. 세 명부터 모양만 합치고 이름은 모두 읽는다.
     const taskforce = workingCapsule === "taskforce";
@@ -2478,34 +2388,23 @@ export function GroupWorkingLine({ working, participants, language, onOpenLedger
       ? t("group.working.judging", { names: working.map((member) => member.name).join(" · ") })
       : step ? t("group.working.activity", { name: speaker.name, activity: conversationActivityPhrase(coreT, step) })
         : t("group.working.one", { name: speaker.name });
-    const target = taskforce ? null : targets[0];
     const capsule = <WorkingCapsule glyph={glyph} />;
     return (
       <div className="group-chat-working is-inline is-capsule" role="status" aria-atomic="true">
         <span className="agent-chat-sr-only">{label}</span>
-        {target && onOpenLedger ? (
-          <button type="button" className="group-chat-working-hit is-mark" data-ledger-speaker={speaker.kind} aria-label={openLabel(speaker)} onClick={() => onOpenLedger(target)}>
-            {capsule}
-          </button>
-        ) : capsule}
+        {capsule}
       </div>
     );
   }
   const activities = working.map((speaker, index) => (speaker.kind === "commodore" ? commodoreActivity : objectiveActivities[index] ?? null));
   const phrases = activities.some(Boolean) ? activities.map((activity) => conversationActivityPhrase(coreT, activity)) : null;
-  // 별도 줄의 표식은 마우스·터치용 복제다. 통합 줄은 이름이 0폭까지 접힐 수 있어 표식에도 원장 이름과 탭 정지를 둔다.
-  const marks = working.map((speaker, index) => {
-    const target = targets[index];
-    return target ? (
-      <button key={speakerKey(speaker)} type="button" className="group-chat-working-hit is-mark" data-ledger-speaker={speaker.kind} tabIndex={inline ? 0 : -1} aria-hidden={inline ? undefined : true} aria-label={inline ? openLabel(speaker) : undefined} title={openLabel(speaker)} onClick={() => onOpenLedger!(target)}>
-        <SpeakerMark speaker={speaker} size="lg" state="running" acting />
-      </button>
-    ) : <SpeakerMark key={speakerKey(speaker)} speaker={speaker} size="lg" state="running" acting />;
+  const marks = working.map((speaker) => {
+    return <SpeakerMark key={speakerKey(speaker)} speaker={speaker} size="lg" state="running" acting />;
   });
   return (
     <div className={`group-chat-working${inline ? " is-inline" : ""}`} role="status" style={inline ? { "--group-working-marks": `${32 + (working.length - 1) * 24}px` } as React.CSSProperties : undefined}>
       <span className="group-chat-working-stack">{marks}</span>
-      <WorkingText working={working} targets={targets} phrases={phrases} t={t} openLabel={openLabel} onOpenLedger={onOpenLedger} />
+      <WorkingText working={working} phrases={phrases} t={t} />
       {toolTail(working, computerActor, t)}
     </div>
   );
@@ -2519,80 +2418,42 @@ function toolTail(working: readonly ConversationSpeaker[], actor: string | null,
 }
 
 /**
- * 진행 줄 낱말. 한 명이면 낱말 전체가 그 원장을 여는 단추다. 여럿이면 이름마다 제 원장을 여는 단추가 되고 나머지 글자는 그대로
- * 선다. 물결(`agent-chat-live-text`)은 낱말 상자 하나에 걸어 이름 단추를 지나도 한 물결로 흐른다.
  * 계열 낱말(`phrases`)이 있으면 사람마다 「이름 · 하는 일」로 서고, 여럿이면 쉼표로 잇는다.
  */
-function WorkingText({ working, targets, phrases, t, openLabel, onOpenLedger }: {
+function WorkingText({ working, phrases, t }: {
   readonly working: readonly ConversationSpeaker[];
-  readonly targets: readonly (string | null)[];
   readonly phrases: readonly string[] | null;
   readonly t: ReturnType<typeof getGroupT>;
-  readonly openLabel: (speaker: ConversationSpeaker) => string;
-  readonly onOpenLedger: ((objectiveId: string) => void) | undefined;
 }) {
-  if (phrases) return <WorkingActivityText working={working} targets={targets} phrases={phrases} t={t} openLabel={openLabel} onOpenLedger={onOpenLedger} />;
+  if (phrases) return <WorkingActivityText working={working} phrases={phrases} t={t} />;
   if (working.length === 1) {
     const speaker = working[0]!;
-    const target = targets[0];
     const label = t("group.working.one", { name: speaker.name });
-    return target
-      ? <button type="button" className="group-chat-working-text agent-chat-live-text group-chat-working-hit is-text" data-ledger-speaker={speaker.kind} title={openLabel(speaker)} onClick={() => onOpenLedger!(target)}>{label}</button>
-      : <span className="group-chat-working-text agent-chat-live-text">{label}</span>;
+    return <span className="group-chat-working-text agent-chat-live-text">{label}</span>;
   }
-  if (!targets.some(Boolean)) {
     return <span className="group-chat-working-text agent-chat-live-text">{t("group.working.many", { names: working.map((speaker) => speaker.name).join(" · ") })}</span>;
-  }
-  const [before = "", after = ""] = t("group.working.many", { names: WORKING_NAME_SLOT }).split(WORKING_NAME_SLOT);
-  return (
-    <span className="group-chat-working-text agent-chat-live-text is-parts">
-      {before ? <span className="group-chat-working-part is-rest">{before}</span> : null}
-      {working.map((speaker, index) => {
-        const target = targets[index];
-        return (
-          <React.Fragment key={speakerKey(speaker)}>
-            {index > 0 ? <span className="group-chat-working-part is-sep">{" · "}</span> : null}
-            {target
-              ? <button type="button" className="group-chat-working-part group-chat-working-hit is-text" data-ledger-speaker={speaker.kind} title={openLabel(speaker)} onClick={() => onOpenLedger!(target)}>{speaker.name}</button>
-              : <span className="group-chat-working-part">{speaker.name}</span>}
-          </React.Fragment>
-        );
-      })}
-      {after ? <span className="group-chat-working-part is-rest">{after}</span> : null}
-    </span>
-  );
 }
 
-/** 계열 낱말이 있는 진행 줄 — 「지휘관 · 파일 고치는 중, 구현 · 명령 실행 중」. 한 명이면 줄 전체가, 여럿이면 이름이 원장 단추다. */
-function WorkingActivityText({ working, targets, phrases, t, openLabel, onOpenLedger }: {
+function WorkingActivityText({ working, phrases, t }: {
   readonly working: readonly ConversationSpeaker[];
-  readonly targets: readonly (string | null)[];
   readonly phrases: readonly string[];
   readonly t: ReturnType<typeof getGroupT>;
-  readonly openLabel: (speaker: ConversationSpeaker) => string;
-  readonly onOpenLedger: ((objectiveId: string) => void) | undefined;
 }) {
   if (working.length === 1) {
     const speaker = working[0]!;
-    const target = targets[0];
     const label = t("group.working.activity", { name: speaker.name, activity: phrases[0] ?? "" });
-    return target
-      ? <button type="button" className="group-chat-working-text agent-chat-live-text group-chat-working-hit is-text" data-ledger-speaker={speaker.kind} title={openLabel(speaker)} onClick={() => onOpenLedger!(target)}>{label}</button>
-      : <span className="group-chat-working-text agent-chat-live-text">{label}</span>;
+    return <span className="group-chat-working-text agent-chat-live-text">{label}</span>;
   }
   const [before = "", middle = "", after = ""] = t("group.working.activity", { name: WORKING_NAME_SLOT, activity: WORKING_NAME_SLOT }).split(WORKING_NAME_SLOT);
   const between = t("group.working.activitySeparator");
   return (
     <span className="group-chat-working-text agent-chat-live-text is-parts">
       {working.map((speaker, index) => {
-        const target = targets[index];
         return (
           <React.Fragment key={speakerKey(speaker)}>
             {index > 0 ? <span className="group-chat-working-part is-sep">{between}</span> : null}
             {before ? <span className="group-chat-working-part is-rest">{before}</span> : null}
-            {target
-              ? <button type="button" className="group-chat-working-part group-chat-working-hit is-text" data-ledger-speaker={speaker.kind} title={openLabel(speaker)} onClick={() => onOpenLedger!(target)}>{speaker.name}</button>
-              : <span className="group-chat-working-part">{speaker.name}</span>}
+            <span className="group-chat-working-part">{speaker.name}</span>
             <span className="group-chat-working-part is-rest">{`${middle}${phrases[index] ?? ""}${after}`}</span>
           </React.Fragment>
         );

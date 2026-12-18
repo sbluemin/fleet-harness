@@ -403,19 +403,7 @@ export interface AgentChatJournalEvent {
 }
 
 export interface AgentChatToolDetail {
-  /** 각 섹션은 실제 도구 입력·결과이며 가상의 파일시스템 스냅샷이 아니다. */
-  readonly sections: readonly {
-    readonly kind: "command" | "output" | "read" | "write" | "before" | "after" | "message" | "result";
-    readonly text: string;
-    readonly truncated?: boolean;
-    readonly totalLines?: number;
-    /** CLI Read 결과에 번호 접두가 있었다면 그 첫 번째 실제 파일 행. */
-    readonly firstLine?: number;
-    /** 정화 과정에서 실제로 내용이 가려졌을 때만 고지를 표시한다. */
-    readonly masked?: true;
-    /** Edit의 이전·새 입력 쌍. 파일 행 번호가 아니라 발췌 안의 위치다. */
-    readonly pair?: number;
-  }[];
+  readonly sections: readonly { readonly kind: "message" | "result"; readonly text: string }[];
 }
 
 const MAX_TOOL_DETAIL_CHARS = 160;
@@ -1554,9 +1542,8 @@ function toolResultEvent(id: string, isError: boolean, content: unknown, options
   // 본문으로 말한 거절은 영수증 대신 그 사유 한 줄을 싣는다.
   const delivered = ok && tool === "SendMessage";
   const quiet = delivered || (ok && tool !== undefined && (CONTENT_RESULT_TOOLS.has(tool) || WRITE_TOOLS.has(tool)));
-  const toolDetail = delivered ? null
-    : refusal !== null ? (refusal ? { sections: [detailExcerpt(refusal, 1, TOOL_DETAIL_SIDE_BYTES, false, options)] } : null)
-      : toolResultDetail(tool, content, options);
+  const result = tool && OBJECTIVE_MESSAGE_TOOLS.has(tool) ? readResultText(content) : null;
+  const toolDetail = result ? relayExcerpt("result", result, 60, options) : null;
   return {
     kind: "tool-result",
     id,
@@ -1569,7 +1556,7 @@ function toolResultEvent(id: string, isError: boolean, content: unknown, options
 /** 도구 호출 하나의 스텝. 입력이 완성된 호출만 선다. */
 function toolCallEvent(id: string | undefined, name: string, input: unknown, options: ChatEventMapOptions): AgentChatStreamEvent {
   const change = changeFromToolInput(name, input, options);
-  const toolDetail = toolInputDetail(name, input, options);
+  const toolDetail = relayInput(name, input, options);
   return {
     kind: "tool",
     name,
@@ -1738,11 +1725,8 @@ function cap(value: string, limit: number): string {
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
 }
 
-// 상세는 실제 SDK 블록의 상한 있는 발췌이며 브라우저에 노출되는 전체 트랜스크립트가 아니다.
-// 입력·결과는 편집 쌍이 여러 개여도 호출당 32 KiB 문자 예산을 절반씩 쓴다.
-// 바이트 절단 경계의 UTF-8 대체 문자와 섹션 메타데이터가 쓸 공간을 남긴다.
-const TOOL_DETAIL_SIDE_BYTES = 16 * 1024 - 256;
-type ToolDetailSection = AgentChatToolDetail["sections"][number];
+// 그룹 전언 본문과 결과는 각각 최대 16 KiB 안에서 메타데이터 자리를 남긴다.
+const RELAY_BYTES = 16 * 1024 - 256;
 
 function maskDetailSecrets(value: string): string {
   // YAML의 맨 값과 들여쓴 블록은 첫 토큰만 가리면 뒷부분이 샌다. 같은 깊이의 다음 키는 남긴다.
@@ -1786,23 +1770,17 @@ function maskDetailSecrets(value: string): string {
       });
 }
 
-function detailExcerpt(raw: string, lines: number, bytes: number, tail = false, options: ChatEventMapOptions = {}, inCode = false): ToolDetailSection & { readonly kind: "result" } {
-  // 들여쓰기와 줄바꿈을 지킨다. 일반 채팅 요약은 빈 줄을 접는다.
+function relayExcerpt(kind: "message" | "result", raw: string, lines: number, options: ChatEventMapOptions): AgentChatToolDetail {
   const normalized = raw.replace(/\r\n?/g, "\n");
-  const safe = maskDetailSecrets(options.fullPaths === true ? normalized : abbreviateAbsolutePaths(normalizePathTokens(normalized, options.cwd), inCode));
-  const all = safe.split("\n");
-  const selected = tail ? all.slice(-lines) : all.slice(0, lines);
-  const sliced = Buffer.from(selected.join("\n"), "utf8");
-  const text = sliced.length > bytes
-    ? Buffer.from(sliced.subarray(tail ? sliced.length - bytes : 0, tail ? sliced.length : bytes)).toString("utf8")
-    : selected.join("\n");
-  return { kind: "result", text, ...(safe !== normalized ? { masked: true as const } : {}), ...(all.length > selected.length || sliced.length > bytes ? { truncated: true, totalLines: all.length } : {}) };
+  const safe = maskDetailSecrets(options.fullPaths === true ? normalized : abbreviateAbsolutePaths(normalizePathTokens(normalized, options.cwd)));
+  const bytes = Buffer.from(safe.split("\n", lines).join("\n"), "utf8");
+  return { sections: [{ kind, text: bytes.subarray(0, RELAY_BYTES).toString("utf8") }] };
 }
 
-/** 목표 message 도구. 원장 동사, 그룹 전언, 휴면 이력 필터가 이 이름들을 본다. 옛 `fleet-objectives` 이름도 과거 전사 표시를 위해 알아본다. */
+/** 목표 message 도구. 그룹 전언, 휴면 이력 필터가 이 이름들을 본다. 옛 `fleet-objectives` 이름도 과거 전사 표시를 위해 알아본다. */
 export const OBJECTIVE_MESSAGE_TOOL = "mcp__fleet-objectives__message";
 export const OBJECTIVE_MESSAGE_TOOLS: ReadonlySet<string> = new Set([OBJECTIVE_MESSAGE_TOOL, "mcp__fleet-commander__member_message", "mcp__fleet-member__message_commander"]);
-/** `launch.ts` 의 세션 이름. 원장 한 줄에는 올리지 않는다. */
+/** `launch.ts` 의 세션 이름. 도구 요약에는 올리지 않는다. */
 const SESSION_NAME_SHAPED = /^objective-[0-9a-f]{6}-(?:cmdr|member-\d+)$/i;
 const ROSTER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -1810,8 +1788,8 @@ export function isSessionNameShaped(value: string): boolean {
   return SESSION_NAME_SHAPED.test(value);
 }
 
-/** 원장 한 줄. 세션 이름과 로스터 id 는 비운다. `commander` 와 역할은 클라이언트가 화면 언어로 읽는다. */
-function objectiveMessageLedgerLine(to: string): string {
+/** 도구 요약. 세션 이름과 로스터 id 는 비운다. `commander` 와 역할은 클라이언트가 화면 언어로 읽는다. */
+function objectiveMessageRecipient(to: string): string {
   const token = to.trim();
   if (token.length === 0 || isSessionNameShaped(token) || ROSTER_ID.test(token)) return "";
   return `→ ${token}`;
@@ -1865,75 +1843,18 @@ function objectiveRelayReceipt(text: string): { readonly id: string; readonly fr
   return { id: id.length > 0 ? id : `relay:${from}:${body.slice(0, 80)}`, from, body };
 }
 
-function toolInputDetail(name: string, input: unknown, options: ChatEventMapOptions): AgentChatToolDetail | null {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+function relayInput(name: string, input: unknown, options: ChatEventMapOptions): AgentChatToolDetail | null {
+  if (!OBJECTIVE_MESSAGE_TOOLS.has(name) || !input || typeof input !== "object" || Array.isArray(input)) return null;
   const row = input as Record<string, unknown>;
-  const sections: ToolDetailSection[] = [];
-  const add = (kind: ToolDetailSection["kind"], raw: unknown, lines: number, budget: number, pair?: number) => {
-    if (typeof raw !== "string" || (raw.length === 0 && !["write", "before", "after"].includes(kind)) || budget <= 0) return;
-    const excerpt = detailExcerpt(raw, lines, budget, false, options, kind === "write" || kind === "before" || kind === "after" || kind === "command");
-    sections.push({ ...excerpt, kind, ...(pair !== undefined ? { pair } : {}) });
-  };
-  if (name === "Bash" || name === "Shell") add("command", row.command, 2_000, TOOL_DETAIL_SIDE_BYTES);
-  else if (name === "Write") add("write", row.content, 200, TOOL_DETAIL_SIDE_BYTES);
-  else if (name === "Edit") {
-    add("before", row.old_string, 200, TOOL_DETAIL_SIDE_BYTES / 2, 0);
-    add("after", row.new_string, 200, TOOL_DETAIL_SIDE_BYTES / 2, 0);
-  } else if (name === "MultiEdit" && Array.isArray(row.edits)) {
-    const edits = row.edits.slice(0, 20);
-    const perPair = Math.floor(TOOL_DETAIL_SIDE_BYTES / Math.max(1, edits.length));
-    for (const [index, edit] of edits.entries()) {
-      if (!edit || typeof edit !== "object") continue;
-      const fields = edit as Record<string, unknown>;
-      add("before", fields.old_string, Math.floor(400 / Math.max(1, edits.length * 2)), Math.floor(perPair / 2), index);
-      add("after", fields.new_string, Math.floor(400 / Math.max(1, edits.length * 2)), Math.floor(perPair / 2), index);
-    }
-    if (row.edits.length > edits.length && sections.length > 0) {
-      const last = sections.length - 1;
-      sections[last] = { ...sections[last]!, truncated: true };
-    }
-  } else if (name === "SendMessage") {
-    // 수신자와 본문은 제공자 세션 신원이 아니다. 둘 다 사용자 텍스트로 취급해 가린다.
-    add("message", typeof row.to === "string" ? `→ ${row.to}\n${typeof row.message === "string" ? row.message : ""}` : row.message, 200, TOOL_DETAIL_SIDE_BYTES);
-  } else if (typeof name === "string" && OBJECTIVE_MESSAGE_TOOLS.has(name)) {
-    // 그룹 전언이 이 구간에서 `to` 를 읽는다. 세션 이름도 여기 남기되, 원장 한 줄과 펼친 표시는 클라이언트에서 지운다.
-    const to = typeof row.to === "string" ? row.to : "";
-    const body = typeof row.text === "string" ? row.text : "";
-    add("message", to.length > 0 ? `→ ${to}\n${body}` : body, 200, TOOL_DETAIL_SIDE_BYTES);
-  }
-  return sections.length > 0 ? { sections } : null;
+  const to = typeof row.to === "string" ? row.to : "";
+  const body = typeof row.text === "string" ? row.text : "";
+  return to || body ? relayExcerpt("message", to ? `→ ${to}\n${body}` : body, 200, options) : null;
 }
 
-function numberedReadContent(raw: string): { readonly text: string; readonly firstLine: number } | null {
-  const source = raw.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
-  const rows = source.map((line) => /^(?:\s*)(\d+)(?:\t|:|→)(.*)$/.exec(line));
-  if (rows.length === 0 || rows.some((row) => row === null)) return null;
-  const firstLine = Number(rows[0]![1]);
-  if (!Number.isSafeInteger(firstLine) || firstLine < 1 || rows.some((row, index) => Number(row![1]) !== firstLine + index)) return null;
-  return { firstLine, text: rows.map((row) => row![2]).join("\n") };
-}
-
-function toolResultDetail(name: string | undefined, content: unknown, options: ChatEventMapOptions): AgentChatToolDetail | null {
-  const raw = readResultText(content);
-  if (raw === null || raw.length === 0) return null;
-  const kind = name === "Read" || name === "NotebookRead" ? "read" : name === "Bash" || name === "Shell" ? "output" : "result";
-  const limit = kind === "read" ? 200 : name === "ListAgents" ? 30 : 60;
-  const numbered = kind === "read" ? numberedReadContent(raw) : null;
-  // 공개 원장은 세션 이름만 말하고 불투명한 연결 참조는 노출하지 않는다.
-  const display = name === "ListAgents" ? raw.replace(/\s+\[[0-9a-f]{6,}\]/gi, "") : numbered?.text ?? raw;
-  return { sections: [{ ...detailExcerpt(display, limit, TOOL_DETAIL_SIDE_BYTES, kind === "output", options, kind === "read"), kind,
-    ...(numbered ? { firstLine: numbered.firstLine } : {}), ...(display !== raw && name === "ListAgents" ? { masked: true as const } : {}) }] };
-}
-
-/**
- * 도구 입력에서 한 줄 요약을 뽑는다. 사람이 스캔할 좌표 성격의 필드만 고르고 상한을 둔다 —
- * 전체 입력(파일 본문·프롬프트)은 싣지 않는다. 경로 필드는 브라우저로 나가는 스트림이므로
- * raw 절대 경로 대신 표시형으로 옮긴다(Console 보안 계약).
- */
 export function summarizeToolInput(input: unknown, options: ChatEventMapOptions = {}, name?: string): string {
   if (!input || typeof input !== "object" || Array.isArray(input)) return "";
   const record = input as Record<string, unknown>;
-  if (typeof name === "string" && OBJECTIVE_MESSAGE_TOOLS.has(name) && typeof record.to === "string") return objectiveMessageLedgerLine(record.to);
+  if (typeof name === "string" && OBJECTIVE_MESSAGE_TOOLS.has(name) && typeof record.to === "string") return objectiveMessageRecipient(record.to);
   for (const key of PATH_KEYS.concat(["to", "command", "pattern", "url", "query", "description", "prompt", "subject"])) {
     const value = record[key];
     if (typeof value === "string" && value.trim().length > 0) {
@@ -1996,17 +1917,13 @@ export function summarizeToolResult(content: unknown, options: ChatEventMapOptio
  */
 const QUOTED_ABSOLUTE_PATH = /(['"`])((?:[A-Za-z]:[\\/]|\\\\|\/)[^'"`\n]*)\1/g;
 const BARE_ABSOLUTE_PATH = /(?<![^\s'"`([{=])(?:[A-Za-z]:[\\/]|\\\\|\/)[^\s'"`,;:()[\]<>]+/g;
-// 코드 발췌에는 /api/v1/x, /** 주석, 정규식, JSX 닫는 태그가 나올 수 있다.
-// 코드 안에서는 파일시스템 루트 모양만 접고 자유 출력에는 기존 규칙을 쓴다.
-const CODE_FILE_ROOT = /^\/(?:Users|home|private|var|tmp|Volumes|mnt|media|root|workspace|workspaces|srv|data|opt|usr|Applications|Library|System|etc|dev|proc|run|storage)(?:\/|$)/;
 
-function abbreviateAbsolutePaths(value: string, inCode = false): string {
-  const fold = (path: string) => !inCode || /^[A-Za-z]:[\\/]|^\\\\/.test(path) || CODE_FILE_ROOT.test(path) ? foldPath(path) : path;
+function abbreviateAbsolutePaths(value: string): string {
   return value
     // uds 배송 좌표는 일반 절대 경로 정규식을 빠져나간다. 공개 문면에서 가리고 별도의 Objective id로 해석한다.
     .replace(/\buds:\/[^\s"'<>]+/gu, "uds:…")
-    .replace(QUOTED_ABSOLUTE_PATH, (_match, quote: string, path: string) => `${quote}${fold(path)}${quote}`)
-    .replace(BARE_ABSOLUTE_PATH, (match) => fold(match));
+    .replace(QUOTED_ABSOLUTE_PATH, (_match, quote: string, path: string) => `${quote}${foldPath(path)}${quote}`)
+    .replace(BARE_ABSOLUTE_PATH, (match) => foldPath(match));
 }
 
 function foldPath(path: string): string {

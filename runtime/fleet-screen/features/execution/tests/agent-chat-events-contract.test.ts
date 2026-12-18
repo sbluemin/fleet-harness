@@ -21,7 +21,7 @@ const CHAT_JOURNAL_VECTORS = JSON.parse(
 ) as {
   readonly pluginOriginAuthored: { readonly seq: number; readonly event: unknown };
   readonly pluginOriginWithAttachment: { readonly seq: number; readonly event: unknown };
-  readonly maskedWriteToolDetail: { readonly seq: number; readonly event: unknown };
+  readonly writeSummary: { readonly seq: number; readonly event: unknown };
 };
 
 // 프레임 적용은 새 수명 경계다. 기존 매핑 계약만으로는 숨은 탭·정정 뒤의 늦은 델타를 잡지 못한다.
@@ -97,17 +97,10 @@ describe("chat journal wire contract", () => {
     expect(parsed?.event).toEqual(CHAT_JOURNAL_VECTORS.pluginOriginWithAttachment.event);
   });
 
-  it("preserves bounded and masked toolDetail sections through the browser journal parser", () => {
-    const parsed = readChatJournalEvent(JSON.stringify(CHAT_JOURNAL_VECTORS.maskedWriteToolDetail));
+  it("keeps change summaries without file contents through the browser journal parser", () => {
+    const parsed = readChatJournalEvent(JSON.stringify(CHAT_JOURNAL_VECTORS.writeSummary));
     expect(parsed?.event.kind).toBe("tool");
-    const detail = parsed?.event.kind === "tool" ? parsed.event.toolDetail : undefined;
-    expect(detail?.sections[0]?.kind).toBe("write");
-    expect(detail?.sections[0]?.truncated).toBe(true);
-    expect(JSON.stringify(detail)).toContain("[가림]");
-    expect(JSON.stringify(detail)).not.toContain("private-value");
-    expect(JSON.stringify(detail)).not.toContain("horse battery staple");
-    expect(JSON.stringify(detail)).not.toContain("SYNTHETIC-PEM-BODY-XYZ");
-    expect(JSON.stringify(detail)).not.toContain("fleet-chat-detail");
+    expect(parsed?.event).not.toHaveProperty("toolDetail");
     expect(parsed?.event).toMatchObject({ change: { added: 0, removed: 0, written: 246 } });
   });
 });

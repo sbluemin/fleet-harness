@@ -43,7 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.TrackChanges
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.MutableState
@@ -115,14 +114,13 @@ data class OwnerConversationRequest(val draft: String? = null, val objectiveId: 
 
 /**
  * The rows of the commodore detail screen, in the order of 6272638ac `CommodoreMobileProfile`: the first
- * card holds network (map), commander sessions, theaters, log and tasks; the second holds info and
+ * card holds network (map), commander sessions, theaters and tasks; the second holds info and
  * settings. Keys stay stable for UI test tags and saved navigation.
  */
 internal enum class CommodoreDetailSection(val key: String) {
   MAP("map"),
   SESSIONS("sessions"),
   THEATERS("theaters"),
-  LOG("log"),
   ROUTINES("routines"),
   INFO("info"),
   SETTINGS("settings");
@@ -131,7 +129,7 @@ internal enum class CommodoreDetailSection(val key: String) {
   val destination: CommodoreDetailSection get() = if (this == THEATERS) SETTINGS else this
 
   companion object {
-    val firstCard = listOf(MAP, SESSIONS, THEATERS, LOG, ROUTINES)
+    val firstCard = listOf(MAP, SESSIONS, THEATERS, ROUTINES)
     val secondCard = listOf(INFO, SETTINGS)
 
     fun fromKey(key: String?): CommodoreDetailSection? = entries.firstOrNull { it.key == key }
@@ -159,7 +157,6 @@ internal class CommodoreDetailLabels(val korean: Boolean) {
     CommodoreDetailSection.MAP -> if (korean) "신경망" else "Network"
     CommodoreDetailSection.SESSIONS -> if (korean) "지휘관 세션" else "Commander sessions"
     CommodoreDetailSection.THEATERS -> if (korean) "작전 구역" else "Theaters"
-    CommodoreDetailSection.LOG -> if (korean) "기록" else "Log"
     CommodoreDetailSection.ROUTINES -> if (korean) "활동" else "Tasks"
     CommodoreDetailSection.INFO -> if (korean) "정보" else "Info"
     CommodoreDetailSection.SETTINGS -> if (korean) "설정" else "Settings"
@@ -171,7 +168,7 @@ internal class CommodoreDetailLabels(val korean: Boolean) {
   /** `commodore.mobile.attention` — the sessions value that takes the awaiting tone. */
   fun isAttention(value: String): Boolean = value.startsWith(if (korean) "확인 필요 " else "Needs you ")
 
-  /** The foot line: usage · sessions · total cost (handled actions moved to the log row). */
+  /** The foot line: usage · sessions · total cost. */
   fun usageLine(sessions: Int, costUsd: Double): String {
     val cost = String.format(java.util.Locale.US, "%.2f", costUsd)
     return if (korean) "사용 · 세션 $sessions · 누적 \$$cost" else "Usage · session $sessions · total \$$cost"
@@ -188,7 +185,7 @@ internal data class CommodoreDetailSummary(
 /**
  * The value line of each row, from data the app actually holds — nothing is guessed. Mirrors the web:
  * network has none; sessions come from the sessions owner (needs you → in progress → objectives);
- * theaters show the one label or a count; the log follows the run (turn, error, retry time, handled);
+ * theaters show the one label or a count;
  * tasks show the enabled count; info shows the memory count only when there is memory; settings show
  * the commodore model.
  */
@@ -210,11 +207,6 @@ internal fun commodoreDetailValue(
       theaters.size == 1 && theaters[0].label.isNotBlank() -> CommodoreDetailValue(theaters[0].label)
       count > 0 -> CommodoreDetailValue(labels.count(count))
       else -> null
-    }
-  }
-  CommodoreDetailSection.LOG -> summary.view?.run?.let { run ->
-    commodoreLogValue(run, labels.korean)?.takeIf { it.isNotBlank() }?.let {
-      CommodoreDetailValue(it, if (run.phase == "error") CommodoreDetailTone.DANGER else CommodoreDetailTone.NONE)
     }
   }
   CommodoreDetailSection.ROUTINES -> summary.routinesEnabled?.let { CommodoreDetailValue(labels.enabledCount(it)) }
@@ -459,8 +451,6 @@ private fun CommodoreDetailHost(
                   onArchive = { if (entries?.openArchive?.invoke(commodore.id) == true) onRequest(OwnerConversationRequest()) },
                 )
               }
-              // The log, with the conversation's composer docked under it (sends land in the same transcript).
-              CommodoreDetailSection.LOG -> CommodoreLogDestination(session, commodore, labels.korean, onRequest)
               // Settings is the native profile: theaters, models, name, description and deletion. The
               // theaters row opens it too, as the web's did.
               CommodoreDetailSection.THEATERS, CommodoreDetailSection.SETTINGS ->
@@ -784,7 +774,6 @@ private fun DetailCard(
 private fun CommodoreDetailSection.icon(): ImageVector = when (this) {
   CommodoreDetailSection.MAP -> Icons.Outlined.Hub
   CommodoreDetailSection.SESSIONS -> Icons.Outlined.TrackChanges
-  CommodoreDetailSection.LOG -> Icons.AutoMirrored.Outlined.ReceiptLong
   CommodoreDetailSection.THEATERS -> Icons.Outlined.FolderOpen
   CommodoreDetailSection.ROUTINES -> Icons.Outlined.Schedule
   CommodoreDetailSection.INFO -> Icons.AutoMirrored.Outlined.LibraryBooks

@@ -178,8 +178,6 @@ extension AttentionDestination {
     switch self {
     case .commander:
       return "bubble.left.and.text.bubble.right"
-    case .ledger:
-      return "list.bullet.rectangle"
     case .information:
       return "target"
     case .question:
@@ -195,7 +193,7 @@ extension AttentionDestination {
     switch self {
     case .approvals:
       return true
-    case .commander, .ledger, .information, .question, .entry:
+    case .commander, .information, .question, .entry:
       return false
     }
   }

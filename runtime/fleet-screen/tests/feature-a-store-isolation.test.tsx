@@ -35,7 +35,6 @@ import {
 import { loadModelRoster, readModelRoster } from "../features/models/client/model-roster-store.js";
 import { clearComposerInbox, drainComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
 import { demandGroupTimeline, installGroupTimeline, resetGroupTimelineStore, useGroupTimeline } from "../features/execution/client/agent/chat/group-timeline-store.js";
-import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
 import { disposeGroupComposerDraft, fillGroupComposerDraft, getGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { agentExecution, installAgentExecution } from "../features/execution/client/agent/index.js";
 import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
@@ -143,7 +142,6 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
 const PROMOTED_RETAINED_KEYS = [
   "execution:agent",
   "execution:approvals",
-  "execution:commander-ledger",
   "execution:composer-inbox",
   "execution:group-drafts",
   "execution:marks",
@@ -229,8 +227,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     markDeparture("obj-shared");
     markIdleArrival("obj-shared");
     setObjectiveStatusDetail("obj-shared", "Alpha working");
-    setCommanderLedger("obj-shared", true);
-    const unframeLedger = frameCommanderLedger("obj-shared");
     recordObjectiveReveal({ objectiveId: "obj-shared", reason: "alpha-signal", at: 100 });
     demandGroupTimeline("obj-shared");
 
@@ -317,7 +313,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     expect(getDepartureIds().size).toBe(0);
     expect(getIdleArrivalIds().size).toBe(0);
     expect(getObjectiveStatusDetailSnapshot("obj-shared")).toEqual({ detail: null, activityChangedAt: null });
-    expect(isCommanderLedgerChosen("obj-shared")).toBe(false);
     expect(getObjectiveReveal("obj-shared")).toBeNull();
 
     // Objectives & quota stores are clean on Server B
@@ -344,7 +339,6 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     expect(getSideBarState().width).toBe(widthBeforeSwitch);
 
     // Clean up local test handles
-    unframeLedger();
     disconnectToolbarSetting();
     disposeBodyRenderer();
     resetGroupTimelineStore();
@@ -794,7 +788,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(getSessionStep("sess-shared")).toEqual({ kind: "tool", label: "write_file" });
   });
 
-  it("retains Batch 3b stores (approvals, objective-marks, commander-ledger) per server across A -> B -> A while closing transient chrome", async () => {
+  it("retains Batch 3b stores (approvals, objective-marks) per server across A -> B -> A while closing transient chrome", async () => {
     const serverA = createMockServer("srv-a", (path) => {
       if (path === "/api/v1/approvals/list") {
         return new Response(JSON.stringify({
@@ -823,9 +817,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     markIdleArrival("obj-shared");
     setObjectiveStatusDetail("obj-shared", "Alpha running");
 
-    setCommanderLedger("obj-shared", true);
-    const unframeA = frameCommanderLedger("obj-shared");
-    cleanups.push(unframeA);
 
     // ── Switch A -> B: zero Server A leak; Server B hydrates its own approvals ──
     unbindServer();
@@ -837,7 +828,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(getDepartureIds().size).toBe(0);
     expect(getIdleArrivalIds().size).toBe(0);
     expect(getObjectiveStatusDetailSnapshot("obj-shared")).toEqual({ detail: null, activityChangedAt: null });
-    expect(isCommanderLedgerChosen("obj-shared")).toBe(false);
 
     // ── Switch B -> A: Server A state preserved intact, transient popovers closed ──
     unbindServer();
@@ -849,7 +839,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(getDepartureIds().has("obj-shared")).toBe(true);
     expect(getIdleArrivalIds().has("obj-shared")).toBe(true);
     expect(getObjectiveStatusDetailSnapshot("obj-shared").detail).toBe("Alpha running");
-    expect(isCommanderLedgerChosen("obj-shared")).toBe(true);
   });
 
   it("retains objectives-state and followups per server even with identical commodore/objective IDs, stays silent on closed servers (Batch 3c)", async () => {
@@ -1238,7 +1227,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     }
   });
 
-  it("preserves group drafts, inbox, ledgers, and reveals across archive and clears them only on purge or closeObjective (M3)", async () => {
+  it("preserves group drafts, inbox, and reveals across archive and clears them only on purge or closeObjective (M3)", async () => {
     const revokedUrls: string[] = [];
     const deletePaths: string[] = [];
     let urlSeq = 0;
@@ -1294,22 +1283,19 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       pushComposerInbox("obj-dead", { files: [new File(["img2"], "inbox.png", { type: "image/png" })] }, store);
       pushComposerInbox("obj-live", { files: [new File(["img3"], "live.png", { type: "image/png" })] }, store);
 
-      setCommanderLedger("obj-dead", true, store);
-      setCommanderLedger("obj-live", true, store);
       recordObjectiveReveal({ objectiveId: "obj-dead", reason: "done", at: 1 });
       recordObjectiveReveal({ objectiveId: "obj-live", reason: "active", at: 2 });
 
-      // 1) Archive (objective:cluster-changed + leaving live records) must NOT discard group draft/inbox/ledger/reveal or issue DELETE.
+      // 1) Archive (objective:cluster-changed + leaving live records) must NOT discard group draft/inbox/reveal or issue DELETE.
       liveRecords = [{ id: "obj-live" }];
       emitEvent("objective:cluster-changed", { removedIds: ["obj-dead"] });
       for (const listener of [...consoleListeners]) listener();
       expect(readGroupComposerDraftText("obj-dead", store)).toBe("unsent group text");
-      expect(isCommanderLedgerChosen("obj-dead", store)).toBe(true);
       expect(getObjectiveReveal("obj-dead")).toMatchObject({ objectiveId: "obj-dead" });
       expect(deletePaths).toEqual([]);
       expect(revokedUrls).toEqual([]);
 
-      // 2) Permanent purge clears group draft (revoking blob URL locally with 0 remote DELETE), inbox, ledger, and reveal.
+      // 2) Permanent purge clears group draft (revoking blob URL locally with 0 remote DELETE), inbox, and reveal.
       emitEvent(OBJECTIVE_PURGED_EVENT, { objectiveId: "obj-dead" });
       expect(readGroupComposerDraftText("obj-dead", store)).toBe("");
       expect(readGroupComposerDraftText("obj-live", store)).toBe("keep me");
@@ -1317,8 +1303,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       expect(deletePaths).toEqual([]);
       expect(drainComposerInbox("obj-dead", store)).toEqual([]);
       expect(drainComposerInbox("obj-live", store)).toHaveLength(1);
-      expect(isCommanderLedgerChosen("obj-dead", store)).toBe(false);
-      expect(isCommanderLedgerChosen("obj-live", store)).toBe(true);
       expect(getObjectiveReveal("obj-dead")).toBeNull();
       expect(getObjectiveReveal("obj-live")).toMatchObject({ objectiveId: "obj-live" });
 

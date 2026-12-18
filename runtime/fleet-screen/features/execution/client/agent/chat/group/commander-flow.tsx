@@ -48,7 +48,6 @@ import "./commander-flow.css";
  *
  * - 1:1 사령관 대화(`AgentConversation`)는 기존 `GroupConversation` 을 그대로 쓰고, 목표의 지휘관·구성원 Inner Loop 만
  *   이 플로우 표면으로 보여준다.
- * - 어떤 노드나 오류 카드를 눌러도 기존 읽기 전용 원장(`onOpenLedger`) 또는 인라인 세부 검사로 직결된다.
  * - 모든 오류(`session-error`·전달 실패·실패 `plugin-notice`·CLI 차단)는 절대 접지 않고 즉시 드러낸다.
  */
 export interface CommanderFlowConversationProps {
@@ -56,7 +55,6 @@ export interface CommanderFlowConversationProps {
   readonly language: ConsoleLocale | undefined;
   readonly variant: "canvas" | "thread";
   readonly awaitingCheckpoint?: boolean;
-  readonly onOpenLedger?: (objectiveId: string) => void;
   readonly cards?: React.ReactNode;
   readonly composer?: React.ReactNode;
   /** 플릿 브라우저 안내 줄·핸드오프 카드. 대화 로그 아래, 컴포저 위에 선다. */
@@ -69,8 +67,6 @@ interface InspectedItem {
   readonly loopId: string;
   readonly title: string;
   readonly body: string;
-  readonly ledgerObjectiveId: string | null;
-  readonly ledgerName?: string;
 }
 
 const USER_SCROLL_MS = 250;
@@ -114,7 +110,6 @@ export function CommanderFlowConversation({
   language,
   variant,
   awaitingCheckpoint = false,
-  onOpenLedger,
   cards,
   composer,
   browserNotice,
@@ -443,13 +438,7 @@ export function CommanderFlowConversation({
     .filter((name): name is string => typeof name === "string");
 
   const handleNodeClick = React.useCallback((loopId: string, node: FlowNode) => {
-    // 원장이 있고, 별도 세부 텍스트 검사보다 원장 직결이 자연스러운 구성원/지휘관 노드라면 바로 원장을 연다.
-    // 단, 오류/단절/자문/트리거 노드는 인라인 검사를 먼저 띄우고 원장 버튼으로 직결할 수 있게 한다.
     const hasDetail = Boolean(node.detailBody && node.detailBody.trim().length > 0);
-    if (node.ledgerObjectiveId && onOpenLedger && node.role === "branch" && node.status !== "error") {
-      onOpenLedger(node.ledgerObjectiveId);
-      return;
-    }
     if (hasDetail) {
       setInspected((current) => (
         current?.loopId === loopId && current.title === (node.detailTitle ?? node.title)
@@ -458,16 +447,11 @@ export function CommanderFlowConversation({
               loopId,
               title: node.detailTitle ?? node.title,
               body: node.detailBody!,
-              ledgerObjectiveId: node.ledgerObjectiveId,
-              ...(node.speaker ? { ledgerName: node.speaker.name } : {}),
             }
       ));
       return;
     }
-    if (node.ledgerObjectiveId && onOpenLedger) {
-      onOpenLedger(node.ledgerObjectiveId);
-    }
-  }, [onOpenLedger]);
+  }, []);
 
   const handleEdgeClick = React.useCallback((loopId: string, edge: FlowEdge) => {
     if (edge.detailBody && edge.detailBody.trim().length > 0) {
@@ -478,15 +462,11 @@ export function CommanderFlowConversation({
               loopId,
               title: edge.detailTitle ?? edge.label,
               body: edge.detailBody!,
-              ledgerObjectiveId: edge.ledgerObjectiveId ?? null,
             }
       ));
       return;
     }
-    if (edge.ledgerObjectiveId && onOpenLedger) {
-      onOpenLedger(edge.ledgerObjectiveId);
-    }
-  }, [onOpenLedger]);
+  }, []);
 
   const showOutcomeMark = React.useMemo(() => showsSpeakerMarks(snapshot.participants), [snapshot.participants]);
 
@@ -595,7 +575,6 @@ export function CommanderFlowConversation({
                 onNodeClick={handleNodeClick}
                 onEdgeClick={handleEdgeClick}
                 onCloseInspector={closeInspector}
-                onOpenLedger={onOpenLedger}
                 onOpenUISend={onOpenUISend}
                 onOpenUIDraft={onOpenUIDraft}
               />
@@ -660,7 +639,6 @@ interface FlowLoopSectionProps {
   readonly onNodeClick: (loopId: string, node: FlowNode) => void;
   readonly onEdgeClick: (loopId: string, edge: FlowEdge) => void;
   readonly onCloseInspector: () => void;
-  readonly onOpenLedger?: (objectiveId: string) => void;
   readonly onOpenUISend?: (reply: string, speaker: ConversationSpeaker) => void;
   readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
 }
@@ -715,7 +693,6 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
     || prev.onNodeClick !== next.onNodeClick
     || prev.onEdgeClick !== next.onEdgeClick
     || prev.onCloseInspector !== next.onCloseInspector
-    || prev.onOpenLedger !== next.onOpenLedger
     || prev.onOpenUISend !== next.onOpenUISend
     || prev.onOpenUIDraft !== next.onOpenUIDraft
   ) return false;
@@ -789,7 +766,6 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
   onNodeClick,
   onEdgeClick,
   onCloseInspector,
-  onOpenLedger,
   onOpenUISend,
   onOpenUIDraft,
 }: FlowLoopSectionProps) {
@@ -1078,7 +1054,6 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             onToggleFold={() => toggleRecordFold(noteKey, folded)}
             showMark={showOutcomeMark}
             language={language}
-            onOpenLedger={onOpenLedger}
             onOpenUISend={onOpenUISend}
             onOpenUIDraft={onOpenUIDraft}
           />
@@ -1133,15 +1108,6 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
                 <div className="commander-flow-inspector-head">
                   <span className="commander-flow-inspector-title">{inspector.title}</span>
                   <div className="commander-flow-inspector-actions">
-                    {inspector.ledgerObjectiveId && onOpenLedger ? (
-                      <button
-                        type="button"
-                        className="commander-flow-action-btn"
-                        onClick={() => onOpenLedger(inspector.ledgerObjectiveId!)}
-                      >
-                        {t("group.flow.error.openLedger", { name: inspector.ledgerName ?? inspector.title })}
-                      </button>
-                    ) : null}
                     <button
                       type="button"
                       className="commander-flow-collapse-btn"
@@ -1199,7 +1165,6 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
           isOpen={isOpen}
           language={language}
           onToggle={handleToggle}
-          onOpenLedger={onOpenLedger}
         />
       )}
 
@@ -1222,7 +1187,6 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
               loopStatus={loop.status}
               language={language}
               onToggle={() => toggleReports(stage.id)}
-              onOpenLedger={onOpenLedger}
             />
           );
         }
@@ -1247,7 +1211,6 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             onToggleFold={() => toggleRecordFold(noteKey, folded)}
             showMark={showOutcomeMark}
             language={language}
-            onOpenLedger={onOpenLedger}
             onOpenUISend={onOpenUISend}
             onOpenUIDraft={onOpenUIDraft}
           />
@@ -1257,7 +1220,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
       {loop.errors.length > 0 ? (
         <div className={`commander-flow-errors${variant === "canvas" ? " is-spined" : ""}`}>
           {loop.errors.map((err) => (
-            <FlowErrorCard key={err.id} error={err} language={language} onOpenLedger={onOpenLedger} />
+            <FlowErrorCard key={err.id} error={err} language={language} />
           ))}
         </div>
       ) : null}
@@ -1285,7 +1248,6 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             onToggleFold={() => toggleRecordFold("outcome", outcomeFolded)}
             showMark={showOutcomeMark}
             language={language}
-            onOpenLedger={onOpenLedger}
             onOpenUISend={onOpenUISend}
             onOpenUIDraft={onOpenUIDraft}
           />
@@ -1308,7 +1270,6 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             onToggleFold={() => toggleRecordFold(noteKey, folded)}
             showMark={showOutcomeMark}
             language={language}
-            onOpenLedger={onOpenLedger}
             onOpenUISend={onOpenUISend}
             onOpenUIDraft={onOpenUIDraft}
           />
@@ -1393,6 +1354,7 @@ function N8nFlowBoard({
               }}
               data-flow-node={node.role}
               data-flow-node-status={node.status}
+              disabled={!node.detailBody?.trim()}
               onClick={() => onNodeClick(node)}
             >
               {incoming.has(node.id) ? <span className={`commander-flow-port is-in is-${node.status}`} aria-hidden="true" /> : null}
@@ -1426,6 +1388,7 @@ function N8nFlowBoard({
               type="button"
               className={`commander-flow-wire-badge is-${edge.status}`}
               style={{ left: `${edge.midX}px`, top: `${edge.midY}px` }}
+              disabled={!edge.detailBody?.trim()}
               onClick={() => onEdgeClick(edge)}
             >
               {edge.label}
@@ -1442,13 +1405,11 @@ function QuietThreadLoop({
   isOpen,
   language,
   onToggle,
-  onOpenLedger,
 }: {
   readonly loop: FlowLoop;
   readonly isOpen: boolean;
   readonly language: ConsoleLocale | undefined;
   readonly onToggle: () => void;
-  readonly onOpenLedger?: (objectiveId: string) => void;
 }) {
   const t = getGroupT(language);
   const actorNames = loop.miniActors.map((actor) => actor.name).join(" · ");
@@ -1478,11 +1439,9 @@ function QuietThreadLoop({
             {isOpen ? (
               <div className="commander-flow-thread-steps">
                 {loop.steps.map((step) => (
-                  <button
+                  <div
                     key={step.id}
-                    type="button"
                     className={`commander-flow-thread-step is-${step.status}`}
-                    onClick={() => { if (step.ledgerObjectiveId && onOpenLedger) onOpenLedger(step.ledgerObjectiveId); }}
                   >
                     <SpeakerMark speaker={step.actor} size="sm" state={step.status === "live" ? "running" : "idle"} />
                     <SpeakerName speaker={step.actor} avatarTone />
@@ -1494,7 +1453,7 @@ function QuietThreadLoop({
                     ) : null}
                     <span className="commander-flow-thread-step-text">{step.summary}</span>
                     {step.meta ? <span className="commander-flow-ribbon-meta">{step.meta}</span> : null}
-                  </button>
+                  </div>
                 ))}
               </div>
             ) : null}
@@ -1508,13 +1467,10 @@ function QuietThreadLoop({
 function FlowErrorCard({
   error,
   language,
-  onOpenLedger,
 }: {
   readonly error: FlowErrorItem;
   readonly language: ConsoleLocale | undefined;
-  readonly onOpenLedger?: (objectiveId: string) => void;
 }) {
-  const t = getGroupT(language);
   const isWarn = error.severity === "warn";
   const timeText = error.at !== null
     ? new Date(error.at).toLocaleTimeString(language === "ko" ? "ko-KR" : "en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
@@ -1532,17 +1488,6 @@ function FlowErrorCard({
         </span>
       </div>
       <div className="commander-flow-alert-detail">{error.detail}</div>
-      {error.ledgerObjectiveId && onOpenLedger ? (
-        <div className="commander-flow-alert-actions">
-          <button
-            type="button"
-            className={`commander-flow-action-btn${isWarn ? "" : " is-coral"}`}
-            onClick={() => onOpenLedger(error.ledgerObjectiveId!)}
-          >
-            {t("group.flow.error.openLedger", { name: error.speaker?.name ?? t("group.commander") })}
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -1566,7 +1511,6 @@ function FlowBranchReportsStage({
   loopStatus,
   language,
   onToggle,
-  onOpenLedger,
 }: {
   readonly stageKey: string;
   readonly reports: readonly FlowBranchReport[];
@@ -1575,7 +1519,6 @@ function FlowBranchReportsStage({
   readonly loopStatus: FlowLoop["status"];
   readonly language: ConsoleLocale | undefined;
   readonly onToggle: () => void;
-  readonly onOpenLedger?: (objectiveId: string) => void;
 }) {
   const t = getGroupT(language);
   const title = reports.length === 1
@@ -1631,24 +1574,12 @@ function FlowBranchReportsStage({
         {open ? (
           <div className="commander-flow-reports-grid" data-flow-record-body={stageKey}>
             {reports.map((rep) => {
-              const ledger = rep.ledgerObjectiveId && onOpenLedger ? () => onOpenLedger(rep.ledgerObjectiveId!) : undefined;
               return (
                 <div key={rep.id} className={`commander-flow-report-card is-${rep.status}`}>
                   <div className="commander-flow-report-head">
                     <span className="commander-flow-report-who">
                       <SpeakerMark speaker={rep.speaker} size="sm" state={rep.status === "live" ? "running" : "idle"} />
-                      {ledger ? (
-                        <button
-                          type="button"
-                          className="group-chat-speaker-hit is-name commander-flow-stage-speaker"
-                          aria-label={t("group.speaker.openLedger", { name: rep.speaker.name })}
-                          onClick={ledger}
-                        >
-                          <SpeakerName speaker={rep.speaker} avatarTone />
-                        </button>
-                      ) : (
                         <SpeakerName speaker={rep.speaker} className="commander-flow-stage-speaker" avatarTone />
-                      )}
                     </span>
                     <span className="commander-flow-stage-meta">{rep.meta}</span>
                   </div>
@@ -1680,7 +1611,6 @@ function FlowStageMessage({
   onToggleFold,
   showMark,
   language,
-  onOpenLedger,
   onOpenUISend,
   onOpenUIDraft,
 }: {
@@ -1696,7 +1626,6 @@ function FlowStageMessage({
   readonly onToggleFold: () => void;
   readonly showMark: boolean;
   readonly language: ConsoleLocale | undefined;
-  readonly onOpenLedger?: (objectiveId: string) => void;
   readonly onOpenUISend?: (reply: string, speaker: ConversationSpeaker) => void;
   readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
 }) {
@@ -1706,24 +1635,11 @@ function FlowStageMessage({
   const reply = React.useMemo(() => (onOpenUISend ? (text: string) => onOpenUISend(text, speaker) : undefined), [onOpenUISend, speaker]);
   const draft = React.useMemo(() => (onOpenUIDraft ? (text: string) => onOpenUIDraft(text, speaker) : undefined), [onOpenUIDraft, speaker]);
   const rowTone = speakerTone(speaker);
-  const open = speaker.objectiveId && onOpenLedger ? () => onOpenLedger(speaker.objectiveId!) : undefined;
-  const label = open ? t("group.speaker.openLedger", { name: speaker.name }) : undefined;
   const clock = formatStageClock(entry.at, language);
   const dotStatus = entry.streaming ? "live" : (isActiveWaypoint ? loopStatus : "done");
   const toggleLabel = folded ? t("group.flow.record.expand") : t("group.flow.record.collapse");
 
-  const nameEl = open ? (
-    <button
-      type="button"
-      className="group-chat-speaker-hit is-name commander-flow-stage-speaker"
-      data-ledger-speaker={speaker.kind}
-      aria-label={label}
-      title={label}
-      onClick={open}
-    >
-      <SpeakerName speaker={speaker} avatarTone />
-    </button>
-  ) : (
+  const nameEl = (
     <SpeakerName speaker={speaker} className="commander-flow-stage-speaker" avatarTone />
   );
 

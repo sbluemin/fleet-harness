@@ -1,7 +1,7 @@
 /* 더 월드 사령관·지휘관·구성원 드로어 공용 콘솔 글래스 모듈
    - 대상: ContextRailHost, CommanderFlowConversation, GroupComposer,
            DecisionCard / UseRequestGroupCard / CliFailureCard / BrowserActivityLines,
-           MemberLedger / GroupLedgerFrame / AgentLedger, CommodoreMapScreen
+           CommodoreMapScreen
    - 원칙: .the-world-root[data-sky-phase="day"|"sunset"|"night"] 글래스 토큰에 은은히 어우러지며
            콘솔 전역 테마(:root[data-theme="light"|"dark"])와 무관하게 대비와 가독성을 보장한다. */
 
@@ -477,8 +477,6 @@
 .the-world-root .the-world-real-chat-host .objectives-commodore-conversation,
 .the-world-root .the-world-real-chat-host .taskforce-conversation,
 .the-world-root .the-world-real-chat-host .commander-flow,
-.the-world-root .the-world-real-chat-host .group-ledger,
-.the-world-root .the-world-real-chat-host .agent-ledger-host,
 .the-world-root .the-world-real-chat-host .world-objective-flow-body,
 .the-world-root .the-world-real-chat-host .world-commodore-chat-body {
   flex: 1 1 auto;
@@ -1095,7 +1093,7 @@
   color: var(--wdc-ink-strong);
 }
 
-/* T1: 지휘관 원장 하단 개시 / 다시 구상 버튼 — 아바타 빨강(--board-*)과 분리해 낮·노을·밤 동일 비위험 주 채널로 통일 */
+/* T1: 지휘관 대화 하단 개시 / 다시 구상 버튼 — 아바타 빨강(--board-*)과 분리해 낮·노을·밤 동일 비위험 주 채널로 통일 */
 .the-world-root .the-world-real-chat-host .group-composer-action:not(.is-armed):not(.is-review) {
   border-color: var(--wdc-border);
   background: var(--wdc-glass-chip);
@@ -1178,55 +1176,6 @@
 
 .the-world-root .the-world-real-chat-host .agent-chat-browser-handoff-btn:hover {
   background: var(--wdc-chip-hover);
-}
-
-/* ── 6. MemberLedger / GroupLedgerFrame / AgentLedger ─────────────────────── */
-
-.the-world-root .the-world-real-chat-host .group-ledger {
-  background: transparent;
-  color: var(--wdc-ink-strong);
-}
-
-.the-world-root .the-world-real-chat-host .group-ledger-head {
-  max-width: none;
-  width: auto;
-  margin: var(--space-2) var(--space-3) 0;
-  border-color: var(--wdc-border-subtle);
-  background: var(--wdc-card);
-  color: var(--wdc-ink);
-  box-shadow: inset 0 1px 0 var(--wdc-highlight);
-}
-
-.the-world-root .the-world-real-chat-host .group-ledger-back {
-  padding: 3px 8px;
-  border: 1px solid var(--wdc-border-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--wdc-chip);
-  color: var(--wdc-ink-strong);
-  font-weight: var(--weight-medium);
-}
-
-.the-world-root .the-world-real-chat-host .group-ledger-back:hover {
-  border-color: color-mix(in oklab, var(--warn) 48%, var(--wdc-border));
-  background: var(--wdc-chip-hover);
-}
-
-.the-world-root .the-world-real-chat-host .group-ledger-operators {
-  max-width: none;
-  width: auto;
-  margin: var(--space-2) var(--space-3) 0;
-  padding: 0;
-  color: var(--wdc-ink-muted);
-}
-
-.the-world-root .the-world-real-chat-host .agent-ledger-host {
-  position: relative;
-  background: transparent;
-}
-
-.the-world-root .the-world-real-chat-host .agent-ledger {
-  background: transparent;
-  color: var(--wdc-ink-strong);
 }
 
 .the-world-root .the-world-real-chat-host .agent-chat-member-foot {
@@ -1381,7 +1330,7 @@
   color: var(--wdc-ink-strong);
 }
 
-/* ── 7b. V9 · #9: 드로어 말풍선 · 화자명 · 헤더 스테퍼 · 1/18 피커 · 공급자 아이콘 · 원장 액션 3시간대 정렬 ── */
+/* ── 7b. V9 · #9: 드로어 말풍선 · 화자명 · 헤더 스테퍼 · 1/18 피커 · 공급자 아이콘 · 대화 동작 3시간대 정렬 ── */
 
 /* V1: 낮 서랍 말풍선 카드 불투명도를 0.87(--world-read-card)로 보강해 3D 건물 비침 해소 (외곽 서랍 글래스 유지) */
 :root:not([data-theme="light"]) .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-chat-bubble.is-agent,
@@ -1415,7 +1364,7 @@
   color: var(--wdc-ink-crimson);
 }
 
-/* V9: 드로어 헤더 < 2/18 > 스테퍼 · 상태 배지 · 하단 기준 배지 · 컴포저 원형 버튼 · 원장 칩/임무 번호 유리 통일 */
+/* V9: 드로어 헤더 < 2/18 > 스테퍼 · 상태 배지 · 하단 기준 배지 · 컴포저 원형 버튼 · 대화 칩/임무 번호 유리 통일 */
 .the-world-root .the-world-drawer .the-world-drawer-switcher {
   border-color: var(--wdc-border);
   background: var(--wdc-glass-chip);
@@ -1558,7 +1507,7 @@
   color: var(--coral-ink);
 }
 
-/* 지휘관 원장 보고 펼치기 · 임무 번호 배지 유리 통일 (진행·대기·오류 상태 배지의 원색 채움은 보존한다.) */
+/* 지휘관 대화 보고 펼치기 · 임무 번호 배지 유리 통일 (진행·대기·오류 상태 배지의 원색 채움은 보존한다.) */
 .the-world-root .the-world-drawer .the-world-real-chat-host .commander-flow-collapse-btn,
 .the-world-root .the-world-drawer .the-world-real-chat-host .commander-flow-record-btn,
 .the-world-root .the-world-drawer .the-world-real-chat-host .commander-flow-mini-chip {
@@ -1654,8 +1603,7 @@
   .the-world-root .the-world-real-chat-host .context-rail-chip,
   .the-world-root .the-world-real-chat-host .context-rail-card:not(.anchored-popover *),
   .the-world-root .the-world-real-chat-host .context-rail-fly.anchored-popover::before,
-  .the-world-root .the-world-real-chat-host .commodore-map-stage-panel,
-  .the-world-root .the-world-real-chat-host .group-ledger-head {
+  .the-world-root .the-world-real-chat-host .commodore-map-stage-panel {
     border: 1px solid ButtonText;
   }
 }

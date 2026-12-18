@@ -15,7 +15,7 @@ function cleanLabel(value?: string | null): string | null {
   return trimmed.length > 0 && !UUID_RE.test(trimmed) ? trimmed : null;
 }
 
-/** 사령관 원장·대화의 열기 포트 — 같은 소유자의 목표와 목록에 있는 사령관만 받고 mission:N은 받지 않는다. */
+/** 사령관 대화의 열기 포트 — 같은 소유자의 목표와 목록에 있는 사령관만 받고 mission:N은 받지 않는다. */
 export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: string) => void, openCommodore?: (id: string) => void): OpenUIOpenPort {
   // 목록 도착·삭제·아바타 변경 때 렌더 판정도 갱신하고, 클릭 시에는 캐시된 목록이 아닌 현재 목록을 다시 확인한다.
   const index = useCommodoreObjectiveIndex(theaterId);

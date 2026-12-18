@@ -10,8 +10,6 @@ export interface ConversationPillTakeover {
   readonly id: string;
   readonly key: string;
   readonly label: string;
-  readonly ownerLabel: string;
-  readonly onOwnerPress?: (() => void) | undefined;
   readonly onKeyDown: KeyboardEventHandler<HTMLElement>;
   readonly content: ReactNode;
 }

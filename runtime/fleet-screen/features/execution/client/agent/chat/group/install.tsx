@@ -4,7 +4,6 @@ import { OpenUINavigationContext } from "../../openui-boundary.js";
 import type { ConversationSpeaker, GroupConversationActions } from "../../../../shared/conversation/types.js";
 import * as React from "react";
 
-import { getState, selectNestedBody, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import { getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ObjectiveRecord } from "../../../../../../core/client/src/integration/types.js";
@@ -16,19 +15,16 @@ import {
 import { stopAgentChatTurn } from "../../api.js";
 import { CliFailureCard } from "../../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../../commodore/client/i18n/index.js";
-import { ComputerUseStopButton, useAllObjectiveUseRequests, useComputerActor, useObjectiveComputerOperators, type ObjectiveUseRequest } from "../../../../../computer-use/client/computer-screen-share.js";
+import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../../computer-use/client/computer-screen-share.js";
 import { BrowserActivityLines } from "../../../../../browser/client/browser-activity.js";
 import { ChatFileDialog } from "../../chat-file-dialog.js";
 import { MarkdownLinkBoundary } from "../../markdown-link-boundary.js";
 import { useObjectiveLinks } from "../../objective-links.js";
 import { isGroupConversationRoot, useGroupClusters, useGroupConversationStatus, useGroupTimeline } from "../group-timeline-store.js";
-import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger, subscribeCommanderLedger, useCommanderLedgerChosen } from "./commander-ledger.js";
 import { DecisionCard, UseRequestGroupCard } from "./group-cards.js";
 import { fillGroupComposerDraft, GroupComposer } from "./group-composer.js";
 import { CommanderFlowConversation } from "./commander-flow.js";
-import { GroupLedgerFrame } from "./group-conversation.js";
-import { getGroupT } from "./group-chat-i18n.js";
-import { SpeakerMark, useLocalizedSnapshot } from "./speaker-mark.js";
+import { useLocalizedSnapshot } from "./speaker-mark.js";
 import { registerObjectiveContextRail } from "./context-rail.js";
 
 /**
@@ -40,9 +36,6 @@ import { registerObjectiveContextRail } from "./context-rail.js";
  * 가운데 칸 규칙:
  * - 목표 대화의 뿌리(지휘관)이거나 구성원을 가진 채팅 루트를 보고 있으면 그룹 대화가 선다 — 구성원이 아직 없는 지휘관도
  *   같은 화면이다. 루트의 기존 본문은 칸에 붙지 않으므로 본문 풀에서 주차되고(bodyLive=false) 자기 소켓을 열지 않는다.
- * - 작업 줄·진행 메모 링크·전언 화면·목표 팝업을 누르면 그 참여자의 기존 본문을 읽기 전용 틀에 넣어 세운다.
- *   구성원은 셸의 구성원 본문 선택이, 지휘관은 `commander-ledger` 가 고른다(셸의 선택은 루트 자신을 고를 수 없다). 원장에는
- *   사람 입력 틀이 없고, 틀 머리의 「대화로 돌아가기」가 대화로 데려온다.
  * - 목표가 아닌 1:1 채팅이거나 루트가 터미널(CLI)로 열려 있으면 기본 본문을 그대로 둔다.
  */
 export function installGroupConversationSurface(): () => void {
@@ -50,25 +43,6 @@ export function installGroupConversationSurface(): () => void {
   const disposeComposer = setConversationStandInComposer((objectiveId, language) => <StandInComposer key={objectiveId} rootId={objectiveId} language={language} />);
   const disposeRail = registerObjectiveContextRail();
   return () => { disposeRail(); disposeComposer(); disposeBody(); };
-}
-
-/** 원장을 연다 — 루트 id 면 지휘관 원장, 구성원 id 면 그 구성원 원장, null 이면 대화로 돌아간다. 둘은 동시에 서지 않는다. */
-export function openLedger(rootId: string, objectiveId: string | null): void {
-  const commander = objectiveId === rootId;
-  setCommanderLedger(rootId, commander);
-  selectNestedBody(rootId, commander ? null : objectiveId);
-}
-
-/** 지금 연 원장의 참여자 — 지휘관이면 루트 id, 구성원이면 그 id, 대화를 보고 있으면 null. */
-export function ledgerObjectiveId(rootId: string): string | null {
-  return getState().nestedBodySelection[rootId] ?? (isCommanderLedgerChosen(rootId) ? rootId : null);
-}
-
-/** 원장 고름(구성원 본문 선택·지휘관 원장)이 바뀌면 깨운다. */
-export function subscribeLedger(listener: () => void): () => void {
-  const offConsole = subscribeConsole(listener);
-  const offCommander = subscribeCommanderLedger(listener);
-  return () => { offConsole(); offCommander(); };
 }
 
 /** 이 채팅 루트의 가운데 칸이 그룹 대화인가 — 목표 대화의 뿌리이거나 구성원을 가진 채팅. */
@@ -88,13 +62,9 @@ function GroupConversationBody({ context }: { readonly context: ConversationBody
   const status = useGroupConversationStatus(context.objectiveRecord, context.nestedObjectiveRecords.length > 0);
   if (status === "unknown") return null;
   if (status === "single") return <>{context.defaultBody}</>;
-  if (context.bodyObjective.id !== context.objectiveRecord.id) {
-    return <MemberLedger root={context.objectiveRecord} member={context.bodyObjective} language={context.language}>{context.defaultBody}</MemberLedger>;
-  }
   // 데스크톱 가운데 칸의 그룹 대화는 루트(지휘관) Objective 본문 대신 선다 — 그 본문의 채팅 링크 경계를 잃지 않게 같은 길로 감싼다.
-  // 구성원·지휘관 원장(MemberLedger)은 기본 본문을 그대로 세우므로 그 본문의 경계가 이미 있다.
   const links: GroupLinkPorts = { navigate: context.navigate, ...(context.openObjectiveBrowser ? { openObjectiveBrowser: context.openObjectiveBrowser } : {}) };
-  return <RootBody root={context.objectiveRecord} language={context.language} links={links}>{context.defaultBody}</RootBody>;
+  return <RootBody root={context.objectiveRecord} language={context.language} links={links} />;
 }
 
 /** 가운데 칸이 기본 본문 대신 그룹 대화를 세울 때 넘겨받는 링크 창구 — 기본 본문(루트 Objective 본문)이 받는 것과 같은 자리다. */
@@ -103,9 +73,7 @@ interface GroupLinkPorts {
   readonly openObjectiveBrowser?: () => void;
 }
 
-function RootBody({ root, language, links, children }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly links?: GroupLinkPorts; readonly children: React.ReactNode }) {
-  const commanderLedger = useCommanderLedgerChosen(root.id);
-  if (commanderLedger) return <MemberLedger root={root} member={root} language={language}>{children}</MemberLedger>;
+function RootBody({ root, language, links }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly links?: GroupLinkPorts }) {
   return links
     ? <GroupLinkBoundary root={root} language={language} ports={links}><RootConversation root={root} language={language} /></GroupLinkBoundary>
     : <RootConversation root={root} language={language} />;
@@ -153,7 +121,6 @@ function RootConversation({ root, language }: { readonly root: ObjectiveRecord; 
   const snapshot = useLocalizedSnapshot(useGroupTimeline(root.id), language);
   const actions = useGroupConversationActions(root.id);
   const useRequests = useGroupUseRequests(root.id);
-  const openMemberLedger = React.useCallback((objectiveId: string) => openLedger(root.id, objectiveId), [root.id]);
   const clusters = useGroupClusters();
   const conversation = clusters.find((cluster) => cluster.conversation?.objectiveId === root.id)?.conversation;
   const openUIOpen = conversation?.openUIOpen;
@@ -215,7 +182,6 @@ function RootConversation({ root, language }: { readonly root: ObjectiveRecord; 
         language={language}
         variant="canvas"
         awaitingCheckpoint={Boolean(decision) || useRequests.length > 0}
-        onOpenLedger={openMemberLedger}
         cards={cards}
         composer={composer}
         browserNotice={<BrowserActivityLines objectiveId={root.id} />}
@@ -234,7 +200,6 @@ function StandInComposer({ rootId, language }: { readonly rootId: string; readon
   useConversationDockHeight(dockRef);
   const snapshot = useLocalizedSnapshot(useGroupTimeline(rootId), language);
   const actions = useGroupConversationActions(rootId);
-  const conversation = useGroupClusters().find((cluster) => cluster.conversation?.objectiveId === rootId)?.conversation;
   return <div ref={dockRef} className="group-standin-dock">
     <GroupComposer rootObjectiveId={rootId} snapshot={snapshot} actions={actions} language={language} onStopOne={stopOne} />
   </div>;
@@ -243,53 +208,4 @@ function StandInComposer({ rootId, language }: { readonly rootId: string; readon
 /** 한 명 정지 — 기존 실행 중 중지 경로(채팅 턴만 닫는다. 백그라운드 작업은 그대로). */
 function stopOne(speaker: ConversationSpeaker): Promise<void> {
   return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId, undefined, getActiveServer()) : Promise.resolve();
-}
-
-export function MemberLedger({ root, member, language, onBack, children }: {
-  readonly root: ObjectiveRecord;
-  readonly member: ObjectiveRecord;
-  readonly language: "en" | "ko";
-  readonly onBack?: () => void;
-  readonly children: React.ReactNode;
-}) {
-  const snapshot = useLocalizedSnapshot(useGroupTimeline(root.id), language);
-  const commander = member.id === root.id;
-  const speaker: ConversationSpeaker = snapshot.participants.find((participant) => participant.speaker.objectiveId === member.id)?.speaker
-    ?? { kind: commander ? "commander" : "member", name: member.title, objectiveId: member.id };
-  // 지휘관 본문은 평소 입력 틀을 가진 채팅이다 — 이 틀 안에 선 동안만 구성원 원장처럼 입력 틀을 뺀다(commander-ledger).
-  React.useLayoutEffect(() => (commander ? frameCommanderLedger(root.id) : undefined), [commander, root.id]);
-  // 원장에서는 공유창 대신 조작 상태와 개별 중지 동작만 제공한다.
-  const shared = useConsoleState().nestedObjectiveRecords.some((objectiveRecord) => objectiveRecord.parentObjectiveId === root.id);
-  const actorId = useComputerActor(root.id);
-  const operators = useObjectiveComputerOperators([root.id]);
-  const speakerOfActor = (id: string) => snapshot.participants.find((participant) => participant.speaker.objectiveId === id)?.speaker ?? null;
-  const actor = shared && actorId ? speakerOfActor(actorId) : null;
-  const t = getGroupT(language);
-  const notice = shared && operators.length > 0 ? (
-    <div className="group-ledger-operators" role="status">
-      {operators.map((operator) => {
-        const opSpeaker = speakerOfActor(operator.actor);
-        const appsText = operator.apps.join(", ");
-        const who = opSpeaker?.name ?? operator.actor;
-        const target = appsText ? `${who} · ${appsText}` : who;
-        return (
-          <span key={operator.id} className="agent-computer-operator" data-computer-operator-id={operator.id}>
-            {opSpeaker ? <SpeakerMark speaker={opSpeaker} size="sm" /> : null}
-            <span>{appsText ? `${t("group.computer.operating", { name: who })} (${appsText})` : t("group.computer.operating", { name: who })}</span>
-            <ComputerUseStopButton operatorId={operator.id} target={target} />
-          </span>
-        );
-      })}
-    </div>
-  ) : actor ? (
-    <div className="group-ledger-operators" role="status">
-      <SpeakerMark speaker={actor} size="sm" />
-      <span>{t("group.computer.operating", { name: actor.name })}</span>
-    </div>
-  ) : null;
-  return (
-    <GroupLedgerFrame speaker={speaker} language={language} notice={notice} onBack={onBack ?? (() => openLedger(root.id, null))}>
-      {children}
-    </GroupLedgerFrame>
-  );
 }

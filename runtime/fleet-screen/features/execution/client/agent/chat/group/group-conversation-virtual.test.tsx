@@ -534,21 +534,21 @@ describe("GroupConversation mount-window integration contracts", () => {
   it("pins focused and expanded (<details>) rows off-screen in document order and expands cleanly when Tab/Shift+Tab crosses unmounted boundaries", () => {
     const entries: AgentConversationEntry[] = [];
     for (let i = 0; i < 90; i += 1) {
-      if (i === 5) {
+      if (i === 2) {
+        entries.push(makeBoardAction(2, { id: "msg-2" }));
+      } else if (i === 5) {
         entries.push(makeBoardAction(5));
       } else {
         entries.push(makeMessage(i, {
-          speaker: i === 2 || i === 88 ? COMMANDER : HUMAN,
+          speaker: i === 88 ? COMMANDER : HUMAN,
         }));
       }
     }
-    const onOpenLedger = vi.fn();
     const { host, log } = mountConversation({
       snapshot: makeSnapshot(entries),
       language: "en",
       older: { label: "Load older", loading: false, load: vi.fn() },
       composer: <button type="button" data-testid="composer-btn">Send</button>,
-      onOpenLedger,
     });
 
     // 1) 맨 위로 스크롤해 msg-2 에 포커스하고 act-5(<details>)를 펼친 뒤 맨 아래로 스크롤한다.
@@ -557,12 +557,12 @@ describe("GroupConversation mount-window integration contracts", () => {
       log.scrollTop = 0;
       log.dispatchEvent(new Event("scroll"));
     });
-    const nameplateBtn = log.querySelector<HTMLButtonElement>('[data-entry-id="msg-2"] .group-chat-speaker-hit.is-name')!;
+    const actionSummary = log.querySelector<HTMLElement>('[data-entry-id="msg-2"] summary')!;
     const detailsEl = log.querySelector<HTMLDetailsElement>('[data-entry-id="act-5"]')!;
-    expect(nameplateBtn).not.toBeNull();
+    expect(actionSummary).not.toBeNull();
     expect(detailsEl).not.toBeNull();
     act(() => {
-      nameplateBtn.focus();
+      actionSummary.focus();
       detailsEl.open = true;
       detailsEl.dispatchEvent(new Event("toggle"));
     });
@@ -573,7 +573,7 @@ describe("GroupConversation mount-window integration contracts", () => {
       log.dispatchEvent(new Event("scroll"));
     });
     // 화면 밖으로 나가도 포커스 행(msg-2)과 펼친 <details> 행(act-5)은 언마운트되지 않고 상태·포커스를 보존한다.
-    expect(document.activeElement).toBe(nameplateBtn);
+    expect(document.activeElement).toBe(actionSummary);
     expect(log.querySelector<HTMLDetailsElement>('[data-entry-id="act-5"]')?.open).toBe(true);
     expect(log.querySelectorAll("[data-virtual-spacer]").length).toBeGreaterThan(0);
 
@@ -588,7 +588,7 @@ describe("GroupConversation mount-window integration contracts", () => {
     //    브라우저 기본 탭 순서가 중간 링크·단추를 하나도 건너뛰지 않도록 한다.
     const tabEvent = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
     act(() => {
-      nameplateBtn.dispatchEvent(tabEvent);
+      actionSummary.dispatchEvent(tabEvent);
     });
     expect(tabEvent.defaultPrevented).toBe(false);
     expect(log.querySelectorAll("[data-virtual-spacer]").length).toBe(0);
@@ -600,7 +600,6 @@ describe("GroupConversation mount-window integration contracts", () => {
       language: "en",
       older: { label: "Load older", loading: false, load: vi.fn() },
       composer: <button type="button" data-testid="composer-btn-2">Send</button>,
-      onOpenLedger,
     });
     const olderBtn = olderMount.log.querySelector<HTMLButtonElement>(".group-chat-older")!;
     expect(olderMount.log.querySelector('[data-entry-id="msg-2"]')).toBeNull();
@@ -616,7 +615,6 @@ describe("GroupConversation mount-window integration contracts", () => {
       snapshot: makeSnapshot(entries),
       language: "en",
       composer: <button type="button" data-testid="composer-btn-3">Send</button>,
-      onOpenLedger,
     });
     act(() => {
       dockMount.log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -9000 }));

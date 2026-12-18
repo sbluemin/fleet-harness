@@ -10,7 +10,6 @@ import { useObjectiveTheater } from "./board.js";
 import { useCommodoreMongleActivity } from "./commodore-avatar.js";
 import {
   actionFailureWord,
-  commodoreChatEntries,
   commodoreCliFailure,
   commodoreConsultationCutoff,
   commodoreConversationEntries,
@@ -25,14 +24,13 @@ import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreChatWidthButton } from "./commodore-chat-width.js";
 import { CommodoreClearButton, CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { readCommodoreList } from "./commodore-list.js";
-import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
+import { commodoreParticipants } from "./commodore-participants.js";
 import { useCommodoreDecisionDock, type CommodoreDecisionAskRequest } from "./commodore-person-inbox.js";
 import { subscribeCommodoreSettingsOutcome } from "./commodore-settings-outcome.js";
 import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import {
   commodoreConversationRenderer,
   commodoreFileTarget,
-  commodoreLedgerRenderer,
   loadCommodore,
   loadTranscript,
   messageCommodore,
@@ -89,16 +87,12 @@ export interface CommodoreChatPaneProps {
   readonly composerActions?: boolean | undefined;
   /** 메인 Console 데스크톱 사령관 대화에서 자문·목표 보드 동작을 오른쪽 목표 패널로 분리한다. */
   readonly separateObjectives?: boolean | undefined;
-  /** 호스트가 직접 주입할 대화·원장 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
+  /** 호스트가 직접 주입할 대화 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
   readonly Conversation?: ReturnType<typeof commodoreConversationRenderer> | undefined;
-  readonly Ledger?: ReturnType<typeof commodoreLedgerRenderer> | undefined;
-  /** 제어형 원장 열림 상태(메인 창은 탭·표면 전환 동안 모듈 상태로 유지, 팝업은 로컬 상태). */
-  readonly ledgerOpen?: boolean | undefined;
-  readonly onLedgerOpenChange?: ((open: boolean) => void) | undefined;
   /** 제어형 실패 한 줄(메인 창은 머리 pill 비우기 단추와 공유). */
   readonly failure?: string | null | undefined;
   readonly onFailureChange?: ((message: string | null) => void) | undefined;
-  /** 메인 창 신경망 지도 모드처럼 대화 본문 대신 세울 화면. 있으면 대화/원장 대신 그린다. */
+  /** 메인 창 신경망 지도 모드처럼 대화 본문 대신 세울 화면. 있으면 대화 대신 그린다. */
   readonly alternateBody?: ReactNode | undefined;
   /** 대화 본문 아래에 덧붙이는 호스트 전용 부속(메인 창 화면공유·브라우저 미리보기 등). */
   readonly afterLog?: ReactNode | ((state: CommodoreChatPaneState) => ReactNode) | undefined;
@@ -108,7 +102,7 @@ export interface CommodoreChatPaneProps {
 
 /**
  * 메인 Console 사령관 대화(`CommodoreConversationBody`)와 데스크톱 컴패니언 채팅 팝업(`mountCompanionChat`)이
- * 함께 쓰는 단일 사령관 대화 본문(SSOT). 대화 목록·라이브 스트림·재시도 배너·원장·결정 대기함·입력/전송
+ * 함께 쓰는 단일 사령관 대화 본문(SSOT). 대화 목록·라이브 스트림·재시도 배너·결정 대기함·입력/전송
  * 컴포저를 한 곳에서 조립하고, 지도·화면공유·창 크롬처럼 호스트마다 다른 기능만 prop 경계로 분리한다.
  */
 export function CommodoreChatPane({
@@ -131,9 +125,6 @@ export function CommodoreChatPane({
   composerActions = false,
   separateObjectives = false,
   Conversation: conversationOverride,
-  Ledger: ledgerOverride,
-  ledgerOpen: controlledLedgerOpen,
-  onLedgerOpenChange,
   failure: controlledFailure,
   onFailureChange,
   alternateBody = null,
@@ -153,14 +144,10 @@ export function CommodoreChatPane({
   const title = hasAuthoritativeName ? resolvedName : (displayLabel ?? resolvedName);
 
   const [localFailure, setLocalFailure] = useState<string | null>(null);
-  const [localLedgerOpen, setLocalLedgerOpen] = useState(false);
-  const [peerLedger, setPeerLedger] = useState<ConversationSpeaker | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
   useEffect(() => {
     setLocalFailure(null);
-    setLocalLedgerOpen(false);
-    setPeerLedger(null);
   }, [commodoreId]);
 
   const setFailure = useCallback((next: string | null) => {
@@ -190,7 +177,6 @@ export function CommodoreChatPane({
   const run = view?.run;
   const turning = run?.phase === "turn";
   const Conversation = conversationOverride ?? commodoreConversationRenderer();
-  const Ledger = ledgerOverride ?? commodoreLedgerRenderer();
   const index = useCommodoreObjectiveIndex(commodoreId);
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const splitProjection = useMemo(
@@ -271,68 +257,6 @@ export function CommodoreChatPane({
     } : null),
     [reveal, target, onConsumeReveal],
   );
-
-  const setLedgerOpen = useCallback((open: boolean) => {
-    if (onLedgerOpenChange) onLedgerOpenChange(open);
-    else setLocalLedgerOpen(open);
-  }, [onLedgerOpenChange]);
-
-  const ledgerOpen = (controlledLedgerOpen ?? localLedgerOpen) && Ledger !== null;
-
-  useEffect(() => {
-    if (!reveal || !ledgerOpen || target === null) return;
-    if (reveal.match === "message") {
-      setLedgerOpen(false);
-      return;
-    }
-    const nonce = reveal.nonce;
-    const frame = requestAnimationFrame(() => { onConsumeReveal?.(nonce); });
-    return () => cancelAnimationFrame(frame);
-  }, [reveal, ledgerOpen, target, onConsumeReveal, setLedgerOpen]);
-
-  const hasTurn = turning || entries.some(
-    (entry) => entry.kind === "wake" || entry.kind === "text" || entry.kind === "tool" || entry.kind === "result" || entry.kind === "ask",
-  );
-  const runningAt = turning ? entries.findLast((entry) => entry.kind === "wake")?.at ?? entries[0]?.at : undefined;
-  const [ledgerReveal, setLedgerReveal] = useState<{ readonly at: number; readonly nonce: number } | null>(null);
-  const showInLedger = useCallback((at: number) => {
-    setLedgerReveal((previous) => ({ at, nonce: (previous?.nonce ?? 0) + 1 }));
-  }, []);
-
-  const openLedger = useMemo<AgentConversationProps["openLedger"]>(
-    () => ((hasTurn || participants.length > 1) && Ledger
-      ? (ledgerTarget) => {
-        if (ledgerTarget.commodoreId && ledgerTarget.commodoreId !== commodoreId) {
-          setPeerLedger(ledgerTarget);
-          return;
-        }
-        if (runningAt !== undefined) showInLedger(runningAt);
-        else setLedgerReveal(null);
-        setLedgerOpen(true);
-      }
-      : null),
-    [hasTurn, Ledger, runningAt, commodoreId, participants.length, showInLedger, setLedgerOpen],
-  );
-
-  useEffect(() => {
-    if (reveal && reveal.match !== "message" && ledgerOpen) showInLedger(reveal.at);
-  }, [reveal?.nonce, reveal, ledgerOpen, showInLedger]);
-
-  const ledgerEntries = useMemo(
-    () => (ledgerOpen ? commodoreChatEntries(t, commodoreId, entries, live, view?.state.asks, index) : []),
-    [ledgerOpen, t, commodoreId, entries, live, view?.state.asks, index],
-  );
-  const lastSession = useMemo(
-    () => entries.findLast((entry) => entry.kind === "session" && entry.model !== undefined),
-    [entries],
-  );
-  const ledgerCoordinates = useMemo(() => {
-    const liveSession = run?.session;
-    if (liveSession) return { model: liveSession.model, effort: liveSession.effort ?? null };
-    return lastSession?.kind === "session" && lastSession.model
-      ? { model: lastSession.model, effort: lastSession.effort ?? null }
-      : null;
-  }, [run?.session, lastSession]);
 
   const sendOpenUI = useCallback((text: string) => {
     void messageCommodore(commodoreId, text).catch(() => undefined);
@@ -451,62 +375,39 @@ export function CommodoreChatPane({
       <div className="objectives-commodore-conversation-stage">
         {showChat ? (
           <div className="objectives-commodore-conversation-chat" inert={chatInert} aria-hidden={chatInert || undefined}>
-            {peerLedger ? (
-              <div className="objectives-commodore-ledger" data-commodore-ledger="">
-                <CommodorePeerLedger speaker={peerLedger} language={language} onBack={() => setPeerLedger(null)} />
-              </div>
-            ) : ledgerOpen && Ledger ? (
-              <div className="objectives-commodore-ledger" data-commodore-ledger="">
-                <Ledger
-                  speaker={speaker}
-                  commodoreId={commodoreId}
+            <div className="objectives-commodore-conversation-log">
+              {Conversation ? (
+                <Conversation
+                  entries={items}
+                  participants={participants}
+                  speakerMarks={false}
+                  speakerNames={false}
+                  working={working}
                   language={language}
-                  onBack={() => setLedgerOpen(false)}
-                  entries={ledgerEntries}
-                  reveal={ledgerReveal}
+                  commodoreId={commodoreId}
+                  messageContent={entry => !readOnly && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId
+                    ? { fileTarget: commodoreFileTarget(commodoreId) } : undefined}
+                  commodoreActivity={activity}
+                  loading={!transcriptLoaded}
+                  empty={t("commodore.log.empty")}
                   older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
+                  reveal={revealEntry}
+                  onOpenReportObjective={onOpenReportObjective}
+                  openBoardAction={openBoardAction}
+                  boardActionFlow
                   references={references}
                   openUIOpen={openUIOpen}
-                  coordinates={ledgerCoordinates}
-                  openui
+                  cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} {...(view?.state.model ? { model: view.state.model } : {})} entries={entries} onFail={fail} />}
+                  decision={dock}
+                  decisionInComposer={decisionShell}
+                  composer={renderComposer()}
+                  inlineWorking={inlineWorking}
+                  workingCapsule="commodore"
+                  composerTopEntries={composerTopEntries}
+                  {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
                 />
-              </div>
-            ) : (
-              <div className="objectives-commodore-conversation-log">
-                {Conversation ? (
-                  <Conversation
-                    entries={items}
-                    participants={participants}
-                    speakerMarks={false}
-                    speakerNames={false}
-                    working={working}
-                    language={language}
-                    commodoreId={commodoreId}
-                    messageContent={entry => !readOnly && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId
-                      ? { fileTarget: commodoreFileTarget(commodoreId) } : undefined}
-                    commodoreActivity={activity}
-                    loading={!transcriptLoaded}
-                    empty={t("commodore.log.empty")}
-                    older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
-                    reveal={revealEntry}
-                    onOpenReportObjective={onOpenReportObjective}
-                    openBoardAction={openBoardAction}
-                    boardActionFlow
-                    openLedger={openLedger}
-                    references={references}
-                    openUIOpen={openUIOpen}
-                    cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} {...(view?.state.model ? { model: view.state.model } : {})} entries={entries} onFail={fail} />}
-                    decision={dock}
-                    decisionInComposer={decisionShell}
-                    composer={renderComposer()}
-                    inlineWorking={inlineWorking}
-                    workingCapsule="commodore"
-                    composerTopEntries={composerTopEntries}
-                    {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
-                  />
-                ) : renderComposer()}
-              </div>
-            )}
+              ) : renderComposer()}
+            </div>
             {typeof afterLog === "function" ? afterLog(paneState) : afterLog}
           </div>
         ) : null}

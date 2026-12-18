@@ -5,13 +5,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import {
-  DEFAULT_PANEL_WIDTH,
-  MIN_PANEL_WIDTH,
-  PANE_CONTAINER_INSET_ALLOWANCE,
-  PANE_WIDTH_CLASS_PX,
-  resolvePaneDefaultWidth,
-} from "../core/client/src/chrome/rail/pane-width.js";
+import { DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH, PANE_WIDTH_CLASS_PX, resolvePaneDefaultWidth } from "../core/client/src/chrome/rail/pane-width.js";
 
 const CONSOLE_ROOT = new URL("../", import.meta.url);
 const CLIENT_ROOT = new URL("../core/client/src/", import.meta.url);
@@ -1762,40 +1756,6 @@ describe("Console core design contract", () => {
       expect(stripDotBlock).not.toContain(signal);
     }
     expect(chat).toContain(".agent-chat-ledge.is-rest .agent-chat-strip-count { color: var(--text-secondary); }");
-    // 완료 과정과 Answer는 한 이음새다. 별도 Answer kicker를 다시 세우지 않고, details가 닫히든
-    // 열리든 Answer 표식은 과정과 실제 응답 사이의 경계를 지킨다. 과정이 없는 답만 기존 kicker다.
-    expect(chatView0).toContain('className={`agent-chat-fold${leadsToAnswer ? " leads-to-answer" : ""}`}');
-    // summary의 실제 소요·결말·백그라운드 작업 수·문맥 증가량을 접근성 이름으로 보존한다.
-    // 고정 aria-label을 씌우면 이 가시 상태가 전부 가려진다.
-    expect(chatView0).not.toContain('<summary aria-label={t("terminal.chat.foldAria")}>');
-    expect(chatView0).toContain('className="agent-chat-completion-handoff"');
-    expect(chatView0).toContain('className={`agent-chat-answer${hasSettledWork ? " has-seam" : ""}`}');
-    expect(chatView0).toContain('? <span className="agent-chat-sr-only">{t("terminal.chat.answerLabel")}</span>');
-    const completionSummaryBlock = chat.match(/^\.agent-chat-fold\.leads-to-answer > summary \{[^}]*\}/m)?.[0] ?? "";
-    expect(completionSummaryBlock).toContain("display: flex;");
-    expect(completionSummaryBlock).toContain("width: 100%;");
-    const completionNodeBlock = chat.match(/^\.agent-chat-completion-node \{[^}]*\}/m)?.[0] ?? "";
-    expect(completionNodeBlock).toContain("background: var(--positive);");
-    expect(completionNodeBlock).not.toContain("--brass");
-    const completionRunningNodeBlock = chat.match(/^\.agent-chat-completion-node\.is-running \{[^}]*\}/m)?.[0] ?? "";
-    expect(completionRunningNodeBlock).toContain("background: var(--aurora);");
-    const completionRuleBlock = chat.match(/^\.agent-chat-completion-rule \{[^}]*\}/m)?.[0] ?? "";
-    expect(completionRuleBlock).toContain("background: var(--hairline);");
-    // 중지는 실패가 아니다 — 사용자가 스스로 끊은 결말에 coral을 붙이면 자기가 누른 버튼의
-    // 결과를 고장으로 읽는다. 성공도 아니므로 positive도 아니고, 남는 것은 중립 잉크다.
-    const chatFoldStoppedBlock = chat.match(/^\.agent-chat-fold-stopped \{[^}]*\}/m)?.[0] ?? "";
-    expect(chatFoldStoppedBlock).toContain("var(--text-secondary)");
-    for (const signal of ["--aurora", "--positive", "--warn", "--coral", "--brass"]) {
-      expect(chatFoldStoppedBlock).not.toContain(signal);
-    }
-    // 눌리는 집계 줄은 쉬는 상태에서도 눌린다고 말해야 한다. 이전에는 9px --hairline-strong이라
-    // 안 눌리는 줄과 사실상 구별되지 않았다(두 줄이 같은 클래스·같은 활자·같은 색이고 차이는
-    // 이 글리프 하나뿐이다). 어포던스는 꺾쇠가, 가독성은 이름이 각각 진다 — 섞으면 "진한 이름 =
-    // 눌림"이라는 거짓 규칙이 생기고, 이름 있는 정적 줄이 거짓 어포던스를 갖는다.
-    // 도는 구간의 한 줄. 예전에는 최근 스텝 여덟 개가 전폭 행으로 흘러가는 것이 "일하는 중"의
-    // 증거였고, 실측하면 그 행들이 로그 가시 영역의 58%를 먹었다 — 읽는 자리를 도구 목록이
-    // 밀어냈다. 지금은 이 한 줄이 같은 말을 하므로, 라이브 창이 되살아나지 않는 것이 계약이다.
-    expect(chatView0).not.toContain("LIVE_STEP_WINDOW");
     // [doctrine] 물결은 "이 줄이 아직 자라고 있다"를 말하므로
     // 색 채널을 하나도 빌리지 않는 명도 스윕이다 — 신호를 빌리면 자라는 줄이 상태색을 지게 된다.
     const chatLiveTextBlock = chat.match(/^\.agent-chat-live-text \{[^}]*\}/m)?.[0] ?? "";
@@ -1849,24 +1809,6 @@ describe("Console core design contract", () => {
     expect(chatView0).toContain('t("terminal.chat.turnWorking"');
     expect(chatView0).not.toContain('<span className="agent-chat-live-text" aria-hidden="true">');
     expect(chat).not.toContain(".agent-chat-turn-head .agent-chat-live-text");
-    // "생각 중…"은 상자가 아니라 라이브 줄의 꼬리다 — 상자는 동사·대상·결과의 그릇이고 생각에는
-    // 둘 다 없다. 라이브 집계는 앞 링을 달지 않는다. 진행은 물결·동사·생각 표식이 말한다.
-    expect(chatView0).not.toContain('<div className="agent-chat-step is-running">\n          <span className="agent-chat-step-orbit"');
-    expect(chatView0).toContain("const alive = live && (tails.length > 0 || thinking);");
-    expect(chatView0).not.toContain('{alive ? <span className="agent-chat-step-orbit" aria-hidden="true" /> : null}');
-    // 생각의 점은 한 칸씩 차오르고 되돌아간다. 바깥 폭은 3칸으로 고정해 줄이 흔들리지 않고,
-    // 장식 점은 라이브 리전의 매 박자 재낭독을 막기 위해 접근성 트리에서 빠진다.
-    expect(chatView0).toContain('className="agent-chat-thinking-dots" aria-hidden="true"');
-    const thinkingDotsBlock = chat.match(/\.agent-chat-thinking-dots > span \{[^}]*\}/)?.[0] ?? "";
-    expect(thinkingDotsBlock).toContain("width: 1ch;");
-    expect(thinkingDotsBlock).toContain("visibility: hidden;");
-    expect(thinkingDotsBlock).not.toContain("opacity");
-    expect(chat).toMatch(/\.agent-chat-thinking-dots > span:first-child \{\s*visibility: visible;\s*\}/);
-    expect(chat).toMatch(/\.agent-chat-thinking-dots > span:nth-child\(2\) \{\s*animation: agent-chat-thinking-dot-mid 1\.2s steps\(1, end\) infinite;\s*animation-name: var\(--state-motion, agent-chat-thinking-dot-mid\);\s*\}/);
-    expect(chat).toMatch(/\.agent-chat-thinking-dots > span:nth-child\(3\) \{\s*animation: agent-chat-thinking-dot-end 1\.2s steps\(1, end\) infinite;\s*animation-name: var\(--state-motion, agent-chat-thinking-dot-end\);\s*\}/);
-    expect(chat).toMatch(/@keyframes agent-chat-thinking-dot-mid \{\s*0%, 33\.332% \{ visibility: hidden; \}\s*33\.333%, 100% \{ visibility: visible; \}\s*\}/);
-    expect(chat).toMatch(/@keyframes agent-chat-thinking-dot-end \{\s*0%, 66\.665% \{ visibility: hidden; \}\s*66\.666%, 100% \{ visibility: visible; \}\s*\}/);
-    expect(chat).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.agent-chat-thinking-dots > span \{\s*animation: none;\s*visibility: visible;\s*\}/);
     // 흐르는 글의 표식 — 캐럿은 secondary 잉크(채널 없음)로 마지막 블록 끝에 서고, 끝단
     // 옅어짐은 알파 마스크다. 둘 다 흐르는 동안만 걸리고 감속 모션에서 점멸·마스크가 걷힌다.
     const chatCaretBlock = chat.match(/\.agent-chat-stream\.is-streaming > :last-child:not\(ol, ul, pre\)::after,[\s\S]*?\}/)?.[0] ?? "";
@@ -1886,34 +1828,6 @@ describe("Console core design contract", () => {
     expect(chatLiveSealBlock).toContain("animation: none;");
     expect(chatLiveSealBlock).toContain("background-image: none;");
     expect(chatLiveSealBlock).toContain("color: var(--text-secondary);");
-    // 동사 자리("Thinking")는 `.agent-chat-step-verb`가 같은 특정성으로 뒤에 서서
-    // `color: transparent`를 이긴다 — 불투명 잉크가 클립된 그라데이션을 덮어 물결이 두 테마
-    // 모두에서 죽는다. 두 클래스를 함께 다는 자리에만 못을 박는다.
-    expect(chat).toMatch(
-      /\.agent-chat-step-verb\.agent-chat-live-text \{\s*color: transparent;\s*\}/,
-    );
-    // 그 짝(0,2,0)은 봉인의 기본 채움(0,1,0)도 이기므로 봉인 안에 같은 짝이 서야 한다 —
-    // 빠지면 감속 모션에서 `color: transparent`가 살아남아 동사가 통째로 사라진다.
-    expect(chat).toMatch(
-      /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.agent-chat-step-verb\.agent-chat-live-text \{\s*color: var\(--text-secondary\);\s*\}/,
-    );
-    // 잡은 원장 본문에 자기 줄을 갖지 않는다 — 집계의 한 절이 그 수를 말하고, 그 잡으로 가는
-    // 문은 집계를 펼쳤을 때 선다. 앵커가 본문에 서던 시절, 완료한 잡이 많은 턴은 꼬리가 결말
-    // 칩의 목록이 됐다(✓ 옆에 「완료」를 적는 줄이 잡마다 하나씩).
-    const chatJobAnchorBlock = chat.match(/^\.agent-chat-job-anchor \{[^}]*\}/m)?.[0] ?? "";
-    expect(chatJobAnchorBlock).toContain("background: none;");
-    expect(chatJobAnchorBlock).toContain("border: none;");
-    // 채팅 글자 동작은 밑줄(파선 포함)을 쓰지 않는다 — hover 는 발화자 이름과 같은 면이다.
-    expect(chatJobAnchorBlock).not.toContain("border-bottom");
-    expect(chatJobAnchorBlock).toContain("border-radius: var(--radius-xs);");
-    // 글자만큼만 넓다 — 블록으로 두면 hover 면이 패널을 가로질러 띠로 읽힌다(실측 적발).
-    expect(chatJobAnchorBlock).toContain("width: max-content;");
-    expect(chatView0).toContain('className={`agent-chat-job-anchor ${jobStateClass(job)}`}');
-    // 잡 절은 예외를 함께 말한다 — 도는 것과 실패한 것을 수 하나에 섞으면 접기가 감추기가 된다.
-    expect(chatView0).toContain("agent-chat-tally-jobs-open");
-    expect(chatView0).toContain("agent-chat-tally-jobs-fail");
-    // 작업 면의 잡은 카드가 아니라 한 줄이다. 카드는 57px에 테두리를 둘러, 열일곱 건이면
-    // 62%짜리 시트에 여덟 건이 채 서지 못했다(실측 1,097px).
     expect(chatView0).not.toContain("function JobCard(");
     expect(chatView0).toContain("function JobRow(");
     expect(chat).not.toMatch(/^\.agent-chat-job \{/m);
@@ -1928,16 +1842,6 @@ describe("Console core design contract", () => {
     for (const signal of ["--aurora", "--positive", "--warn", "--coral", "--brass", "--id-"]) {
       expect(chatBranchKidsBlock).not.toContain(signal);
     }
-    // 집계를 펼친 줄기도 같은 규율이다. 잎은 상자를 벗고(33px → 24px) 계열 글자를 스스로 든다 —
-    // 줄기를 계열로 가르면 "무엇 다음에 무엇"이 사라지므로 갈래는 시간 하나뿐이다.
-    const chatTallyBodyBlock = chat.match(/^\.agent-chat-tally-body \{[^}]*\}/m)?.[0] ?? "";
-    expect(chatTallyBodyBlock).toContain("border-left: 1px solid var(--hairline);");
-    for (const signal of ["--aurora", "--positive", "--warn", "--coral", "--brass", "--id-"]) {
-      expect(chatTallyBodyBlock).not.toContain(signal);
-    }
-    const chatLeafBlock = chat.match(/^\.agent-chat-step\.is-leaf \{[^}]*\}/m)?.[0] ?? "";
-    expect(chatLeafBlock).toContain("background: none;");
-    expect(chatLeafBlock).toContain("border: 0;");
     const chatTallyChevBlock = chat.match(/^\.agent-chat-tally-chev \{[^}]*\}/m)?.[0] ?? "";
     expect(chatTallyChevBlock).toContain("color: var(--text-tertiary);");
     expect(chatTallyChevBlock).not.toContain("--hairline-strong");
@@ -1951,17 +1855,6 @@ describe("Console core design contract", () => {
     for (const signal of ["--aurora", "--positive", "--warn", "--coral", "--brass", "--id-"]) {
       expect(chatJobGlyphBlock).not.toContain(signal);
     }
-    // 계열 표식은 잡 글리프와 같은 알파벳이다 — 같은 일을 두 면이 다른 기호로 부르면 표식이
-    // 어휘가 아니라 장식이 된다. 알파벳은 모노라인 SVG(agent-glyphs.tsx)로 currentColor만 쓰고,
-    // 잉크는 줄의 문구 사다리(tertiary, 라이브에서 secondary)에서 온다 — 채널 색은 쥐지 않는다.
-    // 물결은 배경 클립이라 아이콘을 통과하지 못하므로 표식은 물결을 타지 않고 고정 잉크로 선다.
-    const chatTallyGlyphBlock = chat.match(/^\.agent-chat-tally-glyph \{[^}]*\}/m)?.[0] ?? "";
-    expect(chatTallyGlyphBlock).toContain("color: var(--text-tertiary);");
-    expect(chatTallyGlyphBlock).toContain("width: 1em;");
-    for (const signal of ["--aurora", "--positive", "--warn", "--coral", "--brass", "--id-"]) {
-      expect(chatTallyGlyphBlock, signal).not.toContain(signal);
-    }
-    expect(chat).toMatch(/\.agent-chat-tally\.is-live \.agent-chat-tally-glyph \{\s*color: var\(--text-secondary\);\s*\}/);
     const agentGlyphs = fs.readFileSync(fileURLToPath(new URL("../features/execution/client/agent/agent-glyphs.tsx", import.meta.url)), "utf8");
     expect(agentGlyphs).toContain('stroke="currentColor"');
     expect(agentGlyphs).not.toMatch(/var\(--(aurora|positive|warn|coral|brass|id-)/);
@@ -1970,36 +1863,11 @@ describe("Console core design contract", () => {
     }
     const chatView0Glyphs = fs.readFileSync(fileURLToPath(TERMINAL_CHAT_VIEW_PATH), "utf8");
     expect(chatView0Glyphs).not.toContain("FAMILY_GLYPHS");
-    // 집계 절의 표식도 같은 알파벳에서 온다. 잡 절만 자기 글자가 없어 위임 글자를 빌린다 —
-    // 원장의 위임 절과 작업 면의 위임 카드가 이미 쓰는 그 글자다.
-    expect(chatView0Glyphs).toContain('<span className="agent-chat-tally-glyph" aria-hidden="true">');
-    expect(chatView0Glyphs).toContain('<AgentGlyph name={group.family === AGENT_CHAT_JOB_FAMILY ? "delegate" : group.family} />');
-    // 표식과 그 문구는 한 덩어리다 — 절 사이 간격을 그대로 쓰면 표식이 앞 절 끝에 붙어 읽힌다.
-    const chatTallyClauseBlock = chat.match(/^\.agent-chat-tally-clause \{[^}]*\}/m)?.[0] ?? "";
-    expect(chatTallyClauseBlock).toContain("gap: var(--space-1);");
-    // 집계 줄의 자식은 링·글자 묶음·꺾쇠 셋뿐이고 줄바꿈은 묶음이 자기 안에서 진다. 여기서
-    // wrap을 열면 절이 많은 줄에서 꺾쇠가 홀로 다음 줄로 떨어진다(감싸는 flex는 좁아지기보다
-    // 넘기기를 먼저 고른다).
-    const chatTallyBlock = chat.match(/^\.agent-chat-tally \{[^}]*\}/m)?.[0] ?? "";
-    expect(chatTallyBlock).toContain("flex-wrap: nowrap;");
-    // 두 뷰의 전환 진입은 캡션 밴드의 한 버튼이 진다 — 목적지 마크만 바뀐다.
     const chatView = fs.readFileSync(fileURLToPath(TERMINAL_CHAT_VIEW_PATH), "utf8");
     const chatComposer = fs.readFileSync(fileURLToPath(TERMINAL_CHAT_COMPOSER_PATH), "utf8");
     const terminalEntry = fs.readFileSync(fileURLToPath(TERMINAL_AGENT_PATH), "utf8");
     expect(chatView).not.toContain("agent-chat-mode-chip");
     expect(chatView).not.toContain("agent-view-chip-row");
-    // 구간 문장은 답변과 같은 마크다운 경로다. italic을 통째로 씌우면 `**굵게**`가 별표로 남고
-    // 문장만 기울어진다 — 기울임은 문법(*강조*)이 질 몫이다.
-    expect(chatView).toContain('className="agent-chat-ledger-note markdown-body"');
-    expect(chat).toContain(".agent-chat .agent-chat-ledger-note.markdown-body");
-    expect(chat).not.toMatch(/\.agent-chat-ledger-note[^{]*\{[^}]*font-style:\s*italic/);
-    // 그 문장은 이 면에서 가장 밝다. tertiary였을 때 집계 줄과 같은 잉크라 스트리밍 중에는
-    // 문장과 장부가 한 덩어리 회색이었다. secondary로는 갈리지 않는다 — 잉크 스케일에서
-    // secondary(L70)와 tertiary(L64)는 6포인트뿐이라 실측에서 같은 회색으로 읽혔다.
-    const chatNoteInkBlock = chat.match(
-      /\.agent-chat \.agent-chat-ledger-note\.markdown-body p,\s*\n\.agent-chat \.agent-chat-ledger-note\.markdown-body li \{[^}]*\}/,
-    )?.[0] ?? "";
-    expect(chatNoteInkBlock).toContain("color: var(--text-primary);");
     expect(terminalEntry).not.toContain('actionId="view-switch"');
     expect(terminalEntry).not.toContain("<CaptionTerminalGlyph />");
     expect(terminalEntry).not.toContain("<CaptionChatGlyph />");

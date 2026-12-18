@@ -2510,7 +2510,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
   });
 
-  it("supports Phase 7 companion chat contracts (settings/quota host, @commodore switch, objective jump, ledger history, and archived restore)", async () => {
+  it("supports Phase 7 companion chat contracts (settings/quota host, @commodore switch, objective jump, and archived restore)", async () => {
     const selectedCommodores: Array<string> = [];
     const restoreCalls: Array<{ readonly path: string; readonly body: Record<string, unknown> }> = [];
     let settingsRequested = 0;
@@ -2741,28 +2741,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(80);
     expect(root.querySelector(`[data-companion-objective-detail="${liveObj.id}"]`)).not.toBeNull();
-
-    // D3-1: Opening the objective ledger loads tool + tool-result + text entries via AgentLedger.
-    act(() => {
-      root.querySelector<HTMLButtonElement>(`[data-companion-objective-open-ledger="${liveObj.id}"]`)?.click();
-    });
-    await flushUi(80);
-    const ledgerEl = root.querySelector(`[data-companion-objective-ledger="${liveObj.id}"]`);
-    expect(ledgerEl).not.toBeNull();
-    expect(ledgerEl?.textContent).toContain("Build green.");
-    // Expand folded work tally to confirm tool step & tool result from /chat-history are preserved.
-    const foldBtn = ledgerEl?.querySelector<HTMLButtonElement>("button.agent-chat-tally-toggle, button[aria-expanded]");
-    if (foldBtn) {
-      act(() => {
-        foldBtn.click();
-      });
-      await flushUi(30);
-    }
-    expect(ledgerEl?.textContent).toContain("pnpm typecheck");
-    act(() => {
-      ledgerEl?.querySelector<HTMLButtonElement>("button.group-ledger-back")?.click();
-    });
-    await flushUi(40);
 
     // D3-2: Back to objective list -> Archived filter shows archived goal and restores via #3007 access API.
     act(() => {

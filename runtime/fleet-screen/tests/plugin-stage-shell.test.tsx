@@ -202,7 +202,7 @@ function setupShellHarness() {
           role: "member" as const,
           focus: false,
           measure: { occupied: 6000, max: 10000, slices: [{ name: "Messages", tokens: 4500 }], memoryFiles: [], mcpTools: [], skills: [] },
-          actions: [{ id: "open-ledger", label: "Open ledger", onPress: onUnifiedAction }],
+          actions: [{ id: "view-team", label: "View team", onPress: onUnifiedAction }],
         },
       ]);
     }
@@ -388,7 +388,7 @@ describe("plugin stage shell integration", () => {
     act(() => { unifiedRows[1]!.click(); });
     expect(mountNode!.querySelector(".context-rail-unified-card-body")?.textContent).toContain("Messages");
     const actionBtn = mountNode!.querySelector<HTMLButtonElement>(".context-rail-unified-action")!;
-    expect(actionBtn.textContent).toBe("Open ledger");
+    expect(actionBtn.textContent).toBe("View team");
     act(() => { actionBtn.click(); });
     expect(onUnifiedAction).toHaveBeenCalledTimes(1);
     expect(getContextRailState(store).flyout).toBeNull();

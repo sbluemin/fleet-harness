@@ -1675,7 +1675,7 @@ describe("World drawer composer auto-focus contract", () => {
     const deps: TheWorldClientDeps = {
       ...createStubDeps(),
       renderActorConversation: ({ actor, inspectedObjectiveId, initialIntent }) => {
-        if (initialIntent === "map" || initialIntent === "ledger") {
+        if (initialIntent === "map") {
           return (
             <div className="the-world-real-chat-host" data-role={actor.role}>
               <button type="button" className="stub-non-input-btn">View</button>

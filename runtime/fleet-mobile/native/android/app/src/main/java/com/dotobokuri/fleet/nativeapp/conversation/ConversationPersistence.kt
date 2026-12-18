@@ -34,8 +34,6 @@ internal class UnsettledSendRecord(
    * clears the draft, and it carries none of the composer's quotes or attachments.
    */
   val detached: Boolean = false,
-  /** The surface that sent it: a log send settles as a new message, not a jump of the conversation. */
-  val origin: ConversationSendOrigin = ConversationSendOrigin.CONVERSATION,
 )
 
 /**

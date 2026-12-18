@@ -132,9 +132,7 @@ private data class ObjectivesRoute(
         when {
           ids == listOf("all") -> ObjectivesRoute()
           ids.size == 2 && ids[0] == "owner" && ids[1].isNotBlank() -> ObjectivesRoute(commodoreFilter = ids[1])
-          // "cmd" and "ledger" were saved by builds that still had the commander chat; they now open
-          // the same objective's details.
-          ids.size in 3..4 && ids[0] in setOf("info", "cmd", "ledger") && ids.drop(1).none { it.isBlank() } ->
+          ids.size == 3 && ids[0] in setOf("info", "cmd") && ids.drop(1).none { it.isBlank() } ->
             ObjectivesRoute(target = ObjectiveSelectionKey(ids[1], ids[2]))
           ids.size == 2 && ids.none { it.isBlank() } ->
             ObjectivesRoute(target = ObjectiveSelectionKey(ids[0], ids[1]))
@@ -422,7 +420,7 @@ private fun ConnectedHome(
     return true
   }
 
-  /** An objective link from the conversation, its memory, log or map: open now, or once the detail has closed. */
+  /** An objective link from the conversation, its memory or map: open now, or once the detail has closed. */
   fun openObjectiveLink(key: ObjectiveSelectionKey): Boolean =
     open(key) || (!view.hasWindowFocus() && key.commodoreId.isNotBlank() && key.objectiveId.isNotBlank() &&
       requestAfterFocus(PendingSessionEntry.Session(key)))
@@ -439,7 +437,6 @@ private fun ConnectedHome(
     val moved = when (val dest = row.destination) {
       is AttentionDestination.Information -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
       is AttentionDestination.Commander -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
-      is AttentionDestination.Ledger -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
       is AttentionDestination.Question -> {
         if (!verified(dest.ownerId)) return
         focusedAskId = dest.askId
@@ -971,7 +968,7 @@ private fun ConnectedHome(
               commodoreName = selected.name,
               ownerRequest = request,
               tone = look.tone ?: spec.preset(look.base).tone,
-              // Also the target of the commodore detail's memory, log, map and sessions fallback, which
+              // Also the target of the commodore detail's memory, map and sessions fallback, which
               // ask while the detail window is still closing: openObjectiveLink waits for focus.
               onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
                 openObjectiveLink(ObjectiveSelectionKey(commodoreId, objectiveId))

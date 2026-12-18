@@ -290,7 +290,7 @@
 }
 
 /* 아바타 헤더를 쓰는 대화 열(사령관 메인·지휘관 목표·시작 전/완료 목표) — 전역 --conversation-top-row(52px)는 유지하고
-   열 로컬 오버레이 여백만 늘려 첫 메시지·재시도·원장·지도가 아바타 헤더와 겹치지 않게 한다. */
+   열 로컬 오버레이 여백만 늘려 첫 메시지·재시도·지도가 아바타 헤더와 겹치지 않게 한다. */
 .conversation-column.has-avatar-header {
   --conversation-avatar-overlay-top: 108px;
   --conversation-overlay-top: var(--conversation-avatar-overlay-top);
@@ -1277,7 +1277,7 @@ button.conversation-pill-details {
 
 /* 대화는 상자 없이 바탕 위에 바로 놓인다 — 테두리·안쪽 패널 바탕·그림자를 두지 않는다. 본문은 창 맨 위부터 시작하고, 아는 스크롤
    칸(그룹 대화·1:1 채팅·사령관 기록)은 --conversation-overlay-top 만큼 위를 비워 그 밑으로 흘러 올라간다. 칸에 바로 선 터미널(CLI)도
-   채팅처럼 창 맨 위까지 차고, 위쪽 줄은 맨 위 그라디언트(.conversation-column::before) 밑으로 흐른다. 모르는 본문(원장 틀 등)은
+   채팅처럼 창 맨 위까지 차고, 위쪽 줄은 맨 위 그라디언트(.conversation-column::before) 밑으로 흐른다. 모르는 본문은
    본문째 맨 위 줄 아래에서 시작한다 — 무엇이 떠 있는 줄에 가려지지 않게. */
 .conversation-body {
   position: relative;
@@ -1290,17 +1290,8 @@ button.conversation-pill-details {
   background: var(--conversation-surface);
 }
 
-.conversation-body:not(:has(.group-chat-log, .agent-chat.is-conversation .agent-chat-log, .objectives-commodore-conversation, .objectives-fresh-conversation, .group-ledger)) {
+.conversation-body:not(:has(.group-chat-log, .agent-chat.is-conversation .agent-chat-log, .objectives-commodore-conversation, .objectives-fresh-conversation)) {
   padding-top: var(--conversation-overlay-top);
-}
-
-.conversation-body > .group-ledger {
-  padding-top: var(--conversation-overlay-top);
-  box-sizing: border-box;
-}
-
-.conversation-body > .group-ledger .group-ledger-body {
-  --conversation-overlay-top: 0px;
 }
 
 /* 1:1 채팅(실행 기능의 채팅 본문) — 같은 바탕 위에 놓이고, 로그만 투명 맨 위 줄 몫을 비운다. */

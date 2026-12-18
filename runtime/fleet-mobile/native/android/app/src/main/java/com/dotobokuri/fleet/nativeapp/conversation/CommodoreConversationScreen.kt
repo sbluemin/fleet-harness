@@ -75,7 +75,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -119,6 +118,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -292,6 +292,8 @@ private fun CommodoreConversationBody(
       strings = attachmentStrings,
     )
   }
+  val attachmentItems by attachmentState.items.collectAsState()
+  val hasFailedAttachments = attachmentItems.any { it.state.failure != null }
 
   val attention = LocalAttentionUiBridge.current
   val ownerQuestions = remember(attention?.questions, scopeKey.commodoreId, attention?.focusedAskId) {
@@ -333,17 +335,6 @@ private fun CommodoreConversationBody(
   LaunchedEffect(commodoreName, readOnly, strings) {
     controller.updatePresentation(commodoreName, readOnly, strings)
   }
-
-  // The one composer, lent to the commodore log of this pane while its dock is shown.
-  val composer = remember {
-    ConversationComposerLink(controller, attachmentState, session, scopeKey, controller.uiState.value.draftText)
-  }
-  val composerBridge = LocalConversationComposerBridge.current
-  DisposableEffect(composerBridge, composer) {
-    val unregister = composerBridge?.register(composer)
-    onDispose { unregister?.invoke() }
-  }
-  SideEffect { composer.accent = accent }
 
   val lifecycleOwner = LocalLifecycleOwner.current
   var resumed by remember(lifecycleOwner) {
@@ -496,11 +487,8 @@ private fun CommodoreConversationBody(
     if (!restoredBeforeUpdate || totalTimelineItems == 0) return@LaunchedEffect
     val maxSeq = uiState.entries.lastOrNull()?.seq ?: -1L
     val hasNewEntries = maxSeq > lastSeenMaxSeq
-    val settledSend = sendNonce != handledSendNonce &&
+    val sentJustArrived = sendNonce != handledSendNonce &&
       uiState.recentSentAnchorKey != null && tail?.anchorKey == uiState.recentSentAnchorKey
-    // A message sent from the log joins the transcript like any new message: unread, not a jump.
-    // The origin travels with each send, so a late receipt or a cancelled `/clear` cannot mislabel one.
-    val sentJustArrived = settledSend && uiState.recentSentOrigin != ConversationSendOrigin.LOG
     handledSendNonce = sendNonce
     if (isNearBottom || sentJustArrived) {
       scrollToTrueBottom(listState, lastListIndex)
@@ -512,9 +500,14 @@ private fun CommodoreConversationBody(
   }
 
   // Keep TextFieldValue in Compose memory (initialized from process-scoped store) — never in Activity Bundle.
-  // It lives on the shared composer, so the log edits the same value.
+  var textFieldValue by remember {
+    val initial = uiState.draftText
+    mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+  }
   LaunchedEffect(uiState.draftSyncNonce) {
-    if (composer.textFieldValue.text != uiState.draftText) composer.replaceDraft(uiState.draftText)
+    if (textFieldValue.text != uiState.draftText) {
+      textFieldValue = TextFieldValue(uiState.draftText, TextRange(uiState.draftText.length))
+    }
   }
 
   LaunchedEffect(ownerRequest?.value) {
@@ -524,7 +517,7 @@ private fun CommodoreConversationBody(
       val current = controller.uiState.value.draftText
       val combined = if (current.isEmpty()) incoming else "$current\n$incoming"
       controller.onDraftChanged(combined)
-      composer.replaceDraft(combined)
+      textFieldValue = TextFieldValue(combined, TextRange(combined.length))
     }
     val targetObjectiveId = request.objectiveId
     if (!targetObjectiveId.isNullOrBlank() &&
@@ -818,6 +811,20 @@ private fun CommodoreConversationBody(
       }
     }
 
+    val failedOriginal = uiState.failedOriginal
+    val canShowFailedOriginal = showHistory && !uiState.isRemoved &&
+      session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+      !failedOriginal.isNullOrEmpty()
+    // Transient UI-only disclosure state (never rememberSaveable): resets closed on re-entry/gap/invalidation.
+    var failedOriginalOpen by remember(uiState.historyEpoch, uiState.failedOriginalId) { mutableStateOf(false) }
+    var confirmingDiscardOriginal by remember(uiState.historyEpoch, uiState.failedOriginalId) { mutableStateOf(false) }
+    LaunchedEffect(canShowFailedOriginal) {
+      if (!canShowFailedOriginal) {
+        failedOriginalOpen = false
+        confirmingDiscardOriginal = false
+      }
+    }
+
     val canSkipFailed = uiState.runHasFailedMessage || baseTimeline.any {
       it is ConversationTimelineItem.MessageBubble && it.isHuman && it.deliveryState == MessageDeliveryState.UNDELIVERED
     }
@@ -859,173 +866,124 @@ private fun CommodoreConversationBody(
           modifier = Modifier.fillMaxWidth(),
         )
       }
-      // The conversation edits only while it holds the composer; the log's dock locks this field.
-      SideEffect { composer.showHistory = showHistory }
-      composer.canConfirmRetry = {
-        isActive && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-          session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
-          session.activeConsoleId == scopeKey.consoleId && session.accountKey == scopeKey.accountKey &&
-          controller.scope == scopeKey && controller.sessionKey == session.sessionKey &&
-          composer.textFieldValue.composition == null && composer.textFieldValue.text == controller.uiState.value.draftText
-      }
-      ConversationComposerSection(
-        composer = composer,
-        uiState = uiState,
-        owner = ConversationComposerOwner.CONVERSATION,
-        showHistory = showHistory,
-        strings = strings,
-        attachmentStrings = attachmentStrings,
-      )
-    }
-  }
-}
+      if (uiState.isRemoved) InlineNoticeBanner(strings.removedBanner, false, null, null, null, null)
+      else if (uiState.readOnly) InlineNoticeBanner(strings.readOnlyBanner, false, null, null, null, null)
 
-/**
- * The composer of the commodore conversation — send prompts (unconfirmed retry, send error, failed
- * original), quotes, attachments and the field — drawn by whichever surface holds it: the conversation's
- * dock, or the log's dock in the commodore detail. Both draw this one section over one
- * [ConversationComposerLink], so drafts, attachments, pending, failed and receipt paths are shared.
- * A surface that does not hold the composer shows its field locked and no prompts.
- */
-@Composable
-internal fun ConversationComposerSection(
-  composer: ConversationComposerLink,
-  uiState: ConversationUiState,
-  owner: ConversationComposerOwner,
-  showHistory: Boolean,
-  strings: ConversationStrings,
-  attachmentStrings: AttachmentStrings,
-) {
-  val controller = composer.controller
-  val session = composer.session
-  val editable = composer.owner == owner
-  val isDarkTheme = LocalFleetDarkTheme.current
-  val accent = composer.accent ?: remember(isDarkTheme) { conversationAccent(null, isDarkTheme) }
-  val attachmentItems by composer.attachmentState.items.collectAsState()
-  val hasFailedAttachments = attachmentItems.any { it.state.failure != null }
-
-  if (uiState.isRemoved) InlineNoticeBanner(strings.removedBanner, false, null, null, null, null)
-  else if (uiState.readOnly) InlineNoticeBanner(strings.readOnlyBanner, false, null, null, null, null)
-
-  if (editable) {
-    val failedOriginal = uiState.failedOriginal
-    val canShowFailedOriginal = showHistory && !uiState.isRemoved &&
-      session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
-      !failedOriginal.isNullOrEmpty()
-    // Transient UI-only disclosure state (never rememberSaveable): resets closed on re-entry/gap/invalidation.
-    var failedOriginalOpen by remember(uiState.historyEpoch, uiState.failedOriginalId) { mutableStateOf(false) }
-    var confirmingDiscardOriginal by remember(uiState.historyEpoch, uiState.failedOriginalId) { mutableStateOf(false) }
-    LaunchedEffect(canShowFailedOriginal) {
-      if (!canShowFailedOriginal) {
-        failedOriginalOpen = false
-        confirmingDiscardOriginal = false
-      }
-    }
-
-    val retry = uiState.retryPrompt
-    if (showHistory && retry != null) {
-      Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        Text(strings.retryQuestion, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          TextButton(onClick = { controller.cancelRetry(retry) }) { Text(strings.cancelRetry) }
-          TextButton(onClick = {
-            if (composer.canConfirmRetry()) controller.confirmRetry(retry, owner.sendOrigin) else controller.cancelRetry(retry)
-          }) { Text(strings.sendAgain) }
+      val retry = uiState.retryPrompt
+      if (showHistory && retry != null) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+          Text(strings.retryQuestion, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { controller.cancelRetry(retry) }) { Text(strings.cancelRetry) }
+            TextButton(onClick = {
+              if (isActive && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
+                session.activeConsoleId == scopeKey.consoleId && session.accountKey == scopeKey.accountKey &&
+                controller.scope == scopeKey && controller.sessionKey == session.sessionKey &&
+                textFieldValue.composition == null && textFieldValue.text == controller.uiState.value.draftText) {
+                controller.confirmRetry(retry)
+              } else {
+                controller.cancelRetry(retry)
+              }
+            }) { Text(strings.sendAgain) }
+          }
         }
-      }
-    } else if (showHistory && !canShowFailedOriginal) {
-      uiState.sendError?.let { InlineNoticeBanner(it, true, null, null, strings.dismissAria, controller::dismissSendError) }
-    } else if (canShowFailedOriginal) {
-      val viewOriginalLabel = if (strings.isKo) "원문 보기" else "View original"
-      InlineNoticeBanner(
-        text = strings.unconfirmedSend,
-        isError = true,
-        actionLabel = if (failedOriginalOpen) null else viewOriginalLabel,
-        onAction = if (failedOriginalOpen) null else ({
-          failedOriginalOpen = true
-          confirmingDiscardOriginal = false
-        }),
-        dismissLabel = null,
-        onDismiss = null,
-      )
-      if (failedOriginalOpen) {
-        FailedOriginalInlinePanel(
-          originalText = failedOriginal!!,
-          isKo = strings.isKo,
-          confirmingDiscard = confirmingDiscardOriginal,
-          onClose = {
-            failedOriginalOpen = false
+      } else if (showHistory && !canShowFailedOriginal) {
+        uiState.sendError?.let { InlineNoticeBanner(it, true, null, null, strings.dismissAria, controller::dismissSendError) }
+      } else if (canShowFailedOriginal) {
+        val viewOriginalLabel = if (strings.isKo) "원문 보기" else "View original"
+        InlineNoticeBanner(
+          text = strings.unconfirmedSend,
+          isError = true,
+          actionLabel = if (failedOriginalOpen) null else viewOriginalLabel,
+          onAction = if (failedOriginalOpen) null else ({
+            failedOriginalOpen = true
             confirmingDiscardOriginal = false
-          },
-          onRequestDiscard = { confirmingDiscardOriginal = true },
-          onCancelDiscard = { confirmingDiscardOriginal = false },
-          onConfirmDiscard = {
-            failedOriginalOpen = false
-            confirmingDiscardOriginal = false
-            controller.discardFailedOriginal(uiState.failedOriginalId)
-          },
+          }),
+          dismissLabel = null,
+          onDismiss = null,
         )
-      }
-    }
-
-    if (showHistory && uiState.canCompose && uiState.quotes.isNotEmpty()) {
-      ConversationQuoteTray(
-        quotes = uiState.quotes,
-        accent = accent,
-        strings = strings,
-        onRemove = controller::removeQuote,
-      )
-    }
-
-    if (uiState.canCompose) {
-      AttachmentDraftStrip(
-        state = composer.attachmentState,
-        strings = attachmentStrings,
-      )
-    }
-  }
-
-  ComposerCapsule(
-    accent = accent,
-    value = composer.textFieldValue,
-    onValueChange = { next -> if (editable) composer.edit(next) },
-    enabled = uiState.canCompose && editable,
-    isSending = uiState.isSending,
-    canSend = editable && uiState.canSendNow && !hasFailedAttachments,
-    placeholder = when {
-      uiState.readOnly -> strings.readOnlyPlaceholder
-      uiState.quotes.isNotEmpty() -> strings.quotePlaceholder
-      else -> strings.placeholder
-    },
-    composerAria = strings.composerAria,
-    sendAria = strings.sendAria,
-    sendingAria = strings.sendingAria,
-    attachmentState = if (uiState.canCompose && editable) composer.attachmentState else null,
-    attachmentStrings = attachmentStrings,
-    onSend = { if (editable) controller.sendDraft(owner.sendOrigin) },
-  )
-
-  // `/clear` from either dock asks here, on the surface that sent it.
-  if (editable && uiState.isConfirmingClearHistory) {
-    AlertDialog(
-      onDismissRequest = controller::cancelClearHistory,
-      title = { Text(strings.clearHistoryConfirmTitle) },
-      text = { Text(strings.clearHistoryConfirmMessage) },
-      confirmButton = {
-        TextButton(onClick = controller::confirmClearHistory) {
-          Text(
-            text = strings.clearHistoryConfirmAction,
-            color = MaterialTheme.colorScheme.error,
-            fontWeight = FontWeight.SemiBold,
+        if (failedOriginalOpen) {
+          FailedOriginalInlinePanel(
+            originalText = failedOriginal!!,
+            isKo = strings.isKo,
+            confirmingDiscard = confirmingDiscardOriginal,
+            onClose = {
+              failedOriginalOpen = false
+              confirmingDiscardOriginal = false
+            },
+            onRequestDiscard = { confirmingDiscardOriginal = true },
+            onCancelDiscard = { confirmingDiscardOriginal = false },
+            onConfirmDiscard = {
+              failedOriginalOpen = false
+              confirmingDiscardOriginal = false
+              controller.discardFailedOriginal(uiState.failedOriginalId)
+            },
           )
         }
-      },
-      dismissButton = {
-        TextButton(onClick = controller::cancelClearHistory) {
-          Text(strings.cancelRetry)
-        }
-      },
-    )
+      }
+
+      if (showHistory && uiState.canCompose && uiState.quotes.isNotEmpty()) {
+        ConversationQuoteTray(
+          quotes = uiState.quotes,
+          accent = accent,
+          strings = strings,
+          onRemove = controller::removeQuote,
+        )
+      }
+
+      if (uiState.canCompose) {
+        AttachmentDraftStrip(
+          state = attachmentState,
+          strings = attachmentStrings,
+        )
+      }
+
+      ComposerCapsule(
+        accent = accent,
+        value = textFieldValue,
+        onValueChange = { next ->
+          textFieldValue = next
+          controller.onDraftChanged(next.text)
+        },
+        enabled = uiState.canCompose,
+        isSending = uiState.isSending,
+        canSend = uiState.canSendNow && !hasFailedAttachments,
+        placeholder = when {
+          uiState.readOnly -> strings.readOnlyPlaceholder
+          uiState.quotes.isNotEmpty() -> strings.quotePlaceholder
+          else -> strings.placeholder
+        },
+        composerAria = strings.composerAria,
+        sendAria = strings.sendAria,
+        sendingAria = strings.sendingAria,
+        attachmentState = if (uiState.canCompose) attachmentState else null,
+        attachmentStrings = attachmentStrings,
+        onSend = controller::sendDraft,
+      )
+    }
+
+    if (uiState.isConfirmingClearHistory) {
+      AlertDialog(
+        onDismissRequest = controller::cancelClearHistory,
+        title = { Text(strings.clearHistoryConfirmTitle) },
+        text = { Text(strings.clearHistoryConfirmMessage) },
+        confirmButton = {
+          TextButton(onClick = controller::confirmClearHistory) {
+            Text(
+              text = strings.clearHistoryConfirmAction,
+              color = MaterialTheme.colorScheme.error,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = controller::cancelClearHistory) {
+            Text(strings.cancelRetry)
+          }
+        },
+      )
+    }
   }
 }
 

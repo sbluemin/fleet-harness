@@ -106,7 +106,6 @@ internal fun commodoreAttentionRows(rows: List<AttentionRow>, panelEntries: List
   return rows.filter { row ->
     when (val destination = row.destination) {
       is AttentionDestination.Commander -> destination.ownerId == commodoreId
-      is AttentionDestination.Ledger -> destination.ownerId == commodoreId
       is AttentionDestination.Information -> destination.ownerId == commodoreId
       is AttentionDestination.Question -> destination.ownerId == commodoreId
       is AttentionDestination.Entry -> destination.ownerId == commodoreId
@@ -117,7 +116,6 @@ internal fun commodoreAttentionRows(rows: List<AttentionRow>, panelEntries: List
 
 private fun AttentionRow.objectiveId(): String? = when (val destination = destination) {
   is AttentionDestination.Commander -> destination.objectiveId
-  is AttentionDestination.Ledger -> destination.objectiveId
   is AttentionDestination.Information -> destination.objectiveId
   else -> null
 }
@@ -271,7 +269,7 @@ internal fun CommodoreSessionsScreen(
   }
   val objectives = (load as? SessionsLoad.Ready)?.objectives
   val waiting = attention.mapNotNullTo(HashSet()) { row ->
-    row.objectiveId().takeIf { row.destination is AttentionDestination.Commander || row.destination is AttentionDestination.Ledger }
+    row.objectiveId().takeIf { row.destination is AttentionDestination.Commander }
   }
   val rows = objectives?.let { commodoreSessionRows(it, waiting) }.orEmpty()
   val listed = rows.mapTo(HashSet()) { it.objectiveId }

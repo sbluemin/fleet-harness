@@ -470,7 +470,7 @@ export function ObjectiveRecordsSideBar({
       if (openCommodoreConversation(commodoreId)) return;
       const landing = resolveTheaterInboxLanding(registry.theaterContributions, commodoreId);
       if (landing) openTheaterInbox({ theaterId: commodoreId, ...landing, returnFocus });
-      else openTheaterInbox({ theaterId: commodoreId, sectionId: "commodore:commodore", pageId: "log", returnFocus });
+      else openTheaterInbox({ theaterId: commodoreId, sectionId: "commodore:commodore", pageId: "conversation", returnFocus });
     },
     reselectCommodoreInConsole,
     syncCommodoreInWorld: (commodoreId) => {

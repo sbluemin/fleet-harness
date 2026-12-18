@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.TrackChanges
@@ -267,7 +266,6 @@ internal fun AttentionLifeRing(
 
 internal fun destinationIcon(destination: AttentionDestination): ImageVector = when (destination) {
   is AttentionDestination.Commander -> Icons.Outlined.ChatBubbleOutline
-  is AttentionDestination.Ledger -> Icons.Outlined.Groups
   is AttentionDestination.Information -> Icons.Outlined.Info
   is AttentionDestination.Question -> Icons.AutoMirrored.Outlined.HelpOutline
   AttentionDestination.Approvals -> Icons.Outlined.AutoAwesome
@@ -279,7 +277,6 @@ internal fun destinationActionAria(
   strings: AttentionStrings,
 ): String = when (destination) {
   is AttentionDestination.Commander -> strings.destinationCommanderAria
-  is AttentionDestination.Ledger -> strings.destinationLedgerAria
   is AttentionDestination.Information -> strings.destinationInformationAria
   is AttentionDestination.Question -> strings.destinationQuestionAria
   AttentionDestination.Approvals -> strings.destinationApprovalsAria

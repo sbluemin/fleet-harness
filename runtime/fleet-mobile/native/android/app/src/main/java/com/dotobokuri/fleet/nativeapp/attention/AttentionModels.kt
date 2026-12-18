@@ -3,7 +3,6 @@ package com.dotobokuri.fleet.nativeapp.attention
 // Navigation and decisions are deliberately separate. Opening a row never answers it.
 internal sealed interface AttentionDestination {
   data class Commander(val ownerId: String, val objectiveId: String) : AttentionDestination
-  data class Ledger(val ownerId: String, val objectiveId: String, val participantId: String) : AttentionDestination
   data class Information(val ownerId: String, val objectiveId: String) : AttentionDestination
   data class Question(val ownerId: String, val askId: String) : AttentionDestination
   data object Approvals : AttentionDestination

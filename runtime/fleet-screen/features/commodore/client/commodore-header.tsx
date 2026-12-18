@@ -50,7 +50,7 @@ export const commodoreTheaterContribution: TheaterContribution = {
     selected: isCommodoreConversationSelected,
     // 사이드바 머리의 id 는 사령관 UUID 다(사령관 줄) — 그 사령관을 그대로 읽는다.
     live: (commodoreId) => readCommodore(commodoreId).view?.run.phase === "turn",
-    landing: () => ({ sectionId: COMMODORE_INBOX_SECTION_ID, pageId: "log" }),
+    landing: () => ({ sectionId: COMMODORE_INBOX_SECTION_ID, pageId: "conversation" }),
   },
 };
 
@@ -94,7 +94,7 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
       className={`objectives-commodore-mark${warn ? " is-warn" : ""}`}
       aria-label={[t("commodore.mark.open", { theater: theater.label }), decisionWords || null].filter((part) => part !== null && part !== "").join(", ")}
       title={[theater.label, status, decisionWords || null, t("commodore.mark.open", { theater: theater.label })].filter((part) => part !== null && part !== "").join("\n")}
-      onClick={(event) => { event.stopPropagation(); if (!commodoreId || !openCommodoreConversation(commodoreId)) theaterInbox?.open({ theaterId: theater.id, sectionId: COMMODORE_INBOX_SECTION_ID, pageId: "log" }); }}
+      onClick={(event) => { event.stopPropagation(); if (!commodoreId || !openCommodoreConversation(commodoreId)) theaterInbox?.open({ theaterId: theater.id, sectionId: COMMODORE_INBOX_SECTION_ID, pageId: "conversation" }); }}
       onMouseEnter={peek(true)}
       onMouseLeave={peek(false)}
       onFocus={peek(true)}

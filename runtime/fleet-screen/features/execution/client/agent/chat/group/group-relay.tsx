@@ -1,5 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry } from "../../../../shared/conversation/types.js";
+import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../shared/conversation/types.js";
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
 import * as React from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
@@ -9,7 +9,7 @@ import { StreamedMarkdown } from "../../streamed-markdown.js";
 import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { pluginOriginIdentity } from "../origin-mark.js";
 import { getGroupT } from "./group-chat-i18n.js";
-import { LedgerTargetContext, SpeakerMark, speakerKey } from "./speaker-mark.js";
+import { SpeakerMark, speakerKey } from "./speaker-mark.js";
 import { ConversationPillContext } from "../../../../../workspace/client/conversation/pill-takeover.js";
 
 /**
@@ -18,7 +18,7 @@ import { ConversationPillContext } from "../../../../../workspace/client/convers
  *
  * 대화 화면은 같은 참여자 묶음 사이의 전언 전체를 시간순으로 말풍선처럼 읽는다 — 위 가운데 칩에 보낸 이 ⇄ 받는 이, 아래 가운데에
  * 「채팅 닫기」. 오른쪽에서 밀려 들어오고 뒤의 기록은 조금 왼쪽으로 밀리며 흐려진다(움직임 줄이기면 바로 바뀐다). 열면 포커스가 화면으로
- * 가고 Esc·「채팅 닫기」로 닫으면 누른 줄로 돌아온다. 원장은 보낸 이 ⇄ 받는 이의 구성원 이름이 연다.
+ * 가고 Esc·「채팅 닫기」로 닫으면 누른 줄로 돌아온다.
  *
  * 머리 pill 이 있는 대화에서는 주인의 표식·이름 뒤에 ⇄ 상대만 붙인다 — 호스트가 본문에 제공한 포트로 같은 pill 을 넓힌다.
  * 머리 없는 대화에서만 화면 맨 위에 보낸 이 ⇄ 받는 이 칩을 대신 세운다. pill 은 화면 밖 DOM 이지만 화면이 소유한다 —
@@ -180,7 +180,7 @@ const reducedMotion = (): boolean =>
 
 const FOCUSABLE = "a[href], area[href], button:not([disabled]), input:not([disabled]):not([type=\"hidden\"]), select:not([disabled]), textarea:not([disabled]), summary, [contenteditable=\"true\"], [tabindex]:not([tabindex=\"-1\"])";
 
-/** 화면 안에서 Tab 으로 닿는 것 — 원장 단추·마크다운 링크와 코드 복사·「채팅 닫기」. 보이지 않거나 inert 안에 든 것은 뺀다. */
+/** 화면 안에서 Tab 으로 닿는 것 — 마크다운 링크와 코드 복사·「채팅 닫기」. 보이지 않거나 inert 안에 든 것은 뺀다. */
 function tabStops(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((node) => node.tabIndex >= 0 && !node.closest("[inert]") && node.getClientRects().length > 0);
 }
@@ -208,38 +208,33 @@ function trapTab(event: React.KeyboardEvent<HTMLElement>, root: HTMLElement, own
 }
 
 /** 대화 화면 — 연 전언이 없으면 아무것도 그리지 않는다. 다른 전언을 열면 새 화면으로 선다. */
-export function RelayConversation({ selected, origin, onDismiss, entries, participants, language, onOpenLedger, timeLabel }: RelayLayerPorts & {
+export function RelayConversation({ selected, origin, onDismiss, entries, language, timeLabel }: RelayLayerPorts & {
   readonly entries: readonly AgentConversationEntry[];
-  readonly participants: readonly ConversationParticipant[];
   readonly language: ConsoleLocale | undefined;
-  readonly onOpenLedger?: ((objectiveId: string) => void) | undefined;
   /** 메시지 위 가운데 시각 — 그룹 대화의 시각 줄과 같은 문구. */
   readonly timeLabel: (at: number) => string;
 }) {
   const entry = selected === null ? undefined : entries.find((candidate) => candidate.id === selected);
   if (!entry || !isRelay(entry)) return null;
-  return <RelayLayer key={entry.id} entry={entry} origin={origin} onDismiss={onDismiss} entries={entries} participants={participants} language={language} onOpenLedger={onOpenLedger} timeLabel={timeLabel} />;
+  return <RelayLayer key={entry.id} entry={entry} origin={origin} onDismiss={onDismiss} entries={entries} language={language} timeLabel={timeLabel} />;
 }
 
-function RelayLayer({ entry, origin, onDismiss, entries, participants, language, onOpenLedger, timeLabel }: {
+function RelayLayer({ entry, origin, onDismiss, entries, language, timeLabel }: {
   readonly entry: RelayEntry;
   readonly origin: React.RefObject<HTMLElement | null>;
   readonly onDismiss: () => void;
   readonly entries: readonly AgentConversationEntry[];
-  readonly participants: readonly ConversationParticipant[];
   readonly language: ConsoleLocale | undefined;
-  readonly onOpenLedger: ((objectiveId: string) => void) | undefined;
   readonly timeLabel: (at: number) => string;
 }) {
   const t = getGroupT(language);
-  const ledgerOf = React.useContext(LedgerTargetContext);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const headRef = React.useRef<HTMLDivElement | null>(null);
   useChromeHeightProperty(headRef, rootRef, "--group-relay-head-h");
   const logRef = React.useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = React.useState(reducedMotion);
   const closing = React.useRef(false);
-  // 사람이 닫았다(「채팅 닫기」·Esc) — 내려가는 순간 누른 줄로 포커스를 돌려준다. 원장으로 가며 닫힐 때는 돌려주지 않는다.
+  // 사람이 닫았다(「채팅 닫기」·Esc) — 내려가는 순간 누른 줄로 포커스를 돌려준다.
   const returnFocus = React.useRef(false);
   const titleId = React.useId();
   const pairId = React.useId();
@@ -249,7 +244,7 @@ function RelayLayer({ entry, origin, onDismiss, entries, participants, language,
   const sender = senderOf(entry, language);
   const recipients = recipientsOf(entry);
   const key = partyKey(entry, language);
-  // 같은 참여자 묶음의 전언 전체 — 원장 순서(시간순) 그대로. 새 전언이 오면 이 화면에도 붙는다.
+  // 같은 참여자 묶음의 전언 전체 — 시간순 그대로. 새 전언이 오면 이 화면에도 붙는다.
   const thread = React.useMemo(() => entries.filter((candidate): candidate is RelayEntry => isRelay(candidate) && partyKey(candidate, language) === key), [entries, key, language]);
 
   // 대화 칸(부모)에 화면의 상태를 단다 — 칸의 넘침 자르기와 형제를 밀어내는 CSS 가 이 속성을 읽는다. `:has(> .group-relay)` 로
@@ -323,13 +318,6 @@ function RelayLayer({ entry, origin, onDismiss, entries, participants, language,
     const timer = window.setTimeout(end, SLIDE_MS + 80);
   }, [finish, pairId]);
 
-  // 원장으로 가면 그 자리가 원장 틀로 바뀐다 — 화면을 먼저 내리고 연다.
-  const openLedger = (objectiveId: string) => {
-    if (closing.current) return;
-    closing.current = true;
-    onDismiss();
-    onOpenLedger?.(objectiveId);
-  };
   const onKey = (event: React.KeyboardEvent<HTMLElement>) => {
     const root = rootRef.current;
     if (!root) return;
@@ -340,19 +328,13 @@ function RelayLayer({ entry, origin, onDismiss, entries, participants, language,
     close();
   };
   // pill 칩은 화면 밖 트리에 서므로 최신 동작을 이 자리로 부른다(칩 내용은 참여자가 바뀔 때만 새로 만든다).
-  const actions = React.useRef({ openLedger, onKey });
-  actions.current = { openLedger, onKey };
-  const ledgerFor = (party: Party): string | null =>
-    party.kind === "speaker" && party.speaker.kind !== "human" && onOpenLedger ? ledgerOf(party.speaker, participants) : null;
+  const actions = React.useRef({ onKey });
+  actions.current = { onKey };
 
   const partyChip = (party: Party, place: "head" | "pill") => {
-    const target = ledgerFor(party);
-    const label = t("group.speaker.openLedger", { name: partyName(party) });
     const className = place === "pill" ? "group-relay-pill-party" : "group-relay-party";
     const body = <><PartyMark party={party} size={place === "pill" ? "md" : "lg"} /><span className={`${className}-name`}>{partyName(party)}</span></>;
-    return target
-      ? <button key={party.key} type="button" className={`${className} is-ledger`} title={label} aria-label={label} onClick={() => actions.current.openLedger(target)}>{body}</button>
-      : <span key={party.key} className={className}>{body}</span>;
+    return <span key={party.key} className={className}>{body}</span>;
   };
   const pairBody = (place: "head" | "pill") => (
     <>
@@ -375,15 +357,11 @@ function RelayLayer({ entry, origin, onDismiss, entries, participants, language,
     : pill?.owner.kind === "objective" && party.speaker.kind !== "commodore" && party.speaker.objectiveId === pill.owner.id));
   const peers = parties.filter((party) => party !== owner);
   const names = (owner ? [owner, ...peers] : parties).map(partyName).join(", ");
-  const ledgerKey = parties.map((party) => ledgerFor(party) ?? "").join(",");
-  const ownerTarget = owner ? ledgerFor(owner) : null;
   // 주인은 기존 머리에 남고, 발신 방향과 무관하게 그 뒤에 상대들만 붙는다.
   const takeover = React.useMemo(() => ({
     id: pairId,
-    key: `relay:${entry.id}:${names}:${ledgerKey}`,
+    key: `relay:${entry.id}:${names}`,
     label: t("group.relay.title", { names }),
-    ownerLabel: owner ? t("group.speaker.openLedger", { name: partyName(owner) }) : names,
-    onOwnerPress: ownerTarget ? () => actions.current.openLedger(ownerTarget) : undefined,
     onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => actions.current.onKey(event),
     content: <span className="group-relay-pill">
       <svg className="group-relay-swap" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -391,7 +369,7 @@ function RelayLayer({ entry, origin, onDismiss, entries, participants, language,
       </svg>
       {peers.map((party, index) => <React.Fragment key={party.key}>{index > 0 ? <span className="group-relay-pair-sep" aria-hidden="true">·</span> : null}{partyChip(party, "pill")}</React.Fragment>)}
     </span>,
-  }), [entry.id, names, ledgerKey, language, pairId, ownerTarget, owner?.key]); // eslint-disable-line react-hooks/exhaustive-deps -- 동작은 ref 로, 모양은 이름·원장 대상·언어로 갱신한다.
+  }), [entry.id, names, language, pairId, owner?.key]); // eslint-disable-line react-hooks/exhaustive-deps -- 동작은 ref 로, 모양은 이름·언어로 갱신한다.
   React.useLayoutEffect(() => {
     if (!pill || !open) return;
     return pill.publish(takeover);

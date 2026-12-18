@@ -662,24 +662,11 @@ function readStages(value: readonly unknown[]): readonly AgentChatJobStage[] {
   return stages;
 }
 
-const TOOL_DETAIL_KINDS = new Set(["command", "output", "read", "write", "before", "after", "message", "result"]);
 function readToolDetail(value: unknown): AgentChatToolDetail | null {
-  if (!value || typeof value !== "object" || !Array.isArray((value as { sections?: unknown }).sections)) return null;
-  const sections = (value as { sections: unknown[] }).sections.slice(0, 42).flatMap((raw) => {
-    if (!raw || typeof raw !== "object") return [];
-    const section = raw as Record<string, unknown>;
-    if (typeof section.kind !== "string" || !TOOL_DETAIL_KINDS.has(section.kind) || typeof section.text !== "string") return [];
-    return [{
-      kind: section.kind as AgentChatToolDetail["sections"][number]["kind"],
-      text: section.text.slice(0, 16 * 1024),
-      ...(section.truncated === true ? { truncated: true } : {}),
-      ...(typeof section.totalLines === "number" && Number.isFinite(section.totalLines) ? { totalLines: section.totalLines } : {}),
-      ...(typeof section.firstLine === "number" && Number.isSafeInteger(section.firstLine) && section.firstLine > 0 ? { firstLine: section.firstLine } : {}),
-      ...(section.masked === true ? { masked: true as const } : {}),
-      ...(typeof section.pair === "number" && Number.isInteger(section.pair) ? { pair: section.pair } : {}),
-    }];
-  });
-  return sections.length > 0 ? { sections } : null;
+  if (!value || typeof value !== "object" || !("sections" in value) || !Array.isArray(value.sections)) return null;
+  const section = value.sections[0];
+  if (!section || (section.kind !== "message" && section.kind !== "result") || typeof section.text !== "string") return null;
+  return { sections: [{ kind: section.kind, text: section.text.slice(0, 16 * 1024) }] };
 }
 
 function readChange(value: unknown): AgentChatChange | null {
@@ -733,15 +720,7 @@ function numberOr(value: unknown, fallback: number): number {
 export type AgentChatStepState = "running" | "ok" | "fail" | "done";
 
 export interface AgentChatToolDetail {
-  readonly sections: readonly {
-    readonly kind: "command" | "output" | "read" | "write" | "before" | "after" | "message" | "result";
-    readonly text: string;
-    readonly truncated?: boolean;
-    readonly totalLines?: number;
-    readonly firstLine?: number;
-    readonly masked?: true;
-    readonly pair?: number;
-  }[];
+  readonly sections: readonly { readonly kind: "message" | "result"; readonly text: string }[];
 }
 
 export interface AgentChatTurnItem {
@@ -777,13 +756,6 @@ export interface AgentChatTurnItem {
   readonly detail?: string;
   readonly id?: string;
   readonly state?: AgentChatStepState;
-  /** 라이브 화면에서 이 스텝이 처음 열린 수신 시각. 빠른 Shell의 시각 수명에만 쓰며 저널 계약은 아니다. */
-  readonly startedAt?: number;
-  /** 라이브 결과가 돌아온 수신 시각. 시작 시각과 함께 있을 때만 짧은 완료 이음매를 만든다. */
-  readonly settledAt?: number;
-  readonly result?: string;
-  readonly toolDetail?: AgentChatToolDetail;
-  readonly outside?: boolean;
   readonly change?: AgentChatChange;
   readonly queueId?: string;
   /** type="inject"의 문면 형식 — markdown 이면 본문을 마크다운으로 그린다. */
@@ -1351,14 +1323,11 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
       });
     case "tool-start":
       // 이름만 아는 스텝을 먼저 세운다. 뒤따르는 완성 tool 이벤트가 같은 id로 좌표를 채운다.
-      // 시작 시각은 라이브 수신 시각이 있을 때만 남긴다 — 재생에는 running 표면도 인지 바닥도 없다.
       return appendItem(wakeLastTurn(state, now), {
         type: "tool",
         name: event.name,
-        detail: "",
         id: event.id,
         state: "running",
-        ...(now !== undefined && !state.replaying && agentChatToolFamily(event.name) === "run" ? { startedAt: now } : {}),
       });
     case "tool": {
       // 재생 구간의 스텝은 이미 끝난 일이다 — 결과 줄이 뒤따르면 ok/fail로 다시 옮겨 붙는다.
@@ -1367,13 +1336,9 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
         type: "tool",
         name: event.name,
         detail: event.detail,
-        ...(event.toolDetail ? { toolDetail: event.toolDetail } : {}),
         state: initial,
         ...(event.id !== undefined ? { id: event.id } : {}),
-        ...(initial === "running" && now !== undefined && agentChatToolFamily(event.name) === "run" ? { startedAt: now } : {}),
-        ...(event.outside === true ? { outside: true } : {}),
         ...(event.change ? { change: event.change } : {}),
-        ...(event.references?.length ? { references: event.references } : {}),
       };
       // tool-start가 이미 세운 스텝이면 새 줄을 만들지 않고 그 자리를 채운다.
       const woken = wakeLastTurn(state, now);
@@ -1381,7 +1346,6 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
         ? mergeItemById(woken, event.id, (item) => ({
           ...filled,
           state: item.state ?? initial,
-          ...(item.startedAt !== undefined ? { startedAt: item.startedAt } : {}),
         }))
         : null;
       return merged ?? appendItem(woken, filled);
@@ -1412,9 +1376,6 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
       const merged = mergeItemById(state, event.id, (item) => ({
         ...item,
         state: event.ok ? "ok" : "fail",
-        ...(now !== undefined && !state.replaying ? { settledAt: now } : {}),
-        ...(event.summary.length > 0 ? { result: event.summary } : {}),
-        ...(event.toolDetail ? { toolDetail: { sections: [...(item.toolDetail?.sections ?? []), ...event.toolDetail.sections] } } : {}),
       }));
       // 짝을 못 찾은 결과는 버린다 — 좌표 없는 결말은 원장에 세울 자리가 없다.
       // 마지막 도는 스텝이 결과를 받으면 공백이 열린다 — 다음 호출을 짓는 시간이 여기서 잰다.
@@ -1570,10 +1531,9 @@ function settleRunningSteps(items: readonly AgentChatTurnItem[]): readonly Agent
   return items.map((item) => (item.state === "running" ? { ...item, state: "done" as const } : item));
 }
 
-/** 뷰가 소비하는 턴의 파생 형태 — 원장(과정)과 Answer(결론)와 스트리밍 말미를 가른다. */
+/** 뷰가 소비하는 턴의 파생 형태 — 메시지와 답, 스트리밍 말미를 가른다. */
 export interface AgentChatTurnView {
-  /** 접힌 원장에 들어가는 과정 아이템 — Answer로 승격된 말미 텍스트는 제외된다. */
-  readonly ledger: readonly AgentChatTurnItem[];
+  readonly messages: readonly AgentChatTurnItem[];
   /** done 턴의 확정 응답. 서버 권위(turn-end.answer)가 있으면 그것, 없으면 말미 text 승격. */
   readonly answer: string | null;
   /** working 턴이 지금 흘리고 있는 말미 텍스트(확정 text 아이템 + 델타 버퍼). */
@@ -1582,12 +1542,12 @@ export interface AgentChatTurnView {
   readonly changes: readonly AgentChatChange[];
   /** 아직 답하지 않은 카드가 있는가 — 이 턴은 일하는 중이 아니라 기다리는 중이다. */
   readonly awaiting: boolean;
-  /** 턴 머리에 선 받은 메시지 — 원장에서 빠지고 접힘 밖에 선다. */
+  /** 턴 머리에 선 받은 메시지 — 본문과 분리한다. */
   readonly received: readonly AgentChatTurnItem[];
 }
 
 /**
- * 턴을 뷰 구조로 가른다. done 턴의 말미 text 아이템은 Answer로 승격되어 원장에서 빠진다 —
+ * 턴을 뷰 구조로 가른다. done 턴의 말미 text 아이템은 Answer로 승격되어 본문에서 빠진다 —
  * 서버 answer가 있으면 그것이 권위이고, 말미 text와 같은 내용이면 중복을 걷어낸다. 재생 턴은
  * turn-end 이벤트가 없으므로 말미 승격 규칙이 곧 Answer 판정이다.
  */
@@ -1602,11 +1562,12 @@ export function splitAgentChatTurn(turn: AgentChatTurn): AgentChatTurnView {
   const last = items.at(-1);
   const trailingText = last?.type === "text" ? last.text ?? "" : null;
   const changes = collectChanges(items);
+  const messages = items.filter((item) => item.type === "inject" || item.type === "received" || item.type === "ask" || item.type === "compact" || item.type === "text");
   const awaiting = items.some((item) => item.type === "ask" && item.ask?.outcome === undefined);
   if (turn.state === "working") {
     const streaming = (trailingText ?? "") + turn.draft;
     return {
-      ledger: trailingText !== null ? items.slice(0, -1) : items,
+      messages: trailingText !== null ? messages.slice(0, -1) : messages,
       answer: null,
       streamingText: streaming.length > 0 ? streaming : null,
       changes,
@@ -1615,14 +1576,14 @@ export function splitAgentChatTurn(turn: AgentChatTurn): AgentChatTurnView {
     };
   }
   if (turn.state === "error") {
-    return { ledger: items, answer: null, streamingText: null, changes, awaiting, received };
+    return { messages, answer: null, streamingText: null, changes, awaiting, received };
   }
   // 중지된 턴에서 흐르던 글은 Answer가 아니다 — 끝까지 쓰이지 않았으므로 그 이름을 줄 수 없다.
   // 그렇다고 접힘 속에 넣지도 않는다: 방금 멈춘 사람이 가장 먼저 보려는 것이 그 글이고,
   // 접어 두면 자기가 무엇을 멈췄는지 확인하려고 한 번 더 눌러야 한다.
   if (turn.state === "stopped") {
     return {
-      ledger: trailingText !== null ? items.slice(0, -1) : items,
+      messages: trailingText !== null ? messages.slice(0, -1) : messages,
       answer: null,
       streamingText: trailingText !== null && trailingText.length > 0 ? trailingText : null,
       changes,
@@ -1633,7 +1594,7 @@ export function splitAgentChatTurn(turn: AgentChatTurn): AgentChatTurnView {
   if (turn.answer !== undefined) {
     const promoted = trailingText !== null && trailingText.trim() === turn.answer.trim();
     return {
-      ledger: promoted ? items.slice(0, -1) : items,
+      messages: promoted ? messages.slice(0, -1) : messages,
       answer: turn.answer,
       streamingText: null,
       changes,
@@ -1642,9 +1603,9 @@ export function splitAgentChatTurn(turn: AgentChatTurn): AgentChatTurnView {
     };
   }
   if (trailingText !== null && trailingText.length > 0) {
-    return { ledger: items.slice(0, -1), answer: trailingText, streamingText: null, changes, awaiting, received };
+    return { messages: messages.slice(0, -1), answer: trailingText, streamingText: null, changes, awaiting, received };
   }
-  return { ledger: items, answer: null, streamingText: null, changes, awaiting, received };
+  return { messages, answer: null, streamingText: null, changes, awaiting, received };
 }
 
 /**
@@ -1711,15 +1672,7 @@ export function agentChatMcpCall(name: string | undefined): { readonly server: s
   return match?.[1] !== undefined && match[2] !== undefined ? { server: match[1], tool: match[2] } : undefined;
 }
 
-/**
- * 줄에 세울 도구 이름. MCP 호출은 서버 접두를 벗는다 — 어느 서버였는지는 그 스텝을 감싼 집계 절이
- * 이미 말하고, 접두까지 다시 쓰면 한 줄에 같은 서버 이름이 스텝 수만큼 되풀이된다.
- */
-export function agentChatToolLabel(name: string | undefined): string {
-  return agentChatMcpCall(name)?.tool ?? name ?? "";
-}
-
-/** 목표 message 도구. 계열은 send — 원장 동사는 「메시지 보냄」이고, 그룹 대화는 이 줄을 전언으로 읽는다. 옛 `fleet-objectives` 이름도 과거 전사 표시를 위해 알아본다. */
+/** 목표 message 도구. 그룹 대화는 이 줄을 전언으로 읽는다. 옛 `fleet-objectives` 이름도 과거 전사 표시를 위해 알아본다. */
 export const OBJECTIVE_MESSAGE_TOOL = "mcp__fleet-objectives__message";
 export const OBJECTIVE_MESSAGE_TOOLS: ReadonlySet<string> = new Set([OBJECTIVE_MESSAGE_TOOL, "mcp__fleet-commander__member_message", "mcp__fleet-member__message_commander"]);
 
@@ -1748,20 +1701,6 @@ export function rosterAddress(token: string): RosterAddress | null {
   return { kind: "role", role: value };
 }
 
-/**
- * 메시지 도구 원장 한 줄(`→ …`). 세션 이름과 로스터 id 는 비우고, 주소 `commander` 는 화면 언어의 지휘관이다.
- * 역할 문자열은 로스터에 적힌 그대로다.
- */
-export function objectiveMessageLedgerDetail(detail: string, language: "en" | "ko"): string {
-  const match = /^→ (\S+)$/.exec(detail.trim());
-  if (!match) return detail;
-  const address = rosterAddress(match[1]!);
-  if (address === null) return "";
-  if (address.kind === "id") return "";
-  if (address.kind === "commander") return language === "ko" ? "→ 지휘관" : "→ Commander";
-  return `→ ${address.role}`;
-}
-
 /** 받은 메시지 줄의 보낸 이. 호스트가 싣는 지휘관 역할 이름만 화면 언어로 바꾼다. 세션 이름과 id 는 비운다. */
 export function rosterSenderLabel(from: string, language: "en" | "ko"): string {
   if (isSessionNameShaped(from) || ROSTER_ID.test(from)) return "";
@@ -1779,203 +1718,11 @@ export function agentChatToolFamily(name: string | undefined): string {
   return (name !== undefined ? TOOL_FAMILIES[name] : undefined) ?? "other";
 }
 
-/**
- * 집계 한 덩어리 — 계열과 그 계열로 끝난 스텝 수. `other`는 도구 이름별로, `mcp`는 서버별로
- * 따로 센다.
- */
-export interface AgentChatStepGroup {
-  readonly family: string;
-  /** 절의 주어 — `other`는 도구 이름, `mcp`는 서버 이름. 그 밖의 계열에서는 비어 있다. */
-  readonly name?: string;
-  readonly count: number;
-}
-
-/** 생각의 흔적이 접히는 계열 이름. 도구 이름이 아니라 아이템 종류에서 온다. */
-export const AGENT_CHAT_THINK_FAMILY = "think";
-
-/**
- * 백그라운드 잡을 낳은 호출이 접히는 계열 이름. 도구 계열이 아니라 **그 호출이 무엇을 낳았는가**에서
- * 온다 — 같은 Bash 호출이라도 배경으로 띄운 것은 셸 절이 아니라 이 절로 간다. 한 잡이 어느 종류인지
- * (셸·위임·워크플로)는 작업 면이 지고, 원장은 "이 구간이 잡 N건을 낳았다"까지만 말한다.
- */
-export const AGENT_CHAT_JOB_FAMILY = "job";
-
-/**
- * 구간을 이루는 한 조각. 구간은 이 조각들의 **순서 있는** 목록이다 — 순서가 곧 시간이다.
- *
- * 조각을 순서로 두기 전에는 접힌 것이 전부 집계 한 줄로 구간 맨 위에 서고 접히지 않은 것이
- * 그 아래로 밀렸다. 그래서 "파일 하나 읽고 → 잡을 띄우고 → 넉 장 더 읽은" 구간이
- * "파일 5개 읽음" 다음에 잡이 서는 모양으로 그려졌다 — 원장이 일어난 순서를 뒤집은 셈이다.
- */
-export type AgentChatLedgerPart =
-  /**
-   * 이웃한 완료 스텝을 한 줄로 접은 집계. 접히지 않는 조각이 오면 이 집계는 거기서 닫힌다.
-   *
-   * 잡을 낳은 호출도 여기로 접힌다. 예전에는 그 호출만 앵커 한 줄로 남았고, 완료한 잡이 많은
-   * 턴은 원장의 꼬리가 결말 칩의 목록이 됐다 — ✓ 옆에 「완료」를 적는 줄이 잡마다 하나씩.
-   * 지금은 같은 집계 문장 안의 한 절이 그 수를 말하고, 그 잡으로 가는 문은 이 집계를 펼치면 선다.
-   */
-  | { readonly kind: "tally"; readonly groups: readonly AgentChatStepGroup[]; readonly folded: readonly AgentChatTurnItem[] }
-  /** 줄을 지키는 그 밖의 스텝 — 확인되지 않은 호출, 지금 도는 호출, 그리고 질문 카드. */
-  | { readonly kind: "step"; readonly item: AgentChatTurnItem };
-
-/**
- * 원장의 한 구간 — 모델이 남긴 문장 하나와, 그 문장 뒤에 이어진 스텝들.
- *
- * 턴 전체를 하나로 집계하면 숫자가 끝없이 커지기만 하고("셸 7회 실행 · 파일 19개 읽음"),
- * 무엇을 하려고 그 도구들을 썼는지가 사라진다. 구간을 가르는 것은 모델 자신의 문장이다:
- * 문장이 의도를 말하고 바로 아래 한 줄이 그 의도로 한 일을 말한다.
- */
-export interface AgentChatLedgerSegment {
-  /** 이 구간을 여는 문장. 첫 도구가 문장보다 먼저 오면 없다. */
-  readonly note?: string;
-  /** 이 구간의 조각들 — 도착한 순서 그대로다. */
-  readonly parts: readonly AgentChatLedgerPart[];
-}
-
-/**
- * 원장을 구간으로 가른다. 구간의 경계는 모델의 문장이고, 각 구간은 그 문장 뒤에 이어진
- * 스텝들을 한 줄로 접는다 — 한 턴이 여러 번 "문장 → 한 일" 쌍으로 읽힌다.
- *
- * 도는 동안에도 예외는 없다. 예전에는 열린 구간이 최근 스텝 여덟 개를 전폭 행으로 세워 두었고,
- * 실측하면 그 행들이 로그 가시 영역의 58%를 먹었다 — 읽는 자리를 도구 목록이 밀어낸 것이다.
- * 지금은 도는 구간도 같은 집계 한 줄로 접히고, "일하는 중"은 그 줄이 스스로 진다(호출부가
- * 링과 물결, 그리고 지금 도는 도구의 이름을 그 줄에 붙인다).
- *
- * 결과가 온 스텝은 실패와 Theater 밖 표식을 포함해 같은 집계로 접힌다. 펼치면 표식은
- * 그대로 있다. 결과 없이 닫힌 스텝만 줄을 지킨다 — 확인되지 않은 것을 과거형으로 세면 안 된다.
- */
-export function segmentAgentChatLedger(
-  items: readonly AgentChatTurnItem[],
-  /**
-   * 백그라운드 잡을 낳은 호출인가. 이 스텝은 접히지 않고 태어난 자리에 그대로 서서, 그 잡을
-   * 부른 문장과 그 뒤에 이어진 일 사이의 순서를 지킨다.
-   */
-  hasJob?: (item: AgentChatTurnItem) => boolean,
-): readonly AgentChatLedgerSegment[] {
-  const buckets: { note?: string; steps: AgentChatTurnItem[] }[] = [];
-  for (const item of items) {
-    if (item.type === "text") {
-      const note = item.text !== undefined ? spokenNote(item.text) : undefined;
-      buckets.push({ ...(note !== undefined ? { note } : {}), steps: [] });
-      continue;
-    }
-    const last = buckets.at(-1);
-    if (last) last.steps.push(item);
-    else buckets.push({ steps: [item] });
-  }
-  if (buckets.length === 0) return [];
-
-  return buckets
-    .map((bucket) => foldSegment(bucket.note, bucket.steps, hasJob))
-    // 문장도 스텝도 남지 않은 구간은 그리지 않는다 — 빈 구간도 구간 사이 간격은 그대로 받아서,
-    // 긴 턴일수록 아무것도 말하지 않는 여백만 쌓인다.
-    .filter((segment) => segment.note !== undefined || segment.parts.length > 0);
-}
-
-/**
- * 구간을 여는 문장. 내용은 한 글자도 손대지 않는다 — 문장은 공유 마크다운이 그리고, 그
- * 문법은 공백으로 쓰인다: 첫 줄의 네 칸은 코드 블록이고, 줄 끝 두 칸은 줄바꿈이며, 문단
- * 사이 빈 줄은 파서가 알아서 흡수한다. 다듬는 순간 모델이 쓴 형식이 표시 직전에 사라진다.
- * 여기서 가리는 것은 하나뿐이다: 공백밖에 없는 문장은 구간을 열 자격이 없는데도 빈 블록과
- * 구간 여백을 그대로 받아, 긴 턴일수록 아무것도 말하지 않는 여백만 쌓는다.
- */
-function spokenNote(text: string): string | undefined {
-  return text.trim().length > 0 ? text : undefined;
-}
-
-function foldSegment(
-  note: string | undefined,
-  steps: readonly AgentChatTurnItem[],
-  hasJob?: (item: AgentChatTurnItem) => boolean,
-): AgentChatLedgerSegment {
-  const parts: AgentChatLedgerPart[] = [];
-  // 지금 열려 있는 집계. 접히지 않는 조각을 만나면 닫히고, 다음 완료 스텝이 새 집계를 연다 —
-  // 이 열고 닫음이 구간 안의 시간 순서를 지킨다.
-  let groups: AgentChatStepGroup[] | null = null;
-  let folded: AgentChatTurnItem[] | null = null;
-  let seen: Map<string, number> | null = null;
-  for (const step of steps) {
-    // 카드는 접지 않는다 — 접힌 질문은 답할 수 없고, 답한 뒤의 한 줄도 그 턴이 무엇으로
-    // 갈렸는지 말하는 증거라 집계에 삼켜지면 안 된다.
-    // 결과 없이 닫힌 스텝(`done`)을 과거형으로 세면, 같은 이유로 변경 장부에서 뺀 그 쓰기를
-    // 원장이 다시 했다고 말하는 셈이다 — 확인되지 않은 것과 지금 도는 것은 줄을 지킨다.
-    // 생각의 흔적은 사용자에게 보이지 않는다. 자기 줄이나 집계 절을 만들지 않고 건너뛰되,
-    // 이웃한 완료 스텝의 집계는 끊지 않는다.
-    const thought = step.type === "thought";
-    if (thought) continue;
-    // 변경 띠는 파일별 목차이고 호출 잎은 실제 입력/결과를 읽는 자리다. 성공한 쓰기도
-    // 호출별 상세를 되찾을 수 있도록 순서대로 남긴다. 실패/미확인 쓰기는 적용을 주장하지 않는다.
-    // 잡을 낳은 호출은 결과를 기다리지 않고 접힌다. 호출 자체는 잡을 띄우자마자 돌아오므로
-    // 그 상태가 무엇이든(`ok`·`done`·아직 `running`) 원장이 말할 것은 하나다: 여기서 잡이 태어났다.
-    // 그 잡이 어떻게 끝났는지는 호출의 상태가 아니라 잡 자신의 결말이고, 그 결말은 절이 진다.
-    const job = step.type !== "ask" && hasJob?.(step) === true;
-    const foldable = step.type !== "ask" && (job || step.state === "ok" || step.state === "fail");
-    if (!foldable) {
-      groups = null;
-      folded = null;
-      seen = null;
-      parts.push({ kind: "step", item: step });
-      continue;
-    }
-    if (groups === null || folded === null || seen === null) {
-      groups = [];
-      folded = [];
-      seen = new Map();
-      parts.push({ kind: "tally", groups, folded });
-    }
-    folded.push(step);
-    // 잡을 낳은 호출은 자기 도구의 계열로 가지 않는다. 배경으로 띄운 Bash를 "셸 N회 실행"에
-    // 더하면 앞에서 돌아 끝난 셸과 아직 도는 잡이 같은 숫자에 섞여, 그 숫자가 무엇을 세는지가
-    // 사라진다 — 잡은 잡의 절에서 자기 결말과 함께 센다.
-    const family = job ? AGENT_CHAT_JOB_FAMILY : agentChatToolFamily(step.name);
-    // 계열 하나가 한 절인 것이 기본이지만, 두 계열은 주어를 따로 센다: `other`는 도구 이름이,
-    // `mcp`는 서버가 그 절의 주어다.
-    const subject = family === "other"
-      ? step.name ?? ""
-      : family === "mcp"
-        ? agentChatMcpCall(step.name)?.server ?? ""
-        : undefined;
-    const key = subject === undefined ? family : `${family}:${subject}`;
-    const found = seen.get(key);
-    if (found === undefined) {
-      seen.set(key, groups.length);
-      groups.push({
-        family,
-        count: 1,
-        ...(subject !== undefined ? { name: subject } : {}),
-      });
-    } else {
-      const current = groups[found];
-      if (current) {
-        groups[found] = {
-          ...current,
-          count: current.count + 1,
-        };
-      }
-    }
-  }
-  return { ...(note !== undefined ? { note } : {}), parts };
-}
-
-/**
- * 변경 장부에 오르는 스텝인가.
- *
- * 결과가 ok로 돌아온 쓰기만 장부에 오른다. 실패한 쓰기는 남지 않은 변경이고, 결과 없이
- * 끝난 쓰기(턴이 중간에 닫혀 done으로 가라앉은 스텝)는 일어났는지 자체를 모른다 —
- * 모르는 것을 "바뀌었다"로 세우면 이 원장이 고치려던 거짓말을 다시 하는 셈이다.
- *
- * 집계 줄도 같은 눈금을 쓴다: 장부가 이미 이름과 줄 수로 말한 쓰기를 집계가 다시 세지 않는다.
- */
-export function agentChatChangeLedgerStep(item: AgentChatTurnItem): boolean {
-  return item.change !== undefined && item.state === "ok";
-}
-
 /** 같은 파일을 여러 번 쓴 턴은 파일 하나로 합산한다 — 장부는 파일 단위다. */
 function collectChanges(items: readonly AgentChatTurnItem[]): readonly AgentChatChange[] {
   const byFile = new Map<string, { file: string; added: number; removed: number; written: number }>();
   for (const item of items) {
-    if (!item.change || !agentChatChangeLedgerStep(item)) continue;
+    if (!item.change || item.state !== "ok") continue;
     // 옛 저널은 Write 입력 줄 수를 `added`에 실었다. 이전 버전이 없으므로 diff의 추가 줄은 아니었다.
     const written = item.name === "Write" ? item.change.written ?? item.change.added : item.change.written ?? 0;
     const added = item.name === "Write" ? 0 : item.change.added;

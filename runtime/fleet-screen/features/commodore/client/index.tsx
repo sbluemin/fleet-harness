@@ -4,7 +4,8 @@ import type { CommodoreClientDeps } from "./deps.js";
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
 import type { CommodoreBoardClient } from "../../objectives/shared/commodore-board-client.js";
 import type { CommodoreClientHost, CommodoreClientSnapshot } from "../shared/contracts/client.js";
-import { commodoreInboxSection } from "./commodore-inbox-section.js";
+import { CommodoreChatPane } from "./commodore-chat-pane.js";
+import { createCommodoreInboxSection } from "./commodore-inbox-section.js";
 import { GlobalPluginsEntry, GlobalPluginsStage, installCommodorePluginCatalog } from "./commodore-plugins.js";
 import { installGlobalPlugins } from "./global-plugins.js";
 import { installModels, modelsSidebarEntry, modelsStageView } from "../../models/client/models-feature.js";
@@ -77,7 +78,7 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
     mentionTargets: commodoreMentionTargets,
     subscribeMentionTargets: subscribeCommodoreMentions,
     messageMentionTarget: messageCommodoreMention,
-    theaterInboxSections: [commodoreInboxSection],
+    theaterInboxSections: [createCommodoreInboxSection((id, language) => <CommodoreChatPane commodoreId={id} language={language} />)],
     // 「모델」(모든 사령관 공통 라우팅 풀·공급자 연결)은 「플러그인」 바로 위에 선다 — 같은 placement 안에서는 등록 순서를 따른다.
     sidebarTopEntries: [modelsSidebarEntry, { id: "global-plugins", placement: "last", render: () => <GlobalPluginsEntry /> }],
     stageViews: [modelsStageView, { id: "global-plugins", render: () => <GlobalPluginsStage /> }],

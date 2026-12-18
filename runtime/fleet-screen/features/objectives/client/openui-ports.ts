@@ -20,7 +20,7 @@ function openListedObjective(theaterId: string, objectiveId: string): void {
 
 const isKoreanLocale = () => typeof document !== "undefined" && /^ko\b/i.test(document.documentElement.lang);
 
-/** 목표가 하나로 정해진 표면에서만 mission:N을 해석한다. 사령관 원장의 포트는 Console 의 commodore 기능이 따로 둔다. */
+/** 목표가 하나로 정해진 표면에서만 mission:N을 해석한다. 사령관 대화의 포트는 Console 의 commodore 기능이 따로 둔다. */
 export function objectiveOpenUIPort(theaterId: string, objective?: Objective, openObjective?: (id: string) => void): OpenUIOpenPort {
   const resolveParent = () => (objective ? findAnyObjective(objective.id) ?? objective : undefined);
   const mission = (number: number) => resolveParent()?.missions[number - 1];
