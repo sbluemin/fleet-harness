@@ -5,6 +5,18 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.353.1] - 2026-12-18
+
+### fleet-console
+
+#### Fixed
+- 사설망 MCP 서버와 OAuth 인증 서버가 서로 다른 호스트에 있어도 로그인할 수 있습니다. 사설망 서버는 HTTP도 지원합니다.
+
+### fleet-desktop
+
+#### Fixed
+- 플릿 브라우저가 열려 있을 때 빠른 검색(⌘K)으로 사령관이나 지휘관으로 이동해도 해당 사령관 스페이스로 자동 전환됩니다.
+
 ## [1.353.0] - 2026-12-16
 
 ### fleet-console

@@ -5,6 +5,18 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.353.1] - 2026-12-18
+
+### fleet-console
+
+#### Fixed
+- You can sign in to private MCP servers even when OAuth runs on a different host. Private servers also support HTTP.
+
+### fleet-desktop
+
+#### Fixed
+- Automatically switch an open Fleet Browser to the matching commodore space when switching commodores or objectives from Quick Search (Cmd/Ctrl+K).
+
 ## [1.353.0] - 2026-12-16
 
 ### fleet-console
