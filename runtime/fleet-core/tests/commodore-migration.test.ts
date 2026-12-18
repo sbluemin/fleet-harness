@@ -192,7 +192,6 @@ it("migrates legacy workspaces without registration-driven issuance, resumes int
     const created = await call("commodore/create", { alias: "New Commodore" });
     expect(created.commodoreId).not.toBe(resolved.commodoreId);
     expect(created.commodore).toMatchObject({ theaters: [] });
-    expect(await call("commodore/state", { commodoreId: created.commodoreId })).toMatchObject({ state: { autoMemoryEnabled: false } });
     const reread = await call("commodore/state", { commodoreId: same.commodoreId });
     expect({ distinct: spelledId !== workspaceHash(a.root), resolved: same.commodoreId, saved: saved.commodoreId, alias: (saved.state as { alias?: string }).alias, state: reread.commodoreId }).toEqual({ distinct: true, resolved: resolved.commodoreId, saved: resolved.commodoreId, alias: "Kept", state: resolved.commodoreId });
     expect(JSON.stringify(view)).not.toContain(a.root);
@@ -874,7 +873,7 @@ it("reads a state.json saved with the retired unrestrictedTools option without s
       alias: "Harbor",
       description: { text: "Keep the harbor tidy.", rev: 3, updatedAt: 1_700_000_000_000 },
       language: "ko",
-      unrestrictedTools: true,
+      unrestrictedTools: true, autoMemoryEnabled: true,
       theaters: [{ path: temp }],
     };
     fs.writeFileSync(file, JSON.stringify(saved));
@@ -892,10 +891,11 @@ it("reads a state.json saved with the retired unrestrictedTools option without s
     expect(fs.readdirSync(dir).filter((name) => name.includes(".broken"))).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
 
-    store.setAutoMemoryEnabled(id, false);
+    store.setAlias(id, "Port");
     const written = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
     expect(written).not.toHaveProperty("unrestrictedTools");
-    expect(written).toMatchObject({ alias: "Harbor", description: saved.description, language: "ko", autoMemoryEnabled: false, theaters: saved.theaters });
+    expect(written).toMatchObject({ alias: "Port", description: saved.description, language: "ko", theaters: saved.theaters });
+    expect(written).not.toHaveProperty("autoMemoryEnabled");
     expect(fs.readdirSync(dir).filter((name) => name.includes(".broken"))).toEqual([]);
   } finally {
     warn.mockRestore();

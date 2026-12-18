@@ -36,7 +36,6 @@ enum ConsoleRoute: String, Sendable {
   case commodoreDescription = "/api/v1/commodore/description"
   case commodoreCoordinates = "/api/v1/commodore/coordinates"
   case commodoreCommander = "/api/v1/commodore/commander"
-  case commodoreAutoMemory = "/api/v1/commodore/auto-memory"
   case commodoreTheatersAdd = "/api/v1/commodore/theaters/add"
   case commodoreTheatersRemove = "/api/v1/commodore/theaters/remove"
   case theaterFolderListings = "/api/v1/theaters/folder-listings"

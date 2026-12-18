@@ -66,7 +66,6 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       commodoreCommander: (commodoreId) => deps.commodoreCommander?.(commodoreId) ?? null,
       commodoreSession: (commodoreId) => deps.commodoreSession?.(commodoreId) ?? null,
       commodoreCoordinates: (commodoreId) => deps.commodoreCoordinates?.(commodoreId) ?? null,
-      commodoreAutoMemoryEnabled: deps.commodoreAutoMemoryEnabled,
     });
     watchQuiet = () => launch.watchReportQuiet();
     registerCleanup(() => launch.dispose());

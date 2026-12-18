@@ -10,31 +10,15 @@ import {
 
 import type { ConsoleSettingsData } from "./settings-domain.js";
 
-/** Host-side UUID admission keeps the schema independent of the Commodore feature. */
 export interface CommodoreAgentSettings {
-  readonly exists: (commodoreId: string) => boolean;
-  readonly subagentsKept: (commodoreId: string | undefined) => boolean;
-  readonly keepSubagents: (commodoreId: string, kept: boolean) => boolean;
   readonly purge: (theaterId: string) => void;
   readonly markNewCommodore: (commodoreId: string) => void;
   readonly migrate: (owners: readonly { readonly commodoreId: string; readonly theaterIds: readonly string[] }[]) => void;
 }
 
-export function createCommodoreAgentSettings(options: AgentOptionsService, exists: (id: string) => boolean): CommodoreAgentSettings {
+export function createCommodoreAgentSettings(options: AgentOptionsService): CommodoreAgentSettings {
   const mark = (current: AgentOptionsData, id: string): AgentOptionsData => ({ ...current, commodoreSettingsMigrated: { ...current.commodoreSettingsMigrated, [id]: true } });
   return {
-    exists,
-    subagentsKept: (id) => !!id && exists(id) && options.load().claudeCodeCommodoreSubagents?.[id] === true,
-    keepSubagents(id, kept) {
-      if (!exists(id)) throw new Error("commodore_not_found");
-      const updated = options.update((current) => {
-        const { claudeCodeCommodoreSubagents: previous, ...rest } = current;
-        const allowed: Record<string, true> = { ...previous };
-        if (kept) allowed[id] = true; else delete allowed[id];
-        return Object.keys(allowed).length ? { ...rest, claudeCodeCommodoreSubagents: allowed } : rest;
-      });
-      return updated.claudeCodeCommodoreSubagents?.[id] === true;
-    },
     markNewCommodore(id) {
       // A new owner can later register the same Theater. Its archived text belongs only to the old owner.
       if (options.load().claudeCodeTheaterSystemPrompts) options.update((current) => mark(current, id));

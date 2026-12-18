@@ -27,7 +27,6 @@ struct ProfileCommodoreState: Sendable, Equatable {
   let commanderModel: String?
   let commanderEffort: String?
   let commanderSpeed: String?
-  let autoMemoryEnabled: Bool
   let language: String?
 }
 
@@ -158,7 +157,6 @@ enum ProfileJSONParser {
       commanderModel: nonEmptyString(stateObj["commanderModel"]),
       commanderEffort: nonEmptyString(stateObj["commanderEffort"]),
       commanderSpeed: nonEmptyString(commanderSpeed),
-      autoMemoryEnabled: (stateObj["autoMemoryEnabled"] as? Bool) ?? true,
       language: nonEmptyString(stateObj["language"])
     )
     let defaultsObj = root["defaults"] as? [String: Any]

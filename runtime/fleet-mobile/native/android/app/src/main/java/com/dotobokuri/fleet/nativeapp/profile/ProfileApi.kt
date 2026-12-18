@@ -98,19 +98,6 @@ internal class ProfileApi(
     return ProfileJsonParser.parseCommodoreView(bytes)
   }
 
-  suspend fun updateAutoMemory(
-    commodoreId: String,
-    enabled: Boolean,
-    language: String,
-  ): ProfileCommodoreView {
-    val body = JSONObject()
-      .put("commodoreId", commodoreId)
-      .put("autoMemoryEnabled", enabled)
-      .put("language", language)
-    val bytes = post(ConsoleRoute.COMMODORE_AUTO_MEMORY, body)
-    return ProfileJsonParser.parseCommodoreView(bytes)
-  }
-
   suspend fun listFolders(path: String?): ProfileFolderListing {
     val body = JSONObject().put("path", path ?: JSONObject.NULL)
     val bytes = post(ConsoleRoute.THEATER_FOLDER_LISTINGS, body)

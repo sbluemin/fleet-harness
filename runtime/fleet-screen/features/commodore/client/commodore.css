@@ -232,22 +232,6 @@
 .objectives-commodore-description-preview:disabled { opacity: 0.45; cursor: default; }
 .objectives-commodore-description-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-/* 지휘관 모델 아래의 고급 옵션 하나로만 접는다. 하위 설정끼리는 안내선만 공유하고 구분선은 두지 않는다. */
-.objectives-commodore-advanced { min-width: 0; }
-.objectives-commodore-advanced-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 8px 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-secondary); font: inherit; text-align: start; cursor: pointer; }
-.objectives-commodore-advanced-toggle[aria-expanded="true"] { color: var(--text-primary); }
-.objectives-commodore-advanced-toggle:hover { background: var(--wash-hover); }
-.objectives-commodore-advanced-toggle:focus-visible { box-shadow: var(--focus-face); }
-.objectives-commodore-advanced-copy { display: grid; flex: 1; min-width: 0; gap: 4px; }
-.objectives-commodore-advanced-label { font-size: var(--t-sm); font-weight: var(--weight-medium); }
-.objectives-commodore-advanced-summary { overflow: hidden; color: var(--text-tertiary); font-size: var(--t-xs); text-overflow: ellipsis; white-space: nowrap; }
-.objectives-commodore-advanced-chevron { flex: none; width: 12px; height: 12px; color: var(--text-tertiary); }
-.objectives-commodore-advanced-chevron.is-open { transform: rotate(90deg); }
-.objectives-commodore-commander-options { display: grid; min-width: 0; gap: 8px; margin: 4px 0 12px 2px; padding-left: 14px; border-left: 1px solid var(--commodore-settings-line); }
-.objectives-commodore-commander-options[hidden] { display: none; }
-.objectives-commodore-commander-options .commodore-session-setting { gap: 0; }
-.objectives-commodore-commander-options .fc-settings-row { padding-block: 12px; border: 0; }
-.objectives-commodore-commander-options .fc-settings-row__label { font-size: var(--t-sm); font-weight: var(--weight-medium); }
 .objectives-commodore-hint { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.5; }
 .objectives-commodore-hint.is-done { color: var(--positive); }
 
@@ -1878,15 +1862,6 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
 .commodore-composer-check.commodore-composer-chosen-tick { margin-left: 0; }
 .commodore-composer-panel-theaters { padding: 0 8px 4px; }
 .commodore-composer-panel-theaters .objectives-commodore-section-title { display: none; }
-.commodore-composer-panel-split { height: 0; margin: 4px 8px 8px; border-top: 1px solid var(--popover-divider); }
-.commodore-composer-panel-advanced { padding: 0 8px 2px; }
-.objectives-commodore-advanced.is-inline { display: grid; gap: 2px; }
-/* 칸 안의 고급 옵션은 칸 행 크기로 줄인다 — 이름은 행 글자(--t-sm), 설명은 작은 글자, 줄 사이 구분선 없이 숨구멍만. */
-.commodore-composer-panel-advanced .commodore-session-setting { gap: 0; }
-.commodore-composer-panel-advanced .fc-settings-row { padding-block: 10px; border: 0; }
-.commodore-composer-panel-advanced .fc-settings-row__label { margin: 0; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-sm); font-weight: var(--weight-medium); }
-.commodore-composer-panel-advanced .fc-settings-row__hint { color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.5; }
-.commodore-composer-panel-advanced .fc-settings-row__copy { max-width: 60ch; }
 /* 팝오버가 열린 동안 — 위로 읽는 중이어도 칩 줄은 붙잡아 둔다. */
 .objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top { transform: none; opacity: 1; }
 .objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top,

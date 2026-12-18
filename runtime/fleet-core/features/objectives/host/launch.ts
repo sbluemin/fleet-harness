@@ -229,8 +229,6 @@ export interface LaunchServiceOptions {
   readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null;
   /** 세션이 없을 때 쓰는 그 사령관의 해석된 모델·강도. 지휘관 모델로 돌아가지 않는다. */
   readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null;
-  /** 지휘관 레코드 생성 시에만 읽는다. 지연 최초 기동·구성원 생성에는 저장값을 쓴다. */
-  readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
   /** 무보고 깨움까지 기다리는 시간. 기본은 25분. 테스트가 짧은 값을 넣는다. */
   readonly reportQuietMs?: number;
   readonly now?: () => number;
@@ -752,7 +750,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           title: config.title, createdAt: config.createdAt,
           ...({ launchedBy: { kind: "feature", featureId: "objectives" }, dormantBorn: true, restoredDormant: true,
             session: { harness: "claude-code", source: "launch", sessionName: config.sessionName,
-              ...(config.disableAutoMemory !== undefined ? { disableAutoMemory: config.disableAutoMemory } : {}),
+              disableAutoMemory: true,
               ...(config.model ? { model: config.model } : {}), ...(config.effort ? { effort: config.effort } : {}),
               ...(config.modelSpeed ? { modelSpeed: config.modelSpeed } : {}) } }) });
         if (created.id !== id) throw new ObjectiveStoreError("objectiveRecord_id_taken");
@@ -882,10 +880,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       // 새 구성원은 지휘관의 뷰와 무관하게 채팅으로 뜬다. 이미 있는 구성원의 뷰는 바꾸지 않는다.
       const memberCwd = ctx.paths.resolveObjectivePath?.(current.id) ?? store.pending(current.id)?.cwd;
       // 구성원 레코드의 theaterId는 실행 위치의 해시를 유지한다. 보드에 저장한 등록 Theater id를 세션 목록 키로 쓰지 않는다.
-      // 옛 지휘관은 구성원을 항상 끄던 정책을 보존한다. 새 지휘관은 생성 시 고정값을 상속한다.
-      const commanderPolicy = (referenceNode(current.id)?.session as { disableAutoMemory?: unknown } | undefined)?.disableAutoMemory ?? store.pending(current.id)?.disableAutoMemory;
-      const memberDisableAutoMemory = typeof commanderPolicy === "boolean" ? commanderPolicy : true;
-      const spawn = (with_: MemberPreset) => launch({ objectiveId, commodoreId: current.commodoreId, cwd: memberCwd, theaterId: memberCwd ? ctx.paths.workspaceHash(memberCwd) : current.theaterId, sessionName: session, ...with_, disableAutoMemory: memberDisableAutoMemory, parentObjectiveId: current.id, childSessionId: member.id });
+      const spawn = (with_: MemberPreset) => launch({ objectiveId, commodoreId: current.commodoreId, cwd: memberCwd, theaterId: memberCwd ? ctx.paths.workspaceHash(memberCwd) : current.theaterId, sessionName: session, ...with_, disableAutoMemory: true, parentObjectiveId: current.id, childSessionId: member.id });
       let launchedId: string;
       try { launchedId = await spawn(preset); }
       catch (error) {
@@ -1779,7 +1774,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         theaterId: bound ? requested : ctx.paths.workspaceHash(cwd),
         ...(bound ? { theaterIdExplicit: true as const } : {}),
         cwd, title: input.title, createdAt: Date.now(),
-        disableAutoMemory: !(serviceOptions.commodoreAutoMemoryEnabled?.(input.commodoreId) ?? true),
+        disableAutoMemory: true,
         sessionName: commanderSession(),
       });
     },

@@ -111,19 +111,6 @@ struct ProfileStrings: Sendable {
     isKorean ? "사용 가능한 모델 로스터가 없습니다." : "No models available in roster."
   }
 
-  var sessionSection: String { isKorean ? "세션 설정" : "Session Settings" }
-  var autoMemoryLabel: String { isKorean ? "Claude Code 자동 기억" : "Claude Code Auto Memory" }
-  var autoMemoryOnHint: String {
-    isKorean
-      ? "앞으로 생성되는 지휘관 세션에 자동 기억을 켭니다."
-      : "Future Commander sessions inherit auto memory enabled."
-  }
-  var autoMemoryOffHint: String {
-    isKorean
-      ? "앞으로 생성되는 지휘관 세션에 자동 기억을 끕니다."
-      : "Future Commander sessions inherit auto memory disabled."
-  }
-
   var dangerSection: String { isKorean ? "위험 구역" : "Danger Zone" }
   var deleteCommodore: String { isKorean ? "사령관 삭제" : "Delete Commodore" }
   var deleteTitle: String { isKorean ? "사령관 영구 삭제" : "Permanently Delete Commodore" }

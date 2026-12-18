@@ -119,8 +119,6 @@ export interface CommodoreState {
   commanderSpeed?: "standard" | "fast" | "ultrafast" | undefined;
   /** 옛 저장값 — 지휘관 모델의 Fast 불리언. 읽을 때만 보존하고 `commanderSpeed`가 정본이다. */
   commanderFast?: boolean | undefined;
-  /** 앞으로 생성되는 지휘관의 Claude Code 자동 메모리(없으면 켬). 생성 시 고정되어 새 구성원도 상속하며 기존 세션에는 소급하지 않는다. */
-  autoMemoryEnabled?: boolean | undefined;
   routines?: CommodoreRoutine[] | undefined;
   /** 사람이 지운 루틴은 깨우지 않고 다음 성공한 턴에 알린다. */
   routineNotices?: { id: string; name: string }[] | undefined;
@@ -400,7 +398,7 @@ export type CommodoreEvent =
    */
   | { readonly op: "global-plugins"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly plugins: readonly string[] };
 
-export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "coordinates" | "commander" | "auto-memory" | "routines" | "language" | "run" | "clear" | "asks";
+export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "coordinates" | "commander" | "routines" | "language" | "run" | "clear" | "asks";
 
 export interface CommodoreStateView {
   /** 보드 어댑터의 실행 가능 여부. */

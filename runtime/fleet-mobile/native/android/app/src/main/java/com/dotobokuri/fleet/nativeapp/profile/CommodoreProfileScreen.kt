@@ -44,7 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -170,7 +169,6 @@ fun CommodoreProfileScreen(
         onRequestRemoveTheater = { pendingRemovalTheater = it },
         onPickCommodoreModel = { showCommodoreModelDialog = true },
         onPickCommanderModel = { showCommanderModelDialog = true },
-        onToggleAutoMemory = { next -> scope.launch { holder.setAutoMemory(next) } },
         onRequestDelete = { showDeleteDialog = true },
       )
     }
@@ -291,7 +289,6 @@ private fun ProfileContentBody(
   onRequestRemoveTheater: (ProfileTheaterSummary) -> Unit,
   onPickCommodoreModel: () -> Unit,
   onPickCommanderModel: () -> Unit,
-  onToggleAutoMemory: (Boolean) -> Unit,
   onRequestDelete: () -> Unit,
 ) {
   val strings = uiState.strings
@@ -562,32 +559,6 @@ private fun ProfileContentBody(
           enabled = !uiState.isSaving,
           onClick = onPickCommanderModel,
         )
-      }
-
-      // Session Settings Section
-      SectionCard(title = strings.sessionSection) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-              text = strings.autoMemoryLabel,
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.Medium,
-            )
-            Text(
-              text = if (view.state.autoMemoryEnabled) strings.autoMemoryOnHint else strings.autoMemoryOffHint,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Switch(
-            checked = view.state.autoMemoryEnabled,
-            onCheckedChange = onToggleAutoMemory,
-            enabled = !uiState.isSaving,
-          )
-        }
       }
     }
 

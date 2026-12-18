@@ -34,7 +34,6 @@ import { maskChatText, neutralizeChatOriginTag, readChatCommandLaneName, splitDi
 import { attachAgentChatSocket } from "./chat-ws.js";
 import { createWorkspaceContextTracker } from "./workspace-context.js";
 import { type CapturedAgentSession, type AgentProviderTitleMarker, type AgentSessionAttentionEvent, type AgentSessionInfo, type AgentSessionUpdatedEvent, type AgentLabelSource } from "./types.js";
-import type { CommodoreAgentSettings } from "../../../settings/host/agent-options.js";
 type SessionCreateBody = { readonly commodoreId?: unknown; readonly cliId?: unknown; readonly theaterId?: unknown; readonly objectiveId?: unknown; readonly model?: unknown; readonly effort?: unknown; readonly prompt?: unknown; readonly attachmentIds?: unknown; readonly geometry?: unknown };
 type ObjectiveRenamedEvent = {
   readonly objectiveId: string;
@@ -58,9 +57,6 @@ export interface AgentExecutionActions {
 interface AgentRouteDeps {
   readonly organize?: AgentOrganizeActions;
   readonly agentOptionsService: AgentOptionsService;
-  readonly commodoreAgentSettings?: CommodoreAgentSettings;
-  /** 직접 만드는 새 지휘관의 정책. 기존·재개 세션에는 읽지 않는다. */
-  readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
   /** 전역 설치 플러그인 중 목표 세션에 실을 로컬 디렉터리 — 목표 세션이 새로 열릴 때 싣는다. */
   readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
   /** 그 플러그인 MCP 선언의 `${VAR}`에 채울 키 — 같은 세션의 자식 환경에 얹는다. */
@@ -495,7 +491,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         assertCurrent();
         const source = readObjectiveLaunchSource(caller);
         if (!source) throw new ConsoleControlError("invalid_launch_source");
-        await createSession(cwd, input.theaterId!, CLAUDE_HARNESS_ID, reply, { ...launchOptions, launchedBy: source, commodoreId: input.commodoreId, ...(input.text ? { prompt: spawnPrompt(input.text) } : {}), ...(input.display ? { displayPrompt: input.display } : {}), ...(input.displayFormat ? { displayFormat: input.displayFormat } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}), ...(input.title ? { title: input.title } : {}), ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.parentObjectiveId ? { parentObjectiveId: input.parentObjectiveId, childSessionId: input.childSessionId } : {}), ...(input.dormant ? { dormant: true } : {}), ...(input.newObjectiveId && caller.kind === "plugin" ? { newObjectiveId: input.newObjectiveId } : {}), assertCurrent, onSettled: settled });
+        await createSession(cwd, input.theaterId!, CLAUDE_HARNESS_ID, reply, { ...launchOptions, launchedBy: source, commodoreId: input.commodoreId, ...(input.text ? { prompt: spawnPrompt(input.text) } : {}), ...(input.display ? { displayPrompt: input.display } : {}), ...(input.displayFormat ? { displayFormat: input.displayFormat } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}), ...(input.title ? { title: input.title } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.parentObjectiveId ? { parentObjectiveId: input.parentObjectiveId, childSessionId: input.childSessionId } : {}), ...(input.dormant ? { dormant: true } : {}), ...(input.newObjectiveId && caller.kind === "plugin" ? { newObjectiveId: input.newObjectiveId } : {}), assertCurrent, onSettled: settled });
         if (!response || response.status !== 200) throw new ConsoleControlError(response?.value?.error ?? "execution_unavailable");
         // 계보는 생성 payload에 들어가 launch 스냅샷보다 먼저 내구화된다.
         const launchedId = response.value.sessionId as string;
@@ -863,17 +859,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     theaterId: string,
     cliId: AgentCliId,
     reply: (status: number, value: unknown) => void,
-    launchOptions: { readonly launchedBy?: NonNullable<ReturnType<typeof readObjectiveLaunchSource>>; readonly sourceObjectiveId?: string; readonly commodoreId?: string; readonly model?: string; readonly effort?: string; readonly prompt?: string; readonly displayPrompt?: string; readonly displayFormat?: "markdown" | "text"; readonly sessionName?: string; readonly title?: string; readonly disableAutoMemory?: boolean; readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" }; readonly parentObjectiveId?: string; readonly childSessionId?: string; readonly attachmentIds?: readonly string[]; readonly dormant?: true; readonly newObjectiveId?: string; readonly geometry?: ObjectiveGeometry; readonly assertCurrent?: () => void; readonly onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void } = {},
+    launchOptions: { readonly launchedBy?: NonNullable<ReturnType<typeof readObjectiveLaunchSource>>; readonly sourceObjectiveId?: string; readonly commodoreId?: string; readonly model?: string; readonly effort?: string; readonly prompt?: string; readonly displayPrompt?: string; readonly displayFormat?: "markdown" | "text"; readonly sessionName?: string; readonly title?: string; readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" }; readonly parentObjectiveId?: string; readonly childSessionId?: string; readonly attachmentIds?: readonly string[]; readonly dormant?: true; readonly newObjectiveId?: string; readonly geometry?: ObjectiveGeometry; readonly assertCurrent?: () => void; readonly onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void } = {},
   ): Promise<void> {
-    // 보드가 먼저 만든 지휘관(newObjectiveId)은 pending에 저장한 값만 쓴다(legacy 생략도 보존).
-    // 직접 생성은 첫 await 이전에 사령관 설정 또는 부모의 고정값을 스냅샷으로 잡는다.
-    if (launchOptions.disableAutoMemory === undefined && !launchOptions.newObjectiveId) {
-      const parent = launchOptions.parentObjectiveId ? readAgentSession(ctx.host.objectiveRecords.get(launchOptions.parentObjectiveId)) : undefined;
-      const disableAutoMemory = launchOptions.parentObjectiveId
-        ? parent?.disableAutoMemory ?? true
-        : !(deps.commodoreAutoMemoryEnabled?.(launchOptions.commodoreId ?? "") ?? true);
-      launchOptions = { ...launchOptions, disableAutoMemory };
-    }
     // dormant 는 프로세스를 띄우지 않는다 — CLI 준비는 첫 send 로 깨울 때 그 기동이 따진다.
     if (!launchOptions.dormant) {
       const targetRuntime = runtimeOfModel(launchOptions.model ?? "opus[1m]");
@@ -926,8 +913,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
           ...(launchOptions.model ? { model: launchOptions.model } : {}),
           ...(launchOptions.effort ? { effort: launchOptions.effort } : {}),
           ...(launchOptions.sessionName ? { sessionName: launchOptions.sessionName } : {}),
-          // 태어날 때의 auto-memory 정책은 세션 스냅샷에 남아 재개·재기동·모델 변경이 그대로 따른다.
-          ...(launchOptions.disableAutoMemory !== undefined ? { disableAutoMemory: launchOptions.disableAutoMemory } : {}),
+          disableAutoMemory: true,
           // 사람이 그 모델에 고른 속도도 같은 스냅샷이다 — 그 모델 id에 묶여 채팅 중 모델을 바꿔도 다른 모델로 새지 않는다.
           ...(launchOptions.modelSpeed ? { modelSpeed: launchOptions.modelSpeed } : {}),
         },
@@ -1385,7 +1371,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     // 창이 없는 좌표에서는 쓰이지 않는다(되돌릴 창이 없으면 정책도 읽지 않는다).
     const compactCeiling = deps.compactCeiling ? deps.compactCeiling() : undefined;
     const additionalDirectories = ctx.host.paths.resolveObjectiveAdditionalDirectories?.(node.id);
-    const chatDisableAutoMemory = readAgentSession(node)?.disableAutoMemory;
+    const chatDisableAutoMemory = node.parentObjectiveId || ctx.isCommanderSession?.(node.id) ? true : readAgentSession(node)?.disableAutoMemory;
     const chatModelSpeed = readAgentSession(node)?.modelSpeed;
     const mcpTokenLabel = `chat:${node.id}`;
     const ignoreCwdAsProject = (() => {
@@ -1480,7 +1466,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         // Read at every new SDK child, not when the resident chat is created.
         resolveAdditionalDisallowedTools: () => {
           if (node.parentObjectiveId) return ["Agent", "Task"];
-          if (ctx.isCommanderSession?.(node.id) && !deps.commodoreAgentSettings?.subagentsKept(node.commodoreId)) return ["Agent", "Task"];
+          if (ctx.isCommanderSession?.(node.id)) return ["Agent", "Task"];
           return [];
         },
         // 세션의 능력 표면(플러그인·스킬 억제·설정 층·시스템 프롬프트 정책)만 확정한다. CLI 세션 좌표는 정하지 않는다 — 늘 새 세션이다.

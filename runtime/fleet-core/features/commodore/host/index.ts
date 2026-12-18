@@ -388,7 +388,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       if (first && state) emit({ op: "state", commodoreId: first, theaterIds: theaterIds(first), state, change: "order" });
       else deps.events.publish(COMMODORE_SIDEBAR_CHANNEL, { op: "changed" });
     },
-    create: (alias) => { const id = ownership.create(); deps.created?.(id); store.setAutoMemoryEnabled(id, false); store.setAlias(id, alias); store.announceCreated(id); return id; },
+    create: (alias) => { const id = ownership.create(); deps.created?.(id); store.setAlias(id, alias); store.announceCreated(id); return id; },
     addTheater: async (id, folderGrantId) => {
       const root = deps.folderGrants?.consume(folderGrantId);
       if (!root) throw new CommodoreStoreError("invalid_folder_grant");
@@ -436,8 +436,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     commodoreIds: (): readonly string[] => { const commodores = new Set(entities.ids()); return orderedIds().filter((id) => commodores.has(id)); },
     /** 전역 브라우저 등 공유 화면이 사령관 스페이스를 구별할 표시 이름. */
     label: (id: string): string => { const state = store.read(id); return state ? state.alias ?? ownership.theaterSummaries(id)[0]?.label ?? "Commodore" : ""; },
-    /** 새 지휘관이 생성 시 고정할 자동 메모리 정책. 사령관 자신의 SDK 설정과는 별개다. */
-    commanderAutoMemoryEnabled: (commodoreId: string): boolean => store.read(commodoreId)?.autoMemoryEnabled !== false,
     routes,
     /** TaskForce 저장소 — 판단·깨움 런타임과 TF 화면이 쓰는 TF 원장의 주인이다. */
     taskforce: taskforce.store,

@@ -20,7 +20,6 @@ import {
 } from "./commodore-conversation-nav.js";
 import { commanderByJudgment, commanderCoordinates, commanderValue, commodoreCoordinates, commodoreValue } from "./commodore-controls.js";
 import { CommodoreJudgmentMark, CommodoreRoleInsignia } from "./commodore-glyphs.js";
-import { CommodoreSessionSettings } from "./commodore-session-settings.js";
 import { ProviderMark, useRoutingPoolData, type RoutingPoolData } from "./commodore-routing-pool.js";
 import { effortWord, RankMark, roleGuide, type RoleGuide } from "./commodore-intelligence.js";
 import { setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";
@@ -30,7 +29,7 @@ import type { CommodoreMessageKey } from "./i18n/index.js";
 
 /**
  * 데스크톱 사령관 대화(메인·컴패니언·더 월드)의 설정 칩과 팝오버 — 사령관 모델 · 지휘관 모델 · 작전 구역 3개 칩이
- * 입력창 위 줄 왼쪽 끝에 서고(진행 줄은 그 줄 가운데, 쿼터는 오른쪽 끝), 자동 메모리·서브에이전트는 작전 구역 칸 아래에 선다.
+ * 입력창 위 줄 왼쪽 끝에 서고(진행 줄은 그 줄 가운데, 쿼터는 오른쪽 끝).
  * 역할은 글자 대신 공급자 아이콘 귀퉁이의 역할 표식(사령관 별 배지·지휘관 안테나)이 말하고, 마우스를 올리거나 초점이 들면
  * 그 자리에서 모델·강도가 펼쳐진다. 칩을 누르면 칩에 매달린 팝오버가 입력창 위로 쓸 수 있는 높이만큼 뜬다.
  * 열린 동안 칩 줄 자체가 탭 줄이 되어 ←/→ 로 칸을 옮긴다. 라우팅 풀은 모든 사령관 공통이라 칩으로 싣지 않고 좌측 「모델」 페이지에서 다룬다.
@@ -557,11 +556,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
           />
         ) : null}
         {displayed === "theaters" ? (
-          <>
             <div className="commodore-composer-panel-theaters"><CommodoreTheaters commodoreId={commodoreId} /></div>
-            <div className="commodore-composer-panel-split" role="separator" />
-            <div className="commodore-composer-panel-advanced"><CommodoreSessionSettings key={commodoreId} t={t} commodoreId={commodoreId} state={state} inline /></div>
-          </>
         ) : null}
       </div></div>
     </div>

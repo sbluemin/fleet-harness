@@ -53,7 +53,7 @@ export interface ConsoleActionInput {
   readonly title?: string;
   /** launch 전용 — CLI 세션의 표시 이름. 세션 목록에 서고, 다른 세션이 이 세션에 메시지를 보낼 주소가 된다. */
   readonly sessionName?: string;
-  /** launch 전용 — 생성 시 auto-memory를 고정한다(true=끔, false=켬). 생략은 생성자의 정책을 따르고, 저장값은 재개·재기동에도 보존된다. */
+  /** 구버전 launch 요청과 호환한다. 지휘관과 구성원은 값과 무관하게 자동 메모리를 끈다. */
   readonly disableAutoMemory?: boolean;
   /**
    * launch 전용 — 사람이 그 모델에 고른 속도(일반·Fast·Ultrafast). 세션 스냅샷에 남아 재개·재기동이 그대로 따르고, 그 모델 요청에만

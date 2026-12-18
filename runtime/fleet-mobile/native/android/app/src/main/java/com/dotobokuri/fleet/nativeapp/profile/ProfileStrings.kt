@@ -113,21 +113,6 @@ internal class ProfileStrings(languageCode: String? = null) {
   val speedUltrafast: String get() = "Ultrafast"
   val rosterEmpty: String get() = if (isKorean) "사용 가능한 모델 로스터가 없습니다." else "No models available in roster."
 
-  val sessionSection: String get() = if (isKorean) "세션 설정" else "Session Settings"
-  val autoMemoryLabel: String get() = if (isKorean) "Claude Code 자동 기억" else "Claude Code Auto Memory"
-  val autoMemoryOnHint: String
-    get() = if (isKorean) {
-      "앞으로 생성되는 지휘관 세션에 자동 기억을 켭니다."
-    } else {
-      "Future Commander sessions inherit auto memory enabled."
-    }
-  val autoMemoryOffHint: String
-    get() = if (isKorean) {
-      "앞으로 생성되는 지휘관 세션에 자동 기억을 끕니다."
-    } else {
-      "Future Commander sessions inherit auto memory disabled."
-    }
-
   val dangerSection: String get() = if (isKorean) "위험 구역" else "Danger Zone"
   val deleteCommodore: String get() = if (isKorean) "사령관 삭제" else "Delete Commodore"
   val deleteTitle: String get() = if (isKorean) "사령관 영구 삭제" else "Permanently Delete Commodore"
