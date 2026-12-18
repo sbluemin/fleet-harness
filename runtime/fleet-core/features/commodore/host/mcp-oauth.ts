@@ -2,10 +2,11 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
-import { Agent } from "undici";
+import { Agent, fetch as undiciFetch } from "undici";
 
 import {
-  discoverOAuthServerInfo,
+  discoverAuthorizationServerMetadata,
+  discoverOAuthProtectedResourceMetadata,
   exchangeAuthorization,
   extractWWWAuthenticateParams,
   refreshAuthorization,
@@ -153,6 +154,8 @@ type OAuthNetwork = "public" | "loopback" | { readonly privateHost: string };
 interface StoredMcpOAuthRecord {
   /** 로그인 시에만 부여한다. 이후 DNS 변경으로 공인 서버에 사설망 예외가 생기면 안 된다. */
   readonly privateHost?: string;
+  /** 별도 인증 서버도 로그인 시 확인한 대역을 유지한다. 기존 레코드는 MCP와 같은 호스트만 사설이다. */
+  readonly privateAuthHost?: string;
   readonly version: 1;
   readonly url: string;
   readonly authorizationServerUrl: string;
@@ -177,6 +180,7 @@ interface StaticHint {
 }
 
 interface DiscoveryResult {
+  readonly authNetwork: OAuthNetwork;
   readonly authorizationServerUrl: string;
   readonly metadata?: AuthorizationServerMetadata;
   readonly resourceMetadata?: OAuthProtectedResourceMetadata;
@@ -428,9 +432,10 @@ function assertSafeUrl(raw: string | URL, network: OAuthNetwork, label: string):
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new McpOAuthError("unsupported", `${label} URL must use http or https.`, { reason: "unsafe_url" });
     }
+    const host = normalizeHostname(url.hostname);
     const allowed = network === "loopback"
-      ? isLoopbackHostname(url.hostname)
-      : normalizeHostname(url.hostname) === network.privateHost;
+      ? isLoopbackHostname(host)
+      : host === network.privateHost && (!isIP(host) || isPrivateIpv4(host));
     if (!allowed) {
       throw new McpOAuthError("unsupported", `${label} URL is outside the MCP server's allowed hosts.`, {
         reason: "unsafe_url",
@@ -828,6 +833,20 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     return "public";
   };
 
+  const storedAuthNetwork = (network: OAuthNetwork, record: StoredMcpOAuthRecord): OAuthNetwork => {
+    if (typeof network !== "object") return network;
+    const host = tryParseUrl(record.authorizationServerUrl)?.hostname;
+    const privateHost = record.privateAuthHost ?? record.privateHost;
+    return host && normalizeHostname(host) === privateHost ? { privateHost } : "public";
+  };
+
+  // 사설 MCP가 명시한 호스트만 별도로 분류한다. 리디렉션이나 공인 서버에는 사설망 권한을 넘기지 않는다.
+  const advertisedNetwork = async (url: URL, parent: OAuthNetwork): Promise<OAuthNetwork> => {
+    if (typeof parent !== "object" || normalizeHostname(url.hostname) === parent.privateHost) return parent;
+    if (isLoopbackHostname(url.hostname)) return "public";
+    return serverNetwork(url);
+  };
+
   const verifyResolvedIps = async (url: URL, network: OAuthNetwork) => {
     const host = normalizeHostname(url.hostname);
     if (network === "loopback" || isIP(host)) return [];
@@ -876,15 +895,11 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         }) : undefined;
         let response: Response;
         try {
-          response = await baseFetch(currentUrl, {
-            ...init,
-            // Node의 내장 fetch와 설치한 undici의 Dispatcher 타입은 버전이 다르다.
-            ...(dispatcher && { dispatcher: dispatcher as unknown as RequestInit["dispatcher"] }),
-            method,
-            headers,
-            redirect: "manual",
-            signal: combinedSignal,
-          });
+          // Node 내장 fetch와 다른 버전의 Agent를 섞으면 WWW-Authenticate 등 응답 헤더가 유실될 수 있다.
+          const request: RequestInit = { ...init, method, headers, redirect: "manual", signal: combinedSignal };
+          response = dispatcher
+            ? await undiciFetch(currentUrl, { ...request, dispatcher } as Parameters<typeof undiciFetch>[1]) as Response
+            : await baseFetch(currentUrl, request);
         } catch (error) {
           if (cfg.signal?.aborted) {
             throw new McpOAuthError("cancelled", "OAuth request was cancelled.", { cause: error });
@@ -963,32 +978,11 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     };
   };
 
-  const validateDiscoveredMetadata = (
-    serverUrl: URL,
-    network: OAuthNetwork,
-    info: {
-      readonly authorizationServerUrl: string;
-      readonly authorizationServerMetadata?: AuthorizationServerMetadata;
-      readonly resourceMetadata?: OAuthProtectedResourceMetadata;
-    },
-    wwwAuthScope?: string,
-  ): DiscoveryResult => {
-    const asUrl = assertSafeUrl(info.authorizationServerUrl, network, "authorization server");
-    let resource: URL | undefined;
-    if (info.resourceMetadata) {
-      assertSafeUrl(info.resourceMetadata.resource, network, "protected resource");
-      if (!isResourceAllowed(serverUrl, info.resourceMetadata.resource)) {
-        throw new McpOAuthError("unsupported", "Protected resource metadata does not match the MCP server URL.", {
-          reason: "unsafe_url",
-        });
-      }
-      resource = resourceUrlFromServerUrl(info.resourceMetadata.resource);
-    }
-
-    const metadata = info.authorizationServerMetadata;
+  const validateDiscoveredMetadata = (info: DiscoveryResult, wwwAuthScope?: string): DiscoveryResult => {
+    const { metadata, authNetwork: network } = info;
     if (metadata) {
       assertSafeUrl(metadata.issuer, network, "authorization server issuer");
-      if (normalizeIssuer(metadata.issuer) !== normalizeIssuer(asUrl.href)) {
+      if (normalizeIssuer(metadata.issuer) !== normalizeIssuer(info.authorizationServerUrl)) {
         throw new McpOAuthError("unsupported", "Authorization server metadata issuer does not match discovery URL.", {
           reason: "unsafe_url",
         });
@@ -1017,26 +1011,64 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
       info.resourceMetadata?.scopes_supported?.filter((entry) => entry.trim().length > 0).join(" ") ||
       undefined;
 
-    return {
-      authorizationServerUrl: asUrl.href,
-      metadata,
-      resourceMetadata: info.resourceMetadata,
-      resource,
-      scope,
-    };
+    return { ...info, scope };
   };
 
-  const discoverServer = async (serverUrl: URL, network: OAuthNetwork): Promise<DiscoveryResult> => {
+  const discoverServer = async (
+    serverUrl: URL,
+    network: OAuthNetwork,
+    stored: StoredMcpOAuthRecord | null,
+  ): Promise<DiscoveryResult> => {
     const safeFetch = makeSafeFetch(network, { allowRedirects: true });
+    const discover = async (resourceMetadataUrl?: URL) => {
+      const resourceNetwork = resourceMetadataUrl ? await advertisedNetwork(resourceMetadataUrl, network) : network;
+      let resourceMetadata: OAuthProtectedResourceMetadata | undefined;
+      try {
+        resourceMetadata = await discoverOAuthProtectedResourceMetadata(
+          serverUrl, { resourceMetadataUrl }, makeSafeFetch(resourceNetwork, { allowRedirects: true }),
+        );
+      } catch (error) {
+        // SDK와 같이 RFC 9728 미지원 시 MCP 원점을 발급자로 사용하되 주소 정책 위반은 전파한다.
+        if (error instanceof McpOAuthError && error.reason === "unsafe_url") throw error;
+      }
+
+      let resource: URL | undefined;
+      if (resourceMetadata) {
+        assertSafeUrl(resourceMetadata.resource, network, "protected resource");
+        if (!isResourceAllowed(serverUrl, resourceMetadata.resource)) {
+          throw new McpOAuthError("unsupported", "Protected resource metadata does not match the MCP server URL.", {
+            reason: "unsafe_url",
+          });
+        }
+        resource = resourceUrlFromServerUrl(resourceMetadata.resource);
+      }
+
+      const issuer = resourceMetadata?.authorization_servers?.[0];
+      const asUrl = issuer ? tryParseUrl(issuer) : new URL("/", serverUrl);
+      if (!asUrl) throw new McpOAuthError("unsupported", "Invalid authorization server URL.", { reason: "unsafe_url" });
+      const parent = issuer ? resourceNetwork : network;
+      const authNetwork = stored && normalizeIssuer(stored.authorizationServerUrl) === normalizeIssuer(asUrl.href)
+        ? storedAuthNetwork(network, stored)
+        : await advertisedNetwork(asUrl, parent);
+      if (parent === "public" && typeof authNetwork === "object") {
+        throw new McpOAuthError("unsupported", "Public metadata cannot select a private issuer.", { reason: "unsafe_url" });
+      }
+      assertSafeUrl(asUrl, authNetwork, "authorization server");
+      const metadata = await discoverAuthorizationServerMetadata(asUrl, {
+        fetchFn: makeSafeFetch(authNetwork, { allowRedirects: true }),
+      });
+      return { authorizationServerUrl: asUrl.href, authNetwork, resourceMetadata, resource, metadata };
+    };
+
     let info;
     try {
-      info = await discoverOAuthServerInfo(serverUrl, { fetchFn: safeFetch });
+      info = await discover();
     } catch (error) {
       throw classifyOAuthFailure(error, "discovery");
     }
 
     let wwwAuthScope: string | undefined;
-    if (!info.resourceMetadata && !info.authorizationServerMetadata) {
+    if (!info.resourceMetadata && !info.metadata) {
       // 표준 well-known 경로에 메타데이터가 없을 때만 401 WWW-Authenticate 의 resource_metadata/scope 를 확인한다.
       try {
         const probe = await safeFetch(serverUrl, {
@@ -1061,11 +1093,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
           const params = extractWWWAuthenticateParams(probe);
           wwwAuthScope = params.scope;
           if (params.resourceMetadataUrl) {
-            const safeMetaUrl = assertSafeUrl(params.resourceMetadataUrl, network, "resource metadata");
-            info = await discoverOAuthServerInfo(serverUrl, {
-              resourceMetadataUrl: safeMetaUrl,
-              fetchFn: safeFetch,
-            });
+            info = await discover(params.resourceMetadataUrl);
           }
         }
       } catch (error) {
@@ -1073,7 +1101,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
       }
     }
 
-    return validateDiscoveredMetadata(serverUrl, network, info, wwwAuthScope);
+    return validateDiscoveredMetadata(info, wwwAuthScope);
   };
 
   const releaseListener = (listener: CallbackListener) => {
@@ -1148,7 +1176,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         }
         secrets.push(code);
 
-        const safeTokenFetch = makeSafeFetch(flow.network, {
+        const safeTokenFetch = makeSafeFetch(flow.discovery.authNetwork, {
           allowRedirects: false,
           signal: flow.abortController.signal,
           normalizeTokenErrors: true,
@@ -1198,6 +1226,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
           version: RECORD_VERSION,
           url: flow.serverUrl,
           ...(typeof flow.network === "object" && { privateHost: flow.network.privateHost }),
+          ...(typeof flow.discovery.authNetwork === "object" && { privateAuthHost: flow.discovery.authNetwork.privateHost }),
           authorizationServerUrl: flow.discovery.authorizationServerUrl,
           ...(flow.discovery.resource ? { resource: flow.discovery.resource.href } : {}),
           ...(flow.discovery.resourceMetadata ? { resourceMetadata: flow.discovery.resourceMetadata } : {}),
@@ -1367,8 +1396,9 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     let network: OAuthNetwork;
     let revocationUrl: URL;
     try {
-      network = await serverNetwork(serverUrl, record);
-      assertSafeUrl(serverUrl, network, "MCP server");
+      const mcpNetwork = await serverNetwork(serverUrl, record);
+      assertSafeUrl(serverUrl, mcpNetwork, "MCP server");
+      network = storedAuthNetwork(mcpNetwork, record);
       revocationUrl = assertSafeUrl(endpoint, network, "revocation endpoint");
     } catch {
       return;
@@ -1496,7 +1526,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
       // 재인증도 저장된 앱 자격을 사용할 수 있으므로 최초 로그인 때의 대역을 유지한다.
       const network = await serverNetwork(parsedUrl, existing ?? undefined);
       const serverUrl = assertSafeUrl(parsedUrl, network, "MCP server");
-      const discovery = await discoverServer(serverUrl, network);
+      const discovery = await discoverServer(serverUrl, network, existing);
       if (!providedClientId && existing?.clientSource === "static" &&
           normalizeIssuer(existing.authorizationServerUrl) !== normalizeIssuer(discovery.authorizationServerUrl)) {
         throw new McpOAuthError("client", "The authorization server changed. Enter the app registration for the new issuer.");
@@ -1573,7 +1603,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
               token_endpoint_auth_method: selectRegistrationAuthMethod(discovery.metadata),
               ...(discovery.scope ? { scope: discovery.scope } : {}),
             };
-            const safeRegFetch = makeSafeFetch(network, { allowRedirects: false });
+            const safeRegFetch = makeSafeFetch(discovery.authNetwork, { allowRedirects: false });
             try {
               const registered = await registerClient(discovery.authorizationServerUrl, {
                 metadata: discovery.metadata,
@@ -1620,9 +1650,9 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
             state,
             resource: discovery.resource,
           });
-          authorizationUrl = assertSafeUrl(started.authorizationUrl, network, "authorization endpoint");
+          authorizationUrl = assertSafeUrl(started.authorizationUrl, discovery.authNetwork, "authorization endpoint");
           // 브라우저로 넘기는 URL은 makeSafeFetch를 거치지 않는다.
-          await verifyResolvedIps(authorizationUrl, network);
+          await verifyResolvedIps(authorizationUrl, discovery.authNetwork);
           codeVerifier = started.codeVerifier;
         } catch (error) {
           throw classifyOAuthFailure(error, "discovery", [client.client_secret]);
@@ -1669,7 +1699,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
 
         return {
           url: authorizationUrl.href,
-          ...(typeof network === "object" && { privateAuthHost: authorizationUrl.hostname }),
+          ...(typeof discovery.authNetwork === "object" && { privateAuthHost: authorizationUrl.hostname }),
           done,
           cancel() {
             cancelFlow(flow);
@@ -1798,8 +1828,9 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         if (!serverUrl) {
           throw new McpOAuthError("unsupported", "Stored MCP server URL is invalid.", { reason: "unsafe_url" });
         }
-        const network = await serverNetwork(serverUrl, latest);
-        assertSafeUrl(serverUrl, network, "MCP server");
+        const mcpNetwork = await serverNetwork(serverUrl, latest);
+        assertSafeUrl(serverUrl, mcpNetwork, "MCP server");
+        const network = storedAuthNetwork(mcpNetwork, latest);
 
         const secrets = [latest.client.client_secret, latest.tokens.refresh_token, latest.tokens.access_token];
         try {
