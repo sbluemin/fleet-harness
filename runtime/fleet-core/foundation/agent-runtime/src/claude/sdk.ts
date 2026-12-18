@@ -1,5 +1,5 @@
 import path from "node:path";
-import { assertClaudeInput } from "./input.js";
+import { assertClaudeInput, legacySkillAliases, resolveSkillInput } from "./input.js";
 
 import { withLoopbackProxyBypass } from "@fleet-console/process";
 
@@ -176,15 +176,25 @@ export async function createClaudeSdk(
         const model = requireModel(request.model);
         const session = runVendorSession({ options: vendorRunOptions(request, model) });
 
+        const namespaces = request.plugins?.flatMap((plugin) => plugin.skillNamespaces ?? []) ?? [];
+        let aliases = new Map<string, string>();
+        const supportedCommands = async () => {
+          const commands = await session.supportedCommands();
+          if (!commands || !namespaces.length) return commands;
+          const catalog = legacySkillAliases(commands, namespaces);
+          aliases = catalog.aliases;
+          return catalog.commands;
+        };
+
         // 세션의 슬롯은 `close()`로만 돌아온다. 턴과 달리 스트림이 스스로 끝나지 않기 때문이며,
         // 자식이 먼저 죽어 스트림이 끝나는 경우에도 소유자가 close를 부르는 것이 정상 경로다.
         const tracked: ClaudeSession = {
-          send: (text, options) => session.send(text, options),
+          send: (text, options) => session.send(resolveSkillInput(text, aliases), options),
           interrupt: () => session.interrupt(),
           stopTask: (taskId) => session.stopTask(taskId),
           backgroundTasks: (toolUseId) => session.backgroundTasks(toolUseId),
           getContextUsage: () => session.getContextUsage(),
-          supportedCommands: () => session.supportedCommands(),
+          supportedCommands,
           supportedAgents: () => session.supportedAgents(),
           reloadSkills: () => session.reloadSkills(),
           setModel: async (model) => session.setModel(requireModel(model)),
@@ -204,6 +214,14 @@ export async function createClaudeSdk(
         }
         // 제어 RPC를 기다리는 동안에도 dispose가 살아 있는 자식을 즉시 접을 수 있게 먼저 슬롯을 넘긴다.
         active = tracked;
+        // 목록을 열지 않고 이전 명령을 바로 입력해도 첫 턴부터 같은 연결을 쓴다.
+        if (namespaces.length) {
+          await supportedCommands();
+          if (disposed || active !== tracked) {
+            tracked.close();
+            throw new Error("This Claude SDK instance has been disposed.");
+          }
+        }
         if (options.allowAmbientMcpServers === true && request.permissionMode === "dontAsk") {
           const sdkServerNames = new Set(Object.keys(request.mcpServers ?? {}));
           try {

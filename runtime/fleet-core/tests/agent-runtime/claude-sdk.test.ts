@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // 자식 프로세스를 띄우지 않는다. 검증 대상은 spawn 직전까지의 조립과 거부다.
 const runVendorQuery = vi.fn();
 const runVendorSession = vi.fn();
+const vendorSend = vi.fn();
+const supportedCommands = vi.fn();
 let vendorClose: () => void = () => {};
 let allowLoadedAmbientMcpImpl: (excludeServerNames: ReadonlySet<string>) => Promise<void> = async () => {};
 vi.mock("../../foundation/agent-runtime/src/claude/vendor-sdk.js", () => ({
@@ -24,7 +26,8 @@ vi.mock("../../foundation/agent-runtime/src/claude/vendor-sdk.js", () => ({
       [Symbol.asyncIterator]: async function* () {
         await new Promise<void>(() => undefined);
       },
-      send: vi.fn(),
+      send: vendorSend,
+      supportedCommands,
       interrupt: vi.fn(async () => {}),
       stopTask: vi.fn(async () => {}),
       backgroundTasks: vi.fn(async () => true),
@@ -49,6 +52,8 @@ async function drain(run: AsyncIterable<unknown>): Promise<void> {
 beforeEach(() => {
   runVendorQuery.mockClear();
   runVendorSession.mockClear();
+  vendorSend.mockClear();
+  supportedCommands.mockReset();
   vendorClose = () => {};
 });
 
@@ -93,6 +98,24 @@ describe("direct Claude sessions", () => {
     await expect(createClaudeSdk({ home: { ...home, configDir: "relative" }, models: [MODEL] })).rejects.toThrow(/absolute/);
     await expect(createClaudeSdk({ home: { kind: "api-key", configDir: path.resolve("key"), apiKey: "" }, models: [MODEL] })).rejects.toThrow(/key/);
   });
+});
+
+it("routes a legacy skill alias on the first send without taking over an existing slash command", async () => {
+  supportedCommands.mockResolvedValue([
+    { name: "design:layout", aliases: ["layout", "design:page"] },
+    { name: "1.0.0:layout", aliases: [] },
+  ]);
+  const sdk = await createClaudeSdk({ home, models: [MODEL] });
+  try {
+    const session = await sdk.openSession({
+      model: MODEL,
+      plugins: [{ path: path.resolve("design"), skillNamespaces: { current: "design", legacy: "1.0.0" } }],
+    });
+    session.send("/1.0.0:page  draft");
+    session.send("/1.0.0:layout");
+    expect(vendorSend.mock.calls.map(([text]) => text)).toEqual(["/design:layout  draft", "/1.0.0:layout"]);
+    expect((await session.supportedCommands())?.[0]?.aliases).toEqual(["layout", "design:page", "1.0.0:page"]);
+  } finally { await sdk.dispose(); }
 });
 
 describe("turn assembly", () => {

@@ -217,7 +217,7 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
     }
     for (const rawDir of provenance.fleetPluginDirs ?? []) {
       const dir = safeRealpath(rawDir);
-      const name = pluginNameOf(dir, path.basename(dir));
+      const name = pluginNameOf(dir);
       if (fleetPluginSet.has(fold(name))) fleetPluginDirs.push(dir);
     }
   } else {
@@ -228,7 +228,7 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
     for (const rawDir of provenance?.fleetPluginDirs ?? []) {
       const dir = safeRealpath(rawDir);
       fleetPluginDirs.push(dir);
-      const name = pluginNameOf(dir, path.basename(dir));
+      const name = pluginNameOf(dir);
       addFleetPlugin(name);
       for (const server of pluginMcpServers(dir, name)) {
         const key = normalizeMcpServerName(server.name);

@@ -17,7 +17,7 @@ import type {
   SessionInjectionSkippedItem,
 } from "@fleet-console/protocol/features/execution/shared/session-injection";
 
-import { manifestOf, pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
+import { legacySkillNamespace, manifestOf, pluginInstallOf, pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
 import {
   isLoopbackHttpUrl,
   type SessionMcpRelayCandidate,
@@ -114,22 +114,6 @@ function staysInside(root: string, target: string): boolean {
 
 function realOrResolved(target: string): string {
   try { return fs.realpathSync(target); } catch { return path.resolve(target); }
-}
-
-/** Infers `plugin@marketplace` when the path lives under `commodore-plugins/{claude/plugins/cache,loaded}/<marketplace>/<plugin>/<ver>`. */
-function inferPluginIdFromPath(dir: string, pluginName: string): string | undefined {
-  const parts = path.resolve(dir).split(path.sep).filter(Boolean);
-  for (let i = parts.length - 1; i >= 3; i -= 1) {
-    const marker = parts[i - 3];
-    if (marker === "cache" || marker === "loaded") {
-      const marketplace = parts[i - 2];
-      const plugin = parts[i - 1];
-      if (marketplace && plugin && SAFE_SEGMENT.test(marketplace) && SAFE_SEGMENT.test(plugin)) {
-        return `${plugin}@${marketplace}`;
-      }
-    }
-  }
-  return undefined;
 }
 
 function parsePluginServerKey(key: string): { readonly plugin: string; readonly server: string } | null {
@@ -312,8 +296,9 @@ export async function prepareSessionPluginInjection(
         skipped.push({ kind: "plugin", name: fallbackName, reason: "source_missing" });
         continue;
       }
-      const name = pluginNameOf(resolved, fallbackName);
-      const pluginId = inferPluginIdFromPath(resolved, name);
+      const install = pluginInstallOf(resolved);
+      const pluginId = install?.id;
+      const name = pluginNameOf(resolved, install?.plugin ?? fallbackName);
       const parsed: ParsedPlugin = { dir: resolved, name, ...(pluginId ? { pluginId } : {}) };
       if (request.homePrepareFailed) {
         excludedPluginNames.add(name.toLowerCase());
@@ -577,7 +562,11 @@ export async function prepareSessionPluginInjection(
           for (const skill of skills) {
             await copyContainedTree(skill.sourceDir, path.join(skillsDir, skill.name), plugin.dir);
           }
-          claudePlugins.push({ path: stagedRoot, skipMcp: true });
+          const legacy = legacySkillNamespace(plugin.dir);
+          claudePlugins.push({
+            path: stagedRoot, skipMcp: true,
+            ...(legacy ? { skillNamespaces: { current: plugin.name, legacy } } : {}),
+          });
         }
       } else if (request.runtime === "codex") {
         const skillsRoot = path.join(realTemp, "skills");
