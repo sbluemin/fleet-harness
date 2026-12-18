@@ -286,6 +286,7 @@ struct ConversationComposerInput: View {
   let accessibilityLabel: String
   let inputAccessibilityIdentifier: String
   let dismissAccessibilityIdentifier: String
+  var placeholderLineLimit: Int = 2
   let onSend: (String) -> Void
 
   @Environment(\.fleetFontScale) private var fontScale
@@ -299,8 +300,9 @@ struct ConversationComposerInput: View {
         Text(placeholder)
           .font(Font(font))
           .foregroundStyle(.secondary)
-          .lineLimit(2)
-          .fixedSize(horizontal: false, vertical: true)
+          .lineLimit(placeholderLineLimit)
+          .truncationMode(.tail)
+          .fixedSize(horizontal: false, vertical: placeholderLineLimit > 1)
           .padding(.horizontal, KoreanSafeComposerTextView.horizontalPadding)
           .padding(.vertical, KoreanSafeComposerTextView.verticalInset)
           .allowsHitTesting(false)
@@ -327,6 +329,7 @@ private struct KoreanSafeComposerTextView: UIViewRepresentable {
   let accessibilityLabel: String
   let inputAccessibilityIdentifier: String
   let dismissAccessibilityIdentifier: String
+  var placeholderLineLimit: Int = 2
   let onSend: (String) -> Void
 
   static let verticalInset: CGFloat = 6

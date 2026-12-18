@@ -187,12 +187,13 @@ struct TaskForceRoomView: View {
   }
 
   // Full bleed (6272638ac taskforce.css): the ledger runs behind the floating header
-  // up through the status bar and down behind the composer dock.
+  // up through the status bar, and fades cleanly above the recipient-chip & composer dock
+  // so scrolled text never bleeds behind the chip row.
   private var roomContent: some View {
     ledgerArea
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .mobileHomeFloatingHeader(veil: ConversationCanvas.color) { headerBar }
-      .mobileHomeFloatingDock(veil: ConversationCanvas.color) {
+      .safeAreaInset(edge: .bottom, spacing: 0) {
         TaskForceComposerView(
           viewModel: viewModel,
           memberNames: memberNames,
@@ -203,6 +204,26 @@ struct TaskForceRoomView: View {
         )
         .frame(maxWidth: columnMaxWidth)
         .frame(maxWidth: .infinity)
+        .background(
+          ConversationCanvas.color
+            .ignoresSafeArea(.container, edges: .bottom)
+            .overlay(alignment: .top) {
+              LinearGradient(
+                stops: [
+                  .init(color: ConversationCanvas.color.opacity(0), location: 0),
+                  .init(color: ConversationCanvas.color.opacity(0.24), location: 0.38),
+                  .init(color: ConversationCanvas.color.opacity(0.72), location: 0.76),
+                  .init(color: ConversationCanvas.color, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+              )
+              .frame(height: MobileHomeBottomVeil.fadeHeight)
+              .offset(y: -MobileHomeBottomVeil.fadeHeight)
+              .allowsHitTesting(false)
+              .accessibilityHidden(true)
+            }
+        )
       }
   }
 
@@ -688,7 +709,7 @@ struct TaskForceComposerView: View {
       }
     }
     .padding(.horizontal, 16)
-    .padding(.top, 2)
+    .padding(.top, 6)
     .padding(.bottom, 6)
   }
 
@@ -922,6 +943,7 @@ struct TaskForceComposerView: View {
           accessibilityLabel: strings.composerAccessibilityLabel,
           inputAccessibilityIdentifier: "taskforceComposerField",
           dismissAccessibilityIdentifier: "taskforceDismissKeyboard",
+          placeholderLineLimit: 1,
           onSend: { finalized in
             viewModel.draftText = finalized
             guard viewModel.canSubmitDraft else { return }
