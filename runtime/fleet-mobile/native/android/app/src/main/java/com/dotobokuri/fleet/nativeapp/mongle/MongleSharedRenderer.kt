@@ -407,10 +407,10 @@ class MongleSharedRenderer private constructor(
     GLES30.glBindVertexArray(vaoId)
 
     val stateCode = spec.stateCode(slot.poseState.currentState)
-    val activityCode = if (preset.isQuaker) 0 else spec.activityCode(slot.poseState.settledActivity)
+    val activityCode = spec.activityCode(slot.poseState.settledActivity)
     val transBlend = if (frozen) 1f else slot.poseState.transProgress
     val prevStateCode = if (transBlend >= 1f) stateCode else spec.stateCode(slot.poseState.prevState)
-    val prevActivityCode = if (transBlend >= 1f || preset.isQuaker) {
+    val prevActivityCode = if (transBlend >= 1f) {
       activityCode
     } else {
       spec.activityCode(slot.poseState.prevActivity)

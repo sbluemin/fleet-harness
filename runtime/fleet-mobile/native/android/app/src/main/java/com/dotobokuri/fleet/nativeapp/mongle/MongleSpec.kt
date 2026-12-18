@@ -316,7 +316,7 @@ class MonglePoseState(
       pendingActivitySwitchAtMs = null
       val oldState = currentState
       val oldActivity = settledActivity
-      val nextActivity = if (currentState == MongleSpec.STATE_RUNNING && !isQuaker) targetActivity else null
+      val nextActivity = if (currentState == MongleSpec.STATE_RUNNING) targetActivity else null
       if (settledActivity != nextActivity) {
         settledActivity = nextActivity
         shownAtMs = nowMs
@@ -367,7 +367,7 @@ class MonglePoseState(
   }
 
   private fun sanitizeActivity(state: String, rawActivity: String?, isQuaker: Boolean): String? {
-    if (state != MongleSpec.STATE_RUNNING || isQuaker) return null
+    if (state != MongleSpec.STATE_RUNNING) return null
     val candidate = rawActivity?.takeIf { it in spec.activities } ?: return null
     return candidate
   }

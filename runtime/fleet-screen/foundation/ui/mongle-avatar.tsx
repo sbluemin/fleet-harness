@@ -130,7 +130,7 @@ export function MongleAvatar({
   const tier = mongleTier(size);
   const tempo = TEMPO[preset.id - 1] ?? 1;
   const quaker = preset.quaker ?? null;
-  const acting = useSettledActivity(state === "running", tier === "mini" || quaker !== null ? null : activity, tempo);
+  const acting = useSettledActivity(state === "running", tier === "mini" ? null : activity, tempo);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const spec = useMemo<Mongle3DSpec>(() => ({

@@ -125,8 +125,8 @@ struct MongleSpec: Decodable, Equatable, Sendable {
     }
   }
 
-  func activityName(for run: CommodoreRunStatus, isQuaker: Bool) -> String? {
-    guard run.phase == "turn", !isQuaker, let step = run.step else {
+  func activityName(for run: CommodoreRunStatus, isQuaker _: Bool = false) -> String? {
+    guard run.phase == "turn", let step = run.step else {
       return nil
     }
     return activities[step] != nil ? step : nil
