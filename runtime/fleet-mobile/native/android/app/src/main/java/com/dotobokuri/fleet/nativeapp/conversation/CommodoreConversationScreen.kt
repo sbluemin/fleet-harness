@@ -193,9 +193,12 @@ internal fun conversationAccent(tone: String?, dark: Boolean): ConversationAccen
 
 private const val SENT_BUBBLE_MS = 470
 private const val REDUCED_FADE_MS = 60
-private val BubbleShape = RoundedCornerShape(22.dp)
+internal val ChatBubbleShape = RoundedCornerShape(22.dp)
 private val BOTTOM_PIN_DP = 32.dp
-private val MAX_BUBBLE_DP = 680.dp
+internal val CHAT_MAX_BUBBLE_DP = 680.dp
+
+internal fun chatAgentBubbleColors(dark: Boolean): Pair<Color, Color> =
+  if (dark) Color(0xFF252525) to Color(0xFFF5F5F5) else Color(0xFFECECEC) to Color(0xFF1C1C1C)
 
 private val SentBubbleEasing = Easing { t ->
   val u = 9.0 * t.coerceIn(0f, 1f).toDouble()
@@ -562,8 +565,8 @@ private fun CommodoreConversationBody(
     val bubbleBodyStyle = remember(baseBodyStyle) { baseBodyStyle.copy(fontSize = 16.sp, lineHeight = 24.sp) }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
       val available = maxWidth - 32.dp
-      val humanWidth = minOf(MAX_BUBBLE_DP, available * 0.82f, available - 48.dp).coerceAtLeast(0.dp)
-      val agentWidth = minOf(MAX_BUBBLE_DP, available - 36.dp).coerceAtLeast(0.dp)
+      val humanWidth = minOf(CHAT_MAX_BUBBLE_DP, available * 0.82f, available - 48.dp).coerceAtLeast(0.dp)
+      val agentWidth = minOf(CHAT_MAX_BUBBLE_DP, available - 36.dp).coerceAtLeast(0.dp)
       when {
         uiState.isInitialLoading && totalTimelineItems == 0 -> {
           Box(Modifier.fillMaxSize().padding(top = chromeTop, bottom = dockHeight), contentAlignment = Alignment.Center) {
@@ -994,7 +997,9 @@ internal fun ConversationComposerSection(
       uiState.quotes.isNotEmpty() -> strings.quotePlaceholder
       else -> strings.placeholder
     },
-    strings = strings,
+    composerAria = strings.composerAria,
+    sendAria = strings.sendAria,
+    sendingAria = strings.sendingAria,
     attachmentState = if (uiState.canCompose && editable) composer.attachmentState else null,
     attachmentStrings = attachmentStrings,
     onSend = { if (editable) controller.sendDraft(owner.sendOrigin) },
@@ -1087,8 +1092,7 @@ private fun MessageBubbleRow(
   val clipboard = LocalClipboardManager.current
   var menuExpanded by remember { mutableStateOf(false) }
   val pending = item.deliveryState == MessageDeliveryState.PENDING
-  val agentFill = if (isDarkTheme) Color(0xFF252525) else Color(0xFFECECEC)
-  val agentInk = if (isDarkTheme) Color(0xFFF5F5F5) else Color(0xFF1C1C1C)
+  val (agentFill, agentInk) = chatAgentBubbleColors(isDarkTheme)
   val speaker = if (item.isHuman) strings.humanLabel else commodoreName
   val openable = onOpenObjective != null && !item.isStreaming
   val hasInteractiveRefs = openable && (
@@ -1142,7 +1146,7 @@ private fun MessageBubbleRow(
     Box {
       Surface(
         color = if (item.isHuman) accent.bubble else agentFill,
-        shape = BubbleShape,
+        shape = ChatBubbleShape,
         modifier = surfaceModifier,
       ) {
         Column(
@@ -1714,7 +1718,7 @@ private fun InlineNoticeBanner(
 }
 
 @Composable
-private fun ComposerCapsule(
+internal fun ComposerCapsule(
   accent: ConversationAccent,
   value: TextFieldValue,
   onValueChange: (TextFieldValue) -> Unit,
@@ -1722,9 +1726,12 @@ private fun ComposerCapsule(
   isSending: Boolean,
   canSend: Boolean,
   placeholder: String,
-  strings: ConversationStrings,
+  composerAria: String,
+  sendAria: String,
+  sendingAria: String,
   attachmentState: AttachmentComposerState? = null,
   attachmentStrings: AttachmentStrings = AttachmentStrings(),
+  onLaunchPicker: ((remainingSlots: Int) -> Unit)? = null,
   onSend: () -> Unit,
 ) {
   val dark = LocalFleetDarkTheme.current
@@ -1744,6 +1751,7 @@ private fun ComposerCapsule(
           state = attachmentState,
           enabled = enabled && !isSending,
           strings = attachmentStrings,
+          onLaunchPicker = onLaunchPicker,
         )
       }
       Box(Modifier.weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
@@ -1771,14 +1779,14 @@ private fun ComposerCapsule(
                 onSend(); true
               } else false
             }
-            .semantics { contentDescription = strings.composerAria },
+            .semantics { contentDescription = composerAria },
         )
       }
       Spacer(Modifier.width(6.dp))
       IconButton(
         onClick = { if (canSend) onSend() },
         enabled = canSend,
-        modifier = Modifier.size(48.dp).semantics { contentDescription = if (isSending) strings.sendingAria else strings.sendAria },
+        modifier = Modifier.size(48.dp).semantics { contentDescription = if (isSending) sendingAria else sendAria },
       ) {
         Box(
           modifier = Modifier
@@ -1788,7 +1796,7 @@ private fun ComposerCapsule(
           contentAlignment = Alignment.Center,
         ) {
           if (isSending) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
           } else {
             Icon(
               Icons.Rounded.ArrowUpward,

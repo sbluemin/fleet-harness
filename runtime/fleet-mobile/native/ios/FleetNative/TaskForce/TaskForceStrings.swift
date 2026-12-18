@@ -31,6 +31,7 @@ struct TaskForceStrings: Sendable {
   var menu: String { isKorean ? "메뉴" : "Menu" }
   var retry: String { isKorean ? "다시 시도" : "Try again" }
   var send: String { isKorean ? "보내기" : "Send" }
+  var copyAction: String { isKorean ? "복사" : "Copy" }
   var sendAgain: String { isKorean ? "다시 보내기" : "Send again" }
   var viewOriginal: String { isKorean ? "원문 보기" : "View original" }
   var discardOriginal: String { isKorean ? "원문 버리기" : "Discard" }
