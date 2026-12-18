@@ -86,10 +86,16 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const panel = useRef<HTMLElement>(null);
   const footer = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const drag = useRef<{ pointer: number; y: number } | null>(null);
-  const follow = useRef(false);
+  // 끝으로 이동한 뒤 scroll 이벤트가 오기 전에 OpenUI가 커져도 사용자 스크롤로 보지 않는다.
+  const followTop = useRef<number | null>(null);
+  const followEnd = (el: HTMLDivElement) => {
+    el.scrollTop = el.scrollHeight;
+    followTop.current = el.scrollTop;
+  };
   const prependHeight = useRef<number | null>(null);
   const { items, decisions, participants } = useMemo(() => projectObjectiveConversation({
     objective, entries, live, asks: view?.state.asks, name, language,
@@ -147,7 +153,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     const el = list.current;
     if (!activated || !open || !el) return;
     el.scrollTop = drawer.scroll[position] ?? el.scrollHeight;
-    follow.current = !decisionsOnly && el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+    followTop.current = !decisionsOnly && el.scrollHeight - el.clientHeight - el.scrollTop <= 2 ? el.scrollTop : null;
   }, [open, position, decisionsOnly, drawer, activated]);
   useLayoutEffect(() => {
     const el = list.current;
@@ -164,8 +170,19 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       if (!loadingOlder) prependHeight.current = null;
       return;
     }
-    if (follow.current) el.scrollTop = el.scrollHeight;
+    if (followTop.current !== null) followEnd(el);
   }, [items, open, loadingOlder, drawer]);
+
+  // OpenUI는 목록 배치가 끝난 뒤 높이가 생긴다. 끝을 따라가던 대화만 새 높이에 맞춘다.
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!activated || !open || decisionsOnly || !el || !content.current) return;
+    const observer = new ResizeObserver(() => {
+      if (followTop.current !== null && prependHeight.current === null) followEnd(el);
+    });
+    observer.observe(content.current);
+    return () => observer.disconnect();
+  }, [activated, open, decisionsOnly]);
 
   const send = async (preset?: string) => {
     const { text, sending } = draft.read();
@@ -177,8 +194,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     try {
       await draft.send(onDispatch ?? (async (body) => { await dispatchObjectivePrompt(commodoreId, id, body); }), preset);
       if (!list.current || !drawer.read().open || drawer.read().decisionsOnly) return;
-      follow.current = true;
-      list.current.scrollTop = list.current.scrollHeight;
+      followEnd(list.current);
     } catch (caught) {
       setError(t("commandBoard.error.sendFailed", { code: caught instanceof Error ? caught.message : "failed" }));
     }
@@ -230,47 +246,50 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
           if (!open) return;
           const el = event.currentTarget;
           remember();
-          follow.current = !decisionsOnly && el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+          if (el.scrollTop === followTop.current) return;
+          followTop.current = !decisionsOnly && el.scrollHeight - el.clientHeight - el.scrollTop <= 2 ? el.scrollTop : null;
         }}>
           {decisionsOnly ? <p className="command-board-chat-summary">{t("commandBoard.chat.summary", { n: decisions.length })}</p>
             : (hasMore || transcriptError) && <button className="command-board-chat-older" type="button" disabled={loadingOlder}
               onClick={async () => {
                 prependHeight.current = hasMore && list.current ? list.current.scrollHeight : null;
                 setLoadingOlder(true);
-                follow.current = false;
+                followTop.current = null;
                 try { await loadTranscript(commodoreId, { older: hasMore }); } finally { setLoadingOlder(false); }
               }}>{transcriptError ? t("commandBoard.chat.retry") : ct("commodore.log.older")}</button>}
           {!rows.length && <p className="command-board-chat-empty">{decisionsOnly ? t("commandBoard.chat.noDecisions")
             : !transcriptLoaded ? ct("commodore.transcript.loading") : t("commandBoard.chat.empty")}</p>}
-          {activated && <OpenUIPluginBoundary port={openUIOpen} language={language}>{rows.map((item) => {
-            if (item.kind === "date") return <div key={item.id} className="command-board-chat-date">
-              {new Date(item.at).toDateString() === today ? t("archive.day.today") : date.format(item.at)}
-            </div>;
-            if (item.kind === "decision") return <DecisionRow key={item.id} item={item} objective={objective} language={language}
-              time={clock.format(item.at)} expanded={expanded.has(item.decision.id)} toggle={() => drawer.toggleDecision(item.decision.id)} />;
-            const human = item.speaker.kind === "human";
-            const label = item.kind === "consult" ? t("commandBoard.chat.consult") : item.kind === "ask" ? t("commandBoard.chat.ask")
-              : item.kind === "message" ? null : t("commandBoard.chat.reply");
-            const mission = item.consultation?.missionId;
-            const index = mission ? objective.missions.findIndex((candidate) => candidate.id === mission) : -1;
-            return <div key={item.id} className="command-board-chat-line" data-author={item.speaker.kind}>
-              {!human && <SpeakerMark speaker={item.speaker} />}
-              <div className="command-board-chat-message">
-                <div className="command-board-chat-meta">
-                  {!human && <b>{item.speaker.name}</b>}
-                  {label && <span>{label}</span>}
-                  {item.kind === "consult" && !item.consultation?.reply && <span className="command-board-chat-pending">{ot("objectives.consultations.unanswered")}</span>}
-                  {index >= 0 && <span>{ot("objectives.decisions.mission", { n: index + 1 })}</span>}
-                  {!item.streaming && <time>{clock.format(item.at)}</time>}
+          {activated && <OpenUIPluginBoundary port={openUIOpen} language={language}>
+            <div ref={content}>{rows.map((item) => {
+              if (item.kind === "date") return <div key={item.id} className="command-board-chat-date">
+                {new Date(item.at).toDateString() === today ? t("archive.day.today") : date.format(item.at)}
+              </div>;
+              if (item.kind === "decision") return <DecisionRow key={item.id} item={item} objective={objective} language={language}
+                time={clock.format(item.at)} expanded={expanded.has(item.decision.id)} toggle={() => drawer.toggleDecision(item.decision.id)} />;
+              const human = item.speaker.kind === "human";
+              const label = item.kind === "consult" ? t("commandBoard.chat.consult") : item.kind === "ask" ? t("commandBoard.chat.ask")
+                : item.kind === "message" ? null : t("commandBoard.chat.reply");
+              const mission = item.consultation?.missionId;
+              const index = mission ? objective.missions.findIndex((candidate) => candidate.id === mission) : -1;
+              return <div key={item.id} className="command-board-chat-line" data-author={item.speaker.kind}>
+                {!human && <SpeakerMark speaker={item.speaker} />}
+                <div className="command-board-chat-message">
+                  <div className="command-board-chat-meta">
+                    {!human && <b>{item.speaker.name}</b>}
+                    {label && <span>{label}</span>}
+                    {item.kind === "consult" && !item.consultation?.reply && <span className="command-board-chat-pending">{ot("objectives.consultations.unanswered")}</span>}
+                    {index >= 0 && <span>{ot("objectives.decisions.mission", { n: index + 1 })}</span>}
+                    {!item.streaming && <time>{clock.format(item.at)}</time>}
+                  </div>
+                  <div className="command-board-chat-bubble" data-streaming={item.streaming}>
+                    {human ? <LinkText text={item.text} /> : <StreamedMarkdown
+                      text={item.text} streaming={!!item.streaming} preserveStreamingDom className="markdown-body"
+                      language={language} siteLinks openui onOpenUISend={send} onOpenUIDraft={fillDraft} />}
+                  </div>
                 </div>
-                <div className="command-board-chat-bubble" data-streaming={item.streaming}>
-                  {human ? <LinkText text={item.text} /> : <StreamedMarkdown
-                    text={item.text} streaming={!!item.streaming} preserveStreamingDom className="markdown-body"
-                    language={language} siteLinks openui onOpenUISend={send} onOpenUIDraft={fillDraft} />}
-                </div>
-              </div>
-            </div>;
-          })}</OpenUIPluginBoundary>}
+              </div>;
+            })}</div>
+          </OpenUIPluginBoundary>}
         </div>
       </section>
     </div>
