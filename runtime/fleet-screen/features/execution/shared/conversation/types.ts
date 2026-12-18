@@ -48,7 +48,15 @@ export interface ConversationHold {
   readonly reveal?: { readonly label: LocalizedText; readonly run: () => void };
 }
 
+export interface DecisionDraft {
+  readonly picks: Readonly<Record<string, readonly string[]>>;
+  readonly texts: Readonly<Record<string, string>>;
+}
+
 export interface ConversationDecision {
+  /** 접어도 답을 보관하는 표면은 카드를 다시 열 때 초안을 돌려준다. */
+  readonly initialDraft?: DecisionDraft;
+  readonly onDraftChange?: (draft: DecisionDraft) => void;
   readonly id: string;
   readonly title: string;
   readonly createdAt: number;

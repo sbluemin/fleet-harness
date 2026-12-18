@@ -1,4 +1,4 @@
-import type { ConversationDecision, ConversationSpeaker, GroupConversationActions, GroupDecisionAnswer } from "../../../../shared/conversation/types.js";
+import type { ConversationDecision, ConversationSpeaker, DecisionDraft, GroupConversationActions, GroupDecisionAnswer } from "../../../../shared/conversation/types.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
@@ -25,23 +25,34 @@ import { SpeakerMark } from "./speaker-mark.js";
  * 사령관 질문 카드 — 질문마다 선택지와 직접 답하기. 모든 질문에 답해야 계약의 `decision.answer`로 보낸다.
  * 실패하면 고른 것과 쓴 답을 지키고 사유 한 줄을 보인다.
  */
-export function DecisionCard({ decision, asker, language, onAnswered }: {
+interface DecisionCardProps {
+  readonly scrollQuestions?: boolean;
   readonly decision: ConversationDecision;
   readonly actions: GroupConversationActions | null;
   readonly asker: ConversationSpeaker | null;
   readonly language: ConsoleLocale | undefined;
   /** 답이 받아들여졌다 — 답 자체는 보드가 결정으로 남긴 대화 줄(`decision-answer`)로 그 시각 자리에 선다. */
   readonly onAnswered: (decisionId: string) => void;
-}) {
+}
+
+export function DecisionCard(props: DecisionCardProps) {
+  return <DecisionForm key={props.decision.id} {...props} />;
+}
+
+function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }: DecisionCardProps) {
   const t = getGroupT(language);
-  const [picks, setPicks] = React.useState<Readonly<Record<string, readonly string[]>>>({});
-  const [texts, setTexts] = React.useState<Readonly<Record<string, string>>>({});
+  const [draft, setDraft] = React.useState<DecisionDraft>(() => decision.initialDraft ?? { picks: {}, texts: {} });
+  const { picks, texts } = draft;
+  const saved = React.useRef(draft);
+  React.useLayoutEffect(() => {
+    if (saved.current === draft) return;
+    saved.current = draft;
+    decision.onDraftChange?.(draft);
+  }, [draft, decision.onDraftChange]);
   const [sending, setSending] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const [givingBack, setGivingBack] = React.useState(false);
   const [giveBackFailed, setGiveBackFailed] = React.useState(false);
-  // 새 요청은 새 질문이다 — 앞 요청에 고르던 것을 옮겨 붙이지 않는다.
-  React.useEffect(() => { setPicks({}); setTexts({}); setFailed(false); setGiveBackFailed(false); }, [decision.id]);
   const locale = language ?? "en";
   const text = (value: Parameters<typeof resolveLocalizedText>[0] | undefined) => (value === undefined ? "" : resolveLocalizedText(value, locale));
   const handed = decision.handed;
@@ -58,10 +69,11 @@ export function DecisionCard({ decision, asker, language, onAnswered }: {
   const ready = decision.questions.every((question) => answered(question.id));
   const submitPath = decision.answer;
 
-  const toggle = (questionId: string, optionId: string, multi: boolean) => setPicks((current) => {
-    const now = current[questionId] ?? [];
+  const toggle = (questionId: string, optionId: string, multi: boolean) => setDraft((current) => {
+    const now = current.picks[questionId] ?? [];
     const on = now.includes(optionId);
-    return { ...current, [questionId]: multi ? (on ? now.filter((id) => id !== optionId) : [...now, optionId]) : (on ? [] : [optionId]) };
+    const selected = multi ? (on ? now.filter((id) => id !== optionId) : [...now, optionId]) : (on ? [] : [optionId]);
+    return { ...current, picks: { ...current.picks, [questionId]: selected } };
   });
 
   const submit = async () => {
@@ -85,6 +97,57 @@ export function DecisionCard({ decision, asker, language, onAnswered }: {
 
   const many = decision.questions.length > 1;
   const idBase = React.useId();
+  const questions = decision.questions.map((question, at) => (
+    <div key={question.id} className="group-card-question">
+      {question.header ? <span className="group-card-header">{question.header}</span> : null}
+      <div className="group-card-title">{many ? `${at + 1}. ` : ""}<CardMarkdown text={question.text} language={locale} lead /></div>
+      {question.options.map((option, optionAt) => {
+        const on = (picks[question.id] ?? []).includes(option.id);
+        const subId = `${idBase}-${question.id}-${option.id}`;
+        // 줄 전체가 선택지다 — 단추(이름)의 클릭·Enter·Space 도 여기로 올라와 한 번 고른다. 설명 속 조작 요소(링크·코드 복사
+        // 단추·펼침 머리 등)의 클릭은 고르지 않는다: 링크는 그대로 위로 흘려 링크 길이 열고, 나머지는 제 일만 한다.
+        const onRow = (event: React.MouseEvent<HTMLDivElement>) => {
+          if (busy) return;
+          const control = (event.target as Element).closest(ROW_CONTROLS);
+          if (control && control !== event.currentTarget && event.currentTarget.contains(control) && !control.classList.contains("group-card-choice-pick")) return;
+          toggle(question.id, option.id, question.multiSelect);
+        };
+        return (
+          <div key={option.id} className={`group-card-choice${on ? " is-on" : ""}${busy ? " is-disabled" : ""}`} onClick={onRow}>
+            <button
+              type="button"
+              className="group-card-choice-pick"
+              aria-pressed={on}
+              aria-describedby={option.description ? subId : undefined}
+              disabled={busy}
+            >
+              <span className="group-card-key" aria-hidden="true">{String.fromCharCode(65 + optionAt)}</span>
+              <span className="group-card-choice-text">{option.label}</span>
+            </button>
+            {option.description ? <div id={subId} className="group-card-choice-sub"><CardMarkdown text={option.description} language={locale} /></div> : null}
+          </div>
+        );
+      })}
+      <input
+        className="group-card-own"
+        type="text"
+        value={texts[question.id] ?? ""}
+        maxLength={decision.answerMaxLength}
+        disabled={busy}
+        placeholder={t("group.decision.own")}
+        aria-label={t("group.decision.own")}
+        onChange={(event) => {
+          const value = event.target.value;
+          setDraft((current) => ({ ...current, texts: { ...current.texts, [question.id]: value } }));
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing || event.repeat) return;
+          event.preventDefault();
+          void submit();
+        }}
+      />
+    </div>
+  ));
   return (
     <section className="group-card is-decision" aria-label={t("group.decision.badge")} onKeyDown={ignoreRepeat}>
       <div className="group-card-head">
@@ -96,54 +159,7 @@ export function DecisionCard({ decision, asker, language, onAnswered }: {
       {handed ? (
         <div className="group-card-handed"><span className="group-card-handed-label">{text(handed.label)}</span><CardMarkdown text={handed.reason} language={locale} lead /></div>
       ) : null}
-      {decision.questions.map((question, at) => (
-        <div key={question.id} className="group-card-question">
-          {question.header ? <span className="group-card-header">{question.header}</span> : null}
-          <div className="group-card-title">{many ? `${at + 1}. ` : ""}<CardMarkdown text={question.text} language={locale} lead /></div>
-          {question.options.map((option, optionAt) => {
-            const on = (picks[question.id] ?? []).includes(option.id);
-            const subId = `${idBase}-${question.id}-${option.id}`;
-            // 줄 전체가 선택지다 — 단추(이름)의 클릭·Enter·Space 도 여기로 올라와 한 번 고른다. 설명 속 조작 요소(링크·코드 복사
-            // 단추·펼침 머리 등)의 클릭은 고르지 않는다: 링크는 그대로 위로 흘려 링크 길이 열고, 나머지는 제 일만 한다.
-            const onRow = (event: React.MouseEvent<HTMLDivElement>) => {
-              if (busy) return;
-              const control = (event.target as Element).closest(ROW_CONTROLS);
-              if (control && control !== event.currentTarget && event.currentTarget.contains(control) && !control.classList.contains("group-card-choice-pick")) return;
-              toggle(question.id, option.id, question.multiSelect);
-            };
-            return (
-              <div key={option.id} className={`group-card-choice${on ? " is-on" : ""}${busy ? " is-disabled" : ""}`} onClick={onRow}>
-                <button
-                  type="button"
-                  className="group-card-choice-pick"
-                  aria-pressed={on}
-                  aria-describedby={option.description ? subId : undefined}
-                  disabled={busy}
-                >
-                  <span className="group-card-key" aria-hidden="true">{String.fromCharCode(65 + optionAt)}</span>
-                  <span className="group-card-choice-text">{option.label}</span>
-                </button>
-                {option.description ? <div id={subId} className="group-card-choice-sub"><CardMarkdown text={option.description} language={locale} /></div> : null}
-              </div>
-            );
-          })}
-          <input
-            className="group-card-own"
-            type="text"
-            value={texts[question.id] ?? ""}
-            maxLength={decision.answerMaxLength}
-            disabled={busy}
-            placeholder={t("group.decision.own")}
-            aria-label={t("group.decision.own")}
-            onChange={(event) => setTexts((current) => ({ ...current, [question.id]: event.target.value }))}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing || event.repeat) return;
-              event.preventDefault();
-              void submit();
-            }}
-          />
-        </div>
-      ))}
+      {scrollQuestions ? <div className="group-card-questions">{questions}</div> : questions}
       <div className="group-card-foot">
         {failed ? <span className="group-card-error" role="alert">{t("group.decision.failed")}</span>
           : giveBackFailed ? <span className="group-card-error" role="alert">{t("group.decision.giveBackFailed")}</span>

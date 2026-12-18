@@ -2712,7 +2712,7 @@ function CompanionDecisionCard(props: ComponentProps<typeof AgentDecisionCard>) 
     })(),
   );
   const decision = hasHeaderOpenButton ? { ...props.decision, open: undefined } : props.decision;
-  return <AgentDecisionCard {...props} decision={decision} />;
+  return <AgentDecisionCard {...props} scrollQuestions decision={decision} />;
 }
 
 interface ObjectiveBadgeMeta {

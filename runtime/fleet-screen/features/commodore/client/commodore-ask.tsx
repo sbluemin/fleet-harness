@@ -5,7 +5,7 @@ import type { Translate } from "@fleet-console/i18n";
 
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { MAX_DECISION_ANSWER_INPUT } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
-import { answerCommodoreAsk, askObjectiveTitle, commodoreDecisionCardRenderer, useCommodore, useCommodoreName } from "./commodore-state.js";
+import { answerCommodoreAsk, askObjectiveTitle, commodoreAskDraft, commodoreDecisionCardRenderer, useCommodore, useCommodoreName } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { openObjectiveFromCluster, useObjectiveTheater } from "./board.js";
 
@@ -58,6 +58,7 @@ function askDecision(ask: CommodoreAsk, { theaterId, contextTheaterId, t, onEnde
 }): ConversationDecision {
   const objectiveId = ask.objectiveId;
   return {
+    ...commodoreAskDraft(theaterId, ask.id),
     id: ask.id,
     title: ask.questions[0]?.text ?? "",
     createdAt: ask.at,

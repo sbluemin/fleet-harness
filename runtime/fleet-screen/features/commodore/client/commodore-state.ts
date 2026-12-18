@@ -1,6 +1,7 @@
 import type { CommodoreClientDeps, CommodoreTasksList } from "./deps.js";
 import { useCallback, useEffect, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { uploadComposerAttachment, discardComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
+import type { DecisionDraft } from "../../execution/shared/conversation/types.js";
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
@@ -143,6 +144,7 @@ interface CommodoreStateBucket {
   readonly loadedTranscriptLru: string[];
   readonly memories: Map<string, CommodoreMemoryView>;
   readonly memoryRequests: Map<string, number>;
+  readonly askDrafts: Map<string, Map<string, DecisionDraft>>;
   readonly openAskMemo: Map<string, { readonly source: readonly CommodoreAsk[] | undefined; readonly open: readonly CommodoreAsk[] }>;
   enabledSnapshot: boolean;
   /** 전역 설정을 한 번이라도 읽었는가 — 읽기 전에는 실험 기능 켜짐을 모른다. */
@@ -167,6 +169,7 @@ function createCommodoreStateBucket(): CommodoreStateBucket {
     loadedTranscriptLru: [],
     memories: new Map(),
     memoryRequests: new Map(),
+    askDrafts: new Map(),
     openAskMemo: new Map(),
     enabledSnapshot: false,
     experimentsKnown: false,
@@ -188,6 +191,7 @@ function clearBucketData(bucket: CommodoreStateBucket): void {
   bucket.loadedSwitchEpoch.clear();
   bucket.memories.clear();
   bucket.memoryRequests.clear();
+  bucket.askDrafts.clear();
   bucket.openAskMemo.clear();
   bucket.loadedTranscriptLru.length = 0;
   bucket.peekCommodore = null;
@@ -372,6 +376,12 @@ function setTheaterInBucket(
   const next = { ...current, ...patch, clearedThrough, clearedAt };
   if (cleared) { next.entries = []; next.live = []; next.reportStarts = undefined; next.hasMore = false; }
   if (patch.entries || cleared) next.entries = (patch.entries ?? next.entries).filter((entry) => entry.seq > clearedThrough);
+  const drafts = bucket.askDrafts.get(theaterId);
+  if (drafts && patch.view && patch.view.state.asks !== current.view?.state.asks) {
+    const open = new Set(patch.view.state.asks?.filter((ask) => !ask.settled).map((ask) => ask.id));
+    for (const id of drafts.keys()) if (!open.has(id)) drafts.delete(id);
+    if (!drafts.size) bucket.askDrafts.delete(theaterId);
+  }
   bucket.theaters.set(theaterId, next);
   if (announce) emitBucket(bucket, server);
 }
@@ -676,6 +686,7 @@ function pruneMissingCommodoreInBucket(
   bucket.loadedSwitchEpoch.delete(commodoreId);
   bucket.memories.delete(commodoreId);
   bucket.memoryRequests.delete(commodoreId);
+  bucket.askDrafts.delete(commodoreId);
   bucket.openAskMemo.delete(commodoreId);
   removeFromTranscriptLru(bucket, commodoreId);
   if (bucket.peekCommodore === commodoreId) bucket.peekCommodore = null;
@@ -1126,6 +1137,20 @@ export const skipCommodoreFailed = (theaterId: string) => write(theaterId, "/com
 export const stopCommodore = (commodoreId: string) => write(commodoreId, "/commodore/stop", {});
 export const clearCommodore = (theaterId: string) => write(theaterId, "/commodore/clear", { confirm: true });
 
+/** 같은 연결·사령관 안에서도 질문마다 따로 보관한다. 접힌 채 끝난 질문도 상태 수신 시 정리한다. */
+export function commodoreAskDraft(commodoreId: string, askId: string) {
+  const { bucket } = resolveBucket();
+  const initialDraft = bucket.askDrafts.get(commodoreId)?.get(askId);
+  return {
+    ...(initialDraft ? { initialDraft } : {}),
+    onDraftChange(draft: DecisionDraft) {
+      const drafts = bucket.askDrafts.get(commodoreId) ?? new Map<string, DecisionDraft>();
+      drafts.set(askId, draft);
+      bucket.askDrafts.set(commodoreId, drafts);
+    },
+  };
+}
+
 /** 이미 끝났거나 사라진 질문의 거절 — 화면이 낡았다는 뜻이라 상태를 한 번 다시 읽는다. */
 const STALE_ASK_CODES: ReadonlySet<string> = new Set(["ask_withdrawn", "ask_already_answered", "unknown_ask"]);
 
@@ -1134,12 +1159,17 @@ const STALE_ASK_CODES: ReadonlySet<string> = new Set(["ask_withdrawn", "ask_alre
  * 질문이 이미 끝났다는 거절이면 그 보내기 한 번에 상태를 한 번 다시 읽어 카드·줄을 걷는다(다시 읽기는 거절을 되풀이하지 않는다).
  */
 export async function answerCommodoreAsk(theaterId: string, askId: string, answers: readonly { readonly questionId: string; readonly selectedOptionIds: readonly string[]; readonly text: string }[]): Promise<void> {
+  const { bucket, server } = resolveBucket();
   try {
     await write(theaterId, "/commodore/ask/answer", { askId, answers });
   } catch (error) {
-    if (error instanceof Error && STALE_ASK_CODES.has(error.message)) void loadCommodore(theaterId, true).catch(() => undefined);
+    if (error instanceof Error && STALE_ASK_CODES.has(error.message)) {
+      bucket.askDrafts.get(theaterId)?.delete(askId);
+      if (getActiveServer() === server) void loadCommodore(theaterId, true).catch(() => undefined);
+    }
     throw error;
   }
+  bucket.askDrafts.get(theaterId)?.delete(askId);
 }
 
 export function uploadCommodoreAttachment(file: Blob): Promise<{ readonly id: string }> {

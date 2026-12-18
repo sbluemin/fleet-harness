@@ -63,6 +63,8 @@ export interface RichInlineEditorHandle {
 }
 
 export interface RichInlineEditorProps {
+  /** 초안 소유자가 준 메모리. 토큰·줄바꿈은 각각 한 칸으로 센다. */
+  readonly selectionMemory?: { current: { anchor: number; focus: number } | null };
   readonly value: readonly ComposerEditorNode[];
   readonly onChange: (nodes: readonly ComposerEditorNode[]) => void;
   readonly disabled?: boolean;
@@ -250,60 +252,25 @@ function getSelectionOffsets(root: HTMLElement): { readonly start: number; reado
   return { start: Math.min(a, b), end: Math.max(a, b), collapsed: range.collapsed };
 }
 
-function restoreCaretOffset(root: HTMLElement, targetOffset: number): void {
-  const sel = window.getSelection();
-  if (!sel) return;
-  let rem = Math.max(0, targetOffset);
-  const children = Array.from(root.childNodes).filter(
-    (node) => !(node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === "BR" && !isRealNewlineBr(node)),
-  );
-  if (children.length === 0) {
-    const r = document.createRange();
-    r.setStart(root, 0);
-    r.collapse(true);
-    sel.removeAllRanges();
-    sel.addRange(r);
-    return;
-  }
-  for (let i = 0; i < children.length; i += 1) {
-    const child = children[i]!;
+function editorPoint(root: HTMLElement, offset: number): [Node, number] {
+  let remaining = Math.max(0, offset);
+  for (let i = 0; i < root.childNodes.length; i++) {
+    const child = root.childNodes[i]!;
     if (child.nodeType === Node.TEXT_NODE) {
-      const len = (child as Text).data.length;
-      if (rem <= len) {
-        const r = document.createRange();
-        r.setStart(child, rem);
-        r.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(r);
-        return;
-      }
-      rem -= len;
+      const length = (child as Text).length;
+      if (remaining <= length) return [child, remaining];
+      remaining -= length;
     } else if (isInlineRefEl(child) || isRealNewlineBr(child)) {
-      const domIndex = Array.from(root.childNodes).indexOf(child);
-      if (rem === 0) {
-        const r = document.createRange();
-        r.setStart(root, domIndex);
-        r.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(r);
-        return;
-      }
-      rem -= 1;
-      if (rem === 0) {
-        const r = document.createRange();
-        r.setStart(root, domIndex + 1);
-        r.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(r);
-        return;
-      }
+      if (remaining === 0) return [root, i];
+      if (--remaining === 0) return [root, i + 1];
     }
   }
-  const r = document.createRange();
-  r.setStart(root, children.length);
-  r.collapse(true);
-  sel.removeAllRanges();
-  sel.addRange(r);
+  const sentinel = root.lastChild instanceof HTMLBRElement && !isRealNewlineBr(root.lastChild);
+  return [root, root.childNodes.length - (sentinel ? 1 : 0)];
+}
+
+function restoreCaretOffset(root: HTMLElement, targetOffset: number): void {
+  window.getSelection()?.collapse(...editorPoint(root, targetOffset));
 }
 
 function ensureTrailingSentinelBr(root: HTMLElement): void {
@@ -634,10 +601,28 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       if (focused) evaluateTrigger(normalized, endOffset);
     }, [value, scanIconSlots, evaluateTrigger]);
 
+    const rememberSelection = useCallback(() => {
+      const root = rootRef.current;
+      const memory = latest.current.selectionMemory;
+      if (!root || !memory) return;
+      const sel = window.getSelection();
+      if (!sel?.anchorNode || !sel.focusNode || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return;
+      const anchor = getLinearOffsetFromPoint(root, sel.anchorNode, sel.anchorOffset);
+      memory.current = { anchor, focus: sel.isCollapsed ? anchor : getLinearOffsetFromPoint(root, sel.focusNode, sel.focusOffset) };
+    }, []);
+
+    // 조합 도중 전환하면 blur·compositionend 없이 편집기가 사라질 수 있다.
+    useLayoutEffect(() => () => {
+      if (!latest.current.selectionMemory) return;
+      if (deferredChangeRef.current && emittedRef.current) latest.current.onChange(emittedRef.current);
+      rememberSelection();
+    }, [rememberSelection]);
+
     useEffect(() => {
       const onSelectionChange = () => {
         const root = rootRef.current;
         if (!root || document.activeElement !== root || composingRef.current) return;
+        rememberSelection();
         const allowSlash = latest.current.allowSlash ?? true;
         const allowAt = latest.current.allowAt ?? true;
         if (lastTriggerRef.current === null && emittedRef.current && !mayHaveDeckTrigger(emittedRef.current, allowAt, allowSlash)) {
@@ -647,7 +632,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       };
       document.addEventListener("selectionchange", onSelectionChange);
       return () => document.removeEventListener("selectionchange", onSelectionChange);
-    }, [evaluateTrigger]);
+    }, [evaluateTrigger, rememberSelection]);
 
     useEffect(() => {
       if (disabled) emitTrigger(null);
@@ -999,7 +984,12 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
           onDrop={handleDrop}
           onCompositionStart={handleCompositionStart}
           onCompositionEnd={handleCompositionEnd}
-          onFocus={() => {
+          onFocus={(event) => {
+            const saved = latest.current.selectionMemory?.current;
+            if (saved && !composingRef.current) {
+              const root = event.currentTarget;
+              window.getSelection()?.setBaseAndExtent(...editorPoint(root, saved.anchor), ...editorPoint(root, saved.focus));
+            }
             evaluateTrigger();
             latest.current.onFocus?.();
           }}
@@ -1008,6 +998,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
               composingRef.current = false;
               emitFromDom();
             }
+            rememberSelection();
             emitTrigger(null);
             latest.current.onBlur?.();
           }}
