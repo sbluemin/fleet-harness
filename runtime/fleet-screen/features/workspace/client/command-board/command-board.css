@@ -726,6 +726,7 @@
 .command-board-preset-chip:focus-visible,
 .command-board-send-btn:focus-visible,
 .command-board-lane-toggle:focus-visible,
+.command-board-lane-chat:focus-visible,
 .command-board-modal-btn:focus-visible,
 .command-board-comm-choice:focus-visible,
 .command-board-pill:focus-visible {
@@ -960,6 +961,11 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: 3px 4px 56px;
+}
+
+.command-board-col[data-command-board-col="fresh"] .command-board-col-list {
+  flex: 0 1 auto;
+  padding-bottom: 0;
 }
 
 .command-board-col-empty {
@@ -2540,12 +2546,12 @@
 .command-board-lane-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
   padding: 0 0 var(--space-2);
 }
 
-.command-board-lane-toggle {
+.command-board-lane-toggle,
+.command-board-lane-chat {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -2563,7 +2569,14 @@
   background: var(--wash-hover);
 }
 
+.command-board-lane-chat:hover .command-board-lane-name,
+.command-board-lane-chat:focus-visible .command-board-lane-name {
+  text-decoration: underline;
+}
+
 .command-board-lane-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--t-md);
   font-weight: var(--weight-bold);
   color: var(--cb-tone-ink, var(--text-primary));
@@ -2581,6 +2594,7 @@
 }
 
 .command-board-lane-actions {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -3564,6 +3578,7 @@
   .command-board-preset-chip:focus-visible,
   .command-board-send-btn:focus-visible,
   .command-board-lane-toggle:focus-visible,
+  .command-board-lane-chat:focus-visible,
   .command-board-modal-btn:focus-visible,
   .command-board-comm-choice:focus-visible,
   .command-board-pill:focus-visible {

@@ -1305,11 +1305,12 @@ export function CommandBoardStage() {
     triggerMoveIntent(dropped.id, colId);
   };
 
-  const openInlineQuickAdd = (preferredCommodoreId: string | null = null) => {
-    if (store.viewMode !== "unified") setCommandBoardViewMode("unified");
-    setQuickAddCommodoreId(defaultCreateCommodoreId(preferredCommodoreId));
-    setQuickAddOpen(true);
-  };
+  const renderQuickAddButton = (onClick: () => void) => (
+    <button type="button" className="command-board-quick-add-btn" onClick={onClick}>
+      <PlusGlyph />
+      <span>{t("commandBoard.quickAdd.button")}</span>
+    </button>
+  );
 
   const pendingMoveItem = pendingMove ? itemMap.get(pendingMove.cardId) ?? null : null;
   const pendingMoveCommodore = pendingMoveItem ? commodoreMap.get(pendingMoveItem.commodoreId) ?? null : null;
@@ -1810,16 +1811,10 @@ export function CommandBoardStage() {
                                       onCancel={() => setQuickAddOpen(false)}
                                       onSubmit={handleQuickAddSubmit}
                                     />
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      className="command-board-quick-add-btn"
-                                      onClick={() => openInlineQuickAdd()}
-                                    >
-                                      <PlusGlyph />
-                                      <span>{t("commandBoard.quickAdd.button")}</span>
-                                    </button>
-                                  )}
+                                  ) : renderQuickAddButton(() => {
+                                    setQuickAddCommodoreId(defaultCreateCommodoreId());
+                                    setQuickAddOpen(true);
+                                  })}
                                 </div>
                               ) : null}
                             </section>
@@ -1862,22 +1857,29 @@ export function CommandBoardStage() {
                               return (
                                 <section key={comm.id} className={`command-board-lane${collapsed ? " is-collapsed" : ""}`} style={toneStyle}>
                                   <div className="command-board-lane-head">
-                                    <button type="button" className="command-board-lane-toggle" aria-expanded={!collapsed} onClick={() => toggleLane(comm.id)}>
+                                    <button
+                                      type="button"
+                                      className="command-board-lane-toggle"
+                                      aria-label={comm.name}
+                                      aria-expanded={!collapsed}
+                                      onClick={() => toggleLane(comm.id)}
+                                    >
                                       <ChevronGlyph direction={collapsed ? "right" : "down"} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="command-board-lane-chat"
+                                      aria-label={`${comm.name} · ${t("commandBoard.lane.openChat")}`}
+                                      title={t("commandBoard.lane.openChat")}
+                                      onClick={() => handleOpenCommodoreChat(comm.id)}
+                                    >
                                       <CommodoreAvatar commodoreId={comm.id} state={comm.running ? "running" : "idle"} size={20} label="" decorative />
                                       <span className="command-board-lane-name">{comm.name}</span>
-                                      {comm.sectionName ? <span className="command-board-col-desc">{comm.sectionName}</span> : null}
-                                      {comm.autonomous ? <span className="command-board-lane-badge">{t("commandBoard.lane.autonomous")}</span> : null}
                                     </button>
+                                    {comm.sectionName ? <span className="command-board-col-desc">{comm.sectionName}</span> : null}
+                                    {comm.autonomous ? <span className="command-board-lane-badge">{t("commandBoard.lane.autonomous")}</span> : null}
                                     <div className="command-board-lane-actions">
                                       <AnimatedColumnCount value={laneItems.length} />
-                                      <button type="button" className="command-board-col-btn" onClick={() => handleOpenCommodoreChat(comm.id)}>
-                                        {t("commandBoard.lane.openChat")}
-                                      </button>
-                                      <button type="button" className="command-board-col-btn" onClick={() => setModal({ kind: "create", defaultCommodoreId: comm.id })}>
-                                        <PlusGlyph />
-                                        <span>{t("commandBoard.newObjectiveShort")}</span>
-                                      </button>
                                     </div>
                                   </div>
                                   {!collapsed ? (
@@ -1914,6 +1916,9 @@ export function CommandBoardStage() {
                                             {cellItems.length > 0
                                               ? cellItems.map((item) => renderCard(item, { hideCommodore: true, draggable: true }))
                                               : null}
+                                            {col.id === "fresh" ? renderQuickAddButton(() => {
+                                              setModal({ kind: "create", defaultCommodoreId: comm.id });
+                                            }) : null}
                                           </div>
                                         );
                                       })}
