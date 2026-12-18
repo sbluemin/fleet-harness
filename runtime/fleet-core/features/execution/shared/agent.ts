@@ -15,7 +15,7 @@ export interface AttachmentHost {
   rollbackClaim(scopeId: string, messageId: string): void;
 }
 
-export type AgentEffort = "low" | "medium" | "high" | "xhigh" | "max";
+export type AgentEffort = "low" | "medium" | "high" | "xhigh" | "max" | "persistent";
 export interface AgentUsage {
   /** 이 턴의 주 루프 호출들이 읽은 입력의 합(캐시 포함). 도구를 쓴 턴에서는 대화 크기보다 크다. */
   readonly inputTokens: number;

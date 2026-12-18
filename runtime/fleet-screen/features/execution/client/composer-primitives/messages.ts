@@ -118,6 +118,7 @@ const en = {
   "composer.deck.effort.medium": "Everyday exploration and writing",
   "composer.deck.effort.high": "Deep analysis and multi-step work",
   "composer.deck.effort.xhigh": "Extended reasoning budget",
+  "composer.deck.effort.persistent": "Keep working on long-running tasks",
   "composer.deck.effort.max": "Maximum reasoning budget",
 } as const;
 
@@ -232,6 +233,7 @@ const ko: Record<ComposerMessageKey, string> = {
   "composer.deck.effort.medium": "일반 탐색 및 작성",
   "composer.deck.effort.high": "깊은 분석·복합 구현",
   "composer.deck.effort.xhigh": "확장 추론 예산 사용",
+  "composer.deck.effort.persistent": "오래 걸리는 작업을 계속 진행",
   "composer.deck.effort.max": "최대 추론 예산 사용",
 };
 

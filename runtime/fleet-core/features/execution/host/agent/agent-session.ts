@@ -434,7 +434,7 @@ function inCatalogFrame(event: AgentEvent, window: number | null, ceiling: Compa
 function validateOptions(options: InternalSessionOptions, policy: AgentSessionHostPolicy): void {
   if (!options || typeof options.model !== "string" || !options.model.trim() || typeof options.systemPrompt !== "string") throw new Error("agent_options_invalid");
   if (!["result", "result-required"].includes(options.settlement)) throw new Error("agent_policy_invalid");
-  if (options.effort && !["low", "medium", "high", "xhigh", "max"].includes(options.effort)) throw new Error("agent_effort_invalid");
+  if (options.effort && !["low", "medium", "high", "xhigh", "max", "persistent"].includes(options.effort)) throw new Error("agent_effort_invalid");
   for (const value of [options.timeoutMs, options.maxTurns, options.maxBudgetUsd]) if (value !== undefined && (!Number.isFinite(value) || value <= 0)) throw new Error("agent_limit_invalid");
   if (options.timeoutMs !== undefined && options.settlement !== "result-required") throw new Error("agent_timeout_requires_result_settlement");
   if (options.maxTurns !== undefined && !Number.isInteger(options.maxTurns)) throw new Error("agent_limit_invalid");

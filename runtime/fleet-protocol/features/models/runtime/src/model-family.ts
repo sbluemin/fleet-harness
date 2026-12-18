@@ -27,7 +27,7 @@ export function isModelSpeedTier(value: unknown): value is ModelSpeedTier {
 export const MODEL_BASE_EFFORTS = ["low", "medium"] as const;
 
 /** 켠 모델에서만 고르는 강도. */
-export const MODEL_OPT_IN_EFFORTS = ["high", "xhigh", "max"] as const;
+export const MODEL_OPT_IN_EFFORTS = ["high", "xhigh", "max", "persistent"] as const;
 
 /**
  * 메뉴·실행·위임 후보가 같이 쓰는 로그인 술어.
@@ -66,7 +66,7 @@ export function catalogModelSuccessor(id: string): string | undefined {
 }
 
 /**
- * 저장 강도 = 사다리 ∩ ({low, medium} ∪ 켠 high·xhigh·max).
+ * 저장 강도 = 사다리 ∩ ({low, medium} ∪ 켠 high·xhigh·max·persistent).
  * 사다리 전체와 같으면 `undefined`(키 부재). `selected` 부재는 사다리 전체로 읽는다.
  * 빈 배열은 옵트인이 없는 기본값이다 — 부재와 같지 않다.
  */

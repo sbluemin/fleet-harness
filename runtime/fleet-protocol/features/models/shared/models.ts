@@ -13,9 +13,9 @@ import type { ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "../
 /**
  * 로스터를 소비하는 실행 대상.
  *
- * - `launch`: Agent CLI Objective(지휘관·구성원·새 세션). 사다리 끝에 하네스 능력 `ultra`가 선다.
+ * - `launch`: Agent CLI Objective(지휘관·구성원·새 세션). 모델이 지원하는 상위 강도는 펼쳐서 고른다.
  * - `agent`: Agent SDK 세션(Commodore). Agent SDK는 `ultra`를 받지 않으므로
- *   사다리는 모델이 내놓는 low…max까지이고, 게이트 없이 전부 열린다.
+ *   모델이 내놓는 사다리가 게이트 없이 전부 열린다.
  */
 export type ModelRosterTarget = "launch" | "agent";
 
@@ -36,15 +36,16 @@ export function parseModelRoster(value: unknown): ModelRoster {
 }
 
 /** Agent SDK 세션이 받는 강도 사다리. `ultra`는 Claude Code 하네스 센티넬이라 여기 없다. */
-export const AGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+const BASE_LADDER = ["low", "medium", "high", "xhigh", "max"] as const;
+export const AGENT_EFFORTS = [...BASE_LADDER, "persistent"] as const;
 export type AgentEffort = (typeof AGENT_EFFORTS)[number];
 
 export function isAgentEffort(value: unknown): value is AgentEffort {
   return typeof value === "string" && (AGENT_EFFORTS as readonly string[]).includes(value);
 }
 
-/** 강도의 높낮이 비교에 쓰는 전체 순서. launch 대상의 `ultra`가 맨 위다. */
-const EFFORT_ORDER: readonly string[] = [...AGENT_EFFORTS, "ultra"];
+/** 강도의 높낮이 비교에 쓰는 전체 순서. Persistent는 Ultra 다음이다. */
+const EFFORT_ORDER: readonly string[] = [...BASE_LADDER, "ultra", "persistent"];
 
 /**
  * 명시한 모델이 없을 때의 기본 좌표다. 실행에는 해당 계정 로그인이 별도로 필요하다.
@@ -113,7 +114,7 @@ export function findRosterRow(roster: ModelRoster | null | undefined, id: string
   return rosterRows(roster).find((row) => canonicalModelId(row.launch.model ?? row.id) === wanted) ?? null;
 }
 
-/** 행이 실제로 내놓는 강도 단(사다리 순). launch 행이면 끝에 `ultra`가 있다. */
+/** 행이 실제로 내놓는 강도 단(사다리 순). */
 export function rosterRowEfforts(row: ObjectiveLaunchVariantRow | null | undefined): readonly string[] {
   return row?.chips?.map((chip) => chip.id) ?? [];
 }

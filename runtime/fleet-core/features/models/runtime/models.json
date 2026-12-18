@@ -1,12 +1,11 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-18T00:00:00Z",
+  "updatedAt": "2026-12-19T00:00:00Z",
   "intelligenceIndex": {
     "name": "Artificial Analysis Intelligence Index",
-    "observedAt": "2026-11-15",
-    "metricsSource": "https://artificialanalysis.ai/leaderboards/models",
-    "metricsObservedAt": "2026-12-18",
-    "note": "Scores come from each model's intelligence.source on observedAt. Cost per task (USD) and time per task (minutes) come from metricsSource on metricsObservedAt. Entry dates override the corresponding registry dates. Missing values are unknown."
+    "observedAt": "2026-12-19",
+    "metricsObservedAt": "2026-12-19",
+    "note": "Scores, USD per task and minutes per task come from each intelligence.source, except GPT-6.2-Astra task metrics retained from https://artificialanalysis.ai/leaderboards/models. Entry dates override registry dates. Missing values are unknown."
   },
   "roleThresholds": {
     "lead": 50,
@@ -32,7 +31,8 @@
               "medium",
               "high",
               "xhigh",
-              "max"
+              "max",
+              "persistent"
             ]
           },
           "aliases": [
@@ -41,27 +41,26 @@
           "fastSupported": true,
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/gpt-6-3-astra",
-            "observedAt": "2026-12-12",
             "scores": {
-              "low": 43,
-              "medium": 57,
-              "high": 61,
-              "xhigh": 62,
-              "max": 64
+              "low": 39,
+              "medium": 54,
+              "high": 58,
+              "xhigh": 59,
+              "max": 61
             },
             "costPerTaskUsd": {
-              "low": 0.39,
-              "medium": 1.01,
-              "high": 1.95,
-              "xhigh": 2.74,
-              "max": 6.13
+              "low": 0.41,
+              "medium": 1.2,
+              "high": 2.39,
+              "xhigh": 3.37,
+              "max": 8.06
             },
             "timePerTaskMinutes": {
-              "low": 0.9,
-              "medium": 2.3,
-              "high": 3.9,
-              "xhigh": 5.8,
-              "max": 12.7
+              "low": 1.2,
+              "medium": 2.9,
+              "high": 4.9,
+              "xhigh": 7.0,
+              "max": 15.5
             }
           }
         },
@@ -108,7 +107,8 @@
               "high": 5.4,
               "xhigh": 7.2,
               "max": 12.5
-            }
+            },
+            "metricsObservedAt": "2026-12-18"
           }
         },
         {
@@ -134,27 +134,26 @@
           "ultrafastSupported": true,
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/gpt-6-2-sol",
-            "observedAt": "2026-11-18",
             "scores": {
-              "low": 41,
-              "medium": 53,
-              "high": 55,
-              "xhigh": 56,
-              "max": 57
+              "low": 36,
+              "medium": 48,
+              "high": 51,
+              "xhigh": 52,
+              "max": 54
             },
             "costPerTaskUsd": {
-              "low": 0.18,
-              "medium": 0.41,
-              "high": 0.56,
-              "xhigh": 0.65,
-              "max": 1.01
+              "low": 0.22,
+              "medium": 0.47,
+              "high": 0.65,
+              "xhigh": 0.73,
+              "max": 1.14
             },
             "timePerTaskMinutes": {
-              "low": 1.7,
-              "medium": 3.7,
-              "high": 5.3,
-              "xhigh": 6.6,
-              "max": 10.7
+              "low": 2.3,
+              "medium": 4.5,
+              "high": 6.3,
+              "xhigh": 7.5,
+              "max": 12.0
             }
           }
         },
@@ -181,25 +180,25 @@
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/gpt-6-luna",
             "scores": {
-              "low": 10,
-              "medium": 18,
-              "high": 21,
-              "xhigh": 23,
-              "max": 28
+              "low": 9,
+              "medium": 16,
+              "high": 19,
+              "xhigh": 21,
+              "max": 24
             },
             "costPerTaskUsd": {
-              "low": 0.0056,
-              "medium": 0.0459,
-              "high": 0.0845,
-              "xhigh": 0.14,
-              "max": 0.2
+              "low": 0.0048,
+              "medium": 0.0524,
+              "high": 0.11,
+              "xhigh": 0.16,
+              "max": 0.27
             },
             "timePerTaskMinutes": {
               "low": 0.5,
-              "medium": 2.7,
-              "high": 4.2,
-              "xhigh": 5.7,
-              "max": 8.8
+              "medium": 3.2,
+              "high": 5.2,
+              "xhigh": 6.8,
+              "max": 10.5
             }
           }
         },
@@ -226,25 +225,25 @@
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/gpt-6-1-terra",
             "scores": {
-              "low": 29,
-              "medium": 38,
-              "high": 42,
-              "xhigh": 45,
-              "max": 51
+              "low": 25,
+              "medium": 34,
+              "high": 38,
+              "xhigh": 41,
+              "max": 47
             },
             "costPerTaskUsd": {
-              "low": 0.0713,
-              "medium": 0.17,
-              "high": 0.26,
-              "xhigh": 0.4,
-              "max": 0.96
+              "low": 0.0783,
+              "medium": 0.2,
+              "high": 0.31,
+              "xhigh": 0.46,
+              "max": 1.08
             },
             "timePerTaskMinutes": {
-              "low": 1.4,
-              "medium": 3.4,
-              "high": 5.2,
-              "xhigh": 8.7,
-              "max": 18.3
+              "low": 1.8,
+              "medium": 4.5,
+              "high": 6.4,
+              "xhigh": 10.0,
+              "max": 20.8
             }
           }
         }
@@ -254,7 +253,7 @@
       "name": "Antigravity",
       "runtime": "antigravity",
       "defaultModel": "gemini-4-neon",
-      "source": "Served by the installed Antigravity CLI (`agy acp`, using its isolated home). Lineup from `agy models` on agy 1.5.21 (2026-12-01): its rung ids (`gemini-4-neon-high`, `claude-opus-5-5-medium`) are availableModels spellings, not selectable values. Each entry's modelId is the session/new `configOptions.model` value and its effort levels are that model's `thought_level` options, read from a live session/new and set_config_option on agy 1.5.21 (2026-12-01): Neon and Hydrogen low/medium/high/xhigh, Carbon and both Claude models low/medium/high, the three Orchestrators no thought_level at all. Each ladder's `default` is the `thought_level` currentValue agy reported for that model (Gemini 4 high, Claude medium); agy keeps the previous level across a model switch, so the launch always states it. The three Orchestrators (gemini-pro-orchestrator-neon, gemini-pro-orchestrator, gemini-pro-orchestrator-argon) are included without an effort ladder or intelligence score (the person's decision, 2026-12-01). A value outside a model's options is refused with -32602, so these ladders are exactly what the runtime accepts. The user reported a 500k context window for Gemini 4 on 2026-12-03; this value was not independently measured. The Claude and Orchestrator windows were not measured and are not declared. Intelligence scores are from Artificial Analysis, limited to the levels agy offers; the Orchestrators have no published score. Usage limits are read by the Console host every 15 minutes while it runs and on manual refresh, through the official `agy login --status` and `agy usage --json` CLI, and cached snapshots feed routing candidate evaluation and judgment input without extra CLI calls; only verified model buckets and declared `quotaScope` pools bind, while Orchestrators and ambiguous groups stay unknown.",
+      "source": "Gemini Helium: agy 1.6.1 models, ACP model and thought_level (high by default), and usage on 2026-12-19. Its context window comes from Artificial Analysis. Served by the installed Antigravity CLI (`agy acp`, using its isolated home). Lineup from `agy models` on agy 1.5.21 (2026-12-01): its rung ids (`gemini-4-neon-high`, `claude-opus-5-5-medium`) are availableModels spellings, not selectable values. Each entry's modelId is the session/new `configOptions.model` value and its effort levels are that model's `thought_level` options, read from a live session/new and set_config_option on agy 1.5.21 (2026-12-01): Neon and Hydrogen low/medium/high/xhigh, Carbon and both Claude models low/medium/high, the three Orchestrators no thought_level at all. Each ladder's `default` is the `thought_level` currentValue agy reported for that model (Gemini 4 high, Claude medium); agy keeps the previous level across a model switch, so the launch always states it. The three Orchestrators (gemini-pro-orchestrator-neon, gemini-pro-orchestrator, gemini-pro-orchestrator-argon) are included without an effort ladder or intelligence score (the person's decision, 2026-12-01). A value outside a model's options is refused with -32602, so these ladders are exactly what the runtime accepts. The user reported a 500k context window for Gemini 4 on 2026-12-03; this value was not independently measured. The Claude and Orchestrator windows were not measured and are not declared. Intelligence scores are from Artificial Analysis, limited to the levels agy offers; the Orchestrators have no published score. Usage limits are read by the Console host every 15 minutes while it runs and on manual refresh, through the official `agy login --status` and `agy usage --json` CLI, and cached snapshots feed routing candidate evaluation and judgment input without extra CLI calls; only verified model buckets and declared `quotaScope` pools bind, while Orchestrators and ambiguous groups stay unknown.",
       "models": [
         {
           "modelId": "gemini-4-neon",
@@ -274,24 +273,61 @@
           },
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/gemini-4-neon",
-            "observedAt": "2026-11-19",
             "scores": {
-              "low": 44,
-              "medium": 55,
-              "high": 60,
-              "xhigh": 61
+              "low": 39,
+              "medium": 51,
+              "high": 57,
+              "xhigh": 59
             },
             "costPerTaskUsd": {
-              "low": 0.88,
-              "medium": 1.9,
-              "high": 3.74,
-              "xhigh": 6.44
+              "low": 1.02,
+              "medium": 2.18,
+              "high": 4.39,
+              "xhigh": 7.52
             },
             "timePerTaskMinutes": {
-              "low": 2.9,
-              "medium": 6.5,
-              "high": 11.9,
-              "xhigh": 19.4
+              "low": 3.4,
+              "medium": 7.5,
+              "high": 13.7,
+              "xhigh": 21.3
+            }
+          }
+        },
+        {
+          "modelId": "gemini-helium",
+          "name": "Gemini Helium",
+          "description": "General-purpose coding and reasoning model.",
+          "quotaScope": "pool:gemini",
+          "contextWindow": 1000000,
+          "effort": {
+            "supported": true,
+            "levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "default": "high"
+          },
+          "intelligence": {
+            "source": "https://artificialanalysis.ai/models/gemini-helium",
+            "scores": {
+              "low": 25,
+              "medium": 40,
+              "high": 50,
+              "xhigh": 55
+            },
+            "costPerTaskUsd": {
+              "low": 0.21,
+              "medium": 0.91,
+              "high": 2.28,
+              "xhigh": 3.8
+            },
+            "timePerTaskMinutes": {
+              "low": 1.0,
+              "medium": 2.8,
+              "high": 6.1,
+              "xhigh": 10.6
             }
           }
         },
@@ -312,21 +348,20 @@
           },
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/gemini-4-carbon",
-            "observedAt": "2026-11-18",
             "scores": {
-              "low": 54,
-              "medium": 58,
-              "high": 60
+              "low": 50,
+              "medium": 53,
+              "high": 55
             },
             "costPerTaskUsd": {
-              "low": 7.19,
-              "medium": 6.59,
-              "high": 7.76
+              "low": 8.01,
+              "medium": 7.53,
+              "high": 8.8
             },
             "timePerTaskMinutes": {
-              "low": 18.9,
-              "medium": 21.2,
-              "high": 25.3
+              "low": 19.9,
+              "medium": 23.0,
+              "high": 26.8
             }
           }
         },
@@ -348,24 +383,23 @@
           },
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/gemini-4-hydrogen",
-            "observedAt": "2026-11-18",
             "scores": {
-              "low": 27,
-              "medium": 41,
-              "high": 51,
-              "xhigh": 54
+              "low": 22,
+              "medium": 36,
+              "high": 47,
+              "xhigh": 50
             },
             "costPerTaskUsd": {
-              "low": 0.37,
-              "medium": 0.8,
-              "high": 1.87,
-              "xhigh": 3.16
+              "low": 0.41,
+              "medium": 0.9,
+              "high": 2.17,
+              "xhigh": 3.61
             },
             "timePerTaskMinutes": {
-              "low": 1.3,
-              "medium": 3.6,
-              "high": 7.6,
-              "xhigh": 13.7
+              "low": 1.5,
+              "medium": 4.1,
+              "high": 8.6,
+              "xhigh": 14.8
             }
           }
         },
@@ -410,19 +444,19 @@
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/claude-opus-5-5",
             "scores": {
-              "low": 35,
-              "medium": 48,
-              "high": 52
+              "low": 32,
+              "medium": 45,
+              "high": 48
             },
             "costPerTaskUsd": {
-              "low": 0.98,
-              "medium": 2.45,
-              "high": 3.46
+              "low": 1.16,
+              "medium": 2.91,
+              "high": 4.17
             },
             "timePerTaskMinutes": {
-              "low": 2.9,
-              "medium": 6.7,
-              "high": 9.1
+              "low": 3.6,
+              "medium": 8.2,
+              "high": 11.1
             }
           }
         },
@@ -443,19 +477,19 @@
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/claude-sonnet-5-5",
             "scores": {
-              "low": 26,
-              "medium": 31,
-              "high": 42
+              "low": 23,
+              "medium": 28,
+              "high": 38
             },
             "costPerTaskUsd": {
-              "low": 0.51,
-              "medium": 0.78,
-              "high": 1.64
+              "low": 0.63,
+              "medium": 0.94,
+              "high": 1.98
             },
             "timePerTaskMinutes": {
-              "low": 2.6,
-              "medium": 3.5,
-              "high": 6.5
+              "low": 3.4,
+              "medium": 4.5,
+              "high": 8.2
             }
           }
         }
@@ -496,25 +530,25 @@
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/claude-fable-5-2",
             "scores": {
-              "low": 54,
-              "medium": 56,
-              "high": 62,
-              "xhigh": 62,
-              "max": 65
+              "low": 51,
+              "medium": 54,
+              "high": 58,
+              "xhigh": 59,
+              "max": 62
             },
             "costPerTaskUsd": {
-              "low": 3.1,
-              "medium": 3.8,
-              "high": 9.08,
-              "xhigh": 14.83,
-              "max": 26.54
+              "low": 3.74,
+              "medium": 4.61,
+              "high": 11.0,
+              "xhigh": 18.26,
+              "max": 32.63
             },
             "timePerTaskMinutes": {
-              "low": 5.4,
-              "medium": 6.5,
-              "high": 14.9,
-              "xhigh": 24.6,
-              "max": 42
+              "low": 6.9,
+              "medium": 8.3,
+              "high": 18.5,
+              "xhigh": 30.2,
+              "max": 51.4
             }
           }
         },
@@ -536,25 +570,25 @@
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/claude-opus-5-5",
             "scores": {
-              "low": 35,
-              "medium": 48,
-              "high": 52,
-              "xhigh": 57,
-              "max": 59
+              "low": 32,
+              "medium": 45,
+              "high": 48,
+              "xhigh": 54,
+              "max": 55
             },
             "costPerTaskUsd": {
-              "low": 0.98,
-              "medium": 2.45,
-              "high": 3.46,
-              "xhigh": 6.05,
-              "max": 10.04
+              "low": 1.16,
+              "medium": 2.91,
+              "high": 4.17,
+              "xhigh": 7.4,
+              "max": 12.22
             },
             "timePerTaskMinutes": {
-              "low": 2.9,
-              "medium": 6.7,
-              "high": 9.1,
-              "xhigh": 15.5,
-              "max": 24.9
+              "low": 3.6,
+              "medium": 8.2,
+              "high": 11.1,
+              "xhigh": 18.7,
+              "max": 29.0
             }
           }
         },
@@ -576,25 +610,25 @@
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/claude-sonnet-5-5",
             "scores": {
-              "low": 26,
-              "medium": 31,
-              "high": 42,
-              "xhigh": 50,
-              "max": 55
+              "low": 23,
+              "medium": 28,
+              "high": 38,
+              "xhigh": 46,
+              "max": 52
             },
             "costPerTaskUsd": {
-              "low": 0.51,
-              "medium": 0.78,
-              "high": 1.64,
-              "xhigh": 4.09,
-              "max": 10.02
+              "low": 0.63,
+              "medium": 0.94,
+              "high": 1.98,
+              "xhigh": 4.96,
+              "max": 12.25
             },
             "timePerTaskMinutes": {
-              "low": 2.6,
-              "medium": 3.5,
-              "high": 6.5,
-              "xhigh": 14.1,
-              "max": 32
+              "low": 3.4,
+              "medium": 4.5,
+              "high": 8.2,
+              "xhigh": 17.8,
+              "max": 39.0
             }
           }
         },
@@ -609,25 +643,25 @@
           "intelligence": {
             "source": "https://artificialanalysis.ai/models/claude-haiku-5-5",
             "scores": {
-              "low": 19,
-              "medium": 25,
-              "high": 30,
-              "xhigh": 35,
-              "max": 36
+              "low": 17,
+              "medium": 22,
+              "high": 26,
+              "xhigh": 31,
+              "max": 34
             },
             "costPerTaskUsd": {
-              "low": 0.12,
-              "medium": 0.34,
-              "high": 0.66,
-              "xhigh": 1.09,
-              "max": 1.87
+              "low": 0.18,
+              "medium": 0.46,
+              "high": 0.84,
+              "xhigh": 1.33,
+              "max": 2.28
             },
             "timePerTaskMinutes": {
-              "low": 2.1,
-              "medium": 3.8,
-              "high": 6.2,
-              "xhigh": 9.4,
-              "max": 14.5
+              "low": 2.9,
+              "medium": 5.1,
+              "high": 7.8,
+              "xhigh": 11.4,
+              "max": 18.1
             }
           }
         }

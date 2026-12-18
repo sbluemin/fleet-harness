@@ -79,7 +79,7 @@ export const TIER_EFFORT: Readonly<Record<ModelRoutingTier, ModelReasoningEffort
 };
 
 /** 카탈로그 사다리의 순서. 가까움은 이 축 위의 거리로 잰다. */
-export const EFFORT_ORDER: readonly ModelReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];
+export const EFFORT_ORDER: readonly ModelReasoningEffort[] = ["low", "medium", "high", "xhigh", "max", "persistent"];
 
 export function nearestRung(
   ladder: readonly ModelReasoningEffort[],

@@ -87,7 +87,19 @@ describe("model catalog", () => {
       expect(runtimeNativeModel(model.id, "max")).toEqual({ runtime: "codex", model: model.id.slice("codex--".length), effort: "max" });
       expect(model.contextWindow).toBe(500_000);
       expect(compactThresholdTokens(model.contextWindow!)).toBe(484_000);
-      expect(model.effort).toMatchObject({ levels: ["low", "medium", "high", "xhigh", "max"] });
+      const levels = ["low", "medium", "high", "xhigh", "max"];
+      if (model.id === "codex--gpt-6.3-astra") levels.push("persistent");
+      expect(model.effort).toMatchObject({ levels });
+    }
+  });
+
+  it("passes Persistent only to Astra 6.3 and keeps Helium effort separate from its ACP id", () => {
+    const astra = "codex--gpt-6.3-astra";
+    expect(CATALOG_MODELS.filter((m) => m.effort.supported && m.effort.levels.includes("persistent")).map((m) => m.id)).toEqual([astra]);
+    expect(runtimeNativeModel(astra, "persistent")).toEqual({ runtime: "codex", model: "gpt-6.3-astra", effort: "persistent" });
+    expect(catalogModelIntelligence(astra)?.scores.persistent).toBeUndefined();
+    for (const effort of ["low", "medium", "high", "xhigh"]) {
+      expect(runtimeNativeModel("antigravity--gemini-helium", effort)).toEqual({ runtime: "antigravity", model: "gemini-helium", effort });
     }
   });
 

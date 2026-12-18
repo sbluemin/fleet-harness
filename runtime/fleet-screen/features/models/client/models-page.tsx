@@ -466,6 +466,7 @@ function PoolRow({ t, ct, pool, item, onRemove, dropBefore = false, dropAfter = 
         </div>
         <div className="models-pool-optins" role="group" aria-label={t("models.effortGroupAria", { name: item.name })}>
           {MODEL_OPT_IN_EFFORTS.map((level) => {
+            if (level === "persistent" && !item.ladder.includes(level)) return null;
             const word = level.toUpperCase();
             if (!item.ladder.includes(level)) {
               return (

@@ -280,6 +280,7 @@ const EFFORT_LABELS: Readonly<Record<string, string>> = {
   high: "HIGH",
   xhigh: "XHIGH",
   max: "MAX",
+  persistent: "PERSISTENT",
 };
 
 function formatHumanModelName(rawModel: string, roster?: ModelRoster | null): string {
