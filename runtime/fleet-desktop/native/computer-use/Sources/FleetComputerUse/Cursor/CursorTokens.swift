@@ -1,4 +1,4 @@
-// AI 커서가 쓰는 Fleet 디자인 토큰. 값의 출처는 runtime/fleet-console/core/client/src/styles/theme.css 이며,
+// AI 커서가 쓰는 Fleet 디자인 토큰. 값의 출처는 runtime/fleet-screen/core/client/src/styles/theme.css 이며,
 // 같은 이름을 주석에 달아 두어 토큰이 바뀔 때 여기만 따라 고치면 되도록 한다.
 import AppKit
 
@@ -49,16 +49,16 @@ struct OKLCH {
 
 enum CursorTokens {
   // MARK: 색
-  /// `--agent-control-badge` oklch(57% 0.16 285) — 조작 허용 배지 전용 채널(에이전트 조작 표시색). 몸체 기본색.
-  static let badge = OKLCH(0.57, 0.16, 285)
-  /// 라이트 테마의 `--agent-control-badge` oklch(57% 0.24 285). sRGB 밖이라 맵핑되며, 몸체 아래쪽 한 단 진한 면으로 쓴다.
-  static let badgeVivid = OKLCH(0.57, 0.24, 285)
-  /// `--agent-control-badge-ink` oklch(100% 0 0) — 글자·테두리.
-  static let badgeInk = OKLCH(1, 0, 285)
-  /// 몸체 윗면. 같은 색상(285°)에서 밝기만 올린 면으로, 말랑한 볼륨을 만든다.
-  static let badgeLift = OKLCH(0.68, 0.15, 285)
-  /// 그림자·외곽 헤어라인. 같은 색상의 깊은 잉크라 밝은 창 위에서도 윤곽이 남는다(`--shadow-floating`의 어두운 그림자 톤을 보라 쪽으로 기울임).
-  static let shadowInk = OKLCH(0.28, 0.12, 285)
+  /// 라이트 테마 `--agent-control-badge` oklch(48% 0.115 218) — 브라우저·컴퓨터 유즈 공통 시그니처 채널(OS 창 위 흰 글자·테두리 6:1 대비).
+  static let badge = OKLCH(0.48, 0.115, 218)
+  /// `--fc-control-text`(라이트) oklch(41% 0.105 218) — 몸체 아래쪽 한 단 진한 면으로 쓴다.
+  static let badgeVivid = OKLCH(0.41, 0.105, 218)
+  /// 라이트 `--agent-control-badge-ink` oklch(100% 0 0) — 글자·테두리.
+  static let badgeInk = OKLCH(1, 0, 0)
+  /// 몸체 윗면. 다크 `--agent-control-badge`(220°) 쪽으로 밝기를 올린 면으로, 말랑한 볼륨을 만든다.
+  static let badgeLift = OKLCH(0.68, 0.095, 219)
+  /// 그림자·외곽 헤어라인. 같은 시그니처 계열의 깊은 잉크라 밝은 창 위에서도 윤곽이 남는다.
+  static let shadowInk = OKLCH(0.20, 0.045, 222)
 
   // MARK: 반경 (px = pt)
   /// `--radius-md` 10px: 몸체 둥근 부분의 반경, 오른쪽 클릭 고리의 모서리.

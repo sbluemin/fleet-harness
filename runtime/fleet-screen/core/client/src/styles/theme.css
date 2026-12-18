@@ -1,14 +1,14 @@
 :root {
   color-scheme: dark;
 
-  /* OS 공유 표시를 본뜬 조작 허용 배지 전용 채널. 사용자 정체성이나 활동 상태 색이 아니다. */
-  --agent-control-badge: oklch(57% 0.16 285);
-  --agent-control-badge-ink: oklch(100% 0 0);
-  /* 좌측 사이드바 컴팩트 지휘관 제목의 브라우저·컴퓨터 제어 보라 톤(unhover dim ↔ hover/focus-visible vivid 및 물결 마루). */
-  --agent-control-badge-title-dim: oklch(67% 0.125 290);
-  --agent-control-badge-title-vivid: oklch(77% 0.12 290);
-  --agent-control-badge-title-crest-dim: oklch(87% 0.068 290);
-  --agent-control-badge-title-crest-vivid: oklch(96% 0.02 290);
+  /* OS 공유 표시를 본뜬 조작 허용 배지 전용 채널(브라우저·컴퓨터 유즈 공통, aurora 기반 시그니처). 사용자 정체성이나 일반 활동 상태 색이 아니다. */
+  --agent-control-badge: oklch(84% 0.068 220);
+  --agent-control-badge-ink: oklch(16% 0.022 225);
+  /* 좌측 사이드바 컴팩트 지휘관·사령관 제목의 브라우저·컴퓨터 제어 시그니처 톤(unhover dim ↔ hover/focus-visible vivid 및 물결 마루). */
+  --agent-control-badge-title-dim: oklch(76% 0.068 220);
+  --agent-control-badge-title-vivid: oklch(84% 0.068 220);
+  --agent-control-badge-title-crest-dim: oklch(89% 0.052 220);
+  --agent-control-badge-title-crest-vivid: oklch(96% 0.022 220);
   /* 플릿 브라우저 스페이스 표식의 중립 잉크 — 어느 스페이스의 탭인지만 말한다. 사령관·Objective 스페이스는 그 아바타의 정체성
      톤(--id-<tone>)을 쓰고, 아바타를 모르는 스페이스(세션)만 이 무채 잉크로 선다. */
   --id-space-ink: oklch(80% 0.01 245);
@@ -715,13 +715,14 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  /* 다크의 채도 봉투 보정(base)은 라이트에 내려오지 않는다 — 배지 면은 지금 값을 그대로 잇는다. */
-  --agent-control-badge: oklch(57% 0.24 285);
-  /* 라이트 사이드바 위 보라 제어 제목(unhover dim ↔ hover/focus-visible vivid 및 짙어지는 보라 물결 마루, 전 구간 AA). */
-  --agent-control-badge-title-dim: oklch(50% 0.14 290);
-  --agent-control-badge-title-vivid: oklch(42% 0.185 290);
-  --agent-control-badge-title-crest-dim: oklch(34% 0.145 290);
-  --agent-control-badge-title-crest-vivid: oklch(25% 0.12 290);
+  /* 라이트 제어 시그니처 — 브라우저 크롬(--fc-control)과 같은 깊은 청록(흰 잉크 6.0:1). */
+  --agent-control-badge: oklch(48% 0.115 218);
+  --agent-control-badge-ink: oklch(100% 0 0);
+  /* 라이트 사이드바 위 제어 제목(unhover dim ↔ hover/focus-visible vivid 및 짙어지는 물결 마루, 전 구간 AA). */
+  --agent-control-badge-title-dim: oklch(46% 0.112 218);
+  --agent-control-badge-title-vivid: oklch(40% 0.105 218);
+  --agent-control-badge-title-crest-dim: oklch(33% 0.092 218);
+  --agent-control-badge-title-crest-vivid: oklch(25% 0.075 218);
   --id-space-ink: oklch(45% 0.012 245);
 
   --ink-abyss: oklch(97% 0 0);

@@ -122,7 +122,7 @@ export function TheaterSectionHeader({
   const displayName = theater.commodore?.alias ?? theater.label;
   // 대화가 없는 사령관은 둘째 줄을 비운다 — 빈 상태 문구를 행마다 되풀이하지 않고 이름 한 줄로 선다. 작업 중 물결과 도구 줄은 그대로다.
   const summaryText = lastResponse && lastResponse.length > 0 ? lastResponse : null;
-  // 사령관이 자기 세션으로 플릿 브라우저·컴퓨터를 쓰는 동안 제목이 지휘관 행과 같은 보라 톤·물결로 그 상태를 말한다.
+  // 사령관이 자기 세션으로 플릿 브라우저·컴퓨터를 쓰는 동안 제목이 지휘관 행과 같은 제어 시그니처 톤·물결로 그 상태를 말한다.
   // 그 사령관의 목표가 쓰는 것은 목표 줄의 몫이고, 자기 아바타를 가진 행(TaskForce)은 사령관이 아니다.
   const localBrowsing = useCommodoreBrowserUse(avatarOverride || presentation ? null : theater.commodore?.id ?? null);
   const browsing = presentation?.browsing ?? localBrowsing;

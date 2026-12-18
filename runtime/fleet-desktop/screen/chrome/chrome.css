@@ -61,12 +61,11 @@
   --fc-chrome-divider: var(--hairline);
   --fc-chrome-ink: var(--text-secondary);
 
-  /* Desktop browser agent-control palette (scoped to browser chrome & guard so shared
-   * `--agent-control-badge` for Computer Use, chat, and sidebar stays untouched).
+  /* Unified agent-control palette (bound to shared `--agent-control-badge*` from theme.css).
    * Aurora-derived silvery ice-blue in dark mode with deep ink on bright badges. */
-  --fc-control: oklch(84% 0.068 220);
+  --fc-control: var(--agent-control-badge, oklch(84% 0.068 220));
   --fc-control-bright: color-mix(in oklab, var(--fc-control) 65%, white);
-  --fc-control-ink: oklch(16% 0.022 225);
+  --fc-control-ink: var(--agent-control-badge-ink, oklch(16% 0.022 225));
   --fc-control-text: oklch(89% 0.052 220);
   --fc-control-cursor-stroke: var(--fc-control-ink);
   --fc-control-badge-edge: oklch(16% 0.025 225 / 32%);
@@ -108,9 +107,9 @@
   --fc-chrome-new-hover: var(--ink-abyss);
 
   /* Aurora-derived deep vivid teal-blue in light mode with white ink on solid badges. */
-  --fc-control: oklch(48% 0.115 218);
+  --fc-control: var(--agent-control-badge, oklch(48% 0.115 218));
   --fc-control-bright: color-mix(in oklab, var(--fc-control) 75%, white);
-  --fc-control-ink: oklch(100% 0 0);
+  --fc-control-ink: var(--agent-control-badge-ink, oklch(100% 0 0));
   --fc-control-text: oklch(41% 0.105 218);
   --fc-control-cursor-stroke: oklch(100% 0 0);
   --fc-control-badge-edge: oklch(100% 0 0 / 28%);
@@ -3469,9 +3468,9 @@
   height: 22px;
   padding: 0;
   border-radius: var(--radius-pill);
-  border: 2px solid var(--agent-control-badge-ink);
+  border: 2px solid oklch(100% 0 0);
   background: var(--id-cerulean);
-  color: var(--agent-control-badge-ink);
+  color: var(--text-on-brass);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   line-height: 1;
