@@ -1,3 +1,4 @@
+import type { DecisionDraft } from "./decision-draft.js";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import type { ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import type { ReactNode } from "react";
@@ -49,6 +50,8 @@ export interface ConversationHold {
 }
 
 export interface ConversationDecision {
+  /** 같은 질문을 함께 띄우거나 다시 여는 표면은 한 초안을 공유한다. */
+  readonly draft?: DecisionDraft;
   readonly id: string;
   readonly title: string;
   readonly createdAt: number;

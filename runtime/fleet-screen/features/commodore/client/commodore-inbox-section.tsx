@@ -35,7 +35,7 @@ import { commanderByJudgment, commanderCoordinates, commanderValue, CommodoreCoo
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { useCommodoreDecisionDock, type CommodoreDecisionDock } from "./commodore-person-inbox.js";
 import { CommodoreMentionGlyph } from "./commodore-glyphs.js";
-import { CommodoreReferenceInput, useCommodoreObjectiveIndex, useCommodoreReferenceHost, type CommodoreReference, type CommodoreReferenceInputHandle } from "./commodore-reference-input.js";
+import { CommodoreReferenceInput, useCommodoreObjectiveIndex, useCommodoreReferenceHost, type CommodoreReference, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
 import { CommodoreTrail } from "./commodore-trail.js";
 import { clampTrailWidth, CommodoreTrailSeam, readTrailWidth, TRAIL_WIDTH_DEFAULT, writeTrailWidth } from "./commodore-trail-seam.js";
 import { clockTime, nextRoutineWord } from "./commodore-header.js";
@@ -623,15 +623,18 @@ function createCommodoreDraft(port?: ComposerAttachmentPort, limits?: ComposerAt
     upload: (file) => (port ? port.upload(file) : uploadCommodoreAttachment(file)),
     discard: (id) => (port ? port.discard(id) : discardCommodoreAttachment(id)),
   }, limits);
+  const selectionMemory: NonNullable<CommodoreReferenceInputProps["selectionMemory"]> = { current: null };
   let current: CommodoreComposerDraft = { text: "", references: [], textRevision: 0, sending: false, budgetNotice: null };
   const listeners = new Set<() => void>();
   return {
     attachments,
+    selectionMemory,
     /** 다른 표면(파일 문서)이 붙인 인용 칩 — 보낼 때 문면 끝 줄로 합성된다. */
     quotes: createComposerQuotes(),
     read: () => current,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     update: (patch: Partial<CommodoreComposerDraft>) => {
+      if (patch.text !== undefined) selectionMemory.current = null;
       current = { ...current, ...patch };
       for (const listener of listeners) listener();
     },
@@ -1123,6 +1126,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
           입력처럼 끈다. 한글 조합 중 Enter 는 보내지 않는다(조합 상태는 이 컴포저도 따로 센다). */}
       <CommodoreReferenceInput
         ref={inputRef}
+        selectionMemory={draft.selectionMemory}
         t={t}
         theaterId={theaterId}
         surface={isTaskforce ? "taskforce" : "commodore"}

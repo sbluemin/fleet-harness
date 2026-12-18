@@ -1732,3 +1732,48 @@
   justify-content: flex-end;
   gap: 6px;
 }
+
+/* Keep the answer row in the dock while the questions scroll independently. */
+.companion-chat-shell .commodore-decision-card:has(.group-card-questions) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-block: var(--space-2);
+}
+
+.companion-chat-shell .group-card.is-decision:has(.group-card-questions) {
+  min-height: 0;
+}
+
+.companion-chat-shell .group-card-questions {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.companion-chat-shell .group-card-questions > .group-card-question,
+.companion-chat-shell .group-card-questions + .group-card-foot {
+  flex: none;
+}
+
+@media (max-height: 480px) {
+  .companion-approval-card {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-block: var(--space-1);
+  }
+
+  .companion-approval-banner {
+    max-height: 25vh;
+    gap: var(--space-1);
+    padding-block: var(--space-1);
+  }
+
+  .companion-chat-shell .commodore-decision-card:has(.group-card-questions) {
+    padding-block: var(--space-1);
+    max-height: max(96px, var(--decision-cap, 40vh));
+  }
+}

@@ -16,6 +16,7 @@ import {
   type ComposerEditorNode,
   type ComposerInlineRef,
   type RichInlineEditorHandle,
+  type RichInlineEditorProps,
   type UnifiedDeckItem,
   type UnifiedDeckSection,
 } from "../../execution/client/composer-primitives/index.js";
@@ -92,6 +93,7 @@ export interface CommodoreReferenceInputHandle {
 }
 
 export interface CommodoreReferenceInputProps {
+  readonly selectionMemory?: RichInlineEditorProps["selectionMemory"];
   readonly t: T;
   readonly theaterId: string;
   readonly value: CommodoreReferenceValue;
@@ -371,6 +373,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     <>
       <RichInlineEditor
         ref={editorRef}
+        {...(props.selectionMemory ? { selectionMemory: props.selectionMemory } : {})}
         className={`${className} objectives-commodore-ref-input`}
         value={editorNodes}
         onChange={handleNodesChange}

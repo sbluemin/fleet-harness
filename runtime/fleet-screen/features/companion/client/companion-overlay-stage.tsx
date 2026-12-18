@@ -29,6 +29,7 @@ import {
 import {
   createCompanion3dRuntime,
   type Companion3dRuntimeHandle,
+  type CompanionActorProjection,
   type CompanionPickedActorTarget,
 } from "./companion-3d-runtime.js";
 import type { CompanionRoamConfig } from "./companion-roam-simulation.js";
@@ -185,6 +186,53 @@ export function computeOverlayMarkerLayout(
   };
 }
 
+// 호버 이름표만 이동한다. 배지와 얼굴은 원래 좌표와 클릭 영역을 유지한다.
+function placeNametag(layer: HTMLElement, faces: readonly CompanionActorProjection[], area: CompanionWorkArea): void {
+  const tag = layer.querySelector<HTMLElement>("[data-companion-nametag]");
+  if (!tag) return;
+  const bounds = layer.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  const sx = bounds.width / area.width;
+  const sy = bounds.height / area.height;
+  const blocked = faces.map(({ hitX, hitY, hitRadius }) => ({
+    left: bounds.left + (hitX - hitRadius) * sx,
+    right: bounds.left + (hitX + hitRadius) * sx,
+    top: bounds.top + (hitY - hitRadius) * sy,
+    bottom: bounds.top + (hitY + hitRadius) * sy,
+  }));
+  for (const row of layer.querySelectorAll(".companion-overlay-badge-row")) {
+    blocked.push(row.getBoundingClientRect());
+  }
+  tag.style.translate = "";
+  const rect = tag.getBoundingClientRect();
+  const scale = bounds.width / layer.clientWidth;
+  const gap = 3 * scale;
+  const margin = OVERLAY_MARKER_EDGE_MARGIN_PX * scale;
+  const x0 = rect.left;
+  const y0 = rect.top;
+  const clampX = (x: number) => Math.max(bounds.left + margin, Math.min(x, bounds.right - margin - rect.width));
+  const clampY = (y: number) => Math.max(bounds.top + margin, Math.min(y, bounds.bottom - margin - rect.height));
+  // 각 장애물 위·아래에서 가장 가까운 가로 빈틈을 찾는다.
+  const ys = [clampY(y0), ...blocked.flatMap((b) => [b.top - gap - rect.height, b.bottom + gap])];
+  let best = Infinity;
+  let dx = 0;
+  let dy = 0;
+  for (const y of ys) {
+    if (clampY(y) !== y || Math.abs(y - y0) >= best) continue;
+    const row = blocked.filter((b) => y < b.bottom + gap && y + rect.height > b.top - gap);
+    for (const x of [clampX(x0), ...row.flatMap((b) => [b.left - gap - rect.width, b.right + gap])]) {
+      const distance = Math.hypot(x - x0, y - y0);
+      if (distance >= best || clampX(x) !== x) continue;
+      if (row.some((b) => x < b.right + gap && x + rect.width > b.left - gap)) continue;
+      best = distance;
+      dx = (x - x0) / scale;
+      dy = (y - y0) / scale;
+    }
+  }
+  tag.style.translate = `${dx}px ${dy}px`;
+  tag.style.visibility = Number.isFinite(best) ? "" : "hidden";
+}
+
 interface OverlayContextMenuState {
   readonly target: CompanionPickedActorTarget;
   readonly clientX: number;
@@ -300,9 +348,24 @@ export function CompanionOverlayStage({
   const [isHoveringActor, setIsHoveringActor] = useState(false);
   const [isDraggingActor, setIsDraggingActor] = useState(false);
   const [overlayMarkers, setOverlayMarkers] = useState<readonly CompanionOverlayMarker[]>([]);
+  const markerLayerRef = useRef<HTMLDivElement | null>(null);
+  const facesRef = useRef<readonly CompanionActorProjection[]>([]);
+  useLayoutEffect(() => {
+    if (markerLayerRef.current) placeNametag(markerLayerRef.current, facesRef.current, workArea);
+  }, [overlayMarkers, workArea, selectedCommodoreId, selectedConnectionId, visible]);
+
   const [contextMenu, setContextMenu] = useState<OverlayContextMenuState | null>(null);
   const [openSubmenu, setOpenSubmenu] = useState<"motion" | "layout" | null>(null);
   const [submenuPos, setSubmenuPos] = useState<{ readonly leftPx: number; readonly topPx: number } | null>(null);
+
+  const [opensLeft, setOpensLeft] = useState(false);
+  const lastMenuPoint = useRef<{ x: number; y: number } | null>(null);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const cancelMenuHover = (): void => {
+    window.clearTimeout(hoverTimer.current);
+    lastMenuPoint.current = null;
+  };
+  useLayoutEffect(() => () => window.clearTimeout(hoverTimer.current), [contextMenu, openSubmenu]);
 
   const closeContextMenu = (): void => {
     submenuHoverOpenedRef.current = null;
@@ -352,14 +415,40 @@ export function CompanionOverlayStage({
     setOpenSubmenu(kind);
   };
 
-  const handleSubmenuTriggerMouseEnter = (kind: "motion" | "layout"): void => {
-    if (openSubmenu !== kind) {
-      submenuHoverOpenedRef.current = { kind, at: performance.now() };
-      openSubmenuFor(kind);
+  const handleMenuMove = (event: React.MouseEvent<HTMLDivElement>): void => {
+    const previous = lastMenuPoint.current;
+    const { clientX: x, clientY: y } = event;
+    lastMenuPoint.current = { x, y };
+    window.clearTimeout(hoverTimer.current);
+    const row = event.target instanceof Element ? event.target.closest("button") : null;
+    if (!row) return;
+    const kind = row === motionTriggerRef.current ? "motion" : row === layoutTriggerRef.current ? "layout" : null;
+    if (openSubmenu === kind) return;
+
+    const activate = (): void => {
+      if (kind === null) {
+        setOpenSubmenu(null);
+      } else {
+        submenuHoverOpenedRef.current = { kind, at: performance.now() };
+        openSubmenuFor(kind);
+      }
+    };
+    // 실제 하위 메뉴의 가까운 변을 향하는 동안만 이웃 행 호버를 유예한다.
+    if (previous && submenuRef.current) {
+      const rect = submenuRef.current.getBoundingClientRect();
+      const edge = opensLeft ? rect.right : rect.left;
+      const fraction = (x - previous.x) / (edge - previous.x);
+      const projectedY = previous.y + (y - previous.y) / fraction;
+      if (fraction > 0 && fraction <= 1 && projectedY >= rect.top - 6 && projectedY <= rect.bottom + 6) {
+        hoverTimer.current = window.setTimeout(activate, 300);
+        return;
+      }
     }
+    activate();
   };
 
   const handleSubmenuTriggerClick = (kind: "motion" | "layout"): void => {
+    cancelMenuHover();
     const hoverOpened = submenuHoverOpenedRef.current;
     if (
       openSubmenu === kind
@@ -397,6 +486,7 @@ export function CompanionOverlayStage({
     }
     if (!menuRef.current || !canvasRef.current) return;
     const nextPos = computeSubmenuPosFor(contextMenu, openSubmenu);
+    setOpensLeft(nextPos.leftPx < contextMenu.leftPx);
     setSubmenuPos((prev) =>
       prev && Math.abs(prev.leftPx - nextPos.leftPx) < 1 && Math.abs(prev.topPx - nextPos.topPx) < 1
         ? prev
@@ -425,6 +515,7 @@ export function CompanionOverlayStage({
       viewportWidth: stageW,
       viewportHeight: stageH,
     });
+    setOpensLeft(computeSubmenuPosFor(contextMenu, "motion").leftPx < contextMenu.leftPx);
     if (Math.abs(nextPos.leftPx - contextMenu.leftPx) >= 1 || Math.abs(nextPos.topPx - contextMenu.topPx) >= 1) {
       setContextMenu((prev) => (prev ? { ...prev, leftPx: nextPos.leftPx, topPx: nextPos.topPx } : null));
     }
@@ -482,7 +573,8 @@ export function CompanionOverlayStage({
       onDragStateChange(dragging) {
         setIsDraggingActor(dragging);
       },
-      onOverlayMarkersChange(markers) {
+      onOverlayMarkersChange(markers, faces) {
+        facesRef.current = faces;
         setOverlayMarkers(markers);
       },
       callbacks: {
@@ -795,7 +887,7 @@ export function CompanionOverlayStage({
         aria-label={t("companion.overlay.canvasAria")}
       />
       {visible && overlayMarkers.length > 0 && (
-        <div className="companion-overlay-markers">
+        <div ref={markerLayerRef} className="companion-overlay-markers">
           {overlayMarkers.map((marker) => {
             const layout = computeOverlayMarkerLayout(marker, workArea);
             const hasAsk = marker.askCount > 0;
@@ -980,6 +1072,8 @@ export function CompanionOverlayStage({
         <>
           <div
             ref={menuRef}
+            onMouseMove={handleMenuMove}
+            onMouseLeave={cancelMenuHover}
             className="companion-overlay-context-menu"
             role="menu"
             aria-label={t("companion.menu.aria")}
@@ -994,7 +1088,6 @@ export function CompanionOverlayStage({
               role="menuitem"
               className="companion-overlay-menu-item"
               data-companion-menu-action="open-chat"
-              onMouseEnter={() => setOpenSubmenu(null)}
               onClick={() => {
                 const targetKey = contextMenu.target.actorKey;
                 closeContextMenu();
@@ -1012,11 +1105,10 @@ export function CompanionOverlayStage({
               aria-expanded={openSubmenu === "motion"}
               className={`companion-overlay-menu-item${openSubmenu === "motion" ? " is-submenu-open" : ""}`}
               data-companion-menu-submenu-trigger="motion"
-              onMouseEnter={() => handleSubmenuTriggerMouseEnter("motion")}
               onClick={() => handleSubmenuTriggerClick("motion")}
             >
               <span>{t("companion.menu.motionSubmenu")}</span>
-              <span className="companion-overlay-menu-chevron" aria-hidden="true">▸</span>
+              <span className="companion-overlay-menu-chevron" aria-hidden="true">{opensLeft ? "◂" : "▸"}</span>
             </button>
             <button
               ref={layoutTriggerRef}
@@ -1026,11 +1118,10 @@ export function CompanionOverlayStage({
               aria-expanded={openSubmenu === "layout"}
               className={`companion-overlay-menu-item${openSubmenu === "layout" ? " is-submenu-open" : ""}`}
               data-companion-menu-submenu-trigger="layout"
-              onMouseEnter={() => handleSubmenuTriggerMouseEnter("layout")}
               onClick={() => handleSubmenuTriggerClick("layout")}
             >
               <span>{t("companion.menu.layoutSubmenu")}</span>
-              <span className="companion-overlay-menu-chevron" aria-hidden="true">▸</span>
+              <span className="companion-overlay-menu-chevron" aria-hidden="true">{opensLeft ? "◂" : "▸"}</span>
             </button>
             <div className="companion-overlay-menu-sep" role="separator" />
             <button
@@ -1038,7 +1129,6 @@ export function CompanionOverlayStage({
               role="menuitem"
               className="companion-overlay-menu-item"
               data-companion-menu-action="step-aside"
-              onMouseEnter={() => setOpenSubmenu(null)}
               onClick={() => {
                 const { target, clientX, clientY } = contextMenu;
                 closeContextMenu();
@@ -1053,7 +1143,6 @@ export function CompanionOverlayStage({
                 role="menuitem"
                 className="companion-overlay-menu-item"
                 data-companion-menu-action="snooze"
-                onMouseEnter={() => setOpenSubmenu(null)}
                 onClick={() => {
                   closeContextMenu();
                   callbacks.onSnooze?.();

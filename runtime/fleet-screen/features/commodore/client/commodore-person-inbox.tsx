@@ -252,7 +252,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     <div className={`commodore-decision-detail${open ? " is-open" : ""}`} inert={!open} aria-hidden={!open || undefined}>
       <div className="commodore-decision-detail-in">
         {showCard ? (
-          <DecisionCard key={current.id} item={current} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} onEnded={onEnded} onAnswered={markAnswered} openObjective={() => openObjective(current)} />
+          <DecisionCard key={currentKey} item={current} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} onEnded={onEnded} onAnswered={markAnswered} openObjective={() => openObjective(current)} />
         ) : null}
       </div>
     </div>
