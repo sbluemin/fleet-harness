@@ -372,7 +372,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--agent-control-badge) 76%, var(--text-primary) 24%);
+  background: color-mix(in oklab, var(--agent-control-badge) 76%, var(--text-primary) 24%);
   flex: none;
   animation: fc-share-stack-dot-pulse 2.2s ease-in-out infinite;
   animation-name: var(--state-motion, fc-share-stack-dot-pulse);
