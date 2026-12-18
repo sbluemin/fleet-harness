@@ -87,6 +87,7 @@ test('keeps every external the published console install must resolve', () => {
       tar: '7.5.22',
       fflate: '0.8.2',
       tldts: '7.0.30',
+      undici: '7.25.0',
       react: '^19.0.0',
     },
   });
@@ -102,5 +103,6 @@ test('keeps every external the published console install must resolve', () => {
     tar: '7.5.22',
     fflate: '0.8.2',
     tldts: '7.0.30',
+    undici: '7.25.0',
   });
 });

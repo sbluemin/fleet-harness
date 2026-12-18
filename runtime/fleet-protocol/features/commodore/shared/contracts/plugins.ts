@@ -279,6 +279,8 @@ export interface PluginServerAuthView {
   readonly saved?: true;
   /** pending 일 때만 — 사람이 브라우저에서 다시 열 인증 주소. */
   readonly authUrl?: string;
+  /** Fleet이 등록된 MCP 호스트와 일치하고 사설망으로만 해석됨을 확인한 인증 호스트. */
+  readonly privateAuthHost?: string;
   /** pending 이고 콜백을 Console 컴퓨터의 loopback 에서 기다린다 — 다른 기기의 브라우저로는 돌아오지 못한다. */
   readonly local?: true;
 }
