@@ -1,5 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.more
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+
 /**
  * Pure, deterministic projection and selection rules for the More surface and Drawer shortcuts.
  * Mirrors `mobile-tools.tsx`, `mobile-destinations.ts`, and `mobile-shortcut-sheet.tsx`.
@@ -507,7 +511,7 @@ class MoreNavigationController(
   }
 
   private var lastFingerprint: EnvironmentFingerprint? = null
-  private var stateEpoch: Long = 0L
+  private var stateEpoch: Long by mutableLongStateOf(0L)
   private var explicitSplitSelection: String? = null
   private var activeToolSheet: MoreActiveToolSheet? = null
   private var pendingDrawerAction: PendingDrawerAction? = null

@@ -425,6 +425,9 @@ fun MoreDrawerShortcutFragment(
 ) {
   val liveSession by rememberUpdatedState(session)
   val liveRegistrations by rememberUpdatedState(registrations)
+  LaunchedEffect(controller, session, registrations) {
+    controller.reconcile(session, registrations)
+  }
   val displayEpoch = controller.currentStateEpoch
   val drawerProjection = remember(session, registrations, counts, strings) {
     MoreProjection.projectDrawerShortcuts(session, registrations, counts, strings)
@@ -441,7 +444,7 @@ fun MoreDrawerShortcutFragment(
         .semantics { heading() },
     )
     for (row in drawerProjection.rows) {
-      val rowDisplayStamp = remember(session, displayEpoch, row.key) {
+      val rowDisplayStamp = remember(controller, session, displayEpoch, row.key) {
         controller.snapshotStamp(session, row.key, displayEpoch)
       }
       Row(
@@ -497,16 +500,19 @@ fun MoreDrawerFooterActions(
 ) {
   val liveSession by rememberUpdatedState(session)
   val liveRegistrations by rememberUpdatedState(registrations)
+  LaunchedEffect(controller, session, registrations) {
+    controller.reconcile(session, registrations)
+  }
   val displayEpoch = controller.currentStateEpoch
   val drawerProjection = remember(session, registrations, counts, strings) {
     MoreProjection.projectDrawerShortcuts(session, registrations, counts, strings)
   }
   if (!drawerProjection.showSearchButton && !drawerProjection.showSettingsButton) return
 
-  val searchDisplayStamp = remember(session, displayEpoch) {
+  val searchDisplayStamp = remember(controller, session, displayEpoch) {
     controller.snapshotStamp(session, MoreKeys.CORE_SEARCH, displayEpoch)
   }
-  val settingsDisplayStamp = remember(session, displayEpoch) {
+  val settingsDisplayStamp = remember(controller, session, displayEpoch) {
     controller.snapshotStamp(session, MoreKeys.SETTINGS_RAIL_ENTRY_ID, displayEpoch)
   }
 

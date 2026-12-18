@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.more
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.Snapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -428,5 +429,72 @@ class MoreBoundaryTest {
     val rotatedSession = gen2Session.copy(sessionGeneration = 3L)
     assertFalse(controller.onDrawerClosed(rotatedSession, regsWithPerm, MoreLiveCounts(), MoreStrings.KO))
     assertEquals(listOf("open:archive"), events)
+  }
+
+  @Test
+  fun drawerDisplayEpochObservesReconcileForSingleTapWhileRejectingStaleStamps() {
+    val events = mutableListOf<String>()
+    val session = fullSession()
+    val regs = fullRegistrations(events)
+    val controller = MoreNavigationController()
+
+    val observedReads = LinkedHashSet<Any>()
+    fun composeDisplayStamp(): MoreActionStamp {
+      observedReads.clear()
+      val readSnapshot = Snapshot.takeSnapshot(readObserver = { observedReads.add(it) })
+      return try {
+        readSnapshot.enter {
+          val displayEpoch = controller.currentStateEpoch
+          controller.snapshotStamp(session, MoreKeys.CORE_SEARCH, displayEpoch)
+        }
+      } finally {
+        readSnapshot.dispose()
+      }
+    }
+
+    var invalidations = 0
+    val applyObserver = Snapshot.registerApplyObserver { changed, _ ->
+      if (changed.any { it in observedReads }) {
+        invalidations += 1
+      }
+    }
+    try {
+      // Initial offscreen drawer composition reads epoch 0 before host LaunchedEffect reconciles.
+      val initialStaleStamp = composeDisplayStamp()
+      assertEquals(0L, initialStaleStamp.stateEpoch)
+      assertTrue(observedReads.isNotEmpty())
+
+      // Host reconcile advances stateEpoch; snapshot invalidation must trigger recomposition.
+      Snapshot.withMutableSnapshot {
+        controller.reconcile(session, regs)
+      }
+      assertEquals(1, invalidations)
+
+      // Unrefreshed stamp from epoch 0 must still be rejected (safety invariant preserved).
+      assertFalse(controller.queueDrawerSearchTap(initialStaleStamp, session, regs))
+      assertFalse(controller.hasPendingDrawerAction)
+
+      // Recomposition reads the updated epoch so a single tap queues drawer close and opens Search.
+      val freshStamp = composeDisplayStamp()
+      assertEquals(controller.currentStateEpoch, freshStamp.stateEpoch)
+      assertTrue(controller.queueDrawerSearchTap(freshStamp, session, regs))
+      assertTrue(controller.onDrawerClosed(session, regs, MoreLiveCounts(), MoreStrings.KO))
+      assertEquals(listOf("open:search"), events)
+
+      // Registration replacement advances epoch again: earlier stamp is rejected until recomposed.
+      val replacedRegs = regs.copy(archiveBinding = Any())
+      Snapshot.withMutableSnapshot {
+        controller.reconcile(session, replacedRegs)
+      }
+      assertEquals(2, invalidations)
+      assertFalse(controller.queueDrawerSearchTap(freshStamp, session, replacedRegs))
+
+      val refreshedAfterReplace = composeDisplayStamp()
+      assertTrue(controller.queueDrawerSearchTap(refreshedAfterReplace, session, replacedRegs))
+      assertTrue(controller.onDrawerClosed(session, replacedRegs, MoreLiveCounts(), MoreStrings.KO))
+      assertEquals(listOf("open:search", "open:search"), events)
+    } finally {
+      applyObserver.dispose()
+    }
   }
 }
