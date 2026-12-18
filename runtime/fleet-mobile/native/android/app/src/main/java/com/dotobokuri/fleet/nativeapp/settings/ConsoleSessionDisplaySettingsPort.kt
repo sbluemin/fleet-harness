@@ -81,6 +81,15 @@ internal class ConsoleSessionDisplaySettingsPort(
     return performRead(session) { it.readReleaseNotes(locale = safeLocale) }
   }
 
+  override suspend fun getAgentSettings(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+    performRead(session) { it.readAgentSettings() }
+
+  override suspend fun putModelPoolSettings(
+    session: SettingsSessionBinding,
+    body: ByteArray,
+  ): DisplaySettingsHttpResponse =
+    performWrite(session) { it.writeModelPoolSettings(body) }
+
   private suspend fun performRead(
     session: SettingsSessionBinding,
     op: suspend (ConsoleSessionHandle) -> com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse,

@@ -474,25 +474,47 @@ struct SettingsModelsDetailView: View {
   @ObservedObject var displayStore: DisplaySettingsStore
   let deviceLocaleIdentifier: String
 
+  private struct PoolDisplayGroup: Identifiable {
+    let id: String
+    let entries: [SettingsModelPoolEntry]
+    let waiting: Bool
+  }
+
   private var strings: SettingsStrings {
     SettingsStrings(language: displayStore.resolvedLanguage(deviceLocaleIdentifier: deviceLocaleIdentifier))
   }
 
+  private var isBusy: Bool {
+    extrasStore.agentSettingsLoading || extrasStore.agentSettingsSaving
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      HStack {
+      HStack(spacing: 8) {
+        if extrasStore.agentSettingsSaving {
+          HStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Text(strings.saving)
+              .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+              .foregroundStyle(.secondary)
+          }
+        }
         Spacer(minLength: 0)
         Button {
-          Task { await extrasStore.loadModelRoster(force: true) }
+          Task {
+            async let settings: Void = extrasStore.loadAgentSettings(force: true)
+            async let quota: Void = extrasStore.loadQuotaSummary(force: true)
+            _ = await (settings, quota)
+          }
         } label: {
           HStack(spacing: 6) {
-            if extrasStore.modelsLoading {
+            if extrasStore.agentSettingsLoading {
               ProgressView().controlSize(.small)
             } else {
               Image(systemName: "arrow.clockwise")
                 .font(.system(size: 13, weight: .semibold))
             }
-            Text(extrasStore.modelsLoading ? strings.usageRefreshing : strings.usageRefresh)
+            Text(extrasStore.agentSettingsLoading ? strings.usageRefreshing : strings.usageRefresh)
               .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
           }
           .padding(.horizontal, 12)
@@ -500,25 +522,33 @@ struct SettingsModelsDetailView: View {
           .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(extrasStore.modelsLoading)
+        .disabled(isBusy)
       }
 
-      if let error = extrasStore.modelsError {
+      Text(strings.modelsPoolLede)
+        .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+
+      if let error = extrasStore.agentSettingsError {
         HStack(spacing: 12) {
           Text(error)
             .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
             .foregroundStyle(.red)
           Spacer(minLength: 0)
           Button(strings.retry) {
-            Task { await extrasStore.loadModelRoster(force: true) }
+            Task { await extrasStore.loadAgentSettings(force: true) }
           }
           .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .disabled(isBusy)
         }
         .padding(12)
         .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
 
-      if extrasStore.modelsLoading && !extrasStore.modelsLoaded {
+      if let settings = extrasStore.agentSettings {
+        routingPoolContent(settings: settings)
+      } else if extrasStore.agentSettingsLoading {
         ExtrasCardGroup {
           Text(strings.modelsLoading)
             .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
@@ -526,7 +556,116 @@ struct SettingsModelsDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
-      } else if extrasStore.modelGroups.isEmpty {
+      } else if extrasStore.agentSettingsError == nil {
+        ExtrasCardGroup {
+          Text(strings.modelsUnavailable)
+            .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+        }
+      }
+    }
+    .task(id: extrasStore.sessionEpoch) {
+      async let settings: Void = extrasStore.loadAgentSettings(force: false)
+      async let quota: Void = extrasStore.loadQuotaSummary(force: false)
+      _ = await (settings, quota)
+    }
+  }
+
+  @ViewBuilder
+  private func routingPoolContent(settings: SettingsAgentSettings) -> some View {
+    let catalogMap = settings.catalogModelMap
+    let providerByModel = settings.catalogProviderByModelId
+    let poolGroups = buildPoolGroups(settings: settings, providerByModel: providerByModel)
+    let waitingGroups = poolGroups.filter(\.waiting)
+    let waitingCount = waitingGroups.reduce(0) { $0 + $1.entries.count }
+    let waitingProviderNames = waitingGroups.map { strings.providerDisplayName($0.id) }
+    let poolProviderIds = Set(poolGroups.map(\.id))
+    let activePriority = settings.modelPool.providerPriority.filter { poolProviderIds.contains($0) }
+    let enabledIds = Set(settings.modelPool.models.map(\.id))
+
+    if waitingCount > 0 {
+      HStack(spacing: 8) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(.orange)
+        Text(strings.modelsPoolWaitingBanner(count: waitingCount, providers: waitingProviderNames))
+          .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+          .foregroundStyle(.primary)
+        Spacer(minLength: 0)
+      }
+      .padding(12)
+      .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // Section 1: Routing Pool
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(strings.modelsPoolHead)
+          .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+          .foregroundStyle(.primary)
+        Text(strings.modelsCountLabel(settings.modelPool.models.count))
+          .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 2)
+          .background(Color.primary.opacity(0.06), in: Capsule())
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 4)
+
+      if !activePriority.isEmpty {
+        let priorityText = activePriority.enumerated()
+          .map { "\($0.offset + 1) \(strings.providerDisplayName($0.element))" }
+          .joined(separator: " · ")
+        Text("\(strings.modelsPoolPin): \(priorityText)")
+          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 4)
+      }
+
+      if poolGroups.isEmpty {
+        ExtrasCardGroup {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(strings.modelsPoolEmptyTitle)
+              .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(.primary)
+            Text(strings.modelsPoolEmptyHint)
+              .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+              .foregroundStyle(.secondary)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(16)
+        }
+      } else {
+        ForEach(poolGroups) { group in
+          poolProviderSection(
+            group: group,
+            priorityIndex: activePriority.firstIndex(of: group.id),
+            catalogMap: catalogMap
+          )
+        }
+        Text(strings.modelsPoolEffortHint)
+          .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 4)
+      }
+    }
+
+    // Section 2: Add Models Catalog
+    let visibleProviders = settings.catalogProviders.filter { provider in
+      !provider.models.isEmpty && isProviderVisible(provider.id, login: settings.modelLogin)
+    }
+
+    VStack(alignment: .leading, spacing: 10) {
+      Text(strings.modelsPoolAddHead)
+        .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+
+      if visibleProviders.isEmpty {
         ExtrasCardGroup {
           Text(strings.modelsEmpty)
             .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
@@ -535,53 +674,386 @@ struct SettingsModelsDetailView: View {
             .padding(16)
         }
       } else {
-        ForEach(extrasStore.modelGroups) { group in
-          VStack(alignment: .leading, spacing: 8) {
-            HStack {
-              Text(group.label)
-                .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(.secondary)
-              Spacer(minLength: 0)
-              Text(strings.modelsCountLabel(group.rows.count))
-                .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-                .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 4)
+        ForEach(visibleProviders) { provider in
+          catalogProviderSection(provider: provider, enabledIds: enabledIds)
+        }
+      }
+    }
+  }
 
-            ExtrasCardGroup {
-              ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
-                if index > 0 { extrasDivider }
-                VStack(alignment: .leading, spacing: 4) {
-                  HStack(spacing: 8) {
-                    Text(row.label)
-                      .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-                      .foregroundStyle(.primary)
-                    Spacer(minLength: 0)
-                    if let ctx = row.contextWindow, ctx > 0 {
-                      Text(Self.formatContextWindow(ctx))
-                        .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                    }
+  private func poolProviderSection(
+    group: PoolDisplayGroup,
+    priorityIndex: Int?,
+    catalogMap: [String: SettingsModelCatalogModel]
+  ) -> some View {
+    let isPinned = priorityIndex != nil
+    let quotaBadge = providerQuotaBadge(providerId: group.id)
+
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        Text(strings.providerDisplayName(group.id))
+          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .foregroundStyle(.secondary)
+        if let quotaBadge {
+          Text(quotaBadge.text)
+            .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+            .foregroundStyle(quotaBadge.color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(quotaBadge.color.opacity(0.12), in: Capsule())
+        }
+        Spacer(minLength: 0)
+        Button {
+          Task { await extrasStore.toggleProviderPriority(providerId: group.id) }
+        } label: {
+          HStack(spacing: 4) {
+            if let priorityIndex {
+              Text("\(priorityIndex + 1)")
+                .extrasFont(11, weight: .bold, scale: appearanceStore.fontScale)
+                .foregroundStyle(.white)
+                .frame(minWidth: 16, minHeight: 16)
+                .background(Color.accentColor, in: Circle())
+            }
+            Text(strings.modelsPoolPin)
+              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(isPinned ? Color.accentColor : .secondary)
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
+          .background(
+            isPinned ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
+            in: Capsule()
+          )
+        }
+        .buttonStyle(.plain)
+        .disabled(extrasStore.agentSettingsSaving)
+        .accessibilityLabel("\(strings.providerDisplayName(group.id)), \(strings.modelsPoolPin)")
+        .accessibilityValue(priorityIndex.map { "\($0 + 1)" } ?? "")
+      }
+      .padding(.horizontal, 4)
+
+      ExtrasCardGroup {
+        ForEach(Array(group.entries.enumerated()), id: \.element.id) { index, entry in
+          if index > 0 { extrasDivider }
+          poolEntryRow(
+            entry: entry,
+            catalogModel: catalogMap[entry.id],
+            waiting: group.waiting,
+            canMoveUp: index > 0,
+            canMoveDown: index < group.entries.count - 1
+          )
+        }
+      }
+    }
+  }
+
+  private func poolEntryRow(
+    entry: SettingsModelPoolEntry,
+    catalogModel: SettingsModelCatalogModel?,
+    waiting: Bool,
+    canMoveUp: Bool,
+    canMoveDown: Bool
+  ) -> some View {
+    let displayName = catalogModel?.name ?? entry.id
+    let ladder = catalogModel?.effortLevels ?? []
+    let exposed = Set(entry.efforts ?? ladder)
+    let supportedSpeeds = catalogModel?.supportedSpeeds ?? [.standard]
+
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 6) {
+            Text(displayName)
+              .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(.primary)
+            if let ctx = catalogModel?.contextWindow, ctx > 0 {
+              Text(Self.formatContextWindow(ctx))
+                .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+            }
+          }
+          if waiting {
+            Text(strings.modelsPoolStateWaiting)
+              .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(.orange)
+          }
+        }
+        Spacer(minLength: 0)
+        if canMoveUp || canMoveDown {
+          HStack(spacing: 2) {
+            Button {
+              Task { await extrasStore.moveModelInPool(modelId: entry.id, direction: -1) }
+            } label: {
+              Image(systemName: "chevron.up")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(canMoveUp ? .primary : .tertiary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canMoveUp || extrasStore.agentSettingsSaving)
+            .accessibilityLabel("\(displayName) \(strings.modelsPoolMoveUp)")
+
+            Button {
+              Task { await extrasStore.moveModelInPool(modelId: entry.id, direction: 1) }
+            } label: {
+              Image(systemName: "chevron.down")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(canMoveDown ? .primary : .tertiary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canMoveDown || extrasStore.agentSettingsSaving)
+            .accessibilityLabel("\(displayName) \(strings.modelsPoolMoveDown)")
+          }
+        }
+        Button {
+          Task { await extrasStore.removeModelFromPool(modelId: entry.id) }
+        } label: {
+          Image(systemName: "xmark")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 28, height: 28)
+            .background(Color.primary.opacity(0.06), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(extrasStore.agentSettingsSaving)
+        .accessibilityLabel("\(displayName) \(strings.modelsPoolRemove)")
+      }
+
+      if !ladder.isEmpty {
+        HStack(spacing: 8) {
+          Text(strings.modelsPoolEffortsLabel)
+            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+            .foregroundStyle(.secondary)
+            .frame(minWidth: 38, alignment: .leading)
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+              ForEach(ladder, id: \.self) { level in
+                let isBase = SettingsRoutingPoolRules.baseEfforts.contains(level)
+                let isOn = exposed.contains(level)
+                if isBase {
+                  Text(Self.effortChipLabel(level))
+                    .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
+                } else {
+                  Button {
+                    Task { await extrasStore.toggleModelEffort(modelId: entry.id, level: level) }
+                  } label: {
+                    Text(Self.effortChipLabel(level))
+                      .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+                      .foregroundStyle(isOn ? Color.accentColor : .secondary)
+                      .padding(.horizontal, 9)
+                      .padding(.vertical, 5)
+                      .background(
+                        isOn ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05),
+                        in: Capsule()
+                      )
+                      .overlay(
+                        Capsule()
+                          .stroke(isOn ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: 1)
+                      )
                   }
-                  if !row.efforts.isEmpty {
-                    Text(row.efforts.joined(separator: " · "))
-                      .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
-                      .foregroundStyle(.secondary)
-                  }
+                  .buttonStyle(.plain)
+                  .disabled(extrasStore.agentSettingsSaving)
+                  .accessibilityLabel("\(displayName) \(level.uppercased())")
+                  .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
               }
             }
           }
         }
       }
+
+      if supportedSpeeds.count > 1 {
+        HStack(spacing: 8) {
+          Text(strings.modelsPoolSpeedLabel)
+            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+            .foregroundStyle(.secondary)
+            .frame(minWidth: 38, alignment: .leading)
+          HStack(spacing: 6) {
+            ForEach(supportedSpeeds, id: \.self) { speed in
+              let isSelected = entry.effectiveSpeed == speed
+              Button {
+                Task { await extrasStore.setModelSpeed(modelId: entry.id, speed: speed) }
+              } label: {
+                Text(strings.modelsSpeedLabel(speed))
+                  .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+                  .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 5)
+                  .background(
+                    isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05),
+                    in: Capsule()
+                  )
+                  .overlay(
+                    Capsule()
+                      .stroke(isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: 1)
+                  )
+              }
+              .buttonStyle(.plain)
+              .disabled(extrasStore.agentSettingsSaving)
+              .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+          }
+          Spacer(minLength: 0)
+        }
+      }
     }
-    .task(id: extrasStore.sessionEpoch) {
-      await extrasStore.loadModelRoster(force: false)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+  }
+
+  private func catalogProviderSection(
+    provider: SettingsModelCatalogProvider,
+    enabledIds: Set<String>
+  ) -> some View {
+    let quotaBadge = providerQuotaBadge(providerId: provider.id)
+
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        Text(strings.providerDisplayName(provider.id))
+          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .foregroundStyle(.secondary)
+        if let quotaBadge {
+          Text(quotaBadge.text)
+            .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+            .foregroundStyle(quotaBadge.color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(quotaBadge.color.opacity(0.12), in: Capsule())
+        }
+        Spacer(minLength: 0)
+        Text(strings.modelsCountLabel(provider.models.count))
+          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .foregroundStyle(.secondary)
+      }
+      .padding(.horizontal, 4)
+
+      ExtrasCardGroup {
+        ForEach(Array(provider.models.enumerated()), id: \.element.id) { index, model in
+          if index > 0 { extrasDivider }
+          let isInPool = enabledIds.contains(model.id)
+          Button {
+            Task {
+              if isInPool {
+                await extrasStore.removeModelFromPool(modelId: model.id)
+              } else {
+                await extrasStore.addModelToPool(model)
+              }
+            }
+          } label: {
+            HStack(spacing: 12) {
+              VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                  Text(model.name)
+                    .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
+                    .foregroundStyle(.primary)
+                  if let ctx = model.contextWindow, ctx > 0 {
+                    Text(Self.formatContextWindow(ctx))
+                      .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+                      .foregroundStyle(.secondary)
+                      .padding(.horizontal, 7)
+                      .padding(.vertical, 2)
+                      .background(Color.primary.opacity(0.06), in: Capsule())
+                  }
+                }
+                if let desc = model.description, !desc.isEmpty {
+                  Text(desc)
+                    .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                }
+              }
+              Spacer(minLength: 0)
+              Text(isInPool ? strings.modelsPoolAddedButton : strings.modelsPoolAddButton)
+                .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+                .foregroundStyle(isInPool ? .secondary : Color.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                  isInPool ? Color.primary.opacity(0.06) : Color.accentColor.opacity(0.14),
+                  in: Capsule()
+                )
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(extrasStore.agentSettingsSaving)
+        }
+      }
+    }
+  }
+
+  private func buildPoolGroups(
+    settings: SettingsAgentSettings,
+    providerByModel: [String: String]
+  ) -> [PoolDisplayGroup] {
+    var order: [String] = []
+    var grouped: [String: [SettingsModelPoolEntry]] = [:]
+    for entry in settings.modelPool.models {
+      guard let providerId = SettingsRoutingPoolRules.providerId(forModelId: entry.id, catalog: providerByModel) else {
+        continue
+      }
+      if grouped[providerId] == nil {
+        order.append(providerId)
+        grouped[providerId] = []
+      }
+      grouped[providerId]?.append(entry)
+    }
+    let sortedProviders = order.enumerated()
+      .sorted { lhs, rhs in
+        let lRank = SettingsRoutingPoolRules.providerRank(lhs.element)
+        let rRank = SettingsRoutingPoolRules.providerRank(rhs.element)
+        if lRank != rRank { return lRank < rRank }
+        return lhs.offset < rhs.offset
+      }
+      .map(\.element)
+
+    return sortedProviders.compactMap { providerId in
+      guard let entries = grouped[providerId], !entries.isEmpty else { return nil }
+      let visible = isProviderVisible(providerId, login: settings.modelLogin)
+      return PoolDisplayGroup(id: providerId, entries: entries, waiting: !visible)
+    }
+  }
+
+  private func isProviderVisible(_ providerId: String, login: [String: String?]) -> Bool {
+    let status = login[providerId] ?? nil
+    return SettingsRoutingPoolRules.isProviderVisible(status: status, provider: providerId)
+  }
+
+  private func providerQuotaBadge(providerId: String) -> (text: String, color: Color)? {
+    guard let provider = extrasStore.quotaSummary?.providers.first(where: { $0.id == providerId }),
+          provider.hasReadableWindows else {
+      return nil
+    }
+    if provider.windows.contains(where: { $0.pressure == "critical" || ($0.usedPercent ?? 0) >= 95 }) {
+      return (strings.modelsPoolStateResting, .red)
+    }
+    guard let maxUsed = provider.windows.compactMap(\.usedPercent).max() else { return nil }
+    let rounded = Int(max(0, min(100, maxUsed)).rounded())
+    let color: Color = rounded >= 90 ? .red : (rounded >= 75 ? .orange : .secondary)
+    return (strings.usageUsedPercent(rounded), color)
+  }
+
+  private static func effortChipLabel(_ level: String) -> String {
+    switch level {
+    case "low": return "LOW"
+    case "medium": return "MEDIUM"
+    case "high": return "HIGH"
+    case "xhigh": return "XHIGH"
+    case "max": return "MAX"
+    default: return level.uppercased()
     }
   }
 

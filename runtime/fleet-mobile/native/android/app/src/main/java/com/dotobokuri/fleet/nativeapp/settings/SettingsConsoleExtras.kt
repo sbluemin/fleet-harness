@@ -129,6 +129,8 @@ interface SettingsConsoleExtrasPort {
   suspend fun selectCodexAccount(session: SettingsSessionBinding, accountId: String): DisplaySettingsHttpResponse
   suspend fun getModelRoster(session: SettingsSessionBinding, target: String): DisplaySettingsHttpResponse
   suspend fun getReleaseNotes(session: SettingsSessionBinding, locale: String): DisplaySettingsHttpResponse
+  suspend fun getAgentSettings(session: SettingsSessionBinding): DisplaySettingsHttpResponse
+  suspend fun putModelPoolSettings(session: SettingsSessionBinding, body: ByteArray): DisplaySettingsHttpResponse
 }
 
 internal object SettingsConsoleExtrasCodec {
@@ -428,6 +430,8 @@ internal object SettingsConsoleExtrasCodec {
 
 data class SettingsConsoleExtrasState(
   val sessionEpoch: Long = 0L,
+  val isReadOnlySession: Boolean = false,
+  val canWriteSession: Boolean = false,
   val consoleStatus: SettingsConsoleStatusInfo? = null,
   val statusLoading: Boolean = false,
   val statusError: String? = null,
@@ -444,6 +448,12 @@ data class SettingsConsoleExtrasState(
   val modelsLoaded: Boolean = false,
   val modelsLoading: Boolean = false,
   val modelsError: String? = null,
+  val agentSettings: SettingsAgentSettings? = null,
+  val agentSettingsLoaded: Boolean = false,
+  val agentSettingsLoading: Boolean = false,
+  val agentSettingsError: String? = null,
+  val routingPoolSaving: Boolean = false,
+  val routingPoolSaveError: String? = null,
   val releaseNotes: List<SettingsReleaseNote> = emptyList(),
   val releaseNotesLocale: String? = null,
   val releaseNotesLoading: Boolean = false,
@@ -474,6 +484,7 @@ class SettingsConsoleExtrasController(
     val same = validSession?.consoleId == boundSession?.consoleId &&
       validSession?.accountKey == boundSession?.accountKey &&
       validSession?.sessionGeneration == boundSession?.sessionGeneration &&
+      validSession?.isReadOnly == boundSession?.isReadOnly &&
       (validSession != null) == (boundSession != null)
     if (same) return
 
@@ -481,7 +492,12 @@ class SettingsConsoleExtrasController(
     jobs.clear()
     boundSession = validSession
     val nextEpoch = _state.value.sessionEpoch + 1L
-    _state.value = SettingsConsoleExtrasState(sessionEpoch = nextEpoch)
+    val writable = validSession?.isWritableNow() == true
+    _state.value = SettingsConsoleExtrasState(
+      sessionEpoch = nextEpoch,
+      isReadOnlySession = validSession != null && !writable,
+      canWriteSession = writable,
+    )
 
     if (validSession != null) {
       loadConsoleStatus(force = false)
@@ -718,6 +734,127 @@ class SettingsConsoleExtrasController(
         _state.value = _state.value.copy(
           modelsLoading = false,
           modelsError = error.message ?: "models_failed",
+        )
+      }
+    }
+  }
+
+  fun loadAgentSettings(force: Boolean = false) {
+    val current = _state.value
+    if (!force && (current.agentSettingsLoaded || current.agentSettingsLoading)) return
+    val session = boundSession?.takeIf { it.isReadableNow() } ?: return
+    val epoch = current.sessionEpoch
+    jobs["agentSettings"]?.cancel()
+    _state.value = current.copy(agentSettingsLoading = true, agentSettingsError = null)
+    jobs["agentSettings"] = scope.launch {
+      try {
+        val response = port.getAgentSettings(session)
+        val decoded = SettingsRoutingPoolCodec.decodeAgentSettings(response.status, response.body)
+        if (!isCurrent(epoch, session)) return@launch
+        _state.value = _state.value.copy(
+          agentSettings = decoded,
+          agentSettingsLoaded = true,
+          agentSettingsLoading = false,
+          agentSettingsError = null,
+          routingPoolSaveError = null,
+        )
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Throwable) {
+        if (!isCurrent(epoch, session)) return@launch
+        _state.value = _state.value.copy(
+          agentSettingsLoading = false,
+          agentSettingsError = error.message ?: "agent_settings_failed",
+        )
+      }
+    }
+  }
+
+  fun addPoolModel(modelId: String) {
+    updateRoutingPool { settings ->
+      val model = settings.findCatalogModel(modelId)?.second ?: return@updateRoutingPool settings.modelPool
+      RoutingPoolMutator.addModel(settings.modelPool, model)
+    }
+  }
+
+  fun removePoolModel(modelId: String) {
+    updateRoutingPool { settings ->
+      RoutingPoolMutator.removeModel(settings.modelPool, modelId, settings::providerIdForModel)
+    }
+  }
+
+  fun togglePoolEffort(modelId: String, level: String) {
+    updateRoutingPool { settings ->
+      val ladder = settings.findCatalogModel(modelId)?.second?.effortLevels ?: emptyList()
+      RoutingPoolMutator.toggleEffort(settings.modelPool, modelId, level, ladder)
+    }
+  }
+
+  fun selectPoolSpeed(modelId: String, speed: RoutingPoolSpeed) {
+    updateRoutingPool { settings ->
+      val model = settings.findCatalogModel(modelId)?.second
+      RoutingPoolMutator.selectSpeed(
+        selection = settings.modelPool,
+        modelId = modelId,
+        speed = speed,
+        fastSupported = model?.fastSupported == true,
+        ultrafastSupported = model?.ultrafastSupported == true,
+      )
+    }
+  }
+
+  fun togglePoolProviderPriority(providerId: String) {
+    updateRoutingPool { settings ->
+      val inPool = settings.modelPool.models.any { settings.providerIdForModel(it.id) == providerId }
+      val alreadyPrioritized = providerId in settings.modelPool.providerPriority
+      if (!inPool && !alreadyPrioritized) return@updateRoutingPool settings.modelPool
+      RoutingPoolMutator.toggleProviderPriority(settings.modelPool, providerId)
+    }
+  }
+
+  fun movePoolModel(modelId: String, direction: RoutingPoolMoveDirection) {
+    updateRoutingPool { settings ->
+      RoutingPoolMutator.moveModelWithinProvider(
+        selection = settings.modelPool,
+        modelId = modelId,
+        direction = direction,
+        providerForModel = settings::providerIdForModel,
+      )
+    }
+  }
+
+  private fun updateRoutingPool(transform: (SettingsAgentSettings) -> RoutingPoolSelection) {
+    val current = _state.value
+    if (current.routingPoolSaving) return
+    val settings = current.agentSettings ?: return
+    val session = boundSession?.takeIf { it.isWritableNow() } ?: return
+    val nextSelection = transform(settings)
+    if (nextSelection == settings.modelPool) return
+    val catalogById = settings.catalogProviders.flatMap { it.models }.associateBy { it.id }
+    val payload = SettingsRoutingPoolCodec.encodeModelPoolPatch(nextSelection, catalogById)
+    val epoch = current.sessionEpoch
+    jobs["agentSettings"]?.cancel()
+    jobs["routingPoolSave"]?.cancel()
+    _state.value = current.copy(routingPoolSaving = true, routingPoolSaveError = null)
+    jobs["routingPoolSave"] = scope.launch {
+      try {
+        val response = port.putModelPoolSettings(session, payload)
+        val decoded = SettingsRoutingPoolCodec.decodeAgentSettings(response.status, response.body)
+        if (!isCurrent(epoch, session)) return@launch
+        _state.value = _state.value.copy(
+          agentSettings = decoded,
+          agentSettingsLoaded = true,
+          agentSettingsLoading = false,
+          routingPoolSaving = false,
+          routingPoolSaveError = null,
+        )
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Throwable) {
+        if (!isCurrent(epoch, session)) return@launch
+        _state.value = _state.value.copy(
+          routingPoolSaving = false,
+          routingPoolSaveError = error.message ?: "routing_pool_save_failed",
         )
       }
     }

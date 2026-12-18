@@ -199,6 +199,23 @@ final class ConsoleSessionHandle: Sendable {
     try await consoleRead(target == "agent" ? .agentModels : .launchModels)
   }
 
+  func readAgentSettings() async throws -> ConsoleJSONResponse {
+    try await agentSettings(body: nil)
+  }
+
+  func writeAgentSettings(_ body: Data) async throws -> ConsoleJSONResponse {
+    try await agentSettings(body: body)
+  }
+
+  private func agentSettings(body: Data?) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.agentSettings(endpoint: endpoint, body: body, request: request)
+    }
+  }
+
   func readReleaseNotes(locale: String) async throws -> ConsoleJSONResponse {
     try await consoleRead(locale == "ko" ? .koreanNotes : .englishNotes)
   }

@@ -106,6 +106,248 @@ struct SettingsModelGroup: Identifiable, Equatable, Sendable {
   let rows: [SettingsModelRow]
 }
 
+enum SettingsModelSpeed: String, Equatable, Sendable, CaseIterable {
+  case standard = "standard"
+  case fast = "fast"
+  case ultrafast = "ultrafast"
+
+  var wireTier: String? {
+    switch self {
+    case .standard: return nil
+    case .fast: return "fast"
+    case .ultrafast: return "ultrafast"
+    }
+  }
+}
+
+struct SettingsModelPoolEntry: Identifiable, Equatable, Sendable {
+  let id: String
+  /// `nil` means all supported effort levels in the model's ladder are enabled.
+  let efforts: [String]?
+  /// `nil` means standard speed.
+  let speed: SettingsModelSpeed?
+
+  var effectiveSpeed: SettingsModelSpeed {
+    speed ?? .standard
+  }
+}
+
+struct SettingsModelCatalogModel: Identifiable, Equatable, Sendable {
+  let id: String
+  let name: String
+  let contextWindow: Int?
+  let fast: Bool
+  let ultrafast: Bool
+  let description: String?
+  let effortLevels: [String]
+
+  var supportedSpeeds: [SettingsModelSpeed] {
+    var result: [SettingsModelSpeed] = [.standard]
+    if fast { result.append(.fast) }
+    if ultrafast { result.append(.ultrafast) }
+    return result
+  }
+}
+
+struct SettingsModelCatalogProvider: Identifiable, Equatable, Sendable {
+  let id: String
+  let models: [SettingsModelCatalogModel]
+}
+
+struct SettingsModelPoolState: Equatable, Sendable {
+  let models: [SettingsModelPoolEntry]
+  let providerPriority: [String]
+
+  static let empty = SettingsModelPoolState(models: [], providerPriority: [])
+}
+
+struct SettingsAgentSettings: Equatable, Sendable {
+  let modelPool: SettingsModelPoolState
+  let catalogProviders: [SettingsModelCatalogProvider]
+  let modelLogin: [String: String?]
+
+  var catalogModelMap: [String: SettingsModelCatalogModel] {
+    var map: [String: SettingsModelCatalogModel] = [:]
+    for provider in catalogProviders {
+      for model in provider.models {
+        map[model.id] = model
+      }
+    }
+    return map
+  }
+
+  var catalogProviderByModelId: [String: String] {
+    var map: [String: String] = [:]
+    for provider in catalogProviders {
+      for model in provider.models {
+        map[model.id] = provider.id
+      }
+    }
+    return map
+  }
+}
+
+enum SettingsRoutingPoolRules {
+  static let providerOrder: [String] = ["claude", "codex", "antigravity", "anthropic"]
+  static let baseEfforts: Set<String> = ["low", "medium"]
+  static let optInEfforts: [String] = ["high", "xhigh", "max"]
+
+  static func providerRank(_ providerId: String) -> Int {
+    providerOrder.firstIndex(of: providerId) ?? providerOrder.count
+  }
+
+  /// Matches `isProviderCatalogVisible` in `fleet-protocol/features/models/runtime/src/model-family.ts`.
+  static func isProviderVisible(status: String?, provider: String) -> Bool {
+    if provider == "claude" && status == "not_connected" { return true }
+    return status != "signed_out" && status != "not_connected"
+  }
+
+  static func providerId(forModelId modelId: String, catalog: [String: String]) -> String? {
+    if let found = catalog[modelId] { return found }
+    guard let range = modelId.range(of: "--") else { return nil }
+    let prefix = String(modelId[..<range.lowerBound])
+    return prefix.isEmpty ? nil : prefix
+  }
+
+  /// Matches `canonicalEffortSelection` in `model-family.ts`.
+  /// Returns `nil` when `ladder` is empty, or when the canonical selection is empty or equals the full ladder.
+  static func canonicalEffortSelection(ladder: [String], selected: [String]?) -> [String]? {
+    guard !ladder.isEmpty else { return nil }
+    let chosen = selected ?? ladder
+    let opted = Set(optInEfforts.filter { chosen.contains($0) })
+    let next = ladder.filter { baseEfforts.contains($0) || opted.contains($0) }
+    if next.isEmpty || next.count == ladder.count { return nil }
+    return next
+  }
+
+  /// Default when adding a model: include up through `high` (omitting `efforts` if that equals the full ladder).
+  static func defaultEffortSelection(ladder: [String]) -> [String]? {
+    canonicalEffortSelection(ladder: ladder, selected: ["high"])
+  }
+
+  static func addModel(
+    _ pool: SettingsModelPoolState,
+    model: SettingsModelCatalogModel
+  ) -> SettingsModelPoolState {
+    if pool.models.contains(where: { $0.id == model.id }) { return pool }
+    let entry = SettingsModelPoolEntry(
+      id: model.id,
+      efforts: defaultEffortSelection(ladder: model.effortLevels),
+      speed: nil
+    )
+    return SettingsModelPoolState(
+      models: pool.models + [entry],
+      providerPriority: pool.providerPriority
+    )
+  }
+
+  static func removeModel(
+    _ pool: SettingsModelPoolState,
+    modelId: String,
+    catalogProviders: [String: String]
+  ) -> SettingsModelPoolState {
+    guard pool.models.contains(where: { $0.id == modelId }) else { return pool }
+    let remaining = pool.models.filter { $0.id != modelId }
+    let removedProvider = providerId(forModelId: modelId, catalog: catalogProviders)
+    let stillHasProvider = removedProvider.map { target in
+      remaining.contains { providerId(forModelId: $0.id, catalog: catalogProviders) == target }
+    } ?? false
+    let nextPriority: [String]
+    if let removedProvider, !stillHasProvider {
+      nextPriority = pool.providerPriority.filter { $0 != removedProvider }
+    } else {
+      nextPriority = pool.providerPriority
+    }
+    return SettingsModelPoolState(models: remaining, providerPriority: nextPriority)
+  }
+
+  static func toggleEffort(
+    _ pool: SettingsModelPoolState,
+    modelId: String,
+    level: String,
+    ladder: [String]
+  ) -> SettingsModelPoolState {
+    guard optInEfforts.contains(level), ladder.contains(level), !ladder.isEmpty else { return pool }
+    guard let index = pool.models.firstIndex(where: { $0.id == modelId }) else { return pool }
+    let current = pool.models[index]
+    let exposed = current.efforts ?? ladder
+    let turnOn = !exposed.contains(level)
+    let opted = optInEfforts.filter { $0 == level ? turnOn : exposed.contains($0) }
+    let base = ladder.filter { !optInEfforts.contains($0) }
+    let nextEfforts = canonicalEffortSelection(ladder: ladder, selected: base + opted)
+    var nextModels = pool.models
+    nextModels[index] = SettingsModelPoolEntry(
+      id: current.id,
+      efforts: nextEfforts,
+      speed: current.speed
+    )
+    return SettingsModelPoolState(models: nextModels, providerPriority: pool.providerPriority)
+  }
+
+  static func setSpeed(
+    _ pool: SettingsModelPoolState,
+    modelId: String,
+    speed: SettingsModelSpeed,
+    model: SettingsModelCatalogModel?
+  ) -> SettingsModelPoolState {
+    guard let index = pool.models.firstIndex(where: { $0.id == modelId }) else { return pool }
+    switch speed {
+    case .standard:
+      break
+    case .fast:
+      guard model?.fast == true else { return pool }
+    case .ultrafast:
+      guard model?.ultrafast == true else { return pool }
+    }
+    let current = pool.models[index]
+    let nextSpeed: SettingsModelSpeed? = (speed == .standard) ? nil : speed
+    guard current.speed != nextSpeed else { return pool }
+    var nextModels = pool.models
+    nextModels[index] = SettingsModelPoolEntry(
+      id: current.id,
+      efforts: current.efforts,
+      speed: nextSpeed
+    )
+    return SettingsModelPoolState(models: nextModels, providerPriority: pool.providerPriority)
+  }
+
+  static func toggleProviderPriority(
+    _ pool: SettingsModelPoolState,
+    providerId: String
+  ) -> SettingsModelPoolState {
+    let nextPriority: [String]
+    if pool.providerPriority.contains(providerId) {
+      nextPriority = pool.providerPriority.filter { $0 != providerId }
+    } else {
+      nextPriority = pool.providerPriority + [providerId]
+    }
+    return SettingsModelPoolState(models: pool.models, providerPriority: nextPriority)
+  }
+
+  /// Swaps a model with the previous (`direction < 0`) or next (`direction > 0`) entry belonging to the same provider,
+  /// leaving all other providers' entries in their original indices.
+  static func moveModelWithinProvider(
+    _ pool: SettingsModelPoolState,
+    modelId: String,
+    direction: Int,
+    catalogProviders: [String: String]
+  ) -> SettingsModelPoolState {
+    guard direction != 0,
+          let provider = providerId(forModelId: modelId, catalog: catalogProviders) else {
+      return pool
+    }
+    let indices = pool.models.indices.filter {
+      providerId(forModelId: pool.models[$0].id, catalog: catalogProviders) == provider
+    }
+    guard let pos = indices.firstIndex(where: { pool.models[$0].id == modelId }) else { return pool }
+    let targetPos = pos + (direction < 0 ? -1 : 1)
+    guard indices.indices.contains(targetPos) else { return pool }
+    var nextModels = pool.models
+    nextModels.swapAt(indices[pos], indices[targetPos])
+    return SettingsModelPoolState(models: nextModels, providerPriority: pool.providerPriority)
+  }
+}
+
 struct SettingsReleaseNoteSection: Identifiable, Equatable, Sendable {
   let id: String
   let heading: String
@@ -286,6 +528,150 @@ enum SettingsConsoleExtrasCodec {
     return groups
   }
 
+  static func decodeAgentSettings(status: Int, body: Data) throws -> SettingsAgentSettings {
+    try assertSuccess(status: status, body: body)
+    guard let obj = try parseObject(body),
+          let catalogObj = obj["modelCatalog"] as? [String: Any],
+          let rawProviders = catalogObj["providers"] as? [[String: Any]] else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+
+    var indexedProviders: [(index: Int, provider: SettingsModelCatalogProvider)] = []
+    for (idx, providerObj) in rawProviders.enumerated() {
+      guard let providerId = providerObj["id"] as? String, !providerId.isEmpty else { continue }
+      let rawModels = (providerObj["models"] as? [[String: Any]]) ?? []
+      var models: [SettingsModelCatalogModel] = []
+      for modelObj in rawModels {
+        guard let modelId = modelObj["id"] as? String, !modelId.isEmpty else { continue }
+        let name = (modelObj["name"] as? String) ?? modelId
+        let contextWindow = (modelObj["contextWindow"] as? NSNumber)?.intValue
+        let fast = (modelObj["fast"] as? Bool) ?? false
+        let ultrafast = (modelObj["ultrafast"] as? Bool) ?? false
+        let description = modelObj["description"] as? String
+        var effortLevels: [String] = []
+        if let effortObj = modelObj["effort"] as? [String: Any],
+           let levels = effortObj["levels"] as? [String] {
+          effortLevels = levels.filter { !$0.isEmpty }
+        }
+        models.append(
+          SettingsModelCatalogModel(
+            id: modelId,
+            name: name,
+            contextWindow: contextWindow,
+            fast: fast,
+            ultrafast: ultrafast,
+            description: description,
+            effortLevels: effortLevels
+          )
+        )
+      }
+      indexedProviders.append((idx, SettingsModelCatalogProvider(id: providerId, models: models)))
+    }
+    let catalogProviders = indexedProviders
+      .sorted { lhs, rhs in
+        let lRank = SettingsRoutingPoolRules.providerRank(lhs.provider.id)
+        let rRank = SettingsRoutingPoolRules.providerRank(rhs.provider.id)
+        if lRank != rRank { return lRank < rRank }
+        return lhs.index < rhs.index
+      }
+      .map(\.provider)
+
+    var poolModels: [SettingsModelPoolEntry] = []
+    var providerPriority: [String] = []
+    if let poolObj = obj["modelPool"] as? [String: Any] {
+      if let rawModels = poolObj["models"] as? [[String: Any]] {
+        for entryObj in rawModels {
+          guard let id = entryObj["id"] as? String, !id.isEmpty else { continue }
+          var efforts: [String]? = nil
+          if let rawEfforts = entryObj["efforts"] as? [String] {
+            let cleaned = rawEfforts.filter { !$0.isEmpty }
+            if !cleaned.isEmpty { efforts = cleaned }
+          }
+          let speed: SettingsModelSpeed?
+          if let rawSpeed = entryObj["speed"] as? String {
+            switch rawSpeed {
+            case "fast": speed = .fast
+            case "ultrafast": speed = .ultrafast
+            default: speed = nil
+            }
+          } else if (entryObj["fast"] as? Bool) == true {
+            speed = .fast
+          } else {
+            speed = nil
+          }
+          poolModels.append(SettingsModelPoolEntry(id: id, efforts: efforts, speed: speed))
+        }
+      }
+      if let rawPriority = poolObj["providerPriority"] as? [String] {
+        var seen: Set<String> = []
+        for id in rawPriority where !id.isEmpty && seen.insert(id).inserted {
+          providerPriority.append(id)
+        }
+      }
+    }
+
+    var modelLogin: [String: String?] = [:]
+    if let loginObj = obj["modelLogin"] as? [String: Any] {
+      for (providerId, rawStatus) in loginObj {
+        if let statusString = rawStatus as? String {
+          modelLogin[providerId] = statusString
+        } else {
+          modelLogin[providerId] = nil
+        }
+      }
+    }
+
+    return SettingsAgentSettings(
+      modelPool: SettingsModelPoolState(models: poolModels, providerPriority: providerPriority),
+      catalogProviders: catalogProviders,
+      modelLogin: modelLogin
+    )
+  }
+
+  /// Encodes a single-key `PUT /api/v1/agent/settings` payload:
+  /// `{"modelPool": {"models": [...], "providerPriority": [...]}}`.
+  /// Never emits `modelPool: null` or the legacy `fast` key.
+  static func encodeModelPoolUpdate(
+    _ pool: SettingsModelPoolState,
+    catalog: [String: SettingsModelCatalogModel] = [:]
+  ) throws -> Data {
+    var encodedModels: [[String: Any]] = []
+    for entry in pool.models {
+      var dict: [String: Any] = ["id": entry.id]
+      if let catalogModel = catalog[entry.id] {
+        if !catalogModel.effortLevels.isEmpty,
+           let canonical = SettingsRoutingPoolRules.canonicalEffortSelection(
+             ladder: catalogModel.effortLevels,
+             selected: entry.efforts
+           ) {
+          dict["efforts"] = canonical
+        }
+        if let speed = entry.speed, let tier = speed.wireTier {
+          let supported = (speed == .fast && catalogModel.fast) || (speed == .ultrafast && catalogModel.ultrafast)
+          if supported {
+            dict["speed"] = tier
+          }
+        }
+      } else {
+        if let efforts = entry.efforts, !efforts.isEmpty {
+          dict["efforts"] = efforts
+        }
+        if let tier = entry.speed?.wireTier {
+          dict["speed"] = tier
+        }
+      }
+      encodedModels.append(dict)
+    }
+
+    let payload: [String: Any] = [
+      "modelPool": [
+        "models": encodedModels,
+        "providerPriority": pool.providerPriority,
+      ],
+    ]
+    return try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+  }
+
   static func decodeReleaseNotes(status: Int, body: Data) throws -> [SettingsReleaseNote] {
     try assertSuccess(status: status, body: body)
     guard let obj = try parseObject(body),
@@ -418,6 +804,8 @@ protocol SettingsConsoleExtrasTransportPort: Sendable {
   func refreshAntigravityQuota(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
   func selectCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse
   func fetchModelRoster(session: SettingsBoundSession, target: String) async throws -> SettingsHTTPResponse
+  func fetchAgentSettings(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
+  func updateAgentSettings(session: SettingsBoundSession, body: Data) async throws -> SettingsHTTPResponse
   func fetchReleaseNotes(session: SettingsBoundSession, locale: String) async throws -> SettingsHTTPResponse
 }
 
@@ -463,6 +851,18 @@ final class ConsoleSessionExtrasTransport: SettingsConsoleExtrasTransportPort, @
     let safeTarget = (target == "agent") ? "agent" : "launch"
     return try await perform(session: session) { handle in
       try await handle.readModelRoster(target: safeTarget)
+    }
+  }
+
+  func fetchAgentSettings(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+    try await perform(session: session) { handle in
+      try await handle.readAgentSettings()
+    }
+  }
+
+  func updateAgentSettings(session: SettingsBoundSession, body: Data) async throws -> SettingsHTTPResponse {
+    try await perform(session: session) { handle in
+      try await handle.writeAgentSettings(body)
     }
   }
 
@@ -524,6 +924,11 @@ final class ConsoleExtrasStore: ObservableObject {
   @Published private(set) var modelsLoading: Bool = false
   @Published private(set) var modelsError: String?
 
+  @Published private(set) var agentSettings: SettingsAgentSettings?
+  @Published private(set) var agentSettingsLoading: Bool = false
+  @Published private(set) var agentSettingsSaving: Bool = false
+  @Published private(set) var agentSettingsError: String?
+
   @Published private(set) var releaseNotes: [SettingsReleaseNote] = []
   @Published private(set) var releaseNotesLocale: String?
   @Published private(set) var releaseNotesLoading: Bool = false
@@ -534,6 +939,7 @@ final class ConsoleExtrasStore: ObservableObject {
   private let transport: any SettingsConsoleExtrasTransportPort
   private var boundSession: SettingsBoundSession?
   private var tasks: [String: Task<Void, Never>] = [:]
+  private var agentSettingsRequestToken: UInt64 = 0
 
   init(transport: any SettingsConsoleExtrasTransportPort) {
     self.transport = transport
@@ -585,6 +991,11 @@ final class ConsoleExtrasStore: ObservableObject {
     modelsLoaded = false
     modelsLoading = false
     modelsError = nil
+    agentSettings = nil
+    agentSettingsLoading = false
+    agentSettingsSaving = false
+    agentSettingsError = nil
+    agentSettingsRequestToken &+= 1
     releaseNotes = []
     releaseNotesLocale = nil
     releaseNotesLoading = false
@@ -857,6 +1268,143 @@ final class ConsoleExtrasStore: ObservableObject {
       }
     }
     tasks["models"] = task
+    await task.value
+  }
+
+  func loadAgentSettings(force: Bool = false) async {
+    if !force && (agentSettings != nil || agentSettingsLoading) { return }
+    guard !agentSettingsSaving,
+          let session = boundSession,
+          session.canAccessDisplaySettings else { return }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    agentSettingsRequestToken &+= 1
+    let token = agentSettingsRequestToken
+    tasks["agentSettings"]?.cancel()
+    agentSettingsLoading = true
+    agentSettingsError = nil
+    let task = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        let response = try await self.transport.fetchAgentSettings(session: session)
+        let decoded = try SettingsConsoleExtrasCodec.decodeAgentSettings(status: response.status, body: response.body)
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch), self.agentSettingsRequestToken == token else { return }
+        self.agentSettings = decoded
+        self.agentSettingsError = nil
+        self.agentSettingsLoading = false
+      } catch is CancellationError {
+        if self.isCurrent(identity, epoch: epoch), self.agentSettingsRequestToken == token {
+          self.agentSettingsLoading = false
+        }
+        return
+      } catch {
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch), self.agentSettingsRequestToken == token else { return }
+        self.agentSettingsError = Self.formatError(error)
+        self.agentSettingsLoading = false
+      }
+    }
+    tasks["agentSettings"] = task
+    await task.value
+  }
+
+  func addModelToPool(_ model: SettingsModelCatalogModel) async {
+    guard let current = agentSettings else { return }
+    let next = SettingsRoutingPoolRules.addModel(current.modelPool, model: model)
+    await saveModelPool(next)
+  }
+
+  func removeModelFromPool(modelId: String) async {
+    guard let current = agentSettings else { return }
+    let next = SettingsRoutingPoolRules.removeModel(
+      current.modelPool,
+      modelId: modelId,
+      catalogProviders: current.catalogProviderByModelId
+    )
+    await saveModelPool(next)
+  }
+
+  func toggleModelEffort(modelId: String, level: String) async {
+    guard let current = agentSettings,
+          let ladder = current.catalogModelMap[modelId]?.effortLevels else { return }
+    let next = SettingsRoutingPoolRules.toggleEffort(
+      current.modelPool,
+      modelId: modelId,
+      level: level,
+      ladder: ladder
+    )
+    await saveModelPool(next)
+  }
+
+  func setModelSpeed(modelId: String, speed: SettingsModelSpeed) async {
+    guard let current = agentSettings else { return }
+    let next = SettingsRoutingPoolRules.setSpeed(
+      current.modelPool,
+      modelId: modelId,
+      speed: speed,
+      model: current.catalogModelMap[modelId]
+    )
+    await saveModelPool(next)
+  }
+
+  func toggleProviderPriority(providerId: String) async {
+    guard let current = agentSettings else { return }
+    let next = SettingsRoutingPoolRules.toggleProviderPriority(current.modelPool, providerId: providerId)
+    await saveModelPool(next)
+  }
+
+  func moveModelInPool(modelId: String, direction: Int) async {
+    guard let current = agentSettings else { return }
+    let next = SettingsRoutingPoolRules.moveModelWithinProvider(
+      current.modelPool,
+      modelId: modelId,
+      direction: direction,
+      catalogProviders: current.catalogProviderByModelId
+    )
+    await saveModelPool(next)
+  }
+
+  func saveModelPool(_ nextPool: SettingsModelPoolState) async {
+    guard !agentSettingsSaving,
+          let session = boundSession,
+          session.canAccessDisplaySettings,
+          let current = agentSettings,
+          nextPool != current.modelPool else { return }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    let body: Data
+    do {
+      body = try SettingsConsoleExtrasCodec.encodeModelPoolUpdate(nextPool, catalog: current.catalogModelMap)
+    } catch {
+      agentSettingsError = Self.formatError(error)
+      return
+    }
+    agentSettingsRequestToken &+= 1
+    let token = agentSettingsRequestToken
+    tasks["agentSettings"]?.cancel()
+    agentSettingsLoading = false
+    agentSettingsSaving = true
+    agentSettingsError = nil
+    let task = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        let response = try await self.transport.updateAgentSettings(session: session, body: body)
+        let decoded = try SettingsConsoleExtrasCodec.decodeAgentSettings(status: response.status, body: response.body)
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch), self.agentSettingsRequestToken == token else { return }
+        self.agentSettings = decoded
+        self.agentSettingsError = nil
+        self.agentSettingsSaving = false
+      } catch is CancellationError {
+        if self.isCurrent(identity, epoch: epoch), self.agentSettingsRequestToken == token {
+          self.agentSettingsSaving = false
+        }
+        return
+      } catch {
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch), self.agentSettingsRequestToken == token else { return }
+        self.agentSettingsError = Self.formatError(error)
+        self.agentSettingsSaving = false
+      }
+    }
+    tasks["agentSettings"] = task
     await task.value
   }
 

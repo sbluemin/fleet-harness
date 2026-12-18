@@ -253,7 +253,53 @@ struct SettingsStrings: Equatable, Sendable {
     isKorean ? "연결된 공급자 모델이 없어요." : "No provider models are available."
   }
   var modelsLoadFailed: String { isKorean ? "모델 목록을 불러오지 못했어요." : "Couldn't load models." }
+  var modelsUnavailable: String {
+    isKorean ? "모델 설정을 불러올 수 없어요." : "Model settings are unavailable."
+  }
   var modelsCountFormat: String { isKorean ? "모델" : "models" }
+  var modelsPoolLede: String {
+    isKorean
+      ? "지휘관이 위임에 쓰는 라우팅 풀이에요. 모든 사령관이 함께 써요."
+      : "The routing pool commanders delegate from. Shared by every Commodore."
+  }
+  var modelsPoolHead: String { isKorean ? "풀에 담긴 모델" : "Models in the pool" }
+  var modelsPoolEmptyTitle: String {
+    isKorean ? "아직 담긴 모델이 없어요" : "No models in the pool yet"
+  }
+  var modelsPoolEmptyHint: String {
+    isKorean ? "아래 목록에서 모델을 눌러 추가하세요." : "Tap a model below to add it."
+  }
+  var modelsPoolAddHead: String { isKorean ? "모델 담기" : "Add models" }
+  var modelsPoolAddButton: String { isKorean ? "＋ 담기" : "+ Add" }
+  var modelsPoolAddedButton: String { isKorean ? "✓ 담김" : "✓ Added" }
+  var modelsPoolPin: String { isKorean ? "먼저 쓰기" : "Prefer first" }
+  var modelsPoolEffortsLabel: String { isKorean ? "강도" : "Efforts" }
+  var modelsPoolSpeedLabel: String { isKorean ? "속도" : "Speed" }
+  var modelsPoolStateWaiting: String { isKorean ? "로그인 대기" : "Waiting for sign-in" }
+  var modelsPoolStateResting: String { isKorean ? "쉬는 중" : "Resting" }
+  var modelsPoolEffortHint: String {
+    isKorean
+      ? "LOW·MEDIUM은 지원하는 모델에 늘 포함돼요. HIGH·XHIGH·MAX는 켜거나 끌 수 있어요."
+      : "LOW and MEDIUM are always included when supported. Toggle HIGH, XHIGH, and MAX as needed."
+  }
+  var modelsPoolMoveUp: String { isKorean ? "위로 이동" : "Move up" }
+  var modelsPoolMoveDown: String { isKorean ? "아래로 이동" : "Move down" }
+  var modelsPoolRemove: String { isKorean ? "제거" : "Remove" }
+
+  func modelsSpeedLabel(_ speed: SettingsModelSpeed) -> String {
+    switch speed {
+    case .standard: return isKorean ? "일반" : "Standard"
+    case .fast: return "Fast"
+    case .ultrafast: return "Ultrafast"
+    }
+  }
+
+  func modelsPoolWaitingBanner(count: Int, providers: [String]) -> String {
+    let joined = providers.joined(separator: ", ")
+    return isKorean
+      ? "로그인 대기 모델 \(count)개 · \(joined)"
+      : "\(count) waiting for sign-in · \(joined)"
+  }
 
   func modelsCountLabel(_ count: Int) -> String {
     isKorean ? "\(count)개" : "\(count)"
@@ -343,7 +389,8 @@ struct SettingsStrings: Equatable, Sendable {
 
   static let modelsKeywords: [String] = [
     "models", "model", "roster", "provider", "claude", "codex", "antigravity",
-    "모델", "로스터", "공급자",
+    "pool", "routing", "priority", "effort", "speed",
+    "모델", "로스터", "공급자", "풀", "라우팅", "우선순위", "강도", "속도",
   ]
 
   static let connectivityKeywords: [String] = [

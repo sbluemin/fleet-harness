@@ -264,6 +264,24 @@ class ConsoleSessionHandle internal constructor(
   internal suspend fun readReleaseNotes(locale: String) =
     consoleRead(if (locale == "ko") ConsoleReadRoute.KOREAN_NOTES else ConsoleReadRoute.ENGLISH_NOTES)
 
+  internal suspend fun readAgentSettings(): ConsoleJSONResponse = agentSettings(null)
+
+  internal suspend fun writeModelPoolSettings(body: ByteArray): ConsoleJSONResponse {
+    val text = body.decodeToString(throwOnInvalidSequence = true)
+    val parsed = JSONObject(text)
+    require(parsed.length() == 1 && parsed.has("modelPool") && parsed.optJSONObject("modelPool") != null) {
+      "Invalid modelPool patch"
+    }
+    return agentSettings(text)
+  }
+
+  private suspend fun agentSettings(body: String?): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.agentSettings(target, credentials, body, request) }
+  }
+
   private suspend fun consoleRead(route: ConsoleReadRoute): ConsoleJSONResponse {
     lifetime.checkValid()
     if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
