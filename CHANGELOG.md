@@ -5,6 +5,33 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.354.0] - 2026-12-18
+
+### fleet-console
+
+#### Added
+- Show per-activity working animations and props for promoted Commodore avatars (Tori, Bori, and Dori) across thinking, reading, editing, running, fetching, delegating, speaking, compacting, and background work, including reduced-motion poses.
+
+#### Changed
+- Commodores can create other Commodores during routines or after receiving a message from another Commodore, even without a new message from you.
+
+#### Fixed
+- You can leave the Commander model unspecified when creating a Commodore even if Opus is off for automatic routing.
+- Disconnecting an MCP server now requests token revocation even when the sign-in provider lists its revocation endpoint only in OpenID Connect settings.
+
+#### Removed
+- Removed the conversation ledger and its detailed tool call views. Chat messages and team relays remain available.
+
+### fleet-mobile
+
+#### Added
+- Open objective results (evidence images, Markdown/text documents, PRs, and Artifacts) and browse, preview, or export shared folder files on iOS and Android, including archived read-only objectives.
+- Manage the routing pool directly from Settings > Models on iOS and Android, including adding or removing models, toggling allowed effort levels, choosing speed tiers, and setting provider priority and model order.
+- Show per-activity working animations and props for promoted Commodore avatars (Tori, Bori, and Dori) on iOS and Android, matching Console.
+
+#### Removed
+- Removed the Commodore Log showing wake reasons, tool calls and turn outcomes on iOS and Android.
+
 ## [1.353.1] - 2026-12-18
 
 ### fleet-console
