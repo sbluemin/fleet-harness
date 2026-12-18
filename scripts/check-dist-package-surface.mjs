@@ -88,6 +88,7 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
       "tar",
       "fflate",
       "tldts",
+      "undici",
     ]),
   }),
   archive: Object.freeze({

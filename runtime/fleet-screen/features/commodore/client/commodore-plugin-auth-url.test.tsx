@@ -205,6 +205,28 @@ describe("commodore MCP OAuth authUrl defense-in-depth (Relay Rule 6)", () => {
     }
   });
 
+  it("opens and reopens HTTP only for the matching private Fleet flow", async () => {
+    const authUrl = "http://10.0.0.5:8080/authorize?state=ok";
+    const row = { server: "mcp", mode: "oauth", state: "pending", provider: "fleet", privateAuthHost: "10.0.0.5", authUrl } as const;
+    expect(safePluginAuthUrl(authUrl, null)).toBeNull();
+    expect(safePluginAuthUrl(authUrl, null, { ...row, provider: "claude" })).toBeNull();
+    expect(safePluginAuthUrl(authUrl, null, { ...row, privateAuthHost: "10.0.0.6" })).toBeNull();
+    expect(safePluginAuthUrl(authUrl, null, { ...row, authUrl: authUrl + "other" })).toBeNull();
+    const desktop = mountPluginsAuthHost({
+      appVersion: "0.77.0",
+      startResponse: () => ({
+        authUrl,
+        view: { checked: true, plugins: [{ pluginId: "oauth-demo@official", servers: [row] }] },
+      }),
+    });
+    await openStageAndClickSignIn(desktop.hostContainer);
+    expect(desktop.openExternal).toHaveBeenCalledWith(authUrl);
+    const reopen = desktop.hostContainer.querySelector<HTMLButtonElement>(".commodore-auth-server .commodore-plugins-text");
+    expect(reopen).not.toBeNull();
+    await act(async () => reopen!.click());
+    expect(desktop.openExternal.mock.calls).toEqual([[authUrl], [authUrl]]);
+  });
+
   it("closes the pre-opened blank tab, refuses navigation, and alerts the user when web startAuth receives an unsafe authUrl", async () => {
     const unsafeUrls = [
       "/s/home/api/v1/status",

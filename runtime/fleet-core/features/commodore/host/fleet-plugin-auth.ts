@@ -75,7 +75,10 @@ export function createFleetPluginAuth(options: Options) {
     const { id, url } = key;
     try {
       const start = pending.get(id);
-      if (start) return { ...row, state: "pending", authUrl: (await start).url, local: true };
+      if (start) {
+        const { url: authUrl, privateAuthHost } = await start;
+        return { ...row, state: "pending", authUrl, ...(privateAuthHost && { privateAuthHost }), local: true };
+      }
       const client = await oauth.clientInfo(id, url);
       const view = { ...row, ...(client ? { client } : {}) };
       // 첫 저장이 거절되면 아직 읽을 파일이 없다. 자동 폴링으로 잠금 오류를 지우지 않는다.

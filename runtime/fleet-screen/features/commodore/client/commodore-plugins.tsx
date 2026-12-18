@@ -408,16 +408,19 @@ function isLoopbackAuthHost(hostname: string): boolean {
   return LOOPBACK_AUTH_HOSTS.has(hostname.toLowerCase());
 }
 
+type SafeAuthUrl = string & { readonly __safeAuthUrl: true };
+
 /**
  * MCP OAuth `authUrl` 심층 방어 검증(계약 v0.49 §7 중계 규칙 6).
  * - 기준 URL 없는 `new URL()`로 파싱해 상대 경로(`/s/...`, `//...`)·`javascript:`/`data:`/`blob:`/`file:`·자격 포함 주소를 거절한다.
- * - `https:`는 허용하고, `http:`는 로컬 개발 루프백(`localhost`·`127.0.0.1`·`[::1]`)만 허용한다.
+ * - `http:`는 루프백이나 Fleet이 해당 로그인에서 검증한 사설 호스트만 허용한다.
  * - 앱 자신의 출처(`appOrigin`, 루프백 동일 포트 별칭 포함)는 중계·앱 내비게이션 우회를 막기 위해 거절한다.
  */
 export function safePluginAuthUrl(
   value: unknown,
   appOrigin: string | null = typeof window !== "undefined" ? window.location.origin : null,
-): string | null {
+  pending?: PluginServerAuthView,
+): SafeAuthUrl | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -428,8 +431,10 @@ export function safePluginAuthUrl(
     return null;
   }
   if (parsed.username || parsed.password) return null;
+  const verifiedPrivate = pending?.provider === "fleet" && pending.state === "pending"
+    && pending.authUrl === value && pending.privateAuthHost === parsed.hostname;
   const protocolAllowed = parsed.protocol === "https:"
-    || (parsed.protocol === "http:" && isLoopbackAuthHost(parsed.hostname));
+    || (parsed.protocol === "http:" && (isLoopbackAuthHost(parsed.hostname) || verifiedPrivate));
   if (!protocolAllowed) return null;
   if (appOrigin && appOrigin !== "null") {
     if (parsed.origin === appOrigin) return null;
@@ -444,12 +449,10 @@ export function safePluginAuthUrl(
       // 커스텀 스킴 등 비표준 출처는 위 parsed.origin === appOrigin 비교로 충분하다.
     }
   }
-  return parsed.href;
+  return parsed.href as SafeAuthUrl;
 }
 
-function openExternalAuthUrl(url: string): boolean {
-  const safe = safePluginAuthUrl(url);
-  if (safe === null) return false;
+function openExternalAuthUrl(safe: SafeAuthUrl): boolean {
   const openExternal = getScreenSlots()?.shell.openExternal;
   if (openExternal) {
     openExternal(safe);
@@ -761,11 +764,10 @@ function serverNeedsAttention(server: ServerAuth): boolean {
  * 브라우저는 응답을 기다린 뒤의 `window.open`을 팝업으로 막는다 — 누른 순간 빈 탭을 먼저 열어 두고 주소가 오면 그리로 보낸다.
  * Desktop 셸은 http(s) 가 아닌 창을 거절하므로(null) 받은 주소를 외부 열기 헬퍼로 넘긴다(셸이 기본 브라우저로 연다).
  */
-function prepareExternalWindow(): (url: string | null) => boolean {
+function prepareExternalWindow(): (url: SafeAuthUrl | null) => boolean {
   let placeholder: Window | null = null;
   try { placeholder = window.open("", "_blank"); } catch { placeholder = null; }
-  return (url) => {
-    const safe = safePluginAuthUrl(url);
+  return (safe) => {
     if (safe === null) {
       placeholder?.close();
       return false;
@@ -808,8 +810,7 @@ function usePluginAuthController(t: T, installedKey: string) {
     const shellSlot = getScreenSlots()?.shell ?? null;
     // 네이티브 데스크톱(`appVersion`)은 `shell.openExternal`로, 웹 탭은 팝업 차단 회피용 선점 창으로 연다.
     const open = shellSlot !== null && shellSlot.appVersion !== null
-      ? (url: string | null): boolean => {
-        const safe = safePluginAuthUrl(url);
+      ? (safe: SafeAuthUrl | null): boolean => {
         if (safe === null) return false;
         shellSlot.openExternal(safe);
         return true;
@@ -824,7 +825,8 @@ function usePluginAuthController(t: T, installedKey: string) {
           open(null);
           return;
         }
-        const safe = safePluginAuthUrl(authUrl);
+        const pending = next.plugins.find(entry => entry.pluginId === pluginId)?.servers.find(row => row.server === server);
+        const safe = safePluginAuthUrl(authUrl, undefined, pending);
         if (safe === null) {
           open(null);
           setFailure(t("commodore.plugins.auth.invalidUrl"));
@@ -868,7 +870,7 @@ function usePluginAuthController(t: T, installedKey: string) {
       <span className="commodore-auth-controls" onClick={(event) => event.stopPropagation()}>
         {oauth.map((server) => {
           const { state, client, server: name } = server;
-          const safeReopenUrl = safePluginAuthUrl(server.authUrl);
+          const safeReopenUrl = safePluginAuthUrl(server.authUrl, undefined, server);
           const edit = () => setForm({ pluginId, kind: "client", server: name });
           const needsClient = client && (!client.configured || server.failure === "client");
           const editing = form?.pluginId === pluginId && form.kind === "client" && form.server === name;

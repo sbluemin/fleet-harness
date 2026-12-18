@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
+import { Agent } from "undici";
 
 import {
   discoverOAuthServerInfo,
@@ -58,6 +59,7 @@ export interface McpOAuthStartInput {
 
 export interface McpOAuthFlow {
   readonly url: string;
+  readonly privateAuthHost?: string;
   readonly done: Promise<void>;
   cancel(): void;
   submitCallback(url: string): Promise<void>;
@@ -85,7 +87,7 @@ export type McpOAuthErrorCode =
 export interface McpOAuthOptions {
   readonly now?: () => number;
   readonly fetch?: FetchLike;
-  /** DNS 조회 주입(테스트용). 생략하면 기본 fetch 사용 시에만 시스템 DNS로 사설 IP 차단 검사를 수행한다. */
+  /** DNS 조회 주입(테스트용). 생략하면 기본 fetch 사용 시에만 시스템 DNS로 주소 대역 검사를 수행한다. */
   readonly lookup?: (hostname: string) => Promise<readonly string[]>;
   /** 정적 앱에 안내할 고정 루프백 콜백 포트. 기본값은 45821이다. */
   readonly callbackPort?: number;
@@ -146,7 +148,11 @@ interface StoredTokens {
   readonly id_token?: string;
 }
 
+type OAuthNetwork = "public" | "loopback" | { readonly privateHost: string };
+
 interface StoredMcpOAuthRecord {
+  /** 로그인 시에만 부여한다. 이후 DNS 변경으로 공인 서버에 사설망 예외가 생기면 안 된다. */
+  readonly privateHost?: string;
   readonly version: 1;
   readonly url: string;
   readonly authorizationServerUrl: string;
@@ -193,7 +199,7 @@ interface PendingFlow {
   readonly redirectUri: string;
   readonly redirectPath: string;
   readonly serverUrl: string;
-  readonly loopbackMode: boolean;
+  readonly network: OAuthNetwork;
   readonly discovery: DiscoveryResult;
   readonly client: StoredClientInfo;
   readonly clientSource: "dcr" | "static";
@@ -322,20 +328,24 @@ function parseIpv4(ip: string): [number, number, number, number] | null {
   return [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
 }
 
+function isPrivateIpv4(ip: string): boolean {
+  if (isIP(ip) !== 4) return false;
+  const [a, b] = parseIpv4(ip)!;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
 function isRestrictedIpv4(ip: string): boolean {
   const octets = parseIpv4(ip);
   if (!octets) return true;
   const [a, b, c] = octets;
-  // 0.0.0.0/8 (unspecified), 10.0.0.0/8 (RFC1918), 127.0.0.0/8 (loopback)
-  if (a === 0 || a === 10 || a === 127) return true;
+  // 0.0.0.0/8 (unspecified), 127.0.0.0/8 (loopback), RFC 1918
+  if (a === 0 || a === 127 || isPrivateIpv4(ip)) return true;
   // 100.64.0.0/10 (CGNAT)
   if (a === 100 && b >= 64 && b <= 127) return true;
   // 169.254.0.0/16 (link-local / cloud metadata)
   if (a === 169 && b === 254) return true;
-  // 172.16.0.0/12 (RFC1918)
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  // 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16
-  if (a === 192 && ((b === 0 && (c === 0 || c === 2)) || b === 168)) return true;
+  // 192.0.0.0/24, 192.0.2.0/24
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
   // 198.18.0.0/15 (benchmark), 198.51.100.0/24, 203.0.113.0/24
   if (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) return true;
   if (a === 203 && b === 0 && c === 113) return true;
@@ -406,7 +416,7 @@ function isRestrictedIp(rawIp: string): boolean {
   return false;
 }
 
-function assertSafeUrl(raw: string | URL, loopbackMode: boolean, label: string): URL {
+function assertSafeUrl(raw: string | URL, network: OAuthNetwork, label: string): URL {
   const url = typeof raw === "string" ? tryParseUrl(raw) : raw;
   if (!url) throw new McpOAuthError("unsupported", `Invalid ${label} URL.`, { reason: "unsafe_url" });
   if (url.username || url.password) {
@@ -414,12 +424,15 @@ function assertSafeUrl(raw: string | URL, loopbackMode: boolean, label: string):
       reason: "unsafe_url",
     });
   }
-  if (loopbackMode) {
+  if (network !== "public") {
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new McpOAuthError("unsupported", `${label} URL must use http or https.`, { reason: "unsafe_url" });
     }
-    if (!isLoopbackHostname(url.hostname)) {
-      throw new McpOAuthError("unsupported", `Loopback MCP server cannot reference non-loopback ${label} URL.`, {
+    const allowed = network === "loopback"
+      ? isLoopbackHostname(url.hostname)
+      : normalizeHostname(url.hostname) === network.privateHost;
+    if (!allowed) {
+      throw new McpOAuthError("unsupported", `${label} URL is outside the MCP server's allowed hosts.`, {
         reason: "unsafe_url",
       });
     }
@@ -772,16 +785,9 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     }
   };
 
-  const verifyResolvedIps = async (url: URL, loopbackMode: boolean): Promise<void> => {
-    if (loopbackMode) return;
-    const host = normalizeHostname(url.hostname);
-    if (isIP(host) !== 0) {
-      if (isRestrictedIp(host)) {
-        throw new McpOAuthError("unsupported", "Resolved host IP is not allowed.", { reason: "unsafe_url" });
-      }
-      return;
-    }
-    if (!usesDefaultFetch && !options.lookup) return;
+  const resolveHost = async (host: string): Promise<readonly string[]> => {
+    if (isIP(host)) return [host];
+    if (!usesDefaultFetch && !options.lookup) return [];
     let addresses: readonly string[];
     try {
       if (options.lookup) {
@@ -796,17 +802,47 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     if (addresses.length === 0) {
       throw new McpOAuthError("unreachable", "OAuth host resolved to no addresses.");
     }
-    for (const address of addresses) {
-      if (isRestrictedIp(address)) {
-        throw new McpOAuthError("unsupported", "OAuth host resolved to a restricted IP address.", {
-          reason: "unsafe_url",
-        });
+    return addresses;
+  };
+
+  const serverNetwork = async (url: URL, stored?: StoredMcpOAuthRecord): Promise<OAuthNetwork> => {
+    const host = normalizeHostname(url.hostname);
+    if (isLoopbackHostname(host)) {
+      if (!allowLoopback) {
+        throw new McpOAuthError("unsupported", "Loopback MCP server URLs are not allowed.", { reason: "unsafe_url" });
       }
+      return "loopback";
     }
+    // 이름의 접미사만으로 신뢰하지 않는다. 등록된 호스트의 모든 주소가 RFC 1918이어야 한다.
+    if (!host || host.endsWith(".localhost") || url.username || url.password ||
+        (url.protocol !== "http:" && url.protocol !== "https:")) return "public";
+    if (stored && !stored.privateHost) return "public";
+    if (stored && stored.privateHost !== host) {
+      throw new McpOAuthError("unsupported", "The private MCP host has changed.", { reason: "unsafe_url" });
+    }
+    const addresses = await resolveHost(host);
+    if (addresses.length && addresses.every(isPrivateIpv4)) return { privateHost: host };
+    if (stored || addresses.some(isRestrictedIp)) {
+      throw new McpOAuthError("unsupported", "MCP host resolved outside its allowed network.", { reason: "unsafe_url" });
+    }
+    return "public";
+  };
+
+  const verifyResolvedIps = async (url: URL, network: OAuthNetwork) => {
+    const host = normalizeHostname(url.hostname);
+    if (network === "loopback" || isIP(host)) return [];
+    const addresses = await resolveHost(host);
+    const allowed = network === "public"
+      ? addresses.every(ip => !isRestrictedIp(ip))
+      : addresses.length > 0 && addresses.every(isPrivateIpv4);
+    if (!allowed) {
+      throw new McpOAuthError("unsupported", "OAuth host resolved outside its allowed network.", { reason: "unsafe_url" });
+    }
+    return addresses.map(address => ({ address, family: isIP(address) }));
   };
 
   const makeSafeFetch = (
-    loopbackMode: boolean,
+    network: OAuthNetwork,
     cfg: {
       readonly allowRedirects: boolean;
       readonly timeoutMs?: number;
@@ -817,22 +853,33 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
   ): FetchLike => {
     return async (input, init) => {
       const initialRaw = typeof input === "string" ? input : input.href;
-      let currentUrl = assertSafeUrl(initialRaw, loopbackMode, "OAuth endpoint");
+      let currentUrl = assertSafeUrl(initialRaw, network, "OAuth endpoint");
       const method = (init?.method ?? "GET").toUpperCase();
       const timeoutMs = cfg.timeoutMs ?? requestTimeoutMs;
       let headers = new Headers(init?.headers);
 
       for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-        await verifyResolvedIps(currentUrl, loopbackMode);
+        const addresses = await verifyResolvedIps(currentUrl, network);
         const signals: AbortSignal[] = [AbortSignal.timeout(timeoutMs)];
         if (init?.signal) signals.push(init.signal);
         if (cfg.signal) signals.push(cfg.signal);
         const combinedSignal = signals.length === 1 ? signals[0]! : AbortSignal.any(signals);
 
+        // 연결 시 DNS를 다시 조회하지 않고 검증한 주소만 쓴다. URL과 TLS 서버 이름은 그대로 둔다.
+        const dispatcher = usesDefaultFetch && addresses.length ? new Agent({
+          connect: {
+            lookup(_host, opts, callback) {
+              if (opts.all) callback(null, addresses);
+              else callback(null, addresses[0]!.address, addresses[0]!.family);
+            },
+          },
+        }) : undefined;
         let response: Response;
         try {
           response = await baseFetch(currentUrl, {
             ...init,
+            // Node의 내장 fetch와 설치한 undici의 Dispatcher 타입은 버전이 다르다.
+            ...(dispatcher && { dispatcher: dispatcher as unknown as RequestInit["dispatcher"] }),
             method,
             headers,
             redirect: "manual",
@@ -849,6 +896,9 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
             cause: error,
             secrets: cfg.secrets,
           });
+        } finally {
+          // close는 진행 중인 응답 본문을 모두 읽은 뒤에 끝난다.
+          void dispatcher?.close().catch(() => undefined);
         }
 
         const isRedirect = response.status >= 300 && response.status < 400 && response.headers.has("location");
@@ -865,7 +915,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
             });
           }
           const location = response.headers.get("location")!;
-          const nextUrl = assertSafeUrl(new URL(location, currentUrl), loopbackMode, "OAuth redirect");
+          const nextUrl = assertSafeUrl(new URL(location, currentUrl), network, "OAuth redirect");
           if (nextUrl.origin !== currentUrl.origin) {
             headers = new Headers(headers);
             headers.delete("authorization");
@@ -915,7 +965,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
 
   const validateDiscoveredMetadata = (
     serverUrl: URL,
-    loopbackMode: boolean,
+    network: OAuthNetwork,
     info: {
       readonly authorizationServerUrl: string;
       readonly authorizationServerMetadata?: AuthorizationServerMetadata;
@@ -923,10 +973,10 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     },
     wwwAuthScope?: string,
   ): DiscoveryResult => {
-    const asUrl = assertSafeUrl(info.authorizationServerUrl, loopbackMode, "authorization server");
+    const asUrl = assertSafeUrl(info.authorizationServerUrl, network, "authorization server");
     let resource: URL | undefined;
     if (info.resourceMetadata) {
-      assertSafeUrl(info.resourceMetadata.resource, loopbackMode, "protected resource");
+      assertSafeUrl(info.resourceMetadata.resource, network, "protected resource");
       if (!isResourceAllowed(serverUrl, info.resourceMetadata.resource)) {
         throw new McpOAuthError("unsupported", "Protected resource metadata does not match the MCP server URL.", {
           reason: "unsafe_url",
@@ -937,19 +987,19 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
 
     const metadata = info.authorizationServerMetadata;
     if (metadata) {
-      assertSafeUrl(metadata.issuer, loopbackMode, "authorization server issuer");
+      assertSafeUrl(metadata.issuer, network, "authorization server issuer");
       if (normalizeIssuer(metadata.issuer) !== normalizeIssuer(asUrl.href)) {
         throw new McpOAuthError("unsupported", "Authorization server metadata issuer does not match discovery URL.", {
           reason: "unsafe_url",
         });
       }
-      assertSafeUrl(metadata.authorization_endpoint, loopbackMode, "authorization endpoint");
-      assertSafeUrl(metadata.token_endpoint, loopbackMode, "token endpoint");
+      assertSafeUrl(metadata.authorization_endpoint, network, "authorization endpoint");
+      assertSafeUrl(metadata.token_endpoint, network, "token endpoint");
       if (metadata.registration_endpoint) {
-        assertSafeUrl(metadata.registration_endpoint, loopbackMode, "registration endpoint");
+        assertSafeUrl(metadata.registration_endpoint, network, "registration endpoint");
       }
       if ("revocation_endpoint" in metadata && metadata.revocation_endpoint) {
-        assertSafeUrl(metadata.revocation_endpoint, loopbackMode, "revocation endpoint");
+        assertSafeUrl(metadata.revocation_endpoint, network, "revocation endpoint");
       }
       if (!metadata.response_types_supported.includes("code")) {
         throw new McpOAuthError("unsupported", "Authorization server does not support authorization code flow.");
@@ -976,8 +1026,8 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     };
   };
 
-  const discoverServer = async (serverUrl: URL, loopbackMode: boolean): Promise<DiscoveryResult> => {
-    const safeFetch = makeSafeFetch(loopbackMode, { allowRedirects: true });
+  const discoverServer = async (serverUrl: URL, network: OAuthNetwork): Promise<DiscoveryResult> => {
+    const safeFetch = makeSafeFetch(network, { allowRedirects: true });
     let info;
     try {
       info = await discoverOAuthServerInfo(serverUrl, { fetchFn: safeFetch });
@@ -1011,7 +1061,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
           const params = extractWWWAuthenticateParams(probe);
           wwwAuthScope = params.scope;
           if (params.resourceMetadataUrl) {
-            const safeMetaUrl = assertSafeUrl(params.resourceMetadataUrl, loopbackMode, "resource metadata");
+            const safeMetaUrl = assertSafeUrl(params.resourceMetadataUrl, network, "resource metadata");
             info = await discoverOAuthServerInfo(serverUrl, {
               resourceMetadataUrl: safeMetaUrl,
               fetchFn: safeFetch,
@@ -1023,7 +1073,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
       }
     }
 
-    return validateDiscoveredMetadata(serverUrl, loopbackMode, info, wwwAuthScope);
+    return validateDiscoveredMetadata(serverUrl, network, info, wwwAuthScope);
   };
 
   const releaseListener = (listener: CallbackListener) => {
@@ -1098,7 +1148,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         }
         secrets.push(code);
 
-        const safeTokenFetch = makeSafeFetch(flow.loopbackMode, {
+        const safeTokenFetch = makeSafeFetch(flow.network, {
           allowRedirects: false,
           signal: flow.abortController.signal,
           normalizeTokenErrors: true,
@@ -1147,6 +1197,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         const record: StoredMcpOAuthRecord = {
           version: RECORD_VERSION,
           url: flow.serverUrl,
+          ...(typeof flow.network === "object" && { privateHost: flow.network.privateHost }),
           authorizationServerUrl: flow.discovery.authorizationServerUrl,
           ...(flow.discovery.resource ? { resource: flow.discovery.resource.href } : {}),
           ...(flow.discovery.resourceMetadata ? { resourceMetadata: flow.discovery.resourceMetadata } : {}),
@@ -1313,12 +1364,12 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     if (!endpoint || !record.tokens) return;
     const serverUrl = tryParseUrl(record.url);
     if (!serverUrl) return;
-    const loopbackMode = isLoopbackHostname(serverUrl.hostname);
-    if (loopbackMode && !allowLoopback) return;
-
+    let network: OAuthNetwork;
     let revocationUrl: URL;
     try {
-      revocationUrl = assertSafeUrl(endpoint, loopbackMode, "revocation endpoint");
+      network = await serverNetwork(serverUrl, record);
+      assertSafeUrl(serverUrl, network, "MCP server");
+      revocationUrl = assertSafeUrl(endpoint, network, "revocation endpoint");
     } catch {
       return;
     }
@@ -1336,7 +1387,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
       { token: record.tokens.access_token, hint: "access_token" as const },
     ];
     const secrets = [record.client.client_secret, record.tokens.refresh_token, record.tokens.access_token];
-    const safeFetch = makeSafeFetch(loopbackMode, {
+    const safeFetch = makeSafeFetch(network, {
       allowRedirects: false,
       timeoutMs: DEFAULT_REVOCATION_TIMEOUT_MS,
       secrets,
@@ -1421,19 +1472,14 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
 
       const parsedUrl = tryParseUrl(input.url);
       if (!parsedUrl) throw new McpOAuthError("unsupported", "Invalid MCP server URL.", { reason: "unsafe_url" });
-      const loopbackMode = isLoopbackHostname(parsedUrl.hostname);
-      if (loopbackMode && !allowLoopback) {
-        throw new McpOAuthError("unsupported", "Loopback MCP server URLs are not allowed.", { reason: "unsafe_url" });
-      }
-      const serverUrl = assertSafeUrl(parsedUrl, loopbackMode, "MCP server");
-
-      const knownStatic = matchKnownStaticService(serverUrl.href);
+      const knownStatic = matchKnownStaticService(parsedUrl.href);
       const providedClientId = input.clientId?.trim() || undefined;
       const providedClientSecret = input.clientSecret?.trim() || undefined;
       const existing = await readVault(id);
 
       // 정적 앱이 필수인 서비스(GitHub·Asana)는 탐색 전에 앱 설정 누락을 바로 알린다.
       if (knownStatic) {
+        assertSafeUrl(parsedUrl, "public", "MCP server");
         const reusableStatic = existing?.clientSource === "static" ? existing.client : undefined;
         const effectiveClientId = providedClientId ?? reusableStatic?.client_id;
         const effectiveSecret =
@@ -1447,7 +1493,10 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         }
       }
 
-      const discovery = await discoverServer(serverUrl, loopbackMode);
+      // 재인증도 저장된 앱 자격을 사용할 수 있으므로 최초 로그인 때의 대역을 유지한다.
+      const network = await serverNetwork(parsedUrl, existing ?? undefined);
+      const serverUrl = assertSafeUrl(parsedUrl, network, "MCP server");
+      const discovery = await discoverServer(serverUrl, network);
       if (!providedClientId && existing?.clientSource === "static" &&
           normalizeIssuer(existing.authorizationServerUrl) !== normalizeIssuer(discovery.authorizationServerUrl)) {
         throw new McpOAuthError("client", "The authorization server changed. Enter the app registration for the new issuer.");
@@ -1524,7 +1573,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
               token_endpoint_auth_method: selectRegistrationAuthMethod(discovery.metadata),
               ...(discovery.scope ? { scope: discovery.scope } : {}),
             };
-            const safeRegFetch = makeSafeFetch(loopbackMode, { allowRedirects: false });
+            const safeRegFetch = makeSafeFetch(network, { allowRedirects: false });
             try {
               const registered = await registerClient(discovery.authorizationServerUrl, {
                 metadata: discovery.metadata,
@@ -1571,7 +1620,9 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
             state,
             resource: discovery.resource,
           });
-          authorizationUrl = assertSafeUrl(started.authorizationUrl, loopbackMode, "authorization endpoint");
+          authorizationUrl = assertSafeUrl(started.authorizationUrl, network, "authorization endpoint");
+          // 브라우저로 넘기는 URL은 makeSafeFetch를 거치지 않는다.
+          await verifyResolvedIps(authorizationUrl, network);
           codeVerifier = started.codeVerifier;
         } catch (error) {
           throw classifyOAuthFailure(error, "discovery", [client.client_secret]);
@@ -1591,7 +1642,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
           redirectUri: listener.redirectUri,
           redirectPath: CALLBACK_PATH,
           serverUrl: serverUrl.href,
-          loopbackMode,
+          network,
           discovery,
           client,
           clientSource,
@@ -1618,6 +1669,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
 
         return {
           url: authorizationUrl.href,
+          ...(typeof network === "object" && { privateAuthHost: authorizationUrl.hostname }),
           done,
           cancel() {
             cancelFlow(flow);
@@ -1746,20 +1798,16 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         if (!serverUrl) {
           throw new McpOAuthError("unsupported", "Stored MCP server URL is invalid.", { reason: "unsafe_url" });
         }
-        const loopbackMode = isLoopbackHostname(serverUrl.hostname);
-        if (loopbackMode && !allowLoopback) {
-          throw new McpOAuthError("unsupported", "Loopback MCP server URLs are not allowed.", {
-            reason: "unsafe_url",
-          });
-        }
+        const network = await serverNetwork(serverUrl, latest);
+        assertSafeUrl(serverUrl, network, "MCP server");
 
         const secrets = [latest.client.client_secret, latest.tokens.refresh_token, latest.tokens.access_token];
         try {
-          assertSafeUrl(latest.authorizationServerUrl, loopbackMode, "authorization server");
+          assertSafeUrl(latest.authorizationServerUrl, network, "authorization server");
           if (latest.metadata?.token_endpoint) {
-            assertSafeUrl(latest.metadata.token_endpoint, loopbackMode, "token endpoint");
+            assertSafeUrl(latest.metadata.token_endpoint, network, "token endpoint");
           }
-          const safeTokenFetch = makeSafeFetch(loopbackMode, {
+          const safeTokenFetch = makeSafeFetch(network, {
             allowRedirects: false,
             normalizeTokenErrors: true,
             secrets,

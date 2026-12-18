@@ -45,6 +45,7 @@ function createMemoryVault(options?: { readonly writeDelayMs?: number }) {
 }
 
 interface MockOAuthServerOptions {
+  readonly advertisedOrigin?: string;
   readonly mode?: "dcr" | "static" | "dcr-reject";
   readonly staticClientId?: string;
   readonly staticClientSecret?: string;
@@ -347,10 +348,11 @@ async function startMockOAuthServer(opts: MockOAuthServerOptions = {}): Promise<
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const { port } = server.address() as AddressInfo;
-  baseUrl = `http://127.0.0.1:${port}`;
+  const localOrigin = `http://127.0.0.1:${port}`;
+  baseUrl = opts.advertisedOrigin ?? localOrigin;
 
   return {
-    baseUrl,
+    baseUrl: localOrigin,
     mcpUrl: `${baseUrl}/mcp`,
     stats,
     setRefreshBehavior(behavior) {
@@ -691,16 +693,64 @@ describe("createMcpOAuth", () => {
     mem.setReadError(null);
   });
 
-  it("blocks SSRF, unsafe remote schemes, private DNS targets, and resource/issuer mismatches", async () => {
+  it("confines private HTTP discovery, PKCE, refresh and revocation to the registered MCP host", async () => {
+    const origin = "http://10.12.3.4:8080";
+    const mock = await trackServer({ advertisedOrigin: origin, supportIssParam: true });
+    const mem = createMemoryVault();
+    const local = (input: URL | string) => {
+      const target = new URL(input);
+      expect(target.origin).toBe(origin);
+      return mock.baseUrl + target.pathname + target.search;
+    };
+    const oauth = trackService(mem.vault, {
+      callbackPort: 0, allowLoopback: false,
+      fetch: (input, init) => fetch(local(input), init),
+    });
+    const flow = await oauth.start({ id: "private", url: mock.mcpUrl });
+    expect(flow.privateAuthHost).toBe("10.12.3.4");
+    expect((await driveBrowserRedirect(local(flow.url))).status).toBe(200);
+    await flow.done;
+    expect(await oauth.accessToken("private", { forceRefresh: true })).toBe("at-secret-2");
+    await oauth.disconnect("private");
+    expect(mock.stats.revocations.map(entry => entry.token)).toEqual(["rt-secret-2", "at-secret-2"]);
+  });
+
+  it.each([
+    { origin: "https://mcp.internal", before: ["172.18.1.2", "192.168.0.5"], after: ["10.0.0.5", "169.254.169.254"] },
+    { origin: "https://mcp.example.test", before: ["8.8.8.8"], after: ["10.0.0.5"] },
+  ])("rejects unsafe DNS changes for saved credentials at $origin", async ({ origin, before, after }) => {
+    const mock = await trackServer({ advertisedOrigin: origin });
+    const mem = createMemoryVault();
+    let addresses = before;
+    const oauth = trackService(mem.vault, {
+      callbackPort: 0,
+      lookup: async () => addresses,
+      fetch: (input, init) => fetch(String(input).replace(origin, mock.baseUrl), init),
+    });
+    const flow = await oauth.start({ id: "dns", url: mock.mcpUrl });
+    expect((await driveBrowserRedirect(flow.url.replace(origin, mock.baseUrl))).status).toBe(200);
+    await flow.done;
+    addresses = after;
+    await expect(oauth.start({ id: "dns", url: mock.mcpUrl })).rejects.toMatchObject({ reason: "unsafe_url" });
+    await expect(oauth.accessToken("dns", { forceRefresh: true })).rejects.toMatchObject({ reason: "unsafe_url" });
+    await oauth.disconnect("dns");
+    expect(mock.stats.refreshCalls).toBe(0);
+    expect(mock.stats.revocations).toHaveLength(0);
+  });
+
+  it("blocks SSRF, unsafe remote schemes, network changes, and resource/issuer mismatches", async () => {
     const mem = createMemoryVault();
 
-    // 원격 http / 자격 포함 URL / 사설·메타데이터 IP 차단
-    const baseOauth = trackService(mem.vault, { callbackPort: 0 });
+    // 공인 HTTP / 자격 포함 URL / 메타데이터·예약 IP 차단
+    const baseOauth = trackService(mem.vault, { callbackPort: 0, lookup: async () => ["8.8.8.8"] });
     for (const badUrl of [
       "http://mcp.example.test/mcp",
       "https://user:pass@mcp.example.test/mcp",
       "https://169.254.169.254/mcp",
-      "https://10.0.0.1/mcp",
+      "http://169.254.1.2/mcp",
+      "https://[::ffff:169.254.169.254]/mcp",
+      "https://100.64.0.1/mcp",
+      "http://user:pass@10.0.0.1/mcp",
       "https://[::ffff:127.0.0.1]/mcp",
       "file:///etc/passwd",
     ]) {
@@ -727,28 +777,52 @@ describe("createMcpOAuth", () => {
       reason: "unsafe_url",
     });
 
-    // 리다이렉트가 사설 IP(클라우드 메타데이터)로 튀는 경우 차단
-    const ssrfRedirectOauth = trackService(mem.vault, {
-      callbackPort: 0,
-      fetch: async () => new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest" } }),
-    });
-    await expect(
-      ssrfRedirectOauth.start({ id: "ssrf-redir", url: "https://mcp.example.test/mcp" }),
-    ).rejects.toMatchObject({
-      code: "unsupported",
-      reason: "unsafe_url",
-    });
+    // 공인 서버 및 다른 사설 호스트에는 사설망 예외를 전파하지 않는다.
+    for (const [url, location] of [
+      ["https://mcp.example.test/mcp", "https://10.0.0.5/auth"],
+      ["https://mcp.example.test/mcp", "https://other.example.test/auth"],
+      ["http://192.168.1.4/mcp", "http://192.168.1.5/auth"],
+      ["https://10.0.0.5/mcp", "https://169.254.169.254/latest"],
+    ] as const) {
+      const reached = new Set<string>();
+      const redirect = trackService(mem.vault, {
+        lookup: async host => [host === "mcp.example.test" ? "8.8.8.8" : "10.0.0.5"],
+        fetch: async input => {
+          reached.add(new URL(input).hostname);
+          return new Response(null, { status: 302, headers: { location } });
+        },
+      });
+      await expect(redirect.start({ id: "redirect", url })).rejects.toMatchObject({ reason: "unsafe_url" });
+      expect([...reached]).toEqual([new URL(url).hostname]);
+    }
 
-    // DNS 가 사설 IP 로 해석되는 경우 차단
-    const dnsRebindOauth = trackService(mem.vault, {
+    let resolves = 0;
+    let requests = 0;
+    const rebind = trackService(mem.vault, {
+      lookup: async () => [resolves++ === 0 ? "8.8.8.8" : "192.168.1.10"],
+      fetch: async () => { requests++; return new Response(null, { status: 404 }); },
+    });
+    await expect(rebind.start({ id: "rebind", url: "https://mcp.example.test/mcp" }))
+      .rejects.toMatchObject({ reason: "unsafe_url" });
+    expect(requests).toBe(0);
+
+    // 브라우저로 넘기는 인가 주소도 DNS 기반 사설망 전환을 거부해야 한다.
+    const browserRedirect = trackService(mem.vault, {
       callbackPort: 0,
-      lookup: async () => ["192.168.1.10"],
-      fetch: async () => new Response("should not reach", { status: 200 }),
+      lookup: async host => [host === "login.example.test" ? "192.168.1.5" : "8.8.8.8"],
+      fetch: async input => String(input).includes("oauth-protected-resource")
+        ? new Response(null, { status: 404 })
+        : Response.json({
+          issuer: "https://mcp.example.test",
+          authorization_endpoint: "https://login.example.test/authorize",
+          token_endpoint: "https://mcp.example.test/token",
+          token_endpoint_auth_methods_supported: ["none"],
+          response_types_supported: ["code"],
+          code_challenge_methods_supported: ["S256"],
+        }),
     });
-    await expect(dnsRebindOauth.start({ id: "dns-rebind", url: "https://mcp.example.test/mcp" })).rejects.toMatchObject({
-      code: "unsupported",
-      reason: "unsafe_url",
-    });
+    await expect(browserRedirect.start({ id: "browser", url: "https://mcp.example.test/mcp", clientId: "app" }))
+      .rejects.toMatchObject({ reason: "unsafe_url" });
 
     // RFC 8707 resource 출처 불일치 차단
     const badResourceOauth = trackService(mem.vault, {
