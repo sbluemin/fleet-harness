@@ -14,10 +14,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { normalizeModelPoolSettings, parseModelPoolUpdate, resolveModelPoolSelection } from "../../src/settings/index.js";
-import { buildModelCandidates } from "../../src/fleet/model-loadout.js";
+import { buildModelCandidates, buildModelLoadout } from "../../src/fleet/model-loadout.js";
 import { decideModelRoutingAssignment } from "../../src/fleet/routing-decision.js";
 import { createModelSettingsStore } from "../../src/settings/store.js";
-import { applyClaudeNativeModels, findCatalogModel } from "../../src/models.js";
+import { applyClaudeNativeModels, catalogModelIntelligence, findCatalogModel } from "../../src/models.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -348,6 +348,13 @@ describe("models settings store", () => {
     expect(settings.models).toEqual([{ id, speed: "fast", efforts: ["low", "medium"] }]);
     const exposure = resolveModelPoolSelection(settings);
     expect(buildModelCandidates(exposure).candidates[0]?.efforts).toEqual(["low", "medium"]);
+    const { scores, costPerTaskUsd, timePerTaskMinutes } = catalogModelIntelligence(id)!;
+    expect(buildModelLoadout(exposure).models[0]).toMatchObject({
+      efforts: ["low", "medium"],
+      scores: [scores.low, scores.medium],
+      cost: [costPerTaskUsd?.low, costPerTaskUsd?.medium],
+      time: [timePerTaskMinutes?.low, timePerTaskMinutes?.medium],
+    });
     // deep의 목표 high도 노출 사다리 안의 medium으로 내려간다. 명시 stage 요청도 같은 규칙이다.
     expect(decideModelRoutingAssignment({ surface: "agent", requestedModel: "opus" }, exposure).effort).toBe("medium");
     expect(decideModelRoutingAssignment({ surface: "stage", requestedEffort: "high" }, exposure).effort).toBe("medium");
@@ -399,8 +406,18 @@ describe("models settings store", () => {
     expect(JSON.parse(readFileSync(restarted.path, "utf-8")).models).toEqual(chosen);
     expect(normalizeModelPoolSettings(restarted.read()).models).toEqual(chosen);
 
+    const unresolved = buildModelLoadout({
+      delegationModels: [findCatalogModel(id)!, findCatalogModel("antigravity--gemini-pro-orchestrator")!],
+    }).models;
+    expect(unresolved).toHaveLength(2);
+    for (const model of unresolved) {
+      expect(model.efforts).toEqual([]);
+      for (const key of ["scores", "cost", "time"]) expect(model).not.toHaveProperty(key);
+    }
+
     resolve();
-    expect(buildModelCandidates(resolveModelPoolSelection(restarted.read())).candidates[0]?.efforts).toEqual(["low", "medium"]);
+    const exposure = resolveModelPoolSelection(restarted.read());
+    expect(buildModelCandidates(exposure).candidates[0]?.efforts).toEqual(["low", "medium"]);
     // 사다리가 알려지면 없는 단계 제거와 전체 사다리의 키 생략은 종전처럼 적용한다.
     restarted.write({ models: [{ id, efforts: ["low", "medium", "retired"] }] });
     expect(restarted.read().models).toEqual(chosen);

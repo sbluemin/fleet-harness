@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claudeAutoCompactTarget, claudeModelAutoCompactWindows, compactThresholdTokens } from "../src/context.js";
+import { loadoutMetrics } from "../src/fleet/model-loadout.js";
 import {
   applyClaudeNativeModels, catalogModelRuntime, findCatalogModel, catalogModelIntelligence, CATALOG_MODELS, CATALOG_ROLE_THRESHOLDS,
   parseCatalogModelsRegistry, recommendedCatalogModelRole, recommendedModelRole, runtimeNativeModel,
@@ -42,15 +43,23 @@ describe("model catalog", () => {
     };
     expect(() => parseCatalogModelsRegistry(duplicateEffort)).toThrow(/levels contain duplicates/);
 
-    // 점수는 모델이 실제로 내놓는 강도에만 붙는다 — 없는 강도의 점수는 추천을 지어내게 된다.
-    const unadvertisedScore = minimalRegistry();
-    unadvertisedScore.providers.codex.models[0] = {
-      modelId: "codex-model",
-      name: "Model",
-      effort: { supported: true, levels: ["low", "high"] },
-      intelligence: { source: "https://example.com/model", scores: { max: 60 } },
+    // 판단 지표는 모델이 실제로 내놓는 강도에만 붙는다.
+    for (const metric of ["scores", "costPerTaskUsd"]) {
+      const unadvertised = minimalRegistry();
+      unadvertised.providers.codex.models[0] = {
+        modelId: "codex-model",
+        name: "Model",
+        effort: { supported: true, levels: ["low", "high"], default: "low" },
+        intelligence: { source: "https://example.com/model", metricsObservedAt: "2026-08-01", scores: {}, [metric]: { max: 60 } },
+      };
+      expect(() => parseCatalogModelsRegistry(unadvertised)).toThrow(/not an advertised level/);
+    }
+
+    const undated = minimalRegistry();
+    undated.providers.claude.models[0]!.intelligence = {
+      source: "https://example.com/model", scores: {}, timePerTaskMinutes: { low: 1 },
     };
-    expect(() => parseCatalogModelsRegistry(unadvertisedScore)).toThrow(/intelligence score is not an advertised level/);
+    expect(() => parseCatalogModelsRegistry(undated)).toThrow(/metricsObservedAt/);
 
     // 파생 공급자는 자기 모델을 선언하지 않는다 — 네이티브가 아닌 가족을 가리키면 그 항목이 어디서도 만들어지지 않는다.
     const foreignFamily = minimalRegistry();
@@ -61,6 +70,12 @@ describe("model catalog", () => {
     const foreignNative = minimalRegistry();
     Object.assign(foreignNative.providers.codex, { native: true });
     expect(() => parseCatalogModelsRegistry(foreignNative)).toThrow(/Only claude can be a native/);
+  });
+
+  it("preserves zero and gaps in routing metrics and omits metrics with no exposed values", () => {
+    expect(loadoutMetrics(["low", "high"], {
+      source: "https://example.com/model", scores: { high: 25 }, costPerTaskUsd: { low: 0 }, timePerTaskMinutes: { medium: 6 },
+    })).toStrictEqual({ scores: [null, 25], cost: [0, null] });
   });
 
   it("keeps stored Codex choices on their CLI model and actual 500k window", () => {
@@ -76,7 +91,7 @@ describe("model catalog", () => {
     }
   });
 
-  it("derives the Anthropic API-key entries from the Claude families so name, description, ladder and score never diverge", () => {
+  it("derives the Anthropic API-key entries from the Claude families so name, description, ladder and metrics never diverge", () => {
     const ladder = ["low", "medium", "high", "xhigh", "max"];
     const row = (value: string, resolvedModel: string) => ({ value, resolvedModel, displayName: value, effortLevels: ladder });
     applyClaudeNativeModels([row("opus[1m]", "claude-opus-5-5[1m]"), row("sonnet", "claude-sonnet-5-5"), row("haiku", "claude-haiku-5-5")]);
@@ -91,7 +106,12 @@ describe("model catalog", () => {
       expect(anthropic.effort).toEqual(claude.effort);
       expect(anthropic.contextWindow).toBe(claude.contextWindow);
       expect(anthropic.upstreamId).toBe(claude.upstreamId);
-      expect(catalogModelIntelligence(anthropic.id)).toEqual(catalogModelIntelligence(claude.id));
+      const intelligence = catalogModelIntelligence(claude.id);
+      expect(catalogModelIntelligence(anthropic.id)).toBe(intelligence);
+      for (const metric of [intelligence?.costPerTaskUsd, intelligence?.timePerTaskMinutes]) {
+        expect(metric).toBeDefined();
+        expect(Object.isFrozen(metric)).toBe(true);
+      }
     }
     expect(pair("opus").anthropic).toMatchObject({ displayName: "Anthropic-Opus 5.5", upstreamId: "claude-opus-5-5" });
     // Fable은 범위 밖이고, 구독 항목의 별칭(`opus`)은 구독 항목이 계속 갖는다.
