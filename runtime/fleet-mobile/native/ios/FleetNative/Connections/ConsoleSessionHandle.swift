@@ -316,6 +316,19 @@ extension ConsoleSessionHandle: AttachmentTransport {
   }
 }
 
+extension ConsoleSessionHandle: ObjectiveFileTransport {
+  var consoleOrigin: String { endpoint.origin }
+
+  func objectiveFileRead(_ route: ObjectiveFileRoute) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.objectiveFileRead(endpoint: endpoint, route: route, request: request)
+    }
+  }
+}
+
 /// Cancellation can race socket construction on a worker queue. Never run a callback under the lock.
 final class RequestLifetime: @unchecked Sendable {
   private let lock = NSLock()

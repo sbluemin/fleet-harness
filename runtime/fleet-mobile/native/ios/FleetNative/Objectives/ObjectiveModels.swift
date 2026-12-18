@@ -519,18 +519,22 @@ struct ObjectiveResultItem: Decodable, Equatable, Sendable, Identifiable {
   let name: String?
   let mediaType: String?
   let bytes: Int?
+  let width: Int?
+  let height: Int?
+  let capturedAt: Double?
 
   private enum CodingKeys: String, CodingKey {
     case id, kind, label, note, sourceMissionId, createdAt, updatedAt
     case url, owner, repo, number, observation
-    case evidenceId, name, mediaType, bytes
+    case evidenceId, name, mediaType, bytes, width, height, capturedAt
   }
 
   init(id: String, kind: Kind, label: String? = nil, note: String? = nil,
        sourceMissionId: String? = nil, createdAt: Double = 0, updatedAt: Double = 0,
        url: String? = nil, owner: String? = nil, repo: String? = nil, number: Int? = nil,
        observation: ObjectivePrObservation? = nil, evidenceId: String? = nil, name: String? = nil,
-       mediaType: String? = nil, bytes: Int? = nil) {
+       mediaType: String? = nil, bytes: Int? = nil, width: Int? = nil, height: Int? = nil,
+       capturedAt: Double? = nil) {
     self.id = id
     self.kind = kind
     self.label = label
@@ -547,6 +551,9 @@ struct ObjectiveResultItem: Decodable, Equatable, Sendable, Identifiable {
     self.name = name
     self.mediaType = mediaType
     self.bytes = bytes
+    self.width = width
+    self.height = height
+    self.capturedAt = capturedAt
   }
 
   init(from decoder: Decoder) throws {
@@ -568,6 +575,9 @@ struct ObjectiveResultItem: Decodable, Equatable, Sendable, Identifiable {
     name = try container.decodeIfPresent(String.self, forKey: .name)
     mediaType = try container.decodeIfPresent(String.self, forKey: .mediaType)
     bytes = try container.decodeIfPresent(Int.self, forKey: .bytes)
+    width = try container.decodeIfPresent(Int.self, forKey: .width)
+    height = try container.decodeIfPresent(Int.self, forKey: .height)
+    capturedAt = try container.decodeIfPresent(Double.self, forKey: .capturedAt)
   }
 
   var isImageEvidence: Bool {

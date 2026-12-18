@@ -68,6 +68,9 @@
 		A70000000000000000000004 /* ObjectiveListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000004 /* ObjectiveListView.swift */; };
 		A70000000000000000000005 /* ObjectiveDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000005 /* ObjectiveDetailView.swift */; };
 		A70000000000000000000006 /* ObjectiveBrowserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000006 /* ObjectiveBrowserTests.swift */; };
+		A70000000000000000000007 /* ObjectiveFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000007 /* ObjectiveFiles.swift */; };
+		A70000000000000000000008 /* ObjectiveFilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000008 /* ObjectiveFilesView.swift */; };
+		A70000000000000000000009 /* ObjectiveFilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000009 /* ObjectiveFilesTests.swift */; };
 		4F309BBE8DA325F7A1329E8B /* AttentionBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3822465C706F17B6A0273FEC /* AttentionBannerView.swift */; };
 		271606822B945D22289C4D74 /* AttentionFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */; };
 		45FB9634DBA9E8C01134F403 /* AttentionListViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6560DFE27025E5CDC55AD48E /* AttentionListViews.swift */; };
@@ -225,6 +228,9 @@
 		B70000000000000000000004 /* ObjectiveListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveListView.swift; sourceTree = "<group>"; };
 		B70000000000000000000005 /* ObjectiveDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveDetailView.swift; sourceTree = "<group>"; };
 		B70000000000000000000006 /* ObjectiveBrowserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveBrowserTests.swift; sourceTree = "<group>"; };
+		B70000000000000000000007 /* ObjectiveFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFiles.swift; sourceTree = "<group>"; };
+		B70000000000000000000008 /* ObjectiveFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFilesView.swift; sourceTree = "<group>"; };
+		B70000000000000000000009 /* ObjectiveFilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFilesTests.swift; sourceTree = "<group>"; };
 		3822465C706F17B6A0273FEC /* AttentionBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionBannerView.swift; sourceTree = "<group>"; };
 		89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionFeed.swift; sourceTree = "<group>"; };
 		6560DFE27025E5CDC55AD48E /* AttentionListViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionListViews.swift; sourceTree = "<group>"; };
@@ -424,6 +430,8 @@
 				B70000000000000000000003 /* ObjectiveBrowserStore.swift */,
 				B70000000000000000000004 /* ObjectiveListView.swift */,
 				B70000000000000000000005 /* ObjectiveDetailView.swift */,
+				B70000000000000000000007 /* ObjectiveFiles.swift */,
+				B70000000000000000000008 /* ObjectiveFilesView.swift */,
 			);
 			path = Objectives;
 			sourceTree = "<group>";
@@ -480,6 +488,7 @@
 				B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */,
 				B99FBBB0000000000000000A /* TaskForceRoomTests.swift */,
 				B70000000000000000000006 /* ObjectiveBrowserTests.swift */,
+				B70000000000000000000009 /* ObjectiveFilesTests.swift */,
 				B1534DFB9ABD534BC92F1ADB /* MoreTests.swift */,
 				9DB3570BB8A76E6E6022F5ED /* SettingsTests.swift */,
 				B20000010000000000000001 /* FleetNativeTests.swift */,
@@ -854,6 +863,8 @@
 				4A623ECAECAB1DE7205CF299 /* ConsoleAttentionBridge.swift in Sources */,
 				A70000000000000000000004 /* ObjectiveListView.swift in Sources */,
 				A70000000000000000000005 /* ObjectiveDetailView.swift in Sources */,
+				A70000000000000000000007 /* ObjectiveFiles.swift in Sources */,
+				A70000000000000000000008 /* ObjectiveFilesView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -874,6 +885,7 @@
 				A99FBBB00000000000000009 /* TaskForceDirectoryTests.swift in Sources */,
 				A99FBBB0000000000000000A /* TaskForceRoomTests.swift in Sources */,
 				A70000000000000000000006 /* ObjectiveBrowserTests.swift in Sources */,
+				A70000000000000000000009 /* ObjectiveFilesTests.swift in Sources */,
 				E147B8422D895CB8B2692151 /* MoreTests.swift in Sources */,
 				1983ECF1EE889A670EFC659D /* SettingsTests.swift in Sources */,
 				A20000010000000000000001 /* FleetNativeTests.swift in Sources */,

@@ -45,6 +45,7 @@ data class ObjectivesStrings(
   val sectionMissions: String,
   val sectionDecisions: String,
   val sectionResults: String,
+  val sectionSharedFolder: String,
   val sectionRetrospective: String,
   val briefMore: String,
   val briefLess: String,
@@ -327,6 +328,79 @@ data class ObjectivesStrings(
     return describeError(error)
   }
 
+  // ── Results Viewer & Shared Folder ──────────────────────────────────────
+
+  val sharedFolderLoading: String get() = if (isKorean) "공유 폴더를 불러오는 중…" else "Loading shared folder…"
+  val sharedFolderEmpty: String get() = if (isKorean) "아직 파일이 없어요." else "No files yet."
+  val sharedFolderFailed: String get() = if (isKorean) "공유 폴더를 불러오지 못했어요." else "Couldn't load the shared folder."
+  val sharedFolderTruncated: String get() = if (isKorean) "일부만 보여 드려요." else "Only part of the folder is listed."
+  val sharedNoPreview: String get() = if (isKorean) "미리보기 없음" else "No preview available"
+  val sharedNoPreviewDetail: String
+    get() = if (isKorean) "이 파일 형식은 앱에서 미리 볼 수 없어요. 내려받아 다른 앱으로 열어 보세요."
+    else "This file type cannot be previewed in-app. Download or share it to open in another app."
+  val fileViewerLoading: String get() = if (isKorean) "파일을 불러오는 중…" else "Loading file…"
+  val fileViewerCloseAria: String get() = if (isKorean) "닫기" else "Close"
+  val fileViewerCopy: String get() = if (isKorean) "복사" else "Copy"
+  val fileViewerCopied: String get() = if (isKorean) "복사됨" else "Copied"
+  val fileViewerShare: String get() = if (isKorean) "내보내기" else "Share"
+  val fileViewerDownload: String get() = if (isKorean) "내려받기" else "Download"
+  val fileViewerDownloading: String get() = if (isKorean) "내려받는 중…" else "Downloading…"
+  val fileViewerLoadMore: String get() = if (isKorean) "더 불러오기" else "Load more"
+  val fileViewerReload: String get() = if (isKorean) "처음부터 다시 불러오기" else "Reload from start"
+  val fileViewerChangedError: String
+    get() = if (isKorean) "파일 내용이 바뀌었어요. 처음부터 다시 불러와 주세요."
+    else "This file changed while reading. Reload from the start."
+  val fileViewerInvalidImage: String
+    get() = if (isKorean) "이미지를 표시할 수 없어요."
+    else "Couldn't display this image."
+  val fileViewerNotFound: String
+    get() = if (isKorean) "파일을 찾을 수 없어요."
+    else "File not found."
+  val fileViewerOpenLink: String get() = if (isKorean) "브라우저에서 열기" else "Open in browser"
+  val fileViewerOpenPr: String get() = if (isKorean) "GitHub에서 열기" else "Open on GitHub"
+  val fileViewerUnsafeLink: String
+    get() = if (isKorean) "안전하지 않은 링크여서 열 수 없어요."
+    else "This link cannot be opened safely."
+  val fileViewerArtifactNotice: String
+    get() = if (isKorean) "외부 Artifact 링크예요. 콘솔에 복사본을 보관하지 않고 기기 브라우저에서 열어요."
+    else "External Artifact link. Console keeps no copy and opens it in your browser."
+  val fileViewerBrowserUnavailable: String
+    get() = if (isKorean) "링크를 열 수 있는 앱이 없어요."
+    else "No app is available to open this link."
+  val fileViewerShareFailed: String
+    get() = if (isKorean) "파일을 내보내지 못했어요."
+    else "Couldn't share this file."
+  val fileViewerTooLarge: String
+    get() = if (isKorean) "파일 크기가 너무 커서 앱에서 내려받을 수 없어요."
+    else "This file is too large to download in-app."
+  val fileViewerOpenAria: (String) -> String
+    get() = { name -> if (isKorean) "$name 열기" else "Open $name" }
+
+  fun sharedGroupLabel(group: SharedFolderGroupId): String = when (group) {
+    SharedFolderGroupId.IMAGE -> if (isKorean) "이미지" else "Images"
+    SharedFolderGroupId.DOC -> if (isKorean) "문서" else "Documents"
+    SharedFolderGroupId.DATA -> if (isKorean) "데이터" else "Data"
+    SharedFolderGroupId.LOG -> if (isKorean) "로그" else "Logs"
+    SharedFolderGroupId.CODE -> if (isKorean) "코드" else "Code"
+    SharedFolderGroupId.OTHER -> if (isKorean) "기타" else "Other"
+  }
+
+  fun fileViewerLoadedBytesLabel(loadedBytes: Long, totalBytes: Long): String =
+    if (isKorean) "${formatBytes(loadedBytes)} / ${formatBytes(totalBytes)} 불러옴"
+    else "Loaded ${formatBytes(loadedBytes)} of ${formatBytes(totalBytes)}"
+
+  fun describeFileLoadError(code: String?, httpStatus: Int?): String = when {
+    code == "shared_file_changed" || httpStatus == 409 -> fileViewerChangedError
+    code == "unknown_evidence" || code == "unknown_shared_file" || code == "unknown_objective" || httpStatus == 404 ->
+      fileViewerNotFound
+    httpStatus == 401 -> blockedSessionBody
+    httpStatus == 403 -> blockedAccessBody
+    httpStatus == 413 -> fileViewerTooLarge
+    code != null -> if (isKorean) "파일을 불러오지 못했어요. ($code)" else "Couldn't load file ($code)."
+    httpStatus != null -> if (isKorean) "파일을 불러오지 못했어요. (HTTP $httpStatus)" else "Couldn't load file (HTTP $httpStatus)."
+    else -> if (isKorean) "파일을 불러오지 못했어요." else "Couldn't load file."
+  }
+
   companion object {
     val KO = ObjectivesStrings(
       isKorean = true,
@@ -372,6 +446,7 @@ data class ObjectivesStrings(
       sectionMissions = "임무",
       sectionDecisions = "결정 기록",
       sectionResults = "결과물",
+      sectionSharedFolder = "공유 폴더",
       sectionRetrospective = "인계 회고",
       briefMore = "더 보기",
       briefLess = "접기",
@@ -454,6 +529,7 @@ data class ObjectivesStrings(
       sectionMissions = "Missions",
       sectionDecisions = "Decisions",
       sectionResults = "Results",
+      sectionSharedFolder = "Shared folder",
       sectionRetrospective = "Hand-off retrospective",
       briefMore = "Show more",
       briefLess = "Show less",

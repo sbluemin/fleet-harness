@@ -155,7 +155,13 @@ sealed interface ObjectiveResultItem {
     val name: String,
     val mediaType: String,
     val bytes: Long,
-  ) : ObjectiveResultItem
+    val evidenceId: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val capturedAt: Long? = null,
+  ) : ObjectiveResultItem {
+    val isImage: Boolean get() = mediaType.startsWith("image/")
+  }
 
   data class Artifact(
     override val id: String,
@@ -771,6 +777,10 @@ object ObjectivesResponseParser {
           val name = r.optStringNonBlank("name") ?: continue
           val mediaType = r.optStringNonBlank("mediaType") ?: "application/octet-stream"
           val bytes = r.optLong("bytes", 0L).coerceAtLeast(0L)
+          val evidenceId = r.optStringNonBlank("evidenceId")
+          val width = r.optInt("width", 0).takeIf { it > 0 }
+          val height = r.optInt("height", 0).takeIf { it > 0 }
+          val capturedAt = r.optNullableLong("capturedAt")
           result.add(
             ObjectiveResultItem.Evidence(
               id = id,
@@ -782,6 +792,10 @@ object ObjectivesResponseParser {
               name = name,
               mediaType = mediaType,
               bytes = bytes,
+              evidenceId = evidenceId,
+              width = width,
+              height = height,
+              capturedAt = capturedAt,
             ),
           )
         }

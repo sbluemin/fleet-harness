@@ -108,6 +108,7 @@ struct ObjectiveStrings: Sendable {
   var missionsTitle: String { isKorean ? "임무" : "Missions" }
   var decisionsTitle: String { isKorean ? "결정 기록" : "Decisions" }
   var resultsTitle: String { isKorean ? "결과물" : "Results" }
+  var sharedFolderTitle: String { isKorean ? "공유 폴더" : "Shared folder" }
   var retrospectiveTitle: String { isKorean ? "인계 회고" : "Retrospective" }
   var wentWellTitle: String { isKorean ? "잘한 점" : "Went well" }
   var fellShortTitle: String { isKorean ? "아쉬운 점" : "Fell short" }
@@ -422,5 +423,93 @@ struct ObjectiveStrings: Sendable {
 
   func missionStateAccessibility(done: Bool) -> String {
     done ? (isKorean ? "완료된 임무" : "Completed mission") : (isKorean ? "진행 중인 임무" : "Open mission")
+  }
+
+  // MARK: - Results Viewer & Shared Folder
+
+  var sharedFolderLoading: String { isKorean ? "공유 폴더를 불러오는 중…" : "Loading shared folder…" }
+  var sharedFolderEmpty: String { isKorean ? "아직 파일이 없어요." : "No files yet." }
+  var sharedFolderFailed: String { isKorean ? "공유 폴더를 불러오지 못했어요." : "Couldn't load the shared folder." }
+  var sharedFolderTruncated: String { isKorean ? "일부만 보여 드려요." : "Only part of the folder is listed." }
+  var sharedNoPreview: String { isKorean ? "미리보기 없음" : "No preview available" }
+  var sharedNoPreviewDetail: String {
+    isKorean
+      ? "이 파일 형식은 앱에서 미리 볼 수 없어요. 내려받아 다른 앱으로 열어 보세요."
+      : "This file type cannot be previewed in-app. Download or share it to open in another app."
+  }
+  var fileViewerLoading: String { isKorean ? "파일을 불러오는 중…" : "Loading file…" }
+  var fileViewerClose: String { isKorean ? "닫기" : "Close" }
+  var fileViewerCopy: String { isKorean ? "복사" : "Copy" }
+  var fileViewerCopied: String { isKorean ? "복사됨" : "Copied" }
+  var fileViewerShare: String { isKorean ? "내보내기" : "Share" }
+  var fileViewerDownload: String { isKorean ? "내려받기" : "Download" }
+  var fileViewerDownloading: String { isKorean ? "내려받는 중…" : "Downloading…" }
+  var fileViewerLoadMore: String { isKorean ? "더 불러오기" : "Load more" }
+  var fileViewerReload: String { isKorean ? "처음부터 다시 불러오기" : "Reload from start" }
+  var fileViewerChangedError: String {
+    isKorean
+      ? "파일 내용이 바뀌었어요. 처음부터 다시 불러와 주세요."
+      : "This file changed while reading. Reload from the start."
+  }
+  var fileViewerInvalidImage: String {
+    isKorean ? "이미지를 표시할 수 없어요." : "Couldn't display this image."
+  }
+  var fileViewerNotFound: String {
+    isKorean ? "파일을 찾을 수 없어요." : "File not found."
+  }
+  var fileViewerOpenLink: String { isKorean ? "브라우저에서 열기" : "Open in browser" }
+  var fileViewerOpenPr: String { isKorean ? "GitHub에서 열기" : "Open on GitHub" }
+  var fileViewerUnsafeLink: String {
+    isKorean ? "안전하지 않은 링크여서 열 수 없어요." : "This link cannot be opened safely."
+  }
+  var fileViewerArtifactNotice: String {
+    isKorean
+      ? "외부 Artifact 링크예요. 콘솔에 복사본을 보관하지 않고 기기 브라우저에서 열어요."
+      : "External Artifact link. Console keeps no copy and opens it in your browser."
+  }
+  var fileViewerShareFailed: String {
+    isKorean ? "파일을 내보내지 못했어요." : "Couldn't share this file."
+  }
+  var fileViewerTooLarge: String {
+    isKorean ? "파일 크기가 너무 커서 앱에서 내려받을 수 없어요." : "This file is too large to download in-app."
+  }
+
+  func fileViewerOpenAccessibility(_ name: String) -> String {
+    isKorean ? "\(name) 열기" : "Open \(name)"
+  }
+
+  func sharedGroupLabel(_ group: SharedFolderGroupId) -> String {
+    switch group {
+    case .image: return isKorean ? "이미지" : "Images"
+    case .doc: return isKorean ? "문서" : "Documents"
+    case .data: return isKorean ? "데이터" : "Data"
+    case .log: return isKorean ? "로그" : "Logs"
+    case .code: return isKorean ? "코드" : "Code"
+    case .other: return isKorean ? "기타" : "Other"
+    }
+  }
+
+  func fileViewerLoadedBytesLabel(loaded: Int, total: Int) -> String {
+    if isKorean {
+      return "\(formatBytes(loaded)) / \(formatBytes(total)) 불러옴"
+    }
+    return "Loaded \(formatBytes(loaded)) of \(formatBytes(total))"
+  }
+
+  func describeFileLoadError(code: String?, httpStatus: Int?) -> String {
+    if code == "shared_file_changed" || httpStatus == 409 { return fileViewerChangedError }
+    if code == "unknown_evidence" || code == "unknown_shared_file" || code == "unknown_objective" || httpStatus == 404 {
+      return fileViewerNotFound
+    }
+    if httpStatus == 401 { return unauthorizedDescription }
+    if httpStatus == 403 { return forbiddenDescription }
+    if httpStatus == 413 { return fileViewerTooLarge }
+    if let code {
+      return isKorean ? "파일을 불러오지 못했어요. (\(code))" : "Couldn't load file (\(code))."
+    }
+    if let httpStatus {
+      return isKorean ? "파일을 불러오지 못했어요. (HTTP \(httpStatus))" : "Couldn't load file (HTTP \(httpStatus))."
+    }
+    return isKorean ? "파일을 불러오지 못했어요." : "Couldn't load file."
   }
 }

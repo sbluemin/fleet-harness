@@ -5,6 +5,7 @@ import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveRecordsRequest
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentEndpoint
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImagePolicy
 import com.dotobokuri.fleet.nativeapp.objectives.AgentReadRoute
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoster
@@ -174,6 +175,30 @@ internal class FleetRemoteClient(
       cookies = cookies,
       includeOrigin = true,
       maxResponseBytes = maxResponseBytesFor(route),
+      request = request,
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
+  }
+
+  fun objectiveFileRead(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+    route: ObjectiveFileRoute,
+    request: RequestLifetime,
+  ): ConsoleJSONResponse {
+    val pathAndQuery = route.pathAndQuery
+    require(pathAndQuery.startsWith("/api/v1/objectives/")) { "Invalid objective file path" }
+    val response = executeRaw(
+      target = target,
+      url = target.origin + pathAndQuery,
+      method = "GET",
+      body = null,
+      contentType = null,
+      accept = route.accept,
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = route.maxResponseBytes,
       request = request,
     )
     if (response.code == 401) throw FleetException(response.authError(), 401)

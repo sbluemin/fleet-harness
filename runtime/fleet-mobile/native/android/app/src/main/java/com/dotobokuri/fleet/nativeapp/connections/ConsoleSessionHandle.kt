@@ -7,6 +7,8 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
 import com.dotobokuri.fleet.nativeapp.objectives.AgentReadRoute
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileRoute
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileTransport
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
@@ -110,7 +112,7 @@ internal enum class HomeRosterEvent { CLEARED, REMOVED, FORBIDDEN, NOT_FOUND, CH
 class ConsoleSessionHandle internal constructor(
   val activeConsoleId: String,
   val accountKey: String,
-  val sessionKey: String,
+  override val sessionKey: String,
   val accessGrade: String,
   private val target: SavedConsole,
   private val client: ConsoleTransport,
@@ -118,10 +120,10 @@ class ConsoleSessionHandle internal constructor(
   private val onRosterEvent: (HomeRosterEvent, String?) -> Unit = { _, _ -> },
   private val onUnauthorized: (Boolean) -> Unit,
   private val onAvatarBook: (Map<String, AvatarLook>) -> Unit = { },
-) : AttachmentTransport, MarkdownImageLoader {
+) : AttachmentTransport, MarkdownImageLoader, ObjectiveFileTransport {
   private val lifetime = RequestLifetime()
   @Volatile private var credentials = cookies.toMap()
-  val isValid: Boolean get() = lifetime.isValid
+  override val isValid: Boolean get() = lifetime.isValid
   override val consoleOrigin: String get() = target.origin
 
   internal fun reportRosterEvent(event: HomeRosterEvent, commodoreId: String? = null) {
@@ -295,6 +297,13 @@ class ConsoleSessionHandle internal constructor(
     if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
     return perform { request -> pinned.agentRead(target, credentials, route, request) }
+  }
+
+  override suspend fun objectiveFileRead(route: ObjectiveFileRoute): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.objectiveFileRead(target, credentials, route, request) }
   }
 
   private suspend fun perform(operation: (RequestLifetime) -> ConsoleJSONResponse): ConsoleJSONResponse {

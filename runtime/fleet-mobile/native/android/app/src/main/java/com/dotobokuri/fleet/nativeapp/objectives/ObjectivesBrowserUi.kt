@@ -46,11 +46,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
@@ -400,6 +402,7 @@ internal fun ObjectivesBrowserScreen(
         onRetry = if (needsDirectFallback) ({ directFallbackReloadTick += 1 }) else controller::retry,
         onArchiveStandalone = if (isFallbackReadOnly) null else onArchiveStandalone,
         session = if (isFallbackReadOnly) null else session,
+        readSession = session,
         boardController = if (isFallbackReadOnly) null else controller,
         isMutating = if (isFallbackReadOnly) false else isMutating,
         waitingSession = if (isFallbackReadOnly) null else session,
@@ -1133,6 +1136,8 @@ internal fun ObjectiveDetailScreen(
   focusMissionId: String? = null,
   onArchiveStandalone: ((ObjectiveItem) -> Unit)? = null,
   session: ConsoleSessionHandle? = null,
+  // Read-only session for evidence files and shared folder; works on archived details too.
+  readSession: ConsoleSessionHandle? = session,
   boardController: ObjectivesBoardController? = null,
   isMutating: Boolean = false,
   // Reads who is waiting and what they asked; separate from [session] so a read-only detail can show it.
@@ -1140,6 +1145,7 @@ internal fun ObjectiveDetailScreen(
   onTalkToCommodore: (() -> Unit)? = null,
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
+  val fileTransport = readSession ?: session ?: waitingSession
   val canMutate = foundObjective != null &&
     session != null &&
     boardController != null &&
@@ -1156,7 +1162,48 @@ internal fun ObjectiveDetailScreen(
   var pendingReturnHoldTarget by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var pendingDiscardFollowup by remember(sessionKey, foundObjective?.id) { mutableStateOf<ObjectiveFollowupCandidate?>(null) }
   var activeInputDialog by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailInputKind?>(null) }
+  var activeViewerTarget by remember(sessionKey, foundObjective?.id) { mutableStateOf<ObjectiveViewerTarget?>(null) }
+  var sharedReloadTick by remember(sessionKey, foundObjective?.id) { mutableIntStateOf(0) }
+  var sharedFolderState by remember(sessionKey, foundObjective?.id) { mutableStateOf<SharedFolderUiState>(SharedFolderUiState.Loading) }
   val coroutineScope = rememberCoroutineScope()
+
+  LaunchedEffect(foundObjective?.id, foundObjective?.boardUpdatedAt, sessionKey, fileTransport, sharedReloadTick) {
+    val obj = foundObjective
+    val transport = fileTransport
+    if (obj == null || transport == null) {
+      sharedFolderState = SharedFolderUiState.Loading
+      return@LaunchedEffect
+    }
+    if (!transport.isValid) {
+      sharedFolderState = SharedFolderUiState.Failed(strings.blockedSessionBody)
+      return@LaunchedEffect
+    }
+    if (sharedFolderState !is SharedFolderUiState.Loaded) {
+      sharedFolderState = SharedFolderUiState.Loading
+    }
+    try {
+      val resp = transport.objectiveFileRead(ObjectiveFileRoute.SharedList(obj.id))
+      if (!transport.isValid) {
+        sharedFolderState = SharedFolderUiState.Failed(strings.blockedSessionBody)
+        return@LaunchedEffect
+      }
+      sharedFolderState = if (resp.status in 200..299) {
+        val parsed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+          ObjectiveFilesContract.parseSharedList(resp.body)
+        }
+        SharedFolderUiState.Loaded(parsed)
+      } else {
+        val code = ObjectiveFilesContract.parseServerErrorCode(resp.body)
+        SharedFolderUiState.Failed(strings.describeFileLoadError(code, resp.status))
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: com.dotobokuri.fleet.nativeapp.data.FleetException) {
+      sharedFolderState = SharedFolderUiState.Failed(strings.describeError(e))
+    } catch (_: Throwable) {
+      sharedFolderState = SharedFolderUiState.Failed(strings.sharedFolderFailed)
+    }
+  }
 
   LaunchedEffect(foundObjective?.id, foundObjective?.archived, foundObjective?.followups, canMutate) {
     if (pendingConfirm == DetailConfirmKind.DISCARD_FOLLOWUP) {
@@ -1214,7 +1261,10 @@ internal fun ObjectiveDetailScreen(
         actions = {
           if (resolution is ObjectiveDetailResolution.Found) {
             IconButton(
-              onClick = onRefresh,
+              onClick = {
+                sharedReloadTick += 1
+                onRefresh()
+              },
               enabled = !isRefreshing,
             ) {
               Icon(
@@ -1398,7 +1448,10 @@ internal fun ObjectiveDetailScreen(
 
         PullToRefreshBox(
           isRefreshing = isRefreshing,
-          onRefresh = onRefresh,
+          onRefresh = {
+            sharedReloadTick += 1
+            onRefresh()
+          },
           modifier = Modifier
             .fillMaxSize()
             .padding(innerPadding),
@@ -1598,6 +1651,22 @@ internal fun ObjectiveDetailScreen(
                 DetailResultsSection(
                   results = objective.results,
                   strings = strings,
+                  onOpenResult = { entry ->
+                    activeViewerTarget = ObjectiveViewerTarget.Result(entry)
+                  },
+                )
+              }
+            }
+
+            if (fileTransport != null) {
+              item(key = "shared_folder_section") {
+                DetailSharedFolderSection(
+                  state = sharedFolderState,
+                  strings = strings,
+                  onRetry = { sharedReloadTick += 1 },
+                  onOpenEntry = { entry ->
+                    activeViewerTarget = ObjectiveViewerTarget.SharedFile(entry)
+                  },
                 )
               }
             }
@@ -1621,6 +1690,16 @@ internal fun ObjectiveDetailScreen(
         }
       }
     }
+  }
+
+  if (foundObjective != null && activeViewerTarget != null) {
+    ObjectiveFileViewerDialog(
+      objectiveId = foundObjective.id,
+      target = activeViewerTarget!!,
+      transport = fileTransport,
+      strings = strings,
+      onDismiss = { activeViewerTarget = null },
+    )
   }
 
   if (foundObjective != null && pendingConfirm != null) {
@@ -2359,6 +2438,7 @@ private fun DetailDecisionsSection(
 private fun DetailResultsSection(
   results: List<ObjectiveResultItem>,
   strings: ObjectivesStrings,
+  onOpenResult: (ObjectiveResultItem) -> Unit,
 ) {
   Column(
     modifier = Modifier.fillMaxWidth(),
@@ -2396,12 +2476,19 @@ private fun DetailResultsSection(
         is ObjectiveResultItem.PullRequest,
         is ObjectiveResultItem.Artifact,
         -> Icons.Outlined.Link
-        is ObjectiveResultItem.Evidence -> Icons.Outlined.Description
+        is ObjectiveResultItem.Evidence ->
+          if (entry.isImage) Icons.Outlined.Image else Icons.Outlined.Description
       }
 
       Row(
         modifier = Modifier
           .fillMaxWidth()
+          .clip(RoundedCornerShape(10.dp))
+          .clickable(
+            role = Role.Button,
+            onClickLabel = strings.fileViewerOpenAria(title),
+            onClick = { onOpenResult(entry) },
+          )
           .padding(vertical = 10.dp)
           .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
@@ -2437,6 +2524,13 @@ private fun DetailResultsSection(
             )
           }
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+          imageVector = Icons.Outlined.ChevronRight,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(18.dp),
+        )
       }
     }
   }
