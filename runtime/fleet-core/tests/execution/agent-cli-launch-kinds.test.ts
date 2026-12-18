@@ -34,7 +34,7 @@ describe("buildModelRoster login filter", () => {
     // 브라우저가 받는 로스터는 클라이언트 파서를 거친다 — 속도 지원 표식이 빠지면 선택기에 상위 속도 행이 서지 않고 고른 속도가 실행에 닿지 않는다.
     const parsedRoster = parseModelRoster(JSON.parse(JSON.stringify(signedIn))).find((group) => group.id === "provider:codex")?.rows;
     const parsedSol = parsedRoster?.find((row) => row.launch.model === "codex--gpt-6.2-sol");
-    const parsedAstra = parsedRoster?.find((row) => row.launch.model === "codex--gpt-6.2-astra");
+    const parsedAstra = parsedRoster?.find((row) => row.launch.model === "codex--gpt-6.3-astra");
     expect(parsedSol?.fastSupported).toBe(true);
     // Ultrafast는 카탈로그가 sol에만 선언한다 — astra는 Fast까지만.
     expect(parsedSol?.ultrafastSupported).toBe(true);

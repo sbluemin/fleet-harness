@@ -153,17 +153,17 @@ describe("models settings store", () => {
       version: 1,
       rosterSeedVersion: 5,
       effortSelectionVersion: 1,
-      models: [{ id: "codex--gpt-6.1-sol", efforts: ["low", "medium", "high"] }, { id: "gpt-6-astra", fast: true }],
+      models: [{ id: "codex--gpt-6.1-sol", efforts: ["low", "medium", "high"] }, { id: "gpt-6.2-astra", fast: true }],
     }), "utf-8");
 
     const store = createModelSettingsStore({ dataDir });
-    const carried = [{ id: "codex--gpt-6.2-sol", efforts: ["low", "medium", "high"] }, { id: "codex--gpt-6.2-astra", speed: "fast" }];
+    const carried = [{ id: "codex--gpt-6.2-sol", efforts: ["low", "medium", "high"] }, { id: "codex--gpt-6.3-astra", speed: "fast" }];
     expect(store.read().models).toEqual(carried);
     store.writeCompactCeiling("late");
     expect(JSON.parse(readFileSync(store.path, "utf-8")).models).toEqual(carried);
 
     expect(findCatalogModel("claude-gateway--codex--gpt-6.1-sol[1m]")?.id).toBe("codex--gpt-6.2-sol");
-    expect(findCatalogModel("gpt-6-astra")?.id).toBe("codex--gpt-6.2-astra");
+    expect(findCatalogModel("gpt-6-astra")?.id).toBe("codex--gpt-6.3-astra");
   });
 
   it("performs no adoption when no host directory is given", () => {

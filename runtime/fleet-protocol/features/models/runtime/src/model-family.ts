@@ -51,7 +51,8 @@ export function modelFamilyKey(id: string): string {
  * 후속 항목의 별칭으로 등록하고, 저장값 정규화(`canonicalModelId`)와 Claude 표기 조회가 같은 표를 쓴다.
  */
 export const CATALOG_MODEL_SUCCESSORS: ReadonlyMap<string, string> = new Map([
-  ["codex--gpt-6-astra", "codex--gpt-6.2-astra"],
+  ["codex--gpt-6-astra", "codex--gpt-6.3-astra"],
+  ["codex--gpt-6.2-astra", "codex--gpt-6.3-astra"],
   ["codex--gpt-6.1-sol", "codex--gpt-6.2-sol"],
 ]);
 

@@ -123,7 +123,7 @@ it("persists UUID section order through the public route without rewriting entit
   // 지휘관 로스터는 살아 있는 두 모델만 담는다 — 제거된 모델의 저장값은 기존 로스터 폴백으로 선다.
   const launchRoster = [{ id: "provider:codex", label: "Codex", rows: [
     { id: "codex--gpt-6.2-sol", label: "Sol", launch: { model: "codex--gpt-6.2-sol" } },
-    { id: "codex--gpt-6.2-astra", label: "Astra", launch: { model: "codex--gpt-6.2-astra" } },
+    { id: "codex--gpt-6.3-astra", label: "Astra", launch: { model: "codex--gpt-6.3-astra" } },
   ] }];
   const models = {
     personModel: createModelRosterHost({}).personModel,
@@ -237,10 +237,10 @@ it("persists UUID section order through the public route without rewriting entit
     expect(entityFiles.map((file) => fs.readFileSync(file, "utf8"))).toEqual(before);
     // 카탈로그에서 뺀 모델을 고른 이전 판의 저장값(정준·맨 id)은 업데이트 뒤 로스터 폴백(첫 행 Sol, 속도 없음)이 아니라
     // 후속 모델로 서고, 지휘관의 강도·속도도 그대로 잇는다.
-    fs.writeFileSync(stateFileA, JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFileA, "utf8")), model: "gpt-6-astra", effort: "medium", commanderModel: "codex--gpt-6.1-sol" }));
+    fs.writeFileSync(stateFileA, JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFileA, "utf8")), model: "gpt-6.2-astra", effort: "medium", commanderModel: "codex--gpt-6.1-sol" }));
     await feature.dispose(); feature = create();
     expect(feature.host.commander(a)).toEqual({ model: "codex--gpt-6.2-sol", effort: "high", speed: "fast" });
-    expect(feature.host.coordinates(a)).toMatchObject({ model: "codex--gpt-6.2-astra" });
+    expect(feature.host.coordinates(a)).toMatchObject({ model: "codex--gpt-6.3-astra" });
   } finally { await feature.dispose(); }
 });
 
