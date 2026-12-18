@@ -236,7 +236,8 @@ flat in float uBadgeScaleOut;
 flat in vec4  uRig0; // offset.xyz, roll
 flat in vec4  uRig1; // scale.xyz, yawAdd
 flat in vec4  uRig2; // pitchAdd, eyeShift.xy, eyeBlink
-flat in vec4  uRig3; // floorGlow, floorScale, floorShiftX, wingFlap
+flat in vec4  uRig3; // floorGlow, floorScale, floorShiftX, wingFlapL
+flat in vec4  uRig4; // wingFlapR, wingFwdL, wingFwdR, reserved
 
 ${MONGLE_SDF_MATH_GLSL}
 
@@ -251,7 +252,10 @@ struct AnimRig {
   float floorGlow;
   float floorScale;
   float floorShiftX;
-  float wingFlap;
+  float wingFlapL;
+  float wingFlapR;
+  float wingFwdL;
+  float wingFwdR;
 };
 
 AnimRig unpackAnimRig() {
@@ -266,7 +270,10 @@ AnimRig unpackAnimRig() {
   r.floorGlow = uRig3.x;
   r.floorScale = uRig3.y;
   r.floorShiftX = uRig3.z;
-  r.wingFlap = uRig3.w;
+  r.wingFlapL = uRig3.w;
+  r.wingFlapR = uRig4.x;
+  r.wingFwdL = uRig4.y;
+  r.wingFwdR = uRig4.z;
   return r;
 }
 
@@ -303,10 +310,12 @@ float sdPlushOnly(vec3 p, AnimRig rig) {
   float d = sdQuakerBody(q) * sMin;
   vec3 pq = q - vec3(0.0, 0.08, 0.0);
   vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
-  wl.xy = rot2(0.28 + rig.wingFlap) * wl.xy;
+  wl.xz = rot2(-rig.wingFwdL) * wl.xz;
+  wl.xy = rot2(0.28 - rig.wingFlapL) * wl.xy;
   float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
   vec3 wr = pq - vec3(0.44, -0.43, -0.03);
-  wr.xy = rot2(-0.28 - rig.wingFlap) * wr.xy;
+  wr.xz = rot2(rig.wingFwdR) * wr.xz;
+  wr.xy = rot2(-0.28 + rig.wingFlapR) * wr.xy;
   float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
   return min(d, min(dwL, dwR));
 #else
@@ -314,7 +323,6 @@ float sdPlushOnly(vec3 p, AnimRig rig) {
 #endif
 }
 
-#if IS_QUAKER == 0
 float thoughtBubbleScale(float cyc, float inA, float inB, float outA, float outB, float bounceAmp) {
   if (cyc < inA || cyc > outB) return 0.0;
   float popIn = smoothstep(inA, inB, cyc);
@@ -323,6 +331,72 @@ float thoughtBubbleScale(float cyc, float inA, float inB, float outA, float outB
   return max(0.0, elastic * shrinkOut);
 }
 
+#if IS_QUAKER == 1
+vec2 mapActivityProps(vec2 res, vec3 q, float sMin, float t, int state, int activity, float propScale) {
+  if (state != 1 || activity == 0 || propScale <= 0.02) return res;
+  float ps = clamp(propScale, 0.02, 1.2);
+  if (activity == 1) {
+    // 생각 중 말풍선 1→2→3 (제독 모자·볼 바깥쪽 배치로 모자·날개 간섭 방지)
+    float cyc = fract(t * 0.42);
+    float b1 = (uStatic == 1) ? 1.0 : thoughtBubbleScale(cyc, 0.02, 0.15, 0.80, 0.92, 0.22);
+    float b2 = (uStatic == 1) ? 1.0 : thoughtBubbleScale(cyc, 0.20, 0.34, 0.83, 0.95, 0.24);
+    float b3 = (uStatic == 1) ? 1.0 : thoughtBubbleScale(cyc, 0.38, 0.54, 0.86, 0.98, 0.28);
+    float s1 = b1 * ps;
+    float s2 = b2 * ps;
+    float s3 = b3 * ps;
+    float pulse = (uStatic == 1) ? 0.0 : sin(t * 3.8) * 0.022;
+    float cloudBounce = (uStatic == 1) ? 0.0 : sin(clamp((cyc - 0.38) / 0.16, 0.0, 1.0) * 3.1415926) * 0.032;
+    float dBub = 1e5;
+    if (s1 > 0.02) dBub = min(dBub, sdSphere(q - vec3(0.54, 0.30 + pulse, 0.26), 0.048 * s1));
+    if (s2 > 0.02) dBub = min(dBub, sdSphere(q - vec3(0.67, 0.48 + pulse * 1.4, 0.24), 0.072 * s2));
+    if (s3 > 0.02) dBub = min(dBub, sdSphere(q - vec3(0.81, 0.65 + pulse * 1.8 + cloudBounce, 0.22), 0.105 * s3));
+    if (dBub < 1e4) res = opU(res, vec2(dBub * sMin, 3.0));
+  } else if (activity == 2) {
+    // 읽기 책 — 부리 아래·가슴 앞으로 내려 양 날개가 바깥쪽에서 감싸도록 배치
+    vec3 bp = (q - vec3(0.0, -0.48, 0.58)) / ps;
+    bp.yz = rot2(0.32) * bp.yz;
+    vec3 pL = bp - vec3(-0.175, 0.0, 0.02); pL.xz = rot2(-0.28) * pL.xz;
+    vec3 pR = bp - vec3( 0.175, 0.0, 0.02); pR.xz = rot2( 0.28) * pR.xz;
+    float book = min(sdRoundBox(pL, vec3(0.165, 0.130, 0.018), 0.015),
+                     sdRoundBox(pR, vec3(0.165, 0.130, 0.018), 0.015)) * ps;
+    res = opU(res, vec2(book * sMin, 3.0));
+  } else if (activity == 3) {
+    // 편집 메모장 + 연필 — 부리 아래로 낮추고 오른 날개 박자에 맞춰 필기
+    vec3 np = (q - vec3(-0.28, -0.50, 0.56)) / ps;
+    np.yz = rot2(0.22) * np.yz;
+    float pad = sdRoundBox(np, vec3(0.185, 0.130, 0.020), 0.016) * ps;
+    res = opU(res, vec2(pad * sMin, 3.0));
+    vec3 sc = (uStatic == 1) ? vec3(0.0) : vec3(sin(t * 14.0) * 0.045, cos(t * 11.0) * 0.032, 0.0);
+    vec3 pp = (q - (vec3(0.14, -0.39, 0.60) + sc)) / ps;
+    pp.xy = rot2(-0.72) * pp.xy;
+    float pencil = sdCapsule(pp, vec3(-0.22, 0.0, 0.0), vec3(0.22, 0.0, 0.0), 0.044) * ps;
+    res = opU(res, vec2(pencil * sMin, 6.0));
+  } else if (activity == 5) {
+    // 탐색 망원경 — 모자 챙 아래·오른 볼 옆 시선 높이에 배치, 오른 날개가 아래에서 받침
+    vec3 tp = (q - vec3(0.46, -0.02, 0.44)) / ps;
+    tp.xy = rot2(0.28 + ((uStatic == 1) ? 0.0 : sin(t * 2.6) * 0.22)) * tp.xy;
+    float tube = sdRoundCone(tp, vec3(-0.16, 0.0, 0.0), vec3(0.28, 0.0, 0.0), 0.055, 0.095) * ps;
+    float lens = sdEllipsoid(tp - vec3(0.29, 0.0, 0.0), vec3(0.032, 0.090, 0.090)) * ps;
+    res = opU(res, vec2(tube * sMin, 5.0));
+    res = opU(res, vec2(lens * sMin, 3.0));
+  } else if (activity == 6) {
+    // 위임 지휘봉 — 오른 날개 위 바깥쪽에서 흔들어 모자·볼·날개 간섭 없이 지시 실루엣 강조
+    vec3 wp = (q - vec3(0.58, -0.14, 0.26)) / ps;
+    wp.xy = rot2(-0.55 + ((uStatic == 1) ? -0.12 : sin(t * 6.5) * 0.30)) * wp.xy;
+    float rod = sdCapsule(wp, vec3(0.0, 0.0, 0.0), vec3(0.0, 0.34, 0.0), 0.028) * ps;
+    float tip = sdSphere(wp - vec3(0.0, 0.36, 0.0), 0.062) * ps;
+    res = opU(res, vec2(rod * sMin, 4.0));
+    res = opU(res, vec2(tip * sMin, 3.0));
+  } else if (activity == 7) {
+    // 말하기 말풍선 — 제독 모자 크라운 오른쪽 바깥 배치
+    vec3 sp = (q - vec3(0.74, 0.50 + ((uStatic == 1) ? 0.0 : sin(t * 4.2) * 0.03), 0.24)) / ps;
+    float bub = sdRoundBox(sp, vec3(0.15, 0.085, 0.038), 0.075);
+    float tail = sdSphere(sp - vec3(-0.12, -0.12, 0.0), 0.050);
+    res = opU(res, vec2(smin(bub, tail, 0.045) * ps * sMin, 3.0));
+  }
+  return res;
+}
+#else
 vec2 mapActivityProps(vec2 res, vec3 q, float sMin, float t, int state, int activity, float propScale) {
   if (state != 1 || activity == 0 || propScale <= 0.02) return res;
   float ps = clamp(propScale, 0.02, 1.2);
@@ -445,10 +519,12 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   vec3 pq = q - vec3(0.0, 0.08, 0.0);
 
   vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
-  wl.xy = rot2(0.28 + rig.wingFlap) * wl.xy;
+  wl.xz = rot2(-rig.wingFwdL) * wl.xz;
+  wl.xy = rot2(0.28 - rig.wingFlapL) * wl.xy;
   float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
   vec3 wr = pq - vec3(0.44, -0.43, -0.03);
-  wr.xy = rot2(-0.28 - rig.wingFlap) * wr.xy;
+  wr.xz = rot2(rig.wingFwdR) * wr.xz;
+  wr.xy = rot2(-0.28 + rig.wingFlapR) * wr.xy;
   float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
   res = opU(res, vec2(min(dwL, dwR), 7.0));
 
@@ -490,6 +566,16 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   float btnR    = sdSphere(cp - vec3( 0.25, -0.04, 0.35), 0.030);
   float dBrass  = min(min(min(ancStem, ancBar), min(ancArcL, ancArcR)), min(cord, min(btnL, btnR)));
   res = opU(res, vec2(dBrass * sMin, 4.0));
+
+  if (uMini == 0) {
+    for (int k = min(uLoopZero, 0); k < 2; k++) {
+      if (k >= uPropPasses) break;
+      int st = (k == 0) ? uState : uPrevState;
+      int ac = (k == 0) ? uActivity : uPrevActivity;
+      float sc = (k == 0) ? uPropScaleIn : uPropScaleOut;
+      res = mapActivityProps(res, q, sMin, t, st, ac, sc);
+    }
+  }
 #else
   vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
   if (uMini == 0) {

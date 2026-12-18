@@ -247,7 +247,7 @@ final class FleetNativeTests: XCTestCase {
     XCTAssertTrue((1...spec.plainCount).contains(fallback))
     XCTAssertEqual(spec.resolveLook(forCommodoreId: "comm-alpha", in: [:]).base, fallback)
 
-    // Verify promoted quaker forces tone = nil and ignores activity
+    // Verify promoted quaker forces tone = nil and supports activity
     let book: [String: MongleLook] = [
       key: MongleLook(base: 16, tone: "crimson"),
     ]
@@ -258,7 +258,7 @@ final class FleetNativeTests: XCTestCase {
     XCTAssertEqual(spec.stateName(for: "error"), "error")
     XCTAssertEqual(spec.stateName(for: "retrying"), "error")
     XCTAssertEqual(spec.stateName(for: "idle"), "idle")
-    XCTAssertNil(spec.activityName(for: CommodoreRunStatus(phase: "turn", step: "think", reason: nil, nextWakeAt: nil), isQuaker: true))
+    XCTAssertEqual(spec.activityName(for: CommodoreRunStatus(phase: "turn", step: "think", reason: nil, nextWakeAt: nil), isQuaker: true), "think")
     XCTAssertEqual(spec.activityName(for: CommodoreRunStatus(phase: "turn", step: "think", reason: nil, nextWakeAt: nil), isQuaker: false), "think")
 
     // Verify avatar book JSON parser skips malformed/overflow entries without trapping

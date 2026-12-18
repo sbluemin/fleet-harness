@@ -201,8 +201,7 @@ private struct MongleMetalRepresentable: UIViewRepresentable {
       self.spec = spec
       self.input = input
       self.onFirstFrame = onFirstFrame
-      let initialPreset = spec.preset(forBase: input.baseId)
-      let suppressActivity = initialPreset.morph > 0 || input.size <= 12
+      let suppressActivity = input.size <= 12
       let initialActivity = (input.state == "running" && !suppressActivity) ? input.activity : nil
       self.settledActivity = initialActivity
       self.targetActivity = initialActivity
@@ -253,8 +252,7 @@ private struct MongleMetalRepresentable: UIViewRepresentable {
     }
 
     private func effectiveTargetActivity(for input: MongleAvatarInput) -> String? {
-      let preset = spec.preset(forBase: input.baseId)
-      if preset.morph > 0 || input.size <= 12 {
+      if input.size <= 12 {
         return nil
       }
       return input.activity

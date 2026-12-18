@@ -208,7 +208,7 @@ class SecurityAndProtocolTest {
   }
 
   @Test
-  fun onlyOrdinaryPresetsUseCommodoreActivityProps() {
+  fun bothOrdinaryAndQuakerPresetsUseCommodoreActivityProps() {
     val spec = loadBundledSpec()
     fun activity(base: Int): String? {
       val preset = spec.preset(base)
@@ -222,7 +222,7 @@ class SecurityAndProtocolTest {
       ).settledActivity
     }
     assertEquals("edit", activity(1))
-    assertNull(activity(16))
+    assertEquals("edit", activity(16))
   }
 
   @Test

@@ -25,7 +25,8 @@ flat out float uBadgeScaleOut;
 flat out vec4  uRig0; // offset.xyz, roll
 flat out vec4  uRig1; // scale.xyz, yawAdd
 flat out vec4  uRig2; // pitchAdd, eyeShift.xy, eyeBlink
-flat out vec4  uRig3; // floorGlow, floorScale, floorShiftX, wingFlap
+flat out vec4  uRig3; // floorGlow, floorScale, floorShiftX, wingFlapL
+flat out vec4  uRig4; // wingFlapR, wingFwdL, wingFwdR, reserved
 
 const vec2 P[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
 const float GLSL_PI = 3.14159;
@@ -47,7 +48,10 @@ struct MongleAnimRig {
   float floorGlow;
   float floorScale;
   float floorShiftX;
-  float wingFlap;
+  float wingFlapL;
+  float wingFlapR;
+  float wingFwdL;
+  float wingFwdR;
 };
 
 MongleAnimRig computeAnimRigFor(
@@ -74,7 +78,10 @@ MongleAnimRig computeAnimRigFor(
   r.floorGlow = 0.0;
   r.floorScale = 1.0;
   r.floorShiftX = 0.0;
-  r.wingFlap = 0.0;
+  r.wingFlapL = 0.0;
+  r.wingFlapR = 0.0;
+  r.wingFwdL = 0.0;
+  r.wingFwdR = 0.0;
 
   if (frozen == 1) {
     // 정지 자세 — 움직임을 꺼도 상태와 활동의 실루엣은 읽힌다.
@@ -88,6 +95,17 @@ MongleAnimRig computeAnimRigFor(
       else if (activity == 7) { r.eyeBlink = 0.76; }
       else if (activity == 8) { r.scaleX = 0.90; r.scaleY = 1.08; r.scaleZ = 0.94; r.eyeBlink = 0.36; }
       else if (activity == 9) { r.eyeBlink = 0.56; }
+      if (quaker > 0 && mini == 0) {
+        if (activity == 1) { r.wingFlapL = 0.22; r.wingFwdL = 0.58; r.wingFlapR = -0.14; r.wingFwdR = -0.05; }
+        else if (activity == 2) { r.wingFlapL = -0.12; r.wingFlapR = 0.04; r.wingFwdL = 0.88; r.wingFwdR = 0.88; }
+        else if (activity == 3) { r.wingFlapL = -0.14; r.wingFlapR = -0.04; r.wingFwdL = 0.82; r.wingFwdR = 0.78; }
+        else if (activity == 4) { r.wingFlapL = 0.50; r.wingFlapR = 0.50; r.wingFwdL = 0.14; r.wingFwdR = 0.14; }
+        else if (activity == 5) { r.wingFlapL = -0.18; r.wingFwdL = -0.10; r.wingFlapR = 0.14; r.wingFwdR = 0.62; }
+        else if (activity == 6) { r.wingFlapL = -0.22; r.wingFwdL = -0.08; r.wingFlapR = 0.62; r.wingFwdR = -0.10; }
+        else if (activity == 7) { r.wingFlapL = 0.30; r.wingFlapR = 0.04; r.wingFwdL = 0.45; r.wingFwdR = 0.32; }
+        else if (activity == 8) { r.wingFlapL = 0.16; r.wingFlapR = 0.16; r.wingFwdL = 0.88; r.wingFwdR = 0.88; }
+        else if (activity == 9) { r.wingFlapL = -0.16; r.wingFlapR = -0.16; r.wingFwdL = 0.08; r.wingFwdR = 0.08; }
+      }
     } else if (state == 2) {
       r.eyeY = 0.04;
       r.floorGlow = 0.85;
@@ -111,7 +129,9 @@ MongleAnimRig computeAnimRigFor(
   if (quaker > 0) {
     float wAmp = (state == 1 || state == 2) ? 0.30 : ((state == 7 || state == 9) ? 0.03 : 0.14);
     float wSpd = (state == 1 || state == 2) ? 6.8 : 3.2;
-    r.wingFlap = sin(t * wSpd) * wAmp;
+    float baseFlap = sin(t * wSpd) * wAmp;
+    r.wingFlapL = baseFlap;
+    r.wingFlapR = baseFlap;
   }
 
   if (mini == 1) {
@@ -167,6 +187,12 @@ MongleAnimRig computeAnimRigFor(
       r.scaleY = 1.0 - w * 0.025;
       r.eyeX = sin(t * 1.5) * 0.045;
       r.eyeY = 0.045;
+      if (quaker > 0) {
+        r.wingFlapL = 0.16 + abs(sin(t * 4.5)) * 0.22;
+        r.wingFwdL = 0.58;
+        r.wingFlapR = -0.14 + w * 0.05;
+        r.wingFwdR = -0.05;
+      }
     } else if (activity == 2) {
       float scan = sin(t * 2.6);
       r.pitchAdd = 0.08 + sin(t * 5.2) * 0.025;
@@ -174,6 +200,12 @@ MongleAnimRig computeAnimRigFor(
       r.scaleY = 0.98;
       r.eyeX = scan * 0.055;
       r.eyeY = -0.04;
+      if (quaker > 0) {
+        r.wingFlapL = -0.12;
+        r.wingFwdL = 0.88;
+        r.wingFlapR = -0.10 + max(0.0, sin(t * 2.8)) * 0.26;
+        r.wingFwdR = 0.88;
+      }
     } else if (activity == 3) {
       float w = sin(t * 7.8);
       r.scaleX = 1.0 + w * 0.075;
@@ -183,6 +215,12 @@ MongleAnimRig computeAnimRigFor(
       r.eyeX = -0.02;
       r.eyeY = -0.035;
       r.eyeBlink = 0.82;
+      if (quaker > 0) {
+        r.wingFlapL = -0.14;
+        r.wingFwdL = 0.82;
+        r.wingFlapR = -0.06 + cos(t * 11.0) * 0.13;
+        r.wingFwdR = 0.78 + sin(t * 14.0) * 0.07;
+      }
     } else if (activity == 4) {
       float p = fract(t * 0.85);
       float j = max(0.0, sin(p * GLSL_PI));
@@ -192,6 +230,13 @@ MongleAnimRig computeAnimRigFor(
       r.scaleY = 1.0 + sq * 0.10;
       r.scaleZ = 1.0 - sq * 0.06;
       r.eyeBlink = (p < 0.18 || p > 0.82) ? 0.45 : 1.0;
+      if (quaker > 0) {
+        float pump = 0.28 + sin(t * 11.0) * 0.44;
+        r.wingFlapL = pump;
+        r.wingFlapR = pump;
+        r.wingFwdL = 0.14;
+        r.wingFwdR = 0.14;
+      }
     } else if (activity == 5) {
       float sc = sin(t * 2.6);
       r.offX = sc * 0.11;
@@ -200,6 +245,12 @@ MongleAnimRig computeAnimRigFor(
       r.scaleY = 1.04;
       r.eyeX = sc * 0.055;
       r.eyeY = 0.025;
+      if (quaker > 0) {
+        r.wingFlapL = -0.18;
+        r.wingFwdL = -0.10;
+        r.wingFlapR = 0.14 + sc * 0.08;
+        r.wingFwdR = 0.62;
+      }
     } else if (activity == 6) {
       float w = sin(t * 4.2);
       r.offY = max(0.0, w) * 0.09;
@@ -208,12 +259,26 @@ MongleAnimRig computeAnimRigFor(
       r.yawAdd = 0.14;
       r.eyeX = 0.045;
       r.eyeY = 0.01;
+      if (quaker > 0) {
+        r.wingFlapL = -0.22;
+        r.wingFwdL = -0.08;
+        r.wingFlapR = 0.56 + sin(t * 7.0) * 0.26;
+        r.wingFwdR = -0.10;
+      }
     } else if (activity == 7) {
       float talk = abs(sin(t * 5.8));
       r.offY = talk * 0.065;
       r.scaleX = 1.0 - talk * 0.035;
       r.scaleY = 1.0 + talk * 0.045;
       r.eyeBlink = 0.78;
+      if (quaker > 0) {
+        float gL = max(0.0, sin(t * 5.8));
+        float gR = max(0.0, -sin(t * 5.8));
+        r.wingFlapL = 0.05 + gL * 0.42;
+        r.wingFlapR = 0.05 + gR * 0.42;
+        r.wingFwdL = 0.38 + gL * 0.20;
+        r.wingFwdR = 0.38 + gR * 0.20;
+      }
     } else if (activity == 8) {
       float sq = 0.5 + 0.5 * sin(t * 3.8);
       r.scaleX = mix(1.05, 0.84, sq);
@@ -221,6 +286,14 @@ MongleAnimRig computeAnimRigFor(
       r.scaleZ = mix(1.02, 0.90, sq);
       r.roll = sin(t * 1.9) * 0.16;
       r.eyeBlink = mix(0.9, 0.32, sq);
+      if (quaker > 0) {
+        float wf = mix(-0.08, 0.26, sq);
+        float wd = mix(0.30, 1.10, sq);
+        r.wingFlapL = wf;
+        r.wingFlapR = wf;
+        r.wingFwdL = wd;
+        r.wingFwdR = wd;
+      }
     } else {
       // background: 느린 호흡과 반쯤 감은 눈
       float bg = sin(t * 2.2);
@@ -228,6 +301,13 @@ MongleAnimRig computeAnimRigFor(
       r.scaleY = 1.0 - bg * 0.05;
       r.scaleZ = 1.0 + bg * 0.02;
       r.eyeBlink = 0.56;
+      if (quaker > 0) {
+        float bf = -0.16 + bg * 0.06;
+        r.wingFlapL = bf;
+        r.wingFlapR = bf;
+        r.wingFwdL = 0.08;
+        r.wingFwdR = 0.08;
+      }
     }
   } else if (state == 2) {
     float cyc = fract(t / 2.2);
@@ -312,8 +392,19 @@ MongleAnimRig computeMongleAnimRig() {
   outRig.floorGlow = mix(prev.floorGlow, curr.floorGlow, k);
   outRig.floorScale = mix(prev.floorScale, curr.floorScale, k);
   outRig.floorShiftX = mix(prev.floorShiftX, curr.floorShiftX, k);
-  outRig.wingFlap = mix(prev.wingFlap, curr.wingFlap, k);
+  outRig.wingFlapL = mix(prev.wingFlapL, curr.wingFlapL, k);
+  outRig.wingFlapR = mix(prev.wingFlapR, curr.wingFlapR, k);
+  outRig.wingFwdL = mix(prev.wingFwdL, curr.wingFwdL, k);
+  outRig.wingFwdR = mix(prev.wingFwdR, curr.wingFwdR, k);
   return outRig;
+}
+
+bool hasActivityProps(int state, int activity, int quaker) {
+  if (state != 1 || activity == 0 || activity == 9) return false;
+  if (quaker > 0) {
+    return activity == 1 || activity == 2 || activity == 3 || activity == 5 || activity == 6 || activity == 7;
+  }
+  return true;
 }
 
 bool isBadgeState(int state) {
@@ -327,13 +418,13 @@ void main() {
 
   MongleAnimRig rig = computeMongleAnimRig();
 
-  bool hasStateProps = (uState == 1 && uActivity != 0);
-  bool hasPrevProps = (uPrevState == 1 && uPrevActivity != 0);
+  bool hasStateProps = hasActivityProps(uState, uActivity, uQuaker);
+  bool hasPrevProps = hasActivityProps(uPrevState, uPrevActivity, uQuaker);
   bool propsBlending = (uStatic == 0 && uTransBlend < 0.999 && (uPrevState != uState || uPrevActivity != uActivity));
   int propPasses = 0;
   float propScaleIn = 1.0;
   float propScaleOut = 0.0;
-  if (uMini == 0 && uQuaker == 0) {
+  if (uMini == 0) {
     if (!propsBlending) {
       if (hasStateProps) propPasses = 1;
     } else if (hasStateProps || hasPrevProps) {
@@ -368,5 +459,6 @@ void main() {
   uRig0 = vec4(rig.offX, rig.offY, rig.offZ, rig.roll);
   uRig1 = vec4(rig.scaleX, rig.scaleY, rig.scaleZ, rig.yawAdd);
   uRig2 = vec4(rig.pitchAdd, rig.eyeX, rig.eyeY, rig.eyeBlink);
-  uRig3 = vec4(rig.floorGlow, rig.floorScale, rig.floorShiftX, rig.wingFlap);
+  uRig3 = vec4(rig.floorGlow, rig.floorScale, rig.floorShiftX, rig.wingFlapL);
+  uRig4 = vec4(rig.wingFlapR, rig.wingFwdL, rig.wingFwdR, 0.0);
 }
