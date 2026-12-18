@@ -1,3 +1,4 @@
+import type { DecisionDraft } from "./decision-draft.js";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import type { ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import type { ReactNode } from "react";
@@ -48,15 +49,9 @@ export interface ConversationHold {
   readonly reveal?: { readonly label: LocalizedText; readonly run: () => void };
 }
 
-export interface DecisionDraft {
-  readonly picks: Readonly<Record<string, readonly string[]>>;
-  readonly texts: Readonly<Record<string, string>>;
-}
-
 export interface ConversationDecision {
-  /** 접어도 답을 보관하는 표면은 카드를 다시 열 때 초안을 돌려준다. */
-  readonly initialDraft?: DecisionDraft;
-  readonly onDraftChange?: (draft: DecisionDraft) => void;
+  /** 같은 질문을 함께 띄우거나 다시 여는 표면은 한 초안을 공유한다. */
+  readonly draft?: DecisionDraft;
   readonly id: string;
   readonly title: string;
   readonly createdAt: number;

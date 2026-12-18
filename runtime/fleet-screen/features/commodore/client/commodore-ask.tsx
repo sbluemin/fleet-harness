@@ -58,7 +58,7 @@ function askDecision(ask: CommodoreAsk, { theaterId, contextTheaterId, t, onEnde
 }): ConversationDecision {
   const objectiveId = ask.objectiveId;
   return {
-    ...commodoreAskDraft(theaterId, ask.id),
+    draft: commodoreAskDraft(theaterId, ask.id),
     id: ask.id,
     title: ask.questions[0]?.text ?? "",
     createdAt: ask.at,

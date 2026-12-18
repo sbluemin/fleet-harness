@@ -1,7 +1,7 @@
 import type { CommodoreClientDeps, CommodoreTasksList } from "./deps.js";
 import { useCallback, useEffect, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { uploadComposerAttachment, discardComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
-import type { DecisionDraft } from "../../execution/shared/conversation/types.js";
+import { createDecisionDraft, type DecisionDraft } from "../../execution/shared/conversation/decision-draft.js";
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
@@ -1138,17 +1138,19 @@ export const stopCommodore = (commodoreId: string) => write(commodoreId, "/commo
 export const clearCommodore = (theaterId: string) => write(theaterId, "/commodore/clear", { confirm: true });
 
 /** 같은 연결·사령관 안에서도 질문마다 따로 보관한다. 접힌 채 끝난 질문도 상태 수신 시 정리한다. */
-export function commodoreAskDraft(commodoreId: string, askId: string) {
+export function commodoreAskDraft(commodoreId: string, askId: string): DecisionDraft {
   const { bucket } = resolveBucket();
-  const initialDraft = bucket.askDrafts.get(commodoreId)?.get(askId);
-  return {
-    ...(initialDraft ? { initialDraft } : {}),
-    onDraftChange(draft: DecisionDraft) {
-      const drafts = bucket.askDrafts.get(commodoreId) ?? new Map<string, DecisionDraft>();
-      drafts.set(askId, draft);
-      bucket.askDrafts.set(commodoreId, drafts);
-    },
-  };
+  let drafts = bucket.askDrafts.get(commodoreId);
+  if (!drafts) {
+    drafts = new Map();
+    bucket.askDrafts.set(commodoreId, drafts);
+  }
+  let draft = drafts.get(askId);
+  if (!draft) {
+    draft = createDecisionDraft();
+    drafts.set(askId, draft);
+  }
+  return draft;
 }
 
 /** 이미 끝났거나 사라진 질문의 거절 — 화면이 낡았다는 뜻이라 상태를 한 번 다시 읽는다. */

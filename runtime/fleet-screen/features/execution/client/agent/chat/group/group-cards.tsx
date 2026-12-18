@@ -1,4 +1,5 @@
-import type { ConversationDecision, ConversationSpeaker, DecisionDraft, GroupConversationActions, GroupDecisionAnswer } from "../../../../shared/conversation/types.js";
+import { createDecisionDraft } from "../../../../shared/conversation/decision-draft.js";
+import type { ConversationDecision, ConversationSpeaker, GroupConversationActions, GroupDecisionAnswer } from "../../../../shared/conversation/types.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
@@ -41,14 +42,9 @@ export function DecisionCard(props: DecisionCardProps) {
 
 function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }: DecisionCardProps) {
   const t = getGroupT(language);
-  const [draft, setDraft] = React.useState<DecisionDraft>(() => decision.initialDraft ?? { picks: {}, texts: {} });
-  const { picks, texts } = draft;
-  const saved = React.useRef(draft);
-  React.useLayoutEffect(() => {
-    if (saved.current === draft) return;
-    saved.current = draft;
-    decision.onDraftChange?.(draft);
-  }, [draft, decision.onDraftChange]);
+  const [localDraft] = React.useState(createDecisionDraft);
+  const draft = decision.draft ?? localDraft;
+  const { picks, texts } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const [sending, setSending] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const [givingBack, setGivingBack] = React.useState(false);
@@ -69,7 +65,7 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
   const ready = decision.questions.every((question) => answered(question.id));
   const submitPath = decision.answer;
 
-  const toggle = (questionId: string, optionId: string, multi: boolean) => setDraft((current) => {
+  const toggle = (questionId: string, optionId: string, multi: boolean) => draft.update((current) => {
     const now = current.picks[questionId] ?? [];
     const on = now.includes(optionId);
     const selected = multi ? (on ? now.filter((id) => id !== optionId) : [...now, optionId]) : (on ? [] : [optionId]);
@@ -138,7 +134,7 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
         aria-label={t("group.decision.own")}
         onChange={(event) => {
           const value = event.target.value;
-          setDraft((current) => ({ ...current, texts: { ...current.texts, [question.id]: value } }));
+          draft.update((current) => ({ ...current, texts: { ...current.texts, [question.id]: value } }));
         }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing || event.repeat) return;
