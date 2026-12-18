@@ -68,6 +68,9 @@
   box-shadow: var(--focus-face);
 }
 
+@keyframes console-dialog-scrim-in { from { opacity: 0; } }
+@keyframes console-dialog-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
+
 /* Shared confirm dialog — 제목·X·구분선 없는 질문 한 문장과 같은 너비의 둥근 알약 두 개.
    파괴적 실행은 coral 채움(coral remains danger-only), 비파괴는 기존 primary(brass)다. */
 /* [doctrine] 알약 단추의 hover는 채움 단추 문법(fc-btn--primary)을 따른다 — 중립 워시 오버레이는

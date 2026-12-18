@@ -479,10 +479,10 @@ export function DecisionPacket({
     return out.sort((a, b) => a.ask.at - b.ask.at || (a.ask.id < b.ask.id ? -1 : a.ask.id > b.ask.id ? 1 : 0));
   }, [asks, commRev, commodoreIds, commodoreNames]);
 
-  // 대기 큐 구성: 보드 triageItems 순서 그대로 + 열린 사령관 질문(openAsks) 단계
+  // 대기 목록과 같은 순서로 미답 질문을 먼저 보여 준다.
   const steps = useMemo<readonly PacketStep[]>(() => [
-    ...entries.map((entry): PacketStep => ({ kind: "objective", key: objectiveStepKey(entry.id), entry })),
     ...askItems.map((item): PacketStep => ({ kind: "ask", key: askStepKey(item.commodoreId, item.ask.id), item })),
+    ...entries.map((entry): PacketStep => ({ kind: "objective", key: objectiveStepKey(entry.id), entry })),
   ], [askItems, entries]);
 
   const [initial] = useState(() => resolveInitialSelection(steps, focusObjectiveId, resume));
@@ -634,7 +634,8 @@ export function DecisionPacket({
       if (!filterChanged && (holdsCleared || proposalsCleared || reviewCleared)) {
         setResolvedCount((count) => count + 1);
         if (steps.length > 1) {
-          const nextIdx = currentIndex + 1 < steps.length ? currentIndex + 1 : 0;
+          // 넘김이 해소된 목표가 사령관 확인 그룹으로 옮겨져도 원래 자리의 다음 판단을 건너뛰지 않는다.
+          const nextIdx = holdsCleared && currentIndex > prev.index ? prev.index : (currentIndex + 1) % steps.length;
           const nextStep = steps[nextIdx]!;
           setActiveKey(nextStep.key);
           setLastIndex(nextIdx);

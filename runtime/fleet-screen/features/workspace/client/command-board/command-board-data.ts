@@ -8,16 +8,17 @@ import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/ex
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { commodoreSectionLabel, useCommodoreList, useCommodoreSidebarLayout, useSidebarOrder } from "../../../commodore/client/commodore-list.js";
 import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-sections.js";
-import { messageCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../commodore/client/commodore-state.js";
+import { type CommodoreMessageReceipt, messageCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../commodore/client/commodore-state.js";
 import { MAX_COMMODORE_REFERENCES } from "../../../commodore/client/commodore-reference-input.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { loadBoard, objectivesApi, useAllObjectives } from "../../../objectives/client/objectives-state.js";
+import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevision, loadBoard, objectivesApi, subscribeFinishedObjectivesStore, useAllObjectives } from "../../../objectives/client/objectives-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
 import { missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { reconcileCommandBoardMoves } from "./command-board-store.js";
 import { useClusterIndex } from "../objective-clusters.js";
 
 export type CommandBoardColumnId = "fresh" | "active" | "review" | "done";
@@ -136,9 +137,10 @@ export function resolveCommandBoardStepTarget(
 }
 
 export interface CommandBoardPendingDispatch {
-  readonly cardId: string;
+  readonly fromColumn: CommandBoardColumnId;
   readonly targetColumn: CommandBoardColumnId | null;
   readonly acceptedAt: number | null;
+  readonly receipt?: CommodoreMessageReceipt | undefined;
 }
 
 export function createPendingDispatch(
@@ -146,21 +148,10 @@ export function createPendingDispatch(
   targetColumn: CommandBoardColumnId | null,
 ): CommandBoardPendingDispatch {
   return {
-    cardId: item.id,
+    fromColumn: item.column,
     targetColumn,
     acceptedAt: null,
   };
-}
-
-/** 전송 중은 유지하고, 접수 후에는 항목 제거 또는 같은 목표의 targetColumn 도달 시에만 대기 상태를 종료(null)한다. */
-export function reconcilePendingDispatch(
-  entry: CommandBoardPendingDispatch,
-  item: CommandBoardCardItem | null | undefined,
-): CommandBoardPendingDispatch | null {
-  if (entry.acceptedAt === null) return entry;
-  if (!item) return null;
-  if (entry.targetColumn !== null && item.id === entry.cardId && item.column === entry.targetColumn) return null;
-  return entry;
 }
 
 export interface CommandBoardCommodore {
@@ -278,17 +269,17 @@ function compareCards(a: CommandBoardCardItem, b: CommandBoardCardItem): number 
   return b.updatedAt - a.updatedAt;
 }
 
-/** 검토 대기함·단일 배지 기준에 해당하는 목표(`review ∪ overdue`, 완료 제외)를 1목표=1건으로 추려 보드 정렬 순으로 돌려준다. */
+/** 검토 대기함·단일 배지 기준에 해당하는 목표(`사람에게 넘긴 판단 ∪ review ∪ overdue`)를 1목표=1건으로 추려 보드 정렬 순으로 돌려준다. */
 export function selectTriageItems(items: readonly CommandBoardCardItem[]): readonly CommandBoardCardItem[] {
   const seen = new Set<string>();
   const out: CommandBoardCardItem[] = [];
   for (const item of items) {
-    if (item.column !== "review" && !(item.column !== "done" && item.due?.overdue === true)) continue;
+    if (item.column !== "review" && !(item.column !== "done" && item.due?.overdue) && !item.personHolds?.length) continue;
     if (seen.has(item.id)) continue;
     seen.add(item.id);
     out.push(item);
   }
-  return out.sort(compareCards);
+  return out.sort((a, b) => Number(b.personHolds.length > 0) - Number(a.personHolds.length > 0) || compareCards(a, b));
 }
 
 /** 검토 대기함 필터와 동일한 조건으로 열린 사령관 질문을 거른다 — 기한 필터가 켜져 있으면 빈 배열을 돌려 독 배지와 본문 합계를 일치시킨다. */
@@ -324,6 +315,7 @@ export function computeCommandBoardCounts(
   let done = 0;
   let overdue = 0;
   for (const item of items) {
+    if (item.objective.archived) continue;
     if (item.column === "fresh") fresh += 1;
     else if (item.column === "active") active += 1;
     else if (item.column === "review") review += 1;
@@ -386,10 +378,24 @@ export function useCommandBoardData(hydrate = true): {
   const rawCommodores = useCommodoreList();
   const sidebarOrder = useSidebarOrder();
   const sidebarLayout = useCommodoreSidebarLayout();
-  const objectives = useAllObjectives();
+  const listed = useAllObjectives();
   const clusterIndex = useClusterIndex();
   const consoleState = useConsoleState();
   const contextServer = useOptionalActiveServerStore();
+
+  // 사령관 결정 목록처럼 완료 뒤에도 사람이 선택할 후속이 남을 수 있다.
+  const readFinishedRevision = () => finishedObjectivesRevision(contextServer ?? undefined);
+  const finishedRevision = useSyncExternalStore(subscribeFinishedObjectivesStore, readFinishedRevision, readFinishedRevision);
+  const objectives = useMemo(() => {
+    const seen = new Set(listed.map((item) => item.id));
+    const decisions = rawCommodores.flatMap(({ commodoreId }) =>
+      finishedObjectives(commodoreId, contextServer ?? undefined).filter((item) =>
+        !seen.has(item.id) && livePersonHolds(item).length > 0,
+      ),
+    );
+    return decisions.length ? [...listed, ...decisions] : listed;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- finishedRevision tracks the per-owner finished lists.
+  }, [contextServer, finishedRevision, listed, rawCommodores]);
 
   // 지휘판이 열리면 모든 사령관의 보드를 한 번씩 적재해 시작 전·완료 목표가 빠지지 않게 한다.
   useEffect(() => {
@@ -398,8 +404,9 @@ export function useCommandBoardData(hydrate = true): {
     if (!api) return;
     for (const row of rawCommodores) {
       void loadBoard(api, row.commodoreId);
+      ensureFinishedObjectives(row.commodoreId, contextServer ?? undefined);
     }
-  }, [hydrate, rawCommodores]);
+  }, [contextServer, hydrate, rawCommodores]);
 
   const commodores = useMemo<readonly CommandBoardCommodore[]>(() => {
     const rank = (id: string) => {
@@ -491,7 +498,7 @@ export function useCommandBoardData(hydrate = true): {
         }
       }
 
-      const needsAttention = column === "review" || overdue || recordActivity === "awaiting" || objective.awaitingHandoff;
+      const needsAttention = holds.length > 0 || column === "review" || overdue || recordActivity === "awaiting" || objective.awaitingHandoff;
       out.push({
         id: objective.id,
         commodoreId: objective.commodoreId,
@@ -515,6 +522,10 @@ export function useCommandBoardData(hydrate = true): {
 
     return out.sort(compareCards);
   }, [clusterIndex.clusters, commodores, consoleState.objectiveRecordRuntime, consoleState.objectiveRecords, language, objectives, t]);
+
+  useEffect(() => {
+    if (!hydrate) reconcileCommandBoardMoves(items, contextServer ?? undefined);
+  }, [contextServer, hydrate, items]);
 
   const readOpenAsksSignature = useCallback((): string => {
     if (commodores.length === 0) return "";

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
@@ -40,7 +40,6 @@ import {
   formatShortDueDate,
   isCommandBoardPresetComplete,
   latestCompletedMissionTitle,
-  reconcilePendingDispatch,
   resolveCommandBoardMove,
   resolveCommandBoardStepTarget,
   selectTriageItems,
@@ -57,6 +56,8 @@ import {
   clearCommandBoardReview,
   enterConversationFromCommandBoard,
   getQuickDraft,
+  recordCommandBoardMove,
+  reconcileCommandBoardMoves,
   setCommandBoardOnlyAttention,
   setCommandBoardOnlyDue,
   setCommandBoardOnlyOverdue,
@@ -293,9 +294,17 @@ const CARD_SETTLE_FALLBACK_MS = 280;
 const COUNT_BUMP_FALLBACK_MS = 280;
 
 function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return (typeof document !== "undefined" && document.documentElement.dataset.reduceMotion === "on")
+    || (typeof window !== "undefined" && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+function alignBoardColumn(canvas: HTMLElement | null, column: CommandBoardColumnId) {
+  canvas?.querySelector<HTMLElement>(`[data-command-board-col="${column}"]`)?.scrollIntoView?.({
+    behavior: prefersReducedMotion() ? "auto" : "smooth",
+    inline: "start",
+    block: "nearest",
+  });
 }
 
 function supportsCssExitMotion(): boolean {
@@ -314,7 +323,7 @@ function usePresenceMotion(open: boolean, fallbackMs = EXIT_MOTION_FALLBACK_MS):
   readonly finishClosing: () => void;
 } {
   const [mounted, setMounted] = useState(open);
-  const canAnimate = supportsCssExitMotion();
+  const canAnimate = supportsCssExitMotion() && !prefersReducedMotion();
 
   useEffect(() => {
     if (open) {
@@ -494,28 +503,28 @@ function useCardFlipMotion(
 const DISPATCH_NOTICE_MS = 4_500;
 
 /** POST 중에만 같은 카드의 재전송을 막는다. 접수된 이동 요청은 후속 일반 지시와 별도로 추적한다. */
-function useCardDispatches(items: readonly CommandBoardCardItem[]) {
+function useCardDispatches(server: ServerStore | null, moves: ReadonlyMap<string, CommandBoardPendingDispatch>) {
   const inFlight = useRef(new Set<string>());
   const [notices, setNotices] = useState<ReadonlyMap<string, CommandBoardPendingDispatch>>(() => new Map());
-  const [moves, setMoves] = useState<ReadonlyMap<string, CommandBoardPendingDispatch>>(() => new Map());
 
   const beginDispatch = useCallback((item: CommandBoardCardItem, target: CommandBoardColumnId | null) => {
-    if (inFlight.current.has(item.id)) return null;
-    inFlight.current.add(item.id);
+    const key = cardDraftKey(item.commodoreId, item.id);
+    if (inFlight.current.has(key)) return null;
+    inFlight.current.add(key);
     const entry = createPendingDispatch(item, target);
-    setNotices((prev) => new Map(prev).set(item.id, entry));
-    return (accepted: boolean) => {
-      inFlight.current.delete(item.id);
-      const receipt = { ...entry, acceptedAt: Date.now() };
+    setNotices((prev) => new Map(prev).set(key, entry));
+    return (accepted: boolean, receipt?: CommodoreMessageReceipt) => {
+      inFlight.current.delete(key);
+      const notice = { ...entry, acceptedAt: Date.now(), receipt };
       setNotices((prev) => {
         const next = new Map(prev);
-        if (accepted && !target) next.set(item.id, receipt);
-        else next.delete(item.id);
+        if (accepted && !target) next.set(key, notice);
+        else next.delete(key);
         return next;
       });
-      if (accepted && target) setMoves((prev) => new Map(prev).set(item.id, receipt));
+      if (accepted && target) recordCommandBoardMove(key, notice, server);
     };
-  }, []);
+  }, [server]);
 
   // 일반 지시의 접수 안내만 자동으로 숨긴다. 시간 경과는 이동의 근거가 아니다.
   useEffect(() => {
@@ -533,21 +542,12 @@ function useCardDispatches(items: readonly CommandBoardCardItem[]) {
     return () => clearTimeout(timer);
   }, [notices]);
 
-  useEffect(() => {
-    if (!moves.size) return;
-    const byId = new Map(items.map((item) => [item.id, item]));
-    setMoves((prev) => {
-      const next = new Map(prev);
-      for (const [id, entry] of prev) {
-        if (!reconcilePendingDispatch(entry, byId.get(id))) next.delete(id);
-      }
-      return next.size === prev.size ? prev : next;
-    });
-  }, [items, moves]);
-
   function dispatchFor(item: CommandBoardCardItem) {
-    const move = moves.get(item.id);
-    return notices.get(item.id) ?? (move && reconcilePendingDispatch(move, item)) ?? null;
+    const key = cardDraftKey(item.commodoreId, item.id);
+    const notice = notices.get(key);
+    if (notice?.acceptedAt === null) return notice;
+    const move = moves.get(key);
+    return move?.fromColumn === item.column ? move : notice ?? null;
   }
   return { beginDispatch, dispatchFor };
 }
@@ -593,7 +593,11 @@ export function CommandBoardStage() {
   const [decisionTarget, setDecisionTarget] = useState<PersonHoldTarget>();
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
-  const { beginDispatch, dispatchFor } = useCardDispatches(board.items);
+  const { beginDispatch, dispatchFor } = useCardDispatches(activeServer, store.moves);
+  // 응답보다 열 변경이 먼저 도착한 경우에도 영수증을 바로 정리한다.
+  useEffect(() => {
+    if (store.moves.size) reconcileCommandBoardMoves(board.items, activeServer);
+  }, [activeServer, board.items, store.moves]);
   const [modal, setModal] = useState<ActiveModal | null>(null);
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -622,6 +626,7 @@ export function CommandBoardStage() {
   const filterMotion = usePresenceMotion(filterOpen);
   const doneMenuMotion = usePresenceMotion(doneMenuOpen);
   const packetMotion = usePresenceMotion(store.viewMode === "triage" && triageMode === "packet", PACKET_EXIT_MOTION_MS);
+  const createMotion = usePresenceMotion(modal?.kind === "create", 260);
   const toastMotion = usePresenceMotion(toast !== null);
   const activeToast = toast ?? renderedToast;
 
@@ -644,6 +649,7 @@ export function CommandBoardStage() {
   }, []);
 
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  const beforeDetailLeft = useRef<number | null>(null);
   const colListFreshRef = useRef<HTMLDivElement | null>(null);
   const colListActiveRef = useRef<HTMLDivElement | null>(null);
   const colListReviewRef = useRef<HTMLDivElement | null>(null);
@@ -656,7 +662,7 @@ export function CommandBoardStage() {
   const selectedCard = selectedCardId ? itemMap.get(selectedCardId) ?? null : null;
   const selectedCommodore = selectedCard ? commodoreMap.get(selectedCard.commodoreId) ?? null : null;
   const restoreCardTriggerFocus = useCallback(() => {
-    if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus();
+    if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus({ preventScroll: true });
   }, []);
   const desktopSheet = useCardSheetPresentation(selectedCard, selectedCommodore, {
     onExited: restoreCardTriggerFocus,
@@ -667,6 +673,30 @@ export function CommandBoardStage() {
     active: !!desktopSheet.presented,
     splitRef: detailDockRef,
   });
+
+  // 도크가 열리며 열 너비와 스냅 지점이 바뀐다. 분할이 끝난 좌표에서 열 탐색과 같은 동작을 쓴다.
+  const detailOpen = !!desktopSheet.presented;
+  const selectedColumn = selectedCard?.column;
+  useLayoutEffect(() => {
+    const canvas = canvasScrollRef.current;
+    if (!detailOpen) {
+      if (canvas && beforeDetailLeft.current !== null) canvas.scrollLeft = beforeDetailLeft.current;
+      beforeDetailLeft.current = null;
+      return;
+    }
+    if (!canvas || !selectedColumn || store.viewMode !== "unified") return;
+    const dock = detailDockRef.current;
+    if (!dock || window.getComputedStyle(dock).position === "absolute") return;
+    const align = () => alignBoardColumn(canvas, selectedColumn);
+    const entering = dock.getAnimations?.().find((animation) => animation.playState === "running");
+    if (!entering) {
+      align();
+      return;
+    }
+    let cancelled = false;
+    void entering.finished.then(() => { if (!cancelled) align(); }, () => {});
+    return () => { cancelled = true; };
+  }, [detailOpen, selectedCardId, selectedColumn, store.viewMode]);
 
   // 서버 전환·멈춤 오버레이의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
   usePopupDismiss({
@@ -692,7 +722,7 @@ export function CommandBoardStage() {
       if (reason !== "escape") desktopSheet.dismissImmediately();
       setCommandBoardSelectedCardId(null);
       if (reason === "escape" && lastOpenedCardTriggerRef.current?.isConnected) {
-        lastOpenedCardTriggerRef.current.focus();
+        lastOpenedCardTriggerRef.current.focus({ preventScroll: true });
       }
     },
   });
@@ -833,6 +863,8 @@ export function CommandBoardStage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard]);
 
+  const inTriage = store.viewMode === "triage";
+  const listedCount = inTriage ? board.items.length : board.items.filter((item) => !item.objective.archived).length;
   const filterItems = useCallback((ignoreCommodoreFilter: boolean): readonly CommandBoardCardItem[] => {
     const q = searchQuery.trim().toLowerCase();
     return board.items.filter((item) => {
@@ -849,11 +881,12 @@ export function CommandBoardStage() {
     });
   }, [board.items, commodoreMap, onlyAttention, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores]);
 
-  const allFiltered = useMemo(() => filterItems(true), [filterItems]);
-  const visibleItems = useMemo(() => filterItems(false), [filterItems]);
-  const doneVisible = useMemo(() => visibleItems.filter((item) => item.column === "done"), [visibleItems]);
+  const allFiltered = useMemo(() => filterItems(true).filter((item) => inTriage || !item.objective.archived), [filterItems, inTriage]);
+  const matchingItems = useMemo(() => filterItems(false), [filterItems]);
+  const visibleItems = useMemo(() => inTriage ? matchingItems : matchingItems.filter((item) => !item.objective.archived), [inTriage, matchingItems]);
+  const doneVisible = useMemo(() => visibleItems.filter((item) => item.column === "done" && !item.objective.archived), [visibleItems]);
   const boardOpenAsks = board.openAsks ?? [];
-  const triageItems = useMemo(() => selectTriageItems(visibleItems), [visibleItems]);
+  const triageItems = useMemo(() => selectTriageItems(matchingItems), [matchingItems]);
   const triageAsks = useMemo(
     () => selectTriageOpenAsks(boardOpenAsks, {
       selectedCommodores: store.selectedCommodores,
@@ -863,6 +896,9 @@ export function CommandBoardStage() {
     }),
     [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores],
   );
+  const personItems = triageItems.filter((item) => item.personHolds.length > 0);
+  const commodoreItems = triageItems.filter((item) => !item.personHolds.length);
+  const personTotal = triageAsks.length + personItems.length;
   const packetEntries = useMemo<readonly DecisionPacketObjectiveEntry[]>(
     () => triageItems.map((item) => ({
       id: item.id,
@@ -993,7 +1029,7 @@ export function CommandBoardStage() {
       enterConversationFromCommandBoard(navigate);
       return;
     }
-    // 목록은 질문이 먼저, 패킷은 목표가 먼저다. 출발 시점의 순서만 보관하고 복귀 때 실제 대기 항목과 대조한다.
+    // 목록과 패킷 모두 질문, 넘겨받은 판단, 사령관 확인 순서다. 복귀 때 실제 대기 항목과 대조한다.
     const review = packet ?? {
       keys: [
         ...triageAsks.map((row) => `ask:${row.commodoreId}:${row.id}`),
@@ -1005,7 +1041,7 @@ export function CommandBoardStage() {
     enterConversationFromCommandBoard(navigate, { ...review, mode: packet ? "packet" : "list", commodoreId, askId: ask.id });
   }, [triageAsks, triageItems]);
 
-  const handleOpenToastChat = useCallback(({ commodoreId, receipt }: ToastNotice) => {
+  const handleOpenSentMessage = useCallback(({ commodoreId, receipt }: Pick<ToastNotice, "commodoreId" | "receipt">) => {
     if (!commodoreId) return;
     enterConversationFromCommandBoard(() => {
       if (openCommodoreConversation(commodoreId) && receipt) {
@@ -1087,7 +1123,7 @@ export function CommandBoardStage() {
     setToast(null);
     try {
       const receipt = await dispatchObjectivePrompt(item.commodoreId, item.id, text);
-      finish(true);
+      finish(true, receipt);
       if (activeServer !== getActiveServer()) return;
       showToast({ text: t("commandBoard.toast.sent", { name: commName, title: item.title }), commodoreId: item.commodoreId, receipt });
     } catch (caught) {
@@ -1096,12 +1132,11 @@ export function CommandBoardStage() {
     }
   }, [activeServer, beginDispatch, commodoreMap, showToast, t]);
 
-  const handleQuickAddSubmit = useCallback(async (commodoreId: string, text: string) => {
-    await messageCommodore(commodoreId, text);
-    setQuickAddOpen(false);
-    const commName = commodoreMap.get(commodoreId)?.name ?? t("sidebar.commodore.fallback");
-    showToast({ text: t("commandBoard.toast.sentNew", { name: commName }), commodoreId });
-  }, [commodoreMap, showToast, t]);
+  const handleObjectiveSent = useCallback((commodoreId: string, receipt: CommodoreMessageReceipt | undefined) => {
+    if (activeServer !== getActiveServer()) return;
+    const name = commodoreMap.get(commodoreId)?.name ?? t("sidebar.commodore.fallback");
+    showToast({ text: t("commandBoard.toast.sentNew", { name }), commodoreId, receipt });
+  }, [activeServer, commodoreMap, showToast, t]);
 
   const triggerMoveIntent = useCallback((cardId: string, to: CommandBoardColumnId) => {
     const item = itemMap.get(cardId);
@@ -1153,6 +1188,9 @@ export function CommandBoardStage() {
   }, []);
 
   const handleOpenCard = useCallback((cardId: string, trigger: HTMLElement | null, target?: PersonHoldTarget) => {
+    if (canvasScrollRef.current && beforeDetailLeft.current === null) {
+      beforeDetailLeft.current = canvasScrollRef.current.scrollLeft;
+    }
     setDecisionTarget(target);
     lastOpenedCardTriggerRef.current = trigger;
     setPendingMove(null);
@@ -1194,7 +1232,7 @@ export function CommandBoardStage() {
         settling={settlingCardIds.has(item.id)}
         movePending={movePending}
         pendingDispatch={pendingDispatch}
-        onCheckMove={() => handleOpenCommodoreChat(item.commodoreId)}
+        onCheckMove={() => handleOpenSentMessage({ commodoreId: item.commodoreId, receipt: pendingDispatch?.receipt })}
         hideCommodore={options?.hideCommodore === true}
         showColumnBadge={options?.showColumnBadge === true}
         draggable={draggable}
@@ -1243,6 +1281,11 @@ export function CommandBoardStage() {
       />
     );
   };
+
+  const renderTriageCard = (item: CommandBoardCardItem) => renderCard(item, {
+    showColumnBadge: true,
+    onOpenPacket: () => openDecisionPacketFor(item.id),
+  });
 
   const columnDropClass = (colId: CommandBoardColumnId): string => {
     if (!dragCardId || dragOverCol !== colId) return "";
@@ -1559,7 +1602,7 @@ export function CommandBoardStage() {
             <div className="command-board-active-filters" role="region" aria-label={t("commandBoard.filter.activeLabel")}>
               <div className="command-board-active-list">
                 <span className="command-board-active-label">
-                  {t("commandBoard.filter.scopeSummary", { shown: visibleItems.length, total: board.items.length })}
+                  {t("commandBoard.filter.scopeSummary", { shown: visibleItems.length, total: listedCount })}
                 </span>
                 {[...store.selectedCommodores].map((cid) => {
                   const comm = commodoreMap.get(cid);
@@ -1649,7 +1692,7 @@ export function CommandBoardStage() {
           <div className="command-board-body">
             <div ref={stageMainRef} className="command-board-stage-main">
               {store.viewMode === "unified" ? (
-                board.items.length === 0 ? (
+                listedCount === 0 ? (
                   <div className="command-board-empty-stage is-board-empty">
                     <div className="command-board-empty-card">
                       <h3 className="command-board-empty-title">{t("commandBoard.empty.noObjectivesTitle")}</h3>
@@ -1673,7 +1716,7 @@ export function CommandBoardStage() {
                           : t("commandBoard.empty.noMatchesTitle")}
                       </h3>
                       <p className="command-board-empty-desc">
-                        {t("commandBoard.empty.noMatchesDesc", { total: board.items.length })}
+                        {t("commandBoard.empty.noMatchesDesc", { total: listedCount })}
                       </p>
                       <button type="button" className="command-board-col-btn" onClick={clearAllFilters}>
                         {t("commandBoard.empty.resetFilters")}
@@ -1690,15 +1733,7 @@ export function CommandBoardStage() {
                             key={col.id}
                             type="button"
                             className="command-board-narrow-col-btn"
-                            onClick={() => {
-                              canvasScrollRef.current
-                                ?.querySelector<HTMLElement>(`[data-command-board-col="${col.id}"]`)
-                                ?.scrollIntoView({
-                                  behavior: prefersReducedMotion() ? "auto" : "smooth",
-                                  inline: "start",
-                                  block: "nearest",
-                                });
-                            }}
+                            onClick={() => alignBoardColumn(canvasScrollRef.current, col.id)}
                           >
                             <span className={`command-board-col-dot is-${col.id}`} aria-hidden="true" />
                             <span>{t(col.labelKey)}</span>
@@ -1808,8 +1843,8 @@ export function CommandBoardStage() {
                                     <InlineQuickAddComposer
                                       commodores={board.commodores}
                                       initialCommodoreId={quickAddCommodoreId ?? defaultCreateCommodoreId() ?? board.commodores[0]!.id}
-                                      onCancel={() => setQuickAddOpen(false)}
-                                      onSubmit={handleQuickAddSubmit}
+                                      onClose={() => setQuickAddOpen(false)}
+                                      onSent={handleObjectiveSent}
                                     />
                                   ) : renderQuickAddButton(() => {
                                     setQuickAddCommodoreId(defaultCreateCommodoreId());
@@ -2034,17 +2069,13 @@ export function CommandBoardStage() {
                       </div>
                     ) : (
                       <>
+                        {personTotal > 0 ? (
+                          <h4 className="command-board-triage-group">
+                            {t("commandBoard.triage.yourTurn", { n: personTotal })}
+                          </h4>
+                        ) : null}
                         {triageAsks.length > 0 ? (
                           <section className="command-board-triage-asks" aria-label={t("commandBoard.triage.asksTitle")}>
-                            <div className="command-board-triage-asks-head">
-                              <span className="command-board-triage-asks-title">
-                                <span className="command-board-review-dot" aria-hidden="true" />
-                                <span>{t("commandBoard.triage.asksTitle")}</span>
-                              </span>
-                              <span className="command-board-triage-asks-count">
-                                {t("commandBoard.triage.asksCount", { n: triageAsks.length })}
-                              </span>
-                            </div>
                             <ul className="command-board-triage-asks-list">
                               {triageAsks.map((ask) => {
                                 const comm = commodoreMap.get(ask.commodoreId);
@@ -2086,14 +2117,18 @@ export function CommandBoardStage() {
                           </section>
                         ) : null}
 
-                        {triageItems.length > 0 ? (
-                          <div className="command-board-triage-list">
-                            {triageItems.map((item) => renderCard(item, {
-                              showColumnBadge: true,
-                              onOpenPacket: () => openDecisionPacketFor(item.id),
-                            }))}
-                          </div>
-                        ) : triageAsks.length === 0 ? (
+                        {personItems.length > 0 ? (
+                          <div className="command-board-triage-list">{personItems.map(renderTriageCard)}</div>
+                        ) : null}
+                        {commodoreItems.length > 0 ? (
+                          <>
+                            <h4 className="command-board-triage-group">
+                              {t("commandBoard.triage.commodoreTurn", { n: commodoreItems.length })}
+                            </h4>
+                            <div className="command-board-triage-list">{commodoreItems.map(renderTriageCard)}</div>
+                          </>
+                        ) : null}
+                        {filteredTriageTotal === 0 ? (
                           <div className="command-board-empty-card is-triage-empty">
                             <div className="command-board-col-empty">
                               {isFiltered
@@ -2284,17 +2319,14 @@ export function CommandBoardStage() {
         </>
       )}
 
-      {modal?.kind === "create" ? (
+      {createMotion.mounted && modal?.kind !== "batch-done" ? (
         <CreateObjectivePromptModal
           layerRef={modalLayerRef}
+          motion={createMotion}
           commodores={board.commodores}
-          initialCommodoreId={modal.defaultCommodoreId ?? board.commodores[0]?.id ?? ""}
+          initialCommodoreId={modal?.defaultCommodoreId ?? board.commodores[0]?.id ?? ""}
           onClose={() => setModal(null)}
-          onSent={(commodoreId) => {
-            setModal(null);
-            const name = commodoreMap.get(commodoreId)?.name ?? t("sidebar.commodore.fallback");
-            showToast({ text: t("commandBoard.toast.sentNew", { name }), commodoreId });
-          }}
+          onSent={handleObjectiveSent}
         />
       ) : null}
 
@@ -2323,7 +2355,7 @@ export function CommandBoardStage() {
         >
           <span>{activeToast.text}</span>
           {activeToast.commodoreId ? (
-            <button type="button" className="command-board-toast-btn" onClick={() => handleOpenToastChat(activeToast)}>
+            <button type="button" className="command-board-toast-btn" onClick={() => handleOpenSentMessage(activeToast)}>
               {t("commandBoard.toast.openChat")}
             </button>
           ) : null}
@@ -2782,7 +2814,7 @@ function CommandBoardCard({
       ) : null}
 
       {/* 사람에게 넘긴 사유만 각각 해당 판단으로 연결한다(무배경 2px 보라 좌측선 + 보라 글자 + 이유 + 바로가기). */}
-      {item.column === "review" && item.personHolds.length > 0 ? (
+      {(showColumnBadge || item.column === "review") && item.personHolds.length > 0 ? (
         <div className="command-board-holds-stack">
           {item.personHolds.map(({ target, reason }) => (
             <button
@@ -3200,30 +3232,91 @@ function CommandBoardQuickTray({
   );
 }
 
-/** 시작 전 열 하단 인라인 '+ 목표 추가' 입력기 (커스텀 사령관 팝오버 선택 — raw <select> 미사용). */
-function InlineQuickAddComposer({
-  commodores,
-  initialCommodoreId,
-  onCancel,
-  onSubmit,
-}: {
+interface ObjectivePromptProps {
   readonly commodores: readonly CommandBoardCommodore[];
   readonly initialCommodoreId: string;
-  readonly onCancel: () => void;
-  readonly onSubmit: (commodoreId: string, text: string) => Promise<void>;
-}) {
+  readonly onClose: () => void;
+  readonly onSent: (commodoreId: string, receipt: CommodoreMessageReceipt | undefined) => void;
+}
+
+/** 두 입구에서 본문과 진행 의도를 따로 편집한다. 받는 사람이 사라지면 다른 사령관에게 대신 보내지 않는다. */
+function useObjectivePrompt({ commodores, initialCommodoreId, onClose, onSent }: ObjectivePromptProps) {
   const t = useT();
-  const [commodoreId, setCommodoreId] = useState(initialCommodoreId || commodores[0]?.id || "");
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [commodoreId, setCommodoreId] = useState(initialCommodoreId);
+  const selected = commodores.find((comm) => comm.id === commodoreId);
+  const [intent, setIntent] = useState<"register" | "run" | null>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    requestAnimationFrame(() => inputRef.current?.focus());
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, []);
+
+  const canSend = !!selected && !!text.trim() && !sending;
+  const submit = async () => {
+    if (!selected || !canSend) return;
+    const prefix = intent === "register" ? t("commandBoard.create.presetRegisterPrompt")
+      : intent === "run" ? t("commandBoard.create.presetRunPrompt") : "";
+    setSending(true);
+    setError(null);
+    try {
+      const receipt = await messageCommodore(selected.id, prefix + text.trim());
+      if (inputRef.current?.isConnected) onClose();
+      onSent(selected.id, receipt);
+    } catch (caught) {
+      const code = caught instanceof Error && caught.message ? caught.message : "failed";
+      setError(t("commandBoard.error.sendFailed", { code }));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const presets = (
+    <div className="command-board-presets">
+      {(["register", "run"] as const).map((choice) => (
+        <button
+          key={choice}
+          type="button"
+          className={`command-board-preset-chip${intent === choice ? " is-picked" : ""}`}
+          aria-pressed={intent === choice}
+          disabled={sending}
+          onClick={() => {
+            setIntent(intent === choice ? null : choice);
+            inputRef.current?.focus();
+          }}
+        >
+          {t(choice === "register" ? "commandBoard.create.presetRegister" : "commandBoard.create.presetRun")}
+        </button>
+      ))}
+    </div>
+  );
+  const input = {
+    ref: inputRef,
+    value: text,
+    disabled: sending,
+    onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
+      setText(event.target.value);
+      if (error) setError(null);
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        void submit();
+      }
+    },
+  };
+  return { selected, setCommodoreId, presets, input, submit, canSend, sending, error };
+}
+
+function InlineQuickAddComposer(props: ObjectivePromptProps) {
+  const t = useT();
+  const { commodores, onClose } = props;
+  const { selected, setCommodoreId, presets, input, submit, canSend, sending, error } = useObjectivePrompt(props);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -3242,50 +3335,21 @@ function InlineQuickAddComposer({
     onDismiss: () => setPickerOpen(false),
   });
 
-  const selected = commodores.find((c) => c.id === commodoreId) ?? commodores[0];
-
-  const submit = async () => {
-    const clean = text.trim();
-    if (!selected || !clean) {
-      setError(t("commandBoard.error.emptyPrompt"));
-      inputRef.current?.focus();
-      return;
-    }
-    if (sending) return;
-    setSending(true);
-    setError(null);
-    try {
-      await onSubmit(selected.id, clean);
-    } catch (caught) {
-      const code = caught instanceof Error && caught.message ? caught.message : "failed";
-      setError(t("commandBoard.error.sendFailed", { code }));
-    } finally {
-      setSending(false);
-    }
-  };
-
   return (
     <div className="command-board-quick-add-box">
+      {presets}
       <textarea
-        ref={inputRef}
+        {...input}
         rows={2}
         className="command-board-textarea"
-        value={text}
-        disabled={sending}
         placeholder={t("commandBoard.quickAdd.placeholder")}
         aria-label={t("commandBoard.quickAdd.placeholder")}
-        onChange={(event) => {
-          setText(event.target.value);
-          if (error) setError(null);
-        }}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            void submit();
-          } else if (event.key === "Escape") {
+          input.onKeyDown(event);
+          if (event.key === "Escape") {
             event.stopPropagation();
             if (pickerOpen) setPickerOpen(false);
-            else onCancel();
+            else onClose();
           }
         }}
       />
@@ -3295,6 +3359,7 @@ function InlineQuickAddComposer({
           <button
             type="button"
             className="command-board-quick-add-comm"
+            disabled={sending}
             aria-label={t("commandBoard.quickAdd.pickCommodoreAria")}
             aria-expanded={pickerOpen}
             aria-haspopup="menu"
@@ -3305,7 +3370,7 @@ function InlineQuickAddComposer({
                 <CommodoreAvatar commodoreId={selected.id} state={selected.running ? "running" : "idle"} size={16} label="" decorative />
                 <span className="command-board-quick-add-comm-name">{selected.name}</span>
               </>
-            ) : null}
+            ) : t("commandBoard.create.commodoreLabel")}
             <ChevronGlyph direction="down" />
           </button>
           {pickerOpen ? (
@@ -3320,7 +3385,7 @@ function InlineQuickAddComposer({
                   onClick={() => {
                     setCommodoreId(comm.id);
                     setPickerOpen(false);
-                    inputRef.current?.focus();
+                    input.ref.current?.focus();
                   }}
                 >
                   <CommodoreAvatar commodoreId={comm.id} state={comm.running ? "running" : "idle"} size={16} label="" decorative />
@@ -3331,13 +3396,13 @@ function InlineQuickAddComposer({
           ) : null}
         </div>
         <div className="command-board-quick-add-actions">
-          <button type="button" className="command-board-link-btn" onClick={onCancel}>
+          <button type="button" className="command-board-link-btn" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button
             type="button"
             className="command-board-quick-add-submit"
-            disabled={sending || !text.trim()}
+            disabled={!canSend}
             onClick={() => { void submit(); }}
           >
             {t("commandBoard.quickAdd.submit")}
@@ -3460,61 +3525,28 @@ function PersonHoldMoveModal({
   );
 }
 
-function CreateObjectivePromptModal({
-  layerRef,
-  commodores,
-  initialCommodoreId,
-  onClose,
-  onSent,
-}: {
-  readonly layerRef?: RefObject<HTMLDivElement | null>;
-  readonly commodores: readonly CommandBoardCommodore[];
-  readonly initialCommodoreId: string;
-  readonly onClose: () => void;
-  readonly onSent: (commodoreId: string) => void;
+function CreateObjectivePromptModal(props: ObjectivePromptProps & {
+  readonly layerRef: RefObject<HTMLDivElement | null>;
+  readonly motion: ReturnType<typeof usePresenceMotion>;
 }) {
   const t = useT();
   const toneOf = useAvatarToneOf();
-  const [commodoreId, setCommodoreId] = useState(initialCommodoreId || commodores[0]?.id || "");
-  const [prompt, setPrompt] = useState("");
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-
-  useEffect(() => {
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  }, []);
-
-  const submit = async () => {
-    const clean = prompt.trim();
-    if (!commodoreId || !clean) {
-      setError(t("commandBoard.error.emptyPrompt"));
-      return;
-    }
-    if (sending) return;
-    setSending(true);
-    setError(null);
-    try {
-      await messageCommodore(commodoreId, clean);
-      onSent(commodoreId);
-    } catch (caught) {
-      const code = caught instanceof Error && caught.message ? caught.message : "failed";
-      setError(t("commandBoard.error.sendFailed", { code }));
-    } finally {
-      setSending(false);
-    }
-  };
+  const { layerRef, commodores, motion, onClose } = props;
+  const { selected, setCommodoreId, presets, input, submit, canSend, sending, error } = useObjectivePrompt(props);
 
   return (
     <div
       ref={layerRef}
-      className="command-board-scrim"
+      className="command-board-scrim command-board-create"
+      data-motion-state={motion.motionState}
       role="dialog"
       aria-modal="true"
       aria-label={t("commandBoard.create.title")}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
     >
-      <div className="command-board-modal">
+      <div className="command-board-modal" inert={motion.closing} onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) motion.finishClosing();
+      }}>
         <div>
           <div className="command-board-modal-eyebrow">{t("commandBoard.create.eyebrow")}</div>
           <h3 className="command-board-modal-title">{t("commandBoard.create.title")}</h3>
@@ -3530,7 +3562,8 @@ function CreateObjectivePromptModal({
                   key={comm.id}
                   type="button"
                   className="command-board-comm-choice"
-                  aria-pressed={commodoreId === comm.id}
+                  aria-pressed={selected?.id === comm.id}
+                  disabled={sending}
                   style={{ "--cb-tone-ink": `var(--id-${tone})` } as CSSProperties}
                   onClick={() => setCommodoreId(comm.id)}
                 >
@@ -3542,56 +3575,15 @@ function CreateObjectivePromptModal({
           </div>
         </div>
 
-        <div className="command-board-presets">
-          <button
-            type="button"
-            className="command-board-preset-chip"
-            onClick={() => {
-              const text = t("commandBoard.create.presetRegisterPrompt");
-              setPrompt(text);
-              requestAnimationFrame(() => {
-                textareaRef.current?.focus();
-                textareaRef.current?.setSelectionRange(text.length, text.length);
-              });
-            }}
-          >
-            {t("commandBoard.create.presetRegister")}
-          </button>
-          <button
-            type="button"
-            className="command-board-preset-chip"
-            onClick={() => {
-              const text = t("commandBoard.create.presetRunPrompt");
-              setPrompt(text);
-              requestAnimationFrame(() => {
-                textareaRef.current?.focus();
-                textareaRef.current?.setSelectionRange(text.length, text.length);
-              });
-            }}
-          >
-            {t("commandBoard.create.presetRun")}
-          </button>
-        </div>
+        {presets}
 
         <label className="command-board-modal-field">
           <span>{t("commandBoard.create.promptLabel")}</span>
           <textarea
-            ref={textareaRef}
+            {...input}
             rows={3}
             className="command-board-modal-textarea"
-            value={prompt}
-            disabled={sending}
             placeholder={t("commandBoard.create.promptPlaceholder")}
-            onChange={(event) => {
-              setPrompt(event.target.value);
-              if (error) setError(null);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void submit();
-              }
-            }}
           />
         </label>
 
@@ -3599,7 +3591,7 @@ function CreateObjectivePromptModal({
 
         <div className="command-board-modal-foot">
           <button type="button" className="command-board-modal-btn" onClick={onClose}>{t("common.cancel")}</button>
-          <button type="button" className="command-board-modal-btn is-primary" disabled={sending || !prompt.trim()} onClick={() => { void submit(); }}>
+          <button type="button" className="command-board-modal-btn is-primary" disabled={!canSend} onClick={() => { void submit(); }}>
             {t("commandBoard.create.submit")}
           </button>
         </div>

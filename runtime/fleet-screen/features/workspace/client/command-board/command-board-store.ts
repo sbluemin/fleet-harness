@@ -3,6 +3,7 @@ import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import type { CommandBoardCardItem, CommandBoardPendingDispatch } from "./command-board-data.js";
 import type { DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
 import { getConversationSurface, subscribeConversationSurface } from "../conversation/conversation-surface-store.js";
@@ -54,6 +55,7 @@ export type CommandBoardReturnTarget =
   | { readonly kind: "objective"; readonly objectiveId: string };
 
 export interface CommandBoardStoreState {
+  readonly moves: ReadonlyMap<string, CommandBoardPendingDispatch>;
   readonly open: boolean;
   readonly viewMode: CommandBoardViewMode;
   readonly selectedCommodores: ReadonlySet<string>;
@@ -160,6 +162,7 @@ export function getQuickDraft(key: string, server: ServerStore | null) {
 interface CommandBoardBucket {
   readonly server: ServerStore | null;
   readonly quickDrafts: Map<string, ReturnType<typeof createQuickDraft>>;
+  moves: CommandBoardStoreState["moves"];
   open: boolean;
   selectedCommodores: ReadonlySet<string>;
   onlyAttention: boolean;
@@ -176,6 +179,7 @@ interface CommandBoardBucket {
 }
 
 interface CommandBoardBucketPatch {
+  moves?: CommandBoardStoreState["moves"];
   open?: boolean;
   selectedCommodores?: ReadonlySet<string>;
   onlyAttention?: boolean;
@@ -191,6 +195,7 @@ interface CommandBoardBucketPatch {
 
 function makeSnapshot(bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "lastSurfaceNonce" | "snapshot">): CommandBoardStoreState {
   return {
+    moves: bucket.moves,
     open: bucket.open,
     viewMode: deviceViewMode,
     selectedCommodores: bucket.selectedCommodores,
@@ -208,6 +213,7 @@ function makeSnapshot(bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" 
 
 function createBucket(server: ServerStore | null): CommandBoardBucket {
   const base = {
+    moves: new Map<string, CommandBoardPendingDispatch>(),
     open: false,
     selectedCommodores: EMPTY_SET,
     onlyAttention: false,
@@ -231,6 +237,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
 
 function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.quickDrafts.clear();
+  bucket.moves = new Map();
   bucket.open = false;
   bucket.selectedCommodores = EMPTY_SET;
   bucket.onlyAttention = false;
@@ -276,6 +283,7 @@ function updateBucket(
   bucket: CommandBoardBucket,
   patch: CommandBoardBucketPatch,
 ): void {
+  if (patch.moves) bucket.moves = patch.moves;
   if (patch.open !== undefined) {
     bucket.open = patch.open;
     bucket.resumeReview = null;
@@ -333,6 +341,28 @@ onStageViewOpen(() => {
   if (!bucket.open && bucket.returnTarget === null) return;
   updateBucket(bucket, { open: false, returnTarget: null });
 });
+
+/** 전송을 시작한 서버의 세션에만 이동 영수증을 남긴다. 대화 전환이나 필터 변경은 접수를 취소하지 않는다. */
+export function recordCommandBoardMove(key: string, move: CommandBoardPendingDispatch, server: ServerStore | null): void {
+  const bucket = resolveBucket(server);
+  updateBucket(bucket, { moves: new Map(bucket.moves).set(key, move) });
+}
+
+/** 사이드바가 관찰한 전이도 반영한다. 수화 중 목록에 잠시 없는 카드는 완료 근거가 아니다. */
+export function reconcileCommandBoardMoves(items: readonly CommandBoardCardItem[], server?: ServerStore | null): void {
+  const bucket = resolveBucket(server);
+  if (!bucket.moves.size) return;
+  let next: Map<string, CommandBoardPendingDispatch> | undefined;
+  for (const item of items) {
+    const key = cardDraftKey(item.commodoreId, item.id);
+    const move = bucket.moves.get(key);
+    if (move && move.fromColumn !== item.column) {
+      next ??= new Map(bucket.moves);
+      next.delete(key);
+    }
+  }
+  if (next) updateBucket(bucket, { moves: next });
+}
 
 export function getCommandBoardState(targetServer?: ServerStore | null): CommandBoardStoreState {
   return readBucketSnapshot(resolveBucket(targetServer));
