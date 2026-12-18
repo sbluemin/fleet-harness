@@ -125,6 +125,7 @@ import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
 import com.dotobokuri.fleet.nativeapp.openui.ObjectiveLinkPreview
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
+import com.dotobokuri.fleet.nativeapp.chatfile.LocalChatFileLinks
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import com.dotobokuri.fleet.nativeapp.ui.home.ChatChromeGeometry
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeCircularIconButton
@@ -934,7 +935,13 @@ private fun TaskForceLedgerItem(
           if (entry.text.isNotBlank()) {
             val sessionEntries = LocalCommodoreSessionEntries.current
             val imageLoader = attachmentTransport as? MarkdownImageLoader
-            val openUiPorts = remember(speakerId, sessionEntries, entry.actions, onOpenObjectiveDetail, imageLoader) {
+            // Desktop taskforce: only a speaker who is a member of this room, resolved against that speaker's own
+            // live Theaters — never another participant's or a first Theater.
+            val chatFileLinks = LocalChatFileLinks.current
+            val openFile = if (speakerId != null && speakerId in roomMembers && attachmentTransport != null) {
+              chatFileLinks?.openerFor(speakerId)
+            } else null
+            val openUiPorts = remember(speakerId, sessionEntries, entry.actions, onOpenObjectiveDetail, imageLoader, openFile != null, chatFileLinks) {
               if (speakerId == null) {
                 OpenUiPorts(imageLoader = imageLoader)
               } else {
@@ -956,6 +963,7 @@ private fun TaskForceLedgerItem(
                         ?.title?.takeIf { it.isNotBlank() }?.let { ObjectiveLinkPreview(title = it) }
                   },
                   imageLoader = imageLoader,
+                  openFile = openFile,
                 )
               }
             }

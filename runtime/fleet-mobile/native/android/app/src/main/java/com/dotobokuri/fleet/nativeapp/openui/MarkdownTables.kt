@@ -275,7 +275,14 @@ internal fun tableAt(lines: List<String>, start: Int, previousBlank: Boolean): P
 enum class InlineStyle { BOLD, ITALIC, CODE, STRIKE, LINK, OBJECTIVE_LINK, FILE_REF }
 
 /** [url]은 링크일 때만, 안전 판정([safeLinkUrl])을 통과한 주소다. */
-data class InlineSpan(val start: Int, val end: Int, val style: InlineStyle, val url: String? = null)
+/** [fileRef]는 [InlineStyle.FILE_REF]일 때만, 링크 주소에서 해석한 경로·행·열이다. */
+data class InlineSpan(
+  val start: Int,
+  val end: Int,
+  val style: InlineStyle,
+  val url: String? = null,
+  val fileRef: FileRef? = null,
+)
 
 /** 서식 기호를 뺀 글과 서식 구간. 링크는 글만 남긴다(칸 안에서는 열지 않는다). */
 data class InlineText(val text: String, val spans: List<InlineSpan>)
@@ -405,7 +412,7 @@ fun parseInline(
             val target = extractInlineLinkTarget(src.substring(close + 2, paren))
             val objId = if (!image) parseObjectiveLinkId(target) else null
             val url = if (objId == null) safeLinkUrl(target) else null
-            val fileRef = if (!image && objId == null && url == null) parseFileRef(target) else null
+            val fileRef = if (!image && objId == null && url == null) resolveFileLinkHref(target) else null
             val start = text.length
             when {
               objId != null -> {
@@ -415,7 +422,7 @@ fun parseInline(
               fileRef != null -> {
                 val rawLabel = src.substring(open + 1, close)
                 text.append(formatFileRefLabel(rawLabel, fileRef))
-                spans.add(InlineSpan(start, text.length, InlineStyle.FILE_REF))
+                spans.add(InlineSpan(start, text.length, InlineStyle.FILE_REF, fileRef = fileRef))
               }
               else -> {
                 if (image && close == open + 1) text.append(url?.let { java.net.URI(it).host } ?: target) else parse(open + 1, close, depth + 1, true)
@@ -442,7 +449,7 @@ fun parseInline(
           if (target != null) {
             val objId = if (!image) parseObjectiveLinkId(target) else null
             val url = if (objId == null) safeLinkUrl(target) else null
-            val fileRef = if (!image && objId == null && url == null) parseFileRef(target) else null
+            val fileRef = if (!image && objId == null && url == null) resolveFileLinkHref(target) else null
             val start = text.length
             when {
               objId != null -> {
@@ -452,7 +459,7 @@ fun parseInline(
               fileRef != null -> {
                 val rawLabel = src.substring(open + 1, close)
                 text.append(formatFileRefLabel(rawLabel, fileRef))
-                spans.add(InlineSpan(start, text.length, InlineStyle.FILE_REF))
+                spans.add(InlineSpan(start, text.length, InlineStyle.FILE_REF, fileRef = fileRef))
               }
               else -> {
                 if (image && close == open + 1) text.append(url?.let { java.net.URI(it).host } ?: label) else parse(open + 1, close, depth + 1, true)

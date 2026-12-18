@@ -67,6 +67,7 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailResolution
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownLightboxHost
+import com.dotobokuri.fleet.nativeapp.chatfile.ChatFileLinkHost
 import com.dotobokuri.fleet.nativeapp.openui.ObjectiveLinkPreview
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBrowserScreen
@@ -843,6 +844,7 @@ private fun ConnectedHome(
     LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly },
     LocalCommodoreSessionEntries provides sessionEntries.takeIf { !state.isReadOnly },
   ) {
+    ChatFileLinkHost(session, state.commodores) {
     MarkdownLightboxHost {
       SettingsHost(vm, settingsOverlayVisible) {
       FleetHomeScreen(
@@ -1221,6 +1223,7 @@ private fun ConnectedHome(
           ) { androidx.compose.material3.Text(text) }
         }
       }
+    }
     }
     }
   }

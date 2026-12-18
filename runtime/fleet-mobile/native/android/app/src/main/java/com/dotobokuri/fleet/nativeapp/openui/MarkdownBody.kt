@@ -43,6 +43,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import com.dotobokuri.fleet.nativeapp.chatfile.ChatFileStrings
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 
 /**
@@ -50,7 +53,8 @@ import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
  * 블록은 [parseMarkdownDocument], 인라인은 [parseInline].
  * - 외부 링크는 [safeLinkUrl]을 통과한 주소만 누를 수 있고, 누를 때만 기기 브라우저로 연다.
  * - 목표 링크(`objective:<uuid>`)는 [OpenUiPorts.canOpen]이 허용할 때만 앱 내 목표 상세로 이동한다.
- * - 파일 링크는 경로·행·열을 보존한 비클릭 코드 표기로, 미해결 위키 링크(`[[wiki:id]]`)는 원문 평문으로 남긴다.
+ * - 파일 링크는 경로·행·열을 보존한 코드 표기다. 화면이 [OpenUiPorts.openFile]을 준 메시지에서만 누를 수 있고,
+ *   그 밖에서는 비클릭으로 남는다. 미해결 위키 링크(`[[wiki:id]]`)는 원문 평문으로 남긴다.
  * - 이미지는 페어링된 콘솔 출처와 안전한 로컬 래스터 data URI만 디코딩하고, 제3자 외부 이미지는 자동 다운로드하지 않는다.
  * - Mermaid 펜스는 순수 네이티브 Canvas로 그리며, 코드 블록은 O(n) 문법 색상을 적용한다.
  */
@@ -105,10 +109,25 @@ private fun MdBlocks(blocks: List<MdBlock>, style: TextStyle, palette: MarkdownP
 
 @Composable
 private fun InlineText(source: String, style: TextStyle, palette: MarkdownPalette, modifier: Modifier = Modifier) {
-  val annotated = remember(source, palette.refs, palette.codeInline, palette.link, palette.ports) {
-    parseInline(source, palette.refs, shortenBareUrls = true).toAnnotated(palette.codeInline, palette.link, palette.ports)
+  val parsed = remember(source, palette.refs) { parseInline(source, palette.refs, shortenBareUrls = true) }
+  val annotated = remember(parsed, palette.codeInline, palette.link, palette.ports) {
+    parsed.toAnnotated(palette.codeInline, palette.link, palette.ports)
   }
-  Text(text = annotated, style = style, color = palette.ink, modifier = modifier)
+  // Clickable file links also get a named accessibility action carrying the path, line and column.
+  val openFile = palette.ports.openFile
+  val strings = ChatFileStrings(isAppKorean())
+  val fileActions = remember(parsed, openFile, strings) {
+    if (openFile == null) emptyList()
+    else parsed.spans.mapNotNull { it.fileRef.takeIf { _ -> it.style == InlineStyle.FILE_REF } }.distinct().map { ref ->
+      CustomAccessibilityAction(strings.openFileAction(formatFileRef(ref))) { openFile(ref); true }
+    }
+  }
+  Text(
+    text = annotated,
+    style = style,
+    color = palette.ink,
+    modifier = if (fileActions.isEmpty()) modifier else modifier.semantics { customActions = fileActions },
+  )
 }
 
 @Composable
@@ -276,11 +295,37 @@ internal fun InlineText.toAnnotated(
     when (span.style) {
       InlineStyle.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), span.start, span.end)
       InlineStyle.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), span.start, span.end)
-      InlineStyle.CODE, InlineStyle.FILE_REF -> addStyle(
+      InlineStyle.CODE -> addStyle(
         SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground),
         span.start,
         span.end,
       )
+      InlineStyle.FILE_REF -> {
+        val ref = span.fileRef
+        val openFile = ports.openFile
+        if (ref != null && openFile != null) {
+          // 누를 수 있는 파일 링크는 링크 색·밑줄로 일반 인라인 코드와 구분한다. 글(경로·행·열)은 그대로 둔다.
+          addLink(
+            LinkAnnotation.Clickable(
+              tag = "file:" + formatFileRef(ref),
+              styles = TextLinkStyles(
+                style = SpanStyle(
+                  fontFamily = FontFamily.Monospace,
+                  background = codeBackground,
+                  color = linkColor,
+                  textDecoration = TextDecoration.Underline,
+                  fontWeight = FontWeight.Medium,
+                ),
+              ),
+              linkInteractionListener = { openFile(ref) },
+            ),
+            span.start,
+            span.end,
+          )
+        } else {
+          addStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground), span.start, span.end)
+        }
+      }
       InlineStyle.STRIKE -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), span.start, span.end)
       InlineStyle.LINK -> span.url?.let { url ->
         addLink(
