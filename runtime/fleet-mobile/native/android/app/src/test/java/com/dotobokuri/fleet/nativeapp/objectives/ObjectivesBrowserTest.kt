@@ -353,7 +353,8 @@ class ObjectivesBrowserTest {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val firstStarted = CountDownLatch(1)
     val releaseFirst = CountDownLatch(1)
-    val calls = AtomicInteger(0)
+    val firstReturned = CountDownLatch(1)
+    val c1Calls = AtomicInteger(0)
 
     try {
       val controller = ObjectivesBoardController(
@@ -367,13 +368,18 @@ class ObjectivesBrowserTest {
         commodoreIds = listOf("c1", "c2"),
         language = "ko",
         fetcher = ObjectivesBoardFetcher { cId, _ ->
-          val n = calls.incrementAndGet()
-          if (cId == "c1" && n <= 2) {
-            firstStarted.countDown()
-            releaseFirst.await(3, TimeUnit.SECONDS)
-            stateResponse(objectiveJson("stale-obj", commodoreId = "c1", commanderStarted = true))
-          } else if (cId == "c1") {
-            stateResponse(objectiveJson("fresh-obj", commodoreId = "c1", commanderStarted = true))
+          if (cId == "c1") {
+            if (c1Calls.incrementAndGet() == 1) {
+              firstStarted.countDown()
+              try {
+                releaseFirst.await(3, TimeUnit.SECONDS)
+                stateResponse(objectiveJson("stale-obj", commodoreId = "c1", commanderStarted = true))
+              } finally {
+                firstReturned.countDown()
+              }
+            } else {
+              stateResponse(objectiveJson("fresh-obj", commodoreId = "c1", commanderStarted = true))
+            }
           } else {
             stateResponse(objectiveJson("c2-obj", commodoreId = "c2", commanderStarted = true))
           }
@@ -381,22 +387,26 @@ class ObjectivesBrowserTest {
       )
       assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
 
-      // Newer refresh supersedes the slow initial fetch.
+      // Newer refresh supersedes the slow initial fetch even if c2's initial call was cancelled before running.
       controller.refresh()
       awaitCondition {
         val st = controller.state.value as? ObjectivesBoardUiState.Content
-        st != null && st.aggregate.find(ObjectiveSelectionKey("c1", "fresh-obj")) != null
+        st != null &&
+          st.aggregate.find(ObjectiveSelectionKey("c1", "fresh-obj")) != null &&
+          st.aggregate.find(ObjectiveSelectionKey("c2", "c2-obj")) != null
       }
 
-      // Release slow initial fetch -> must NOT overwrite newer board.
+      // Release slow initial fetch and wait for it to return -> must NOT overwrite newer board.
       releaseFirst.countDown()
-      Thread.sleep(50)
+      assertTrue(firstReturned.await(2, TimeUnit.SECONDS))
       val content = controller.state.value as ObjectivesBoardUiState.Content
       assertTrue(content.aggregate.find(ObjectiveSelectionKey("c1", "fresh-obj")) != null)
+      assertTrue(content.aggregate.find(ObjectiveSelectionKey("c2", "c2-obj")) != null)
       assertNull(content.aggregate.find(ObjectiveSelectionKey("c1", "stale-obj")))
 
       // Detail lookup strictly requires matching (commodoreId, objectiveId) pair.
       assertTrue(controller.resolveDetail(ObjectiveSelectionKey("c1", "fresh-obj")) is ObjectiveDetailResolution.Found)
+      assertTrue(controller.resolveDetail(ObjectiveSelectionKey("c2", "c2-obj")) is ObjectiveDetailResolution.Found)
       assertTrue(controller.resolveDetail(ObjectiveSelectionKey("c2", "fresh-obj")) is ObjectiveDetailResolution.Missing)
     } finally {
       scope.cancel()
