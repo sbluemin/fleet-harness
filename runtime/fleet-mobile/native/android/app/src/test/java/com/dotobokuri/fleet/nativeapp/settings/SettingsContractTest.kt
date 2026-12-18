@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -365,7 +366,14 @@ class SettingsContractTest {
   private inner class ScriptedExtrasPort : SettingsConsoleExtrasPort {
     val quotaGets = mutableListOf<Boolean>()
     val codexSelects = mutableListOf<String>()
+    val agentSettingsPuts = mutableListOf<String>()
     var antigravityRefreshes: Int = 0
+    var agentSettingsGetHandler: suspend (SettingsSessionBinding) -> DisplaySettingsHttpResponse = { _ ->
+      okJson("""{"modelPool":null,"modelCatalog":{"providers":[]},"modelLogin":{}}""")
+    }
+    var agentSettingsPutHandler: suspend (SettingsSessionBinding, String) -> DisplaySettingsHttpResponse = { _, _ ->
+      okJson("""{"modelPool":{"models":[],"providerPriority":[]},"modelCatalog":{"providers":[]},"modelLogin":{}}""")
+    }
     var quotaHandler: suspend (SettingsSessionBinding, Boolean) -> DisplaySettingsHttpResponse = { _, _ ->
       okJson(codexSummaryJson(selectedId = "acct-a"))
     }
@@ -405,6 +413,18 @@ class SettingsContractTest {
 
     override suspend fun getReleaseNotes(session: SettingsSessionBinding, locale: String): DisplaySettingsHttpResponse =
       okJson("""{"notes":[]}""")
+
+    override suspend fun getAgentSettings(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+      agentSettingsGetHandler(session)
+
+    override suspend fun putModelPoolSettings(
+      session: SettingsSessionBinding,
+      body: ByteArray,
+    ): DisplaySettingsHttpResponse {
+      val text = body.toString(StandardCharsets.UTF_8)
+      agentSettingsPuts.add(text)
+      return agentSettingsPutHandler(session, text)
+    }
   }
 
   private fun codexSummaryJson(
@@ -521,6 +541,157 @@ class SettingsContractTest {
       controller.syncSession(session("A", gen = "2", readOnly = true))
       controller.selectCodexAccount("acct-b")
       assertEquals(readOnlyCount, port.codexSelects.size)
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun routingPoolCodecEnforcesSingleKeyWireContractAndVisibility() {
+    val raw = """
+      {
+        "modelPool": {
+          "models": [
+            {"id": "codex--sol", "fast": true},
+            {"id": "claude--opus", "efforts": ["low", "medium", "high"], "speed": "ultrafast"}
+          ],
+          "providerPriority": ["codex"]
+        },
+        "modelCatalog": {
+          "providers": [
+            {
+              "id": "codex",
+              "models": [
+                {"id": "codex--sol", "name": "Sol", "fast": true, "ultrafast": false, "effort": {"levels": ["low", "medium", "high"]}}
+              ]
+            },
+            {
+              "id": "claude",
+              "models": [
+                {"id": "claude--opus", "name": "Opus", "fast": false, "ultrafast": false, "effort": {"levels": ["low", "medium", "high", "max"]}}
+              ]
+            }
+          ]
+        },
+        "modelLogin": {
+          "claude": "not_connected",
+          "codex": "signed_out",
+          "antigravity": "not_connected",
+          "anthropic": null
+        }
+      }
+    """.trimIndent()
+
+    val decoded = SettingsRoutingPoolCodec.decodeAgentSettings(200, raw.toByteArray(StandardCharsets.UTF_8))
+    // Providers are ordered claude -> codex -> antigravity -> anthropic.
+    assertEquals(listOf("claude", "codex"), decoded.catalogProviders.map { it.id })
+    // Legacy fast:true decodes to FAST.
+    assertEquals(RoutingPoolSpeed.FAST, decoded.modelPool.models[0].speed)
+    // Visibility: claude not_connected is visible; codex signed_out and antigravity not_connected are hidden; null is visible.
+    assertTrue(decoded.isProviderVisible("claude"))
+    assertFalse(decoded.isProviderVisible("codex"))
+    assertFalse(decoded.isProviderVisible("antigravity"))
+    assertTrue(decoded.isProviderVisible("anthropic"))
+
+    val catalogById = decoded.catalogProviders.flatMap { it.models }.associateBy { it.id }
+    val encoded = SettingsRoutingPoolCodec.encodeModelPoolPatch(decoded.modelPool, catalogById)
+      .toString(StandardCharsets.UTF_8)
+    val root = JSONObject(encoded)
+    assertEquals(1, root.length())
+    val pool = root.getJSONObject("modelPool")
+    val models = pool.getJSONArray("models")
+    val sol = models.getJSONObject(0)
+    assertEquals("fast", sol.getString("speed"))
+    assertFalse("Legacy fast key must never be emitted", sol.has("fast"))
+    assertFalse("Full ladder efforts must be omitted", sol.has("efforts"))
+    val opus = models.getJSONObject(1)
+    assertFalse("Unsupported ultrafast must be omitted", opus.has("speed"))
+    assertEquals(3, opus.getJSONArray("efforts").length())
+
+    // Empty pool sends models: [] (never modelPool: null).
+    val emptyRoot = JSONObject(
+      SettingsRoutingPoolCodec.encodeModelPoolPatch(RoutingPoolSelection()).toString(StandardCharsets.UTF_8),
+    )
+    assertEquals(1, emptyRoot.length())
+    assertFalse(emptyRoot.isNull("modelPool"))
+    assertEquals(0, emptyRoot.getJSONObject("modelPool").getJSONArray("models").length())
+    assertEquals(0, emptyRoot.getJSONObject("modelPool").getJSONArray("providerPriority").length())
+  }
+
+  @Test
+  fun routingPoolMutationsCoverAddRemoveEffortsSpeedPriorityAndOrder() {
+    val opus = RoutingCatalogModel("claude--opus", "Opus", fastSupported = true, ultrafastSupported = true, effortLevels = listOf("low", "medium", "high", "max"))
+    val sonnet = RoutingCatalogModel("claude--sonnet", "Sonnet", fastSupported = false, ultrafastSupported = false, effortLevels = listOf("low", "medium", "high"))
+    val sol = RoutingCatalogModel("codex--sol", "Sol", effortLevels = listOf("low", "medium", "high"))
+    val providerOf: (String) -> String? = { it.substringBefore("--") }
+
+    // Add defaults efforts up to high; omitted when high is the top of the ladder.
+    var pool = RoutingPoolSelection()
+    pool = RoutingPoolMutator.addModel(pool, opus)
+    pool = RoutingPoolMutator.addModel(pool, sol)
+    pool = RoutingPoolMutator.addModel(pool, sonnet)
+    assertEquals(listOf("low", "medium", "high"), pool.models[0].efforts)
+    assertNull(pool.models[2].efforts)
+
+    // Toggle effort: base efforts locked; turning on max collapses to null (full ladder); turning off high leaves low/medium.
+    pool = RoutingPoolMutator.toggleEffort(pool, opus.id, "low", opus.effortLevels)
+    assertEquals(listOf("low", "medium", "high"), pool.models[0].efforts)
+    pool = RoutingPoolMutator.toggleEffort(pool, opus.id, "max", opus.effortLevels)
+    assertNull(pool.models[0].efforts)
+    pool = RoutingPoolMutator.toggleEffort(pool, opus.id, "max", opus.effortLevels)
+    pool = RoutingPoolMutator.toggleEffort(pool, opus.id, "high", opus.effortLevels)
+    assertEquals(listOf("low", "medium"), pool.models[0].efforts)
+
+    // Speed selection rejects unsupported speeds and accepts supported ones.
+    pool = RoutingPoolMutator.selectSpeed(pool, sonnet.id, RoutingPoolSpeed.FAST, fastSupported = false, ultrafastSupported = false)
+    assertEquals(RoutingPoolSpeed.STANDARD, pool.models[2].speed)
+    pool = RoutingPoolMutator.selectSpeed(pool, opus.id, RoutingPoolSpeed.ULTRAFAST, fastSupported = true, ultrafastSupported = true)
+    assertEquals(RoutingPoolSpeed.ULTRAFAST, pool.models[0].speed)
+
+    // Move within provider swaps only that provider's entries while keeping other providers in place.
+    pool = RoutingPoolMutator.moveModelWithinProvider(pool, sonnet.id, RoutingPoolMoveDirection.UP, providerOf)
+    assertEquals(listOf("claude--sonnet", "codex--sol", "claude--opus"), pool.models.map { it.id })
+
+    // Priority toggle and auto-removal when last model of a provider is removed.
+    pool = RoutingPoolMutator.toggleProviderPriority(pool, "claude")
+    pool = RoutingPoolMutator.toggleProviderPriority(pool, "codex")
+    assertEquals(listOf("claude", "codex"), pool.providerPriority)
+    pool = RoutingPoolMutator.removeModel(pool, opus.id, providerOf)
+    assertEquals(listOf("claude", "codex"), pool.providerPriority)
+    pool = RoutingPoolMutator.removeModel(pool, sonnet.id, providerOf)
+    assertEquals(listOf("codex"), pool.providerPriority)
+  }
+
+  @Test
+  fun routingPoolControllerBlocksWritesOnReadOnlySession() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val port = ScriptedExtrasPort()
+      val payload = """
+        {
+          "modelPool": {"models": [{"id": "claude--opus"}], "providerPriority": ["claude"]},
+          "modelCatalog": {
+            "providers": [
+              {"id": "claude", "models": [{"id": "claude--opus", "name": "Opus", "fast": true, "effort": {"levels": ["low", "medium", "high", "max"]}}]}
+            ]
+          },
+          "modelLogin": {"claude": "ok"}
+        }
+      """.trimIndent()
+      port.agentSettingsGetHandler = { _ -> okJson(payload) }
+      val controller = SettingsConsoleExtrasController(scope, port)
+
+      controller.syncSession(session("A", gen = "ro", readOnly = true))
+      controller.loadAgentSettings()
+      assertTrue(controller.state.value.isReadOnlySession)
+      assertFalse(controller.state.value.canWriteSession)
+      assertNotNull(controller.state.value.agentSettings)
+
+      controller.removePoolModel("claude--opus")
+      controller.togglePoolEffort("claude--opus", "max")
+      controller.selectPoolSpeed("claude--opus", RoutingPoolSpeed.FAST)
+      controller.togglePoolProviderPriority("claude")
+      assertTrue(port.agentSettingsPuts.isEmpty())
     } finally {
       scope.cancel()
     }

@@ -134,8 +134,8 @@ internal fun buildBuiltInConsoleSections(
       title = { lang -> SettingsStrings.forLanguage(lang).modelsTitle },
       summary = { lang -> SettingsStrings.forLanguage(lang).modelsSubtitle },
       keywords = listOf(
-        "models", "model", "roster", "provider", "claude", "codex", "antigravity",
-        "모델", "로스터", "공급자",
+        "models", "model", "roster", "provider", "routing", "pool", "claude", "codex", "antigravity",
+        "모델", "로스터", "공급자", "라우팅", "풀",
       ),
       isPromotedTopCard = true,
       isAccessible = fullAccessOnly,
@@ -219,7 +219,7 @@ internal fun buildBuiltInConsoleSections(
 }
 
 @Composable
-private fun ExtrasCard(
+internal fun ExtrasCard(
   modifier: Modifier = Modifier,
   content: @Composable () -> Unit,
 ) {
@@ -235,7 +235,7 @@ private fun ExtrasCard(
 }
 
 @Composable
-private fun ExtrasErrorBanner(
+internal fun ExtrasErrorBanner(
   message: String,
   retryLabel: String,
   onRetry: () -> Unit,
@@ -704,8 +704,10 @@ internal fun SettingsModelsDetailContent(
   strings: SettingsStrings,
 ) {
   val state by controller.state.collectAsState()
+  val isRefreshing = state.agentSettingsLoading || state.modelsLoading
 
   LaunchedEffect(state.sessionEpoch) {
+    controller.loadAgentSettings(force = false)
     controller.loadModelRoster(force = false)
   }
 
@@ -718,107 +720,175 @@ internal fun SettingsModelsDetailContent(
       horizontalArrangement = Arrangement.End,
     ) {
       TextButton(
-        onClick = { controller.loadModelRoster(force = true) },
-        enabled = !state.modelsLoading,
+        onClick = {
+          controller.loadAgentSettings(force = true)
+          controller.loadModelRoster(force = true)
+        },
+        enabled = !isRefreshing && !state.routingPoolSaving,
       ) {
-        if (state.modelsLoading) {
+        if (isRefreshing) {
           CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
         } else {
           Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
         }
         Spacer(modifier = Modifier.width(6.dp))
-        Text(text = if (state.modelsLoading) strings.usageRefreshing else strings.usageRefresh)
+        Text(text = if (isRefreshing) strings.usageRefreshing else strings.usageRefresh)
       }
     }
 
-    state.modelsError?.let { error ->
+    if (state.isReadOnlySession) {
+      Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+      ) {
+        Text(
+          text = strings.routingPoolReadOnlyHint,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSecondaryContainer,
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        )
+      }
+    }
+
+    state.agentSettingsError?.let { error ->
       ExtrasErrorBanner(
         message = error,
         retryLabel = strings.retryAction,
-        onRetry = { controller.loadModelRoster(force = true) },
+        onRetry = { controller.loadAgentSettings(force = true) },
+        retryEnabled = !state.agentSettingsLoading,
       )
     }
 
-    if (state.modelsLoading && !state.modelsLoaded) {
-      ExtrasCard {
+    state.routingPoolSaveError?.let {
+      Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+      ) {
         Text(
-          text = strings.modelsLoading,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(16.dp),
+          text = strings.routingPoolSaveFailed,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onErrorContainer,
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
         )
       }
-    } else if (state.modelGroups.isEmpty()) {
+    }
+
+    val agentSettings = state.agentSettings
+    if (agentSettings != null) {
+      RoutingPoolManagementContent(
+        settings = agentSettings,
+        quotaSummary = state.quotaSummary,
+        canEdit = state.canWriteSession,
+        saving = state.routingPoolSaving,
+        strings = strings,
+        onAddModel = { controller.addPoolModel(it) },
+        onRemoveModel = { controller.removePoolModel(it) },
+        onToggleEffort = { modelId, level -> controller.togglePoolEffort(modelId, level) },
+        onSelectSpeed = { modelId, speed -> controller.selectPoolSpeed(modelId, speed) },
+        onToggleProviderPriority = { controller.togglePoolProviderPriority(it) },
+        onMoveModel = { modelId, direction -> controller.movePoolModel(modelId, direction) },
+      )
+    } else if (state.agentSettingsLoading && !state.agentSettingsLoaded) {
       ExtrasCard {
         Text(
-          text = strings.modelsEmpty,
+          text = strings.routingPoolLoading,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(16.dp),
         )
       }
     } else {
-      state.modelGroups.forEach { group ->
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = group.label,
-              style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.weight(1f),
-            )
-            Text(
-              text = strings.modelsCountLabel(group.rows.size),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
+      state.modelsError?.let { error ->
+        ExtrasErrorBanner(
+          message = error,
+          retryLabel = strings.retryAction,
+          onRetry = { controller.loadModelRoster(force = true) },
+        )
+      }
 
-          ExtrasCard {
-            group.rows.forEachIndexed { index, row ->
-              if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-              Column(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
+      if (state.modelsLoading && !state.modelsLoaded) {
+        ExtrasCard {
+          Text(
+            text = strings.modelsLoading,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp),
+          )
+        }
+      } else if (state.modelGroups.isEmpty()) {
+        ExtrasCard {
+          Text(
+            text = strings.modelsEmpty,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp),
+          )
+        }
+      } else {
+        state.modelGroups.forEach { group ->
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = group.label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+              )
+              Text(
+                text = strings.modelsCountLabel(group.rows.size),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            ExtrasCard {
+              group.rows.forEachIndexed { index, row ->
+                if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                  Text(
-                    text = row.label,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                  )
-                  row.contextWindow?.takeIf { it > 0 }?.let { ctx ->
-                    val formatted = if (ctx >= 1_000_000) "${ctx / 1_000_000}M" else "${(ctx / 1000.0).roundToInt()}K"
-                    Surface(
-                      shape = CircleShape,
-                      color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                      Text(
-                        text = formatted,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                      )
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = row.label,
+                      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                      color = MaterialTheme.colorScheme.onSurface,
+                      modifier = Modifier.weight(1f),
+                    )
+                    row.contextWindow?.takeIf { it > 0 }?.let { ctx ->
+                      val formatted = if (ctx >= 1_000_000) "${ctx / 1_000_000}M" else "${(ctx / 1000.0).roundToInt()}K"
+                      Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                      ) {
+                        Text(
+                          text = formatted,
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                      }
                     }
                   }
-                }
-                if (row.efforts.isNotEmpty()) {
-                  Text(
-                    text = row.efforts.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
+                  if (row.efforts.isNotEmpty()) {
+                    Text(
+                      text = row.efforts.joinToString(" · "),
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
                 }
               }
             }

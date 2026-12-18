@@ -94,10 +94,14 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   private var summaryCalls: [Bool] = []
   private var antigravityCalls = 0
   private var selectCalls: [String] = []
+  private var agentSettingsGetCalls = 0
+  private var agentSettingsPutBodies: [Data] = []
   private var summaryBody: Data = Data("{\"providers\":{}}".utf8)
   private var summaryHandler: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)?
   private var antigravityHandler: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)?
   private var selectHandler: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)?
+  private var agentSettingsGetHandler: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)?
+  private var agentSettingsPutHandler: (@Sendable (SettingsBoundSession, Data) async throws -> SettingsHTTPResponse)?
 
   func setSummaryBody(_ body: Data) {
     lock.withLock {
@@ -109,18 +113,24 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   func setHandlers(
     summary: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)? = nil,
     antigravity: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? = nil,
-    select: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil
+    select: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil,
+    agentSettingsGet: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? = nil,
+    agentSettingsPut: (@Sendable (SettingsBoundSession, Data) async throws -> SettingsHTTPResponse)? = nil
   ) {
     lock.withLock {
       if let summary { self.summaryHandler = summary }
       if let antigravity { self.antigravityHandler = antigravity }
       if let select { self.selectHandler = select }
+      if let agentSettingsGet { self.agentSettingsGetHandler = agentSettingsGet }
+      if let agentSettingsPut { self.agentSettingsPutHandler = agentSettingsPut }
     }
   }
 
   var recordedSummaryCalls: [Bool] { lock.withLock { summaryCalls } }
   var recordedAntigravityCalls: Int { lock.withLock { antigravityCalls } }
   var recordedSelectCalls: [String] { lock.withLock { selectCalls } }
+  var recordedAgentSettingsGetCalls: Int { lock.withLock { agentSettingsGetCalls } }
+  var recordedAgentSettingsPutBodies: [Data] { lock.withLock { agentSettingsPutBodies } }
 
   func fetchConsoleStatus(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
     SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
@@ -165,6 +175,28 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
 
   func fetchModelRoster(session: SettingsBoundSession, target: String) async throws -> SettingsHTTPResponse {
     SettingsHTTPResponse(status: 200, body: Data("{\"roster\":[]}".utf8))
+  }
+
+  func fetchAgentSettings(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? in
+      agentSettingsGetCalls += 1
+      return agentSettingsGetHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{\"modelPool\":null,\"modelCatalog\":{\"providers\":[]},\"modelLogin\":{}}".utf8))
+    }
+    return try await handler(session)
+  }
+
+  func updateAgentSettings(session: SettingsBoundSession, body: Data) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession, Data) async throws -> SettingsHTTPResponse)? in
+      agentSettingsPutBodies.append(body)
+      return agentSettingsPutHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 500, body: Data("{\"error\":\"unconfigured\"}".utf8))
+    }
+    return try await handler(session, body)
   }
 
   func fetchReleaseNotes(session: SettingsBoundSession, locale: String) async throws -> SettingsHTTPResponse {
@@ -692,5 +724,222 @@ final class SettingsTests: XCTestCase {
     await store.selectCodexAccount(id: "b")
     XCTAssertEqual(store.codexSelectError, .failed)
     XCTAssertEqual(transport.recordedSummaryCalls.count, 5)
+  }
+
+  func testAgentSettingsCodecDecodesAndEncodesSingleKeyModelPool() throws {
+    let rawJSON = """
+    {
+      "modelPool": {
+        "models": [
+          {"id": "claude--opus-1m", "efforts": ["low", "medium", "high"], "fast": true},
+          {"id": "codex--gpt-6.2-sol", "speed": "ultrafast"}
+        ],
+        "providerPriority": ["codex", "claude", "codex"]
+      },
+      "modelCatalog": {
+        "providers": [
+          {
+            "id": "codex",
+            "models": [
+              {"id": "codex--gpt-6.2-sol", "name": "GPT-6.2 Sol", "fast": true, "ultrafast": true, "effort": {"levels": ["low", "medium", "high"]}}
+            ]
+          },
+          {
+            "id": "claude",
+            "models": [
+              {"id": "claude--opus-1m", "name": "Opus 1M", "contextWindow": 1000000, "fast": true, "ultrafast": false, "effort": {"levels": ["low", "medium", "high", "xhigh", "max"]}}
+            ]
+          }
+        ]
+      },
+      "modelLogin": {"claude": "ok", "codex": "signed_out", "antigravity": null}
+    }
+    """
+    let decoded = try SettingsConsoleExtrasCodec.decodeAgentSettings(status: 200, body: Data(rawJSON.utf8))
+    XCTAssertEqual(decoded.catalogProviders.map(\.id), ["claude", "codex"])
+    XCTAssertEqual(decoded.modelPool.providerPriority, ["codex", "claude"])
+    XCTAssertEqual(decoded.modelPool.models.count, 2)
+    XCTAssertEqual(decoded.modelPool.models[0].speed, .fast)
+    XCTAssertEqual(decoded.modelPool.models[0].efforts, ["low", "medium", "high"])
+    XCTAssertEqual(decoded.modelPool.models[1].speed, .ultrafast)
+    XCTAssertNil(decoded.modelPool.models[1].efforts)
+    XCTAssertEqual(decoded.modelLogin["codex"] ?? nil, "signed_out")
+    XCTAssertNil(decoded.modelLogin["antigravity"] ?? nil)
+
+    let catalog = decoded.catalogModelMap
+    let pool = SettingsModelPoolState(
+      models: [
+        SettingsModelPoolEntry(id: "claude--opus-1m", efforts: ["low", "medium", "high", "xhigh", "max"], speed: .ultrafast),
+        SettingsModelPoolEntry(id: "codex--gpt-6.2-sol", efforts: [], speed: .standard),
+      ],
+      providerPriority: ["claude"]
+    )
+    let encoded = try SettingsConsoleExtrasCodec.encodeModelPoolUpdate(pool, catalog: catalog)
+    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    XCTAssertEqual(Set(root.keys), ["modelPool"])
+    let poolObj = try XCTUnwrap(root["modelPool"] as? [String: Any])
+    XCTAssertEqual(poolObj["providerPriority"] as? [String], ["claude"])
+    let models = try XCTUnwrap(poolObj["models"] as? [[String: Any]])
+    XCTAssertEqual(models.count, 2)
+    // Full ladder efforts omitted, unsupported ultrafast omitted, legacy `fast` never emitted.
+    XCTAssertEqual(models[0]["id"] as? String, "claude--opus-1m")
+    XCTAssertNil(models[0]["efforts"])
+    XCTAssertNil(models[0]["speed"])
+    XCTAssertNil(models[0]["fast"])
+    // Empty selection preserves base efforts (no opt-ins); standard speed omitted.
+    XCTAssertEqual(models[1]["id"] as? String, "codex--gpt-6.2-sol")
+    XCTAssertEqual(models[1]["efforts"] as? [String], ["low", "medium"])
+    XCTAssertNil(models[1]["speed"])
+    XCTAssertNil(models[1]["fast"])
+
+    // Model with no effort ladder omits `efforts` even when `efforts` is empty.
+    let noEffortCatalog: [String: SettingsModelCatalogModel] = [
+      "antigravity--gemini": SettingsModelCatalogModel(
+        id: "antigravity--gemini", name: "Gemini", contextWindow: nil,
+        fast: false, ultrafast: false, description: nil, effortLevels: []
+      ),
+    ]
+    let noEffortData = try SettingsConsoleExtrasCodec.encodeModelPoolUpdate(
+      SettingsModelPoolState(models: [SettingsModelPoolEntry(id: "antigravity--gemini", efforts: [], speed: nil)], providerPriority: []),
+      catalog: noEffortCatalog
+    )
+    let noEffortRoot = try XCTUnwrap(JSONSerialization.jsonObject(with: noEffortData) as? [String: Any])
+    let noEffortModels = try XCTUnwrap((noEffortRoot["modelPool"] as? [String: Any])?["models"] as? [[String: Any]])
+    XCTAssertNil(noEffortModels[0]["efforts"])
+
+    // Empty pool encodes `models: []`, never `modelPool: null`.
+    let emptyData = try SettingsConsoleExtrasCodec.encodeModelPoolUpdate(.empty, catalog: catalog)
+    let emptyRoot = try XCTUnwrap(JSONSerialization.jsonObject(with: emptyData) as? [String: Any])
+    let emptyPool = try XCTUnwrap(emptyRoot["modelPool"] as? [String: Any])
+    XCTAssertEqual((emptyPool["models"] as? [Any])?.count, 0)
+    XCTAssertEqual(emptyPool["providerPriority"] as? [String], [])
+
+    // `modelPool: null` in GET decodes as empty pool.
+    let nullPoolJSON = #"{"modelPool":null,"modelCatalog":{"providers":[]},"modelLogin":{}}"#
+    let nullDecoded = try SettingsConsoleExtrasCodec.decodeAgentSettings(status: 200, body: Data(nullPoolJSON.utf8))
+    XCTAssertEqual(nullDecoded.modelPool, .empty)
+  }
+
+  func testRoutingPoolMutationsEnforceEffortSpeedPriorityOrderAndVisibility() {
+    XCTAssertTrue(SettingsRoutingPoolRules.isProviderVisible(status: nil, provider: "codex"))
+    XCTAssertTrue(SettingsRoutingPoolRules.isProviderVisible(status: "ok", provider: "codex"))
+    XCTAssertFalse(SettingsRoutingPoolRules.isProviderVisible(status: "signed_out", provider: "claude"))
+    XCTAssertFalse(SettingsRoutingPoolRules.isProviderVisible(status: "not_connected", provider: "codex"))
+    XCTAssertTrue(SettingsRoutingPoolRules.isProviderVisible(status: "not_connected", provider: "claude"))
+
+    let opus = SettingsModelCatalogModel(
+      id: "claude--opus-1m", name: "Opus", contextWindow: 1_000_000, fast: true, ultrafast: false,
+      description: nil, effortLevels: ["low", "medium", "high", "xhigh", "max"]
+    )
+    let sonnet = SettingsModelCatalogModel(
+      id: "claude--sonnet-1m", name: "Sonnet", contextWindow: 1_000_000, fast: false, ultrafast: false,
+      description: nil, effortLevels: ["low", "medium", "high"]
+    )
+    let sol = SettingsModelCatalogModel(
+      id: "codex--gpt-6.2-sol", name: "Sol", contextWindow: nil, fast: true, ultrafast: true,
+      description: nil, effortLevels: ["low", "medium", "high"]
+    )
+    let providers = [
+      opus.id: "claude",
+      sonnet.id: "claude",
+      sol.id: "codex",
+    ]
+
+    var pool = SettingsModelPoolState.empty
+    pool = SettingsRoutingPoolRules.addModel(pool, model: opus)
+    // Duplicate add is a no-op.
+    XCTAssertEqual(SettingsRoutingPoolRules.addModel(pool, model: opus), pool)
+    // Defaults to up through high (omitted when ladder ends at high).
+    XCTAssertEqual(pool.models[0].efforts, ["low", "medium", "high"])
+    pool = SettingsRoutingPoolRules.addModel(pool, model: sol)
+    pool = SettingsRoutingPoolRules.addModel(pool, model: sonnet)
+    XCTAssertNil(pool.models[2].efforts)
+
+    // Toggle opt-in efforts; base effort cannot be toggled off; full ladder collapses to nil.
+    XCTAssertEqual(SettingsRoutingPoolRules.toggleEffort(pool, modelId: opus.id, level: "low", ladder: opus.effortLevels), pool)
+    pool = SettingsRoutingPoolRules.toggleEffort(pool, modelId: opus.id, level: "xhigh", ladder: opus.effortLevels)
+    XCTAssertEqual(pool.models[0].efforts, ["low", "medium", "high", "xhigh"])
+    pool = SettingsRoutingPoolRules.toggleEffort(pool, modelId: opus.id, level: "max", ladder: opus.effortLevels)
+    XCTAssertNil(pool.models[0].efforts)
+    pool = SettingsRoutingPoolRules.toggleEffort(pool, modelId: opus.id, level: "max", ladder: opus.effortLevels)
+    XCTAssertEqual(pool.models[0].efforts, ["low", "medium", "high", "xhigh"])
+
+    // Speed respects model capabilities.
+    XCTAssertEqual(SettingsRoutingPoolRules.setSpeed(pool, modelId: opus.id, speed: .ultrafast, model: opus), pool)
+    pool = SettingsRoutingPoolRules.setSpeed(pool, modelId: opus.id, speed: .fast, model: opus)
+    XCTAssertEqual(pool.models[0].speed, .fast)
+    pool = SettingsRoutingPoolRules.setSpeed(pool, modelId: opus.id, speed: .standard, model: opus)
+    XCTAssertNil(pool.models[0].speed)
+    pool = SettingsRoutingPoolRules.setSpeed(pool, modelId: sol.id, speed: .ultrafast, model: sol)
+    XCTAssertEqual(pool.models[1].speed, .ultrafast)
+
+    // Move within provider swaps interleaved same-provider entries without moving codex.
+    XCTAssertEqual(pool.models.map(\.id), [opus.id, sol.id, sonnet.id])
+    pool = SettingsRoutingPoolRules.moveModelWithinProvider(pool, modelId: sonnet.id, direction: -1, catalogProviders: providers)
+    XCTAssertEqual(pool.models.map(\.id), [sonnet.id, sol.id, opus.id])
+    // Boundary move is a no-op.
+    XCTAssertEqual(SettingsRoutingPoolRules.moveModelWithinProvider(pool, modelId: sonnet.id, direction: -1, catalogProviders: providers), pool)
+
+    // Priority toggle and auto-removal when last model of provider is removed.
+    pool = SettingsRoutingPoolRules.toggleProviderPriority(pool, providerId: "claude")
+    pool = SettingsRoutingPoolRules.toggleProviderPriority(pool, providerId: "codex")
+    XCTAssertEqual(pool.providerPriority, ["claude", "codex"])
+    pool = SettingsRoutingPoolRules.removeModel(pool, modelId: sonnet.id, catalogProviders: providers)
+    XCTAssertEqual(pool.providerPriority, ["claude", "codex"])
+    pool = SettingsRoutingPoolRules.removeModel(pool, modelId: opus.id, catalogProviders: providers)
+    XCTAssertEqual(pool.providerPriority, ["codex"])
+    pool = SettingsRoutingPoolRules.toggleProviderPriority(pool, providerId: "codex")
+    XCTAssertEqual(pool.providerPriority, [])
+  }
+
+  func testConsoleExtrasStoreLoadsSavesAndPreservesStateOnModelPoolError() async throws {
+    let initialJSON = """
+    {
+      "modelPool": null,
+      "modelCatalog": {
+        "providers": [
+          {"id": "claude", "models": [{"id": "claude--sonnet-1m", "name": "Sonnet", "fast": false, "ultrafast": false, "effort": {"levels": ["low", "medium", "high"]}}]}
+        ]
+      },
+      "modelLogin": {"claude": "ok"}
+    }
+    """
+    let updatedJSON = """
+    {
+      "modelPool": {"models": [{"id": "claude--sonnet-1m"}]},
+      "modelCatalog": {
+        "providers": [
+          {"id": "claude", "models": [{"id": "claude--sonnet-1m", "name": "Sonnet", "fast": false, "ultrafast": false, "effort": {"levels": ["low", "medium", "high"]}}]}
+        ]
+      },
+      "modelLogin": {"claude": "ok"}
+    }
+    """
+    let transport = StubExtrasTransport()
+    transport.setHandlers(
+      agentSettingsGet: { _ in SettingsHTTPResponse(status: 200, body: Data(initialJSON.utf8)) },
+      agentSettingsPut: { _, _ in SettingsHTTPResponse(status: 200, body: Data(updatedJSON.utf8)) }
+    )
+    let store = ConsoleExtrasStore(transport: transport)
+    store.syncSession(makeSession(consoleId: "c1"))
+    await store.loadAgentSettings()
+    XCTAssertEqual(store.agentSettings?.modelPool, .empty)
+    XCTAssertEqual(transport.recordedAgentSettingsGetCalls, 1)
+
+    let sonnet = try XCTUnwrap(store.agentSettings?.catalogModelMap["claude--sonnet-1m"])
+    await store.addModelToPool(sonnet)
+    XCTAssertEqual(store.agentSettings?.modelPool.models.map(\.id), ["claude--sonnet-1m"])
+    XCTAssertNil(store.agentSettingsError)
+    XCTAssertEqual(transport.recordedAgentSettingsPutBodies.count, 1)
+    let sentRoot = try XCTUnwrap(JSONSerialization.jsonObject(with: transport.recordedAgentSettingsPutBodies[0]) as? [String: Any])
+    XCTAssertEqual(Set(sentRoot.keys), ["modelPool"])
+
+    // Failed PUT keeps previous persisted state and records error.
+    transport.setHandlers(agentSettingsPut: { _, _ in
+      SettingsHTTPResponse(status: 400, body: Data("{\"error\":\"invalid_terminal_settings\"}".utf8))
+    })
+    await store.removeModelFromPool(modelId: sonnet.id)
+    XCTAssertEqual(store.agentSettings?.modelPool.models.map(\.id), ["claude--sonnet-1m"])
+    XCTAssertEqual(store.agentSettingsError, "invalid_terminal_settings")
   }
 }

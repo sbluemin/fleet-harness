@@ -155,6 +155,14 @@ internal class FleetRemoteClient(
     return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
   }
 
+  internal fun agentSettings(target: SavedConsole, cookies: Map<String, String>, body: String?,
+                             request: RequestLifetime): ConsoleJSONResponse {
+    val response = execute(target, target.origin + "/api/v1/agent/settings", if (body == null) "GET" else "PUT",
+      body, cookies, includeOrigin = true, request = request)
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray(Charsets.UTF_8))
+  }
+
   fun agentRead(target: SavedConsole, cookies: Map<String, String>, route: AgentReadRoute, request: RequestLifetime): ConsoleJSONResponse {
     val response = executeRaw(
       target = target,
