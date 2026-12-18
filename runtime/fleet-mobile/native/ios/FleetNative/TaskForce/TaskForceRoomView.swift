@@ -67,7 +67,17 @@ struct TaskForceRoomView: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.fleetFontScale) private var fleetFontScale
+
+  @ScaledMetric(relativeTo: .body) private var messageSize: CGFloat = 16
+  private let bubbleRadius: CGFloat = 22
+
+  private var scaledMessageSize: CGFloat { fleetFontScale.scaledSize(messageSize) }
+  private var columnMaxWidth: CGFloat { horizontalSizeClass == .regular ? 740 : .infinity }
+  private var accent: ConversationAccent { ConversationAccent(tone: nil, dark: colorScheme == .dark) }
+  private var agentBackground: Color { Color(white: colorScheme == .dark ? 37/255 : 236/255) }
+  private var agentInk: Color { Color(white: colorScheme == .dark ? 245/255 : 28/255) }
 
   @State private var leaving = false
   @State private var detailsSheetTab: DetailsTab?
@@ -100,7 +110,7 @@ struct TaskForceRoomView: View {
     Group {
       if viewModel.isVisible { roomContent } else { unavailableView }
     }
-    .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+    .background(ConversationCanvas.color.ignoresSafeArea())
     .modifier(TaskForcePresentationModifier(isSplit: isSplit, enabled: useOwnTransition, leaving: leaving))
     .task(id: viewModel.roomId) { await viewModel.load() }
     .onChange(of: viewModel.isVisible) { _, visible in
@@ -181,8 +191,8 @@ struct TaskForceRoomView: View {
   private var roomContent: some View {
     ledgerArea
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .mobileHomeFloatingHeader(veil: Color(uiColor: .systemBackground)) { headerBar }
-      .mobileHomeFloatingDock(veil: Color(uiColor: .systemBackground)) {
+      .mobileHomeFloatingHeader(veil: ConversationCanvas.color) { headerBar }
+      .mobileHomeFloatingDock(veil: ConversationCanvas.color) {
         TaskForceComposerView(
           viewModel: viewModel,
           memberNames: memberNames,
@@ -191,53 +201,80 @@ struct TaskForceRoomView: View {
           showMentionPicker: $showMentionPicker,
           onDidSend: { scrollToBottomToken &+= 1 }
         )
+        .frame(maxWidth: columnMaxWidth)
+        .frame(maxWidth: .infinity)
       }
   }
 
   private var headerBar: some View {
-    HStack(spacing: 8) {
-      Button {
+    HStack(alignment: .top, spacing: 10) {
+      MobileHomeFloatingCircleButton(
+        accessibilityLabel: isSplit ? strings.menu : strings.back,
+        accessibilityIdentifier: isSplit ? "taskforceMenuButton" : "taskforceBackButton"
+      ) {
         if isSplit { onOpenDrawer?() } else { handleBackAction() }
-      } label: {
-        Image(systemName: isSplit ? "line.3.horizontal" : "chevron.backward")
-          .font(.body.weight(.semibold))
-          .frame(width: 44, height: 44)
+      } icon: {
+        if isSplit {
+          MobileHomeMenuGlyph()
+        } else {
+          Image(systemName: "chevron.left")
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(.primary)
+        }
       }
-      .accessibilityLabel(isSplit ? strings.menu : strings.back)
-      .accessibilityIdentifier(isSplit ? "taskforceMenuButton" : "taskforceBackButton")
 
-      Spacer(minLength: 4)
+      Spacer(minLength: 8)
 
       Button { detailsSheetTab = .members } label: {
         VStack(spacing: 4) {
           TaskForceAvatarStack(
-            members: members, avatarBook: avatarBook, judging: Set(viewModel.judging), size: 46
+            members: members, avatarBook: avatarBook, judging: Set(viewModel.judging), size: 44
           )
-          HStack(spacing: 4) {
-            Text(roomName).fleetFont(.subheadline, weight: .semibold).foregroundStyle(.primary).lineLimit(1)
+          HStack(spacing: 5) {
+            Text(roomName)
+              .fleetFont(.subheadline, weight: .semibold)
+              .foregroundStyle(.primary)
+              .lineLimit(1)
             if !members.isEmpty {
               Text("· \(strings.memberCount(members.count))")
-                .fleetFont(.caption1).foregroundStyle(.secondary).lineLimit(1)
+                .fleetFont(.caption1)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
+            Image(systemName: "chevron.right")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .accessibilityHidden(true)
           }
-          .padding(.horizontal, 10).padding(.vertical, 3)
-          .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+          .padding(.horizontal, 12)
+          .padding(.vertical, 5)
+          .background(MobileHomePalette.elevatedSurface, in: Capsule())
+          .overlay(
+            Capsule()
+              .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+          )
         }
       }
-      .buttonStyle(.plain)
+      .buttonStyle(MobileHomePressScaleStyle())
       .accessibilityLabel(strings.portraitAccessibilityLabel(name: roomName, memberCount: members.count))
       .accessibilityIdentifier("taskforcePortraitButton")
 
-      Spacer(minLength: 4)
+      Spacer(minLength: 8)
 
-      Button { detailsSheetTab = .info } label: {
-        Image(systemName: "info.circle").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+      MobileHomeFloatingCircleButton(
+        accessibilityLabel: strings.overview,
+        accessibilityIdentifier: "taskforceInfoButton"
+      ) {
+        detailsSheetTab = .info
+      } icon: {
+        Image(systemName: "info.circle")
+          .font(.system(size: 17, weight: .medium))
+          .foregroundStyle(.primary)
       }
-      .accessibilityLabel(strings.overview)
-      .accessibilityIdentifier("taskforceInfoButton")
     }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
+    .padding(.horizontal, 16)
+    .padding(.top, 8)
+    .padding(.bottom, 8)
   }
 
   private var ledgerArea: some View {
@@ -274,9 +311,13 @@ struct TaskForceRoomView: View {
               .onAppear { isNearBottom = true }
               .onDisappear { isNearBottom = false }
           }
-          .padding(.horizontal, 14)
-          .padding(.vertical, 12)
+          .frame(maxWidth: columnMaxWidth)
+          .frame(maxWidth: .infinity)
+          .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
+          .padding(.top, 12)
+          .padding(.bottom, 8)
         }
+        .scrollDismissesKeyboard(.immediately)
         .accessibilityLabel(strings.logAccessibilityLabel)
         .onChange(of: viewModel.entries.count) { oldCount, newCount in
           if let anchor = scrollAnchorSeq {
@@ -292,16 +333,19 @@ struct TaskForceRoomView: View {
 
         if !isNearBottom && !viewModel.entries.isEmpty {
           Button { scrollToBottom(proxy: proxy, animated: true) } label: {
-            Image(systemName: "arrow.down")
-              .font(.footnote.weight(.semibold))
+            Image(systemName: "chevron.down")
+              .font(.system(size: 13, weight: .semibold))
               .foregroundStyle(.primary)
-              .frame(width: 36, height: 36)
-              .background(.regularMaterial, in: Circle())
-              .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+              .padding(.horizontal, 11)
+              .padding(.vertical, 10)
+              .background(.regularMaterial, in: Capsule())
+              .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: 6, y: 2)
           }
-          .padding(14)
+          .buttonStyle(.plain)
+          .padding(.trailing, 16)
+          .padding(.bottom, 12)
           .accessibilityLabel(strings.jumpToBottom)
-          .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
+          .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
         }
       }
     }
@@ -348,38 +392,67 @@ struct TaskForceRoomView: View {
   private func systemEntryRow(_ entry: TaskForceEntry) -> some View {
     let text = strings.systemText(code: entry.code, text: entry.text, mentions: entry.mentions, resolveName: resolveName)
     let isWarn = entry.code == "chain-paused"
-    return HStack {
-      Spacer(minLength: 16)
-      Text(text)
-        .fleetFont(.caption1)
-        .foregroundStyle(isWarn ? Color.orange : Color.secondary)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 12).padding(.vertical, 5)
-        .background((isWarn ? Color.orange.opacity(0.14) : Color(uiColor: .secondarySystemBackground)), in: Capsule())
-      Spacer(minLength: 16)
-    }
+    return Text(text)
+      .fleetFont(.caption1)
+      .foregroundStyle(isWarn ? Color.orange : Color.secondary)
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 4)
+      .frame(maxWidth: .infinity, alignment: .center)
   }
 
   private func personEntryRow(_ entry: TaskForceEntry) -> some View {
-    let ink = colorScheme == .dark ? Color(white: 0.12) : Color.white
-    let fill = colorScheme == .dark ? Color(white: 0.92) : Color(white: 0.14)
-    return HStack {
+    HStack(spacing: 0) {
       Spacer(minLength: 48)
       VStack(alignment: .trailing, spacing: 4) {
-        if !entry.mentions.isEmpty { recipientTag(entry.mentions, trailing: true) }
         VStack(alignment: .leading, spacing: 6) {
-          Text(verbatim: entry.text).fleetFont(.body).foregroundStyle(ink).textSelection(.enabled)
+          if !entry.mentions.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 6) {
+                ForEach(entry.mentions, id: \.self) { targetId in
+                  Text("@\(disambiguatedName(targetId))")
+                    .fleetFont(.caption2, weight: .medium)
+                    .foregroundStyle(accent.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(accent.ink.opacity(0.14), in: Capsule())
+                }
+              }
+            }
+          }
+          if !entry.text.isEmpty {
+            Text(verbatim: entry.text)
+              .font(.system(size: scaledMessageSize))
+              .lineSpacing(scaledMessageSize * 0.25)
+              .foregroundStyle(accent.ink)
+              .textSelection(.enabled)
+          }
           if !entry.images.isEmpty {
-            taskForceEntryImages(entry, foreground: ink)
+            taskForceEntryImages(entry, foreground: accent.ink)
           }
         }
-        .padding(.horizontal, 13).padding(.vertical, 9)
-        .background(fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(accent.bubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+        .contextMenu {
+          if !entry.text.isEmpty {
+            Button {
+              UIPasteboard.general.string = entry.text
+            } label: {
+              Label(strings.copyAction, systemImage: "doc.on.doc")
+            }
+          }
+        }
         let clock = strings.clockTime(ms: entry.at)
         if !clock.isEmpty {
-          Text(clock).fleetFont(.caption2).foregroundStyle(.secondary).monospacedDigit()
+          Text(clock)
+            .fleetFont(.caption2)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            .padding(.trailing, 4)
         }
       }
+      .frame(maxWidth: 680, alignment: .trailing)
     }
   }
 
@@ -427,11 +500,19 @@ struct TaskForceRoomView: View {
           )
           FleetMessageBodyView(
             raw: entry.text, isStreaming: false, openui: true, isKorean: strings.isKorean,
-            fontSize: fleetFontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize,
-            ports: entryPorts
+            fontSize: scaledMessageSize, foreground: agentInk, ports: entryPorts
           )
-          .padding(.horizontal, 12).padding(.vertical, 8)
-          .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+          .padding(.horizontal, 16)
+          .padding(.vertical, 13)
+          .background(agentBackground, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+          .contextMenu {
+            Button {
+              UIPasteboard.general.string = entry.text
+            } label: {
+              Label(strings.copyAction, systemImage: "doc.on.doc")
+            }
+          }
+          .frame(maxWidth: 680, alignment: .leading)
         }
         if !entry.images.isEmpty {
           taskForceEntryImages(entry, foreground: .secondary)
@@ -452,11 +533,11 @@ struct TaskForceRoomView: View {
               Spacer(minLength: 4)
               Text(strings.openObjective).fleetFont(.caption1, weight: .semibold).foregroundStyle(Color.accentColor)
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(
-              RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.accentColor.opacity(0.08)))
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
             )
           }
           .buttonStyle(.plain)
@@ -476,19 +557,22 @@ struct TaskForceRoomView: View {
   }
 
   private func pendingBubble(_ pending: TaskForceRoomViewModel.PendingSend) -> some View {
-    let ink = colorScheme == .dark ? Color(white: 0.12) : Color.white
-    let fill = (colorScheme == .dark ? Color(white: 0.92) : Color(white: 0.14)).opacity(0.72)
-    return HStack {
+    HStack(spacing: 0) {
       Spacer(minLength: 48)
       VStack(alignment: .trailing, spacing: 4) {
         if !pending.mentions.isEmpty { recipientTag(pending.mentions, trailing: true) }
         HStack(spacing: 8) {
-          Text(verbatim: pending.text).fleetFont(.body).foregroundStyle(ink)
-          ProgressView().controlSize(.mini).tint(ink)
+          Text(verbatim: pending.text)
+            .font(.system(size: scaledMessageSize))
+            .lineSpacing(scaledMessageSize * 0.25)
+            .foregroundStyle(accent.ink)
+          ProgressView().controlSize(.mini).tint(accent.ink)
         }
-        .padding(.horizontal, 13).padding(.vertical, 9)
-        .background(fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(accent.bubble.opacity(0.72), in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
       }
+      .frame(maxWidth: 680, alignment: .trailing)
     }
   }
 
@@ -500,10 +584,13 @@ struct TaskForceRoomView: View {
         ProgressView().controlSize(.small)
       }
       Text(strings.judgingLabel(names: viewModel.judging.map(disambiguatedName)))
-        .fleetFont(.footnote).foregroundStyle(.secondary).lineLimit(2)
+        .fleetFont(.caption1, weight: .medium)
+        .foregroundStyle(.secondary)
+        .lineLimit(2)
     }
-    .padding(.horizontal, 12).padding(.vertical, 7)
-    .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+    .padding(.horizontal, 12)
+    .padding(.vertical, 6)
+    .background(.ultraThinMaterial, in: Capsule())
     .accessibilityIdentifier("taskforceJudgingCapsule")
   }
 
@@ -549,10 +636,22 @@ struct TaskForceComposerView: View {
   @Binding var showMentionPicker: Bool
   let onDidSend: () -> Void
 
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
   @State private var expandFailedOriginal = false
   @State private var pickedPhotoItems: [PhotosPickerItem] = []
+  @State private var commitToken: UInt64 = 0
 
   private var members: [String] { viewModel.currentMemberIds }
+  private var accent: ConversationAccent { ConversationAccent(tone: nil, dark: colorScheme == .dark) }
+  private var capsuleBackground: Color {
+    Color(white: colorScheme == .dark ? 44/255 : 1)
+      .opacity(colorScheme == .dark ? 0.92 : 0.94)
+  }
+  private var capsuleBorder: Color {
+    Color(white: colorScheme == .dark ? 61/255 : 211/255)
+  }
 
   private func disambiguatedName(_ id: String) -> String {
     TaskForceStrings.disambiguatedLabel(
@@ -561,7 +660,7 @@ struct TaskForceComposerView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: 6) {
       if let failed = viewModel.failedSend {
         failedBanner(failed)
       } else if let errorText = currentErrorText {
@@ -569,20 +668,28 @@ struct TaskForceComposerView: View {
           Image(systemName: "exclamationmark.circle.fill").font(.footnote).foregroundStyle(.red)
           Text(errorText).fleetFont(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 4)
         .accessibilityIdentifier("taskforceSendError")
       }
 
       if !viewModel.canSendPermission {
-        Text(strings.readOnlyHint).fleetFont(.footnote).foregroundStyle(.secondary)
-          .padding(.horizontal, 14).padding(.bottom, 10)
+        Text(strings.readOnlyHint)
+          .fleetFont(.footnote)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .center)
+          .padding(.vertical, 10)
+          .padding(.horizontal, 14)
+          .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
       } else {
-        recipientChipBar
         if showMentionPicker { mentionPickerList }
+        recipientChipBar
         inputRow
       }
     }
-    .background(Color(uiColor: .systemBackground))
+    .padding(.horizontal, 16)
+    .padding(.top, 2)
+    .padding(.bottom, 6)
   }
 
   private var currentErrorText: String? {
@@ -611,7 +718,8 @@ struct TaskForceComposerView: View {
         Text(verbatim: failed.text)
           .fleetFont(.footnote).textSelection(.enabled).padding(8)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+          .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(MobileHomePalette.hairline, lineWidth: 1))
         HStack(spacing: 12) {
           Button(strings.sendAgain) {
             expandFailedOriginal = false
@@ -627,19 +735,43 @@ struct TaskForceComposerView: View {
         }
       }
     }
-    .padding(.horizontal, 14)
+    .padding(.horizontal, 4)
   }
 
   private var recipientChipBar: some View {
     let staleSet = Set(viewModel.staleMentionIds)
     return ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 6) {
-        Text("\(strings.recipients):").fleetFont(.caption1).foregroundStyle(.secondary)
+        Button { showMentionPicker.toggle() } label: {
+          HStack(spacing: 4) {
+            Text("@").fleetFont(.caption1, weight: .semibold)
+            Text(strings.recipients).fleetFont(.caption1, weight: .medium)
+          }
+          .foregroundStyle(.primary)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
+          .background(
+            showMentionPicker ? MobileHomePalette.selectedRowFill : MobileHomePalette.elevatedSurface,
+            in: Capsule()
+          )
+          .overlay(
+            Capsule()
+              .strokeBorder(showMentionPicker ? MobileHomePalette.strongHairline : MobileHomePalette.hairline, lineWidth: 1)
+          )
+        }
+        .buttonStyle(.plain)
+        .disabled(members.isEmpty || viewModel.pendingSend != nil)
+        .accessibilityLabel(strings.mentionPickerTitle)
+        .accessibilityIdentifier("taskforceMentionButton")
+
         if viewModel.selectedMentionIds.isEmpty {
           Text(strings.allRecipients)
-            .fleetFont(.caption1, weight: .medium).foregroundStyle(.primary)
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+            .fleetFont(.caption1)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(MobileHomePalette.elevatedSurface, in: Capsule())
+            .overlay(Capsule().strokeBorder(MobileHomePalette.hairline, lineWidth: 1))
         } else {
           ForEach(viewModel.selectedMentionIds, id: \.self) { id in
             let isStale = staleSet.contains(id)
@@ -649,9 +781,17 @@ struct TaskForceComposerView: View {
                 if isStale { Text("(\(strings.departedBadge))").fleetFont(.caption2, weight: .semibold) }
                 Image(systemName: "xmark").font(.caption2)
               }
-              .foregroundStyle(isStale ? Color.red : Color.accentColor)
-              .padding(.horizontal, 8).padding(.vertical, 3)
-              .background((isStale ? Color.red : Color.accentColor).opacity(0.14), in: Capsule())
+              .foregroundStyle(isStale ? Color.red : Color.primary)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(
+                isStale ? Color.red.opacity(0.14) : MobileHomePalette.elevatedSurface,
+                in: Capsule()
+              )
+              .overlay(
+                Capsule()
+                  .strokeBorder(isStale ? Color.red.opacity(0.35) : MobileHomePalette.strongHairline, lineWidth: 1)
+              )
             }
             .buttonStyle(.plain)
           }
@@ -659,7 +799,7 @@ struct TaskForceComposerView: View {
             .fleetFont(.caption1).foregroundStyle(.secondary)
         }
       }
-      .padding(.horizontal, 14)
+      .padding(.horizontal, 2)
     }
   }
 
@@ -681,13 +821,17 @@ struct TaskForceComposerView: View {
                 Text(disambiguatedName(id))
                   .fleetFont(.footnote, weight: selected ? .semibold : .regular).foregroundStyle(.primary)
                 if selected {
-                  Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(Color.accentColor)
+                  Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(.primary)
                 }
               }
               .padding(.horizontal, 10).padding(.vertical, 6)
               .background(
-                selected ? Color.accentColor.opacity(0.15) : Color(uiColor: .secondarySystemBackground),
+                selected ? MobileHomePalette.selectedRowFill : MobileHomePalette.subtleFill,
                 in: Capsule()
+              )
+              .overlay(
+                Capsule()
+                  .strokeBorder(selected ? MobileHomePalette.strongHairline : MobileHomePalette.hairline, lineWidth: 1)
               )
             }
             .buttonStyle(.plain)
@@ -695,8 +839,13 @@ struct TaskForceComposerView: View {
         }
       }
     }
-    .padding(.horizontal, 14).padding(.vertical, 8)
-    .background(Color(uiColor: .secondarySystemGroupedBackground))
+    .padding(.horizontal, 12)
+    .padding(.vertical, 10)
+    .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+    )
   }
 
   private var inputRow: some View {
@@ -705,7 +854,7 @@ struct TaskForceComposerView: View {
         Text(imgErr)
           .fleetFont(.caption1)
           .foregroundStyle(.red)
-          .padding(.horizontal, 14)
+          .padding(.horizontal, 4)
           .accessibilityIdentifier("taskforceImageError")
       }
       if !viewModel.draftImages.isEmpty {
@@ -737,80 +886,85 @@ struct TaskForceComposerView: View {
               }
             }
           }
-          .padding(.horizontal, 14)
+          .padding(.horizontal, 2)
           .padding(.top, 4)
         }
         .accessibilityIdentifier("taskforceDraftImagesStrip")
       }
-      HStack(alignment: .bottom, spacing: 8) {
+
+      let remaining = max(0, AttachmentLimits.default.maxCount - viewModel.draftImages.count)
+      let canAttach = viewModel.canSendPermission && remaining > 0 && viewModel.pendingSend == nil
+      let isArmed = viewModel.canSubmitDraft
+
+      HStack(alignment: .bottom, spacing: 6) {
         if viewModel.canSendPermission {
-          let remaining = max(0, AttachmentLimits.default.maxCount - viewModel.draftImages.count)
           PhotosPicker(
             selection: $pickedPhotoItems,
             maxSelectionCount: max(1, remaining),
             matching: .images
           ) {
             Image(systemName: "photo.badge.plus")
-              .fleetFont(.body, weight: .semibold)
-              .frame(minWidth: 34, minHeight: 34)
-              .background(Color(uiColor: .secondarySystemBackground), in: Circle())
+              .font(.system(size: 18, weight: .medium))
+              .foregroundStyle(canAttach ? Color.primary : Color.secondary.opacity(0.5))
+              .frame(minWidth: 44, minHeight: 44)
+              .contentShape(Rectangle())
           }
-          .disabled(remaining == 0 || viewModel.pendingSend != nil)
+          .disabled(!canAttach)
           .accessibilityLabel(AttachmentStrings(isKorean: FleetAppLanguage.isKorean).addImageLabel)
           .accessibilityIdentifier("taskforceAttachButton")
         }
 
-        Button { showMentionPicker.toggle() } label: {
-        Text("@")
-          .fleetFont(.body, weight: .semibold)
-          .frame(minWidth: 34, minHeight: 34)
-          .background(
-            showMentionPicker ? Color.accentColor.opacity(0.18) : Color(uiColor: .secondarySystemBackground),
-            in: Circle()
-          )
-      }
-      .disabled(members.isEmpty || viewModel.pendingSend != nil)
-      .accessibilityLabel(strings.mentionPickerTitle)
-      .accessibilityIdentifier("taskforceMentionButton")
-
-      TextField(
-        strings.composerPlaceholder(memberNames: members.map(disambiguatedName)),
-        text: $viewModel.draftText,
-        axis: .vertical
-      )
-      .fleetFont(.body)
-      .lineLimit(1...5)
-      .padding(.horizontal, 12).padding(.vertical, 8)
-      .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-      .accessibilityLabel(strings.composerAccessibilityLabel)
-      .accessibilityIdentifier("taskforceComposerField")
-
-      Button {
-        showMentionPicker = false
-        Task { await viewModel.send(); onDidSend() }
-      } label: {
-        Group {
-          if viewModel.pendingSend != nil {
-            ProgressView().controlSize(.small)
-          } else {
-            Image(systemName: "arrow.up").font(.body.weight(.semibold))
+        ConversationComposerInput(
+          text: $viewModel.draftText,
+          placeholder: strings.composerPlaceholder(memberNames: members.map(disambiguatedName)),
+          commitToken: commitToken,
+          isEditable: viewModel.canSendPermission,
+          accessibilityLabel: strings.composerAccessibilityLabel,
+          inputAccessibilityIdentifier: "taskforceComposerField",
+          dismissAccessibilityIdentifier: "taskforceDismissKeyboard",
+          onSend: { finalized in
+            viewModel.draftText = finalized
+            guard viewModel.canSubmitDraft else { return }
+            showMentionPicker = false
+            Task { await viewModel.send(); onDidSend() }
           }
-        }
-        .foregroundStyle(viewModel.canSubmitDraft ? Color.white : Color.secondary)
-        .frame(width: 36, height: 36)
-        .background(
-          viewModel.canSubmitDraft ? Color.accentColor : Color(uiColor: .tertiarySystemFill),
-          in: Circle()
         )
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+
+        Button {
+          commitToken &+= 1
+        } label: {
+          ZStack {
+            Circle()
+              .fill(accent.button)
+              .frame(width: 34, height: 34)
+            if viewModel.pendingSend != nil {
+              ProgressView()
+                .controlSize(.small)
+                .tint(accent.icon)
+            } else {
+              Image(systemName: "arrow.up")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(accent.icon)
+            }
+          }
+          .opacity(isArmed || viewModel.pendingSend != nil ? 1 : 0.5)
+          .animation(reduceMotion ? .easeOut(duration: 0.06) : .spring(duration: 0.22, bounce: 0.0), value: isArmed)
+          .frame(minWidth: 44, minHeight: 44)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isArmed)
+        .accessibilityLabel(strings.send)
+        .accessibilityIdentifier("taskforceSendButton")
       }
-      .disabled(!viewModel.canSubmitDraft)
-      .accessibilityLabel(strings.send)
-      .accessibilityIdentifier("taskforceSendButton")
-      }
-      .padding(.horizontal, 12)
-      .padding(.bottom, 10)
+      .padding(.leading, viewModel.canSendPermission ? 4 : 14)
+      .padding(.trailing, 2)
+      .padding(.vertical, 2)
+      .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
     }
-    .padding(.top, 8)
     .onChange(of: pickedPhotoItems) { _, newItems in
       guard !newItems.isEmpty else { return }
       let itemsToLoad = newItems
