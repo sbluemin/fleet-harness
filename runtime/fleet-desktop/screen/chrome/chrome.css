@@ -2562,6 +2562,10 @@
   --fc-guard-glow: color-mix(in oklab, var(--fc-control) 44%, transparent);
   --fc-guard-dot: color-mix(in oklab, var(--fc-control) 58%, transparent);
   --fc-guard-line: var(--fc-control-bright);
+  --fc-guard-edge-rim: color-mix(in oklab, var(--fc-control) 16%, transparent);
+  --fc-guard-edge-bloom: color-mix(in oklab, var(--fc-control) 34%, transparent);
+  --fc-guard-corner-core: color-mix(in oklab, var(--fc-guard-line) 54%, transparent);
+  --fc-guard-corner-wash: color-mix(in oklab, var(--fc-control) 30%, transparent);
   --fc-guard-ripple: var(--fc-control);
   --fc-guard-ripple-edge: oklch(24% 0.045 224 / 38%);
   transition: --fc-guard-x 280ms var(--fc-rail-ease), --fc-guard-y 280ms var(--fc-rail-ease);
@@ -2571,6 +2575,10 @@
   --fc-guard-glow: color-mix(in oklab, var(--fc-control) 40%, transparent);
   --fc-guard-dot: color-mix(in oklab, var(--fc-control) 54%, transparent);
   --fc-guard-line: var(--fc-control);
+  --fc-guard-edge-rim: color-mix(in oklab, var(--fc-control) 18%, transparent);
+  --fc-guard-edge-bloom: color-mix(in oklab, var(--fc-control) 28%, transparent);
+  --fc-guard-corner-core: color-mix(in oklab, var(--fc-control) 46%, transparent);
+  --fc-guard-corner-wash: color-mix(in oklab, var(--fc-control) 24%, transparent);
   --fc-guard-ripple: var(--fc-control);
   --fc-guard-ripple-edge: oklch(100% 0 0 / 45%);
 }
@@ -2600,68 +2608,90 @@
 .fc-guard-edge {
   inset: 0;
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--fc-control) 60%, transparent),
-    inset 0 0 30px -10px var(--fc-guard-glow);
+    inset 0 0 0 1px var(--fc-guard-edge-rim),
+    inset 0 0 10px -2px var(--fc-guard-edge-bloom),
+    inset 0 0 34px -10px var(--fc-guard-glow);
   animation: fc-guard-breathe 4.8s ease-in-out infinite;
 }
 
 .fc-guard-beam {
-  inset: 0;
-  padding: 2px;
+  inset: -2px;
+  padding: 5px;
   background: conic-gradient(
     from var(--fc-guard-beam),
-    transparent 0 30%,
-    var(--fc-guard-line) 41%,
-    transparent 48% 80%,
-    var(--fc-guard-line) 91%,
-    transparent 98%
+    transparent 0 24%,
+    color-mix(in oklab, var(--fc-guard-line) 56%, transparent) 38%,
+    transparent 52% 74%,
+    color-mix(in oklab, var(--fc-guard-line) 56%, transparent) 88%,
+    transparent 100%
   );
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
+  filter: blur(3px);
+  opacity: 0.78;
   animation: fc-guard-beam 7s linear infinite;
 }
 
 .fc-guard-corner {
-  width: 18px;
-  height: 18px;
-  border: 0 solid var(--fc-guard-line);
-  opacity: 0.85;
+  --fc-corner-x: 0%;
+  --fc-corner-y: 0%;
+  --fc-corner-dir-x: 90deg;
+  --fc-corner-dir-y: 180deg;
+  width: 68px;
+  height: 68px;
+  background:
+    linear-gradient(
+      var(--fc-corner-dir-x),
+      var(--fc-guard-corner-core) 0%,
+      color-mix(in oklab, var(--fc-guard-corner-core) 32%, transparent) 42%,
+      transparent 100%
+    ) var(--fc-corner-x) var(--fc-corner-y) / 42px 2px no-repeat,
+    linear-gradient(
+      var(--fc-corner-dir-y),
+      var(--fc-guard-corner-core) 0%,
+      color-mix(in oklab, var(--fc-guard-corner-core) 32%, transparent) 42%,
+      transparent 100%
+    ) var(--fc-corner-x) var(--fc-corner-y) / 2px 42px no-repeat,
+    radial-gradient(
+      ellipse 100% 100% at var(--fc-corner-x) var(--fc-corner-y),
+      var(--fc-guard-corner-wash) 0%,
+      color-mix(in oklab, var(--fc-guard-corner-wash) 38%, transparent) 44%,
+      transparent 78%
+    );
+  filter: blur(0.6px);
+  opacity: 0.82;
   animation: fc-guard-corner 3.2s ease-in-out infinite;
 }
 
 .fc-guard-corner.tl {
-  left: 8px;
-  top: 8px;
-  border-left-width: 1.5px;
-  border-top-width: 1.5px;
-  border-top-left-radius: 5px;
+  left: 0;
+  top: 0;
 }
 
 .fc-guard-corner.tr {
-  right: 8px;
-  top: 8px;
-  border-right-width: 1.5px;
-  border-top-width: 1.5px;
-  border-top-right-radius: 5px;
+  right: 0;
+  top: 0;
+  --fc-corner-x: 100%;
+  --fc-corner-dir-x: 270deg;
   animation-delay: -0.8s;
 }
 
 .fc-guard-corner.br {
-  right: 8px;
-  bottom: 8px;
-  border-right-width: 1.5px;
-  border-bottom-width: 1.5px;
-  border-bottom-right-radius: 5px;
+  right: 0;
+  bottom: 0;
+  --fc-corner-x: 100%;
+  --fc-corner-y: 100%;
+  --fc-corner-dir-x: 270deg;
+  --fc-corner-dir-y: 0deg;
   animation-delay: -1.6s;
 }
 
 .fc-guard-corner.bl {
-  left: 8px;
-  bottom: 8px;
-  border-left-width: 1.5px;
-  border-bottom-width: 1.5px;
-  border-bottom-left-radius: 5px;
+  left: 0;
+  bottom: 0;
+  --fc-corner-y: 100%;
+  --fc-corner-dir-y: 0deg;
   animation-delay: -2.4s;
 }
 
@@ -2671,12 +2701,14 @@
   --fc-to: 560px;
   --fc-edge: 0%;
   --fc-dir: 180deg;
-  --fc-depth: clamp(44px, 13vmin, 96px);
-  opacity: 0.6;
+  --fc-depth: clamp(48px, 14vmin, 104px);
+  --fc-spectrum-base-alpha: 0.56;
+  opacity: 0.68;
   background: linear-gradient(
     var(--fc-dir),
-    color-mix(in oklab, var(--fc-control) 56%, transparent) 0%,
-    var(--fc-guard-glow) 30%,
+    color-mix(in oklab, var(--fc-control) 44%, transparent) 0%,
+    color-mix(in oklab, var(--fc-control) 26%, transparent) 24%,
+    color-mix(in oklab, var(--fc-control) 10%, transparent) 56%,
     transparent 100%
   );
 }
@@ -2685,7 +2717,8 @@
   --fc-tile: 390px;
   --fc-from: 390px;
   --fc-to: 0px;
-  opacity: 0.8;
+  --fc-spectrum-base-alpha: 0.34;
+  opacity: 0.72;
   background: radial-gradient(circle, var(--fc-guard-line) 0 1px, transparent 1.5px) 0 0 / 8px 8px;
 }
 
@@ -2705,15 +2738,15 @@
   right: 0;
   height: var(--fc-depth);
   -webkit-mask-image:
-    radial-gradient(ellipse 20% 100% at 22% var(--fc-edge), #000 18%, transparent 100%),
-    radial-gradient(ellipse 12% 58% at 58% var(--fc-edge), #000 18%, transparent 100%),
-    radial-gradient(ellipse 16% 80% at 86% var(--fc-edge), #000 18%, transparent 100%),
-    linear-gradient(var(--fc-dir), #000 0%, transparent 26%);
+    radial-gradient(ellipse 20% 100% at 22% var(--fc-edge), #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    radial-gradient(ellipse 12% 58% at 58% var(--fc-edge), #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    radial-gradient(ellipse 16% 80% at 86% var(--fc-edge), #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    linear-gradient(var(--fc-dir), rgb(0 0 0 / var(--fc-spectrum-base-alpha)) 0%, rgb(0 0 0 / 18%) 22%, transparent 44%);
   mask-image:
-    radial-gradient(ellipse 20% 100% at 22% var(--fc-edge), #000 18%, transparent 100%),
-    radial-gradient(ellipse 12% 58% at 58% var(--fc-edge), #000 18%, transparent 100%),
-    radial-gradient(ellipse 16% 80% at 86% var(--fc-edge), #000 18%, transparent 100%),
-    linear-gradient(var(--fc-dir), #000 0%, transparent 26%);
+    radial-gradient(ellipse 20% 100% at 22% var(--fc-edge), #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    radial-gradient(ellipse 12% 58% at 58% var(--fc-edge), #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    radial-gradient(ellipse 16% 80% at 86% var(--fc-edge), #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    linear-gradient(var(--fc-dir), rgb(0 0 0 / var(--fc-spectrum-base-alpha)) 0%, rgb(0 0 0 / 18%) 22%, transparent 44%);
   -webkit-mask-size: var(--fc-tile) 100%, var(--fc-tile) 100%, var(--fc-tile) 100%, auto;
   mask-size: var(--fc-tile) 100%, var(--fc-tile) 100%, var(--fc-tile) 100%, auto;
   -webkit-mask-repeat: repeat-x, repeat-x, repeat-x, no-repeat;
@@ -2739,15 +2772,15 @@
   width: var(--fc-depth);
   --fc-dir: 90deg;
   -webkit-mask-image:
-    radial-gradient(ellipse 100% 20% at var(--fc-edge) 22%, #000 18%, transparent 100%),
-    radial-gradient(ellipse 58% 12% at var(--fc-edge) 58%, #000 18%, transparent 100%),
-    radial-gradient(ellipse 80% 16% at var(--fc-edge) 86%, #000 18%, transparent 100%),
-    linear-gradient(var(--fc-dir), #000 0%, transparent 26%);
+    radial-gradient(ellipse 100% 20% at var(--fc-edge) 22%, #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    radial-gradient(ellipse 58% 12% at var(--fc-edge) 58%, #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    radial-gradient(ellipse 80% 16% at var(--fc-edge) 86%, #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    linear-gradient(var(--fc-dir), rgb(0 0 0 / var(--fc-spectrum-base-alpha)) 0%, rgb(0 0 0 / 18%) 22%, transparent 44%);
   mask-image:
-    radial-gradient(ellipse 100% 20% at var(--fc-edge) 22%, #000 18%, transparent 100%),
-    radial-gradient(ellipse 58% 12% at var(--fc-edge) 58%, #000 18%, transparent 100%),
-    radial-gradient(ellipse 80% 16% at var(--fc-edge) 86%, #000 18%, transparent 100%),
-    linear-gradient(var(--fc-dir), #000 0%, transparent 26%);
+    radial-gradient(ellipse 100% 20% at var(--fc-edge) 22%, #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    radial-gradient(ellipse 58% 12% at var(--fc-edge) 58%, #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    radial-gradient(ellipse 80% 16% at var(--fc-edge) 86%, #000 6%, rgb(0 0 0 / 56%) 46%, transparent 100%),
+    linear-gradient(var(--fc-dir), rgb(0 0 0 / var(--fc-spectrum-base-alpha)) 0%, rgb(0 0 0 / 18%) 22%, transparent 44%);
   -webkit-mask-size: 100% var(--fc-tile), 100% var(--fc-tile), 100% var(--fc-tile), auto;
   mask-size: 100% var(--fc-tile), 100% var(--fc-tile), 100% var(--fc-tile), auto;
   -webkit-mask-repeat: repeat-y, repeat-y, repeat-y, no-repeat;
