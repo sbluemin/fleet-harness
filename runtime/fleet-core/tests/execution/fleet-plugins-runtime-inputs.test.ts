@@ -43,10 +43,11 @@ function createSamplePlugin(
     readonly skill?: string;
     readonly mcpServers?: Record<string, unknown>;
     readonly extraComponents?: boolean;
+    readonly marketplaceOnly?: boolean;
   } = {},
 ): string {
   const dir = path.join(root, "commodore-plugins", "claude", "plugins", "cache", "official", name, "1.0.0");
-  writeFile(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name, version: "1.0.0" }));
+  if (!options.marketplaceOnly) writeFile(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name, version: "1.0.0" }));
   if (options.skill) {
     writeFile(path.join(dir, "skills", options.skill, "SKILL.md"), `---\nname: ${options.skill}\ndescription: Demo\n---\nUse ${options.skill}.\n`);
   }
@@ -110,6 +111,7 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
 
     const linearPlugin = createSamplePlugin(root, "linear", {
       skill: "triage",
+      marketplaceOnly: true,
       extraComponents: true,
       mcpServers: {
         linear: { type: "http", url: "https://mcp.linear.app/mcp" },
@@ -199,6 +201,8 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
     expect(stagedPlugins).toHaveLength(1); // figma has no skills -> no staged plugin dir
     expect(stagedPlugins[0]?.skipMcp).toBe(true);
     const stagedDir = stagedPlugins[0]!.path;
+    // The SDK reads this namespace even for installs that only ship marketplace.json.
+    expect(JSON.parse(fs.readFileSync(path.join(stagedDir, ".claude-plugin", "plugin.json"), "utf8")).name).toBe("linear");
     expect(fs.existsSync(path.join(stagedDir, "skills", "triage", "SKILL.md"))).toBe(true);
     expect(fs.existsSync(path.join(stagedDir, "hooks"))).toBe(false);
     expect(fs.existsSync(path.join(stagedDir, "commands"))).toBe(false);

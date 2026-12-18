@@ -90,6 +90,8 @@ export interface ClaudeServedMcpServer {
 export interface ClaudeLocalPlugin {
   readonly path: string;
   readonly skipMcp?: boolean;
+  /** 세션의 슬래시 입력에 한해 이전 이름공간을 현재 스킬로 연결한다. SDK 플러그인은 한 번만 싣는다. */
+  readonly skillNamespaces?: { readonly current: string; readonly legacy: string };
 }
 
 export type ClaudeExternalMcpServer =

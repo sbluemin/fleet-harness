@@ -120,6 +120,8 @@ interface RegistryMarketplace {
   readonly updatedAt?: number;
   /** 마지막으로 받기를 시도한 시각 — 실패한 기본 제공을 목록 읽기마다 다시 받지 않게 한다. */
   readonly attemptedAt?: number;
+  /** 설치 이름으로 전환하기 직전의 스킬 이름공간. CLI가 옛 캐시를 지워도 이전 명령을 받는다. */
+  readonly legacySkillNamespaces?: Readonly<Record<string, string>>;
   /** 마켓 갱신 때 확인한 설치 플러그인의 출처 커밋. 목록 읽기는 네트워크 대신 이 스냅샷을 쓴다. */
   readonly revisions?: Readonly<Record<string, { readonly source: string; readonly sha: string }>>;
 }
@@ -654,13 +656,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     return next;
   };
 
-  const readRegistry = (): Registry => {
-    const raw = readJson(registryFile);
-    if (isRecord(raw) && raw.version === 1 && Array.isArray(raw.marketplaces)) {
-      return { version: 1, marketplaces: raw.marketplaces.filter((row): row is RegistryMarketplace => isRecord(row) && typeof row.name === "string" && segment.test(row.name)), trusted: isRecord(raw.trusted) ? raw.trusted as Record<string, string> : {} };
-    }
-    return { version: 1, marketplaces: [], trusted: {} };
-  };
+  const readRegistry = (): Registry => readPluginRegistry(registryFile);
   const writeRegistry = (registry: Registry): void => {
     fs.mkdirSync(options.root, { recursive: true });
     const tmp = `${registryFile}.${process.pid}.tmp`;
@@ -1214,6 +1210,14 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       if (!approves(candidate, preRuns)) throw new CommodoreStoreError("trust_required", undefined, { version: candidate, runs: preRuns });
       update((registry) => ({ ...registry, trusted: { ...registry.trusted, [id]: candidate } }));
     }
+    // 처음 교체하는 설치본의 이름만 남긴다. 이후 버전 번호는 명령으로 공개하지 않는다.
+    if (beforeDir && pluginInstallOf(beforeDir)?.id === id && !fs.existsSync(path.join(beforeDir, ".claude-plugin", "plugin.json"))) {
+      const previous = path.basename(beforeDir);
+      const plugin = splitPluginId(id).plugin;
+      if (segment.test(previous) && !Object.hasOwn(row.legacySkillNamespaces ?? {}, plugin)) {
+        patchMarketplace(marketplace, { legacySkillNamespaces: { ...row.legacySkillNamespaces, [plugin]: previous } });
+      }
+    }
     const snapshot = snapshotInstalled(id);
     pinned.set(id, installedRaw()[id]);
     try {
@@ -1654,10 +1658,43 @@ export function manifestOf(dir: string): Record<string, unknown> {
   return isRecord(raw) ? raw : {};
 }
 
-/** Claude Code 가 그 폴더 플러그인에 붙이는 이름 — plugin.json `name`, 없거나 쓸 수 없으면 설치 id 의 플러그인 몫. */
-export function pluginNameOf(dir: string, fallback: string): string {
+function readPluginRegistry(file: string): Registry {
+  const raw = readJson(file);
+  if (isRecord(raw) && raw.version === 1 && Array.isArray(raw.marketplaces)) {
+    return { version: 1, marketplaces: raw.marketplaces.filter((row): row is RegistryMarketplace => isRecord(row) && typeof row.name === "string" && segment.test(row.name)), trusted: isRecord(raw.trusted) ? raw.trusted as Record<string, string> : {} };
+  }
+  return { version: 1, marketplaces: [], trusted: {} };
+}
+
+/** 세션에는 경로만 넘어온다. 설치 경로의 마지막 조각은 버전이다. */
+export function pluginInstallOf(dir: string) {
+  const container = path.resolve(dir, "../../..");
+  const loaded = path.basename(container) === "loaded";
+  const root = path.resolve(container, loaded ? ".." : "../../..");
+  if (!loaded && container !== path.join(root, "claude", "plugins", "cache")) return undefined;
+  const plugin = path.basename(path.dirname(dir));
+  const marketplace = path.basename(path.resolve(dir, "../.."));
+  if (!segment.test(marketplace) || !segment.test(plugin)) return undefined;
+  return { id: `${plugin}@${marketplace}`, plugin, marketplace, root };
+}
+
+/** 자체 선언을 우선하고, 없으면 설치 이름을 쓴다. 일반 로컬 폴더만 폴더 이름으로 부른다. */
+export function pluginNameOf(dir: string, fallback = pluginInstallOf(dir)?.plugin ?? path.basename(dir)): string {
   const declared = manifestOf(dir).name;
   return typeof declared === "string" && segment.test(declared) ? declared : fallback;
+}
+
+/** 이전 명령을 현재 스킬로 연결한다. 다른 버전의 폴더나 스킬은 탐색하지 않는다. */
+export function legacySkillNamespace(dir: string): string | undefined {
+  const install = pluginInstallOf(dir);
+  if (!install) return undefined;
+  const { root, plugin, marketplace } = install;
+  const file = path.join(root, "registry.json");
+  const row = staysInside(root, file) ? readPluginRegistry(file).marketplaces.find((item) => item.name === marketplace) : undefined;
+  // 새 판에 plugin.json이 생겨도 그 전 설치본의 별칭은 유지한다.
+  const previous = row?.legacySkillNamespaces?.[plugin]
+    ?? (fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json")) ? undefined : path.basename(dir));
+  return typeof previous === "string" && segment.test(previous) && previous !== plugin ? previous : undefined;
 }
 
 /**
