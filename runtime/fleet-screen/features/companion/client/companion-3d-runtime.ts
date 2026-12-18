@@ -150,7 +150,7 @@ export interface Companion3dRuntimeOptions {
   readonly batteryStillActive?: boolean | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
-  readonly onOverlayMarkersChange?: ((markers: readonly CompanionOverlayMarker[]) => void) | undefined;
+  readonly onOverlayMarkersChange?: ((markers: readonly CompanionOverlayMarker[], faces: readonly CompanionActorProjection[]) => void) | undefined;
   /** 테스트에서 WebGL 없는 Node 환경으로 동일 스케줄러·카운터를 검증할 때만 주입한다. */
   readonly createRendererAdapter?: ((canvas: HTMLCanvasElement, initialArea: CompanionWorkArea) => CompanionSceneRendererAdapter) | undefined;
   readonly requestAnimationFrameImpl?: ((cb: FrameRequestCallback) => number) | undefined;
@@ -757,7 +757,7 @@ export function createCompanion3dRuntime(
     if (clear || !isEffectivelyVisible()) {
       if (lastEmittedMarkersKey !== "") {
         lastEmittedMarkersKey = "";
-        options.onOverlayMarkersChange([]);
+        options.onOverlayMarkersChange([], []);
       }
       return;
     }
@@ -826,9 +826,16 @@ export function createCompanion3dRuntime(
       });
       key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${showRemoteIndicator ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}:${isSelected ? 1 : 0}:${hoverFrozen ? 1 : 0}|`;
     }
+    // 이름표가 보일 때만 배지 없는 이웃까지 배치 계산에 포함한다.
+    const faces = markers.some((marker) => marker.isHovered && !marker.isSelected)
+      ? poses.map(resolveProjectedHit)
+      : [];
+    for (const face of faces) {
+      key += `${Math.round(face.hitX)},${Math.round(face.hitY)},${face.hitRadius}|`;
+    }
     if (key !== lastEmittedMarkersKey) {
       lastEmittedMarkersKey = key;
-      options.onOverlayMarkersChange(markers);
+      options.onOverlayMarkersChange(markers, faces);
     }
   };
 
