@@ -105,6 +105,7 @@ export interface PopupSlotFrameLike {
 export interface PopupSlotWebContentsLike {
   readonly opener?: unknown;
   isDestroyed(): boolean;
+  isFocused?(): boolean;
   getURL?(): string;
   on(event: string, listener: (...args: any[]) => void): unknown;
   once?(event: string, listener: (...args: any[]) => void): unknown;
@@ -117,6 +118,7 @@ export interface PopupSlotWebContentsLike {
 export interface PopupOpenerWebContentsLike {
   readonly mainFrame: PopupSlotFrameLike | null;
   isDestroyed(): boolean;
+  focus?(): void;
   getZoomFactor?(): number;
   on?(event: string, listener: (...args: any[]) => void): unknown;
   once?(event: string, listener: (...args: any[]) => void): unknown;
@@ -374,6 +376,21 @@ export function createPopupLayerPool<TView = WebContentsView>(
   let screenHoldCount = 0;
   let passwordRevealView: TView | null = null;
   let disposed = false;
+  let reconciling = false;
+  let pendingReclaimFocus = false;
+
+  const reclaimFocus = (): void => {
+    if (disposed || deps.hostWindow?.isDestroyed() || deps.openerContents.isDestroyed()) return;
+    if (reconciling) {
+      pendingReclaimFocus = true;
+      return;
+    }
+    try {
+      deps.openerContents.focus?.();
+    } catch {
+      /* 창이 먼저 닫혔다 */
+    }
+  };
 
   const readZoom = (explicit?: number): number => {
     if (explicit !== undefined) return normalizeZoom(explicit);
@@ -400,91 +417,124 @@ export function createPopupLayerPool<TView = WebContentsView>(
     const zoom = readZoom(explicitZoom);
 
     const parked: TView[] = [];
+    const parkedRecords: PooledSlotRecord<TView>[] = [];
     const activeNonGuard: PooledSlotRecord<TView>[] = [];
     let activeGuard: PooledSlotRecord<TView> | null = null;
+    const wasReconciling = reconciling;
+    reconciling = true;
+    if (!wasReconciling) {
+      pendingReclaimFocus = false;
+    }
 
-    for (const slotId of POPUP_LAYER_SLOT_IDS) {
-      const record = slots.get(slotId);
-      if (!record) continue;
-      if (record.handle.webContents.isDestroyed()) {
-        slots.delete(slotId);
-        continue;
+    try {
+      for (const slotId of POPUP_LAYER_SLOT_IDS) {
+        const record = slots.get(slotId);
+        if (!record) continue;
+        if (record.handle.webContents.isDestroyed()) {
+          slots.delete(slotId);
+          continue;
+        }
+
+        let targetDip: Rectangle | null = null;
+        let zIndex = POPUP_LAYER_SLOT_DEFAULT_Z[slotId];
+        let hasHitRect = false;
+        let hitBoundsDip: Rectangle | null = null;
+
+        if (slotId === "primary" && screenHoldCount > 0) {
+          // Console 영역 밖으로 넘친 화면 팝업이 PopupLayerSlot.hold()로 오르면 primary 칸이 창 전체 위에서 그려진다.
+          targetDip = { x: 0, y: 0, width: content.width, height: content.height };
+          zIndex = POPUP_LAYER_SLOT_DEFAULT_Z.primary;
+        } else {
+          const requested = requestedBySlot.get(slotId);
+          if (requested && requested.rect !== null) {
+            targetDip = clampCssRectToWindowBounds(requested.rect, zoom, content);
+            zIndex = requested.zIndex;
+            if (slotId === "toast" && requested.inputMode === "passive" && requested.hitRect !== undefined) {
+              hasHitRect = true;
+              hitBoundsDip =
+                requested.hitRect === null
+                  ? null
+                  : clampCssRectToWindowBounds(requested.hitRect, zoom, content);
+            }
+          }
+        }
+
+        if (targetDip !== null) {
+          record.handle.setBounds(targetDip);
+          record.handle.setVisible(true);
+          record.active = true;
+          record.boundsDip = targetDip;
+          record.zIndex = zIndex;
+          record.hasHitRect = hasHitRect;
+          record.hitBoundsDip = hitBoundsDip;
+          if (!hasHitRect) {
+            record.clearForwardTarget();
+          }
+          if (slotId === "guard") {
+            activeGuard = record;
+          } else {
+            activeNonGuard.push(record);
+          }
+        } else {
+          if (record.handle.webContents.isFocused?.()) {
+            pendingReclaimFocus = true;
+          }
+          record.handle.setBounds(warmParkBounds(slotId, content));
+          record.handle.setVisible(true);
+          record.active = false;
+          record.boundsDip = null;
+          record.zIndex = 0;
+          record.hasHitRect = false;
+          record.hitBoundsDip = null;
+          record.clearForwardTarget();
+          parked.push(record.handle.view);
+          parkedRecords.push(record);
+        }
       }
 
-      let targetDip: Rectangle | null = null;
-      let zIndex = POPUP_LAYER_SLOT_DEFAULT_Z[slotId];
-      let hasHitRect = false;
-      let hitBoundsDip: Rectangle | null = null;
+      activeNonGuard.sort((a, b) => a.zIndex - b.zIndex || SLOT_TIE_ORDER[a.slot] - SLOT_TIE_ORDER[b.slot]);
+      const active: TView[] = activeNonGuard.map((entry) => entry.handle.view);
+      if (passwordRevealView !== null) {
+        active.push(passwordRevealView);
+      }
+      if (activeGuard !== null) {
+        // 규칙 4: guard 칸은 호출자 zIndex와 무관하게 항상 최상단(비밀번호 보기 격리 뷰보다도 위)에 선다.
+        active.push(activeGuard.handle.view);
+      }
 
-      if (slotId === "primary" && screenHoldCount > 0) {
-        // Console 영역 밖으로 넘친 화면 팝업이 PopupLayerSlot.hold()로 오르면 primary 칸이 창 전체 위에서 그려진다.
-        targetDip = { x: 0, y: 0, width: content.width, height: content.height };
-        zIndex = POPUP_LAYER_SLOT_DEFAULT_Z.primary;
-      } else {
-        const requested = requestedBySlot.get(slotId);
-        if (requested && requested.rect !== null) {
-          targetDip = clampCssRectToWindowBounds(requested.rect, zoom, content);
-          zIndex = requested.zIndex;
-          if (slotId === "toast" && requested.inputMode === "passive" && requested.hitRect !== undefined) {
-            hasHitRect = true;
-            hitBoundsDip =
-              requested.hitRect === null
-                ? null
-                : clampCssRectToWindowBounds(requested.hitRect, zoom, content);
+      deps.setPopupPool({ parked, active });
+      if (!pendingReclaimFocus) {
+        for (const record of parkedRecords) {
+          if (!record.handle.webContents.isDestroyed() && record.handle.webContents.isFocused?.()) {
+            pendingReclaimFocus = true;
+            break;
           }
         }
       }
-
-      if (targetDip !== null) {
-        record.handle.setBounds(targetDip);
-        record.handle.setVisible(true);
-        record.active = true;
-        record.boundsDip = targetDip;
-        record.zIndex = zIndex;
-        record.hasHitRect = hasHitRect;
-        record.hitBoundsDip = hitBoundsDip;
-        if (!hasHitRect) {
-          record.clearForwardTarget();
-        }
-        if (slotId === "guard") {
-          activeGuard = record;
-        } else {
-          activeNonGuard.push(record);
-        }
-      } else {
-        record.handle.setBounds(warmParkBounds(slotId, content));
-        record.handle.setVisible(true);
-        record.active = false;
-        record.boundsDip = null;
-        record.zIndex = 0;
-        record.hasHitRect = false;
-        record.hitBoundsDip = null;
-        record.clearForwardTarget();
-        parked.push(record.handle.view);
-      }
+    } finally {
+      reconciling = wasReconciling;
     }
 
-    activeNonGuard.sort((a, b) => a.zIndex - b.zIndex || SLOT_TIE_ORDER[a.slot] - SLOT_TIE_ORDER[b.slot]);
-    const active: TView[] = activeNonGuard.map((entry) => entry.handle.view);
-    if (passwordRevealView !== null) {
-      active.push(passwordRevealView);
+    if (!wasReconciling && pendingReclaimFocus) {
+      pendingReclaimFocus = false;
+      reclaimFocus();
     }
-    if (activeGuard !== null) {
-      // 규칙 4: guard 칸은 호출자 zIndex와 무관하게 항상 최상단(비밀번호 보기 격리 뷰보다도 위)에 선다.
-      active.push(activeGuard.handle.view);
-    }
-
-    deps.setPopupPool({ parked, active });
   };
 
   const tearDownSlots = (): void => {
     const existing = [...slots.values()];
+    const hadFocusedSlot = existing.some(
+      (record) => !record.handle.webContents.isDestroyed() && record.handle.webContents.isFocused?.() === true,
+    );
     slots.clear();
     requestedBySlot.clear();
     screenHoldCount = 0;
     deps.setPopupPool(passwordRevealView ? { parked: [], active: [passwordRevealView] } : null);
     for (const record of existing) {
       closeWebContentsQuietly(record.handle.webContents);
+    }
+    if (hadFocusedSlot) {
+      reclaimFocus();
     }
   };
 
@@ -717,6 +767,12 @@ export function createPopupLayerPool<TView = WebContentsView>(
         },
       );
     }
+    // 불투명한 호스트 뷰 뒤에 주차된 비활성 슬롯이 초점을 쥐면 키 입력이 보이지 않는 뷰로 샌다 — 즉시 회수한다.
+    contents.on("focus", () => {
+      if (!disposed && !record.active && slots.get(slotId) === record) {
+        reclaimFocus();
+      }
+    });
     contents.on("destroyed", () => {
       record.clearForwardTarget();
       if (slots.get(slotId) === record) {

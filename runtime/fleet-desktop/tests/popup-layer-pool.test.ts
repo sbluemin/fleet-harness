@@ -64,6 +64,7 @@ class FakeEventEmitter {
 class FakeSlotWebContents extends FakeEventEmitter implements PopupSlotWebContentsLike {
   readonly opener: unknown;
   destroyed = false;
+  focused = false;
   closeCalls = 0;
   zoomFactor = 1;
   currentUrl = "";
@@ -78,6 +79,10 @@ class FakeSlotWebContents extends FakeEventEmitter implements PopupSlotWebConten
 
   isDestroyed(): boolean {
     return this.destroyed;
+  }
+
+  isFocused(): boolean {
+    return this.focused;
   }
 
   getURL(): string {
@@ -105,6 +110,7 @@ class FakeOpenerWebContents extends FakeEventEmitter implements PopupOpenerWebCo
   mainFrame: { url: string } | null;
   destroyed = false;
   zoomFactor = 1;
+  readonly focus = vi.fn();
   windowOpenHandler: ((details: HandlerDetails) => WindowOpenHandlerResponse) | null = null;
   readonly session = {
     setPermissionCheckHandler: vi.fn(),
@@ -882,5 +888,71 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
     expect(fx.consoleWebContents.sendInputEvent).toHaveBeenCalledWith({ type: "mouseDown", button: "left", clickCount: 1, x: 736, y: 92 });
 
     fx.pool.dispose();
+  });
+
+  it("reclaims focus to openerContents when a parked or closing slot holds or receives focus", () => {
+    const fx = createPoolFixture();
+    const railUrl = buildPopupSlotUrl(DESKTOP_APP_ORIGIN, "rail");
+    const primaryUrl = buildPopupSlotUrl(DESKTOP_APP_ORIGIN, "primary");
+
+    // 1) Focused newly-opened warm-parked slot reclaims focus once during reconcile.
+    const railGuest = new FakeSlotWebContents(railUrl, fx.opener.mainFrame);
+    railGuest.focused = true;
+    const railResp = fx.pool.handleWindowOpen(makeDetails(railUrl, { frame: fx.opener.mainFrame }));
+    expect(railResp?.action).toBe("allow");
+    if (railResp?.action === "allow") {
+      railResp.createWindow?.({ webContents: railGuest } as never);
+    }
+    expect(fx.opener.focus).toHaveBeenCalledTimes(1);
+
+    // 2) Asynchronous focus event on a parked slot reclaims focus immediately.
+    fx.opener.focus.mockClear();
+    railGuest.emit("focus");
+    expect(fx.opener.focus).toHaveBeenCalledTimes(1);
+
+    // 3) Active slot does not lose focus while presented; closing it via applySlots reclaims focus.
+    const primaryGuest = new FakeSlotWebContents(primaryUrl, fx.opener.mainFrame);
+    const primaryResp = fx.pool.handleWindowOpen(makeDetails(primaryUrl, { frame: fx.opener.mainFrame }));
+    if (primaryResp?.action === "allow") {
+      primaryResp.createWindow?.({ webContents: primaryGuest } as never);
+    }
+    railGuest.focused = false;
+    fx.pool.applySlots({
+      slots: [{ slot: "primary", rect: { x: 100, y: 100, width: 300, height: 200 }, zIndex: 10, inputMode: "hold" }],
+    });
+    primaryGuest.focused = true;
+    fx.opener.focus.mockClear();
+    primaryGuest.emit("focus");
+    expect(fx.opener.focus).not.toHaveBeenCalled();
+
+    fx.pool.applySlots({ slots: [] });
+    expect(fx.opener.focus).toHaveBeenCalledTimes(1);
+
+    // 4) Closing a held primary slot via applyState({ holdCount: 0 }) reclaims focus.
+    fx.pool.applyState({ showCount: 1, holdCount: 1 });
+    primaryGuest.focused = true;
+    fx.opener.focus.mockClear();
+    fx.pool.applyState({ showCount: 0, holdCount: 0 });
+    expect(fx.opener.focus).toHaveBeenCalledTimes(1);
+
+    // 5) resetSlots reclaims focus when tearing down a focused slot, while dispose does not.
+    fx.pool.applySlots({
+      slots: [{ slot: "rail", rect: { x: 10, y: 10, width: 200, height: 100 }, zIndex: 5, inputMode: "hold" }],
+    });
+    railGuest.focused = true;
+    primaryGuest.focused = false;
+    fx.opener.focus.mockClear();
+    fx.pool.resetSlots();
+    expect(fx.opener.focus).toHaveBeenCalledTimes(1);
+
+    const afterResetGuest = new FakeSlotWebContents(railUrl, fx.opener.mainFrame);
+    const afterResp = fx.pool.handleWindowOpen(makeDetails(railUrl, { frame: fx.opener.mainFrame }));
+    if (afterResp?.action === "allow") {
+      afterResp.createWindow?.({ webContents: afterResetGuest } as never);
+    }
+    afterResetGuest.focused = true;
+    fx.opener.focus.mockClear();
+    fx.pool.dispose();
+    expect(fx.opener.focus).not.toHaveBeenCalled();
   });
 });
