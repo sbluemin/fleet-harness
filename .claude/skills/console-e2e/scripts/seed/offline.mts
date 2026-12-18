@@ -1,9 +1,4 @@
 // Offline seeds use product storage before the first start. `replies` restores both chat histories.
-// `advanced`: write per-commodore advanced options into a Console data dir that has never started,
-// by running the product's own storage code (not a copy of its JSON shapes). Invoke via seed.mjs --profile advanced --offline.
-//
-// Values are "on" | "off" | "unset". "unset" runs none of the product's setters, so the stored key stays absent (what a
-// commodore saved before the option existed looks like). This bypasses the live creation step that stores auto memory false.
 // Never run it against a Console that is up: its store caches state.
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
@@ -16,13 +11,9 @@ const args = process.argv.slice(2);
 const option = (name: string) => args[args.indexOf(name) + 1];
 const dir = option("--dir");
 const replies = args.includes("--replies");
-const states = replies ? [] : JSON.parse(option("--states") ?? "[]") as { alias: string; autoMemory: string }[];
-if (!dir || (!replies && !states.length)) throw new Error("expected --dir and either --states or --replies");
+if (!dir || !replies) throw new Error("expected --dir and --replies");
 if (existsSync(join(dir, "console.lock"))) throw new Error(`${dir} has a console.lock: offline seeding is only for a data dir whose Console has not started`);
 if (replies && existsSync(dir) && readdirSync(dir).length) throw new Error("replies requires an empty Console slot");
-for (const state of states) {
-  if (!["on", "off", "unset"].includes(state.autoMemory)) throw new Error("autoMemory must be on, off or unset");
-}
 
 const { createConsoleDataPaths } = await load("core/host/bootstrap/paths.ts");
 const { createCommodoreEntities } = await load("features/commodore/host/entities.ts");
@@ -84,18 +75,3 @@ if (replies) {
   }));
   process.exit(0);
 }
-
-const out = [];
-for (const state of states) {
-  const id: string = entities.create();
-  store.setAlias(id, state.alias);
-  // Auto memory: the store ignores `true` while the field is absent, so "on" is the product's own false -> true transition.
-  if (state.autoMemory !== "unset") { store.setAutoMemoryEnabled(id, false); if (state.autoMemory === "on") store.setAutoMemoryEnabled(id, true); }
-  // Read back both the stored field and the effective value when the field is absent.
-  out.push({
-    commodoreId: id, alias: state.alias,
-    stored: { autoMemoryEnabled: store.read(id)?.autoMemoryEnabled ?? "absent" },
-    effective: { autoMemory: store.read(id)?.autoMemoryEnabled !== false },
-  });
-}
-console.log(JSON.stringify(out));

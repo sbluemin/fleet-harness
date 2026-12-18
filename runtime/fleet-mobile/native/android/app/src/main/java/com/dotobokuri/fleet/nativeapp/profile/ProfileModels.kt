@@ -30,7 +30,6 @@ data class ProfileCommodoreState(
   val commanderModel: String?,
   val commanderEffort: String?,
   val commanderSpeed: String?,
-  val autoMemoryEnabled: Boolean,
   val language: String?,
 )
 
@@ -155,11 +154,6 @@ internal object ProfileJsonParser {
       commanderModel = nonEmptyString(stateObj, "commanderModel"),
       commanderEffort = nonEmptyString(stateObj, "commanderEffort"),
       commanderSpeed = commanderSpeed,
-      autoMemoryEnabled = if (stateObj.has("autoMemoryEnabled") && !stateObj.isNull("autoMemoryEnabled")) {
-        stateObj.optBoolean("autoMemoryEnabled", true)
-      } else {
-        true
-      },
       language = nonEmptyString(stateObj, "language"),
     )
 

@@ -955,7 +955,7 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   expect(result.structuredContent.target).toBe(`commodore:${id}`);
   expect(id).not.toBe(sourceId);
   expect(store.read(id)).toMatchObject({ model: "codex--gpt-6.2-sol", commanderModel: "codex--gpt-6.2-sol" });
-  expect(store.read(id)).toMatchObject({ alias: "Browser", autoMemoryEnabled: false, description: { text: input.description, rev: 1 } });
+  expect(store.read(id)).toMatchObject({ alias: "Browser", description: { text: input.description, rev: 1 } });
   expect(store.read(id)).not.toHaveProperty("intel");
   expect(store.read(id)?.routines ?? []).toEqual([]);
   expect(entities.theatersOf(id)).toEqual([{ path: theater }]);
@@ -1192,18 +1192,6 @@ describe("commodore theater state", () => {
     h.setExperiments({ commodore: false });
     expect(commodoreActive(h.ctx, h.store, "t1")).toBe(true);
     expect(h.events.map((event) => event.op === "state" ? event.change : event.op)).toEqual(["alias", "alias", "language", "description", "coordinates", "coordinates"]);
-
-    // SDK 기억 정책도 같은 영속·인가 경계를 쓴다. 기존 파일이나 Fleet 기억은 삭제하지 않는다.
-    expect(h.store.read("t1")?.autoMemoryEnabled ?? true).toBe(true);
-    expect((await h.route("commodore/auto-memory", { commodoreId: "unknown", autoMemoryEnabled: false })).status).toBe(404);
-    expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: "false" })).status).toBe(400);
-    expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: false })).value.state!.autoMemoryEnabled).toBe(false);
-    expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).read("t1")?.autoMemoryEnabled).toBe(false);
-    expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: true })).value.state!.autoMemoryEnabled).toBe(true);
-    h.setAuthorized(false);
-    expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: false })).status).toBe(401);
-    expect(h.store.read("t1")?.autoMemoryEnabled).toBe(true);
-    h.setAuthorized(true);
 
     // 저장된 스위치와 실행 가능 여부는 별개다. 보드 없는 view는 꺼짐이며 켜기 요청도 거절한다.
     expect((await h.route("commodore/state", { commodoreId: "t1" }, { boardReady: () => false })).value).toMatchObject({ boardReady: false, active: false, state: { description: { rev: 1 } }, run: { phase: "off" } });
@@ -4537,20 +4525,6 @@ describe("commodore supervisor", () => {
       expect(sessions[1]!.sent[0]).toContain("This is a replacement session. Summary of your recent actions");
       expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
       expect(sessions[1]!.autoMemoryEnabled).toBe(false);
-      // 새 지휘관 설정은 사령관 세션을 교대하지 않으며 SDK 메모리는 계속 꺼진다.
-      for (const enabled of [false, true]) {
-        const previous = sessions.at(-1)!;
-        const count = sessions.length;
-        expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: enabled })).status).toBe(200);
-        await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
-        expect(sessions).toHaveLength(count);
-        expect(previous.disposed).toBe(false);
-        h.store.transcriptAppend("t1", { kind: "message", text: "Use the new memory policy." });
-        await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
-        expect(previous.disposed).toBe(false);
-        expect(sessions).toHaveLength(count);
-        expect(sessions.at(-1)!.autoMemoryEnabled).toBe(false);
-      }
       // Changing accounts retires the old child before it can receive another message.
       const previous = sessions.at(-1)!;
       whileSending = () => {

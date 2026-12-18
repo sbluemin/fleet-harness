@@ -96,19 +96,6 @@ struct ProfileAPI {
     return try ProfileJSONParser.parseCommodoreView(from: data)
   }
 
-  func updateAutoMemory(
-    commodoreId: String,
-    enabled: Bool,
-    language: String
-  ) async throws -> ProfileCommodoreView {
-    let data = try await post(.commodoreAutoMemory, payload: [
-      "commodoreId": commodoreId,
-      "autoMemoryEnabled": enabled,
-      "language": language,
-    ])
-    return try ProfileJSONParser.parseCommodoreView(from: data)
-  }
-
   func listFolders(path: String?) async throws -> ProfileFolderListing {
     let data = try await post(.theaterFolderListings, payload: [
       "path": path ?? NSNull(),

@@ -57,7 +57,7 @@ describe("deferred deletion coordinator", () => {
   it("purges retired Theater settings without deleting the owning Commodore settings", async () => {
     const harness = createHarness();
     let data: AgentOptionsData = { claudeCodeTheaterSystemPrompts: { [THEATER.id]: { mode: "off", body: "private instructions" } } };
-    const prompts = createCommodoreAgentSettings({ load: () => data, update: (mutate) => (data = mutate(data)) }, (id) => id === "c1");
+    const prompts = createCommodoreAgentSettings({ load: () => data, update: (mutate) => (data = mutate(data)) });
     prompts.migrate([{ commodoreId: "c1", theaterIds: [THEATER.id] }]);
     harness.beforePurge.value = (_nodes, tombstone) => { if (tombstone.kind === "theater") prompts.purge(tombstone.targetId); };
     const deletion = legacyTheaterTombstone();

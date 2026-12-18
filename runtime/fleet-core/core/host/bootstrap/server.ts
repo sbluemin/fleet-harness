@@ -654,7 +654,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   // Agent 실행 옵션은 Console 설정 파일의 한 섹션이다. 옛 자리(Fleet 루트의 settings.json)는
   // 인스턴스를 가리지 않는 한 벌이었으므로 이 슬롯으로 한 번 승계한다.
   const agentOptions = createAgentOptionsService({ store: consoleSettingsStore, legacyDirs: [fleetDataDir] });
-  const commodoreAgentSettings = createCommodoreAgentSettings(agentOptions, (id) => !ownership?.isDeleting(id) && ownership?.entities.dirOf(id) != null);
+  const commodoreAgentSettings = createCommodoreAgentSettings(agentOptions);
   const tryServeStaticConsole = createStaticConsoleHandler(release.packageRoot, {
     getActiveTheme: () => consoleSettingsStore.load().general?.theme ?? "dark",
   });
@@ -3485,13 +3485,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         spawnCliAuthProcess: processesFor("feature:models").spawnOwned,
         isLocalCliRequest, resolveAgy: () => resolveAgyForAuth(quotaProcesses), syncAntigravityAuth: quotaFeature.syncAntigravityAuth,
       }, {
-        commodoreAgentSettings,
         chatHistory,
         pluginHomes: () => commodore?.pluginHomes,
         mcpRelay: () => commodore?.mcpRelay,
         commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
         commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
-        commodoreAutoMemoryEnabled: (commodoreId) => commodore?.commanderAutoMemoryEnabled(commodoreId) ?? true,
       });
       runtimeHomes = execution.homes;
       coreLaunchKinds = execution.launchKinds;
@@ -3607,7 +3605,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             const clean = (code: string, run: () => void) => { try { run(); } catch (error) { warnings.push(code); recordFailure(code, error); } };
             clean("commodore_settings_cleanup_failed", () => consoleSettingsStore.update((current) => {
               const agent = { ...current.agent };
-              for (const key of ["claudeCodeCommodoreSystemPrompts", "claudeCodeCommodoreSubagents", "commodoreSettingsMigrated"] as const) {
+              for (const key of ["claudeCodeCommodoreSystemPrompts", "commodoreSettingsMigrated"] as const) {
                 const values = Object.fromEntries(Object.entries(agent[key] ?? {}).filter(([entryId]) => entryId !== id));
                 if (Object.keys(values).length) Object.assign(agent, { [key]: values }); else delete agent[key];
               }
@@ -3690,7 +3688,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodoreCommander: commodore.host.commander,
         commodoreSession: commodore.host.session,
         commodoreCoordinates: commodore.host.coordinates,
-        commodoreAutoMemoryEnabled: commodore.commanderAutoMemoryEnabled,
         objectivePlugins: commodore.objectivePlugins,
       });
       consoleAgentOwners.add("objectives");

@@ -37,7 +37,7 @@ export interface AgentSession {
   readonly model?: string;
   readonly effort?: string;
   readonly sessionName?: string;
-  /** 생성 시 고정한 auto-memory 정책(true=끔, false=켬). 생략은 기존 설정이며 재개·재기동도 그대로 따른다. */
+  /** 지휘관과 구성원은 옛 저장값과 무관하게 자동 메모리를 끈다. */
   readonly disableAutoMemory?: boolean;
   /** 사람이 그 모델에 고른 속도(일반·Fast·Ultrafast). 그 모델 요청에만 Model catalog 설정보다 앞서고, 재개·재기동도 그대로 따른다. */
   readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" };

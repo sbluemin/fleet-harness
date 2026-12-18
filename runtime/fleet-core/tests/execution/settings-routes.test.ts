@@ -1,6 +1,6 @@
 import type http from "node:http";
 
-import { sanitizeAgentOptionsData, type AgentOptionsData } from "@fleet-console/infra";
+import { sanitizeAgentOptionsData } from "@fleet-console/infra";
 import type { ConsoleRuntimeContext } from "../../features/execution/host/context.js";
 import { describe, expect, it } from "vitest";
 
@@ -17,15 +17,12 @@ interface HarnessOptions {
   readonly terminalAuthorized?: boolean;
   readonly body?: unknown;
   readonly bodyNull?: boolean;
-  readonly data?: AgentOptionsData;
   readonly modelPool?: StoredModelSettings;
 }
 
 describe("terminal settings routes", () => {
   it("GET /api/v1/agent/settings returns terminal settings", async () => {
-    const harness = createRouteHarness({
-      data: {},
-    });
+    const harness = createRouteHarness();
     await harness.handle({ req: req("GET"), res: res(), pathname: "/api/v1/agent/settings" });
     expect(harness.writes[0]?.status).toBe(200);
     expect(harness.writes[0]?.body).toMatchObject({
@@ -37,41 +34,15 @@ describe("terminal settings routes", () => {
     expect(harness.writes[0]?.body).not.toHaveProperty("consolePortMode");
   });
 
-  it("defaults to blocking Commander subagents and persists only an authorized Commodore opt-in", async () => {
-    const url = "/api/v1/agent/commodore-subagents?commodoreId=theater-1";
-    const harness = createRouteHarness({ body: { subagentsKept: true } });
-    const read = (h: ReturnType<typeof createRouteHarness>) => h.handleSubagents({ req: req("GET", undefined, url), res: res(), pathname: url });
-    const write = (h: ReturnType<typeof createRouteHarness>) => h.handleSubagents({ req: req("PUT", "application/json", url), res: res(), pathname: url });
-    await read(harness);
-    expect(harness.writes.pop()).toEqual({ status: 200, body: { commodoreId: "theater-1", subagentsKept: false } });
-    await write(harness);
-    expect(harness.currentData()).toEqual({ claudeCodeCommodoreSubagents: { "theater-1": true } });
-    const restarted = createRouteHarness({ body: { subagentsKept: false }, data: sanitizeAgentOptionsData(harness.currentData()).data });
-    await read(restarted);
-    expect(restarted.writes.pop()?.body).toEqual({ commodoreId: "theater-1", subagentsKept: true });
-    await write(restarted);
-    expect(restarted.writes.pop()?.body).toEqual({ commodoreId: "theater-1", subagentsKept: false });
-    expect(restarted.currentData()).not.toHaveProperty("claudeCodeCommodoreSubagents");
-    const denied = createRouteHarness({ terminalAuthorized: false, body: { subagentsKept: true } });
-    await write(denied);
-    expect(denied.writes.pop()?.status).toBe(401);
-    expect(denied.updateCalls).toBe(0);
-    const invalid = createRouteHarness({ body: { subagentsKept: "true" } });
-    await write(invalid);
-    expect(invalid.writes.pop()?.status).toBe(400);
-    expect(invalid.updateCalls).toBe(0);
-  });
-
-  it("preserves archived user instructions across migration and Commander subagent changes", () => {
+  it("preserves archived user instructions across migration", () => {
     const original = { mode: "off" as const, body: "legacy rules" };
     let data = sanitizeAgentOptionsData({ claudeCodeTheaterSystemPrompts: { t1: original }, claudeCodeTheaterSubagents: { t1: true } }).data;
-    const service = createCommodoreAgentSettings({ load: () => data, update: (mutate) => (data = sanitizeAgentOptionsData(mutate(data)).data) }, () => true);
+    const service = createCommodoreAgentSettings({ load: () => data, update: (mutate) => (data = sanitizeAgentOptionsData(mutate(data)).data) });
     service.markNewCommodore("fresh");
     const owners = [{ commodoreId: "fresh", theaterIds: ["t1"] }, { commodoreId: "c1", theaterIds: ["t1"] }, { commodoreId: "c2", theaterIds: [] }, { commodoreId: "c3", theaterIds: ["t1", "t2"] }];
     service.migrate(owners);
     expect(data.claudeCodeCommodoreSystemPrompts).toEqual({ c1: original });
     const first = JSON.stringify(data); service.migrate(owners); expect(JSON.stringify(data)).toBe(first);
-    service.keepSubagents("c1", true);
     expect(data.claudeCodeTheaterSystemPrompts?.t1).toEqual(original);
     expect(data.claudeCodeCommodoreSystemPrompts?.c1).toEqual(original);
   });
@@ -79,7 +50,7 @@ describe("terminal settings routes", () => {
   it("drops retired global prompt and subagent keys without migrating them into Theater settings", () => {
     expect(sanitizeAgentOptionsData({
       claudeCodeSystemPrompt: "off", claudeCodeCustomSystemPrompt: "old instructions",
-      agentIdleDormantMinutes: 30, claudeCodeDisabledAgents: ["Explore"],
+      claudeCodeCommodoreSubagents: { c1: true }, agentIdleDormantMinutes: 30, claudeCodeDisabledAgents: ["Explore"],
     })).toEqual({ data: {}, changed: true });
   });
 
@@ -131,7 +102,6 @@ describe("terminal settings routes", () => {
 function createRouteHarness(options: HarnessOptions = {}) {
   const writes: WriteJsonCall[] = [];
   const routers = new Map<string, Parameters<ConsoleRuntimeContext["registerRouter"]>[1]>();
-  let data: AgentOptionsData = options.data ?? {};
   let modelPool: StoredModelSettings = options.modelPool ?? { version: 1 };
   let updateCalls = 0;
   const ctx = {
@@ -154,14 +124,7 @@ function createRouteHarness(options: HarnessOptions = {}) {
       },
     },
   } as unknown as ConsoleRuntimeContext;
-  const agentOptionsService = {
-    load: () => data,
-    update: (mutate: (current: AgentOptionsData) => AgentOptionsData) => { updateCalls += 1; data = mutate(data); return data; },
-  };
-  const isRegisteredTheater = (id: string) => id === "theater-1";
-  const commodoreAgentSettings = createCommodoreAgentSettings(agentOptionsService, isRegisteredTheater);
   registerTerminalSettingsRoutes(ctx, {
-    commodoreAgentSettings,
     modelSettingsStore: {
       path: "/test/ai-gateway.json",
       read: () => modelPool,
@@ -201,9 +164,7 @@ function createRouteHarness(options: HarnessOptions = {}) {
   if (!handle) throw new Error("settings router was not registered");
   return {
     handle,
-    handleSubagents: routers.get("agent/commodore-subagents")!,
     writes,
-    currentData: () => data,
     currentModelPool: () => modelPool,
     get updateCalls() { return updateCalls; },
   };

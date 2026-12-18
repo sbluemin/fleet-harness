@@ -528,7 +528,6 @@ describe("console agent observability", () => {
       const settings = JSON.parse(fs.readFileSync(path.join(directory, "settings.json"), "utf8"));
       expect(settings.commodoreOrder).toEqual([keptOwner]);
       expect(settings.commodoreSidebar).toEqual({ sections: [{ id: activeId, name: "Kept section", collapsed: true }], membership: { [keptOwner]: activeId }, unsectionedCollapsed: false });
-      expect(settings.agent.claudeCodeCommodoreSubagents).toEqual({ [keptOwner]: true });
       const avatars = JSON.parse(fs.readFileSync(path.join(directory, "avatars.json"), "utf8")).avatars;
       expect(Object.keys(avatars).sort()).toEqual([`objective:${keptId}`, `theater:commodore:${keptOwner}`].sort());
       expect(Object.keys(JSON.parse(fs.readFileSync(path.join(directory, "conversation-workbench.json"), "utf8")).layouts)).toEqual([`session:commodore:commodore:${keptOwner}`]);
@@ -1195,12 +1194,14 @@ describe("console static and terminal ticket boundary", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  it("applies only the Commodore opt-in to restored Commander launches and keeps members blocked", async () => {
+  it("ignores retired opt-ins and blocks memory and subagents for restored Commanders and members", async () => {
+    const memory: (boolean | undefined)[] = [];
     const requests: import("@fleet-console/agent-runtime/claude").ClaudeSessionRequest[] = [];
     (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory = async (options: import("@fleet-console/agent-runtime/claude").ClaudeSdkOptions) => {
       return {
         configDir: os.tmpdir(), models: options.models, dispose: async () => {},
         openSession: async (request: import("@fleet-console/agent-runtime/claude").ClaudeSessionRequest) => {
+          memory.push(options.autoMemoryEnabled);
           requests.push(request);
           let wake: (() => void) | undefined;
           let closed = false;
@@ -1240,7 +1241,7 @@ describe("console static and terminal ticket boundary", () => {
           theaterId,
           title: "Objective",
           cwd: dir,
-          session: { harness: "claude-code", sessionName: "objective-cmdr" },
+          session: { harness: "claude-code", sessionName: "objective-cmdr", disableAutoMemory: false },
           sessions: [{
             id: "member-1",
             cwd: dir,
@@ -1251,7 +1252,7 @@ describe("console static and terminal ticket boundary", () => {
           ts: { createdAt: 1_000, updatedAt: 1_000 },
         }], [{ id: workspaceHash(registered), path: registered, realpath: registered, label: "B", registeredAt: "2026-09-25T00:00:00.000Z", lastOpenedAt: "2026-09-25T00:00:01.000Z" }]);
         const ownerId = storage.board.owners()[0]!.commodoreId;
-        // 기존 UUID 저장값 true는 지휘관 허용이며, 키가 없으면 비허용이다.
+        // 기존 허용 값이 남아 있어도 두 도구는 차단한다.
         fs.writeFileSync(path.join(fleetDataDir, "console", "settings.json"), JSON.stringify({ version: 1, agent: {
           claudeCodeCommodoreSubagents: { [ownerId]: true },
           claudeCodeCommodoreSystemPrompts: { [ownerId]: { mode: "off", body: "archived instructions" } },
@@ -1274,33 +1275,19 @@ describe("console static and terminal ticket boundary", () => {
     const ownerRoot = path.join(fixture.fleetDataDir, "console", "commodore");
     const ownerId = fs.readdirSync(ownerRoot).find((id) => fs.existsSync(path.join(ownerRoot, id, "objectives/commander-1/objective.json")))!;
     const setting = `${origin}/api/v1/agent/commodore-subagents?commodoreId=${ownerId}`;
-    const getSubagentSetting = async () => {
-      const response = await fetch(setting, { headers: { origin } });
-      expect(response.status).toBe(200);
-      return response.json();
-    };
-    const keepSubagents = async (subagentsKept: boolean) => {
-      const response = await fetch(setting, { method: "PUT", headers: { origin, "Content-Type": "application/json" }, body: JSON.stringify({ subagentsKept }) });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ commodoreId: ownerId, subagentsKept });
-    };
-    expect(await getSubagentSetting()).toEqual({ commodoreId: ownerId, subagentsKept: true });
+    expect((await fetch(setting, { headers: { origin } })).status).toBe(404);
+    expect(requests).toHaveLength(0);
     for (const sessionId of ["commander-1", "member-1"]) {
       const catalog = await fetch(`${origin}/api/v1/agent/sessions/${sessionId}/chat-catalog`, { headers: { origin } });
       expect(catalog.status).toBe(200);
     }
     expect(requests).toHaveLength(2);
-    expect(requests[0]?.disallowedTools).not.toContain("Agent");
-    expect(requests[0]?.disallowedTools).not.toContain("Task");
-    expect(requests[1]?.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
+    expect(memory).toEqual([false, false]);
     for (const request of requests) {
+      expect(request.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
       expect(request.systemPrompt).toEqual({ mode: "preset" });
       expect(request.disallowedTools).toContain("AskUserQuestion");
     }
-    await keepSubagents(false);
-    expect(await getSubagentSetting()).toEqual({ commodoreId: ownerId, subagentsKept: false });
-    expect(requests).toHaveLength(2);
-    expect(requests[0]?.disallowedTools).not.toContain("Agent");
     const sessionIds = async () => ((await getJson(`${origin}/api/v1/agent/sessions`)) as { sessions: { sessionId: string }[] }).sessions.map((session) => session.sessionId).sort();
     const sessionsBefore = await sessionIds();
     const saved = JSON.parse(fs.readFileSync(path.join(ownerRoot, ownerId, "objectives/commander-1/objective.json"), "utf8"));

@@ -2,11 +2,11 @@
 /**
  * Seed an owned, isolated Fleet Console with commodores, theaters and (optionally) objectives. Procedure: ../../references/seed.md
  *
- *   node seed.mjs --dir <FLEET_CONSOLE_DATA_DIR> --profile empty|basic|multi|objectives|activity|details|inbox|advanced|taskforce|ledger|replies
+ *   node seed.mjs --dir <FLEET_CONSOLE_DATA_DIR> --profile empty|basic|multi|objectives|activity|details|inbox|taskforce|ledger|replies
  *        [--commodores N] [--theaters M] [--objectives K]
  *        [--root <dir for theater folders>]          default: <os tmpdir>/seed-theaters/<slot hash> (outside every repository)
  *        [--fake-claude-dir <FAKE_CLAUDE_DIR>]       required by objectives, inbox, taskforce, and ledger: the owned fake agent
- *        [--offline]                                 advanced or replies: seed a data dir whose Console has NOT started (the only way to get "unset")
+ *        [--offline]                                 replies: seed a data dir whose Console has NOT started
  *
  * Prints one JSON object (the ids) on stdout and writes it to <dir>/seed-ids.json; progress goes to stderr.
  */
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { ADVANCED_STATES, ACTIVITY_REPLY, ACTIVITY_SECTION, PROFILES, TASKFORCE_NAME, TASKFORCE_TOPIC } from "./fixtures.mjs";
+import { ACTIVITY_REPLY, ACTIVITY_SECTION, PROFILES, TASKFORCE_NAME, TASKFORCE_TOPIC } from "./fixtures.mjs";
 import { addSeedObjectives, prepareSeedCommodore } from "./commodore.mjs";
 import { seedDetails } from "./details.mjs";
 import { seedInbox } from "./inbox.mjs";
@@ -40,15 +40,12 @@ if ((spec.objectives > 0 || spec.inbox || spec.taskforce || spec.ledger) && type
 if (spec.activity && spec.objectives < 1) fail("activity needs at least one objective (do not combine it with --objectives 0)");
 const needsBoard = spec.objectives > 0 || spec.inbox || spec.ledger;
 if (needsBoard && spec.theaters < 1) fail("objective seeds need at least one owned Theater per Commodore");
-if (spec.advanced && spec.commodores > ADVANCED_STATES.length) fail(`advanced defines ${ADVANCED_STATES.length} states; --commodores must be <= ${ADVANCED_STATES.length}`);
 if (spec.inbox && spec.objectives !== 0) fail("inbox does not take --objectives");
 if (spec.inbox && (spec.theaters < 1 || spec.commodores < 1)) fail("inbox needs a commodore and a theater");
 if (spec.taskforce && (spec.commodores !== 2 || spec.theaters !== 0 || spec.objectives !== 0)) fail("taskforce seeds exactly 2 commodores and no theaters or objectives");
 if (spec.ledger && (spec.commodores !== 1 || spec.theaters !== 1 || spec.objectives !== 0)) fail("ledger does not take --commodores, --theaters, or --objectives");
 
-if (offline && !spec.advanced && !spec.replies) fail("--offline applies to advanced or replies only");
-const states = spec.advanced ? ADVANCED_STATES.slice(0, spec.commodores) : [];
-if (spec.advanced && !offline && states.some((state) => Object.values(state).includes("unset"))) fail('a running Console cannot be seeded "unset" (creation already stored auto memory false): use --offline on a data dir before its Console starts, or --commodores 2 for on/off only');
+if (offline && !spec.replies) fail("--offline applies to replies only");
 
 if (offline) {
   try {
@@ -56,21 +53,14 @@ if (offline) {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const root = path.resolve(here, "../../../../..");
     // Loading tsx directly avoids the CLI socket, which fails in long scratch paths.
-    const fixture = spec.replies ? ["--replies"] : ["--states", JSON.stringify(states.map((state, i) => ({ ...state, alias: `Seed ${i + 1}` })))];
     const out = execFileSync("pnpm", [
       "--dir", path.join(root, "runtime/fleet-core"), "exec", "node", "--import", "tsx", path.join(here, "offline.mts"),
-      "--dir", path.resolve(dir), ...fixture,
+      "--dir", path.resolve(dir), "--replies",
     ], {
       env: { ...process.env, TSX_TSCONFIG_PATH: path.join(here, "offline.tsconfig.json") },
       encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
     });
-    const made = JSON.parse(out.trim().split("\n").pop());
-    const data = spec.replies ? made : {
-      commodores: made.map((row, i) => ({
-        commodoreId: row.commodoreId, theaters: [], objectives: [],
-        advanced: { label: states[i].label, requested: states[i], stored: row.stored, effective: row.effective },
-      })),
-    };
+    const data = JSON.parse(out.trim().split("\n").pop());
     const ids = { profile: name, offline: true, ...data };
     writeIds(dir, ids);
     console.log(JSON.stringify(ids, null, 2));
@@ -89,7 +79,6 @@ try {
   for (let c = 1; c <= spec.commodores; c += 1) {
     const commodoreId = await make.commodore(`Seed ${c}`);
     const entry = { commodoreId, theaters: [], objectives: [] };
-    if (spec.advanced) entry.advanced = { label: ADVANCED_STATES[c - 1].label, ...(await make.advanced(commodoreId, ADVANCED_STATES[c - 1])) };
     for (let t = 1; t <= spec.theaters; t += 1) {
       const folder = path.join(root, `c${c}-t${t}`);
       mkdirSync(folder, { recursive: true });

@@ -21,7 +21,6 @@ import { referencePlainText } from "@fleet-console/protocol/features/execution/s
 import { registerComposerDraft } from "./commodore-composer-bridge.js";
 import type { Translate } from "@fleet-console/i18n";
 import { SettingsRow } from "../../settings/client/preferences-context.js";
-import { CommodoreSessionSettings } from "./commodore-session-settings.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import type { TheaterInboxBodyContext, TheaterInboxSectionDescriptor, TheaterInboxSectionState } from "../../workspace/shared/theater-inbox.js";
 
@@ -253,14 +252,12 @@ export function CommodoreSettings({ t, theaterId, view, onFail, onClear }: { rea
           onChange={(next) => act(() => setCommodoreCommander(theaterId, commanderCoordinates(state, next)))}
         />
       </SettingsRow>
-      <CommodoreSessionSettings key={theaterId} t={t} commodoreId={theaterId} state={state} />
       <div className="objectives-commodore-settings-divider" role="separator" />
       <CommodoreTheaters commodoreId={theaterId} />
     </div>
   );
 }
 
-export { CommodoreSessionSettings };
 
 
 /** 시트를 닫아도 남기는 입력. Theater마다 하나고, 전송·저장으로 비운 값은 지운다. */

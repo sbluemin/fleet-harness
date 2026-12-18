@@ -100,8 +100,8 @@ afterEach(async () => {
 describe("agent chat mode routes", () => {
   it("routes an opted-in Console message through the existing Chat session and records its result", async () => {
     const windowStart = Date.now();
-    let autoMemoryEnabled = false;
-    const harness = await createHarness({ autoMemoryEnabled: () => autoMemoryEnabled });
+    let commanderId: string | undefined;
+    const harness = await createHarness({ isCommanderSession: (id) => id === commanderId });
     const sessionId = await harness.createSession();
     harness.attachProviderSession(sessionId);
     harness.allowConsoleUse(sessionId);
@@ -122,20 +122,20 @@ describe("agent chat mode routes", () => {
     await vi.waitFor(() => expect(harness.sends).toEqual(["Inspect the build", "Run the next check"]));
     // 목표의 지휘관은 휴면 채팅으로 태어나고, 첫 send가 PTY가 아닌 Chat 세션을 깨운다.
     const commander = (await harness.consoleControl.request(caller, { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", dormant: true, sessionName: "commander" })).objectiveId;
+    commanderId = commander;
     expect(harness.consoleControl.observe(commander)).toMatchObject({ lifecycle: "live", activity: "idle", supportedActions: ["send"] });
     expect(harness.sends).toHaveLength(2);
-    autoMemoryEnabled = true;
     expect(harness.objectiveRecord(commander)?.session).toMatchObject({ disableAutoMemory: true });
     await harness.consoleControl.request(caller, { kind: "send", objectiveId: commander, text: "Begin the objective" });
     await vi.waitFor(() => expect(harness.sends.at(-1)).toBe("Begin the objective"));
     expect(harness.sdkOptions.at(-1)?.autoMemoryEnabled).toBe(false);
     await vi.waitFor(() => expect(readObjectiveLaunch(harness.objectiveRecord(commander)!).started).toBe(true));
-    expect(harness.openSession.mock.calls.at(-1)?.[0]).toMatchObject({ disallowedTools: ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"] });
+    expect(harness.openSession.mock.calls.at(-1)?.[0]).toMatchObject({ disallowedTools: expect.arrayContaining(["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Agent", "Task"]) });
     const member = (await harness.consoleControl.request(caller, { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", dormant: true, sessionName: "member" })).objectiveId;
-    expect(harness.objectiveRecord(member)?.session).toMatchObject({ disableAutoMemory: false });
+    expect(harness.objectiveRecord(member)?.session).toMatchObject({ disableAutoMemory: true });
     await harness.consoleControl.request(caller, { kind: "send", objectiveId: member, text: "Start the mission" });
     await vi.waitFor(() => expect(harness.sends.at(-1)).toBe("Start the mission"));
-    expect(harness.sdkOptions.at(-1)?.autoMemoryEnabled).toBe(true);
+    expect(harness.sdkOptions.at(-1)?.autoMemoryEnabled).toBe(false);
     expect(harness.openSession.mock.calls.at(-1)?.[0]).toMatchObject({ disallowedTools: ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"] });
     const dormantRecipient = (await harness.consoleControl.request(caller, { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", dormant: true, sessionName: "dormant-member" })).objectiveId;
     // 수신 줄의 근거는 **보낸** 자식의 라이브 도구 호출과 그 결과, 그 둘뿐이다. 이 경로는 어느 쪽
@@ -585,7 +585,7 @@ describe("agent chat mode routes", () => {
 });
 
 
-async function createHarness(options: { readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; readonly autoMemoryEnabled?: () => boolean } = {}) {
+async function createHarness(options: { readonly isCommanderSession?: (id: string) => boolean; readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; } = {}) {
   const cliId = options.cliId ?? "claude-gateway";
   const transitioning = new Set<string>();
   const fleetDataDir = mkdtempSync(path.join(os.tmpdir(), "fleet-terminal-chat-"));
@@ -692,6 +692,7 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
   let experimentSettings: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS };
   const agentOptionsStub: AgentOptionsService = { load: () => ({}), update: (mutate) => mutate({}) };
   const ctx = {
+    isCommanderSession: options.isCommanderSession,
     consoleControl,
     dataDir: fleetDataDir,
     agentOptions: agentOptionsStub,
@@ -800,7 +801,6 @@ ts: { createdAt, updatedAt: createdAt }};
     homes,
     chatHistory,
     agentOptionsService: agentOptionsStub,
-    commodoreAutoMemoryEnabled: () => options.autoMemoryEnabled?.() ?? true,
   });
   let api = await start();
   cleanups.push(async () => {

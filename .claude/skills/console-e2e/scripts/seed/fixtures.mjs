@@ -11,16 +11,6 @@ export const ACTIVITY_SECTION = "Seed section";
 /** Commodore transcript line produced by the live fake-claude turn (`reply-<sessionId>.md`), not a restored file. */
 export const ACTIVITY_REPLY = "Synthetic commodore reply (no provider).";
 
-/**
- * `advanced`: one Commodore per auto-memory state. "unset" needs --offline because
- * creation on a running Console already stores false.
- */
-export const ADVANCED_STATES = [
-  { label: "on", autoMemory: "on" },
-  { label: "off", autoMemory: "off" },
-  { label: "unset", autoMemory: "unset" },
-];
-
 export const PROFILES = {
   empty: { commodores: 0, theaters: 0, objectives: 0 },
   basic: { commodores: 1, theaters: 1, objectives: 0 },
@@ -31,8 +21,6 @@ export const PROFILES = {
   // One in-progress objective with briefing, criteria, completion records, sealed results and shared files.
   details: { ...objectives, objectives: 1, activity: true, details: true },
   // Person inbox: one criteria proposal, one review, one open follow-up, one ask. No section, no transcript.
-  // One commodore per ADVANCED_STATES entry, no theater.
-  advanced: { commodores: ADVANCED_STATES.length, theaters: 0, objectives: 0, advanced: true },
   inbox: { commodores: 1, theaters: 1, objectives: 0, inbox: true },
   // Restored reply links in both conversations; two unlaunched boards, no agent turn.
   replies: { commodores: 2, theaters: 0, objectives: 0, replies: true },

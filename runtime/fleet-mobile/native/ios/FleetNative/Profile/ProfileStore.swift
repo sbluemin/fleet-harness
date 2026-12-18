@@ -192,25 +192,6 @@ final class CommodoreProfileStore: ObservableObject {
     }
   }
 
-  func setAutoMemory(_ enabled: Bool) async {
-    isSaving = true
-    errorMessage = nil
-    statusNotice = nil
-    defer { isSaving = false }
-    do {
-      let updated = try await api.updateAutoMemory(
-        commodoreId: commodoreId,
-        enabled: enabled,
-        language: strings.languageParam
-      )
-      view = updated
-    } catch is CancellationError {
-      return
-    } catch {
-      errorMessage = strings.errorMessage(error)
-    }
-  }
-
   func loadFolders(path: String?) async {
     isLoadingFolders = true
     folderErrorMessage = nil

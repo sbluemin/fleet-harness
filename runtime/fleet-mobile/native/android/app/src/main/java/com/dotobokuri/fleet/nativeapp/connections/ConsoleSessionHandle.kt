@@ -67,7 +67,6 @@ enum class ConsoleRoute(internal val path: String) {
   COMMODORE_DESCRIPTION("/api/v1/commodore/description"),
   COMMODORE_COORDINATES("/api/v1/commodore/coordinates"),
   COMMODORE_COMMANDER("/api/v1/commodore/commander"),
-  COMMODORE_AUTO_MEMORY("/api/v1/commodore/auto-memory"),
   COMMODORE_THEATERS_ADD("/api/v1/commodore/theaters/add"),
   COMMODORE_THEATERS_REMOVE("/api/v1/commodore/theaters/remove"),
   THEATER_FOLDER_LISTINGS("/api/v1/theaters/folder-listings"),

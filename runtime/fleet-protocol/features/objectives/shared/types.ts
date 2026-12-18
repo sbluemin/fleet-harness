@@ -614,7 +614,7 @@ export function readObjectiveModelSpeed(value: unknown): ObjectiveModelSpeed | u
 }
 
 export interface PendingCommander {
-  /** 생성 시 고정하는 자동 메모리 정책. 옛 레코드의 생략은 기존 설정을 보존한다. */
+  /** 옛 레코드는 생략하거나 false일 수 있다. 기동 시에는 항상 자동 메모리를 끈다. */
   readonly disableAutoMemory?: boolean;
   /** 사람이 사령관 설정에서 그 지휘관 모델에 고른 속도. 그 모델 요청에만 Model catalog 설정보다 앞선다. */
   readonly modelSpeed?: ObjectiveModelSpeed;

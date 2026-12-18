@@ -181,19 +181,6 @@ internal class CommodoreProfileStateHolder(
     }
   }
 
-  suspend fun setAutoMemory(enabled: Boolean) {
-    val strings = _uiState.value.strings
-    _uiState.update { it.copy(isSaving = true, errorMessage = null, statusNotice = null) }
-    try {
-      val updated = api.updateAutoMemory(commodoreId, enabled, strings.languageParam)
-      _uiState.update { it.copy(view = updated, isSaving = false) }
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Throwable) {
-      _uiState.update { it.copy(isSaving = false, errorMessage = strings.errorMessage(e)) }
-    }
-  }
-
   suspend fun loadFolders(path: String?) {
     val strings = _uiState.value.strings
     _uiState.update { it.copy(isLoadingFolders = true, folderErrorMessage = null) }

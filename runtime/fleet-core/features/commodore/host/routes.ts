@@ -358,10 +358,6 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       if (!hooks.cliStatus) return { status: "ready" } satisfies CommodoreCliStatusView;
       return hooks.cliStatus(commodoreId);
     }, false) },
-    { name: "commodore/auto-memory", method: "POST", summary: "Set Claude Code auto memory for future Commanders under this Commodore; new members inherit their Commander's creation-time policy. Existing sessions and Fleet memory are unchanged.", handler: json(commodoreRef.extend({ autoMemoryEnabled: z.boolean() }).strict(), ({ commodoreId, autoMemoryEnabled }) => {
-      read(commodoreId);
-      return view(commodoreId, store.setAutoMemoryEnabled(commodoreId, autoMemoryEnabled));
-    }) },
     { name: "commodore/description", method: "POST", summary: "Set a Commodore's standing description; changing the text raises its revision.", handler: json(commodoreRef.extend({ text: z.string().max(MAX_DESCRIPTION) }).strict(), ({ commodoreId, text }) => { read(commodoreId); return view(commodoreId, store.setDescription(commodoreId, text)); }) },
     { name: "commodore/coordinates", method: "POST", summary: "Set or clear a Theater's Commodore model and effort; cleared falls back to the experiment defaults. Applies from the next turn.", handler: json(commodoreRef.extend({ model: z.string().refine(isExperimentModelId).nullable(), effort: z.enum(COMMODORE_EFFORTS).nullable(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), async ({ commodoreId, model, effort, speed, fast, language }) => {
       read(commodoreId);

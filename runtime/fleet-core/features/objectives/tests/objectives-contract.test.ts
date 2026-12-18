@@ -127,7 +127,7 @@ function boardCalls(tools: readonly ConsoleMcpTool[]): Pick<ConsoleMcpTool, "exe
   return { execute: (args, context) => toolForAction(tools, (args as { action: unknown }).action).execute(args, context) };
 }
 
-function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[]; readonly freshNotices?: Set<string> }) {
+function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[]; readonly freshNotices?: Set<string> }) {
   // 실제 파일 저장소는 심볼릭 링크 경로를 거절한다 — macOS 의 /var 같은 임시 경로도 실경로로 고정한다.
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-objectives-")));
   dirs.push(dir);
@@ -371,7 +371,7 @@ title: input.title});
     ...(options?.objectivePlugins ? { objectivePlugins: options.objectivePlugins } : {}),
     paths: { workspaceHash: () => "t1", resolveCommodoreTheaterPath: () => theaterPath, resolveObjectiveOwner: () => "c1", listCommodoreTheaters: () => [{ id: "t1", label: "Project" }], resolveObjectivePath: () => theaterPath },
   } as unknown as ObjectivesFeatureDeps;
-  const launchOptions = { now: () => clock, commodoreAutoMemoryEnabled: options?.commodoreAutoMemoryEnabled, ...(options?.reportQuietMs !== undefined ? { reportQuietMs: options.reportQuietMs } : {}), ...(options?.commodoreCommander ? { commodoreCommander: options.commodoreCommander } : {}), ...(options?.commodoreSession ? { commodoreSession: options.commodoreSession } : {}), ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}) };
+  const launchOptions = { now: () => clock, ...(options?.reportQuietMs !== undefined ? { reportQuietMs: options.reportQuietMs } : {}), ...(options?.commodoreCommander ? { commodoreCommander: options.commodoreCommander } : {}), ...(options?.commodoreSession ? { commodoreSession: options.commodoreSession } : {}), ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}) };
   vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/api/v1/models/enabled-models")
     ? Response.json({ models: [
         { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
@@ -1102,8 +1102,7 @@ describe("Objectives contract", () => {
   });
 
   it("creates a pending objective and launches its Commander once on demand", async () => {
-    let enabled = false;
-    const h = harness(() => null, { commodoreAutoMemoryEnabled: () => enabled });
+    const h = harness();
     const { ctx, store, events, launch, call, route, resultFile, objectiveRecords, objectiveRecordsHost, archivedObjectiveRecords, archiveCalls, accessCalls, sent, launches, objectiveFile, savedObjective, savedIds, objectivesDir, workspace, activity, interrupted, resumed, hostFault } = h;
     const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Release", note: "brief", missions: [{ text: "a" }, { text: "b", prerequisites: [1] }, { text: "c", prerequisites: [2] }] });
     expect(launches).toEqual([]);
@@ -1113,7 +1112,6 @@ describe("Objectives contract", () => {
     expect(savedObjective(objective.id)).toHaveProperty("title", "Release");
     // 생성 후 첫 기동 전에 설정을 바꿔도, 재로드한 pending의 고정 정책이 남는다.
     expect(savedObjective(objective.id)).toHaveProperty("session.disableAutoMemory", true);
-    enabled = true;
     const pendingReloaded = h.restart();
     expect(pendingReloaded.store.pending(objective.id)?.disableAutoMemory).toBe(true);
     pendingReloaded.launch.dispose();
@@ -1440,8 +1438,7 @@ describe("Objectives contract", () => {
   });
 
   it("keeps merge sources in the receiving record and archives all objectives restorably through console_objectives until public purge", async () => {
-    let autoMemoryEnabled = true;
-    const { ctx, store, launch, add, workspace, consoleTool, consoleDetail, objectiveRecords, archivedObjectiveRecords, route, savedIds, launches, objectiveFile } = harness(() => null, { commodoreAutoMemoryEnabled: () => autoMemoryEnabled });
+    const { ctx, store, launch, add, workspace, consoleTool, consoleDetail, objectiveRecords, archivedObjectiveRecords, route, savedIds, launches, objectiveFile } = harness();
     const caller = add("tidy-caller", { title: "Tidy caller" });
     const use = async (args: Record<string, unknown>, tool = consoleTool) => (await tool.execute(args, { cwd: workspace, caller: { kind: "objectiveRecord" as const, objectiveId: caller.id } })) as { isError: boolean; structuredContent: Record<string, unknown> };
     const waiting = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Waiting", note: "long brief ".repeat(100), criteria: ["one", "two"] });
@@ -1522,17 +1519,15 @@ describe("Objectives contract", () => {
     const launchedBefore = launches.length;
     expect((await route("objective/complete", { objectiveId: pendingCompletion.id })).value.objective).toMatchObject({ archived: false, hasSession: false, done: expect.any(Object) });
     expect(launches).toHaveLength(launchedBefore);
-    expect(store.pending(pendingCompletion.id)?.disableAutoMemory).toBe(false);
+    expect(store.pending(pendingCompletion.id)?.disableAutoMemory).toBe(true);
     expect((await route("objective/archive", { objectiveId: pendingCompletion.id, restorable: true })).value).toMatchObject({ deleted: false, objective: { archived: true, hasSession: true, done: expect.any(Object) } });
-    expect(archivedObjectiveRecords.get(pendingCompletion.id)?.session).toMatchObject({ disableAutoMemory: false });
+    expect(archivedObjectiveRecords.get(pendingCompletion.id)?.session).toMatchObject({ disableAutoMemory: true });
     expect(launches).toHaveLength(launchedBefore);
     // 보관 복원은 도메인 경로로 확인한다 — HTTP 라우트는 제거됐다.
     expect(await launch.restore(pendingCompletion.id)).toMatchObject({ archived: false, done: expect.any(Object) });
-    expect(objectiveRecords.get(pendingCompletion.id)?.session).toMatchObject({ disableAutoMemory: false });
+    expect(objectiveRecords.get(pendingCompletion.id)?.session).toMatchObject({ disableAutoMemory: true });
     // 사람이 「보관」을 고른 기동 전 목표(restorable)는 지우지 않는다 — 무기동 지휘관 Objective 으로 보관되고, 복원하면 기록과 함께 돌아온다.
-    autoMemoryEnabled = false;
     const shelved = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Shelve before starting", note: "keep the brief" });
-    autoMemoryEnabled = true;
     expect(store.pending(shelved.id)?.disableAutoMemory).toBe(true);
     expect((await route("objective/archive", { objectiveId: shelved.id, restorable: true })).value).toMatchObject({ deleted: false, objective: { archived: true, hasSession: true, note: "keep the brief" } });
     expect(archivedObjectiveRecords.get(shelved.id)?.session).toMatchObject({ disableAutoMemory: true });

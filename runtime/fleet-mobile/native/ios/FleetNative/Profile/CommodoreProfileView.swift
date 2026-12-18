@@ -200,7 +200,6 @@ struct CommodoreProfileView: View {
       if showsDescription { descriptionSection }
       theatersSection
       modelsSection
-      sessionSection
       dangerSection
     }
   }
@@ -452,31 +451,6 @@ struct CommodoreProfileView: View {
       parts.append(speed)
     }
     return parts.joined(separator: " · ")
-  }
-
-  private var sessionSection: some View {
-    Section {
-      if let view = store.view {
-        Toggle(
-          isOn: Binding(
-            get: { view.state.autoMemoryEnabled },
-            set: { next in
-              Task { await store.setAutoMemory(next) }
-            }
-          )
-        ) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(strings.autoMemoryLabel)
-            Text(view.state.autoMemoryEnabled ? strings.autoMemoryOnHint : strings.autoMemoryOffHint)
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-        }
-        .disabled(store.isSaving)
-      }
-    } header: {
-      Text(strings.sessionSection)
-    }
   }
 
   private var dangerSection: some View {

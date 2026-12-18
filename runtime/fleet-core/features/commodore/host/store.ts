@@ -73,7 +73,6 @@ export interface CommodoreStore {
   /** 본문이 그대로면 rev 도 그대로다 — 같은 설명을 다시 저장해 사령관을 깨우지 않는다. `wake: false` 는 저장·방송하되 사령관 깨움만 건너뛴다. */
   setDescription(commodoreId: string, text: string, options?: { readonly wake?: boolean }): CommodoreState;
   setCoordinates(commodoreId: string, coordinates: CommodoreCoordinates | null): CommodoreState;
-  setAutoMemoryEnabled(commodoreId: string, enabled: boolean): CommodoreState;
   /** 사령관이 만드는 목표의 지휘관 모델·강도·속도 — null 은 「라우팅」이다. */
   setCommander(commodoreId: string, commander: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null): CommodoreState;
   /** 사람이 이 Theater 를 보는 언어를 남긴다 — 같으면 아무 일도 없다. */
@@ -369,11 +368,6 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const current = load(commodoreId);
       const { model: _model, effort: _effort, speed: _speed, fast: _fast, ...rest } = current;
       return commit(commodoreId, coordinates ? { ...rest, model: coordinates.model, effort: coordinates.effort, ...(coordinates.speed !== undefined ? { speed: coordinates.speed } : {}) } : rest, "coordinates");
-    },
-    setAutoMemoryEnabled(commodoreId, enabled) {
-      const current = load(commodoreId);
-      if ((current.autoMemoryEnabled !== false) === enabled) return current;
-      return commit(commodoreId, { ...current, autoMemoryEnabled: enabled }, "auto-memory");
     },
     setCommander(commodoreId, commander) {
       const current = load(commodoreId);

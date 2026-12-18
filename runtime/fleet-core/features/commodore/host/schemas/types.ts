@@ -97,8 +97,6 @@ export const commodoreStateSchema = z.object({
   commanderSpeed: z.enum(["standard", "fast", "ultrafast"]).optional(),
   /** 옛 저장값 — 지휘관 모델의 Fast 불리언. 읽을 때만 보존하고 `commanderSpeed`가 정본이다. */
   commanderFast: z.boolean().optional(),
-  /** 앞으로 생성되는 지휘관의 Claude Code 자동 메모리(없으면 켬). 생성 시 고정되어 새 구성원도 상속하며 기존 세션에는 소급하지 않는다. */
-  autoMemoryEnabled: z.boolean().optional(),
   routines: z.array(commodoreRoutineSchema).max(MAX_ROUTINES).optional(),
   /** 사람이 지운 루틴은 깨우지 않고 다음 성공한 턴에 알린다. */
   routineNotices: z.array(z.object({ id: ids, name: z.string().max(60) }).strict()).optional(),
