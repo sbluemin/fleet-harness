@@ -180,7 +180,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       catch { return null; }
     },
     managementTools: (commodoreId, turn) => createCommodoreManagementTools({
-      hasPersonMessage: turn.hasPersonMessage, stopping: turn.stopping,
+      stopping: turn.stopping,
       list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => ({ commodoreId: id, alias: store.read(id)?.alias, theaters: entities.theatersOf(id) })),
       create: (input) => createFromCommodore(commodoreId, input),
       message: (input) => messageFromCommodore(commodoreId, input, turn),

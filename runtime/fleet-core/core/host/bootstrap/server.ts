@@ -709,7 +709,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   let resolveClaudeExecutable: (() => Promise<string | undefined>) | undefined;
   let readModelCompactCeiling: Awaited<ReturnType<typeof startConsoleExecution>>["readModelCompactCeiling"] | undefined;
   let readCatalogProviderStatuses: Awaited<ReturnType<typeof startConsoleExecution>>["readProviderStatuses"] | undefined;
-  let readModelSettings: Awaited<ReturnType<typeof startConsoleExecution>>["readModelSettings"] | undefined;
   let attachmentsForPlugin: Awaited<ReturnType<typeof startConsoleExecution>>["attachmentsForPlugin"] | undefined;
   const executionCleanupCallbacks = new Set<() => void | Promise<void>>();
   const pluginLaunchCatalogProviders = new Map<string, ObjectiveLaunchCatalogProvider[]>();
@@ -1454,14 +1453,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       },
     },
     paths: workspacePaths,
-    // 플러그인의 모델 좌표 해석. 모델 설정 파일을 플러그인이 직접 열지 않도록 같은 파일의 로스터 투영만 내준다.
+    // 플러그인은 공급자 로그인 상태를 반영한 로스터로 모델 좌표를 해석한다.
     models: createModelRosterHost({
       readProviderStatuses: () => readCatalogProviderStatuses?.(),
       readClaudeLogin: async () => {
         const state = await runtimeHomes?.claude.auth();
         return !state || state.status === "unknown" ? null : state.status === "signed_in";
       },
-      readModelSettings: () => readModelSettings?.(),
       ensureClaudeNativeModels: async () => { await ensureClaudeNativeModels?.(); },
     }),
     experiments: {
@@ -3502,7 +3500,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       resolveClaudeExecutable = execution.resolveClaudeExecutable;
       readModelCompactCeiling = execution.readModelCompactCeiling;
       readCatalogProviderStatuses = execution.readProviderStatuses;
-      readModelSettings = execution.readModelSettings;
       stopForArchive = execution.stopForArchive;
       purgeCoreObjective = execution.purgeObjective;
       // 통합 이벤트 WebSocket 구독자에게 에이전트 관측 이벤트를 직접 방송한다(구 앱은 `/api/v1/agent/events` SSE 어댑터를 계속 쓴다).

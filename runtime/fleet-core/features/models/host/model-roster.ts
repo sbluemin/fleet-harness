@@ -18,13 +18,11 @@ import {
   catalogModelContextWindow,
   CATALOG_PROVIDER_NAMES,
   CATALOG_PROVIDERS,
-  resolveModelPoolSelection,
   toClaudeModelId,
   visibleCatalogModels,
   type CatalogModel,
   type CatalogProvider,
   type ModelReasoningEffort,
-  type StoredModelSettings,
   type ProviderStatusMap,
 } from "@fleet-console/models";
 
@@ -186,8 +184,6 @@ export function createModelRosterHost(deps: {
   /** Claude 사용량 수집 동의는 로그인이 아니다. 이 경우에만 대상 세션의 CLI 로그인을 확인한다. */
   readonly readClaudeLogin?: () => Promise<boolean | null>;
   readonly subscribe?: (listener: () => void) => () => void;
-  /** 모델 저장 설정. 켠 모델 목록(`enabled`)을 읽는다. 없거나 읽기에 실패하면 `enabled`는 null이다. */
-  readonly readModelSettings?: () => StoredModelSettings | undefined;
   /** 설치된 Claude Code에게 별칭이 가리키는 버전을 묻는다. 없으면 별칭 고정은 받은 값을 돌려준다. */
   readonly ensureClaudeNativeModels?: () => Promise<void>;
 }): ModelRosterHost {
@@ -240,14 +236,6 @@ export function createModelRosterHost(deps: {
     ...(deps.ensureClaudeNativeModels ? {
       warmClaudeVersions: () => { void deps.ensureClaudeNativeModels?.().catch(() => undefined); },
     } : {}),
-    enabled: (): ReadonlySet<string> | null => {
-      try {
-        const settings = deps.readModelSettings?.();
-        return settings ? new Set(resolveModelPoolSelection(settings).models.map(canonicalCatalogModelId)) : null;
-      } catch {
-        return null;
-      }
-    },
     ...(deps.subscribe ? { subscribe: deps.subscribe } : {}),
   };
 }

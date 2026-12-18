@@ -90,7 +90,7 @@ export async function startConsoleExecution(
     return { status: state.status === "signed_out" || state.status === "other_auth" ? "signedout" : "ready" };
   };
   // Claude 별칭의 버전 이름도 같은 CLI 표에서 온다. 표가 바뀌면(어느 경로가 물었든) 열린 화면이 다시 읽는다.
-  const models = createModelRosterHost({ readProviderStatuses, readModelSettings: modelSettingsStore.read, ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}) });
+  const models = createModelRosterHost({ readProviderStatuses, ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}) });
   const modelRoster = registerModelRosterRoutes(ctx, models);
   ctx.host.lifecycle.registerCleanup(onClaudeNativeModelsChanged(modelRoster.notify));
   ctx.host.lifecycle.registerCleanup(subscribeProviderStatus(modelRoster.notify));
@@ -151,7 +151,6 @@ export async function startConsoleExecution(
     readCliStatus,
     homes, recordAnthropicCost, modelSpeed,
     readModelCompactCeiling: () => modelSettingsStore.read().compactCeiling ?? null,
-    readModelSettings: modelSettingsStore.read,
     /** 설치된 Claude Code가 별칭을 푸는 버전 조회. 플러그인 로스터 포트의 별칭 고정이 쓴다. */
     ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}),
     /** 플러그인 로스터가 실행 쪽과 같은 로그인 판정을 쓰도록 넘긴다. 캐시가 비면 미상(전체 노출)이다. */

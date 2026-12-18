@@ -1,6 +1,6 @@
 import { BOARD_CONSULT_TOOL, BOARD_MANAGE_TOOL, BOARD_REVIEW_TOOL, BOARD_RUN_TOOL, BOARD_VIEW_TOOL } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import type { CommodoreAttachmentReader } from "../shared/commodore-board.js";
-export type { CommodoreAttachmentReader, CommodorePersonMessageReader } from "../shared/commodore-board.js";
+export type { CommodoreAttachmentReader } from "../shared/commodore-board.js";
 import { type ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import { type ConsoleUseCallTarget, type ConsoleMcpTool, inputIssues } from "../../execution/shared/tools.js";
 import { defineConsoleTool, type ConsoleToolFilter } from "../../execution/shared/actions.js";

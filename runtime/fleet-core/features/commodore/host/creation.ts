@@ -37,7 +37,7 @@ export function createCommodoreCreator(deps: {
   readonly ownership: ReturnType<typeof createCommodoreOwnership>;
   readonly store: CommodoreStore;
   readonly sendMessage: (from: string, input: CommodoreMessageInput) => { readonly messageId: string; readonly to: string; readonly delivered: boolean };
-  readonly models?: Pick<ModelRosterHost, "personModel" | "roster" | "enabled">;
+  readonly models?: Pick<ModelRosterHost, "personModel" | "roster">;
   readonly created?: (commodoreId: string) => void;
 }) {
   return async (sourceId: string, input: CommodoreCreateInput) => {
@@ -55,12 +55,6 @@ export function createCommodoreCreator(deps: {
     };
     const own = await coordinate("agent", input.model, input.effort, CREATE_DEFAULTS.effort);
     const commander = await coordinate("launch", input.commanderModel, input.commanderEffort, CREATE_DEFAULTS.commanderEffort);
-    // 사람이 명시하지 않은 지휘관 기본값은 기존 활성 목록 검사를 유지한다.
-    if (input.commanderModel === undefined && deps.models?.enabled) {
-      const enabled = deps.models.enabled();
-      if (!enabled) throw new CommodoreStoreError("gateway_settings_unavailable");
-      if (!enabled.has(commander.model)) throw new CommodoreStoreError("model_not_enabled", undefined, { model: commander.model });
-    }
     deps.ownership.assertWritable(sourceId);
     const { entities } = deps.ownership;
     const ownPaths = new Set(entities.theatersOf(sourceId).map((row) => row.path));
