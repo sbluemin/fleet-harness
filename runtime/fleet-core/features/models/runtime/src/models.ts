@@ -20,7 +20,7 @@ const NATIVE_PROVIDER = "claude" satisfies CatalogProvider;
 /**
  * The one derived provider. It serves the native families' models over an API key instead of the subscription,
  * so `models.json` declares no entries for it: each is built from the native family it names, and its name,
- * description, scores, effort ladder and version are the Claude row's own — one source, never two copies.
+ * description, metrics, effort ladder and version are the Claude row's own — one source, never two copies.
  */
 const DERIVED_PROVIDER = "anthropic" satisfies CatalogProvider;
 type RegistryProvider = Exclude<CatalogProvider, typeof NATIVE_PROVIDER | typeof DERIVED_PROVIDER>;
@@ -72,12 +72,17 @@ const CatalogModelEffortSchema = z.discriminatedUnion("supported", [
 
 export type ModelQuotaScope = QuotaScope;
 
-/** Intelligence index score per reasoning effort. An absent effort has no published score. */
+const EffortMetricSchema = z.partialRecord(z.enum(CATALOG_REASONING_EFFORTS), z.number().nonnegative());
+
+/** Published values per reasoning effort. Missing measurements stay unknown. */
 const CatalogModelIntelligenceSchema = z.object({
   source: z.url(),
   /** When this entry's scores were read, if not on the registry-wide `intelligenceIndex.observedAt`. */
   observedAt: z.iso.date().optional(),
-  scores: z.partialRecord(z.enum(CATALOG_REASONING_EFFORTS), z.number().nonnegative()),
+  metricsObservedAt: z.iso.date().optional(),
+  scores: EffortMetricSchema,
+  costPerTaskUsd: EffortMetricSchema.optional(),
+  timePerTaskMinutes: EffortMetricSchema.optional(),
 }).strict();
 
 const CatalogModelEntrySchema = z.object({
@@ -128,6 +133,8 @@ const CatalogModelsRegistrySchema = z.object({
   intelligenceIndex: z.object({
     name: z.string().min(1),
     observedAt: z.iso.date(),
+    metricsSource: z.url().optional(),
+    metricsObservedAt: z.iso.date().optional(),
     note: z.string().min(1),
   }).strict(),
   roleThresholds: CatalogRoleThresholdsSchema,
@@ -313,15 +320,19 @@ export const CATALOG_ROLE_THRESHOLDS: Readonly<Record<CatalogRole, number>> = Ob
   ...registry.roleThresholds,
 });
 
-/** Where the intelligence scores come from and when they were read. */
+/** Registry-wide provenance for scores and task metrics. */
 export const CATALOG_INTELLIGENCE_INDEX: Readonly<CatalogModelsRegistry["intelligenceIndex"]> = Object.freeze({
   ...registry.intelligenceIndex,
 });
 
+type EffortMetric = Readonly<z.infer<typeof EffortMetricSchema>>;
+
 export interface CatalogModelIntelligence {
   readonly source: string;
-  /** Score per reasoning effort. An absent effort has no published score. */
-  readonly scores: Readonly<Partial<Record<ModelReasoningEffort, number>>>;
+  readonly scores: EffortMetric;
+  readonly costPerTaskUsd?: EffortMetric;
+  readonly timePerTaskMinutes?: EffortMetric;
+  readonly metricsObservedAt?: string;
 }
 
 /**
@@ -343,12 +354,16 @@ export const CATALOG_INTELLIGENCE_OBSERVED_SPAN: string = (() => {
 const CATALOG_MODEL_INTELLIGENCE: ReadonlyMap<string, CatalogModelIntelligence> = new Map(
   DECLARING_PROVIDERS.flatMap((provider) => registry.providers[provider].models.flatMap((entry) => {
     if (!entry.intelligence) return [];
+    const { source, scores, costPerTaskUsd, timePerTaskMinutes, metricsObservedAt } = entry.intelligence;
     const intelligence = Object.freeze({
-      source: entry.intelligence.source,
-      scores: Object.freeze({ ...entry.intelligence.scores }),
+      source,
+      scores: Object.freeze({ ...scores }),
+      ...(costPerTaskUsd && { costPerTaskUsd: Object.freeze({ ...costPerTaskUsd }) }),
+      ...(timePerTaskMinutes && { timePerTaskMinutes: Object.freeze({ ...timePerTaskMinutes }) }),
+      ...(metricsObservedAt && { metricsObservedAt }),
     });
     const id = provider === NATIVE_PROVIDER ? claudeFamilyModelId(entry.modelId) : scopedModelId(provider, entry.modelId);
-    // The API-key entry of a native family reads the very same record, so a score can never differ between the two.
+    // The API-key entry of a native family shares the same immutable measurements.
     const derived = provider === NATIVE_PROVIDER && derivedFamilies.some((family) => family.modelId === entry.modelId)
       ? [[anthropicFamilyModelId(entry.modelId), intelligence] as const]
       : [];
@@ -757,10 +772,12 @@ function validateRegistry(value: CatalogModelsRegistry): void {
         }
       }
       if (model.intelligence) {
-        const levels = model.effort?.supported ? model.effort.levels : [];
-        for (const effort of Object.keys(model.intelligence.scores) as ModelReasoningEffort[]) {
-          if (!levels.includes(effort)) {
-            throw new Error(`Catalog intelligence score is not an advertised level: ${provider}/${model.modelId}/${effort}`);
+        const levels = new Set<string>(model.effort?.supported ? model.effort.levels : []);
+        for (const metric of ["scores", "costPerTaskUsd", "timePerTaskMinutes"] as const) {
+          for (const effort of Object.keys(model.intelligence[metric] ?? {})) {
+            if (!levels.has(effort)) {
+              throw new Error(`Catalog intelligence ${metric} is not an advertised level: ${provider}/${model.modelId}/${effort}`);
+            }
           }
         }
       }

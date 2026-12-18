@@ -1,8 +1,10 @@
-import { buildCatalogModelConstraints, buildCatalogModelQuota, catalogModelSummary, type CatalogModel, type ModelReasoningEffort } from "../models.js";
+import {
+  buildCatalogModelConstraints, buildCatalogModelQuota, catalogModelIntelligence, catalogModelSummary, toClaudeModelId,
+  type CatalogModel, type CatalogModelIntelligence, type ModelReasoningEffort,
+} from "../models.js";
 import { delegationCandidateModels, visibleDelegationModels } from "./routing-assignment.js";
 import { normalizeRoutingQuota, type RoutingQuota } from "./routing-quota.js";
 import { catalogModelContextWindow } from "../settings/index.js";
-import { toClaudeModelId } from "../models.js";
 import { exposedEffortLadder } from "./exposure.js";
 import type { ModelAssignmentExposure } from "./routing-assignment.js";
 import { evaluateModelCandidateModels, type ModelCandidatePressure } from "./routing-allowance.js";
@@ -47,7 +49,22 @@ export function buildModelCandidates(
   return { candidates };
 }
 
-/** AI 판단 모델에 전달하는 공통 model_pool 응답. 원시 쿼터·카탈로그 사본은 싣지 않는다. */
+function loadoutMetrics(efforts: readonly ModelReasoningEffort[], intelligence?: CatalogModelIntelligence) {
+  if (!intelligence || !efforts.length) return {};
+  const metrics: Partial<Record<"scores" | "cost" | "time", (number | null)[]>> = {};
+  for (const [key, values] of [
+    ["scores", intelligence.scores],
+    ["cost", intelligence.costPerTaskUsd],
+    ["time", intelligence.timePerTaskMinutes],
+  ] as const) {
+    if (!values) continue;
+    const aligned = efforts.map(effort => values[effort] ?? null);
+    if (aligned.some(value => value !== null)) metrics[key] = aligned;
+  }
+  return metrics;
+}
+
+/** AI 판단용 model_pool. 지표 배열은 노출한 efforts 순서에 맞추고 관측값이 하나도 없으면 생략한다. */
 export function buildModelLoadout(exposure: ModelAssignmentExposure, now = Date.now()) {
   const quotaPools: Record<string, RoutingQuota> = {};
   const preference = [...new Set(exposure.providerPriority ?? [])];
@@ -69,6 +86,7 @@ export function buildModelLoadout(exposure: ModelAssignmentExposure, now = Date.
       const contextWindow = catalogModelContextWindow(model);
       return {
         modelId: canonicalModelCandidateId(model), provider: model.provider, quotaPool: pool, efforts,
+        ...loadoutMetrics(efforts, catalogModelIntelligence(model.id)),
         ...(rank < 0 ? {} : { preferenceRank: rank + 1 }),
         ...(contextWindow === null ? {} : { contextWindow }),
       };
