@@ -20,6 +20,7 @@ import { DeckCheckIcon, DeckChevronLeft, DeckChevronRight } from "./inline-ref-i
 export interface UnifiedDeckItem {
   readonly id: string;
   readonly label: string;
+  readonly title?: string;
   readonly indented?: boolean;
   readonly matchedIndices?: readonly number[];
   /** 검색 필터링에 추가로 매칭할 키워드(플러그인 id·작전 구역 등). */
@@ -405,6 +406,7 @@ export function UnifiedComposerDeck({
                   aria-selected={isActive}
                   aria-disabled={item.disabled || undefined}
                   aria-label={item.ariaLabel}
+                  title={item.title}
                   className={[
                     "fc-unified-deck-row",
                     item.indented ? "is-indented" : null,

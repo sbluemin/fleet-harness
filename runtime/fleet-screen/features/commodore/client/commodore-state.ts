@@ -15,7 +15,7 @@ import { useModelRoster } from "../../models/client/use-model-roster.js";
 
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import type { CommodoreAsk, CommodoreEvent, CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreAsk, CommodoreEvent, CommodoreLiveEvent, CommodoreMessageReferenceInput, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { chatCliGateStatus, type ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { post } from "./request.js";
 import { noteSentBubbleEcho } from "../../execution/client/composer-primitives/sent-bubble.js";
@@ -1178,12 +1178,10 @@ export interface CommodoreMessageReceipt {
   readonly at: number;
 }
 
-export type CommodoreOutgoingReference =
-  | string
-  | { readonly kind: "commodore"; readonly id: string }
-  | { readonly kind: "plugin"; readonly id: string; readonly label?: string };
+/** 태스크포스는 설치 플러그인의 표시 이름도 사용한다. 사령관 요청은 프로토콜 좌표만 보낸다. */
+export type CommodoreOutgoingReference = string | (Exclude<CommodoreMessageReferenceInput, string> & { readonly label?: string });
 
-/** `references` — 본문 속 인라인 참조(목표·동료 사령관·설치 플러그인, 본문의 표식 글자 순서). `options.threadObjectiveId` — 목표 패널 입력의 귀속 목표 id. 서버가 짝·실재를 검증한다. */
+/** 본문의 표식 순서를 지킨다. 서버가 소속·실재·도구 가용성을 전송 시 검증한다. */
 export async function messageCommodore(
   commodoreId: string,
   text: string,
@@ -1194,13 +1192,12 @@ export async function messageCommodore(
   const client = api();
   const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
-  const wireReferences = references?.length
-    ? references.map((reference) => {
-      if (typeof reference === "string") return reference;
-      if (reference.kind === "commodore") return { kind: "commodore" as const, id: reference.id };
-      return { kind: "plugin" as const, id: reference.id };
-    })
-    : undefined;
+  const wireReferences = references?.map((reference): CommodoreMessageReferenceInput => {
+    if (typeof reference === "string") return reference;
+    if (reference.kind === "peerObjective") return { kind: reference.kind, id: reference.id, commodoreId: reference.commodoreId };
+    if (reference.kind === "tool") return { kind: "tool", id: reference.id };
+    return { kind: reference.kind, id: reference.id };
+  });
   const result = await post<{ readonly commodoreId?: string; readonly entry?: CommodoreTranscriptEntry }>(
     client,
     "/commodore/message",

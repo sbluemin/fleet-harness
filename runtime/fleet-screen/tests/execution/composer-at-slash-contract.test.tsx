@@ -190,7 +190,10 @@ describe("unified @ and / composer contracts", () => {
 
     const pastedNodes: readonly ComposerEditorNode[] = [
       { type: "mention", ref: { id: "obj-a", label: "Worker A", kind: "member", tone: "teal", iconKey: "person" } },
-      { type: "text", text: " check build" },
+      { type: "text", text: " check build " },
+      { type: "mention", ref: { id: "browser", kind: "tool", label: "Fleet Browser" } },
+      { type: "text", text: " " },
+      { type: "mention", ref: { id: "tab-42", kind: "tab", label: "Untrusted page title" } },
     ];
     act(() => {
       const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as Event & {
@@ -205,13 +208,23 @@ describe("unified @ and / composer contracts", () => {
       };
       field.dispatchEvent(pasteEvent);
     });
-    expect([...field.querySelectorAll<HTMLElement>(".fc-inline-ref")].map((el) => el.textContent)).toEqual(["Worker A"]);
+    const draftText = field.textContent;
+    expect(draftText).toContain("Untrusted page title");
+    expect(sendSpy).not.toHaveBeenCalled();
 
     const send = host.querySelector<HTMLButtonElement>(".fc-composer-send")!;
+    sendSpy.mockRejectedValueOnce(new Error("invalid_context_reference"));
     await act(async () => { send.click(); });
     expect(sendSpy).toHaveBeenCalledTimes(1);
     expect(sendSpy.mock.calls[0]?.[0]).toEqual({ kind: "member", objectiveId: "obj-a" });
-    expect(sendSpy.mock.calls[0]?.[1]).toBe("check build");
+    expect(sendSpy.mock.calls[0]?.[1]).toBe("check build Fleet Browser Fleet Browser");
+    expect(sendSpy.mock.calls[0]?.[4]).toEqual([
+      { kind: "tool", id: "browser", label: "Fleet Browser" },
+      { kind: "tab", id: "tab-42", label: "Fleet Browser" },
+    ]);
+    expect(field.textContent).toBe(draftText);
+    expect([...field.querySelectorAll<HTMLElement>(".fc-inline-ref")].map((el) => el.textContent))
+      .toEqual(["Worker A", "Fleet Browser", "Untrusted page title"]);
   });
 
   it("isolates Taskforce composer from Commodore /clear confirmation and omits file items from @ deck", async () => {

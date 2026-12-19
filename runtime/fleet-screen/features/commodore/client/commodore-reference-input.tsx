@@ -54,6 +54,9 @@ import { type CommodoreOutgoingReference, commodoreLanguage, setCommodoreCoordin
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, useObjectiveTheater, renderObjectiveAvatar } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
+import type { ComposerToolReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { useComposerTools } from "./composer-tools.js";
+import { composerToolItems, inlineToolRef } from "./composer-tool-items.js";
 import { useReferenceGroups } from "./commodore-reference-groups.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 
@@ -61,28 +64,28 @@ type T = Translate<CommodoreMessageKey>;
 
 export { MAX_COMMODORE_REFERENCES, MAX_COMMODORE_ENTITY_REFERENCES };
 
-export interface CommodoreReference {
-  readonly id: string;
+export type CommodoreReference = {
   readonly title: string;
-  readonly kind?: "commodore" | "plugin";
-  /** 클라이언트 렌더링용 설치 플러그인 아이콘 URL(직렬화·전송 대상 아님). */
-  readonly iconUrl?: string;
-}
+} & (
+  | { readonly id: string; readonly kind?: "commodore" | "plugin"; readonly iconUrl?: string }
+  | { readonly id: string; readonly kind: "peerObjective"; readonly commodoreId: string }
+  | ComposerToolReference
+);
 
 export function outgoingReference(reference: CommodoreReference): CommodoreOutgoingReference {
+  if (reference.kind === "peerObjective") return { kind: "peerObjective", id: reference.id, commodoreId: reference.commodoreId };
+  if (reference.kind === "tool") return { kind: "tool", id: reference.id };
+  if (reference.kind === "tab") return { kind: "tab", id: reference.id };
   if (reference.kind === "commodore") return { kind: "commodore", id: reference.id };
   if (reference.kind === "plugin") return { kind: "plugin", id: reference.id, label: reference.title };
   return reference.id;
 }
 
-const referenceKey = (ref: CommodoreReference): string => {
-  if (ref.kind === "commodore") return `commodore:${ref.id}`;
-  if (ref.kind === "plugin") return `plugin:${ref.id}`;
-  return `objective:${ref.id}`;
-};
+const referenceKey = (ref: CommodoreReference): string => ref.kind === "peerObjective"
+  ? `peerObjective:${ref.commodoreId}:${ref.id}` : `${ref.kind ?? "objective"}:${ref.id}`;
 
 const isEntityReference = (ref: CommodoreReference): boolean =>
-  ref.kind === undefined || ref.kind === "commodore";
+  ref.kind === undefined || ref.kind === "commodore" || ref.kind === "peerObjective";
 
 export interface CommodoreReferenceValue {
   readonly text: string;
@@ -147,6 +150,10 @@ export function readReferenceToken(value: string, caret: number): { readonly at:
 }
 
 function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
+  if (ref.kind === "tool" || ref.kind === "tab") return inlineToolRef(ref, ref.title);
+  if (ref.kind === "peerObjective") {
+    return { id: ref.id, label: ref.title, kind: ref.kind, commodoreId: ref.commodoreId, tone: "amber", iconKey: "target" };
+  }
   if (ref.kind === "commodore") {
     return { id: ref.id, label: ref.title, kind: "commodore", tone: "teal", iconKey: "person" };
   }
@@ -163,27 +170,37 @@ function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
   return { id: ref.id, label: ref.title, kind: "objective", tone: "amber", iconKey: "target" };
 }
 
-function fromInlineRef(ref: ComposerInlineRef): CommodoreReference {
+function fromInlineRef(ref: ComposerInlineRef): CommodoreReference | null {
+  if (ref.kind === "peerObjective" && ref.commodoreId) return { id: ref.id, title: ref.label, kind: ref.kind, commodoreId: ref.commodoreId };
+  if (ref.kind === "tool" && (ref.id === "browser" || ref.id === "computer")) return { id: ref.id, title: ref.label, kind: ref.kind };
+  if (ref.kind === "tab") return { id: ref.id, title: ref.label, kind: ref.kind };
   if (ref.kind === "commodore") return { id: ref.id, title: ref.label, kind: "commodore" };
   if (ref.kind === "plugin") {
     return { id: ref.id, title: ref.label, kind: "plugin", ...(ref.iconUrl ? { iconUrl: ref.iconUrl } : {}) };
   }
-  return { id: ref.id, title: ref.label };
+  return ref.kind === "objective" ? { id: ref.id, title: ref.label } : null;
 }
 
 /** 중복·상한을 넘는 참조 노드를 걸러낸다(총 12개, 동료 사령관·목표 합계 3개). */
-function enforceCommodoreRefLimits(nodes: readonly ComposerEditorNode[], threadObjectiveId?: string): readonly ComposerEditorNode[] {
+function boundedReferenceValue(
+  nodes: readonly ComposerEditorNode[],
+  threadObjectiveId: string | undefined,
+  taskforceMembers: readonly string[] | null,
+): CommodoreReferenceValue {
   const seen = new Set<string>();
   if (threadObjectiveId) seen.add("objective:" + threadObjectiveId);
   let total = seen.size;
   let entities = seen.size;
   const out: ComposerEditorNode[] = [];
+  const references: CommodoreReference[] = [];
   for (const node of nodes) {
     if (node.type !== "mention") {
       out.push(node);
       continue;
     }
     const ref = fromInlineRef(node.ref);
+    if (!ref) continue;
+    if (taskforceMembers && ref.kind !== "plugin" && !(ref.kind === "commodore" && taskforceMembers.includes(ref.id))) continue;
     const key = referenceKey(ref);
     const entity = isEntityReference(ref);
     if (seen.has(key) || total >= MAX_COMMODORE_REFERENCES || (entity && entities >= MAX_COMMODORE_ENTITY_REFERENCES)) {
@@ -192,9 +209,10 @@ function enforceCommodoreRefLimits(nodes: readonly ComposerEditorNode[], threadO
     seen.add(key);
     total += 1;
     if (entity) entities += 1;
+    references.push(ref);
     out.push(node);
   }
-  return out;
+  return { text: nodesToReferenceValue(out).text, references };
 }
 
 /**
@@ -278,10 +296,8 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   );
 
   const handleNodesChange = useCallback((nodes: readonly ComposerEditorNode[]) => {
-    const bounded = enforceCommodoreRefLimits(nodes, threadObjectiveId);
-    const { text, references } = nodesToReferenceValue(bounded);
-    onChange({ text, references: references.map(fromInlineRef) });
-  }, [onChange, threadObjectiveId]);
+    onChange(boundedReferenceValue(nodes, threadObjectiveId, isTaskforce ? allowedCommodoreIds ?? [] : null));
+  }, [onChange, threadObjectiveId, isTaskforce, allowedCommodoreIds]);
 
   const handleTriggerChange = useCallback((next: ComposerDeckTrigger | null) => {
     if (!next) {
@@ -358,6 +374,9 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   const renderRefIcon = useCallback((refItem: ComposerInlineRef): ReactNode | undefined => {
     if (refItem.kind === "commodore") {
       return <CommodoreAvatar commodoreId={refItem.id} state="idle" size={16} label="" decorative />;
+    }
+    if (refItem.kind === "peerObjective" && refItem.commodoreId) {
+      return <ReferenceMark theaterId={refItem.commodoreId} objectiveId={refItem.id} size={16} />;
     }
     if (refItem.kind === "objective") {
       return <ReferenceMark theaterId={theaterId} objectiveId={refItem.id} size={16} />;
@@ -489,6 +508,7 @@ function CommodoreReferenceDeck({
   const clusterIndex = useClusterIndex();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
   const installedPlugins = useInstalledComposerPlugins("global", atOpen);
+  const tools = useComposerTools(isTaskforce ? null : theaterId, atOpen && !isTaskforce);
   const chatWidth = useCommodoreChatWidth();
   const deviceSettings = useDeviceDisplaySettingsStore();
   const activeTheme = deviceSettings.state?.theme ?? "dark";
@@ -524,7 +544,7 @@ function CommodoreReferenceDeck({
 
   const pickInlineRef = useCallback((inlineRef: ComposerInlineRef) => {
     const asCommRef = fromInlineRef(inlineRef);
-    if (takenKeys.has(referenceKey(asCommRef))) return;
+    if (!asCommRef || takenKeys.has(referenceKey(asCommRef))) return;
     if (totalFull || (isEntityReference(asCommRef) && entityFull)) return;
     dismissedKeyRef.current = null;
     editorRef.current?.insertMention(inlineRef, trigger);
@@ -570,8 +590,9 @@ function CommodoreReferenceDeck({
       sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
     }
 
-    // 2. 플러그인(실제 전역 설치 플러그인만)
-    if (installedPlugins.length > 0) {
+    // 2. 내장 도구와 설치 플러그인은 같은 섹션에 표시하되 참조 종류를 구분한다.
+    const builtins = isTaskforce ? { plugins: [], tabs: [] } : composerToolItems(tools, ct, takenKeys, totalFull, pickInlineRef);
+    if (builtins.plugins.length || installedPlugins.length) {
       const pluginItems: UnifiedDeckItem[] = installedPlugins.map((plugin) => {
         const key = `plugin:${plugin.id}`;
         const isTaken = takenKeys.has(key);
@@ -594,7 +615,7 @@ function CommodoreReferenceDeck({
           }),
         };
       });
-      sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: pluginItems });
+      sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: [...builtins.plugins, ...pluginItems] });
     }
 
     // 3. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다.
@@ -626,7 +647,10 @@ function CommodoreReferenceDeck({
       });
 
       for (const { objective, match: childMatch } of children) {
-        const key = current ? `objective:${objective.id}` : `peerObjective:${owner.id}:${objective.id}`;
+        const ref: CommodoreReference = current
+          ? { id: objective.id, title: objective.title }
+          : { id: objective.id, title: objective.title, kind: "peerObjective", commodoreId: owner.id };
+        const key = referenceKey(ref);
         const isTaken = takenKeys.has(key);
         const missions = objective.missions?.length ?? 0;
         const doneMissions = objective.missions?.filter((mission) => mission.done).length ?? 0;
@@ -657,10 +681,10 @@ function CommodoreReferenceDeck({
           label: objective.title,
           matchedIndices: childMatch?.matchedIndices,
           indented: true,
-          desc: chipLabel,
+          desc: isTaken || progress ? chipLabel : undefined,
           tone: "amber",
           icon: <ReferenceMark theaterId={owner.id} objectiveId={objective.id} size={16} />,
-          disabled: !current || isTaken || totalFull || entityFull,
+          disabled: isTaken || totalFull || entityFull,
           ariaLabel: [objective.title, t("commodore.reference.kindObjective"), owner.label, chipLabel, progress ? `${progress.done}/${progress.total}` : "", isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
           meta: isTaken ? (
             <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span>
@@ -671,13 +695,7 @@ function CommodoreReferenceDeck({
           ) : (
             <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
           ),
-          onSelect: !current ? undefined : () => pickInlineRef({
-            id: objective.id,
-            label: objective.title,
-            kind: "objective",
-            tone: "amber",
-            iconKey: "target",
-          }),
+          onSelect: () => pickInlineRef(toInlineRef(ref)),
         });
       }
     }
@@ -692,9 +710,10 @@ function CommodoreReferenceDeck({
       });
     }
 
-    return sections;
+    return [...sections, ...builtins.tabs];
   }, [
     atOpen,
+    tools,
     onAttachImage,
     onAttachQuote,
     isTaskforce,
@@ -1026,7 +1045,7 @@ export function useCommodoreReferenceHost(t: T, theaterId: string): AgentChatRef
       }
       openReferencedObjective(theaterId, id);
     },
-    mark: (id: string) => <ReferenceMark theaterId={theaterId} objectiveId={id} size={16} />,
+    mark: (id: string, owner = theaterId) => <ReferenceMark theaterId={owner} objectiveId={id} size={16} />,
     describe: (reference: { readonly label: string }) => t("commodore.reference.open", { title: reference.label }),
   }), [t, theaterId]);
 }

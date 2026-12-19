@@ -678,7 +678,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   useEffect(() => {
     if (draftKey !== undefined) return;
     return registerComposerDraft(theaterId, {
-      read: () => { const current = draft.read(); return { text: referencePlainText(current.text, current.references.map(({ id, title }) => ({ id, label: title }))), revision: current.textRevision, sending: current.sending }; },
+      read: () => { const current = draft.read(); return { text: referencePlainText(current.text, current.references.map(({ id, title, kind }) => ({ id, label: kind === "tab" ? "Fleet Browser" : title }))), revision: current.textRevision, sending: current.sending }; },
       clear: (revision) => { if (draft.read().textRevision === revision) draft.update({ text: "", references: [] }); },
       focus: () => inputRef.current?.focus({ preventScroll: true }),
       reserve: (on) => draft.update({ sending: on }),
@@ -845,6 +845,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       finish();
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       if (error instanceof Error && error.message === "attachment_budget_exceeded") setBudgetNotice(ct("composer.attach.commodoreBudget"));
+      else if (error instanceof Error && error.message === "invalid_context_reference") setBudgetNotice(ct("composer.deck.invalidReference"));
       else if (mounted.current) onFail(error);
     }).finally(() => {
       setSending(false);

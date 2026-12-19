@@ -2,6 +2,7 @@ import type { GroupConversationActions, GroupWriteResult } from "../../execution
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { objectiveBoardActions } from "./board-actions.js";
+import { post as postCommodore } from "../../commodore/client/request.js";
 import { commodoreLanguage } from "./board-commodore.js";
 import { objectivesApi, post } from "./objectives-state.js";
 
@@ -16,6 +17,7 @@ export function objectiveConversationActions(objective: Objective): GroupConvers
     return post<T>(api, path, { ...input, language: commodoreLanguage() ?? "en" }, clientSendId);
   };
   return {
+    commodoreId: objective.commodoreId,
     async send(target, text, attachmentIds, clientSendId, contextReferences) {
       const refsPayload = contextReferences && contextReferences.length > 0 ? { contextReferences } : {};
       if (target.kind === "commodore") {
@@ -23,25 +25,20 @@ export function objectiveConversationActions(objective: Objective): GroupConvers
         const api = objectivesApi();
         if (!api) throw new Error("objectives_unavailable");
         const wireRefs = contextReferences?.length
-          ? contextReferences.map((reference) => ({ kind: "plugin" as const, id: reference.id }))
+          ? contextReferences.map(({ kind, id }) => ({ kind, id }))
           : [];
         const cleanBody = text.split(CONVERSATION_REFERENCE_MARK).join("").trim();
         const markedText = wireRefs.length
           ? `${cleanBody ? `${cleanBody}\n` : ""}${wireRefs.map(() => CONVERSATION_REFERENCE_MARK).join(" ")}`
           : cleanBody;
-        const response = await api.fetch("/commodore/message", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            commodoreId: objective.commodoreId,
-            objectiveId: objective.id,
-            text: markedText,
-            ...(attachmentIds?.length ? { attachmentIds } : {}),
-            ...(wireRefs.length ? { references: wireRefs } : {}),
-            language: commodoreLanguage() ?? "en",
-          }),
+        await postCommodore(api, "/commodore/message", {
+          commodoreId: objective.commodoreId,
+          objectiveId: objective.id,
+          text: markedText,
+          ...(attachmentIds?.length ? { attachmentIds } : {}),
+          ...(wireRefs.length ? { references: wireRefs } : {}),
+          language: commodoreLanguage() ?? "en",
         });
-        if (!response.ok) throw new Error(((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`);
         return { targets: [{ targetId: `commodore:${objective.commodoreId}`, outcome: "sent" }] };
       }
       if (target.kind === "all") return request<GroupWriteResult>("/conversation/broadcast", { objectiveId: objective.id, text, ...refsPayload }, clientSendId);
