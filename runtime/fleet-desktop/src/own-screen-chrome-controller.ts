@@ -22,6 +22,7 @@ import {
   type ChromeCssRect,
   type ChromeInfoNotice,
   type ChromeLang,
+  type ChromePresenceSendInput,
   type ChromeRemoteStreamControlInput,
   type ChromeSnapshot,
   type ChromeSuggestSettings,
@@ -168,6 +169,16 @@ export interface OwnScreenChromeControllerDeps {
    * 만료 시까지 보고가 없으면 JPEG 전용 능력(`codecs: []`)으로 확정해 구독을 시작한다.
    */
   readonly remoteStreamCapabilityTimeoutMs?: number;
+  /** Optional detached-window presence relay hooks (`chrome.setPresenceActive` / `chrome.sendPresence`). */
+  readonly setPresenceActive?: (input: {
+    readonly surface: ChromeSurfaceRef;
+    readonly active: boolean;
+    readonly windowId: string;
+  }) => Promise<{ readonly ok: true }> | { readonly ok: true };
+  readonly sendPresence?: (input: {
+    readonly windowId: string;
+    readonly payload: ChromePresenceSendInput;
+  }) => Promise<{ readonly ok: boolean }> | { readonly ok: boolean };
   readonly log?: (message: string) => void;
 }
 
@@ -309,6 +320,16 @@ export interface OwnScreenManagedOriginRouterDeps {
   readonly listConnections: () => readonly OwnScreenManagedConsoleRecord[];
   readonly getDefaultSurfaceId: (connectionId: string) => string;
   readonly onSurfacePrompt: (surface: ChromeSurfaceRef, prompt: PasswordPrompt | null) => void;
+  /** Optional detached-window presence relay hooks (`chrome.setPresenceActive` / `chrome.sendPresence`). */
+  readonly setPresenceActive?: (input: {
+    readonly surface: ChromeSurfaceRef;
+    readonly active: boolean;
+    readonly windowId: string;
+  }) => Promise<{ readonly ok: true }> | { readonly ok: true };
+  readonly sendPresence?: (input: {
+    readonly windowId: string;
+    readonly payload: ChromePresenceSendInput;
+  }) => Promise<{ readonly ok: boolean }> | { readonly ok: boolean };
   readonly log?: (message: string) => void;
 }
 
@@ -1297,6 +1318,8 @@ export function createOwnScreenChromeController(
     lang: deps.lang,
     issueRemoteFrameTicket: ({ surface, tabId, windowId }) =>
       remoteFrames.issueTicket({ surface, tabId, windowId }),
+    ...(deps.setPresenceActive ? { setPresenceActive: deps.setPresenceActive } : {}),
+    ...(deps.sendPresence ? { sendPresence: deps.sendPresence } : {}),
     log,
   });
 

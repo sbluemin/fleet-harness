@@ -663,6 +663,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       .sort();
     expect(declaredActionsFromDomains).toEqual(DESKTOP_BRIDGE_ACTION_LIST.map((spec) => spec.name).sort());
     expect(Object.keys(DESKTOP_BRIDGE_EVENTS).sort()).toEqual([
+      "chrome.presenceEvent",
       "chrome.snapshot",
       "companion.appearanceInvalidated",
       "companion.chatTargetChanged",
@@ -721,11 +722,13 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.requestHide",
       "chrome.selectSpace",
       "chrome.selectTab",
+      "chrome.sendPresence",
       "chrome.sendRemoteInput",
       "chrome.setControl",
       "chrome.setDefaultProfile",
       "chrome.setDraft",
       "chrome.setPasswordRevealRect",
+      "chrome.setPresenceActive",
       "chrome.setProfile",
       "chrome.setStripPrefs",
       "chrome.setSuggestEnabled",
@@ -1144,9 +1147,15 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     });
 
     const mainDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
+    const detachedBrowserDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
     const companionOverlayDoc = createFakeWebContents(DESKTOP_COMPANION_OVERLAY_URL);
     const companionChatDoc = createFakeWebContents(DESKTOP_COMPANION_CHAT_URL);
     bridge.attach(mainDoc.contents, { role: "main", windowId: "win-main" });
+    bridge.attach(detachedBrowserDoc.contents, {
+      role: "detached",
+      windowId: "win-detached-1",
+      surface: { connectionId: "home", surfaceId: "global" },
+    });
     bridge.attach(companionOverlayDoc.contents, { role: "companion-overlay", windowId: "companion-overlay" });
     bridge.attach(companionChatDoc.contents, { role: "companion-chat", windowId: "companion-chat" });
     const detachSc6Chrome = sc6Chrome.attachMainWindow("win-main", (_topic, snapshot) => {
@@ -1385,6 +1394,20 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       action: "request-keyframe",
       reason: "decoder-recovery",
     });
+    await callAction("chrome.setPresenceActive", {
+      surface: homeSurface,
+      active: true,
+    });
+    await callAction("chrome.sendPresence", {
+      surface: homeSurface,
+      event: "presence:activity",
+      data: { v: 1, seq: 1, surface: "browser", target: "tab:tab-1:0", mode: "viewing" },
+    });
+    bridge.emit(
+      "chrome.presenceEvent",
+      { surface: homeSurface, kind: "state", state: "open" },
+      { windowId: "win-detached-1", surface: homeSurface },
+    );
     await callAction("streamSender.reportCapabilities", {
       capabilities: { codecs: ["h264"], jpeg: true, maxWidth: 1920, maxHeight: 1080 },
     });
@@ -1629,7 +1652,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
 
     // Verify 100% action coverage and 100% push topic coverage across all attached document roles!
     expect([...exercisedActions].sort()).toEqual(DESKTOP_BRIDGE_ACTION_LIST.map((s) => s.name).sort());
-    const allSent = [...mainDoc.sent, ...companionOverlayDoc.sent, ...companionChatDoc.sent];
+    const allSent = [...mainDoc.sent, ...detachedBrowserDoc.sent, ...companionOverlayDoc.sent, ...companionChatDoc.sent];
     const observedTopics = new Set(allSent.map((m) => m.topic));
     expect([...observedTopics].sort()).toEqual(Object.keys(DESKTOP_BRIDGE_EVENTS).sort());
     expect(allSent.every((m) => m.channel === BRIDGE_EVENT_CHANNEL)).toBe(true);

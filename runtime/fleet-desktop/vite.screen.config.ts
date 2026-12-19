@@ -68,7 +68,8 @@ function verifySingleReactCopy(): Plugin {
       }
 
       // The detached viewer has no Console transport or shell. Only its shared media renderer
-      // may come from fleet-screen; inspect every reachable static and dynamic chunk below.
+      // and shared presence surface leaves may come from fleet-screen; inspect every reachable
+      // static and dynamic chunk below.
       const screenMarker = "/runtime/fleet-screen/";
       const detachedScreenFiles = new Set([
         "foundation/remote-stream/index.ts",
@@ -76,6 +77,12 @@ function verifySingleReactCopy(): Plugin {
         "foundation/remote-stream/framing.ts",
         "foundation/remote-stream/session.ts",
         "foundation/remote-stream/RemoteStreamCanvas.tsx",
+        "connection/presence-client.ts",
+        "connection/presence-surface.ts",
+        "connection/presence-pointer.ts",
+        "connection/presence-pointer-dom.ts",
+        "core/client/src/runtime/server-presence.ts",
+        "core/client/src/i18n/messages/chrome.ts",
       ]);
       // Released Browser chrome uses popup primitives and the commodore's space avatar.
       // Allow their exact UI leaves, not the UI package or its other dependencies.

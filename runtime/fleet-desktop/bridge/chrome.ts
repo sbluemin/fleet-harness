@@ -41,6 +41,15 @@ import {
   type ViewerCaptureQuality,
 } from "@fleet-console/protocol/desktop/browser-remote";
 import {
+  PRESENCE_EVENTS,
+  parsePresenceActivityClientPayload,
+  parsePresenceClickClientPayload,
+  parsePresenceCursorClientPayload,
+  type PresenceActivityClientPayload,
+  type PresenceClickClientPayload,
+  type PresenceCursorClientPayload,
+} from "@fleet-console/protocol/foundation/presence/contract";
+import {
   isRemoteStreamCapabilities,
   isRemoteStreamFallbackReason,
   isRemoteStreamKeyframeReason,
@@ -279,9 +288,42 @@ export interface ChromeSnapshot {
   readonly viewOnly: ChromeViewOnly | null;
 }
 
+/** Presence stream event pushed exclusively to a detached browser window for its bound surface. */
+export type ChromePresenceEventPayload =
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly kind: "state";
+      readonly state: "connecting" | "open" | "closed";
+    }
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly kind: "event";
+      readonly event: string;
+      readonly data: string;
+    };
+
+/** Strictly validated presence C->S frame sent from a detached browser window for its bound surface. */
+export type ChromePresenceSendInput =
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly event: typeof PRESENCE_EVENTS.activity;
+      readonly data: PresenceActivityClientPayload;
+    }
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly event: typeof PRESENCE_EVENTS.cursor;
+      readonly data: PresenceCursorClientPayload;
+    }
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly event: typeof PRESENCE_EVENTS.click;
+      readonly data: PresenceClickClientPayload;
+    };
+
 /** Push event topics owned by chrome on channel `fleet-desktop:event`. */
 export const CHROME_BRIDGE_TOPICS = {
   snapshot: "chrome.snapshot",
+  presenceEvent: "chrome.presenceEvent",
 } as const;
 
 export type ChromeBridgeTopic = (typeof CHROME_BRIDGE_TOPICS)[keyof typeof CHROME_BRIDGE_TOPICS];
@@ -988,6 +1030,58 @@ export const CHROME_BRIDGE_ACTIONS = {
       return null;
     },
   }),
+
+  /**
+   * Starts or stops the surface-scoped, presence-only events relay for a detached browser window
+   * viewing a remote surface without exposing generic `connections.*` sockets.
+   */
+  setPresenceActive: defineAction<
+    "chrome.setPresenceActive",
+    { readonly surface: ChromeSurfaceRef; readonly active: boolean },
+    { readonly ok: true }
+  >({
+    name: "chrome.setPresenceActive",
+    budget: { capacity: 15, refillPerSecond: 5 },
+    detachedAllowed: true,
+    validate: (raw) => {
+      if (!isRecord(raw) || typeof raw.active !== "boolean") return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface) return null;
+      return { surface, active: raw.active };
+    },
+  }),
+
+  /**
+   * Sends a strictly validated presence v1 frame (`presence:activity|cursor|click`) from a detached
+   * browser window over its bound surface's presence-only relay.
+   */
+  sendPresence: defineAction<
+    "chrome.sendPresence",
+    ChromePresenceSendInput,
+    { readonly ok: boolean }
+  >({
+    name: "chrome.sendPresence",
+    budget: { capacity: 120, refillPerSecond: 60 },
+    detachedAllowed: true,
+    validate: (raw): ChromePresenceSendInput | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface) return null;
+      if (raw.event === PRESENCE_EVENTS.activity) {
+        const parsed = parsePresenceActivityClientPayload(raw.data);
+        return parsed.status === "apply" ? { surface, event: PRESENCE_EVENTS.activity, data: parsed.data } : null;
+      }
+      if (raw.event === PRESENCE_EVENTS.cursor) {
+        const parsed = parsePresenceCursorClientPayload(raw.data);
+        return parsed.status === "apply" ? { surface, event: PRESENCE_EVENTS.cursor, data: parsed.data } : null;
+      }
+      if (raw.event === PRESENCE_EVENTS.click) {
+        const parsed = parsePresenceClickClientPayload(raw.data);
+        return parsed.status === "apply" ? { surface, event: PRESENCE_EVENTS.click, data: parsed.data } : null;
+      }
+      return null;
+    },
+  }),
 } as const;
 
 // ---------- Derived Bridge Types & Lookup Tables ----------
@@ -1038,6 +1132,15 @@ export const CHROME_BRIDGE_EVENTS = {
     CHROME_BRIDGE_TOPICS.snapshot,
     "chromeSnapshot",
     { audience: "both", windowScoped: true, surfaceScoped: true },
+  ),
+  "chrome.presenceEvent": defineChromeEvent<
+    "chrome.presenceEvent",
+    "chromePresenceEvent",
+    ChromePresenceEventPayload
+  >(
+    CHROME_BRIDGE_TOPICS.presenceEvent,
+    "chromePresenceEvent",
+    { audience: "detached", windowScoped: true, surfaceScoped: true },
   ),
 } as const;
 

@@ -104,6 +104,7 @@ export {
 } from "./core/client/src/runtime/server-bucket.js";
 
 export {
+  getClientPresenceSurfaces,
   getServerStorePresenceSurface,
 } from "./core/client/src/runtime/server-presence.js";
 

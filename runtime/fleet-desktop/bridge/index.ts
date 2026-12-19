@@ -287,6 +287,7 @@ type NonMainActionName =
   | "companion.setPreferences"
   | "companion.selectDisplay";
 type NonMainEventTopic =
+  | "chrome.presenceEvent"
   | "companion.displayChanged"
   | "companion.chatTargetChanged"
   | "companion.themeChanged"
