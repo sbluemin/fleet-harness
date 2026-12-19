@@ -1,6 +1,6 @@
 # When the real client or provider matters
 
-Use [fake Claude](setup.md#no-cost-fake-claude) for host behavior. Use a live route only for authorized prompt or routing checks; it consumes quota. Keep real credentials and the person's home out of fixtures. See [Claude state](claude-state.md).
+Use [fake Claude](setup.md#no-cost-fake-claude) to test how the host handles scripted replies and tool calls. To verify what a model writes or which tool it chooses, run the prompt on a real model and inspect the reply or tool call. Check the live response to confirm the provider accepts the selected route. Live turns consume quota. Keep real credentials and the person's home out of fixtures. See [Claude state](claude-state.md).
 
 ## Serve bundle freshness
 
