@@ -829,6 +829,38 @@
   background: var(--wdc-glass-sub);
 }
 
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-status,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-copy strong,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-link {
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-lead,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-copy p,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-copy span,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-icon {
+  color: var(--wdc-ink);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-eyebrow,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-ext {
+  color: var(--wdc-ink-muted);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-group.is-divided {
+  border-top-color: var(--wdc-border-subtle);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-icon.is-action,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-link:hover .context-rail-browser-entry-ext,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-link:focus-visible .context-rail-browser-entry-ext {
+  color: var(--wdc-ink-amber);
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-link:hover {
+  background: var(--wdc-chip-hover);
+}
+
 .the-world-root .the-world-real-chat-host .commodore-edge-empty {
   color: var(--wdc-ink-muted);
 }

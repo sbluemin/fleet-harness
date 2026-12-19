@@ -7,7 +7,7 @@ import { ChevronGlyph, FeatureErrorBoundary } from "../../../../../foundation/ui
 import { useComposerTopEntries } from "../composer-top-entries-context.js";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
 import { useContextRailProviders } from "./registry.js";
-import { BrowserRailChip, BrowserRailPreviewDock, useBrowserPreviewRailState, useBrowserRailChip } from "./browser-chip.js";
+import { BrowserDesktopEntryPanel, BrowserRailChip, BrowserRailPreviewDock, useBrowserPreviewRailState, useBrowserRailChip } from "./browser-chip.js";
 import { clearTheaterInboxReturnCallback, consumeTheaterInboxReturnCallback } from "../../theater-inbox/store.js";
 import {
   contextRailExtraFlyoutId, getContextRailState, setContextFlyout, toggleContextCard, toggleContextDetail, useContextRailState,
@@ -29,7 +29,8 @@ const BROWSER_PREVIEW_KEY = "context-rail:browser-preview";
 type RailFlyoutValue =
   | { readonly kind: "session"; readonly session: ContextRailSession }
   | { readonly kind: "unified"; readonly sessions: readonly ContextRailSession[]; readonly initialSessionId: string | null }
-  | { readonly kind: "extra"; readonly item: ContextRailExtraItem };
+  | { readonly kind: "extra"; readonly item: ContextRailExtraItem }
+  | { readonly kind: "browser-desktop-entry" };
 
 function peakSessionOf(sessions: readonly ContextRailSession[]): {
   readonly session: ContextRailSession | null;
@@ -138,8 +139,11 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
     if (single) return { kind: "session", session: single };
     const extra = extras.find((candidate) => !candidate.onPress && contextRailExtraFlyoutId(candidate.id) === flyoutId);
     if (extra) return { kind: "extra", item: extra };
+    if (flyoutId === BROWSER_CHIP_KEY && browser.desktopEntry) {
+      return { kind: "browser-desktop-entry" };
+    }
     return null;
-  }, [flyoutId, isUnifiedFlyout, ordered, extras]);
+  }, [flyoutId, isUnifiedFlyout, ordered, extras, browser.desktopEntry]);
   const { present, surfaceRef } = useAnchoredPopover<RailFlyoutValue>({
     active: showOverlay && flyoutValue && anchorFlyoutId !== null && flyChip?.id === anchorFlyoutId
       ? { id: anchorFlyoutId, anchor: flyChip.anchor, value: flyoutValue }
@@ -149,13 +153,14 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
       if (getContextRailState().flyout === flyoutId) setContextFlyout(null);
     },
   });
-  const openPanel = present !== null && (present.value.kind === "extra" || present.value.kind === "unified");
+  const openPanel = present !== null && (present.value.kind === "extra" || present.value.kind === "unified" || present.value.kind === "browser-desktop-entry");
   const bubbleUnified = isUnified && bubbleId === UNIFIED_CONTEXT_KEY && !isUnifiedFlyout;
   const bubbleSession = showSessions && !isUnified ? ordered.find((session) => session.id === bubbleId && session.id !== state.flyout) ?? null : null;
   const bubbleExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === bubbleId && contextRailExtraFlyoutId(item.id) !== state.flyout) ?? null;
   // 마우스가 칩 위에 있으면 그 칩이 이긴다. 포커스는 키보드(:focus-visible)일 때만 말풍선을 연다.
   const syncBubble = () => setBubbleId(overId.current ?? focusId.current);
-  const bubbleBrowser = bubbleId === BROWSER_CHIP_KEY;
+  const browserGuideOpen = browser.desktopEntry && state.flyout === BROWSER_CHIP_KEY;
+  const bubbleBrowser = bubbleId === BROWSER_CHIP_KEY && !browserGuideOpen;
   const showBrowserPreviewDock = browserPreviewRail !== null
     && browserPreviewRail.collapsed
     && browserPreviewRail.expand !== null;
@@ -281,7 +286,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
             onScroll={() => placeFloating(false)}
             onKeyDown={(event) => {
               if (event.key !== "Tab" || event.shiftKey || event.target !== present?.anchor || present.id !== anchorFlyoutId) return;
-              const next = surfaceRef.current?.querySelector<HTMLElement>("button:not(:disabled), [tabindex='0']");
+              const next = surfaceRef.current?.querySelector<HTMLElement>("a[href], button:not(:disabled), [tabindex='0']");
               if (next) { event.preventDefault(); next.focus(); }
             }}
             {...(fade.top ? { "data-fade-top": "" } : {})}
@@ -372,7 +377,9 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
               <BrowserRailChip
                 model={browser}
                 handoff={browserPreviewRail?.collapsed === true && browserPreviewRail.handoff}
+                guideOpen={browserGuideOpen}
                 onPress={() => setContextFlyout(null)}
+                onToggleGuide={() => setContextFlyout(browserGuideOpen ? null : BROWSER_CHIP_KEY)}
                 onHover={(hover) => { overId.current = hover ? BROWSER_CHIP_KEY : overId.current === BROWSER_CHIP_KEY ? null : overId.current; syncBubble(); }}
                 onFocusChange={(focused) => { focusId.current = focused ? BROWSER_CHIP_KEY : focusId.current === BROWSER_CHIP_KEY ? null : focusId.current; syncBubble(); }}
               />
@@ -450,7 +457,9 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
                     ? <RailPanel item={present.value.item} t={t} />
                     : present.value.kind === "unified"
                       ? <UnifiedContextPanel sessions={present.value.sessions} peak={peak} initialSessionId={present.value.initialSessionId} state={state} t={t} />
-                      : <ContextCard session={present.value.session} open forced state={state} t={t} />}
+                      : present.value.kind === "browser-desktop-entry"
+                        ? <BrowserDesktopEntryPanel executionStatus={browser.executionStatus} onClose={() => setContextFlyout(null)} />
+                        : <ContextCard session={present.value.session} open forced state={state} t={t} />}
                 </div>
               </div>
             </div>

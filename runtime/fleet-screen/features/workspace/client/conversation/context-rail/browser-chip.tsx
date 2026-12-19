@@ -1,6 +1,6 @@
-import { useConsoleLocale } from "../../../../../core/client/src/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../../../core/client/src/i18n/index.js";
 import { useOptionalScreenSlots } from "../../../../../core/client/src/runtime/screen-context.js";
-import { useBrowserEngine } from "../../../../browser/client/browser-engine.js";
+import { useBrowserEngine, type BrowserExecutionHost } from "../../../../browser/client/browser-engine.js";
 import {
   openBrowserHandoffTab,
   toggleBrowserPane,
@@ -12,6 +12,9 @@ import {
 import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../../browser/client/browser-viewer-shell.js";
 import { getT as getBrowserT } from "../../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../../components/caption-actions.js";
+
+/** 도움말·원격 설정과 같은 공식 최신 Desktop 아티팩트 진입점. */
+export const FLEET_DESKTOP_RELEASES_URL = "https://github.com/sbluemin/fleet-harness/releases/latest";
 
 /** 레일 칩·말풍선이 함께 읽는 플릿 브라우저 상태. */
 export interface BrowserRailChipModel {
@@ -27,12 +30,16 @@ export interface BrowserRailChipModel {
   readonly driving: boolean;
   /** 이 화면에서 열 수 없다. 까닭은 `detail`이 말한다. */
   readonly unavailable: boolean;
+  /** 비네이티브 화면(웹 등 `pages === null`)에서 클릭 시 Fleet Desktop 진입 경로 안내 패널을 연다. */
+  readonly desktopEntry: boolean;
+  /** 현재 Console이 관리 Desktop과 연결되어 있는지(웹 진입 안내 문구 정밀화). */
+  readonly executionStatus: BrowserExecutionHost["status"] | null;
   readonly toggle: () => void;
 }
 
 /**
  * 대화 우측 레일 맨 아래의 플릿 브라우저 칩 상태. 옛 사이드바 둥근 단추와 같은 판정이다 — 누르면 칸을 여닫고(독립 창이면 앞으로 부른다),
- * 웹·원격 조작에서는 보기 전용 셸을 열고, 엔진·셸이 없으면 열지 않는다. 툴팁 대신 말풍선 한 줄이 상태나 까닭을 직접 말한다.
+ * 원격 Desktop에서는 보기·원격 셸을 열며, 네이티브 페이지 슬롯이 없는 웹에서는 비활성으로 잠그지 않고 Fleet Desktop 진입 경로 안내를 연다.
  */
 export function useBrowserRailChip(): BrowserRailChipModel {
   const t = getBrowserT(useConsoleLocale());
@@ -41,14 +48,17 @@ export function useBrowserRailChip(): BrowserRailChipModel {
   const driving = useBrowserDriving();
   // 원격 조작 Desktop 도 네이티브 칸이 아니라 이 창의 셸을 연다.
   const hasPageSlot = (useOptionalScreenSlots()?.pages ?? null) !== null;
+  const desktopEntry = !hasPageSlot;
   const viewerShell = useBrowserViewerShell();
   const viewer = engine?.surfaceMode === "viewer" || (engine === null && !hasPageSlot);
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const engineMissing = !streamedShell && engine !== null && !engine.available;
   const remoteOffline = engine?.surfaceMode === "remote" && !engine.available;
   const open = surface !== null;
-  const unavailable = engineMissing || (streamedShell && !viewerShell);
-  const detail = viewer || remoteOffline
+  const unavailable = desktopEntry ? false : (engineMissing || (streamedShell && !viewerShell));
+  const detail = desktopEntry
+    ? t("terminal.browser.desktopEntry.bubble")
+    : viewer || remoteOffline
     ? t(!viewerShell ? "terminal.browser.desktopOnly" : engine?.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine?.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : open ? "terminal.browser.state.open" : "terminal.browser.state.viewer")
     : engineMissing
     ? t(hasPageSlot ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
@@ -60,8 +70,10 @@ export function useBrowserRailChip(): BrowserRailChipModel {
     open,
     driving,
     unavailable,
+    desktopEntry,
+    executionStatus: engine?.executionHost.status ?? null,
     toggle: () => {
-      if (unavailable) return;
+      if (desktopEntry || unavailable) return;
       if (streamedShell) toggleBrowserViewerShell();
       else toggleBrowserPane();
     },
@@ -71,26 +83,40 @@ export function useBrowserRailChip(): BrowserRailChipModel {
 /**
  * 레일 칩 문법(58px, 아이콘 + 짧은 이름)의 플릿 브라우저 단추. 열려 있으면 활성 하이라이트(aria-pressed)로 서고,
  * 에이전트가 쓰는 동안은 오른쪽 위 오로라 점이 말한다 — 위치(열림)와 상태(에이전트) 두 채널을 한 색으로 합치지 않는다.
- * 쓸 수 없을 때도 말풍선이 까닭을 말하도록 `disabled` 대신 `aria-disabled`로 둔다.
+ * 웹(`desktopEntry`)에서는 눌러서 Fleet Desktop 진입 경로 패널을 여닫는 버튼(`aria-expanded`)으로 동작한다.
  */
-export function BrowserRailChip({ model, handoff = false, onPress, onHover, onFocusChange }: {
+export function BrowserRailChip({ model, handoff = false, guideOpen = false, onPress, onToggleGuide, onHover, onFocusChange }: {
   readonly model: BrowserRailChipModel;
   /** 접힌 미리보기에 사람 조치 필요(핸드오프) 단서가 있을 때 브라우저 아이콘에 경고 점을 유지한다. */
   readonly handoff?: boolean;
+  /** 웹 진입 안내 플라이아웃이 열려 있는지. */
+  readonly guideOpen?: boolean;
   /** 누를 때 레일이 할 일(떠 있는 카드 닫기). 브라우저 여닫기는 칩이 한다. */
   readonly onPress: () => void;
+  /** 웹(`desktopEntry`)에서 눌렀을 때 진입 안내 플라이아웃 토글. */
+  readonly onToggleGuide?: () => void;
   readonly onHover: (hover: boolean) => void;
   readonly onFocusChange: (focused: boolean) => void;
 }) {
+  const isGuide = model.desktopEntry;
   return (
     <button
       type="button"
       className={`context-rail-chip is-extra is-browser${model.open ? " is-open" : ""}${model.driving ? " is-driving" : ""}${handoff ? " is-handoff" : ""}`}
+      data-context-rail-keep={isGuide ? "" : undefined}
       data-edge-chip="browser"
-      aria-pressed={model.open}
+      aria-expanded={isGuide ? guideOpen : undefined}
+      aria-pressed={isGuide ? undefined : model.open}
       aria-disabled={model.unavailable || undefined}
       aria-label={`${model.title}. ${model.detail}`}
-      onClick={() => { onPress(); model.toggle(); }}
+      onClick={() => {
+        if (isGuide) {
+          onToggleGuide?.();
+          return;
+        }
+        onPress();
+        model.toggle();
+      }}
       onPointerEnter={() => onHover(true)}
       onPointerLeave={() => onHover(false)}
       onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
@@ -102,6 +128,125 @@ export function BrowserRailChip({ model, handoff = false, onPress, onHover, onFo
       <span className="context-rail-extra-icon" aria-hidden="true"><CaptionBrowserUseGlyph /></span>
       <span className="context-rail-extra-val">{model.label}</span>
     </button>
+  );
+}
+
+/**
+ * 웹 콘솔에서 우측 레일 브라우저 칩을 눌렀을 때 열리는 Fleet Desktop 진입 경로 안내 패널.
+ * 이미 설치된 앱으로 전환·실행해 같은 대화 곁에서 브라우저를 여는 동선을 먼저 안내하고,
+ * 설치가 필요한 경우 기존 공식 GitHub 최신 릴리스 다운로드 경로를 바로 제공한다.
+ */
+export function BrowserDesktopEntryPanel({ executionStatus, onClose }: {
+  readonly executionStatus: BrowserExecutionHost["status"] | null;
+  readonly onClose: () => void;
+}) {
+  const t = getBrowserT(useConsoleLocale());
+  const coreT = useT();
+  const isConnected = executionStatus === "connected";
+  const isDisconnected = executionStatus === "manager_disconnected";
+  const stepTitle = isConnected
+    ? t("terminal.browser.desktopEntry.switchTitle")
+    : isDisconnected
+      ? t("terminal.browser.desktopEntry.reopenTitle")
+      : t("terminal.browser.desktopEntry.openTitle");
+  const stepDesc = isConnected
+    ? t("terminal.browser.desktopEntry.switchDesc")
+    : isDisconnected
+      ? t("terminal.browser.desktopEntry.reopenDesc")
+      : t("terminal.browser.desktopEntry.openDesc");
+
+  return (
+    <section
+      className="context-rail-panel context-rail-browser-entry"
+      data-browser-desktop-entry="true"
+      aria-label={t("terminal.browser.title")}
+    >
+      <header className="context-rail-panel-head">
+        <div className="context-rail-panel-title-group">
+          <strong className="context-rail-panel-title">{t("terminal.browser.title")}</strong>
+          <span className="context-rail-panel-sub">{t("terminal.browser.desktopEntry.subtitle")}</span>
+        </div>
+        <div className="context-rail-panel-actions">
+          <button
+            type="button"
+            className="context-rail-panel-close"
+            aria-label={coreT("conversation.rail.closePanel")}
+            title={coreT("conversation.rail.closePanel")}
+            onClick={onClose}
+          >✕</button>
+        </div>
+      </header>
+      <div className="context-rail-panel-body context-rail-browser-entry-body">
+        {isConnected || isDisconnected ? (
+          <p className={`context-rail-browser-entry-status${isConnected ? " is-connected" : " is-disconnected"}`}>
+            <span className="context-rail-browser-entry-dot" aria-hidden="true" />
+            <span>{t(isConnected ? "terminal.browser.desktopEntry.statusConnected" : "terminal.browser.desktopEntry.statusDisconnected")}</span>
+          </p>
+        ) : (
+          <p className="context-rail-browser-entry-lead">{t("terminal.browser.desktopEntry.lead")}</p>
+        )}
+
+        <div className="context-rail-browser-entry-group">
+          <span className="context-rail-browser-entry-eyebrow">{t("terminal.browser.desktopEntry.installedLabel")}</span>
+          <div className="context-rail-browser-entry-step">
+            <span className="context-rail-browser-entry-icon" aria-hidden="true">
+              <DesktopAppGlyph />
+            </span>
+            <div className="context-rail-browser-entry-copy">
+              <strong>{stepTitle}</strong>
+              <p>{stepDesc}</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="context-rail-browser-entry-group is-divided">
+          <span className="context-rail-browser-entry-eyebrow">{t("terminal.browser.desktopEntry.installLabel")}</span>
+          <a
+            className="context-rail-browser-entry-link"
+            data-browser-desktop-download="true"
+            href={FLEET_DESKTOP_RELEASES_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span className="context-rail-browser-entry-icon is-action" aria-hidden="true">
+              <DownloadGlyph />
+            </span>
+            <span className="context-rail-browser-entry-copy">
+              <strong>{t("terminal.browser.desktopEntry.downloadTitle")}</strong>
+              <span>{t("terminal.browser.desktopEntry.downloadDesc")}</span>
+            </span>
+            <span className="context-rail-browser-entry-ext" aria-hidden="true">
+              <ExternalArrowGlyph />
+            </span>
+          </a>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function DesktopAppGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <rect x="2" y="2.75" width="12" height="8.5" rx="1.75" />
+      <path d="M5.5 13.25h5M8 11.25v2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function DownloadGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M8 2.5v7.25M5.25 7.25 8 10l2.75-2.75M3 12.75h10" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function ExternalArrowGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <path d="M6 3.5h6.5V10M12.5 3.5 5.5 10.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 
