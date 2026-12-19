@@ -244,11 +244,27 @@ data class ObjectiveItem(
   val editedKinds: List<String> = emptyList(),
   val planRequest: String? = null,
   val livePersonHoldTargets: List<String> = emptyList(),
+  val livePersonHoldReasons: Map<String, String> = emptyMap(),
   val followups: List<ObjectiveFollowupCandidate> = emptyList(),
   val followupBatchItems: List<ObjectiveFollowupBatchItem> = emptyList(),
 ) {
   val isDone: Boolean get() = doneAt != null
   val hasPendingEdits: Boolean get() = commanderStarted && editedKinds.isNotEmpty()
+
+  val primaryReviewKind: String?
+    get() = when {
+      "followup" in livePersonHoldTargets -> "followup"
+      "review" in livePersonHoldTargets -> "review"
+      "criteria" in livePersonHoldTargets -> "criteria"
+      criteriaProposals.isNotEmpty() && hasLivePersonHold -> "criteria"
+      awaitingReview && followups.any { it.state == "open" } -> "followup"
+      awaitingReview -> "review"
+      else -> null
+    }
+
+  val primaryReviewReason: String?
+    get() = primaryReviewKind?.let { livePersonHoldReasons[it] }
+      ?: livePersonHoldReasons.values.firstOrNull()
 
   /**
    * 4-tab classification matching `classifyObjectiveColumn` in `command-board-data.ts`:
@@ -501,7 +517,7 @@ object ObjectivesResponseParser {
     val rawFollowups = obj.optJSONArray("followups")
     val followups = parseFollowups(rawFollowups)
     val followupBatchItems = parseFollowupBatchItems(obj.optJSONArray("followupBatches"))
-    val livePersonHoldTargets = parseLivePersonHoldTargets(
+    val (livePersonHoldTargets, livePersonHoldReasons) = parseLivePersonHolds(
       holds = obj.optJSONArray("personHolds"),
       hasCriteriaProposals = criteriaProposals.isNotEmpty(),
       awaitingReview = awaitingReview,
@@ -552,6 +568,7 @@ object ObjectivesResponseParser {
       editedKinds = editedKinds,
       planRequest = planRequest,
       livePersonHoldTargets = livePersonHoldTargets,
+      livePersonHoldReasons = livePersonHoldReasons,
       followups = followups,
       followupBatchItems = followupBatchItems,
     )
@@ -845,14 +862,14 @@ object ObjectivesResponseParser {
     return result
   }
 
-  private fun parseLivePersonHoldTargets(
+  private fun parseLivePersonHolds(
     holds: JSONArray?,
     hasCriteriaProposals: Boolean,
     awaitingReview: Boolean,
     isDone: Boolean,
     followups: JSONArray?,
-  ): List<String> {
-    if (holds == null || holds.length() == 0) return emptyList()
+  ): Pair<List<String>, Map<String, String>> {
+    if (holds == null || holds.length() == 0) return emptyList<String>() to emptyMap()
     var hasOpenFollowup = false
     if (followups != null) {
       for (i in 0 until followups.length()) {
@@ -863,6 +880,7 @@ object ObjectivesResponseParser {
       }
     }
     val result = ArrayList<String>()
+    val reasons = LinkedHashMap<String, String>()
     val seen = HashSet<String>()
     for (i in 0 until holds.length()) {
       val h = holds.optJSONObject(i) ?: continue
@@ -876,9 +894,10 @@ object ObjectivesResponseParser {
       }
       if (stands && seen.add(target)) {
         result.add(target)
+        h.optStringNonBlank("reason")?.let { reasons[target] = it }
       }
     }
-    return result
+    return result to reasons
   }
 
   private fun parseStringList(array: JSONArray?): List<String> {

@@ -55,17 +55,6 @@ struct CommodoreSessionsSection: Identifiable {
   var id: ObjectiveFlowColumn { column }
 }
 
-extension AttentionDestination {
-  /// The owner a destination names; `approvals` names none (Home's projection already filtered it by owner).
-  var attentionOwnerId: String? {
-    switch self {
-    case .commander(let owner, _), .information(let owner, _), .question(let owner, _): return owner
-    case .entry(_, _, let owner): return owner
-    case .approvals: return nil
-    }
-  }
-}
-
 // MARK: - Loading
 
 enum CommodoreSessionsError: Error, Equatable {
@@ -241,7 +230,7 @@ struct CommodoreSessionsView: View {
 
   var body: some View {
     content
-      .background(Color(.systemGroupedBackground).ignoresSafeArea())
+      .background(FleetPalette.canvas.ignoresSafeArea())
       .task { await store.load() }
       .onAppear { store.start() }
       .onDisappear { store.stop() }
@@ -364,7 +353,7 @@ struct CommodoreSessionsView: View {
               .accessibilityHidden(true)
             Text(theater.label).fleetFont(.body).lineLimit(1)
             if theater.status == "missing" {
-              Text(isKorean ? "찾을 수 없음" : "Missing").fleetFont(.caption1).foregroundStyle(.orange)
+              Text(isKorean ? "찾을 수 없음" : "Missing").fleetFont(.caption1).foregroundStyle(FleetPalette.warn)
             }
             Spacer(minLength: 0)
           }
@@ -433,16 +422,20 @@ struct CommodoreSessionsView: View {
   }
 
   private func attentionRow(_ row: AttentionRow) -> some View {
-    HStack(spacing: 12) {
-      Image(systemName: icon(for: row.destination))
+    let tint = row.isReview ? FleetPalette.apex : FleetPalette.warn
+    return HStack(spacing: 12) {
+      Image(systemName: row.destination.symbolName)
         .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(Color.orange)
+        .foregroundStyle(tint)
         .frame(width: 30, height: 30)
-        .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
-        Text(row.title).fleetFont(.body).foregroundStyle(.primary).lineLimit(2)
-        Text(row.detail).fleetFont(.subheadline).foregroundStyle(.orange).lineLimit(2)
+        if let kind = row.kind {
+          Text(kind).fleetFont(.caption1, weight: .semibold).foregroundStyle(tint)
+        }
+        Text(row.title).fleetFont(.body).foregroundStyle(FleetPalette.text).lineLimit(2)
+        Text(row.detail).fleetFont(.subheadline).foregroundStyle(FleetPalette.secondary).lineLimit(2)
       }
       Spacer(minLength: 8)
       chevron
@@ -459,9 +452,9 @@ struct CommodoreSessionsView: View {
     return HStack(spacing: 12) {
       Image(systemName: glyph(for: column))
         .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(tint(for: column))
+        .foregroundStyle(column.tint)
         .frame(width: 30, height: 30)
-        .background(tint(for: column).opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(column.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(item.title).fleetFont(.body).foregroundStyle(.primary).lineLimit(2)
@@ -489,30 +482,12 @@ struct CommodoreSessionsView: View {
       .accessibilityHidden(true)
   }
 
-  private func icon(for destination: AttentionDestination) -> String {
-    switch destination {
-    case .question: return "questionmark.bubble"
-    case .approvals: return "checkmark.shield"
-    case .information: return "doc.text.magnifyingglass"
-    case .commander, .entry: return "bubble.left.and.exclamationmark.bubble.right"
-    }
-  }
-
   private func glyph(for column: ObjectiveFlowColumn) -> String {
     switch column {
     case .review: return "hand.raised"
     case .active: return "play.circle"
     case .fresh: return "circle.dashed"
     case .done: return "checkmark.circle"
-    }
-  }
-
-  private func tint(for column: ObjectiveFlowColumn) -> Color {
-    switch column {
-    case .review: return .orange
-    case .active: return .accentColor
-    case .fresh: return .secondary
-    case .done: return .green
     }
   }
 }

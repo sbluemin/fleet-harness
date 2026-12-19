@@ -19,14 +19,9 @@ struct AttentionFeedEntry: Sendable {
   let title: String
   let detail: String
   let destination: AttentionDestination
+  var kind: String?
 
-  var ownerId: String? {
-    switch destination {
-    case .commander(let owner, _), .information(let owner, _), .question(let owner, _): return owner
-    case .entry(_, _, let owner): return owner
-    case .approvals: return nil
-    }
-  }
+  var ownerId: String? { destination.attentionOwnerId }
 }
 
 struct AttentionFeed {
@@ -71,12 +66,12 @@ struct AttentionFeed {
       default: continue
       }
       guard seen.insert(key).inserted else { continue }
-      rows.append(AttentionRow(id: key, title: title, detail: english ? "Review approvals" : "승인 목록 보기", expiresAt: expiresAt, destination: .approvals))
+      rows.append(AttentionRow(id: key, title: title, detail: english ? "Review approvals" : "승인 목록 보기", expiresAt: expiresAt, destination: .approvals, approvalOwnerId: request.ownerId))
     }
     for entry in entries where ownerId == nil || entry.ownerId == ownerId {
       let key = "plugin:\(entry.entryId):\(entry.itemId)"
       guard seen.insert(key).inserted else { continue }
-      rows.append(AttentionRow(id: key, title: entry.title, detail: entry.detail, expiresAt: nil, destination: entry.destination))
+      rows.append(AttentionRow(id: key, title: entry.title, detail: entry.detail, expiresAt: nil, destination: entry.destination, kind: entry.kind))
     }
     return rows
   }

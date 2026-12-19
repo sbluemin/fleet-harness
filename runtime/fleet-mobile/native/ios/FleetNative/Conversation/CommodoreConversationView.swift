@@ -2,41 +2,33 @@ import Combine
 import SwiftUI
 import UIKit
 
-// sRGB equivalents of the mobile identity palette: 70% tone + 30% face
-// in OKLab for sent messages, and the original tone for the send control.
 struct ConversationAccent {
   let bubble: Color
-  let button: Color
   let ink: Color
-  let icon: Color
+  let button = FleetPalette.text
+  let icon = FleetPalette.inverse
 
   init(tone: String?, dark: Bool) {
+    // Console identity bubbles in sRGB, dark and light respectively.
     let colors: (Int, Int)
     switch tone {
-    case "crimson": colors = (0xA57878, 0xE9A29C)
-    case "amber": colors = (0xA78D71, 0xEDC291)
-    case "moss": colors = (0x7B977C, 0xABD1A3)
-    case "teal": colors = (0x689898, 0x8ED3CE)
-    case "cerulean": colors = (0x688FA9, 0x8EC6E7)
-    case "indigo": colors = (0x7C83A9, 0xACB3E8)
-    case "plum": colors = (0x9680A2, 0xD2AFDD)
-    case "rose": colors = (0xA47F94, 0xE7AEC8)
+    case "crimson": colors = (0xA57878, 0x975753)
+    case "amber": colors = (0xA78D71, 0x896335)
+    case "moss": colors = (0x7B977C, 0x54774D)
+    case "teal": colors = (0x689898, 0x337975)
+    case "cerulean": colors = (0x688FA9, 0x3C7391)
+    case "indigo": colors = (0x7C83A9, 0x616797)
+    case "plum": colors = (0x9680A2, 0x7E5E88)
+    case "rose": colors = (0xA47F94, 0x8D5972)
     default:
-      bubble = Color(white: dark ? 245/255 : 28/255)
-      button = bubble
-      ink = Color(white: dark ? 40/255 : 1)
-      icon = ink
+      bubble = FleetPalette.text
+      ink = FleetPalette.inverse
       return
     }
-    func rgb(_ value: Int) -> Color {
-      Color(.sRGB, red: Double(value >> 16) / 255, green: Double((value >> 8) & 255) / 255,
-            blue: Double(value & 255) / 255)
-    }
-    bubble = rgb(colors.0)
-    button = rgb(colors.1)
-    // Keep all eight original fills. Opaque ink gives 4.88:1 or better, even while pending.
-    ink = rgb(0x10141B)
-    icon = rgb(0x1A2029)
+    let value = dark ? colors.0 : colors.1
+    bubble = Color(.sRGB, red: Double(value >> 16) / 255, green: Double((value >> 8) & 255) / 255,
+                   blue: Double(value & 255) / 255)
+    ink = Color(white: 248/255)
   }
 }
 
@@ -86,7 +78,7 @@ struct ConversationForeground: ViewModifier {
         .accessibilityHidden(!verified)
         .overlay {
           if !verified {
-            Color(uiColor: .systemBackground).ignoresSafeArea().overlay {
+            FleetPalette.canvas.ignoresSafeArea().overlay {
               if let phase { recovery(phase, turn: turn) }
             }
           }
@@ -225,9 +217,7 @@ private struct ScenePrivacyFrame: UIViewRepresentable {
 /// Commodore conversation canvas. The host shell veils its floating header with the
 /// same color so the status bar, the header and the history read as one surface.
 enum ConversationCanvas {
-  static let color = Color(uiColor: UIColor { traits in
-    UIColor(white: traits.userInterfaceStyle == .dark ? 5 / 255 : 252 / 255, alpha: 1)
-  })
+  static let color = FleetPalette.canvas
 }
 
 /// Home's route to another owner's conversation (web openCommodoreConversation), used by
@@ -297,6 +287,7 @@ private struct ConversationBody: View {
   @State private var chatFile: ChatFileSelection?
   @Environment(\.chatFiles) private var chatFiles
   @Environment(\.conversationCommodoreOpener) private var commodoreOpener
+  @Environment(\.commodoreAttentionProjection) private var attentionProjection
   @Environment(\.attentionFocusedAskId) private var envFocusedAskId
 
   @StateObject private var viewModel: CommodoreConversationViewModel
@@ -487,7 +478,8 @@ private struct ConversationBody: View {
     return AttentionCardState(
       isSubmitting: isBusy,
       isReadOnly: readOnly,
-      statusMessage: status
+      statusMessage: status,
+      objectiveTitle: attentionProjection?.titleFor(item.selection.request)
     )
   }
 
@@ -527,7 +519,7 @@ private struct ConversationBody: View {
                       Text(divider)
                         .fleetFont(.caption1)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(FleetPalette.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 4)
                         .accessibilityAddTraits(.isHeader)
@@ -643,17 +635,17 @@ private struct ConversationBody: View {
             HStack(spacing: 8) {
               Image(systemName: "exclamationmark.triangle.fill")
                 .fleetFont(.caption1)
-                .foregroundStyle(.orange)
+                .foregroundStyle(FleetPalette.warn)
               Text(actionError)
                 .fleetFont(.caption1)
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
               Button {
                 viewModel.dismissTurnActionError()
               } label: {
                 Image(systemName: "xmark")
                   .font(.system(size: 11, weight: .semibold))
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(FleetPalette.secondary)
                   .frame(minWidth: 28, minHeight: 28)
               }
               .buttonStyle(.plain)
@@ -901,7 +893,7 @@ private struct ConversationBody: View {
         }
       }
       .fleetFont(.footnote, weight: .medium)
-      .foregroundStyle(.secondary)
+      .foregroundStyle(FleetPalette.secondary)
       .padding(.horizontal, 14)
       .padding(.vertical, 8)
       .background(.ultraThinMaterial, in: Capsule())
@@ -915,7 +907,7 @@ private struct ConversationBody: View {
   private var initialLoadingView: some View {
     VStack(spacing: 10) {
       ProgressView()
-      Text(viewModel.strings.loadingConversation).fleetFont(.footnote).foregroundStyle(.secondary)
+      Text(viewModel.strings.loadingConversation).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary)
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, 48)
@@ -925,7 +917,7 @@ private struct ConversationBody: View {
   private var emptyStateView: some View {
     Text(viewModel.strings.emptyConversation)
       .fleetFont(.footnote)
-      .foregroundStyle(.secondary)
+      .foregroundStyle(FleetPalette.secondary)
       .multilineTextAlignment(.center)
       .padding(.horizontal, 24)
       .padding(.vertical, 48)
@@ -934,8 +926,8 @@ private struct ConversationBody: View {
 
   private func loadErrorView(_ message: String) -> some View {
     VStack(spacing: 10) {
-      Image(systemName: "exclamationmark.triangle").font(.title3).foregroundStyle(.orange)
-      Text(message).fleetFont(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+      Image(systemName: "exclamationmark.triangle").font(.title3).foregroundStyle(FleetPalette.warn)
+      Text(message).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
       Button(viewModel.strings.retryButtonLabel) { viewModel.retryInitialLoad() }
         .fleetFont(.body)
         .buttonStyle(.bordered).controlSize(.small)
@@ -954,7 +946,7 @@ private struct ConversationBody: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 6)
     .background(.ultraThinMaterial, in: Capsule())
-    .overlay(Capsule().strokeBorder(Color.orange.opacity(0.35), lineWidth: 0.5))
+    .overlay(Capsule().strokeBorder(FleetPalette.warn.opacity(0.35), lineWidth: 0.5))
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier("conversationReconnectingPill")
   }
@@ -966,14 +958,14 @@ private struct ConversationBody: View {
           Text("\(min(viewModel.unreadCountBelow, 99))")
             .fleetFont(.caption2, weight: .bold)
             .monospacedDigit()
-            .foregroundStyle(.white)
+            .foregroundStyle(FleetPalette.inverse)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
-            .background(Color.accentColor, in: Capsule())
+            .background(FleetPalette.text, in: Capsule())
         }
         Image(systemName: "chevron.down")
           .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
       }
       .padding(.horizontal, viewModel.unreadCountBelow > 0 ? 10 : 11)
       .padding(.vertical, 10)
@@ -1009,7 +1001,7 @@ private struct ConversationRowView: View {
   @State private var arrived: Bool = false
 
   @ScaledMetric(relativeTo: .body) private var messageSize: CGFloat = 16
-  private let bubbleRadius: CGFloat = 22
+  private var bubbleRadius: CGFloat { colorScheme == .dark ? 22 : 18 }
 
   private var scaledMessageSize: CGFloat {
     fontScale.scaledSize(messageSize)
@@ -1145,7 +1137,7 @@ private struct ConversationRowView: View {
             if let badge = deliveryBadge(state: state, note: note) {
               Text(badge.text)
                 .fleetFont(.caption2, weight: .medium)
-                .foregroundStyle(badge.warn ? Color.orange : Color.secondary)
+                .foregroundStyle(badge.warn ? FleetPalette.warn : Color.secondary)
                 .padding(.trailing, 4)
             }
           }
@@ -1179,7 +1171,7 @@ private struct ConversationRowView: View {
                         rowContent
                         Image(systemName: "chevron.right")
                           .font(.system(size: 10, weight: .semibold))
-                          .foregroundStyle(.secondary)
+                          .foregroundStyle(FleetPalette.secondary)
                           .accessibilityHidden(true)
                       }
                     }
@@ -1193,7 +1185,7 @@ private struct ConversationRowView: View {
             }
 
             if !text.isEmpty {
-              let ink = Color(white: colorScheme == .dark ? 245/255 : 28/255)
+              let ink = FleetPalette.text
               FleetMessageBodyView(
                 raw: text, isStreaming: isStreaming, openui: true, isKorean: strings.language == .ko,
                 fontSize: scaledMessageSize, foreground: ink, ports: openUIPorts
@@ -1202,8 +1194,8 @@ private struct ConversationRowView: View {
 
             if isStreaming {
               HStack(spacing: 4) {
-                Circle().fill(Color.accentColor.opacity(0.7)).frame(width: 6, height: 6)
-                Text(strings.writingLabel).fleetFont(.caption2).foregroundStyle(.secondary)
+                Circle().fill(FleetPalette.aurora.opacity(0.7)).frame(width: 6, height: 6)
+                Text(strings.writingLabel).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
               }
             }
           }
@@ -1237,7 +1229,7 @@ private struct ConversationRowView: View {
       case .note(_, _, _, let text, let isWarning):
         Text(text)
           .fleetFont(.caption1)
-          .foregroundStyle(isWarning ? Color.orange : Color.secondary)
+          .foregroundStyle(isWarning ? FleetPalette.warn : Color.secondary)
           .multilineTextAlignment(.center)
           .padding(.horizontal, 12)
           .padding(.vertical, 4)
@@ -1259,9 +1251,7 @@ private struct ConversationRowView: View {
     let active = ["planning", "started", "steer", "extend", "followup_retry"].contains(goal.state ?? "")
     var suffix = AttributedString(" · \(action)")
     suffix.font = Font(fontScale.preferredFont(for: .caption1, dynamicTypeSize: dynamicTypeSize)).weight(.medium)
-    suffix.foregroundColor = active
-      ? (colorScheme == .dark ? Color(red: 0.52, green: 0.82, blue: 1) : Color(red: 0, green: 0.32, blue: 0.55))
-      : Color(white: colorScheme == .dark ? 0.78 : 0.34)
+    suffix.foregroundColor = active ? FleetPalette.aurora : FleetPalette.secondary
     line.append(suffix)
     return line
   }
@@ -1278,7 +1268,7 @@ private struct ConversationRowView: View {
   }
 
   private var agentBackground: Color {
-    Color(white: colorScheme == .dark ? 37/255 : 236/255)
+    FleetPalette.panel
   }
 }
 
@@ -1314,10 +1304,10 @@ private struct ConversationRetryBandView: View {
       HStack(spacing: 6) {
         Image(systemName: phase == "error" ? "exclamationmark.triangle.fill" : "arrow.clockwise.circle")
           .fleetFont(.caption1)
-          .foregroundStyle(phase == "error" ? .red : .orange)
+          .foregroundStyle(phase == "error" ? FleetPalette.coral : FleetPalette.warn)
         Text(statusText)
           .fleetFont(.caption1, weight: .medium)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .fixedSize(horizontal: false, vertical: true)
       }
       ScrollView(.horizontal, showsIndicators: false) {
@@ -1345,12 +1335,12 @@ private struct ConversationRetryBandView: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
     .background(
-      Color(white: colorScheme == .dark ? 34/255 : 244/255),
+      FleetPalette.panel,
       in: RoundedRectangle(cornerRadius: 14, style: .continuous)
     )
     .overlay(
       RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .strokeBorder((phase == "error" ? Color.red : Color.orange).opacity(0.35), lineWidth: 1)
+        .strokeBorder((phase == "error" ? FleetPalette.coral : FleetPalette.warn).opacity(0.35), lineWidth: 1)
     )
     .accessibilityIdentifier("conversationRetryBand")
   }
@@ -1370,7 +1360,7 @@ private struct ConversationWorkingCapsule: View {
       HStack(spacing: 3) {
         ForEach(0..<3, id: \.self) { index in
           Circle()
-            .fill(Color.accentColor)
+            .fill(FleetPalette.aurora)
             .frame(width: 5, height: 5)
             .opacity(pulse ? 1.0 : 0.32)
             .animation(
@@ -1380,7 +1370,7 @@ private struct ConversationWorkingCapsule: View {
         }
       }
       .accessibilityHidden(true)
-      Text(label).fleetFont(.caption1, weight: .medium).foregroundStyle(.secondary)
+      Text(label).fleetFont(.caption1, weight: .medium).foregroundStyle(FleetPalette.secondary)
       if canStop {
         Button(action: onStop) {
           HStack(spacing: 4) {
@@ -1393,10 +1383,10 @@ private struct ConversationWorkingCapsule: View {
             Text(isStopping ? strings.stoppingTurnLabel : strings.stopTurnLabel)
               .fleetFont(.caption2, weight: .semibold)
           }
-          .foregroundStyle(.red)
+          .foregroundStyle(FleetPalette.coral)
           .padding(.horizontal, 8)
           .padding(.vertical, 4)
-          .background(Color.red.opacity(0.12), in: Capsule())
+          .background(FleetPalette.coral.opacity(0.12), in: Capsule())
         }
         .buttonStyle(.plain)
         .disabled(isStopping)

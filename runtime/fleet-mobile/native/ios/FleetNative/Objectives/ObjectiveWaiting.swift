@@ -36,11 +36,11 @@ struct ObjectiveWaitingInfo: View {
         VStack(alignment: .leading, spacing: 8) {
           Label(title(waiting.role), systemImage: "hourglass")
             .fleetFont(.subheadline, weight: .semibold)
-            .foregroundStyle(.orange)
+            .foregroundStyle(FleetPalette.warn)
           if let question = waiting.question {
             Text(question)
               .fleetFont(.subheadline)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .lineLimit(4)
               .textSelection(.enabled)
               .accessibilityIdentifier("objectiveWaitingQuestion")

@@ -134,12 +134,12 @@ struct AttentionApprovalPanelView: View {
       VStack(alignment: .leading, spacing: 2) {
         Text(strings.approvalTitle)
           .font(.headline)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .accessibilityAddTraits(.isHeader)
 
         Text(totalApprovalCount > 0 ? strings.approvalHeadCount(totalApprovalCount) : strings.approvalEmpty)
           .font(.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
       }
 
       Spacer(minLength: 8)
@@ -147,7 +147,7 @@ struct AttentionApprovalPanelView: View {
       Button(action: onClose) {
         Image(systemName: "xmark")
           .font(.system(size: 13, weight: .bold))
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .frame(width: 36, height: 36)
           .background(AttentionPalette.subtleFill, in: Circle())
       }
@@ -171,7 +171,7 @@ struct AttentionApprovalPanelView: View {
 
       Text(strings.readOnlyNotice)
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     .padding(.horizontal, 16)
@@ -203,17 +203,17 @@ struct AttentionApprovalPanelView: View {
     VStack(spacing: 10) {
       Image(systemName: "checkmark.shield")
         .font(.system(size: 32, weight: .light))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .accessibilityHidden(true)
 
       Text(strings.approvalEmpty)
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .multilineTextAlignment(.center)
 
       Text(strings.approvalEmptyMore)
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .multilineTextAlignment(.center)
         .frame(maxWidth: 300)
     }
@@ -227,12 +227,12 @@ struct AttentionApprovalPanelView: View {
     VStack(alignment: .leading, spacing: 2) {
       Text(title)
         .font(.footnote.weight(.bold))
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .accessibilityAddTraits(.isHeader)
 
       Text(note)
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
     }
     .padding(.horizontal, 2)
   }
@@ -282,7 +282,7 @@ struct AttentionComputerCardView: View {
           VStack(alignment: .leading, spacing: 2) {
             Text(strings.computerTitle)
               .font(.subheadline.weight(.bold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .fixedSize(horizontal: false, vertical: true)
 
             Text(
@@ -300,7 +300,7 @@ struct AttentionComputerCardView: View {
 
         Text(strings.computerLead)
           .font(.footnote)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .fixedSize(horizontal: false, vertical: true)
 
         metadataRow(label: strings.toolsLabel, values: tools)
@@ -326,7 +326,7 @@ struct AttentionComputerCardView: View {
         if let status = cardState.statusMessage, !status.isEmpty {
           Text(status)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
 
         if let error = cardState.errorMessage, !error.isEmpty {
@@ -337,7 +337,7 @@ struct AttentionComputerCardView: View {
 
         Text(strings.computerEffect)
           .font(.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
 
         actionButtons(
           secondaryTitle: strings.deny,
@@ -404,11 +404,11 @@ struct AttentionComputerCardView: View {
     VStack(alignment: .leading, spacing: 4) {
       Text(label)
         .font(.caption2.weight(.semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
 
       Text(values.joined(separator: ", "))
         .font(.caption)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .lineLimit(nil)
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -448,20 +448,20 @@ struct AttentionDescriptionCardView: View {
             .overlay {
               Image(systemName: "doc.text.magnifyingglass")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
             }
             .accessibilityHidden(true)
 
           VStack(alignment: .leading, spacing: 2) {
             Text(strings.descriptionTitle)
               .font(.subheadline.weight(.bold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .fixedSize(horizontal: false, vertical: true)
 
             if let verifiedProposer, let verifiedTarget {
               Text(strings.proposerTo(from: verifiedProposer, to: verifiedTarget))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             } else {
               Text(cardState.isLoadingDisplay ? strings.targetLoadingLabel : strings.targetUnverifiedLabel)
@@ -496,7 +496,7 @@ struct AttentionDescriptionCardView: View {
               .controlSize(.small)
             Text(strings.descriptionLoading)
               .font(.footnote)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(12)
@@ -520,7 +520,7 @@ struct AttentionDescriptionCardView: View {
         if let status = cardState.statusMessage, !status.isEmpty {
           Text(status)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
 
         if let error = cardState.errorMessage, !error.isEmpty {
@@ -563,7 +563,7 @@ struct AttentionDescriptionCardView: View {
 
       Text(text)
         .font(.footnote)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -667,7 +667,7 @@ private struct AttentionQuestionCardBody: View {
         && !cardState.isReadOnly
         && selection.request.accepts(.answers(answers), now: currentNowMs)
 
-      VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: 9) {
         HStack(alignment: .top, spacing: 10) {
           RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(AttentionPalette.awaitingBackground)
@@ -680,15 +680,15 @@ private struct AttentionQuestionCardBody: View {
             .accessibilityHidden(true)
 
           VStack(alignment: .leading, spacing: 2) {
-            Text(strings.questionCardTitle)
+            Text([strings.questionCardTitle, cardState.objectiveTitle].compactMap { $0 }.joined(separator: " · "))
               .font(.subheadline.weight(.bold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.warn)
               .accessibilityAddTraits(.isHeader)
 
             if !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
               Text("\(strings.questionReasonLabel): \(reason)")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
           }
@@ -698,7 +698,7 @@ private struct AttentionQuestionCardBody: View {
             Button(action: onOpenObjective) {
               Text(strings.questionOpenObjective)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(AttentionPalette.subtleFill, in: Capsule())
@@ -725,7 +725,7 @@ private struct AttentionQuestionCardBody: View {
         if let status = cardState.statusMessage, !status.isEmpty {
           Text(status)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
 
         if let error = cardState.errorMessage, !error.isEmpty {
@@ -738,7 +738,7 @@ private struct AttentionQuestionCardBody: View {
           HStack {
             Text(strings.questionProgress(answered: answeredCount, total: questions.count))
               .font(.caption.monospacedDigit())
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
 
             Spacer()
           }
@@ -746,7 +746,7 @@ private struct AttentionQuestionCardBody: View {
           if !canSubmit && !cardState.isSubmitting && !cardState.isReadOnly {
             Text(strings.questionIncompleteHint)
               .font(.caption)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
 
           Button {
@@ -767,7 +767,7 @@ private struct AttentionQuestionCardBody: View {
           .accessibilityIdentifier("attentionQuestionSubmitButton_\(selection.request.id)")
         }
       }
-      .padding(16)
+      .padding(12)
       .background(
         AttentionPalette.elevatedSurface,
         in: RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -819,7 +819,7 @@ private struct AttentionQuestionCardBody: View {
         if total > 1 {
           Text("\(index + 1)/\(total)")
             .font(.caption2.monospacedDigit().weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
 
         Spacer()
@@ -827,13 +827,13 @@ private struct AttentionQuestionCardBody: View {
         if !question.options.isEmpty {
           Text(question.multiSelect ? strings.questionMultiHint : strings.questionSingleHint)
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
       }
 
       Text(question.text)
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
 
       if !question.options.isEmpty {
@@ -857,13 +857,13 @@ private struct AttentionQuestionCardBody: View {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(option.label)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(FleetPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
 
                   if let desc = option.description, !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(desc)
                       .font(.caption)
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(FleetPalette.secondary)
                       .fixedSize(horizontal: false, vertical: true)
                   }
                 }

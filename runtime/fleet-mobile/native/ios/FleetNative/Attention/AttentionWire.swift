@@ -72,6 +72,7 @@ struct AttentionWire {
         struct Settlement: Decodable { let outcome: String }
         let id: String
         let reason: String
+        let objectiveId: String?
         let questions: [AttentionQuestion]
         let settled: Settlement?
       }
@@ -88,7 +89,8 @@ struct AttentionWire {
     guard view.commodoreId == ownerId, !ownerId.isEmpty else { throw Invalid.wrongOwner }
     return (view.state.asks ?? []).compactMap { ask in
       guard ask.settled == nil, !ask.id.isEmpty, !ask.questions.isEmpty else { return nil }
-      return AttentionRequest(id: ask.id, ownerId: ownerId, payload: .ask(reason: ask.reason, questions: ask.questions))
+      return AttentionRequest(id: ask.id, ownerId: ownerId, payload: .ask(reason: ask.reason, questions: ask.questions),
+                              questionObjectiveId: ask.objectiveId)
     }
   }
 

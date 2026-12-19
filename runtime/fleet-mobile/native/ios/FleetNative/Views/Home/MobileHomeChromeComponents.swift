@@ -73,7 +73,7 @@ struct MobileHomeMenuGlyph: View {
       Capsule()
         .frame(width: 11, height: 1.75)
     }
-    .foregroundStyle(.primary)
+    .foregroundStyle(FleetPalette.text)
     .accessibilityHidden(true)
   }
 }
@@ -122,14 +122,14 @@ struct MobileHomeConsolePill: View {
       HStack(spacing: compact ? 6 : 8) {
         Text(console.monogram)
           .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(.white)
+          .foregroundStyle(FleetPalette.inverse)
           .frame(width: 26, height: 26)
           .background(MobileHomePalette.monogramBadge, in: Circle())
 
         Text(console.displayLabel)
           .fleetFont(.subheadline, weight: .semibold)
           .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
           .minimumScaleFactor(0.75)
           .truncationMode(.tail)
@@ -142,13 +142,13 @@ struct MobileHomeConsolePill: View {
 
         Image(systemName: "chevron.down")
           .font(.system(size: 11, weight: .semibold))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .accessibilityHidden(true)
       }
       .padding(.leading, 7)
       .padding(.trailing, compact ? 10 : 12)
       .frame(minHeight: 44)
-      .background(MobileHomePalette.elevatedSurface, in: Capsule())
+      .background(FleetPalette.capsule, in: Capsule())
       .overlay(
         Capsule()
           .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
@@ -187,11 +187,11 @@ struct MobileHomeBottomTabBar: View {
 
             Image(systemName: tab.symbolName)
               .font(.system(size: 19))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .opacity(isSelected ? 0 : 1)
             Image(systemName: tab.activeSymbolName)
               .font(.system(size: 19, weight: .semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .opacity(isSelected ? 1 : 0)
           }
           .frame(maxWidth: .infinity)
@@ -256,7 +256,7 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
               if expanded { portrait }
               Text(commodore.displayName)
                 .fleetFont(.body, weight: .semibold)
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
                 .lineLimit(expanded ? 2 : 1)
 
               if isSelected && style == .splitPane {
@@ -282,14 +282,14 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
             } else if let lastAt = commodore.last?.at {
               Text(MobileHomeFormatting.relativeTimestamp(milliseconds: lastAt))
                 .fleetFont(.caption1)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(FleetPalette.tertiary)
                 .lineLimit(1)
             }
           }
 
           Text(preview)
             .fleetFont(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(expanded ? 3 : 1)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -410,20 +410,17 @@ extension View {
   }
 }
 
-/// Lighter, shorter top veil over the status bar and floating header so
-/// transcript content remains faintly visible behind the chrome while
-/// elevated buttons and the title capsule keep their own contrast.
+/// Fade scrolling text through the floating controls without changing the content inset.
 struct MobileHomeTopVeil: View {
   let color: Color
 
   var body: some View {
     LinearGradient(
       stops: [
-        .init(color: color.opacity(0.76), location: 0),
-        .init(color: color.opacity(0.54), location: 0.28),
-        .init(color: color.opacity(0.24), location: 0.52),
-        .init(color: color.opacity(0.06), location: 0.72),
-        .init(color: color.opacity(0), location: 0.82),
+        .init(color: color.opacity(0.98), location: 0),
+        .init(color: color.opacity(0.99), location: 0.73),
+        .init(color: color.opacity(0.95), location: 0.87),
+        .init(color: color.opacity(0), location: 1),
       ],
       startPoint: .top,
       endPoint: .bottom

@@ -118,7 +118,7 @@ struct SettingsRootView: View {
         listContent
       }
     }
-    .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+    .background(FleetPalette.canvas.ignoresSafeArea())
     .fleetSettingsAppearance(appearanceStore)
     .accessibilityAction(.escape, goBack)
     .simultaneousGesture(
@@ -197,7 +197,7 @@ struct SettingsRootView: View {
         Image(systemName: "chevron.backward")
           .font(.system(size: 16, weight: .semibold))
           .frame(width: 36, height: 36)
-          .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
+          .background(FleetPalette.panel, in: Circle())
       }
       .buttonStyle(.plain)
       .accessibilityLabel(backAccessibilityLabel)
@@ -214,7 +214,7 @@ struct SettingsRootView: View {
       if displayStore.isSaving {
         Text(strings.saving)
           .settingsFont(12, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .accessibilityLabel(strings.saving)
       } else {
         Color.clear.frame(width: 36, height: 36)
@@ -334,7 +334,7 @@ struct SettingsRootView: View {
               }
               Text(strings.colorModeNote)
                 .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .padding(.horizontal, 14)
             }
           }
@@ -393,7 +393,7 @@ struct SettingsRootView: View {
           if !hasAnyResult {
             Text(strings.searchEmpty)
               .settingsFont(15, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .multilineTextAlignment(.center)
               .frame(maxWidth: .infinity)
               .padding(.vertical, 32)
@@ -432,7 +432,7 @@ struct SettingsRootView: View {
     VStack(spacing: 0) {
       content()
     }
-    .background(Color(uiColor: .secondarySystemGroupedBackground))
+    .background(FleetPalette.panel)
     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     .overlay(
       RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -451,7 +451,7 @@ struct SettingsRootView: View {
     Button(action: onOpenConsoleManager) {
       let statusBadge = Text(strings.consoleStatusLabel(summary.status))
         .settingsFont(12, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .lineLimit(1)
         .minimumScaleFactor(0.75)
         .fixedSize(horizontal: true, vertical: false)
@@ -462,22 +462,22 @@ struct SettingsRootView: View {
       HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
         Text(summary.monogram)
           .font(.system(size: 14, weight: .semibold, design: .rounded))
-          .foregroundStyle(.white)
+          .foregroundStyle(FleetPalette.inverse)
           .frame(width: 36, height: 36)
-          .background(Self.monogramTone(summary.toneIndex).gradient, in: Circle())
+          .background(FleetPalette.text, in: Circle())
           .accessibilityHidden(true)
 
         VStack(alignment: .leading, spacing: dynamicTypeSize.isAccessibilitySize ? 6 : 2) {
           Text(summary.name)
             .settingsFont(16, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.8 : 1.0)
             .fixedSize(horizontal: false, vertical: true)
           if let detail = summary.detail, !detail.isEmpty {
             Text(detail)
               .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
           }
           if dynamicTypeSize.isAccessibilitySize {
@@ -492,12 +492,12 @@ struct SettingsRootView: View {
 
         Image(systemName: "chevron.forward")
           .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(.tertiary)
+          .foregroundStyle(FleetPalette.tertiary)
           .accessibilityHidden(true)
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 14)
-      .background(Color(uiColor: .secondarySystemGroupedBackground))
+      .background(FleetPalette.panel)
       .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -525,17 +525,17 @@ struct SettingsRootView: View {
               rowIconView(icon)
               Text(title)
                 .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
               Spacer(minLength: 0)
               Image(systemName: "chevron.forward")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(FleetPalette.tertiary)
                 .accessibilityHidden(true)
             }
             if let value {
               Text(value)
                 .settingsFont(14, weight: .regular, scale: appearanceStore.fontScale)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
             }
           }
         } else {
@@ -543,17 +543,17 @@ struct SettingsRootView: View {
             rowIconView(icon)
             Text(title)
               .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
             Spacer(minLength: 8)
             if let value {
               Text(value)
                 .settingsFont(15, weight: .regular, scale: appearanceStore.fontScale)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .lineLimit(1)
             }
             Image(systemName: "chevron.forward")
               .font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(.tertiary)
+              .foregroundStyle(FleetPalette.tertiary)
               .accessibilityHidden(true)
           }
         }
@@ -590,10 +590,10 @@ struct SettingsRootView: View {
       VStack(alignment: .leading, spacing: 4) {
         Text(strings.lightMotionTitle)
           .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
         Text(strings.lightMotionHelp)
           .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
 
@@ -604,6 +604,7 @@ struct SettingsRootView: View {
           .accessibilityLabel(strings.saving)
       } else {
         Toggle(strings.lightMotionTitle, isOn: isOn)
+          .tint(FleetPalette.settingsAccent)
           .labelsHidden()
           .disabled(isDisabled)
       }
@@ -647,7 +648,7 @@ struct SettingsRootView: View {
             rowIconView(section.icon)
             if section.hasBadgeDot {
               Circle()
-                .fill(Color.accentColor)
+                .fill(FleetPalette.settingsAccent)
                 .frame(width: 7, height: 7)
                 .offset(x: 3, y: -3)
             }
@@ -656,11 +657,11 @@ struct SettingsRootView: View {
           VStack(alignment: .leading, spacing: 2) {
             Text(section.title)
               .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
             if !section.valueInline, let value = section.value {
               Text(value)
                 .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
             }
           }
 
@@ -669,13 +670,13 @@ struct SettingsRootView: View {
           if let trailing = section.trailingText ?? (section.valueInline ? section.value : nil) {
             Text(trailing)
               .settingsFont(14, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(section.trailingFailed ? Color.red : Color.secondary)
+              .foregroundStyle(section.trailingFailed ? FleetPalette.coral : Color.secondary)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
           }
 
           Image(systemName: "chevron.forward")
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(FleetPalette.tertiary)
             .accessibilityHidden(true)
         }
         .padding(.horizontal, 16)
@@ -708,11 +709,11 @@ struct SettingsRootView: View {
     let capturedEpoch = displayStore.ownerEpoch
     return HStack(spacing: 10) {
       Image(systemName: "exclamationmark.triangle.fill")
-        .foregroundStyle(.red)
+        .foregroundStyle(FleetPalette.coral)
         .accessibilityHidden(true)
       Text(message)
         .settingsFont(13, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(.red)
+        .foregroundStyle(FleetPalette.coral)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 4)
       Button(strings.retry) {
@@ -729,14 +730,14 @@ struct SettingsRootView: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 10)
-    .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     .accessibilityElement(children: .contain)
   }
 
   private var bottomSearchDock: some View {
     HStack(spacing: 10) {
       Image(systemName: "magnifyingglass")
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .accessibilityHidden(true)
 
       TextField(strings.searchPlaceholder, text: $coordinator.searchQuery)
@@ -755,7 +756,7 @@ struct SettingsRootView: View {
           coordinator.clearSearch()
         } label: {
           Image(systemName: "xmark.circle.fill")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(strings.searchClear)
@@ -835,7 +836,7 @@ struct SettingsRootView: View {
     Image(systemName: Self.sfSymbol(for: icon))
       .font(.system(size: 18, weight: .medium))
       .frame(width: 24, height: 24)
-      .foregroundStyle(.primary)
+      .foregroundStyle(FleetPalette.text)
       .accessibilityHidden(true)
   }
 
@@ -859,21 +860,6 @@ struct SettingsRootView: View {
     case .plugins: return "puzzlepiece.extension"
     case .console: return "server.rack"
     }
-  }
-
-  private static let tones: [Color] = [
-    Color(red: 0.24, green: 0.49, blue: 0.85),
-    Color(red: 0.16, green: 0.58, blue: 0.47),
-    Color(red: 0.78, green: 0.43, blue: 0.18),
-    Color(red: 0.56, green: 0.35, blue: 0.78),
-    Color(red: 0.74, green: 0.26, blue: 0.38),
-    Color(red: 0.20, green: 0.54, blue: 0.65),
-    Color(red: 0.60, green: 0.50, blue: 0.18),
-    Color(red: 0.36, green: 0.42, blue: 0.52),
-  ]
-
-  private static func monogramTone(_ index: Int) -> Color {
-    tones[abs(index) % tones.count]
   }
 }
 
@@ -926,7 +912,7 @@ struct SettingsSplitDetailView: View {
             Image(systemName: coordinator.subScreens.isEmpty ? "sidebar.left" : "chevron.backward")
               .font(.system(size: 16, weight: .semibold))
               .frame(width: 36, height: 36)
-              .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
+              .background(FleetPalette.panel, in: Circle())
           }
           .buttonStyle(.plain)
           .accessibilityLabel(strings.back)
@@ -943,7 +929,7 @@ struct SettingsSplitDetailView: View {
           if displayStore.isSaving {
             Text(strings.saving)
               .settingsFont(12, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           } else {
             Color.clear.frame(width: 36, height: 36)
           }
@@ -957,7 +943,7 @@ struct SettingsSplitDetailView: View {
             .padding(.vertical, 10)
         }
       }
-      .background(Color(uiColor: .systemGroupedBackground))
+      .background(FleetPalette.canvas)
       .fleetSettingsAppearance(appearanceStore)
     }
   }
@@ -991,23 +977,24 @@ struct SettingsChoiceSheetView: View {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(strings.colorModeLabel(mode))
                     .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(FleetPalette.text)
                   if mode == .system {
                     Text(strings.colorModeSystemSubtitle)
                       .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(FleetPalette.secondary)
                   }
                 }
                 Spacer(minLength: 0)
                 if appearanceStore.colorMode == mode {
                   Image(systemName: "checkmark")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(FleetPalette.settingsAccent)
                 }
               }
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .listRowBackground(FleetPalette.panel)
             .accessibilityAddTraits(appearanceStore.colorMode == mode ? .isSelected : [])
           }
 
@@ -1020,17 +1007,18 @@ struct SettingsChoiceSheetView: View {
               HStack(spacing: 12) {
                 Text(strings.fontScaleLabel(scale))
                   .settingsFont(scale.previewBasePointSize, weight: .medium, scale: .default)
-                  .foregroundStyle(.primary)
+                  .foregroundStyle(FleetPalette.text)
                 Spacer(minLength: 0)
                 if appearanceStore.fontScale == scale {
                   Image(systemName: "checkmark")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(FleetPalette.settingsAccent)
                 }
               }
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .listRowBackground(FleetPalette.panel)
             .accessibilityAddTraits(appearanceStore.fontScale == scale ? .isSelected : [])
           }
 
@@ -1045,28 +1033,32 @@ struct SettingsChoiceSheetView: View {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(strings.languageOptionLabel(pref))
                     .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(FleetPalette.text)
                   if pref == .auto {
                     Text(strings.languageAutoSubtitle(deviceLocaleIdentifier: deviceLocaleIdentifier))
                       .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(FleetPalette.secondary)
                   }
                 }
                 Spacer(minLength: 0)
                 if current == pref {
                   Image(systemName: "checkmark")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(FleetPalette.settingsAccent)
                 }
               }
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .listRowBackground(FleetPalette.panel)
             .disabled(!displayStore.canWrite(.language))
             .accessibilityAddTraits(current == pref ? .isSelected : [])
           }
         }
       }
+      .scrollContentBackground(.hidden)
+      .background(FleetPalette.canvas)
+      .tint(FleetPalette.settingsAccent)
       .navigationTitle(sheetTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

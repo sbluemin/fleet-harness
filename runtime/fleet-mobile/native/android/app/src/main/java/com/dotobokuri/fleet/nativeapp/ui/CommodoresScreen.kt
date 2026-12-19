@@ -435,9 +435,15 @@ private fun ConnectedHome(
     val latest = AttentionProjection(currentStore!!.state.value, activeObjectives, state.commodores,
       System.currentTimeMillis(), !attentionStrings.isKorean)
     if (row !in latest.rows) return
-    val moved = when (val dest = row.destination) {
-      is AttentionDestination.Information -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
-      is AttentionDestination.Commander -> open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
+    val movedToChat = when (val dest = row.destination) {
+      is AttentionDestination.Information -> {
+        open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
+        false
+      }
+      is AttentionDestination.Commander -> {
+        open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
+        false
+      }
       is AttentionDestination.Question -> {
         if (!verified(dest.ownerId)) return
         focusedAskId = dest.askId
@@ -451,10 +457,12 @@ private fun ConnectedHome(
       }
       is AttentionDestination.Entry -> false
     }
-    if (moved) {
+    if (movedToChat) {
       taskForceConnection.snapshot.value.visit?.let { taskForceConnection.close(it) }
       attentionReturnOrigin = null
       isAttentionFullListOpen = false
+    } else if (route != null) {
+      taskForceConnection.snapshot.value.visit?.let { taskForceConnection.close(it) }
     }
   }
 
@@ -471,6 +479,7 @@ private fun ConnectedHome(
     projection,
     attentionStoreState,
     state.isReadOnly,
+    state.avatarLooks,
     isAttentionFullListOpen,
     focusedAskId,
     attentionNow,
@@ -503,6 +512,7 @@ private fun ConnectedHome(
       },
       submitDecision = submitAttentionDecision,
       clearFocusedAsk = { focusedAskId = null },
+      avatarLooks = state.avatarLooks,
     )
   }
 
@@ -1020,6 +1030,62 @@ private fun ConnectedHome(
                 if (embedded && departure != null && visit != null) {
                   BackHandler { visit.boundCallbacks.onClose(departure) }
                 }
+                val searchAvatarSlots = remember(state.avatarLooks, state.commodores) {
+                  val commodoresById = state.commodores.associateBy { it.id }
+                  val looks = state.avatarLooks
+                  object : com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchAvatarSlots {
+                    @Composable
+                    override fun CommodoreAvatar(
+                      commodoreId: String,
+                      displayName: String,
+                      size: androidx.compose.ui.unit.Dp,
+                    ) {
+                      val item = commodoresById[commodoreId]
+                      MongleAvatarView(
+                        commodoreId = commodoreId,
+                        avatarLooks = looks,
+                        runPhase = item?.runPhase,
+                        runStep = item?.runStep,
+                        fallbackInitial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F",
+                        size = size,
+                      )
+                    }
+
+                    @Composable
+                    override fun TaskForceAvatar(
+                      taskForceId: String,
+                      name: String,
+                      memberIds: List<String>,
+                      size: androidx.compose.ui.unit.Dp,
+                    ) {
+                      com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAvatarCluster(
+                        memberIds = memberIds,
+                        avatarLooks = looks,
+                        memberName = { id -> commodoresById[id]?.name ?: id },
+                        size = size,
+                      )
+                    }
+
+                    @Composable
+                    override fun ObjectiveAvatar(
+                      objectiveId: String,
+                      face: com.dotobokuri.fleet.nativeapp.archivesearch.ObjectiveSearchFace,
+                      size: androidx.compose.ui.unit.Dp,
+                    ) {
+                      com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchAvatarSlots.Default
+                        .ObjectiveAvatar(objectiveId, face, size)
+                    }
+
+                    @Composable
+                    override fun ArchivedAvatar(
+                      targetId: String,
+                      size: androidx.compose.ui.unit.Dp,
+                    ) {
+                      com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchAvatarSlots.Default
+                        .ArchivedAvatar(targetId, size)
+                    }
+                  }
+                }
                 ArchiveSearchDestinationHost(
                   session = session,
                   coordinator = archiveCoordinator,
@@ -1035,6 +1101,7 @@ private fun ConnectedHome(
                   onRetryArchive = matchedAssembly.onRetryArchive,
                   embedded = embedded,
                   onOpenDrawerMenu = matchedAssembly.onOpenDrawerMenu ?: openDrawer,
+                  avatarSlots = searchAvatarSlots,
                   reducedMotionOverride = reducedMotion,
                 )
               }
@@ -1075,8 +1142,10 @@ private fun ConnectedHome(
                       onAuthBlocked = { route = null },
                       // The detail's "talk to the commodore" opens that commodore's own conversation.
                       onTalkToCommodore = { commodoreId ->
-                        if (!isApprovalPanelOpen && !isAttentionFullListOpen && verified(commodoreId)) {
+                        if (!isApprovalPanelOpen && verified(commodoreId)) {
                           focusManager.clearFocus(force = true)
+                          attentionReturnOrigin = null
+                          isAttentionFullListOpen = false
                           homeNavigationStore.scopeFor(homeScopeKey).openCommodoreConversation(commodoreId)
                           leaving = true
                         }
@@ -1086,7 +1155,7 @@ private fun ConnectedHome(
                         val gen = assembly.controller.captureGeneration()
                         val action: (ObjectiveItem) -> Unit = { obj ->
                           val auth = assembly.controller.state.authority
-                          if (route === targetDestination && !isApprovalPanelOpen && !isAttentionFullListOpen && !settingsOverlayVisible &&
+                          if (route === targetDestination && !isApprovalPanelOpen && !settingsOverlayVisible &&
                             verified(obj.commodoreId) && auth != null && auth.canMutate && auth.ownsCommodore(obj.commodoreId)
                           ) {
                             coroutineScope.launch {
@@ -1107,7 +1176,7 @@ private fun ConnectedHome(
                         val gen = assembly.controller.captureGeneration()
                         val action: (ObjectiveItem) -> Unit = { obj ->
                           val auth = assembly.controller.state.authority
-                          if (route === targetDestination && !isApprovalPanelOpen && !isAttentionFullListOpen && !settingsOverlayVisible &&
+                          if (route === targetDestination && !isApprovalPanelOpen && !settingsOverlayVisible &&
                             verified(obj.commodoreId) && auth != null && auth.canMutate && auth.ownsCommodore(obj.commodoreId)
                           ) {
                             coroutineScope.launch {

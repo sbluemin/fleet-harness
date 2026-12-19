@@ -62,6 +62,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -807,10 +808,19 @@ private fun SettingsRowItem(
             )
           }
           Spacer(modifier = Modifier.width(12.dp))
+          val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
           Switch(
             checked = row.checked,
             enabled = row.enabled && !row.busy,
             onCheckedChange = onToggleLightMotion,
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+              checkedTrackColor = tokens.settingsAccent,
+              checkedBorderColor = tokens.settingsAccent,
+              uncheckedThumbColor = tokens.switchOffKnob,
+              uncheckedTrackColor = tokens.switchOffTrack,
+              uncheckedBorderColor = tokens.switchOffRim,
+            ),
             modifier = Modifier.semantics {
               contentDescription = "${row.title} ${if (row.checked) strings.toggleOn else strings.toggleOff}"
             },

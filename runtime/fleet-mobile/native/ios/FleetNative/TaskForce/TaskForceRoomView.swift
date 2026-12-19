@@ -76,8 +76,8 @@ struct TaskForceRoomView: View {
   private var scaledMessageSize: CGFloat { fleetFontScale.scaledSize(messageSize) }
   private var columnMaxWidth: CGFloat { horizontalSizeClass == .regular ? 740 : .infinity }
   private var accent: ConversationAccent { ConversationAccent(tone: nil, dark: colorScheme == .dark) }
-  private var agentBackground: Color { Color(white: colorScheme == .dark ? 37/255 : 236/255) }
-  private var agentInk: Color { Color(white: colorScheme == .dark ? 245/255 : 28/255) }
+  private var agentBackground: Color { FleetPalette.panel }
+  private var agentInk: Color { FleetPalette.text }
 
   @State private var leaving = false
   @State private var detailsSheetTab: DetailsTab?
@@ -180,9 +180,9 @@ struct TaskForceRoomView: View {
 
   private var unavailableView: some View {
     VStack(spacing: 16) {
-      Image(systemName: "lock.slash").font(.largeTitle).foregroundStyle(.secondary)
+      Image(systemName: "lock.slash").font(.largeTitle).foregroundStyle(FleetPalette.secondary)
       Text(strings.unavailableRoom)
-        .fleetFont(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        .fleetFont(.subheadline).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
       if !isSplit {
         Button(strings.close) { onClose() }.fleetFont(.body).buttonStyle(.borderedProminent)
       }
@@ -245,7 +245,7 @@ struct TaskForceRoomView: View {
         } else {
           Image(systemName: "chevron.left")
             .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
         }
       }
 
@@ -259,17 +259,17 @@ struct TaskForceRoomView: View {
           HStack(spacing: 5) {
             Text(roomName)
               .fleetFont(.subheadline, weight: .semibold)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             if !members.isEmpty {
               Text("· \(strings.memberCount(members.count))")
                 .fleetFont(.caption1)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .lineLimit(1)
             }
             Image(systemName: "chevron.right")
               .font(.caption2)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .accessibilityHidden(true)
           }
           .padding(.horizontal, 12)
@@ -295,7 +295,7 @@ struct TaskForceRoomView: View {
       } icon: {
         Image(systemName: "info.circle")
           .font(.system(size: 17, weight: .medium))
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
       }
     }
     .padding(.horizontal, 16)
@@ -313,12 +313,12 @@ struct TaskForceRoomView: View {
               ProgressView(strings.loadingRoom).frame(maxWidth: .infinity).padding(.vertical, 32)
             } else if viewModel.loadError && viewModel.entries.isEmpty {
               VStack(spacing: 12) {
-                Text(strings.loadFailed).fleetFont(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(strings.loadFailed).fleetFont(.subheadline).foregroundStyle(FleetPalette.secondary).multilineTextAlignment(.center)
                 Button(strings.retry) { Task { await viewModel.load() } }.fleetFont(.body).buttonStyle(.borderedProminent)
               }
               .frame(maxWidth: .infinity).padding(.vertical, 32)
             } else if viewModel.entries.isEmpty && viewModel.pendingSend == nil {
-              Text(strings.emptyRoom).fleetFont(.subheadline).foregroundStyle(.secondary)
+              Text(strings.emptyRoom).fleetFont(.subheadline).foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity).padding(.vertical, 36)
             } else {
               ForEach(viewModel.entries, id: \.seq) { entry in
@@ -361,7 +361,7 @@ struct TaskForceRoomView: View {
           Button { scrollToBottom(proxy: proxy, animated: true) } label: {
             Image(systemName: "chevron.down")
               .font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .padding(.horizontal, 11)
               .padding(.vertical, 10)
               .background(.regularMaterial, in: Capsule())
@@ -398,7 +398,7 @@ struct TaskForceRoomView: View {
             .fleetFont(.footnote, weight: .medium)
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+        .background(FleetPalette.panel, in: Capsule())
       }
       .disabled(viewModel.isLoadingOlder)
       .accessibilityIdentifier("taskforceLoadOlderButton")
@@ -420,7 +420,7 @@ struct TaskForceRoomView: View {
     let isWarn = entry.code == "chain-paused"
     return Text(text)
       .fleetFont(.caption1)
-      .foregroundStyle(isWarn ? Color.orange : Color.secondary)
+      .foregroundStyle(isWarn ? FleetPalette.warn : Color.secondary)
       .multilineTextAlignment(.center)
       .padding(.horizontal, 12)
       .padding(.vertical, 4)
@@ -473,7 +473,7 @@ struct TaskForceRoomView: View {
         if !clock.isEmpty {
           Text(clock)
             .fleetFont(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .monospacedDigit()
             .padding(.trailing, 4)
         }
@@ -491,10 +491,10 @@ struct TaskForceRoomView: View {
       }
       VStack(alignment: .leading, spacing: 5) {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(speakerName).fleetFont(.caption1, weight: .semibold).foregroundStyle(.primary)
+          Text(speakerName).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text)
           let clock = strings.clockTime(ms: entry.at)
           if !clock.isEmpty {
-            Text(clock).fleetFont(.caption2).foregroundStyle(.secondary).monospacedDigit()
+            Text(clock).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary).monospacedDigit()
           }
         }
         if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -555,12 +555,12 @@ struct TaskForceRoomView: View {
             if !speakerId.isEmpty { onOpenObjective?(speakerId, action.objectiveId) }
           } label: {
             HStack(spacing: 8) {
-              Image(systemName: "flag.fill").font(.caption).foregroundStyle(Color.accentColor)
+              Image(systemName: "flag.fill").font(.caption).foregroundStyle(FleetPalette.text)
               Text(action.title.isEmpty ? action.objectiveId : action.title)
-                .fleetFont(.footnote, weight: .medium).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
+                .fleetFont(.footnote, weight: .medium).foregroundStyle(FleetPalette.text).lineLimit(2).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
               Spacer(minLength: 4)
-              Text(strings.openObjective).fleetFont(.caption1, weight: .semibold).foregroundStyle(Color.accentColor)
+              Text(strings.openObjective).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -580,7 +580,7 @@ struct TaskForceRoomView: View {
     let names = ids.map { "@\(disambiguatedName($0))" }.joined(separator: ", ")
     return HStack(spacing: 4) {
       if trailing { Spacer(minLength: 0) }
-      Text("→ \(names)").fleetFont(.caption2, weight: .medium).foregroundStyle(.secondary).lineLimit(2)
+      Text("→ \(names)").fleetFont(.caption2, weight: .medium).foregroundStyle(FleetPalette.secondary).lineLimit(2)
       if !trailing { Spacer(minLength: 0) }
     }
   }
@@ -608,13 +608,13 @@ struct TaskForceRoomView: View {
   private var judgingCapsule: some View {
     HStack(spacing: 8) {
       if reduceMotion {
-        Image(systemName: "ellipsis.circle").font(.footnote).foregroundStyle(.secondary)
+        Image(systemName: "ellipsis.circle").font(.footnote).foregroundStyle(FleetPalette.secondary)
       } else {
         ProgressView().controlSize(.small)
       }
       Text(strings.judgingLabel(names: viewModel.judging.map(disambiguatedName)))
         .fleetFont(.caption1, weight: .medium)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .lineLimit(2)
     }
     .padding(.horizontal, 12)
@@ -675,11 +675,11 @@ struct TaskForceComposerView: View {
   private var members: [String] { viewModel.currentMemberIds }
   private var accent: ConversationAccent { ConversationAccent(tone: nil, dark: colorScheme == .dark) }
   private var capsuleBackground: Color {
-    Color(white: colorScheme == .dark ? 44/255 : 1)
+    FleetPalette.capsule
       .opacity(colorScheme == .dark ? 0.92 : 0.94)
   }
   private var capsuleBorder: Color {
-    Color(white: colorScheme == .dark ? 61/255 : 211/255)
+    FleetPalette.capsuleRim
   }
 
   private func disambiguatedName(_ id: String) -> String {
@@ -694,8 +694,8 @@ struct TaskForceComposerView: View {
         failedBanner(failed)
       } else if let errorText = currentErrorText {
         HStack(alignment: .top, spacing: 6) {
-          Image(systemName: "exclamationmark.circle.fill").font(.footnote).foregroundStyle(.red)
-          Text(errorText).fleetFont(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+          Image(systemName: "exclamationmark.circle.fill").font(.footnote).foregroundStyle(FleetPalette.coral)
+          Text(errorText).fleetFont(.footnote).foregroundStyle(FleetPalette.coral).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4)
         .accessibilityIdentifier("taskforceSendError")
@@ -704,7 +704,7 @@ struct TaskForceComposerView: View {
       if !viewModel.canSendPermission {
         Text(strings.readOnlyHint)
           .fleetFont(.footnote)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.vertical, 10)
           .padding(.horizontal, 14)
@@ -736,7 +736,7 @@ struct TaskForceComposerView: View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
         Text(failed.uncertain ? strings.unconfirmedSend : strings.sendFailedPreserved)
-          .fleetFont(.footnote).foregroundStyle(.red)
+          .fleetFont(.footnote).foregroundStyle(FleetPalette.coral)
         Spacer(minLength: 8)
         Button(expandFailedOriginal ? strings.close : strings.viewOriginal) {
           expandFailedOriginal.toggle()
@@ -776,7 +776,7 @@ struct TaskForceComposerView: View {
             Text("@").fleetFont(.caption1, weight: .semibold)
             Text(strings.recipients).fleetFont(.caption1, weight: .medium)
           }
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .padding(.horizontal, 10)
           .padding(.vertical, 5)
           .background(
@@ -796,7 +796,7 @@ struct TaskForceComposerView: View {
         if viewModel.selectedMentionIds.isEmpty {
           Text(strings.allRecipients)
             .fleetFont(.caption1)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(MobileHomePalette.elevatedSurface, in: Capsule())
@@ -810,22 +810,22 @@ struct TaskForceComposerView: View {
                 if isStale { Text("(\(strings.departedBadge))").fleetFont(.caption2, weight: .semibold) }
                 Image(systemName: "xmark").font(.caption2)
               }
-              .foregroundStyle(isStale ? Color.red : Color.primary)
+              .foregroundStyle(isStale ? FleetPalette.coral : Color.primary)
               .padding(.horizontal, 10)
               .padding(.vertical, 5)
               .background(
-                isStale ? Color.red.opacity(0.14) : MobileHomePalette.elevatedSurface,
+                isStale ? FleetPalette.coral.opacity(0.14) : MobileHomePalette.elevatedSurface,
                 in: Capsule()
               )
               .overlay(
                 Capsule()
-                  .strokeBorder(isStale ? Color.red.opacity(0.35) : MobileHomePalette.strongHairline, lineWidth: 1)
+                  .strokeBorder(isStale ? FleetPalette.coral.opacity(0.35) : MobileHomePalette.strongHairline, lineWidth: 1)
               )
             }
             .buttonStyle(.plain)
           }
           Button(strings.clearRecipients) { viewModel.clearMentions() }
-            .fleetFont(.caption1).foregroundStyle(.secondary)
+            .fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
         }
       }
       .padding(.horizontal, 2)
@@ -839,7 +839,7 @@ struct TaskForceComposerView: View {
         Spacer()
         Button(strings.close) { showMentionPicker = false }.fleetFont(.caption1)
       }
-      Text(strings.mentionPickerHint).fleetFont(.caption2).foregroundStyle(.secondary)
+      Text(strings.mentionPickerHint).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
           ForEach(members, id: \.self) { id in
@@ -848,9 +848,9 @@ struct TaskForceComposerView: View {
               HStack(spacing: 6) {
                 TaskForceMemberAvatar(commodoreId: id, avatarBook: avatarBook, size: 22)
                 Text(disambiguatedName(id))
-                  .fleetFont(.footnote, weight: selected ? .semibold : .regular).foregroundStyle(.primary)
+                  .fleetFont(.footnote, weight: selected ? .semibold : .regular).foregroundStyle(FleetPalette.text)
                 if selected {
-                  Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(.primary)
+                  Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(FleetPalette.text)
                 }
               }
               .padding(.horizontal, 10).padding(.vertical, 6)
@@ -882,7 +882,7 @@ struct TaskForceComposerView: View {
       if let imgErr = viewModel.imageError, !imgErr.isEmpty {
         Text(imgErr)
           .fleetFont(.caption1)
-          .foregroundStyle(.red)
+          .foregroundStyle(FleetPalette.coral)
           .padding(.horizontal, 4)
           .accessibilityIdentifier("taskforceImageError")
       }
@@ -899,9 +899,9 @@ struct TaskForceComposerView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else {
                   RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemBackground))
+                    .fill(FleetPalette.panel)
                     .frame(width: 56, height: 56)
-                    .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+                    .overlay(Image(systemName: "photo").foregroundStyle(FleetPalette.secondary))
                 }
                 Button {
                   viewModel.removeDraftImage(id: item.id)
@@ -1080,12 +1080,12 @@ struct TaskForceDetailsSheet: View {
                     TaskForceMemberAvatar(
                       commodoreId: id, avatarBook: avatarBook, isJudging: judging.contains(id), size: 32
                     )
-                    Text(disambiguatedName(id)).fleetFont(.body, weight: .medium).foregroundStyle(.primary)
+                    Text(disambiguatedName(id)).fleetFont(.body, weight: .medium).foregroundStyle(FleetPalette.text)
                     Spacer()
                     if judging.contains(id) {
-                      Text(strings.judgingLabel(names: [])).fleetFont(.caption1).foregroundStyle(.secondary)
+                      Text(strings.judgingLabel(names: [])).fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
                     }
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(FleetPalette.tertiary)
                   }
                 }
                 .buttonStyle(.plain)
@@ -1120,7 +1120,7 @@ private struct TaskForceImagePreviewSheet: View {
   var body: some View {
     NavigationStack {
       ZStack {
-        Color(uiColor: .systemBackground).ignoresSafeArea()
+        FleetPalette.canvas.ignoresSafeArea()
         if let uiImage = decodedImage {
           Image(uiImage: uiImage)
             .resizable()
@@ -1130,10 +1130,10 @@ private struct TaskForceImagePreviewSheet: View {
           VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
               .font(.largeTitle)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
             Text(isKorean ? "이미지를 불러오지 못했어요." : "Couldn't load image.")
               .fleetFont(.subheadline)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
           }
         } else {
           ProgressView()

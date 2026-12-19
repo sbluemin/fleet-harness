@@ -10,6 +10,7 @@
 		0E1A000000000000000000AD /* parity.json in Resources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000022 /* parity.json */; };
 		EA0000000000000000000003 /* mobile-presence.json in Resources */ = {isa = PBXBuildFile; fileRef = EB0000000000000000000003 /* mobile-presence.json */; };
 		A10000010000000000000001 /* FleetNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000001 /* FleetNativeApp.swift */; };
+		A10000010000000000000A99 /* FleetPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000A99 /* FleetPalette.swift */; };
 		A10000020000000000000001 /* AccessTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000020000000000000001 /* AccessTarget.swift */; };
 		A10000030000000000000001 /* CommodoreModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000030000000000000001 /* CommodoreModels.swift */; };
 		A10000040000000000000001 /* AccessLinkParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000040000000000000001 /* AccessLinkParser.swift */; };
@@ -171,6 +172,7 @@
 		0E1A00000000000000000022 /* parity.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = ../../../../tests/fixtures/openui/parity.json; sourceTree = SOURCE_ROOT; };
 		EB0000000000000000000003 /* mobile-presence.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = ../../../fleet-protocol/foundation/presence/vectors/mobile-presence.json; sourceTree = SOURCE_ROOT; };
 		B10000010000000000000001 /* FleetNativeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetNativeApp.swift; sourceTree = "<group>"; };
+		B10000010000000000000A99 /* FleetPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetPalette.swift; sourceTree = "<group>"; };
 		B10000020000000000000001 /* AccessTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessTarget.swift; sourceTree = "<group>"; };
 		B10000030000000000000001 /* CommodoreModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreModels.swift; sourceTree = "<group>"; };
 		B10000040000000000000001 /* AccessLinkParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessLinkParser.swift; sourceTree = "<group>"; };
@@ -378,6 +380,7 @@
 				8B1C245412D1B7727380B59C /* CommodoreSessionsView.swift */,
 				6D80A25EB822CCC4999C5B2C /* CommodoreLookSheet.swift */,
 				B10000010000000000000001 /* FleetNativeApp.swift */,
+				B10000010000000000000A99 /* FleetPalette.swift */,
 				B100000C0000000000000001 /* Info.plist */,
 				BE1EA5E00000000000000001 /* Assets.xcassets */,
 				BE1EA5E00000000000000002 /* PrivacyInfo.xcprivacy */,
@@ -805,6 +808,7 @@
 				23869953BBEE6EDD67673825 /* CommodoreSessionsView.swift in Sources */,
 				ABBCD4217FF7553E6774AD47 /* CommodoreLookSheet.swift in Sources */,
 				A10000010000000000000001 /* FleetNativeApp.swift in Sources */,
+				A10000010000000000000A99 /* FleetPalette.swift in Sources */,
 				A10000020000000000000001 /* AccessTarget.swift in Sources */,
 				A10000030000000000000001 /* CommodoreModels.swift in Sources */,
 				A10000040000000000000001 /* AccessLinkParser.swift in Sources */,

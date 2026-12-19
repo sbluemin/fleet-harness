@@ -80,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 
 internal const val PHONE_SUMMARY_SECONDARY_LIMIT = 3
 internal const val PHONE_SUMMARY_SEE_ALL_THRESHOLD = 5
@@ -138,7 +139,7 @@ internal data class AttentionPanelUiState(
   val statusNotice: String? = null,
 )
 
-// --- 1. Phone Home Summary (1 top card + 3 secondary rows, "See all" from 5+) ---
+// --- 1. Phone Home Summary (compact single entry card to avoid duplicating review objectives on Home) ---
 
 @Composable
 internal fun AttentionPhoneSummarySection(
@@ -154,202 +155,121 @@ internal fun AttentionPhoneSummarySection(
   val hasTimed = remember(rows) { rows.any { it.expiresAt != null } }
   val now = rememberAttentionClockMillis(active = hasTimed, clock = clock)
   val topRow = rows.first()
-  val secondaryRows = remember(rows) { rows.drop(1).take(PHONE_SUMMARY_SECONDARY_LIMIT) }
-  val showSeeAll = rows.size >= PHONE_SUMMARY_SEE_ALL_THRESHOLD
-
-  Column(
-    modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    AttentionTopSummaryCard(
-      row = topRow,
-      totalCount = rows.size,
-      nowMillis = now,
-      onClick = { onOpenRow(topRow) },
-      strings = strings,
-      palette = palette,
-    )
-
-    if (secondaryRows.isNotEmpty() || showSeeAll) {
-      Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Text(
-              text = strings.sectionTitle,
-              color = palette.secondaryText,
-              fontSize = 13.sp,
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.semantics { heading() },
-            )
-            AttentionCountBadge(
-              count = rows.size,
-              urgent = hasTimed,
-              strings = strings,
-              palette = palette,
-            )
-          }
-          if (showSeeAll) {
-            TextButton(
-              onClick = onSeeAll,
-              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-              modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-              Text(
-                text = strings.seeAll,
-                color = palette.primaryText,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-              )
-              Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = palette.mutedText,
-                modifier = Modifier.size(16.dp),
-              )
-            }
-          }
-        }
-
-        Surface(
-          shape = RoundedCornerShape(16.dp),
-          color = palette.cardSurface,
-          border = BorderStroke(1.dp, palette.hairline),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(modifier = Modifier.fillMaxWidth()) {
-            secondaryRows.forEachIndexed { index, row ->
-              AttentionListRowItem(
-                row = row,
-                nowMillis = now,
-                onClick = { onOpenRow(row) },
-                strings = strings,
-                palette = palette,
-              )
-              if (index < secondaryRows.lastIndex) {
-                HorizontalDivider(color = palette.hairline, thickness = 1.dp)
-              }
-            }
-          }
-        }
-      }
-    }
+  val isUrgent = topRow.expiresAt != null && attentionSecondsLeft(topRow.expiresAt, now) <= AttentionMotionSpecs.LOW_SECONDS
+  val detailText = formatRowDetail(topRow, now, strings)
+  val badgeFg = when {
+    isUrgent -> palette.urgentFg
+    topRow.isReview -> palette.reviewFg
+    else -> palette.awaitingFg
   }
-}
+  val badgeBg = when {
+    isUrgent -> palette.urgentBg
+    topRow.isReview -> palette.reviewBg
+    else -> palette.awaitingBg
+  }
+  val avatarLooks = LocalAttentionUiBridge.current?.avatarLooks.orEmpty()
+  val openTarget = if (rows.size == 1) ({ onOpenRow(topRow) }) else onSeeAll
+  val actionAria = if (rows.size == 1) destinationActionAria(topRow.destination, strings) else strings.seeAll
 
-@Composable
-private fun AttentionTopSummaryCard(
-  row: AttentionRow,
-  totalCount: Int,
-  nowMillis: Long,
-  onClick: () -> Unit,
-  strings: AttentionStrings,
-  palette: AttentionPalette,
-) {
-  val detailText = formatRowDetail(row, nowMillis, strings)
-  val isUrgent = row.expiresAt != null && attentionSecondsLeft(row.expiresAt, nowMillis) <= AttentionMotionSpecs.LOW_SECONDS
-  val accentBg = if (isUrgent) palette.urgentBg else palette.awaitingBg
-  val accentFg = if (isUrgent) palette.urgentFg else palette.awaitingFg
-  val actionAria = destinationActionAria(row.destination, strings)
-
-  Box(modifier = Modifier.fillMaxWidth()) {
-    if (totalCount > 1) {
-      Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = palette.subtleSurface,
-        border = BorderStroke(1.dp, palette.hairline),
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 10.dp)
-          .padding(top = 8.dp)
-          .height(64.dp),
-      ) {}
-    }
-
-    Surface(
-      shape = RoundedCornerShape(18.dp),
-      color = palette.cardSurface,
-      border = BorderStroke(1.dp, if (isUrgent) palette.urgentFg.copy(alpha = 0.45f) else palette.hairlineStrong),
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = palette.cardSurface,
+    border = BorderStroke(1.dp, if (isUrgent) palette.urgentFg.copy(alpha = 0.45f) else palette.hairline),
+    modifier = modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(16.dp))
+      .clickable(role = Role.Button, onClick = openTarget)
+      .semantics(mergeDescendants = true) {
+        contentDescription = "${strings.sectionTitle} ${rows.size}. ${topRow.title}. $detailText. $actionAria"
+      },
+  ) {
+    Row(
       modifier = Modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(18.dp))
-        .clickable(role = Role.Button, onClick = onClick)
-        .semantics(mergeDescendants = true) {
-          contentDescription = "${row.title}. $detailText. $actionAria"
-        },
+        .heightIn(min = 64.dp)
+        .padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 64.dp)
-          .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
+      val ownerId = topRow.ownerId
+      if (!ownerId.isNullOrBlank()) {
+        MongleAvatarView(
+          commodoreId = ownerId,
+          avatarLooks = avatarLooks,
+          runPhase = null,
+          runStep = null,
+          fallbackInitial = topRow.ownerName?.firstOrNull()?.uppercaseChar()?.toString() ?: "F",
+          size = 34.dp,
+        )
+      } else {
         Box(
           modifier = Modifier
-            .size(40.dp)
+            .size(34.dp)
             .clip(CircleShape)
-            .background(accentBg),
+            .background(badgeBg),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
-            imageVector = destinationIcon(row.destination),
+            imageVector = destinationIcon(topRow.destination),
             contentDescription = null,
-            tint = accentFg,
-            modifier = Modifier.size(20.dp),
+            tint = badgeFg,
+            modifier = Modifier.size(18.dp),
           )
         }
+      }
 
-        Column(
-          modifier = Modifier.weight(1f),
-          verticalArrangement = Arrangement.spacedBy(2.dp),
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           Text(
-            text = row.title,
+            text = strings.sectionTitle,
             color = palette.primaryText,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            maxLines = 1,
           )
-          Text(
-            text = detailText,
-            color = accentFg,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        if (totalCount > 1) {
           AttentionCountBadge(
-            count = totalCount,
-            urgent = isUrgent,
+            count = rows.size,
+            urgent = hasTimed,
             strings = strings,
             palette = palette,
           )
+          topRow.badgeLabel?.takeIf { it.isNotBlank() }?.let { label ->
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = badgeBg,
+            ) {
+              Text(
+                text = label,
+                color = badgeFg,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              )
+            }
+          }
         }
-
-        Icon(
-          imageVector = Icons.Rounded.ChevronRight,
-          contentDescription = null,
-          tint = palette.mutedText,
-          modifier = Modifier.size(18.dp),
+        Text(
+          text = "${topRow.title} · $detailText",
+          color = palette.secondaryText,
+          fontSize = 13.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
+
+      Icon(
+        imageVector = Icons.Rounded.ChevronRight,
+        contentDescription = null,
+        tint = palette.mutedText,
+        modifier = Modifier.size(18.dp),
+      )
     }
   }
 }
@@ -577,14 +497,17 @@ internal fun AttentionFullScreen(
             }
           }
         }
-        item(key = "attention-note") {
-          Text(
-            text = strings.listNote,
-            color = palette.mutedText,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-            modifier = Modifier.padding(horizontal = 4.dp),
-          )
+        val showApprovalOrderNote = hasTimed || rows.any { it.destination is AttentionDestination.Approvals }
+        if (showApprovalOrderNote) {
+          item(key = "attention-note") {
+            Text(
+              text = strings.listNote,
+              color = palette.mutedText,
+              fontSize = 13.sp,
+              lineHeight = 18.sp,
+              modifier = Modifier.padding(horizontal = 4.dp),
+            )
+          }
         }
       }
     }
@@ -601,52 +524,103 @@ private fun AttentionListRowItem(
 ) {
   val detailText = formatRowDetail(row, nowMillis, strings)
   val isUrgent = row.expiresAt != null && attentionSecondsLeft(row.expiresAt, nowMillis) <= AttentionMotionSpecs.LOW_SECONDS
-  val accentBg = if (isUrgent) palette.urgentBg else palette.awaitingBg
-  val accentFg = if (isUrgent) palette.urgentFg else palette.awaitingFg
+  val accentBg = when {
+    isUrgent -> palette.urgentBg
+    row.isReview -> palette.reviewBg
+    else -> palette.awaitingBg
+  }
+  val accentFg = when {
+    isUrgent -> palette.urgentFg
+    row.isReview -> palette.reviewFg
+    else -> palette.awaitingFg
+  }
   val actionAria = destinationActionAria(row.destination, strings)
+  val avatarLooks = LocalAttentionUiBridge.current?.avatarLooks.orEmpty()
 
   Row(
     modifier = Modifier
       .fillMaxWidth()
-      .heightIn(min = 60.dp)
+      .heightIn(min = 64.dp)
       .clickable(role = Role.Button, onClick = onClick)
       .padding(horizontal = 14.dp, vertical = 12.dp)
       .semantics(mergeDescendants = true) {
-        contentDescription = "${row.title}. $detailText. $actionAria"
+        val kindPart = row.badgeLabel?.takeIf { it.isNotBlank() }?.let { "$it. " }.orEmpty()
+        contentDescription = "$kindPart${row.title}. $detailText. $actionAria"
       },
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Box(
-      modifier = Modifier
-        .size(34.dp)
-        .clip(CircleShape)
-        .background(accentBg),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        imageVector = destinationIcon(row.destination),
-        contentDescription = null,
-        tint = accentFg,
-        modifier = Modifier.size(18.dp),
+    val ownerId = row.ownerId
+    if (!ownerId.isNullOrBlank()) {
+      MongleAvatarView(
+        commodoreId = ownerId,
+        avatarLooks = avatarLooks,
+        runPhase = null,
+        runStep = null,
+        fallbackInitial = row.ownerName?.firstOrNull()?.uppercaseChar()?.toString() ?: "F",
+        size = 34.dp,
       )
+    } else {
+      Box(
+        modifier = Modifier
+          .size(34.dp)
+          .clip(CircleShape)
+          .background(accentBg),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = destinationIcon(row.destination),
+          contentDescription = null,
+          tint = accentFg,
+          modifier = Modifier.size(18.dp),
+        )
+      }
     }
 
     Column(
       modifier = Modifier.weight(1f),
-      verticalArrangement = Arrangement.spacedBy(2.dp),
+      verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        row.badgeLabel?.takeIf { it.isNotBlank() }?.let { label ->
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = accentBg,
+          ) {
+            Text(
+              text = label,
+              color = accentFg,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+          }
+        }
+        row.ownerName?.takeIf { it.isNotBlank() && !row.title.startsWith(it) }?.let { owner ->
+          Text(
+            text = owner,
+            color = palette.mutedText,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
       Text(
         text = row.title,
         color = palette.primaryText,
         fontSize = 15.sp,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
       Text(
         text = detailText,
-        color = accentFg,
+        color = if (isUrgent) accentFg else palette.secondaryText,
         fontSize = 13.sp,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
@@ -1540,6 +1514,7 @@ internal fun AttentionQuestionCard(
   status: AttentionCardStatus = AttentionCardStatus.IDLE,
   readOnly: Boolean = false,
   errorMessage: String? = null,
+  objectiveTitle: String? = null,
   clock: () -> Long = { System.currentTimeMillis() },
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
@@ -1570,241 +1545,243 @@ internal fun AttentionQuestionCard(
     }
     val candidateDecision = AttentionDecision.Answers(builtAnswers)
     val canSubmit = isInteractive && renderedSelection.request.accepts(candidateDecision, clock())
+    val waitingPillLabel = if (strings.isKorean) "답을 기다림" else "Awaiting reply"
+    val cleanObjectiveTitle = objectiveTitle?.trim()?.takeIf { it.isNotEmpty() }
 
     Surface(
-    shape = RoundedCornerShape(18.dp),
-    color = palette.cardSurface,
-    border = BorderStroke(1.dp, palette.hairlineStrong),
-    modifier = modifier.fillMaxWidth(),
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
+      shape = RoundedCornerShape(16.dp),
+      color = palette.cardSurface,
+      border = BorderStroke(1.dp, palette.hairline),
+      modifier = modifier.fillMaxWidth(),
     ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Box(
-          modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(palette.awaitingBg),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
-            contentDescription = null,
-            tint = palette.awaitingFg,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-        Text(
-          text = strings.askTitle,
-          color = palette.primaryText,
-          fontSize = 16.sp,
-          fontWeight = FontWeight.SemiBold,
-          modifier = Modifier.semantics { heading() },
-        )
-      }
-
-      if (payload.reason.isNotBlank()) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = palette.subtleSurface,
-          border = BorderStroke(1.dp, palette.hairline),
+        Row(
           modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+          Box(
+            modifier = Modifier
+              .size(24.dp)
+              .clip(CircleShape)
+              .background(palette.awaitingBg),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+              contentDescription = null,
+              tint = palette.awaitingFg,
+              modifier = Modifier.size(14.dp),
+            )
+          }
+          Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             Text(
-              text = strings.askReasonLabel,
-              color = palette.mutedText,
-              fontSize = 12.sp,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-              text = payload.reason,
-              color = palette.secondaryText,
+              text = strings.askTitle,
+              color = palette.primaryText,
               fontSize = 14.sp,
-              lineHeight = 20.sp,
-            )
-          }
-        }
-      }
-
-      payload.questions.forEachIndexed { index, question ->
-        if (index > 0) {
-          HorizontalDivider(color = palette.hairline, thickness = 1.dp)
-        }
-
-        val picked = selectedOptionIdsByQuestion[question.id].orEmpty()
-        val customText = customTextByQuestion[question.id].orEmpty()
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          if (!question.header.isNullOrBlank()) {
-            Text(
-              text = question.header,
-              color = palette.awaitingFg,
-              fontSize = 12.sp,
               fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              modifier = Modifier.semantics { heading() },
+            )
+            if (cleanObjectiveTitle != null) {
+              Text(
+                text = "· $cleanObjectiveTitle",
+                color = palette.mutedText,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = palette.awaitingBg,
+          ) {
+            Text(
+              text = waitingPillLabel,
+              color = palette.awaitingFg,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             )
           }
+        }
+
+        if (payload.reason.isNotBlank()) {
           Text(
-            text = question.text,
-            color = palette.primaryText,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            lineHeight = 21.sp,
+            text = payload.reason,
+            color = palette.secondaryText,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
           )
-          Text(
-            text = if (question.multiSelect) strings.askMultiSelectHint else strings.askSingleSelectHint,
-            color = palette.mutedText,
-            fontSize = 12.sp,
-          )
+        }
+
+        payload.questions.forEachIndexed { index, question ->
+          if (index > 0) {
+            HorizontalDivider(color = palette.hairline, thickness = 1.dp)
+          }
+
+          val picked = selectedOptionIdsByQuestion[question.id].orEmpty()
+          val customText = customTextByQuestion[question.id].orEmpty()
 
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            question.options.forEach { option ->
-              val isPicked = option.id in picked
-              val role = if (question.multiSelect) Role.Checkbox else Role.RadioButton
-              val optionEnabled = isInteractive && (!question.multiSelect || isPicked || picked.size < MAX_QUESTION_OPTIONS)
+            if (!question.header.isNullOrBlank()) {
+              Text(
+                text = question.header,
+                color = palette.awaitingFg,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+            Text(
+              text = question.text,
+              color = palette.primaryText,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Medium,
+              lineHeight = 20.sp,
+            )
 
-              Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isPicked) palette.awaitingBg.copy(alpha = 0.55f) else palette.subtleSurface,
-                border = BorderStroke(
-                  width = 1.dp,
-                  color = if (isPicked) palette.awaitingFg else palette.hairline,
-                ),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .clip(RoundedCornerShape(12.dp))
-                  .clickable(
-                    enabled = optionEnabled,
-                    role = role,
-                    onClick = {
-                      val next = if (question.multiSelect) {
-                        if (isPicked) picked.filterNot { it == option.id }
-                        else if (picked.size < MAX_QUESTION_OPTIONS) picked + option.id
-                        else picked
-                      } else {
-                        if (isPicked) emptyList() else listOf(option.id)
-                      }
-                      selectedOptionIdsByQuestion[question.id] = next
-                    },
-                  )
-                  .semantics(mergeDescendants = true) {
-                    selected = isPicked
-                  },
-              ) {
-                Row(
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              question.options.forEach { option ->
+                val isPicked = option.id in picked
+                val role = if (question.multiSelect) Role.Checkbox else Role.RadioButton
+                val optionEnabled = isInteractive && (!question.multiSelect || isPicked || picked.size < MAX_QUESTION_OPTIONS)
+
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = if (isPicked) palette.awaitingBg else palette.subtleSurface,
+                  border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isPicked) palette.awaitingFg.copy(alpha = 0.65f) else palette.hairline,
+                  ),
                   modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                  verticalAlignment = Alignment.Top,
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Icon(
-                    imageVector = when {
-                      question.multiSelect && isPicked -> Icons.Rounded.CheckBox
-                      question.multiSelect -> Icons.Rounded.CheckBoxOutlineBlank
-                      isPicked -> Icons.Rounded.RadioButtonChecked
-                      else -> Icons.Rounded.RadioButtonUnchecked
-                    },
-                    contentDescription = null,
-                    tint = if (isPicked) palette.awaitingFg else palette.mutedText,
-                    modifier = Modifier
-                      .padding(top = 1.dp)
-                      .size(20.dp),
-                  )
-                  Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                  ) {
-                    Text(
-                      text = option.label,
-                      color = palette.primaryText,
-                      fontSize = 14.sp,
-                      fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Normal,
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(
+                      enabled = optionEnabled,
+                      role = role,
+                      onClick = {
+                        val next = if (question.multiSelect) {
+                          if (isPicked) picked.filterNot { it == option.id }
+                          else if (picked.size < MAX_QUESTION_OPTIONS) picked + option.id
+                          else picked
+                        } else {
+                          if (isPicked) emptyList() else listOf(option.id)
+                        }
+                        selectedOptionIdsByQuestion[question.id] = next
+                      },
                     )
-                    if (!option.description.isNullOrBlank()) {
+                    .semantics(mergeDescendants = true) {
+                      selected = isPicked
+                    },
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .heightIn(min = 44.dp)
+                      .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Icon(
+                      imageVector = when {
+                        question.multiSelect && isPicked -> Icons.Rounded.CheckBox
+                        question.multiSelect -> Icons.Rounded.CheckBoxOutlineBlank
+                        isPicked -> Icons.Rounded.RadioButtonChecked
+                        else -> Icons.Rounded.RadioButtonUnchecked
+                      },
+                      contentDescription = null,
+                      tint = if (isPicked) palette.awaitingFg else palette.mutedText,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Column(
+                      modifier = Modifier.weight(1f),
+                      verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
                       Text(
-                        text = option.description,
-                        color = palette.mutedText,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                        text = option.label,
+                        color = palette.primaryText,
+                        fontSize = 14.sp,
+                        fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Normal,
                       )
+                      if (!option.description.isNullOrBlank()) {
+                        Text(
+                          text = option.description,
+                          color = palette.mutedText,
+                          fontSize = 12.sp,
+                          lineHeight = 16.sp,
+                        )
+                      }
                     }
                   }
                 }
               }
             }
-          }
 
-          OutlinedTextField(
-            value = customText,
-            onValueChange = { next ->
-              if (isInteractive) {
-                customTextByQuestion[question.id] = next.take(MAX_QUESTION_TEXT_LENGTH)
-              }
-            },
-            enabled = isInteractive,
-            label = { Text(strings.askCustomInputLabel) },
-            placeholder = { Text(strings.askCustomInputPlaceholder) },
-            supportingText = {
-              Text(
-                text = "${customText.length}/$MAX_QUESTION_TEXT_LENGTH",
-                color = palette.mutedText,
-                fontSize = 11.sp,
-              )
-            },
-            minLines = 1,
-            maxLines = 4,
-            modifier = Modifier.fillMaxWidth(),
+            OutlinedTextField(
+              value = customText,
+              onValueChange = { next ->
+                if (isInteractive) {
+                  customTextByQuestion[question.id] = next.take(MAX_QUESTION_TEXT_LENGTH)
+                }
+              },
+              enabled = isInteractive,
+              placeholder = { Text(strings.askCustomInputLabel, fontSize = 13.sp) },
+              supportingText = if (customText.isNotEmpty()) {
+                {
+                  Text(
+                    text = "${customText.length}/$MAX_QUESTION_TEXT_LENGTH",
+                    color = palette.mutedText,
+                    fontSize = 11.sp,
+                  )
+                }
+              } else null,
+              minLines = 1,
+              maxLines = 3,
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
+
+        AttentionCardProtectionNotice(
+          status = status,
+          readOnly = effectiveReadOnly,
+          errorMessage = errorMessage,
+          strings = strings,
+          palette = palette,
+        )
+
+        Button(
+          onClick = { onDecide(renderedSelection, candidateDecision) },
+          enabled = canSubmit,
+          shape = RoundedCornerShape(10.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = palette.primaryActionBg,
+            contentColor = palette.primaryActionFg,
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp),
+        ) {
+          Text(
+            text = if (status == AttentionCardStatus.SUBMITTING) strings.askSubmitting else strings.askSubmit,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
           )
         }
       }
-
-      AttentionCardProtectionNotice(
-        status = status,
-        readOnly = effectiveReadOnly,
-        errorMessage = errorMessage,
-        strings = strings,
-        palette = palette,
-      )
-
-      if (isInteractive && !canSubmit) {
-        Text(
-          text = strings.askAnswerAllHint,
-          color = palette.mutedText,
-          fontSize = 12.sp,
-        )
-      }
-
-      Button(
-        onClick = { onDecide(renderedSelection, candidateDecision) },
-        enabled = canSubmit,
-        colors = ButtonDefaults.buttonColors(
-          containerColor = palette.primaryActionBg,
-          contentColor = palette.primaryActionFg,
-        ),
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 48.dp),
-      ) {
-        Text(
-          text = if (status == AttentionCardStatus.SUBMITTING) strings.askSubmitting else strings.askSubmit,
-          fontSize = 15.sp,
-          fontWeight = FontWeight.SemiBold,
-        )
-      }
     }
-  }
   }
 }
 

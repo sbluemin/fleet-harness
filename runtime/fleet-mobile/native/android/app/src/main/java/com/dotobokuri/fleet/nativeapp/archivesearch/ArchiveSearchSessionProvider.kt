@@ -364,6 +364,7 @@ internal class ArchiveSearchSessionProvider internal constructor(
     }
     val activeConversationKeys = latestActiveObjectives.mapTo(HashSet()) { it.commodoreId to it.objectiveId }
     val aggregate = boardState.aggregate
+    val faceByKey = HashMap<Pair<String, String>, ObjectiveSearchFace>()
     val fresh = ArrayList<SearchableFreshCluster>()
     val activeIdsByOwner = LinkedHashMap<String, Set<String>>()
     for ((ownerId, snapshot) in aggregate.byCommodore) {
@@ -372,6 +373,12 @@ internal class ArchiveSearchSessionProvider internal constructor(
       for (obj in snapshot.objectives) {
         if (obj.commodoreId != ownerId) continue
         ids.add(obj.id)
+        faceByKey[obj.commodoreId to obj.id] = when (obj.boardColumn) {
+          ObjectiveBoardColumn.REVIEW -> ObjectiveSearchFace.REVIEW
+          ObjectiveBoardColumn.ACTIVE -> ObjectiveSearchFace.RUNNING
+          ObjectiveBoardColumn.DONE -> ObjectiveSearchFace.DONE
+          ObjectiveBoardColumn.FRESH -> ObjectiveSearchFace.FRESH
+        }
         val hasActiveConversation = (obj.commodoreId to obj.id) in activeConversationKeys
         if (obj.boardColumn == ObjectiveBoardColumn.FRESH &&
           !obj.hasSession &&
@@ -395,6 +402,16 @@ internal class ArchiveSearchSessionProvider internal constructor(
         }
       }
       activeIdsByOwner[ownerId] = ids
+    }
+    if (latestActiveObjectives.isNotEmpty() && faceByKey.isNotEmpty()) {
+      latestActiveObjectives = latestActiveObjectives.map { record ->
+        val resolvedFace = faceByKey[record.commodoreId to record.objectiveId]
+        if (resolvedFace != null && resolvedFace != record.face) {
+          record.copy(face = resolvedFace)
+        } else {
+          record
+        }
+      }
     }
     latestFreshClusters = fresh
     latestActiveObjectiveIdsByCommodore = activeIdsByOwner
@@ -486,7 +503,10 @@ internal class ArchiveSearchSessionProvider internal constructor(
         generation = expectedGeneration,
         revision = ready.revision,
         total = ready.total,
-        entries = ready.entries,
+        entries = ready.entries.map { entry ->
+          val ownerName = lastCommodoreNames[entry.commodoreId] ?: entry.ownerDisplayName
+          if (ownerName != entry.ownerDisplayName) entry.copy(ownerDisplayName = ownerName) else entry
+        },
       )
     } catch (e: CancellationException) {
       throw e

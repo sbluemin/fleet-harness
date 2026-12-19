@@ -412,6 +412,16 @@ internal fun FleetHomeScreen(
       }
     }
 
+    val openUnifiedOrRosterSearch: () -> Unit = {
+      val openGlobal = moreRegistrations.search?.onOpenGlobal
+      if (openGlobal != null) {
+        if (isCoveredByOverlay) onDismissOverlay?.invoke()
+        openGlobal()
+      } else {
+        openSearchAnimated()
+      }
+    }
+
     val closeSearchAnimated: () -> Unit = {
       clearFocusAndKeyboard()
       coroutineScope.launch {
@@ -806,7 +816,7 @@ internal fun FleetHomeScreen(
                   onOpenDrawer = handleOpenDrawer,
                   railWidthDp = splitListWidthDp,
                   railHeader = {
-                    MoreHomeHeader(model, moreStrings, handleOpenConsoleManager, openSearchAnimated, onRefresh)
+                    MoreHomeHeader(model, moreStrings, handleOpenConsoleManager, openUnifiedOrRosterSearch, onRefresh)
                   },
                   railFooter = {
                     val splitAttentionRows = attentionBridge?.rows.orEmpty()
@@ -925,7 +935,7 @@ internal fun FleetHomeScreen(
                 onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
                 onOpenDrawer = handleOpenDrawer,
                 onOpenConsoleManager = onOpenConsoleManager,
-                onOpenSearch = openSearchAnimated,
+                onOpenSearch = openUnifiedOrRosterSearch,
                 onOpenCreate = handleOpenCreate,
                 onRefresh = onRefresh,
                 onRetry = onRetry,
@@ -1114,6 +1124,8 @@ internal fun FleetHomeScreen(
                 isPresenceSheetOpen = true
               }
             } else null,
+            moreBadgeCount = attentionBridge?.rows?.size ?: 0,
+            moreBadgeUrgent = attentionBridge?.rows?.any { it.expiresAt != null } == true,
           )
         }
       }

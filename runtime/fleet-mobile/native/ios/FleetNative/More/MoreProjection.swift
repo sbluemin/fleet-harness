@@ -104,7 +104,7 @@ enum MoreProjection {
         MoreToolCard(
           key: MoreKeys.attention,
           kind: .attention,
-          iconName: "sparkles",
+          iconName: "bell.badge",
           tone: effectiveAttentionCount > 0 ? .awaiting : .amber,
           title: strings.attentionTitle,
           badge: badge,

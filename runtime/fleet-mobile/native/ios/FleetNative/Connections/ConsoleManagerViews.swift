@@ -2,26 +2,13 @@ import SwiftUI
 
 struct ConsoleMonogramBadge: View {
   let monogram: String
-  let toneIndex: Int
-
-  private static let tones: [Color] = [
-    Color(red: 0.24, green: 0.49, blue: 0.85),
-    Color(red: 0.16, green: 0.58, blue: 0.47),
-    Color(red: 0.78, green: 0.43, blue: 0.18),
-    Color(red: 0.56, green: 0.35, blue: 0.78),
-    Color(red: 0.74, green: 0.26, blue: 0.38),
-    Color(red: 0.20, green: 0.54, blue: 0.65),
-    Color(red: 0.60, green: 0.50, blue: 0.18),
-    Color(red: 0.36, green: 0.42, blue: 0.52),
-  ]
 
   var body: some View {
-    let color = Self.tones[abs(toneIndex) % Self.tones.count]
     Text(monogram)
       .font(.system(size: 14, weight: .semibold, design: .rounded))
-      .foregroundStyle(.white)
+      .foregroundStyle(FleetPalette.inverse)
       .frame(width: 38, height: 38)
-      .background(color.gradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+      .background(FleetPalette.text, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
       .accessibilityHidden(true)
   }
 }
@@ -40,11 +27,11 @@ struct ConsoleRowView: View {
       if typeSize.isAccessibilitySize {
         VStack(alignment: .leading, spacing: 6) {
           HStack {
-            ConsoleMonogramBadge(monogram: console.monogram, toneIndex: console.toneIndex)
+            ConsoleMonogramBadge(monogram: console.monogram)
             if isActive {
               Label(strings.currentBadge, systemImage: "checkmark.circle.fill")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(FleetPalette.positive)
             }
             Spacer(minLength: 0)
             manageButton
@@ -52,9 +39,9 @@ struct ConsoleRowView: View {
           Button(action: onPrimaryTap) {
             VStack(alignment: .leading, spacing: 4) {
               Text(console.label).font(.body.weight(.semibold))
-              Text(strings.stateLabel(console.state)).font(.caption).foregroundStyle(.secondary)
+              Text(strings.stateLabel(console.state)).font(.caption).foregroundStyle(FleetPalette.secondary)
               if let grade = console.accessGrade, console.state == .ready {
-                Text(strings.accessGradeLabel(grade)).font(.caption).foregroundStyle(.secondary)
+                Text(strings.accessGradeLabel(grade)).font(.caption).foregroundStyle(FleetPalette.secondary)
               }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,13 +63,13 @@ struct ConsoleRowView: View {
     HStack(spacing: 12) {
       Button(action: onPrimaryTap) {
         HStack(spacing: 12) {
-          ConsoleMonogramBadge(monogram: console.monogram, toneIndex: console.toneIndex)
+          ConsoleMonogramBadge(monogram: console.monogram)
 
           VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
               Text(console.label)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
                 .lineLimit(1)
 
               if isActive {
@@ -90,8 +77,8 @@ struct ConsoleRowView: View {
                   .font(.caption2.weight(.semibold))
                   .padding(.horizontal, 6)
                   .padding(.vertical, 2)
-                  .background(Color.accentColor.opacity(0.14), in: Capsule())
-                  .foregroundStyle(Color.accentColor)
+                  .background(FleetPalette.positive.opacity(0.14), in: Capsule())
+                  .foregroundStyle(FleetPalette.positive)
               }
             }
 
@@ -101,15 +88,15 @@ struct ConsoleRowView: View {
                 .frame(width: 7, height: 7)
               Text(strings.stateLabel(console.state))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
 
               if let grade = console.accessGrade, console.state == .ready {
                 Text("·")
                   .font(.caption)
-                  .foregroundStyle(.tertiary)
+                  .foregroundStyle(FleetPalette.tertiary)
                 Text(strings.accessGradeLabel(grade))
                   .font(.caption)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(FleetPalette.secondary)
               }
             }
           }
@@ -129,7 +116,7 @@ struct ConsoleRowView: View {
     Button(action: onManageTap) {
       Image(systemName: "ellipsis.circle")
         .font(.title3)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .frame(minWidth: 44, minHeight: 44)
     }
     .buttonStyle(.plain)
@@ -140,9 +127,9 @@ struct ConsoleRowView: View {
 
   private var stateColor: Color {
     switch console.state {
-    case .ready: return .green
+    case .ready: return FleetPalette.positive
     case .closed: return .secondary
-    case .unpaired: return .orange
+    case .unpaired: return FleetPalette.warn
     }
   }
 }
@@ -165,13 +152,13 @@ struct ConsoleActionsSheet: View {
       Form {
         Section {
           HStack(spacing: 12) {
-            ConsoleMonogramBadge(monogram: console.monogram, toneIndex: console.toneIndex)
+            ConsoleMonogramBadge(monogram: console.monogram)
             VStack(alignment: .leading, spacing: 3) {
               Text(console.label)
                 .font(.headline)
               Text(strings.stateLabel(console.state))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
             }
           }
           .padding(.vertical, 2)
@@ -179,11 +166,11 @@ struct ConsoleActionsSheet: View {
           if console.state == .closed {
             Text(strings.closedHint)
               .font(.footnote)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           } else if console.state == .unpaired {
             Text(strings.unpairedHint)
               .font(.footnote)
-              .foregroundStyle(.orange)
+              .foregroundStyle(FleetPalette.warn)
           }
         }
 
@@ -200,7 +187,7 @@ struct ConsoleActionsSheet: View {
               Button(strings.cancel) {
                 isRenaming = false
               }
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
 
               Spacer()
 
@@ -271,6 +258,9 @@ struct ConsoleActionsSheet: View {
           }
         }
       }
+      .scrollContentBackground(.hidden)
+      .background(FleetPalette.canvas)
+      .tint(FleetPalette.text)
       .navigationTitle(strings.manageConsole)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -340,7 +330,7 @@ struct AddConsoleSheet: View {
                 viewModel.connectError = nil
               } label: {
                 Image(systemName: "xmark.circle.fill")
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(FleetPalette.secondary)
               }
               .buttonStyle(.plain)
               .accessibilityLabel(strings.clearInput)
@@ -380,7 +370,7 @@ struct AddConsoleSheet: View {
           Section {
             HStack(alignment: .top, spacing: 10) {
               Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(FleetPalette.coral)
                 .padding(.top, 2)
               Text(error)
                 .font(.subheadline)
@@ -413,6 +403,9 @@ struct AddConsoleSheet: View {
           .accessibilityIdentifier("sheetSubmitConnectButton")
         }
       }
+      .scrollContentBackground(.hidden)
+      .background(FleetPalette.canvas)
+      .tint(FleetPalette.text)
       .navigationTitle(isRepair ? strings.repair : strings.addConsole)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

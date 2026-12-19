@@ -1178,3 +1178,42 @@ struct ObjectiveStartResponse: Decodable, Sendable {
 struct ObjectiveServerErrorBody: Decodable, Sendable {
   let error: String?
 }
+
+/// The same pending decision appears in the home feed, Flow and the detail view.
+struct ObjectiveReview: Equatable, Sendable {
+  enum Kind: String, Sendable { case criteria, followup, review }
+  let kind: Kind
+  let reason: String?
+
+  static func kind(hasProposals: Bool, hasOpenFollowup: Bool) -> Kind {
+    if hasProposals { return .criteria }
+    return hasOpenFollowup ? .followup : .review
+  }
+
+  func title(ko: Bool) -> String {
+    switch kind {
+    case .criteria: return ko ? "기준 승인" : "Approve criteria"
+    case .followup: return ko ? "후속 선택" : "Choose follow-up"
+    case .review: return ko ? "완료 검토" : "Review completion"
+    }
+  }
+
+  func summary(ko: Bool) -> String {
+    if let reason, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return reason }
+    switch kind {
+    case .criteria: return ko ? "제안된 기준을 승인하거나 거절해 주세요." : "Approve or reject proposed criteria."
+    case .followup: return ko ? "이어서 진행할 목표를 선택해 주세요." : "Choose which objective to pursue next."
+    case .review: return ko ? "결과를 확인하고 완료 여부를 결정해 주세요." : "Check the results before marking complete."
+    }
+  }
+}
+
+extension ObjectiveItem {
+  var pendingReview: ObjectiveReview? {
+    guard flowColumn == .review else { return nil }
+    let kind = ObjectiveReview.kind(hasProposals: !criteriaProposals.isEmpty,
+                                    hasOpenFollowup: followups.contains { $0.state == "open" })
+    let reason = personHolds.first { $0.isUnsettled && $0.target == kind.rawValue }?.reason
+    return ObjectiveReview(kind: kind, reason: reason)
+  }
+}

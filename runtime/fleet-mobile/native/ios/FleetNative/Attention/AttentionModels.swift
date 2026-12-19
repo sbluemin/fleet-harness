@@ -9,12 +9,29 @@ enum AttentionDestination: Hashable, Sendable {
   case entry(entryId: String, itemId: String, ownerId: String?)
 }
 
+extension AttentionDestination {
+  /// The owner a destination names; `approvals` names none (Home's projection already filtered it by owner).
+  var attentionOwnerId: String? {
+    switch self {
+    case .commander(let owner, _), .information(let owner, _), .question(let owner, _): return owner
+    case .entry(_, _, let owner): return owner
+    case .approvals: return nil
+    }
+  }
+}
+
 struct AttentionRow: Identifiable, Equatable, Sendable {
   let id: String
   let title: String
   let detail: String
   let expiresAt: Int64?
   let destination: AttentionDestination
+  var kind: String?
+  var approvalOwnerId: String?
+  var isReview: Bool {
+    if case .information = destination { return true }
+    return false
+  }
 }
 
 struct AttentionScope: Hashable, Sendable {
@@ -58,6 +75,7 @@ struct AttentionRequest: Hashable, Sendable {
   let id: String
   let ownerId: String
   let payload: Payload
+  var questionObjectiveId: String?
 
   var kind: Kind {
     switch payload {

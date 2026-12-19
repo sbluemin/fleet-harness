@@ -313,7 +313,7 @@ private struct DirectObjectiveDetailContainer: View {
         ProgressView()
         Text(strings.loadingObjectives)
           .fleetFont(.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
@@ -603,7 +603,7 @@ struct ObjectiveListView: View {
         Button(action: onReturnToOrigin) {
           Image(systemName: "chevron.backward")
             .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
@@ -618,7 +618,7 @@ struct ObjectiveListView: View {
 
       Text(strings.flowTitle)
         .fleetFont(.headline, weight: .semibold)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .lineLimit(1)
         .accessibilityAddTraits(.isHeader)
         .accessibilityLabel(strings.allObjectivesTitle)
@@ -632,7 +632,7 @@ struct ObjectiveListView: View {
           } label: {
             Image(systemName: "plus")
               .font(.system(size: 16, weight: .semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .frame(width: 44, height: 44)
               .contentShape(Rectangle())
           }
@@ -652,7 +652,7 @@ struct ObjectiveListView: View {
             } else {
               Image(systemName: "arrow.clockwise")
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
             }
           }
           .frame(width: 44, height: 44)
@@ -704,7 +704,7 @@ struct ObjectiveListView: View {
         Text("\(count)")
           .fleetFont(.subheadline, weight: .semibold)
           .monospacedDigit()
-          .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : Color.primary)
+          .foregroundStyle(isSelected ? FleetPalette.canvas : Color.primary)
           .padding(.horizontal, 8)
           .frame(minWidth: 48, minHeight: 48)
           .background(isSelected ? Color.primary : MobileHomePalette.subtleFill, in: Capsule())
@@ -748,7 +748,7 @@ struct ObjectiveListView: View {
           .fleetFont(.caption1, weight: isSelected ? .semibold : .regular)
           .foregroundStyle(isSelected ? .primary : .secondary)
           .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-          .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 110 : 68)
+          .fixedSize(horizontal: true, vertical: false)
       }
       .frame(minWidth: 52)
       .contentShape(Rectangle())
@@ -760,7 +760,7 @@ struct ObjectiveListView: View {
     .accessibilityIdentifier("objectiveFilter_\(commodore.commodoreId)")
   }
 
-  // MARK: - Flow Status Tabs (4 count tabs with neutral underline)
+  // MARK: - Flow Status Tabs
 
   private var flowTabBar: some View {
     ScrollView(.horizontal, showsIndicators: false) {
@@ -782,11 +782,11 @@ struct ObjectiveListView: View {
               HStack(spacing: 4) {
                 Text(strings.flowColumnLabel(column))
                   .fleetFont(.subheadline, weight: isSelected ? .semibold : .regular)
-                  .foregroundStyle(isSelected ? .primary : .secondary)
+                  .foregroundStyle(isSelected ? column.tint : FleetPalette.secondary)
                 Text("\(count)")
                   .fleetFont(.subheadline, weight: isSelected ? .semibold : .regular)
                   .monospacedDigit()
-                  .foregroundStyle(isSelected ? .primary : .secondary)
+                  .foregroundStyle(isSelected ? column.tint : FleetPalette.secondary)
               }
               .padding(.horizontal, 10)
               .padding(.top, 8)
@@ -797,7 +797,7 @@ struct ObjectiveListView: View {
                   .frame(height: 2)
                 if isSelected {
                   Rectangle()
-                    .fill(Color.primary)
+                    .fill(column.tint)
                     .frame(height: 2)
                     .matchedGeometryEffect(id: "flowTabUnderline", in: tabUnderlineNamespace)
                 }
@@ -820,13 +820,13 @@ struct ObjectiveListView: View {
   private func retryBanner(_ message: String) -> some View {
     HStack(alignment: .top, spacing: 10) {
       Image(systemName: "exclamationmark.triangle.fill")
-        .foregroundStyle(.orange)
+        .foregroundStyle(FleetPalette.warn)
         .padding(.top, 2)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 6) {
         Text(message)
           .fleetFont(.footnote)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
         Button(strings.retry) {
           store.retry()
         }
@@ -851,7 +851,7 @@ struct ObjectiveListView: View {
         ProgressView()
         Text(strings.loadingObjectives)
           .fleetFont(.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
       }
       .frame(maxWidth: .infinity)
       .padding(.vertical, 48)
@@ -980,14 +980,28 @@ private struct ObjectiveRowView: View {
       VStack(alignment: .leading, spacing: 6) {
         Text(objective.title)
           .fleetFont(.body, weight: .semibold)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
           .fixedSize(horizontal: false, vertical: true)
+
+        if let review = objective.pendingReview {
+          let label = review.title(ko: strings.isKorean)
+          Text(strings.isKorean ? "내 차례 · \(label)" : "Your turn · \(label)")
+            .fleetFont(.caption1, weight: .semibold)
+            .foregroundStyle(FleetPalette.apex)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(FleetPalette.apex.opacity(0.12), in: Capsule())
+          Text(review.summary(ko: strings.isKorean))
+            .fleetFont(.footnote)
+            .foregroundStyle(FleetPalette.secondary)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+        }
 
         if let time = strings.formatTimestamp(objective.effectiveUpdatedAt) {
           Text(time)
             .fleetFont(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
         }
 
@@ -999,18 +1013,18 @@ private struct ObjectiveRowView: View {
           }
           Text(commodoreName)
             .fleetFont(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
           if let progressText = objective.missionProgressText {
-            Text("·")
-              .fleetFont(.footnote)
-              .foregroundStyle(.tertiary)
-              .accessibilityHidden(true)
+            ObjectiveProgressRing(
+              fraction: Double(objective.completedMissionCount) / Double(max(1, objective.totalMissionCount)),
+              color: objective.flowColumn.tint
+            )
             Text(progressText)
               .fleetFont(.footnote)
               .monospacedDigit()
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
         }
         .padding(.top, 2)
@@ -1028,6 +1042,9 @@ private struct ObjectiveRowView: View {
 
   private var accessibilityLabelText: String {
     var parts = [objective.title, commodoreName, strings.flowColumnLabel(objective.flowColumn)]
+    if let review = objective.pendingReview {
+      parts += [review.title(ko: strings.isKorean), review.summary(ko: strings.isKorean)]
+    }
     if objective.totalMissionCount > 0 {
       parts.append(strings.missionProgress(done: objective.completedMissionCount, total: objective.totalMissionCount))
     }
@@ -1279,7 +1296,7 @@ private struct CreateObjectiveSheet: View {
           Section {
             Text(strings.noTheaterAvailable)
               .fleetFont(.footnote)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
         }
 
@@ -1299,7 +1316,7 @@ private struct CreateObjectiveSheet: View {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle")
               .fleetFont(.footnote)
-              .foregroundStyle(.red)
+              .foregroundStyle(FleetPalette.coral)
           }
         }
       }
@@ -1358,5 +1375,34 @@ private struct CreateObjectiveSheet: View {
         }
       }
     }
+  }
+}
+
+extension ObjectiveFlowColumn {
+  var tint: Color {
+    switch self {
+    case .fresh: return FleetPalette.text
+    case .active: return FleetPalette.aurora
+    case .review: return FleetPalette.apex
+    case .done: return FleetPalette.positive
+    }
+  }
+}
+
+struct ObjectiveProgressRing: View {
+  let fraction: Double
+  let color: Color
+
+  var body: some View {
+    Circle()
+      .stroke(color.opacity(0.22), lineWidth: 2)
+      .overlay {
+        Circle()
+          .trim(from: 0, to: fraction)
+          .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+          .rotationEffect(.degrees(-90))
+      }
+      .frame(width: 12, height: 12)
+      .accessibilityHidden(true)
   }
 }

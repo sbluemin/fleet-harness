@@ -75,7 +75,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -94,11 +93,6 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleState
 import com.dotobokuri.fleet.nativeapp.connections.QrScannerOverlay
 import com.dotobokuri.fleet.nativeapp.connections.SecureWindowEffect
-
-private val MonogramTones = listOf(
-  Color(0xFF2B6CB0), Color(0xFF0F766E), Color(0xFFB45309), Color(0xFF6B21A8),
-  Color(0xFFBE123C), Color(0xFF3F6212), Color(0xFF3730A3), Color(0xFF991B1B),
-)
 
 /** Opening or dismissing the picker must not invalidate the live session. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -190,7 +184,7 @@ fun ConnectScreen(
 
   val addSheetVisible = showAddSheet || (state.consoles.isNotEmpty() && (state.showAddForm || state.repairTargetId != null))
   val managedConsole = managedConsoleId?.let { id -> state.consoles.firstOrNull { it.id == id } }
-  val canvasBg = if (isDark) Color(0xFF050505) else Color(0xFFF5F5F5)
+  val canvasBg = fleetTokens(isDark).canvas
 
   Box(modifier = Modifier.fillMaxSize()) {
     Surface(modifier = Modifier.fillMaxSize(), color = canvasBg) {
@@ -425,8 +419,7 @@ private fun ConsoleManagerView(
     Text(
       text = strings.wordmark,
       style = MaterialTheme.typography.headlineMedium.copy(
-        fontFamily = FontFamily.Serif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.5).sp,
       ),
       color = MaterialTheme.colorScheme.onBackground,
@@ -505,11 +498,11 @@ private fun ConsoleRowCard(
   onMoreClick: () -> Unit,
   active: Boolean = false,
 ) {
-  val tone = MonogramTones[entry.toneIndex.mod(MonogramTones.size)]
+  val tokens = LocalFleetTokens.current
   val (statusText, dotColor) = when (entry.state) {
-    ConsoleState.READY -> strings.statusReady to Color(0xFF16A34A)
-    ConsoleState.CLOSED -> strings.statusClosed to MaterialTheme.colorScheme.outline
-    ConsoleState.UNPAIRED -> strings.statusUnpaired to MaterialTheme.colorScheme.error
+    ConsoleState.READY -> strings.statusReady to tokens.positive
+    ConsoleState.CLOSED -> strings.statusClosed to tokens.textTertiary
+    ConsoleState.UNPAIRED -> strings.statusUnpaired to tokens.coral
   }
 
   Surface(
@@ -547,10 +540,10 @@ private fun ConsoleRowCard(
     }
     Row(modifier = rowModifier, verticalAlignment = Alignment.CenterVertically) {
       Box(
-        modifier = Modifier.size(40.dp).clip(CircleShape).background(tone.copy(alpha = 0.16f)),
+        modifier = Modifier.size(40.dp).clip(CircleShape).background(tokens.surfaceRaised),
         contentAlignment = Alignment.Center,
       ) {
-        Text(entry.monogram, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = tone)
+        Text(entry.monogram, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.textPrimary)
       }
       Spacer(modifier = Modifier.width(12.dp))
       Column(modifier = Modifier.weight(1f)) {

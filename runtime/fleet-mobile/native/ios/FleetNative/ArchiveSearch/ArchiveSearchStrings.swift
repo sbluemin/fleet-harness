@@ -87,13 +87,12 @@ struct ArchiveSearchStrings: Sendable, Equatable {
     isKorean ? "보관함을 불러오지 못했어요." : "Could not load the archive."
   }
 
-  func archivedWhen(epochMs: Double, now: Date = Date()) -> String {
+  func archivedWhen(epochMs: Double) -> String {
     let date = Date(timeIntervalSince1970: epochMs / 1000.0)
-    let formatter = RelativeDateTimeFormatter()
-    formatter.locale = Locale(identifier: isKorean ? "ko_KR" : "en_US")
-    formatter.unitsStyle = .abbreviated
-    let relative = formatter.localizedString(for: date, relativeTo: now)
-    return isKorean ? "\(relative) 보관" : "archived \(relative)"
+    let style = Date.FormatStyle(date: .abbreviated, time: .shortened)
+      .locale(Locale(identifier: isKorean ? "ko_KR" : "en_US"))
+    let label = date.formatted(style)
+    return isKorean ? "\(label) 보관" : "Archived \(label)"
   }
 
   // MARK: - Archived Finished (Read-Only Collapsible)

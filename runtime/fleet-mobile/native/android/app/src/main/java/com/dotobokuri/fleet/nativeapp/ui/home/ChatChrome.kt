@@ -26,24 +26,23 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 internal val LocalChatChromeTop = compositionLocalOf { 0.dp }
 
 /** The chat page color. Header and dock veils and the tab bar under a chat use it so no seam shows. */
-internal fun chatPageColor(dark: Boolean): Color = if (dark) Color(0xFF050505) else Color(0xFFFCFCFC)
+internal fun chatPageColor(dark: Boolean): Color =
+  com.dotobokuri.fleet.nativeapp.ui.fleetTokens(dark).canvas
 
 /**
  * Header veil: softens continuously from the top of the status bar through the
  * floating header and a short tail below it so scrolled transcript rows stay
- * faintly visible behind the status bar without a horizontal cutoff edge while
- * keeping the clock, buttons, and title chip readable.
+ * full-bleed while keeping the clock, buttons, avatar, and title pill clearly legible
+ * without text colliding behind the pill.
  */
-internal fun Modifier.chatTopFade(color: Color, tail: Dp = 28.dp): Modifier = drawWithCache {
+internal fun Modifier.chatTopFade(color: Color, tail: Dp = 36.dp): Modifier = drawWithCache {
   val fadeHeight = size.height + tail.toPx()
   val brush = Brush.verticalGradient(
-    0.00f to color.copy(alpha = 0.90f),
-    0.18f to color.copy(alpha = 0.86f),
-    0.36f to color.copy(alpha = 0.74f),
-    0.54f to color.copy(alpha = 0.56f),
-    0.70f to color.copy(alpha = 0.34f),
-    0.84f to color.copy(alpha = 0.14f),
-    0.93f to color.copy(alpha = 0.04f),
+    0.00f to color.copy(alpha = 0.98f),
+    0.45f to color.copy(alpha = 0.96f),
+    0.72f to color.copy(alpha = 0.88f),
+    0.84f to color.copy(alpha = 0.62f),
+    0.93f to color.copy(alpha = 0.22f),
     1.00f to color.copy(alpha = 0f),
     startY = 0f,
     endY = fadeHeight,

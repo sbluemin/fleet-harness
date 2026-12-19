@@ -15,6 +15,10 @@ internal data class AttentionRow(
   val detail: String,
   val expiresAt: Long?,
   val destination: AttentionDestination,
+  val ownerId: String? = null,
+  val ownerName: String? = null,
+  val badgeLabel: String? = null,
+  val isReview: Boolean = false,
 )
 
 internal data class AttentionScope(val consoleId: String, val accountKey: String, val sessionKey: String)
@@ -50,7 +54,11 @@ internal data class AttentionRequest(val id: String, val ownerId: String, val pa
     ) : Payload
     // null means the prior description hasn't been loaded. An empty string is a known blank.
     data class Description(val proposerId: String, val before: String?, val after: String, val replaced: Boolean) : Payload
-    data class Ask(val reason: String, val questions: List<AttentionQuestion>) : Payload
+    data class Ask(
+      val reason: String,
+      val questions: List<AttentionQuestion>,
+      val objectiveId: String? = null,
+    ) : Payload
   }
 
   val kind: Kind get() = when (payload) {

@@ -113,7 +113,7 @@ struct ObjectiveDetailView: View {
           ProgressView()
           Text(strings.loadingObjectives)
             .fleetFont(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(MobileHomePalette.canvas)
@@ -348,6 +348,10 @@ struct ObjectiveDetailView: View {
           }
           headerSection(objective)
 
+          if let review = objective.pendingReview {
+            reviewCard(objective, review: review)
+          }
+
           if let actionError {
             sectionDivider
             actionFeedbackRow(message: actionError, isError: true) {
@@ -370,7 +374,8 @@ struct ObjectiveDetailView: View {
             personHoldSection(objective)
           }
 
-          if !objective.followups.isEmpty || !objective.followupBatches.isEmpty {
+          if objective.pendingReview?.kind != .followup,
+             !objective.followups.isEmpty || !objective.followupBatches.isEmpty {
             sectionDivider
             followupsSection(objective)
           }
@@ -385,7 +390,7 @@ struct ObjectiveDetailView: View {
             briefSection(objective)
           }
 
-          if !objective.criteria.isEmpty || !objective.criteriaProposals.isEmpty {
+          if !objective.criteria.isEmpty || (!objective.criteriaProposals.isEmpty && objective.pendingReview?.kind != .criteria) {
             sectionDivider
             criteriaSection(objective)
           }
@@ -431,7 +436,7 @@ struct ObjectiveDetailView: View {
             sectionDivider
             Text(strings.noBriefDetails)
               .fleetFont(.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .frame(maxWidth: .infinity, alignment: .center)
               .padding(.horizontal, 16)
               .padding(.vertical, 28)
@@ -493,14 +498,14 @@ struct ObjectiveDetailView: View {
     return VStack(alignment: .leading, spacing: 8) {
       Text(objective.title)
         .fleetFont(.title3, weight: .semibold)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityAddTraits(.isHeader)
 
       Text(statusParts.joined(separator: " · "))
         .fleetFont(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(objective.flowColumn.tint)
         .fixedSize(horizontal: false, vertical: true)
 
       HStack(alignment: .center, spacing: 6) {
@@ -511,7 +516,7 @@ struct ObjectiveDetailView: View {
 
         Text(affiliationParts.joined(separator: " · "))
           .fleetFont(.footnote)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
 
@@ -519,7 +524,7 @@ struct ObjectiveDetailView: View {
         Text(metricParts.joined(separator: " · "))
           .fleetFont(.caption1, weight: .medium)
           .monospacedDigit()
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
           .padding(.top, 2)
       }
@@ -532,11 +537,11 @@ struct ObjectiveDetailView: View {
   private func inlineErrorRow(_ message: String) -> some View {
     HStack(spacing: 10) {
       Image(systemName: "exclamationmark.triangle")
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .accessibilityHidden(true)
       Text(message)
         .fleetFont(.footnote)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
       Spacer(minLength: 4)
       Button(strings.retry) {
         store.retry()
@@ -559,12 +564,12 @@ struct ObjectiveDetailView: View {
       if !brief.isEmpty {
         Text(strings.briefTitle)
           .fleetFont(.caption1, weight: .semibold)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .accessibilityAddTraits(.isHeader)
 
         Text(brief)
           .fleetFont(.subheadline)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .lineLimit(shouldAllowToggle && !isBriefExpanded ? 3 : nil)
           .fixedSize(horizontal: false, vertical: true)
 
@@ -584,7 +589,7 @@ struct ObjectiveDetailView: View {
               Image(systemName: isBriefExpanded ? "chevron.up" : "chevron.down")
                 .font(.caption2.weight(.semibold))
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
           }
           .accessibilityIdentifier("objectiveBriefToggle")
         }
@@ -595,10 +600,10 @@ struct ObjectiveDetailView: View {
           Text(strings.criteriaProgress(met: objective.metCriteriaCount, total: objective.totalCriteriaCount))
             .fleetFont(.caption1)
             .monospacedDigit()
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
           ProgressView(value: objective.criteriaProgressFraction)
             .progressViewStyle(.linear)
-            .tint(.primary)
+            .tint(FleetPalette.aurora)
         }
         .padding(.top, brief.isEmpty ? 0 : 4)
       }
@@ -610,6 +615,94 @@ struct ObjectiveDetailView: View {
 
   // MARK: - Criteria Section
 
+  @ViewBuilder
+  private func proposalCards(_ objective: ObjectiveItem) -> some View {
+    if !objective.criteriaProposals.isEmpty {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 8) {
+          Image(systemName: "clock")
+            .foregroundStyle(FleetPalette.secondary)
+            .accessibilityHidden(true)
+          Text(strings.pendingProposalsNotice(objective.criteriaProposals.count))
+            .fleetFont(.caption1, weight: .medium)
+            .foregroundStyle(FleetPalette.secondary)
+        }
+        ForEach(objective.criteriaProposals) { proposal in
+          let targetCriterion = proposal.target.flatMap { targetId in
+            objective.criteria.first { $0.id == targetId }
+          }
+          VStack(alignment: .leading, spacing: 6) {
+            Text(strings.proposalKindLabel(proposal.kind))
+              .fleetFont(.caption2, weight: .semibold)
+              .foregroundStyle(FleetPalette.secondary)
+            if proposal.kind == "revise", let oldText = targetCriterion?.text {
+              Text(oldText)
+                .fleetFont(.caption1)
+                .strikethrough()
+                .foregroundStyle(FleetPalette.secondary)
+            }
+            if proposal.kind == "retire" {
+              Text(targetCriterion?.text ?? proposal.text ?? "")
+                .fleetFont(.subheadline)
+                .strikethrough()
+                .foregroundStyle(FleetPalette.text)
+            } else if proposal.kind == "recheck" {
+              Text(targetCriterion?.text ?? proposal.text ?? "")
+                .fleetFont(.subheadline)
+                .foregroundStyle(FleetPalette.text)
+            } else if let text = proposal.text, !text.isEmpty {
+              Text(text)
+                .fleetFont(.subheadline)
+                .foregroundStyle(FleetPalette.text)
+            }
+            if let reason = proposal.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+              Text(reason)
+                .fleetFont(.caption1)
+                .foregroundStyle(FleetPalette.secondary)
+            }
+            if canMutateObjective && !objective.isDone {
+              HStack(spacing: 8) {
+                Button(strings.rejectProposal) {
+                  runMutation {
+                    try await store.rejectCriterionProposal(target: target, proposalId: proposal.id)
+                  }
+                }
+                .buttonStyle(.bordered)
+                .tint(.primary)
+                .controlSize(.small)
+                .disabled(store.isMutating)
+                Button(strings.approveProposal) {
+                  runMutation {
+                    try await store.approveCriterionProposal(target: target, proposalId: proposal.id)
+                  }
+                }
+                .buttonStyle(ObjectiveNeutralProminentButtonStyle())
+                .disabled(store.isMutating)
+              }
+              .padding(.top, 2)
+            }
+          }
+          .padding(12)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(MobileHomePalette.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        if canMutateObjective && !objective.isDone && objective.criteriaProposals.count > 1 {
+          Button(strings.approveAllProposals) {
+            runMutation {
+              try await store.approveAllCriterionProposals(target: target)
+            }
+          }
+          .buttonStyle(ObjectiveNeutralProminentButtonStyle())
+          .disabled(store.isMutating)
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(MobileHomePalette.subtleFill)
+    }
+  }
+
   private func criteriaSection(_ objective: ObjectiveItem) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       sectionHeader(
@@ -617,104 +710,14 @@ struct ObjectiveDetailView: View {
         countText: strings.criteriaMetSummary(met: objective.metCriteriaCount, total: objective.totalCriteriaCount)
       )
 
-      if !objective.criteriaProposals.isEmpty {
-        VStack(alignment: .leading, spacing: 10) {
-          HStack(spacing: 8) {
-            Image(systemName: "clock")
-              .foregroundStyle(.secondary)
-              .accessibilityHidden(true)
-            Text(strings.pendingProposalsNotice(objective.criteriaProposals.count))
-              .fleetFont(.caption1, weight: .medium)
-              .foregroundStyle(.secondary)
-          }
-
-          ForEach(objective.criteriaProposals) { proposal in
-            let targetCriterion = proposal.target.flatMap { targetId in
-              objective.criteria.first { $0.id == targetId }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-              Text(strings.proposalKindLabel(proposal.kind))
-                .fleetFont(.caption2, weight: .semibold)
-                .foregroundStyle(.secondary)
-
-              if proposal.kind == "revise", let oldText = targetCriterion?.text {
-                Text(oldText)
-                  .fleetFont(.caption1)
-                  .strikethrough()
-                  .foregroundStyle(.secondary)
-              }
-
-              if proposal.kind == "retire" {
-                Text(targetCriterion?.text ?? proposal.text ?? "")
-                  .fleetFont(.subheadline)
-                  .strikethrough()
-                  .foregroundStyle(.primary)
-              } else if proposal.kind == "recheck" {
-                Text(targetCriterion?.text ?? proposal.text ?? "")
-                  .fleetFont(.subheadline)
-                  .foregroundStyle(.primary)
-              } else if let text = proposal.text, !text.isEmpty {
-                Text(text)
-                  .fleetFont(.subheadline)
-                  .foregroundStyle(.primary)
-              }
-
-              if let reason = proposal.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
-                Text(reason)
-                  .fleetFont(.caption1)
-                  .foregroundStyle(.secondary)
-              }
-
-              if canMutateObjective && !objective.isDone {
-                HStack(spacing: 8) {
-                  Button(strings.rejectProposal) {
-                    runMutation {
-                      try await store.rejectCriterionProposal(target: target, proposalId: proposal.id)
-                    }
-                  }
-                  .buttonStyle(.bordered)
-                  .tint(.primary)
-                  .controlSize(.small)
-                  .disabled(store.isMutating)
-
-                  Button(strings.approveProposal) {
-                    runMutation {
-                      try await store.approveCriterionProposal(target: target, proposalId: proposal.id)
-                    }
-                  }
-                  .buttonStyle(ObjectiveNeutralProminentButtonStyle())
-                  .disabled(store.isMutating)
-                }
-                .padding(.top, 2)
-              }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(MobileHomePalette.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-          }
-
-          if canMutateObjective && !objective.isDone && objective.criteriaProposals.count > 1 {
-            Button(strings.approveAllProposals) {
-              runMutation {
-                try await store.approveAllCriterionProposals(target: target)
-              }
-            }
-            .buttonStyle(ObjectiveNeutralProminentButtonStyle())
-            .disabled(store.isMutating)
-          }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MobileHomePalette.subtleFill)
-      }
+      if objective.pendingReview?.kind != .criteria { proposalCards(objective) }
 
       if !objective.criteria.isEmpty {
         ForEach(Array(objective.criteria.enumerated()), id: \.element.id) { index, criterion in
           HStack(alignment: .top, spacing: 10) {
             Image(systemName: criterion.isMet ? "checkmark.circle.fill" : "circle")
               .font(.body)
-              .foregroundStyle(criterion.isMet ? .primary : .secondary)
+              .foregroundStyle(criterion.isMet ? FleetPalette.positive : FleetPalette.secondary)
               .padding(.top, 1)
               .accessibilityLabel(strings.criterionStateAccessibility(isMet: criterion.isMet))
 
@@ -727,7 +730,7 @@ struct ObjectiveDetailView: View {
               if let evidence = criterion.trimmedEvidence {
                 Text(strings.criterionEvidence(evidence))
                   .fleetFont(.caption1)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(FleetPalette.secondary)
                   .fixedSize(horizontal: false, vertical: true)
               }
             }
@@ -785,7 +788,7 @@ struct ObjectiveDetailView: View {
               Text("\(index + 1)")
                 .fleetFont(.caption2, weight: .semibold)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
 
               Text(mission.displayTitle)
                 .fleetFont(.subheadline, weight: .medium)
@@ -795,12 +798,12 @@ struct ObjectiveDetailView: View {
 
             Text(roleName)
               .fleetFont(.caption1)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
 
             if mission.hasSeparateBody {
               Text(mission.text)
                 .fleetFont(.caption1)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -815,7 +818,7 @@ struct ObjectiveDetailView: View {
             if mission.unplaced == true && !mission.done {
               Text(strings.unplacedMission)
                 .fleetFont(.caption2, weight: .medium)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
             }
           }
 
@@ -824,7 +827,7 @@ struct ObjectiveDetailView: View {
           if mission.done {
             Image(systemName: "checkmark.circle.fill")
               .font(.body)
-              .foregroundStyle(Color.primary.opacity(0.75))
+              .foregroundStyle(FleetPalette.positive)
               .accessibilityLabel(strings.missionStateAccessibility(done: true))
           }
         }
@@ -832,7 +835,7 @@ struct ObjectiveDetailView: View {
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .id(mission.id)
-        .background(focusMissionId == mission.id ? Color.accentColor.opacity(0.08) : Color.clear)
+        .background(focusMissionId == mission.id ? FleetPalette.aurora.opacity(0.08) : Color.clear)
         .accessibilityElement(children: .combine)
 
         if index < objective.missions.count - 1 {
@@ -859,19 +862,19 @@ struct ObjectiveDetailView: View {
             if let header = decision.question.header, !header.isEmpty {
               Text(header)
                 .fleetFont(.caption2, weight: .semibold)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
             }
             Spacer(minLength: 4)
             if let time = strings.formatTimestamp(decision.updatedAt ?? decision.at) {
               Text(time)
                 .fleetFont(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(FleetPalette.tertiary)
             }
           }
 
           Text(decision.question.text)
             .fleetFont(.subheadline)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
 
           if !answer.isEmpty {
@@ -949,7 +952,7 @@ struct ObjectiveDetailView: View {
           HStack(alignment: .center, spacing: 10) {
             Image(systemName: resultSymbol(for: entry))
               .font(.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .frame(width: 28, height: 28)
               .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
               .accessibilityHidden(true)
@@ -957,14 +960,14 @@ struct ObjectiveDetailView: View {
             VStack(alignment: .leading, spacing: 3) {
               Text(title)
                 .fleetFont(.subheadline, weight: .medium)
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
 
               if let subtitle = resultSubtitle(for: entry) {
                 Text(subtitle)
                   .fleetFont(.caption1)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(FleetPalette.secondary)
                   .multilineTextAlignment(.leading)
                   .fixedSize(horizontal: false, vertical: true)
               }
@@ -972,7 +975,7 @@ struct ObjectiveDetailView: View {
               if let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
                 Text(note)
                   .fleetFont(.caption1)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(FleetPalette.secondary)
                   .multilineTextAlignment(.leading)
                   .fixedSize(horizontal: false, vertical: true)
               }
@@ -982,7 +985,7 @@ struct ObjectiveDetailView: View {
 
             Image(systemName: "chevron.right")
               .font(.caption.weight(.semibold))
-              .foregroundStyle(.tertiary)
+              .foregroundStyle(FleetPalette.tertiary)
               .accessibilityHidden(true)
           }
           .padding(.horizontal, 16)
@@ -1010,7 +1013,7 @@ struct ObjectiveDetailView: View {
       HStack {
         Text(strings.retrospectiveTitle)
           .fleetFont(.caption1, weight: .semibold)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .accessibilityAddTraits(.isHeader)
         Spacer()
         Button {
@@ -1028,7 +1031,7 @@ struct ObjectiveDetailView: View {
             Image(systemName: isRetroExpanded ? "chevron.up" : "chevron.down")
               .font(.caption2.weight(.semibold))
           }
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
         }
       }
 
@@ -1053,17 +1056,17 @@ struct ObjectiveDetailView: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(title)
         .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
       ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
         VStack(alignment: .leading, spacing: 2) {
           Text(pair.point)
             .fleetFont(.subheadline)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
           if !pair.detail.isEmpty {
             Text(pair.detail)
               .fleetFont(.caption1)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
         }
@@ -1090,12 +1093,12 @@ struct ObjectiveDetailView: View {
     HStack {
       Text(title)
         .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
       Spacer()
       Text(countText)
         .fleetFont(.caption1)
         .monospacedDigit()
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
     }
     .padding(.horizontal, 16)
     .padding(.bottom, 6)
@@ -1157,11 +1160,11 @@ struct ObjectiveDetailView: View {
   private func actionFeedbackRow(message: String, isError: Bool, onDismiss: @escaping () -> Void) -> some View {
     HStack(spacing: 10) {
       Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-        .foregroundStyle(isError ? .red : .secondary)
+        .foregroundStyle(isError ? FleetPalette.coral : .secondary)
         .accessibilityHidden(true)
       Text(message)
         .fleetFont(.footnote)
-        .foregroundStyle(isError ? .red : .primary)
+        .foregroundStyle(isError ? FleetPalette.coral : .primary)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 4)
       Button {
@@ -1169,7 +1172,7 @@ struct ObjectiveDetailView: View {
       } label: {
         Image(systemName: "xmark")
           .font(.caption.weight(.semibold))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
       }
       .buttonStyle(.plain)
     }
@@ -1177,6 +1180,42 @@ struct ObjectiveDetailView: View {
     .padding(.vertical, 10)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(MobileHomePalette.subtleFill)
+  }
+
+  private func reviewCard(_ objective: ObjectiveItem, review: ObjectiveReview) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Label(review.title(ko: strings.isKorean), systemImage: "checklist")
+        .fleetFont(.subheadline, weight: .semibold)
+        .foregroundStyle(FleetPalette.apex)
+        .accessibilityAddTraits(.isHeader)
+      Text(review.summary(ko: strings.isKorean))
+        .fleetFont(.footnote)
+        .foregroundStyle(FleetPalette.text)
+      switch review.kind {
+      case .criteria:
+        proposalCards(objective)
+      case .followup:
+        followupsSection(objective)
+      case .review:
+        if canMutateObjective {
+          Button {
+            pendingConfirmation = .complete
+          } label: {
+            Label(strings.completeAction, systemImage: "checkmark.circle.fill")
+              .fleetFont(.footnote, weight: .semibold)
+          }
+          .buttonStyle(ObjectiveNeutralProminentButtonStyle())
+          .disabled(store.isMutating || objective.hasPendingEdits)
+          .accessibilityIdentifier("objectiveCompleteButton")
+        }
+      }
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 16))
+    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(FleetPalette.apex.opacity(0.36)))
+    .padding(.horizontal, 16)
+    .padding(.bottom, 12)
   }
 
   private func actionBarSection(_ objective: ObjectiveItem) -> some View {
@@ -1247,14 +1286,15 @@ struct ObjectiveDetailView: View {
               .accessibilityIdentifier("objectiveHandOffButton")
             }
 
-            if objective.awaitingReview {
+            if objective.awaitingReview && objective.pendingReview?.kind != .review {
               Button {
                 pendingConfirmation = .complete
               } label: {
                 Label(strings.completeAction, systemImage: "checkmark.circle.fill")
                   .fleetFont(.footnote, weight: .semibold)
               }
-              .buttonStyle(ObjectiveNeutralProminentButtonStyle())
+              .buttonStyle(.bordered)
+              .tint(FleetPalette.secondary)
               .disabled(store.isMutating || completeBlockedReason != nil)
               .accessibilityIdentifier("objectiveCompleteButton")
             }
@@ -1265,8 +1305,11 @@ struct ObjectiveDetailView: View {
               } label: {
                 Label(strings.stopAction, systemImage: "stop.fill")
                   .fleetFont(.footnote, weight: .medium)
+                  .foregroundStyle(FleetPalette.coral)
+                  .padding(.horizontal, 6)
+                  .frame(minHeight: 36)
               }
-              .buttonStyle(.bordered)
+              .buttonStyle(.plain)
               .controlSize(.small)
               .disabled(store.isMutating)
               .accessibilityIdentifier("objectiveStopButton")
@@ -1294,12 +1337,12 @@ struct ObjectiveDetailView: View {
         if objective.awaitingReview, let reason = completeBlockedReason {
           Text(reason)
             .fleetFont(.caption1)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 16)
         } else if !objective.awaitingReview, let reason = commenceBlockedReason {
           Text(reason)
             .fleetFont(.caption1)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 16)
         }
       }
@@ -1339,19 +1382,19 @@ struct ObjectiveDetailView: View {
             Spacer(minLength: 4)
             Text(stateLabel)
               .fleetFont(.caption2, weight: .semibold)
-              .foregroundStyle(candidate.state == "open" ? Color.accentColor : .secondary)
+              .foregroundStyle(candidate.state == "open" ? FleetPalette.apex : FleetPalette.secondary)
           }
 
           if let summary = candidate.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
             Text(summary)
               .fleetFont(.caption1)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
 
           if let impact = candidate.userImpact?.trimmingCharacters(in: .whitespacesAndNewlines), !impact.isEmpty {
             Text(impact)
               .fleetFont(.caption2)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
 
           if canActOnFollowups, candidate.state == "open", let candidateId = candidate.id {
@@ -1398,7 +1441,7 @@ struct ObjectiveDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(Color(uiColor: .secondarySystemBackground))
+            .fill(FleetPalette.panel)
         )
         .accessibilityIdentifier("objectiveFollowupCard_\(candidate.id ?? "\(index)")")
       }
@@ -1407,7 +1450,7 @@ struct ObjectiveDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
           Text(ko ? "후속 생성 상태" : "Follow-up creation status")
             .fleetFont(.caption1, weight: .semibold)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
 
           ForEach(objective.followupBatches) { batch in
             ForEach(batch.items) { item in
@@ -1415,7 +1458,7 @@ struct ObjectiveDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(item.title)
                     .fleetFont(.footnote, weight: .medium)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(FleetPalette.text)
                   let itemState: String = {
                     switch item.state {
                     case "creating": return ko ? "생성 중" : "Creating"
@@ -1430,7 +1473,7 @@ struct ObjectiveDetailView: View {
                   let friendlyError = Self.localizedFollowupBatchError(item.error, isKorean: ko)
                   Text(friendlyError.map { "\(itemState) · \($0)" } ?? itemState)
                     .fleetFont(.caption2)
-                    .foregroundStyle(item.state == "failed" ? .red : .secondary)
+                    .foregroundStyle(item.state == "failed" ? FleetPalette.coral : .secondary)
                 }
                 Spacer(minLength: 4)
                 if canMutateObjective && item.isRetryable {
@@ -1453,7 +1496,7 @@ struct ObjectiveDetailView: View {
               .padding(10)
               .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  .fill(Color(uiColor: .secondarySystemBackground))
+                  .fill(FleetPalette.panel)
               )
             }
           }
@@ -1485,13 +1528,13 @@ struct ObjectiveDetailView: View {
     VStack(alignment: .leading, spacing: 8) {
       Text(strings.personHoldBannerTitle)
         .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
 
       ForEach(objective.livePersonHoldTargets, id: \.self) { holdTarget in
         HStack(spacing: 10) {
           Text(strings.personHoldTargetLabel(holdTarget))
             .fleetFont(.footnote, weight: .medium)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
           Spacer(minLength: 4)
           Button(strings.returnToCommodoreAction) {
             pendingConfirmation = .returnHold(target: holdTarget)
@@ -1756,7 +1799,7 @@ private struct ObjectiveEditSheet: View {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle")
               .fleetFont(.footnote)
-              .foregroundStyle(.red)
+              .foregroundStyle(FleetPalette.coral)
           }
         }
       }
@@ -1848,7 +1891,7 @@ private struct ObjectiveContextActionSheet: View {
             if text.isEmpty {
               Text(placeholder)
                 .fleetFont(.body)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(FleetPalette.tertiary)
                 .padding(.top, 8)
                 .padding(.leading, 4)
             }
@@ -1861,7 +1904,7 @@ private struct ObjectiveContextActionSheet: View {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle")
               .fleetFont(.footnote)
-              .foregroundStyle(.red)
+              .foregroundStyle(FleetPalette.coral)
           }
         }
       }
@@ -1929,21 +1972,18 @@ extension EnvironmentValues {
   @Entry var objectiveOwnerPort: ObjectiveOwnerPort? = nil
 }
 
-/// Neutral prominent button style for primary objective actions (commence, resume, steer, complete,
-/// approve, adopt, retry): uses `OpenUIStyle.control` fill + `OpenUIStyle.controlInk` foreground
-/// so Light Mode renders white-on-near-black and Dark Mode renders black-on-near-white (never
-/// system blue and never white-on-white).
+/// High-contrast neutral action, including when the user overrides system appearance.
 struct ObjectiveNeutralProminentButtonStyle: ButtonStyle {
   var compact: Bool = true
   @Environment(\.isEnabled) private var isEnabled
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .foregroundStyle(OpenUIStyle.controlInk)
+      .foregroundStyle(FleetPalette.inverse)
       .padding(.horizontal, compact ? 11 : 16)
       .padding(.vertical, compact ? 6 : 10)
       .background(
-        OpenUIStyle.control,
+        FleetPalette.text,
         in: RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous)
       )
       .opacity(!isEnabled ? 0.38 : (configuration.isPressed ? 0.78 : 1.0))

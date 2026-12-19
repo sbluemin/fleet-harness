@@ -167,39 +167,76 @@ import java.util.Locale
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
-// Precomputed sRGB for the mobile OKLab mix (70% Mongle tone, 30% face).
+// Precomputed sRGB matching Console `--identity-bubble-*` (dark & light) + `--text-on-identity` (#F8F8F8).
 internal data class ConversationAccent(
   val bubble: Color,
   val button: Color,
-  // Keep all eight original fills. Opaque ink gives 4.88:1 or better, even while pending.
-  val ink: Color = Color(0xFF10141B),
-  val icon: Color = Color(0xFF1A2029),
+  val ink: Color = Color(0xFFF8F8F8),
+  val icon: Color = Color(0xFFF8F8F8),
 )
 
 internal fun conversationAccent(tone: String?, dark: Boolean): ConversationAccent = when (tone) {
-  "crimson" -> ConversationAccent(Color(0xFFA57878), Color(0xFFE9A29C))
-  "amber" -> ConversationAccent(Color(0xFFA78D71), Color(0xFFEDC291))
-  "moss" -> ConversationAccent(Color(0xFF7B977C), Color(0xFFABD1A3))
-  "teal" -> ConversationAccent(Color(0xFF689898), Color(0xFF8ED3CE))
-  "cerulean" -> ConversationAccent(Color(0xFF688FA9), Color(0xFF8EC6E7))
-  "indigo" -> ConversationAccent(Color(0xFF7C83A9), Color(0xFFACB3E8))
-  "plum" -> ConversationAccent(Color(0xFF9680A2), Color(0xFFD2AFDD))
-  "rose" -> ConversationAccent(Color(0xFFA47F94), Color(0xFFE7AEC8))
+  "crimson" -> if (dark) {
+    ConversationAccent(Color(0xFFA57878), Color(0xFFE9A29C), Color(0xFFF8F8F8), Color(0xFF0B0B0B))
+  } else {
+    ConversationAccent(Color(0xFF975753), Color(0xFF975753), Color(0xFFF8F8F8), Color(0xFFF8F8F8))
+  }
+  "amber" -> if (dark) {
+    ConversationAccent(Color(0xFFA78D71), Color(0xFFEDC291), Color(0xFFF8F8F8), Color(0xFF0B0B0B))
+  } else {
+    ConversationAccent(Color(0xFF896335), Color(0xFF896335), Color(0xFFF8F8F8), Color(0xFFF8F8F8))
+  }
+  "moss" -> if (dark) {
+    ConversationAccent(Color(0xFF7B977C), Color(0xFFABD1A3), Color(0xFFF8F8F8), Color(0xFF0B0B0B))
+  } else {
+    ConversationAccent(Color(0xFF54774D), Color(0xFF54774D), Color(0xFFF8F8F8), Color(0xFFF8F8F8))
+  }
+  "teal" -> if (dark) {
+    ConversationAccent(Color(0xFF689898), Color(0xFF8ED3CE), Color(0xFFF8F8F8), Color(0xFF0B0B0B))
+  } else {
+    ConversationAccent(Color(0xFF337975), Color(0xFF337975), Color(0xFFF8F8F8), Color(0xFFF8F8F8))
+  }
+  "cerulean" -> if (dark) {
+    ConversationAccent(Color(0xFF688FA9), Color(0xFF8EC6E7), Color(0xFFF8F8F8), Color(0xFF0B0B0B))
+  } else {
+    ConversationAccent(Color(0xFF3C7391), Color(0xFF3C7391), Color(0xFFF8F8F8), Color(0xFFF8F8F8))
+  }
+  "indigo" -> if (dark) {
+    ConversationAccent(Color(0xFF7C83A9), Color(0xFFACB3E8), Color(0xFFF8F8F8), Color(0xFF0B0B0B))
+  } else {
+    ConversationAccent(Color(0xFF616797), Color(0xFF616797), Color(0xFFF8F8F8), Color(0xFFF8F8F8))
+  }
+  "plum" -> if (dark) {
+    ConversationAccent(Color(0xFF9680A2), Color(0xFFD2AFDD), Color(0xFFF8F8F8), Color(0xFF0B0B0B))
+  } else {
+    ConversationAccent(Color(0xFF7E5E88), Color(0xFF7E5E88), Color(0xFFF8F8F8), Color(0xFFF8F8F8))
+  }
+  "rose" -> if (dark) {
+    ConversationAccent(Color(0xFFA47F94), Color(0xFFE7AEC8), Color(0xFFF8F8F8), Color(0xFF0B0B0B))
+  } else {
+    ConversationAccent(Color(0xFF8D5972), Color(0xFF8D5972), Color(0xFFF8F8F8), Color(0xFFF8F8F8))
+  }
   else -> {
-    val fill = if (dark) Color(0xFFF5F5F5) else Color(0xFF1C1C1C)
-    val ink = if (dark) Color(0xFF282828) else Color.White
-    ConversationAccent(fill, fill, ink, ink)
+    val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(dark)
+    ConversationAccent(tokens.brass, tokens.brass, tokens.onBrass, tokens.onBrass)
   }
 }
 
 private const val SENT_BUBBLE_MS = 470
 private const val REDUCED_FADE_MS = 60
 internal val ChatBubbleShape = RoundedCornerShape(22.dp)
+internal fun chatBubbleShape(dark: Boolean) = RoundedCornerShape(if (dark) 22.dp else 18.dp)
 private val BOTTOM_PIN_DP = 32.dp
 internal val CHAT_MAX_BUBBLE_DP = 680.dp
 
-internal fun chatAgentBubbleColors(dark: Boolean): Pair<Color, Color> =
-  if (dark) Color(0xFF252525) to Color(0xFFF5F5F5) else Color(0xFFECECEC) to Color(0xFF1C1C1C)
+internal fun chatAgentBubbleColors(dark: Boolean): Pair<Color, Color> {
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(dark)
+  return if (dark) {
+    tokens.surfacePanel to tokens.textPrimary
+  } else {
+    Color(0xFFF2F2F2) to tokens.textPrimary
+  }
+}
 
 private val SentBubbleEasing = Easing { t ->
   val u = 9.0 * t.coerceIn(0f, 1f).toDouble()
@@ -780,6 +817,7 @@ private fun CommodoreConversationBody(
                   status = entry.status,
                   readOnly = attention.readOnly,
                   errorMessage = entry.errorMessage,
+                  objectiveTitle = entry.objectiveTitle,
                   clock = attention.clock,
                   modifier = Modifier.padding(top = 6.dp),
                 )
@@ -1110,7 +1148,7 @@ private fun MessageBubbleRow(
     Box {
       Surface(
         color = if (item.isHuman) accent.bubble else agentFill,
-        shape = ChatBubbleShape,
+        shape = chatBubbleShape(isDarkTheme),
         modifier = surfaceModifier,
       ) {
         Column(
@@ -1699,12 +1737,13 @@ internal fun ComposerCapsule(
   onSend: () -> Unit,
 ) {
   val dark = LocalFleetDarkTheme.current
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(dark)
   var focused by remember { mutableStateOf(false) }
   Surface(
     modifier = Modifier.fillMaxWidth(),
-    color = if (dark) Color(0xFF2C2C2C) else Color.White,
+    color = tokens.surfaceCapsule,
     shape = RoundedCornerShape(25.dp),
-    border = BorderStroke(1.dp, if (focused) accent.bubble else if (dark) Color(0xFF3D3D3D) else Color(0xFFD3D3D3)),
+    border = BorderStroke(1.dp, if (focused) accent.bubble else tokens.surfaceCapsuleRim),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(start = if (attachmentState != null) 4.dp else 16.dp, end = 1.dp),

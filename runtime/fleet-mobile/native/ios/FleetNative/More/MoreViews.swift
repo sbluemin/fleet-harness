@@ -3,33 +3,11 @@ import SwiftUI
 // MARK: - Adaptive Visual Tokens
 
 enum MoreTonePalette {
-  static func iconForeground(for tone: MoreCardTone) -> Color {
-    switch tone {
-    case .amber: return Color.orange
-    case .awaiting: return Color(red: 0.85, green: 0.47, blue: 0.06)
-    case .cerulean: return Color(red: 0.14, green: 0.52, blue: 0.82)
-    case .teal: return Color(red: 0.10, green: 0.58, blue: 0.52)
-    case .plum: return Color(red: 0.56, green: 0.34, blue: 0.78)
-    case .indigo: return Color.indigo
-    case .neutral: return Color.primary
-    }
-  }
-
-  static func iconBackground(for tone: MoreCardTone, colorScheme: ColorScheme) -> Color {
-    let opacity = colorScheme == .dark ? 0.22 : 0.14
-    switch tone {
-    case .neutral:
-      return Color.secondary.opacity(colorScheme == .dark ? 0.20 : 0.12)
-    default:
-      return iconForeground(for: tone).opacity(opacity)
-    }
-  }
-
   static func badgeForeground(for tone: MoreBadgeTone) -> Color {
     switch tone {
     case .neutral: return Color.secondary
-    case .awaiting: return Color(red: 0.85, green: 0.47, blue: 0.06)
-    case .danger: return Color.red
+    case .awaiting: return FleetPalette.warn
+    case .danger: return FleetPalette.coral
     }
   }
 
@@ -37,29 +15,9 @@ enum MoreTonePalette {
     let opacity = colorScheme == .dark ? 0.24 : 0.14
     switch tone {
     case .neutral: return Color.secondary.opacity(colorScheme == .dark ? 0.22 : 0.12)
-    case .awaiting: return Color(red: 0.85, green: 0.47, blue: 0.06).opacity(opacity)
-    case .danger: return Color.red.opacity(opacity)
+    case .awaiting: return FleetPalette.warn.opacity(opacity)
+    case .danger: return FleetPalette.coral.opacity(opacity)
     }
-  }
-
-  static func cardSurface(colorScheme: ColorScheme) -> Color {
-    #if os(iOS)
-    return Color(uiColor: .secondarySystemGroupedBackground)
-    #else
-    return colorScheme == .dark ? Color.white.opacity(0.08) : Color.white
-    #endif
-  }
-
-  static func canvasBackground(colorScheme: ColorScheme) -> Color {
-    #if os(iOS)
-    return Color(uiColor: .systemGroupedBackground)
-    #else
-    return colorScheme == .dark ? Color.black : Color(white: 0.96)
-    #endif
-  }
-
-  static func hairlineBorder(colorScheme: ColorScheme) -> Color {
-    colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)
   }
 }
 
@@ -157,7 +115,7 @@ struct MoreHubView<ToolContent: View, AttentionBadgeView: View>: View {
     )
 
     ZStack(alignment: .bottom) {
-      MoreTonePalette.canvasBackground(colorScheme: colorScheme)
+      FleetPalette.canvas
         .ignoresSafeArea()
 
       VStack(spacing: 0) {
@@ -167,7 +125,7 @@ struct MoreHubView<ToolContent: View, AttentionBadgeView: View>: View {
               Button(action: onOpenMenu) {
                 Image(systemName: "line.3.horizontal")
                   .font(.system(size: 17, weight: .medium))
-                  .foregroundStyle(.primary)
+                  .foregroundStyle(FleetPalette.text)
                   .frame(width: 44, height: 44)
                   .contentShape(Circle())
               }
@@ -186,7 +144,7 @@ struct MoreHubView<ToolContent: View, AttentionBadgeView: View>: View {
               } label: {
                 Image(systemName: "gearshape")
                   .font(.system(size: 17, weight: .medium))
-                  .foregroundStyle(.primary)
+                  .foregroundStyle(FleetPalette.text)
                   .frame(width: 44, height: 44)
                   .contentShape(Circle())
               }
@@ -207,7 +165,7 @@ struct MoreHubView<ToolContent: View, AttentionBadgeView: View>: View {
           if projected.cards.isEmpty {
             Text(strings.emptyTools)
               .fleetFont(.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .multilineTextAlignment(.center)
               .frame(maxWidth: .infinity, minHeight: 220)
               .padding(.horizontal, 24)
@@ -406,7 +364,7 @@ struct MoreSplitView<SplitContent: View, AttentionBadgeView: View>: View {
         }
       }
       .frame(width: railWidth)
-      .background(MoreTonePalette.canvasBackground(colorScheme: colorScheme))
+      .background(FleetPalette.canvas)
       .accessibilityElement(children: .contain)
       .accessibilityLabel(strings.moreTitle)
 
@@ -421,12 +379,12 @@ struct MoreSplitView<SplitContent: View, AttentionBadgeView: View>: View {
           VStack {
             Text(strings.splitSelectTool)
               .fleetFont(.body)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .multilineTextAlignment(.center)
               .padding(24)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(MoreTonePalette.canvasBackground(colorScheme: colorScheme))
+          .background(FleetPalette.canvas)
           .accessibilityIdentifier("more.split.empty")
         }
       }
@@ -521,7 +479,7 @@ struct MoreToolSheetView<Content: View>: View {
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 6)
-      .background(MoreTonePalette.canvasBackground(colorScheme: colorScheme))
+      .background(FleetPalette.canvas)
 
       Divider()
 
@@ -547,7 +505,7 @@ struct MoreDrawerShortcutsFragment: View {
       VStack(alignment: .leading, spacing: 6) {
         Text(strings.shortcutsTitle)
           .fleetFont(.footnote, weight: .semibold)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(.horizontal, 16)
           .padding(.top, 8)
           .accessibilityAddTraits(.isHeader)
@@ -560,12 +518,12 @@ struct MoreDrawerShortcutsFragment: View {
               Image(systemName: shortcut.iconName)
                 .font(.body)
                 .frame(width: 24, height: 24)
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
                 .accessibilityHidden(true)
 
               Text(shortcut.label)
                 .fleetFont(.body, weight: .medium)
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
 
               Spacer(minLength: 8)
@@ -648,7 +606,7 @@ private struct MoreGridCardButton<AttentionBadgeView: View>: View {
           titleLayout {
             Text(card.title)
               .modifier(MoreTextScale(17, relativeTo: .body, weight: .semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .multilineTextAlignment(.leading)
               .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -659,7 +617,7 @@ private struct MoreGridCardButton<AttentionBadgeView: View>: View {
           if let subtitle = card.subtitle, !subtitle.isEmpty {
             Text(subtitle)
               .modifier(MoreTextScale(13, relativeTo: .footnote))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .multilineTextAlignment(.leading)
               .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
           }
@@ -669,10 +627,10 @@ private struct MoreGridCardButton<AttentionBadgeView: View>: View {
 
         Image(systemName: card.iconName)
           .font(.system(size: 19, weight: .semibold))
-          .foregroundStyle(MoreTonePalette.iconForeground(for: card.tone))
+          .foregroundStyle(FleetPalette.text)
           .frame(width: 38, height: 38)
           .background(
-            MoreTonePalette.iconBackground(for: card.tone, colorScheme: colorScheme),
+            FleetPalette.raised,
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
           )
           .accessibilityHidden(true)
@@ -682,12 +640,12 @@ private struct MoreGridCardButton<AttentionBadgeView: View>: View {
       .padding(.bottom, 16)
       .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
       .background(
-        MoreTonePalette.cardSurface(colorScheme: colorScheme),
+        FleetPalette.panel,
         in: RoundedRectangle(cornerRadius: 24, style: .continuous)
       )
       .overlay(
         RoundedRectangle(cornerRadius: 24, style: .continuous)
-          .strokeBorder(MoreTonePalette.hairlineBorder(colorScheme: colorScheme), lineWidth: 1)
+          .strokeBorder(FleetPalette.hairline, lineWidth: 1)
       )
       .opacity(card.isDisabled ? 0.50 : 1.0)
       .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -741,10 +699,10 @@ private struct MoreSplitRailRowButton<AttentionBadgeView: View>: View {
       rowLayout {
         Image(systemName: card.iconName)
           .font(.system(size: 16, weight: .semibold))
-          .foregroundStyle(MoreTonePalette.iconForeground(for: card.tone))
+          .foregroundStyle(FleetPalette.text)
           .frame(width: 32, height: 32)
           .background(
-            MoreTonePalette.iconBackground(for: card.tone, colorScheme: colorScheme),
+            FleetPalette.raised,
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
           )
           .accessibilityHidden(true)
@@ -752,13 +710,13 @@ private struct MoreSplitRailRowButton<AttentionBadgeView: View>: View {
         VStack(alignment: .leading, spacing: 2) {
           Text(card.title)
             .modifier(MoreTextScale(15, relativeTo: .subheadline, weight: isSelected ? .semibold : .medium))
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
 
           if let subtitle = card.subtitle, !subtitle.isEmpty {
             Text(subtitle)
               .modifier(MoreTextScale(12, relativeTo: .caption))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
           }
         }
@@ -775,7 +733,7 @@ private struct MoreSplitRailRowButton<AttentionBadgeView: View>: View {
       .frame(minHeight: 48)
       .background(
         isSelected
-          ? Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+          ? FleetPalette.raised
           : Color.clear,
         in: RoundedRectangle(cornerRadius: 14, style: .continuous)
       )
@@ -800,8 +758,8 @@ private struct MoreFloatingSearchDock: View {
     VStack(spacing: 0) {
       LinearGradient(
         colors: [
-          MoreTonePalette.canvasBackground(colorScheme: colorScheme).opacity(0),
-          MoreTonePalette.canvasBackground(colorScheme: colorScheme),
+          FleetPalette.canvas.opacity(0),
+          FleetPalette.canvas,
         ],
         startPoint: .top,
         endPoint: .bottom
@@ -813,12 +771,12 @@ private struct MoreFloatingSearchDock: View {
         HStack(spacing: 10) {
           Image(systemName: "magnifyingglass")
             .font(.body.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .accessibilityHidden(true)
 
           Text(strings.searchTitle)
             .modifier(MoreTextScale(17, relativeTo: .body))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.trailing, 20)
             .lineLimit(1)
@@ -826,19 +784,19 @@ private struct MoreFloatingSearchDock: View {
         .padding(.horizontal, 18)
         .frame(maxWidth: .infinity, minHeight: 50)
         .background(
-          MoreTonePalette.cardSurface(colorScheme: colorScheme),
+          FleetPalette.panel,
           in: Capsule()
         )
         .overlay(
           Capsule()
-            .strokeBorder(MoreTonePalette.hairlineBorder(colorScheme: colorScheme), lineWidth: 1)
+            .strokeBorder(FleetPalette.hairline, lineWidth: 1)
         )
         .contentShape(Capsule())
       }
       .buttonStyle(.plain)
       .padding(.horizontal, 16)
       .padding(.bottom, 10)
-      .background(MoreTonePalette.canvasBackground(colorScheme: colorScheme))
+      .background(FleetPalette.canvas)
       .accessibilityLabel(strings.searchAria)
       .accessibilityIdentifier("more.searchPill")
     }

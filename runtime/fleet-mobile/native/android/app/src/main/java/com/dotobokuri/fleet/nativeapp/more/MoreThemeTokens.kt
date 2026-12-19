@@ -46,40 +46,12 @@ internal data class MoreToneColors(
 internal fun moreToneColors(
   tone: MoreTone,
   darkTheme: Boolean = com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme.current,
-): MoreToneColors = when (tone) {
-  MoreTone.AMBER -> if (darkTheme) {
-    MoreToneColors(container = Color(0x2EF59E0B), content = Color(0xFFFBBF24))
-  } else {
-    MoreToneColors(container = Color(0x1FD97706), content = Color(0xFFB45309))
-  }
-  MoreTone.AWAITING -> if (darkTheme) {
-    MoreToneColors(container = Color(0x30F97316), content = Color(0xFFFB923C))
-  } else {
-    MoreToneColors(container = Color(0x1FEA580C), content = Color(0xFFC2410C))
-  }
-  MoreTone.CERULEAN -> if (darkTheme) {
-    MoreToneColors(container = Color(0x2E38BDF8), content = Color(0xFF38BDF8))
-  } else {
-    MoreToneColors(container = Color(0x1F0284C7), content = Color(0xFF0369A1))
-  }
-  MoreTone.TEAL -> if (darkTheme) {
-    MoreToneColors(container = Color(0x2E2DD4BF), content = Color(0xFF2DD4BF))
-  } else {
-    MoreToneColors(container = Color(0x1F0D9488), content = Color(0xFF0F766E))
-  }
-  MoreTone.PLUM -> if (darkTheme) {
-    MoreToneColors(container = Color(0x2EC084FC), content = Color(0xFFC084FC))
-  } else {
-    MoreToneColors(container = Color(0x1F9333EA), content = Color(0xFF7E22CE))
-  }
-  MoreTone.INDIGO -> if (darkTheme) {
-    MoreToneColors(container = Color(0x2E818CF8), content = Color(0xFF818CF8))
-  } else {
-    MoreToneColors(container = Color(0x1F4F46E5), content = Color(0xFF4338CA))
-  }
-  MoreTone.NEUTRAL -> MoreToneColors(
-    container = MaterialTheme.colorScheme.surfaceVariant,
-    content = MaterialTheme.colorScheme.onSurfaceVariant,
+): MoreToneColors {
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(darkTheme)
+  // Keep 2x2 hub tiles calm achromatic neutral like Console; reserve semantic color for live badges.
+  return MoreToneColors(
+    container = tokens.surfaceRaised,
+    content = tokens.textPrimary,
   )
 }
 
@@ -87,16 +59,22 @@ internal fun moreToneColors(
 internal fun moreBadgeColors(
   tone: MoreBadgeTone,
   darkTheme: Boolean = com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme.current,
-): MoreToneColors = when (tone) {
-  MoreBadgeTone.AWAITING -> moreToneColors(MoreTone.AWAITING, darkTheme)
-  MoreBadgeTone.DANGER -> MoreToneColors(
-    container = MaterialTheme.colorScheme.errorContainer,
-    content = MaterialTheme.colorScheme.onErrorContainer,
-  )
-  MoreBadgeTone.NEUTRAL -> MoreToneColors(
-    container = MaterialTheme.colorScheme.surfaceVariant,
-    content = MaterialTheme.colorScheme.onSurfaceVariant,
-  )
+): MoreToneColors {
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(darkTheme)
+  return when (tone) {
+    MoreBadgeTone.AWAITING -> MoreToneColors(
+      container = tokens.warnGlow,
+      content = tokens.warnInk,
+    )
+    MoreBadgeTone.DANGER -> MoreToneColors(
+      container = tokens.coralGlow,
+      content = tokens.coralInk,
+    )
+    MoreBadgeTone.NEUTRAL -> MoreToneColors(
+      container = tokens.surfaceRaised,
+      content = tokens.textSecondary,
+    )
+  }
 }
 
 internal fun MoreIconKey.toImageVector(): ImageVector = when (this) {

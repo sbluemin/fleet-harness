@@ -6,8 +6,8 @@ enum MobileHomeObjectiveTone: Int, Sendable {
 
   var dotColor: Color {
     switch self {
-    case .awaiting: return .orange
-    case .running: return .green
+    case .awaiting: return FleetPalette.apex
+    case .running: return FleetPalette.aurora
     case .idle: return .secondary
     }
   }
@@ -33,6 +33,21 @@ struct MobileHomeActiveObjective: Equatable, Sendable, Identifiable {
   var memberRoles: [String: String] = [:]
   var waitingParticipant: String?
   var needsReview = false
+  var review: ObjectiveReview?
+  var missionFraction: Double?
+
+  var statusColor: Color {
+    waitingParticipant != nil && !needsReview ? FleetPalette.positive : tone.dotColor
+  }
+
+  func statusLabel(ko: Bool) -> String {
+    if !needsReview && waitingParticipant != nil { return ko ? "응답" : "Reply" }
+    switch tone {
+    case .running: return ko ? "진행" : "Active"
+    case .awaiting: return ko ? "검토" : "Review"
+    case .idle: return ko ? "대기" : "Idle"
+    }
+  }
 
   func withWaitingSessions(_ ids: Set<String>) -> Self {
     var result = self
@@ -44,6 +59,13 @@ struct MobileHomeActiveObjective: Equatable, Sendable, Identifiable {
     if lhs.tone != rhs.tone { return lhs.tone.rawValue < rhs.tone.rawValue }
     if lhs.activityAt != rhs.activityAt { return lhs.activityAt > rhs.activityAt }
     return lhs.id < rhs.id
+  }
+}
+
+extension Array where Element == MobileHomeActiveObjective {
+  // Keep the ledger's review order intact while reserving the first preview slots for active work.
+  var runningFirst: [Element] {
+    filter { $0.tone == .running } + filter { $0.tone != .running }
   }
 }
 
@@ -60,6 +82,7 @@ private struct ObjectiveList: Decodable {
     let members: [Participant]?
     struct Hold: Decodable {
       let target: String
+      let reason: String?
       let settled: Marker?
     }
 
@@ -80,6 +103,8 @@ private struct ObjectiveList: Decodable {
     let done: Marker?
     let removed: Marker?
     let criteriaProposals: [Marker]?
+    struct Followup: Decodable { let state: String? }
+    let followups: [Followup]?
     let personHolds: [Hold]?
     let missions: [Mission]?
 
@@ -94,6 +119,9 @@ private struct ObjectiveList: Decodable {
       let awaiting = awaitingReview == true || criteriaHeld
       guard awaiting || commander.started || hasSession == true else { return nil }
       let running = stoppedAt == nil && (planning == true || (commenced == true && awaitingHandoff != true))
+      let kind = ObjectiveReview.kind(hasProposals: criteriaProposals?.isEmpty == false,
+                                      hasOpenFollowup: followups?.contains { $0.state == "open" } == true)
+      let reason = personHolds?.first { $0.settled == nil && $0.target == kind.rawValue }?.reason
       let progress = missions.flatMap { rows in
         rows.isEmpty ? nil : "\(rows.filter(\.done).count)/\(rows.count)"
       }
@@ -104,7 +132,9 @@ private struct ObjectiveList: Decodable {
         memberRoles: Dictionary(grouping: members ?? [], by: \.id).compactMapValues { participants in
           participants.count == 1 ? participants[0].role : nil
         },
-        needsReview: awaiting
+        needsReview: awaiting,
+        review: awaiting ? ObjectiveReview(kind: kind, reason: reason) : nil,
+        missionFraction: missions.flatMap { $0.isEmpty ? nil : Double($0.filter(\.done).count) / Double($0.count) }
       )
     }
   }

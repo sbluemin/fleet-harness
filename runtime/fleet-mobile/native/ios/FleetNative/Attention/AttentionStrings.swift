@@ -144,7 +144,7 @@ struct AttentionStrings: Sendable, Equatable {
 
   // MARK: - Commodore Question Card
 
-  var questionCardTitle: String { isKorean ? "사령관 질문" : "Commodore question" }
+  var questionCardTitle: String { isKorean ? "확인 질문" : "Question" }
   var questionReasonLabel: String { isKorean ? "질문 배경" : "Reason" }
   var questionMultiHint: String { isKorean ? "복수 선택 (최대 4개)" : "Select up to 4" }
   var questionSingleHint: String { isKorean ? "하나 선택" : "Choose one" }

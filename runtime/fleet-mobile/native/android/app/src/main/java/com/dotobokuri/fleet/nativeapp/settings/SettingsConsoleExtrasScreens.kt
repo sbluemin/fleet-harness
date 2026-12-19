@@ -631,9 +631,10 @@ private fun QuotaWindowMeter(
   val label = SettingsConsoleExtrasController.windowTitle(window, strings)
   val clamped = window.usedPercent?.coerceIn(0.0, 100.0)
   val rounded = clamped?.roundToInt()
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
   val barColor = when {
-    window.pressure == "critical" || (clamped != null && clamped >= 90.0) -> MaterialTheme.colorScheme.error
-    window.pressure == "elevated" || (clamped != null && clamped >= 75.0) -> Color(0xFFD97706)
+    window.pressure == "critical" || (clamped != null && clamped >= 90.0) -> tokens.coral
+    window.pressure == "elevated" || (clamped != null && clamped >= 75.0) -> tokens.warn
     else -> MaterialTheme.colorScheme.primary
   }
   val resetText = window.resetsAt?.let { resetsAt ->
