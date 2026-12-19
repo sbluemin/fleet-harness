@@ -372,8 +372,21 @@ function readBrowserPreviews(value: unknown): BrowserChatPreview[] {
       typeof record.title !== "string" ||
       typeof record.url !== "string"
     ) continue;
-    if (seen.has(record.participantId)) continue;
-    seen.add(record.participantId);
+    if (record.source !== undefined && record.source !== "chrome") continue;
+    const identity = `${record.source ?? "browser"}:${record.participantId}`;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    const actor = {
+      ownerId: record.ownerId,
+      participantId: record.participantId,
+      actorLabel: typeof record.actorLabel === "string" ? record.actorLabel : "",
+      spaceId: record.spaceId,
+      tabId: record.tabId,
+    };
+    if (record.source === "chrome") {
+      out.push({ ...actor, source: "chrome", title: "Chrome", url: "", action: null });
+      continue;
+    }
     const action = typeof record.action === "string" && record.action.trim().length > 0 ? record.action.trim() : null;
     const handoffExpiresAt = typeof record.handoffExpiresAt === "number" && Number.isFinite(record.handoffExpiresAt)
       ? record.handoffExpiresAt
@@ -386,11 +399,7 @@ function readBrowserPreviews(value: unknown): BrowserChatPreview[] {
         ? null
         : undefined;
     out.push({
-      ownerId: record.ownerId,
-      participantId: record.participantId,
-      actorLabel: typeof record.actorLabel === "string" ? record.actorLabel : "",
-      spaceId: record.spaceId,
-      tabId: record.tabId,
+      ...actor,
       title: record.title,
       url: record.url,
       action,

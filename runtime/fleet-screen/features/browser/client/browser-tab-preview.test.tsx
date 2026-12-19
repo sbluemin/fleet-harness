@@ -231,6 +231,69 @@ const CMD_1 = "11111111-1111-4111-8111-111111111111";
 const CMD_2 = "22222222-2222-4222-8222-222222222222";
 
 describe("BrowserTabPreviewCard", () => {
+  it("isolates a participant's Chrome frames and closes the maximized session even with a pending frame", async () => {
+    vi.useFakeTimers();
+    const builtIn: BrowserChatPreview = {
+      ownerId: "objective", participantId: "member", actorLabel: "Reviewer", spaceId: `commodore:${CMD_1}`,
+      tabId: "internal", title: "Docs", url: "https://example.com", action: null,
+    };
+    const chrome: BrowserChatPreview = { ...builtIn, source: "chrome", tabId: "session", title: "Chrome", url: "" };
+    const jpeg = () => new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { headers: { "Content-Type": "image/jpeg" } });
+    let resolveLate!: (response: Response) => void;
+    const frames = vi.fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jpeg())
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve; }))
+      .mockResolvedValue(new Response(null, { status: 404 }));
+    const { managed } = setupManagedDesktop(async (path) => {
+      if (path === "/api/v1/objective-use") return Response.json({ browserPreviews: [builtIn, chrome] });
+      if (path === "/api/v1/browser/chrome/preview?tabId=session" || path === "/api/v1/browser/chrome/preview?tabId=next") return frames();
+      return new Response(null, { status: 404 });
+    });
+    const node = mount(
+      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+        <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={(previews) => (
+          resolveCommodoreBrowserPreviewSpeakers({
+            previews, commodoreId: CMD_1, commodoreLabel: "Bori", language: "en", boardObjectives: [], clusters: [],
+          }).map(({ name }) => ({ label: name, chip: name }))
+        )} />
+      </ComputerScreenShareProvider>,
+    );
+    await flushMicrotasks();
+    const show = () => act(() => { for (const observer of FakeIntersectionObserver.instances) observer.trigger(true); });
+    const internalCard = node.querySelector('[data-browser-preview-tab="internal"]');
+    const card = node.querySelector<HTMLElement>('[data-browser-preview-tab="session"]')!;
+    expect(internalCard).not.toBeNull();
+    expect(frames).not.toHaveBeenCalled();
+    show();
+    await flushMicrotasks();
+    expect(activeStreamSockets.flatMap((socket) => socket.sentControls.filter((msg) => msg.type === "subscribe").map((msg) => msg.targetId))).toEqual(["internal"]);
+    act(() => card.click());
+    expect(node.querySelector(".fc-share-stack-caption")?.textContent).toContain("Reviewer");
+    expect(node.querySelector(".fc-share-stack-caption")?.textContent).not.toContain("Reviewer ·");
+    expect(node.querySelector(".browser-tab-preview-open")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    const canvas = card.querySelector("canvas")!;
+    expect(canvas.width).toBe(1280);
+    act(() => node.querySelector<HTMLButtonElement>(".browser-tab-preview-maximize")!.click());
+    expect(card.classList.contains("is-maximized")).toBe(true);
+    expect(card.querySelector("canvas")).toBe(canvas);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(frames).toHaveBeenCalledTimes(3);
+    act(() => emitChannel("objective-use:state", { browserPreviews: [builtIn] }));
+    expect(node.querySelector(".fc-share-stack-lightbox-backdrop")).toBeNull();
+    expect(card.isConnected).toBe(false);
+    expect(node.querySelector('[data-browser-preview-tab="internal"]')).toBe(internalCard);
+    resolveLate(jpeg());
+    await flushMicrotasks();
+    expect(createImageBitmap).toHaveBeenCalledTimes(1);
+    act(() => emitChannel("objective-use:state", { browserPreviews: [{ ...chrome, tabId: "next" }] }));
+    show();
+    await flushMicrotasks();
+    expect(frames).toHaveBeenCalledTimes(4);
+    expect(node.querySelector(".browser-tab-preview-card")).toBeNull();
+  });
+
   it("renders nothing outside managed Desktop (remote or unmanaged connection)", async () => {
     const preview: BrowserChatPreview = {
       ownerId: `commodore:${CMD_1}`,
@@ -1254,6 +1317,16 @@ describe("BrowserTabPreviewCard", () => {
     await flushMicrotasks(8);
     expect(node.querySelector(".browser-tab-preview-card")).toBeNull();
     expect(railBox.current?.collapsed).toBe(true);
+    const chrome: BrowserChatPreview = { ...preview, source: "chrome", tabId: "session", title: "Chrome", url: "", action: null };
+    act(() => emitChannel("objective-use:state", { browserPreviews: [chrome, preview] }));
+    expect(railBox.current?.count).toBe(2);
+    expect(railBox.current?.handoffTabId).toBe(preview.tabId);
+    act(() => emitChannel("objective-use:state", { browserPreviews: [chrome] }));
+    expect(railBox.current?.count).toBe(1);
+    expect(railBox.current?.handoffTabId).toBeNull();
+    expect(request.mock.calls.some(([path]) => path.includes("/chrome/preview"))).toBe(false);
+    act(() => emitChannel("objective-use:state", { browserPreviews: [] }));
+    expect(railBox.current).toBeNull();
     rectSpy.mockRestore();
   });
 });
