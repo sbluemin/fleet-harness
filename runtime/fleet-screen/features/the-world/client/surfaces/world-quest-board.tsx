@@ -3,6 +3,7 @@ import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fle
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { ClusterRowProgressRing } from "../../../workspace/client/sidebar/side-bar-cluster-row.js";
 import type {
   WorldActorSpec,
   WorldDistrictSpec,
@@ -521,9 +522,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   ];
 
   const renderMissionCard = (mission: WorldQuestMissionSummary, kind: "review" | "active" | "dormant" | "completed") => {
-    const pct = mission.progressTotal > 0
-      ? Math.round((mission.progressDone / mission.progressTotal) * 100)
-      : kind === "completed" ? 100 : 0;
     const statusBadge = kind === "active"
       ? t("theWorld.questBoard.statusRunning")
       : kind === "dormant"
@@ -586,13 +584,15 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
           </div>
           <div className="the-world-qb-card-meta">
             <span>{mission.commodoreName}</span>
-            {mission.progressTotal > 0 ? (
-              <span className="the-world-qb-progress-pill">
-                {mission.progressDone}/{mission.progressTotal} ({pct}%)
-              </span>
-            ) : null}
           </div>
         </div>
+        {mission.progressTotal > 0 ? (
+          <span className="side-bar-cluster-row-progress-static the-world-qb-progress">
+            <ClusterRowProgressRing
+              progress={{ done: mission.progressDone, total: mission.progressTotal }}
+            />
+          </span>
+        ) : null}
         <div className="the-world-qb-card-actions">
           {mission.commodoreActorId ? (
             <button
