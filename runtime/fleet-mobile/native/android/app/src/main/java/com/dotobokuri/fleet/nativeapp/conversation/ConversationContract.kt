@@ -18,6 +18,7 @@ sealed interface ConversationEvent {
   data class ApprovalState(val json: String) : ConversationEvent
   data class ObjectiveUseState(val json: String) : ConversationEvent
   data class ApprovalNotice(val json: String) : ConversationEvent
+  data class PresenceDevicesFrame(val rawJson: String) : ConversationEvent
 }
 
 typealias ConversationEventsProvider = () -> Flow<ConversationEvent>

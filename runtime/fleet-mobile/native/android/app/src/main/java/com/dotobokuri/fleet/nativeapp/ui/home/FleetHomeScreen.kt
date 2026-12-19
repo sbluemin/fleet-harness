@@ -103,6 +103,7 @@ import com.dotobokuri.fleet.nativeapp.more.MoreRegistrations
 import com.dotobokuri.fleet.nativeapp.more.MoreSessionSnapshot
 import com.dotobokuri.fleet.nativeapp.more.MoreSplitScreen
 import com.dotobokuri.fleet.nativeapp.more.MoreStrings
+import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesSheet
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceDirectoryState
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeRow
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceMemberInfo
@@ -633,16 +634,24 @@ internal fun FleetHomeScreen(
       }
 
       var isCreateSheetOpen by remember { mutableStateOf(false) }
+      var isPresenceSheetOpen by remember { mutableStateOf(false) }
       var pendingCreatedCommodoreId by remember { mutableStateOf<String?>(null) }
       var pendingCreatedTaskForceId by remember { mutableStateOf<String?>(null) }
+      val presenceFlow = remember(session) { session.conversationEvents?.presenceDevices }
+      val presenceDevices = presenceFlow?.collectAsState()?.value?.takeIf { session.isValid }
       val canCreateHomeEntity = session.isValid &&
         session.accessGrade == ConsoleEntry.ACCESS_FULL &&
         model.connectionStatus == HomeConnectionStatus.LIVE
 
       LaunchedEffect(session.sessionKey) {
         isCreateSheetOpen = false
+        isPresenceSheetOpen = false
         pendingCreatedCommodoreId = null
         pendingCreatedTaskForceId = null
+      }
+
+      LaunchedEffect(presenceDevices == null) {
+        if (presenceDevices == null) isPresenceSheetOpen = false
       }
 
       LaunchedEffect(model.commodores, pendingCreatedCommodoreId) {
@@ -1096,6 +1105,15 @@ internal fun FleetHomeScreen(
               }
             } else null,
             onOpenCreate = handleOpenCreate,
+            connectedDeviceCount = presenceDevices?.devices?.size,
+            onOpenConnectedDevices = if (presenceDevices != null) {
+              {
+                clearFocusAndKeyboard()
+                moreController.cancelPendingDrawerAction()
+                drawerController.close(reducedMotion = reducedMotion)
+                isPresenceSheetOpen = true
+              }
+            } else null,
           )
         }
       }
@@ -1139,6 +1157,16 @@ internal fun FleetHomeScreen(
             }
           },
           onDismiss = { isCreateSheetOpen = false },
+        )
+      }
+
+      val activePresence = presenceDevices
+      if (isPresenceSheetOpen && activePresence != null && session.isValid) {
+        PresenceDevicesSheet(
+          consoleLabel = model.consoleLabel,
+          payload = activePresence,
+          reducedMotion = reducedMotion,
+          onDismiss = { isPresenceSheetOpen = false },
         )
       }
 

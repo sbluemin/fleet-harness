@@ -7,6 +7,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
+import com.dotobokuri.fleet.nativeapp.presence.PresenceProtocol
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceEvent
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceException
 import java.util.UUID
@@ -129,6 +130,9 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
           "approval:state" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ApprovalState(it.toString())) }
           "objective-use:state" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ObjectiveUseState(it.toString())) }
           "approval:notice" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ApprovalNotice(it.toString())) }
+          PresenceProtocol.EVENT_DEVICES -> if (envelope.opt("event") is String) {
+            emit(ConversationEvent.PresenceDevicesFrame(frame.value))
+          }
         }
       }
     }

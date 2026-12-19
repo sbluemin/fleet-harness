@@ -19,6 +19,7 @@ android {
   namespace = "com.dotobokuri.fleet.nativeapp"
   compileSdk = 36
   sourceSets["test"].resources.srcDir("../../../../../tests/fixtures/openui")
+  sourceSets["test"].resources.srcDir("../../../../fleet-protocol/foundation/presence/vectors")
 
   defaultConfig {
     applicationId = "com.dotobokuri.fleet.nativeapp"
