@@ -5,7 +5,6 @@ import { DESKTOP_BRAND_MARK_ATTRIBUTE } from "@fleet-console/protocol/desktop/br
 import {
   parsePresenceTarget,
   type PresenceActivityMode,
-  type PresenceDeviceKind,
   type PresenceSurface,
 } from "@fleet-console/protocol/foundation/presence/contract";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
@@ -23,9 +22,9 @@ import {
   useOptionalServerStores,
   useOptionalSlotValue,
 } from "../../../../core/client/src/runtime/screen-context.js";
-import { getServerStorePresence, presenceDeviceName } from "../../../../core/client/src/runtime/server-presence.js";
+import { presenceDeviceName } from "../../../../core/client/src/runtime/server-presence.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import type { PresenceActivityView, PresenceListSnapshot } from "../../../../connection/index.js";
+import type { PresenceActivityView } from "../../../../connection/index.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
 import type { ConnectionStatus } from "../../../../slots/index.js";
@@ -34,6 +33,7 @@ import { readTaskforces, subscribeTaskforces } from "../../../commodore/client/t
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
 import { ConsoleGlyph, ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
 import { ConsoleManagementPopover } from "../sidebar/unified-sidebar-sections.js";
+import { PresenceDeviceGlyph, SidebarPresenceAvatars, useSidebarPresence, type SidebarPresenceRow } from "./sidebar-presence-avatars.js";
 import "./conversation-dock.css";
 
 type ConsoleKind = "local" | "wsl" | "remote";
@@ -70,14 +70,6 @@ function ConsoleKindGlyph({ kind }: { readonly kind: ConsoleKind }) {
     </svg>
   );
 }
-
-const EMPTY_PRESENCE_SNAPSHOT: PresenceListSnapshot = {
-  supported: false,
-  selfId: null,
-  devices: [],
-};
-
-const SUBSCRIBE_NOOP = () => () => undefined;
 
 function presenceSurfaceLabelKey(surface: PresenceSurface): CoreMessageKey {
   if (surface === "world") return "chrome.presence.surface.world";
@@ -131,58 +123,24 @@ function PresenceActivityDetail({ activity, store }: { activity: PresenceActivit
   );
 }
 
-function PresenceDeviceGlyph({ kind }: { readonly kind: PresenceDeviceKind }) {
-  if (kind === "ios" || kind === "android") {
-    return (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
-        <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6" />
-        <path d="M7.2 12h1.6" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (kind === "browser") {
-    return (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
-        <circle cx="8" cy="8" r="5.6" />
-        <path d="M2.6 8h10.8M8 2.4c1.7 1.5 2.4 3.4 2.4 5.6S9.7 12.1 8 13.6M8 2.4C6.3 3.9 5.6 5.8 5.6 8s.7 4.1 2.4 5.6" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
-      <rect x="2" y="2.6" width="12" height="8.2" rx="1.6" />
-      <path d="M5.4 13.4h5.2M8 10.8v2.6" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-/** Read-only connected-device list below the active console header. Subscribes for the store lifetime. */
-function SidebarEmblemPresenceSection({ store }: { readonly store: ServerStore | null }) {
+/** Read-only connected-device list shared by the emblem menu and the avatar popover. */
+function SidebarEmblemPresenceSection({ store, rows }: {
+  readonly store: ServerStore;
+  readonly rows: readonly SidebarPresenceRow[];
+}) {
   const t = useT();
-  const client = useMemo(
-    () => (store ? getServerStorePresence(store) : null),
-    [store],
-  );
-  const snapshot = useSyncExternalStore(
-    client ? client.subscribe : SUBSCRIBE_NOOP,
-    client ? client.getSnapshot : () => EMPTY_PRESENCE_SNAPSHOT,
-    () => EMPTY_PRESENCE_SNAPSHOT,
-  );
-
-  if (!store || !snapshot.supported || snapshot.devices.length === 0) {
-    return null;
-  }
-
   return (
     <div className="sidebar-emblem-presence" role="none">
       <ul className="sidebar-emblem-presence-list" aria-label={t("chrome.presence.devicesLabel")}>
-        {snapshot.devices.map((device) => {
+        {rows.map(({ device, leaveAt }) => {
           const name = presenceDeviceName(device, t(`chrome.presence.kind.${device.kind}`));
           const stateLabel = t(device.state === "online" ? "chrome.presence.state.online" : "chrome.presence.state.away");
           return (
             <li
               key={device.id}
               className={`sidebar-emblem-presence-row${device.state === "away" ? " is-away" : ""}`}
+              data-presence-leaving={leaveAt ? true : undefined}
+              aria-hidden={leaveAt ? true : undefined}
               data-presence-kind={device.kind}
               data-presence-state={device.state}
               data-presence-self={device.isSelf ? "true" : undefined}
@@ -296,7 +254,12 @@ export function SidebarEmblemMenu() {
   const serverRegistry = useOptionalServerRegistry();
   const serverStores = useOptionalServerStores();
   const [profile, setProfile] = useState<{ id: string; anchor: DOMRect; opener: HTMLElement } | null>(null);
-  const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState<"emblem" | "devices" | null>(null);
+  const open = menu === "emblem";
+  const rows = useSidebarPresence(active.store);
+  const devices = active.store && rows.length > 0
+    ? <SidebarEmblemPresenceSection store={active.store} rows={rows} />
+    : null;
   const [pulsing, setPulsing] = useState(false);
   const hostRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -309,12 +272,16 @@ export function SidebarEmblemMenu() {
     const prev = prevActiveIdRef.current;
     prevActiveIdRef.current = active.id;
     setProfile(null);
+    if (prev !== active.id) setMenu(null);
     if (prev === null || active.id === null || prev === active.id) return;
-    setOpen(false);
     setPulsing(true);
     const timer = window.setTimeout(() => setPulsing(false), SWITCH_PULSE_MS);
     return () => window.clearTimeout(timer);
   }, [active.id]);
+
+  useEffect(() => {
+    if (menu === "devices" && rows.length === 0) setMenu(null);
+  }, [menu, rows.length]);
 
   const menuLabel = t("chrome.system.menu");
   const triggerLabel = t("chrome.system.menuCurrent", { name: active.name });
@@ -329,7 +296,7 @@ export function SidebarEmblemMenu() {
         const target = event?.target instanceof Element ? event.target : null;
         if (target?.closest('[role="dialog"], [role="alertdialog"]')) return;
       }
-      setOpen(false);
+      setMenu(null);
       if (reason === "escape") triggerRef.current?.focus({ preventScroll: true });
     },
   });
@@ -388,31 +355,40 @@ export function SidebarEmblemMenu() {
   const handleManageThis = () => {
     const opener = triggerRef.current;
     if (!active.store || !opener) return;
-    setOpen(false);
+    setMenu(null);
     setProfile({ id: active.store.id, anchor: opener.getBoundingClientRect(), opener });
   };
 
   const handleReturnHome = () => {
     if (!homeStore || !serverRegistry) return;
-    setOpen(false);
+    setMenu(null);
     serverRegistry.select(homeStore.id);
   };
 
   const handleAddConsole = () => {
-    setOpen(false);
+    setMenu(null);
     triggerRef.current?.focus({ preventScroll: true });
     openAddServerModal();
   };
 
   const handleAddWslConsole = () => {
     if (!openAddManaged) return;
-    setOpen(false);
+    setMenu(null);
     triggerRef.current?.focus({ preventScroll: true });
     openAddManaged();
   };
 
   return (
     <>
+      {devices && (
+        <SidebarPresenceAvatars
+          rows={rows}
+          open={menu === "devices"}
+          onOpenChange={(next) => setMenu(next ? "devices" : null)}
+        >
+          {devices}
+        </SidebarPresenceAvatars>
+      )}
       <span className="sidebar-emblem-host" ref={hostRef}>
         {/* 앰블럼은 Desktop 진입 화면의 착지점(선택 계약)이기도 하다 — 진입 전환이 닻을 찾느라 상한(2초)까지 기다리지 않게
             이 단추가 표식 닻을 진다. 워드마크 닻은 없다(표식만 있는 착지). */}
@@ -428,7 +404,7 @@ export function SidebarEmblemMenu() {
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls="sidebar-emblem-menu"
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => setMenu(open ? null : "emblem")}
         >
           <FleetEmblemGlyph />
           {showStatus ? (
@@ -450,7 +426,7 @@ export function SidebarEmblemMenu() {
           ) : null}
         </button>
         {/* 새 버전 말풍선은 메뉴 밖에서 앰블럼을 가리킨다. 메뉴가 열리면 물러선다. */}
-        <ConsoleUpdateNotice suppressed={open || !!profile} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
+        <ConsoleUpdateNotice suppressed={menu !== null || !!profile} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
       </span>
 
       {profile && active.store && active.id === profile.id ? <ConsoleManagementPopover {...profile} store={active.store} onClose={() => setProfile(null)} /> : null}
@@ -461,7 +437,7 @@ export function SidebarEmblemMenu() {
           <span className="sidebar-emblem-menu-head-dot" data-connection={active.dotConnection} aria-hidden="true" />
           <span className="sidebar-emblem-menu-head-text">{`${t(kindLabelKey(active.kind))} · ${active.name}`}</span>
         </div>
-        <SidebarEmblemPresenceSection store={active.store} />
+        {open && devices}
         {active.store ? (
           <button
             type="button"
@@ -493,7 +469,7 @@ export function SidebarEmblemMenu() {
             className="sidebar-emblem-menu-item"
             data-action="choose-startup"
             onClick={() => {
-              setOpen(false);
+              setMenu(null);
               triggerRef.current?.focus({ preventScroll: true });
               const current = serverRegistry.getActive();
               void shellManaged.chooseStartup?.().then(target => {
@@ -536,7 +512,7 @@ export function SidebarEmblemMenu() {
         ) : null}
         <div className="sidebar-emblem-menu-sep" role="separator" />
         <ConsoleHelpMenu menuItem sideSubmenuGroup={sideSubmenus} />
-        <div className="sidebar-emblem-settings" onClick={() => setOpen(false)}><SettingsButton menuItem /></div>
+        <div className="sidebar-emblem-settings" onClick={() => setMenu(null)}><SettingsButton menuItem /></div>
       </div>
     </>
   );

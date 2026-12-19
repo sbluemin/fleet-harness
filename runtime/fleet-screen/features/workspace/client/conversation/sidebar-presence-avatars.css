@@ -1,0 +1,136 @@
+/* Give the stack the spacer's width without letting its contents resize the controls. */
+.objective-records-side-bar:not(.is-compact) .side-bar-top-strip:has(.sidebar-presence-avatars) > .side-bar-top-strip-spacer {
+  display: none;
+}
+.objective-records-side-bar:not(.is-compact) .side-bar-top-strip > .conversation-side-actions:has(> .sidebar-presence-avatars) {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-left: 0;
+  align-items: center;
+  /* At minimum desktop zoom the native controls can reserve 159px of a 280px sidebar.
+     Tighten the three gaps first, then let the controls share the remaining width. */
+  gap: clamp(3px, (100% - 120px) / 3, var(--space-2));
+}
+.objective-records-side-bar:not(.is-compact) .side-bar-top-strip > .conversation-side-actions:has(> .sidebar-presence-avatars) > :is(.sidebar-emblem-host, .conversation-round) {
+  flex: 0 1 30px;
+  height: auto;
+  aspect-ratio: 1;
+}
+.objective-records-side-bar:not(.is-compact) .conversation-side-actions:has(> .sidebar-presence-avatars) .conversation-round.sidebar-emblem {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+.sidebar-presence-avatars {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1 1 0;
+  min-width: 30px;
+  pointer-events: none;
+}
+.sidebar-presence-stack {
+  --presence-cutout: var(--world-sidebar-status-chip-base, var(--conversation-side, var(--canvas-side)));
+  display: inline-flex;
+  align-items: center;
+  isolation: isolate;
+  pointer-events: auto;
+}
+
+.sidebar-presence-avatar {
+  --presence-face: color-mix(in oklch, var(--text-primary) 7%, var(--presence-cutout));
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--presence-face);
+  color: var(--text-secondary);
+  box-shadow: 0 0 0 2px var(--presence-cutout), inset 0 0 0 1px var(--world-sidebar-chip-border, var(--hairline));
+  cursor: pointer;
+}
+.sidebar-presence-avatar + .sidebar-presence-avatar {
+  margin-left: -5px;
+}
+.sidebar-presence-avatar > svg {
+  width: 16px;
+  height: 16px;
+}
+.sidebar-presence-avatar[data-presence-self] {
+  --presence-face: color-mix(in oklch, var(--text-primary) 16%, var(--presence-cutout));
+  color: var(--text-primary);
+}
+.sidebar-presence-avatar[data-presence-state="away"] {
+  --presence-face: color-mix(in oklch, var(--text-primary) 4%, var(--presence-cutout));
+}
+.sidebar-presence-avatar[data-presence-state="away"] > svg {
+  opacity: 0.6;
+}
+.sidebar-presence-avatar .sidebar-emblem-presence-dot {
+  position: absolute;
+  right: 5px;
+  bottom: 0;
+  box-shadow: 0 0 0 1.5px var(--presence-face);
+}
+.sidebar-presence-avatar:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: color-mix(in oklch, var(--text-primary) 11%, var(--presence-face));
+  color: var(--text-primary);
+}
+.sidebar-presence-avatar:is(:hover, :focus-visible) {
+  z-index: 1;
+  outline: none;
+}
+.sidebar-presence-more {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sidebar-presence-popover {
+  position: absolute;
+  z-index: 90;
+  right: 0;
+  top: calc(100% + 5px);
+  width: min(252px, calc(100 * var(--console-vw) - 16px));
+  padding: var(--popover-pad);
+  border-radius: var(--popover-radius);
+  background: var(--popover-face);
+  color: var(--text-primary);
+  box-shadow: var(--popover-surface-shadow);
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+.sidebar-presence-popover .sidebar-emblem-presence-list {
+  max-height: min(320px, 60vh);
+}
+.objective-records-side-bar[data-screen-context="world"] .sidebar-presence-popover {
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  text-shadow: none;
+}
+
+.objective-records-side-bar.is-compact .conversation-side-actions:has(> .sidebar-presence-avatars) {
+  flex-direction: column;
+  align-items: center;
+}
+.objective-records-side-bar.is-compact .sidebar-presence-avatars {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  order: 1;
+}
+.objective-records-side-bar.is-compact .sidebar-presence-popover {
+  left: calc(50% + max(72px, var(--titlebar-leading-width)) / 2 + 6px);
+  right: auto;
+  top: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-presence-popover { animation: presence-appear 160ms var(--ease-soft); }
+}
+@media (forced-colors: active) {
+  .sidebar-presence-avatar:focus-visible { outline: 2px solid Highlight; }
+}
