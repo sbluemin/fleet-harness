@@ -2228,6 +2228,16 @@ describe("World drawer composer auto-focus contract", () => {
       returnToWorld: true,
       questBoardContext: { tab: "urgent" },
     });
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-world-detail-stay-console="qb:review:obj-review"]')!.click();
+    });
+    expect(detailCalls.at(-1)).toMatchObject({
+      objectiveId: "obj-review",
+      commodoreId: "cmd-1",
+      intent: "review",
+      returnToWorld: false,
+      questBoardContext: { tab: "urgent" },
+    });
 
     // Switch to Active Ops tab: verify running & dormant sub-tabs separate the two lists and open missions vs brief
     act(() => {

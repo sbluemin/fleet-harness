@@ -6525,6 +6525,27 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-shrink: 0;
 }
 
+.the-world-qb-console-hint {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-2xs);
+  line-height: 1.4;
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-qb-console-hint-sep {
+  opacity: 0.55;
+}
+
+.the-world-qb-console-hint-stay {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
 .the-world-qb-empty {
   display: flex;
   flex-direction: column;

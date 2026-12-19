@@ -399,6 +399,7 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
             className="the-world-th-btn is-accent"
             data-world-detail-opener={`th:obj:${item.objectiveId}`}
             aria-label={t("actionInspectObjectiveAria", { title: item.title })}
+            title={t("actionInspectObjectiveTitle")}
             onClick={() => {
               onOpenDetail({
                 objectiveId: item.objectiveId,
@@ -455,6 +456,7 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
                   role="menuitem"
                   className="the-world-th-more-item"
                   aria-label={t("actionOpenConsoleAria", { title: item.title })}
+                  title={t("actionOpenConsoleTooltip")}
                   onClick={() => {
                     setMoreOpen(false);
                     onOpenDetail({
@@ -617,6 +619,7 @@ const TrophyPrCard = memo(function TrophyPrCard({
               className="the-world-th-btn"
               data-world-detail-opener={`th:pr:${pr.id}`}
               aria-label={t("actionInspectObjectiveAria", { title: pr.objectiveTitle })}
+              title={t("actionInspectObjectiveTitle")}
               onClick={() => {
                 onOpenDetail({
                   objectiveId: pr.objectiveId,
@@ -717,6 +720,7 @@ const TrophyEvidenceCard = memo(function TrophyEvidenceCard({
               className="the-world-th-btn"
               data-world-detail-opener={`th:ev:${ev.id}`}
               aria-label={t("actionInspectObjectiveAria", { title: ev.objectiveTitle })}
+              title={t("actionInspectObjectiveTitle")}
               onClick={() => {
                 onOpenDetail({
                   objectiveId: ev.objectiveId,
@@ -783,6 +787,7 @@ const TrophyArtifactCard = memo(function TrophyArtifactCard({
               className="the-world-th-btn"
               data-world-detail-opener={`th:art:${artifact.id}`}
               aria-label={t("actionInspectObjectiveAria", { title: artifact.objectiveTitle })}
+              title={t("actionInspectObjectiveTitle")}
               onClick={() => {
                 onOpenDetail({
                   objectiveId: artifact.objectiveId,
@@ -965,6 +970,7 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
               className="the-world-th-btn"
               data-world-detail-opener={`th:fu:${key}`}
               aria-label={t("actionInspectObjectiveAria", { title: fu.objectiveTitle })}
+              title={t("actionInspectObjectiveTitle")}
               onClick={() => {
                 onOpenDetail({
                   objectiveId: fu.objectiveId,
@@ -1039,6 +1045,7 @@ const TrophyFollowupBatchGroupCard = memo(function TrophyFollowupBatchGroupCard(
               className="the-world-th-btn"
               data-world-detail-opener={`th:fub:${group.objectiveId}`}
               aria-label={t("actionInspectObjectiveAria", { title: group.objectiveTitle })}
+              title={t("actionInspectObjectiveTitle")}
               onClick={() => {
                 onOpenDetail({
                   objectiveId: group.objectiveId,
