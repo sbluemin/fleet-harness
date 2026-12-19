@@ -105,7 +105,7 @@ Bring Commodores from different projects into one discussion. Once you agree on 
 
 ### Fleet Browser and Computer Use
 
-In Fleet Desktop, open a tab beside chat and mark the part of a page you want an agent to check. Each Commodore has its own tabs. Sign-ins are shared.
+In Fleet Desktop, type `@` in chat to point an agent to a browser tab. Each Commodore has its own tabs. Sign-ins are shared.
 
 Computer Use lets agents work in different apps at the same time on macOS and Windows. It’s on by default, but each Objective needs permission. Manage it in Settings → Computer Use.
 
@@ -123,7 +123,7 @@ The iOS and Android apps are available to testers. See Commodores from all paire
 
 ## Accounts and models
 
-Choose a model and reasoning effort for each role or let Fleet choose based on available quota.
+Use the role recommendations in Models to choose a model and reasoning effort, or let Fleet choose automatically.
 
 - Claude Code and Codex use a separate CLI home per account. Antigravity uses one dedicated home.
 - Anthropic API keys go to a separate, signed-out Claude Code session through the launch environment. Fast mode is disabled.
@@ -157,7 +157,7 @@ fleet status           # Check local Console server status
 - [Changelog](CHANGELOG.md)
 - [Latest Release](https://github.com/sbluemin/fleet-harness/releases/latest)
 
-<sub>Screenshots come from an isolated demo Console with sample data.</sub>
+<sub>Screenshots show Fleet running with sample data.</sub>
 
 ## License
 

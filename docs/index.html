@@ -23,7 +23,6 @@
 <link rel="stylesheet" href="assets/kit/motion/motion.css">
 <link rel="stylesheet" href="assets/kit/backgrounds/backgrounds.css">
 <link rel="stylesheet" href="assets/kit/layout/layout.css">
-<link rel="stylesheet" href="assets/kit/icons/icon.css">
 <!-- <html lang="en" data-radius="sharp">; keep this <style> after the links: layout.css resets --ly-scale -->
 <style>
 :root {
@@ -39,17 +38,12 @@
   --display-tracking-xl: -0.04em;
 }
 </style>
-<link rel="stylesheet" href="assets/kit/ui/base.css">
-<link rel="stylesheet" href="assets/kit/ui/window/fragment.css">
-<link rel="stylesheet" href="assets/kit/ui/chat/fragment.css">
-<link rel="stylesheet" href="assets/kit/ui/integrations/fragment.css">
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script src="assets/kit/backgrounds/backgrounds.js"></script>
 <script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
 <link rel="modulepreload" href="assets/kit/moments/moments.js">
 <link rel="modulepreload" href="assets/kit/moments/lib.js">
 <link rel="modulepreload" href="assets/kit/moments/line-carries-colour/moment.js">
-<link rel="modulepreload" href="assets/kit/moments/letters-assemble/moment.js">
 <style>
   html[lang="ko"] {
     --font-display: "Familjen Grotesk", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
@@ -67,81 +61,29 @@
     display: inline-flex; align-items: center; justify-content: center;
   }
 
-  /* Hero visual: full-bleed cover inside .hero__media so .ly-float stays cleanly inside */
-  .hero--split .hero__media { background: var(--p-surface); border: 1px solid var(--line); }
-  .hero--split .hero__media > img { width: 100%; height: 100%; object-fit: cover; object-position: 0% 0%; display: block; }
-
-  /* App-frame recipe (sections-library.md, app-frame) */
-  .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
-  .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-  .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
-  .app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
-  .app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
-  @media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+  /* Let each section follow its content and keep full windows visible. */
+  main#top > section { height: auto; min-height: 0; padding-block: clamp(48px, 6vw, 88px); }
+  main#top > section > .wrap { height: auto; }
+  main#top > .hero { padding-top: calc(var(--nav) + clamp(36px, 5vw, 80px)); }
+  .hero--split .hero__grid { grid-template-rows: auto; align-items: center; }
+  .hero--split .hero__text { align-self: center; }
+  .hero--split .hero__media { width: 100%; height: auto; min-height: 0; flex: none; margin: 0; }
+  .hero--split .hero__media > img, #surfaces .panel > img, #runtime .panel > img, #companion .companion-shot > img {
+    display: block; position: static; width: 100%; height: auto; object-fit: contain;
+  }
+  #surfaces .panel, #runtime .panel { flex: none; min-height: 0; }
+  #surfaces .wrap { gap: var(--s-7); }
+  main#top > #command { padding-top: var(--s-6); }
+  #statement .t-lead { margin-top: var(--s-4); }
+  #statement .statement-rows { margin: 0; max-width: none; }
+  #companion .companion-shot { width: min(100%, 960px); margin: var(--s-6) auto 0; }
+  #install .grid, #anywhere .grid { align-items: center; }
   @media (max-width: 1023px) {
-    .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-    .app > .app__pane--list { max-height: 252px; }
-    .app > .app__pane--list::after { display: none; }
-    .app .ui-win__side { display: none; }
-    .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
-    .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
-  }
-  @media (max-width: 639px) {
-    .app.ui { grid-template-rows: minmax(0, 1fr); }
-    .app > .app__pane--list { display: none; }
-    .app > .app__pane + .app__pane { border-top: 0; }
-  }
-
-  /* Statement facts list below letters-assemble */
-  .statement-rows { margin-top: var(--s-6); max-width: 52ch; }
-  @media (max-width: 1023px) {
-    .statement-rows { margin-top: var(--s-8); }
-    .statement-rows li { padding-block: var(--s-5); }
-  }
-  @media (max-width: 639px) {
-    .statement-rows { margin-top: var(--s-5); }
-    .statement-rows li { padding-block: var(--s-3); }
-  }
-
-  /* Card panel heights per group */
-  #surfaces .panel { --p-h: 340px; background: var(--p-bg); }
-  #surfaces .panel > .frame__img { object-position: 50% 35%; }
-  #runtime .panel { --p-h: 360px; }
-  .panel-shot {
-    position: absolute; left: 20px; top: 20px; width: calc(100% - 40px); height: calc(100% - 40px);
-    object-fit: cover; object-position: 55% 20%;
-    border-radius: var(--r-sm); border: 1px solid rgb(17 17 17 / .18);
-    box-shadow: 0 18px 44px -16px rgb(17 17 17 / .32);
-  }
-  @media (min-width: 1024px) and (max-width: 1279px) {
-    #surfaces .panel { --p-h: 210px; }
-    #runtime .panel { --p-h: 340px; }
-  }
-  @media (max-width: 1023px) {
-    #surfaces .panel { --p-h: 220px; }
+    .hero--split .hero__grid { gap: var(--s-6); }
     #runtime .grid > .card { grid-column: 1 / -1; }
-    #runtime .panel { --p-h: 235px; }
-    #surfaces .card--row > p, #runtime .card--row > p { min-height: 0; }
-  }
-  @media (max-width: 639px) {
-    #surfaces .panel { --p-h: 168px; }
-    #surfaces .card--open > .panel { margin-top: var(--s-3); }
-    #runtime .section-head { margin-bottom: var(--s-4); }
-    #runtime .panel { --p-h: 142px; }
-    #runtime .card--open > .panel { margin-top: var(--s-3); }
-    .panel-shot { left: 10px; top: 10px; width: calc(100% - 20px); height: calc(100% - 20px); }
   }
 
-  /* Desktop split frames stretch to the screen's content window so section gaps stay uniform */
-  @media (min-width: 1280px) {
-    #anywhere > .wrap > .grid, #install > .wrap > .grid { flex: 1 1 0; align-items: stretch; }
-    #anywhere .frame--split, #install .frame--split { --ratio: 0px; height: 100%; min-height: 640px; }
-    #anywhere .device-frame { max-height: 540px; }
-  }
-  @media (min-width: 1024px) and (max-width: 1279px) {
-    #anywhere > .wrap > .grid, #install > .wrap > .grid { flex: 1 1 0; align-items: stretch; }
-    #anywhere .frame--split, #install .frame--split { --ratio: 0px; height: 100%; min-height: 520px; }
-  }
+  #anywhere .frame--split { --ratio: 0px; height: 560px; }
 
   /* Anywhere mobile frame over live gradient-mesh effect */
   .phone-stage {
@@ -149,47 +91,15 @@
   }
   .device-frame {
     height: 100%; max-height: 440px; aspect-ratio: 780 / 1688;
-    background: #111111; border: 6px solid #111111; border-radius: 26px; overflow: hidden;
+    background: #111111; box-sizing: content-box; border: 6px solid #111111; border-radius: 26px; overflow: hidden;
     box-shadow: 0 24px 64px -18px rgb(17 17 17 / .42);
   }
-  .device-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .device-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
-  /* Companion wide chapter screenshot frame */
-  #companion .companion-shot {
-    margin-top: var(--s-6); border: 1px solid var(--line);
-    background: radial-gradient(ellipse at 24% 48%, #1e2d53 0%, #0b1126 58%, #060916 100%);
-    display: grid; place-items: center; padding: 18px;
-  }
-  #companion .companion-shot > img {
-    position: static; width: auto; height: 100%; max-width: 100%; max-height: 100%;
-    aspect-ratio: 16 / 10; object-fit: cover; object-position: 50% 50%;
-    border-radius: 6px; box-shadow: 0 22px 54px -14px rgb(0 0 0 / .72);
-    border: 1px solid rgb(255 255 255 / .12);
-  }
-  @media (max-width: 1023px) {
-    #companion .companion-shot { height: 420px; padding: 0; display: block; }
-    #companion .companion-shot > img { position: absolute; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; border: 0; }
-  }
   @media (max-width: 639px) {
-    #companion .companion-shot { height: auto; margin-top: var(--s-4); padding: 12px; display: grid; place-items: center; }
-    #companion .companion-shot > img { position: static; width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: 4px; border: 1px solid rgb(255 255 255 / .12); }
-  }
-
-  /* Keep split frames within 1 screen on tablet and phone */
-  @media (max-width: 1023px) {
-    #anywhere .frame--split, #install .frame--split {
-      --ratio: 0px; height: 320px; margin-top: var(--s-5);
-    }
-    .device-frame { max-height: 272px; }
-  }
-  @media (max-width: 639px) {
-    #anywhere .frame--split { height: 188px; margin-top: var(--s-3); }
-    #anywhere .t-lead { margin-top: var(--s-3) !important; }
-    .phone-stage { padding: 12px; }
-    .device-frame { max-height: 164px; border-width: 4px; border-radius: 16px; }
-    .fact-lines { margin: var(--s-3) 0; gap: var(--s-2); }
-    .fact-lines li { padding-top: var(--s-2); }
-    #install .frame--split { height: 210px; margin-top: var(--s-3); }
+    #anywhere .frame--split { height: 424px; }
+    .phone-stage { padding: 16px; }
+    .device-frame { max-height: 392px; }
   }
 
   /* Plain fact lines in split sections */
@@ -228,17 +138,13 @@
   /* Prevent Familjen Grotesk ascender clipping in close--word */
   .close__word { line-height: 1.02; overflow: visible; }
 
-  /* Keep 1440px FAQ vertical fill balanced so gap to footer matches page rhythm */
+  /* Separate adjacent answers. */
   @media (min-width: 1280px) {
-    #faq .faq__item { padding-block: 44px; }
+    #faq .faq__item { padding-block: 24px; }
   }
 </style>
 </head>
 <body>
-<!-- type: software
-     deal: hero split, nav nav-mega, close close-word, footer footer-columns, rhythm surface-pairs, buttons arrow, mark client-svg (dealt arc), palette white-link-blue, type familjen (3rd dealt pairing; chivo failed hero-lines at 1440), radius sharp, lit-ground sage, effect gradient-mesh (band/#anywhere), card-ground painterly-landscape (#runtime), grounds bg-dots (#statement) + bg-band (#faq)
-     moments: letters-assemble (#statement), line-carries-colour (#runtime) -->
-
 <header class="nav">
   <div class="wrap nav__bar">
     <a class="skip-link" href="#top" data-ko="본문으로 건너뛰기">Skip to content</a>
@@ -285,22 +191,20 @@
 </header>
 
 <main id="top">
-  <!-- 1. HERO (dealt: split) -->
   <section class="hero hero--split" data-enter aria-labelledby="hero-h">
     <div class="wrap">
       <div class="hero-text grid hero__grid">
         <div class="hero__text span-5">
           <p class="hero__kicker"><span class="dot" aria-hidden="true"></span>v1.355.0 · MIT</p>
           <h1 id="hero-h" data-ko="코딩 에이전트를 한곳에서">One console for your coding agents</h1>
-          <p class="hero__lead" data-ko="내 컴퓨터에서 Claude Code, Codex, Antigravity를 실행하고 에이전트에게 맡긴 일을 한곳에서 검토하세요.">Run Claude Code, Codex, or Antigravity on your computer. Divide the work among agents and review their results in one place.</p>
+          <p class="hero__lead" data-ko="내 컴퓨터에서 Claude Code, Codex, Antigravity에 일을 맡기고 결과를 검토하세요.">Run Claude Code, Codex, or Antigravity on your computer. Divide the work among agents and review their results in one place.</p>
           <div class="btn-row">
             <a class="btn btn--primary" href="#install" data-ko-html='Fleet Console 받기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet Console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
             <a class="btn btn--secondary" href="https://github.com/sbluemin/fleet-harness" data-ko="GitHub 보기">View GitHub</a>
           </div>
         </div>
-        <div class="hero__media span-6 start-7">
-          <!-- CLIENT FILE commodore: assets/commodore.webp (1600x1000, 16:10) -->
-          <img src="assets/commodore.webp" srcset="assets/commodore-800.webp 800w, assets/commodore.webp 1600w" sizes="(max-width: 1023px) 100vw, 1200px" width="1600" height="1000" fetchpriority="high"
+        <div class="hero__media span-7 start-6">
+          <img src="assets/commodore.webp" srcset="assets/commodore-800.webp 800w, assets/commodore.webp 1600w" sizes="(max-width: 1023px) 100vw, 800px" width="1600" height="1000" fetchpriority="high"
                alt="Atlas reporting buoy status beside the Goals panel in Fleet Console"
                data-alt-ko="Fleet 콘솔에서 부표 상태를 보고하는 Atlas와 오른쪽 목표 패널">
         </div>
@@ -308,7 +212,6 @@
     </div>
   </section>
 
-  <!-- 2. APP-FRAME (software core view: list + open orchestration thread) -->
   <section class="section" id="command" aria-labelledby="command-h">
     <div class="wrap">
       <div class="grid">
@@ -320,94 +223,10 @@
           <p><a class="link" href="#surfaces" data-ko="작업 화면 보기">Explore the workspaces</a></p>
         </div>
       </div>
-      <div class="ui app fill" role="img" aria-label="Fleet Console split view showing active objectives on the left and Commodore Atlas dispatching and approving mission progress on the right" data-ui-pause-host>
-        <div class="app__pane app__pane--list">
-          <div class="ui ui-panel ui-win" data-ui="window" data-open="Active" data-work="Running" data-done="Approved">
-            <div class="ui-win__bar">
-              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="ui-win__crumb">Fleet Console <i>/</i> <b>Objectives</b></span>
-              <span class="ui-spacer"></span>
-              <span class="ui-win__search" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">Command</span><span class="ui-kbd">/</span></span>
-            </div>
-            <div class="ui-win__body">
-              <nav class="ui-win__side" aria-hidden="true">
-                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>Active<em>7</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Approvals<em>2</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>Done<em>18</em></span>
-                <span class="ui-win__label">Commodores</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Atlas</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Vega</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Orion</span>
-              </nav>
-              <div class="ui-win__main">
-                <div class="ui-win__cols" aria-hidden="true"><span>Commodore</span><span>Objective</span><span>Status</span><span>Age</span></div>
-                <ul class="ui-win__rows">
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">AT</span><span class="ui-win__who">Atlas</span><span class="ui-win__sub">Objective detail panel</span><span class="ui-win__st" data-st>Active</span><span class="ui-win__age">2m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">VG</span><span class="ui-win__who">Vega</span><span class="ui-win__sub">Neural Atlas filter</span><span class="ui-win__st" data-st>Active</span><span class="ui-win__age">6m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">OR</span><span class="ui-win__who">Orion</span><span class="ui-win__sub">Companion focus sync</span><span class="ui-win__st is-you" data-st>Review</span><span class="ui-win__age">11m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">BR</span><span class="ui-win__who">Bori</span><span class="ui-win__sub">Shared Theater flags</span><span class="ui-win__st" data-st>Active</span><span class="ui-win__age">14m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">HN</span><span class="ui-win__who">Hana</span><span class="ui-win__sub">Browser batch stop</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">22m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">MH</span><span class="ui-win__who">Minho</span><span class="ui-win__sub">API budget counter</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">34m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">JS</span><span class="ui-win__who">Jisu</span><span class="ui-win__sub">ARM64 helper check</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">41m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">SR</span><span class="ui-win__who">Sora</span><span class="ui-win__sub">TaskForce cards</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">53m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">TE</span><span class="ui-win__who">Tae</span><span class="ui-win__sub">Mobile home boot</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">1h</span></li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="app__pane app__pane--open" data-ui-loop>
-          <div class="ui ui-panel ui-chat" data-ui="chat">
-            <div class="ui-head">
-              <span class="ui-agent" aria-hidden="true"></span>
-              <div class="ui-title">Commodore Atlas</div>
-              <span class="ui-chat__online">Claude · Codex · AGY</span>
-              <span class="ui-spacer"></span>
-            </div>
-            <div class="ui-chat__body">
-              <div class="ui-chat__day">Objective #42 · Missions 3 / 4</div>
-              <div class="ui-msg ui-msg--me" data-chat-q>
-                <span class="ui-msg__text">Verify foldable sections in the Objective detail panel and confirm @ mentions link related objectives.</span>
-              </div>
-              <div class="ui-msg ui-msg--bot" data-chat-a>
-                <span class="ui-agent ui-msg__av" aria-hidden="true"></span>
-                <span class="ui-msg__col">
-                  <span class="ui-chat__answer">Commander sealed evidence for <b>3 of 4 missions</b>. Criteria approved on canary worktree <b>feat/detail-panel</b>; awaiting your PR review.</span>
-                  <span class="ui-chat__srcs">
-                    <span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>Mission 3 sealed</span>
-                    <span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>Vertical progression</span>
-                  </span>
-                </span>
-              </div>
-              <div class="ui-msg ui-msg--me">
-                <span class="ui-msg__text">Proceed to Mission 4 and run the desktop layout check.</span>
-              </div>
-            </div>
-            <div class="ui-chat__input">
-              <span class="ui-chat__ph">Direct Commodore Atlas</span>
-              <span class="ui-chat__send" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   </section>
 
-  <!-- 3. STATEMENT MOMENT (1 screen, bg-dots — Beat 1: letters-assemble) -->
-  <section class="bg-dots" id="statement" data-moment="letters-assemble" data-moment-opts='{"spread": 1}' aria-labelledby="statement-h">
-    <div class="wrap">
-      <h2 class="mo-la__type" id="statement-h" data-ko="내 컴퓨터에서 실행">Local by default</h2>
-      <p class="mo-la__sub" data-ko="콘솔이 실행 중이면 브라우저를 닫아도 작업은 계속됩니다. 대화 기록과 목표 보드는 내 컴퓨터에 남습니다.">Close the browser and your agents keep working while Console runs. Your computer stores the conversation history and Objective boards.</p>
-      <ul class="rows statement-rows">
-        <li><span class="rows__name" data-ko="저장 위치">Data folder</span><span class="rows__value">~/.fleet</span></li>
-        <li><span class="rows__name" data-ko="기본 접속 주소">Default address</span><span class="rows__value">127.0.0.1</span></li>
-        <li><span class="rows__name" data-ko="기기 연결 링크">Pairing link</span><span class="rows__value" data-ko="일회용 · 15분 만료">Single use · 15 min</span></li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- 4-5. WORKSPACES (2 screens .g2, .ground-surface — calm non-beat between Beat 1 and Beat 2) -->
-  <section class="section g2 ground-surface" id="surfaces" aria-labelledby="surfaces-h">
+  <section class="section ground-surface" id="surfaces" aria-labelledby="surfaces-h">
     <div class="wrap">
       <div class="group">
         <div class="section-head">
@@ -418,7 +237,6 @@
             <h3 data-ko="목표">Objectives</h3>
             <p data-ko="지휘관과 대화하면서 옆 패널에서 임무 진행 상황과 결과를 확인하세요.">Follow mission progress and review results alongside your chat with the Commander.</p>
             <div class="panel">
-              <!-- CLIENT FILE objective: assets/objective.webp (1600x1000, 16:10) -->
               <img class="frame__img" src="assets/objective.webp" srcset="assets/objective-800.webp 800w, assets/objective.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
                    alt="Mission progress and test results for the North Sound buoy map"
                    data-alt-ko="North Sound 부표 지도 작업의 임무 진행 상황과 테스트 결과">
@@ -428,7 +246,6 @@
             <h3 data-ko="더 월드">The World</h3>
             <p data-ko="3D 마을을 둘러보고 퀘스트 게시판에서 목표를 확인하세요. 설정 → 실험 기능에서 더 월드를 켤 수 있습니다.">Explore the 3D village and open the Quest Board to check on your Objectives. Turn on The World in Settings → Experiments.</p>
             <div class="panel">
-              <!-- CLIENT FILE world: assets/world.webp (1600x1000, 16:10) -->
               <img class="frame__img" src="assets/world.webp" srcset="assets/world-800.webp 800w, assets/world.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
                    alt="A Commodore exploring a snow-covered village in The World"
                    data-alt-ko="더 월드의 눈 덮인 마을을 둘러보는 사령관">
@@ -441,8 +258,7 @@
           <h3 data-ko="신경망">Network</h3>
           <p data-ko="사령관의 기억을 검색하고 출처를 따라가면 당시 대화를 다시 읽을 수 있습니다.">Search a Commodore’s memory and follow a decision back to the conversation where it was made.</p>
           <div class="panel">
-            <!-- CLIENT FILE neural-atlas: assets/neural-atlas.webp (1600x1000, 16:10) -->
-            <img class="frame__img" src="assets/neural-atlas.webp" srcset="assets/neural-atlas-800.webp 800w, assets/neural-atlas.webp 1600w" sizes="(max-width: 1023px) 100vw, 1200px" width="1600" height="1000" loading="lazy" decoding="async"
+            <img class="frame__img" src="assets/neural-atlas.webp" srcset="assets/neural-atlas-800.webp 800w, assets/neural-atlas.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
                  alt="Atlas’s memory map linking a buoy’s last known position to field notes"
                  data-alt-ko="부표의 마지막 위치를 표시하기로 한 결정과 관련 기억을 연결한 신경망">
           </div>
@@ -451,8 +267,7 @@
           <h3 data-ko="태스크포스">TaskForce</h3>
           <p data-ko="여러 사령관과 계획을 논의하고 합의한 내용을 새 목표로 만드세요.">Discuss a plan with several Commodores and turn the decision into a new Objective.</p>
           <div class="panel">
-            <!-- CLIENT FILE taskforce: assets/taskforce.webp (1600x1000, 16:10) -->
-            <img class="frame__img" src="assets/taskforce.webp" srcset="assets/taskforce-800.webp 800w, assets/taskforce.webp 1600w" sizes="(max-width: 1023px) 100vw, 1200px" width="1600" height="1000" loading="lazy" decoding="async"
+            <img class="frame__img" src="assets/taskforce.webp" srcset="assets/taskforce-800.webp 800w, assets/taskforce.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
                  alt="Three Commodores discussing how to mark an offline buoy on the map"
                  data-alt-ko="연결이 끊긴 부표를 지도에 표시할 방법을 논의하는 사령관 세 명">
           </div>
@@ -461,7 +276,20 @@
     </div>
   </section>
 
-  <!-- 6. ANYWHERE + MOBILE (split-text-left — Beat 2: [data-visual] live gradient-mesh effect) -->
+  <section class="bg-dots" id="statement" aria-labelledby="statement-h">
+    <div class="wrap grid">
+      <div class="span-5">
+        <h2 id="statement-h" data-ko="내 컴퓨터에서 실행">Local by default</h2>
+        <p class="t-lead" data-ko="콘솔이 실행 중이면 브라우저를 닫아도 작업은 계속됩니다. 대화 기록과 목표 보드는 내 컴퓨터에 남습니다.">Close the browser and your agents keep working while Console runs. Your computer stores the conversation history and Objective boards.</p>
+      </div>
+      <ul class="rows statement-rows span-6 start-7">
+        <li><span class="rows__name" data-ko="저장 위치">Data folder</span><span class="rows__value">~/.fleet</span></li>
+        <li><span class="rows__name" data-ko="기본 접속 주소">Default address</span><span class="rows__value">127.0.0.1</span></li>
+        <li><span class="rows__name" data-ko="기기 연결 링크">Pairing link</span><span class="rows__value" data-ko="일회용 · 15분 만료">Single use · 15 min</span></li>
+      </ul>
+    </div>
+  </section>
+
   <section class="section" id="anywhere" aria-labelledby="anywhere-h">
     <div class="wrap">
       <div class="grid">
@@ -477,7 +305,6 @@
         <div class="frame frame--split span-6 start-7" data-visual data-fx="gradient-mesh" data-fx-seed="42" data-fx-palette='{"bg":"#dce3d6","surface":"#edf2e8","ink":"#111111","accent":"#1a4be0"}'>
           <div class="phone-stage">
             <div class="device-frame">
-              <!-- CLIENT FILE mobile: assets/mobile.webp (780x1688, portrait) -->
               <img src="assets/mobile.webp" srcset="assets/mobile-400.webp 400w, assets/mobile.webp 780w" sizes="(max-width: 639px) 180px, 260px" width="780" height="1688" loading="lazy" decoding="async"
                    alt="Fleet on iOS showing each Commodore’s status and latest message"
                    data-alt-ko="사령관별 상태와 최근 메시지를 보여 주는 Fleet iOS 앱의 목록">
@@ -488,7 +315,6 @@
     </div>
   </section>
 
-  <!-- 7. DESKTOP COMPANION (wide chapter frame, calm non-beat between Beat 2 and Beat 3) -->
   <section class="section" id="companion" aria-labelledby="companion-h">
     <div class="wrap">
       <div class="grid">
@@ -500,16 +326,14 @@
           <p><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/runtime/fleet-desktop/README.md" data-ko="데스크톱 가이드 읽기">Read the Desktop guide</a></p>
         </div>
       </div>
-      <div class="frame frame--photo companion-shot fill">
-        <!-- CLIENT FILE companion: assets/companion.webp (1600x1000, 16:10) -->
-        <img class="frame__img" src="assets/companion.webp" srcset="assets/companion-800.webp 800w, assets/companion.webp 1600w" sizes="(max-width: 1023px) 100vw, 860px" width="1600" height="1000" loading="lazy" decoding="async"
+      <div class="frame frame--photo companion-shot">
+        <img class="frame__img" src="assets/companion.webp" srcset="assets/companion-800.webp 800w, assets/companion.webp 1600w" sizes="(max-width: 1023px) 100vw, 960px" width="1600" height="1000" loading="lazy" decoding="async"
              alt="Atlas asking how to display offline buoys in Desktop Companion"
              data-alt-ko="데스크톱 컴패니언에서 통신이 끊긴 부표를 어떻게 표시할지 묻는 Atlas">
       </div>
     </div>
   </section>
 
-  <!-- 8. BROWSER + COMPUTER USE + AGENT RUNTIMES (1 screen, .ground-surface — Beat 3: line-carries-colour + painterly-landscape card ground) -->
   <section class="section ground-surface" id="runtime" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}' aria-labelledby="runtime-h">
     <div class="wrap">
       <div class="section-head">
@@ -519,33 +343,33 @@
         <article class="card card--row card--open m-nolift span-6">
           <h3 data-ko="플릿 브라우저와 컴퓨터 사용">Fleet Browser and Computer Use</h3>
           <p data-ko="대화 옆에서 에이전트가 살펴보는 페이지를 확인하세요. 데스크톱 앱에서는 컴퓨터 사용을 승인해 다른 앱의 작업도 맡길 수 있습니다.">Watch an agent browse beside your chat in Fleet Desktop. Approve Computer Use to let it work in other apps.</p>
-          <div class="panel" data-fx="painterly-landscape" data-fx-seed="21" data-fx-params='{"drift":0,"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62}' data-fx-palette='{"bg":"#a3b0b6","accent":"#c49a6c"}'>
-            <!-- CLIENT FILE browser: assets/browser.webp (1600x1000, 16:10) -->
-            <img class="panel-shot" src="assets/browser.webp" srcset="assets/browser-800.webp 800w, assets/browser.webp 1600w" sizes="(max-width: 1023px) 100vw, 600px" width="1600" height="1000" loading="lazy" decoding="async"
+          <div class="panel">
+            <img class="frame__img" src="assets/browser.webp" srcset="assets/browser-800.webp 800w, assets/browser.webp 1600w" sizes="(max-width: 1023px) 100vw, 600px" width="1600" height="1000" loading="lazy" decoding="async"
                  alt="Fleet Browser open beside a conversation"
                  data-alt-ko="대화 옆에 열린 플릿 브라우저">
           </div>
         </article>
         <article class="card card--row card--open m-nolift span-6">
-          <h3 data-ko="계정 연결">Connect an account</h3>
-          <p data-ko="모델 → 공급자 연결에서 로그인한 다음 라우팅 풀에 사용할 모델을 추가하세요.">Sign in under Models → Provider connections, then add a model to the routing pool.</p>
-          <dl>
-            <dt>Claude Code</dt><dd data-ko="계정마다 별도 홈을 사용합니다. Anthropic API 키도 따로 관리합니다.">Each account has its own CLI home. Anthropic API keys stay separate.</dd>
-            <dt>Codex</dt><dd data-ko="계정마다 별도 홈을 사용합니다. 기본 모델은 GPT-6.3-Astra입니다.">Each account has its own CLI home. The default model is GPT-6.3-Astra.</dd>
-            <dt>Antigravity</dt><dd data-ko="agy는 전용 홈 하나를 사용합니다.">Antigravity uses one dedicated CLI home.</dd>
-          </dl>
+          <h3 data-ko="모델 선택">Choose a model</h3>
+          <p data-ko="모델 화면에서 계정을 연결한 뒤 역할별 추천을 보고 사용할 모델을 고르세요.">Connect your account in Models and use the role recommendations to choose a model.</p>
+          <div class="panel">
+            <img class="frame__img" src="assets/models.webp" srcset="assets/models-800.webp 800w, assets/models.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
+                 alt="Model effort and speed settings above the recommendations for each role"
+                 data-alt-ko="모델별 강도와 속도 설정, 역할별 추천 모델">
+          </div>
         </article>
       </div>
     </div>
   </section>
 
-  <!-- 9. INSTALL + CONNECTED RUNTIMES UI FRAGMENT (calm back third, split-text-left with real brand icons) -->
   <section class="section" id="install" aria-labelledby="install-h">
     <div class="wrap">
       <div class="grid">
         <div class="span-5">
           <h2 id="install-h" data-ko="Fleet 시작하기">Get started with Fleet</h2>
           <p class="t-lead" style="margin-top: var(--s-4);" data-ko="에이전트 CLI가 하나 이상 필요합니다. 데스크톱 앱은 Node.js를 자동으로 설치합니다. 터미널에서 직접 설치하려면 Node.js 20.19 이상을 준비하세요.">You’ll need at least one agent CLI. Fleet Desktop sets up Node.js for you. For a terminal install, use Node.js 20.19 or later.</p>
+        </div>
+        <div class="span-6 start-7">
           <ul class="cmd-list" aria-label="Install commands">
             <li class="cmd-item">
               <code>npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz</code>
@@ -563,41 +387,10 @@
             <a class="link" id="changelog-link" href="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.ko.md" data-ko="변경 기록 보기">Read the changelog</a>
           </div>
         </div>
-        <div class="frame frame--split frame--lit span-6 start-7">
-          <div class="stage stage--fade-b">
-            <div class="at-rise fit" style="--fit-max: 440px; --ax: max(24px, 50% - 220px); --ay: calc(100% - 340px); --ay-sm: 16px" data-ui-loop>
-              <div class="ui ui-panel ui-apps" data-ui="integrations">
-                <div class="ui-head">
-                  <div class="ui-title" data-ko="공급자 연결">Provider connections</div>
-                  <span class="ui-spacer"></span>
-                  <div class="ui-meta" data-apps-count>2 / 3</div>
-                </div>
-                <ul class="ui-apps__list">
-                  <li class="ui-app is-on">
-                    <span class="ui-logo ui-logo--sm"><img data-icon="claude" src="assets/kit/icons/claude.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
-                    <span class="ui-app__text"><span class="ui-app__name">Claude Code</span><span class="ui-app__sub" data-ko="구독 또는 API 키">Subscription or API key</span></span>
-                    <span class="ui-app__state"><span class="ui-chip ui-app__on" data-ko="연결됨">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span data-ko="연결">Connect</span></button></span>
-                  </li>
-                  <li class="ui-app is-on">
-                    <span class="ui-logo ui-logo--sm"><img data-icon="gemini" src="assets/kit/icons/gemini.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
-                    <span class="ui-app__text"><span class="ui-app__name">Antigravity CLI (agy)</span><span class="ui-app__sub" data-ko="전용 홈 하나">Single dedicated home</span></span>
-                    <span class="ui-app__state"><span class="ui-chip ui-app__on" data-ko="연결됨">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span data-ko="연결">Connect</span></button></span>
-                  </li>
-                  <li class="ui-app" data-apps-target>
-                    <span class="ui-logo ui-logo--sm"><img data-icon="openai" src="assets/kit/icons/openai.svg" width="20" height="20" loading="lazy" decoding="async" alt=""></span>
-                    <span class="ui-app__text"><span class="ui-app__name">Codex CLI</span><span class="ui-app__sub" data-ko="계정별 홈">One home per account</span></span>
-                    <span class="ui-app__state"><span class="ui-chip ui-app__on" data-ko="연결됨">Connected</span><button class="ui-btn ui-btn--ghost ui-btn--sm ui-app__connect" type="button"><span class="ui-spin ui-app__spin" aria-hidden="true"></span><span data-ko="연결">Connect</span></button></span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   </section>
 
-  <!-- 10. FAQ (calm back third, bg-band CSS ground without .section legacy override, 4 open answers) -->
   <section class="bg-band" id="faq" aria-labelledby="faq-h">
     <div class="wrap">
       <div class="grid">
@@ -720,14 +513,7 @@
 
     document.querySelectorAll('[data-ko]').forEach(function (el) {
       if (el.dataset.en === undefined) el.dataset.en = el.textContent;
-      var value = lang === 'ko' ? el.dataset.ko : el.dataset.en;
-      if (el.querySelector('.mo-w')) {
-        el.textContent = value;
-        var host = el.closest('[data-moment]');
-        if (host) host.classList.remove('is-live');
-      } else {
-        el.textContent = value;
-      }
+      el.textContent = lang === 'ko' ? el.dataset.ko : el.dataset.en;
     });
 
     document.querySelectorAll('[data-ko-html]').forEach(function (el) {
