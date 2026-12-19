@@ -214,6 +214,10 @@ function followupKey(fu: Pick<WorldOpenFollowupItem, "objectiveId" | "id">): str
   return `${fu.objectiveId}:${fu.id}`;
 }
 
+function followupTargetOpenerKey(targetObjectiveId: string): string {
+  return `th:fub-target:${targetObjectiveId}`;
+}
+
 function batchGroupDisplayCount(group: WorldTrophyFollowupBatchGroup): number {
   if (group.itemCount > 0) return group.itemCount;
   return group.historyBatchCount > 0 ? 1 : 0;
@@ -1061,6 +1065,7 @@ const TrophyFollowupBatchGroupCard = memo(function TrophyFollowupBatchGroupCard(
             onRetry: (batchId, candidateId) => onRetry(group.objectiveId, batchId, candidateId),
             onOpenObjective: (targetObjectiveId) =>
               onOpenTarget(group.commodoreId, group.commodoreActorId, targetObjectiveId),
+            getOpenTargetOpenerKey: followupTargetOpenerKey,
           })}
         </div>
       ) : null}
@@ -1725,7 +1730,7 @@ function WorldTrophyHallInner({
         commodoreActorId,
         section: "brief",
         intent: "detail",
-        openerKey: `th:fub-target:${targetObjectiveId}`,
+        openerKey: followupTargetOpenerKey(targetObjectiveId),
       });
     },
     [handleOpenDetailFromTrophy],

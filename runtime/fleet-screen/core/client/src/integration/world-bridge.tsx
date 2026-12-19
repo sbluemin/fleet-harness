@@ -2191,11 +2191,13 @@ function WorldObjectiveFollowupBatches({
   language,
   onRetry,
   onOpenObjective,
+  getOpenTargetOpenerKey,
 }: {
   readonly objectiveId: string;
   readonly language: ConsoleLocale;
   readonly onRetry: (batchId: string, candidateId: string) => void;
   readonly onOpenObjective: (objectiveId: string) => void;
+  readonly getOpenTargetOpenerKey?: ((targetObjectiveId: string) => string | undefined) | undefined;
 }) {
   const read = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
@@ -2211,6 +2213,7 @@ function WorldObjectiveFollowupBatches({
       t={getObjectivesT(language)}
       onRetry={onRetry}
       onOpenObjective={onOpenObjective}
+      getOpenTargetOpenerKey={getOpenTargetOpenerKey}
     />
   );
 }
@@ -2220,6 +2223,7 @@ export function renderFollowupBatchResultsInWorld(props: {
   readonly language: ConsoleLocale;
   readonly onRetry: (batchId: string, candidateId: string) => void;
   readonly onOpenObjective: (objectiveId: string) => void;
+  readonly getOpenTargetOpenerKey?: ((targetObjectiveId: string) => string | undefined) | undefined;
 }): ReactNode {
   return (
     <WorldObjectiveFollowupBatches
@@ -2228,6 +2232,7 @@ export function renderFollowupBatchResultsInWorld(props: {
       language={props.language}
       onRetry={props.onRetry}
       onOpenObjective={props.onOpenObjective}
+      getOpenTargetOpenerKey={props.getOpenTargetOpenerKey}
     />
   );
 }

@@ -233,6 +233,7 @@ export interface TheWorldBridgeDeps {
     readonly language: ConsoleLocale;
     readonly onRetry: (batchId: string, candidateId: string) => void;
     readonly onOpenObjective: (objectiveId: string) => void;
+    readonly getOpenTargetOpenerKey?: ((targetObjectiveId: string) => string | undefined) | undefined;
   }) => ReactNode) | undefined;
   /** 기존 `EvidenceTextContent` 정화·마크다운 뷰어를 인월드 전과관 미리보기 포트로 제공한다. */
   readonly renderEvidencePreview?: ((props: {

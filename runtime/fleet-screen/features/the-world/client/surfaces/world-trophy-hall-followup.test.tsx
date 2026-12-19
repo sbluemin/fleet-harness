@@ -399,6 +399,8 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
       openObjectiveInConsole: vi.fn(),
     } as unknown as TheWorldClientDeps;
 
+    const onOpenObjectiveDetail = vi.fn();
+
     render(
       <WorldTrophyHall
         data={makeQuestBoardData()}
@@ -408,6 +410,7 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
         onVisitCommodore={vi.fn()}
         onOpenDialogue={vi.fn()}
         onInspectObjective={onInspectObjective}
+        onOpenObjectiveDetail={onOpenObjectiveDetail}
         onClose={vi.fn()}
       />,
     );
@@ -421,12 +424,20 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
     expect(openTargetBtn).toBeDefined();
     expect(retryBtn).toBeDefined();
     expect(recheckBtn).toBeDefined();
+    expect(openTargetBtn!.getAttribute("data-world-detail-opener")).toBe("th:fub-target:obj-real-created-id");
 
-    // Clicking "목표로 이동 ↗" navigates to the authoritative batch objectiveId, NOT the same-name dormant objective.
+    // Clicking "목표로 이동 ↗" navigates to the authoritative batch objectiveId with a matching return-focus openerKey.
     act(() => {
       openTargetBtn!.click();
     });
-    expect(onInspectObjective).toHaveBeenCalledWith("commodore:cmd-1", "obj-real-created-id");
+    expect(onOpenObjectiveDetail).toHaveBeenCalledWith(expect.objectContaining({
+      objectiveId: "obj-real-created-id",
+      commodoreId: "cmd-1",
+      section: "brief",
+      intent: "detail",
+      openerKey: "th:fub-target:obj-real-created-id",
+      returnToWorld: true,
+    }));
 
     await act(async () => {
       retryBtn!.click();
