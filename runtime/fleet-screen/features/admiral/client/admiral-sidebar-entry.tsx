@@ -58,7 +58,7 @@ export function AdmiralSidebarEntry({ compact }: { readonly compact: boolean }) 
         activity={activity}
         attentionTone={attentionTone}
         hat="crown"
-        size={20}
+        size={compact ? 26 : 28}
         decorative
         testId="admiral-sidebar-avatar"
       />
