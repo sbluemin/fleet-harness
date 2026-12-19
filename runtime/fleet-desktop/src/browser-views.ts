@@ -67,6 +67,8 @@ const POPUP_ADOPT_MS = 15_000;
  */
 export interface PageHost {
   isDestroyed(): boolean;
+  /** 이 창의 네이티브 컴포지터가 활성 상태인가(숨겨진 본창은 false). 생략 시 true 로 본다. */
+  isVisible?(): boolean;
   contentBounds(): Rectangle;
   park(view: WebContentsView): void;
   present(view: WebContentsView): void;
@@ -522,9 +524,29 @@ async function captureWithoutEmulation(entry: LiveView, capture: ViewportCapture
   if (entry.repaint) await entry.repaint.ready;
   if (!alive()) throw new Error("browser_capture_expired");
   const target = entry.view.webContents.debugger;
-  const metrics = await target.sendCommand("Page.getLayoutMetrics", {});
+  let metrics = await target.sendCommand("Page.getLayoutMetrics", {});
   if (!alive()) throw new Error("browser_capture_expired");
-  const scales = captureScales(metrics, capture.scale);
+  let scales = captureScales(metrics, capture.scale);
+  if (!scales) {
+    // 방금 생성·재부착된 뷰의 첫 레이아웃 커밋이 아직 도착하지 않았을 수 있어 1회 리페인트 뒤 재조회한다.
+    const contents = entry.view.webContents;
+    if (!contents.isDestroyed()) {
+      contents.invalidate?.();
+      if (typeof contents.executeJavaScriptInIsolatedWorld === "function") {
+        await withTimeout(
+          contents.executeJavaScriptInIsolatedWorld(8, [{
+            code: "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+          }]),
+          500,
+          "browser_capture_repaint_timeout",
+        ).catch(() => undefined);
+      }
+    }
+    if (!alive()) throw new Error("browser_capture_expired");
+    metrics = await target.sendCommand("Page.getLayoutMetrics", {});
+    if (!alive()) throw new Error("browser_capture_expired");
+    scales = captureScales(metrics, capture.scale);
+  }
   if (!scales) throw new Error("browser_capture_geometry_unavailable");
   // 표면을 받기 전에 출력 한도부터 — 받을 필요도 없는 캡처로 큰 PNG 를 만들지 않는다.
   const output = { width: Math.round(capture.clip.width * scales.output), height: Math.round(capture.clip.height * scales.output) };
@@ -649,11 +671,11 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   let flushing: Promise<void> = Promise.resolve();
   /**
-   * 이 셸의 native 캡처 줄 — 동시에 도는 디코드·합성을 한 건으로 줄인다. 만료된 캡처가 남긴 CDP 명령은 취소되지 않으므로
-   * 메모리·처리가 늘 한 건이라는 보장은 아니다.
+   * 뷰별 native 캡처 줄 — 같은 뷰의 캡처는 순서대로 직렬화하되, 한 뷰·공간의 지연이
+   * 다른 뷰·공간의 캡처를 막지 않게 한다. 총 대기·실행 상한(`CAPTURE_QUEUE_LIMIT`)은 전역으로 지킨다.
    */
-  let captureChain: Promise<void> = Promise.resolve();
-  let capturesWaiting = 0;
+  const captureChains = new Map<string, Promise<void>>();
+  let capturesPending = 0;
   const captureTasks = new Set<{ expire: () => void }>();
   /** 이 채널 수명에 묶인 브라우저 탭 녹화기와 활성 녹화 id → viewId 표. */
   let recorder: DesktopRecorder | null = null;
@@ -810,6 +832,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   };
   // 겹치는 명령은 마지막 응답(캡처는 큐 만료 포함)까지 함께 유지한다.
   const hold = (entry: LiveView, visual: boolean): (() => void) => {
+    if (entry.parent && entry.parent.isVisible?.() === false) {
+      place(entry);
+    }
     entry.busy++;
     wake(entry, visual && !entry.presented);
     return () => {
@@ -1099,7 +1124,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const target = deps.surface.target();
     // `visible` 은 사용자에게 보여 줄지(presentation)이지, 네이티브 setVisible 이 아니다. 자리가 있는 표면이 열려 있고 그 표시 탭일 때만 선다.
     const pageSize = target !== null && target.page.width > 0 && target.page.height > 0;
-    const presented = entry.spec.visible && pageSize && !target!.host.isDestroyed();
+    const targetVisible = target !== null && !target.host.isDestroyed() && (target.host.isVisible?.() ?? true);
+    const presented = entry.spec.visible && pageSize && targetVisible;
     const host = presented ? target!.host : deps.shell();
     if (!host || host.isDestroyed()) return;
     const parentChanged = entry.parent !== host;
@@ -1153,6 +1179,13 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       entry.presented = presented;
       if (presented) host.present(entry.view);
       else host.park(entry.view);
+    }
+    if (parentChanged) {
+      entry.view.setBounds(nextBounds);
+      entry.lastBounds = { ...nextBounds };
+      if (!entry.sleeping && !entry.view.webContents.isDestroyed()) {
+        entry.view.webContents.invalidate?.();
+      }
     }
     if (!presented && (presentationChanged || viewIsAgentTab(entry.spec) || (!entry.sleeping && entry.idleTimer === null))) {
       reconcileRendering(entry);
@@ -1326,6 +1359,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     // Chromium 이 만든 guest 도 일반 탭과 똑같이 시작한다.
     contents.setBackgroundThrottling?.(false);
     shell.park(view);
+    view.setBounds(initialBounds);
     entry.presented = false;
     const activityChanged = () => reconcileRendering(entry);
     contents.on("did-start-loading", () => wake(entry));
@@ -1570,16 +1604,23 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   };
 
   /**
-   * 캡처 한 건을 줄에 세운다. 결과는 한 번만 올라가고, 시간 초과·중지·뷰 소멸 뒤에는 늦게 온 결과를 버린다. 한 건이
-   * 멎어도 만료 타이머가 줄을 풀어 다음 캡처가 진행된다.
+   * 캡처 한 건을 뷰별 줄에 세운다. 결과는 한 번만 올라가고, 시간 초과·중지·뷰 소멸 뒤에는 늦게 온 결과를 버린다.
+   * 다른 뷰·공간의 캡처는 서로 직렬 대기하지 않고, 한 건이 멎어도 만료 타이머가 같은 뷰의 다음 캡처를 풀어 준다.
    */
   const enqueueCapture = (id: number, entry: LiveView, capture: ViewportCapture, compose: NonNullable<DesktopBrowserViewsDeps["composeCapture"]>): void => {
-    if (capturesWaiting >= CAPTURE_QUEUE_LIMIT) { push({ results: [{ id, error: "browser_capture_busy" }] }); return; }
+    if (capturesPending >= CAPTURE_QUEUE_LIMIT) { push({ results: [{ id, error: "browser_capture_busy" }] }); return; }
     const token = session;
+    const viewId = entry.spec.id;
     const releaseHold = hold(entry, true);
     let expired = false;
     let settled = false;
+    let counted = true;
     let release: (() => void) | null = null;
+    const uncount = (): void => {
+      if (!counted) return;
+      counted = false;
+      if (session === token) capturesPending = Math.max(0, capturesPending - 1);
+    };
     const settle = (outcome: { result?: unknown; error?: string }): void => {
       if (settled) return;
       settled = true;
@@ -1592,24 +1633,36 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         if (expired) return;
         expired = true;
         clearTimeout(timer);
+        uncount();
         settle({ error: "desktop_command_timeout" });
         release?.();
       },
     };
     const timer = setTimeout(task.expire, CAPTURE_TIMEOUT_MS);
-    const alive = (): boolean => !expired && session === token && live.get(entry.spec.id) === entry && entry.attached && !entry.view.webContents.isDestroyed();
+    const alive = (): boolean => !expired && session === token && live.get(viewId) === entry && entry.attached && !entry.view.webContents.isDestroyed();
     captureTasks.add(task);
-    capturesWaiting += 1;
-    captureChain = captureChain.then(() => new Promise<void>((resolve) => {
-      capturesWaiting -= 1;
+    capturesPending += 1;
+    const previous = captureChains.get(viewId) ?? Promise.resolve();
+    let nextChain!: Promise<void>;
+    nextChain = previous.then(() => new Promise<void>((resolve) => {
       let done = false;
-      release = () => { if (done) return; done = true; clearTimeout(timer); captureTasks.delete(task); resolve(); };
+      release = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        captureTasks.delete(task);
+        uncount();
+        resolve();
+      };
       if (expired) { release(); return; }
       if (!alive()) { settle({ error: "desktop_view_missing" }); release(); return; }
       captureWithoutEmulation(entry, capture, compose, alive)
         .then((result) => { if (alive()) settle({ result }); else if (!expired) settle({ error: "desktop_view_missing" }); }, (error: unknown) => { if (!expired) settle({ error: error instanceof Error ? error.message : "desktop_command_failed" }); })
         .finally(() => release?.());
-    })).catch(() => undefined);
+    })).catch(() => undefined).finally(() => {
+      if (captureChains.get(viewId) === nextChain) captureChains.delete(viewId);
+    });
+    captureChains.set(viewId, nextChain);
   };
 
   const handleRecordCommand = async (commandId: number, params: DesktopBrowserRecordParams, token: number): Promise<void> => {
@@ -1885,6 +1938,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       recorder = null;
     }
     for (const task of [...captureTasks]) task.expire();
+    captureChains.clear();
+    capturesPending = 0;
     for (const timer of pendingPopups.values()) clearTimeout(timer);
     pendingPopups.clear();
     for (const id of [...live.keys()]) drop(id, false);
