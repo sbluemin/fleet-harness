@@ -1218,9 +1218,16 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
   let avatar: (CommodoreSummary) -> Avatar
   let conversationContent: (_ consoleId: String, _ commodoreId: String, _ onBack: @escaping () -> Void, _ request: Binding<OwnerConversationRequest?>) -> ConversationContent
 
+  /// Depth of the commodore list's top bar below the safe area (top padding, circle
+  /// button, bottom padding in `MobileHomeFeedView.topFloatingBar`). Its scroll view
+  /// starts right under that opaque bar, so rows turn sharp at this height.
+  static var listBarDepth: CGFloat { 8 + 44 + 6 }
+
   var body: some View {
     // The header floats over the transcript (6272638ac .mobile-frame-head): the
-    // history scrolls behind it up through the status bar, with only the top veil.
+    // history scrolls behind it up through the status bar. Unlike the shared veil,
+    // this one stops at the list's bar depth, so messages turn sharp at the same
+    // height as roster rows and only the title capsule floats over them.
     Group {
       if showBody {
         conversationContent(consoleId, commodore.commodoreId, onBack, $ownerRequest)
@@ -1229,8 +1236,20 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .mobileHomeFloatingHeader(veil: ConversationCanvas.color) { conversationHeader }
+    .safeAreaInset(edge: .top, spacing: 0) {
+      conversationHeader.background(alignment: .top) { listDepthVeil }
+    }
     .background(ConversationCanvas.color)
+  }
+
+  /// Opaque like the list bar from the top of the screen down to `listBarDepth`
+  /// below the safe area, with no fade, so text is either hidden or sharp.
+  private var listDepthVeil: some View {
+    Color.clear
+      .frame(height: Self.listBarDepth)
+      .background { ConversationCanvas.color.ignoresSafeArea(.container, edges: .top) }
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
   }
 
   private var conversationHeader: some View {
