@@ -213,6 +213,12 @@
 .conversation-panel-identity-mark:has(> .taskforce-stack) { width: 64px; height: 64px; background: transparent; }
 .conversation-panel-identity-mark > .taskforce-stack { flex-basis: 64px; width: 64px; height: 64px; transform: none; }
 .taskforce-conversation > .group-chat { flex: 1; min-height: 0; }
+/* 새 답변 이동과 상태 문구가 보일 때에는 결정 줄과 마찬가지로 그 아래로 본문이 흐르지 않게 한다. */
+.taskforce-conversation > .group-chat:has(.taskforce-composer-bar) > .group-chat-log {
+  margin-bottom: 0;
+  padding-bottom: var(--space-2);
+  scroll-padding-bottom: 0;
+}
 .taskforce-foot { width: 100%; padding: 8px var(--group-chat-gutter, clamp(16px, 4cqi, 48px)) 16px; }
 .taskforce-conversation .group-chat-dock .taskforce-foot { padding-inline: 0; }
 /* 사령관 1:1과 같이 입력 캡슐이 대화 열 너비를 다 쓴다. */
@@ -245,7 +251,7 @@
 .taskforce-recipient { display: inline-flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
 .taskforce-recipient-name { color: var(--text-secondary); font-size: var(--t-xs); overflow-wrap: anywhere; }
 .taskforce-sidebar-unread { flex: none; margin-left: auto; color: var(--brass-ink); font-size: var(--t-2xs); font-weight: var(--weight-medium); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.taskforce-reply-ref { display: inline-flex; align-items: center; max-width: 100%; margin: 0 0 6px; padding: 1px 0; border: 0; border-radius: var(--taskforce-radius-link); background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-xs); line-height: 1.35; text-align: left; cursor: pointer; }
+.taskforce-reply-ref { display: flex; width: fit-content; align-items: center; max-width: 100%; margin: 0 0 6px; padding: 1px 0; border: 0; border-radius: var(--taskforce-radius-link); background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-xs); line-height: 1.35; text-align: left; cursor: pointer; }
 .taskforce-reply-ref:hover { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; }
 .taskforce-reply-ref.is-human { color: inherit; opacity: 0.78; }
 .taskforce-reply-ref.is-human:hover { opacity: 1; }
