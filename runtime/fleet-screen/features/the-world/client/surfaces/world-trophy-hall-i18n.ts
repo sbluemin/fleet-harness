@@ -87,10 +87,12 @@ const KO_MESSAGES = {
   actionWarpVillageAria: "{name} 마을로 이동",
   actionDialogue: "대화",
   actionDialogueAria: "{name} 대화 열기",
-  actionInspectObjective: "목표 보기",
-  actionInspectObjectiveAria: "{title} 목표 상세 보기",
-  actionOpenConsoleAria: "{title} 목표를 콘솔에서 열기",
-  actionOpenConsoleTitle: "콘솔에서 열기",
+  actionInspectObjective: "콘솔에서 보기",
+  actionInspectObjectiveTitle: "콘솔 목표 화면으로 이동해 확인합니다. 닫으면 완료 보고로 돌아옵니다.",
+  actionInspectObjectiveAria: "{title} 콘솔 목표 화면에서 보기 (닫으면 월드로 복귀)",
+  actionOpenConsoleAria: "{title} 콘솔로 이동해 머무르기 (닫아도 월드로 돌아오지 않음)",
+  actionOpenConsoleTitle: "콘솔로 이동 (머무르기)",
+  actionOpenConsoleTooltip: "콘솔로 이동해 머무릅니다 (닫아도 월드로 돌아오지 않음)",
   actionMoreAria: "{title} 추가 작업 메뉴",
 
   // PR card
@@ -219,10 +221,12 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   actionWarpVillageAria: "Warp to {name} village",
   actionDialogue: "Talk",
   actionDialogueAria: "Open dialogue with {name}",
-  actionInspectObjective: "Inspect",
-  actionInspectObjectiveAria: "Inspect objective {title}",
-  actionOpenConsoleAria: "Open objective {title} in Console",
-  actionOpenConsoleTitle: "Open in Console",
+  actionInspectObjective: "View in Console",
+  actionInspectObjectiveTitle: "Opens this objective in Console. Closing returns to Completed Reports.",
+  actionInspectObjectiveAria: "View objective {title} in Console (returns to The World on close)",
+  actionOpenConsoleAria: "Switch to Console for {title} and stay there (closing will not return to The World)",
+  actionOpenConsoleTitle: "Switch to Console (stay)",
+  actionOpenConsoleTooltip: "Switch to Console and stay there (closing will not return to The World)",
   actionMoreAria: "More actions for {title}",
 
   // PR card

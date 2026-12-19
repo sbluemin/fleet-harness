@@ -541,6 +541,32 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     const canInspectDetail = Boolean(
       mission.objectiveId && (onOpenObjectiveDetail || mission.commodoreActorId),
     );
+    const opensDetailInConsole = Boolean(onOpenObjectiveDetail);
+    const primaryDetailLabel = opensDetailInConsole
+      ? kind === "review"
+        ? t("theWorld.questBoard.reviewInConsole")
+        : kind === "completed"
+          ? t("theWorld.questBoard.resultsInConsole")
+          : t("theWorld.questBoard.inspectInConsole")
+      : t("theWorld.questBoard.openMission");
+    const primaryDetailTitle = opensDetailInConsole
+      ? kind === "review"
+        ? t("theWorld.questBoard.reviewInConsoleTitle")
+        : kind === "active"
+          ? t("theWorld.questBoard.activeInConsoleTitle")
+          : kind === "dormant"
+            ? t("theWorld.questBoard.dormantInConsoleTitle")
+            : t("theWorld.questBoard.resultsInConsoleTitle")
+      : undefined;
+    const primaryDetailAria = opensDetailInConsole
+      ? kind === "review"
+        ? t("theWorld.questBoard.reviewInConsoleAria", { title: mission.title })
+        : kind === "active"
+          ? t("theWorld.questBoard.activeInConsoleAria", { title: mission.title })
+          : kind === "dormant"
+            ? t("theWorld.questBoard.dormantInConsoleAria", { title: mission.title })
+            : t("theWorld.questBoard.resultsInConsoleAria", { title: mission.title })
+      : t("theWorld.questBoard.inspectAria", { title: mission.title });
     const openDetail = (returnToWorld: boolean) => {
       if (!mission.objectiveId) return;
       if (onOpenObjectiveDetail) {
@@ -610,19 +636,21 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               type="button"
               className="the-world-btn is-active"
               data-world-detail-opener={detailOpenerKey}
-              aria-label={t("theWorld.questBoard.inspectAria", { title: mission.title })}
+              aria-label={primaryDetailAria}
+              title={primaryDetailTitle}
               onClick={() => openDetail(true)}
             >
               <WorldIcon name="inspect" size={13} tone="amber" />
-              <span>{t("theWorld.questBoard.openMission")}</span>
+              <span>{primaryDetailLabel}</span>
             </button>
           ) : null}
           {mission.commodoreId && mission.objectiveId ? (
             <button
               type="button"
               className="the-world-btn is-icon-only"
+              data-world-detail-stay-console={detailOpenerKey}
               aria-label={t("theWorld.questBoard.openInConsoleAria", { title: mission.title })}
-              title={t("theWorld.drawer.openInConsole")}
+              title={t("theWorld.questBoard.openInConsoleStayTitle")}
               onClick={() => openDetail(false)}
             >
               <WorldIcon name="portalExit" size={13} tone="cerulean" />
@@ -1075,6 +1103,16 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                           <span>{t("theWorld.questBoard.reviewHeading")}</span>
                           <span className="the-world-qb-section-count">{scopedReviewMissions.length}</span>
                         </h3>
+                        {onOpenObjectiveDetail ? (
+                          <p className="the-world-qb-console-hint" data-testid="world-quest-console-return-hint">
+                            <span>{t("theWorld.questBoard.consoleReturnHintReviewPrimary")}</span>
+                            <span className="the-world-qb-console-hint-sep" aria-hidden="true">·</span>
+                            <span className="the-world-qb-console-hint-stay">
+                              <WorldIcon name="portalExit" size={11} tone="cerulean" />
+                              <span>{t("theWorld.questBoard.consoleReturnHintStay")}</span>
+                            </span>
+                          </p>
+                        ) : null}
                         <div className="the-world-qb-stack">
                           {scopedReviewMissions.map((m) => renderMissionCard(m, "review"))}
                         </div>
@@ -1131,6 +1169,17 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                   className="the-world-qb-section"
                   data-testid={`world-quest-active-section-${effectiveActiveOpsView}`}
                 >
+                  {onOpenObjectiveDetail
+                    && (effectiveActiveOpsView === "running" ? runningMissions.length : dormantMissions.length) > 0 ? (
+                    <p className="the-world-qb-console-hint" data-testid="world-quest-console-return-hint">
+                      <span>{t("theWorld.questBoard.consoleReturnHintActivePrimary")}</span>
+                      <span className="the-world-qb-console-hint-sep" aria-hidden="true">·</span>
+                      <span className="the-world-qb-console-hint-stay">
+                        <WorldIcon name="portalExit" size={11} tone="cerulean" />
+                        <span>{t("theWorld.questBoard.consoleReturnHintStay")}</span>
+                      </span>
+                    </p>
+                  ) : null}
                   {effectiveActiveOpsView === "running" ? (
                     runningMissions.length > 0 ? (
                       <div className="the-world-qb-stack">
