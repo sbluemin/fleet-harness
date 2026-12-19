@@ -1,4 +1,6 @@
-import type { CommodoreBoardWakeCode, CommodoreBoardWatch, CommodoreTurnBindings, CommodoreWakeSink } from "../shared/commodore-board.js";
+import type { CommodoreBoardWakeCode, CommodoreBoardWatch, CommodoreTurnBindings, CommodoreWakeScope, CommodoreWakeSink } from "../shared/commodore-board.js";
+import type { ObjectiveStore } from "./store.js";
+import { prepareWakeChanges } from "./wake-changes.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { groupIdle, holdTargetOf, inboxReasons, livePersonHold, objectiveStatus, stalledObjectives, stallEpisode, type BoardObserver, type InboxReason, type ObjectiveStatus } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -60,6 +62,7 @@ interface Runner {
   blockedHeard: Map<string, Set<InboxReason>>;
 }
 export interface CommodoreBoardWatchDeps {
+  readonly reads?: Pick<ObjectiveStore, "wakeReads" | "saveWakeReads" | "find">;
   readonly objectives: (commodoreId: string) => readonly Objective[];
   readonly subscribeObjectives: (listener: (event: ObjectiveEvent) => void) => () => void;
   readonly observe?: BoardObserver;
@@ -86,13 +89,13 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   const wake = (_runner: Runner, code: WakeCode, input?: Parameters<CommodoreWakeSink["wake"]>[1]) => sink.wake(code, input);
   const forgetStatus = (_runner: Runner, objectiveId: string) => sink.forget(objectiveId);
   const publish = (runner: Runner) => sink.stalledChanged([...runner.stalledReported]);
-  /** 이번 턴의 보드 범위(기록 전용) — 보드 대기 코드는 지금 그 이유를 가진 목표, 상태·정체는 모인 목표. */
+  /** 이번 턴의 보드 범위 — 보드 대기 코드는 지금 그 이유를 가진 목표, 상태·정체는 모인 목표. */
   const scopeOf = (runner: Runner, pending: ReadonlyMap<string, readonly string[]>) => {
     const objectives = deps.objectives(runner.commodoreId);
     const woke = new Map<string, Set<string>>();
     const add = (id: string, code: string) => { let codes = woke.get(id); if (!codes) woke.set(id, codes = new Set()); codes.add(code); };
     for (const [code, ids] of pending) {
-      if (BOARD_CODES.has(code as WakeCode)) { for (const objective of objectives) if (inboxReasons(objective).some((reason) => reason === code && !heldForPerson(objective, reason))) add(objective.id, code); }
+      if (BOARD_CODES.has(code as WakeCode)) { for (const objective of objectives) if (waitingReasons(objective, deps.observe).some((reason) => reason === code && !heldForPerson(objective, reason))) add(objective.id, code); }
       else for (const id of ids) add(id, code);
     }
     if (!woke.size) return null;
@@ -271,7 +274,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   });
 
   /** 이번 턴의 보드 요약 — 깨운 목표의 지금 자리와 지난 턴 뒤 이동, 그리고 깨우지 않은 목표의 이동. 이동 기록은 여기서 비운다. */
-  const briefOf = (runner: Runner, ids: readonly string[]): string | null => {
+  const briefOf = (runner: Runner, ids: readonly string[], scope?: CommodoreWakeScope | null) => {
     const objectives = deps.objectives(runner.commodoreId);
     const byId = new Map(objectives.map((objective) => [objective.id, objective]));
     const at = now();
@@ -299,8 +302,14 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     runner.moves.clear();
     const otherLines = others.slice(0, BRIEF_OBJECTIVES).map(([id, moves]) => `- ${id}${byId.has(id) ? ` "${byId.get(id)!.title}"` : ""}: ${moves.join("; ")}\n  requestSource: ${JSON.stringify(byId.get(id)?.requestSource ?? null)}`);
     if (others.length > BRIEF_OBJECTIVES) otherLines.push(`- and ${others.length - BRIEF_OBJECTIVES} more`);
-    if (!lines.length && !otherLines.length) return null;
-    return [...(lines.length ? ["Board at wake:", ...lines] : []), ...(otherLines.length ? ["Other objectives moved since your last turn:", ...otherLines] : [])].join("\n");
+    // 대기 수만 온 경우에도 해당 목표의 변경분은 싣되 기존 상태 요약은 늘리지 않는다.
+    const targets = scope ? scope.woke.map(({ id }) => id) : woke;
+    const changes = deps.reads && targets.length ? prepareWakeChanges(deps.reads, runner.commodoreId,
+      [...new Set(targets)].flatMap((id) => byId.get(id) ?? [])) : null;
+    if (!lines.length && !otherLines.length && !changes?.text) return null;
+    const text = [...(lines.length ? ["Board at wake:", ...lines] : []), ...(otherLines.length ? ["Other objectives moved since your last turn:", ...otherLines] : []),
+      ...(changes?.text ? [changes.text] : [])].join("\n");
+    return { text, acknowledge: () => changes?.acknowledge() };
   };
 
   /** 보드 도구를 감싸 사령관이 쓰는 목표를 표시한다 — 쓰는 동안과 끝난 뒤 잠깐, 그 목표의 상태 변화는 사령관 자신의 것이다. */
@@ -422,7 +431,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     recount: () => new Map(inboxDigest(deps.objectives(commodoreId), deps.observe)),
     scope: (pending) => scopeOf(runner, pending),
     empty: () => !hasOpen(deps.objectives(commodoreId)),
-    brief: (ids) => briefOf(runner, ids),
+    brief: (ids, scope) => briefOf(runner, ids, scope),
     attribute: (tool, turn) => selfAttributed(runner, tool, turn),
     dispose: () => { disposed = true; for (const cleanup of cleanups.splice(0)) cleanup(); },
   };
@@ -437,10 +446,11 @@ function hasOpen(objectives: readonly Objective[]): boolean {
   return objectives.some((objective) => !objective.done && !objective.removed);
 }
 
-/** 보드 도구 입력이 가리키는 목표 — 읽기는 상태를 바꾸지 않으니 함께 표시돼도 해가 없다. */
+/** 구역을 읽는 동안 생긴 새 변경은 사령관의 쓰기가 아니다. */
 function writeTargets(args: unknown): readonly string[] {
   if (!args || typeof args !== "object") return [];
-  const input = args as { objectiveId?: unknown; objectiveIds?: unknown; into?: unknown; from?: unknown };
+  const input = args as { action?: unknown; objectiveId?: unknown; objectiveIds?: unknown; into?: unknown; from?: unknown };
+  if (input.action === "read") return [];
   const ids = [input.objectiveId, ...(Array.isArray(input.objectiveIds) ? input.objectiveIds : []), input.into, ...(Array.isArray(input.from) ? input.from : [])];
   return ids.filter((id): id is string => typeof id === "string");
 }

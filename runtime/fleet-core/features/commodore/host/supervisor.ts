@@ -1482,7 +1482,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       const sentences = [...pending.map(([code, reason]) => wakeSentence(code, reason)), ...notices.map((n) => `The person removed routine "${n.name}". Do not recreate it without their request.`)];
       const scope = runner.board?.scope(new Map(pending.map(([code, reason]) => [code, [...(reason.ids?.keys() ?? [])]])));
       // 깨운 목표(대기 중·정체·맡김)의 보드 요약과 깨우지 않고 모은 단계 이동 — 모델이 이 턴에 읽는다.
-      const board = runner.board?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))]) ?? null;
+      const brief = runner.board?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))], scope);
+      const board = brief?.text;
       const turnId = `t_${randomUUID()}`;
       const hasHumanMessages = messages.length > 0;
       const hasOtherWake = pending.some(([code]) => code !== "message" && !SESSION_LIFECYCLE_CODES.has(code));
@@ -1545,6 +1546,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         if (outcome.outcome === "ok" || stoppedByPerson) for (const message of runner.turnMessages) if (message.mentions?.length) record(runner, { kind: "mention-result", messageSeq: message.seq, unrelayed: message.mentions.filter((peer) => !runner.turnSent.has(peer.id)) });
       } finally { runner.turnMessages = []; runner.turnMail = []; }
       if (outcome.outcome === "ok") {
+        brief?.acknowledge();
         // 성공한 턴만 세션의 이미지 예산에 센다 — 실패한 턴이 재시도 예산을 미리 먹지 않는다.
         // 성공은 같은-세션 일시 오류 연속 실패도 끝낸다.
         runner.sessionImageBytes += batchBytes;
@@ -1626,7 +1628,16 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           if (stoppedByPerson && code === "message" && !runner.messages.length) continue;
           const existing = runner.pending.get(code);
           if (!existing) runner.pending.set(code, reason);
-          else if (code === "routine") {
+          else if (reason.ids) {
+            // 실패한 턴 사이에 같은 이유로 다른 목표도 섰다. 새 깨움에 없는 목표도 함께 재시도한다.
+            const ids = existing.ids ??= new Map();
+            for (const [id, details] of reason.ids) {
+              if (ids.has(id)) continue;
+              ids.set(id, details);
+              for (const detail of details) if (!existing.details.includes(detail)) existing.details.push(detail);
+              existing.count = (existing.count ?? 0) + details.length;
+            }
+          } else if (code === "routine") {
             // 턴 중 새 루틴이 깨웠어도 이미 소비한 일회성의 실패 시도를 잃지 않는다.
             existing.routines = [...new Map([...(reason.routines ?? []), ...(existing.routines ?? [])].map((attempt) => [attempt.id, attempt])).values()];
           }
