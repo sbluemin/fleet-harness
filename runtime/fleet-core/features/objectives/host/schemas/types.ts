@@ -158,7 +158,7 @@ export const storedRetrospectiveRefs = z.array(retrospectiveRef).max(MAX_RETROSP
 export const retroRefsInput = z.array(retrospectiveRef.extend({
   // 밀리초보다 정밀한 시각은 Date.parse가 조용히 자른다. 광고에는 긴 정규식을 빼고 date-time만 남긴다.
   handoffAt: z.iso.datetime({ offset: true }).refine(value => Date.parse(value) >= 0 && !/\.\d{4}/.test(value)).meta({ pattern: undefined }),
-})).max(MAX_RETROSPECTIVE_REFS).optional().describe("Only for clearly relevant past lessons. Copy handoffAt and index from retrospectives. Omit if unsure.");
+})).max(MAX_RETROSPECTIVE_REFS).optional().describe("Use only the first retrospectives page. Copy handoffAt and index for clear matches. Omit if unsure.");
 const storedHandoffSchema = z.union([
   z.object({ by: objectiveReviewerSchema, at: z.number().finite() }).strict(),
   z.object({ by: z.literal("commander"), at: z.number().finite(), retrospective: retrospectiveSchema }).strict(),
