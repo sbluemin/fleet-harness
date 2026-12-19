@@ -73,7 +73,7 @@ describe("archive destructive action safeguards", () => {
   });
 
   it("keeps deletion reversible and never transfers focus to the next delete button", async () => {
-    const entries: ObjectiveDescription[] = ["a", "b", "c"].map((id, index) => ({ location: "archived", rootObjectiveId: id, archivedAt: Date.now() - index,
+    const entries: ObjectiveDescription[] = ["a", "b", "c"].map((id, index) => ({ location: "archived", rootObjectiveId: id, archivedAt: Date.now() - 31 * 86_400_000 - index,
       objectiveRecord: { id, commodoreId: id === "c" ? "c2" : "c1", theaterId: "theater", pluginId: null, type: "agent", title: id, ...({}), geometry: null, ts: { createdAt: 1, updatedAt: 1 } },
     }));
     let revision = 20;
@@ -96,13 +96,28 @@ describe("archive destructive action safeguards", () => {
     });
     const row = (id: string) => document.querySelector<HTMLElement>(`[data-objective-id="${id}"]`)!;
     // A row selection consumes one Settings Escape, then yields the next to the modal.
-    await act(async () => { row("a").click(); });
-    expect(row("a").getAttribute("aria-selected")).toBe("true");
+    const checkbox = row("a").querySelector<HTMLButtonElement>('[role="checkbox"]')!;
+    await act(async () => { checkbox.click(); });
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
     await act(async () => { expect(sectionEscape.current?.()).toBe(true); });
-    expect(row("a").getAttribute("aria-selected")).toBe("false");
+    expect(checkbox.getAttribute("aria-checked")).toBe("false");
     expect(sectionEscape.current?.()).toBe(false);
-    const deleteButton = row("a").querySelector<HTMLButtonElement>(".archive-sheet-purge")!;
-    await act(async () => { deleteButton.focus(); deleteButton.click(); });
+    // Keep Undo reachable under an age filter, even after the item becomes pending.
+    await act(async () => { container.querySelectorAll<HTMLButtonElement>('[role="combobox"]')[1]!.click(); });
+    await act(async () => { document.querySelector<HTMLElement>('[role="option"]:last-child')!.click(); });
+    const more = () => row("a").querySelector<HTMLButtonElement>(".archive-sheet-more-trigger")!;
+    const revealDelete = async () => {
+      await act(async () => { more().focus(); more().click(); });
+      const button = row("a").querySelector<HTMLButtonElement>(".archive-sheet-purge")!;
+      expect(document.activeElement).toBe(button);
+      return button;
+    };
+    const first = await revealDelete();
+    await act(async () => { first.click(); });
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(more());
+    const deleteButton = await revealDelete();
+    await act(async () => { deleteButton.click(); });
     const repeated = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
     await act(async () => { deleteButton.dispatchEvent(repeated); });
     expect(repeated.defaultPrevented).toBe(true); expect(pending).toBe(false);
@@ -111,7 +126,8 @@ describe("archive destructive action safeguards", () => {
     expect(document.activeElement).toBe(row("a").querySelector(".archive-sheet-undo"));
     await act(async () => { (document.activeElement as HTMLButtonElement).click(); await refreshObjectiveArchive(); });
     expect(document.activeElement).toBe(row("a").querySelector(".archive-sheet-restore"));
-    await act(async () => { row("a").querySelector<HTMLButtonElement>(".archive-sheet-purge")!.click(); });
+    const again = await revealDelete();
+    await act(async () => { again.click(); });
     await act(async () => { row("a").querySelector<HTMLButtonElement>(".archive-sheet-purge")!.click(); await refreshObjectiveArchive(); });
     // 서버 만료 사건으로 줄이 사라지는 경계. 만료 시간과 디스크 무결성은 host 대표 시험이 맡는다.
     await act(async () => { entries.shift(); pending = false; revision += 1; await refreshObjectiveArchive(); });
