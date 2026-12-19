@@ -18,6 +18,7 @@ on:
       - 'runtime/fleet-web/**'
       - 'runtime/fleet-protocol/**'
       - 'runtime/fleet-openui/**'
+      - 'tests/fixtures/openui/**'
       - 'scripts/assemble-fleet-console.mjs'
       - 'scripts/check-bundle-boot.mjs'
       - 'scripts/check-canary-screen.mjs'
@@ -45,6 +46,8 @@ jobs:
           cache: pnpm
       # postinstall builds the workspace: the check serves the built Console (dist/cli.mjs and dist/client).
       - run: pnpm install --frozen-lockfile
+      - name: Check final OpenUI content and action parity
+        run: pnpm --filter @fleet-console/screen exec vitest run tests/markdown-diagram-security.test.ts
       - name: Build and boot-check Desktop screen bundle
         run: pnpm --filter @dotobokuri/fleet-desktop build:screen
       # ubuntu-latest ships google-chrome; CHROME_BIN pins it so the check never downloads a browser.

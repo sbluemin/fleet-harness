@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.openui
 
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +17,51 @@ class OpenUiParserTest {
   }
 
   // ---- 공통 실측 예시(사령관 제공)
+
+  @Test
+  fun sharedFinalCardContentAndActions() {
+    val samples = JSONArray(requireNotNull(javaClass.getResource("/parity.json")).readText())
+    val gate = OpenUiActionGate(true, OpenUiPorts(send = {}, draft = {}, canOpen = { true }), {})
+    for (i in 0 until samples.length()) {
+      val sample = samples.getJSONObject(i)
+      val expected = sample.getJSONArray("visible")
+      val verdict = judgeOpenUi(sample.getString("source"), true)
+      val id = sample.getString("id")
+      if (expected.length() == 0) {
+        assertTrue(id, verdict is OpenUiVerdict.Fallback)
+        continue
+      }
+      val result = verdict as OpenUiVerdict.Render
+      if (sample.optString("feedback") == "corrected") assertEquals(id, 0, result.dropped)
+      val actual = buildList<List<String>> {
+        for (node in result.card.children) when (node) {
+          is OpenUiNode.Callout -> {
+            assertEquals(id, null, node.tone)
+            add(listOf("callout", node.text, node.title.orEmpty()))
+          }
+          is OpenUiNode.Table -> {
+            add(listOf("columns") + node.columns)
+            node.rows.forEach { add(listOf("row") + it) }
+          }
+          is OpenUiNode.Bars -> node.items.forEach { (label, value) -> add(listOf("bar", label, OpenUiText.number(value))) }
+          is OpenUiNode.Button -> {
+            val kind = when {
+              !gate.buttonEnabled(node.action) -> "inert"
+              node.action is OpenUiAction.Draft -> "draft"
+              else -> error("Unexpected enabled action in $id")
+            }
+            add(listOf(kind, node.label))
+          }
+          else -> error("Unexpected content in $id: $node")
+        }
+      }
+      val rows = List(expected.length()) { index ->
+        val row = expected.getJSONArray(index)
+        List(row.length()) { row.getString(it) }
+      }
+      assertEquals(id, rows, actual)
+    }
+  }
 
   private val launchExample = listOf(
     """root = Card("출시 준비", [p, s, Callout("검토 후 배포합니다.", "warn")])""",
@@ -127,10 +173,10 @@ class OpenUiParserTest {
     val r = render(
       """root = Card("x", [Button("실행", @Run("anything")), Button("둘", @ToAssistant("a", "b")), Button("초안 열기", @OpenUrl("https://example.com/"), "draft"), Button("나쁜 링크", @OpenUrl("javascript:alert(1)"))])""",
     )
-    assertEquals(0, r.dropped)
+    assertEquals(1, r.dropped)
     val actions = r.card.children.map { (it as OpenUiNode.Button).action }
     // 거부된 @OpenUrl 대상은 웹처럼 "열 수 없음" 라벨, 그 밖의 비리터럴 동작은 미지원 라벨.
-    assertEquals(listOf(OpenUiAction.Unsupported, OpenUiAction.Unsupported, OpenUiAction.Unsupported, OpenUiAction.Unavailable), actions)
+    assertEquals(listOf(OpenUiAction.Unsupported, OpenUiAction.Unsupported, OpenUiAction.Unavailable), actions)
   }
 
   @Test

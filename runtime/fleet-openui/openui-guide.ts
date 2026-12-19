@@ -23,7 +23,7 @@ export const OPENUI_GUIDE = `# Visual blocks
   Table(columns: string[], rows: string[][])
   Facts(items: Fact[]); Fact(label, value, tone?, copyable?: boolean)   // up to 8 details; set copyable=true for paths, PRs or commit hashes
   Compare(before, after, items: Delta[]); Delta(label, before, after, tone?)   // up to 8 rows
-  Callout(text, tone?, title?)   // concise highlight; no tone = neutral
+  Callout(text, tone?, title?)   // concise highlight; omit tone for neutral
   Timeline(items: Moment[]); Moment(time, label, state?, note?)   // up to 12 timed events
   Tags(items: Tag[]); Tag(label, tone?)   // up to 12 labels, each <= 32 chars
   Snippet(label, code, kind?: "path" | "command" | "diff" | "code")   // copyable path, command or short diff (<= 16 lines, <= 1200 chars)

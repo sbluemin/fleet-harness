@@ -1,7 +1,7 @@
 /**
  * OpenUI 되먹임 — 화자(사령관·지휘관)의 응답 원문에서 최종 그림이 빼낸 부분을 찾아 다음 턴 입력용 메모로 만든다.
  * 순수·동기이며 React·DOM 에 기대지 않는다. 판정은 렌더러와 같은 정제(openui-prune)다. 호스트가 턴 끝의 응답 원문으로 부르고,
- * 결과는 모델에게만 건넨다 — 채팅 화면(원장·말풍선·알림)에 이 메모나 항목을 그리지 않는다. 경고(warning)는 빼낸 것이 아니므로 싣지 않는다.
+ * 결과는 모델에게만 건넨다 — 채팅 화면(원장·말풍선·알림)에 이 메모나 항목을 그리지 않는다. 표현 교정은 내용 누락과 구별한다.
  */
 
 import { Marked, type Token } from "marked";
@@ -37,20 +37,29 @@ export function openUIBlocks(reply: string): readonly string[] {
   return found;
 }
 
-/** 최종 그림 기준으로 빠진 것들. 빠진 것이 없으면 빈 배열. */
-export function openUIDropped(reply: string): readonly OpenUIDropped[] {
+function diagnostics(reply: string) {
   return openUIBlocks(reply).flatMap((source, index) => {
-    const { verdict, dropped } = prune(source, true);
-    const items = dropped.map((part) => ({ block: index + 1, element: part.element, reason: part.reason }));
-    return verdict.kind === "hide" ? [{ block: index + 1, element: null, reason: "nothing could be drawn, so the whole block was hidden" }, ...items] : items;
+    const { verdict, dropped, corrected } = prune(source, true);
+    const block = index + 1;
+    const items = dropped.map((part) => ({ ...part, block, corrected: false }));
+    if (verdict.kind === "hide") {
+      return [{ block, element: null, reason: "nothing could be drawn", corrected: false }, ...items];
+    }
+    return [...items, ...corrected.map((part) => ({ ...part, block, corrected: true }))];
   });
 }
 
-/** 다음 턴 입력에 붙일 모델용 영어 메모. 빠진 것이 없으면 null. 채팅에 표시하지 않는다. */
+/** 표현만 고친 항목은 누락에 포함하지 않는다. */
+export function openUIDropped(reply: string): readonly OpenUIDropped[] {
+  return diagnostics(reply).filter((item) => !item.corrected).map(({ block, element, reason }) => ({ block, element, reason }));
+}
+
+/** 다음 턴 입력에 붙일 모델용 영어 메모. 진단이 없으면 null. 채팅에 표시하지 않는다. */
 export function openUIFeedbackNote(reply: string): string | null {
-  const dropped = openUIDropped(reply);
-  if (!dropped.length) return null;
-  const lines = dropped.slice(0, MAX_NOTE_ITEMS).map((item) => `- block ${item.block}${item.element ? ` · ${item.element}` : ""}: ${item.reason}`);
-  if (dropped.length > MAX_NOTE_ITEMS) lines.push(`- … and ${dropped.length - MAX_NOTE_ITEMS} more`);
-  return ["In your previous reply, the Console left out parts of an openui-lang block it could not draw; the person did not see them. Follow the block rules next time:", ...lines].join("\n");
+  const items = diagnostics(reply);
+  if (!items.length) return null;
+  const lines = items.slice(0, MAX_NOTE_ITEMS).map((item) =>
+    `- block ${item.block}${item.element ? ` · ${item.element}` : ""} (${item.corrected ? "format corrected" : "omitted"}): ${item.reason}`);
+  if (items.length > MAX_NOTE_ITEMS) lines.push(`- … and ${items.length - MAX_NOTE_ITEMS} more`);
+  return ["OpenUI diagnostics for your previous reply. Follow the block rules next time:", ...lines].join("\n");
 }

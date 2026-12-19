@@ -19,7 +19,7 @@ sealed interface OpenUiAction {
   data class Open(val url: String, val target: OpenUiTarget) : OpenUiAction
   /** 형태는 단일 @OpenUrl인데 대상이 거부됨 — 웹처럼 누를 수 없는 라벨 + "열 수 없음". */
   data object Unavailable : OpenUiAction
-  /** 리터럴 하나가 아닌 동작(@Run, 인자 여럿, draft+OpenUrl). 웹은 단추를 빼지만 네이티브는 읽을 수 있게 비활성 라벨로 남긴다. */
+  /** 리터럴 하나가 아닌 동작(@Run, 인자 여럿). 웹은 단추를 빼지만 네이티브는 읽을 수 있게 비활성 라벨로 남긴다. */
   data object Unsupported : OpenUiAction
 }
 
@@ -277,10 +277,13 @@ private class Pruner {
             }
           }
         }
-        OpenUiNode.Table(columns, rows)
+        val width = maxOf(columns.size, rows.maxOfOrNull { it.size } ?: 0)
+        if (width == 0) drop()
+        fun padded(cells: List<String>) = cells + List(width - cells.size) { "" }
+        OpenUiNode.Table(padded(columns), rows.map(::padded))
       }
       "Facts" -> OpenUiNode.Facts(children(p, "items", setOf("Fact"), 8) { fact(it) })
-      "Callout" -> OpenUiNode.Callout(str(p, "text"), enum(p, "tone", TONES), line(optStr(p, "title"), 60))
+      "Callout" -> OpenUiNode.Callout(str(p, "text"), TONES[optStr(p, "tone")], line(optStr(p, "title"), 60))
       "Progress" -> {
         val done = num(p, "done")
         val total = num(p, "total")
@@ -384,7 +387,7 @@ private class Pruner {
         val arg = (action.args[0] as OpenUiValue.Str).value
         when (action.name) {
           "ToAssistant" -> OpenUiText.sendableReply(arg)?.let { if (isDraft) OpenUiAction.Draft(it) else OpenUiAction.Send(it) } ?: drop()
-          "OpenUrl" -> if (isDraft) OpenUiAction.Unsupported else OpenUiText.target(arg)?.let { OpenUiAction.Open(arg, it) } ?: OpenUiAction.Unavailable
+          "OpenUrl" -> if (isDraft) drop() else OpenUiText.target(arg)?.let { OpenUiAction.Open(arg, it) } ?: OpenUiAction.Unavailable
           // 미지원 동작은 실행하지 않되 라벨은 읽을 수 있게 남긴다(웹은 단추를 뺀다).
           else -> OpenUiAction.Unsupported
         }

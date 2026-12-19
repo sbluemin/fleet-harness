@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0E1A000000000000000000AD /* parity.json in Resources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000022 /* parity.json */; };
 		A10000010000000000000001 /* FleetNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000001 /* FleetNativeApp.swift */; };
 		A10000020000000000000001 /* AccessTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000020000000000000001 /* AccessTarget.swift */; };
 		A10000030000000000000001 /* CommodoreModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000030000000000000001 /* CommodoreModels.swift */; };
@@ -162,6 +163,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0E1A00000000000000000022 /* parity.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = ../../../../tests/fixtures/openui/parity.json; sourceTree = SOURCE_ROOT; };
 		B10000010000000000000001 /* FleetNativeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetNativeApp.swift; sourceTree = "<group>"; };
 		B10000020000000000000001 /* AccessTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessTarget.swift; sourceTree = "<group>"; };
 		B10000030000000000000001 /* CommodoreModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreModels.swift; sourceTree = "<group>"; };
@@ -476,6 +478,7 @@
 				30338484A5019BA4B201F9E1 /* CommodoreDetailTests.swift */,
 				B50000000000000000000009 /* HomeObjectivesTests.swift */,
 				0E1A00000000000000000013 /* OpenUIMessageTests.swift */,
+				0E1A00000000000000000022 /* parity.json */,
 				66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */,
 				4B818753F4F9BCAE181B0807 /* AttentionTests.swift */,
 				5FC9703F86BB27F4E8422E6D /* ArchiveSearchTests.swift */,
@@ -657,6 +660,7 @@
 			buildPhases = (
 				S10000020000000000000001 /* Sources */,
 				F10000020000000000000001 /* Frameworks */,
+				R10000020000000000000001 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -699,6 +703,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		R10000020000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0E1A000000000000000000AD /* parity.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		R10000010000000000000001 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;

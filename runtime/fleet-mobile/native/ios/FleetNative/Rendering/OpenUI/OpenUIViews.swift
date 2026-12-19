@@ -350,7 +350,7 @@ struct OpenUIElementView: View {
 
     case .callout(let text, let tone, let title):
       HStack(alignment: .top, spacing: 8) {
-        RoundedRectangle(cornerRadius: 1.5).fill(tone == nil ? Color.accentColor : OpenUIStyle.color(tone)).frame(width: 3)
+        RoundedRectangle(cornerRadius: 1.5).fill(OpenUIStyle.color(tone)).frame(width: 3)
         VStack(alignment: .leading, spacing: 2) {
           if let title { Text(verbatim: title).font(.system(size: small, weight: .semibold)) }
           Text(verbatim: text).font(.system(size: fontSize * 0.92)).fixedSize(horizontal: false, vertical: true)
