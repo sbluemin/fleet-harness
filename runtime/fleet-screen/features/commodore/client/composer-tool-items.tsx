@@ -27,7 +27,13 @@ export function composerToolItems(
     return {
       id, label, desc: detail,
       title: `${label} · ${detail}`,
-      searchText: ref.kind === "tab" ? "tab 탭" : ref.id === "browser" ? "fleetbrowser 플릿브라우저" : "fleetcomputer 플릿컴퓨터",
+      searchText: ref.kind === "tab"
+        ? "tab 탭"
+        : ref.id === "browser"
+          ? "fleetbrowser 플릿브라우저"
+          : ref.id === "chrome"
+            ? "fleetchrome 플릿크롬 chrome 크롬"
+            : "fleetcomputer 플릿컴퓨터",
       tone: inline.tone,
       icon: ref.kind === "tab" ? <ComposerPluginIcon iconUrl={favicon} fallback="browser" /> : <ComposerRefIcon name={inline.iconKey} />,
       disabled: !!reason || full || checked,
@@ -37,6 +43,9 @@ export function composerToolItems(
   };
   const plugins = [
     item({ kind: "tool", id: "browser" }, browser, t("composer.deck.browserDesc"), tools.browser.disabledReason),
+    ...(tools.chrome.connected
+      ? [item({ kind: "tool", id: "chrome" }, t("composer.deck.chrome"), t("composer.deck.chromeDesc"), null)]
+      : []),
     item({ kind: "tool", id: "computer" }, t("composer.deck.computer"), t("composer.deck.computerDesc"), tools.computer.disabledReason),
   ];
   const tabs = tools.tabs.map((tab) => item(

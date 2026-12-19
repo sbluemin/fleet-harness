@@ -21,7 +21,7 @@ export interface ConversationReference {
 
 /** 설치 플러그인과 구분하는 Console 내장 도구 및 그 대화의 브라우저 탭. */
 export type ComposerToolReference =
-  | { readonly kind: "tool"; readonly id: "browser" | "computer" }
+  | { readonly kind: "tool"; readonly id: "browser" | "chrome" | "computer" }
   | { readonly kind: "tab"; readonly id: string };
 
 /** 비수신 인라인 컨텍스트 참조 — 표시 이름은 전송 시 서버가 다시 정한다. */
