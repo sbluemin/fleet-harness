@@ -5,6 +5,51 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.355.0] - 2026-12-19
+
+### fleet-console
+
+#### Added
+- Fleet Browser now reports active human control scope and write restrictions in tab context and can optionally re-check one public element on the same tab after a non-login handoff returns, keeping public observations separate from your completion response and excluding login, sensitive inputs, changed documents, and ambiguous targets.
+- In objective conversations, use @ to reference related objectives and other Commodores, or / to change available settings.
+- Open a linked mission from a decision in an objective conversation and return to the same decision.
+- Choose Gemini Helium in Antigravity or use Persistent effort on GPT-6.3-Astra for long-running tasks.
+- Show a one-click return cue for your previous browser tab (or chat-only layout) after handling another commodore's browser request, without switching tabs automatically and hiding when you navigate away or close the target tab.
+- Open images and Fleet recordings directly from thumbnails in Commodore and Objective detail replies.
+
+#### Changed
+- Return browser handoff requests from the Approvals panel as completed or incomplete, matching the browser and chat controls.
+- Show tab numbers for same-title tabs in browser approval subtitles and hide duplicate sidebar countdowns while the Approvals panel is open.
+- Flow puts your questions and decisions first in the review inbox and offers the same register-only and start-now choices wherever you add an objective.
+- Collapse overlapping live browser tab previews into a compact status indicator beside the right-rail Browser icon while keeping manual expand and handoff intervention cues intact.
+- The World's approval queue, floating card, quest board, and morning standup now include Fleet Browser handoffs using the same Console approval cards, and the HUD approval chip shows remaining time with an urgent warning when a deadline is about to expire.
+- Open Console's objective detail panel directly at the matching review, mission, evidence, or follow-up section from The World's Quest Board, Trophy Hall, and completed Mailbox items, restoring The World and focus when closed.
+- Continue a TaskForce directly at The World's Roundtable from the Console header, keep Console selection synced with explicitly opened Roundtables without proximity-only switching, and display paused discussions consistently across Roundtable views.
+- Codex now defaults to GPT-6.3-Astra. Saved GPT-6.2-Astra selections automatically use GPT-6.3-Astra.
+
+#### Fixed
+- Flow keeps move requests visible across chat visits, links back to the original message, and keeps the selected card in view beside its details.
+- Keep approval action buttons reachable without clipping on compact windows in The World, and improve text and badge contrast in the day and sunset HUD and sunset roundtable header.
+- Chat now shows how many items an OpenUI card omitted and lets you read the original text when the whole card fails to display.
+- Chat tables keep cells that extend beyond the last column heading.
+- Claude skill commands now keep the same plugin name when a marketplace plugin updates.
+- Fixed a delay of up to 90 seconds when Commodores mentioned the same group or alternated between individual recipients in a TaskForce.
+- Sync Trophy Hall follow-ups in The World with Console objective details, sharing live creation, failure, and retry status, two-step discard confirmation, accurate target links, and matching tab counts.
+
+#### Removed
+- Commander auto memory and subagent settings are gone. Both stay off even if previously enabled.
+
+### fleet-mobile
+
+#### Changed
+- Show edge shading and screen-reader hints when OpenUI tables overflow horizontally, and distribute Android table column widths proportionally to fit more columns without unnecessary scrolling.
+
+#### Fixed
+- Chat cards keep the full note when its color is set to neutral.
+
+#### Removed
+- Removed the Claude Code auto memory switch from Commodore profiles.
+
 ## [1.354.0] - 2026-12-18
 
 ### fleet-console
