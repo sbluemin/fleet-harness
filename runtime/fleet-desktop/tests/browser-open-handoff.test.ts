@@ -10,8 +10,6 @@ import {
 } from "@fleet-console/protocol/desktop";
 import { createBrowserOpenHandoffCoordinator, routeFleetProtocolLink } from "../src/browser-open-handoff.js";
 import { createDesktopBrowserViews, type BrowserSurfaceHost } from "../src/browser-views.js";
-import { createMemoryDesktopBridge } from "../screen/bridge-client.js";
-import { createShellSlot } from "../screen/slots/shell.js";
 import type { BridgeBrowserOpenHandoffEvent } from "../bridge/shell.js";
 
 const COMMODORE_ID = "11111111-2222-3333-4444-555555555555";
@@ -162,26 +160,6 @@ describe("desktop browser open handoff", () => {
       expect(received[0]).toEqual({ commodoreId: COMMODORE_ID, objectiveId: OBJECTIVE_ID });
     } finally {
       views.stop();
-    }
-  });
-
-  it("buffers the latest shell.openBrowserHandoff in ShellSlot until the screen subscribes", () => {
-    const fake = createMemoryDesktopBridge();
-    const { slot, dispose } = createShellSlot(fake.bridge);
-    try {
-      fake.emitBrowserOpenHandoff({ connectionId: "c1", commodoreId: "00000000-0000-0000-0000-000000000001" });
-      fake.emitBrowserOpenHandoff({ connectionId: "c2", commodoreId: COMMODORE_ID, objectiveId: OBJECTIVE_ID });
-
-      const delivered: BridgeBrowserOpenHandoffEvent[] = [];
-      const unsub = slot.onBrowserOpenHandoff?.((payload) => delivered.push(payload));
-      expect(delivered).toEqual([{ connectionId: "c2", commodoreId: COMMODORE_ID, objectiveId: OBJECTIVE_ID }]);
-
-      fake.emitBrowserOpenHandoff({ connectionId: null, commodoreId: COMMODORE_ID });
-      expect(delivered).toHaveLength(2);
-      expect(delivered[1]).toEqual({ connectionId: null, commodoreId: COMMODORE_ID });
-      unsub?.();
-    } finally {
-      dispose();
     }
   });
 });

@@ -1631,4 +1631,28 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
       popups.dispose();
     }
   });
+
+  it("buffers the latest shell.openBrowserHandoff in ShellSlot until the screen subscribes", () => {
+    const fake = createMemoryDesktopBridge();
+    const { slot, dispose } = createShellSlot(fake.bridge);
+    try {
+      const commodoreId = "11111111-2222-3333-4444-555555555555";
+      const objectiveId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+      fake.emitBrowserOpenHandoff({ connectionId: "c1", commodoreId: "00000000-0000-0000-0000-000000000001" });
+      fake.emitBrowserOpenHandoff({ connectionId: "c2", commodoreId, objectiveId });
+
+      const delivered: Array<{ readonly connectionId?: string | null; readonly commodoreId?: string; readonly objectiveId?: string }> = [];
+      const unsub = slot.onBrowserOpenHandoff?.((payload) => delivered.push(payload));
+      expect(delivered).toEqual([{ connectionId: "c2", commodoreId, objectiveId }]);
+
+      fake.emitBrowserOpenHandoff({ connectionId: null, commodoreId });
+      expect(delivered).toEqual([
+        { connectionId: "c2", commodoreId, objectiveId },
+        { connectionId: null, commodoreId },
+      ]);
+      unsub?.();
+    } finally {
+      dispose();
+    }
+  });
 });
