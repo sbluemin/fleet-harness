@@ -381,6 +381,69 @@ const FISH_RARITY_KEYS: Readonly<Record<WorldFishRarity, TheWorldMessageKey>> = 
   legendary: "theWorld.fishing.rarityLegendary",
 };
 
+interface WorldFlightNavBannerState {
+  readonly phase: "traveling" | "landed";
+  readonly originLabel: string | null;
+  readonly destinationLabel: string;
+  readonly fromSky: boolean;
+}
+
+const FLIGHT_LANDED_BANNER_MS = 4_200;
+const FLIGHT_TRAVEL_FALLBACK_MS = 1_600;
+
+function resolveWorldPlaceLabel(
+  x: number,
+  z: number,
+  villages: readonly WorldVillageSpec[],
+  t: ReturnType<typeof getWorldT>,
+): string {
+  let bestVillage: WorldVillageSpec | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < villages.length; i += 1) {
+    const v = villages[i]!;
+    const d = Math.hypot(x - v.x, z - v.z);
+    if (d <= v.radius + 9.0 && d < bestDist) {
+      bestDist = d;
+      bestVillage = v;
+    }
+  }
+  if (bestVillage) return bestVillage.label;
+  if (Math.hypot(x, z) <= 22.0) return t("theWorld.flight.placePlaza");
+  return t("theWorld.flight.placeMeadow");
+}
+
+function formatFlightRouteStatus(
+  t: ReturnType<typeof getWorldT>,
+  kind: "over" | "landing" | "moving" | "landed" | "arrived",
+  originLabel: string | null,
+  targetLabel: string,
+): string {
+  const hasDistinctOrigin = Boolean(originLabel && originLabel !== targetLabel);
+  if (kind === "over") {
+    return hasDistinctOrigin
+      ? t("theWorld.flight.statusRouteOver", { origin: originLabel!, place: targetLabel })
+      : t("theWorld.flight.statusOver", { place: targetLabel });
+  }
+  if (kind === "landing") {
+    return hasDistinctOrigin
+      ? t("theWorld.flight.statusRouteLanding", { origin: originLabel!, target: targetLabel })
+      : t("theWorld.flight.statusLanding", { target: targetLabel });
+  }
+  if (kind === "moving") {
+    return hasDistinctOrigin
+      ? t("theWorld.flight.statusRouteMoving", { origin: originLabel!, target: targetLabel })
+      : t("theWorld.flight.statusMoving", { target: targetLabel });
+  }
+  if (kind === "landed") {
+    return hasDistinctOrigin
+      ? t("theWorld.flight.statusRouteLanded", { origin: originLabel!, target: targetLabel })
+      : t("theWorld.flight.statusLanded", { target: targetLabel });
+  }
+  return hasDistinctOrigin
+    ? t("theWorld.flight.statusRouteArrived", { origin: originLabel!, target: targetLabel })
+    : t("theWorld.flight.statusArrived", { target: targetLabel });
+}
+
 function resolveDrawerMode(mode: string): WorldActorPanelMode | null {
   if (mode === "dialogue" || mode === "chat") return "chat";
   if (mode === "goals" || mode === "info" || mode === "settings") return mode;
@@ -599,6 +662,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [actorHovered, setActorHovered] = useState(false);
   const hoveredActorIdRef = useRef<string | null>(null);
   const [skyHoverTarget, setSkyHoverTarget] = useState<WorldSkyHoverTarget | null>(null);
+  const [takeoffOriginLabel, setTakeoffOriginLabel] = useState<string | null>(null);
+  const [flightAreaLabel, setFlightAreaLabel] = useState<string | null>(null);
+  const [flightNavBanner, setFlightNavBanner] = useState<WorldFlightNavBannerState | null>(null);
+  const playerWorldPosRef = useRef({ x: 0, z: 0 });
+  const takeoffOriginLabelRef = useRef<string | null>(null);
+  const flightAreaLabelRef = useRef<string | null>(null);
+  const flightNavTimerRef = useRef<number | null>(null);
+  const pendingFlightNavRef = useRef<{
+    readonly originLabel: string | null;
+    readonly destinationLabel: string;
+    readonly fromSky: boolean;
+  } | null>(null);
+  const prevFlightBannerOverviewRef = useRef(store.overviewMode);
+  const overviewModeRef = useRef(store.overviewMode);
+  overviewModeRef.current = store.overviewMode;
   const [ringComboHud, setRingComboHud] = useState<{ readonly count: number; readonly boost: boolean } | null>(null);
   const [companionRosterOpen, setCompanionRosterOpen] = useState(false);
   const [nearMailbox, setNearMailbox] = useState(false);
@@ -789,12 +867,74 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     syncResolvedInteractTarget,
   ]);
 
+  const clearFlightNavBanner = useCallback(() => {
+    if (flightNavTimerRef.current !== null) {
+      window.clearTimeout(flightNavTimerRef.current);
+      flightNavTimerRef.current = null;
+    }
+    pendingFlightNavRef.current = null;
+    setFlightNavBanner(null);
+  }, []);
+
+  const showTravelingFlightNav = useCallback((info: {
+    readonly originLabel: string | null;
+    readonly destinationLabel: string;
+    readonly fromSky: boolean;
+  }) => {
+    if (flightNavTimerRef.current !== null) {
+      window.clearTimeout(flightNavTimerRef.current);
+      flightNavTimerRef.current = null;
+    }
+    pendingFlightNavRef.current = info;
+    setFlightNavBanner({
+      phase: "traveling",
+      originLabel: info.originLabel,
+      destinationLabel: info.destinationLabel,
+      fromSky: info.fromSky,
+    });
+    flightNavTimerRef.current = window.setTimeout(() => {
+      flightNavTimerRef.current = null;
+      setFlightNavBanner((prev) => (prev?.phase === "traveling" ? null : prev));
+    }, FLIGHT_TRAVEL_FALLBACK_MS);
+  }, []);
+
+  const showLandedFlightNav = useCallback((info: {
+    readonly originLabel: string | null;
+    readonly destinationLabel: string;
+    readonly fromSky: boolean;
+  }) => {
+    if (flightNavTimerRef.current !== null) {
+      window.clearTimeout(flightNavTimerRef.current);
+      flightNavTimerRef.current = null;
+    }
+    pendingFlightNavRef.current = null;
+    setFlightNavBanner({
+      phase: "landed",
+      originLabel: info.originLabel,
+      destinationLabel: info.destinationLabel,
+      fromSky: info.fromSky,
+    });
+    flightNavTimerRef.current = window.setTimeout(() => {
+      flightNavTimerRef.current = null;
+      setFlightNavBanner(null);
+    }, FLIGHT_LANDED_BANNER_MS);
+  }, []);
+
   const handleFramePositions = useCallback((positions: WorldFrameOverlayPositions) => {
     labelsOverlayRef.current?.applyFramePositions(positions);
     minimapRef.current?.updatePlayer(positions.playerWorldX, positions.playerWorldZ, positions.playerYaw);
 
     const px = positions.playerWorldX;
     const pz = positions.playerWorldZ;
+    playerWorldPosRef.current.x = px;
+    playerWorldPosRef.current.z = pz;
+    if (overviewModeRef.current) {
+      const nextArea = resolveWorldPlaceLabel(px, pz, villagesRef.current, getWorldT(deps.commodore.language()));
+      if (nextArea !== flightAreaLabelRef.current) {
+        flightAreaLabelRef.current = nextArea;
+        setFlightAreaLabel(nextArea);
+      }
+    }
     const pyaw = positions.playerYaw;
     lastProximityDistRef.current.nearActorDist = positions.nearActorDist;
     lastProximityDistRef.current.brookEdgeDist = positions.brookEdgeDist;
@@ -912,7 +1052,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         lastRingGuideVisibleRef.current = false;
       }
     }
-  }, []);
+  }, [deps]);
 
   const pushToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -1452,13 +1592,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       syncResolvedInteractTarget(x, z, lastProximityDistRef.current.nearActorDist, lastProximityDistRef.current.brookEdgeDist);
     }
     const wasFlying = getWorldStoreSnapshot().overviewMode;
+    const tNow = getWorldT(deps.commodore.language());
+    const originLabel = wasFlying
+      ? takeoffOriginLabelRef.current
+      : resolveWorldPlaceLabel(playerWorldPosRef.current.x, playerWorldPosRef.current.z, villagesRef.current, tNow);
+    const destinationLabel = _label.trim() || resolveWorldPlaceLabel(x, z, villagesRef.current, tNow);
+    pendingFlightNavRef.current = { originLabel, destinationLabel, fromSky: wasFlying };
     if (wasFlying) {
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
     requestWorldTeleport(x, z, options);
     blurStrandedHudControl(rootRef.current);
-  }, [dismissFishCatch, syncResolvedInteractTarget]);
+  }, [deps, dismissFishCatch, syncResolvedInteractTarget]);
 
   const handleWarpToDistrict = useCallback((district: WorldDistrictSpec, _village: WorldVillageSpec) => {
     preferredInteractRef.current = null;
@@ -1468,6 +1614,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setControlsGuideOpen(false);
     closeAllWorldModals();
     const wasFlying = getWorldStoreSnapshot().overviewMode;
+    const tNow = getWorldT(deps.commodore.language());
+    const originLabel = wasFlying
+      ? takeoffOriginLabelRef.current
+      : resolveWorldPlaceLabel(playerWorldPosRef.current.x, playerWorldPosRef.current.z, villagesRef.current, tNow);
+    const destinationLabel = `${_village.label} · ${district.label}`;
+    const travelDist = Math.hypot(district.x - playerWorldPosRef.current.x, district.z - playerWorldPosRef.current.z);
+    pendingFlightNavRef.current = { originLabel, destinationLabel, fromSky: wasFlying };
     if (wasFlying) {
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
@@ -1476,6 +1629,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (rt) {
       const startedDive = rt.teleport(district.x, district.z);
       if (startedDive) {
+        showTravelingFlightNav({ originLabel, destinationLabel, fromSky: wasFlying });
         playWarp();
         const token = diveArrivalTokenRef.current + 1;
         diveArrivalTokenRef.current = token;
@@ -1490,12 +1644,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         };
         return;
       }
+      if (wasFlying || travelDist > 3.5) {
+        showLandedFlightNav({ originLabel, destinationLabel, fromSky: wasFlying });
+      } else {
+        pendingFlightNavRef.current = null;
+      }
       selectDistrict(district.id);
       return;
     }
     requestWorldTeleport(district.x, district.z);
     selectDistrict(district.id);
-  }, [clearPendingDiveArrival, dismissFishCatch]);
+  }, [clearPendingDiveArrival, deps, dismissFishCatch, showLandedFlightNav, showTravelingFlightNav]);
 
   const handleWarpAndChat = useCallback((village: WorldVillageSpec, district?: WorldDistrictSpec) => {
     preferredInteractRef.current = null;
@@ -1599,6 +1758,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (liveEventTimerRef.current !== null) window.clearTimeout(liveEventTimerRef.current);
     if (fishCatchTimerRef.current !== null) window.clearTimeout(fishCatchTimerRef.current);
     if (ringComboTimerRef.current !== null) window.clearTimeout(ringComboTimerRef.current);
+    if (flightNavTimerRef.current !== null) window.clearTimeout(flightNavTimerRef.current);
     if (standupCelebrationTimerRef.current !== null) {
       clearTimeout(standupCelebrationTimerRef.current);
       standupCelebrationTimerRef.current = null;
@@ -1738,7 +1898,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           pushActorSpeech(actorId, tNow("theWorld.companion.dutyReturnSpeech"));
           pushToast(tNow("theWorld.companion.dutyReturnToast", { name: actorName }));
         },
-        onMeteorLanded: (fromSky) => {
+        onMeteorLanded: (fromSky, ix, iz) => {
           if (ringComboTimerRef.current !== null) {
             window.clearTimeout(ringComboTimerRef.current);
             ringComboTimerRef.current = null;
@@ -1746,6 +1906,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           setRingComboHud(null);
           if (fromSky) {
             triggerStamp("first_dive");
+          }
+          if (getWorldStoreSnapshot().lifecycle === "open") {
+            const tNow = getWorldT(deps.commodore.language());
+            const pendingNav = pendingFlightNavRef.current;
+            const resolvedPlace = resolveWorldPlaceLabel(ix, iz, villagesRef.current, tNow);
+            const destinationLabel = pendingNav?.destinationLabel || resolvedPlace;
+            const landedFromSky = fromSky || Boolean(pendingNav?.fromSky);
+            const originLabel = pendingNav?.originLabel ?? (landedFromSky ? takeoffOriginLabelRef.current : null);
+            showLandedFlightNav({ originLabel, destinationLabel, fromSky: landedFromSky });
           }
           const pending = pendingDiveArrivalRef.current;
           if (pending) {
@@ -1821,7 +1990,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       runtime.dispose();
       runtimeRef.current = null;
     };
-  }, [deps, handleFramePositions, pushToast, runtimeRetryNonce, triggerStamp]);
+  }, [deps, handleFramePositions, pushToast, runtimeRetryNonce, showLandedFlightNav, triggerStamp]);
 
   // 입장 웰컴 브리핑 (진입당 1회, 액터 로드 0.9초 후 가장 가까운 사령관이 달려와 브리핑)
   const briefingSentRef = useRef(false);
@@ -1997,8 +2166,36 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [isForeground]);
 
   useEffect(() => {
+    const wasOverview = prevFlightBannerOverviewRef.current;
+    prevFlightBannerOverviewRef.current = store.overviewMode;
     runtimeRef.current?.setOverviewMode(store.overviewMode);
+    if (store.overviewMode && !wasOverview) {
+      const origin = resolveWorldPlaceLabel(
+        playerWorldPosRef.current.x,
+        playerWorldPosRef.current.z,
+        villagesRef.current,
+        getWorldT(deps.commodore.language()),
+      );
+      takeoffOriginLabelRef.current = origin;
+      setTakeoffOriginLabel(origin);
+      flightAreaLabelRef.current = origin;
+      setFlightAreaLabel(origin);
+      clearFlightNavBanner();
+    }
     if (!store.overviewMode) {
+      if (wasOverview && pendingFlightNavRef.current === null && getWorldStoreSnapshot().lifecycle === "open") {
+        const dest = resolveWorldPlaceLabel(
+          playerWorldPosRef.current.x,
+          playerWorldPosRef.current.z,
+          villagesRef.current,
+          getWorldT(deps.commodore.language()),
+        );
+        showTravelingFlightNav({
+          originLabel: takeoffOriginLabelRef.current,
+          destinationLabel: dest,
+          fromSky: true,
+        });
+      }
       runtimeRef.current?.setLandingPreview(null);
       setSkyHoverTarget(null);
       closeSkyQuickMenu();
@@ -2011,7 +2208,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       lastRingGuideDistRef.current = -1;
       lastRingGuideAltRef.current = "";
     }
-  }, [store.overviewMode]);
+  }, [clearFlightNavBanner, deps, showTravelingFlightNav, store.overviewMode]);
+
+  useEffect(() => {
+    if (store.lifecycle !== "open") {
+      clearFlightNavBanner();
+    }
+  }, [clearFlightNavBanner, store.lifecycle]);
 
   useEffect(() => {
     runtimeRef.current?.setCompanionActors(store.companionActorIds);
@@ -2255,6 +2458,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     lastTeleportNonceRef.current = req.nonce;
     clearPendingDiveArrival();
     playWarp();
+    const tNow = getWorldT(deps.commodore.language());
+    const curX = playerWorldPosRef.current.x;
+    const curZ = playerWorldPosRef.current.z;
+    const travelDist = Math.hypot(req.x - curX, req.z - curZ);
+    const pendingNav = pendingFlightNavRef.current;
+    const fromSky = pendingNav?.fromSky ?? overviewModeRef.current;
+    const originLabel = pendingNav?.originLabel
+      ?? (fromSky ? takeoffOriginLabelRef.current : resolveWorldPlaceLabel(curX, curZ, villagesRef.current, tNow));
+    const destinationLabel = pendingNav?.destinationLabel
+      ?? resolveWorldPlaceLabel(req.x, req.z, villagesRef.current, tNow);
     const opts = req.exactLanding || req.lookAtX !== undefined || req.lookAtZ !== undefined
       ? {
           ...(req.lookAtX !== undefined ? { lookAtX: req.lookAtX } : {}),
@@ -2262,8 +2475,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           ...(req.exactLanding !== undefined ? { exactLanding: req.exactLanding } : {}),
         }
       : undefined;
-    runtimeRef.current?.teleport(req.x, req.z, opts);
-  }, [clearPendingDiveArrival, store.teleportRequest]);
+    const startedDive = runtimeRef.current?.teleport(req.x, req.z, opts) ?? false;
+    if (startedDive) {
+      showTravelingFlightNav({ originLabel, destinationLabel, fromSky });
+    } else if (fromSky || travelDist > 3.5) {
+      showLandedFlightNav({ originLabel, destinationLabel, fromSky });
+    } else {
+      pendingFlightNavRef.current = null;
+    }
+  }, [clearPendingDiveArrival, deps, showLandedFlightNav, showTravelingFlightNav, store.teleportRequest]);
 
   const focusedDistrictIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -3469,14 +3689,28 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }
     } else if (rt && targetVillage) {
       closeActorInteraction();
-      rt.teleportToVillage(targetVillage);
+      const wasFlying = getWorldStoreSnapshot().overviewMode;
+      const tNow = getWorldT(deps.commodore.language());
+      const originLabel = wasFlying
+        ? takeoffOriginLabelRef.current
+        : resolveWorldPlaceLabel(playerWorldPosRef.current.x, playerWorldPosRef.current.z, villagesRef.current, tNow);
+      const travelDist = Math.hypot(
+        targetVillage.x - playerWorldPosRef.current.x,
+        targetVillage.z - playerWorldPosRef.current.z,
+      );
+      const startedDive = rt.teleportToVillage(targetVillage);
+      if (startedDive) {
+        showTravelingFlightNav({ originLabel, destinationLabel: targetVillage.label, fromSky: wasFlying });
+      } else if (wasFlying || travelDist > 3.5) {
+        showLandedFlightNav({ originLabel, destinationLabel: targetVillage.label, fromSky: wasFlying });
+      }
       playWarp();
     } else if (targetActor) {
       playDistrictSelect();
       triggerArrivalReaction();
       openArrivalDrawer();
     }
-  }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, snapshot.actors.length, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
+  }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, showLandedFlightNav, showTravelingFlightNav, snapshot.actors.length, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
 
   // 캔버스 클릭 & 구역/제독 호버 피킹 (드래그 회전과 구분)
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
@@ -3707,6 +3941,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }
       const hitVillage = runtimeRef.current?.pickVillageAt(e.clientX, e.clientY) ?? null;
       if (hitVillage) {
+        showTravelingFlightNav({
+          originLabel: takeoffOriginLabelRef.current,
+          destinationLabel: hitVillage.label,
+          fromSky: true,
+        });
         runtimeRef.current?.diveToPoint(hitVillage.x, hitVillage.z, {
           lookAtX: hitVillage.x,
           lookAtZ: hitVillage.z,
@@ -3716,6 +3955,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }
       const hitFlightDistrict = runtimeRef.current?.pickDistrictAt(e.clientX, e.clientY) ?? null;
       if (hitFlightDistrict) {
+        const parentVillage = villagesRef.current.find((v) => v.id === hitFlightDistrict.villageId) ?? null;
+        showTravelingFlightNav({
+          originLabel: takeoffOriginLabelRef.current,
+          destinationLabel: parentVillage ? `${parentVillage.label} · ${hitFlightDistrict.label}` : hitFlightDistrict.label,
+          fromSky: true,
+        });
         runtimeRef.current?.diveToPoint(hitFlightDistrict.x, hitFlightDistrict.z, {
           lookAtX: hitFlightDistrict.x,
           lookAtZ: hitFlightDistrict.z,
@@ -3725,6 +3970,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }
       const groundPt = runtimeRef.current?.pickGroundPointAt(e.clientX, e.clientY) ?? null;
       if (groundPt) {
+        const dest = resolveWorldPlaceLabel(groundPt.x, groundPt.z, villagesRef.current, getWorldT(deps.commodore.language()));
+        showTravelingFlightNav({
+          originLabel: takeoffOriginLabelRef.current,
+          destinationLabel: dest,
+          fromSky: true,
+        });
         runtimeRef.current?.diveToPoint(groundPt.x, groundPt.z);
         setOverviewMode(false);
         return;
@@ -3811,7 +4062,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       closeActorInteraction();
       return;
     }
-  }, [deps, handleOpenMailbox, handleOpenRoundtable, handleOpenWindmillRoutineBoard, handleReelFishing, handleSelectStandupActorById, handleTogglePondView, pushToast]);
+  }, [deps, handleOpenMailbox, handleOpenRoundtable, handleOpenWindmillRoutineBoard, handleReelFishing, handleSelectStandupActorById, handleTogglePondView, pushToast, showTravelingFlightNav]);
 
   // 모달 & HUD & 미니맵 콜백 (React.memo 안정성 유지)
   const handleCloseQuestBoard = useCallback(() => {
@@ -3883,12 +4134,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeActorInteraction();
     selectDistrict(null);
     const wasFlying = getWorldStoreSnapshot().overviewMode;
+    const tNow = getWorldT(deps.commodore.language());
+    const originLabel = wasFlying
+      ? takeoffOriginLabelRef.current
+      : resolveWorldPlaceLabel(playerWorldPosRef.current.x, playerWorldPosRef.current.z, villagesRef.current, tNow);
+    pendingFlightNavRef.current = { originLabel, destinationLabel: village.label, fromSky: wasFlying };
     if (wasFlying) {
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
     requestWorldTeleport(village.x, village.z);
-  }, [clearPendingDiveArrival, dismissFishCatch]);
+  }, [clearPendingDiveArrival, deps, dismissFishCatch]);
 
   const handleVillageSignClick = useCallback((village: WorldVillageSpec) => {
     if (suppressVillageClickRef.current) return;
@@ -4324,9 +4580,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     });
   }, [approachActorAndArrive]);
 
-  const handleSkyDiveToTarget = useCallback((x: number, z: number, _label: string) => {
+  const handleSkyDiveToTarget = useCallback((x: number, z: number, label: string) => {
+    const tNow = getWorldT(deps.commodore.language());
+    const destinationLabel = label.trim() || resolveWorldPlaceLabel(x, z, villagesRef.current, tNow);
+    pendingFlightNavRef.current = {
+      originLabel: takeoffOriginLabelRef.current,
+      destinationLabel,
+      fromSky: true,
+    };
+    if (getWorldStoreSnapshot().overviewMode) {
+      runtimeRef.current?.setLandingPreview(null);
+      setOverviewMode(false);
+    }
     requestWorldTeleport(x, z);
-  }, []);
+  }, [deps]);
 
   const handleSkyOpenNotebook = useCallback((actorId: string) => {
     closeSkyQuickMenu();
@@ -5827,17 +6094,63 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               </>
             );
           })() : null}
-          {store.overviewMode && store.interactionMode === "closed" && !anyModalOpen && !store.photoMode && !store.cinemaMode && !store.chatActive ? (
-            <button
-              type="button"
-              className="the-world-overview-banner"
-              aria-label={t("theWorld.hud.overviewAria")}
-              onClick={handleToggleFlight}
-            >
-              <WorldIcon name="sparkle" size={14} tone="amber" />
-              <span>{t("theWorld.flight.banner")}</span>
-            </button>
-          ) : null}
+          {store.interactionMode === "closed" && !anyModalOpen && !store.photoMode && !store.cinemaMode && !store.chatActive && !store.standupOpen && !pondViewOpen ? (() => {
+            if (store.overviewMode) {
+              const hoveredTargetLabel = skyHoverTarget
+                ? (skyHoverTarget.district
+                    ? `${skyHoverTarget.village.label} · ${skyHoverTarget.district.label}`
+                    : skyHoverTarget.village.label)
+                : null;
+              const currentPlaceLabel = flightAreaLabel ?? takeoffOriginLabel ?? t("theWorld.flight.placeMeadow");
+              const statusText = hoveredTargetLabel
+                ? t("theWorld.flight.statusDestination", { target: hoveredTargetLabel })
+                : formatFlightRouteStatus(t, "over", takeoffOriginLabel, currentPlaceLabel);
+              return (
+                <button
+                  type="button"
+                  className="the-world-overview-banner is-flying"
+                  data-flight-phase="flying"
+                  aria-label={t("theWorld.hud.overviewAria")}
+                  onClick={handleToggleFlight}
+                >
+                  <WorldIcon name="sparkle" size={14} tone="amber" />
+                  <span className="the-world-overview-banner-status">{statusText}</span>
+                  <span className="the-world-overview-banner-sep" aria-hidden="true" />
+                  <span className="the-world-overview-banner-controls">{t("theWorld.flight.controlsFlight")}</span>
+                </button>
+              );
+            }
+            if (flightNavBanner && !store.sittingAtCampfire && store.fishingPhase === "idle") {
+              const statusKind = flightNavBanner.phase === "traveling"
+                ? (flightNavBanner.fromSky ? "landing" : "moving")
+                : (flightNavBanner.fromSky ? "landed" : "arrived");
+              const statusText = formatFlightRouteStatus(
+                t,
+                statusKind,
+                flightNavBanner.originLabel,
+                flightNavBanner.destinationLabel,
+              );
+              return (
+                <div
+                  className={`the-world-overview-banner is-${flightNavBanner.phase}`}
+                  data-flight-phase={flightNavBanner.phase}
+                  role="status"
+                  aria-live="polite"
+                  onClick={flightNavBanner.phase === "landed" ? clearFlightNavBanner : undefined}
+                >
+                  <WorldIcon
+                    name={flightNavBanner.phase === "landed" ? "compass" : "sparkle"}
+                    size={14}
+                    tone={flightNavBanner.phase === "landed" ? "teal" : "amber"}
+                  />
+                  <span className="the-world-overview-banner-status">{statusText}</span>
+                  <span className="the-world-overview-banner-sep" aria-hidden="true" />
+                  <span className="the-world-overview-banner-controls">{t("theWorld.flight.controlsCamera")}</span>
+                </div>
+              );
+            }
+            return null;
+          })() : null}
           {store.overviewMode && !anyModalOpen && !store.photoMode && !store.cinemaMode ? (
             <WorldFlightRingGuide
               containerRef={ringGuideElRef}
