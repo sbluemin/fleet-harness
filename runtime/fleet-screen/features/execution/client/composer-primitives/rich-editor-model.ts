@@ -22,12 +22,14 @@ export type ComposerRefIconKey =
   | "spark"
   | "terminal"
   | "sliders"
+  | "browser"
   | "desktop";
 
 export interface ComposerInlineRef {
   readonly id: string;
   readonly label: string;
   readonly kind: ConversationReferenceKind;
+  readonly commodoreId?: string;
   readonly tone?: ComposerRefTone;
   /** 보조 설명 등 메타 정보. */
   readonly detail?: string;
@@ -50,8 +52,8 @@ export interface ComposerDeckTrigger {
 export const FLEET_COMPOSER_CLIPBOARD_MIME = "application/x-fleet-composer";
 
 const VALID_TONES = new Set<string>(["blue", "red", "emerald", "violet", "amber", "teal", "rose", "indigo"]);
-const VALID_KINDS = new Set<string>(["objective", "commodore", "plugin", "member", "broadcast", "agent"]);
-const VALID_ICONS = new Set<string>(["plugin", "file", "folder", "image", "quote", "person", "users", "target", "spark", "terminal", "sliders", "desktop"]);
+const VALID_KINDS = new Set<string>(["objective", "peerObjective", "commodore", "plugin", "tool", "tab", "member", "broadcast", "agent"]);
+const VALID_ICONS = new Set<string>(["plugin", "file", "folder", "image", "quote", "person", "users", "target", "spark", "terminal", "sliders", "browser", "desktop"]);
 
 export function stripReferenceMarks(text: string): string {
   return text.split(CONVERSATION_REFERENCE_MARK).join("");
@@ -167,6 +169,7 @@ export function sameEditorNodes(a: readonly ComposerEditorNode[], b: readonly Co
       if (
         left.ref.id !== right.ref.id
         || left.ref.kind !== right.ref.kind
+        || left.ref.commodoreId !== right.ref.commodoreId
         || left.ref.label !== right.ref.label
         || left.ref.detail !== right.ref.detail
         || left.ref.tone !== right.ref.tone
@@ -364,12 +367,11 @@ export function insertOrReplaceMention(
     }
   }
 
-  const insert: readonly ComposerEditorNode[] = [
-    { type: "mention", ref: nextRef },
-    { type: "text", text: " " },
-  ];
+  // 문장 중간에서는 커서 뒤의 공백·구두점도 그대로 둔다. 끝에서만 다음 단어를 위한 공백을 보탠다.
+  const insert: ComposerEditorNode[] = [{ type: "mention", ref: nextRef }];
+  if (end === totalEditorUnits(working)) insert.push({ type: "text", text: " " });
   const next = spliceEditorNodes(working, start, end, insert);
-  return { nodes: next, caret: start + 2 };
+  return { nodes: next, caret: start + insert.length };
 }
 
 /** 클립보드 `application/x-fleet-composer` JSON 을 검증해 안전한 노드 배열로 읽는다. */
@@ -391,6 +393,10 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
         if (typeof ref.id !== "string" || !ref.id || typeof ref.label !== "string" || !ref.label) continue;
         if (typeof ref.kind !== "string" || !VALID_KINDS.has(ref.kind)) continue;
         const kind = ref.kind as ConversationReferenceKind;
+        if (kind === "tool" && ref.id !== "browser" && ref.id !== "computer") continue;
+        if (kind === "tab" && ref.id.length > 128) continue;
+        const commodoreId = kind === "peerObjective" && typeof ref.commodoreId === "string" ? ref.commodoreId : undefined;
+        if (kind === "peerObjective" && !commodoreId) continue;
         const tone = typeof ref.tone === "string" && VALID_TONES.has(ref.tone)
           ? ref.tone as ComposerRefTone
           : undefined;
@@ -405,6 +411,7 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
             id: ref.id,
             label: ref.label,
             kind,
+            ...(commodoreId ? { commodoreId } : {}),
             ...(tone ? { tone } : {}),
             ...(detail ? { detail } : {}),
             ...(iconKey ? { iconKey } : {}),

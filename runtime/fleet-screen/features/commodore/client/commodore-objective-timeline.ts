@@ -157,7 +157,7 @@ export function projectCommodoreObjectiveSplit(input: {
       const refIds = new Set<string>();
       if (entry.objective?.id && !entry.objective.id.startsWith("commodore:")) refIds.add(entry.objective.id);
       for (const ref of entry.references ?? []) {
-        if (ref.kind !== "commodore" && !ref.id.startsWith("commodore:")) refIds.add(ref.id);
+        if (ref.kind === undefined && !ref.id.startsWith("commodore:")) refIds.add(ref.id);
       }
       const legacyThreadObjId = entry.threadObjectiveId && !entry.threadObjectiveId.startsWith("commodore:")
         ? entry.threadObjectiveId
@@ -168,7 +168,7 @@ export function projectCommodoreObjectiveSplit(input: {
       if (
         legacyThreadObjId
         && entry.objective?.id !== legacyThreadObjId
-        && !(entry.references ?? []).some((ref) => ref.kind !== "commodore" && ref.id === legacyThreadObjId)
+        && !(entry.references ?? []).some((ref) => ref.kind === undefined && ref.id === legacyThreadObjId)
       ) {
         const title = resolveObjectiveTitle(t, index, legacyThreadObjId);
         const baseText = entry.references?.length
@@ -187,7 +187,7 @@ export function projectCommodoreObjectiveSplit(input: {
         const plainRefs = [
           ...(entry.objective ? [{ id: entry.objective.id, label: entry.objective.title }] : []),
           ...(entry.references ?? []).map((ref) => ({
-            id: ref.kind === "commodore" ? `commodore:${ref.id}` : ref.id,
+            id: ref.kind ? `${ref.kind}:${ref.id}` : ref.id,
             label: ref.title,
           })),
         ];

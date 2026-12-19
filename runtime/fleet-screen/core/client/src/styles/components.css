@@ -9725,6 +9725,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
+.fc-unified-deck-section[data-section-id="tabs"] .fc-unified-deck-name { max-width: 60%; }
 .fc-unified-deck-name mark {
   background: none;
   color: inherit;
@@ -9875,6 +9876,11 @@ button.fc-inline-ref:focus-visible {
 .fc-inline-ref-icon > img {
   border-radius: 3px;
   object-fit: cover;
+}
+.fc-inline-ref[data-ref-kind="tab"] { max-width: 100%; }
+.fc-inline-ref[data-ref-kind="tab"] .fc-inline-ref-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .fc-inline-ref-label {
   color: inherit;

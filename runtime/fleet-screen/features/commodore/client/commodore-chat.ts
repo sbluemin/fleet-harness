@@ -8,7 +8,7 @@ import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } 
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/commodore/shared/report-markers";
-import type { CommodoreAsk, CommodoreLiveEvent, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreAsk, CommodoreLiveEvent, CommodoreMessageReference, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { readCommodore } from "./commodore-state.js";
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
@@ -25,14 +25,15 @@ type T = Translate<CommodoreMessageKey>;
  * 맨 앞 표식 하나를 더해도 짝이 맞는다.
  */
 function messageWords(entry: Extract<CommodoreTranscriptEntry, { kind: "message" }>): { readonly text: string; readonly references?: readonly ConversationReference[] } {
-  const references: ConversationReference[] = [...(entry.objective ? [entry.objective] : []), ...(entry.references ?? [])].map((ref) => {
-    if ("kind" in ref) {
-      if (ref.kind === "commodore") return { id: `commodore:${ref.id}`, label: ref.title, kind: "commodore" };
-      if (ref.kind === "plugin") return { id: `plugin:${ref.id}`, label: ref.title, kind: "plugin" };
-      if (ref.kind === "file") {
-        const path = "path" in ref && typeof ref.path === "string" ? ref.path : ref.id;
-        return { id: `file:${path}`, label: ref.title, kind: "file", detail: path };
-      }
+  const source: readonly CommodoreMessageReference[] = [...(entry.objective ? [entry.objective] : []), ...(entry.references ?? [])];
+  const references: ConversationReference[] = source.map((ref) => {
+    if (ref.kind === "peerObjective") return { id: ref.id, label: ref.title, kind: ref.kind, commodoreId: ref.commodoreId };
+    if (ref.kind === "tool" || ref.kind === "tab") return { id: ref.id, label: ref.title, kind: ref.kind };
+    if (ref.kind === "commodore") return { id: `commodore:${ref.id}`, label: ref.title, kind: "commodore" };
+    if (ref.kind === "plugin") return { id: `plugin:${ref.id}`, label: ref.title, kind: "plugin" };
+    if (ref.kind === "file") {
+      const path = typeof ref.path === "string" ? ref.path : ref.id;
+      return { id: `file:${path}`, label: ref.title, kind: "file", detail: path };
     }
     return { id: ref.id, label: ref.title };
   });
