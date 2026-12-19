@@ -34,6 +34,8 @@ Updates owns version/registry primitives and its UI/API; CLI, Console, and Deskt
 
 Fleet supports multiple concurrent instances sharing the same durable state files via the `fs-store` advisory directory lock (`withDirectoryLock`) combined with atomic writes and read-time snapshots. Developers must avoid hidden process-global state and use explicit service instances plus pull-based resolvers.
 
+For connected devices, activity and cursors, see [Registering panels with the shared presence surface (Korean)](presence.ko.md).
+
 ## 5. Isolated Development Data
 
 Everything a user chooses in a Console — settings, credentials, model selection, and accumulated workspace knowledge — belongs to that Console instance and lives in its slot, `<fleet-data-root>/console` by default. The Fleet data root itself holds only what is shared across hosts: the update check and the `computer-use/` and `desktop/` host directories. `pnpm fleet`, `pnpm console`, and `pnpm desktop` run through `scripts/run-isolated.mjs`, which points all three at one checkout-local Fleet root so their Fleet stores do not read or overwrite the user's own Fleet slot (external agent state is a separate boundary below):
