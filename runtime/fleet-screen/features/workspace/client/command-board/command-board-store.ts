@@ -184,6 +184,7 @@ interface CommandBoardBucket {
   selectedCardId: string | null;
   returnTarget: CommandBoardReturnTarget | null;
   resumeReview: ReviewOrigin | null;
+  suspendedForWorld: boolean;
   lastSurfaceNonce: number;
   snapshot: CommandBoardStoreState;
 }
@@ -204,7 +205,9 @@ interface CommandBoardBucketPatch {
   resumeReview?: ReviewOrigin | null;
 }
 
-function makeSnapshot(bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "lastSurfaceNonce" | "snapshot">): CommandBoardStoreState {
+function makeSnapshot(
+  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "suspendedForWorld" | "lastSurfaceNonce" | "snapshot">,
+): CommandBoardStoreState {
   return {
     moves: bucket.moves,
     open: bucket.open,
@@ -243,6 +246,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
     server,
     ...base,
     quickDrafts: new Map(),
+    suspendedForWorld: false,
     lastSurfaceNonce: getConversationSurface(server)?.nonce ?? 0,
     snapshot: makeSnapshot(base),
   };
@@ -263,6 +267,7 @@ function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.selectedCardId = null;
   bucket.returnTarget = null;
   bucket.resumeReview = null;
+  bucket.suspendedForWorld = false;
   bucket.snapshot = makeSnapshot(bucket);
 }
 
@@ -353,6 +358,7 @@ subscribeConversationSurface(() => {
 // 독립 본문 스테이지(플러그인 등)가 열리면 지휘판과 복귀 표식을 닫아 본문 충돌을 막는다.
 onStageViewOpen(() => {
   const bucket = resolveBucket();
+  bucket.suspendedForWorld = false;
   if (!bucket.open && bucket.returnTarget === null) return;
   updateBucket(bucket, { open: false, returnTarget: null });
 });
@@ -431,6 +437,7 @@ export function openCommandBoard(
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   const bucket = resolveBucket(server);
+  bucket.suspendedForWorld = false;
   closeStageView();
   setContextFlyout(null, server);
   const commodoreId = options?.commodoreId;
@@ -459,6 +466,36 @@ export function closeCommandBoard(targetServer?: ServerStore | null): void {
   const bucket = resolveBucket(targetServer);
   if (!bucket.open) return;
   updateBucket(bucket, { open: false });
+}
+
+/**
+ * 더 월드로 진입할 때 열려 있던 플로우를 닫되 복귀 표식을 남긴다.
+ * `selectedCardId`와 필터·검색 상태는 버킷에 유지되므로, 월드를 닫을 때 보던 플로우와 목표 상세로 그대로 돌아간다.
+ */
+export function suspendCommandBoardForWorld(targetServer?: ServerStore | null): boolean {
+  const bucket = resolveBucket(targetServer);
+  if (!bucket.open) {
+    bucket.suspendedForWorld = false;
+    return false;
+  }
+  bucket.suspendedForWorld = true;
+  updateBucket(bucket, { open: false });
+  return true;
+}
+
+/** 더 월드에서 명시적 목적지 없이 콘솔로 나올 때, 직전에 보던 플로우가 있으면 복원한다. */
+export function restoreCommandBoardFromWorld(targetServer?: ServerStore | null): boolean {
+  const server = targetServer === undefined ? getActiveServer() : targetServer;
+  const bucket = resolveBucket(server);
+  if (!bucket.suspendedForWorld) return false;
+  bucket.suspendedForWorld = false;
+  return openCommandBoard(undefined, server);
+}
+
+/** 더 월드 안에서 특정 콘솔 대화·상세·스테이지로 직접 이동할 때 대기 중인 플로우 복귀 표식을 비운다. */
+export function clearCommandBoardWorldReturn(targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  bucket.suspendedForWorld = false;
 }
 
 export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {

@@ -193,7 +193,11 @@ import {
 } from "../../../../features/commodore/client/taskforce/state.js";
 import { CommandBoardCardSheet } from "../../../../features/workspace/client/command-board/command-board-card-sheet.js";
 import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
-import { closeCommandBoard, openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import {
+  clearCommandBoardWorldReturn,
+  closeCommandBoard,
+  openCommandBoard,
+} from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
 import { contextRailExtraFlyoutId, revealContextExtra, setContextFlyout } from "../../../../features/workspace/client/conversation/context-rail/store.js";
@@ -922,6 +926,7 @@ function WorldLinkBoundary({ port, language, children }: Omit<OriginBoundaryProp
     ...port,
     open: (target, at) => {
       if (!port.accepts(target)) return;
+      clearCommandBoardWorldReturn();
       port.open(target, at);
       suspendTheWorld();
     },
@@ -1952,6 +1957,7 @@ export function deleteTaskforceInConsole(taskforceId: string): void {
 }
 
 export function openTaskforceInConsole(taskforceId: string): void {
+  clearCommandBoardWorldReturn();
   openTaskforce(taskforceId);
 }
 
@@ -1998,6 +2004,7 @@ export function syncSelectedObjectiveInConsole(commodoreId: string | null, objec
     || matchedRecord?.commodoreId
     || "";
   if (resolvedCommodoreId) setZoneCommodore(resolvedCommodoreId);
+  clearCommandBoardWorldReturn();
   suspendTheWorld();
   if (matchedRecord) {
     openCommanderConversation(resolvedCommodoreId, objectiveId);
@@ -2074,6 +2081,7 @@ export function closeCommandBoardInConsole(): void {
 }
 
 export function openObjectiveDetailInConsole(request: WorldOpenObjectiveDetailRequest): void {
+  clearCommandBoardWorldReturn();
   closeCommandBoard();
   closeStageView();
   const live = findAnyObjective(request.objectiveId);
@@ -2127,6 +2135,7 @@ export function createOpenCommodoreInboxInConsole(
   getTheaterContributions: () => readonly TheaterContribution[],
 ): (request: WorldOpenCommodoreInboxRequest) => void {
   return (request) => {
+    clearCommandBoardWorldReturn();
     closeCommandBoard();
     closeStageView();
     const address = resolveTheaterInboxAddress(getTheaterContributions(), request.commodoreId, request.pageId);

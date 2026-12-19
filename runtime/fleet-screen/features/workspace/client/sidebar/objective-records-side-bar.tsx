@@ -71,7 +71,13 @@ import { useClusterIndex } from "../objective-clusters.js";
 import { ensureCommanderExpanded, noteCommanderNavigated, reselectCommander, useCommanderExpanded } from "./commander-expansion.js";
 import { CommandBoardGlyph } from "../command-board/command-board.js";
 import { useCommandBoardCounts, type CommandBoardCounts } from "../command-board/command-board-data.js";
-import { closeCommandBoard, openCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../command-board/command-board-store.js";
+import {
+  clearCommandBoardWorldReturn,
+  closeCommandBoard,
+  openCommandBoard,
+  toggleCommandBoard,
+  useCommandBoardOpen,
+} from "../command-board/command-board-store.js";
 import { closeStageView, useActiveStageViewId } from "../conversation/stage-view-store.js";
 import { ArchiveInlineButton } from "../archive/archive-entry.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
@@ -633,6 +639,7 @@ export function ObjectiveRecordsSideBar({
     if (pendingJump.commanderId !== null && !objectiveRecordsHydrated) return;
     const consumed = consumePendingServerJump(activeServerStore.id);
     if (!consumed) return;
+    clearCommandBoardWorldReturn(activeServerStore);
     registry.theWorld.unload();
     if (commandBoardOpen) closeCommandBoard();
     if (stageViewOpen) closeStageView();

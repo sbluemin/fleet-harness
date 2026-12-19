@@ -23,14 +23,31 @@ import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
 import { installGlobalPlugins } from "../features/commodore/client/global-plugins.js";
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
 import { openCommanderConversation } from "../features/workspace/client/commander-tab/commander-navigation.js";
-import { __resetCommandBoardStoreForTests, isCommandBoardOpen, openCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
+import {
+  __resetCommandBoardStoreForTests,
+  clearCommandBoardWorldReturn,
+  closeCommandBoard,
+  getCommandBoardState,
+  isCommandBoardOpen,
+  openCommandBoard,
+  restoreCommandBoardFromWorld,
+  setCommandBoardSelectedCardId,
+  suspendCommandBoardForWorld,
+} from "../features/workspace/client/command-board/command-board-store.js";
 import { registerContextRailProvider } from "../features/workspace/client/conversation/context-rail/registry.js";
 import { getContextRailState } from "../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
 import { openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 import { __resetStageViewStoreForTests, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
 import { createSidebarContextNavigator, dispatchSidebarObjectiveSelection } from "../features/workspace/client/sidebar/sidebar-context-navigator.js";
-import { enterTheWorld, getWorldStoreSnapshot, resolveWorldForegroundContext, suspendTheWorld, unloadTheWorld } from "../features/the-world/client/world-store.js";
+import {
+  enterTheWorld,
+  getWorldStoreSnapshot,
+  onWorldExitToConsole,
+  resolveWorldForegroundContext,
+  suspendTheWorld,
+  unloadTheWorld,
+} from "../features/the-world/client/world-store.js";
 import { openWorkbenchTile, resetWorkbenchForTest } from "../features/workspace/client/conversation/workbench/workbench-store.js";
 import type { ConversationSurfaceDescriptor } from "../features/workspace/shared/conversation-surfaces.js";
 
@@ -726,5 +743,75 @@ describe("plugin stage shell integration", () => {
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     act(() => { closeObjectiveSearch(); });
+  });
+
+  it("restores Flow and its open objective detail when exiting The World, unless an explicit Console navigation cleared return, isolated per server", () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+
+    const connA = createFakeServerConnection({ id: "srv-flow-a", kind: "home", status: "open", onRequest: () => Response.json({}) });
+    const connB = createFakeServerConnection({ id: "srv-flow-b", kind: "remote", status: "open", onRequest: () => Response.json({}) });
+    const fake = createFakeScreenSlots({ connections: [connA, connB] });
+    cleanups.push(bindScreenSlotsForTest(fake.slots));
+
+    const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
+    const controller = createActiveServerController(serverRegistry);
+    const unbindController = bindActiveServerController(controller);
+    cleanups.push(() => {
+      unbindController();
+      controller.dispose();
+      serverRegistry.disposeAll();
+    });
+
+    const storeA = serverRegistry.get("srv-flow-a");
+    const storeB = serverRegistry.get("srv-flow-b");
+    cleanups.push(onWorldExitToConsole((server) => { restoreCommandBoardFromWorld(server); }));
+
+    // 1. Open Flow with an objective detail card selected -> enter The World -> exit The World restores Flow + selectedCardId.
+    openCommandBoard(undefined, storeA);
+    setCommandBoardSelectedCardId("obj-detail-1", storeA);
+    expect(isCommandBoardOpen(storeA)).toBe(true);
+
+    expect(suspendCommandBoardForWorld(storeA)).toBe(true);
+    enterTheWorld({ reducedMotion: true });
+    expect(isCommandBoardOpen(storeA)).toBe(false);
+    expect(getCommandBoardState(storeA).selectedCardId).toBe("obj-detail-1");
+
+    suspendTheWorld();
+    expect(isCommandBoardOpen(storeA)).toBe(true);
+    expect(getCommandBoardState(storeA).selectedCardId).toBe("obj-detail-1");
+
+    // 2. Unloading a suspended World after closing Flow must NOT reopen Flow.
+    closeCommandBoard(storeA);
+    expect(isCommandBoardOpen(storeA)).toBe(false);
+    unloadTheWorld();
+    expect(isCommandBoardOpen(storeA)).toBe(false);
+
+    // 3. Explicit Console navigation inside The World clears pending Flow return.
+    openCommandBoard(undefined, storeA);
+    expect(suspendCommandBoardForWorld(storeA)).toBe(true);
+    enterTheWorld({ reducedMotion: true });
+    clearCommandBoardWorldReturn(storeA);
+    suspendTheWorld();
+    expect(isCommandBoardOpen(storeA)).toBe(false);
+    unloadTheWorld();
+
+    // 4. Multi-server isolation: switching A -> B while A's World is foreground neither restores A prematurely nor leaks into B.
+    openCommandBoard(undefined, storeA);
+    setCommandBoardSelectedCardId("obj-detail-a", storeA);
+    expect(suspendCommandBoardForWorld(storeA)).toBe(true);
+    enterTheWorld({ reducedMotion: true });
+
+    controller.commitSwitch(storeB);
+    expect(isCommandBoardOpen(storeA)).toBe(false);
+    expect(isCommandBoardOpen(storeB)).toBe(false);
+
+    controller.commitSwitch(storeA);
+    expect(isCommandBoardOpen(storeA)).toBe(false);
+    suspendTheWorld();
+    expect(isCommandBoardOpen(storeA)).toBe(true);
+    expect(getCommandBoardState(storeA).selectedCardId).toBe("obj-detail-a");
+    expect(isCommandBoardOpen(storeB)).toBe(false);
+    unloadTheWorld();
   });
 });
