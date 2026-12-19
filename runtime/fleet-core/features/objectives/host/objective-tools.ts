@@ -493,8 +493,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         store.handOff(objective.id, { by: "commander", retrospective: retrospective.data });
         return text({ ok: true });
       }), inputSchema: z.toJSONSchema(z.object({ retrospective: retrospectiveSchema }).strict()) },
-    commanderTool("mark_criterion", "Mark success criterion n met with one line of evidence (text only, attaches nothing), or met: false to withdraw it. Results attached through mission_complete do not mark a criterion met. Once every mission is done and every criterion is met, the objective awaits hand-off. New or reopened missions clear the earlier marks; in an extension round only an approved recheck clears one.",
-      z.object({ n: z.number().int().min(1), met: z.boolean(), evidence: z.string().trim().max(MAX_SHORT_INPUT).optional() }).strict(),
+    commanderTool("mark_criterion", `Mark success criterion n met with one concise line of evidence (max ${MAX_RECORD_LINE} chars, text only, attaches nothing), or met: false to withdraw it. Results attached through mission_complete do not mark a criterion met. Once every mission is done and every criterion is met, the objective awaits hand-off. New or reopened missions clear the earlier marks; in an extension round only an approved recheck clears one.`,
+      z.object({ n: z.number().int().min(1), met: z.boolean(), evidence: z.string().trim().max(MAX_RECORD_LINE).optional() }).strict(),
       (args, objective) => {
         if (objective.criteriaProposals.length) return refuse("criteria_pending");
         if (objective.edited) return refuse("board_changed", { hint: BOARD_CHANGED });
