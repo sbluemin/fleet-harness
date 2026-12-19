@@ -49,6 +49,12 @@ const SURFACE = "taskforce";
 /** 좌측 목록이 TF 행을 사령관 행과 같은 자리에 세울 때 쓰는 표면 id. */
 export const TASKFORCE_SURFACE_ID = SURFACE;
 let conversation: ClientConversationCapability | undefined;
+export interface TaskforceRoundtablePort {
+  readonly isEnabled: () => boolean;
+  readonly subscribeEnabled: (listener: () => void) => () => void;
+  readonly openTaskforce: (taskforceId: string) => void;
+}
+let worldRoundtable: TaskforceRoundtablePort | undefined;
 export type TaskforceCreateAppearance = "default" | "world-light";
 
 export interface TaskforceCreateRequestOptions {
@@ -71,6 +77,16 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export function connectTaskforceConversation(port: ClientConversationCapability | undefined): () => void {
   conversation = port;
   return () => { if (conversation === port) conversation = undefined; };
+}
+export function connectTaskforceRoundtable(port: TaskforceRoundtablePort | undefined): () => void {
+  worldRoundtable = port;
+  emit();
+  return () => {
+    if (worldRoundtable === port) {
+      worldRoundtable = undefined;
+      emit();
+    }
+  };
 }
 export function requestTaskforceCreate(
   preselectedOrOptions?: string | TaskforceCreateRequestOptions,
@@ -676,6 +692,46 @@ function TaskforceSurfaceBody({ id, language }: { readonly id: string; readonly 
   return <TaskforceBody key={id} id={id} language={language} chatWidth={chatWidth} />;
 }
 
+function RoundtableContinueGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 1.9 13.3 4.95v6.1L8 14.1 2.7 11.05v-6.1Z" />
+      <path d="M8 4.8 11.1 10.1H4.9Z" strokeWidth="1.1" />
+      <path d="M8 1.9v2.9" strokeWidth="1.1" />
+    </svg>
+  );
+}
+
+function TaskforceRoundtableAction({ id, language }: { readonly id: string; readonly language: "ko" | "en" }) {
+  const port = useSyncExternalStore(subscribe, () => worldRoundtable, () => undefined);
+  const subscribeEnabled = useCallback(
+    (listener: () => void) => (port ? port.subscribeEnabled(listener) : () => {}),
+    [port],
+  );
+  const readEnabled = useCallback(() => (port ? port.isEnabled() : false), [port]);
+  const enabled = useSyncExternalStore(subscribeEnabled, readEnabled, () => false);
+  const snapshot = useTaskforce(id);
+  const rows = useTaskforces();
+  if (!port || !enabled) return null;
+  const t = taskforceT(language);
+  const name = snapshot.state?.name ?? rows.find((row) => row.id === id)?.name ?? t("taskforce.title");
+  const aria = t("taskforce.openInRoundtableAria", { name });
+  return (
+    <button
+      type="button"
+      className="taskforce-roundtable-continue-btn"
+      data-testid="taskforce-roundtable-continue"
+      aria-label={aria}
+      title={aria}
+      onPointerDown={(event) => { event.stopPropagation(); }}
+      onClick={() => { port.openTaskforce(id); }}
+    >
+      <RoundtableContinueGlyph />
+      <span>{t("taskforce.openInRoundtable")}</span>
+    </button>
+  );
+}
+
 function CurrentStack({ size = 32 }: { readonly size?: number }) {
   const surface = useConversationSurface();
   const id = typeof surface?.params.taskforceId === "string" ? surface.params.taskforceId : "";
@@ -715,6 +771,10 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
     };
   },
   subscribe: (listener) => { const off = subscribeTaskforces(listener); const offList = subscribeCommodoreList(listener); return () => { off(); offList(); }; },
+  actions: (ctx) => {
+    const taskforceId = idOf(ctx.params);
+    return taskforceId ? <TaskforceRoundtableAction id={taskforceId} language={ctx.language === "ko" ? "ko" : "en"} /> : null;
+  },
   rename: (ctx) => (name) => { void mutateTaskforce("update", { taskforceId: idOf(ctx.params), name: name.slice(0, MAX_TASKFORCE_NAME) }).catch(() => {}); },
   render: (ctx) => <TaskforceSurfaceBody key={idOf(ctx.params)} id={idOf(ctx.params)} language={ctx.language} />,
   // 플릿 브라우저의 주석·스크린샷은 이 TF의 공용 입력창에 붙는다 — 사령관 대화와 같은 수신함 길이다.

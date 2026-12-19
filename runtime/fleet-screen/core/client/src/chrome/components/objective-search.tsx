@@ -481,6 +481,10 @@ export function ObjectiveSearch({
       openTaskforce(taskforceId, { focusComposer: true });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
     },
+    syncTaskforceInWorld: (taskforceId) => {
+      openTaskforce(taskforceId, { focusComposer: false });
+      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
+    },
     closeStageView: () => {},
   });
 

@@ -1002,6 +1002,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (rt) {
       const startedDive = rt.approachRoundtable();
       if (startedDive) {
+        if (snap.activeRoundtableTaskforceId !== null && snap.activeRoundtableTaskforceId !== taskforceId) {
+          closeRoundtableMeeting();
+        }
         closeActorInteraction();
         playWarp();
         const token = diveArrivalTokenRef.current + 1;
@@ -1731,7 +1734,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       briefingSentRef.current = false;
       return;
     }
-    if (store.lifecycle !== "open" || snapshot.actors.length === 0 || briefingSentRef.current) {
+    if (
+      store.lifecycle !== "open"
+      || snapshot.actors.length === 0
+      || briefingSentRef.current
+      || store.activeRoundtableTaskforceId !== null
+      || store.sidebarFocusRequest !== null
+    ) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -4940,7 +4949,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       .map((cid) => commodoreById.get(cid))
       .filter((actor): actor is WorldActorSpec => actor !== undefined);
     const seats = computeRoundtableSeatLayout(memberActors.length);
-    const judgingSet = new Set(activeRoundtableLive?.judgingCommodoreIds ?? []);
+    const isPaused = activeRoundtableLive?.chainPaused === true;
+    const judgingSet = new Set(isPaused ? [] : (activeRoundtableLive?.judgingCommodoreIds ?? []));
     const latestCommodoreId = activeRoundtableLive?.recentEntries
       .findLast((entry) => entry.speakerKind === "commodore" && entry.commodoreId)?.commodoreId ?? null;
 
@@ -4950,7 +4960,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         actorId: actor.id,
         commodoreId: cid,
         seat: seats[index]!,
-        activity: judgingSet.has(cid) ? "judging" : "listening",
+        activity: !isPaused && judgingSet.has(cid) ? "judging" : "listening",
         isLatestSpeaker: latestCommodoreId === cid,
       };
     });
@@ -5073,10 +5083,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   useEffect(() => {
     if (store.lifecycle !== "open" || panelMode === null) return;
+    if (store.sidebarFocusRequest !== null) return;
     if (!selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) return;
     if (deps.getViewedCommodoreId() === selectedActor.commodoreId) return;
     deps.syncSelectedCommodoreInConsole?.(selectedActor.commodoreId);
-  }, [deps, panelMode, selectedActor, store.lifecycle]);
+  }, [deps, panelMode, selectedActor, store.lifecycle, store.sidebarFocusRequest]);
+
+  // 명시적으로 연 원탁 회의(`activeRoundtableTaskforceId`)만 콘솔 선택과 동기화한다(근접·목록 팝오버만으로는 바꾸지 않는다).
+  useEffect(() => {
+    if (store.lifecycle !== "open" || !activeRoundtableTaskforceId) return;
+    if (store.sidebarFocusRequest !== null) return;
+    if (activeRoundtableLive?.removed) return;
+    if (deps.getActiveTaskforceId?.() === activeRoundtableTaskforceId) return;
+    deps.syncSelectedTaskforceInConsole?.(activeRoundtableTaskforceId);
+  }, [activeRoundtableLive?.removed, activeRoundtableTaskforceId, deps, store.lifecycle, store.sidebarFocusRequest]);
 
   const playerLabelRevealed = !store.overviewMode && (playerHovered || store.admiralCustomizerOpen);
 

@@ -89,7 +89,7 @@ export function createTaskforceRoutes(
   };
   /** 읽을 때의 판단 스냅샷 — 사건과 같은 모양에서 `op`만 뺀다. 아직 판단이 없으면 빈 모습이다. */
   const judgingOf = (state: TaskforceState): TaskforceJudgingStatus => state.judging
-    ? { taskforceId: state.id, judging: [...state.judging.judging], outcomes: { ...state.judging.outcomes }, at: state.judging.at }
+    ? { taskforceId: state.id, judging: state.chain.paused ? [] : [...state.judging.judging], outcomes: { ...state.judging.outcomes }, at: state.judging.at }
     : { taskforceId: state.id, judging: [], outcomes: {}, at: 0 };
 
   const image: RouteHandler = ({ req, res }) => {

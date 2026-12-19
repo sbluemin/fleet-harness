@@ -145,6 +145,8 @@ export interface TaskforceSummary {
   readonly counts: TaskforceCounts;
   /** 지금 판단 중인 성원 — 사이드바의 pulsing dot이 이것만 본다. */
   readonly judging: readonly string[];
+  /** 연속 발언 상한으로 토론이 일시정지되었는지 여부 — 콘솔·원탁 목록과 헤더가 같은 상태를 가리킨다. */
+  readonly chainPaused?: boolean;
   readonly preview?: { readonly seq: number; readonly at: number; readonly text: string; readonly speaker: TaskforceSpeaker };
 }
 

@@ -46,6 +46,7 @@ export interface TheWorldCoreDeps {
   readonly subscribeObjectiveRecords: (listener: () => void) => () => void;
   readonly getViewedCommodoreId: () => string | null;
   readonly getActiveObjectiveId: () => string | null;
+  readonly getActiveTaskforceId?: (() => string | null) | undefined;
   readonly isReducedMotion: () => boolean;
   readonly isLowerUnfocusedFrameRate: () => boolean;
   readonly getAvatarFuzz: () => number;
@@ -142,6 +143,7 @@ export interface TheWorldBridgeDeps {
     readonly onCreated?: ((taskforceId: string) => void) | undefined;
   }) => void) | undefined;
   readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;
+  readonly syncSelectedTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
   readonly useWorldCommandBoardCounts?: (() => WorldCommandBoardSummary) | undefined;
   readonly openCommandBoardInConsole?: ((commodoreId?: string) => void) | undefined;
   readonly useWorldObjectiveSnapshots?: (() => Readonly<Record<string, WorldObjectiveLiveSummary>>) | undefined;

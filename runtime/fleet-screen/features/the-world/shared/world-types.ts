@@ -303,6 +303,7 @@ export interface WorldTaskforceSummary {
   readonly topic?: string | undefined;
   readonly memberCommodoreIds: readonly string[];
   readonly judgingCount: number;
+  readonly chainPaused?: boolean | undefined;
   readonly previewText: string | null;
 }
 

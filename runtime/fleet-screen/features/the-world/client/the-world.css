@@ -13396,7 +13396,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-shrink: 0;
 }
 
-.the-world-roundtable-badge.is-judging {
+.the-world-roundtable-badge.is-judging,
+.the-world-roundtable-badge.is-paused {
   border-color: color-mix(in oklab, var(--world-ink-amber) 56%, transparent);
   background: color-mix(in oklab, var(--world-ink-amber) 18%, oklch(15% 0.015 255));
   color: color-mix(in oklab, var(--world-ink-amber) 76%, oklch(98% 0.005 85));
@@ -21474,7 +21475,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: var(--world-hud-ink);
 }
 
-.the-world-root .the-world-roundtable-badge.is-judging {
+.the-world-root .the-world-roundtable-badge.is-judging,
+.the-world-root .the-world-roundtable-badge.is-paused {
   background: color-mix(in oklab, var(--world-ink-amber) 16%, var(--world-read-card));
   border-color: color-mix(in oklab, var(--world-ink-amber) 48%, transparent);
   color: var(--world-ink-amber);

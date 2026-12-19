@@ -23,10 +23,12 @@ import { TasksCommanderList } from "../../../../features/workspace/client/comman
 import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
 import { currentAvatarFuzz } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { readCommodoreList, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../../../../features/the-world/client/index.js";
 import { unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
 import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
@@ -73,6 +75,12 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     subscribeObjectiveRecords: subscribe,
     getViewedCommodoreId,
     getActiveObjectiveId: () => getState().activeObjectiveId,
+    getActiveTaskforceId: () => {
+      const surface = getConversationSurface();
+      return surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof surface.params.taskforceId === "string"
+        ? surface.params.taskforceId
+        : null;
+    },
     // 더 월드는 GPU를 적극 쓰는 3D 모드이므로 콘솔의 '가벼운 모션(lightMotion)' 절전 설정 영향을 받지 않는다.
     // 대신 OS 접근성 설정(prefers-reduced-motion)만 반영해 카메라 공전·추격·워프 등 모든 소비자에서 접근성을 일관 보존한다.
     isReducedMotion: () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -167,6 +175,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         openTaskforceInConsole: bridge.openTaskforceInConsole,
         openCreateTaskforce: bridge.openCreateTaskforce,
         syncSelectedCommodoreInConsole: bridge.syncSelectedCommodoreInConsole,
+        syncSelectedTaskforceInConsole: bridge.syncSelectedTaskforceInConsole,
         useWorldCommandBoardCounts: bridge.useWorldCommandBoardCounts,
         openCommandBoardInConsole: bridge.openCommandBoardInConsole,
         useWorldObjectiveSnapshots: bridge.useWorldObjectiveSnapshots,
@@ -257,7 +266,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   }
   return {
     install(deps) {
-      const cleanups = [installConsoleExecution(deps), commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, tasksList: { List: TasksCommanderList } }), objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications }), installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") })];
+      const cleanups = [installConsoleExecution(deps), commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }), objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications }), installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") })];
       return () => { for (const cleanup of cleanups.reverse()) cleanup(); };
     },
     objectives,

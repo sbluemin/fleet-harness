@@ -991,6 +991,7 @@ describe("taskforce runtime", () => {
       const listed = h.taskforce.list().find((row) => row.id === taskforceId)!;
       expect(listed.counts).toEqual({ person: 2, commodore: 16 });
       expect(listed.judging).toEqual([]);
+      expect(listed.chainPaused).toBe(true);
       // 재기동 복원 — 말 수와 판단 스냅샷, 고른 상한이 함께 돌아온다.
       const root = path.join(h.consoleDataDir, "taskforce");
       expect(createTaskforceStore({ root, emit: () => undefined }).read(taskforceId)?.chain.limit).toBe(15);
