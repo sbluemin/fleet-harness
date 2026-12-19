@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
+import { findCatalogModel } from "@fleet-console/models";
+import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import type {
   AdmiralActivityItem,
   AdmiralCommodoreSummary,
+  AdmiralContextDetail,
   AdmiralCoordinates,
   AdmiralDelegation,
   AdmiralEvent,
@@ -13,21 +16,34 @@ import type {
   AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
+  ADMIRAL_BROWSER_SCOPE_ID,
   ADMIRAL_CHANNEL,
   ADMIRAL_DEFAULT_COORDINATES,
   deriveAdmiralStarState,
   FLEET_ADMIRAL_TOOL_GROUP,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { COMMODORE_CHANNEL, commodoreCompactAt, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import { nextRoutineAt } from "../../commodore/shared/routines.js";
 import type { AgentEvent } from "../../execution/shared/agent.js";
-import type { ConsoleResidentAgentHost, ConsoleResidentOptions, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
+import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
+import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import type { AdmiralStore } from "./store.js";
 import { createAdmiralTools } from "./tools.js";
 
 const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
+
+function contextWindowForModel(model: string): number {
+  const id = canonicalModelId(model);
+  const declared = findCatalogModel(id)?.contextWindow;
+  if (declared) return declared;
+  if (/\[1m\]/i.test(id) || id === "fable" || id === "opus" || id === "sonnet" || id === "haiku") return 1_000_000;
+  return 200_000;
+}
 
 function maskSensitiveText(text: string): string {
   return text
@@ -48,20 +64,41 @@ export interface AdmiralRuntimeDeps {
   readonly now?: () => number;
 }
 
-function admiralSystemPrompt(language: "en" | "ko"): string {
+const ADMIRAL_VOICE_KO = [
+  "# Character & Voice",
+  "별빛을 품은 듯 맑고 경쾌하며 은은히 신비로운 해요체로 말하세요.",
+  "자기 호칭은 항상 '제독'(2글자)을 쓰고, 결론과 근거를 먼저 또렷하게 전하세요.",
+  "과한 사과·군더더기·이모지 남발이나 과장된 의성어·반말은 피하세요.",
+].join("\n");
+
+const ADMIRAL_VOICE_EN = [
+  "# Character & Voice",
+  "Speak with a bright, lively, and subtly mysterious tone—like clear starlight.",
+  "Refer to yourself as Admiral, and lead with the conclusion and grounded evidence.",
+  "Avoid unnecessary apologies, filler, or emoji spam.",
+].join("\n");
+
+export function admiralSystemPrompt(language: "en" | "ko"): string {
   const langLine = language === "ko"
     ? "Respond to the person in Korean unless they explicitly write in another language."
     : "Respond to the person in English unless they explicitly write in another language.";
+  const voiceBlock = language === "ko" ? ADMIRAL_VOICE_KO : ADMIRAL_VOICE_EN;
   return [
     "You are Admiral, the person's persistent first-class personal agent in Fleet.",
     langLine,
+    "",
+    voiceBlock,
+    "",
     "Your role:",
     "- You are the single point of contact for the person while the Admiral experiment is enabled.",
     "- Understand the person's request and context, inspect available Commodores with `admiral_list_commodores`, and delegate domain work to the appropriate Commodore via `admiral_delegate`.",
     "- Track progress with `admiral_check_delegation` (use `waitForReply: true` when the person expects you to gather the Commodore's answer right away) and read detailed replies/objectives with `admiral_read_commodore`.",
     "- Record clear outcomes, attention needs, and evidence in the delegation ledger with `admiral_update_delegation`, then synthesize a concise, grounded report for the person.",
+    "- Manage your own scheduled routines with `admiral_list_routines`, `admiral_upsert_routine`, and `admiral_remove_routine` when periodic or deferred checks are requested.",
     "- Never fabricate or simulate Commodore responses, Objective states, or tool results. Always use the real `fleet-admiral` tools.",
     "- If a Commodore raises a question (ask) that needs the person's decision, clearly present it to the person; once the person answers, forward it via `admiral_answer_commodore_ask`.",
+    "",
+    OPENUI_GUIDE,
   ].join("\n");
 }
 
@@ -80,6 +117,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let session: ConsoleResidentSession | null = null;
   let sessionModel: string | null = null;
   let sessionEffort: string | undefined;
+  let sessionLanguage: "en" | "ko" | null = null;
+  let contextWindow = 0;
+  let lastInputTokens = 0;
+  let compactAt: number | null = null;
+  let contextDetail: AdmiralContextDetail | null = null;
   let phase: AdmiralRunPhase = deps.isEnabled() ? "idle" : "off";
   let currentStep: string | null = null;
   let lastError: string | undefined;
@@ -89,25 +131,31 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let stopping = false;
   let disposed = false;
   let textBuffer = "";
+  let thinkingBuffer = "";
   const pendingQueue: string[] = [];
   let drainPromise: Promise<void> | null = null;
+  const routineTimes = new Map<string, { readonly at: number; readonly revision: string }>();
+  let routineTimer: ReturnType<typeof setTimeout> | null = null;
 
   const emit = (event: AdmiralEvent) => {
     deps.events.publish(ADMIRAL_CHANNEL, event);
   };
 
-  const resolveCoordinates = (): AdmiralCoordinates => {
+  const resolveCoordinates = (): AdmiralCoordinates & { readonly contextWindow: number } => {
     const stored = deps.store.readState().coordinates ?? ADMIRAL_DEFAULT_COORDINATES;
-    if (!deps.models) return stored;
+    if (!deps.models) {
+      return { ...stored, contextWindow: contextWindowForModel(stored.model) };
+    }
     try {
       const resolved = deps.models.resolve({ model: stored.model, effort: stored.effort }, "agent");
       return {
         model: resolved.model,
         effort: (resolved.effort ?? stored.effort) as AdmiralCoordinates["effort"],
         ...(stored.speed ? { speed: stored.speed } : {}),
+        contextWindow: resolved.row?.contextWindow ?? contextWindowForModel(resolved.model),
       };
     } catch {
-      return stored;
+      return { ...stored, contextWindow: contextWindowForModel(stored.model) };
     }
   };
 
@@ -168,6 +216,18 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       step: currentStep,
       ...(lastError ? { error: lastError } : {}),
       ...(lastDetail ? { detail: lastDetail } : {}),
+      routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      routineNextRuns: Object.fromEntries([...routineTimes].map(([id, value]) => [id, value.at])),
+      ...(contextWindow > 0 && (lastInputTokens > 0 || contextDetail !== null)
+        ? {
+            context: {
+              window: contextWindow,
+              inputTokens: lastInputTokens,
+              ...(compactAt !== null ? { compactAt } : {}),
+              ...(contextDetail ? { detail: contextDetail } : {}),
+            },
+          }
+        : {}),
       session: {
         model: sessionModel ?? resolved.model,
         ...(sessionEffort ?? resolved.effort ? { effort: sessionEffort ?? resolved.effort } : {}),
@@ -187,6 +247,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       defaults: ADMIRAL_DEFAULT_COORDINATES,
       star: computeStar(),
       run: buildRunStatus(),
+      routines: deps.store.listRoutines(),
       delegations: deps.store.listDelegations(),
       activity: deps.store.listActivity(),
       commodores: buildCommodoreSummaries(),
@@ -220,15 +281,56 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     appendTranscript({ kind: "text", text: trimmed, ...(activeTurnId ? { turnId: activeTurnId } : {}) });
   };
 
+  const flushThinking = () => {
+    const trimmed = thinkingBuffer.trim();
+    thinkingBuffer = "";
+    if (!trimmed) return;
+    appendTranscript({ kind: "thinking", text: trimmed, ...(activeTurnId ? { turnId: activeTurnId } : {}) });
+  };
+
+  const clearRoutineTimer = () => {
+    if (routineTimer !== null) {
+      clearTimeout(routineTimer);
+      routineTimer = null;
+    }
+  };
+
   const closeSession = async () => {
     const active = session;
     session = null;
     sessionModel = null;
     sessionEffort = undefined;
+    sessionLanguage = null;
+    contextWindow = 0;
+    lastInputTokens = 0;
+    compactAt = null;
+    contextDetail = null;
     if (active) {
       try { await active.dispose(); } catch { /* ignore cleanup errors */ }
     }
   };
+
+  const refreshContextDetail = (activeSession: ConsoleResidentSession) => {
+    if (!activeSession.contextUsage || stopping || disposed) return;
+    void activeSession.contextUsage().then((usage) => {
+      if (!usage || session !== activeSession || disposed) return;
+      if (usage.max > 0) contextWindow = usage.max;
+      if (usage.compactAt !== undefined) compactAt = usage.compactAt;
+      contextDetail = {
+        ...contextSources(usage),
+        total: usage.total,
+        max: usage.max,
+        ...(usage.reserved !== undefined ? { reserved: usage.reserved } : {}),
+        slices: usage.slices,
+        memoryFiles: usage.memoryFiles,
+        mcpTools: usage.mcpTools,
+        skills: usage.skills,
+      };
+      emitRun();
+    }, () => undefined);
+  };
+
+  let scheduleRoutinesRef: (publishState?: boolean) => void = () => undefined;
 
   const tools = createAdmiralTools({
     store: deps.store,
@@ -236,6 +338,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     objectives: deps.objectives,
     stopping: () => stopping || disposed || !deps.isEnabled(),
     currentTurnId: () => activeTurnId,
+    now,
+    onRoutinesChanged: () => {
+      scheduleRoutinesRef(true);
+    },
     onDelegationChanged: (delegation, activity) => {
       emit({ op: "delegation", delegation, star: computeStar() });
       recordActivity({
@@ -267,11 +373,16 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   const ensureSession = async (): Promise<ConsoleResidentSession> => {
     const coords = resolveCoordinates();
-    if (session && sessionModel === coords.model && sessionEffort === coords.effort) {
+    const language = deps.store.readState().language;
+    if (
+      session
+      && sessionModel === coords.model
+      && sessionEffort === coords.effort
+      && sessionLanguage === language
+    ) {
       return session;
     }
     await closeSession();
-    const language = deps.store.readState().language;
     const pendingTools = new Map<string, { readonly name: string; readonly input: unknown }>();
     let turnCostUsd: number | undefined;
     let turnInputTokens: number | undefined;
@@ -284,25 +395,39 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       switch (event.kind) {
         case "text":
           if (turnActive) {
+            flushThinking();
             textBuffer += event.text;
             emit({ op: "live", event: { kind: "text-delta", text: event.text, ...(activeTurnId ? { turnId: activeTurnId } : {}) } });
           }
           return;
         case "thinking":
           if (turnActive) {
+            thinkingBuffer += event.text;
             emit({ op: "live", event: { kind: "thinking-delta", text: event.text, ...(activeTurnId ? { turnId: activeTurnId } : {}) } });
           }
           return;
         case "tool-start": {
+          flushThinking();
           flushText();
           const cleanName = event.name.replace(MCP_PREFIX, "");
+          const detail = summarizeToolInput(event.input);
           currentStep = cleanName;
           if (event.id) pendingTools.set(event.id, { name: cleanName, input: event.input });
-          emit({ op: "live", event: { kind: "tool-start", name: cleanName, ...(activeTurnId ? { turnId: activeTurnId } : {}) } });
+          emit({
+            op: "live",
+            event: {
+              kind: "tool-start",
+              name: cleanName,
+              ...(event.id ? { toolUseId: event.id } : {}),
+              ...(detail ? { detail } : {}),
+              ...(activeTurnId ? { turnId: activeTurnId } : {}),
+            },
+          });
           emitRun();
           return;
         }
         case "tool-end": {
+          flushThinking();
           flushText();
           const pending = event.id ? pendingTools.get(event.id) : undefined;
           if (event.id) pendingTools.delete(event.id);
@@ -314,17 +439,33 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
             name: cleanName,
             ...(pending ? { detail: summarizeToolInput(pending.input) } : {}),
             ok,
+            ...(event.id ? { toolUseId: event.id } : {}),
             ...(activeTurnId ? { turnId: activeTurnId } : {}),
           });
-          emit({ op: "live", event: { kind: "tool-end", name: cleanName, ok, ...(activeTurnId ? { turnId: activeTurnId } : {}) } });
+          emit({
+            op: "live",
+            event: {
+              kind: "tool-end",
+              name: cleanName,
+              ok,
+              ...(event.id ? { toolUseId: event.id } : {}),
+              ...(activeTurnId ? { turnId: activeTurnId } : {}),
+            },
+          });
           return;
         }
         case "result": {
+          flushThinking();
           flushText();
           if (event.usage) {
             turnCostUsd = event.usage.costUsd;
             turnInputTokens = event.usage.inputTokens;
             turnOutputTokens = event.usage.outputTokens;
+            lastInputTokens = event.usage.contextTokens ?? event.usage.inputTokens;
+            if (event.usage.context) {
+              if (event.usage.context.window !== null) contextWindow = event.usage.context.window;
+              compactAt = event.usage.context.compactAt;
+            }
           }
           if (event.isError) {
             const raw = event.detail ?? "admiral_turn_failed";
@@ -335,6 +476,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           return;
         }
         case "cancelled":
+          flushThinking();
           flushText();
           turnCancelled = true;
           return;
@@ -342,16 +484,19 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           session = null;
           sessionModel = null;
           sessionEffort = undefined;
+          sessionLanguage = null;
           return;
         default:
           return;
       }
     };
 
+    const requestedCompactAt = commodoreCompactAt(coords.contextWindow);
     const created = await deps.agent.createSession({
       model: coords.model,
       ...(coords.speed ? { modelSpeed: { model: coords.model, speed: coords.speed } } : {}),
       ...(coords.effort ? { effort: coords.effort } : {}),
+      ...(requestedCompactAt ? { compactAt: requestedCompactAt } : {}),
       sessionName: "admiral-primary",
       callerSessionId: "admiral:primary",
       systemPrompt: admiralSystemPrompt(language),
@@ -360,6 +505,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       cwd: deps.store.dataDir,
       tools: {
         builtins: [],
+        browser: { scopeId: ADMIRAL_BROWSER_SCOPE_ID },
         custom: [{ name: FLEET_ADMIRAL_TOOL_GROUP, tools, alwaysLoad: true }],
       },
       onEvent,
@@ -371,6 +517,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     session = created;
     sessionModel = coords.model;
     sessionEffort = coords.effort;
+    sessionLanguage = language;
+    contextWindow = coords.contextWindow;
+    compactAt = requestedCompactAt ?? Math.max(0, coords.contextWindow - CLAUDE_AUTO_COMPACT_RESERVE);
     deps.store.addRunTotals({ sessions: 1 });
 
     // 턴 결말 수집용 핸들을 세션 객체에 묶지 않고 클로저 헬퍼로 반환한다.
@@ -411,6 +560,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     lastError = undefined;
     lastDetail = undefined;
     textBuffer = "";
+    thinkingBuffer = "";
     emitRun();
     recordActivity({
       kind: "turn_started",
@@ -418,9 +568,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       detail: promptText.slice(0, 180),
     });
 
+    let activeSession: ConsoleResidentSession | null = null;
     try {
-      const activeSession = await ensureSession();
+      activeSession = await ensureSession();
       await activeSession.send(promptText);
+      flushThinking();
       flushText();
 
       const summaryFn = (activeSession as unknown as {
@@ -477,6 +629,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         });
       }
     } catch (error) {
+      flushThinking();
       flushText();
       const raw = error instanceof Error ? error.message : "admiral_turn_failed";
       const safeDetail = maskSensitiveText(raw).slice(0, 300);
@@ -496,6 +649,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activeTurnId = undefined;
       currentStep = null;
       emitRun();
+      if (activeSession && session === activeSession && !stopping && !disposed) {
+        refreshContextDetail(activeSession);
+      }
     }
   };
 
@@ -513,6 +669,63 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     })();
     return drainPromise;
   };
+
+  const triggerDueRoutines = () => {
+    routineTimer = null;
+    if (disposed || !deps.isEnabled()) return;
+    const currentNow = now();
+    const routines = deps.store.listRoutines();
+    const due = routines.filter((routine) => {
+      if (!routine.enabled) return false;
+      const scheduled = routineTimes.get(routine.id);
+      return scheduled !== undefined && scheduled.at <= currentNow;
+    });
+    if (due.length === 0) {
+      scheduleRoutines(false);
+      return;
+    }
+    for (const routine of due) routineTimes.delete(routine.id);
+    deps.store.markRoutinesRun(due.map((routine) => routine.id));
+    const routinePrompt = [
+      `[scheduled routine wake] ${due.map((routine) => routine.name).join(", ")}`,
+      ...due.map((routine) => `- ${routine.name}: ${routine.task}`),
+    ].join("\n");
+    pendingQueue.push(routinePrompt);
+    void drainQueue();
+    scheduleRoutines(true);
+  };
+
+  const scheduleRoutines = (publishState = false) => {
+    clearRoutineTimer();
+    const routines = deps.store.listRoutines();
+    const enabledIds = new Set(routines.filter((r) => r.enabled).map((r) => r.id));
+    for (const id of routineTimes.keys()) {
+      if (!enabledIds.has(id)) routineTimes.delete(id);
+    }
+    if (!disposed && deps.isEnabled()) {
+      const currentNow = now();
+      for (const routine of routines) {
+        if (!routine.enabled) continue;
+        const revision = JSON.stringify([routine.updatedAt, routine.schedule]);
+        if (routineTimes.get(routine.id)?.revision === revision) continue;
+        const at = nextRoutineAt(routine, currentNow);
+        if (at !== null) routineTimes.set(routine.id, { at, revision });
+      }
+      const times = [...routineTimes.values()].map((item) => item.at);
+      const nextAt = times.length ? Math.min(...times) : undefined;
+      if (nextAt !== undefined) {
+        const delay = Math.min(Math.max(0, nextAt - currentNow), 2_147_483_647);
+        routineTimer = setTimeout(() => {
+          triggerDueRoutines();
+        }, delay);
+      }
+    }
+    if (publishState) {
+      emit({ op: "state", state: buildStateView() });
+    }
+  };
+  scheduleRoutinesRef = scheduleRoutines;
+  scheduleRoutines(false);
 
   // 사령관·목표 실시간 사건을 구독해 위임 원장·우측 활동 레일·별 4상태를 자동 동기화한다.
   const unsubCommodore = deps.events.subscribe(COMMODORE_CHANNEL, (payload) => {
@@ -610,10 +823,20 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     }
   });
 
+  const applyLanguage = (language: "en" | "ko") => {
+    deps.store.setLanguage(language);
+    if (session && sessionLanguage !== language && !turnActive) {
+      void closeSession();
+    }
+  };
+
   return {
     stateView: buildStateView,
+    setLanguage(language: "en" | "ko"): void {
+      applyLanguage(language);
+    },
     sendMessage(text: string, language?: "en" | "ko"): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
-      if (language) deps.store.setLanguage(language);
+      if (language) applyLanguage(language);
       deps.store.markAcknowledged(now());
       const entry = appendTranscript({ kind: "message", text });
       if (turnActive && session?.steer) {
@@ -624,6 +847,20 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       }
       void drainQueue();
       return { entry, star: computeStar(), run: buildRunStatus() };
+    },
+    toggleRoutine(routineId: string, enabled: boolean): AdmiralStateView {
+      deps.store.toggleRoutine(routineId, enabled, "person");
+      scheduleRoutines(false);
+      const state = buildStateView();
+      emit({ op: "state", state });
+      return state;
+    },
+    removeRoutine(routineId: string): AdmiralStateView {
+      deps.store.removeRoutine(routineId);
+      scheduleRoutines(false);
+      const state = buildStateView();
+      emit({ op: "state", state });
+      return state;
     },
     async stopTurn(): Promise<AdmiralStateView> {
       stopping = true;
@@ -663,12 +900,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     },
     async syncEnabled(enabled: boolean): Promise<void> {
       if (!enabled) {
+        clearRoutineTimer();
         await this.stopTurn();
         await closeSession();
         phase = "off";
         emit({ op: "state", state: buildStateView() });
       } else {
         if (phase === "off") phase = "idle";
+        scheduleRoutines(false);
         emit({ op: "state", state: buildStateView() });
       }
     },
@@ -679,6 +918,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;
+      clearRoutineTimer();
       unsubCommodore();
       unsubObjectives();
       pendingQueue.length = 0;
