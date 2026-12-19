@@ -1,0 +1,49 @@
+.wsl-update-warning {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--warn-ink);
+}
+
+.wsl-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.wsl-update-actions button {
+  flex: 1 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--popover-row);
+  padding: var(--space-1) var(--popover-row-inline);
+  border: 0;
+  border-radius: var(--popover-row-radius);
+  color: var(--text-secondary);
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  cursor: pointer;
+}
+.wsl-update-actions button:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
+.wsl-update-actions button.is-primary { background: var(--control-rest); color: var(--brass-ink); font-weight: var(--weight-bold); }
+.wsl-update-actions button.is-primary:hover:not(:disabled) { background: var(--control-rest-hover); color: var(--brass-ink); }
+.wsl-update-actions button:focus-visible { box-shadow: var(--focus-face); }
+.wsl-update-actions button:disabled { color: var(--text-tertiary); cursor: progress; }
+
+.wsl-update-failure .update-curtain-plate {
+  width: min(360px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.wsl-update-failure [role="alert"] { margin: 0; color: var(--coral-ink); font-size: var(--t-sm); }
+
+@media (pointer: coarse) {
+  .wsl-update-actions button { min-height: 44px; }
+}
