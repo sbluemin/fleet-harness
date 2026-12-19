@@ -26,9 +26,20 @@ injects no per-turn runtime-context tags. Seat assignment is code: the routing
 mod of section 2.1 asks Console per dispatch and Console answers. Live state is
 consumed through public leaf package APIs and package-local policy modules.
 
-This document is for the Admiral. It is not a public spec and not a contributor
-guide. Post-verification documentation remains host-owned
-operations; they are not delegated.
+This document is for the internal Admiral execution runtime and delegation policy
+layer. It is not a public spec and not a contributor guide. Post-verification
+documentation remains host-owned operations; they are not delegated.
+
+**Boundary with the experimental user-facing Admiral feature:** Console also ships an
+opt-in user-facing **Admiral** feature (`experiments.admiral`, default `false`;
+`runtime/fleet-core/features/admiral/` and `runtime/fleet-screen/features/admiral/`).
+When enabled, that feature provides a persistent first-class personal Console agent
+that routes user requests to Commodores via `fleet-admiral` MCP tools, tracks
+delegations, and synthesizes results while Commodores and Objectives continue to own
+execution, state, and evidence. That product feature sits *above* the internal
+execution runtime documented here (consuming `AgentHost` and the internal Admiral MCP
+registry through explicit ports); all internal Admiral runtime names, boot paths, and
+delegation-policy invariants below remain unchanged for compatibility.
 
 ---
 
@@ -96,10 +107,14 @@ not serialized into a per-turn prompt wrapper.
 
 ## 4. Lifecycle Boot
 
-Console boots one Admiral runtime for its execution host.
+Console boots one internal Admiral execution runtime for its execution host.
 
 `runtime/fleet-core/features/execution/host/agent/routes.ts` owns the lifecycle of
 the in-process Fleet MCP runtime. The shell `fleet` entry does not boot a second copy.
+The experimental user-facing Admiral feature (`runtime/fleet-core/features/admiral/`)
+does not boot a separate execution runtime; it registers its `fleet-admiral` tools and
+persistent session on top of this single execution host when `experiments.admiral` is
+enabled.
 
 ---
 

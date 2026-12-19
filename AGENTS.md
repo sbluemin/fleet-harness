@@ -1,6 +1,6 @@
 # Fleet
 
-Fleet is a multi-LLM orchestration kit spanning isolated Agent CLI runtimes. The **Admiral** is the host agent that plans, delegates, and integrates; a **Theater** is a project folder in one commodore's own Theater list and its local context boundary; an **Objective** is a Console-managed unit of work, holding its board and agent sessions under the commodore that owns it.
+Fleet is a multi-LLM orchestration kit spanning isolated Agent CLI runtimes. **Admiral** names both the internal execution runtime/host agent layer (retained for compatibility; see `docs/admiral-prompt-architecture.md` and `docs/admiral-workflow-reference.md`) and the experimental user-facing first-class Console agent (`experiments.admiral`, default off) that routes requests across Commodores and synthesizes results; a **Theater** is a project folder in one commodore's own Theater list and its local context boundary; an **Objective** is a Console-managed unit of work, holding its board and agent sessions under the commodore that owns it.
 
 ## Select task context
 
