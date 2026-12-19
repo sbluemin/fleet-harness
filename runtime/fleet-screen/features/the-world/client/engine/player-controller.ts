@@ -4153,20 +4153,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       }
 
       if (!reduceMotion) {
-        if (opts.lifecycle === "diving") {
-          const ease = 1 - Math.pow(1 - cineProgress, 3);
-          if (opts.resumeDive) {
-            // 백그라운드 상주 복귀: 카메라 방향·위치를 보존한 채 짧고 가벼운 줌인 진입만 재생한다.
-            effDist = effDist + 9.5 * (1 - ease);
-            effPitch = effPitch + 0.16 * (1 - ease);
-            effFov = 54 + (46 - 54) * ease;
-          } else {
-            effDist = 52 + (effDist - 52) * ease;
-            effPitch = 1.15 + (effPitch - 1.15) * ease;
-            effYaw = (effYaw - 1.05) + 1.05 * ease;
-            effFov = 68 + (46 - 68) * ease;
-          }
-        } else if (opts.lifecycle === "escaping") {
+        if (opts.lifecycle === "escaping") {
           const ease = Math.pow(cineProgress, 2);
           effDist += 52 * ease;
           effPitch += (1.20 - effPitch) * ease;
@@ -4188,7 +4175,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const hasCylinderOccluders = opts.getCameraOccluders !== undefined;
       const hasMeshOccluders = occSourceObjects.length > 0;
       const useSpringArm =
-        opts.lifecycle === "open"
+        (opts.lifecycle === "open" || opts.lifecycle === "diving")
         && !overviewMode
         && !pondFraming
         && !player.diving

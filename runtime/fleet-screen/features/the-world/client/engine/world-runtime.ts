@@ -288,6 +288,13 @@ export interface WorldCinemaSpotlightInfo {
   readonly stops: readonly WorldCinemaStopSummary[];
 }
 
+export interface WorldRuntimeBootProgress {
+  readonly stage: "building_scene" | "compiling_shaders" | "loading_buildings" | "ready";
+  readonly progress: number;
+  readonly completedCount?: number | undefined;
+  readonly totalCount?: number | undefined;
+}
+
 export interface WorldRuntimeConfig {
   readonly canvas: HTMLCanvasElement;
   readonly getFuzz: () => number;
@@ -332,6 +339,8 @@ export interface WorldRuntimeConfig {
   readonly onContextRestored?: (() => void) | undefined;
   /** 초기 셰이더 예열 시작("compiling") 및 첫 WebGL 프레임 완료("ready") 상태를 UI 베일과 동기화한다. */
   readonly onBootStateChange?: ((state: "compiling" | "ready") => void) | undefined;
+  /** 진입 준비 단계(씬·액터 배치 → 셰이더 → 가까운 건물 → 첫 선명 프레임 완료)의 실시간 진행률을 보고한다. */
+  readonly onBootProgress?: ((progress: WorldRuntimeBootProgress) => void) | undefined;
 }
 
 export interface WorldRuntimeHandle {
@@ -845,6 +854,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let pendingBootSnapshot: WorldSnapshot | null = null;
   let pendingBootSpawnVillage: WorldVillageSpec | null = null;
   let prewarmCompleted = false;
+  let initialBuildingsReady = false;
   // 선컴파일된 셰이더 프로그램이 Three.js onMaterialDispose의 gl.deleteProgram으로 즉시 회수되지 않도록
   // 더미 머티리얼은 컨텍스트 유실 또는 dispose() 시점까지 유지한다.
   const retainedPrewarmDisposables: (() => void)[] = [];
@@ -4617,6 +4627,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (!firstFrameNotified) {
       firstFrameNotified = true;
       config.onBootStateChange?.("ready");
+      config.onBootProgress?.({ stage: "ready", progress: 1 });
     }
     lastRenderStats.calls = renderer.info.render.calls;
     lastRenderStats.triangles = renderer.info.render.triangles;
@@ -4706,7 +4717,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       return;
     }
     resumePendingTier2Prewarm();
-    if (prewarmCompleted && shouldRunLoop() && !loopStarted) {
+    if (prewarmCompleted && initialBuildingsReady && shouldRunLoop() && !loopStarted) {
       syncSize();
       startLoop();
     }
@@ -4780,7 +4791,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (disposed || contextLost) return;
     const gen = ++bootGeneration;
     cancelBootTimers();
+    initialBuildingsReady = false;
     config.onBootStateChange?.("compiling");
+    config.onBootProgress?.({ stage: "compiling_shaders", progress: 0.46 });
 
     // 1단계: PMREM 환경맵 + 하늘 텍스처 초기화 + 첫 프레임 가시성 사전 동기화를 마운트 직후 양보 프레임에서 분리 실행한다.
     ensureEnvironmentMap();
@@ -5035,17 +5048,36 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         if (shadersReady) {
           warmBloomPso();
         }
-        startLoop();
         meadow.notifyBootReady();
-        if (audioPrewarmTimerId === null) {
-          audioPrewarmTimerId = window.setTimeout(() => {
-            audioPrewarmTimerId = null;
-            if (!disposed && currentLifecycle !== "suspended" && currentLifecycle !== "closed") {
-              prewarmWorldAudio();
-            }
-          }, 1_500);
-        }
-        startTier2BackgroundPrewarm();
+        config.onBootProgress?.({ stage: "loading_buildings", progress: 0.72 });
+        void meadow.waitForInitialBuildings((done, total) => {
+          if (disposed || contextLost || gen !== bootGeneration) return;
+          const ratio = total > 0 ? done / total : 1;
+          config.onBootProgress?.({
+            stage: "loading_buildings",
+            progress: 0.72 + ratio * 0.24,
+            completedCount: done,
+            totalCount: total,
+          });
+        }, 5_000).then(() => {
+          if (disposed || contextLost || gen !== bootGeneration) return;
+          initialBuildingsReady = true;
+          rainUmbrellaLevel = currentWeather === "rain" ? 1 : 0;
+          snowWeatherLevel = currentWeather === "snow" ? 1 : 0;
+          meadow.setWeather(currentWeather, true);
+          markShadowDirty(2);
+          syncSize();
+          startLoop();
+          if (audioPrewarmTimerId === null) {
+            audioPrewarmTimerId = window.setTimeout(() => {
+              audioPrewarmTimerId = null;
+              if (!disposed && currentLifecycle !== "suspended" && currentLifecycle !== "closed") {
+                prewarmWorldAudio();
+              }
+            }, 1_500);
+          }
+          startTier2BackgroundPrewarm();
+        });
       };
 
       // 기존 900ms 조기 타임아웃은 ANGLE/D3D11 병렬 셰이더 컴파일 도중 renderer.render()를 강제해
@@ -5114,6 +5146,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
 
         if (submitIdx < tier1.length) {
+          config.onBootProgress?.({
+            stage: "compiling_shaders",
+            progress: 0.46 + (submitIdx / Math.max(1, tier1.length)) * 0.24,
+            completedCount: submitIdx,
+            totalCount: tier1.length,
+          });
           scheduleNextBootTick(submitNextBatch);
           return;
         }
@@ -5142,6 +5180,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     cancelBootTimers();
     flushRetainedPrewarmDisposables();
     prewarmCompleted = false;
+    initialBuildingsReady = false;
     firstFrameNotified = false;
     bloomPrewarmed = false;
     scene.environment = null;
@@ -5381,6 +5420,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       scheduleNextBootTick(prewarmAllShaders);
       return;
     }
+    config.onBootProgress?.({ stage: "building_scene", progress: 0.24 });
     applySnapshotZonesPhase(snap);
     const spawnVillage = pendingBootSpawnVillage;
     pendingBootSpawnVillage = null;
@@ -5389,6 +5429,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
     scheduleNextBootTick(() => {
       if (disposed || contextLost) return;
+      config.onBootProgress?.({ stage: "building_scene", progress: 0.30 });
       applySnapshotDecorAndFxPhase(snap);
       const actorsToBuild = snap.actors;
       let actorIdx = 0;
@@ -5404,6 +5445,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           if (performance.now() - start >= 8) break;
         }
         if (actorIdx < actorsToBuild.length) {
+          config.onBootProgress?.({
+            stage: "building_scene",
+            progress: 0.30 + (actorIdx / Math.max(1, actorsToBuild.length)) * 0.14,
+            completedCount: actorIdx,
+            totalCount: actorsToBuild.length,
+          });
           scheduleNextBootTick(buildActorBatch);
           return;
         }
@@ -5470,7 +5517,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       } else if (prevLifecycle === "suspended" || prevLifecycle === "closed") {
         syncSize();
         resumePendingTier2Prewarm();
-        if (prewarmCompleted && !loopStarted && shouldRunLoop()) {
+        if (prewarmCompleted && initialBuildingsReady && !loopStarted && shouldRunLoop()) {
           startLoop();
         }
       }
@@ -5591,8 +5638,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     setWeather(mode) {
       currentWeather = mode;
+      const immediate = !firstFrameNotified;
+      if (immediate) {
+        rainUmbrellaLevel = mode === "rain" ? 1 : 0;
+        snowWeatherLevel = mode === "snow" ? 1 : 0;
+      }
       skyLighting.setWeather(mode);
-      meadow.setWeather(mode);
+      meadow.setWeather(mode, immediate);
       christmasDecor.setWeather(mode);
       markShadowDirty(2);
       director.setWeather(mode);

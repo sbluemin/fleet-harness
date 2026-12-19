@@ -77,6 +77,8 @@ import {
   clearPhotoSnapshotPreview,
   clearSidebarFocusRequest,
   closeActorInteraction,
+  beginWorldEntryReveal,
+  cancelWorldEntryVeil,
   closeAllWorldModals,
   closeAdmiralCustomizer,
   closeDistrictContextMenu,
@@ -96,6 +98,7 @@ import {
   isWorldForegroundLifecycle,
   markMailboxRead,
   preserveQuestBoardReturnContext,
+  reportWorldEntryProgress,
   suspendTheWorld,
   openActorDialogue,
   openActorPanel,
@@ -1790,12 +1793,26 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         onContextLost: () => {
           setContextLost(true);
           setBootCompiling(false);
+          cancelWorldEntryVeil();
         },
         onContextRestored: () => setContextLost(false),
         onBootStateChange: (state) => setBootCompiling(state === "compiling"),
+        onBootProgress: (progress) => {
+          if (progress.stage === "ready") {
+            beginWorldEntryReveal({ reducedMotion: deps.isReducedMotion() });
+          } else {
+            reportWorldEntryProgress({
+              stage: progress.stage,
+              progress: progress.progress,
+              completedCount: progress.completedCount,
+              totalCount: progress.totalCount,
+            });
+          }
+        },
       });
     } catch (err) {
       setRuntimeError(err instanceof Error ? err.message : String(err));
+      cancelWorldEntryVeil();
       return;
     }
     const initial = getWorldStoreSnapshot();
@@ -5701,26 +5718,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       ) : null}
 
       {(() => {
-        const awaitingFirstFrame =
+        const restoringOpenContext =
           bootCompiling
           && !runtimeError
           && !contextLost
-          && (store.lifecycle === "diving" || store.lifecycle === "open");
-        const isDivingVeil = store.lifecycle === "diving" || awaitingFirstFrame;
+          && store.lifecycle === "open";
         const isEscapingVeil = store.lifecycle === "escaping";
-        const veilMode: WormholeCanvasMode = isEscapingVeil
-          ? "escape"
-          : store.lifecycle === "open" && awaitingFirstFrame
-            ? "loading"
-            : store.resumeDive
-              ? "resume-dive"
-              : "dive";
+        const showStageVeil = restoringOpenContext || isEscapingVeil;
+        const veilMode: WormholeCanvasMode = isEscapingVeil ? "escape" : "loading";
         return (
           <div
-            className={`the-world-warp-veil${isDivingVeil ? " is-diving" : isEscapingVeil ? " is-escaping" : ""}${store.lifecycle === "diving" && store.resumeDive ? " is-resume-dive" : ""}`}
+            className={`the-world-warp-veil${restoringOpenContext ? " is-diving" : isEscapingVeil ? " is-escaping" : ""}`}
             aria-hidden="true"
           >
-            {isDivingVeil || isEscapingVeil ? (
+            {showStageVeil ? (
               <WorldWarpVeilCanvas
                 mode={veilMode}
                 reducedMotion={deps.isReducedMotion()}

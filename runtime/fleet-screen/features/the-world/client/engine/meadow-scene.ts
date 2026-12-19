@@ -366,7 +366,7 @@ export interface MeadowSceneHandle {
   /** 우클릭/인스펙터로 꽂힌 RTS 홀로그램 작전 깃발을 씬 리빌드 없이 동기화한다. */
   setDispatchFlags(flags: readonly { readonly x: number; readonly z: number; readonly tone: IdentityTone }[]): void;
   /** 날씨 모드를 시냇물 빗방울 파문과 나비 생태계 가시성에 반영한다. */
-  setWeather(mode: WorldWeatherMode): void;
+  setWeather(mode: WorldWeatherMode, immediate?: boolean): void;
   /** 그래픽 품질(`auto` / `high` / `eco`)에 맞춰 연기·바이옴 입자·생태계 부하를 조절한다. */
   setGraphicsQuality(quality: WorldGraphicsQuality): void;
   /** 현재 프레임에 활성화된 굴뚝 연기 인스턴스 수를 반환한다(성능 진단용). */
@@ -395,6 +395,11 @@ export interface MeadowSceneHandle {
   getNearestForestDist(x: number, z: number): number;
   /** 초기 1차 가시 셰이더 부트 완료를 에셋 레지스트리에 알려 대기 중인 GLB 컴파일·마운트를 개시한다. */
   notifyBootReady(): void;
+  /** 첫 장면 열기 전 중앙·근접 건물 및 광장 핵심 오브젝트 마운트가 완료될 때까지 대기한다. */
+  waitForInitialBuildings(
+    onProgress?: ((done: number, total: number) => void) | undefined,
+    timeoutMs?: number | undefined,
+  ): Promise<void>;
   /** 중앙 광장 함대 소집 종(Parade Bell)을 약 2.2초간 경쾌하게 흔든다. */
   ringParadeBell(): void;
   /** 중앙 광장 3D 함대 우체통의 미확인 편지 깃발·황금 스파클 알림을 전환한다. */
@@ -6011,6 +6016,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         slot: "guild-hall",
         container: hall,
         targetHeight: 5.35,
+        requiredForInitialReveal: true,
         mountFallback: () => {},
         onMounted: (inst) => {
           const anchor = inst.anchors["smoke_anchor"];
@@ -6102,6 +6108,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         slot: "windmill",
         container: mill,
         targetHeight: 6.25,
+        requiredForInitialReveal: true,
         mountFallback: () => {},
         onMounted: (inst) => {
           windmillBlades.visible = false;
@@ -6191,6 +6198,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         container: wellGroup,
         onMounted: bindWellWater,
         targetHeight: 2.45,
+        requiredForInitialReveal: true,
         mountFallback: () => {},
       });
       parent.add(wellGroup);
@@ -6233,6 +6241,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         slot: "campfire",
         container: campfireGroup,
         scale: 1.0,
+        requiredForInitialReveal: true,
         mountFallback: () => {},
       });
       parent.add(campfireGroup);
@@ -6276,6 +6285,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         slot: "quest-board",
         container: boardGroup,
         targetHeight: 2.65,
+        requiredForInitialReveal: true,
         mountFallback: () => {},
       });
       parent.add(boardGroup);
@@ -6346,6 +6356,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         slot: "parade-bell",
         container: bellFrameGroup,
         targetHeight: 2.85,
+        requiredForInitialReveal: true,
         mountFallback: () => {},
       });
       parent.add(bellFrameGroup);
@@ -6410,6 +6421,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         slot: "mailbox",
         container: mailboxGlbGroup,
         targetHeight: 1.56,
+        requiredForInitialReveal: true,
         mountFallback: () => {},
       });
       parent.add(mailboxGlbGroup);
@@ -6451,6 +6463,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         slot: "starlight-pond-rim",
         container: pondRimGroup,
         scale: 1.0,
+        requiredForInitialReveal: true,
         mountFallback: () => {},
       });
       parent.add(pondRimGroup);
@@ -11730,6 +11743,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             ? "tree"
             : "structure";
       const chunkSize = lodCategory === "structure" ? 128 : lodCategory === "tree" ? 96 : 88;
+      const INITIAL_REVEAL_NEARBY_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
+        "bench",
+        "streetlamp",
+        "plaza-pergola",
+        "bridge",
+        "village-signpost",
+      ]);
+      const isNearbyInitialStructure =
+        INITIAL_REVEAL_NEARBY_SLOTS.has(slot)
+        || (slot.startsWith("district-tier") && transforms.some((tf) => Math.hypot(tf.x, tf.z) <= 58));
       assetRegistry.mountInstancedSlot({
         slot,
         container: slot === "lilypad" && lilypadGroup ? lilypadGroup : worldEpochGroup,
@@ -11739,6 +11762,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         castShadow: !NO_SHADOW_CAST_SLOTS.has(slot),
         receiveShadow: true,
         chunkSize,
+        requiredForInitialReveal: isNearbyInitialStructure,
         onMounted: (meshes) => {
           const custClearMode: CustomizerClearMode | null = CUSTOMIZER_CLEAR_GLB_SLOTS.has(slot)
             ? "foliage"
@@ -12663,8 +12687,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (dispatchPennantInst.instanceColor) dispatchPennantInst.instanceColor.needsUpdate = true;
       if (dispatchHaloInst.instanceColor) dispatchHaloInst.instanceColor.needsUpdate = true;
     },
-    setWeather(mode) {
+    setWeather(mode, immediate = false) {
       currentWeather = mode;
+      if (immediate) {
+        rainStrength = mode === "rain" ? 1 : 0;
+        snowStrength = mode === "snow" ? 1 : 0;
+        meadowSnowUniform.value = snowStrength;
+        assetRegistry.setSnowFactor(snowStrength);
+      }
     },
     setDistrictNotePins(pins) {
       const next: typeof activeNotePins = [];
@@ -13805,6 +13835,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     },
     notifyBootReady() {
       assetRegistry.notifyBootReady();
+    },
+    waitForInitialBuildings(onProgress, timeoutMs) {
+      return assetRegistry.waitForInitialAssets(onProgress, timeoutMs);
     },
     dispose() {
       disposed = true;

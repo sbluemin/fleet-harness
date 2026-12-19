@@ -85,9 +85,27 @@ export interface WorldOperationFlag extends WorldOperationFlagDeployInput {
 export const THE_WORLD_RETAIN_KEY = "the-world:state";
 
 const DIVE_DURATION_MS = 1_120;
-const RESUME_DIVE_DURATION_MS = 380;
+const RESUME_DIVE_DURATION_MS = 320;
+const REVEAL_DURATION_MS = 440;
+const COLD_ENTRY_FAILSAFE_MS = 15_000;
 const ESCAPE_DURATION_MS = 820;
 const REDUCED_TRANSITION_MS = 180;
+
+export type WorldEntryStage =
+  | "idle"
+  | "loading_module"
+  | "building_scene"
+  | "compiling_shaders"
+  | "loading_buildings"
+  | "revealing"
+  | "ready";
+
+export interface WorldEntryProgressInput {
+  readonly stage: Exclude<WorldEntryStage, "idle" | "revealing" | "ready">;
+  readonly progress: number;
+  readonly completedCount?: number | undefined;
+  readonly totalCount?: number | undefined;
+}
 
 export function isWorldLoadedLifecycle(lifecycle: WorldLifecycleState): boolean {
   return lifecycle !== "closed";
@@ -844,6 +862,12 @@ export interface WorldStoreSnapshot {
   readonly lifecycle: WorldLifecycleState;
   /** 백그라운드 절전 상주(`suspended`)에서 재진입 중일 때 짧은 진입 애니메이션을 구동한다. */
   readonly resumeDive: boolean;
+  /** 실제 진입 준비 단계(모듈→씬→셰이더→가까운 건물→단일 열림). */
+  readonly entryStage: WorldEntryStage;
+  /** 진입 준비 진행률(0..1, 단조 증가). */
+  readonly entryProgress: number;
+  readonly entryCompletedCount: number;
+  readonly entryTotalCount: number;
   readonly selectedActorId: string | null;
   readonly nearActorId: string | null;
   readonly interactionMode: WorldInteractionMode;
@@ -981,6 +1005,13 @@ const ROUNDTABLE_MEETING_RESET = {
   activeRoundtableTaskforceId: null,
 } as const;
 
+const ENTRY_RESET = {
+  entryStage: "idle" as WorldEntryStage,
+  entryProgress: 0,
+  entryCompletedCount: 0,
+  entryTotalCount: 0,
+} as const;
+
 function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
   return {
     soundMuted: readInitialSoundMuted(store),
@@ -1009,6 +1040,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
   return {
     lifecycle: "closed",
     resumeDive: false,
+    ...ENTRY_RESET,
     selectedActorId: null,
     nearActorId: null,
     interactionMode: "closed",
@@ -1231,6 +1263,7 @@ export function notifyWorldStoreActiveServerChanged(): void {
       prevBucket.state = {
         ...prevBucket.state,
         ...CLOSED_HUD_POPOVERS,
+        ...ENTRY_RESET,
         lifecycle: "closed",
         resumeDive: false,
       };
@@ -1671,12 +1704,16 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
       ? RESUME_DIVE_DURATION_MS
       : DIVE_DURATION_MS;
   if (resumingFromSuspend) {
-    // 백그라운드 상주 복귀: 3D 씬·카메라·월드 상태를 보존한 채 짧은 진입 애니메이션만 재생한다.
+    // 백그라운드 상주 복귀: 3D 씬·카메라·월드 상태를 보존한 채 확대 없이 가장자리만 걷는다.
     bucket.state = {
       ...bucket.state,
       ...CLOSED_HUD_POPOVERS,
       lifecycle: "diving",
       resumeDive: true,
+      entryStage: "revealing",
+      entryProgress: 1,
+      entryCompletedCount: 0,
+      entryTotalCount: 0,
       emoteWheelOpen: false,
       skyQuickMenu: null,
       districtContextMenu: null,
@@ -1686,6 +1723,10 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
       ...bucket.state,
       lifecycle: "diving",
       resumeDive: false,
+      entryStage: "loading_module",
+      entryProgress: 0.04,
+      entryCompletedCount: 0,
+      entryTotalCount: 0,
       interactionMode: "closed",
       selectedActorId: null,
       selectedDistrictId: null,
@@ -1730,10 +1771,115 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
     bucket.transitionTimer = setTimeout(() => {
       bucket.transitionTimer = null;
       if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
-      bucket.state = { ...bucket.state, lifecycle: "open", resumeDive: false };
+      bucket.state = {
+        ...bucket.state,
+        lifecycle: "open",
+        resumeDive: false,
+        entryStage: "ready",
+        entryProgress: 1,
+      };
       emitBucket(bucket, server);
     }, duration);
   }
+}
+
+/**
+ * 최초 진입·월드 재우기 후 재진입의 실제 준비 단계와 진행률을 스토어에 기록한다.
+ * 실제 마운트된 스테이지가 호출하면 고정 시간 자동 전환 대신 준비 완료 시점까지 대기한다.
+ */
+export function reportWorldEntryProgress(input: WorldEntryProgressInput): void {
+  const { bucket, server } = resolveBucket();
+  if (
+    bucket.disposed
+    || bucket.state.lifecycle !== "diving"
+    || bucket.state.resumeDive
+    || bucket.state.entryStage === "revealing"
+  ) {
+    return;
+  }
+  clearBucketTransitionTimer(bucket);
+  if (typeof window !== "undefined") {
+    bucket.transitionTimer = setTimeout(() => {
+      bucket.transitionTimer = null;
+      if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
+      bucket.state = {
+        ...bucket.state,
+        lifecycle: "open",
+        resumeDive: false,
+        entryStage: "ready",
+        entryProgress: 1,
+      };
+      emitBucket(bucket, server);
+    }, COLD_ENTRY_FAILSAFE_MS);
+  }
+  const clamped = Math.max(0, Math.min(0.99, Number.isFinite(input.progress) ? input.progress : 0));
+  const nextProgress = Math.max(bucket.state.entryProgress, clamped);
+  const nextCompleted = input.completedCount ?? 0;
+  const nextTotal = input.totalCount ?? 0;
+  if (
+    bucket.state.entryStage === input.stage
+    && Math.abs(bucket.state.entryProgress - nextProgress) < 0.004
+    && bucket.state.entryCompletedCount === nextCompleted
+    && bucket.state.entryTotalCount === nextTotal
+  ) {
+    return;
+  }
+  bucket.state = {
+    ...bucket.state,
+    entryStage: input.stage,
+    entryProgress: nextProgress,
+    entryCompletedCount: nextCompleted,
+    entryTotalCount: nextTotal,
+  };
+  emitBucket(bucket, server);
+}
+
+/**
+ * 셰이더·가까운 건물·첫 선명 프레임 준비가 모두 끝난 시점에 단일 장면 열림 전환을 시작한다.
+ */
+export function beginWorldEntryReveal(options?: { readonly reducedMotion?: boolean }): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.disposed || bucket.state.lifecycle !== "diving" || bucket.state.resumeDive) return;
+  if (bucket.state.entryStage === "revealing") return;
+  clearBucketTransitionTimer(bucket);
+  const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : REVEAL_DURATION_MS;
+  bucket.state = {
+    ...bucket.state,
+    entryStage: "revealing",
+    entryProgress: 1,
+  };
+  emitBucket(bucket, server);
+  if (typeof window !== "undefined") {
+    bucket.transitionTimer = setTimeout(() => {
+      bucket.transitionTimer = null;
+      if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
+      bucket.state = {
+        ...bucket.state,
+        lifecycle: "open",
+        resumeDive: false,
+        entryStage: "ready",
+        entryProgress: 1,
+      };
+      emitBucket(bucket, server);
+    }, duration);
+  }
+}
+
+/**
+ * WebGL 오류·컨텍스트 유실 시 진입 베일을 즉시 걷어 오류 복구 UI를 가리지 않게 한다.
+ */
+export function cancelWorldEntryVeil(): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
+  clearBucketTransitionTimer(bucket);
+  bucket.state = {
+    ...bucket.state,
+    lifecycle: "open",
+    resumeDive: false,
+    entryStage: "ready",
+    entryProgress: 1,
+  };
+  emitBucket(bucket, server);
 }
 
 /**
@@ -1748,6 +1894,7 @@ export function suspendTheWorld(): void {
   bucket.state = {
     ...bucket.state,
     ...CLOSED_HUD_POPOVERS,
+    ...ENTRY_RESET,
     lifecycle: "suspended",
     resumeDive: false,
     emoteWheelOpen: false,
@@ -1766,6 +1913,7 @@ function closeWorldBucketImmediate(bucket: WorldBucket, server: ServerStore | nu
   bucket.state = {
     ...bucket.state,
     ...CLOSED_HUD_POPOVERS,
+    ...ENTRY_RESET,
     lifecycle: "closed",
     resumeDive: false,
     currentZone: null,
@@ -1839,6 +1987,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
   const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : ESCAPE_DURATION_MS;
   bucket.state = {
     ...bucket.state,
+    ...ENTRY_RESET,
     lifecycle: "escaping",
     resumeDive: false,
     interactionMode: "closed",
@@ -1887,6 +2036,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
       bucket.state = {
         ...bucket.state,
         ...CLOSED_HUD_POPOVERS,
+        ...ENTRY_RESET,
         lifecycle: "closed",
         resumeDive: false,
         currentZone: null,

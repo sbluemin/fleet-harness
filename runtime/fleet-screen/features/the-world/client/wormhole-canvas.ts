@@ -1,24 +1,34 @@
 /**
  * Lightweight zero-dependency 2D Canvas renderer for The World's wormhole
- * loading splash (Wave 1) and dive/escape warp veil (Wave 2).
+ * loading splash, single circular scene reveal, immediate-return edge clearing,
+ * and escape collapse veil.
  *
- * Keeps the entire transition in a single GPU texture capped at 640×360 (DPR 1)
- * (~0.9 MB) instead of promoting large CSS/SVG layers with will-change + scale,
- * which previously caused Chromium's compositor to rasterize 600+ 256×256 tiles.
+ * Keeps the entire transition in a single GPU texture capped at ~1M pixels
+ * (~4 MB, crisp 1:1 on 1280×800 and high-clarity on portrait viewports) instead
+ * of promoting large CSS/SVG layers with will-change + scale.
  */
 
-export type WormholeCanvasMode = "loading" | "dive" | "resume-dive" | "escape";
+export type WormholeCanvasMode = "loading" | "reveal" | "dive" | "resume-dive" | "escape";
+
+export interface WormholeCanvasDynamicState {
+  readonly mode: WormholeCanvasMode;
+  readonly progress?: number | undefined;
+}
 
 export interface WormholeCanvasOptions {
   readonly mode: WormholeCanvasMode;
   readonly reducedMotion?: boolean;
+  /** Optional live state reader so loading → reveal transitions seamlessly in one canvas without flicker. */
+  readonly getState?: (() => WormholeCanvasDynamicState) | undefined;
 }
 
-const MAX_CANVAS_WIDTH = 640;
-const MAX_CANVAS_HEIGHT = 360;
+const MAX_CANVAS_DIM = 1440;
+const MAX_CANVAS_PIXELS = 1280 * 800;
 
 const DIVE_DURATION_MS = 1060;
-const RESUME_DIVE_DURATION_MS = 360;
+const REVEAL_DURATION_MS = 440;
+const RESUME_DIVE_DURATION_MS = 320;
+const REDUCED_REVEAL_DURATION_MS = 160;
 const ESCAPE_DURATION_MS = 800;
 
 const LOADING_OUTER_SPIN_MS = 6400;
@@ -81,12 +91,14 @@ function easeInQuad(t: number): number {
 }
 
 function resolveCanvasSize(canvas: HTMLCanvasElement): { width: number; height: number } {
-  const cw = canvas.clientWidth || MAX_CANVAS_WIDTH;
-  const ch = canvas.clientHeight || MAX_CANVAS_HEIGHT;
-  const scale = Math.min(1, MAX_CANVAS_WIDTH / cw, MAX_CANVAS_HEIGHT / ch);
+  const cw = canvas.clientWidth || 1280;
+  const ch = canvas.clientHeight || 800;
+  const dimScale = Math.min(1, MAX_CANVAS_DIM / Math.max(cw, ch));
+  const areaScale = Math.min(1, Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, cw * ch)));
+  const scale = Math.min(dimScale, areaScale);
   return {
-    width: Math.max(1, Math.min(MAX_CANVAS_WIDTH, Math.round(cw * scale))),
-    height: Math.max(1, Math.min(MAX_CANVAS_HEIGHT, Math.round(ch * scale))),
+    width: Math.max(1, Math.min(MAX_CANVAS_DIM, Math.round(cw * scale))),
+    height: Math.max(1, Math.min(MAX_CANVAS_DIM, Math.round(ch * scale))),
   };
 }
 
@@ -346,6 +358,108 @@ function renderLoadingFrame(
   }
 }
 
+function renderRevealFrame(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  loadingElapsedMs: number,
+  revealElapsedMs: number,
+  reduced: boolean,
+): boolean {
+  const durationMs = reduced ? REDUCED_REVEAL_DURATION_MS : REVEAL_DURATION_MS;
+  const t = clamp01(revealElapsedMs / durationMs);
+  if (t >= 1) {
+    ctx.clearRect(0, 0, w, h);
+    return true;
+  }
+
+  const cx = w * 0.5;
+  const cy = h * 0.46;
+  const maxCornerRadius = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy));
+
+  if (reduced) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.globalAlpha = 1 - t;
+    renderLoadingFrame(ctx, w, h, loadingElapsedMs, true);
+    ctx.restore();
+    return false;
+  }
+
+  // Keep the exact opaque wormhole backdrop from loading, then open a single crisp
+  // circular aperture from the center outward so the ready 3D scene is revealed once.
+  renderLoadingFrame(ctx, w, h, loadingElapsedMs, false);
+
+  const ease = easeOutExpoish(t);
+  const outerRadius = lerp(24, maxCornerRadius * 1.18, ease);
+  const clearInner = Math.max(0, outerRadius * 0.78);
+
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-out";
+  const cutGrad = ctx.createRadialGradient(cx, cy, clearInner, cx, cy, outerRadius);
+  cutGrad.addColorStop(0, "rgba(0, 0, 0, 1)");
+  cutGrad.addColorStop(0.75, "rgba(0, 0, 0, 0.92)");
+  cutGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = cutGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerRadius, 0, TWO_PI);
+  ctx.fill();
+  ctx.restore();
+
+  // Single luminous rim along the parting circular edge; never flashes over the revealed center.
+  const rimAlpha = (1 - t) * 0.88;
+  const lineScale = Math.max(1, Math.min(w, h) / 640);
+  drawRing(ctx, cx, cy, outerRadius * 0.92, rimAlpha, COL_CERULEAN, 1.8 * lineScale);
+  drawRing(ctx, cx, cy, outerRadius * 0.96, rimAlpha * 0.52, COL_AMBER, 1.1 * lineScale);
+
+  return false;
+}
+
+function renderResumeEdgeClearFrame(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  elapsedMs: number,
+  reduced: boolean,
+): boolean {
+  const durationMs = reduced ? REDUCED_REVEAL_DURATION_MS : RESUME_DIVE_DURATION_MS;
+  const t = clamp01(elapsedMs / durationMs);
+  ctx.clearRect(0, 0, w, h);
+  if (t >= 1) return true;
+
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const minDim = Math.min(w, h);
+  const maxCornerRadius = Math.hypot(cx, cy);
+  const ease = easeOutExpoish(t);
+  const fade = 1 - ease;
+
+  // Immediate return: keep the center 100% sharp and unobstructed from frame 0,
+  // sweeping only a crisp perimeter veil outward past the screen corners.
+  const clearRadius = reduced
+    ? minDim * 0.56
+    : lerp(minDim * 0.44, maxCornerRadius * 1.16, ease);
+  const edgeOuterRadius = Math.max(clearRadius + minDim * 0.28, maxCornerRadius * 1.08);
+  const edgeAlpha = (reduced ? 0.34 : 0.72) * fade;
+
+  if (edgeAlpha > 0.004) {
+    const grad = ctx.createRadialGradient(cx, cy, clearRadius, cx, cy, edgeOuterRadius);
+    grad.addColorStop(0, "rgba(11, 15, 24, 0)");
+    grad.addColorStop(0.45, `rgba(18, 28, 48, ${(edgeAlpha * 0.65).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(11, 15, 24, ${edgeAlpha.toFixed(3)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  if (!reduced) {
+    const lineScale = Math.max(1, minDim / 640);
+    drawRing(ctx, cx, cy, clearRadius, fade * 0.58, COL_CERULEAN, 1.5 * lineScale);
+    drawRing(ctx, cx, cy, clearRadius * 1.03, fade * 0.32, COL_AMBER, 1.0 * lineScale);
+  }
+
+  return false;
+}
+
 function renderDiveFrame(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -540,7 +654,6 @@ export function startWormholeCanvas(
   canvas: HTMLCanvasElement,
   options: WormholeCanvasOptions,
 ): () => void {
-  const { mode } = options;
   const reduced = prefersReducedMotion(options.reducedMotion);
   let disposed = false;
   let rafId = 0;
@@ -567,23 +680,46 @@ export function startWormholeCanvas(
   }
 
   const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+  let revealStartMs: number | null = null;
+  let lastDynamicMode: WormholeCanvasMode = options.getState?.().mode ?? options.mode;
+  let drewReducedLoading = false;
 
   const drawFrame = (nowMs: number): boolean => {
-    const elapsedMs = Math.max(0, nowMs - startMs);
-    if (mode === "loading") {
-      renderLoadingFrame(ctx, width, height, elapsedMs, reduced);
-      return reduced;
+    const dynamic = options.getState?.();
+    const activeMode = dynamic?.mode ?? options.mode;
+    if (activeMode !== lastDynamicMode) {
+      if (activeMode === "reveal" && revealStartMs === null) {
+        revealStartMs = nowMs;
+      }
+      drewReducedLoading = false;
+      lastDynamicMode = activeMode;
     }
-    if (mode === "escape") {
+    const elapsedMs = Math.max(0, nowMs - startMs);
+    if (activeMode === "loading") {
+      if (!reduced || !drewReducedLoading) {
+        renderLoadingFrame(ctx, width, height, elapsedMs, reduced);
+        if (reduced) drewReducedLoading = true;
+      }
+      // Keep listening when a dynamic getState() can transition loading → reveal.
+      return reduced && !options.getState;
+    }
+    if (activeMode === "reveal") {
+      if (revealStartMs === null) revealStartMs = startMs;
+      return renderRevealFrame(ctx, width, height, elapsedMs, Math.max(0, nowMs - revealStartMs), reduced);
+    }
+    if (activeMode === "resume-dive") {
+      return renderResumeEdgeClearFrame(ctx, width, height, elapsedMs, reduced);
+    }
+    if (activeMode === "escape") {
       return renderEscapeFrame(ctx, width, height, elapsedMs, reduced);
     }
-    const durationMs = mode === "resume-dive" ? RESUME_DIVE_DURATION_MS : DIVE_DURATION_MS;
-    return renderDiveFrame(ctx, width, height, elapsedMs, durationMs, reduced);
+    return renderDiveFrame(ctx, width, height, elapsedMs, DIVE_DURATION_MS, reduced);
   };
 
   const handleResize = () => {
     if (disposed) return;
     syncSize();
+    drewReducedLoading = false;
     const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     drawFrame(nowMs);
   };
