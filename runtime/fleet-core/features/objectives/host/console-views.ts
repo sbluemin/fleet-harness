@@ -5,10 +5,11 @@ import { livePersonHold } from "@fleet-console/protocol/features/objectives/shar
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createBoardViews } from "./views.js";
+import { confirmBoardRead } from "./wake-changes.js";
 
 /** 토큰 수의 환산값이 아니라 파일 fallback을 피하기 위한 Console 도구의 직렬화 예산이다. */
 const RESPONSE_BYTES = 8_000;
-export const OBJECTIVE_READ_SECTIONS = ["objective", "brief", "criteria", "missions", "members", "decisions", "consultations", "handoffs", "extensions", "actions", "followups", "criteriaProposals", "followupBatches", "sessions"] as const;
+export const OBJECTIVE_READ_SECTIONS = ["objective", "brief", "criteria", "missions", "members", "results", "decisions", "consultations", "handoffs", "extensions", "actions", "followups", "criteriaProposals", "followupBatches", "sessions"] as const;
 export type ObjectiveReadSection = typeof OBJECTIVE_READ_SECTIONS[number];
 type Row = Record<string, unknown> & { readonly id: string; readonly title: string };
 const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8") <= RESPONSE_BYTES;
@@ -41,7 +42,7 @@ export function consoleObjectivePage(rows: readonly Row[], options: { readonly c
 }
 
 /** Console 도구에만 쓰는 뷰. 사람 HTTP/SSE와 지휘관·구성원의 read/mine은 원래 보드를 보존한다. */
-export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveStore) {
+export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, reader?: string) {
   const views = createBoardViews(ctx, store);
   const counts = (objective: Objective) => ({ criteriaCount: objective.criteria.length, criteriaMet: objective.criteria.filter((criterion) => !!criterion.met).length,
     failedMembers: objective.members.filter((member) => member.outcome === "failed" || !!member.failure).length });
@@ -63,7 +64,10 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
     if (!section) {
       if (givenOffset) throw new ObjectiveStoreError("section_required");
       const complete = { objective: { ...full, ...counts(objective) }, sections: OBJECTIVE_READ_SECTIONS };
-      if (fits(complete)) return complete;
+      if (fits(complete)) {
+        if (reader && reader === objective.commodoreId) confirmBoardRead(store, objective);
+        return complete;
+      }
       const summary = { objective: { ...compactRow(rowView(objective)), commodoreId: objective.commodoreId, theaterId: objective.theaterId, boardUpdatedAt: objective.boardUpdatedAt,
         graph: { commander: full.graph.commander },
         criteriaProposalsCount: objective.criteriaProposals.length, followupCount: objective.followups.length, detailTruncated: true }, sections: OBJECTIVE_READ_SECTIONS };
@@ -93,6 +97,10 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
     }
     const end = splitsPair(source, low) ? low - 1 : low;
     if (!fits(frame(end)) || (givenOffset < source.length && end <= givenOffset)) throw new ObjectiveStoreError("response_budget_exceeded");
+    if (reader && reader === objective.commodoreId && (section === "objective" || section === "missions" || section === "results" || section === "decisions")) {
+      confirmBoardRead(store, objective, { section, source, start: givenOffset, end,
+        rows: { missions: full.graph.missions, results: full.results ?? [], decisions: full.decisions ?? [] } });
+    }
     return frame(end);
   };
   return { rowView, historyView, detailRead };

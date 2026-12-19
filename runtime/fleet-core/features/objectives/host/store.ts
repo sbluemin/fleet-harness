@@ -1,5 +1,6 @@
 import { boardFromDocument, documentFromBoard, documentFromObjective, type ObjectiveDocument } from "./storage-codec.js";
 import type { ObjectiveBoardStorage } from "./storage.js";
+import { wakeReadSchema, type WakeReadState } from "./wake-changes.js";
 import { missionDispatch } from "@fleet-console/protocol/features/objectives/shared/signals";
 import fs from "node:fs";
 import path from "node:path";
@@ -209,6 +210,8 @@ export interface ObjectiveStore {
   prTargets(): readonly { readonly objectiveId: string; readonly done: boolean; readonly result: Extract<ObjectiveResult, { kind: "pr" }> }[];
   forgetOwner(commodoreId: string): void;
   find(objectiveId: string): Objective | null;
+  wakeReads(objective: Objective): WakeReadState;
+  saveWakeReads(objective: Objective, reads: WakeReadState): void;
   /** 증거 공유 디렉터리 — 지휘관과 구성원이 같이 쓰고, 봉인은 이 안의 파일만 받는다. */
   sharedDir(commodoreId: string, objectiveId: string): string;
   /** 증거 공유 디렉터리의 읽기 전용 자리 — 없거나 링크·일반 디렉터리가 아니면 null 을 돌려 만들고 건드리지 않는다. */
@@ -1257,7 +1260,26 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     };
   };
 
+  // 보드 저장·방송과 분리한다. 삭제된 목표의 디렉터리를 다시 만들거나 링크를 따라가지 않는다.
+  const wakeReadFile = (objective: Objective) => {
+    const dir = objectiveDir(objective.commodoreId, objective.id);
+    if (fs.lstatSync(dir).isSymbolicLink()) throw new ObjectiveStoreError("unsafe_path");
+    const file = containedFile(dir, "commodore-reads.json");
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) throw new ObjectiveStoreError("unsafe_path");
+    return file;
+  };
   const store: ObjectiveStore = {
+    wakeReads(objective) {
+      try {
+        const data = JSON.parse(fs.readFileSync(wakeReadFile(objective), "utf8"));
+        return wakeReadSchema.safeParse(data).data ?? {};
+      } catch { return {}; }
+    },
+    saveWakeReads(objective, reads) {
+      try { writeFileExclusive(wakeReadFile(objective), Buffer.from(JSON.stringify(reads))); }
+      catch { /* 확인 기록을 저장하지 못해도 턴과 도구는 성공한다. 다음 깨움에서 다시 보여 준다. */ }
+    },
     forgetOwner(commodoreId) { cache.delete(commodoreId); },
     list: (commodoreId) => visible(commodoreId).map(({ stored, node }) => project(stored, node)),
     records: (commodoreId) => visible(commodoreId, true).flatMap(({ stored, node }) => stored.removed ? [] : [project(stored, node)]),

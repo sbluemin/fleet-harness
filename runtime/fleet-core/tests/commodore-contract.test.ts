@@ -1,6 +1,6 @@
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import type { CommodoreRouteContext } from "../features/commodore/host/routes.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -3284,6 +3284,90 @@ describe("commodore transcript entry schema compatibility", () => {
 });
 
 describe("commodore supervisor", () => {
+  it("delivers unread board items on aggregate review, retries failure and preserves changes made during delivery", async () => {
+    vi.useFakeTimers();
+    const h = harness(Date.now);
+    h.setExperiments({ commodore: true });
+    const id = randomUUID();
+    const by = { kind: "commodore", commodoreId: "t1" } as const;
+    const objectiveRecords = { get: () => null, list: () => [] };
+    const listeners = new Set<(event: ObjectiveEvent) => void>();
+    const open = () => createObjectiveStore({ dirOf: () => path.join(h.objectivesDir, "boards"), commodoreIds: () => ["t1"], objectiveRecords,
+      emit: (event) => { for (const listener of listeners) listener(event); } });
+    let store = open();
+    const draft = store.adopt(id, { missions: [{ text: "Build" }] },
+      { commodoreId: "t1", theaterId: "t1", title: "Build", sessionName: "build", cwd: h.objectivesDir, createdAt: Date.now() });
+    store.recordStage(id, "commenced");
+    const data = Buffer.from("not part of the wake");
+    const { evidenceId } = store.evidenceSeal(id, id, { data, bytes: data.length, name: "build.log", mediaType: "text/plain", sha256: createHash("sha256").update(data).digest("hex") });
+    store.missionDone(id, draft.missions[0]!.id, ["Build passed"], [{ kind: "evidence", evidenceId }]);
+    store.decisionUpdate(id, { by, question: "Already read?", answer: "Yes" });
+    store.decisionUpdate(id, { by, question: "Long answer?", answer: "보류".repeat(1000) });
+    store.decisionUpdate(id, { by, question: "Across pages?", answer: "검토".repeat(400) });
+    store.decisionUpdate(id, { by, question: "Over budget?", answer: "추가".repeat(700) });
+    const { decision } = store.decisionUpdate(id, { by, question: "Ship?", answer: "Wait for review" });
+    const boardTools = (owner: string) => createCommodoreBoardTools({ objectiveRecords } as never, store, {} as never, owner);
+    const read = async (tool: ConsoleMcpTool, args: Record<string, unknown>) => {
+      const result = await tool.execute({ action: "read", objectiveId: id, ...args }, { cwd: h.objectivesDir }) as { isError: boolean; structuredContent: { nextOffset?: number } };
+      expect(result.isError).toBe(false);
+      return result.structuredContent;
+    };
+    const view = boardTools("t1").find((tool) => tool.name === "objective_view")!;
+    await read(view, {});
+    const first = await read(view, { section: "decisions" });
+    expect(first.nextOffset).toBeGreaterThan(0);
+    const sent: string[] = [];
+    const agent: AgentHost = { createSession: async (options) => ({
+      send: async (input) => {
+        sent.push(input as string);
+        if (sent.length === 2) {
+          const tool = options.tools!.custom!.flatMap((group) => group.tools).find((entry) => entry.name === "objective_view")!;
+          await read(tool, { section: "decisions", offset: first.nextOffset });
+          store.decisionUpdate(id, { by, decisionId: decision.id, answer: "Hold until Friday" });
+        }
+        options.onEvent?.(sent.length === 1 ? { kind: "result", source: "message", isError: true, detail: "API Error: 429" }
+          : { kind: "result", source: "message", isError: false });
+      },
+      steer: () => false, cancel: () => {}, dispose: async () => {},
+    }) };
+    const start = () => {
+      const supervisor = createCommodoreSupervisor({ store: h.store, agent, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }),
+        objectives: store.list, reads: store, observe: () => null, subscribeObjectives: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+        boardTools, emit: () => {} });
+      h.store.read("t1");
+      supervisor.sync("restart");
+      return supervisor;
+    };
+    let supervisor = start();
+    try {
+      store.handOff(id, { by });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sent[0]).toContain("Build passed");
+      expect(sent[0]).toContain("build.log");
+      expect(sent[0]).not.toContain(data.toString());
+      expect(sent[0]).not.toContain("Already read?");
+      expect(sent[0]).not.toContain("Long answer?");
+      expect(sent[0]).toContain("Across pages?");
+      expect(sent[0]).not.toContain("Over budget?");
+      expect(sent[0]).toContain("read section decisions");
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + 1);
+      expect(sent[1]).toContain("Build passed");
+      expect(sent[1]).toContain("Wait for review");
+      await supervisor.dispose();
+      store = open();
+      supervisor = start();
+      store.missionPatch(id, draft.missions[0]!.id, { done: false });
+      store.missionDone(id, draft.missions[0]!.id, ["Rebuild passed"], []);
+      store.handOff(id, { by });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sent).toHaveLength(3);
+      expect(sent[2]).toContain("Rebuild passed");
+      expect(sent[2]).toContain("Hold until Friday");
+      expect(sent[2]).not.toContain("build.log");
+      expect(sent[2]).not.toContain("read section decisions");
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
   it("stops retrying a turn whose CLI is missing and marks the sent message not sent", async () => {
     vi.useFakeTimers();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-cli-")); dirs.push(dir);
