@@ -146,6 +146,9 @@ export type RuntimeTurnResult = {
   | { readonly status: "cancelled" }
 );
 
+/** Host-only evidence from a built-in image read. Never forward the source to a display journal. */
+export type RuntimeReadImage = { readonly base64: string } | { readonly path: string };
+
 type TurnEvent = { readonly turnId: string } & (
   | { readonly kind: "input-started"; readonly inputId: string }
   | { readonly kind: "input-cancelled"; readonly inputId: string }
@@ -155,7 +158,7 @@ type TurnEvent = { readonly turnId: string } & (
   | { readonly kind: "tool-start"; readonly call: RuntimeToolCall; readonly input?: unknown; readonly title?: string }
   /** `input` arrives here when the call started before its input was complete. */
   | { readonly kind: "tool-update"; readonly callId: string; readonly status?: string; readonly title?: string; readonly diff?: string; readonly input?: unknown; readonly parentToolCallId?: string }
-  | { readonly kind: "tool-end"; readonly callId: string; readonly status: "success" | "failed" | "cancelled"; readonly output?: unknown; readonly parentToolCallId?: string }
+  | { readonly kind: "tool-end"; readonly callId: string; readonly status: "success" | "failed" | "cancelled"; readonly output?: unknown; readonly readImage?: RuntimeReadImage; readonly parentToolCallId?: string }
   | { readonly kind: "permission-requested"; readonly request: RuntimePermissionRequest }
   | { readonly kind: "permission-ended"; readonly requestId: string; readonly outcome: "answered" | "cancelled" }
   | { readonly kind: "turn-ended"; readonly result: RuntimeTurnResult }

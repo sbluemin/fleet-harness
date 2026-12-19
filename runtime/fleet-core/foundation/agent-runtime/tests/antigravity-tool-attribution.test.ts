@@ -31,6 +31,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     update(raw("e2", "mcp_blender_get_scene", {}));
     update(raw("e3", "mcp_fleet-commander_member_message", { to: "Verifier" }));
     update(raw("b1", "run_command", { CommandLine: "ls" }));
+    update({ sessionUpdate: "tool_call", toolCallId: "image", name: "view_file", rawInput: { AbsolutePath: "/preview.png" } });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "image", status: "completed",
+      content: [{ type: "content", content: { type: "image", data: "aW1hZ2U=", mimeType: "image/png" } }] });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } });
     write({ id, result: { stopReason: "end_turn" } });
   }
@@ -72,7 +75,10 @@ it("attributes live call_mcp_tool rows to the wrapped MCP tool and splits agy-re
   const timer = setTimeout(() => controller.abort(), 2_000);
   try {
     await session.send({ id: "turn", content: "Go.", signal: controller.signal });
-    const calls = byCall(await collect(session, "turn-ended"), "tool-start");
+    const events = await collect(session, "turn-ended");
+    const calls = byCall(events, "tool-start");
+    expect(events.find((event) => event.kind === "tool-end" && event.callId === "image"))
+      .toMatchObject({ status: "success", readImage: { base64: "aW1hZ2U=" } });
 
     // Lazy rows: attributed to ServerName/ToolName, input is Arguments as the Fleet tool received it.
     expect(calls.get("l1")).toEqual({

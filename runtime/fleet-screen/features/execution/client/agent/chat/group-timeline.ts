@@ -128,6 +128,16 @@ export function reduceConversationJournal(state: ConversationJournal, row: Agent
       });
       break;
     }
+    case "read-media": {
+      const media = { id: event.id, recording: event.recording === true };
+      const last = entries.at(-1);
+      if (last?.kind === "message" && last.speaker.kind === "objectiveRecord" && last.turn === turnOf()) {
+        entries[entries.length - 1] = { ...last, readMedia: [...(last.readMedia ?? []), media] };
+      } else {
+        entries.push({ kind: "message", id, at, objectiveId, speaker, text: "", readMedia: [media], streaming: false, turn: turnOf() });
+      }
+      break;
+    }
     case "tool-result": {
       const target = `delegation:${objectiveId}:${event.id}`;
       if (!entries.some((entry) => entry.kind === "delegation" && entry.id === target)) return state;

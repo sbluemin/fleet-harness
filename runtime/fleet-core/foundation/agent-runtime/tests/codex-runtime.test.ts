@@ -94,17 +94,19 @@ it("opens separate non-persistent Codex threads and binds streamed model and MCP
   const item = { type: "mcpToolCall", id: "tool", server: "internal", tool: "lookup", arguments: { key: "item" } };
   b.notify("item/started", { item });
   b.notify("item/completed", { item: { ...item, result: { content: [] } } });
+  b.notify("item/completed", { item: { id: "image", type: "imageView", path: "chart.webp" } });
   b.notify("item/agentMessage/delta", { delta: "yes" });
   b.notify("item/completed", { item: { id: "answer", type: "agentMessage", text: "yes" } });
   b.notify("thread/tokenUsage/updated", { tokenUsage: { modelContextWindow: 510889, total: { inputTokens: 98, outputTokens: 2 }, last: { totalTokens: 40 } } });
   b.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
   await second.close();
   const result = await through(events, "session-ended");
-  expect(result.map((e) => e.kind)).toEqual(["context", "input-started", "tool-start", "tool-end", "text", "text", "context", "turn-ended", "session-ended"]);
+  expect(result.map((e) => e.kind)).toEqual(["context", "input-started", "tool-start", "tool-end", "tool-start", "tool-end", "text", "text", "context", "turn-ended", "session-ended"]);
   expect(result[2]).toMatchObject({ turnId: "host", call: { tool: { source: "mcp", server: "internal", name: "lookup" } } });
-  expect(result[5]).toMatchObject({ text: "yes", complete: true });
-  expect(result[6]).toMatchObject({ usage: { windowTokens: 500000, compactAtTokens: 484000, usedTokens: 40 } });
-  expect(result[7]).toMatchObject({ result: { status: "success", answer: "yes", usage: { inputTokens: 98, outputTokens: 2, contextTokens: 40 } } });
+  expect(result[5]).toMatchObject({ status: "success", readImage: { path: "chart.webp" } });
+  expect(result[7]).toMatchObject({ text: "yes", complete: true });
+  expect(result[8]).toMatchObject({ usage: { windowTokens: 500000, compactAtTokens: 484000, usedTokens: 40 } });
+  expect(result[9]).toMatchObject({ result: { status: "success", answer: "yes", usage: { inputTokens: 98, outputTokens: 2, contextTokens: 40 } } });
 });
 
 it("rejects and reaps a child that changed account, enabled persistence, kept a sandbox or ignored workspace roots before any input", async () => {

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import type { AgentChatStreamEvent } from "../../features/execution/host/agent/chat-events.js";
+import { captureReadImage } from "../../features/execution/host/agent/read-image.js";
 import { createChatHistoryStore } from "../../features/execution/host/agent/chat-history/index.js";
 
 const roots: string[] = [];
@@ -63,6 +64,35 @@ it("recovers a member's unfinished turn and paged tool summaries across restarts
   ]);
   expect(await fs.readFile(file, "utf8")).not.toContain("private-");
   expect((await store().open("commander", { cwd }).page(undefined, 20)).entries).toEqual([]);
+});
+
+it("reopens only captured raster reads in their owning chat, even after the source disappears", async () => {
+  const { store, cwd, objective } = await fixture();
+  const source = path.join(cwd, "source.png");
+  const outside = path.join(objective, "secret.png");
+  const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aS8AAAAASUVORK5CYII=", "base64");
+  await fs.writeFile(source, bytes);
+  await fs.writeFile(outside, bytes);
+  const image = await captureReadImage({ path: source }, [cwd]);
+  expect(image?.mime).toBe("image/png");
+  const history = store().open("commander", { cwd });
+  const id = await history.saveImage!(image!);
+  expect(id).toBeTruthy();
+  history.append({ kind: "read-media", id: id! }, 1);
+  await history.flush();
+  await fs.unlink(source);
+  await fs.symlink(outside, source);
+  expect(await captureReadImage({ path: source }, [cwd])).toBeNull();
+  expect(await captureReadImage({ path: outside }, [cwd])).toBeNull();
+  expect(await captureReadImage({ base64: Buffer.from("<svg/>").toString("base64") }, [cwd])).toBeNull();
+  const reopened = store().open("commander", { cwd });
+  expect((await reopened.page(undefined, 5, { group: true })).entries[0]?.event).toMatchObject({ kind: "read-media", id });
+  expect((await reopened.readImage!(id!))?.bytes).toEqual(bytes);
+  expect(await reopened.readImage!("../secret.png")).toBeNull();
+  expect(await store().open("other", { cwd }).readImage!(id!)).toBeNull();
+  reopened.boundary({ reason: "clear", at: 2, model: "model" });
+  await reopened.flush();
+  expect(await reopened.readImage!(id!)).toBeNull();
 });
 
 it("projects pre-upgrade Claude history read-only, rejects unrelated files and respects clear after restart", async () => {

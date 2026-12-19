@@ -260,6 +260,7 @@ export type AgentChatStreamEvent =
       readonly change?: AgentChatChange;
     }
   /** 스텝의 결말. ok는 도구가 돌려준 사실이지 턴의 성패가 아니다. */
+  | { readonly kind: "read-media"; readonly id: string; readonly recording?: true }
   | { readonly kind: "tool-result"; readonly id: string; readonly ok: boolean; readonly summary: string; readonly toolDetail?: AgentChatToolDetail; readonly recipientObjectiveId?: string }
   /**
    * 다른 세션이 이 세션에 보낸 말 한 통 — 도구 줄 하나로 선다.

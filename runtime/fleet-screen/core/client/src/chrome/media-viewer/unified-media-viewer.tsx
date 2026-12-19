@@ -27,7 +27,7 @@ function source(text: string, line?: number, column = 1) {
 
 function badge(item: UnifiedViewerItem, t: T) {
   if (item.badge) return item.badge;
-  if (item.kind === "image") return t("viewer.image");
+  if (item.kind === "image") return t(item.recording ? "viewer.recording" : "viewer.image");
   if (item.kind === "text") return t(item.renderMode === "code" ? "viewer.code" : "viewer.document");
   return t("viewer.file");
 }
@@ -60,6 +60,9 @@ function ViewerContent({
   editorContext: UnifiedViewerImageEditorContext | null;
   confirmBar: ReactNode;
 }) {
+  const recording = item.kind === "image" && item.recording && item.thumbSrc;
+  const [playing, setPlaying] = useState(() => !recording || (document.documentElement.dataset.reduceMotion !== "on"
+    && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
   const [actual, setActual] = useState(false);
   const [broken, setBroken] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
@@ -98,6 +101,7 @@ function ViewerContent({
             <span>{imageEdit.buttonText ?? t("viewer.edit")}</span>
           </button>
         )}
+        {recording && !broken && <button type="button" onClick={() => setPlaying(!playing)}>{t(playing ? "viewer.stop" : "viewer.play")}</button>}
         {item.kind === "image" && !broken && !editing && <button type="button" aria-pressed={actual} onClick={() => setActual(!actual)}>{actual ? "100%" : t("viewer.fit")}</button>}
         {path && !editing && <CopyPath path={path} t={t} />}
         {"downloadUrl" in item && item.downloadUrl && !editing && <a href={item.downloadUrl} download={item.downloadName ?? path?.split(/[\\/]/).at(-1) ?? item.title} aria-label={t("viewer.download")} title={t("viewer.download")}>
@@ -116,7 +120,7 @@ function ViewerContent({
           {item.kind === "image" && !broken && (
             <img
               className="media-viewer-image"
-              src={item.src}
+              src={recording && !playing ? recording : item.src}
               alt={item.title}
               draggable={false}
               onError={() => {

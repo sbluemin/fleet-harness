@@ -1,3 +1,5 @@
+import type { ReadImage } from "../read-image.js";
+import { readImage, saveImage } from "./images.js";
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -10,6 +12,8 @@ export interface LegacyChatHistory { readonly transcriptPaths: readonly string[]
 interface HistoryContext extends LegacyReplayContext { readonly cwd: string; readonly legacy?: LegacyChatHistory }
 interface PageOptions { readonly tail?: boolean; readonly group?: boolean; readonly transcript?: boolean }
 export interface ChatHistory {
+  saveImage?(image: ReadImage): Promise<string | undefined>;
+  readImage?(id: string): Promise<ReadImage | null>;
   replay(sink: (event: AgentChatStreamEvent, at: number) => void, signal: AbortSignal): Promise<{ turns: number }>;
   append(event: AgentChatStreamEvent, at: number): void;
   boundary(info: { at: number; reason: "open" | "provider-switch" | "account-switch" | "clear"; model: string }): void;
@@ -101,6 +105,14 @@ async function snapshot(file: string, context: HistoryContext, projects: string,
 /** One ordered writer per Fleet session across live sessions, reopen and cold reads. */
 export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
   const projects = path.resolve(opts.legacyProjectsDir ?? path.join(process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(homedir(), ".claude"), "projects"));
+  const imageWrites = new Map<string, Promise<unknown>>();
+  function queueImage<T>(file: string, work: () => Promise<T>) {
+    const write = Promise.resolve(imageWrites.get(file)).then(work).catch(() => undefined).finally(() => {
+      if (imageWrites.get(file) === write) imageWrites.delete(file);
+    });
+    imageWrites.set(file, write);
+    return write;
+  }
   const writers = new Map<string, { lines: string[]; done: Promise<void> }>();
   // Each committed removal invalidates old handles. A retry that recreates the
   // same member id must wait for the unlink before reading or writing its file.
@@ -140,7 +152,7 @@ export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
       const file = locate(id);
       const previousRemoval = file ? removals.get(file) : undefined;
       const flush = async () => {
-        if (file) await Promise.all([removals.get(file), writers.get(file)?.done]);
+        if (file) await Promise.all([removals.get(file), writers.get(file)?.done, imageWrites.get(file)]);
       };
       const active = () => file && removals.get(file) === previousRemoval && locate(id) === file ? file : null;
       async function read(options: PageOptions, signal?: AbortSignal) {
@@ -151,6 +163,17 @@ export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
         return snapshot(safe, context, projects, options, signal);
       }
       return {
+        async saveImage(image) {
+          await previousRemoval;
+          const target = active();
+          if (!target) return;
+          return queueImage(target, () => saveImage(opts.consoleDataDir, target, image));
+        },
+        async readImage(imageId) {
+          await previousRemoval;
+          const target = active();
+          return target ? readImage(opts.consoleDataDir, target, imageId).catch(() => null) : null;
+        },
         async replay(sink, signal) {
           signal.throwIfAborted();
           const { entries } = await read({}, signal);
@@ -184,7 +207,13 @@ export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
         boundary(info) {
           const target = active();
           const parsed = boundarySchema.safeParse(info);
-          if (target && parsed.success) enqueue(target, JSON.stringify(parsed.data));
+          if (!target || !parsed.success) return;
+          enqueue(target, JSON.stringify(parsed.data));
+          if (info.reason === "clear") void queueImage(target, async () => {
+            await previousRemoval;
+            const safe = await scopedFile(opts.consoleDataDir, target);
+            await fs.rm(safe + ".images", { recursive: true, force: true });
+          });
         },
         async page(cursor, limit, options = {}) {
           const after = cursor ? Number(cursor) : 0;
@@ -207,9 +236,10 @@ export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
         if (current && current !== previousRemoval) return current;
         const pending = writers.get(file)?.done;
         writers.delete(file);
-        const removal = Promise.all([previousRemoval, pending]).then(async () => {
+        const removal = Promise.all([previousRemoval, pending, imageWrites.get(file)]).then(async () => {
           try {
             const safe = await scopedFile(opts.consoleDataDir, file);
+            await fs.rm(safe + ".images", { recursive: true, force: true });
             const stat = await fs.lstat(safe);
             if (stat.isFile() && stat.nlink === 1) await fs.unlink(safe);
           } catch (error) {

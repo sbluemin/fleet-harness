@@ -1,3 +1,4 @@
+import { capturedMedia, captureReadImage, type ReadImage } from "./read-image.js";
 import { randomUUID } from "node:crypto";
 import type { RuntimeInput, RuntimeSession, RuntimeTurnResult } from "@fleet-console/agent-runtime/canonical";
 import { contextBreakdownOf, contextFrame, type ContextProvenance } from "./context-breakdown.js";
@@ -62,6 +63,7 @@ export interface InternalSessionOptions extends Omit<AgentSessionOptions, "tools
   readonly cwd?: string;
   readonly tools?: InternalTools;
   readonly workspace?: AgentWorkspace;
+  readonly saveReadImage?: (image: ReadImage) => void;
   /** Console 내부 소유자가 명시하는 SDK 자동 메모리. 생략하면 기존 실행 정책을 유지한다. */
   readonly autoMemoryEnabled?: boolean;
   /** Console 내부 상주 세션(사령관)의 런타임 중립 호출자 신원. `workspace` 정책 없는 호스트는 거절한다. */
@@ -163,6 +165,9 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           case "tool-end": {
             const name = toolNames.get(event.callId);
             toolNames.delete(event.callId);
+            const image = options.saveReadImage && policy.workspace && !closed && !cancelled && event.status === "success" && event.readImage && !event.parentToolCallId
+              ? await captureReadImage(event.readImage, [cwd, ...(options.workspace?.additionalDirectories ?? [])]) : null;
+            if (image && !closed && !cancelled) options.saveReadImage?.(image);
             emit({ kind: "tool-end", id: event.callId, ...(name === undefined ? {} : { name }), isError: event.status !== "success" });
             break;
           }
@@ -360,7 +365,10 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       }
       const groups = [...(options.tools?.custom ?? [])];
       if (resources.resident && browserConnection && deps.recordMcp) {
-        const record = deps.recordMcp.bindCommodore(browserConnection, computerConnection, lifetime.signal, () => turnController?.signal);
+        const record = deps.recordMcp.bindCommodore(browserConnection, computerConnection, lifetime.signal, () => turnController?.signal, (bytes) => {
+          const image = capturedMedia(bytes);
+          if (image && active && !closed && !cancelled) options.saveReadImage?.(image);
+        });
         if (record) groups.push(record);
       }
       fleetMcpServers = [...groups.map((group) => group.name), ...embeddedServers.map((server) => server.name)];

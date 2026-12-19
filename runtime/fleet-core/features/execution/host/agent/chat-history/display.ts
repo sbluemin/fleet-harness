@@ -40,6 +40,7 @@ export const displayEvent: z.ZodType<AgentChatStreamEvent> = z.discriminatedUnio
   z.object({ kind: z.literal("received"), id: text, from: text, senderObjectiveId: text.optional(), text, inTurn: z.boolean(), at }),
   z.object({ kind: z.literal("tool"), name: text, id: text.optional(), detail: text, outside: flag, toolDetail,
     change: z.object({ file: text, added: num, removed: num, written: num.optional() }).optional() }),
+  z.object({ kind: z.literal("read-media"), id: z.string().uuid(), recording: z.literal(true).optional() }),
   z.object({ kind: z.literal("tool-result"), id: text, ok: z.boolean(), summary: text, toolDetail, recipientObjectiveId: text.optional() }),
   z.object({ kind: z.literal("ask"), id: text, form: z.enum(["question", "plan"]), plan: text.optional(), truncated: z.literal(true).optional(),
     questions: z.object({ header: text, question: text, multiSelect: z.boolean(), options: z.object({ label: text, description: text }).array() }).array().optional() }),

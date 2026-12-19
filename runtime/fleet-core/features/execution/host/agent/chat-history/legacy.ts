@@ -116,7 +116,7 @@ export function createTranscriptReplayer(
 }
 
 /** 그룹 대화 리듀서가 읽는 저널 종류. 도구는 세션 간 메시지와 목표 message 도구, 그리고 그 결과만 남는다. */
-const HISTORY_EVENT_KINDS: ReadonlySet<string> = new Set(["dispatch", "turn-inject", "text", "turn-end"]);
+const HISTORY_EVENT_KINDS: ReadonlySet<string> = new Set(["dispatch", "turn-inject", "text", "read-media", "turn-end"]);
 
 /** 재생의 신원 보정은 읽기 전용이다 — 라이브 발신 관측·수신 전달·턴 발신 기록을 건드리지 않는다. */
 async function resolveReplayRecipients(

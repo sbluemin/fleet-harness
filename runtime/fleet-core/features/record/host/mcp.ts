@@ -54,17 +54,17 @@ export function createRecordMcpHost(deps: RecordMcpDeps) {
   }));
 
   return {
-    bindCommodore(browser: BrowserPluginConnection, computer: ComputerUsePluginConnection | undefined, session: AbortSignal, turn: () => AbortSignal | undefined): AgentToolGroup | null {
+    bindCommodore(browser: BrowserPluginConnection, computer: ComputerUsePluginConnection | undefined, session: AbortSignal, turn: () => AbortSignal | undefined, onRecorded?: RecordToolCtx["onRecorded"]): AgentToolGroup | null {
       if (!available()) return null;
       const bound = AbortSignal.any([shutdown.signal, session]);
       return { name: SERVER, tools: tools(() => {
         const lifetime = turn();
         const place = browser.recordCaller();
         if (!lifetime || !place) return null;
-        return { objectiveId: null, browser: place, computer: () => computer?.recordCaller() ?? null, session: bound, lifetime };
+        return { objectiveId: null, ...(onRecorded ? { onRecorded } : {}), browser: place, computer: () => computer?.recordCaller() ?? null, session: bound, lifetime };
       }) };
     },
-    connect(browser: BrowserMcpConnection, computer: ComputerUseMcpConnection | undefined, turn: (id: string) => AbortSignal | undefined): RecordConnection {
+    connect(browser: BrowserMcpConnection, computer: ComputerUseMcpConnection | undefined, turn: (id: string) => AbortSignal | undefined, onRecorded?: (id: string, bytes: Buffer, turn: AbortSignal) => Promise<void> | undefined): RecordConnection {
       if (shutdown.signal.aborted) throw new Error("Record MCP disposed");
       const sessions = new Map<string, { controller: AbortController; signal: AbortSignal }>();
       const registry = createMcpToolRegistry();
@@ -77,7 +77,7 @@ export function createRecordMcpHost(deps: RecordMcpDeps) {
         if (!state || !lifetime || !deps.isParticipant(objectiveId)) return null;
         const place = browser.recordCaller(label);
         if (!place) return null;
-        return { objectiveId, browser: place, computer: () => computer?.recordCaller(label) ?? null, session: state.signal, lifetime };
+        return { objectiveId, ...(onRecorded ? { onRecorded: (bytes: Buffer) => onRecorded(objectiveId, bytes, lifetime) } : {}), browser: place, computer: () => computer?.recordCaller(label) ?? null, session: state.signal, lifetime };
       })) {
         registry.registerAgentTool({
           id: tool.name, tag: tool.name, title: tool.name, description: tool.description, parameters: tool.inputSchema,

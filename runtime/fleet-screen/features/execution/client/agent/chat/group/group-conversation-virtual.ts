@@ -42,7 +42,7 @@ const FOCUSABLE_SELECTOR = [
 
 /** 말풍선이 서는 말인가 — 문면이 없는 말은 흐르는 중일 때만 「쓰는 중」으로 선다(`MessageBubble` 과 같은 규칙). */
 export const bubbleShown = (entry: Extract<GroupTimelineEntry, { kind: "message" }>): boolean =>
-  entry.streaming || entry.text.trim().length > 0 || !!entry.attachments?.length;
+  entry.streaming || entry.text.trim().length > 0 || !!entry.readMedia?.length || !!entry.attachments?.length;
 
 /** 실제 DOM 행을 그리는 항목인가 — 비어 있고 완성된 메시지는 `MessageBubble` 이 null 을 돌려주므로 간격도 세지 않는다. */
 export function isRenderableVirtualItem(item: GroupConversationItem): boolean {

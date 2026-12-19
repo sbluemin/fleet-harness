@@ -17,7 +17,7 @@ import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../
 
 import { CommodoreMessageLinks } from "../../markdown-link-boundary.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
-import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
+import { ChatDispatchAttachments, ReadMedia } from "../chat-dispatch-attachments.js";
 import { ChatReferenceContext, ChatReferenceText } from "../chat-reference.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
 import { getT } from "../../i18n/index.js";
@@ -1931,7 +1931,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   const reportId = React.useId();
   // 문면이 없는 말(표시 문면 없이 보낸 플러그인 지시 등)은 빈 말풍선으로 세우지 않는다. 흐르는 중이면 「쓰는 중」이 선다.
   const text = entry.text;
-  if (!entry.streaming && text.trim().length === 0 && !entry.attachments?.length) return null;
+  if (!entry.streaming && text.trim().length === 0 && !entry.attachments?.length && !entry.readMedia?.length) return null;
   // 보드 행위에 덧붙인 말이면 받는 이 뒤에 그 행위를 단다 — 그냥 대화가 아니라 개시·구상·방향 수정과 함께 간 말이다.
   const via = entry.via ? <><span className="group-chat-line-sep" aria-hidden="true">·</span><span className="group-chat-via">{t(`group.via.${entry.via}`)}</span></> : null;
   if (entry.speaker.kind === "human") {
@@ -2044,6 +2044,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
             {/* 첨부는 사람 말풍선과 같은 자리(본문 앞)에 선다 — 문면 없이 첨부만 실은 말도 빈 말풍선이 아니다. */}
             {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
             {body}
+            {entry.readMedia?.length ? <ReadMedia entry={entry} language={language ?? "en"} /> : null}
             {content?.footer}
           </div>
         </div>

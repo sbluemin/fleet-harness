@@ -1,3 +1,4 @@
+import { DESKTOP_RECORD_MAX_BYTES } from "@fleet-console/protocol/desktop";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -104,7 +105,7 @@ export function createCommodoreImages(
       try {
         if (!images.length || images.length > MAX_COMMODORE_MESSAGE_IMAGES || new Set(images.map((image) => image.id)).size !== images.length
           || images.some((image) => !ID.test(image.id) || !(image.mime in EXTENSIONS))
-          || images.reduce((sum, image) => sum + image.bytes.byteLength, 0) > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) return false;
+          || images.reduce((sum, image) => sum + image.bytes.byteLength, 0) > (images.length === 1 && images[0]?.id === messageId ? DESKTOP_RECORD_MAX_BYTES : MAX_COMMODORE_MESSAGE_IMAGE_BYTES)) return false;
         const target = messageDir(commodoreId, messageId);
         fs.mkdirSync(root(commodoreId), { recursive: true, mode: 0o700 });
         fs.mkdirSync(target, { mode: 0o700 });
@@ -152,7 +153,7 @@ export function createCommodoreImages(
           catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error; }
           try {
             const stat = fs.fstatSync(fd);
-            if (!stat.isFile() || stat.size > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) return null;
+            if (!stat.isFile() || stat.size > (messageId === attachmentId ? DESKTOP_RECORD_MAX_BYTES : MAX_COMMODORE_MESSAGE_IMAGE_BYTES)) return null;
             return { id: attachmentId, mime: mime as Image["mime"], bytes: fs.readFileSync(fd) };
           } finally { fs.closeSync(fd); }
         }
