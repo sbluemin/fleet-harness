@@ -96,7 +96,9 @@ function normalizeGroupTitle(input) {
   if (!input || typeof input !== "object") return null;
   const raw = typeof input.groupTitle === "string" ? input.groupTitle.trim() : "";
   if (!raw) return null;
-  return raw.slice(0, MAX_GROUP_TITLE_LENGTH);
+  // Chrome's native group chip only accepts text and a color.
+  const title = /\bfleet\b|플릿/iu.test(raw) ? raw : `Fleet · ${raw}`;
+  return Array.from(title).slice(0, MAX_GROUP_TITLE_LENGTH).join("");
 }
 
 function normalizeGroupColor(input) {
@@ -686,7 +688,7 @@ async function handlePageAction(owner, participant, action, input) {
 
     if (controlByChromeTab.get(tab.id) !== control) throw new Error("chrome_control_released");
     if (cursor) {
-      const nextLabel = cursor.label ?? control.label;
+      const nextLabel = control.label;
       control.cursor = { x: cursor.x, y: cursor.y, kind: cursor.kind };
       control.label = nextLabel;
       const latestTab = await getChromeTabSafe(tab.id);
