@@ -53,11 +53,17 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
   const portion = left !== undefined ? Math.max(0, Math.min(1, left / HOLD_SECONDS)) : 1;
   const arrive = useArrivalSwing(items);
 
-  const ariaLabel = pending === 0
+  const tooltip = pending === 0
     ? t("approval.capsuleAriaEmpty")
     : left !== undefined
       ? t("approval.capsuleAriaUrgent", { count: String(pending), time: formatApprovalTime(left) })
       : t("approval.capsuleAriaCount", { count: String(pending) });
+
+  const ariaLabel = pickBrowserUrgent
+    ? left === undefined
+      ? t("approval.capsuleAriaBrowser", { count: String(pending) })
+      : t("approval.capsuleAriaBrowserTimed", { count: String(pending), time: formatApprovalTime(left) })
+    : tooltip;
 
   const className = [
     "approval-entry",
@@ -76,7 +82,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={ariaLabel}
-        title={ariaLabel}
+        title={tooltip}
         onClick={() => toggleApprovalList()}
       >
         {hasUrgent && left !== undefined ? (
@@ -125,7 +131,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
       aria-expanded={open}
       aria-haspopup="dialog"
       aria-label={ariaLabel}
-      title={ariaLabel}
+      title={tooltip}
       onClick={() => toggleApprovalList()}
     >
       <span className="approval-entry-main">
