@@ -266,6 +266,8 @@ export interface GlobalSettingsState {
   readonly lightMotion: boolean;
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 기본은 1.05다. */
   readonly avatarFuzz: number;
+  /** 좌측 사이드바 지휘관 3D 아바타 표시 여부. 기본은 켜짐이다. */
+  readonly sidebarCommanderAvatar: boolean;
   /** 데스크톱 사령관 대화의 폭(기본·적응형·760). 기본은 `full`이다. */
   readonly commodoreChatWidth: CommodoreChatWidth;
   readonly lowerUnfocusedFrameRate: boolean;
