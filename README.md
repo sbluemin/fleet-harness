@@ -110,7 +110,7 @@ In Fleet Desktop, type `@` in chat to point an agent to a browser tab. Each Comm
 Computer Use lets agents work in different apps at the same time on macOS and Windows. It’s on by default, but each Objective needs permission. Manage it in Settings → Computer Use.
 
 <p align="center">
-  <img src=".github/browser.webp" alt="Fleet Browser open beside a conversation" width="100%" />
+  <img src=".github/browser.webp" alt="The @ menu in chat beside a buoy map in Fleet Browser" width="100%" />
 </p>
 
 ### Mobile

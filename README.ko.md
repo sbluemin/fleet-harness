@@ -110,7 +110,7 @@ fleet console
 macOS와 Windows에서는 여러 에이전트가 서로 다른 앱을 동시에 다룰 수 있습니다. 컴퓨터 사용은 기본으로 켜져 있으며 목표마다 승인이 필요합니다. 설정 → 컴퓨터 사용에서 관리하세요.
 
 <p align="center">
-  <img src=".github/browser.webp" alt="대화 옆에 열린 플릿 브라우저" width="100%" />
+  <img src=".github/browser.webp" alt="대화창의 @ 메뉴와 플릿 브라우저에 열린 부표 지도" width="100%" />
 </p>
 
 ### 모바일
