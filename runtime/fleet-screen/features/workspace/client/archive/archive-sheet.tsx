@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type AnimationEvent as ReactAnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { isDomElement } from "@fleet-console/ui/popup-layer";
+import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
+import { isDomElement, PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import { ApiError, previewObjectivePurge, previewObjectiveBatch, purgeArchivedObjectiveRecords, restoreArchivedObjectiveRecords, restoreObjectiveCluster, undoObjectivePurge } from "../../../execution/client/objective-records.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -100,6 +101,7 @@ function expiryBadgeOf(archivedAt: number, now: number, days: ArchiveRetentionDa
  */
 export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoaded = true, onPreviewDaysChange, children }: {
   readonly open: boolean;
+  readonly children?: ReactNode;
   readonly onOpenChange: (open: boolean) => void;
   /** 자동 정리 대상(모든 사령관의 보관 루트 중 삭제 보류가 아닌 것)의 보관 시각. */
   readonly archivedAts: readonly number[];
@@ -107,7 +109,6 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
   readonly archiveLoaded?: boolean;
   /** 드로어가 열려 유효한 초안을 고르는 동안 목록 하이라이트에 반영할 미리보기 일수. */
   readonly onPreviewDaysChange?: (days: ArchiveRetentionDays | undefined) => void;
-  readonly children?: ReactNode;
 }) {
   const t = useT();
   const settings = useGlobalSettingsStore();
@@ -215,25 +216,23 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
 
   return <section className={`archive-retention${open ? " is-open" : ""}`} data-settings-item="archive-retention" aria-labelledby={titleId}>
     <div className="archive-retention-row">
+      {unavailable ? <span id={titleId} className="archive-retention-summary" aria-live="polite">{t("archive.retention.unavailable")}</span> : (
+        <button
+          ref={toggleRef}
+          type="button"
+          className={`archive-retention-toggle${isOn ? " is-on" : ""}${isShort ? " is-short" : ""}${uncertain ? " is-uncertain" : ""}${open ? " is-open" : ""}`}
+          aria-expanded={open}
+          aria-controls={panelId}
+          aria-disabled={saving || undefined}
+          title={t("archive.retention.helpScope")}
+          onClick={() => { if (!saving) { setResult(null); onOpenChange(!open); } }}
+        >
+          <span className="archive-retention-dot" aria-hidden="true" />
+          <span id={titleId} className="archive-retention-summary" aria-live="polite">{summary}</span>
+          <span className="archive-retention-toggle-action">{t(open ? "archive.retention.close" : "archive.retention.change")}</span>
+        </button>
+      )}
       {children}
-      <div className="archive-retention-bar-right">
-        {unavailable ? <span className="archive-retention-summary" aria-live="polite">{t("archive.retention.unavailable")}</span> : (
-          <button
-            ref={toggleRef}
-            type="button"
-            className={`archive-retention-toggle${isOn ? " is-on" : ""}${isShort ? " is-short" : ""}${uncertain ? " is-uncertain" : ""}${open ? " is-open" : ""}`}
-            aria-expanded={open}
-            aria-controls={panelId}
-            aria-disabled={saving || undefined}
-            title={t("archive.retention.helpScope")}
-            onClick={() => { if (!saving) { setResult(null); onOpenChange(!open); } }}
-          >
-            <span className="archive-retention-dot" aria-hidden="true" />
-            <span id={titleId} className="archive-retention-summary" aria-live="polite">{summary}</span>
-            <span className="archive-retention-toggle-action">{t(open ? "archive.retention.close" : "archive.retention.change")}</span>
-          </button>
-        )}
-      </div>
     </div>
     {result ? <p className={`archive-retention-result${result === "failed" ? " is-failed" : ""}`} role={result === "failed" ? "alert" : "status"}>
       {t(result === "failed" ? "archive.retention.failed" : "archive.retention.saved")}
@@ -243,7 +242,7 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
       id={panelId}
       className={`archive-retention-panel${panelPresence.closing ? " is-closing" : ""}`}
       data-motion-state={panelPresence.closing ? "closing" : "open"}
-      aria-hidden={panelPresence.closing || undefined}
+      inert={panelPresence.closing}
       onAnimationEnd={panelPresence.onAnimationEnd}
     >
       <div className="archive-retention-panel-head">
@@ -386,27 +385,71 @@ function dayKeyOf(at: number): string {
   const date = new Date(at);
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
 }
-function daysOf(clusters: readonly ArchiveCluster[]) {
-  const days: { key: string; at: number; clusters: ArchiveCluster[] }[] = [];
-  for (const cluster of clusters) {
-    const key = dayKeyOf(cluster.archivedAt);
-    const last = days[days.length - 1];
-    if (last?.key === key) last.clusters.push(cluster);
-    else days.push({ key, at: cluster.archivedAt, clusters: [cluster] });
-  }
-  return days;
-}
 function isRecent(at: number, now: number): boolean {
   const yesterday = new Date(now); yesterday.setDate(yesterday.getDate() - 1);
   return dayKeyOf(at) === dayKeyOf(now) || dayKeyOf(at) === dayKeyOf(yesterday.getTime());
 }
-function dayLabelOf(at: number, now: number, locale: ConsoleLocale, t: ReturnType<typeof useT>) {
-  const date = new Date(at);
-  const monthDay = new Intl.DateTimeFormat(LOCALE_TAG[locale], { month: "short", day: "numeric" }).format(date);
-  const weekday = new Intl.DateTimeFormat(LOCALE_TAG[locale], { weekday: "short" }).format(date);
-  const relative = isRecent(at, now) ? t(dayKeyOf(at) === dayKeyOf(now) ? "archive.day.today" : "archive.day.yesterday") : null;
-  return { main: relative ?? monthDay, sub: [relative ? `${monthDay} ${weekday}` : weekday, date.getFullYear() === new Date(now).getFullYear() ? null : date.getFullYear()].filter(Boolean).join(" · ") };
+function ArchiveFilter({ label, value, options, onChange, summary, disabled }: {
+  readonly label: string;
+  readonly value: string;
+  readonly options: readonly (SelectOption & { readonly ownerId?: string })[];
+  readonly onChange: (value: string) => void;
+  readonly summary: string;
+  readonly disabled?: boolean;
+}) {
+  const select = useSelect({ value, options, onChange, disabled, compact: true });
+  const selected = options.find((option) => option.value === value);
+  return <div {...select.rootProps} className="fc-select fc-select--compact archive-sheet-filter">
+    <button {...select.triggerProps} aria-label={label + " · " + (selected?.label ?? summary)} title={selected?.label}
+      data-active={value !== options[0]?.value}>
+      <span>{summary}</span><ChevronGlyph direction="down" className="fc-select__caret" />
+    </button>
+    <PopupPortal open={select.isOpen} mode="modal">
+      <ul {...select.listboxProps} className={select.listboxProps.className + " archive-sheet-options"} aria-label={label}>
+        {options.map((option, index) => <li key={option.value} {...select.getOptionProps(index)}>
+          {option.ownerId ? <ArchiveCommodoreAvatar id={option.ownerId} label={option.label} /> : null}
+          <span>{option.label}</span><MenuCheckGlyph className="fc-select__check" size={14} />
+        </li>)}
+      </ul>
+    </PopupPortal>
+  </div>;
 }
+
+function ArchiveMore({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const id = useId();
+  usePopupDismiss({
+    open, surfaceRef: surface, anchorRefs: [trigger], outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      setOpen(false);
+      if (reason === "escape") trigger.current?.focus();
+    },
+  });
+  useLayoutEffect(() => {
+    const menu = surface.current;
+    if (!open || !menu) return;
+    const bounds = menu.closest(".archive-sheet-body")?.getBoundingClientRect();
+    const anchor = trigger.current?.getBoundingClientRect();
+    if (bounds && anchor && bounds.bottom - anchor.bottom < menu.offsetHeight + 4) menu.classList.add("is-above");
+    menu.querySelector("button")?.focus();
+  }, [open]);
+
+  return <div className="archive-sheet-more" onBlur={(event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }}>
+    <button ref={trigger} className="archive-sheet-more-trigger" type="button" aria-label={t("archive.more", { title })}
+      aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+        <circle cx="4" cy="9" r="1.4" /><circle cx="9" cy="9" r="1.4" /><circle cx="14" cy="9" r="1.4" />
+      </svg>
+    </button>
+    {open ? <div id={id} ref={surface} className="archive-sheet-more-panel">{children}</div> : null}
+  </div>;
+}
+
 function Highlight({ text, query }: { readonly text: string; readonly query: string }) {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return <>{text}</>;
@@ -433,11 +476,12 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [commodoreId, setCommodoreId] = useState<string | null>(null);
+  const [scope, setScope] = useState("");
+  const batchRestoreRef = useRef<HTMLButtonElement>(null);
   const [ageFilter, setAgeFilter] = useState<AgeFilter>("all");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const anchorRef = useRef<string | null>(null);
-  const [armed, setArmed] = useState<string | null>(null);
+  const [batchArmed, setBatchArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   // 복원 기록은 열린 시트 수명만 가진다. 원본 위치·날짜를 보존하고 다시 열면 사라진다.
@@ -458,7 +502,9 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
 
   // 제공자 계약은 Theater만 안다. 사령관 소유권으로 추정하지 않고 별도의 「기타 보관」에 둔다.
   const theaterIds = [...new Set([...deps.commodores.flatMap((owner) => owner.theaters.map((theater) => theater.theaterId))])];
-  const sections = useArchiveSections(query, theaterIds).filter((entry) => entry.count > 0);
+  const archiveSections = useArchiveSections(query, theaterIds);
+  const other = archiveSections.filter((entry) => entry.count > 0);
+  const sections = scope === "" || scope === "other" ? other : [];
   const restoredIds = new Set(restored.map((entry) => entry.objectiveRecord.id));
   const entries = [...(archive.snapshot?.entries ?? []).filter((entry) => !restoredIds.has(entry.objectiveRecord.id)), ...restored];
   const allClusters = clustersOf(entries);
@@ -478,9 +524,9 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     const haystack = [node.title, ownerOf(cluster)?.label, theaterLabelOf(cluster), ...cluster.members].filter(Boolean).join(" ");
     return haystack.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   };
+  // 유예·복원 후에도 같은 위치에서 되돌리기·열기를 제공한다. 선택 대상에서만 제외한다.
   const matchesAge = (cluster: ArchiveCluster) => {
     if (ageFilter === "all") return true;
-    if (restoredIds.has(cluster.rootId) || pendingOf(cluster.rootId)) return false;
     if (ageFilter === "old30") return cluster.archivedAt < clock - 30 * RETENTION_DAY_MS;
     if (ageFilter === "expiring") return expiryBadgeOf(cluster.archivedAt, clock, effectiveRetentionDays) !== null;
     return true;
@@ -494,16 +540,17 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
       count: matching.filter((cluster) => !restoredIds.has(cluster.rootId)).length,
       showTheater: new Set([...owner.theaters.map((theater) => theater.theaterId), ...owned.map((cluster) => cluster.root.objectiveRecord.theaterId)]).size > 1 };
   });
-  const visibleGroups = groups.filter(({ owner, clusters }) => (commodoreId === null || owner.commodoreId === commodoreId) && clusters.length > 0);
+  const visibleGroups = groups.filter(({ owner, clusters }) => (!scope || owner.commodoreId === scope) && clusters.length > 0);
   // 선택 범위와 초점 인덱스는 화면의 사령관·날짜 순서를 그대로 따른다.
   const clusters = visibleGroups.flatMap((group) => group.clusters);
-  const scopedGroups = groups.filter(({ owner }) => commodoreId === null || owner.commodoreId === commodoreId);
+  const scopedGroups = groups.filter(({ owner }) => !scope || owner.commodoreId === scope);
   const total = scopedGroups.reduce((sum, group) => sum + group.total, 0);
   const matchingCount = scopedGroups.reduce((sum, group) => sum + group.count, 0);
   const allMatchingCount = groups.reduce((sum, group) => sum + group.count, 0);
   const selectable = clusters.filter((cluster) => !restoredIds.has(cluster.rootId) && !pendingOf(cluster.rootId));
   const selectedIds = selectable.filter((cluster) => selected.has(cluster.rootId)).map((cluster) => cluster.rootId);
-  const scopedActive = allClusters.filter((cluster) => (commodoreId === null || cluster.root.objectiveRecord.commodoreId === commodoreId) && !restoredIds.has(cluster.rootId) && !pendingOf(cluster.rootId));
+  const scopedActive = allClusters.filter((cluster) => (!scope || cluster.root.objectiveRecord.commodoreId === scope)
+    && !restoredIds.has(cluster.rootId) && !pendingOf(cluster.rootId) && matchesText(cluster));
   const old = scopedActive.filter((cluster) => cluster.archivedAt < clock - 30 * RETENTION_DAY_MS);
   const expiringCount = effectiveRetentionDays === null ? 0 : scopedActive.filter((cluster) => expiryBadgeOf(cluster.archivedAt, clock, effectiveRetentionDays) !== null).length;
   const selectedOwners = groups.map((group) => ({ label: group.owner.label, count: group.clusters.filter((cluster) => selectedIds.includes(cluster.rootId)).length })).filter((group) => group.count > 0);
@@ -542,17 +589,22 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     target?.focus();
     focusRequest.current = null;
   });
-  const clearSelection = () => { setSelected(new Set()); anchorRef.current = null; setArmed(null); };
+  const clearSelection = () => { setSelected(new Set()); anchorRef.current = null; setBatchArmed(false); };
   const changeQuery = (value: string) => { setQuery(value); clearSelection(); };
-  const changeScope = (value: string | null) => { setCommodoreId(value); clearSelection(); };
+  const changeScope = (value: string) => {
+    setScope(value);
+    if (value === "other") setAgeFilter("all");
+    clearSelection();
+  };
   const changeAgeFilter = (value: AgeFilter) => { setAgeFilter(value); clearSelection(); };
   const sectionEscape = useContext(SettingsSectionEscape);
   const escape = () => {
-    if (armed) setArmed(null);
+    if (batchArmed) setBatchArmed(false);
     else if (retentionOpen) setRetentionOpen(false);
     else if (selectedIds.length) clearSelection();
     else if (query) { changeQuery(""); searchRef.current?.focus(); }
     else if (ageFilter !== "all") changeAgeFilter("all");
+    else if (scope) changeScope("");
     else return false;
     return true;
   };
@@ -563,7 +615,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   });
   const select = (id: string, extend: boolean) => {
     if (busyRef.current) return;
-    setArmed(null);
+    setBatchArmed(false);
     const ids = selectable.map((cluster) => cluster.rootId);
     if (!ids.includes(id)) return;
     const next = new Set(selectedIds);
@@ -584,7 +636,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const restore = async (ids: readonly string[]) => {
     if (busyRef.current) return;
     const originStore = activeServer ?? getActiveServer();
-    busyRef.current = true; setBusy(true); setArmed(null); setNotice(null);
+    busyRef.current = true; setBusy(true); setBatchArmed(false); setNotice(null);
     const before = entries.filter((entry) => ids.includes(entry.objectiveRecord.id));
     const index = clusters.findIndex((cluster) => cluster.rootId === ids[0]);
     try {
@@ -614,7 +666,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const undo = async (batch: ObjectivePendingPurge, id: string) => {
     if (busyRef.current) return;
     const originStore = activeServer ?? getActiveServer();
-    busyRef.current = true; setBusy(true); setArmed(null);
+    busyRef.current = true; setBusy(true); setBatchArmed(false);
     try {
       await undoObjectivePurge(batch.purgeId, undefined, originStore);
       if (originStore !== getActiveServer()) return;
@@ -627,6 +679,12 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     }
     finally { busyRef.current = false; setBusy(false); }
   };
+  const selectAll = () => {
+    if (busyRef.current) return;
+    setBatchArmed(false);
+    setSelected(new Set(selectable.map((cluster) => cluster.rootId)));
+    anchorRef.current = null;
+  };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!sectionEscape && event.key === "Escape" && !event.nativeEvent.isComposing && escape()) {
       event.preventDefault(); event.stopPropagation(); return;
@@ -635,11 +693,11 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     const input = isDomElement(event.target) && !!event.target.closest("input, textarea, [contenteditable='true']");
     if (!input && event.key === "/") { event.preventDefault(); event.stopPropagation(); searchRef.current?.focus(); return; }
     if (!input && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
-      event.preventDefault(); event.stopPropagation(); setArmed(null); setSelected(new Set(selectable.map((cluster) => cluster.rootId))); return;
+      event.preventDefault(); event.stopPropagation(); selectAll(); return;
     }
   };
 
-  const hasFilter = query.trim().length > 0 || commodoreId !== null || ageFilter !== "all";
+  const hasFilter = query.trim().length > 0 || ageFilter !== "all";
   const countDisplay = hasFilter ? `${matchingCount} / ${total}` : String(total);
   const selectionOpen = selectedIds.length > 0;
   const selectionPresence = usePresence(selectionOpen);
@@ -652,8 +710,22 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     ? { summary: selectionSummaryText, count: selectedIds.length }
     : lastSelectionRef.current;
 
-  const showScopeTabs = groups.length > 1;
-  const showTopCount = !showScopeTabs && (total > 0 || hasFilter);
+  const otherCount = other.reduce((sum, entry) => sum + entry.count, 0);
+  const scopeOptions = [
+    { value: "", label: t("archive.allCommodores") + " " + (allMatchingCount + otherCount) },
+    ...groups.map(({ owner, count, total }) => ({
+      value: owner.commodoreId, ownerId: owner.commodoreId, label: owner.label + " " + count, disabled: total === 0,
+    })),
+    ...(archiveSections.length || scope === "other" ? [{ value: "other", label: t("archive.otherArchives") + " " + otherCount }] : []),
+  ];
+  const ageOptions = [
+    { value: "all", label: t("archive.filterAll") },
+    ...(effectiveRetentionDays === null ? [] : [{ value: "expiring", label: t("archive.filterExpiring", { count: expiringCount }) }]),
+    { value: "old30", label: t("archive.filterOld30", { count: old.length }) },
+  ];
+  const dateFormat = new Intl.DateTimeFormat(LOCALE_TAG[locale], { month: "short", day: "numeric", weekday: "short" });
+  const fullDateFormat = new Intl.DateTimeFormat(LOCALE_TAG[locale], { year: "numeric", month: "short", day: "numeric", weekday: "short" });
+  const timeFormat = new Intl.DateTimeFormat(LOCALE_TAG[locale], { hour: "numeric", minute: "2-digit" });
 
   return (
     <div ref={panelRef} className="archive-sheet" tabIndex={-1} onKeyDownCapture={handleKeyDown}>
@@ -664,7 +736,10 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
         archiveLoaded={archive.snapshot !== null}
         onPreviewDaysChange={setPreviewRetentionDays}
       >
-        {showTopCount ? <span className="archive-sheet-count">{countDisplay}</span> : null}
+        {expiringCount > 0 ? <button type="button" className="archive-sheet-expiring" aria-pressed={ageFilter === "expiring"}
+          onClick={() => changeAgeFilter(ageFilter === "expiring" ? "all" : "expiring")}>
+          {t("archive.filterExpiring", { count: expiringCount })}
+        </button> : null}
       </ArchiveRetention>
       <div className="archive-sheet-toolbar" data-settings-item="archive-search">
         <div className="archive-sheet-tools">
@@ -674,47 +749,21 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
               <path d="M10.8 10.8 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
             <input ref={searchRef} className="archive-sheet-search" value={query} onChange={(event) => changeQuery(event.target.value)} placeholder={t("archive.search")} aria-label={t("archive.search")} />
+            {total > 0 && scope !== "other" ? <span className="archive-sheet-count">{countDisplay}</span> : null}
             {query ? (
               <button type="button" className="archive-sheet-search-clear" aria-label={t("archive.searchClear")} onClick={() => { changeQuery(""); searchRef.current?.focus(); }}>✕</button>
             ) : <kbd className="archive-sheet-search-kbd" aria-hidden="true">/</kbd>}
           </div>
-          <div className="archive-sheet-age-filters" role="group" aria-label={t("archive.filterAria")}>
-            <button type="button" className="archive-sheet-age-pill" aria-pressed={ageFilter === "all"} onClick={() => changeAgeFilter("all")}>{t("archive.filterAll")}</button>
-            {effectiveRetentionDays !== null ? (
-              <button type="button" className="archive-sheet-age-pill is-warn" aria-pressed={ageFilter === "expiring"} onClick={() => changeAgeFilter(ageFilter === "expiring" ? "all" : "expiring")}>
-                {t("archive.filterExpiring", { count: expiringCount })}
-              </button>
-            ) : null}
-            {old.length > 0 ? (
-              <button type="button" className="archive-sheet-age-pill" aria-pressed={ageFilter === "old30"} onClick={() => changeAgeFilter(ageFilter === "old30" ? "all" : "old30")}>
-                {t("archive.filterOld30", { count: old.length })}
-              </button>
-            ) : null}
-          </div>
+          <ArchiveFilter label={t("archive.scope")} value={scope} options={scopeOptions} onChange={changeScope}
+            summary={scope === "other" ? t("archive.otherArchives") : owners.find((owner) => owner.commodoreId === scope)?.label ?? t("archive.scope")} />
+          <ArchiveFilter disabled={scope === "other"} label={t("archive.filterAria")} value={ageFilter} options={ageOptions}
+            onChange={(value) => changeAgeFilter(value as AgeFilter)}
+            summary={ageFilter === "all" ? t("archive.filterAria") : ageFilter === "expiring" ? t("archive.expiring") : t("archive.old")} />
         </div>
-        {showScopeTabs ? (
-          <div className="archive-sheet-tabs" role="group" aria-label={t("archive.scope")}>
-            <button type="button" className="archive-sheet-tab is-all" aria-pressed={commodoreId === null} onClick={() => changeScope(null)}>
-              <span className="archive-sheet-tab-label">{t("archive.allCommodores")}</span><span className="archive-sheet-tab-count">{allMatchingCount}</span>
-            </button>
-            {groups.map(({ owner, total: ownerTotal, count }) => <button key={owner.commodoreId} type="button"
-              className={`archive-sheet-tab${count === 0 ? " is-empty" : ""}`} aria-pressed={commodoreId === owner.commodoreId}
-              aria-disabled={ownerTotal === 0 || undefined} aria-label={`${owner.label} ${count}`} title={owner.label}
-              onClick={() => { if (ownerTotal > 0) changeScope(owner.commodoreId); }}>
-              <ArchiveCommodoreAvatar id={owner.commodoreId} label={owner.label} />
-              <span className="archive-sheet-tab-label">{owner.label}</span><span className="archive-sheet-tab-count">{count}</span>
-            </button>)}
-          </div>
-        ) : null}
-        {ageFilter === "old30" && old.length > 0 ? (
+        {ageFilter === "old30" && selectable.length > 0 ? (
           <div className="archive-sheet-old">
-            <span>{t("archive.oldCount", { count: old.length })}</span>
-            <button type="button" aria-disabled={busy || undefined} onClick={() => {
-              if (busyRef.current) return;
-              setArmed(null);
-              setSelected(new Set(old.map((cluster) => cluster.rootId)));
-              anchorRef.current = null;
-            }}>{t("archive.clearOld")}</button>
+            <span>{t("archive.oldCount", { count: selectable.length })}</span>
+            <button type="button" aria-disabled={busy || undefined} onClick={selectAll}>{t("archive.clearOld")}</button>
           </div>
         ) : null}
       </div>
@@ -725,65 +774,56 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
             <p>{t("archive.noMatches", { query })}</p> : ageFilter !== "all" ?
             <p>{t("archive.noFilterMatches")}</p> : <><strong>{t("archive.emptyTitle")}</strong><p>{t("archive.emptyGuide")}</p><p>{t("archive.emptyDormant")}</p></>}
         </div> : null}
-        <div role="listbox" aria-label={t("archive.title")} aria-multiselectable="true">
+        <div>
           {visibleGroups.map(({ owner, clusters: ownedClusters, count, showTheater }) => <section key={owner.commodoreId} className="archive-sheet-commodore" aria-labelledby={`archive-sheet-owner-${owner.commodoreId}`}>
             <h3 id={`archive-sheet-owner-${owner.commodoreId}`} className="archive-sheet-commodore-head">
               <ArchiveCommodoreAvatar id={owner.commodoreId} label={owner.label} /><span>{owner.label}</span><span className="archive-sheet-section-count">{count}</span>
             </h3>
-            {daysOf(ownedClusters).map((day) => {
-              const label = dayLabelOf(day.at, clock, locale, t);
-              const dayId = `archive-sheet-day-${owner.commodoreId}-${day.key}`;
-              return <section key={day.key} className="archive-sheet-day" aria-labelledby={dayId}>
-                <h4 id={dayId} className="archive-sheet-day-date"><span className="archive-sheet-day-main">{label.main}</span><span className="archive-sheet-day-sub">{label.sub}</span></h4>
-                <div className="archive-sheet-day-items">
-                  {day.clusters.map((cluster) => {
-                    const node = cluster.root.objectiveRecord;
-                    const timeLabel = new Intl.DateTimeFormat(LOCALE_TAG[locale], { hour: "numeric", minute: "2-digit" }).format(cluster.archivedAt);
-                    const theaterLabel = showTheater ? theaterLabelOf(cluster) : null;
-                    const isRestored = restoredIds.has(cluster.rootId);
-                    const pending = pendingOf(cluster.rootId);
-                    const isSelected = selectedIds.includes(cluster.rootId);
-                    const badge = !isRestored && !pending ? expiryBadgeOf(cluster.archivedAt, clock, effectiveRetentionDays) : null;
-                    const willPurge = retentionOpen && badge?.kind === "due";
-                    const index = clusters.indexOf(cluster);
-                    return <article key={cluster.rootId} data-objective-id={cluster.rootId} className={`archive-sheet-item${isSelected ? " is-selected" : ""}${isRestored ? " is-restored" : ""}${pending ? " is-pending" : ""}${willPurge ? " is-will-purge" : ""}`}
-                      role="option" aria-label={node.title} aria-selected={isSelected} aria-disabled={isRestored || !!pending || undefined} tabIndex={0}
-                      onFocus={() => { lastFocused.current = { id: cluster.rootId, index }; }}
-                      onClick={(event) => { if (!isDomElement(event.target) || event.target.closest("button")) return; select(cluster.rootId, event.shiftKey); }}
-                      onKeyDown={(event) => { if (event.key !== " " || event.target !== event.currentTarget) return; event.preventDefault(); if (!event.repeat) select(cluster.rootId, event.shiftKey); }}>
-                      <button
-                        type="button"
-                        className="archive-sheet-check"
-                        role="checkbox"
-                        aria-checked={isSelected}
-                        aria-label={t("archive.selectItemAria", { title: node.title })}
-                        disabled={isRestored || !!pending || busy}
-                        tabIndex={-1}
-                        onClick={(event) => { event.stopPropagation(); select(cluster.rootId, event.shiftKey); }}
-                      >{isSelected ? "✓" : null}</button>
-                      <div className="archive-sheet-item-main">
-                        <p className="archive-sheet-item-title" title={node.title}><Highlight text={node.title} query={query} /></p>
-                        <div className="archive-sheet-item-meta">
-                          <span>{timeLabel}</span>
-                          {theaterLabel ? <span className="archive-sheet-pill"><Highlight text={theaterLabel} query={query} /></span> : null}
-                          {cluster.members.length > 0 ? <span className="archive-sheet-pill" title={cluster.members.join(", ")}>{t("archive.sessionCount", { count: cluster.members.length })}</span> : null}
-                          {badge ? <span className={`archive-sheet-pill ${badge.kind === "due" ? "is-due" : "is-soon"}`}>{badge.kind === "due" ? t("archive.expiryDue") : t("archive.expiryHours", { hours: badge.hours })}</span> : null}
-                        </div>
-                      </div>
-                      <div className="archive-sheet-actions">
-                        {isRestored ? <><span>{t("archive.restored")}</span><span aria-hidden="true">·</span><button type="button" className="archive-sheet-open" onClick={() => open(cluster.rootId)}>{t("archive.open")}</button></> : pending ?
-                          <><span>{t("archive.pending", { seconds: Math.max(0, Math.ceil((pending.purgeAt - clock) / 1000)) })}</span><button type="button" className="archive-sheet-undo" aria-disabled={busy || undefined} onClick={() => { void undo(pending, cluster.rootId); }}>{t("archive.undo")}{pending.objectiveIds.length > 1 ? ` (${pending.objectiveIds.length})` : ""}</button></> :
-                          <><button type="button" className="archive-sheet-restore" aria-disabled={busy || undefined} onClick={() => { void restore([cluster.rootId]); }}>{t("archive.restore")}</button>
-                            <ArchivePurgeButton targetId={cluster.rootId} title={node.title} currentRevision={archive.revision}
-                              preview={(id) => previewObjectivePurge(id, undefined, activeServer ?? getActiveServer())}
-                              purge={(confirmation) => purgeArchivedObjectiveRecords(confirmation, undefined, activeServer ?? getActiveServer())}
-                              armed={armed === cluster.rootId} onArm={() => setArmed(cluster.rootId)} onDisarm={() => setArmed(null)} disabled={busy}
-                              onStart={() => setNotice(null)} onRefused={(message) => { setNotice(message); void refreshObjectiveArchive(); }} onPurged={(result) => { void purged(cluster.rootId, result); }} /></>}
-                      </div>
-                    </article>;
-                  })}
+            {ownedClusters.map((cluster) => {
+              const node = cluster.root.objectiveRecord;
+              const archived = new Date(cluster.archivedAt);
+              const date = archived.getFullYear() === new Date(clock).getFullYear() ? dateFormat : fullDateFormat;
+              const day = isRecent(cluster.archivedAt, clock)
+                ? t(dayKeyOf(cluster.archivedAt) === dayKeyOf(clock) ? "archive.day.today" : "archive.day.yesterday")
+                : date.format(archived);
+              const theaterLabel = showTheater ? theaterLabelOf(cluster) : null;
+              const isRestored = restoredIds.has(cluster.rootId);
+              const pending = pendingOf(cluster.rootId);
+              const isSelected = selectedIds.includes(cluster.rootId);
+              const badge = !isRestored && !pending ? expiryBadgeOf(cluster.archivedAt, clock, effectiveRetentionDays) : null;
+              const willPurge = retentionOpen && badge?.kind === "due";
+              const index = clusters.indexOf(cluster);
+              return <article key={cluster.rootId} data-objective-id={cluster.rootId} className={`archive-sheet-item${isSelected ? " is-selected" : ""}${isRestored ? " is-restored" : ""}${pending ? " is-pending" : ""}${willPurge ? " is-will-purge" : ""}`}
+                aria-label={node.title} onFocus={() => { lastFocused.current = { id: cluster.rootId, index }; }}>
+                <button type="button" className="archive-sheet-item-main" role="checkbox" aria-checked={isSelected}
+                  aria-label={t("archive.selectItemAria", { title: node.title })} aria-describedby={"archive-meta-" + cluster.rootId}
+                  disabled={isRestored || !!pending || busy}
+                  onClick={(event) => select(cluster.rootId, event.shiftKey)}>
+                  <span className="archive-sheet-check" aria-hidden="true">{isSelected ? "✓" : null}</span>
+                  <span className="archive-sheet-item-title" title={node.title}><Highlight text={node.title} query={query} /></span>
+                  <span className="archive-sheet-item-meta" id={"archive-meta-" + cluster.rootId}>
+                    <time title={fullDateFormat.format(archived)}>{day} {timeFormat.format(archived)}</time>
+                    <span title={cluster.members.join(", ")}>{t(cluster.members.length === 1 ? "archive.oneSession" : "archive.sessionCount", { count: cluster.members.length })}</span>
+                    {theaterLabel ? <span><Highlight text={theaterLabel} query={query} /></span> : null}
+                    {badge ? <span className={badge.kind === "due" ? "is-due" : "is-soon"}>{badge.kind === "due" ? t("archive.expiryDue") : t("archive.expiryHours", { hours: badge.hours })}</span> : null}
+                  </span>
+                </button>
+                <div className="archive-sheet-actions">
+                  {isSelected ? <button type="button" className="archive-sheet-skip" onClick={() => {
+                    batchRestoreRef.current?.focus();
+                  }}>{t("archive.selectionActions")}</button> : null}
+                  {isRestored ? <><span>{t("archive.restored")}</span><span aria-hidden="true">·</span><button type="button" className="archive-sheet-open" onClick={() => open(cluster.rootId)}>{t("archive.open")}</button></> : pending ?
+                    <><span>{t("archive.pending", { seconds: Math.max(0, Math.ceil((pending.purgeAt - clock) / 1000)) })}</span><button type="button" className="archive-sheet-undo" aria-disabled={busy || undefined} onClick={() => { void undo(pending, cluster.rootId); }}>{t("archive.undo")}{pending.objectiveIds.length > 1 ? ` (${pending.objectiveIds.length})` : ""}</button></> :
+                    <><button type="button" className="archive-sheet-restore" aria-disabled={busy || undefined} onClick={() => { void restore([cluster.rootId]); }}>{t("archive.restore")}</button>
+                      <ArchiveMore title={node.title}>
+                        <ArchivePurgeButton targetId={cluster.rootId} title={node.title} currentRevision={archive.revision}
+                          preview={(id) => previewObjectivePurge(id, undefined, activeServer ?? getActiveServer())}
+                          purge={(confirmation) => purgeArchivedObjectiveRecords(confirmation, undefined, activeServer ?? getActiveServer())}
+                          disabled={busy}
+                          onStart={() => setNotice(null)} onRefused={(message) => { setNotice(message); void refreshObjectiveArchive(); }} onPurged={(result) => { void purged(cluster.rootId, result); }} />
+                      </ArchiveMore></>}
                 </div>
-              </section>;
+              </article>;
             })}
           </section>)}
         </div>
@@ -798,15 +838,18 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
       {selectionPresence.mounted ? <footer
         className={`archive-sheet-selection${selectionPresence.closing ? " is-closing" : ""}`}
         data-motion-state={selectionPresence.closing ? "closing" : "open"}
-        aria-hidden={selectionPresence.closing || undefined}
+        inert={selectionPresence.closing}
         onAnimationEnd={selectionPresence.onAnimationEnd}
       >
-        <span className="archive-sheet-selection-summary">{shownSelection.summary}</span>
-        <button type="button" className="archive-sheet-restore" aria-disabled={busy || selectionPresence.closing || undefined} onClick={() => { if (!selectionPresence.closing && selectedIds.length > 0) void restore(selectedIds); }}>{t("archive.restoreAll")}</button>
+        <span className="archive-sheet-selection-summary" role="status">{shownSelection.summary}</span>
+        {ageFilter !== "old30" && shownSelection.count < selectable.length ? (
+          <button type="button" className="archive-sheet-deselect" onClick={() => { selectAll(); batchRestoreRef.current?.focus(); }}>{t("archive.selectAll")}</button>
+        ) : null}
+        <button ref={batchRestoreRef} type="button" className="archive-sheet-restore" aria-disabled={busy || selectionPresence.closing || undefined} onClick={() => { if (!selectionPresence.closing && selectedIds.length > 0) void restore(selectedIds); }}>{t("archive.restoreAll")}</button>
         <ArchivePurgeButton targetId="batch" title={t("archive.selected", { count: shownSelection.count })} currentRevision={archive.revision}
           preview={() => previewObjectiveBatch(selectedIds, undefined, activeServer ?? getActiveServer())}
           purge={(confirmation) => purgeArchivedObjectiveRecords(confirmation, undefined, activeServer ?? getActiveServer())}
-          armed={armed === "batch"} onArm={() => setArmed("batch")} onDisarm={() => setArmed(null)} armedLabel={t("archive.purgeBatchArmed", { count: shownSelection.count })} disabled={busy || selectionPresence.closing}
+          armed={batchArmed} onArm={() => setBatchArmed(true)} onDisarm={() => setBatchArmed(false)} armedLabel={t("archive.purgeBatchArmed", { count: shownSelection.count })} disabled={busy || selectionPresence.closing}
           onStart={() => setNotice(null)} onRefused={(message) => { setNotice(message); void refreshObjectiveArchive(); }} onPurged={(result) => { if (selectedIds[0]) void purged(selectedIds[0], result); }} />
         <button type="button" className="archive-sheet-deselect" onClick={() => { if (!selectionPresence.closing) clearSelection(); }}>{t("archive.deselect")}</button>
       </footer> : null}
@@ -877,7 +920,7 @@ export function ArchivePurgeButton({ targetId, title, currentRevision, preview, 
     if (originStore !== getActiveServer()) return;
     if (notice) onRefused(notice); else onPurged(result);
   };
-  return <button type="button" className={`archive-sheet-purge${isArmed ? " is-armed" : ""}`} onClick={() => { void run(); }}
+  return <button type="button" onBlur={() => { if (isArmed) disarm(); }} className={`archive-sheet-purge${isArmed ? " is-armed" : ""}`} onClick={() => { void run(); }}
     onKeyDown={(event) => {
       if (event.repeat && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); event.stopPropagation(); }
       if (event.key === "Escape" && isArmed) { event.preventDefault(); event.stopPropagation(); disarm(); }

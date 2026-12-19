@@ -10820,14 +10820,8 @@ button.fc-inline-ref:focus-visible {
 }
 
 .archive-sheet-count {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--surface-rim);
-  background: var(--ink-deep);
   color: var(--text-secondary);
+  white-space: nowrap;
   font-family: var(--font-ui);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
@@ -10845,38 +10839,41 @@ button.fc-inline-ref:focus-visible {
 .archive-retention {
   flex-shrink: 0;
   padding: 0 32px 10px;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: var(--t-xs);
 }
 .archive-retention-row {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  min-width: 0;
+  gap: 4px;
 }
-.archive-retention-bar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin-left: auto;
+.archive-sheet-expiring {
+  padding: 4px 6px;
+  min-height: 32px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--warn-ink);
+  font-size: var(--t-sm);
+  cursor: pointer;
 }
+.archive-sheet-expiring:hover { background: var(--wash-hover); }
+.archive-sheet-expiring[aria-pressed="true"] { background: var(--wash-selected); }
 .archive-retention-toggle {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-height: 32px;
-  padding: 0 11px;
-  border: 1px solid var(--surface-rim);
-  border-radius: 8px;
-  background: var(--ink-deep);
+  padding: 4px 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
   color: var(--text-primary);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
+  font-size: var(--t-sm);
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-spring), background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 .archive-retention-toggle:hover:not([aria-disabled]) { background: var(--wash-hover); }
 .archive-retention-toggle.is-open { background: var(--wash-selected); }
@@ -10885,15 +10882,15 @@ button.fc-inline-ref:focus-visible {
   height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--text-tertiary);
+  background: var(--text-secondary);
 }
 .archive-retention-toggle.is-on .archive-retention-dot { background: var(--positive-ink); }
 .archive-retention-toggle.is-short .archive-retention-dot,
 .archive-retention-toggle.is-uncertain .archive-retention-dot { background: var(--warn-ink); }
 .archive-retention-summary { min-width: 0; }
 .archive-retention-toggle-action {
-  color: var(--text-tertiary);
-  font-size: var(--t-2xs);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
   margin-left: 2px;
 }
 
@@ -10955,7 +10952,7 @@ button.fc-inline-ref:focus-visible {
   border: 1px solid var(--surface-rim-strong);
   border-radius: var(--radius-md);
   background: var(--ink-deep);
-  max-height: 46dvh;
+  max-height: min(42dvh, 360px);
   overflow-y: auto;
   transform-origin: top center;
   animation: archive-retention-panel-in var(--duration-base) var(--ease-spring) both;
@@ -10977,7 +10974,7 @@ button.fc-inline-ref:focus-visible {
   font-weight: var(--weight-medium);
 }
 .archive-retention-current {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: var(--t-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -11055,8 +11052,8 @@ button.fc-inline-ref:focus-visible {
   font-weight: var(--weight-medium);
 }
 .archive-retention-custom-hint {
-  color: var(--text-tertiary);
-  font-size: var(--t-2xs);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
 }
 .archive-retention-quick {
   display: inline-flex;
@@ -11070,8 +11067,8 @@ button.fc-inline-ref:focus-visible {
   border: 1px solid var(--surface-rim);
   border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--text-tertiary);
-  font-size: var(--t-2xs);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
@@ -11128,8 +11125,8 @@ button.fc-inline-ref:focus-visible {
   margin: 0;
   padding-left: 16px;
   line-height: 1.55;
-  color: var(--text-tertiary);
-  font-size: var(--t-2xs);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
 }
 .archive-retention-help .is-warning { color: var(--warn-ink); }
 .archive-retention-result {
@@ -11176,25 +11173,18 @@ button.fc-inline-ref:focus-visible {
 }
 .archive-retention [aria-disabled="true"] { cursor: default; opacity: 0.45; }
 
-/* ── 검색 · 빠른 필터 · 사령관 칩 툴바 ─────────────────────────────────── */
+/* ── 검색 · 사령관 · 만료 ─────────────────────────────────── */
 .archive-sheet-toolbar {
   flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0 32px 10px;
-  border-bottom: 1px solid var(--surface-rim);
-  min-width: 0;
+  padding: 0 32px 6px;
 }
 .archive-sheet-tools {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  min-width: 0;
 }
 .archive-sheet-search-box {
-  flex: 1 1 200px;
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -11211,7 +11201,7 @@ button.fc-inline-ref:focus-visible {
   width: 13px;
   height: 13px;
   flex-shrink: 0;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 .archive-sheet-search {
   flex: 1 1 auto;
@@ -11226,11 +11216,11 @@ button.fc-inline-ref:focus-visible {
   font-size: var(--t-sm);
   outline: none;
 }
-.archive-sheet-search::placeholder { color: var(--text-tertiary); }
+.archive-sheet-search::placeholder { color: var(--text-secondary); }
 .archive-sheet-search-clear {
   border: 0;
   background: none;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   padding: 2px 5px;
   border-radius: 4px;
   font-size: var(--t-xs);
@@ -11242,106 +11232,50 @@ button.fc-inline-ref:focus-visible {
   padding: 1px 5px;
   border: 1px solid var(--surface-rim);
   border-radius: 4px;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-family: var(--font-code, ui-monospace, monospace);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   line-height: 1.3;
 }
 
-.archive-sheet-age-filters {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.archive-sheet-filter {
+  max-width: 28%;
 }
-.archive-sheet-age-pill {
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
-}
-.archive-sheet-age-pill:hover { color: var(--text-primary); background: var(--wash-hover); }
-.archive-sheet-age-pill[aria-pressed="true"] {
-  background: var(--wash-selected);
-  border-color: var(--surface-rim-strong);
-  color: var(--text-primary);
-  font-weight: var(--weight-bold);
-}
-.archive-sheet-age-pill.is-warn {
-  color: var(--warn-ink);
-  border-color: color-mix(in oklch, var(--warn-ink) 32%, transparent);
-}
-.archive-sheet-age-pill.is-warn[aria-pressed="true"] {
-  background: color-mix(in oklch, var(--warn-ink) 14%, transparent);
-}
-
-.archive-sheet-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-  align-items: center;
+.archive-sheet-filter .fc-select__trigger {
+  min-height: 36px;
   gap: 5px;
+  padding: 0 6px;
+  font-size: var(--t-sm);
+  border-radius: var(--radius-xs);
 }
-.archive-sheet-tab {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  max-width: 196px;
-  padding: 0 10px 0 7px;
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
+.archive-sheet-filter .fc-select__trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
-.archive-sheet-tab.is-all { padding-left: 11px; }
-.archive-sheet-tab:hover:not([aria-disabled="true"]) {
-  background: var(--wash-hover);
+.archive-sheet-filter .fc-select__trigger[data-active="true"] {
   color: var(--text-primary);
-}
-.archive-sheet-tab-label { overflow: hidden; text-overflow: ellipsis; }
-.archive-sheet-tab-count {
-  color: inherit;
-  opacity: 0.72;
-  font-size: var(--t-2xs);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--weight-regular);
-}
-.archive-sheet-tab.is-empty { opacity: 0.45; }
-.archive-sheet-tab[aria-pressed="true"] {
-  background: var(--text-primary);
-  color: var(--dialog-face);
-  border-color: var(--text-primary);
   font-weight: var(--weight-bold);
+  background: var(--wash-selected);
 }
-
+.archive-sheet-filter .fc-select__trigger:focus-visible { box-shadow: var(--focus-face); }
+.archive-sheet-options.fc-select__popup { min-width: 0; }
+.archive-sheet-options .fc-select__option { flex: none; min-width: 0; min-height: 36px; }
+.archive-sheet-options .fc-select__option > span {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
 .archive-sheet-old {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--ink-deep);
-  border: 1px solid var(--surface-rim);
+  padding-top: 6px;
   color: var(--text-secondary);
-  font-size: var(--t-xs);
+  font-size: var(--t-sm);
 }
 
-/* ── 본문 타임라인 목록 (내부 스크롤) ──────────────────────────────────── */
+/* ── 사령관별 목록 (내부 스크롤) ──────────────────────────────────── */
 .archive-sheet-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -11357,9 +11291,7 @@ button.fc-inline-ref:focus-visible {
 
 .archive-sheet-commodore + .archive-sheet-commodore,
 .archive-sheet-other-archives {
-  margin-top: 4px;
-  padding-top: 12px;
-  border-top: 1px solid var(--surface-rim);
+  margin-top: 22px;
 }
 .archive-sheet-commodore-head {
   display: flex;
@@ -11373,56 +11305,12 @@ button.fc-inline-ref:focus-visible {
 }
 .archive-sheet-commodore-head > span:not(.archive-sheet-section-count) { min-width: 0; overflow-wrap: anywhere; }
 
-/* 보관한 날 하나 — 왼쪽 여백열에 날짜, 오른쪽에 그날 항목. */
-.archive-sheet-day {
-  display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
-  column-gap: var(--space-3);
-}
-.archive-sheet-day + .archive-sheet-day {
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--surface-rim);
-}
-.archive-sheet-commodore .archive-sheet-day + .archive-sheet-day { border-top-color: var(--popover-divider); }
-
-.archive-sheet-day-date {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 0;
-  padding: 8px 0 0 var(--space-1);
-  font-weight: var(--weight-regular);
-}
-.archive-sheet-day-main {
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-}
-.archive-sheet-day-sub {
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-variant-numeric: tabular-nums;
-}
-.archive-sheet-day-items {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-/* 플러그인 칸 — 보관한 Objective 목록 아래, 날짜 묶음과 같은 가는 선으로 나뉜다. */
 .archive-sheet-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
 }
-.archive-sheet-day + .archive-sheet-section,
 .archive-sheet-section + .archive-sheet-section {
   padding-top: var(--space-2);
   border-top: 1px solid var(--surface-rim);
@@ -11438,9 +11326,9 @@ button.fc-inline-ref:focus-visible {
   font-weight: var(--weight-medium);
 }
 .archive-sheet-section-count {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-family: var(--font-ui);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-variant-numeric: tabular-nums;
 }
 .archive-sheet-section-body {
@@ -11453,7 +11341,7 @@ button.fc-inline-ref:focus-visible {
 .archive-sheet-empty {
   margin: var(--space-4) 0;
   padding: 16px 12px;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: var(--t-sm);
   line-height: 1.7;
   text-align: center;
@@ -11461,111 +11349,77 @@ button.fc-inline-ref:focus-visible {
 .archive-sheet-empty strong { color: var(--text-secondary); }
 .archive-sheet-empty p { margin: 8px 0 0; }
 
-/* 정돈된 항목 행 — 좌측 체크박스 + 본문(제목·메타 칩) + 우측 액션. */
+/* 항목의 제목과 보조 정보 전체가 하나의 선택 영역이다. */
 .archive-sheet-item {
-  position: relative;
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  min-height: 46px;
-  padding: 7px 10px;
-  border: 1px solid transparent;
+  gap: 6px;
   border-radius: var(--radius-md);
-  min-width: 0;
-  transition: background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring);
 }
-.archive-sheet-item:hover,
-.archive-sheet-item:focus-within { background: var(--wash-hover); }
-.archive-sheet-item.is-selected {
-  background: var(--wash-selected);
-  border-color: var(--surface-rim);
-}
-.archive-sheet-item.is-will-purge {
-  border-color: color-mix(in oklch, var(--coral-ink) 36%, transparent);
+.archive-sheet-item:hover { background: var(--wash-hover); }
+.archive-sheet-item.is-selected { background: var(--wash-selected); }
+.archive-sheet-item:is(.is-will-purge, .is-pending) {
   background: color-mix(in oklch, var(--coral-ink) 8%, transparent);
 }
-.archive-sheet-item.is-pending {
-  opacity: 0.78;
-  background: color-mix(in oklch, var(--coral-ink) 10%, transparent);
+.archive-sheet-item-main {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 3px 10px;
+  padding: 10px 4px;
+  border: 0;
+  border-radius: inherit;
+  text-align: left;
+  background: none;
+  line-height: 1.45;
+  cursor: pointer;
 }
-.archive-sheet-item.is-restored { opacity: 0.68; }
-.archive-sheet-item.is-restored .archive-sheet-item-title { color: var(--text-tertiary); }
-
+.archive-sheet-item-main:disabled { cursor: default; }
 .archive-sheet-check {
+  grid-row: span 2;
+  align-self: center;
+  display: grid;
+  place-items: center;
   width: 16px;
   height: 16px;
-  padding: 0;
-  border: 1.5px solid var(--surface-rim-strong);
+  border: 1px solid var(--text-secondary);
   border-radius: 4px;
-  background: transparent;
   color: var(--dialog-face);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: var(--t-xs);
-  line-height: 1;
-  opacity: 0.45;
-  cursor: pointer;
-  transition: opacity var(--duration-fast) var(--ease-spring), background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring);
 }
-.archive-sheet-item:is(:hover, :focus-within, .is-selected) .archive-sheet-check { opacity: 1; }
-.archive-sheet-check[aria-checked="true"] {
+.archive-sheet-item-main[aria-checked="true"] .archive-sheet-check {
   background: var(--text-primary);
   border-color: var(--text-primary);
-  color: var(--dialog-face);
 }
-.archive-sheet-check:disabled { opacity: 0.25; cursor: default; }
-
-.archive-sheet-item-main {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
+.archive-sheet-item-main:disabled .archive-sheet-check { visibility: hidden; }
+@media (hover: hover) and (pointer: fine) {
+  @container (min-width: 521px) {
+    .archive-sheet:not(:has(.is-selected)) .archive-sheet-item:not(:hover, :focus-within) .archive-sheet-check {
+      opacity: 0;
+    }
+  }
 }
 .archive-sheet-item-title {
-  margin: 0;
-  overflow: hidden;
   color: var(--text-primary);
-  font-size: var(--t-sm);
+  font-size: var(--t-md);
   font-weight: var(--weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.archive-sheet-item-meta,
-.archive-sheet-note {
-  margin: 0;
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
+  overflow-wrap: anywhere;
 }
 .archive-sheet-item-meta {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 5px 6px;
-  font-variant-numeric: tabular-nums;
-}
-.archive-sheet-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border: 1px solid var(--surface-rim);
-  border-radius: 5px;
-  background: var(--ink-deep);
+  gap: 2px 10px;
   color: var(--text-secondary);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-.archive-sheet-pill.is-due {
-  border-color: color-mix(in oklch, var(--coral-ink) 38%, transparent);
-  background: color-mix(in oklch, var(--coral-ink) 12%, transparent);
+.archive-sheet-item-meta .is-due,
+.archive-sheet-item.is-pending .archive-sheet-actions {
   color: var(--coral-ink);
   font-weight: var(--weight-bold);
 }
-.archive-sheet-pill.is-soon {
-  border-color: color-mix(in oklch, var(--warn-ink) 38%, transparent);
-  background: color-mix(in oklch, var(--warn-ink) 12%, transparent);
+.archive-sheet-item-meta .is-soon {
   color: var(--warn-ink);
   font-weight: var(--weight-bold);
 }
@@ -11576,69 +11430,63 @@ button.fc-inline-ref:focus-visible {
   padding: 0 2px;
 }
 
-.archive-sheet-members {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-}
-.archive-sheet-members li { display: flex; gap: var(--space-2); min-width: 0; }
-.archive-sheet-members li.is-child { padding-left: var(--space-3); }
-
-/* 행 액션 — 평상시에도 흐릿하게 드러나 발견성을 지키고, 호버·포커스·선택·무장 시 선명해진다. */
 .archive-sheet-actions {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
-  opacity: 0.56;
-  transition: opacity var(--duration-fast) var(--ease-spring);
-  flex-shrink: 0;
+  gap: 2px;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
 }
-.archive-sheet-item:is(:hover, :focus-within, .is-selected, .is-restored, .is-pending) .archive-sheet-actions,
-.archive-sheet-item:has(.is-armed) .archive-sheet-actions { opacity: 1; }
-
 .archive-sheet-restore,
+.archive-sheet-more-trigger,
 .archive-sheet-purge {
-  height: 27px;
-  min-height: 27px;
+  min-height: 36px;
   padding: 0 9px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-xs);
   background: none;
-  font-size: var(--t-xs);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
-.archive-sheet-restore {
-  border-color: var(--surface-rim);
-  background: var(--ink-deep);
-  color: var(--brass-ink);
-  font-weight: var(--weight-medium);
-}
-.archive-sheet-restore:hover:not(:disabled) {
-  background: var(--wash-hover);
+.archive-sheet-skip {
+  font-size: var(--t-sm);
+  position: absolute;
+  right: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--dialog-face);
   color: var(--text-primary);
+  white-space: nowrap;
+  z-index: 1;
 }
-.archive-sheet-restore:disabled {
-  color: var(--text-tertiary);
-  cursor: default;
+.archive-sheet-skip:not(:focus) { width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); pointer-events: none; }
+.archive-sheet-more { position: relative; }
+.archive-sheet-more-trigger {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
 }
-.archive-sheet-purge { color: var(--text-tertiary); }
-.archive-sheet-purge:hover {
-  color: var(--coral-ink);
-  background: color-mix(in oklch, var(--coral-ink) 10%, transparent);
+.archive-sheet-more-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 1;
+  padding: var(--popover-pad);
+  background: var(--popover-face);
+  border-radius: var(--popover-radius);
+  box-shadow: var(--popover-surface-shadow);
 }
-.archive-sheet-purge[aria-disabled="true"] {
-  cursor: progress;
-  opacity: 0.6;
-}
+.archive-sheet-more-panel.is-above { top: auto; bottom: calc(100% + 4px); }
+.archive-sheet-purge { color: var(--coral-ink); }
+.archive-sheet-restore:hover,
+.archive-sheet-more-trigger:hover,
+.archive-sheet-more-trigger[aria-expanded="true"],
+.archive-sheet-purge:hover { background: var(--wash-hover); }
 .archive-sheet-purge.is-armed {
   position: relative;
   background: var(--danger-fill);
@@ -11676,7 +11524,7 @@ button.fc-inline-ref:focus-visible {
   cursor: pointer;
 }
 
-.archive-sheet-plugin-theater { margin: 6px 4px; color: var(--text-tertiary); font-size: var(--t-xs); }
+.archive-sheet-plugin-theater { margin: 6px 4px; color: var(--text-secondary); font-size: var(--t-xs); }
 
 /* 하단 고정 일괄 작업 바 */
 .archive-sheet-selection {
@@ -11701,24 +11549,25 @@ button.fc-inline-ref:focus-visible {
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   margin-right: auto;
+  overflow-wrap: anywhere;
 }
 .archive-sheet-selection .archive-sheet-restore { font-weight: var(--weight-bold); }
 /* 무장 문구가 길어져도 단추가 다음 줄로 뛰지 않는다 — 두 번째 누름의 포인터 자리를 보존한다. */
-.archive-sheet-selection .archive-sheet-purge { display: inline-grid; align-items: center; }
-.archive-sheet-selection .archive-sheet-purge::before {
+.archive-sheet-purge { display: inline-grid; align-items: center; }
+.archive-sheet-purge::before {
   content: attr(data-armed-label);
   visibility: hidden;
   font-weight: var(--weight-bold);
   grid-area: 1 / 1;
 }
-.archive-sheet-selection .archive-sheet-purge > span { grid-area: 1 / 1; }
+.archive-sheet-purge > span { grid-area: 1 / 1; }
 .archive-sheet-deselect {
   min-height: 28px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-xs);
   background: none;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: var(--t-xs);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
@@ -11726,13 +11575,7 @@ button.fc-inline-ref:focus-visible {
 .archive-sheet-deselect:hover { color: var(--text-primary); background: var(--wash-hover); }
 
 .archive-sheet button[aria-disabled="true"] { cursor: progress; opacity: 0.55; }
-.archive-sheet .archive-sheet-tab[aria-disabled="true"] { cursor: default; opacity: 0.45; }
-.archive-sheet-restore:focus-visible,
-.archive-sheet-purge:focus-visible,
-.archive-retention-toggle:focus-visible,
-.archive-retention-apply:focus-visible,
-.archive-retention-cancel:focus-visible,
-.archive-sheet :is(button, .archive-sheet-item):focus-visible,
+.archive-sheet button:focus-visible,
 .app-toast-link:focus-visible {
   box-shadow: var(--focus-face);
 }
@@ -11743,13 +11586,27 @@ button.fc-inline-ref:focus-visible {
   .archive-sheet-body,
   .archive-sheet-selection { padding-inline: 16px; }
   .archive-sheet-notice { margin-inline: 16px; }
-  .archive-sheet-day { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
-  .archive-sheet-day-date { position: static; flex-direction: row; align-items: baseline; gap: 6px; padding-top: 2px; }
-  .archive-sheet-item { grid-template-columns: 20px minmax(0, 1fr); align-items: start; }
-  .archive-sheet-check { margin-top: 3px; }
-  .archive-sheet-actions { grid-column: 2; justify-content: flex-start; opacity: 1; margin-top: 2px; }
-  .archive-sheet-selection-summary { flex-basis: 100%; }
-  .archive-retention-bar-right { margin-left: 0; }
+  .archive-sheet-tools { gap: 3px; }
+  .archive-sheet-search-kbd, .archive-sheet-count { display: none; }
+  .archive-sheet-filter .fc-select__trigger { padding-inline: 4px; }
+  .archive-sheet-item-main { column-gap: 6px; }
+  .archive-sheet-actions button:not(.archive-sheet-skip), .archive-sheet-selection button, .archive-sheet-filter .fc-select__trigger {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .archive-sheet-selection { gap: 2px 4px; }
+  .archive-sheet-selection .archive-sheet-deselect { padding-inline: 4px; }
+  .archive-sheet-selection .archive-sheet-purge { padding-inline: 5px; }
+  .archive-sheet-selection-summary {
+    flex-basis: 100%;
+    max-height: 4em;
+    overflow-y: auto;
+  }
+  .archive-sheet-item.is-pending .archive-sheet-actions { flex-direction: column; }
+}
+@media (pointer: coarse) {
+  .archive-sheet-actions button:not(.archive-sheet-skip), .archive-sheet-selection button, .archive-sheet-filter .fc-select__trigger,
+  .archive-sheet-options .fc-select__option { min-height: 44px; min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .archive-retention-panel,

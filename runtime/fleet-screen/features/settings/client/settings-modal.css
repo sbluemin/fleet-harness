@@ -382,6 +382,10 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   scrollbar-color: color-mix(in oklch, var(--text-primary) 18%, transparent) transparent;
 }
 
+.settings-modal-header:has(+ .settings-modal-scroll[data-section="archive"]) {
+  padding-bottom: 0;
+}
+
 /* 보관함은 상단 정책·검색 바와 하단 선택 바를 고정하고 목록 본문만 내부 스크롤한다.
    좌측선도 다른 7개 섹션과 같은 40px 축에 맞춘다. */
 .settings-modal-scroll[data-section="archive"] {
@@ -394,7 +398,7 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 4px 0 0;
+  padding: 0;
   gap: 0;
 }
 .settings-modal-scroll[data-section="archive"] .archive-sheet {
@@ -403,17 +407,6 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 }
 .settings-modal-scroll[data-section="archive"] :is(.archive-retention, .archive-sheet-toolbar, .archive-sheet-body, .archive-sheet-notice, .archive-sheet-selection) {
   padding-inline: 40px;
-}
-.settings-modal-scroll[data-section="archive"] .archive-retention {
-  padding-top: 4px;
-  padding-bottom: 10px;
-  border-bottom: 0;
-}
-.settings-modal-scroll[data-section="archive"] .archive-retention-toggle {
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
 }
 .settings-modal-scroll[data-section="archive"] .archive-retention-panel {
   border: 0;
@@ -438,11 +431,6 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   background: transparent;
   color: var(--text-secondary);
 }
-.settings-modal-scroll[data-section="archive"] .archive-sheet-toolbar {
-  padding-bottom: 12px;
-  border-bottom-color: var(--settings-modal-rule-soft);
-  gap: 10px;
-}
 .settings-modal-scroll[data-section="archive"] .archive-sheet-search-box {
   height: 36px;
   padding: 0 12px;
@@ -452,42 +440,6 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 }
 .settings-modal-scroll[data-section="archive"] .archive-sheet-search-box:focus-within {
   box-shadow: var(--field-focus-edge);
-}
-.settings-modal-scroll[data-section="archive"] .archive-sheet-age-filters,
-.settings-modal-scroll[data-section="archive"] .archive-sheet-tabs {
-  gap: 4px 14px;
-}
-.settings-modal-scroll[data-section="archive"] :is(.archive-sheet-age-pill, .archive-sheet-tab) {
-  position: relative;
-  height: auto;
-  padding: 5px 2px 7px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--text-secondary);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-regular);
-}
-.settings-modal-scroll[data-section="archive"] :is(.archive-sheet-age-pill, .archive-sheet-tab):hover:not([aria-disabled="true"]) {
-  background: none;
-  color: var(--text-primary);
-}
-.settings-modal-scroll[data-section="archive"] :is(.archive-sheet-age-pill, .archive-sheet-tab)[aria-pressed="true"] {
-  background: none;
-  border-color: transparent;
-  color: var(--text-primary);
-  font-weight: var(--weight-medium);
-}
-.settings-modal-scroll[data-section="archive"] :is(.archive-sheet-age-pill, .archive-sheet-tab)[aria-pressed="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--brass);
-}
-.settings-modal-scroll[data-section="archive"] .archive-sheet-age-pill.is-warn[aria-pressed="true"]::after {
-  background: var(--warn-ink);
 }
 .settings-modal-scroll[data-section="archive"] .archive-sheet-body {
   padding-top: 14px;
@@ -868,7 +820,7 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 }
 
 /* 조작 어휘 통일:
-   - 배타 단일 선택(.segmented, .remote-subtabs, .archive-sheet-age-pill): 밑줄 2px brass
+   - 배타 단일 선택(.segmented, .remote-subtabs): 밑줄 2px brass
    - 다중 토글 필터(.backend-api-facets): 중립 워시만(밑줄 없음)
    - 인라인 드롭다운 트리거(.settings-font-trigger, .fc-select__trigger): 무테 + 호버 워시 */
 .settings-modal .settings-pane .backend-api-facets {
