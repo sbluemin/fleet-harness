@@ -1214,6 +1214,14 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
   font-size: var(--t-sm);
   overflow-wrap: anywhere;
 }
+/* 좁은 대화에서는 화자 들여쓰기까지 써서 직접 답과 전체 전송을 한 줄에 둔다. */
+@container (max-width: 280px) {
+  .group-chat-column > .group-card.is-decision {
+    width: 100%;
+    margin-left: 0;
+    padding-inline: var(--space-2);
+  }
+}
 .group-card-head { display: flex; align-items: center; gap: var(--space-2); }
 .group-card-who { flex: 1 1 auto; min-width: 0; font-weight: var(--weight-bold); color: var(--text-secondary); }
 /* 맡은 이가 다루는 요청의 한마디 — 사람이 답할 차례가 아니므로 신호색 없이 무채색. */
