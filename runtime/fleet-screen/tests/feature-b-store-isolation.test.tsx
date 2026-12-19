@@ -199,6 +199,8 @@ import {
   setVillageEmblem,
   setVillageLandmark,
   setWeatherMode,
+  setWorldDisplayContrast,
+  setWorldDisplayScale,
   togglePinnedDestination,
   unlockStamp,
   useAmbientChatCollapsed,
@@ -1098,7 +1100,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     cleanups.push(() => uninstallA());
   });
 
-  it("retains the-world:state 13 server keys per server, shares 8 device prefs across servers, and isolates timers and reset", async () => {
+  it("retains the-world:state 13 server keys per server, shares 10 device prefs across servers, and isolates timers and reset", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const storeA = makeServer("srv-a", () => new Response(null, { status: 404 }));
     const storeB = makeServer("srv-b", () => new Response(null, { status: 404 }));
@@ -1144,6 +1146,8 @@ describe("feature-b (다) store multi-server isolation", () => {
       setAmbientChatCollapsed(true);
       setMinimapCollapsed(true);
       setGraphicsQuality("high");
+      setWorldDisplayScale("large");
+      setWorldDisplayContrast("high");
 
       enterTheWorld({ reducedMotion: true });
     });
@@ -1155,6 +1159,8 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(storeA.storage.get("fleet.theWorld.villageBiomes.v1")).toContain("sakura");
     expect(storeA.storage.get("fleet.theWorld.operationFlag.v1")).toContain("Op Alpha");
     expect(testStorage!.storage.device.get("fleet.theWorld.graphicsQuality.v1")).toBe("high");
+    expect(testStorage!.storage.device.get("fleet.theWorld.displayScale.v1")).toBe("large");
+    expect(testStorage!.storage.device.get("fleet.theWorld.displayContrast.v1")).toBe("high");
     expect(testStorage!.storage.device.get("fleet.theWorld.soundMuted.v1")).toBe("1");
 
     // Switch A -> B while A's dive timer is still pending
@@ -1176,7 +1182,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.focusTodaySessions).toBe(0);
     expect(probe.current().snap.pinnedDestinations).toEqual([]);
     expect(probe.current().snap.operationFlag).toBeNull();
-    // B DOES inherit ALL 8 device preferences
+    // B DOES inherit ALL 10 device preferences
     expect(probe.current().snap.soundMuted).toBe(true);
     expect(probe.current().snap.bgmEnabled).toBe(true);
     expect(probe.current().snap.weatherMode).toBe("rain");
@@ -1185,6 +1191,8 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.ambientChatCollapsed).toBe(true);
     expect(probe.current().snap.minimapCollapsed).toBe(true);
     expect(probe.current().snap.graphicsQuality).toBe("high");
+    expect(probe.current().snap.displayScale).toBe("large");
+    expect(probe.current().snap.displayContrast).toBe("high");
 
     // A's pending dive timer settles while B is active: updates ONLY A's bucket, never opens B
     await act(async () => {
@@ -1226,6 +1234,8 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.pinnedDestinations).toEqual(["village:comm-a"]);
     expect(probe.current().snap.operationFlag?.label).toBe("Op Alpha");
     expect(probe.current().snap.graphicsQuality).toBe("eco");
+    expect(probe.current().snap.displayScale).toBe("large");
+    expect(probe.current().snap.displayContrast).toBe("high");
     expect(probe.current().chatCollapsed).toBe(false);
 
     // Cold reload of Server A on the same ScreenStorage restores all 13 server keys + cancels pending exit timer on dispose
@@ -1256,6 +1266,8 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.pinnedDestinations).toEqual(["village:comm-a"]);
     expect(probe.current().snap.operationFlag?.label).toBe("Op Alpha");
     expect(probe.current().snap.graphicsQuality).toBe("eco");
+    expect(probe.current().snap.displayScale).toBe("large");
+    expect(probe.current().snap.displayContrast).toBe("high");
   });
 
   it("disposes The World 3D runtime and detaches canvas on every switch across 20 A <-> B switches while retaining server progress", async () => {

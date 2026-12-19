@@ -22,6 +22,8 @@ import type {
   WorldCameraMode,
   WorldChoreographyCommand,
   WorldChoreographyKind,
+  WorldDisplayContrast,
+  WorldDisplayScale,
   WorldForegroundContext,
   WorldGraphicsQuality,
   WorldInteractionMode,
@@ -118,7 +120,7 @@ export function isWorldForegroundLifecycle(lifecycle: WorldLifecycleState): bool
 export function resolveWorldForegroundContext(lifecycle: WorldLifecycleState): WorldForegroundContext {
   return isWorldForegroundLifecycle(lifecycle) ? "world" : "console";
 }
-// 기기 선호 8키 (`storage.device`)
+// 기기 선호 10키 (`storage.device`)
 const SOUND_MUTED_STORAGE_KEY = "fleet.theWorld.soundMuted.v1";
 const BGM_ENABLED_STORAGE_KEY = "fleet.theWorld.bgmEnabled.v1";
 const WEATHER_MODE_STORAGE_KEY = "fleet.theWorld.weatherMode.v2";
@@ -127,6 +129,8 @@ const AURORA_ENABLED_STORAGE_KEY = "fleet.theWorld.auroraEnabled.v1";
 const AMBIENT_CHAT_COLLAPSED_STORAGE_KEY = "fleet.theWorld.ambientChatCollapsed.v1";
 const MINIMAP_COLLAPSED_STORAGE_KEY = "fleet.theWorld.minimapCollapsed.v1";
 const GRAPHICS_QUALITY_STORAGE_KEY = "fleet.theWorld.graphicsQuality.v1";
+const DISPLAY_SCALE_STORAGE_KEY = "fleet.theWorld.displayScale.v1";
+const DISPLAY_CONTRAST_STORAGE_KEY = "fleet.theWorld.displayContrast.v1";
 // 서버별 영속 13키 (`server.storage`, `LEGACY_SERVER_STORAGE_KEYS` 집 서버 1회 이관 대상)
 const VILLAGE_BIOMES_STORAGE_KEY = "fleet.theWorld.villageBiomes.v1";
 const VILLAGE_LANDMARKS_STORAGE_KEY = "fleet.theWorld.villageLandmarks.v1";
@@ -160,6 +164,8 @@ interface DeviceWorldPrefs {
   ambientChatCollapsed: boolean;
   minimapCollapsed: boolean;
   graphicsQuality: WorldGraphicsQuality;
+  displayScale: WorldDisplayScale;
+  displayContrast: WorldDisplayContrast;
 }
 
 const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
@@ -171,6 +177,8 @@ const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
   ambientChatCollapsed: false,
   minimapCollapsed: false,
   graphicsQuality: "auto",
+  displayScale: "default",
+  displayContrast: "default",
 };
 
 let hydratedDeviceStorage: ScreenStorage | null | undefined = undefined;
@@ -325,6 +333,50 @@ function persistGraphicsQuality(quality: WorldGraphicsQuality): void {
   updateDevicePref("graphicsQuality", quality);
   try {
     readDeviceStorage()?.set(GRAPHICS_QUALITY_STORAGE_KEY, quality);
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function isWorldDisplayScale(value: unknown): value is WorldDisplayScale {
+  return value === "default" || value === "large";
+}
+
+function readInitialDisplayScale(store: KeyValueStore | null): WorldDisplayScale {
+  try {
+    const raw = store?.get(DISPLAY_SCALE_STORAGE_KEY) ?? null;
+    return isWorldDisplayScale(raw) ? raw : "default";
+  } catch {
+    return "default";
+  }
+}
+
+function persistDisplayScale(scale: WorldDisplayScale): void {
+  updateDevicePref("displayScale", scale);
+  try {
+    readDeviceStorage()?.set(DISPLAY_SCALE_STORAGE_KEY, scale);
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function isWorldDisplayContrast(value: unknown): value is WorldDisplayContrast {
+  return value === "default" || value === "high";
+}
+
+function readInitialDisplayContrast(store: KeyValueStore | null): WorldDisplayContrast {
+  try {
+    const raw = store?.get(DISPLAY_CONTRAST_STORAGE_KEY) ?? null;
+    return isWorldDisplayContrast(raw) ? raw : "default";
+  } catch {
+    return "default";
+  }
+}
+
+function persistDisplayContrast(contrast: WorldDisplayContrast): void {
+  updateDevicePref("displayContrast", contrast);
+  try {
+    readDeviceStorage()?.set(DISPLAY_CONTRAST_STORAGE_KEY, contrast);
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -955,6 +1007,8 @@ export interface WorldStoreSnapshot {
   readonly pinnedDestinations: readonly string[];
   readonly soundMuted: boolean;
   readonly graphicsQuality: WorldGraphicsQuality;
+  readonly displayScale: WorldDisplayScale;
+  readonly displayContrast: WorldDisplayContrast;
   readonly timeMode: WorldTimeMode;
   readonly cameraMode: WorldCameraMode;
   readonly choreography: WorldChoreographyCommand | null;
@@ -1022,6 +1076,8 @@ function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
     ambientChatCollapsed: readInitialAmbientChatCollapsed(store),
     minimapCollapsed: readInitialMinimapCollapsed(store),
     graphicsQuality: readInitialGraphicsQuality(store),
+    displayScale: readInitialDisplayScale(store),
+    displayContrast: readInitialDisplayContrast(store),
   };
 }
 
@@ -1107,6 +1163,8 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     pinnedDestinations: readInitialPinnedDestinations(serverStore),
     soundMuted: prefs.soundMuted,
     graphicsQuality: prefs.graphicsQuality,
+    displayScale: prefs.displayScale,
+    displayContrast: prefs.displayContrast,
     timeMode: "day",
     cameraMode: "follow",
     choreography: null,
@@ -1168,6 +1226,8 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     && s.ambientChatCollapsed === prefs.ambientChatCollapsed
     && s.minimapCollapsed === prefs.minimapCollapsed
     && s.graphicsQuality === prefs.graphicsQuality
+    && s.displayScale === prefs.displayScale
+    && s.displayContrast === prefs.displayContrast
   ) {
     return;
   }
@@ -1186,6 +1246,8 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
         ? "expanded"
         : "compact",
     graphicsQuality: prefs.graphicsQuality,
+    displayScale: prefs.displayScale,
+    displayContrast: prefs.displayContrast,
   };
 }
 
@@ -3816,6 +3878,32 @@ export function cycleGraphicsQuality(): WorldGraphicsQuality {
         ? "eco"
         : "auto";
   setGraphicsQuality(next);
+  return next;
+}
+
+export function setWorldDisplayScale(scale: WorldDisplayScale): void {
+  if (storeRef.state.displayScale === scale) return;
+  persistDisplayScale(scale);
+  storeRef.state = { ...storeRef.state, displayScale: scale };
+  emit();
+}
+
+export function toggleWorldDisplayScale(): WorldDisplayScale {
+  const next: WorldDisplayScale = storeRef.state.displayScale === "large" ? "default" : "large";
+  setWorldDisplayScale(next);
+  return next;
+}
+
+export function setWorldDisplayContrast(contrast: WorldDisplayContrast): void {
+  if (storeRef.state.displayContrast === contrast) return;
+  persistDisplayContrast(contrast);
+  storeRef.state = { ...storeRef.state, displayContrast: contrast };
+  emit();
+}
+
+export function toggleWorldDisplayContrast(): WorldDisplayContrast {
+  const next: WorldDisplayContrast = storeRef.state.displayContrast === "high" ? "default" : "high";
+  setWorldDisplayContrast(next);
   return next;
 }
 

@@ -73,7 +73,9 @@ export type WorldIconName =
   | "expand"
   | "collapse"
   | "chevronDown"
-  | "chevronUp";
+  | "chevronUp"
+  | "zoomIn"
+  | "contrast";
 
 export type WorldIconTone =
   | "inherit"
@@ -542,6 +544,18 @@ const ICON_PATHS: Record<WorldIconName, () => ReactElement> = {
   chevronUp: () => (
     <>
       <path d="M6.5 14.5L12 9l5.5 5.5" />
+    </>
+  ),
+  zoomIn: () => (
+    <>
+      <circle cx="10.8" cy="10.8" r="6.2" fill="currentColor" fillOpacity="0.18" />
+      <path d="M15.4 15.4L20 20M10.8 8.2v5.2M8.2 10.8h5.2" />
+    </>
+  ),
+  contrast: () => (
+    <>
+      <circle cx="12" cy="12" r="7.8" />
+      <path d="M12 4.2a7.8 7.8 0 0 1 0 15.6Z" fill="currentColor" fillOpacity="0.82" stroke="none" />
     </>
   ),
 };

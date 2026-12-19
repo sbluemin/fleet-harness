@@ -2334,13 +2334,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const docEl = document.documentElement;
     if (!isForeground) {
       delete docEl.dataset.theWorldSkyPhase;
+      delete docEl.dataset.theWorldContrast;
       return;
     }
     docEl.dataset.theWorldSkyPhase = hudSkyPhase;
+    if (store.displayContrast === "high") {
+      docEl.dataset.theWorldContrast = "high";
+    } else {
+      delete docEl.dataset.theWorldContrast;
+    }
     return () => {
       delete docEl.dataset.theWorldSkyPhase;
+      delete docEl.dataset.theWorldContrast;
     };
-  }, [hudSkyPhase, isForeground]);
+  }, [hudSkyPhase, isForeground, store.displayContrast]);
 
   useEffect(() => {
     runtimeRef.current?.setPhotoFov?.(store.photoMode ? store.photoFov : null);
@@ -5923,6 +5930,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       data-sky-phase={hudSkyPhase}
       data-flying={store.overviewMode ? "true" : undefined}
       data-quality={store.graphicsQuality}
+      data-display-scale={store.displayScale}
+      data-display-contrast={store.displayContrast}
       data-tactical-map-open={tacticalMapOpen ? "true" : undefined}
       data-approval-card-open={approvalCardVisible ? "true" : undefined}
       data-motion-scope="independent"
