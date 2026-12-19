@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
+import { ObjectiveStatusSection } from "./objective-status-section.js";
 import { prefersReducedMotion } from "./motion.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
 import { useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
@@ -80,7 +81,6 @@ export {
   OBJECTIVE_PANEL_WIDTH_SPEC,
 };
 
-const ACCORDION_CLOSE_MS = 220;
 const OBJECTIVE_PANEL_SETTLED_EVENT = "fleet:objective-panel-settled";
 const OPENING_POINTER_GUARD_THRESHOLD = 0.96;
 const ESCAPE_BLOCKING_OVERLAY_SELECTOR =
@@ -140,12 +140,6 @@ const CloseGlyph = () => (
 const ChevronGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="m6 4.2 4 3.8-4 3.8" />
-  </svg>
-);
-
-const SectionChevronGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M4.2 6.2 8 10l3.8-3.8" />
   </svg>
 );
 
@@ -1238,127 +1232,5 @@ export function CommodoreObjectivePanel({
         </>
       )}
     />
-  );
-}
-
-/** 상태별 섹션(시작 전 / 완료 됨) — 절제된 좌측 정렬 토글과 독립 접기·펼치기 전환 래퍼. */
-function ObjectiveStatusSection({
-  section,
-  idBase,
-  label,
-  open,
-  onToggle,
-  children,
-}: {
-  readonly section: PanelSectionKey;
-  readonly idBase: string;
-  readonly label: string;
-  readonly open: boolean;
-  readonly onToggle: () => void;
-  readonly children: ReactNode;
-}) {
-  const toggleId = `${idBase}-${section}-toggle`;
-  const bodyId = `${idBase}-${section}-body`;
-
-  return (
-    <section
-      className="commodore-objective-panel-section"
-      data-objective-panel-section={section}
-      aria-labelledby={toggleId}
-    >
-      <div className="commodore-objective-panel-section-head">
-        <button
-          id={toggleId}
-          type="button"
-          className="commodore-objective-panel-section-toggle"
-          data-objective-panel-section-toggle={section}
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={onToggle}
-        >
-          <span className="commodore-objective-panel-section-label">{label}</span>
-          <span
-            className={`commodore-objective-panel-section-chevron${open ? " is-open" : ""}`}
-            aria-hidden="true"
-          >
-            <SectionChevronGlyph />
-          </span>
-        </button>
-      </div>
-      <ObjectiveSectionFold id={bodyId} open={open}>
-        <div className="commodore-objective-panel-section-items">
-          {children}
-        </div>
-      </ObjectiveSectionFold>
-    </section>
-  );
-}
-
-function ObjectiveSectionFold({
-  id,
-  open,
-  children,
-}: {
-  readonly id: string;
-  readonly open: boolean;
-  readonly children: ReactNode;
-}) {
-  const [mounted, setMounted] = useState(open);
-  const [expanded, setExpanded] = useState(open);
-  useEffect(() => {
-    if (open) {
-      if (!mounted) {
-        setMounted(true);
-        if (prefersReducedMotion() || typeof requestAnimationFrame === "undefined") {
-          setExpanded(true);
-        }
-        return;
-      }
-      if (expanded) return;
-      if (prefersReducedMotion() || typeof requestAnimationFrame === "undefined") {
-        setExpanded(true);
-        return;
-      }
-      let frame2 = 0;
-      const frame1 = requestAnimationFrame(() => {
-        frame2 = requestAnimationFrame(() => {
-          setExpanded(true);
-        });
-      });
-      return () => {
-        cancelAnimationFrame(frame1);
-        if (frame2 !== 0) cancelAnimationFrame(frame2);
-      };
-    }
-    setExpanded(false);
-    if (!mounted) return;
-    if (prefersReducedMotion()) {
-      setMounted(false);
-      return;
-    }
-    const timer = setTimeout(() => {
-      setMounted(false);
-    }, ACCORDION_CLOSE_MS);
-    return () => clearTimeout(timer);
-  }, [open, mounted, expanded]);
-
-  return (
-    <div
-      id={id}
-      className={`commodore-objective-panel-section-fold${expanded ? " is-open" : ""}`}
-      hidden={!mounted || undefined}
-      aria-hidden={!open || undefined}
-      onTransitionEnd={(event) => {
-        if (!open && event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
-          setMounted(false);
-        }
-      }}
-    >
-      {mounted ? (
-        <div className="commodore-objective-panel-section-fold-inner">
-          {children}
-        </div>
-      ) : null}
-    </div>
   );
 }
