@@ -54,7 +54,8 @@ export function parseRoutingAssignRequest(body: unknown): RoutingAssignRequest |
     seen.add(key);
     items.push({ key, prompt });
   }
-  const target = record.target ?? "member";
+  // 구버전 요청은 역할을 추측하지 않고 이전과 같이 전체 후보를 쓴다.
+  const target = record.target === undefined ? "member" : record.target;
   if (target !== "commander" && target !== "member") return undefined;
   return { objectiveId, target, judge, ...(commander ? { commander } : {}), items };
 }
