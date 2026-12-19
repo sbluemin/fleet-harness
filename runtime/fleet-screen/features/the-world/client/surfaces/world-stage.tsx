@@ -3284,10 +3284,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, []);
 
-  // 좌측 콘솔 사이드바에서 사령관/지휘관 클릭 시 더 월드 내부 3D 포커스 + 포물선 점프 착지 후 인사 리액션 + 작전 수첩 열기
+  // 좌측 콘솔 사이드바·목표 헤더에서 사령관/지휘관 클릭 시 더 월드 내부 3D 포커스 + 포물선 점프 착지 후 인사 리액션 + 작전 수첩 열기
   useEffect(() => {
     const req = store.sidebarFocusRequest;
     if (!req || store.lifecycle !== "open") return;
+    if ((req.kind === "objective" || req.kind === "commodore") && actorsRef.current.length === 0) return;
     clearSidebarFocusRequest();
     clearPendingDiveArrival();
     const snap = getWorldStoreSnapshot();
@@ -3332,15 +3333,34 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
 
-    const targetActor = req.kind === "objective" && req.objectiveId
-      ? (actorsRef.current.find((a) => a.objectiveId === req.objectiveId || a.rootObjectiveId === req.objectiveId)
-        ?? actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === req.commodoreId)
-        ?? null)
-      : (actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === req.commodoreId) ?? null);
-    const targetVillage = villagesRef.current.find((v) => v.commodoreId === req.commodoreId) ?? null;
+    const resolvedCommodoreId = req.commodoreId
+      || (req.objectiveId ? deps.resolveObjectiveCommodoreId?.(req.objectiveId) ?? "" : "");
+    const resolveObjectiveActor = (): WorldActorSpec | null => {
+      if (req.kind === "objective" && req.objectiveId) {
+        return (
+          actorsRef.current.find(
+            (a) => a.role === "commander" && (a.objectiveId === req.objectiveId || a.rootObjectiveId === req.objectiveId),
+          )
+          ?? (resolvedCommodoreId
+            ? actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === resolvedCommodoreId)
+            : undefined)
+          ?? actorsRef.current.find((a) => a.objectiveId === req.objectiveId || a.rootObjectiveId === req.objectiveId)
+          ?? null
+        );
+      }
+      return actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === resolvedCommodoreId) ?? null;
+    };
+
+    const targetActor = resolveObjectiveActor();
+    const targetVillage = resolvedCommodoreId
+      ? villagesRef.current.find((v) => v.commodoreId === resolvedCommodoreId) ?? null
+      : null;
 
     const rt = runtimeRef.current;
     const tNow = getWorldT(deps.commodore.language());
+    if (req.kind === "objective" && req.objectiveId) {
+      deps.ensureObjectiveTimeline(req.objectiveId);
+    }
     if (targetActor) {
       if (targetActor.role === "commodore" && targetActor.commodoreId) {
         deps.ensureCommodoreTranscript(targetActor.commodoreId);
@@ -3367,12 +3387,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }
     };
     const openArrivalDrawer = () => {
-      const liveActor = req.kind === "objective" && req.objectiveId
-        ? (actorsRef.current.find((a) => a.objectiveId === req.objectiveId || a.rootObjectiveId === req.objectiveId)
-          ?? actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === req.commodoreId)
-          ?? targetActor)
-        : (actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === req.commodoreId)
-          ?? targetActor);
+      const liveActor = resolveObjectiveActor() ?? targetActor;
       if (!liveActor) return;
       if (req.kind === "objective" && req.objectiveId) {
         openActorPanel(liveActor.id, "goals", req.objectiveId);
@@ -3412,7 +3427,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       triggerArrivalReaction();
       openArrivalDrawer();
     }
-  }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
+  }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, snapshot.actors.length, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
 
   // 캔버스 클릭 & 구역/제독 호버 피킹 (드래그 회전과 구분)
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
@@ -5277,10 +5292,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => {
     if (store.lifecycle !== "open" || panelMode === null) return;
     if (store.sidebarFocusRequest !== null) return;
+    if (store.inspectedObjectiveId !== null) return;
     if (!selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) return;
     if (deps.getViewedCommodoreId() === selectedActor.commodoreId) return;
     deps.syncSelectedCommodoreInConsole?.(selectedActor.commodoreId);
-  }, [deps, panelMode, selectedActor, store.lifecycle, store.sidebarFocusRequest]);
+  }, [deps, panelMode, selectedActor, store.inspectedObjectiveId, store.lifecycle, store.sidebarFocusRequest]);
 
   // 명시적으로 연 원탁 회의(`activeRoundtableTaskforceId`)만 콘솔 선택과 동기화한다(근접·목록 팝오버만으로는 바꾸지 않는다).
   useEffect(() => {

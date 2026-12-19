@@ -3259,7 +3259,7 @@ export function requestSidebarFocusCommodore(commodoreId: string): void {
 }
 
 export function requestSidebarFocusObjective(commodoreId: string, objectiveId: string): void {
-  if (!commodoreId || !objectiveId || !isWorldForegroundLifecycle(storeRef.state.lifecycle)) return;
+  if (!objectiveId || !isWorldForegroundLifecycle(storeRef.state.lifecycle)) return;
   storeRef.state = {
     ...storeRef.state,
     sidebarFocusRequest: {

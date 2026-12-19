@@ -190,6 +190,7 @@ import {
   useTaskforces,
   wasTaskforceRemoved,
 } from "../../../../features/commodore/client/taskforce/state.js";
+import { CommandBoardCardSheet } from "../../../../features/workspace/client/command-board/command-board-card-sheet.js";
 import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
@@ -1289,6 +1290,7 @@ function WorldObjectiveConversationHost({
   actor,
   rootObjectiveId,
   initialFocusObjectiveId = null,
+  initialIntent = null,
   onOpenObjective,
   onOpenCommodore,
   onClose,
@@ -1296,27 +1298,50 @@ function WorldObjectiveConversationHost({
   readonly actor: WorldActorSpec;
   readonly rootObjectiveId: string;
   readonly initialFocusObjectiveId?: string | null | undefined;
+  readonly initialIntent?: WorldConversationInitialIntent | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onClose: () => void;
 }) {
   const locale = activeLocale();
   const cliT = getCommodoreT(locale);
+  const worldT = getWorldT(locale);
   const consoleState = useConsoleState();
   const rawSnapshot = useGroupTimeline(rootObjectiveId);
   const snapshot = useLocalizedSnapshot(rawSnapshot, locale);
   const clusters = useGroupClusters();
   const useRequests = useWorldGroupUseRequests(rootObjectiveId);
   const [answered, setAnswered] = useState<readonly string[]>([]);
+  const hasLiveRecord = useMemo(
+    () => consoleState.objectiveRecords.some((record) => record.id === rootObjectiveId),
+    [consoleState.objectiveRecords, rootObjectiveId],
+  );
+  const defaultView: "detail" | "chat" = !hasLiveRecord || initialIntent === "goals" ? "detail" : "chat";
+  const [viewState, setViewState] = useState<{
+    readonly key: string;
+    readonly mode: "detail" | "chat";
+  }>(() => ({
+    key: `${rootObjectiveId}\0${initialIntent ?? ""}`,
+    mode: defaultView,
+  }));
+  const viewKey = `${rootObjectiveId}\0${initialIntent ?? ""}`;
+  const effectiveView: "detail" | "chat" = !hasLiveRecord
+    ? "detail"
+    : viewState.key === viewKey
+      ? viewState.mode
+      : defaultView;
 
   useEffect(() => {
-    ensureObjectiveTimeline(rootObjectiveId);
+    void loadObjective(rootObjectiveId).catch(() => undefined);
+    if (hasLiveRecord) {
+      ensureObjectiveTimeline(rootObjectiveId);
+    }
     setAnswered([]);
     setContextFlyout(null);
     return () => {
       setContextFlyout(null);
     };
-  }, [rootObjectiveId]);
+  }, [hasLiveRecord, rootObjectiveId]);
 
   const conversation = useMemo(
     () => clusters.find((cluster) => cluster.conversation?.objectiveId === rootObjectiveId)?.conversation ?? null,
@@ -1422,27 +1447,114 @@ function WorldObjectiveConversationHost({
     />
   );
 
+  const resolvedCommodoreId = useMemo(
+    () => actor.commodoreId
+      ?? findAnyObjective(rootObjectiveId)?.commodoreId
+      ?? consoleState.objectiveRecords.find((record) => record.id === rootObjectiveId)?.commodoreId
+      ?? null,
+    [actor.commodoreId, consoleState.objectiveRecords, rootObjectiveId],
+  );
+  const handleSelectRelatedObjective = useCallback((nextId: string) => {
+    onOpenObjective(nextId);
+    return true;
+  }, [onOpenObjective]);
+  const handleOpenOwnerCommodore = useMemo(
+    () => (onOpenCommodore && resolvedCommodoreId ? () => onOpenCommodore(resolvedCommodoreId) : undefined),
+    [onOpenCommodore, resolvedCommodoreId],
+  );
+
   return (
     <WorldRealChatHost
       role={actor.role === "commodore" ? "commander" : actor.role}
       railScope={railScope}
     >
-      <div className="world-objective-flow-body">
-          <OpenUINavigationContext.Provider value={worldOpenUIOpen}>
-            <CommanderFlowConversation
-              snapshot={snapshot}
-              language={locale}
-              variant="canvas"
-              awaitingCheckpoint={Boolean(decision) || useRequests.length > 0}
-              cards={cards}
-              composer={composer}
-              browserNotice={<BrowserActivityLines objectiveId={rootObjectiveId} />}
-              {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
+      <div className="world-objective-view-shell">
+        {hasLiveRecord ? (
+          <div
+            className="world-objective-view-tabs"
+            role="tablist"
+            aria-label={worldT("theWorld.drawer.objectiveViewAria")}
+            data-testid="world-objective-view-tabs"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveView === "detail"}
+              className={`world-objective-view-tab${effectiveView === "detail" ? " is-active" : ""}`}
+              data-testid="world-objective-tab-detail"
+              onClick={() => setViewState({ key: viewKey, mode: "detail" })}
+            >
+              {worldT("theWorld.drawer.objectiveTabDetail")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveView === "chat"}
+              className={`world-objective-view-tab${effectiveView === "chat" ? " is-active" : ""}`}
+              data-testid="world-objective-tab-chat"
+              onClick={() => setViewState({ key: viewKey, mode: "chat" })}
+            >
+              {worldT("theWorld.drawer.objectiveTabChat")}
+            </button>
+          </div>
+        ) : null}
+        {effectiveView === "detail" ? (
+          <div className="world-objective-detail-body" data-testid="world-objective-quest-detail" data-objective-id={rootObjectiveId}>
+            <CommandBoardCardSheet
+              key={rootObjectiveId}
+              objectiveId={rootObjectiveId}
+              language={locale === "ko" ? "ko" : "en"}
+              hideBack
+              hideWorldShortcut
+              resolveTimeline
+              onClose={onClose}
+              onOpenObjective={null}
+              onOpenCommodore={handleOpenOwnerCommodore}
+              onSelectObjective={handleSelectRelatedObjective}
             />
-          </OpenUINavigationContext.Provider>
+          </div>
+        ) : (
+          <div className="world-objective-flow-body">
+            <OpenUINavigationContext.Provider value={worldOpenUIOpen}>
+              <CommanderFlowConversation
+                snapshot={snapshot}
+                language={locale}
+                variant="canvas"
+                awaitingCheckpoint={Boolean(decision) || useRequests.length > 0}
+                cards={cards}
+                composer={composer}
+                browserNotice={<BrowserActivityLines objectiveId={rootObjectiveId} />}
+                {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
+              />
+            </OpenUINavigationContext.Provider>
+          </div>
+        )}
       </div>
     </WorldRealChatHost>
   );
+}
+
+export function useObjectiveTitleInWorld(objectiveId: string | null): string | null {
+  const consoleState = useConsoleState();
+  const boardObjective = useSyncExternalStore(
+    subscribeObjectiveOrFinished,
+    () => (objectiveId ? findAnyObjective(objectiveId) : null),
+    () => null,
+  );
+  if (!objectiveId) return null;
+  return boardObjective?.title
+    ?? consoleState.objectiveRecords.find((record) => record.id === objectiveId)?.title
+    ?? consoleState.nestedObjectiveRecords.find((record) => record.id === objectiveId)?.title
+    ?? null;
+}
+
+export function resolveObjectiveCommodoreIdInWorld(objectiveId: string): string | null {
+  const boardObjective = findAnyObjective(objectiveId);
+  if (boardObjective?.commodoreId) return boardObjective.commodoreId;
+  const state = getConsoleState();
+  return state.objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
+    ?? state.nestedObjectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
+    ?? null;
 }
 
 export function renderActorConversation(props: {
@@ -1453,13 +1565,14 @@ export function renderActorConversation(props: {
   readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onClose: () => void;
 }): ReactNode {
-  // 사령관 드로어 안에서 목표를 클릭해 드릴다운한 경우: 콘솔과 동일한 지휘관 플로우·우측 카드로 전환한다.
+  // 사령관 드로어 안에서 목표를 클릭해 드릴다운한 경우: 콘솔과 동일한 목표 상세·지휘관 플로우로 전환한다.
   if (props.actor.role === "commodore" && props.inspectedObjectiveId) {
     return (
       <WorldObjectiveConversationHost
         key={props.inspectedObjectiveId}
         actor={props.actor}
         rootObjectiveId={props.inspectedObjectiveId}
+        initialIntent={props.initialIntent}
         onOpenObjective={props.onOpenObjective}
         onOpenCommodore={props.onOpenCommodore}
         onClose={props.onClose}
@@ -1489,6 +1602,7 @@ export function renderActorConversation(props: {
         actor={props.actor}
         rootObjectiveId={rootObjectiveId}
         initialFocusObjectiveId={memberObjectiveId}
+        initialIntent={props.initialIntent}
         onOpenObjective={props.onOpenObjective}
         onOpenCommodore={props.onOpenCommodore}
         onClose={props.onClose}

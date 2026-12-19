@@ -15,7 +15,9 @@ import {
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
+import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry-context.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { CaptionTipHost, CaptionWorldGlyph } from "../components/caption-actions.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -318,6 +320,8 @@ export interface CommandBoardCardSheetProps {
   readonly timeline?: ObjectivePanelTimeline;
   /** `true`면 상단 뒤로가기 버튼을 숨긴다(지휘관 채팅 우측 원페이지 상세). */
   readonly hideBack?: boolean;
+  /** `true`면 더 월드 퀘스트 바로가기 글리프를 숨긴다(더 월드 인월드 드로어 내부 렌더용). */
+  readonly hideWorldShortcut?: boolean;
   /** `true`면 `timeline` prop 없이도 사령관 기록에서 메인 언급·보드 흐름을 직접 구독한다. */
   readonly resolveTimeline?: boolean;
   readonly headerAction?: ReactNode;
@@ -529,13 +533,32 @@ function FoldSection({ section, glyph, title, meta, tools, empty, noneLabel, ope
 
 function ObjectiveDetailBody({
   objective, item, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMissionId,
-  section, focusNonce, timeline, hideBack = false, resolveTimeline = false, headerAction, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
+  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, headerAction, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language), [language]);
   const ct = useMemo(() => getCommodoreT(language), [language]);
   const openBriefLink = useObjectiveBriefOpenLink();
   const activeServer = useOptionalActiveServerStore();
+  const { theWorld } = useFeatureRegistry();
+  const subscribeWorldEnabled = useCallback(
+    (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
+    [theWorld],
+  );
+  const readWorldEnabled = useCallback(
+    () => (theWorld?.isEnabled ? theWorld.isEnabled() : false),
+    [theWorld],
+  );
+  const subscribeWorldActive = useCallback(
+    (listener: () => void) => (theWorld?.subscribeActive ? theWorld.subscribeActive(listener) : () => {}),
+    [theWorld],
+  );
+  const readWorldActive = useCallback(
+    () => (theWorld?.isActive ? theWorld.isActive() : false),
+    [theWorld],
+  );
+  const theWorldEnabled = useSyncExternalStore(subscribeWorldEnabled, readWorldEnabled, () => false);
+  const theWorldActive = useSyncExternalStore(subscribeWorldActive, readWorldActive, () => false);
   const objectiveSummaries = useObjectiveSummaries();
   const now = useNow();
 
@@ -2074,6 +2097,13 @@ function ObjectiveDetailBody({
       </div>
   );
 
+  const showWorldShortcut = !hideWorldShortcut
+    && theWorldEnabled
+    && !theWorldActive
+    && typeof theWorld?.enterObjectiveQuest === "function";
+  const worldQuestLabel = t("conversation.pill.openInWorld");
+  const worldQuestAria = t("conversation.pill.openInWorldAria", { title: objective.title });
+
   return (
     <div ref={sheetRootRef} className="command-board-sheet" data-command-board-sheet={objective.id} data-detail-host={item ? "flow" : hideBack ? "commander" : "commodore"} style={accent}>
       <header className="command-board-sheet-topbar">
@@ -2084,6 +2114,20 @@ function ObjectiveDetailBody({
           </button>
         ) : null}
         <h2 className="command-board-sheet-title" title={objective.title}>{objective.title}</h2>
+        {showWorldShortcut ? (
+          <CaptionTipHost label={worldQuestLabel}>
+            <button
+              type="button"
+              className="command-board-icon-btn command-board-world-quest-btn"
+              data-testid="command-board-world-quest-shortcut"
+              data-objective-id={objective.id}
+              aria-label={worldQuestAria}
+              onClick={() => { theWorld.enterObjectiveQuest(commodoreId, objective.id); }}
+            >
+              <CaptionWorldGlyph />
+            </button>
+          </CaptionTipHost>
+        ) : null}
         {missionVisit && (
           <button type="button" className="command-board-link-btn" onClick={() => {
             setMissionVisit(null);

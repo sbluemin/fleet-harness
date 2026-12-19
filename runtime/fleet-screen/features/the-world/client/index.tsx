@@ -10,6 +10,7 @@ import { PortalDockEntry, TheWorldGlyph } from "./surfaces/portal-dock-entry.js"
 export { TheWorldGlyph };
 import { startWormholeCanvas } from "./wormhole-canvas.js";
 import {
+  closeActorInteraction,
   enterTheWorld,
   exitTheWorld,
   getWorldStoreSnapshot,
@@ -132,6 +133,7 @@ export interface TheWorldClient {
   readonly close: () => void;
   readonly focusCommodore: (commodoreId: string) => void;
   readonly focusObjective: (commodoreId: string, objectiveId: string) => void;
+  readonly enterObjectiveQuest: (commodoreId: string, objectiveId: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
   readonly enterTaskforceRoundtable: (taskforceId: string) => void;
   readonly toggleShortcut: () => boolean;
@@ -261,6 +263,21 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     requestSidebarFocusObjective(commodoreId, objectiveId);
   }
 
+  function enterObjectiveQuest(commodoreId: string, objectiveId: string): void {
+    if (!deps.isEnabled() || !objectiveId) return;
+    const resolvedCommodoreId =
+      commodoreId
+      || deps.clusters.get().find((cluster) => cluster.root === objectiveId || cluster.id === objectiveId)?.commodoreId
+      || deps.readObjectiveRecords().find((record) => record.id === objectiveId)?.commodoreId
+      || "";
+    deps.closeCommandBoard?.();
+    if (!isActive()) {
+      closeActorInteraction();
+      enterTheWorld({ reducedMotion: deps.isReducedMotion() });
+    }
+    requestSidebarFocusObjective(resolvedCommodoreId, objectiveId);
+  }
+
   function openTaskforce(taskforceId: string): void {
     if (!isActive()) return;
     requestSidebarOpenTaskforce(taskforceId);
@@ -270,6 +287,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     if (!deps.isEnabled() || !taskforceId) return;
     deps.closeCommandBoard?.();
     if (!isActive()) {
+      closeActorInteraction();
       enterTheWorld({ reducedMotion: deps.isReducedMotion() });
     }
     requestSidebarOpenTaskforce(taskforceId);
@@ -306,6 +324,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     close,
     focusCommodore,
     focusObjective,
+    enterObjectiveQuest,
     openTaskforce,
     enterTaskforceRoundtable,
     toggleShortcut,

@@ -70,6 +70,19 @@ export function CaptionChatGlyph() {
   );
 }
 
+/** 더 월드 — 사이드바 더 월드 입구(`TheWorldGlyph`)와 같은 20면체(D20) 로우폴리 와이어프레임. */
+export function CaptionWorldGlyph() {
+  return (
+    <CaptionGlyph>
+      <path d="M8 1.9 13.3 4.95v6.1L8 14.1 2.7 11.05v-6.1Z" {...STROKE} />
+      <path d="M8 4.8 11.1 10.1H4.9Z" {...STROKE} strokeWidth={1.06} />
+      <path d="M8 1.9v2.9" {...STROKE} strokeWidth={1.06} />
+      <path d="M2.7 4.95 4.9 10.1 8 14.1" {...STROKE} strokeWidth={1.06} />
+      <path d="M13.3 4.95 11.1 10.1 8 14.1" {...STROKE} strokeWidth={1.06} />
+    </CaptionGlyph>
+  );
+}
+
 export interface CaptionTipHostProps {
   /** 말풍선에 적히는 문장. 버튼의 접근 이름과 같은 문자열이어야 한다. */
   readonly label: string;
