@@ -8745,6 +8745,13 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .fc-composer-capsule.has-attachments { flex-wrap: wrap; }
 /* 인용 칩 줄도 첨부 줄처럼 캡슐 맨 위 한 줄을 차지한다 — 입력·원은 그 아래 줄에 남는다. */
 .fc-composer-capsule:has(> .fc-composer-quotes) { flex-wrap: wrap; }
+/* 캡슐 맨 위 선택 트레이(태스크포스 상태 줄 등)도 인용·첨부 줄처럼 한 줄을 차지한다. 트레이가 비어 언마운트되면 이 규칙도 함께
+   사라져 캡슐은 줄바꿈·줄 간격 흔적 없이 원래 모양 그대로다. 높이 0 으로 접힌 줄에도 flex 줄 간격은 남고 음수 여백으로는 줄 크기가
+   0 아래로 줄지 않으므로, 트레이가 있는 동안에는 줄 간격 대신 각 윗줄이 제 아래 간격(--space-2)을 진다 — 트레이는 접힐 때 그 간격까지
+   0 으로 접는다. 트레이의 높이·개폐 모션은 꽂는 표면이 소유한다. */
+.fc-composer-capsule:has(> .fc-composer-top-tray) { flex-wrap: wrap; row-gap: 0; }
+.fc-composer-top-tray { flex: 1 0 100%; min-width: 0; margin-bottom: var(--space-2); }
+.fc-composer-capsule:has(> .fc-composer-top-tray) > :is(.fc-composer-quotes, .fc-composer-attachments) { margin-bottom: var(--space-2); }
 /* 기준 폭 0 — 첨부·인용 줄로 캡슐이 줄바꿈될 때, 내용만큼 넓어지는 입력(field-sizing)이 긴 글에 원들을 다른 줄로 밀어내지 않는다. */
 .fc-composer-input {
   flex: 1 1 0;

@@ -53,6 +53,7 @@ import {
 import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow, TaskforcePause } from "./chain-limit.js";
+import { SupersedeGlyph, TaskforceComposerTray, type TaskforceTrayContent } from "./composer-tray.js";
 import { loadTaskforce, markTaskforceRead, mutateTaskforce, readTaskforce, readTaskforceCursor, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
 import "./taskforce.css";
@@ -1051,50 +1052,38 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
   const composerPlaceholder = state ? state.members.map((memberId) => memberName(memberId, language)).join(" · ") : "";
   const activeSupersedeTarget = supersedesSeq !== null ? bySeq.get(supersedesSeq) ?? null : null;
   const supersedeTargetExcerpt = activeSupersedeTarget ? extractTaskforceExcerpt(activeSupersedeTarget.text, 24) : "";
-  const showComposerBar = groupedStatuses.length > 0 || unreadCount > 0 || latestPersonEntry !== null;
+  const supersedeLabel = supersedesSeq !== null ? t("taskforce.replaceCancel") : t("taskforce.replacePrevious");
+  // 캡슐 안 맨 위 트레이 — 상태·새 답변 이동·활성 대체가 하나라도 있을 때만 열리고, 모두 없으면 접힌 뒤 거둬져 캡슐이 원래 모양(0px)이다.
+  const trayContent: TaskforceTrayContent = {
+    statuses: groupedStatuses.map(({ kind, names }) => ({ kind, names, label: t(`taskforce.status.${kind}`) })),
+    unread: unreadCount > 0 && firstUnreadEntry ? { label: t("taskforce.jumpToUnread", { count: unreadCount }), ariaLabel: t("taskforce.jumpToUnreadAria", { count: unreadCount }) } : null,
+    supersede: supersedesSeq !== null ? (() => {
+      const label = t("taskforce.replacingPrevious", { excerpt: supersedeTargetExcerpt || `#${supersedesSeq}` });
+      return { label, ariaLabel: `${t("taskforce.replaceCancel")} · ${label}` };
+    })() : null,
+  };
+  // 앞선 요청 대체는 평소에도 한 번에 켜고 끌 수 있어야 하므로 캡슐 오른쪽 원형 단추로 둔다(폭 글리프가 없는 컴패니언·더 월드에서도 선다).
+  const supersedeToggle = latestPersonEntry ? (
+    <CaptionTipHost label={supersedeLabel}>
+      <button
+        type="button"
+        className="fc-composer-circle objectives-commodore-composer-action taskforce-supersede-toggle"
+        aria-pressed={supersedesSeq !== null}
+        aria-label={supersedeLabel}
+        onPointerDown={(event) => { event.stopPropagation(); }}
+        onClick={() => setSupersedesSeq((current) => (current !== null ? null : latestPersonEntry.seq))}
+      >
+        <SupersedeGlyph />
+      </button>
+    </CaptionTipHost>
+  ) : null;
+  const trailingActions = supersedeToggle || chatWidth
+    ? <>{supersedeToggle}{chatWidth ? <CommodoreChatWidthButton t={composerT} variant="composer" /> : null}</>
+    : null;
   const renderComposer = () => <div className="taskforce-foot">{failure || snapshot.error ? <p className="taskforce-error" role="alert">{t("taskforce.failed")} {snapshot.error ? <button type="button" className="taskforce-link" onClick={() => void loadTaskforce(id)}>{t("taskforce.retry")}</button> : null}</p> : null}
-    {state && showComposerBar ? (
-      <div className="taskforce-composer-bar">
-        {groupedStatuses.length > 0 ? (
-          <div className="taskforce-status-list" role="status" aria-live="polite">
-            {groupedStatuses.map(({ kind, names }) => (
-              <span key={kind} className={`taskforce-status-item is-${kind}`} data-status={kind}>
-                <span className="taskforce-status-names">{names.join(", ")}</span>
-                <span className="taskforce-status-sep" aria-hidden="true">·</span>
-                <span className="taskforce-status-label">{t(`taskforce.status.${kind}`)}</span>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        <div className="taskforce-composer-actions">
-          {unreadCount > 0 && firstUnreadEntry ? (
-            <button
-              type="button"
-              className="taskforce-composer-action taskforce-unread-jump"
-              aria-label={t("taskforce.jumpToUnreadAria", { count: unreadCount })}
-              onClick={jumpToFirstUnread}
-            >
-              {t("taskforce.jumpToUnread", { count: unreadCount })}
-            </button>
-          ) : null}
-          {latestPersonEntry ? (
-            <button
-              type="button"
-              className="taskforce-composer-action taskforce-supersede-toggle"
-              aria-pressed={supersedesSeq !== null}
-              title={supersedesSeq !== null ? t("taskforce.replaceCancel") : t("taskforce.replacePrevious")}
-              onClick={() => setSupersedesSeq((current) => (current !== null ? null : latestPersonEntry.seq))}
-            >
-              {supersedesSeq !== null
-                ? `${t("taskforce.replacingPrevious", { excerpt: supersedeTargetExcerpt || `#${supersedesSeq}` })} ×`
-                : t("taskforce.replacePrevious")}
-            </button>
-          ) : null}
-        </div>
-      </div>
-    ) : null}
     {state ? <CommodoreComposer t={composerT} theaterId={state.id} surface="taskforce" active
-      trailingActions={chatWidth ? <CommodoreChatWidthButton t={composerT} variant="composer" /> : null}
+      topSlot={<TaskforceComposerTray content={trayContent} onJumpToUnread={jumpToFirstUnread} onCancelSupersede={() => setSupersedesSeq(null)} />}
+      trailingActions={trailingActions}
       placeholder={composerPlaceholder} ariaLabel={t("taskforce.aria.composer")} allowedCommodoreIds={state.members} attachmentPort={port} attachmentLimits={{ max: MAX_TASKFORCE_IMAGES, bytes: MAX_TASKFORCE_IMAGE_BYTES }} sender={async ({ text, attachmentIds, references, clientSendId }) => {
       const mentions = references.flatMap((reference) => typeof reference === "string" ? [] : reference.kind === "commodore" && state.members.includes(reference.id) ? [reference.id] : []);
       const seenPlugins = new Set<string>();

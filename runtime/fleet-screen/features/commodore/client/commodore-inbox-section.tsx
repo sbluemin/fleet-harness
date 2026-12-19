@@ -672,6 +672,11 @@ interface CommodoreComposerProps {
   readonly draftKey?: string;
   /** 메인 데스크톱 사령관·태스크포스 대화에서 전송 버튼 왼쪽에 꽂는 보조 동작(기록 지우기는 사령관만). */
   readonly trailingActions?: ReactNode;
+  /**
+   * 캡슐 안 맨 위(인용·첨부 줄 앞)에 꽂는 선택 트레이 — 태스크포스의 상태·새 답변 이동·활성 대체 표시가 쓴다.
+   * 트레이는 스스로 `fc-composer-top-tray` 뿌리를 그리고, 보일 것이 없으면 아무것도 그리지 않아 캡슐이 원래 모양 그대로 남는다.
+   */
+  readonly topSlot?: ReactNode;
 }
 
 export function CommodoreComposer(props: CommodoreComposerProps) {
@@ -685,7 +690,7 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
  * 입력창 위 한 줄 안내. 외형·첨부 문구는 SDK(`Execution composer primitives`)가 한 벌로 가진다. 「+」 메뉴의 둘째 행만 사령관의 것
  * (「지휘관 참조」)이다.
  */
-function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, decisionDock, decisionShell = false, placeholder, onFail, onClear, surface: surfaceProp, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, decisionDock, decisionShell = false, placeholder, onFail, onClear, surface: surfaceProp, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions, topSlot }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
   const isTaskforce = surfaceProp === "taskforce" || allowedCommodoreIds !== undefined;
   const storageKey = draftKey ?? theaterId;
   const accent = useAvatarAccent(commodoreAvatarKey(theaterId));
@@ -919,6 +924,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   };
   const capsule = (
     <div ref={capsuleRef} className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
+      {topSlot}
       <ComposerQuoteTray store={draft.quotes} t={ct} disabled={sending || clear.busy} onDone={() => inputRef.current?.focus()} />
       <ComposerAttachmentTray store={draft.attachments} t={ct} disabled={sending || clear.busy} />
       <div ref={plusRootRef} className="objectives-commodore-composer-plus-root">
