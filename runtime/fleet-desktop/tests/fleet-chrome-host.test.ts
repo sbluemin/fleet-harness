@@ -297,9 +297,11 @@ describe("createFleetChromeHost", () => {
 
     const oldPeer = await connectRawIpc(cfg.ipcPath);
     oldPeer.send({ type: "relay_auth", token: cfg.token, origin: VALID_ORIGIN });
-    oldPeer.send({ type: "hello", version: "0.0.1", profileId: "p-dev" });
+    oldPeer.send({ type: "hello", version: "0.1.1", profileId: "p-dev" });
     await waitForCondition(() => restarted.status().connected);
 
+    expect(await restarted.run({ action: "preview", input: { frame: true }, owner: "o", participant: "p" }))
+      .toEqual({ value: null });
     const setupRes = await restarted.run({ action: "setup", input: {}, owner: "sys", participant: "sys" });
     expect(setupRes.error).toBeUndefined();
     const reloadMsg = await oldPeer.nextMessage();
