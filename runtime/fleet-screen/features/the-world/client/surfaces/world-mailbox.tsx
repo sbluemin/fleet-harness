@@ -455,6 +455,7 @@ export const WorldMailbox = memo(function WorldMailbox({
 
   const markAllLabel = t("theWorld.mailbox.markAllRead");
   const warpBtnLabel = t("theWorld.mailbox.warpVillage");
+  const warpUnreadBtnLabel = t("theWorld.mailbox.readAndWarpVillage");
   const talkBtnLabel = t("theWorld.questBoard.openDialogue");
 
   return (
@@ -809,7 +810,7 @@ export const WorldMailbox = memo(function WorldMailbox({
                                 }}
                               >
                                 <WorldIcon name="compass" size={12} tone="cerulean" />
-                                <span>{warpBtnLabel}</span>
+                                <span>{unread ? warpUnreadBtnLabel : warpBtnLabel}</span>
                               </button>
                             ) : null}
                             {item.actorId && onOpenDialogue ? (
