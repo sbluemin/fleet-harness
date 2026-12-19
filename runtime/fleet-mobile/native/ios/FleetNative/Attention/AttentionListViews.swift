@@ -139,12 +139,13 @@ struct AttentionFullListView: View {
     HStack(spacing: 10) {
       if embedded {
         if let onOpenMenu {
-          circularHeaderButton(
-            symbol: "line.3.horizontal",
-            label: strings.openMenu,
-            identifier: "attentionListMenuButton",
+          MobileHomeFloatingCircleButton(
+            accessibilityLabel: strings.openMenu,
+            accessibilityIdentifier: "attentionListMenuButton",
             action: onOpenMenu
-          )
+          ) {
+            MobileHomeMenuGlyph()
+          }
         } else {
           Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
         }

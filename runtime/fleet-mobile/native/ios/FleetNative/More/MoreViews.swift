@@ -122,16 +122,13 @@ struct MoreHubView<ToolContent: View, AttentionBadgeView: View>: View {
         if let topBarCenter {
           HStack(spacing: 8) {
             if let onOpenMenu {
-              Button(action: onOpenMenu) {
-                Image(systemName: "line.3.horizontal")
-                  .font(.system(size: 17, weight: .medium))
-                  .foregroundStyle(FleetPalette.text)
-                  .frame(width: 44, height: 44)
-                  .contentShape(Circle())
+              MobileHomeFloatingCircleButton(
+                accessibilityLabel: strings.shortcutsTitle,
+                accessibilityIdentifier: "more.menuButton",
+                action: onOpenMenu
+              ) {
+                MobileHomeMenuGlyph()
               }
-              .buttonStyle(.plain)
-              .accessibilityLabel(strings.shortcutsTitle)
-              .accessibilityIdentifier("more.menuButton")
             }
 
             Spacer(minLength: 4)
@@ -204,12 +201,13 @@ struct MoreHubView<ToolContent: View, AttentionBadgeView: View>: View {
       if let onOpenMenu {
         #if os(iOS)
         ToolbarItem(placement: .topBarLeading) {
-          Button(action: onOpenMenu) {
-            Image(systemName: "line.3.horizontal")
-              .frame(minWidth: 44, minHeight: 44)
+          MobileHomeFloatingCircleButton(
+            accessibilityLabel: strings.shortcutsTitle,
+            accessibilityIdentifier: "more.menuButton",
+            action: onOpenMenu
+          ) {
+            MobileHomeMenuGlyph()
           }
-          .accessibilityLabel(strings.shortcutsTitle)
-          .accessibilityIdentifier("more.menuButton")
         }
         #endif
       }

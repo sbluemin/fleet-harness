@@ -1201,7 +1201,7 @@ private struct ConversationRowView: View {
           }
           .padding(.horizontal, 16)
           .padding(.vertical, 13)
-          .background(agentBackground, in: RoundedRectangle(cornerRadius: bubbleRadius))
+          .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: bubbleRadius))
           .contextMenu {
             if !isStreaming, let onQuote, !text.isEmpty {
               Button {
@@ -1265,10 +1265,6 @@ private struct ConversationRowView: View {
     case .skipped: return (strings.messageSkipped, true)
     case .cliBlocked: return (strings.messageNotSent, true)
     }
-  }
-
-  private var agentBackground: Color {
-    FleetPalette.panel
   }
 }
 
