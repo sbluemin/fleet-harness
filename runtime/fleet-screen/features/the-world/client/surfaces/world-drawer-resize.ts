@@ -18,8 +18,13 @@ const DRAWER_MIN_WIDTH = 360;
 const DRAWER_MAX_WIDTH = 1040;
 /** 드로어 오른쪽 경계와 화면 오른쪽 끝 사이 여백(CSS `--world-drawer-gap`과 같은 값). */
 const DRAWER_EDGE_GAP_PX = 12;
+/** 상단 HUD 아래 배치에서 좌우 나란히 배치로 복귀할 때 필요한 여유 폭(진동 방지). */
+const DRAWER_HUD_CLEAR_HYSTERESIS_PX = 16;
 /** 열린 드로어가 루트에 싣는 오른쪽 경계(px, 루트 좌측 기준) — 토스트·우측 상단 HUD·대화 카메라 프레이밍이 읽는다. */
 export const WORLD_DRAWER_EDGE_VAR = "--world-drawer-edge";
+/** 우측 상단 HUD와 가로로 겹칠 때 드로어 상단을 HUD 아래로 내리는 루트 변수(px). */
+const WORLD_DRAWER_TOP_VAR = "--world-drawer-top";
+const WORLD_DRAWER_CLEARS_HUD_ATTR = "data-drawer-clears-hud";
 
 function getDrawerStage(el: HTMLElement | null): HTMLElement | null {
   return el?.closest<HTMLElement>(".the-world-root") ?? null;
@@ -208,22 +213,162 @@ export function useWorldDrawerResize(
 
   const effectiveWidth = resizeWidth ?? customWidth;
 
-  // 드로어 오른쪽 경계를 루트에 실측해 싣는다(드로어·루트 크기, 사이드바 인셋·컷아웃 변수 변경 시 재측정).
+  // 드로어 오른쪽 경계(`--world-drawer-edge`)와 상단 HUD 회피 오프셋(`--world-drawer-top`)을 루트에 실측해 싣는다.
   useLayoutEffect(() => {
     const drawer = drawerRef.current;
     const stage = getDrawerStage(drawer);
     if (!drawer || !stage) return;
-    let written: string | null = null;
+    let writtenEdge: string | null = null;
+    let writtenTop: string | null = null;
+    let wroteClearsHud = false;
+    let clearsHud = false;
+    let requiredSideBySideWidth = 0;
+    let observedHudCluster: HTMLElement | null = null;
+
+    const readTrailingInset = (): number => {
+      try {
+        return Math.max(
+          0,
+          Number.parseFloat(window.getComputedStyle(stage).getPropertyValue("--titlebar-trailing-width")) || 0,
+        );
+      } catch {
+        return 0;
+      }
+    };
+
+    const setClearsHud = (next: boolean) => {
+      if (next) {
+        if (stage.getAttribute(WORLD_DRAWER_CLEARS_HUD_ATTR) !== "true") {
+          stage.setAttribute(WORLD_DRAWER_CLEARS_HUD_ATTR, "true");
+        }
+        wroteClearsHud = true;
+      } else {
+        if (wroteClearsHud && stage.getAttribute(WORLD_DRAWER_CLEARS_HUD_ATTR) === "true") {
+          stage.removeAttribute(WORLD_DRAWER_CLEARS_HUD_ATTR);
+        }
+        wroteClearsHud = false;
+        if (writtenTop !== null && stage.style.getPropertyValue(WORLD_DRAWER_TOP_VAR) === writtenTop) {
+          stage.style.removeProperty(WORLD_DRAWER_TOP_VAR);
+        }
+        writtenTop = null;
+      }
+      clearsHud = next;
+    };
+
+    const measureHudCollision = (
+      hudCluster: HTMLElement,
+      stageRect: DOMRect,
+      drawerEdge: number,
+      availableRight: number,
+    ): { collides: boolean; maxBarWidth: number } => {
+      const clusterRect = hudCluster.getBoundingClientRect();
+      if (clusterRect.height <= 0 || clusterRect.width <= 0) {
+        return { collides: false, maxBarWidth: 0 };
+      }
+      const bars = hudCluster.querySelectorAll<HTMLElement>(".the-world-bar");
+      let maxBarWidth = 0;
+      let minBarLeft = Number.POSITIVE_INFINITY;
+      let overflowsBar = false;
+      for (const bar of bars) {
+        const rect = bar.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const borderX = Math.max(0, bar.offsetWidth - bar.clientWidth);
+        const barOverflows = bar.scrollWidth > bar.clientWidth + 1;
+        const padRight = barOverflows ? (Number.parseFloat(window.getComputedStyle(bar).paddingRight) || 0) : 0;
+        const contentWidth = bar.scrollWidth + borderX + padRight;
+        if (barOverflows) overflowsBar = true;
+        maxBarWidth = Math.max(maxBarWidth, Math.ceil(Math.max(bar.offsetWidth, rect.width, contentWidth)));
+        minBarLeft = Math.min(minBarLeft, rect.left - stageRect.left);
+      }
+      if (maxBarWidth <= 0) {
+        return { collides: false, maxBarWidth: 0 };
+      }
+      const collides = overflowsBar || availableRight < maxBarWidth || minBarLeft < drawerEdge + DRAWER_EDGE_GAP_PX - 1;
+      return { collides, maxBarWidth };
+    };
+
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => publish());
+    const hudMutationObserver = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => publish());
+
+    const syncHudObservers = (hudCluster: HTMLElement | null) => {
+      if (hudCluster === observedHudCluster) return;
+      if (observedHudCluster) {
+        resizeObserver?.unobserve(observedHudCluster);
+        hudMutationObserver?.disconnect();
+      }
+      observedHudCluster = hudCluster;
+      if (hudCluster) {
+        resizeObserver?.observe(hudCluster);
+        hudMutationObserver?.observe(hudCluster, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["class", "style"],
+        });
+      }
+    };
+
+    const syncHudClearance = (drawerEdge: number) => {
+      if (stage.clientWidth <= 0) return;
+      const hudTop = stage.querySelector<HTMLElement>(".the-world-hud-top");
+      const hudCluster = hudTop?.querySelector<HTMLElement>(".the-world-hud-cluster") ?? null;
+      syncHudObservers(hudCluster);
+      if (!hudTop || !hudCluster) {
+        if (clearsHud) setClearsHud(false);
+        return;
+      }
+      const hudTopStyle = window.getComputedStyle(hudTop);
+      if (
+        hudTopStyle.display === "none"
+        || hudTopStyle.visibility === "hidden"
+        || Number.parseFloat(hudTopStyle.opacity) === 0
+      ) {
+        if (clearsHud) setClearsHud(false);
+        return;
+      }
+
+      const stageRect = stage.getBoundingClientRect();
+      const availableRight = stage.clientWidth - drawerEdge - readTrailingInset() - DRAWER_EDGE_GAP_PX * 2;
+
+      if (clearsHud) {
+        if (availableRight >= requiredSideBySideWidth + DRAWER_HUD_CLEAR_HYSTERESIS_PX) {
+          setClearsHud(false);
+          const recheck = measureHudCollision(hudCluster, stageRect, drawerEdge, availableRight);
+          if (recheck.collides) {
+            requiredSideBySideWidth = Math.max(requiredSideBySideWidth, recheck.maxBarWidth);
+            setClearsHud(true);
+          }
+        }
+      } else {
+        const check = measureHudCollision(hudCluster, stageRect, drawerEdge, availableRight);
+        if (check.collides) {
+          requiredSideBySideWidth = check.maxBarWidth;
+          setClearsHud(true);
+        }
+      }
+
+      if (clearsHud) {
+        const clusterBottom = Math.ceil(hudCluster.getBoundingClientRect().bottom - stageRect.top);
+        const nextTop = `${Math.max(DRAWER_EDGE_GAP_PX, clusterBottom + DRAWER_EDGE_GAP_PX)}px`;
+        if (nextTop !== writtenTop) {
+          writtenTop = nextTop;
+          stage.style.setProperty(WORLD_DRAWER_TOP_VAR, nextTop);
+        }
+      }
+    };
+
     const publish = () => {
       const measuredWidth = Math.max(drawer.offsetWidth, drawer.getBoundingClientRect().width);
       const edge = Math.max(0, Math.ceil(measureDrawerLeft(drawer, stage) + measuredWidth));
-      const next = `${edge}px`;
-      if (next === written) return;
-      written = next;
-      stage.style.setProperty(WORLD_DRAWER_EDGE_VAR, next);
+      const nextEdge = `${edge}px`;
+      if (nextEdge !== writtenEdge) {
+        writtenEdge = nextEdge;
+        stage.style.setProperty(WORLD_DRAWER_EDGE_VAR, nextEdge);
+      }
+      syncHudClearance(edge);
     };
+
     publish();
-    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publish);
     resizeObserver?.observe(drawer);
     resizeObserver?.observe(stage);
     const mutationObserver = typeof MutationObserver === "undefined" ? null : new MutationObserver(publish);
@@ -235,10 +380,17 @@ export function useWorldDrawerResize(
     window.addEventListener("resize", publish);
     return () => {
       resizeObserver?.disconnect();
+      hudMutationObserver?.disconnect();
       mutationObserver?.disconnect();
       window.removeEventListener("resize", publish);
-      if (written !== null && stage.style.getPropertyValue(WORLD_DRAWER_EDGE_VAR) === written) {
+      if (writtenEdge !== null && stage.style.getPropertyValue(WORLD_DRAWER_EDGE_VAR) === writtenEdge) {
         stage.style.removeProperty(WORLD_DRAWER_EDGE_VAR);
+      }
+      if (writtenTop !== null && stage.style.getPropertyValue(WORLD_DRAWER_TOP_VAR) === writtenTop) {
+        stage.style.removeProperty(WORLD_DRAWER_TOP_VAR);
+      }
+      if (wroteClearsHud && stage.getAttribute(WORLD_DRAWER_CLEARS_HUD_ATTR) === "true") {
+        stage.removeAttribute(WORLD_DRAWER_CLEARS_HUD_ATTR);
       }
     };
   }, [drawerRef]);
