@@ -2925,7 +2925,8 @@ function CommandBoardCard({
             onSelect(event.currentTarget, { decisionsOnly: summary.decisions > 0 });
           }}
         >
-          {conversationLine}
+          <span className="command-board-card-conversation-text">{conversationLine}</span>
+          <span className="command-board-review-arrow" aria-hidden="true">→</span>
         </button>
       ) : null}
 
