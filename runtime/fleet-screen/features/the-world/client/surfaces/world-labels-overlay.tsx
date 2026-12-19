@@ -33,6 +33,14 @@ import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js
 import { resolveVillageSkyPinStatus } from "../village-aura-state.js";
 import { resolvePlayerCurrentZone } from "../world-projection.js";
 import { setCurrentZone } from "../world-store.js";
+import {
+  formatWorldActorSignpostAnchor,
+  formatWorldStaticSignpostAnchor,
+  formatWorldVillageSignpostAnchor,
+  isWorldSignpostDisplayable,
+  resolveVisibleWorldSignpostElement,
+  type WorldPresencePanel,
+} from "../world-presence.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { stripInlineMarkdown } from "./world-inline-markdown.js";
 import "./world-live-ticker.css";
@@ -395,6 +403,8 @@ export interface WorldLabelsOverlayProps {
   readonly standupCelebratedId?: string | null | undefined;
   /** 머리 위 점호 요약 카드 클릭 시 해당 사령관 포커스 콜백. */
   readonly onSelectStandupCommodore?: ((commodoreId: string) => void) | undefined;
+  /** 더 월드 공용 협업 표시층 타깃(`world:main`) — 보이는 푯말·라벨 앵커만 등록한다. */
+  readonly presencePanel?: WorldPresencePanel | null | undefined;
 }
 
 export const WorldLabelsOverlay = memo(
@@ -442,12 +452,26 @@ export const WorldLabelsOverlay = memo(
       standupClearedIds,
       standupCelebratedId = null,
       onSelectStandupCommodore,
+      presencePanel = null,
     },
     ref,
   ) {
     const t = getWorldT(locale);
     const villagesRef = useRef(villages);
     villagesRef.current = villages;
+    const villageCommodoreByIdRef = useRef<Map<string, string>>(new Map());
+    villageCommodoreByIdRef.current.clear();
+    for (let i = 0; i < villages.length; i += 1) {
+      const v = villages[i]!;
+      villageCommodoreByIdRef.current.set(v.id, v.commodoreId);
+    }
+    const hoveredTrophyVillageRef = useRef(hoveredTrophyVillage ?? null);
+    hoveredTrophyVillageRef.current = hoveredTrophyVillage ?? null;
+    const presencePanelRef = useRef<WorldPresencePanel | null>(presencePanel);
+    presencePanelRef.current = presencePanel;
+    const presenceAnchorsRef = useRef<
+      Map<string, { readonly anchor: string; readonly element: HTMLElement; readonly off: () => void }>
+    >(new Map());
     const overviewModeRef = useRef(overviewMode);
     overviewModeRef.current = overviewMode;
     useEffect(() => {
@@ -504,6 +528,8 @@ export const WorldLabelsOverlay = memo(
 
     const labelsRootRef = useRef<HTMLDivElement | null>(null);
     const isSuspended = lifecycle === "suspended" || lifecycle === "closed";
+    const anchorsSuppressedRef = useRef(suppressAllLabels || isSuspended || anyModalOpen);
+    anchorsSuppressedRef.current = suppressAllLabels || isSuspended || anyModalOpen;
     const sidebarInsetRef = useRef(0);
     useEffect(() => {
       if (isSuspended) return;
@@ -906,6 +932,138 @@ export const WorldLabelsOverlay = memo(
       }
     }
 
+    const unregisterPresenceAnchor = useCallback((key: string) => {
+      const existing = presenceAnchorsRef.current.get(key);
+      if (!existing) return;
+      presenceAnchorsRef.current.delete(key);
+      existing.off();
+    }, []);
+
+    const clearAllPresenceAnchors = useCallback(() => {
+      for (const entry of presenceAnchorsRef.current.values()) {
+        entry.off();
+      }
+      presenceAnchorsRef.current.clear();
+    }, []);
+
+    const resolveSignpostAnchorId = useCallback((key: string): string | null => {
+      switch (key) {
+        case "guild-hall":
+          return formatWorldStaticSignpostAnchor("guild-hall");
+        case "roundtable":
+          return formatWorldStaticSignpostAnchor("roundtable");
+        case "campfire-bench":
+          return formatWorldStaticSignpostAnchor("campfire");
+        case "notice-board":
+          return formatWorldStaticSignpostAnchor("notice-board");
+        case "trophy-plaque": {
+          const trophyVillage = hoveredTrophyVillageRef.current;
+          return trophyVillage ? formatWorldVillageSignpostAnchor(trophyVillage.commodoreId) : null;
+        }
+        default:
+          break;
+      }
+      if (key.startsWith("village:")) {
+        const villageId = key.slice("village:".length);
+        const commodoreId = villageCommodoreByIdRef.current.get(villageId);
+        if (!commodoreId) return null;
+        // 동일 사령관 마을의 트로피 명판이 동시에 보이면 트로피 명판에 단일 등록을 양보한다.
+        if (
+          presenceAnchorsRef.current.has("trophy-plaque")
+          && hoveredTrophyVillageRef.current?.commodoreId === commodoreId
+        ) {
+          return null;
+        }
+        return formatWorldVillageSignpostAnchor(commodoreId);
+      }
+      if (key.startsWith("actor:")) {
+        return formatWorldActorSignpostAnchor(key.slice("actor:".length));
+      }
+      return null;
+    }, []);
+
+    const syncPresenceAnchor = useCallback(
+      (key: string, wrapper: HTMLDivElement | null | undefined, visible: boolean) => {
+        const panel = presencePanelRef.current;
+        if (!visible || !wrapper || !panel || anchorsSuppressedRef.current) {
+          unregisterPresenceAnchor(key);
+          return;
+        }
+        const anchor = resolveSignpostAnchorId(key);
+        if (!anchor) {
+          unregisterPresenceAnchor(key);
+          return;
+        }
+        const buttonEl = resolveVisibleWorldSignpostElement(wrapper);
+        if (!buttonEl) {
+          unregisterPresenceAnchor(key);
+          return;
+        }
+        if (key === "trophy-plaque") {
+          for (const [otherKey, otherEntry] of presenceAnchorsRef.current) {
+            if (otherKey !== "trophy-plaque" && otherEntry.anchor === anchor) {
+              unregisterPresenceAnchor(otherKey);
+            }
+          }
+        }
+        const existing = presenceAnchorsRef.current.get(key);
+        if (existing && existing.anchor === anchor && existing.element === buttonEl) {
+          return;
+        }
+        if (existing) {
+          presenceAnchorsRef.current.delete(key);
+          existing.off();
+        }
+        const off = panel.registerAnchor({
+          anchor,
+          element: buttonEl,
+          canShowAt: isWorldSignpostDisplayable,
+        });
+        presenceAnchorsRef.current.set(key, { anchor, element: buttonEl, off });
+      },
+      [resolveSignpostAnchorId, unregisterPresenceAnchor],
+    );
+
+    useEffect(() => {
+      if (!presencePanel || suppressAllLabels || isSuspended || anyModalOpen) {
+        clearAllPresenceAnchors();
+      }
+      return () => {
+        clearAllPresenceAnchors();
+      };
+    }, [anyModalOpen, clearAllPresenceAnchors, isSuspended, presencePanel, suppressAllLabels]);
+
+    useEffect(() => {
+      if (!presencePanel || suppressAllLabels || isSuspended || anyModalOpen) return;
+      const cache = appliedPosCacheRef.current;
+      const syncKey = (key: string, el: HTMLDivElement | null | undefined) => {
+        const prev = cache.get(key);
+        syncPresenceAnchor(key, el, Boolean(prev?.visible));
+      };
+      syncKey("guild-hall", guildHallAnchorRef.current);
+      syncKey("roundtable", roundtableAnchorRef.current);
+      syncKey("campfire-bench", campfireBenchAnchorRef.current);
+      syncKey("notice-board", noticeBoardAnchorRef.current);
+      syncKey("trophy-plaque", trophyPlaqueRef.current);
+      for (const [villageId, el] of villageAnchorRefs.current) {
+        syncKey(`village:${villageId}`, el);
+      }
+      for (const [actorId, el] of actorAnchorRefs.current) {
+        syncKey(`actor:${actorId}`, el);
+      }
+    }, [
+      anyModalOpen,
+      hoveredTrophyVillage,
+      isSuspended,
+      labelMetas,
+      overviewMode,
+      presencePanel,
+      standupOpen,
+      suppressAllLabels,
+      syncPresenceAnchor,
+      villages,
+    ]);
+
     const getActorAnchorRef = useCallback((actorId: string) => {
       let cb = actorRefCallbacks.current.get(actorId);
       if (!cb) {
@@ -916,17 +1074,19 @@ export const WorldLabelsOverlay = memo(
               el.dataset.anchorHidden = "true";
               actorAnchorRefs.current.set(actorId, el);
               appliedPosCacheRef.current.delete(`actor:${actorId}`);
+              unregisterPresenceAnchor(`actor:${actorId}`);
             }
           } else {
             actorAnchorRefs.current.delete(actorId);
             appliedPosCacheRef.current.delete(`actor:${actorId}`);
+            unregisterPresenceAnchor(`actor:${actorId}`);
             actorRefCallbacks.current.delete(actorId);
           }
         };
         actorRefCallbacks.current.set(actorId, cb);
       }
       return cb;
-    }, []);
+    }, [unregisterPresenceAnchor]);
 
     const getStandupBodyHitRef = useCallback((actorId: string) => {
       let cb = standupBodyHitRefCallbacks.current.get(actorId);
@@ -1045,17 +1205,19 @@ export const WorldLabelsOverlay = memo(
               el.dataset.anchorHidden = "true";
               villageAnchorRefs.current.set(villageId, el);
               appliedPosCacheRef.current.delete(`village:${villageId}`);
+              unregisterPresenceAnchor(`village:${villageId}`);
             }
           } else {
             villageAnchorRefs.current.delete(villageId);
             appliedPosCacheRef.current.delete(`village:${villageId}`);
+            unregisterPresenceAnchor(`village:${villageId}`);
             villageRefCallbacks.current.delete(villageId);
           }
         };
         villageRefCallbacks.current.set(villageId, cb);
       }
       return cb;
-    }, []);
+    }, [unregisterPresenceAnchor]);
 
     const setPlayerAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
@@ -1092,12 +1254,14 @@ export const WorldLabelsOverlay = memo(
           el.dataset.anchorHidden = "true";
           trophyPlaqueRef.current = el;
           appliedPosCacheRef.current.delete("trophy-plaque");
+          unregisterPresenceAnchor("trophy-plaque");
         }
       } else {
         trophyPlaqueRef.current = null;
         appliedPosCacheRef.current.delete("trophy-plaque");
+        unregisterPresenceAnchor("trophy-plaque");
       }
-    }, []);
+    }, [unregisterPresenceAnchor]);
 
     const setNoticeBoardAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
@@ -1106,12 +1270,14 @@ export const WorldLabelsOverlay = memo(
           el.dataset.anchorHidden = "true";
           noticeBoardAnchorRef.current = el;
           appliedPosCacheRef.current.delete("notice-board");
+          unregisterPresenceAnchor("notice-board");
         }
       } else {
         noticeBoardAnchorRef.current = null;
         appliedPosCacheRef.current.delete("notice-board");
+        unregisterPresenceAnchor("notice-board");
       }
-    }, []);
+    }, [unregisterPresenceAnchor]);
 
     const setGuildHallAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
@@ -1120,12 +1286,14 @@ export const WorldLabelsOverlay = memo(
           el.dataset.anchorHidden = "true";
           guildHallAnchorRef.current = el;
           appliedPosCacheRef.current.delete("guild-hall");
+          unregisterPresenceAnchor("guild-hall");
         }
       } else {
         guildHallAnchorRef.current = null;
         appliedPosCacheRef.current.delete("guild-hall");
+        unregisterPresenceAnchor("guild-hall");
       }
-    }, []);
+    }, [unregisterPresenceAnchor]);
 
     const setRoundtableAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
@@ -1134,12 +1302,14 @@ export const WorldLabelsOverlay = memo(
           el.dataset.anchorHidden = "true";
           roundtableAnchorRef.current = el;
           appliedPosCacheRef.current.delete("roundtable");
+          unregisterPresenceAnchor("roundtable");
         }
       } else {
         roundtableAnchorRef.current = null;
         appliedPosCacheRef.current.delete("roundtable");
+        unregisterPresenceAnchor("roundtable");
       }
-    }, []);
+    }, [unregisterPresenceAnchor]);
 
     const setCampfireBenchAnchorRef = useCallback((el: HTMLDivElement | null) => {
       if (el) {
@@ -1148,12 +1318,14 @@ export const WorldLabelsOverlay = memo(
           el.dataset.anchorHidden = "true";
           campfireBenchAnchorRef.current = el;
           appliedPosCacheRef.current.delete("campfire-bench");
+          unregisterPresenceAnchor("campfire-bench");
         }
       } else {
         campfireBenchAnchorRef.current = null;
         appliedPosCacheRef.current.delete("campfire-bench");
+        unregisterPresenceAnchor("campfire-bench");
       }
-    }, []);
+    }, [unregisterPresenceAnchor]);
 
     const applyAnchorPosition = useCallback((
       key: string,
@@ -1173,6 +1345,7 @@ export const WorldLabelsOverlay = memo(
       const cache = appliedPosCacheRef.current;
       let prev = cache.get(key);
       if (!visible || opacity <= 0.03) {
+        unregisterPresenceAnchor(key);
         if (!prev) {
           el.style.visibility = "hidden";
           el.dataset.anchorHidden = "true";
@@ -1222,6 +1395,7 @@ export const WorldLabelsOverlay = memo(
         delete el.dataset.anchorHidden;
         prev.visible = true;
       }
+      syncPresenceAnchor(key, el, true);
 
       const posChanged =
         Number.isNaN(prev.x)
@@ -1271,7 +1445,7 @@ export const WorldLabelsOverlay = memo(
         el.classList.toggle("is-crowded-dim", focusTier === "dim");
         prev.focusTier = focusTier;
       }
-    }, []);
+    }, [syncPresenceAnchor, unregisterPresenceAnchor]);
 
     useImperativeHandle(ref, () => ({
       applyFramePositions(positions: WorldFrameOverlayPositions) {

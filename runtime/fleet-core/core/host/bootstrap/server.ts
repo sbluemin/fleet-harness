@@ -41,7 +41,7 @@ import { EVENTS_HEARTBEAT_INTERVAL_MS, EVENTS_TICKET_PATH, EVENTS_WS_MAX_BUFFERE
 import { PRESENCE_NEGOTIATION_HEADER_LOWER, parsePresenceAnchor, parsePresenceNegotiationHeader, parsePresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
 import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
 import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClientKind, type EventsWsSocket } from "../transport/events-ws.js";
-import { createPresenceHub } from "../transport/presence-hub.js";
+import { createPresenceHub, type PresenceConnectionContext } from "../transport/presence-hub.js";
 import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
@@ -729,12 +729,43 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const consoleEventSubscribers = new Set<ConsoleEventSubscriber>();
   const eventsTickets = createEventsTicketRegistry();
   const PRESENCE_CONGESTION_BUFFERED_BYTES = 256 * 1024;
+  const WORLD_PRESENCE_ROOM_ID = "main";
+  const WORLD_PRESENCE_MAILBOX_ID = "main";
+  const WORLD_STATIC_SIGNPOSTS = new Set(["guild-hall", "roundtable", "campfire", "notice-board"]);
+  let theWorldPresenceMounted = false;
+  let theWorldPresenceEnabled = false;
   function isLivePresenceCommodore(id: string): boolean {
     return Boolean(ownership && !ownership.isDeleting(id) && ownership.entities.ids().includes(id));
   }
   function presenceObjectiveOwner(id: string): string | null {
     const owner = objectiveRecords.get(id)?.commodoreId ?? archiveStorage.pendingBoardOwner(id);
     return owner && isLivePresenceCommodore(owner) ? owner : null;
+  }
+  function isTheWorldPresenceViewable(context: PresenceConnectionContext): boolean {
+    return (
+      context.isLive()
+      && context.access !== "monitoring"
+      && theWorldPresenceMounted
+      && theWorldPresenceEnabled
+      && Boolean(ownership)
+    );
+  }
+  function isLiveWorldPresenceSignpost(signpostId: string): boolean {
+    if (WORLD_STATIC_SIGNPOSTS.has(signpostId)) return true;
+    const dot = signpostId.indexOf(".");
+    if (dot <= 0 || dot === signpostId.length - 1) return false;
+    const prefix = signpostId.slice(0, dot);
+    const entityId = signpostId.slice(dot + 1);
+    switch (prefix) {
+      case "village":
+      case "commodore":
+        return isLivePresenceCommodore(entityId);
+      case "commander":
+      case "member":
+        return presenceObjectiveOwner(entityId) !== null;
+      default:
+        return false;
+    }
   }
   const presenceHub = createPresenceHub({
     canViewTarget: (context, target) => {
@@ -754,13 +785,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           try { return Boolean(commodore?.taskforce.read(parsed.conversationId)); }
           catch { return false; }
         case "browser-tab":
-        case "world-room":
-        case "world-mailbox":
           // Fail closed until product-specific server registries expose verifiable viewer/epoch state.
           return false;
+        case "world-room":
+          return isTheWorldPresenceViewable(context) && parsed.roomId === WORLD_PRESENCE_ROOM_ID;
+        case "world-mailbox":
+          return isTheWorldPresenceViewable(context) && parsed.mailboxId === WORLD_PRESENCE_MAILBOX_ID;
       }
     },
-    canUseAnchor: (_context, target, anchor) => {
+    canUseAnchor: (context, target, anchor) => {
       const parsedTarget = parsePresenceTarget(target);
       const parsedAnchor = parsePresenceAnchor(anchor);
       if (!parsedTarget || !parsedAnchor) return false;
@@ -768,6 +801,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         const owner = presenceObjectiveOwner(parsedAnchor.cardId);
         return owner !== null && (parsedTarget.boardId === "unified" || owner === parsedTarget.boardId);
       }
+      if (parsedTarget.kind === "world-room") {
+        return (
+          isTheWorldPresenceViewable(context)
+          && parsedTarget.roomId === WORLD_PRESENCE_ROOM_ID
+          && parsedAnchor.kind === "signpost"
+          && isLiveWorldPresenceSignpost(parsedAnchor.signpostId)
+        );
+      }
+      if (parsedTarget.kind === "world-mailbox") return false;
       return true;
     },
   });
@@ -1606,6 +1648,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 「대화 중심 화면」은 Desktop 의 신호등·캡션 띠 자리를 바꾼다 — 테마 이벤트로 셸에 알린다.
       broadcastDesktopThemeChanged(consoleSettingsStore.load().general?.theme ?? "dark");
       if (!next.computerUse) await computerUse.stop();
+      theWorldPresenceEnabled = next.theWorld === true;
+      if (!theWorldPresenceEnabled) {
+        presenceHub.invalidateTarget(`world:${WORLD_PRESENCE_ROOM_ID}`);
+        presenceHub.invalidateTarget(`mailbox:${WORLD_PRESENCE_MAILBOX_ID}`);
+      }
       // 호스트가 원격 보내기를 끄면 원격에 나간 장과 기다리던 요청을 바로 거둔다.
       syncRemotePreview();
       for (const listener of experimentListeners) listener(next);
@@ -3841,7 +3888,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         http: consoleFeaturePorts.http,
         security: consoleFeaturePorts.security,
       });
-      featureCleanupCallbacks.add(() => theWorldFeature.dispose());
+      theWorldPresenceEnabled = readExperimentSettings(consoleSettingsStore).theWorld === true;
+      theWorldPresenceMounted = true;
+      featureCleanupCallbacks.add(() => {
+        theWorldPresenceMounted = false;
+        theWorldPresenceEnabled = false;
+        presenceHub.invalidateTarget(`world:${WORLD_PRESENCE_ROOM_ID}`);
+        presenceHub.invalidateTarget(`mailbox:${WORLD_PRESENCE_MAILBOX_ID}`);
+        theWorldFeature.dispose();
+      });
       for (const route of theWorldFeature.routes) {
         routeRegistry.register(route.path, route.handler);
         executionApiCatalog.push(...route.catalog);
