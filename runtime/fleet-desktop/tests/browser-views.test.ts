@@ -1590,4 +1590,143 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
     host.dispose();
     expect(backing.destroy).toHaveBeenCalledTimes(1);
   });
+
+  it("serializes Input.* commands against in-flight recording Page.captureScreenshot so scaled pointer coordinates are not corrupted", async () => {
+    const encoder = new TextEncoder();
+    const snapshot: DesktopBrowserSnapshot = {
+      generation: 1,
+      epoch: "rec-input-epoch",
+      views: [{ ...view("view-emul"), visible: true }],
+      commands: [],
+    };
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const fetch = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+      const { pathname } = new URL(String(input));
+      if (pathname === DESKTOP_BROWSER_RELAY_PATH) return new Response(null, { status: 204 });
+      if (pathname === DESKTOP_BROWSER_PATH) return Response.json(snapshot);
+      if (pathname === DESKTOP_BROWSER_EVENTS_PATH) {
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            streams.push(controller);
+            controller.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(snapshot)}\n\n`));
+          },
+        }));
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const sampleJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const events: string[] = [];
+    let releaseFirstShot!: () => void;
+    let releaseInput!: () => void;
+    let shotCount = 0;
+    let captureFn: (() => Promise<Buffer>) | undefined;
+
+    const createRecorder = () => ({
+      async run(command: DesktopRecordCommand, capture?: () => Promise<Buffer>): Promise<DesktopRecordReply> {
+        if (command.action === "start") {
+          captureFn = capture;
+          return { status: "started" };
+        }
+        return { status: "cancelled" };
+      },
+      dispose() {},
+    });
+
+    const created: Array<{ partition: string; closed: boolean; commands: string[]; sent?: Array<{ method: string; params: Record<string, unknown> }>; contents: EventEmitter }> = [];
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 2, reclaimFocus: vi.fn() } satisfies PageHost;
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => null,
+      surface: {
+        apply: vi.fn(),
+        target: () => ({ host: shell, page: { x: 0, y: 0, width: 1280, height: 800 } }),
+        lastPage: () => ({ width: 1280, height: 800 }),
+        inputLocked: () => false,
+        refresh: vi.fn(),
+        dispose: vi.fn(),
+      },
+      createView: (partition) => {
+        const fake = fakeView(partition, created);
+        const origSend = fake.webContents.debugger.sendCommand.bind(fake.webContents.debugger);
+        fake.webContents.debugger.sendCommand = (method: string, params?: Record<string, unknown>) => {
+          if (method === "Page.captureScreenshot") {
+            shotCount += 1;
+            const n = shotCount;
+            events.push(`shot${n}:start`);
+            if (n === 1) {
+              return new Promise((resolve) => {
+                releaseFirstShot = () => {
+                  events.push(`shot${n}:end`);
+                  resolve({ data: sampleJpeg.toString("base64") });
+                };
+              });
+            }
+            events.push(`shot${n}:end`);
+            return Promise.resolve({ data: sampleJpeg.toString("base64") });
+          }
+          if (method === "Input.dispatchMouseEvent") {
+            events.push("input:start");
+            return new Promise((resolve) => {
+              releaseInput = () => {
+                events.push("input:end");
+                resolve({});
+              };
+            });
+          }
+          return origSend(method, params);
+        };
+        return fake;
+      },
+      product: () => "Chrome/150",
+      userAgent: () => "Mozilla/5.0",
+      createRecorder,
+      fetch: fetch as unknown as typeof globalThis.fetch,
+    });
+
+    await views.start("http://127.0.0.1:47470");
+    // Start recording via command delta
+    streams[0]!.enqueue(encoder.encode(
+      `event: ${DESKTOP_BROWSER_COMMANDS_EVENT}\ndata: ${JSON.stringify({
+        generation: 2,
+        epoch: "rec-input-epoch",
+        commands: [{ id: 1, viewId: DESKTOP_BROWSER_SHELL_VIEW, method: DESKTOP_BROWSER_RECORD, params: { viewId: "view-emul", command: { action: "start", id: "rec-1" } } }],
+      })}\n\n`,
+    ));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(captureFn).toBeDefined();
+
+    // 1. Begin recording frame capture 1 (in flight)
+    const shot1Promise = captureFn!();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(events).toEqual(["shot1:start"]);
+
+    // 2. Dispatch Input.dispatchMouseEvent while shot1 is still in flight — must wait for shot1!
+    streams[0]!.enqueue(encoder.encode(
+      `event: ${DESKTOP_BROWSER_COMMANDS_EVENT}\ndata: ${JSON.stringify({
+        generation: 3,
+        epoch: "rec-input-epoch",
+        commands: [{ id: 2, viewId: "view-emul", method: "Input.dispatchMouseEvent", params: { type: "mousePressed", x: 1035, y: 734 } }],
+      })}\n\n`,
+    ));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(events).toEqual(["shot1:start"]);
+
+    // 3. Finish shot1 -> input starts; immediately request shot2 -> shot2 must wait for input!
+    releaseFirstShot();
+    await shot1Promise;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(events).toEqual(["shot1:start", "shot1:end", "input:start"]);
+
+    const shot2Promise = captureFn!();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(events).toEqual(["shot1:start", "shot1:end", "input:start"]);
+
+    // 4. Finish input -> shot2 runs!
+    releaseInput();
+    await shot2Promise;
+    expect(events).toEqual(["shot1:start", "shot1:end", "input:start", "input:end", "shot2:start", "shot2:end"]);
+
+    views.stop();
+  });
 });
