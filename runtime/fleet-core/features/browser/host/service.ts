@@ -54,6 +54,68 @@ const SIDE_EFFECT_SETTLE_MS = 500;
 const UPLOAD_MAX_FILES = 10;
 const UPLOAD_MAX_FILE_BYTES = 25 * 1024 * 1024;
 const UPLOAD_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Theater·Objective shared/ 허용 루트 안의 정규화(realpath)된 일반 파일만 통과시킨다.
+ * 심볼릭 링크 탈출·허용 루트 밖 민감 경로·비일반 파일·개수/크기 초과는 fail-closed로 거절한다.
+ */
+export async function validateBrowserUploadFiles(
+  files: readonly string[],
+  rawRoots: readonly string[],
+): Promise<string[]> {
+  if (!Array.isArray(files) || files.length === 0 || files.length > UPLOAD_MAX_FILES) {
+    throw new BrowserPolicyError("browser_upload_invalid", `files must contain between 1 and ${UPLOAD_MAX_FILES} file paths.`);
+  }
+  const canonicalRoots: string[] = [];
+  for (const root of rawRoots) {
+    if (typeof root !== "string" || !root.trim()) continue;
+    try {
+      const real = await fs.realpath(root);
+      const stat = await fs.stat(real);
+      if (stat.isDirectory() && !canonicalRoots.includes(real)) canonicalRoots.push(real);
+    } catch { /* 없는 루트는 무시한다. */ }
+  }
+  if (canonicalRoots.length === 0) {
+    throw new BrowserPolicyError("browser_upload_path_denied", "No allowed upload directory is available for this caller.");
+  }
+  const isWithinRoot = (root: string, candidate: string): boolean => {
+    const rel = path.relative(root, candidate);
+    return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  };
+  const canonicalFiles: string[] = [];
+  let totalBytes = 0;
+  for (const rawFile of files) {
+    if (typeof rawFile !== "string" || !rawFile.trim() || rawFile.includes("\0")) {
+      throw new BrowserPolicyError("browser_upload_invalid", "Each file path must be a valid non-empty path.");
+    }
+    if (!path.isAbsolute(rawFile)) {
+      throw new BrowserPolicyError("browser_upload_path_denied", `Upload path must be an absolute path within an allowed directory: ${rawFile}`);
+    }
+    let realFile: string;
+    let stat: Awaited<ReturnType<typeof fs.stat>>;
+    try {
+      realFile = await fs.realpath(rawFile);
+      stat = await fs.stat(realFile);
+    } catch {
+      throw new BrowserPolicyError("browser_upload_invalid", `Upload file does not exist or cannot be read: ${rawFile}`);
+    }
+    if (!stat.isFile()) {
+      throw new BrowserPolicyError("browser_upload_invalid", `Upload target must be a regular file: ${rawFile}`);
+    }
+    if (!canonicalRoots.some((root) => isWithinRoot(root, realFile))) {
+      throw new BrowserPolicyError("browser_upload_path_denied", `Upload path is outside allowed Theater or Objective shared directories: ${rawFile}`);
+    }
+    if (stat.size > UPLOAD_MAX_FILE_BYTES) {
+      throw new BrowserPolicyError("browser_upload_invalid", `Upload file exceeds the ${UPLOAD_MAX_FILE_BYTES} byte per-file limit: ${path.basename(realFile)}`);
+    }
+    totalBytes += stat.size;
+    if (totalBytes > UPLOAD_MAX_TOTAL_BYTES) {
+      throw new BrowserPolicyError("browser_upload_invalid", `Total upload size exceeds the ${UPLOAD_MAX_TOTAL_BYTES} byte limit.`);
+    }
+    canonicalFiles.push(realFile);
+  }
+  return canonicalFiles;
+}
 const TEXT_LIMIT = 200_000;
 /**
  * `resolution: "device"` 캡처의 상한. 기기 배율은 셸이 알린 화면 배율(pane.scale)을 따르되 이 배율을 넘지 않고,
@@ -6248,6 +6310,10 @@ export class BrowserService {
     return out?.status ?? "set";
   }
 
+  allowedUploadRoots(caller: BrowserCaller): readonly string[] {
+    return this.deps.allowedUploadRoots?.(caller) ?? [];
+  }
+
   /**
    * F1: Theater·Objective shared/ 허용 루트 안의 정규화(realpath)된 일반 파일만 <input type="file">에 첨부한다.
    * 심볼릭 링크 탈출·허용 루트 밖 민감 경로·비일반 파일·개수/크기 초과는 fail-closed로 거절한다.
@@ -6259,58 +6325,7 @@ export class BrowserService {
     files: readonly string[],
     tabId?: string | null,
   ): Promise<{ readonly dispatched: true; readonly ref: string; readonly method: "upload"; readonly count: number; readonly files: readonly string[] }> {
-    if (!Array.isArray(files) || files.length === 0 || files.length > UPLOAD_MAX_FILES) {
-      throw new BrowserPolicyError("browser_upload_invalid", `files must contain between 1 and ${UPLOAD_MAX_FILES} file paths.`);
-    }
-    const rawRoots = this.deps.allowedUploadRoots?.(caller) ?? [];
-    const canonicalRoots: string[] = [];
-    for (const root of rawRoots) {
-      if (typeof root !== "string" || !root.trim()) continue;
-      try {
-        const real = await fs.realpath(root);
-        const stat = await fs.stat(real);
-        if (stat.isDirectory() && !canonicalRoots.includes(real)) canonicalRoots.push(real);
-      } catch { /* 없는 루트는 무시한다. */ }
-    }
-    if (canonicalRoots.length === 0) {
-      throw new BrowserPolicyError("browser_upload_path_denied", "No allowed upload directory is available for this caller.");
-    }
-    const isWithinRoot = (root: string, candidate: string): boolean => {
-      const rel = path.relative(root, candidate);
-      return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-    };
-    const canonicalFiles: string[] = [];
-    let totalBytes = 0;
-    for (const rawFile of files) {
-      if (typeof rawFile !== "string" || !rawFile.trim() || rawFile.includes("\0")) {
-        throw new BrowserPolicyError("browser_upload_invalid", "Each file path must be a valid non-empty path.");
-      }
-      if (!path.isAbsolute(rawFile)) {
-        throw new BrowserPolicyError("browser_upload_path_denied", `Upload path must be an absolute path within an allowed directory: ${rawFile}`);
-      }
-      let realFile: string;
-      let stat: Awaited<ReturnType<typeof fs.stat>>;
-      try {
-        realFile = await fs.realpath(rawFile);
-        stat = await fs.stat(realFile);
-      } catch {
-        throw new BrowserPolicyError("browser_upload_invalid", `Upload file does not exist or cannot be read: ${rawFile}`);
-      }
-      if (!stat.isFile()) {
-        throw new BrowserPolicyError("browser_upload_invalid", `Upload target must be a regular file: ${rawFile}`);
-      }
-      if (!canonicalRoots.some((root) => isWithinRoot(root, realFile))) {
-        throw new BrowserPolicyError("browser_upload_path_denied", `Upload path is outside allowed Theater or Objective shared directories: ${rawFile}`);
-      }
-      if (stat.size > UPLOAD_MAX_FILE_BYTES) {
-        throw new BrowserPolicyError("browser_upload_invalid", `Upload file exceeds the ${UPLOAD_MAX_FILE_BYTES} byte per-file limit: ${path.basename(realFile)}`);
-      }
-      totalBytes += stat.size;
-      if (totalBytes > UPLOAD_MAX_TOTAL_BYTES) {
-        throw new BrowserPolicyError("browser_upload_invalid", `Total upload size exceeds the ${UPLOAD_MAX_TOTAL_BYTES} byte limit.`);
-      }
-      canonicalFiles.push(realFile);
-    }
+    const canonicalFiles = await validateBrowserUploadFiles(files, this.allowedUploadRoots(caller));
 
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);

@@ -12,7 +12,7 @@ import {
 import { z } from "zod";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { objectiveIdFromSessionLabel } from "../../computer-use/host/mcp.js";
-import { GLOBAL_BROWSER_OWNER_ID } from "./service.js";
+import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, validateBrowserUploadFiles } from "./service.js";
 import {
   SESSION_BROWSER_OWNER_PREFIX,
   describeArgumentIssue,
@@ -469,6 +469,70 @@ function stripCallerFields(input: Record<string, unknown>): Record<string, unkno
   return out;
 }
 
+const SINGLE_CHROME_SCHEMAS = new Map<string, z.ZodType>(
+  CHROME_TOOL_SPECS
+    .filter((spec) => spec.id !== "browser_batch")
+    .map((spec) => [spec.id, z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0])]),
+);
+
+async function sanitizeUploadInput(
+  deps: ChromeMcpDeps,
+  caller: { owner: string; participant: string; spaceId: string },
+  input: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const availability = typeof deps.service.availability === "function" ? deps.service.availability() : null;
+  const host = availability?.executionHost;
+  if (host && (host.accessPath === "wsl" || (host.platform !== null && host.platform !== process.platform))) {
+    throw new BrowserPolicyError(
+      "browser_upload_path_denied",
+      "Cross-OS or WSL file paths cannot be forwarded directly to Chrome upload.",
+    );
+  }
+  const files = Array.isArray(input.files) ? input.files : [];
+  const allowedRoots = typeof deps.service.allowedUploadRoots === "function"
+    ? deps.service.allowedUploadRoots({ participantId: caller.participant, spaceId: caller.spaceId, ownerId: caller.owner })
+    : [];
+  const canonicalFiles = await validateBrowserUploadFiles(files as readonly string[], allowedRoots);
+  return { ...input, files: canonicalFiles };
+}
+
+async function sanitizeChromeInput(
+  deps: ChromeMcpDeps,
+  caller: { owner: string; participant: string; spaceId: string },
+  toolId: string,
+  rawInput: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const input = stripCallerFields(rawInput);
+  if (toolId === "act" && input.action === "upload") {
+    return sanitizeUploadInput(deps, caller, input);
+  }
+  if (toolId === "browser_batch") {
+    const actions = Array.isArray(input.actions) ? input.actions : [];
+    const sanitizedActions: Array<{ name: string; input: Record<string, unknown> }> = [];
+    for (let i = 0; i < actions.length; i += 1) {
+      const entry = actions[i] as { name?: unknown; input?: unknown } | null;
+      const name = typeof entry?.name === "string" ? entry.name : "";
+      const schema = SINGLE_CHROME_SCHEMAS.get(name);
+      if (!schema) {
+        throw new BrowserPolicyError("chrome_arguments_invalid", `Step ${i + 1}: unknown or disallowed batch action ${name || "(empty)"}.`);
+      }
+      const normalized = normalizeBrowserToolArgs(name, entry?.input ?? {});
+      const parsed = schema.safeParse(normalized);
+      if (!parsed.success) {
+        const issues = parsed.error.issues.map((issue) => describeArgumentIssue(normalized, issue));
+        throw new BrowserPolicyError("chrome_arguments_invalid", `Step ${i + 1} (${name}): ${issues.join("; ")}`);
+      }
+      let nestedInput = stripCallerFields(parsed.data as Record<string, unknown>);
+      if (name === "act" && nestedInput.action === "upload") {
+        nestedInput = await sanitizeUploadInput(deps, caller, nestedInput);
+      }
+      sanitizedActions.push({ name, input: nestedInput });
+    }
+    return { ...input, actions: sanitizedActions };
+  }
+  return input;
+}
+
 function formatChromeValue(
   deps: ChromeMcpDeps,
   toolId: string,
@@ -580,18 +644,33 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
   const executeTool = async (
     spec: ChromeToolSpec,
     parsedArgs: Record<string, unknown>,
-    caller: { owner: string; participant: string },
+    caller: { owner: string; participant: string; spaceId: string },
     screenshotDelivery: "file" | "inline",
     signal?: AbortSignal,
   ): Promise<ToolResult> => {
     if (!deps.chrome.connected()) return refuse("chrome_disconnected", language());
+    let sanitizedInput: Record<string, unknown>;
+    try {
+      sanitizedInput = await sanitizeChromeInput(deps, caller, spec.id, parsedArgs);
+    } catch (error) {
+      if (error instanceof BrowserPolicyError) {
+        return {
+          content: [{ type: "text", text: JSON.stringify({ error: error.code, message: error.message, retryable: false }) }],
+          isError: true,
+        };
+      }
+      return {
+        content: [{ type: "text", text: JSON.stringify({ error: "chrome_arguments_invalid", message: error instanceof Error ? error.message : String(error), retryable: false }) }],
+        isError: true,
+      };
+    }
     const call = new AbortController();
     trackCall(caller.participant, caller.owner, call);
     const combinedSignal = signal ? AbortSignal.any([call.signal, signal]) : call.signal;
     try {
       const result = await deps.chrome.run({
         action: spec.id,
-        input: stripCallerFields(parsedArgs),
+        input: sanitizedInput,
         owner: caller.owner,
         participant: caller.participant,
       }, combinedSignal);
@@ -757,7 +836,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
             };
           }
           const signals = [controller.signal, ...(context?.signal ? [context.signal] : [])];
-          return executeTool(spec, parsed.data as Record<string, unknown>, { owner, participant }, "inline", AbortSignal.any(signals));
+          return executeTool(spec, parsed.data as Record<string, unknown>, { owner, participant, spaceId }, "inline", AbortSignal.any(signals));
         };
         return { spec, schema, run };
       });
