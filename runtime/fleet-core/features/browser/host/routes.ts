@@ -100,10 +100,13 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
         return true;
       }
       if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-      const tabId = readUrl(req).searchParams.get("tabId") ?? "";
+      const query = readUrl(req).searchParams;
+      const tabId = query.get("tabId") ?? "";
       // 느린 수신자에게 프레임을 쌓지 않는다. 캡처 중 연결이 닫혀도 relay는 응답까지 직렬화를 유지한다.
       if (sendingChromeFrames.has(tabId)) { res.writeHead(204).end(); return true; }
-      const frame = deps.chrome ? await deps.chrome.previewFrame(tabId) : null;
+      const frame = deps.chrome ? await deps.chrome.previewFrame(tabId, {
+        mode: query.get("mode"), maxWidth: query.get("w"), maxHeight: query.get("h"),
+      }) : null;
       if (res.destroyed) return true;
       if (frame === null) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
       if (!frame) { res.writeHead(204).end(); return true; }

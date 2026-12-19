@@ -671,7 +671,7 @@ function extractCursorMeta(result) {
 }
 
 // Read live control only. A restored current tab or a caller-supplied id is not authority.
-async function handlePreview(owner, participant, frame) {
+async function handlePreview(owner, participant, input) {
   const key = participantKey(owner, participant);
   const tabId = currentTabByParticipant.get(key);
   const target = tabsByOpaque.get(tabId)?.chromeTabId;
@@ -682,11 +682,15 @@ async function handlePreview(owner, participant, frame) {
   const canPreview = async () => {
     const tab = await getChromeTabSafe(target);
     return isCurrent() && tab?.id === target && !isRestrictedUrl(tab.url)
-      && (!tab.pendingUrl || !isRestrictedUrl(tab.pendingUrl));
+      && (!tab.pendingUrl || !isRestrictedUrl(tab.pendingUrl)) ? tab : null;
   };
-  if (!await canPreview()) return null;
-  if (!frame) return { tabId };
-  const data = await capturePreview(target, isCurrent);
+  const tab = await canPreview();
+  if (!tab) return null;
+  if (input.frame !== true) return { tabId };
+  const data = await capturePreview(target, isCurrent, {
+    mode: input.mode, maxWidth: input.maxWidth, maxHeight: input.maxHeight,
+    width: tab.width, height: tab.height,
+  });
   if (!await canPreview()) return null;
   return data ? { tabId, data } : { tabId };
 }
@@ -805,7 +809,7 @@ async function dispatchCommand(cmd) {
 
   switch (action) {
     case "preview":
-      return handlePreview(owner, participant, input.frame === true);
+      return handlePreview(owner, participant, input);
     case "tabs_context":
       return await handleTabsContext(owner, participant, input.all === true);
     case "tabs_create":

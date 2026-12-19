@@ -1078,21 +1078,52 @@ async function handleFormInput(tabId, input, hooks) {
   return { ref, result: res.input, ...(res.__cursor ? { __cursor: res.__cursor } : {}) };
 }
 
+async function compactClip(tabId, options) {
+  // Read both for each frame: scroll, browser zoom and display density can
+  // change independently. Under device emulation, visualViewport's legacy
+  // pixel dimensions can still reflect the host display rather than the tab.
+  const [{ cssVisualViewport: viewport }, density] = await Promise.all([
+    cdpSend(tabId, "Page.getLayoutMetrics"),
+    cdpSend(tabId, "Runtime.evaluate", {
+      expression: "window.devicePixelRatio", returnByValue: true, throwOnSideEffect: true, silent: true,
+    }),
+  ]);
+  // CDP clips use DIPs. Browser zoom converts CSS to DIPs and is already
+  // included in devicePixelRatio. Output pixels = DIPs * (DPR / zoom) * scale.
+  const zoom = viewport.zoom ?? 1;
+  const dpr = density.result?.value;
+  if (!Number.isFinite(dpr) || dpr <= 0) return;
+  const width = viewport.clientWidth * zoom || options.width;
+  const height = viewport.clientHeight * zoom || options.height;
+  const scale = Math.min(1,
+    clampInt(options.maxWidth, 1, 640, 480) / width * zoom / dpr,
+    clampInt(options.maxHeight, 1, 640, 480) / height * zoom / dpr,
+  );
+  return { x: viewport.pageX * zoom, y: viewport.pageY * zoom, width, height, scale };
+}
+
 // Never use captureVisibleTab for previews, even on debugger failure.
-export async function capturePreview(tabId, isCurrent) {
+export async function capturePreview(tabId, isCurrent, options) {
   const state = getTabState(tabId);
   if (state.previewPending) return;
   state.previewPending = true;
   try {
     await ensureDebugger(tabId);
     if (!isCurrent() || !state.attached) return;
-    const { data } = await cdpSend(tabId, "Page.captureScreenshot", {
-      format: "jpeg", quality: state.previewQuality ?? 50,
-    });
+    const mode = options.mode === "expanded" ? "expanded" : "compact";
+    state.previewQuality ??= { compact: 40, expanded: 70 };
+    const quality = state.previewQuality[mode];
+    const params = { format: "jpeg", quality };
+    if (mode === "compact") {
+      params.clip = await compactClip(tabId, options);
+      if (!params.clip || !isCurrent() || !state.attached) return;
+      params.optimizeForSpeed = true;
+    }
+    const { data } = await cdpSend(tabId, "Page.captureScreenshot", params);
     if (!data) return;
     const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
     if (data.length * 3 / 4 - padding > 700 * 1024) {
-      state.previewQuality = Math.max(10, (state.previewQuality ?? 50) - 15);
+      state.previewQuality[mode] = Math.max(10, quality - 15);
       return;
     }
     return data;

@@ -5,6 +5,22 @@ import type { BrowserChatPreview } from "@fleet-console/protocol/features/browse
 export type ChromePreviewContext = Pick<BrowserChatPreview, "spaceId" | "actorLabel">;
 type Send = (command: FleetChromeCommand, signal?: AbortSignal) => Promise<FleetChromeResult>;
 
+export interface ChromePreviewOptions {
+  mode?: string | null;
+  maxWidth?: number | string | null;
+  maxHeight?: number | string | null;
+}
+
+function frameOptions(options: ChromePreviewOptions) {
+  const mode = options.mode === "expanded" ? "expanded" : "compact";
+  const limit = mode === "compact" ? 640 : 16384;
+  const pixels = (value: number | string | null | undefined) => {
+    const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+    return typeof n === "number" && Number.isSafeInteger(n) ? Math.max(1, Math.min(limit, n)) : 480;
+  };
+  return { mode, maxWidth: pixels(options.maxWidth), maxHeight: pixels(options.maxHeight) } as const;
+}
+
 interface Watch {
   owner: string;
   participant: string;
@@ -16,6 +32,7 @@ interface Watch {
   revision: number;
   busy: boolean;
   nextFrame: number;
+  lastMode?: "compact" | "expanded";
 }
 
 const MAX_JPEG = 700 * 1024;
@@ -45,14 +62,15 @@ export function createChromePreviews(send: Send, changed?: () => void) {
   }
 
   // One outstanding read per participant. A control change during a read coalesces into one fresh probe.
-  async function read(watch: Watch, frame: boolean): Promise<Buffer | undefined> {
+  async function read(watch: Watch, frame?: ReturnType<typeof frameOptions>): Promise<Buffer | undefined> {
     if (watch.busy || watch.lifetime.signal.aborted) return;
     clearTimeout(watch.timer);
     watch.busy = true;
     const { owner, participant, revision } = watch;
     try {
       const signal = AbortSignal.any([watch.lifetime.signal, AbortSignal.timeout(3000)]);
-      const result = await send({ action: "preview", owner, participant, input: { frame } }, signal);
+      const input = frame ? { frame: true, ...frame } : { frame: false };
+      const result = await send({ action: "preview", owner, participant, input }, signal);
       if (watch.lifetime.signal.aborted || watch.revision !== revision) return;
       if (result.error === "chrome_busy") return;
       const value = result.value as { tabId?: unknown; data?: unknown } | null;
@@ -73,9 +91,9 @@ export function createChromePreviews(send: Send, changed?: () => void) {
     } finally {
       watch.busy = false;
       if (!watch.lifetime.signal.aborted) {
-        if (watch.revision !== revision) void read(watch, false);
+        if (watch.revision !== revision) void read(watch);
         else if (!watch.calls && !watch.target) stop(watch);
-        else watch.timer = setTimeout(() => void read(watch, false), 1000).unref();
+        else watch.timer = setTimeout(() => void read(watch), 1000).unref();
       }
     }
   }
@@ -89,14 +107,14 @@ export function createChromePreviews(send: Send, changed?: () => void) {
     watches.set(participant, watch);
     watch.calls++;
     watch.revision++;
-    void read(watch, false);
+    void read(watch);
     const cancel = () => stop(watch);
     signal?.addEventListener("abort", cancel, { once: true });
     return () => {
       signal?.removeEventListener("abort", cancel);
       watch.calls--;
       watch.revision++;
-      void read(watch, false);
+      void read(watch);
     };
   }
 
@@ -111,13 +129,17 @@ export function createChromePreviews(send: Send, changed?: () => void) {
     return result;
   }
 
-  async function previewFrame(tabId: string): Promise<Buffer | null | undefined> {
+  async function previewFrame(tabId: string, options: ChromePreviewOptions = {}): Promise<Buffer | null | undefined> {
     const watch = [...watches.values()].find((item) => item.target?.id === tabId);
     if (!watch) return null;
     const now = performance.now();
-    if (watch.busy || now < watch.nextFrame) return;
-    watch.nextFrame = now + 200;
-    const frame = await read(watch, true);
+    const settings = frameOptions(options);
+    const promote = watch.lastMode === "compact" && settings.mode === "expanded";
+    if (watch.busy || (!promote && now < watch.nextFrame)) return;
+    watch.lastMode = settings.mode;
+    // Allow for jitter in the card's 500/200 ms polling intervals.
+    watch.nextFrame = now + (settings.mode === "compact" ? 450 : 180);
+    const frame = await read(watch, settings);
     return watch.lifetime.signal.aborted || watch.target?.id !== tabId ? null : frame;
   }
 

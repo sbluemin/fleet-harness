@@ -14,13 +14,17 @@ function deferred<T>() {
 async function worker() {
   let next = 0;
   let close!: (tabId: number) => void;
-  const tab = { url: "https://example.org/", active: false };
+  const tab = { url: "https://example.org/", active: false, width: 1200, height: 800 };
   const captureVisibleTab = vi.fn();
   const screenshot = vi.fn(async () => ({ data: "/9j/2Q==" }));
   const attach = vi.fn(async () => {});
   const detach = vi.fn(async () => {});
-  const sendCommand = vi.fn(async (_target: unknown, method: string) =>
-    method === "Page.captureScreenshot" ? screenshot() : {});
+  const viewport = { pageX: 40, pageY: 640, clientWidth: 960, clientHeight: 640, zoom: 1.25 };
+  const sendCommand = vi.fn(async (_target: unknown, method: string) => {
+    if (method === "Page.getLayoutMetrics") return { cssVisualViewport: viewport };
+    if (method === "Runtime.evaluate") return { result: { value: 2.5 } };
+    return method === "Page.captureScreenshot" ? screenshot() : {};
+  });
   vi.stubGlobal("chrome", {
     tabs: {
       create: async () => ({ ...tab, id: ++next }),
@@ -35,8 +39,8 @@ async function worker() {
   const call = (action: string, input = {}, participant = "p", owner = "o") =>
     runCommand({ action, input, owner, participant });
   const create = () => call("tabs_create", { url: tab.url });
-  const preview = () => call("preview", { frame: true });
-  return { call, create, preview, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
+  const preview = (mode = "compact") => call("preview", { frame: true, mode, maxWidth: 600, maxHeight: 480 });
+  return { call, create, preview, viewport, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
 }
 
 it("only captures the controlled background tab, never falling back to the visible tab", async () => {
@@ -53,9 +57,23 @@ it("only captures the controlled background tab, never falling back to the visib
     return { data: "/9j/2Q==" };
   });
   expect(await w.preview()).toEqual({ tabId, data: "/9j/2Q==" });
-  expect(w.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Page.captureScreenshot", expect.objectContaining({ format: "jpeg" }));
-  w.screenshot.mockResolvedValueOnce({ data: Buffer.alloc(700 * 1024 + 1).toString("base64") });
+  expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", {
+    format: "jpeg", quality: 40, optimizeForSpeed: true,
+    clip: { x: 50, y: 800, width: 1200, height: 800, scale: 0.25 },
+  });
+  const oversized = { data: Buffer.alloc(700 * 1024 + 1).toString("base64") };
+  w.screenshot.mockResolvedValueOnce(oversized);
   expect(await w.preview()).toEqual({ tabId });
+  w.screenshot.mockResolvedValueOnce(oversized);
+  expect(await w.preview("expanded")).toEqual({ tabId });
+  expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", { format: "jpeg", quality: 70 });
+  w.viewport.pageY = 800;
+  expect(await w.preview()).toEqual({ tabId, data: "/9j/2Q==" });
+  expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", expect.objectContaining({
+    quality: 25, clip: expect.objectContaining({ y: 1000 }),
+  }));
+  expect(await w.preview("expanded")).toEqual({ tabId, data: "/9j/2Q==" });
+  expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", { format: "jpeg", quality: 55 });
   w.tab.active = true;
   w.screenshot.mockRejectedValueOnce(new Error("capture failed"));
   expect(await w.preview()).toEqual({ tabId });
