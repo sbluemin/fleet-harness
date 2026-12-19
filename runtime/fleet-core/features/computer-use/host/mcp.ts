@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { release as systemRelease } from "node:os";
 import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
 import { createEmbeddedMcpServer, defineTool, type ClaudeMcpServer } from "@fleet-console/agent-runtime/claude";
@@ -8,17 +7,14 @@ import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { z } from "zod";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ComputerUseService } from "./computer-use.js";
-import type { ComputerUseHostState, ComputerUseResult } from "../runtime/platform.js";
-import { gateResult, renderSessionEnd, textResult } from "./computer-use-render.js";
-import { computerUseFeedbackTool } from "./computer-use-tools.js";
-import type { createFeedbackStore, FeedbackFields } from "../../feedback/store.js";
+import type { ComputerUseResult } from "../runtime/platform.js";
+import { gateResult, renderSessionEnd } from "./computer-use-render.js";
 
 export const FLEET_COMPUTER_USE_MCP_SERVER = "fleet-computer-use";
 
 export interface ComputerUseMcpDeps {
   readonly transport?: McpHttpTransport;
   readonly service: ComputerUseService;
-  readonly feedback?: { readonly store: ReturnType<typeof createFeedbackStore>; readonly fleetVersion: string };
   readonly onFailure?: (kind: string, error: unknown) => void;
   /**
    * 호출자 Objective 단위 판정의 재료. 주어지면 조회·정리를 포함한 **모든** 도구가 전체 설정과
@@ -186,13 +182,6 @@ function desktopRefusal(deps: ComputerUseMcpDeps, language: "en" | "ko") {
   return null;
 }
 
-/** 피드백 기록의 OS. 헬퍼는 관리 Desktop 기기에서 돌므로 Console의 OS가 아니라 그 Desktop의 것을 적는다. */
-function feedbackOs(host: ComputerUseHostState, helperOs: string | undefined): string {
-  const platform = host.platform ?? process.platform;
-  if (helperOs) return `${platform === "win32" ? "Windows" : platform === "darwin" ? "macOS" : platform} ${helperOs}`;
-  return host.platform ? `${host.platform} ${host.osRelease ?? "unknown"}` : `${process.platform} ${systemRelease()}`;
-}
-
 function denyComputerUse(deps: ComputerUseMcpDeps, sessionLabel: string | undefined) {
   const denial = computerUseDenial(deps, sessionLabel);
   return denial ? refuse(denial.reason, denial.objectiveId, denial.language) : null;
@@ -269,27 +258,6 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
   // 연결마다 공유 묶음을 가진다 — 턴 종료·허용 회수가 모든 연결의 묶음에 닿도록 호스트가 이 고리를 돈다.
   const groupHooks = new Set<{ leave(contextId: string, participantId: string): boolean; revoke(contextId: string): void }>();
   let disposed = false;
-  const feedbackEnabled = () => deps.feedback !== undefined && deps.service.status().enabled && (deps.experimentEnabled?.() ?? true);
-  const feedbackSchema = z.fromJSONSchema(computerUseFeedbackTool.inputSchema);
-  const fileFeedback = async (input: unknown, actor: string, sessionKey: string, objectiveId?: string) => {
-    if (!deps.feedback || !feedbackEnabled()) return refuse("experiment_disabled", objectiveId ?? null, deps.language?.() ?? "en");
-    const parsed = feedbackSchema.safeParse(input);
-    if (!parsed.success || !(parsed.data as FeedbackFields).summary.trim()) return textResult("error invalid_params: Check the documented feedback fields.", true);
-    const helper = deps.service.helperInfo();
-    try {
-      const { id, occurrences } = await deps.feedback.store.submit(parsed.data as FeedbackFields, {
-        actor, sessionKey, objectiveId, fleetVersion: deps.feedback.fleetVersion,
-        helperVersion: helper?.helperVersion, os: feedbackOs(deps.service.host(), helper?.os),
-        recentCalls: deps.service.recentCalls(sessionKey),
-      });
-      return textResult(occurrences === 1 ? `filed ${id}` : `updated ${id} (occurrences ${occurrences})`);
-    } catch (error) {
-      if (error instanceof Error && error.message === "invalid_feedback_fields") return textResult("error invalid_params: Check the documented feedback fields.", true);
-      // 파일 경로나 사용자 텍스트는 모델과 진단 로그에 싣지 않는다.
-      deps.onFailure?.("computer_use_feedback_write_failed", new Error("feedback_write_failed"));
-      return textResult("error feedback_write_failed: The feedback could not be saved.", true);
-    }
-  };
   return {
     objectiveIdForOwner: (owner: string) => objectiveRecordOwners.get(owner) ?? null,
     /** 그 소유자의 기기를 지금 쓰는 참가자(호출한 세션). 공유 묶음이 아니면 소유 Objective 자신이다. */
@@ -302,15 +270,9 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       const owner = (label: string) => `${prefix}:${label}`;
       const concurrentOwner = (scope: ComputerUseScope) => owner(`p:${scope.contextId}:${scope.participantId}`);
       const owners = new Set<string>();
-      const actors = new Set<string>();
       const controller = new AbortController();
       const registry = createMcpToolRegistry();
-      const sessions = createMcpToolSnapshotStore();
-      const snapshotStore = {
-        ...sessions,
-        getToolsForSession: (token: string) => sessions.getToolsForSession(token).filter(({ name }) => name !== computerUseFeedbackTool.name || feedbackEnabled()),
-        getToolNamesForSession: (token: string) => new Set([...sessions.getToolNamesForSession(token)].filter((name) => name !== computerUseFeedbackTool.name || feedbackEnabled())),
-      };
+      const snapshotStore = createMcpToolSnapshotStore();
       /**
        * 공유 묶음 — 자식 세션이 있는 컨텍스트의 참가자들이 기기 하나를 나눠 쓴다. 소유자 라벨은 루트 하나(`${prefix}:${contextId}`)라
        * 서비스의 단일 점유 규칙은 묶음 밖과의 경계로만 남는다. 묶음 안에서는:
@@ -355,7 +317,6 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         const participantLabel = concurrentOwner(scope);
         const actor = owner(scope.participantId);
         owners.add(participantLabel);
-        actors.add(actor);
         objectiveRecordOwners.set(participantLabel, scope.contextId);
         ownerActors.set(participantLabel, scope.participantId);
         const call = new AbortController();
@@ -386,13 +347,11 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         owners.add(shared.label);
         objectiveRecordOwners.set(shared.label, scope.contextId);
         const actor = owner(scope.participantId);
-        actors.add(actor);
         if (spec.id === "computer_session" && sessionEndSchema.safeParse(args).success) {
           // 부른 참가자의 참여만 끝낸다 — 기기는 마지막 참가자가 빠질 때 놓는다.
           leaveGroup(scope.contextId, scope.participantId);
           const groupReleased = !groups.has(scope.contextId);
           if (groupReleased) await deps.service.waitForRelease();
-          deps.service.rememberSessionEnd(actor);
           const deviceReleased = groupReleased && deps.service.activeOperators().length === 0;
           return renderSessionEnd(deviceReleased);
         }
@@ -450,7 +409,6 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
           }
           const sessionLabel = owner(context.sessionLabel);
           owners.add(sessionLabel);
-          actors.add(sessionLabel);
           const objectiveId = objectiveIdFromSessionLabel(context.sessionLabel);
           objectiveRecordOwners.set(sessionLabel, objectiveId);
           const call = new AbortController();
@@ -461,18 +419,6 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
           return spec.execute(args, { ...context, sessionLabel, signal: AbortSignal.any(signals) })
             .finally(() => { calls.delete(call); if (calls.size === 0) inFlight.delete(objectiveId); });
         } });
-      }
-      if (deps.feedback) {
-        const { name, description, inputSchema } = computerUseFeedbackTool;
-        registry.registerAgentTool({
-          id: name, tag: name, title: name, promptSnippet: "", whenToUse: [], whenNotToUse: [], usageGuidelines: [], description, parameters: inputSchema,
-          execute: async (args, context) => {
-            if (!context.sessionLabel || controller.signal.aborted || context.signal?.aborted) return refuse("caller_unresolved", null, deps.language?.() ?? "en");
-            const objectiveId = objectiveIdFromSessionLabel(context.sessionLabel);
-            const scope = scopeOf(deps, objectiveId);
-            return fileFeedback(args, scope.participantId, owner(scope.shared ? scope.participantId : context.sessionLabel), scope.contextId);
-          },
-        });
       }
       const server = createServedMcpEndpoint({ transport: deps.transport, serverInfo: { name: FLEET_COMPUTER_USE_MCP_SERVER }, toolSnapshotStore: snapshotStore });
       const manager = createExecutorSessionManager({ runtimes: [{ name: FLEET_COMPUTER_USE_MCP_SERVER, runtime: { registry, snapshotStore, server, onFailure: deps.onFailure } }] });
@@ -497,8 +443,6 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       const cleanup = () => {
         for (const contextId of [...groups.keys()]) releaseGroup(contextId);
         for (const id of owners) { deps.service.release(id); objectiveRecordOwners.delete(id); ownerActors.delete(id); }
-        for (const actor of actors) deps.service.forgetRecent(actor);
-        actors.clear();
         owners.clear(); manager.cleanup();
       };
       const connection: ComputerUseMcpConnection = {
@@ -586,14 +530,6 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         };
         return { id: spec.id, description: spec.description, inputSchema: spec.parameters as Readonly<Record<string, unknown>>, schema, run };
       });
-      const includeFeedback = deps.feedback !== undefined && (options.resident ? status.supported : feedbackEnabled());
-      if (includeFeedback) {
-        const { name, description, inputSchema } = computerUseFeedbackTool;
-        handlers.push({ id: name, description, inputSchema: inputSchema as Readonly<Record<string, unknown>>, schema: feedbackSchema, run: async (args, context) => {
-          if (closed || controller.signal.aborted || context?.signal?.aborted) return refuse("caller_unresolved", null, language());
-          return fileFeedback(args, owner, owner);
-        } });
-      }
       const embeddedServer = createEmbeddedMcpServer({ name: FLEET_COMPUTER_USE_MCP_SERVER, tools: handlers.map(({ id, description, schema, run }) => defineTool(id, description, schema as unknown as Record<string, unknown>, (args) => run(args))) });
       const revoke = () => {
         for (const call of calls) call.abort();
@@ -605,14 +541,13 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
           ? { owner, actor: owner } : null,
         embeddedServer,
         tools: handlers.map(({ id, description, inputSchema, run }): ConsoleMcpTool => ({ name: id, description, inputSchema, execute: (args, context) => run(args, context) })),
-        toolNames: [...deps.service.specs().map((spec) => spec.id), ...(includeFeedback ? [computerUseFeedbackTool.name] : [])],
+        toolNames: handlers.map(({ id }) => id),
         revoke,
         dispose: async () => {
           if (closed) return;
           closed = true;
           controller.abort();
           revoke();
-          deps.service.forgetRecent(owner);
           commodoreOwners.delete(owner);
           pluginConnections.delete(connection);
         },

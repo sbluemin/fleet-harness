@@ -26,7 +26,6 @@ type IssuedElement = Pick<HelperElement, "role" | "actions" | "settable">;
 interface KnownWindow { id: string; identity: string; issued: Map<string, IssuedElement>; closed: boolean }
 interface View { id: string; frame: Frame; width: number; height: number }
 interface DeviceOutput { result: ComputerUseResult; code: string }
-export interface ComputerUseRecentCall { tool: DeviceTool; action?: Action; code: string }
 
 /** 현재 기기를 사용 중인 조작자 스냅숏. `id`는 세대별 불투명 중지 핸들이며 재사용되지 않는다. */
 export interface ActiveComputerUseOperator {
@@ -317,7 +316,6 @@ export class ComputerUseService {
   }
   private permissionsRead: { at: number; result: Promise<ComputerUsePermissions | null> } | null = null;
   private readonly permissionRequestedAt = new Map<ComputerUsePermission, number>();
-  private readonly recent = new Map<string, ComputerUseRecentCall[]>();
 
   constructor(private readonly deps: {
     readonly enabled: () => boolean;
@@ -532,15 +530,10 @@ export class ComputerUseService {
     }
   }
   stopDetached(): void { void this.stop().catch((error) => this.reportFailure("computer_use_stop_failed", error)); }
-  recentCalls(actor: string): readonly ComputerUseRecentCall[] { return [...(this.recent.get(actor) ?? [])]; }
   async waitForRelease(): Promise<void> {
     const pending: Promise<void>[] = [...this.stoppingSessions];
     if (this.stopping) pending.push(this.stopping);
     if (pending.length) await Promise.all(pending);
-  }
-  rememberSessionEnd(actor: string): void { this.remember(actor, { tool: "computer_session", code: "ok" }); }
-  private remember(actor: string, call: ComputerUseRecentCall): void {
-    this.recent.set(actor, [...this.recentCalls(actor).slice(-4), call]);
   }
   helperInfo(): HelperHello | null {
     for (const session of this.sessions.values()) if (session.client?.hello) return session.client.hello;
@@ -553,7 +546,6 @@ export class ComputerUseService {
       if (session.grant?.actor === actor) this.revokeGrant(session);
     }
   }
-  forgetRecent(actor: string): void { this.recent.delete(actor); }
 
   private firstLiveClient(): FleetHelperClient | null {
     for (const session of this.sessions.values()) if (!session.stopping && session.client?.live) return session.client;
@@ -835,13 +827,7 @@ export class ComputerUseService {
 
   async execute(tool: DeviceTool, input: unknown, owner?: string, signal?: AbortSignal, caller?: Caller): Promise<ComputerUseResult> {
     const start = Date.now();
-    const actor = caller?.actor ?? owner;
-    let action: Action | undefined;
-    if (typeof input === "object" && input !== null && "action" in input && typeof input.action === "string" && ACTION_NAMES.has(input.action)) action = input.action as Action;
     const { result, code } = await this.run(tool, input, owner, signal, caller);
-    if (actor && caller?.canDeliver?.() !== false && !signal?.aborted) {
-      this.remember(actor, { tool, ...(action ? { action } : {}), code });
-    }
     try {
       const elapsedMs = Date.now() - start;
       const textChars = result.content.reduce((n, block) => n + (block.type === "text" && typeof block.text === "string" ? block.text.length : 0), 0);

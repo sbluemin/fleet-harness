@@ -1,4 +1,3 @@
-import { feedbackToolSpec } from "../../feedback/tool.js";
 import type { ComputerUseOs } from "@fleet-console/protocol/features/computer-use/shared/status";
 
 export const computerUseTools = [
@@ -73,9 +72,3 @@ export function computerUseToolsFor(os: ComputerUseOs): typeof computerUseTools 
     return { ...tool, description, inputSchema: { ...tool.inputSchema, properties } };
   }) as unknown as typeof computerUseTools;
 }
-
-export const computerUseFeedbackTool = feedbackToolSpec({
-  toolset: "computer-use",
-  tools: computerUseTools.map(({ name }) => name),
-  description: "File one ticket per distinct tool issue you experienced: a blocker, recurring failure, or concrete friction/missing capability. Describe expected vs observed behavior; omit task, screen and clipboard contents, personal data and secrets.",
-});

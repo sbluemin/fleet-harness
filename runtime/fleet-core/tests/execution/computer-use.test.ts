@@ -3,12 +3,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ComputerUseService } from "../../features/computer-use/host/computer-use.js";
 import type { DeviceTool } from "../../features/computer-use/host/computer-use-input.js";
-import { computerUseFeedbackTool, computerUseTools } from "../../features/computer-use/host/computer-use-tools.js";
+import { computerUseTools } from "../../features/computer-use/host/computer-use-tools.js";
 import { FleetHelperClient, createFleetComputerUsePlatform, type HelperWindow } from "../../features/computer-use/runtime/fleet-helper.js";
 import { createComputerUseRouter } from "../../features/computer-use/host/routes.js";
 import { createComputerUseRelayHub } from "../../features/computer-use/host/desktop-relay.js";
@@ -19,7 +19,6 @@ import { bindComputerUseApprovals } from "../../features/computer-use/host/appro
 import { createApprovalCore } from "@fleet-console/approval";
 import { createApprovalRouter, APPROVAL_ANSWER_PATH } from "../../core/host/bootstrap/approval-routes.js";
 import { createUseRequestBroker, type ComputerUseLedger } from "../../features/computer-use/host/use-requests.js";
-import { createFeedbackStore } from "../../features/feedback/store.js";
 import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
@@ -681,10 +680,9 @@ describe("Fleet Computer Use", () => {
     f.replies.mockResolvedValueOnce({ windows: f.rows }).mockResolvedValueOnce({ editable: true, focusedRef: "e2" }).mockResolvedValueOnce({ error: { code: "timeout", dispatch: "unknown" } });
     const uncertain = text(await f.action({ action: "paste", target: "e2", text: "private" }));
     expect(uncertain).toBe("paste e2: dispatch unknown: timeout — Check with computer_verify or computer_state; do not replay the action.\nclipboard: kept newer contents");
-    // 일반 텍스트는 검증용으로만 헬퍼에 간다. 최근 호출 기록과 진단에는 남지 않는다.
+    // 일반 텍스트는 검증용으로만 헬퍼에 간다. 진단에는 남지 않는다.
     expect(f.calls("act")).toEqual([{ pid: 5, windowId: 10, processStartedAt: 100, ref: "e2", action: "key", key: "cmd+v", requireEditableFocus: true, text: "private" }]);
     expect(f.finish).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(f.service.recentCalls("owner"))).not.toContain("private");
     expect(JSON.stringify(f.diagnostic.mock.calls)).not.toContain("private");
   });
 
@@ -767,41 +765,6 @@ describe("Fleet Computer Use", () => {
       await f.service.stop();
       expect(f.calls("shutdown")).toHaveLength(1);
     } finally { await host.dispose(); }
-  });
-
-  it("files computer feedback without desktop authorization, omits the hold note, and hides it when switched off", async () => {
-    const f = setup();
-    const root = await mkdtemp(path.join(os.tmpdir(), "fleet-feedback-mcp-"));
-    const record = objective("a");
-    const requests = { hold: vi.fn(async () => "declined" as const) };
-    let experiment = true;
-    const host = createComputerUseMcpHost({ service: f.service, objectiveRecords: () => [record], requests, experimentEnabled: () => experiment, feedback: {
-      store: createFeedbackStore({ root, toolset: "computer-use", prefix: "CU", now: () => new Date("2026-11-22T07:40:00Z") }), fleetVersion: "1.315.0",
-    } });
-    try {
-      const { createToken, rpc, call } = await connect(host);
-      const { token } = createToken("a")[0]!;
-      const list = (await rpc<{ tools: unknown[] }>(token, "tools/list")).result!.tools;
-      expect(list).toHaveLength(7);
-      expect(list.at(-1)).toEqual(computerUseFeedbackTool);
-      const fields = { tool: "computer_action", kind: "failure", summary: "Separate device issue" };
-      expect(text(await call(token, "report_feedback", fields))).toBe("filed CU-20261122-0001");
-      expect(f.runtime.spawn).not.toHaveBeenCalled();
-      expect(requests.hold).not.toHaveBeenCalled();
-      record.computerUse = allowed;
-      await call(token, "computer_session", { op: "status" });
-      expect(text(await call(token, "report_feedback", { ...fields, summary: "Other issue" }))).toBe("filed CU-20261122-0002");
-      const ticket = await readFile(path.join(root, "feedback", "computer-use", "CU-20261122-0002.md"), "utf8");
-      expect(ticket).toContain('recentCalls:\n  - "computer_session ok"');
-      expect(ticket).toContain("objectiveId: a\nactor: a");
-      experiment = false;
-      expect((await rpc<{ tools: { name: string }[] }>(token, "tools/list")).result!.tools.map((tool) => tool.name)).not.toContain("report_feedback");
-      const disabled = await rpc<McpResult>(token, "tools/call", { name: "report_feedback", arguments: fields });
-      expect(disabled.result?.isError || disabled.error !== undefined).toBe(true);
-    } finally {
-      await host.dispose();
-      await rm(root, { recursive: true, force: true });
-    }
   });
 
   it("keeps the plugin gate and sends the unmodified device descriptions and schemas without a hold note", async () => {

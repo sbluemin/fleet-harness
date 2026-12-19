@@ -23,7 +23,7 @@ const hint: Record<string, string> = {
   text_not_found: "That text was not found in the element.",
   invalid_name: "Use an action name exactly as listed for this element by computer_state.",
   invalid_params: "Check the documented parameters for this call.",
-  self_check_failed: "No input sent to the target. Stop and tell the user; file the code once if not already reported.",
+  self_check_failed: "No input sent to the target. Stop and tell the user.",
   helper_missing: "The Computer Use helper is unavailable on this Console's managing Fleet Desktop.",
   timeout: "The helper did not answer in time.",
   internal: "The Fleet Computer Use helper could not complete the request.",
