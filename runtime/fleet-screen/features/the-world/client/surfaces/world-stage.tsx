@@ -311,7 +311,7 @@ function WorldWarpVeilCanvas({
   mode,
   reducedMotion,
 }: {
-  readonly mode: Exclude<WormholeCanvasMode, "loading">;
+  readonly mode: WormholeCanvasMode;
   readonly reducedMotion: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -574,6 +574,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [bootCompiling, setBootCompiling] = useState(false);
   const [runtimeRetryNonce, setRuntimeRetryNonce] = useState(0);
   const companionShellRef = useRef<HTMLDivElement | null>(null);
   const ringGuideElRef = useRef<HTMLDivElement | null>(null);
@@ -1648,6 +1649,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!canvas) return;
     setRuntimeError(null);
     setContextLost(false);
+    setBootCompiling(false);
     let runtime: WorldRuntimeHandle;
     try {
       runtime = createWorldRuntime({
@@ -1720,8 +1722,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         },
         onLabelsStructureChanged: setLabelMetas,
         onFramePositions: handleFramePositions,
-        onContextLost: () => setContextLost(true),
+        onContextLost: () => {
+          setContextLost(true);
+          setBootCompiling(false);
+        },
         onContextRestored: () => setContextLost(false),
+        onBootStateChange: (state) => setBootCompiling(state === "compiling"),
       });
     } catch (err) {
       setRuntimeError(err instanceof Error ? err.message : String(err));
@@ -5559,17 +5565,35 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         </div>
       ) : null}
 
-      <div
-        className={`the-world-warp-veil${store.lifecycle === "diving" ? " is-diving" : store.lifecycle === "escaping" ? " is-escaping" : ""}${store.lifecycle === "diving" && store.resumeDive ? " is-resume-dive" : ""}`}
-        aria-hidden="true"
-      >
-        {store.lifecycle === "diving" || store.lifecycle === "escaping" ? (
-          <WorldWarpVeilCanvas
-            mode={store.lifecycle === "escaping" ? "escape" : store.resumeDive ? "resume-dive" : "dive"}
-            reducedMotion={deps.isReducedMotion()}
-          />
-        ) : null}
-      </div>
+      {(() => {
+        const awaitingFirstFrame =
+          bootCompiling
+          && !runtimeError
+          && !contextLost
+          && (store.lifecycle === "diving" || store.lifecycle === "open");
+        const isDivingVeil = store.lifecycle === "diving" || awaitingFirstFrame;
+        const isEscapingVeil = store.lifecycle === "escaping";
+        const veilMode: WormholeCanvasMode = isEscapingVeil
+          ? "escape"
+          : store.lifecycle === "open" && awaitingFirstFrame
+            ? "loading"
+            : store.resumeDive
+              ? "resume-dive"
+              : "dive";
+        return (
+          <div
+            className={`the-world-warp-veil${isDivingVeil ? " is-diving" : isEscapingVeil ? " is-escaping" : ""}${store.lifecycle === "diving" && store.resumeDive ? " is-resume-dive" : ""}`}
+            aria-hidden="true"
+          >
+            {isDivingVeil || isEscapingVeil ? (
+              <WorldWarpVeilCanvas
+                mode={veilMode}
+                reducedMotion={deps.isReducedMotion()}
+              />
+            ) : null}
+          </div>
+        );
+      })()}
 
       <WorldLabelsOverlay
         ref={labelsOverlayRef}
