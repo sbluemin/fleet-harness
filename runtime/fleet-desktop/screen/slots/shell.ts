@@ -222,6 +222,7 @@ export function createShellSlot(
         await bridge.shell.managedRequestPermission({ target, kind });
       }
       : null,
+    chooseStartup: bootstrap.managed.canAddManaged ? async () => (await bridge.shell.chooseStartupConsole()).target : null,
     openAddManaged: bootstrap.managed.canAddManaged
       ? (openOptions) => {
         options.onOpenAddManaged?.(openOptions);

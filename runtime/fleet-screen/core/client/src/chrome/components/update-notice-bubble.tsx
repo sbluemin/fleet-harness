@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { isUpdateId, isUpdateVersion } from "@fleet-console/protocol/features/updates/shared/contract";
+import { useOptionalActiveServerStore, useOptionalScreenRuntime } from "../../runtime/screen-context.js";
 import type { ServerStore } from "../../runtime/server-store.js";
 import { getScreenStorage } from "../../runtime/screen-runtime.js";
 import { requestDesktopShellUpdate, useDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useDesktopHomeOrigin } from "../../integration/desktop-shell.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
-import { openWhatsNew } from "../../integration/store.js";
+import { getServerConsoleState, openWhatsNew } from "../../integration/store.js";
 import { getServerUpdateStore, useUpdateProgress } from "../../../../../features/updates/client/update-progress-store.js";
 import { useConsoleUpdateAction } from "./console-update-action.js";
 
@@ -24,10 +25,10 @@ export function ConsoleUpdateNotice({ suppressed, onEscape }: { suppressed: bool
   const [dismissed, setDismissed] = useState<string[]>([]);
   const storage = getScreenStorage();
   const device = storage.boundedMap(storage.device, "fleet-console.update-notices", 32);
-  const candidate = `${state.updateServerId}:${state.latestVersion}`;
+  const keyFor = (version: string | null) => `console:${store?.id}:${state.updateServerId}:${version}`;
   const app = shellUpdate.version ?? shellUpdate.stage;
   const visible = (token: string) => !dismissed.includes(token) && device.get(token) !== "dismissed";
-  const consoleKey = `console:${store?.id}:${candidate}`;
+  const consoleKey = keyFor(state.latestVersion);
   const appKey = `desktop:${app}`;
   const showConsole = !!store && !update.watching && !update.minimized
     && (update.error || update.outcome === "failed" || state.updateAvailable && visible(consoleKey));
@@ -38,14 +39,20 @@ export function ConsoleUpdateNotice({ suppressed, onEscape }: { suppressed: bool
     setDismissed((prev) => [...prev, key]);
     device.set(key, "dismissed");
   };
+  // 미뤘던 버전을 직접 설치했다가 실패한 뒤 다시 확인하면 그 후보의 동의 버튼도 다시 연다.
+  const resumeOffer = () => {
+    const key = keyFor(update.targetVersion ?? state.latestVersion);
+    device.delete(key);
+    setDismissed(prev => prev.filter(token => token !== key));
+  };
   return <div className="command-band-update-bubble" role="status" aria-live="polite">
-    {showConsole && store ? <UpdateNoticeBubble key={store.id} store={store} onDismiss={() => dismiss(consoleKey)} onEscape={onEscape} /> : null}
+    {showConsole && store ? <UpdateNoticeBubble key={store.id} store={store} onRetry={resumeOffer} onDismiss={() => dismiss(consoleKey)} onEscape={onEscape} /> : null}
     {showDesktop ? <DesktopNotice update={shellUpdate} onDismiss={() => dismiss(appKey)} onEscape={onEscape} /> : null}
   </div>;
 }
 
 interface NoticeProps { onDismiss: () => void; onEscape: () => void }
-function Notice({ title, detail, onDismiss, onEscape, children }: NoticeProps & { title: string; detail: string; children: React.ReactNode }) {
+function Notice({ title, detail, onDismiss, onEscape, children }: NoticeProps & { title: string; detail: React.ReactNode; children: React.ReactNode }) {
   const t = useT();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -69,14 +76,50 @@ function Notice({ title, detail, onDismiss, onEscape, children }: NoticeProps & 
   </div>;
 }
 
-export function UpdateNoticeBubble({ store, ...props }: NoticeProps & { store: ServerStore }) {
+export function UpdateNoticeBubble({ store, onRetry, ...props }: NoticeProps & { store: ServerStore; onRetry?: () => void }) {
   const t = useT();
+  const runtime = useOptionalScreenRuntime();
   const action = useConsoleUpdateAction(store);
+  const { active, managed, contract, version, targetVersion, policy, block, update } = action.profile;
+  const controls = runtime?.slots.shell.managed;
+  const offerId = policy?.offerId;
+  const localWsl = active && runtime?.slots.shell.screenSource === "bundled" && controls && managed.isManaged
+    && store.connection.accessPath === "wsl" && policy?.installation === "desktop-wsl";
+  // 후보를 미리 보여 주되, 클릭 전에는 확인 요청도 보내지 않는다.
+  if (localWsl && !block && !action.busy && !update.error && !update.outcome
+    && managed.state?.management === "this-desktop" && managed.lifecycle === "running" && !managed.state.unverified
+    && action.profile.access === "full" && contract && version === contract.server.version
+    && policy.manager === "ready" && !policy.requiresHostRestartAck && !policy.operationId
+    && isUpdateId(offerId) && isUpdateVersion(targetVersion) && version !== targetVersion) {
+    const confirm = () => {
+      if (runtime.servers.getActive() !== store || !controls.targets.get().includes(store.id)
+        || controls.states.get().get(store.id) !== managed.state || store.connection.access.get() !== "full"
+        || getServerConsoleState(store).updatePolicy !== policy) return;
+      void getServerUpdateStore(store).requestConsoleUpdate({
+        contract, offerId, targetVersion, requestId: crypto.randomUUID(), remoteAck: false,
+      });
+    };
+    return <Notice {...props} title={action.profile.title} detail={<>
+      Console {action.versions}
+      <span className="wsl-update-warning">{t("chrome.updateNotice.wslImpact")}</span>
+    </>}>
+      <div className="wsl-update-actions">
+        <button type="button" onClick={props.onDismiss}>{t("chrome.updateNotice.later")}</button>
+        <button type="button" className="is-primary" onClick={confirm}>{t("chrome.target.apply")}</button>
+      </div>
+    </Notice>;
+  }
   return <Notice {...props} title={action.profile.title} detail={`${action.versions} · ${action.detail}`}>
     <button type="button" className="command-band-update-bubble-link" onClick={action.armed ? action.cancel : () => openWhatsNew()}>
       {t(action.armed ? "common.cancel" : "chrome.updateNotice.releaseNotes")}
     </button>
-    <button type="button" className="command-band-update-bubble-action" disabled={action.disabled} onClick={action.apply}>{action.label}</button>
+    <button type="button" className="command-band-update-bubble-action" disabled={action.disabled}
+      onClick={localWsl ? () => {
+        if (update.outcome === "failed" || update.error) onRetry?.();
+        void getServerUpdateStore(store).refresh(true);
+      } : action.apply}>
+      {localWsl && !action.busy ? t("screen.status.checkAgain") : action.label}
+    </button>
   </Notice>;
 }
 

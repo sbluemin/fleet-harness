@@ -164,6 +164,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.managedRequestPermission": () => ({ ok: true }),
     "shell.managedPrepareCapture": () => ({ ok: false, reason: "unavailable" }),
     "shell.managedClearCapture": () => ({ ok: true }),
+    "shell.chooseStartupConsole": () => ({ target: null }),
     "shell.managedWslList": () => ({ ok: true, distros: [] }),
     "shell.managedWslInspect": () => ({ ok: false, error: "failed" }),
     "shell.managedWslAdd": () => ({ ok: false, error: "failed" }),

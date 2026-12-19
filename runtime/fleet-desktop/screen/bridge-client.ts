@@ -239,6 +239,7 @@ export interface DesktopBridgeClient {
       | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
     >;
     managedClearCapture(): Promise<{ readonly ok: true }>;
+    chooseStartupConsole(): Promise<{ readonly target: string | null }>;
     managedWslList(): Promise<
       | { readonly ok: true; readonly distros: readonly BridgeWslDistro[]; readonly wsl2Unavailable?: boolean }
       | { readonly ok: false; readonly error: "failed" }
@@ -423,6 +424,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "managedRequestPermission",
     "managedPrepareCapture",
     "managedClearCapture",
+    "chooseStartupConsole",
     "managedWslList",
     "managedWslInspect",
     "managedWslAdd",
@@ -1475,6 +1477,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         record("shell.managedClearCapture", {});
         capturePrepared = null;
         return { ok: true };
+      },
+      async chooseStartupConsole() {
+        record("shell.chooseStartupConsole", {});
+        return { target: null };
       },
       async managedWslList() {
         record("shell.managedWslList", {});

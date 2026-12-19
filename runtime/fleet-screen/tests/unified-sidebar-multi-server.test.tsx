@@ -451,6 +451,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const disconnect = surface.querySelector<HTMLButtonElement>("[data-action=disconnect]")!;
     act(() => disconnect.click());
     expect(bundle.manage!.forgetCalls).toHaveLength(0);
+    // The confirm group is named by its question.
+    const confirmRow = surface.querySelector<HTMLElement>(".console-management-confirm")!;
+    expect(confirmRow.getAttribute("aria-labelledby")).toBe(confirmRow.querySelector("p")?.id);
     await act(async () => surface.querySelector<HTMLButtonElement>(".console-management-confirm button.is-danger")!.click());
     expect(bundle.manage!.forgetCalls).toEqual([REMOTE_MACHINE_ID]);
     expect(bundle.managed!.runCalls).toHaveLength(0);

@@ -69,10 +69,15 @@ describe("target-owned update recovery", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(updates.getSnapshot().outcome).toBe("unconfirmed");
     expect(reload).not.toHaveBeenCalled();
-    progress = { state: "completed", operation: completed };
+    // The new Console can answer before Desktop publishes its final result.
+    progress = { state: "idle", operation: { ...completed, step: "unconfirmed", revision: 5, stop: "unknown", reason: "result_unconfirmed" } };
     updates.hydrateUpdateProgress();
     await vi.advanceTimersByTimeAsync(0);
+    expect(reload).not.toHaveBeenCalled();
+    progress = { state: "completed", operation: { ...completed, revision: 6 } };
+    await vi.advanceTimersByTimeAsync(1500);
     expect(updates.getSnapshot().outcome).toBe("completed");
+    expect(posts).toHaveLength(2);
     applyServerObserverStatus(server, returned);
     expect(reload).toHaveBeenCalledTimes(1);
   });

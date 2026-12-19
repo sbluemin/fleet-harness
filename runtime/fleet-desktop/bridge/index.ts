@@ -97,6 +97,7 @@ export interface DesktopBootstrapData {
     readonly all: readonly BridgeConnectionRecord[];
     readonly homeId: string | null;
     readonly preferredId: string | null;
+    readonly startupId?: string;
   };
   readonly window: {
     readonly state: BridgeWindowState;

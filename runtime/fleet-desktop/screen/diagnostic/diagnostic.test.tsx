@@ -192,6 +192,7 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedRequestPermission", args });
           return { ok: false };
         },
+        async chooseStartupConsole() { return { target: null }; },
         async managedWslList() {
           realCalls.push({ method: "managedWslList", args: {} });
           return { ok: true, distros: [] };

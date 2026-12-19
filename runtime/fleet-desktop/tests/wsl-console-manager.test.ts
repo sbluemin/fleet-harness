@@ -58,6 +58,7 @@ describe("WSL console manager", () => {
     const manager = makeManager();
     try {
       // A stopped distribution runs nothing: its files are not read (reading would start it) and Quit asks nothing of it.
+      await expect(manager.startupTargets()).resolves.toEqual([{ key: "one", distro: "Ubuntu" }]);
       expect(await manager.list()).toMatchObject([{ distro: "Ubuntu", lifecycle: "stopped", origin: null }]);
       expect(await manager.managedBrowsers()).toEqual([]);
       await makeManager().stopAll();

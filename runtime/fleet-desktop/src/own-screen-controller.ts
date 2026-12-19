@@ -289,6 +289,8 @@ export interface OwnScreenControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly appVersion: string;
   readonly initialLocale: string;
+  readonly startupId?: () => string | null;
+  readonly chooseStartupConsole?: () => Promise<string | null>;
   readonly initialBandHeight?: number;
   readonly deviceStorage: DeviceStorage;
   readonly desktopState: Pick<DesktopState, "locale">;
@@ -575,6 +577,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       deps.capture?.clear();
       return { ok: true as const };
     },
+
+    "shell.chooseStartupConsole": async () => ({ target: await deps.chooseStartupConsole?.() ?? null }),
 
     "shell.managedWslList": async () => {
       if (!deps.connections) {
@@ -947,6 +951,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     getBootstrapData(): DesktopBootstrapData {
       const storage = deps.deviceStorage.snapshot();
       const registry = deps.connections?.registry ?? null;
+      const startupId = deps.startupId?.();
       return {
         schemaVersion: 1,
         platform,
@@ -959,6 +964,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
             all: toBridgeConnectionRecords(registry.listProjections(), deps.connections?.managedLifecycle.cachedDetails),
             homeId: registry.homeId(),
             preferredId: registry.preferredId(),
+            ...(startupId && registry.get(startupId) ? { startupId } : {}),
           }
           : {
             all: [],

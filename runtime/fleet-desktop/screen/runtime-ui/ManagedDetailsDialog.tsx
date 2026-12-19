@@ -108,6 +108,7 @@ export function ManagedDetailsDialog({
   onClose,
 }: ManagedDetailsDialogProps) {
   const titleId = useId();
+  const unmanageWhyId = useId();
   const layerId = usePopupLayerId();
   const cardRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -591,6 +592,7 @@ export function ManagedDetailsDialog({
   const showFooterLogs = !hasFailureCard;
   const showFooterUnmanage = details !== null && details !== undefined && details.unmanage !== null;
   const showFooter = unmanagedLabel === null && (showFooterLogs || showFooterUnmanage);
+  const showUnmanageWhy = showFooterUnmanage && details?.unmanage === "stop-first" && !isBusy;
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
@@ -745,8 +747,8 @@ export function ManagedDetailsDialog({
               <span className="rtui-more-spacer" />
               {showFooterUnmanage && details ? (
                 <>
-                  {details.unmanage === "stop-first" && !isBusy ? (
-                    <span className="rtui-more-why" data-testid="rtui-unmanage-why">
+                  {showUnmanageWhy ? (
+                    <span id={unmanageWhyId} className="rtui-more-why" data-testid="rtui-unmanage-why">
                       {t("managed.unmanageStopFirst")}
                     </span>
                   ) : null}
@@ -754,6 +756,7 @@ export function ManagedDetailsDialog({
                     type="button"
                     className="rtui-btn rtui-btn--danger-text"
                     disabled={details.unmanage !== "allowed" || confirming !== null || busyAction !== null}
+                    aria-describedby={showUnmanageWhy ? unmanageWhyId : undefined}
                     onClick={() => { setActionError(null); setConfirming("unmanage"); }}
                     data-testid="rtui-action-unmanage"
                   >

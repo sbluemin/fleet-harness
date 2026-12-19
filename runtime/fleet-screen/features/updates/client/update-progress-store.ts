@@ -96,6 +96,7 @@ function createServerUpdateStore(server: ServerStore) {
   let disposed = false;
   let started = false;
   let posting = false;
+  let managerResultDeadline: number | undefined;
   let needsStatus = false;
   const connection = server.connection;
   // 결과는 watch가 끝난 뒤에도 남으므로 연결 id와 별도로 대상을 기억한다.
@@ -135,6 +136,7 @@ function createServerUpdateStore(server: ServerStore) {
     clearTimeout(timer);
     clearTimeout(silence);
     silence = undefined;
+    managerResultDeadline = undefined;
     bind(null);
     publish({ ...IDLE, targetVersion: state.targetVersion, ...patch });
   }
@@ -237,6 +239,13 @@ function createServerUpdateStore(server: ServerStore) {
     if (expected && progress.state === "idle" && (!legacy || contract.server.version !== expected.targetVersion)) {
       if (watch && op) bind(fromOperation(server, op, watch));
       if (recheck) return recheckIdle(seq, signal, expected, progress);
+      // 새 Console이 먼저 열리고 Desktop의 최종 보고가 뒤따를 수 있다.
+      // 이미 감시하던 작업만 잠시 더 조회한다. 버전이 같아도 완료 보고 없이는 성공으로 보지 않는다.
+      if (watch && op?.executor === "manager" && op.step === "unconfirmed" && op.stop === "unknown"
+        && op.observedGeneration && op.observedGeneration !== op.generation && op.observedVersion === op.targetVersion) {
+        managerResultDeadline ??= Date.now() + 3 * POLL_MS;
+        if (Date.now() < managerResultDeadline) return schedule();
+      }
       return uncertain(op?.reason ?? state.error ?? "result_unconfirmed", progress);
     }
     if (op) bind(fromOperation(server, op, expected));
@@ -440,6 +449,14 @@ function createServerUpdateStore(server: ServerStore) {
     getSnapshot: () => state,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     requestConsoleUpdate, hydrateUpdateProgress, refresh,
+    // 실패 화면에서 사람이 결정을 내리기까지 걸린 시간은 새 시작의 응답 대기에 넣지 않는다.
+    restartReconnectWait() {
+      if (disposed || !watch || !state.reconnecting) return;
+      clearTimeout(silence);
+      silence = undefined;
+      noteSilence();
+      publish({ silentPastReturn: false });
+    },
     dismiss() {
       if (watch || state.outcome === "unconfirmed") publish({ minimized: true });
       else if (!state.checking) { seen(state.progress, true); publish(IDLE); }
