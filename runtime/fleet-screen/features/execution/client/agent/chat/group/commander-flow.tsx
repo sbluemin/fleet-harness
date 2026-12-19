@@ -11,7 +11,7 @@ import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/works
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 import { getT } from "../../i18n/index.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
-import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
+import { ChatDispatchAttachments, ReadMedia } from "../chat-dispatch-attachments.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
 import type { ConversationParticipant, ConversationSpeaker, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import {
@@ -665,6 +665,7 @@ function sameOutcome(a: FlowLoop["outcome"], b: FlowLoop["outcome"]): boolean {
   if (!a || !b) return false;
   return (
     a.id === b.id
+    && a.readMedia === b.readMedia
     && a.text === b.text
     && a.streaming === b.streaming
     && (a.attachments?.length ?? 0) === (b.attachments?.length ?? 0)
@@ -738,7 +739,7 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
 
 function hasRenderableMessage(entry: FlowMessageEntry | null): entry is FlowMessageEntry {
   if (!entry) return false;
-  return entry.streaming || entry.text.trim().length > 0 || Boolean(entry.attachments?.length);
+  return entry.streaming || entry.text.trim().length > 0 || !!entry.readMedia?.length || Boolean(entry.attachments?.length);
 }
 
 function formatStageClock(at: number | null, language: ConsoleLocale | undefined): string {
@@ -1729,6 +1730,7 @@ function FlowStageMessage({
                 {...(openui && draft ? { onOpenUIDraft: draft } : {})}
               />
             )}
+          {entry.readMedia?.length ? <ReadMedia entry={entry} language={language ?? "en"} /> : null}
         </div>
       </div>
     </div>

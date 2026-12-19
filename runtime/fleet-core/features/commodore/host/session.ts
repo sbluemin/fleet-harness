@@ -639,6 +639,11 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       autoMemoryEnabled: false,
       settlement: "result",
       cwd: options.cwd,
+      saveReadImage: (image) => {
+        if (!turnActive || disposed || !options.store.images.save(options.commodoreId, image.id, [image])) return;
+        flushText();
+        record({ kind: "read-media", ...turnMeta(), id: image.id, ...(image.recording ? { recording: true } : {}) });
+      },
       ...(options.coordinates.compactAt ? { compactAt: options.coordinates.compactAt } : {}),
       workspace: { additionalDirectories: roots, ...(Object.keys(servers).length ? { mcpServers: servers } : {}), ...(Object.keys(env).length ? { env } : {}), ...(plugins.length ? { plugins } : {}), contextProvenance },
       tools: {

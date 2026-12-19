@@ -14,7 +14,7 @@ import {
   type ClaudeSession, type ClaudeSessionRequest, type ClaudeSystemPrompt, type ClaudeToolPermission,
 } from "./contracts.js";
 import { createClaudeExecutionLoop, type ClaudeExecutionLoop, type ClaudeExecutionTurn } from "./execution-loop.js";
-import type { ClaudeExecutionEvent } from "./execution-events.js";
+import { claudeReadImage, type ClaudeExecutionEvent } from "./execution-events.js";
 import { createClaudeResidentLoop, type ClaudeResidentEvent, type ClaudeResidentLoop } from "./resident-loop.js";
 import { createClaudeSdk } from "./sdk.js";
 
@@ -211,7 +211,7 @@ async function openSession(
   const hosted = new Map<string, string>();
   const seen = new Set<string>();
   const permissions = new Map<string, (answer: RuntimePermissionDecision | null) => void>();
-  const startedTools = new Set<string>();
+  const startedTools = new Map<string, string>();
   /** The API error class an assistant frame carried; the next main result reports it when its own `error` is absent. */
   let turnApiError: string | undefined;
   let observedWindow: number | undefined;
@@ -310,7 +310,7 @@ async function openSession(
         } else if (inner.type === "content_block_start") {
           const block = record(inner.content_block);
           if (block.type !== "tool_use" || !text(block.id) || !text(block.name)) return;
-          startedTools.add(block.id as string);
+          startedTools.set(block.id as string, block.name as string);
           emit({ kind: "tool-start", turnId: turn().id, call: { id: block.id as string, tool: claudeRuntimeTool(block.name as string), ...withParent } });
         } else if (inner.type === "content_block_delta") {
           const delta = record(inner.delta);
@@ -347,7 +347,7 @@ async function openSession(
             if (callId && startedTools.has(callId)) emit({ kind: "tool-update", turnId: turn().id, callId, input: block.input, ...withParent });
             else {
               const generated = callId ?? randomUUID();
-              startedTools.add(generated);
+              startedTools.set(generated, block.name as string);
               emit({ kind: "tool-start", turnId: turn().id, call: { id: generated, tool: claudeRuntimeTool(block.name as string), ...withParent }, input: block.input });
             }
           }
@@ -360,8 +360,10 @@ async function openSession(
         for (const raw of content) {
           const block = record(raw);
           if (block.type !== "tool_result" || !text(block.tool_use_id)) continue;
+          const read = startedTools.get(block.tool_use_id as string) === "Read";
           startedTools.delete(block.tool_use_id as string);
           emit({ kind: "tool-end", turnId: turn().id, callId: block.tool_use_id as string, status: block.is_error === true ? "failed" : "success",
+            ...(read && !parent && !block.is_error ? claudeReadImage(block.content) : {}),
             ...(block.content === undefined ? {} : { output: block.content }), ...withParent });
         }
         return;
@@ -698,7 +700,7 @@ async function openLoop(
       }
       case "tool-end":
         if (event.id === undefined) return;
-        emit({ kind: "tool-end", turnId: current.id, callId: event.id, status: event.isError ? "failed" : "success" });
+        emit({ kind: "tool-end", turnId: current.id, callId: event.id, status: event.isError ? "failed" : "success", ...(event.readImage ? { readImage: event.readImage } : {}) });
         return;
       case "result": {
         const usage = event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens,

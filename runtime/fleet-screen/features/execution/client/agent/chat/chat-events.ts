@@ -206,6 +206,7 @@ export type AgentChatStreamEvent =
       /** 플러그인 기록만 싣는다 — `detail` 속 참조(SDK `ConversationReference`). 줄은 그 이름을 글자 단추로 세운다. */
       readonly references?: readonly ConversationReference[];
     }
+  | { readonly kind: "read-media"; readonly id: string; readonly recording?: true }
   | { readonly kind: "tool-result"; readonly id: string; readonly ok: boolean; readonly summary: string; readonly toolDetail?: AgentChatToolDetail; readonly recipientObjectiveId?: string }
   /** 모델이 멈춰 서서 사용자를 기다린다. 저널에 남으므로 재접속해도 같은 카드가 다시 선다. */
   | {
@@ -466,6 +467,10 @@ export function readChatJournalEvent(raw: string): AgentChatJournalEvent | null 
         event: { kind: "ask-settled", id: event.id, outcome, ...(answers.length > 0 ? { answers } : {}), ...(readChatOrigin(event.by) ? { by: readChatOrigin(event.by) } : {}) },
       };
     }
+    case "read-media":
+      return typeof event.id === "string" && /^[0-9a-f-]{36}$/.test(event.id)
+        ? { ...journal, event: { kind: "read-media", id: event.id, ...(event.recording === true ? { recording: true } : {}) } }
+        : null;
     case "tool-result":
       if (typeof event.id !== "string" || event.id.length === 0) return null;
       return {

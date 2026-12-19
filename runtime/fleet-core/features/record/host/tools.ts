@@ -22,6 +22,7 @@ export interface RecordToolCtx {
   readonly session: AbortSignal;
   readonly lifetime: AbortSignal;
   readonly signal: AbortSignal;
+  readonly onRecorded?: (bytes: Buffer) => Promise<void> | void;
 }
 
 const start = z.object({
@@ -51,7 +52,7 @@ function resolveTarget(deps: RecordToolDeps, ctx: RecordToolCtx, args: z.infer<t
   };
 }
 
-function save(deps: RecordToolDeps, ctx: RecordToolCtx, result: DesktopRecordReply): Record<string, unknown> {
+async function save(deps: RecordToolDeps, ctx: RecordToolCtx, result: DesktopRecordReply): Promise<Record<string, unknown>> {
   if (!isDesktopRecordReply(result) || result.status !== "stopped") throw new Error("record_invalid_result");
   const { webpBase64, width, height, frames, durationMs } = result;
   const data = Buffer.from(webpBase64, "base64");
@@ -67,6 +68,8 @@ function save(deps: RecordToolDeps, ctx: RecordToolCtx, result: DesktopRecordRep
     }, { once: true });
     const file = path.join(root, name);
     writeFileSync(file, data, { flag: "wx", mode: 0o600 });
+    // Display history takes a copy of these validated bytes. It never reopens the temporary file.
+    try { await ctx.onRecorded?.(data); } catch { /* The recording itself is already saved. */ }
     return {
       path: file, bytes: data.length, width, height, frames, durationMs,
       ...(frames === 1 ? { warning: "No motion captured. Check the target and timing." } : {}),

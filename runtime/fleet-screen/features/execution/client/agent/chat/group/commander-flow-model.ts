@@ -559,7 +559,7 @@ export function buildCommanderFlow(
         }
 
         if (isCommanderSpeaker(entry.speaker, snapshot.rootObjectiveId)) {
-          if (entry.streaming || entry.text.trim().length > 0 || Boolean(entry.attachments?.length)) {
+          if (entry.streaming || entry.text.trim().length > 0 || !!entry.readMedia?.length || Boolean(entry.attachments?.length)) {
             commanderMessages.push({ entry, index: entryIndex });
           }
           continue;

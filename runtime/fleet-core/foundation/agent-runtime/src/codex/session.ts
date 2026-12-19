@@ -335,8 +335,10 @@ export class CodexSession implements RuntimeSession {
       this.emit({ kind: "tool-start", turnId, call: { id, tool }, input });
     }
     if (!done) return;
+    const imagePath = item.type === "imageView" ? text(item.path) ?? text(turn.tools.get(id)?.path) : undefined;
     turn.tools.delete(id);
     const failed = item.status === "failed" || item.status === "declined" || item.error != null || object(item.result).isError === true;
-    this.emit({ kind: "tool-end", turnId, callId: id, status: failed ? "failed" : "success", output: item.aggregatedOutput ?? item.result ?? item.changes });
+    this.emit({ kind: "tool-end", turnId, callId: id, status: failed ? "failed" : "success", output: item.aggregatedOutput ?? item.result ?? item.changes,
+      ...(!failed && imagePath ? { readImage: { path: imagePath } } : {}) });
   }
 }

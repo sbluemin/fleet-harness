@@ -3,7 +3,7 @@ import {
   type RuntimeCapabilities, type RuntimeCommand, type RuntimeContextUsage, type RuntimeEvent, type RuntimeFailure,
   type RuntimeInput, type RuntimeMcpEndpoint, type RuntimeModelSelection, type RuntimeOpenRequest,
   type RuntimeSession, type RuntimeTool, type RuntimeToolCall,
-  type RuntimeTurn, type RuntimeTurnResult,
+  type RuntimeTurn, type RuntimeTurnResult, type RuntimeReadImage,
 } from "../canonical/index.js";
 import type { AgyProcess } from "./process.js";
 import type { AntigravityRuntimeOptions } from "./runtime.js";
@@ -33,7 +33,7 @@ interface Turn {
   readonly id: string;
   readonly startedAt: number;
   readonly segments: Segment[];
-  readonly calls: Map<string, { readonly call: RuntimeToolCall; ended: boolean }>;
+  readonly calls: Map<string, { readonly call: RuntimeToolCall; ended: boolean; readImage?: RuntimeReadImage }>;
   answer: string;
   interrupting?: Promise<void>;
   ended: boolean;
@@ -448,6 +448,16 @@ export class AgySession implements RuntimeSession {
         this.toolStart(turn, callId, row);
         const seen = turn.calls.get(callId);
         if (!seen || seen.ended) return;
+        const tool = seen.call.tool;
+        if (tool.source === "builtin" && ["read", "view_file", "view_image", "read_file"].includes(tool.name)) {
+          const input = object(row.rawInput);
+          const path = text(input.AbsolutePath) ?? text(input.path) ?? text(object(array(row.locations)[0]).path);
+          if (path && /\.(?:png|jpe?g|webp|gif)$/i.test(path) && !seen.readImage) seen.readImage = { path };
+          for (const block of array(row.content)) {
+            const image = object(object(block).content);
+            if (image.type === "image" && typeof image.data === "string") seen.readImage = { base64: image.data };
+          }
+        }
         const status = text(row.status);
         const diff = renderDiff(array(row.content));
         if (known || row.sessionUpdate === "tool_call_update" || diff) {
@@ -457,7 +467,9 @@ export class AgySession implements RuntimeSession {
         if (outcome) {
           seen.ended = true;
           this.emit({ kind: "tool-end", turnId: turn.id, callId, status: outcome,
+            ...(outcome === "success" && seen.readImage ? { readImage: seen.readImage } : {}),
             ...optional("output", row.rawOutput ?? contentText(array(row.content))) });
+          delete seen.readImage;
         }
         return;
       }

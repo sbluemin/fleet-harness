@@ -48,6 +48,7 @@ export type UnifiedViewerItem =
     readonly path?: string;
     readonly src: string;
     readonly thumbSrc?: string;
+    readonly recording?: true;
     readonly downloadUrl?: string;
     readonly downloadName?: string;
     readonly width?: number;

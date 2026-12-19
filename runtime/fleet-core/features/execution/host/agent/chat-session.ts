@@ -7,6 +7,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs, type SessionInjectionManifest } from "./runtime-port.js";
+import { capturedMedia, captureReadImage, type ReadImage } from "./read-image.js";
 import { countReplayedTurns, type ChatHistory } from "./chat-history/index.js";
 
 export { createChatSdkFactory, type CreateChatSdk };
@@ -574,6 +575,20 @@ class AgentChatSession {
   private get turnOpen(): boolean { return this.turnController !== undefined; }
   /** 턴을 넘기는 도구 호출은 받지 않는다. 토큰이 살아 있어도 중지·종료하면 이 신호는 끝난다. */
   get currentTurnSignal(): AbortSignal | undefined { return this.turnController?.signal; }
+
+  async saveRecording(bytes: Buffer, turn: AbortSignal): Promise<void> {
+    if (turn !== this.currentTurnSignal || turn.aborted) return;
+    const image = capturedMedia(bytes);
+    if (image) await this.saveReadImage(image, turn);
+  }
+
+  private async saveReadImage(image: ReadImage, turn: AbortSignal | undefined): Promise<void> {
+    if (this.disposed || this.commandLane || turn?.aborted || turn !== this.currentTurnSignal) return;
+    const id = await this.seed.history?.saveImage?.(image);
+    if (!id || this.disposed || turn?.aborted || turn !== this.currentTurnSignal) return;
+    this.flushPendingText();
+    this.push({ kind: "read-media", id, ...(image.recording ? { recording: true } : {}) });
+  }
   /** 열린 턴에서 지금 하는 일의 계열을 접어 보고한다. 보고할 곳이 없으면 null. */
   private readonly stepReporter: ChatStepReporter | null;
   /**
@@ -2588,6 +2603,11 @@ class AgentChatSession {
           }
           case "tool-end":
             callNames.delete(event.callId);
+            if (event.status === "success" && !event.parentToolCallId && event.readImage && this.seed.history?.saveImage) {
+              const turn = this.currentTurnSignal;
+              const image = await captureReadImage(event.readImage, [this.seed.cwd, ...(this.seed.additionalDirectories ?? [])]);
+              if (image) await this.saveReadImage(image, turn);
+            }
             if (!event.parentToolCallId) recipients = await this.trackSentResult(event.callId, event.status !== "success", event.output);
             if (this.disposed) return;
             break;

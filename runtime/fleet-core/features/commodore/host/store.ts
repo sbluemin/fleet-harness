@@ -146,7 +146,7 @@ const TRANSCRIPT_COMPACT_BYTES = 4 * 1024 * 1024;
 const DEFAULT_PAGE = 200;
 /** 턴 경계(`wake`~`result`) 안에 속하는 기록 종류 — 페이지 절단이 이 안쪽이면 직전 여는 `wake`까지 함께 돌려준다. */
 const TURN_BODY_KINDS: ReadonlySet<CommodoreTranscriptEntry["kind"]> = new Set([
-  "wake-scope", "text", "thinking", "tool", "result", "ask", "compacted", "delivered",
+  "wake-scope", "text", "thinking", "read-media", "tool", "result", "ask", "compacted", "delivered",
 ]);
 
 export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreStore {
@@ -164,13 +164,15 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     if (!dir) throw new CommodoreStoreError("theater_unavailable");
     return dir;
   };
+  const imageOwner = (entry: CommodoreTranscriptEntry) => entry.kind === "read-media" ? entry.id
+    : entry.kind === "message" || entry.kind === "received" ? entry.messageId : undefined;
   const images = createCommodoreImages((commodoreId) => {
     const dir = options.dirOf(commodoreId);
     if (!dir) throw new CommodoreStoreError("theater_unavailable");
     return dir;
   }, {
     maxBytes: options.maxRetainedImageBytes,
-    messageSeqs: (commodoreId) => new Map(readTranscriptFile(path.join(dirFor(commodoreId), TRANSCRIPT_FILE)).flatMap((entry) => (entry.kind === "message" || entry.kind === "received") && entry.messageId ? [[entry.messageId, entry.seq] as const] : [])),
+    messageSeqs: (commodoreId) => new Map(readTranscriptFile(path.join(dirFor(commodoreId), TRANSCRIPT_FILE)).flatMap((entry) => { const id = imageOwner(entry); return id ? [[id, entry.seq] as const] : []; })),
     // 미처리 수신(mail)은 전달 원본이므로 trim에서 지우지 않는다 — 받은 처리가 끝나면 보호가 풀려 다음 정리에 거둔다.
     protectedMessageIds: (commodoreId) => {
       const pending = new Map<number, string>();
@@ -253,7 +255,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     if (last) lastMessages.set(commodoreId, last);
     if (last?.from === "commodore") lastResponses.set(commodoreId, last);
     const kept = compactIfLarge(file);
-    if (kept) pruneImages(commodoreId, new Set(kept.flatMap((entry) => (entry.kind === "message" || entry.kind === "received") && entry.messageId ? [entry.messageId] : [])));
+    if (kept) pruneImages(commodoreId, new Set(kept.flatMap((entry) => imageOwner(entry) ?? [])));
     broadcast({ op: "transcript", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), entry: parsed.data, ...(clientSendId ? { clientSendId } : {}) });
     return parsed.data;
   };

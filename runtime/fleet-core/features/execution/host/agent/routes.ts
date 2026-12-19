@@ -1,3 +1,4 @@
+import { recordingPoster } from "../../shared/recording.js";
 import { readObjectiveLaunchSource } from "../../../objectives/shared/records/launch-source.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -121,6 +122,7 @@ export async function registerAgentRoutes(
     { method: "POST", path: "/sessions/:sessionId/chat-coordinates", summary: "Change an Agent chat session's model and effort.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "DELETE", path: "/sessions/:sessionId/chat-coordinates", summary: "Cancel a scheduled Agent chat model and effort change.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/sessions/:sessionId/chat-job", summary: "Read one Agent chat background job's detail.", category: "Console Execution", gate: "origin-write", transport: "http" },
+    { method: "GET", path: "/sessions/:sessionId/read-image", summary: "Read a saved image from an agent reply.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/sessions/:sessionId/chat-history", summary: "Read an Agent session's saved conversation as a read-only group-chat projection without resuming it.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/sessions/:sessionId/chat-catalog", summary: "Read the Agent chat session's command, skill, and agent catalog.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/ticket", summary: "Issue an Agent Chat WebSocket ticket.", category: "Console Execution", gate: "origin-write", transport: "http" },
@@ -150,7 +152,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   if (computerUseMcp) ctx.host.lifecycle.registerCleanup(() => computerUseMcp.dispose());
   const browserMcp = ctx.host.browserMcp?.connect();
   if (browserMcp) ctx.host.lifecycle.registerCleanup(() => browserMcp.dispose());
-  const recordMcp = browserMcp && ctx.host.recordMcp?.connect(browserMcp, computerUseMcp, (id) => chatRegistry.get(id)?.currentTurnSignal);
+  const recordMcp = browserMcp && ctx.host.recordMcp?.connect(browserMcp, computerUseMcp,
+    (id) => chatRegistry.get(id)?.currentTurnSignal,
+    (id, bytes, turn) => chatRegistry.get(id)?.saveRecording(bytes, turn));
   if (recordMcp) ctx.host.lifecycle.registerCleanup(() => recordMcp.dispose());
   // 세션 레코드 삭제 — 자식 세션은 부모 레코드 안에서 지운다(롤백·정리). 최상위 Objective 은 평소 삭제 경로다.
   const deleteSessionRecord = (id: string): boolean => ctx.host.objectiveRecords.get(id)?.parentObjectiveId ? (ctx.host.objectiveRecords.deleteChild?.(id) ?? false) : ctx.host.objectiveRecords.delete(id);
@@ -763,6 +767,24 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
 
   async function handleSessionItem(req: AgentRequest, res: AgentResponse, sessionId: string, action: string): Promise<boolean> {
     // 읽기 전용 이력은 전이 중에도 파일만 읽는다 — 재개·좌표 변경과 경합하지 않으므로 전이 가드 앞에 둔다.
+    if (action === "read-image") {
+      const node = openChatSession(req, res, ["GET"], sessionId);
+      if (!node) return true;
+      const params = new URL(req.url ?? "/", "http://localhost").searchParams;
+      const id = params.get("id");
+      const image = id && readAgentSession(node) ? await openObjectiveHistory(node)?.readImage?.(id) : null;
+      const bytes = image && params.get("poster") === "1" ? recordingPoster(image.bytes) : image?.bytes;
+      if (!image || !bytes) {
+        ctx.host.http.writeJson(res, 404, { error: "attachment_not_found" });
+        return true;
+      }
+      res.writeHead(200, ctx.host.http.securityHeaders({
+        "Content-Type": image.mime, "Content-Length": String(bytes.length), "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
+      }));
+      res.end(bytes);
+      return true;
+    }
     if (action === "chat-history") return handleChatHistory(req, res, sessionId);
     if (ctx.host.objectiveRecords.isTransitioning?.(sessionId)) { ctx.host.http.writeJson(res, 409, { error: "objectiveRecord_busy" }); return true; }
     if (action === "message") return handleMessage(req, res, sessionId);

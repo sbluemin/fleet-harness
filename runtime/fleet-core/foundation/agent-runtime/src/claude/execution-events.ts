@@ -14,6 +14,7 @@ export type ClaudeExecutionEvent =
       readonly id?: string;
       readonly name?: string;
       readonly isError: boolean;
+      readonly readImage?: { readonly base64: string };
     }
   | {
       readonly kind: "result";
@@ -156,6 +157,20 @@ function decodeAssistant(
   return events;
 }
 
+/** Read가 돌려준 이미지 블록만 쓴다. 입력 경로·도구 결과 텍스트는 읽지 않는다. */
+export function claudeReadImage(content: unknown) {
+  if (Array.isArray(content)) {
+    for (const item of content) {
+      const block = record(item);
+      const source = record(block.source);
+      if (block.type === "image" && source.type === "base64" && typeof source.data === "string") {
+        return { readImage: { base64: source.data } };
+      }
+    }
+  }
+  return {};
+}
+
 function decodeUser(
   message: Record<string, unknown>,
   toolNames: Map<string, string>,
@@ -170,6 +185,7 @@ function decodeUser(
       ...(id === undefined ? {} : { id }),
       ...(name === undefined ? {} : { name }),
       isError: block.is_error === true,
+      ...(name === "Read" && !block.is_error && !message.parent_tool_use_id ? claudeReadImage(block.content) : {}),
     });
   }
   return events;

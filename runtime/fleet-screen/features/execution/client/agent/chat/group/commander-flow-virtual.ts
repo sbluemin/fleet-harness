@@ -54,7 +54,7 @@ export function isLongFlowRecord(text: string): boolean {
 /** 접힌 루프나 화면 밖 글자판에서 보존할 대표 메시지(최종 outcome 우선, 없으면 마지막 렌더 가능 지휘관 메모). */
 export function resolveCollapsedLoopMessage(loop: FlowLoop): FlowMessageEntry | null {
   const isRenderable = (entry: FlowMessageEntry | null): entry is FlowMessageEntry =>
-    entry !== null && (entry.streaming || entry.text.trim().length > 0 || Boolean(entry.attachments?.length));
+    entry !== null && (entry.streaming || entry.text.trim().length > 0 || !!entry.readMedia?.length || Boolean(entry.attachments?.length));
   if (isRenderable(loop.outcome)) return loop.outcome;
   for (let i = loop.commanderNotes.length - 1; i >= 0; i -= 1) {
     const note = loop.commanderNotes[i]!;

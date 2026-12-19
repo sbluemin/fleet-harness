@@ -97,6 +97,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   const requeuedWaiting = new Set(entries.flatMap((entry) => (entry.kind === "requeued" && entry.seq > lastWakeSeq ? entry.seqs : [])));
   const index: CommodoreObjectiveIndex = { live: objectives, finished };
   const out: AgentConversationEntry[] = [];
+  let replyTurn: string | undefined;
   // 실패한 턴의 1줄 요약 — 바로 뒤의 재시도 예약(error 줄)이 같은 실패를 한 줄로 잇는다.
   let failureDetail: string | undefined;
   // 보관 성공 전용 archive/remove 도구는 후속 사령관 응답의 보고 목표 줄로 통합한다.
@@ -155,6 +156,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       case "text": {
         const text = stripCommodoreReportMarkers(entry.text);
         if (text.trim()) {
+          replyTurn = entry.turnId;
           const report = pendingArchiveTools.length > 0
             ? mergeArchiveReport(entry.report, pendingArchiveTools, `archive:c${entry.seq}`)
             : entry.report;
@@ -162,6 +164,17 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
           out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text, format: "markdown", streaming: false,
             ...(report ? { report } : {}) });
         }
+        break;
+      }
+      case "read-media": {
+        const last = out.at(-1);
+        const media = { id: entry.id, recording: entry.recording === true };
+        if (last?.kind === "message" && last.speaker === commodore && replyTurn === entry.turnId) {
+          out[out.length - 1] = { ...last, readMedia: [...(last.readMedia ?? []), media] };
+        } else {
+          out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text: "", streaming: false, readMedia: [media] });
+        }
+        replyTurn = entry.turnId;
         break;
       }
       case "tool": {

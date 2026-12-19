@@ -10,6 +10,7 @@ import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js"
 import type http from "node:http";
 import { randomUUID } from "node:crypto";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
+import { recordingPoster } from "../../execution/shared/recording.js";
 import { validCommodoreImageId } from "./images.js";
 
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -185,7 +186,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
   const authScope = (): { readonly key: string; readonly ids: readonly string[] } =>
     ({ key: "global", ids: plugins().listGlobal() });
 
-  const imageQuery = z.object({ commodoreId: ids, messageId: z.string().refine(validCommodoreImageId), attachmentId: z.string().refine(validCommodoreImageId) }).strict();
+  const imageQuery = z.object({ commodoreId: ids, messageId: z.string().refine(validCommodoreImageId), attachmentId: z.string().refine(validCommodoreImageId), poster: z.literal("1").optional() }).strict();
   const image: RouteHandler = ({ req, res }) => {
     if (req.method !== "GET") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
@@ -193,9 +194,10 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     if (!parsed.success) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
     const { commodoreId, messageId, attachmentId } = parsed.data;
     const found = store.images.read(commodoreId, messageId, attachmentId);
-    if (!found) { ctx.host.http.writeJson(res, 404, { error: "attachment_not_found" }); return true; }
-    res.writeHead(200, { "Content-Type": found.mime, "Content-Length": found.bytes.byteLength, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-    res.end(found.bytes);
+    const bytes = found && parsed.data.poster ? recordingPoster(found.bytes) : found?.bytes;
+    if (!found || !bytes) { ctx.host.http.writeJson(res, 404, { error: "attachment_not_found" }); return true; }
+    res.writeHead(200, { "Content-Type": found.mime, "Content-Length": bytes.byteLength, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    res.end(bytes);
     return true;
   };
   const sendSandboxedIcon = (res: http.ServerResponse, found: { readonly bytes: Buffer; readonly mime: string } | null) => {

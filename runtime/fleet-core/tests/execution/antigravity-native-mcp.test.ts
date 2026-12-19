@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { DesktopRecordCommand, DesktopRecordReply } from "@fleet-console/protocol/desktop";
 import { createBrowserMcpHost } from "../../features/browser/host/mcp.js";
+import { recordingPoster } from "../../features/execution/shared/recording.js";
 import { createRecordMcpHost } from "../../features/record/host/mcp.js";
 import { readSharedEvidence } from "../../features/objectives/host/evidence.js";
 
@@ -136,7 +137,11 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
   });
   cleanups.push(() => host.dispose());
   const turns = new Map(ids.map((id) => [id, new AbortController()]));
-  const connection = host.connect(browser.connect(), undefined, (id) => turns.get(id)?.signal);
+  const clips: { id: string; bytes: Buffer; signal: AbortSignal }[] = [];
+  const connection = host.connect(browser.connect(), undefined, (id) => turns.get(id)?.signal, (id, bytes, signal) => {
+    clips.push({ id, bytes, signal });
+    return undefined;
+  });
   const issue = (id: string) => connection.issueSessionToken({ label: `chat:${id}`, cwd: root, inputSchema: "antigravity", abortOnCallDisconnect: true });
   const resident = browser.connectPlugin({ pluginId: "commodore", scopeId: "commodore:team", enabled: () => true });
   const session = new AbortController();
@@ -161,6 +166,10 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
   expect(await call(commander, "stop")).toMatchObject({ error: "record_not_started" });
   const clip = await call(member, "stop");
   expect(clip.path).toBe(path.join(shared, clip.evidencePath));
+  expect(clips).toEqual([{ id: "member", bytes: Buffer.from(webpBase64, "base64"), signal: turns.get("member")!.signal }]);
+  const poster = recordingPoster(clips[0]!.bytes);
+  expect(poster?.toString("latin1", 8, 16)).toBe("WEBPVP8L");
+  expect(poster?.includes("ANMF")).toBe(false);
   await expect(readSharedEvidence(clip.path, shared)).resolves.toMatchObject({ mediaType: "image/webp", data: Buffer.from(webpBase64, "base64") });
   await call(commander, "start");
   turns.get("commander")!.abort();
