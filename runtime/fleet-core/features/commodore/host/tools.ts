@@ -14,7 +14,7 @@ import { memorySearchInputSchema, searchCommodoreLedger, type MemorySearchTaskfo
 export type { MemorySearchTaskforce as CommodoreTaskforceLedger };
 import { safeErrorCode, TaskforceStoreError } from "./errors.js";
 import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_POST_TEXT, MAX_TASKFORCE_TEXT, RECOMMENDED_TASKFORCE_POST_TEXT, TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
-import { createTaskforceRefRegistry, TASKFORCE_MEMBER_SHORT_REF, TASKFORCE_SHORT_REF, toTaskforceToolMemberView, type TaskforceRefRegistry } from "./taskforce-refs.js";
+import { createTaskforceRefRegistry, TASKFORCE_MEMBER_SHORT_REF, TASKFORCE_SHORT_REF, toTaskforceToolRoomView, toolChain, type TaskforceRefRegistry } from "./taskforce-refs.js";
 import { askAnswerLines, type CommodoreStore } from "./store.js";
 import type { CommodoreDescriptionProposals } from "./description-proposals.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
@@ -394,12 +394,10 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
               const current = typeof ledger.read === "function" ? ledger.read(entry.id) : null;
               const bound = taskforceRefs.bindRoom(current ?? { id: entry.id, name: entry.name, members: entry.members });
               return {
-                taskforceId: bound.ref,
-                name: entry.name,
+                ...toTaskforceToolRoomView(bound),
                 topic: current?.topic ?? entry.topic,
-                members: bound.members.map(toTaskforceToolMemberView),
                 lastSeq: current?.lastSeq ?? entry.lastSeq,
-                ...(current ? { chain: current.chain, readThrough: current.readSeq[options.commodoreId] ?? 0 } : {}),
+                ...(current ? { chain: toolChain(current.chain, bound), readThrough: current.readSeq[options.commodoreId] ?? 0 } : {}),
               };
             }),
           });
@@ -423,11 +421,9 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
           }
           const bound = taskforceRefs.bindRoom(current);
           return text({
-            taskforceId: bound.ref,
-            name: current.name,
+            ...toTaskforceToolRoomView(bound),
             topic: current.topic,
-            members: bound.members.map(toTaskforceToolMemberView),
-            chain: current.chain,
+            chain: toolChain(current.chain, bound),
             lastSeq: current.lastSeq,
             readThrough: current.readSeq[options.commodoreId] ?? 0,
           });

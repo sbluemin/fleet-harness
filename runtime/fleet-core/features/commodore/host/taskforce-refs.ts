@@ -80,21 +80,8 @@ export interface TaskforceRefRegistry {
   resolveMember(taskforceId: string, refOrId: string, state: TaskforceState): ResolveTaskforceMemberResult;
   /** 호출자가 현재 속한 방 목록을 최신 짧은 참조로 갱신해 돌려준다. */
   refreshJoinedRooms(): readonly TaskforceToolRoomView[];
-  /** 가입·탈퇴·삭제 등으로 방 매핑 전체를 즉시 무효화한다(은퇴한 번호는 재사용하지 않는다). */
-  invalidateRoom(taskforceId: string): void;
-  /** 구독 정리를 해제한다(세션 종료 시 호출). */
+  /** 구독을 해제한다(세션 종료 시 호출). */
   dispose(): void;
-}
-
-interface RoomMapping {
-  readonly ref: string;
-  readonly taskforceId: string;
-  readonly name: string;
-  readonly members: readonly string[];
-  readonly aliases: ReadonlyMap<string, string | null>;
-  readonly memberRefToId: ReadonlyMap<string, string>;
-  readonly memberIdToRef: ReadonlyMap<string, string>;
-  retired: boolean;
 }
 
 export interface TaskforceRefRegistryOptions {
@@ -112,10 +99,7 @@ export interface TaskforceRefRegistryOptions {
 
 const normalizeAliasKey = (alias: string): string => alias.normalize("NFKC").toLowerCase();
 
-const sameSorted = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length === b.length && a.every((value, index) => value === b[index]);
-
-export function toTaskforceToolMemberView(member: TaskforceRefMemberView): TaskforceToolMemberView {
+function toTaskforceToolMemberView(member: TaskforceRefMemberView): TaskforceToolMemberView {
   return {
     commodoreId: member.ref,
     ...(member.alias ? { alias: member.alias } : {}),
@@ -132,143 +116,66 @@ export function toTaskforceToolRoomView(room: TaskforceRefRoomView): TaskforceTo
   };
 }
 
+/** 정지된 지목도 같은 방의 참조로 표시한다. 원장의 UUID는 바꾸지 않는다. */
+export function toolChain(chain: TaskforceState["chain"], room: TaskforceRefRoomView) {
+  if (!chain.pause) return chain;
+  const targets = room.members.filter(m => chain.pause!.targets.includes(m.commodoreId)).map(m => m.ref);
+  return { ...chain, pause: { seq: chain.pause.seq, targets } };
+}
+
 export function createTaskforceRefRegistry(options: TaskforceRefRegistryOptions): TaskforceRefRegistry {
   const { commodoreId: callerId, store, taskforce } = options;
   const counters: TaskforceRefCounters = options.counters ?? { room: 1, member: 1 };
 
-  const roomByRef = new Map<string, RoomMapping>();
-  const activeRoomById = new Map<string, RoomMapping>();
-  const roomByMemberRef = new Map<string, RoomMapping>();
-
-  const currentAlias = (id: string): string | null => {
-    try {
-      const alias = store.read(id)?.alias?.trim();
-      return alias ? alias : null;
-    } catch {
-      return null;
-    }
+  // 방마다 참조와 발급 당시의 이름·성원 스냅샷을 함께 보관한다.
+  const byRef = new Map<string, TaskforceRefRoomView>();
+  const byId = new Map<string, TaskforceRefRoomView>();
+  const invalidateRoom = (id: string) => {
+    const room = byId.get(id);
+    if (!room) return;
+    byRef.delete(room.ref);
+    byId.delete(id);
   };
 
-  const aliasMapFor = (members: readonly string[]): Map<string, string | null> =>
-    new Map(members.map((id) => [id, currentAlias(id)]));
+  // 같은 성원이 나갔다 돌아오면 스냅샷이 같아도 옛 참조를 거부한다.
+  const unsubscribe = taskforce?.subscribe?.((event) => {
+    if (event.op === "taskforce-removed" || (event.op === "taskforce-state" &&
+        (event.change === "member-added" || event.change === "member-removed"))) {
+      invalidateRoom(event.taskforceId);
+    }
+  });
 
-  const duplicateAliasKeys = (members: readonly string[], aliases: ReadonlyMap<string, string | null>): Set<string> => {
+  const bindRoom = (state: TaskforceRefRoomInput): TaskforceRefRoomView => {
+    if (!state.members.includes(callerId)) throw new TaskforceStoreError("unknown_taskforce");
+    const aliases = state.members.map(id => store.read(id)?.alias?.trim() || undefined);
+    const existing = byId.get(state.id);
+    if (existing && existing.name === state.name && existing.members.length === state.members.length &&
+        existing.members.every((m, i) => m.commodoreId === state.members[i] && m.alias === aliases[i])) {
+      return existing;
+    }
+    invalidateRoom(state.id);
     const counts = new Map<string, number>();
-    for (const id of members) {
-      const alias = aliases.get(id) ?? null;
-      if (alias === null) continue;
+    for (const alias of aliases) if (alias) {
       const key = normalizeAliasKey(alias);
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    const duplicates = new Set<string>();
-    for (const [key, count] of counts) if (count > 1) duplicates.add(key);
-    return duplicates;
-  };
-
-  const retireMapping = (mapping: RoomMapping) => {
-    mapping.retired = true;
-    if (activeRoomById.get(mapping.taskforceId) === mapping) {
-      activeRoomById.delete(mapping.taskforceId);
-    }
-    if (roomByRef.get(mapping.ref) === mapping) {
-      roomByRef.delete(mapping.ref);
-    }
-    for (const memberRef of mapping.memberRefToId.keys()) {
-      if (roomByMemberRef.get(memberRef) === mapping) {
-        roomByMemberRef.delete(memberRef);
-      }
-    }
-  };
-
-  const invalidateRoom = (taskforceId: string) => {
-    const active = activeRoomById.get(taskforceId);
-    if (active) retireMapping(active);
-  };
-
-  // 가입·탈퇴·삭제 사건에서 방 매핑을 즉시 폐기해 재가입(탈퇴→재합류)과 권한 변경을 원장 스캔 없이 차단한다.
-  const unsubscribe = typeof taskforce?.subscribe === "function"
-    ? taskforce.subscribe((event) => {
-      if (event.op === "taskforce-removed") {
-        invalidateRoom(event.taskforceId);
-        return;
-      }
-      if (event.op === "taskforce-state" && (event.change === "member-added" || event.change === "member-removed")) {
-        invalidateRoom(event.taskforceId);
-      }
-    })
-    : undefined;
-
-  const isMappingCurrent = (
-    mapping: RoomMapping,
-    state: TaskforceRefRoomInput,
-    aliases: ReadonlyMap<string, string | null>,
-  ): boolean => {
-    if (mapping.retired) return false;
-    if (!state.members.includes(callerId)) return false;
-    if (state.name !== mapping.name) return false;
-    if (!sameSorted([...state.members].sort(), mapping.members)) return false;
-    for (const id of state.members) {
-      if ((aliases.get(id) ?? null) !== (mapping.aliases.get(id) ?? null)) return false;
-    }
-    return true;
-  };
-
-  const viewOf = (
-    mapping: RoomMapping,
-    orderedMembers: readonly string[],
-    aliases: ReadonlyMap<string, string | null>,
-  ): TaskforceRefRoomView => {
-    const duplicates = duplicateAliasKeys(orderedMembers, aliases);
-    return {
-      ref: mapping.ref,
-      taskforceId: mapping.taskforceId,
-      name: mapping.name,
-      members: orderedMembers.map((memberId) => {
-        const alias = aliases.get(memberId) ?? null;
-        const duplicateAlias = alias !== null && duplicates.has(normalizeAliasKey(alias));
+    const room: TaskforceRefRoomView = {
+      ref: `T${counters.room++}`,
+      taskforceId: state.id,
+      name: state.name,
+      members: state.members.map((commodoreId, i) => {
+        const alias = aliases[i];
         return {
-          ref: mapping.memberIdToRef.get(memberId)!,
-          commodoreId: memberId,
+          ref: `M${counters.member++}`, commodoreId,
           ...(alias ? { alias } : {}),
-          ...(memberId === callerId ? { self: true as const } : {}),
-          ...(duplicateAlias ? { duplicateAlias: true as const } : {}),
+          ...(commodoreId === callerId ? { self: true as const } : {}),
+          ...(alias && counts.get(normalizeAliasKey(alias))! > 1 ? { duplicateAlias: true as const } : {}),
         };
       }),
     };
-  };
-
-  const bindRoom = (state: TaskforceRefRoomInput): TaskforceRefRoomView => {
-    const aliases = aliasMapFor(state.members);
-    const existing = activeRoomById.get(state.id);
-    if (existing && isMappingCurrent(existing, state, aliases)) {
-      return viewOf(existing, state.members, aliases);
-    }
-    if (existing) retireMapping(existing);
-
-    const roomRef = `T${counters.room++}`;
-    const memberRefToId = new Map<string, string>();
-    const memberIdToRef = new Map<string, string>();
-    for (const memberId of state.members) {
-      const memberRef = `M${counters.member++}`;
-      memberRefToId.set(memberRef, memberId);
-      memberIdToRef.set(memberId, memberRef);
-    }
-    const mapping: RoomMapping = {
-      ref: roomRef,
-      taskforceId: state.id,
-      name: state.name,
-      members: [...state.members].sort(),
-      aliases,
-      memberRefToId,
-      memberIdToRef,
-      retired: false,
-    };
-    roomByRef.set(roomRef, mapping);
-    activeRoomById.set(state.id, mapping);
-    for (const memberRef of memberRefToId.keys()) {
-      roomByMemberRef.set(memberRef, mapping);
-    }
-    return viewOf(mapping, state.members, aliases);
+    byId.set(state.id, room);
+    byRef.set(room.ref, room);
+    return room;
   };
 
   const refreshJoinedRooms = (): readonly TaskforceToolRoomView[] => {
@@ -280,8 +187,8 @@ export function createTaskforceRefRegistry(options: TaskforceRefRegistryOptions)
       return [];
     }
     const joinedIds = new Set(joined.map((entry) => entry.id));
-    for (const [taskforceId, mapping] of [...activeRoomById.entries()]) {
-      if (!joinedIds.has(taskforceId)) retireMapping(mapping);
+    for (const taskforceId of byId.keys()) {
+      if (!joinedIds.has(taskforceId)) invalidateRoom(taskforceId);
     }
     return joined.map((entry) => {
       let current: TaskforceState | null = null;
@@ -294,7 +201,7 @@ export function createTaskforceRefRegistry(options: TaskforceRefRegistryOptions)
     if (TASKFORCE_ID.test(refOrId)) {
       return { ok: true, kind: "uuid", taskforceId: refOrId };
     }
-    const mapping = roomByRef.get(refOrId);
+    const mapping = byRef.get(refOrId);
     if (!mapping) {
       return { ok: false, error: "stale_taskforce_ref", taskforces: refreshJoinedRooms() };
     }
@@ -305,12 +212,10 @@ export function createTaskforceRefRegistry(options: TaskforceRefRegistryOptions)
       state = null;
     }
     if (!state || !state.members.includes(callerId)) {
-      retireMapping(mapping);
+      invalidateRoom(mapping.taskforceId);
       return { ok: false, error: "unknown_taskforce", taskforces: refreshJoinedRooms() };
     }
-    const aliases = aliasMapFor(state.members);
-    if (!isMappingCurrent(mapping, state, aliases)) {
-      retireMapping(mapping);
+    if (bindRoom(state) !== mapping) {
       return { ok: false, error: "stale_taskforce_ref", taskforces: refreshJoinedRooms() };
     }
     return { ok: true, kind: "ref", ref: mapping.ref, taskforceId: mapping.taskforceId, state };
@@ -329,40 +234,25 @@ export function createTaskforceRefRegistry(options: TaskforceRefRegistryOptions)
     if (TASKFORCE_ID.test(refOrId)) {
       return { ok: true, kind: "uuid", commodoreId: refOrId };
     }
-    const mapping = roomByMemberRef.get(refOrId);
-    const aliases = aliasMapFor(state.members);
-    if (mapping && mapping.taskforceId === taskforceId && isMappingCurrent(mapping, state, aliases)) {
-      const commodoreId = mapping.memberRefToId.get(refOrId);
-      if (commodoreId && state.members.includes(commodoreId)) {
-        return { ok: true, kind: "ref", ref: refOrId, commodoreId };
-      }
-    }
-    // 다른 방의 유효한 매핑은 건드리지 않고, 같은 방의 낡은 매핑만 폐기한다.
-    if (mapping && mapping.taskforceId === taskforceId) {
-      retireMapping(mapping);
-    }
-    const refreshed = toTaskforceToolRoomView(bindRoom(state));
-    return { ok: false, error: "stale_member_ref", ref: refOrId, taskforce: refreshed };
-  };
-
-  const activeRoomRef = (taskforceId: string): string | null => {
-    const active = activeRoomById.get(taskforceId);
-    return active && !active.retired ? active.ref : null;
+    if (state.id !== taskforceId) throw new TaskforceStoreError("unknown_taskforce");
+    const room = bindRoom(state);
+    const member = room.members.find(m => m.ref === refOrId);
+    return member
+      ? { ok: true, kind: "ref", ref: refOrId, commodoreId: member.commodoreId }
+      : { ok: false, error: "stale_member_ref", ref: refOrId, taskforce: toTaskforceToolRoomView(room) };
   };
 
   return {
     bindRoom,
-    activeRoomRef,
+    activeRoomRef: id => byId.get(id)?.ref ?? null,
     resolveRoom,
     resolveRoomOrThrow,
     resolveMember,
     refreshJoinedRooms,
-    invalidateRoom,
     dispose: () => {
       unsubscribe?.();
-      roomByRef.clear();
-      activeRoomById.clear();
-      roomByMemberRef.clear();
+      byRef.clear();
+      byId.clear();
     },
   };
 }
