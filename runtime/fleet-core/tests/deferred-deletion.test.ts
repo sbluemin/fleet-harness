@@ -104,6 +104,44 @@ describe("deferred deletion coordinator", () => {
 });
 
 describe("Objective archive persistence and deletion", () => {
+  it("batches sanitized descriptions in order and observes archive and restore immediately", async () => {
+    await withArchiveDirectory(async (directory) => {
+      const h = createArchiveHarness(directory);
+      h.objectiveRecords.create({ ...makeObjective("parent"), session: { harness: "claude-code", id: "provider-session" } });
+      h.save();
+      const router = createObjectiveArchiveRouter({
+        archive: h.archive, isAuthorized: () => false, readJsonBody: async () => null,
+        sanitize: (node) => createSanitizedOpDto(node, { includeSessionNames: true }),
+        writeJson: (res, status, body) => Object.assign(res, { status, body }),
+      });
+      const request = async (ids: string[], method = "GET") => {
+        const pathname = "/api/v1/objectives/records/archive/descriptions";
+        const url = pathname + "?" + new URLSearchParams(ids.map((id): [string, string] => ["objectiveId", id]));
+        const res: { status?: number; body?: unknown } = {};
+        expect(await router({ req: { method, url } as never, res: res as never, pathname })).toBe(true);
+        return res;
+      };
+      const check = async (location: string) => {
+        const response = await request(["parent", "missing", "parent"]);
+        const parent = { objectiveId: "parent", description: { location, rootObjectiveId: "parent" } };
+        expect(response).toMatchObject({ status: 200, body: { descriptions: [
+          parent, { objectiveId: "missing", description: null }, parent,
+        ] } });
+        expect(JSON.stringify(response)).not.toContain("provider-session");
+      };
+      await check("active");
+      const receipt = await h.archive.archive("parent");
+      await check("archived");
+      await h.archive.undoArchive(receipt);
+      await check("active");
+      expect((await request(["parent"], "POST")).status).toBe(405);
+      expect((await request(Array(48).fill("parent"))).status).toBe(200);
+      for (const ids of [[], ["parent", ""], ["x".repeat(129)], Array(49).fill("parent")]) {
+        expect(await request(ids)).toEqual({ status: 400, body: { error: "invalid_archive_request" } });
+      }
+    });
+  });
+
   // 기존 유예 삭제 시험은 두 파일 이동·자식 세션 보존·복원 경계를 거치지 않는다.
   it("parks an Objective with its child sessions and restores the complete dormant record", async () => {
     await withArchiveDirectory(async (directory) => {
