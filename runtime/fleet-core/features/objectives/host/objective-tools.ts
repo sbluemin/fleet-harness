@@ -86,6 +86,7 @@ export const COMMANDER_TOOL_RENAMES: Readonly<Record<string, string>> = {
   place_mission: "mission_place",
   consult_ask: "consult_ask",
   enlist: "member_enlist",
+  set_member_brief: "member_set_brief",
   set_member_launch: "member_set_launch",
   message: "member_message",
   muster: "member_muster",
@@ -113,20 +114,20 @@ const renamedTools = (tools: readonly ConsoleMcpTool[], renames: Readonly<Record
 
 /**
  * `fleet-commander` 확정 목록 — 브리프의 `objective_transcript` 는 지휘관 MCP에 구현이 없고,
- * `consult_ask` 를 포함한 20개를 싣는다. 옛 이름은 `COMMANDER_TOOL_RENAMES` 에 둔다.
+ * `consult_ask` 를 포함한 21개를 싣는다. 옛 이름은 `COMMANDER_TOOL_RENAMES` 에 둔다.
  * 구성원 서버에는 `consult_ask` 를 싣지 않는다.
  */
 export const FLEET_COMMANDER_TOOL_NAMES = [
   "objective_mine", "objective_read", "objective_search", "evidence_dir", "result_seal",
   "result_update", "result_detach", "plan_propose", "mission_add", "mission_place",
-  "consult_ask", "member_enlist", "member_set_launch",
+  "consult_ask", "member_enlist", "member_set_brief", "member_set_launch",
   "member_message", "member_muster", "member_discharge", "mission_complete", "followup", "hand_off", "criterion_mark",
 ] as const;
 
 /**
  * `fleet-member` 확정 목록 — 브리프의 구성원 6개와 일치한다. 옛 이름은 `MEMBER_TOOL_RENAMES` 에 둔다.
  * 실행 권한은 그대로다: 사람 결정(같은 사령관 기록 읽기라 위험이 낮다)으로 `objective_search` 는
- * 구성원도 같은 범위로 읽는다. 지휘관 전용 14개는 서버에 아예 실리지 않아 수신거절이 생기지 않는다.
+ * 구성원도 같은 범위로 읽는다. 지휘관 전용 15개는 서버에 아예 실리지 않아 수신거절이 생기지 않는다.
  */
 export const FLEET_MEMBER_TOOL_NAMES = [
   "objective_mine", "objective_read", "objective_search", "evidence_dir", "result_seal", "message_commander",
@@ -388,6 +389,13 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         for (const member of roster) current = store.memberAdd(objective.id, member, "commander");
         return text({ ok: true, members: current.members.filter((member) => !existing.has(member.id)).map((member) => ({ id: member.id, role: member.role, launch: member.launch })) });
       }),
+    commanderTool("set_member_brief", `Correct a Commander-added member's roster brief by id or role (max ${MAX_SHORT_INPUT} chars), including during planning. Preserves assignments and launch settings. Does not message or wake the member.`,
+      z.object({ member: memberReference, brief: z.string().trim().min(1).max(MAX_SHORT_INPUT) }).strict(),
+      async ({ member, brief }, objective) => {
+        const memberId = resolveMember(objective, member);
+        const updated = await launch.memberPatched(objective.id, memberId, { brief }, "commander");
+        return text({ ok: true, memberId, brief: updated.members.find((entry) => entry.id === memberId)!.brief });
+      }),
     commanderTool("set_member_launch", "Change an existing member's launch by id or role, also while planning. Use a model and optional effort from fleet-models models. The change applies at once when idle, after the running turn when busy, or as saved coordinates without an SDK child. Host refusals keep the previous selection. A member with a person-chosen model — including a same-value confirmation — and legacy members without ownership cannot be changed (member_launch_person_chosen).",
       z.object({ member: memberReference, mode: z.literal("model"), model: launchModelInput, effort: rosterMember.shape.effort }).strict(),
       async ({ member, model, effort }, before, _caller, context) => {
@@ -484,7 +492,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
 }
 
 /**
- * `fleet-commander` 서버용 — 같은 보드 코드 한 곳을 공유한다. 지휘관은 20개 전부를 받는다.
+ * `fleet-commander` 서버용 — 같은 보드 코드 한 곳을 공유한다. 지휘관은 21개 전부를 받는다.
  * 구성원 전용 필터는 구성원 서버 임무에서 같은 원천으로 가른다.
  */
 export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
@@ -493,7 +501,7 @@ export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
 
 /**
  * `fleet-member` 서버용 — 같은 보드 코드 한 곳을 공유한다. 구성원 6개만 싣고,
- * 지휘관 전용 14개는 서버에 두지 않는다(실행 거절이 아니라 수신 자체가 없다). 권한 검사는 그대로다.
+ * 지휘관 전용 15개는 서버에 두지 않는다(실행 거절이 아니라 수신 자체가 없다). 권한 검사는 그대로다.
  */
 export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   const allowed = new Set<string>(Object.keys(MEMBER_TOOL_RENAMES));

@@ -2821,6 +2821,7 @@ describe("Objectives contract", () => {
     expect((await call("discharge", { objectiveId: id, member: "reviewer" }, id)).structuredContent.error).toBe("member_has_missions");
     const handPicked = store.memberAdd(id, { role: "personal" }, "human").members.at(-1)!;
     expect((await call("discharge", { objectiveId: id, member: handPicked.id }, id)).structuredContent.error).toBe("member_person_added");
+    expect((await call("set_member_brief", { member: handPicked.id, brief: "changed" }, id)).structuredContent.error).toBe("member_person_added");
     store.memberRemove(id, handPicked.id);
     await command("discharge", { member: "spare" }, id);
     expect(store.find(id)!.members.map((member) => member.role)).toEqual(["worker", "reviewer"]);
@@ -2892,6 +2893,13 @@ describe("Objectives contract", () => {
       { launch: { mode: "model", model: "sonnet[1m]" }, model: undefined, effort: undefined },
     ]);
     expect(await board({ action: "commence", objectiveId: id })).toMatchObject({ objectiveId: id, failed: [] });
+    // 지침 정정은 기존 배정과 기동 설정을 보존하고 구성원이 읽는 명단에도 남는다.
+    const assigned = store.find(id)!.members[0]!;
+    const correction = { member: assigned.id, brief: "Check the revised scope" };
+    expect((await call("set_member_brief", correction, assigned.id)).structuredContent.error).toBe("not_commander");
+    await command("set_member_brief", correction, id);
+    expect(reloadObjective()!.members[0]).toMatchObject({ id: assigned.id, brief: correction.brief, launch: assigned.launch });
+    expect(await command("mine", {}, assigned.id)).toMatchObject({ member: { brief: correction.brief }, missions: [{ text: "verify" }] });
     // 구상 요청과 개시도 부른 손으로 남는다. 개시한 손은 행위 기록이 접혀도 commencedBy 로 남아 사이드바가 읽는다.
     expect((await board({ action: "read", objectiveId: id })).objective).toMatchObject({ commencedBy: actor, actions: expect.arrayContaining([expect.objectContaining({ kind: "plan", by: actor }), expect.objectContaining({ kind: "commence", by: actor })]) });
     outcomes.set(workerId, "failed");
@@ -4166,8 +4174,8 @@ describe("Objectives contract", () => {
     // 역할 서버 이름 — 별칭 `fleet-objectives` 는 배선에서 제거됐다.
     expect(FLEET_COMMANDER_MCP_SERVER).toBe("fleet-commander");
     expect(FLEET_MEMBER_MCP_SERVER).toBe("fleet-member");
-    // 지휘관은 20개 전부, 구성원은 6개만 받는다. 목록은 원천 상수와 같은 순서로 같다.
-    expect(FLEET_COMMANDER_TOOL_NAMES).toHaveLength(20);
+    // 지휘관은 21개 전부, 구성원은 6개만 받는다. 목록은 원천 상수와 같은 순서로 같다.
+    expect(FLEET_COMMANDER_TOOL_NAMES).toHaveLength(21);
     expect(FLEET_MEMBER_TOOL_NAMES).toHaveLength(6);
     expect(commander.map((tool) => tool.name)).toEqual([...FLEET_COMMANDER_TOOL_NAMES]);
     expect(member.map((tool) => tool.name)).toEqual([...FLEET_MEMBER_TOOL_NAMES]);
@@ -4183,7 +4191,7 @@ describe("Objectives contract", () => {
     }
     // 지휘관과 구성원은 서로 다른 기본 역할을 받는다.
     expect(commander.find((tool) => tool.name === "objective_mine")!.description).not.toBe(member.find((tool) => tool.name === "objective_mine")!.description);
-    // 지휘관 전용 14개는 구성원 서버에 실리지 않는다 — 수신 자체가 없어 거절이 생기지 않는다. message 는 역할마다 이름이 다르다.
+    // 지휘관 전용 15개는 구성원 서버에 실리지 않는다 — 수신 자체가 없어 거절이 생기지 않는다. message 는 역할마다 이름이 다르다.
     for (const tool of commander) {
       if (tool.name === "member_message" || ([...FLEET_MEMBER_TOOL_NAMES] as readonly string[]).includes(tool.name)) continue;
       expect(member.some((entry) => entry.name === tool.name)).toBe(false);

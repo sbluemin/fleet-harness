@@ -2111,6 +2111,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const current = editableObjective(objectiveId);
       const member = current.members.find((member) => member.id === memberId);
       if (!member) throw new ObjectiveStoreError("unknown_member");
+      if (by === "commander" && patch.brief !== undefined) {
+        if (member.by !== "commander") throw new ObjectiveStoreError("member_person_added");
+        if (current.edited) throw new ObjectiveStoreError("board_changed");
+      }
       // 카탈로그를 기다리는 동안 사람이 고를 수도 있다 — 같은 직렬화 경계에서 출처를 다시 확인하고, 거절할 세션은 깨우지 않는다.
       const before = store.storedMember(objectiveId, memberId)!;
       if (by === "commander" && patch.launch !== undefined && before.launchBy !== "commander") {
