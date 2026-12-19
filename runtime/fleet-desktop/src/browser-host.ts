@@ -1,4 +1,5 @@
 import type { DesktopBrowserChrome, DesktopBrowserSurface, DesktopBrowserSurfaceRelay } from "@fleet-console/protocol/desktop";
+import type { ChromeViewportPanInput } from "../bridge/chrome.js";
 
 import type {
   BrowserStreamJpegFallbackOptions,
@@ -37,6 +38,8 @@ export interface ManagedBrowserHost {
   getViewForStream(origin: string, viewId: string): BrowserViewStreamInfo | null;
   /** 관리 출처(`origin`)의 뷰에 통합 송신기 JPEG 폴백을 켜거나 끈다. */
   setStreamJpegFallback(origin: string, viewId: string, options: BrowserStreamJpegFallbackOptions | null): void;
+  /** 1:1 확대 팬 중 투명 오버레이가 받은 포인터·휠 입력을 관리 출처의 표시 뷰로 전달한다. */
+  dispatchPanInput(origin: string, input: Omit<ChromeViewportPanInput, "surface">): void;
   stopAll(): void;
 }
 
@@ -169,6 +172,10 @@ export function createManagedBrowserHost(deps: ManagedBrowserHostDeps): ManagedB
     setStreamJpegFallback(origin, viewId, options) {
       const slot = [...slots.values()].find((candidate) => candidate.connection.origin === origin);
       slot?.views.setStreamJpegFallback?.(viewId, options);
+    },
+    dispatchPanInput(origin, input) {
+      const slot = [...slots.values()].find((candidate) => candidate.connection.origin === origin);
+      slot?.views.dispatchPanInput?.(input);
     },
     stopAll() {
       epoch += 1;

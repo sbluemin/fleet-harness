@@ -1778,6 +1778,15 @@ async function boot(): Promise<void> {
       },
       stripStore: desktopState.browserStrip,
       viewerQualityStore: desktopState.browserViewer,
+      onViewportPanChanged: (surface, x, y) => {
+        ownScreenPageSlots.setViewportPan(surface, { x, y });
+      },
+      onViewportPanInput: (surface, input) => {
+        const rec = ownScreenRegistry.get(surface.connectionId);
+        if (rec?.managedKey !== null && rec?.origin) {
+          browserHost.dispatchPanInput(rec.origin, input);
+        }
+      },
       pickRemoteFiles: pickRemoteUploadFiles,
       runLocalPasswordAction: async (surface, action, username, origin) => {
         if (!ownScreenManagedRouter.promptForSurface(surface, browserPasswordAgent.prompt())) return;

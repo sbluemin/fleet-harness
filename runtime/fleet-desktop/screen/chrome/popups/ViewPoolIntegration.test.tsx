@@ -129,6 +129,8 @@ function createMockActions(): ChromeBridgeClient & {
     annotateInspect: make(),
     deliverAttachment: vi.fn(async () => ({ delivered: true })),
     setViewport: make(),
+    setViewportPan: make(),
+    sendViewportPanInput: make(),
     setViewerQuality: make(),
     setProfile: make(),
     setDefaultProfile: make(),
@@ -187,7 +189,7 @@ function stubChromeGeometry(
       if (this.classList.contains("fc-strip")) return makeDOMRect(geometry.strip);
       if (this.classList.contains("fc-url")) return makeDOMRect(geometry.urlBox);
       if (this.classList.contains("fc-rail") && geometry.rail) return makeDOMRect(geometry.rail);
-      if (this.classList.contains("fc-page-area")) return makeDOMRect(geometry.page);
+      if (this.classList.contains("fc-page-area") || this.classList.contains("fc-page-stage")) return makeDOMRect(geometry.page);
     }
     return original.call(this);
   });
@@ -934,7 +936,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
         if (this.classList.contains("fc-strip")) return makeDOMRect(geometry.strip);
         if (this.classList.contains("fc-url")) return makeDOMRect(geometry.urlBox);
         if (this.classList.contains("fc-rail")) return makeDOMRect(geometry.rail);
-        if (this.classList.contains("fc-page-area")) return makeDOMRect(geometry.page);
+        if (this.classList.contains("fc-page-area") || this.classList.contains("fc-page-stage")) return makeDOMRect(geometry.page);
       }
       return originalRect.call(this);
     });

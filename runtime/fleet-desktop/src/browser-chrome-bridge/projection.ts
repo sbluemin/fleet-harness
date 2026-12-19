@@ -327,6 +327,7 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
       width: raw.viewport.width,
       height: raw.viewport.height,
       setBy: raw.viewport.setBy,
+      ...(raw.viewport.displayScale !== undefined ? { displayScale: raw.viewport.displayScale } : {}),
     },
     activeTabId: raw.activeTabId,
     tabs: raw.tabs.map((tab) => ({
@@ -356,6 +357,7 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
               width: tab.viewport.width,
               height: tab.viewport.height,
               setBy: tab.viewport.setBy,
+              ...(tab.viewport.displayScale !== undefined ? { displayScale: tab.viewport.displayScale } : {}),
             },
           }
         : {}),

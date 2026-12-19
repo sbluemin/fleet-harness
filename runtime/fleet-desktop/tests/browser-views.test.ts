@@ -825,6 +825,27 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
     );
     expect(respFit.emulated).toBe(false);
     expect(respFit.scale).toBe(1);
+    expect(respFit.viewportOffset).toBeNull();
+
+    // 1:1 ("actual") keeps native view bounds strictly inside the container and returns clamped viewportOffset.
+    const actualClipped = computeEmulatedViewportFit(
+      { x: 40, y: 52, width: 466, height: 650 },
+      { preset: "mobile", width: 375, height: 812, displayScale: "actual" },
+      { x: 50, y: 999 },
+    );
+    expect(actualClipped.emulated).toBe(true);
+    expect(actualClipped.scale).toBe(1);
+    expect(actualClipped.rect).toEqual({ x: 85, y: 52, width: 375, height: 650 });
+    expect(actualClipped.viewportOffset).toEqual({ x: 0, y: 162, width: 375, height: 650 });
+
+    // Narrower-than-375 container in 1:1 allows both X and Y viewportOffset within clamped bounds.
+    const actualNarrow = computeEmulatedViewportFit(
+      { x: 10, y: 52, width: 320, height: 600 },
+      { preset: "mobile", width: 375, height: 812, displayScale: "actual" },
+      { x: 40, y: 120 },
+    );
+    expect(actualNarrow.rect).toEqual({ x: 10, y: 52, width: 320, height: 600 });
+    expect(actualNarrow.viewportOffset).toEqual({ x: 40, y: 120, width: 320, height: 600 });
   });
 
   it("bridges window.prompt IPC dialogs into Page.javascriptDialogOpening and resolves via Page.handleJavaScriptDialog", async () => {

@@ -32,12 +32,15 @@ import { createChromeTranslator } from "./messages.js";
 import {
   activeTabOf,
   backgroundActiveActionOf,
+  computeEmulatedFrameInPage,
   deriveAddressBarOverflowLayout,
   deriveCrossSpaceHandoff,
   isAgentLocked,
   isChromeViewLocked,
   shouldAutoCollapseRail,
   shownSpaceOf,
+  type PageAreaSize,
+  type PendingNavigationKind,
 } from "./model.js";
 import { PageArea } from "./PageArea.js";
 import {
@@ -58,6 +61,7 @@ import { SpacesPopover } from "./popups/SpacesPopover.js";
 import { SuggestionsPopover } from "./popups/SuggestionsPopover.js";
 import { TabRailFlyout } from "./popups/TabRailFlyout.js";
 import { TabsContextMenu } from "./popups/TabsContextMenu.js";
+import { ViewportPanInputOverlay } from "./popups/ViewportPanInputOverlay.js";
 import { TabStrip } from "./TabStrip.js";
 import type { ChromePopupPool } from "../slots/popups.js";
 import type {
@@ -153,6 +157,9 @@ function BrowserChromeInner({
     readonly info: ChromeInfoNotice | null;
   } | null>(null);
   const [stripWidthPx, setStripWidthPx] = useState<number | null>(null);
+  const [pageAreaSize, setPageAreaSize] = useState<PageAreaSize | null>(null);
+  const [viewportPan, setViewportPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
+  const [pendingNavKind, setPendingNavKind] = useState<PendingNavigationKind | null>(null);
 
   const chromeRootRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -165,6 +172,10 @@ function BrowserChromeInner({
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suggestSeqRef = useRef(0);
+  const navInFlightRef = useRef(false);
+  const navSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const prevActiveTabIdRef = useRef<string | null>(state.chrome?.activeTabId ?? null);
   const activePopoverRef = useRef<ChromePopoverRequest | null>(activePopover);
   activePopoverRef.current = activePopover;
 
@@ -224,9 +235,13 @@ function BrowserChromeInner({
     setLocalToast(null);
   }, []);
 
-  // Clear timers on unmount.
+  // Clear timers and navigation guard on unmount.
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      navInFlightRef.current = false;
+      navSeqRef.current += 1;
       if (hoverLeaveTimerRef.current !== null) {
         clearTimeout(hoverLeaveTimerRef.current);
         hoverLeaveTimerRef.current = null;
@@ -237,6 +252,37 @@ function BrowserChromeInner({
       }
     };
   }, []);
+
+  // Clear pending optimistic navigation state when the active tab changes.
+  const currentActiveTabId = state.chrome?.activeTabId ?? null;
+  useEffect(() => {
+    if (prevActiveTabIdRef.current !== currentActiveTabId) {
+      prevActiveTabIdRef.current = currentActiveTabId;
+      navSeqRef.current += 1;
+      navInFlightRef.current = false;
+      setPendingNavKind(null);
+    }
+  }, [currentActiveTabId]);
+
+  const handleNavigate = useCallback(
+    (url: string) => {
+      if (navInFlightRef.current) return;
+      const kind: PendingNavigationKind =
+        url === "back" || url === "forward" || url === "reload" ? url : "url";
+      navInFlightRef.current = true;
+      const seq = ++navSeqRef.current;
+      setPendingNavKind(kind);
+      void Promise.resolve(actions.navigate({ surface: state.surface, url }))
+        .catch(() => undefined)
+        .finally(() => {
+          if (seq === navSeqRef.current) {
+            navInFlightRef.current = false;
+            if (mountedRef.current) setPendingNavKind(null);
+          }
+        });
+    },
+    [actions, state.surface],
+  );
 
   // Dismiss rail flyout automatically if rail becomes pinned, horizontal, or autoExpand is turned off.
   useEffect(() => {
@@ -445,7 +491,7 @@ function BrowserChromeInner({
 
   const hasViewportChip = useMemo(() => {
     const vp = activeTab?.viewport ?? state.chrome?.viewport ?? null;
-    return Boolean(vp && vp.setBy === "agent" && vp.width > 0 && vp.height > 0);
+    return Boolean(vp && vp.width > 0 && vp.height > 0 && (vp.preset !== "responsive" || vp.setBy === "agent"));
   }, [activeTab?.viewport, state.chrome?.viewport]);
 
   const crossSpaceHandoff = useMemo(() => deriveCrossSpaceHandoff(state, t), [state, t]);
@@ -578,6 +624,19 @@ function BrowserChromeInner({
   const flyoutRendered = flyoutOpen || (chromePool !== null && flyoutClosing && !horizontal && !state.pinned);
   const toastRendered = toastVisible || (chromePool !== null && closingToast !== null);
 
+  const effectiveViewport = activeTab?.viewport ?? state.chrome?.viewport ?? null;
+  const needsViewportPanOverlay =
+    state.viewOnly === null
+    && !hasInteractiveOverlay
+    && activePasswordSave === null
+    && activePasswordPicker === null
+    && activePageDialog === null
+    && !agentLocked
+    && effectiveViewport !== null
+    && effectiveViewport.preset !== "responsive"
+    && effectiveViewport.displayScale === "actual"
+    && (viewportPan.x > 0 || viewportPan.y > 0);
+
   const hasAnyPoolOverlay =
     activePopover !== null
     || activeModal !== null
@@ -589,7 +648,8 @@ function BrowserChromeInner({
     || remotePermissionPrompt !== null
     || toastRendered
     || flyoutRendered
-    || state.control !== null;
+    || state.control !== null
+    || needsViewportPanOverlay;
 
   const needsPageRect =
     activeModal !== null
@@ -599,7 +659,8 @@ function BrowserChromeInner({
     || remoteFileChooser !== null
     || remotePermissionPrompt !== null
     || state.control !== null
-    || toastRendered;
+    || toastRendered
+    || needsViewportPanOverlay;
 
   const layoutRevision = [
     state.orientation,
@@ -619,6 +680,7 @@ function BrowserChromeInner({
     crossSpaceHandoff?.spaceId ?? "",
     toastRendered ? "toast" : "",
     flyoutRendered ? "flyout" : "",
+    needsViewportPanOverlay ? `pan:${viewportPan.x},${viewportPan.y}` : "",
   ].join(":");
 
   const surfaceRect = useViewportRect(
@@ -703,6 +765,9 @@ function BrowserChromeInner({
             onSelectedSuggestionChange={setSelectedSuggestionIndex}
             submitApiRef={submitApiRef}
             overflow={addressBarOverflow}
+            pageAreaSize={pageAreaSize}
+            pendingNavKind={pendingNavKind}
+            onNavigate={handleNavigate}
           />
           {crossSpaceHandoff && (
             <CrossSpaceHandoffBanner
@@ -718,6 +783,8 @@ function BrowserChromeInner({
             t={t}
             actions={actions}
             onPageAreaElement={handlePageAreaRef}
+            onOuterSizeChange={setPageAreaSize}
+            onPanChange={setViewportPan}
             remoteFrames={remoteFrames}
             presenceLayer={presenceLayer}
           />
@@ -739,6 +806,9 @@ function BrowserChromeInner({
             onSelectedSuggestionChange={setSelectedSuggestionIndex}
             submitApiRef={submitApiRef}
             overflow={addressBarOverflow}
+            pageAreaSize={pageAreaSize}
+            pendingNavKind={pendingNavKind}
+            onNavigate={handleNavigate}
           />
           {crossSpaceHandoff && (
             <CrossSpaceHandoffBanner
@@ -766,6 +836,8 @@ function BrowserChromeInner({
               t={t}
               actions={actions}
               onPageAreaElement={handlePageAreaRef}
+              onOuterSizeChange={setPageAreaSize}
+              onPanChange={setViewportPan}
               remoteFrames={remoteFrames}
               presenceLayer={presenceLayer}
             />
@@ -839,6 +911,9 @@ function BrowserChromeInner({
           stripRect={stripRect}
           returnFocusTo={moreButtonRef}
           overflow={addressBarOverflow}
+          pageAreaSize={pageAreaSize}
+          pendingNavKind={pendingNavKind}
+          onNavigate={handleNavigate}
           onClose={closePopover}
           onOpenSpaces={() => handlePopoverChange({ kind: "spaces" })}
           onToggleDetach={handleToggleDetach}
@@ -991,8 +1066,36 @@ function BrowserChromeInner({
           t={t}
           actions={actions}
           pageRect={pageRect}
+          viewportPan={viewportPan}
         />
       )}
+
+      {needsViewportPanOverlay && pageRect !== null && pageRect.width > 0 && pageRect.height > 0 && effectiveViewport !== null && (() => {
+        const frame = computeEmulatedFrameInPage(
+          pageRect.width,
+          pageRect.height,
+          effectiveViewport,
+          state.zoom,
+          viewportPan,
+        );
+        if (frame.width < 1 || frame.height < 1) return null;
+        return (
+          <ViewportPanInputOverlay
+            state={state}
+            actions={actions}
+            frameRect={{
+              x: Math.round(pageRect.x + frame.offsetX),
+              y: Math.round(pageRect.y + frame.offsetY),
+              width: Math.round(frame.width),
+              height: Math.round(frame.height),
+            }}
+            viewportWidth={effectiveViewport.width}
+            viewportHeight={effectiveViewport.height}
+            panX={viewportPan.x}
+            panY={viewportPan.y}
+          />
+        );
+      })()}
     </div>
     </ChromePopupPoolProvider>
   );

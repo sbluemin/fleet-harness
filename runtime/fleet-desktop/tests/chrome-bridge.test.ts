@@ -72,6 +72,17 @@ describe("chrome bridge contract", () => {
     expect(
       validateChromeBridgeCall("chrome.setViewport", { surface, preset: "responsive", width: 4000, height: 600 }),
     ).toBeNull();
+    expect(validateChromeBridgeCall("chrome.setViewport", { surface, displayScale: "actual" })?.args).toEqual({
+      surface,
+      displayScale: "actual",
+    });
+    expect(validateChromeBridgeCall("chrome.setViewport", { surface, displayScale: "invalid" })).toBeNull();
+    expect(validateChromeBridgeCall("chrome.setViewportPan", { surface, x: 12.4, y: 162.6 })?.args).toEqual({
+      surface,
+      x: 12,
+      y: 163,
+    });
+    expect(validateChromeBridgeCall("chrome.setViewportPan", { surface, x: -1, y: 0 })).toBeNull();
 
     // Profile only accepts null or "default"
     expect(validateChromeBridgeCall("chrome.setProfile", { surface, profile: "default" })?.args).toEqual({

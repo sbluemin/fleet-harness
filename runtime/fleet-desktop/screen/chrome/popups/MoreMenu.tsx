@@ -43,6 +43,8 @@ import {
   isChromeViewLocked,
   shownSpaceOf,
   type AddressBarOverflowLayout,
+  type PageAreaSize,
+  type PendingNavigationKind,
 } from "../model.js";
 import { SpaceAvatar } from "../SpaceAvatar.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
@@ -58,6 +60,9 @@ export interface MoreMenuProps {
   readonly stripRect: ViewportRect | null;
   readonly returnFocusTo?: RefObject<HTMLElement | null>;
   readonly overflow?: AddressBarOverflowLayout;
+  readonly pageAreaSize?: PageAreaSize | null;
+  readonly pendingNavKind?: PendingNavigationKind | null;
+  readonly onNavigate?: (url: string) => void;
   readonly onClose: () => void;
   readonly onOpenSpaces?: () => void;
   readonly onToggleDetach?: () => void;
@@ -75,6 +80,9 @@ export function MoreMenu({
   stripRect,
   returnFocusTo,
   overflow,
+  pageAreaSize = null,
+  pendingNavKind = null,
+  onNavigate,
   onClose,
   onOpenSpaces,
   onToggleDetach,
@@ -90,11 +98,20 @@ export function MoreMenu({
 
   const chrome = state.chrome;
   const viewLocked = isChromeViewLocked(state.viewOnly);
-  const addressModel = deriveAddressBarModel(state, t, false);
+  const addressModel = deriveAddressBarModel(state, t, false, { pageAreaSize, pendingNavKind });
   const ready = chrome !== null && chrome.available && !state.busy;
   const tab = activeTabOf(state);
   const hasCapture = tab !== null && tab.url !== "about:blank";
-  const viewportPreset = shownSpaceOf(state)?.viewportPreset ?? "responsive";
+  const effectiveViewport = tab?.viewport ?? chrome?.viewport ?? null;
+  const viewportPreset = effectiveViewport?.preset ?? shownSpaceOf(state)?.viewportPreset ?? "responsive";
+  const activeViewport = addressModel.activeViewport;
+  const triggerNavigate = (url: string): void => {
+    if (onNavigate) {
+      onNavigate(url);
+    } else {
+      void actions.navigate({ surface: state.surface, url });
+    }
+  };
   const currentQuality: ViewerCaptureQuality = state.viewOnly?.viewerQuality ?? "balanced";
   const showCollapsedBackForward = !viewLocked && overflow?.collapseBackForward === true;
   const showCollapsedReload = !viewLocked && overflow?.collapseReload === true;
@@ -232,7 +249,7 @@ export function MoreMenu({
                   title={addressModel.navLockTitle ?? undefined}
                   onClick={() => {
                     onClose();
-                    void actions.navigate({ surface: state.surface, url: "back" });
+                    triggerNavigate("back");
                   }}
                 >
                   <span className="fc-menu-glyph" aria-hidden="true">←</span>
@@ -249,7 +266,7 @@ export function MoreMenu({
                   title={addressModel.navLockTitle ?? undefined}
                   onClick={() => {
                     onClose();
-                    void actions.navigate({ surface: state.surface, url: "forward" });
+                    triggerNavigate("forward");
                   }}
                 >
                   <span className="fc-menu-glyph" aria-hidden="true">→</span>
@@ -270,7 +287,7 @@ export function MoreMenu({
                 title={addressModel.navLockTitle ?? undefined}
                 onClick={() => {
                   onClose();
-                  void actions.navigate({ surface: state.surface, url: "reload" });
+                  triggerNavigate("reload");
                 }}
               >
                 <span className="fc-menu-glyph">
@@ -527,6 +544,38 @@ export function MoreMenu({
                 </span>
               </button>
             ))}
+
+            {viewportPreset !== "responsive" && activeViewport && (
+              <>
+                <div className="fc-menu-sep" role="separator" />
+                {(["fit", "actual"] as const).map((displayScale) => (
+                  <button
+                    key={displayScale}
+                    className="fc-menu-item"
+                    type="button"
+                    role="menuitemradio"
+                    data-fc-viewport-scale={displayScale}
+                    disabled={!ready}
+                    aria-checked={activeViewport.displayScale === displayScale}
+                    onClick={() => {
+                      void actions.setViewport({ surface: state.surface, displayScale });
+                      onClose();
+                    }}
+                  >
+                    <span className="fc-menu-glyph" aria-hidden="true">
+                      {displayScale === "actual" ? "1:1" : "⤢"}
+                    </span>
+                    <span className="fc-menu-body">
+                      <strong>
+                        {displayScale === "actual"
+                          ? t("viewport.menuActual")
+                          : t("viewport.menuAutoFit", { percent: String(activeViewport.fitPercent) })}
+                      </strong>
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
 
             {state.viewOnly && renderQualitySection(true)}
           </>

@@ -24,6 +24,8 @@ function createMockActions(): ChromeBridgeClient {
   return {
     sendRemoteInput: vi.fn(async () => undefined),
     setViewport: vi.fn(async () => undefined),
+    setViewportPan: vi.fn(async () => undefined),
+    sendViewportPanInput: vi.fn(async () => undefined),
   } as unknown as ChromeBridgeClient;
 }
 

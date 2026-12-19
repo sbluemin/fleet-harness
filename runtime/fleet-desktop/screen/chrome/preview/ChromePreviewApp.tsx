@@ -392,6 +392,8 @@ export function ChromePreviewApp(): ReactElement {
       annotateInspect: mockCall("annotateInspect"),
       deliverAttachment: mockCall("deliverAttachment"),
       setViewport: mockCall("setViewport"),
+      setViewportPan: mockCall("setViewportPan"),
+      sendViewportPanInput: mockCall("sendViewportPanInput"),
       setViewerQuality: mockCall("setViewerQuality"),
       setProfile: mockCall("setProfile"),
       setDefaultProfile: mockCall("setDefaultProfile"),

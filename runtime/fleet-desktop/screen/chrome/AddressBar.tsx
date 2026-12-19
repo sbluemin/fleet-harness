@@ -30,6 +30,8 @@ import {
   deriveAddressBarOverflowLayout,
   splitDisplayUrl,
   type AddressBarOverflowLayout,
+  type PageAreaSize,
+  type PendingNavigationKind,
   type ResolvedSpaceAvatar,
 } from "./model.js";
 import { SpaceAvatar } from "./SpaceAvatar.js";
@@ -59,6 +61,9 @@ export interface AddressBarProps {
   readonly onSelectedSuggestionChange?: (index: number) => void;
   readonly submitApiRef?: RefObject<AddressBarSubmitHandle | null>;
   readonly overflow?: AddressBarOverflowLayout;
+  readonly pageAreaSize?: PageAreaSize | null;
+  readonly pendingNavKind?: PendingNavigationKind | null;
+  readonly onNavigate?: (url: string) => void;
 }
 
 interface SpaceFaceSnapshot {
@@ -85,10 +90,23 @@ export function AddressBar({
   onSelectedSuggestionChange,
   submitApiRef,
   overflow,
+  pageAreaSize = null,
+  pendingNavKind = null,
+  onNavigate,
 }: AddressBarProps): ReactElement {
   const spacesOpen = activePopover?.kind === "spaces";
   const menuOpen = activePopover?.kind === "menu";
-  const model = useMemo(() => deriveAddressBarModel(state, t, spacesOpen), [state, t, spacesOpen]);
+  const model = useMemo(
+    () => deriveAddressBarModel(state, t, spacesOpen, { pageAreaSize, pendingNavKind }),
+    [state, t, spacesOpen, pageAreaSize, pendingNavKind],
+  );
+  const triggerNavigate = (url: string): void => {
+    if (onNavigate) {
+      onNavigate(url);
+    } else {
+      void actions.navigate({ surface: state.surface, url });
+    }
+  };
   const effectiveOverflow = useMemo(
     () =>
       overflow ?? deriveAddressBarOverflowLayout({
@@ -238,7 +256,7 @@ export function AddressBar({
     void actions.setDraft({ surface: state.surface, value: null });
     inputRef.current?.blur();
     const target = rawValue.trim();
-    if (target) void actions.navigate({ surface: state.surface, url: target });
+    if (target) triggerNavigate(target);
   };
 
   if (submitApiRef) {
@@ -380,26 +398,24 @@ export function AddressBar({
           <>
             <button
               {...(state.mode === "pane" ? { elementtiming: DOCK_CHROME_PAINT } : {})}
-              className="fc-icon"
+              className={`fc-icon${pendingNavKind === "back" ? " is-navigating" : ""}`}
               type="button"
               disabled={model.backDisabled}
+              data-nav-pending={pendingNavKind === "back" ? "true" : undefined}
               title={model.navLockTitle ?? t("back")}
               aria-label={t("back")}
-              onClick={() => {
-                void actions.navigate({ surface: state.surface, url: "back" });
-              }}
+              onClick={() => triggerNavigate("back")}
             >
               ←
             </button>
             <button
-              className="fc-icon"
+              className={`fc-icon${pendingNavKind === "forward" ? " is-navigating" : ""}`}
               type="button"
               disabled={model.forwardDisabled}
+              data-nav-pending={pendingNavKind === "forward" ? "true" : undefined}
               title={model.navLockTitle ?? t("forward")}
               aria-label={t("forward")}
-              onClick={() => {
-                void actions.navigate({ surface: state.surface, url: "forward" });
-              }}
+              onClick={() => triggerNavigate("forward")}
             >
               →
             </button>
@@ -408,14 +424,12 @@ export function AddressBar({
 
         {!model.viewLocked && !effectiveOverflow.collapseReload && (
           <button
-            className={`fc-icon fc-reload${model.reloading ? " is-loading" : ""}`}
+            className={`fc-icon fc-reload${pendingNavKind !== null || model.reloading ? " is-loading" : ""}`}
             type="button"
             disabled={model.reloadDisabled}
             title={model.navLockTitle ?? t("reload")}
             aria-label={t("reload")}
-            onClick={() => {
-              void actions.navigate({ surface: state.surface, url: "reload" });
-            }}
+            onClick={() => triggerNavigate("reload")}
           >
             <ReloadGlyph />
           </button>
@@ -515,33 +529,62 @@ export function AddressBar({
           </button>
         )}
 
-        {model.agentViewport && (
+        {model.activeViewport && (
           <span
             className={`fc-viewport-chip${effectiveOverflow.compactViewportChip ? " is-compact" : ""}`}
-            title={t("viewport.setByAgent", {
-              width: String(model.agentViewport.width),
-              height: String(model.agentViewport.height),
-            })}
+            data-fc-viewport-chip="true"
+            data-set-by={model.activeViewport.setBy}
+            title={
+              model.activeViewport.setBy === "agent"
+                ? `${t("viewport.setByAgent", {
+                    width: String(model.activeViewport.width),
+                    height: String(model.activeViewport.height),
+                  })} · ${model.activeViewport.scalePercent}%`
+                : `${model.activeViewport.width}×${model.activeViewport.height} · ${model.activeViewport.scalePercent}%`
+            }
           >
-            <span className="fc-viewport-chip-text">
-              {effectiveOverflow.compactViewportChip
-                ? `${model.agentViewport.width}×${model.agentViewport.height}`
-                : t("viewport.setByAgent", {
-                    width: String(model.agentViewport.width),
-                    height: String(model.agentViewport.height),
-                  })}
+            <span className="fc-viewport-chip-text" data-fc-viewport-label="true">
+              {`${model.activeViewport.width}×${model.activeViewport.height} · ${model.activeViewport.scalePercent}%`}
             </span>
+            {model.activeViewport.canToggleScale && (
+              <button
+                className={`fc-viewport-scale${model.activeViewport.displayScale === "actual" ? " is-active" : ""}`}
+                type="button"
+                disabled={model.viewLocked || state.busy}
+                data-fc-viewport-scale-toggle="true"
+                aria-pressed={model.activeViewport.displayScale === "actual"}
+                aria-label={
+                  model.activeViewport.displayScale === "actual"
+                    ? t("viewport.scaleFitTip", { percent: String(model.activeViewport.fitPercent) })
+                    : t("viewport.scaleActual")
+                }
+                title={
+                  model.activeViewport.displayScale === "actual"
+                    ? t("viewport.scaleFitTip", { percent: String(model.activeViewport.fitPercent) })
+                    : t("viewport.scaleActual")
+                }
+                onClick={() => {
+                  const nextScale = model.activeViewport!.displayScale === "actual" ? "fit" : "actual";
+                  void actions.setViewport({ surface: state.surface, displayScale: nextScale });
+                }}
+              >
+                {model.activeViewport.displayScale === "actual"
+                  ? t("viewport.scaleFitShort")
+                  : t("viewport.scaleActualShort")}
+              </button>
+            )}
             <button
               className="fc-viewport-reset"
               type="button"
               disabled={model.viewLocked || state.busy}
-              aria-label={t("viewport.reset")}
-              title={t("viewport.reset")}
+              data-fc-viewport-reset="true"
+              aria-label={t("preset.responsive")}
+              title={t("preset.responsive")}
               onClick={() => {
                 void actions.setViewport({ surface: state.surface, preset: "responsive" });
               }}
             >
-              {effectiveOverflow.compactViewportChip ? "×" : t("viewport.reset")}
+              {effectiveOverflow.compactViewportChip ? "×" : t("preset.responsive")}
             </button>
           </span>
         )}
@@ -635,6 +678,16 @@ export function AddressBar({
       </div>
 
       <span className="fc-pad fc-pad-tail" style={{ width: `${model.trailingPx}px` }} aria-hidden="true" />
+
+      {(pendingNavKind !== null || model.reloading) && (
+        <div
+          className="fc-nav-progress"
+          role="progressbar"
+          aria-label={t("nav.loading")}
+          data-fc-nav-progress="true"
+          data-fc-nav-phase={pendingNavKind ? "pending" : "loading"}
+        />
+      )}
     </div>
   );
 }

@@ -1180,4 +1180,53 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     expect(inputOrder).toEqual([1, 2]);
     bundle.dispose();
   });
+
+  it("deduplicates concurrent back navigation and forwards displayScale + viewport pan", async () => {
+    const ref: ChromeSurfaceRef = { connectionId: "conn-nav", surfaceId: "surface-main" };
+    const fake = createFakeSurface({ ref, kind: "managed" });
+    const panCalls: Array<{ x: number; y: number }> = [];
+    fake.surface.setViewportPan = (x, y) => { panCalls.push({ x, y }); };
+    const { events } = createFakePageEvents();
+
+    let releaseBack!: () => void;
+    let backPosts = 0;
+    const viewportBodies: unknown[] = [];
+    fake.setFetchHandler(async (path, init) => {
+      if (path.endsWith("/navigate")) {
+        backPosts += 1;
+        await new Promise<void>((resolve) => { releaseBack = resolve; });
+        return new Response("{}", { status: 200 });
+      }
+      if (path.endsWith("/viewport")) {
+        viewportBodies.push(init?.body);
+        return new Response("{}", { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const bundle = createChromeBridgeHandlers({
+      resolver: createSingleConsoleSurfaceResolver({ getActiveSurface: () => fake.surface }),
+      pageEvents: events,
+      lang: () => "ko",
+    });
+    const caller: ChromeBridgeCaller = { kind: "screen", windowId: "win-main" };
+
+    const firstBack = bundle.dispatch("chrome.navigate", { surface: ref, url: "back" }, caller);
+    const dupBack = bundle.dispatch("chrome.navigate", { surface: ref, url: "back" }, caller);
+    await dupBack;
+    expect(backPosts).toBe(1);
+    releaseBack();
+    await firstBack;
+
+    await bundle.dispatch("chrome.setViewport", { surface: ref, displayScale: "actual" }, caller);
+    await bundle.dispatch("chrome.setViewportPan", { surface: ref, x: 10, y: 140 }, caller);
+    await bundle.dispatch("chrome.setViewport", { surface: ref, preset: "responsive" }, caller);
+
+    expect(viewportBodies).toEqual([
+      { displayScale: "actual", spaceId: "default" },
+      { preset: "responsive", spaceId: "default" },
+    ]);
+    expect(panCalls).toEqual([{ x: 10, y: 140 }, { x: 0, y: 0 }]);
+    bundle.dispose();
+  });
 });

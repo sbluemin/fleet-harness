@@ -31,7 +31,7 @@ import type { ChromePopupPool } from "../../slots/popups.js";
 import type { PopupLayerSlot } from "../types.js";
 import type { ViewportRect } from "./geometry.js";
 
-export type ChromePrimaryHoldScope = "below-strip" | "full-pane";
+export type ChromePrimaryHoldScope = "below-strip" | "full-pane" | "viewport-pan";
 
 const RAIL_EXPANDED_WIDTH_PX = 237;
 // `.fc-toast` uses `box-shadow: 0 12px 28px oklch(0% 0 0 / 40%)` (blur sigma=14px -> 3*sigma=42px tail).
@@ -218,7 +218,7 @@ export interface ChromePopupPoolContextValue {
   readonly pageRect: ViewportRect | null;
   readonly railRect: ViewportRect | null;
   getSlotPopupLayer(slot: PopupLayerSlotId): PopupLayerSlot;
-  registerPrimaryHold(id: string, scope: ChromePrimaryHoldScope): () => void;
+  registerPrimaryHold(id: string, scope: ChromePrimaryHoldScope, customRect?: BridgePopupRect | null): () => void;
 }
 
 const ChromePopupPoolContext = createContext<ChromePopupPoolContextValue | null>(null);
@@ -248,7 +248,7 @@ export function ChromePopupPoolProvider({
   railRect,
   children,
 }: ChromePopupPoolProviderProps): ReactElement {
-  const primaryHoldersRef = useRef<Map<string, ChromePrimaryHoldScope>>(new Map());
+  const primaryHoldersRef = useRef<Map<string, { readonly scope: ChromePrimaryHoldScope; readonly customRect?: BridgePopupRect | null }>>(new Map());
   const latestRectsRef = useRef({ hostRect, stripRect, pageRect });
   latestRectsRef.current = { hostRect, stripRect, pageRect };
 
@@ -258,12 +258,27 @@ export function ChromePopupPoolProvider({
       pool.setSlotRect("primary", null);
       return;
     }
-    let scope: ChromePrimaryHoldScope = "below-strip";
+    let scope: ChromePrimaryHoldScope = "viewport-pan";
+    let customRect: BridgePopupRect | null = null;
     for (const candidate of primaryHoldersRef.current.values()) {
-      if (candidate === "full-pane") {
+      if (candidate.scope === "full-pane") {
         scope = "full-pane";
         break;
       }
+      if (candidate.scope === "below-strip") {
+        scope = "below-strip";
+      } else if (scope === "viewport-pan" && candidate.customRect) {
+        customRect = candidate.customRect;
+      }
+    }
+    if (scope === "viewport-pan") {
+      const container = latestRectsRef.current.pageRect ?? latestRectsRef.current.hostRect;
+      const clamped = customRect && container ? clampRectInside(customRect, container) : null;
+      pool.setSlotRect("primary", clamped, {
+        zIndex: POPUP_LAYER_SLOT_DEFAULT_Z.primary,
+        inputMode: "passive",
+      });
+      return;
     }
     const nextRect = computeChromePrimaryHoldRect(scope, latestRectsRef.current);
     pool.setSlotRect("primary", nextRect, {
@@ -305,8 +320,8 @@ export function ChromePopupPoolProvider({
   }, [pool]);
 
   const registerPrimaryHold = useCallback(
-    (id: string, scope: ChromePrimaryHoldScope) => {
-      primaryHoldersRef.current.set(id, scope);
+    (id: string, scope: ChromePrimaryHoldScope, customRect?: BridgePopupRect | null) => {
+      primaryHoldersRef.current.set(id, { scope, customRect });
       syncPrimaryHoldRect();
       return () => {
         if (primaryHoldersRef.current.delete(id)) {

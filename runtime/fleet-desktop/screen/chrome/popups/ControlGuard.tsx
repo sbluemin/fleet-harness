@@ -60,6 +60,7 @@ export interface ControlGuardProps {
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
   readonly pageRect: ViewportRect | null;
+  readonly viewportPan?: { readonly x: number; readonly y: number } | null;
 }
 
 const SPECTRUM_SIDES = ["top", "bottom", "left", "right"] as const;
@@ -70,6 +71,7 @@ export function ControlGuard({
   t,
   actions,
   pageRect,
+  viewportPan = null,
 }: ControlGuardProps): ReactElement {
   const guardRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLDivElement | null>(null);
@@ -294,10 +296,11 @@ export function ControlGuard({
     hasRect ? pageRect.height : 0,
     effectiveViewport,
     zoom,
+    viewportPan,
   );
 
-  const cursorX = pointer ? pointer.x * emulatedFrame.scale : null;
-  const cursorY = pointer ? pointer.y * emulatedFrame.scale : null;
+  const cursorX = pointer ? pointer.x * emulatedFrame.scale - emulatedFrame.panX : null;
+  const cursorY = pointer ? pointer.y * emulatedFrame.scale - emulatedFrame.panY : null;
   const cursorActor = pointer
     ? pointer.actor || (space?.kind === "commodore" ? displaySpaceName : t("control.cursor.agent"))
     : "";

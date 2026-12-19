@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getDomain } from "tldts";
-import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type DesktopBrowserPresenceMask, type DesktopBrowserSpaceOperator } from "@fleet-console/protocol/desktop/browser-chrome";
+import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type DesktopBrowserPresenceMask, type DesktopBrowserSpaceOperator, type DesktopBrowserViewportDisplayScale } from "@fleet-console/protocol/desktop/browser-chrome";
 import { formatPresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
 import { capturePixels } from "./capture-geometry.js";
 import { isBlockedPresenceUrl, probeBrowserPresenceMask, samePresenceMask } from "./presence-mask.js";
@@ -145,7 +145,7 @@ export interface BrowserAvailability {
 
 export type ViewportPreset = "responsive" | "mobile" | "tablet";
 export type BrowserReducedMotion = "reduce" | "no-preference";
-export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly colorScheme: "light" | "dark" | null; readonly reducedMotion?: BrowserReducedMotion | null }
+export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly displayScale?: DesktopBrowserViewportDisplayScale; readonly colorScheme: "light" | "dark" | null; readonly reducedMotion?: BrowserReducedMotion | null }
 export interface BrowserTabState { readonly id: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string; readonly pageEpoch?: number; readonly presenceMask?: DesktopBrowserPresenceMask }
 
 /** Console 전역 브라우저 id의 호스트 호환 이름. Objective·세션 id 로는 계속 예약한다. */
@@ -559,6 +559,8 @@ interface Tab {
   /** 메인 프레임 id — 로딩 표시는 이 프레임만 따른다(광고·위젯 iframe 이 끝없이 돌아도 새로고침 글리프가 돌지 않게). */
   frameId: string | null;
   loading: boolean;
+  /** 뒤로·앞으로 이력 이동이 진행 중일 때 중복 클릭으로 한 페이지를 건너뛰지 않게 막는 탭 단위 잠금. */
+  historyNavigating?: boolean;
   history: { index: number; length: number; leadingBlank: boolean };
   console: ConsoleEntry[];
   consoleErrors: number;
@@ -595,7 +597,7 @@ interface Tab {
   /** 이 문서에 `<select>` 가 있는지 — 클릭마다 좌표 프로브를 하지 않기 위한 탭 단위 캐시. */
   selectProbe: { hasSelect: boolean; at: number } | null;
   /** 없으면 스페이스를 상속한다. pane은 스페이스의 에뮬레이션과 무관하게 이 탭만 실제 페이지 자리를 따른다. */
-  viewport?: "pane" | Pick<BrowserViewport, "preset" | "width" | "height" | "setBy">;
+  viewport?: "pane" | Pick<BrowserViewport, "preset" | "width" | "height" | "setBy" | "displayScale">;
   /** 색 구성은 크기와 독립이다. undefined는 상속, null은 시스템 색이다. */
   colorScheme?: BrowserViewport["colorScheme"];
   /** 모션 축소 설정도 크기·색과 독립이다. undefined는 상속, null은 시스템 기본이다. */
@@ -2410,7 +2412,13 @@ export class BrowserService {
       // 크롬 문서는 `img-src data:` 만 연다 — 아이콘은 Console 이 받아 바꾼 data: URL 을 싣는다.
       tabs: state.tabs.map((tab) => ({ id: tab.id, displayNumber: tab.displayNumber, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: op.tabs.get(tab.id)?.faviconData ?? null, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.dialog ? { dialog: tab.dialog } : {}), ...(tab.viewport ? { viewport: tab.viewport } : {}), ...(tab.activeActor ? { activeActor: tab.activeActor } : {}), ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}), ...(tab.pageEpoch !== undefined ? { pageEpoch: tab.pageEpoch } : {}), ...(tab.presenceMask ? { presenceMask: tab.presenceMask } : {}) })),
       activeTabId: state.activeTabId,
-      viewport: { preset: state.viewport.preset, width: state.viewport.width, height: state.viewport.height, setBy: state.viewport.setBy },
+      viewport: {
+        preset: state.viewport.preset,
+        width: state.viewport.width,
+        height: state.viewport.height,
+        setBy: state.viewport.setBy,
+        ...(state.viewport.displayScale ? { displayScale: state.viewport.displayScale } : {}),
+      },
       driving: state.driving,
       profile: state.profile,
       defaultProfile: state.defaultProfile,
@@ -3617,7 +3625,7 @@ export class BrowserService {
       canGoForward: tab.history.index < tab.history.length - 1,
       spaceId: tab.spaceId,
       ...this.dialogOf(tab),
-      ...(viewport ? { viewport: { preset: viewport.preset, width: viewport.width, height: viewport.height, setBy: viewport.setBy } } : {}),
+      ...(viewport ? { viewport: { preset: viewport.preset, width: viewport.width, height: viewport.height, setBy: viewport.setBy, ...(viewport.displayScale ? { displayScale: viewport.displayScale } : {}) } } : {}),
       ...(tab.activeActor ? { activeActor: tab.activeActor } : {}),
       ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}),
       pageEpoch: tab.documentGeneration,
@@ -4070,6 +4078,76 @@ export class BrowserService {
     return { ok: true, error: null };
   }
 
+  private async runHistoryOrReloadNavigation(
+    client: CdpClient,
+    tab: Tab,
+    trigger: () => Promise<unknown>,
+  ): Promise<void> {
+    let startedLoading = false;
+    let navigated = false;
+    let settled = false;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let maxTimer: ReturnType<typeof setTimeout> | null = null;
+    let resolveWait!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      resolveWait = resolve;
+    });
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      if (settleTimer !== null) { clearTimeout(settleTimer); settleTimer = null; }
+      if (maxTimer !== null) { clearTimeout(maxTimer); maxTimer = null; }
+      off();
+      resolveWait();
+    };
+    const matchesMainFrame = (params: Record<string, unknown>): boolean => {
+      if (typeof params.frameId === "string") return !tab.frameId || params.frameId === tab.frameId;
+      const frame = params.frame as { id?: unknown; parentId?: unknown } | undefined;
+      if (frame && typeof frame === "object") {
+        if (frame.parentId) return false;
+        if (typeof frame.id === "string") return !tab.frameId || frame.id === tab.frameId;
+      }
+      return true;
+    };
+    const off = client.on((event) => {
+      if (event.sessionId !== tab.sessionId) return;
+      const p = event.params;
+      if (event.method === "Page.frameStartedLoading" && matchesMainFrame(p)) {
+        startedLoading = true;
+        if (settleTimer !== null) { clearTimeout(settleTimer); settleTimer = null; }
+        return;
+      }
+      if (
+        event.method === "Page.loadEventFired"
+        || (event.method === "Page.frameStoppedLoading" && matchesMainFrame(p))
+        || (event.method === "Page.javascriptDialogOpening" && this.deps.desktop.viewDialog(tab.sessionId))
+      ) {
+        finish();
+        return;
+      }
+      if (
+        (event.method === "Page.navigatedWithinDocument" || event.method === "Page.frameNavigated")
+        && matchesMainFrame(p)
+      ) {
+        navigated = true;
+        if (!startedLoading && settleTimer === null) {
+          settleTimer = setTimeout(finish, 60);
+        }
+      }
+    });
+    maxTimer = setTimeout(finish, 12_000);
+    try {
+      await trigger();
+    } catch (error) {
+      finish();
+      throw error;
+    }
+    if (!settled && !startedLoading && !navigated && settleTimer === null) {
+      settleTimer = setTimeout(finish, 400);
+    }
+    await wait;
+  }
+
   /**
    * 탭을 이동한다. 사람은 tabId 가 없으면 띄운 탭을, 에이전트는 호출 계층이 정한 작업 탭을 준다. 대상 탭이 없으면 새 탭을 연다 —
    * 에이전트의 새 탭은 자기 스페이스에 열리고 작업 탭이 되며, 사람의 새 탭은 셸이 알려 준 스페이스(`spaceId`, 없으면 디폴트)에 열린다.
@@ -4085,19 +4163,49 @@ export class BrowserService {
     const client = await this.engineClient();
     let outcome: { ok: boolean; error: string | null } = { ok: true, error: null };
     if (target === "back" || target === "forward") {
-      const history = await client.send<{ currentIndex: number; entries: { id: number }[] }>("Page.getNavigationHistory", {}, tab.sessionId);
-      const index = history.currentIndex + (target === "back" ? -1 : 1);
-      const entry = history.entries[index];
-      if (!entry) return { tab: this.tabState(op,this.tab(op, tab.id)), ok: false, error: `cannot go ${target}` };
-      await client.send("Page.navigateToHistoryEntry", { entryId: entry.id }, tab.sessionId);
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      await this.refreshTab(client, tab);
+      if (tab.historyNavigating) {
+        return { tab: this.tabState(op, this.tab(op, tab.id)), ok: true, error: null };
+      }
+      tab.historyNavigating = true;
+      tab.loading = true;
       this.emitState(op);
+      try {
+        const history = await client.send<{ currentIndex: number; entries: { id: number }[] }>("Page.getNavigationHistory", {}, tab.sessionId);
+        const index = history.currentIndex + (target === "back" ? -1 : 1);
+        const entry = history.entries[index];
+        if (!entry) {
+          tab.loading = false;
+          this.emitState(op);
+          return { tab: this.tabState(op, this.tab(op, tab.id)), ok: false, error: `cannot go ${target}` };
+        }
+        await this.runHistoryOrReloadNavigation(client, tab, () =>
+          client.send("Page.navigateToHistoryEntry", { entryId: entry.id }, tab.sessionId),
+        );
+        await this.refreshTab(client, tab);
+        tab.loading = false;
+        this.emitState(op);
+      } catch (error) {
+        tab.loading = false;
+        this.emitState(op);
+        throw error;
+      } finally {
+        tab.historyNavigating = false;
+      }
     } else if (target === "reload") {
-      await client.send("Page.reload", {}, tab.sessionId);
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      await this.refreshTab(client, tab);
+      tab.loading = true;
       this.emitState(op);
+      try {
+        await this.runHistoryOrReloadNavigation(client, tab, () =>
+          client.send("Page.reload", {}, tab.sessionId),
+        );
+        await this.refreshTab(client, tab);
+        tab.loading = false;
+        this.emitState(op);
+      } catch (error) {
+        tab.loading = false;
+        this.emitState(op);
+        throw error;
+      }
     } else {
       const url = this.admit(op, target, actor);
       // 사람의 주소창 이동(링크가 아닌 이동)은 그 스페이스의 삽입 관계를 지운다 — 크롬과 같다. 에이전트 navigate 는
@@ -4801,7 +4909,7 @@ export class BrowserService {
     } else {
       const mobile = viewport.preset === "mobile" || viewport.preset === "tablet";
       const pane = this.paneOfTab(tab) ?? op.pane;
-      const fitScale = this.computeFitScale(viewport, pane);
+      const fitScale = viewport.displayScale === "actual" ? 1 : this.computeFitScale(viewport, pane);
       await client.send("Emulation.setDeviceMetricsOverride", {
         width: viewport.width,
         height: viewport.height,
@@ -4844,7 +4952,7 @@ export class BrowserService {
    * 스페이스 또는 단일 탭(`options.tabId`, A3)의 뷰포트를 정한다.
    * `options.tabId`가 있으면 해당 탭에만 적용해 같은 스페이스의 형제 탭 뷰포트를 건드리지 않는다.
    */
-  async setViewport(objectiveId: string, request: { preset?: ViewportPreset; width?: number; height?: number; colorScheme?: "light" | "dark" | null; reducedMotion?: BrowserReducedMotion | null }, actor: "user" | "agent", spaceId?: string, options?: { readonly remoteFit?: "set" | "clear"; readonly remoteFitOwner?: string; readonly tabId?: string }): Promise<BrowserViewport> {
+  async setViewport(objectiveId: string, request: { preset?: ViewportPreset; width?: number; height?: number; displayScale?: DesktopBrowserViewportDisplayScale; colorScheme?: "light" | "dark" | null; reducedMotion?: BrowserReducedMotion | null }, actor: "user" | "agent", spaceId?: string, options?: { readonly remoteFit?: "set" | "clear"; readonly remoteFitOwner?: string; readonly tabId?: string }): Promise<BrowserViewport> {
     const op = this.objectiveRecord(objectiveId);
     if (options?.tabId) {
       const tab = this.tab(op, options.tabId);
@@ -4852,18 +4960,39 @@ export class BrowserService {
       const current = this.viewportFor(op, tab);
       const prevEffective = this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab);
       const explicitSize = request.width !== undefined && request.height !== undefined;
-      const displayOnly = request.preset === undefined && request.width === undefined && request.height === undefined;
-      if (!displayOnly) {
+      const scaleOnly = request.preset === undefined && request.width === undefined && request.height === undefined && request.displayScale !== undefined;
+      const displayOnly = request.preset === undefined && request.width === undefined && request.height === undefined && request.displayScale === undefined;
+      if (scaleOnly) {
+        if (!this.usesNativeLayout(space, tab)) {
+          const nextScale = request.displayScale === "actual" ? "actual" : undefined;
+          if (tab.viewport && tab.viewport !== "pane") {
+            tab.viewport = { ...tab.viewport, ...(nextScale ? { displayScale: nextScale } : { displayScale: undefined }) };
+          } else {
+            tab.viewport = {
+              preset: current.preset,
+              width: current.width,
+              height: current.height,
+              setBy: current.setBy ?? actor,
+              ...(nextScale ? { displayScale: nextScale } : {}),
+            };
+          }
+        }
+      } else if (!displayOnly) {
         const preset = request.preset ?? (explicitSize || request.width || request.height ? "responsive" : current.preset);
         const resolved = resolveBrowserViewportSize({ preset, width: request.width, height: request.height, current, pane: this.paneOfTab(tab) ?? this.paneOf(op) });
+        const nextScale = resolved.followsPane
+          ? undefined
+          : request.displayScale !== undefined
+            ? (request.displayScale === "actual" ? "actual" : undefined)
+            : (preset === current.preset && !explicitSize ? current.displayScale : undefined);
         tab.viewport = resolved.followsPane
           ? (space.viewportFollowsPane ? undefined : "pane")
-          : { width: resolved.width, height: resolved.height, preset, setBy: actor };
+          : { width: resolved.width, height: resolved.height, preset, setBy: actor, ...(nextScale ? { displayScale: nextScale } : {}) };
       }
       if (request.colorScheme !== undefined) tab.colorScheme = request.colorScheme;
       if (request.reducedMotion !== undefined) tab.reducedMotion = request.reducedMotion;
       const nextEffective = this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab);
-      const sizeChanged = !displayOnly && (
+      const sizeChanged = !displayOnly && !scaleOnly && (
         prevEffective?.width !== nextEffective?.width
         || prevEffective?.height !== nextEffective?.height
       );
@@ -4879,7 +5008,7 @@ export class BrowserService {
     const targetSpace = spaceId ?? this.activeSpace(op)?.id ?? null;
     // 원격 맞춤 해제만 하는 요청(시청 셸이 닫힐 때)은 프리셋도 색 구성도 건드리지 않는다.
     // 다른 원격 세션이 이미 같은 스페이스의 맞춤을 덮어썼다면 그 소유자의 맞춤은 지우지 않는다.
-    if (options?.remoteFit === "clear" && request.preset === undefined && request.width === undefined && request.height === undefined) {
+    if (options?.remoteFit === "clear" && request.preset === undefined && request.width === undefined && request.height === undefined && request.displayScale === undefined) {
       const space = targetSpace ? this.space(op, targetSpace) : null;
       const requestedOwner = options.remoteFitOwner;
       if (space && space.remoteFit && (requestedOwner === undefined || space.remoteFit.owner === null || space.remoteFit.owner === requestedOwner)) {
@@ -4889,7 +5018,8 @@ export class BrowserService {
       return space?.viewport ?? this.state(objectiveId).viewport;
     }
     // 색 구성만 맞추는 요청(테마 따라가기)은 표시 동기화다 — 띄운 스페이스가 없으면 모든 스페이스에 건다.
-    const displayOnly = request.preset === undefined && request.width === undefined && request.height === undefined;
+    const scaleOnly = request.preset === undefined && request.width === undefined && request.height === undefined && request.displayScale !== undefined;
+    const displayOnly = request.preset === undefined && request.width === undefined && request.height === undefined && request.displayScale === undefined;
     const spaces = displayOnly && !spaceId ? [...op.spaces.values()] : targetSpace ? [this.space(op, targetSpace)] : [];
     if (spaces.length === 0) return this.state(objectiveId).viewport;
     if (displayOnly) {
@@ -4905,6 +5035,28 @@ export class BrowserService {
       return spaces[0]!.viewport;
     }
     const space = spaces[0]!;
+    if (scaleOnly) {
+      const nextScale = request.displayScale === "actual" ? "actual" : undefined;
+      const activeTab = op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
+      const activeTabInSpace = activeTab && activeTab.spaceId === space.id ? activeTab : null;
+      if (activeTabInSpace && activeTabInSpace.viewport && activeTabInSpace.viewport !== "pane") {
+        activeTabInSpace.viewport = {
+          ...activeTabInSpace.viewport,
+          ...(nextScale ? { displayScale: nextScale } : { displayScale: undefined }),
+        };
+      } else if (!space.viewportFollowsPane) {
+        space.viewport = {
+          ...space.viewport,
+          ...(nextScale ? { displayScale: nextScale } : { displayScale: undefined }),
+        };
+      }
+      const tabs = this.spaceTabs(op, space.id);
+      if (this.client) {
+        for (const tab of tabs) await this.applyViewport(this.client, tab, op).catch(() => undefined);
+      }
+      this.emitState(op);
+      return activeTabInSpace ? this.viewportFor(op, activeTabInSpace) : space.viewport;
+    }
     const remoteFit = options?.remoteFit;
     const explicitSize = request.width !== undefined && request.height !== undefined;
     if (remoteFit === "set" && explicitSize) {
@@ -4944,12 +5096,18 @@ export class BrowserService {
     const setBy = resolved.followsPane ? null : actor;
     const scale = op.pane?.scale ?? space.viewport.scale;
     space.viewportFollowsPane = resolved.followsPane;
+    const nextDisplayScale = resolved.followsPane
+      ? undefined
+      : request.displayScale !== undefined
+        ? (request.displayScale === "actual" ? "actual" : undefined)
+        : (preset === space.viewport.preset && !explicitSize ? space.viewport.displayScale : undefined);
     space.viewport = {
       width: resolved.width,
       height: resolved.height,
       scale,
       preset,
       setBy,
+      ...(nextDisplayScale ? { displayScale: nextDisplayScale } : {}),
       colorScheme: request.colorScheme === undefined ? space.viewport.colorScheme : request.colorScheme,
       reducedMotion: request.reducedMotion === undefined ? (space.viewport.reducedMotion ?? null) : request.reducedMotion,
     };

@@ -26,7 +26,7 @@ import {
   type PopupLayerMode,
 } from "@fleet-console/ui/popup-layer";
 
-import type { PopupLayerSlotId } from "../../../bridge/popups.js";
+import type { BridgePopupRect, PopupLayerSlotId } from "../../../bridge/popups.js";
 import { CHROME_POPUP_Z, type ChromePopupLayerTier } from "./layers.js";
 import { useChromePopupPool, type ChromePrimaryHoldScope } from "./pool-context.js";
 
@@ -38,8 +38,10 @@ export interface ChromePopupPortalProps {
   readonly tier: ChromePopupLayerTier;
   /** Target slot in the 4-slot `view-pool` backend (defaults to `"primary"`). */
   readonly slot?: PopupLayerSlotId;
-  /** For `slot="primary"`, whether Chrome hold covers below the strip (`below-strip`) or full browser pane (`full-pane`). */
+  /** For `slot="primary"`, whether Chrome hold covers below the strip (`below-strip`), full browser pane (`full-pane`), or a custom rect (`viewport-pan`). */
   readonly primaryScope?: ChromePrimaryHoldScope;
+  /** Custom viewport-relative CSS rect when `primaryScope === "viewport-pan"`. */
+  readonly primaryCustomRect?: BridgePopupRect | null;
   /** `"modal"` acquires `hold()`; `"passive"` acquires `show()`. */
   readonly mode: PopupLayerMode;
   /** Blocking modal dialogs (`aria-modal="true"`) set `<html data-modal-open>`. */
@@ -166,6 +168,7 @@ export function ChromePopupPortal({
   tier,
   slot = "primary",
   primaryScope = "below-strip",
+  primaryCustomRect = null,
   mode,
   blocking = false,
   interactive = false,
@@ -194,10 +197,18 @@ export function ChromePopupPortal({
 
   // Pre-expand Chrome's pane-bounded `primary` slot synchronously before paint while open.
   // Depend on the stable `registerPrimaryHold` callback (not `poolCtx`) so pane resizes never flash null.
+  const customX = primaryCustomRect?.x ?? null;
+  const customY = primaryCustomRect?.y ?? null;
+  const customW = primaryCustomRect?.width ?? null;
+  const customH = primaryCustomRect?.height ?? null;
   useLayoutEffect(() => {
     if (!registerPrimaryHold || !open || slot !== "primary") return;
-    return registerPrimaryHold(layerId, primaryScope);
-  }, [registerPrimaryHold, open, slot, layerId, primaryScope]);
+    const rect =
+      customX !== null && customY !== null && customW !== null && customH !== null
+        ? { x: customX, y: customY, width: customW, height: customH }
+        : null;
+    return registerPrimaryHold(layerId, primaryScope, rect);
+  }, [registerPrimaryHold, open, slot, layerId, primaryScope, customX, customY, customW, customH]);
 
   const portal = (
     <PopupPortal

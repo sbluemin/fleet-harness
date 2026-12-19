@@ -28,6 +28,8 @@ import type {
   DesktopBrowserChromeTab,
   DesktopBrowserSpaceOperator,
   DesktopBrowserTabViewport,
+  DesktopBrowserViewportDisplayScale,
+  DesktopBrowserViewportPreset,
 } from "../../bridge/chrome.js";
 import type { ChromeTranslator } from "./messages.js";
 
@@ -211,6 +213,31 @@ export function isSafeFrameSrc(src: string | null | undefined): src is string {
   return src.startsWith("/s/") && !src.includes("..") && !/[\r\n\0]/u.test(src);
 }
 
+export type PendingNavigationKind = "back" | "forward" | "reload" | "url";
+
+export interface PageAreaSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ActiveViewportChipModel {
+  readonly width: number;
+  readonly height: number;
+  readonly preset: DesktopBrowserViewportPreset;
+  readonly setBy: "user" | "agent";
+  readonly displayScale: DesktopBrowserViewportDisplayScale;
+  readonly fitScale: number;
+  readonly fitPercent: number;
+  readonly shownScale: number;
+  readonly scalePercent: number;
+  readonly canToggleScale: boolean;
+}
+
+export interface AddressBarModelOptions {
+  readonly pageAreaSize?: PageAreaSize | null;
+  readonly pendingNavKind?: PendingNavigationKind | null;
+}
+
 export interface AddressBarModel {
   readonly leadingPx: number;
   readonly trailingPx: number;
@@ -244,6 +271,8 @@ export interface AddressBarModel {
   readonly working: boolean;
   readonly spacesLabel: string;
   readonly spacesTitle: string;
+  /** Unified fixed viewport status + scale model (both user-selected presets and agent-set viewports). */
+  readonly activeViewport: ActiveViewportChipModel | null;
   /** C3: Active tab or space viewport set by an agent (for persistent reset chip). */
   readonly agentViewport: { readonly width: number; readonly height: number; readonly preset: string } | null;
   /** C2: Agent is actively working in another tab of the currently viewed space. */
@@ -525,13 +554,19 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
   };
 }
 
-export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator, spacesOpen: boolean): AddressBarModel {
+export function deriveAddressBarModel(
+  state: ChromeSnapshot,
+  t: ChromeTranslator,
+  spacesOpen: boolean,
+  options?: AddressBarModelOptions,
+): AddressBarModel {
   const chrome = state.chrome;
   const tab = activeTabOf(state);
   const available = chrome?.available === true;
   const viewing = state.viewOnly !== null;
   const viewLocked = isChromeViewLocked(state.viewOnly);
   const agentLocked = isAgentLocked(state);
+  const navPending = (options?.pendingNavKind ?? null) !== null;
   const topStrip = state.orientation !== "horizontal";
   const space = shownSpaceOf(state);
   const name = spaceName(t, space);
@@ -543,6 +578,37 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
   const spacesTitle = spacesOpen ? "" : spacesLabel;
   const urlValue = tab?.url === "about:blank" ? "" : (tab?.url ?? "");
   const effectiveViewport: DesktopBrowserTabViewport | null = tab?.viewport ?? chrome?.viewport ?? null;
+  const isFixedViewport =
+    effectiveViewport !== null
+    && effectiveViewport.width > 0
+    && effectiveViewport.height > 0
+    && (effectiveViewport.preset !== "responsive" || effectiveViewport.setBy === "agent");
+  let activeViewport: ActiveViewportChipModel | null = null;
+  if (isFixedViewport && effectiveViewport) {
+    const zoom = Number.isFinite(state.zoom) && state.zoom > 0 ? state.zoom : 1;
+    const targetW = Math.max(1, effectiveViewport.width / zoom);
+    const targetH = Math.max(1, effectiveViewport.height / zoom);
+    const pageSize = options?.pageAreaSize ?? null;
+    const fitScale =
+      pageSize && pageSize.width > 0 && pageSize.height > 0
+        ? Math.max(0.25, Math.min(1, pageSize.width / targetW, pageSize.height / targetH))
+        : 1;
+    const displayScale: DesktopBrowserViewportDisplayScale =
+      effectiveViewport.displayScale === "actual" ? "actual" : "fit";
+    const shownScale = displayScale === "actual" ? 1 : fitScale;
+    activeViewport = {
+      width: Math.round(effectiveViewport.width),
+      height: Math.round(effectiveViewport.height),
+      preset: effectiveViewport.preset,
+      setBy: effectiveViewport.setBy === "agent" ? "agent" : "user",
+      displayScale,
+      fitScale,
+      fitPercent: Math.round(fitScale * 100),
+      shownScale,
+      scalePercent: Math.round(shownScale * 100),
+      canToggleScale: fitScale < 0.995 || displayScale === "actual",
+    };
+  }
   const agentViewport =
     effectiveViewport
     && effectiveViewport.setBy === "agent"
@@ -572,9 +638,9 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
     viewing,
     viewLocked,
     agentLocked,
-    backDisabled: !tab?.canGoBack || state.busy || agentLocked,
-    forwardDisabled: !tab?.canGoForward || state.busy || agentLocked,
-    reloadDisabled: !tab || state.busy || agentLocked,
+    backDisabled: !tab?.canGoBack || state.busy || agentLocked || navPending,
+    forwardDisabled: !tab?.canGoForward || state.busy || agentLocked || navPending,
+    reloadDisabled: !tab || state.busy || agentLocked || navPending,
     reloading: tab?.loading === true,
     navLockTitle: agentLocked ? t("control.locked") : null,
     urlValue,
@@ -598,6 +664,7 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
     working: elsewhere && !needsYou,
     spacesLabel,
     spacesTitle,
+    activeViewport,
     agentViewport,
     bgActiveAction,
     winDockedCloseSep,
@@ -1013,40 +1080,179 @@ export function deriveEmptyStageModel(
   };
 }
 
+export const EMULATED_PAN_GUTTER_PX = 14;
+
+export interface EmulatedPanLayout {
+  readonly emulated: boolean;
+  readonly actualScale: boolean;
+  readonly needsPanX: boolean;
+  readonly needsPanY: boolean;
+  readonly gutterRight: number;
+  readonly gutterBottom: number;
+  readonly stageWidth: number;
+  readonly stageHeight: number;
+  readonly frameWidth: number;
+  readonly frameHeight: number;
+  readonly targetW: number;
+  readonly targetH: number;
+  readonly maxPanX: number;
+  readonly maxPanY: number;
+}
+
+/**
+ * Computes two-pass deterministic scrollbar gutter & pan bounds (in Chrome CSS px) for
+ * 1:1 (`displayScale === "actual"`) emulated viewports, with zero oscillation.
+ * In fit or responsive mode, returns zero gutters and full outer dimensions.
+ */
+export function computeEmulatedPanLayout(
+  outerWidth: number,
+  outerHeight: number,
+  viewport: DesktopBrowserTabViewport | null | undefined,
+  zoom: number,
+): EmulatedPanLayout {
+  const safeW = Math.max(0, outerWidth);
+  const safeH = Math.max(0, outerHeight);
+  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const isEmulated = Boolean(
+    viewport
+    && viewport.preset !== "responsive"
+    && viewport.width > 0
+    && viewport.height > 0
+    && safeW > 0
+    && safeH > 0,
+  );
+  if (!isEmulated || !viewport) {
+    return {
+      emulated: false,
+      actualScale: false,
+      needsPanX: false,
+      needsPanY: false,
+      gutterRight: 0,
+      gutterBottom: 0,
+      stageWidth: safeW,
+      stageHeight: safeH,
+      frameWidth: safeW,
+      frameHeight: safeH,
+      targetW: safeW,
+      targetH: safeH,
+      maxPanX: 0,
+      maxPanY: 0,
+    };
+  }
+
+  const targetW = Math.max(1, viewport.width / z);
+  const targetH = Math.max(1, viewport.height / z);
+
+  if (viewport.displayScale !== "actual") {
+    const fit = computeEmulatedFrameInPage(safeW, safeH, viewport, z);
+    return {
+      emulated: true,
+      actualScale: false,
+      needsPanX: false,
+      needsPanY: false,
+      gutterRight: 0,
+      gutterBottom: 0,
+      stageWidth: safeW,
+      stageHeight: safeH,
+      frameWidth: fit.width,
+      frameHeight: fit.height,
+      targetW,
+      targetH,
+      maxPanX: 0,
+      maxPanY: 0,
+    };
+  }
+
+  // Pass 1: determine initial overflow against full outer dimensions.
+  let needsPanY = targetH > safeH;
+  let needsPanX = targetW > safeW;
+  let gutterRight = needsPanY ? EMULATED_PAN_GUTTER_PX : 0;
+  let gutterBottom = needsPanX ? EMULATED_PAN_GUTTER_PX : 0;
+
+  // Pass 2: recheck the orthogonal axis once against the gutter-reduced dimension (zero oscillation).
+  if (!needsPanY && needsPanX && targetH > Math.max(1, safeH - gutterBottom)) {
+    needsPanY = true;
+    gutterRight = EMULATED_PAN_GUTTER_PX;
+  }
+  if (!needsPanX && needsPanY && targetW > Math.max(1, safeW - gutterRight)) {
+    needsPanX = true;
+    gutterBottom = EMULATED_PAN_GUTTER_PX;
+  }
+
+  const stageWidth = Math.max(1, safeW - gutterRight);
+  const stageHeight = Math.max(1, safeH - gutterBottom);
+  const maxPanX = needsPanX ? Math.max(0, Math.ceil(targetW - stageWidth)) : 0;
+  const maxPanY = needsPanY ? Math.max(0, Math.ceil(targetH - stageHeight)) : 0;
+  const frameWidth = Math.min(stageWidth, Math.max(1, Math.round(targetW)));
+  const frameHeight = Math.min(stageHeight, Math.max(1, Math.round(targetH)));
+
+  return {
+    emulated: true,
+    actualScale: true,
+    needsPanX: maxPanX > 0,
+    needsPanY: maxPanY > 0,
+    gutterRight,
+    gutterBottom,
+    stageWidth,
+    stageHeight,
+    frameWidth,
+    frameHeight,
+    targetW,
+    targetH,
+    maxPanX,
+    maxPanY,
+  };
+}
+
 export interface EmulatedFrameInPage {
   readonly offsetX: number;
   readonly offsetY: number;
   readonly width: number;
   readonly height: number;
-  /** V1: Proportional fit scale (`0.25..1`) applied when an emulated viewport exceeds the pane size. */
+  /** V1: Proportional fit scale (`0.25..1`) applied when an emulated viewport exceeds the pane size (`1` in actual 1:1 mode). */
   readonly scale: number;
+  readonly panX: number;
+  readonly panY: number;
   readonly emulated: boolean;
 }
 
 /**
- * V1/Defect #2: Computes the centered emulated viewport frame inside `pageRect` (in Chrome CSS px),
- * matching `computeEmulatedViewportFit` in `browser-views.ts` divided by `zoom`.
+ * V1/Defect #2: Computes the emulated viewport frame inside `pageRect` (in Chrome CSS px),
+ * matching `computeEmulatedViewportFit` in `browser-views.ts` divided by `zoom` for both
+ * `"fit"` and `"actual"` (1:1) display scales.
  */
 export function computeEmulatedFrameInPage(
   pageWidth: number,
   pageHeight: number,
   viewport: DesktopBrowserTabViewport | null | undefined,
   zoom: number,
+  pan?: { readonly x: number; readonly y: number } | null,
 ): EmulatedFrameInPage {
   const safeW = Math.max(0, pageWidth);
   const safeH = Math.max(0, pageHeight);
   const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   if (!viewport || viewport.preset === "responsive" || viewport.width <= 0 || viewport.height <= 0 || safeW <= 0 || safeH <= 0) {
-    return { offsetX: 0, offsetY: 0, width: safeW, height: safeH, scale: 1, emulated: false };
+    return { offsetX: 0, offsetY: 0, width: safeW, height: safeH, scale: 1, panX: 0, panY: 0, emulated: false };
   }
   const targetW = Math.max(1, viewport.width / z);
   const targetH = Math.max(1, viewport.height / z);
+  if (viewport.displayScale === "actual") {
+    const width = Math.min(safeW, Math.max(1, Math.round(targetW)));
+    const height = Math.min(safeH, Math.max(1, Math.round(targetH)));
+    const offsetX = targetW <= safeW ? Math.max(0, Math.floor((safeW - width) / 2)) : 0;
+    const offsetY = targetH <= safeH ? Math.max(0, Math.floor((safeH - height) / 2)) : 0;
+    const maxPanX = Math.max(0, Math.ceil(targetW - safeW));
+    const maxPanY = Math.max(0, Math.ceil(targetH - safeH));
+    const panX = Math.max(0, Math.min(maxPanX, pan?.x ?? 0));
+    const panY = Math.max(0, Math.min(maxPanY, pan?.y ?? 0));
+    return { offsetX, offsetY, width, height, scale: 1, panX, panY, emulated: true };
+  }
   const scale = Math.max(0.25, Math.min(1, safeW / targetW, safeH / targetH));
   const width = Math.min(safeW, Math.max(1, Math.round(targetW * scale)));
   const height = Math.min(safeH, Math.max(1, Math.round(targetH * scale)));
   const offsetX = Math.max(0, Math.floor((safeW - width) / 2));
   const offsetY = Math.max(0, Math.floor((safeH - height) / 2));
-  return { offsetX, offsetY, width, height, scale, emulated: true };
+  return { offsetX, offsetY, width, height, scale, panX: 0, panY: 0, emulated: true };
 }
 
 /**

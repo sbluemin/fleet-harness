@@ -38,6 +38,8 @@ function createMockActions(): {
     annotateInspect: make("annotateInspect"),
     deliverAttachment: make("deliverAttachment"),
     setViewport: make("setViewport"),
+    setViewportPan: make("setViewportPan"),
+    sendViewportPanInput: make("sendViewportPanInput"),
     setViewerQuality: make("setViewerQuality"),
     setProfile: make("setProfile"),
     setDefaultProfile: make("setDefaultProfile"),
@@ -922,5 +924,146 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     expect(h.host.querySelector('[role="tablist"]')).not.toBeNull();
     expect(h.host.querySelector(".fc-strip")).not.toBeNull();
     expect(document.querySelector(".fc-toast")).toBeNull();
+  });
+
+  it("shows immediate navigation progress, guards rapid double-clicks on Back, and supports mobile 1:1 scale toggle and panning", async () => {
+    const initial = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "horizontal",
+      scenario: "active",
+      surfaceMode: "pane",
+      lang: "ko",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    const baseSnapshot: ChromeSnapshot = {
+      ...initial,
+      chrome: {
+        ...initial.chrome!,
+        viewport: { preset: "mobile", width: 375, height: 812, setBy: "user", displayScale: "fit" },
+        spaces: initial.chrome!.spaces.map((s) => (s.id === "default" ? { ...s, viewportPreset: "mobile" } : s)),
+        tabs: initial.chrome!.tabs.map((tab, idx) =>
+          idx === 0
+            ? {
+                ...tab,
+                canGoBack: true,
+                canGoForward: true,
+                loading: false,
+                viewport: { preset: "mobile", width: 375, height: 812, setBy: "user", displayScale: "fit" },
+              }
+            : tab,
+        ),
+      },
+    };
+
+    const h = mountHarness(baseSnapshot);
+
+    // Give outer `.fc-page-area` a 500x650 box so mobile 375x812 fits at ~80%.
+    const pageAreaEl = h.host.querySelector<HTMLDivElement>('[data-fc-page-area-outer="true"]')!;
+    vi.spyOn(pageAreaEl, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 52,
+      left: 0,
+      top: 52,
+      right: 500,
+      bottom: 702,
+      width: 500,
+      height: 650,
+      toJSON: () => ({}),
+    });
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    // Feature 1: Synchronous double-click guard + immediate indeterminate progress bar on Back click.
+    let resolveNav!: () => void;
+    const navPromise = new Promise<void>((resolve) => {
+      resolveNav = resolve;
+    });
+    (h.actions.navigate as ReturnType<typeof vi.fn>).mockImplementationOnce(() => navPromise);
+
+    const backBtn = h.host.querySelector<HTMLButtonElement>('button[aria-label="뒤로"]')!;
+    const forwardBtn = h.host.querySelector<HTMLButtonElement>('button[aria-label="앞으로"]')!;
+    expect(backBtn.disabled).toBe(false);
+    expect(h.host.querySelector('[data-fc-nav-progress="true"]')).toBeNull();
+
+    // Two synchronous clicks in the same tick must only fire navigate once.
+    act(() => {
+      backBtn.click();
+      backBtn.click();
+    });
+    expect(h.actions.navigate).toHaveBeenCalledTimes(1);
+    expect(h.actions.navigate).toHaveBeenCalledWith({ surface: baseSnapshot.surface, url: "back" });
+    expect(backBtn.disabled).toBe(true);
+    expect(forwardBtn.disabled).toBe(true);
+    expect(backBtn.dataset.navPending).toBe("true");
+    const progress = h.host.querySelector<HTMLElement>('[data-fc-nav-progress="true"]');
+    expect(progress).not.toBeNull();
+    expect(progress?.dataset.fcNavPhase).toBe("pending");
+
+    // Resolve IPC -> clears pending state and progress bar when tab.loading is false.
+    await act(async () => {
+      resolveNav();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(backBtn.disabled).toBe(false);
+    expect(h.host.querySelector('[data-fc-nav-progress="true"]')).toBeNull();
+
+    // Feature 2: Unified mobile viewport chip shows 375×812 · 80%, 1:1 toggle, and responsive reset.
+    const chip = h.host.querySelector<HTMLElement>('[data-fc-viewport-chip="true"]')!;
+    expect(chip).not.toBeNull();
+    expect(chip.querySelector('[data-fc-viewport-label="true"]')?.textContent).toBe("375×812 · 80%");
+
+    const scaleToggle = chip.querySelector<HTMLButtonElement>('[data-fc-viewport-scale-toggle="true"]')!;
+    expect(scaleToggle.textContent).toBe("1:1");
+    expect(scaleToggle.getAttribute("aria-pressed")).toBe("false");
+    act(() => {
+      scaleToggle.click();
+    });
+    expect(h.calls.at(-1)).toEqual({
+      key: "setViewport",
+      args: { surface: baseSnapshot.surface, displayScale: "actual" },
+    });
+
+    // Switch snapshot to displayScale: "actual" -> chip shows 100%, vertical pan scrollbar renders and sends setViewportPan.
+    const actualSnapshot: ChromeSnapshot = {
+      ...baseSnapshot,
+      chrome: {
+        ...baseSnapshot.chrome!,
+        viewport: { preset: "mobile", width: 375, height: 812, setBy: "user", displayScale: "actual" },
+        tabs: baseSnapshot.chrome!.tabs.map((tab, idx) =>
+          idx === 0
+            ? { ...tab, viewport: { preset: "mobile", width: 375, height: 812, setBy: "user", displayScale: "actual" } }
+            : tab,
+        ),
+      },
+    };
+    h.updateSnapshot(actualSnapshot);
+    expect(chip.querySelector('[data-fc-viewport-label="true"]')?.textContent).toBe("375×812 · 100%");
+    expect(scaleToggle.getAttribute("aria-pressed")).toBe("true");
+
+    const vBar = h.host.querySelector<HTMLElement>('[data-fc-viewport-pan="y"]')!;
+    expect(vBar).not.toBeNull();
+    expect(vBar.getAttribute("role")).toBe("scrollbar");
+
+    // Keyboard ArrowDown on scrollbar pans vertically and invokes setViewportPan.
+    act(() => {
+      vBar.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(h.calls.some((c) => c.key === "setViewportPan")).toBe(true);
+    const lastPan = h.calls.filter((c) => c.key === "setViewportPan").at(-1);
+    expect(lastPan?.args).toMatchObject({ surface: baseSnapshot.surface, x: 0, y: 40 });
+
+    // Responsive reset button restores responsive viewport.
+    const resetBtn = chip.querySelector<HTMLButtonElement>('[data-fc-viewport-reset="true"]')!;
+    act(() => {
+      resetBtn.click();
+    });
+    expect(h.calls.at(-1)).toEqual({
+      key: "setViewport",
+      args: { surface: baseSnapshot.surface, preset: "responsive" },
+    });
   });
 });

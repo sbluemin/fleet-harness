@@ -15,6 +15,7 @@ import type {
   ChromeSurfaceMode,
   ChromeSurfaceRef,
   ChromeTabsOrientation,
+  ChromeViewportPanInput,
 } from "../../bridge/chrome.js";
 import type { PasswordPrompt } from "../browser-password-page.js";
 import type { BrowserSpaceRequest } from "../browser-spaces.js";
@@ -134,6 +135,8 @@ export interface ResolvedChromeSurface {
   notify(text: string | null, kind?: "info" | "error", action?: ChromeInfoNotice["action"]): void;
   getSuggestSettings(): ChromeSuggestSettings | null;
   setViewerQuality?(quality: ViewerCaptureQuality): void;
+  setViewportPan?(x: number, y: number): void;
+  sendViewportPanInput?(input: Omit<ChromeViewportPanInput, "surface">): void;
   detachToWindow(): void;
   reattachToPane(): void;
   getLocalPasswordPrompt?(): PasswordPrompt | null;

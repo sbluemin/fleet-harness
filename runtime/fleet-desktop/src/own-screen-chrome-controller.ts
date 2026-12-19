@@ -29,6 +29,7 @@ import {
   type ChromeSurfaceMode,
   type ChromeSurfaceRef,
   type ChromeTabsOrientation,
+  type ChromeViewportPanInput,
 } from "../bridge/chrome.js";
 import { DESKTOP_APP_ORIGIN, type DesktopRelayHandler } from "./app-scheme.js";
 import {
@@ -162,6 +163,10 @@ export interface OwnScreenChromeControllerDeps {
   readonly hidePasswordRevealForSurface?: (surface: ChromeSurfaceRef) => void;
   /** Notify managed browser host (`browserHost.relaySurface`) when a managed surface closes. */
   readonly onManagedSurfaceClosed?: (surface: ChromeSurfaceRef, leaseId: string) => void;
+  /** Notify main-process page-slot layout when a managed surface pans a 1:1 fixed viewport. */
+  readonly onViewportPanChanged?: (surface: ChromeSurfaceRef, x: number, y: number) => void;
+  /** Forward offset mouse/wheel input from a panned 1:1 viewport overlay to the active native view. */
+  readonly onViewportPanInput?: (surface: ChromeSurfaceRef, input: Omit<ChromeViewportPanInput, "surface">) => void;
   readonly setTimeout?: (callback: () => void, delayMs: number) => unknown;
   readonly clearTimeout?: (timer: unknown) => void;
   /**
@@ -1224,6 +1229,14 @@ export function createOwnScreenChromeController(
           entry.viewerQuality = quality;
           deps.viewerQualityStore?.save(quality);
           publishEntry(entry);
+        },
+        setViewportPan(x, y) {
+          if (kind !== "managed") return;
+          deps.onViewportPanChanged?.(entry.ref, x, y);
+        },
+        sendViewportPanInput(input) {
+          if (kind !== "managed") return;
+          deps.onViewportPanInput?.(entry.ref, input);
         },
         detachToWindow() {
           deps.hidePasswordRevealForSurface?.(entry.ref);
