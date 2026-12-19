@@ -109,6 +109,11 @@ function reconcileStreamedChildren(target: Element, source: DocumentFragment | E
   while (current) { const after = current.nextSibling; if (!isOpenUIOwned(current)) target.removeChild(current); current = after; }
 }
 
+// 가상 창을 오갈 때 다시 마운트되는 최근 말풍선만 담는다. 대화 전환 시 창과 함께 버린다.
+export const VirtualMarkdownCache = React.createContext<Map<string, string> | null>(null);
+const MAX_CACHED_MESSAGES = 48;
+const MAX_CACHED_CHARS = 16_384;
+
 export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   text,
   streaming,
@@ -166,13 +171,33 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   const [streamedHtml, setStreamedHtml] = React.useState(() => streaming ? render(text, true) : "");
   latestText.current = text;
 
+  const cache = React.useContext(VirtualMarkdownCache);
   const completedHtml = React.useMemo(
     () => {
       if (streaming) return null;
+      if (cache && text.length <= MAX_CACHED_CHARS && !transformHtml) {
+        const key = `${language}:${siteLinks}:${openui}:${text}`;
+        const cached = cache.get(key);
+        if (cached !== undefined) return cached;
+        // 링크 대상과 표시 이름은 현재 화면에서 다시 해석한다. 해석기가 없을 때도 링크가 있으면 저장하지 않는다.
+        let hasLink = false;
+        const { html } = renderMarkdown(text, {
+          ...markdownCopyOptions(language), siteLinks, openui,
+          resolveLink: (href) => {
+            hasLink = true;
+            return resolveLink?.(href) ?? null;
+          },
+        });
+        if (!hasLink && html.length <= MAX_CACHED_CHARS) {
+          if (cache.size >= MAX_CACHED_MESSAGES) cache.delete(cache.keys().next().value!);
+          cache.set(key, html);
+        }
+        return html;
+      }
       const html = renderMarkdown(text, { ...markdownCopyOptions(language), resolveLink, siteLinks, openui }).html;
       return transformHtml ? transformHtml(html) : html;
     },
-    [streaming, text, language, transformHtml, resolveLink, siteLinks, openui],
+    [cache, streaming, text, language, transformHtml, resolveLink, siteLinks, openui],
   );
 
   React.useEffect(() => {
