@@ -2226,12 +2226,22 @@ describe("World drawer composer auto-focus contract", () => {
       questBoardContext: { tab: "urgent" },
     });
 
-    // Switch to Active Ops tab and verify active -> missions, dormant -> brief
+    // Switch to Active Ops tab: verify running & dormant sub-tabs separate the two lists and open missions vs brief
     act(() => {
       mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-tab-active"]')!.click();
     });
+    expect(mount.querySelector('[data-testid="world-quest-active-subtab-running"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(mount.querySelector('[data-testid="world-quest-active-subtab-dormant"]')?.getAttribute("aria-selected")).toBe("false");
+    expect(mount.querySelector('[data-world-detail-opener="qb:dormant:obj-dormant"]')).toBeNull();
     act(() => {
       mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="qb:active:obj-active"]')!.click();
+    });
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-active-subtab-dormant"]')!.click();
+    });
+    expect(mount.querySelector('[data-testid="world-quest-active-subtab-dormant"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(mount.querySelector('[data-world-detail-opener="qb:active:obj-active"]')).toBeNull();
+    act(() => {
       mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="qb:dormant:obj-dormant"]')!.click();
     });
     expect(detailCalls.at(-2)).toMatchObject({ objectiveId: "obj-active", section: "missions", returnToWorld: true });
