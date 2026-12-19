@@ -3674,3 +3674,36 @@
     outline-offset: 1px;
   }
 }
+
+/* 검색어가 잘리지 않도록 일치한 글자에만 줄바꿈을 허용한다. */
+.command-board-match-title {
+  -webkit-line-clamp: unset;
+}
+
+.command-board-match-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.command-board-match-context {
+  grid-column: 1;
+  min-width: 0;
+  margin-top: var(--space-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.command-board-hint {
+  text-wrap: pretty;
+  word-break: keep-all;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) :is(.command-board-match-text mark, .command-board-match-context, .command-board-hint) {
+    animation: command-board-fade-in var(--duration-fast) ease-out;
+  }
+}

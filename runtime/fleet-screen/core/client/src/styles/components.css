@@ -6222,6 +6222,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 /* 검색어 일치는 중립 강조다 — 글자는 본문색으로 올리고 옅은 면만 깐다. */
+.search-match-text mark,
 .objective-search-result mark,
 .objective-search-section-heading mark,
 .objective-search-theater mark {
