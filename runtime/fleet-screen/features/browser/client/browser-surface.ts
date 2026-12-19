@@ -73,7 +73,10 @@ export function setBrowserColumnOpen(surface: PageSurface | null, open: boolean)
   const previous = columnOpenBySurface.get(key) === true;
   if (previous === open) return;
   if (open) columnOpenBySurface.set(key, true);
-  else columnOpenBySurface.delete(key);
+  else {
+    columnOpenBySurface.delete(key);
+    surfaceBuckets.current()?.clearHandoffReturn("surface-closed");
+  }
   for (const listener of columnOpenListeners) listener();
 }
 
@@ -95,10 +98,103 @@ export function useBrowserColumnOpen(surface: PageSurface | null): boolean {
   return React.useSyncExternalStore(subscribeColumn, getSnapshot, () => false);
 }
 
+// ---------- V2: 채팅 겹침 축소 시 우측 레일 브라우저 칩 옆 상태 표시 & 직접 펼침 선택 ----------
+
+export interface BrowserPreviewRailReturnAction {
+  readonly kind: "tab" | "close";
+  readonly label: string;
+  readonly ariaLabel: string;
+  readonly title: string;
+  readonly tabId?: string;
+  readonly execute: () => void;
+}
+
+export interface BrowserPreviewRailState {
+  readonly ownerKey: string;
+  readonly commodoreId: string;
+  readonly count: number;
+  readonly collapsed: boolean;
+  readonly actorLabel: string;
+  readonly title: string;
+  readonly statusLabel: string;
+  /** 우측 58px 레일 트랙 안에 본문 침범 없이 들어가는 짧은 상태 라벨. */
+  readonly railLabel: string;
+  readonly handoff: boolean;
+  readonly handoffExpired: boolean;
+  readonly handoffReason: string | null;
+  readonly handoffSpaceId: string | null;
+  readonly handoffTabId: string | null;
+  readonly returnAction: BrowserPreviewRailReturnAction | null;
+  readonly expand: (() => void) | null;
+}
+
+let previewRailState: BrowserPreviewRailState | null = null;
+const previewRailListeners = new Set<() => void>();
+const manualExpandedCommodores = new Set<string>();
+const manualExpandListeners = new Set<() => void>();
+
+function notifyPreviewRail(): void {
+  for (const listener of previewRailListeners) listener();
+}
+
+function notifyManualExpand(): void {
+  for (const listener of manualExpandListeners) listener();
+}
+
+export function publishBrowserPreviewRailState(next: BrowserPreviewRailState | null): void {
+  if (previewRailState === next) return;
+  previewRailState = next;
+  notifyPreviewRail();
+}
+
+export function clearBrowserPreviewRailState(ownerKey: string): void {
+  if (previewRailState === null || previewRailState.ownerKey !== ownerKey) return;
+  previewRailState = null;
+  notifyPreviewRail();
+}
+
+export function useBrowserPreviewRailState(): BrowserPreviewRailState | null {
+  return React.useSyncExternalStore(
+    (listener) => {
+      previewRailListeners.add(listener);
+      return () => { previewRailListeners.delete(listener); };
+    },
+    () => previewRailState,
+    () => null,
+  );
+}
+
+export function setBrowserPreviewManuallyExpanded(commodoreId: string, expanded: boolean): void {
+  const has = manualExpandedCommodores.has(commodoreId);
+  if (has === expanded) return;
+  if (expanded) manualExpandedCommodores.add(commodoreId);
+  else manualExpandedCommodores.delete(commodoreId);
+  notifyManualExpand();
+}
+
+export function useBrowserPreviewManuallyExpanded(commodoreId: string): boolean {
+  const subscribe = React.useCallback((listener: () => void) => {
+    manualExpandListeners.add(listener);
+    return () => { manualExpandListeners.delete(listener); };
+  }, []);
+  const getSnapshot = React.useCallback(() => manualExpandedCommodores.has(commodoreId), [commodoreId]);
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
+}
+
 export function resetBrowserSurfaceStateForTests(): void {
-  if (columnOpenBySurface.size === 0) return;
-  columnOpenBySurface.clear();
-  for (const listener of columnOpenListeners) listener();
+  surfaceBuckets.current()?.clearHandoffReturn("reset");
+  if (columnOpenBySurface.size > 0) {
+    columnOpenBySurface.clear();
+    for (const listener of columnOpenListeners) listener();
+  }
+  if (previewRailState !== null) {
+    previewRailState = null;
+    notifyPreviewRail();
+  }
+  if (manualExpandedCommodores.size > 0) {
+    manualExpandedCommodores.clear();
+    notifyManualExpand();
+  }
 }
 
 // ---------- 서버별 메타 상태(`driving` · `activeTabId` · `handoffs`) ----------
@@ -128,6 +224,41 @@ export interface BrowserHandoffItem {
 
 const EMPTY_HANDOFFS: readonly BrowserHandoffItem[] = Object.freeze([]);
 
+/** C2: 다른 사령관 브라우저 요청을 처리·반환한 뒤 원래 탭 또는 대화만 보기 배치로 돌아가는 단서. */
+export type BrowserHandoffReturnCue =
+  | {
+      readonly kind: "tab";
+      readonly helpedSpaceId: string;
+      readonly helpedTabId: string | null;
+      readonly tabId: string;
+      readonly spaceId: string;
+      readonly spaceLabel: string;
+      readonly title: string;
+      readonly url: string;
+    }
+  | {
+      readonly kind: "close";
+      readonly helpedSpaceId: string;
+      readonly helpedTabId: string | null;
+    };
+
+interface PendingHandoffVisit {
+  readonly handoffSpaceId: string;
+  readonly handoffTabId: string | null;
+  readonly previous:
+    | {
+        readonly kind: "tab";
+        readonly tabId: string;
+        readonly spaceId: string;
+        readonly spaceLabel: string;
+        readonly title: string;
+        readonly url: string;
+      }
+    | {
+        readonly kind: "close";
+      };
+}
+
 interface ServerBrowserSurfaceStore {
   readonly surface: PageSurface;
   readonly paneSurface: DesktopBrowserSurface;
@@ -135,7 +266,10 @@ interface ServerBrowserSurfaceStore {
   driving: boolean;
   readonly activeTabId: string | null;
   handoffs: readonly BrowserHandoffItem[];
+  readonly handoffReturnCue: BrowserHandoffReturnCue | null;
   readonly listeners: Set<() => void>;
+  recordHandoffOpen(spaceId: string, tabId?: string): void;
+  clearHandoffReturn(reason: "manual-nav" | "surface-closed" | "executed" | "reset"): void;
   ensureStarted(): void;
   dispose(): void;
 }
@@ -264,6 +398,49 @@ function sameHandoffs(a: readonly BrowserHandoffItem[], b: readonly BrowserHando
   return true;
 }
 
+function readSpaceLabels(spaces: unknown): ReadonlyMap<string, string> | null {
+  if (!Array.isArray(spaces)) return null;
+  const labels = new Map<string, string>();
+  for (const raw of spaces) {
+    if (!raw || typeof raw !== "object") continue;
+    const space = raw as { id?: unknown; label?: unknown };
+    if (typeof space.id !== "string") continue;
+    labels.set(space.id, typeof space.label === "string" ? space.label : "");
+  }
+  return labels;
+}
+
+function sameReturnCue(a: BrowserHandoffReturnCue | null, b: BrowserHandoffReturnCue | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a.kind !== b.kind) return false;
+  if (a.helpedSpaceId !== b.helpedSpaceId || a.helpedTabId !== b.helpedTabId) return false;
+  if (a.kind === "close" && b.kind === "close") return true;
+  if (a.kind === "tab" && b.kind === "tab") {
+    return a.tabId === b.tabId
+      && a.spaceId === b.spaceId
+      && a.spaceLabel === b.spaceLabel
+      && a.title === b.title
+      && a.url === b.url;
+  }
+  return false;
+}
+
+function isSurfaceCurrentlyOpen(surface: PageSurface): boolean {
+  const pages = getScreenSlots()?.pages ?? null;
+  if (pages === null) return false;
+  const presentation = pages.presentation(surface).get();
+  if (presentation === "detached") return true;
+  if (presentation === "attached") return isBrowserColumnOpen(surface);
+  return false;
+}
+
+function isSurfaceOpenOrOpening(surface: PageSurface): boolean {
+  const pages = getScreenSlots()?.pages ?? null;
+  if (pages === null) return false;
+  const presentation = pages.presentation(surface).get();
+  return presentation === "detached" || isBrowserColumnOpen(surface);
+}
+
 function readMeta(
   frame: { readonly driving?: unknown; readonly tabs?: unknown; readonly spaces?: unknown; readonly activeTabId?: unknown },
   registry: StableTabNumberRegistry,
@@ -272,6 +449,8 @@ function readMeta(
     activeTabId: typeof frame.activeTabId === "string" ? frame.activeTabId : null,
     driving: frame.driving === true,
     handoffs: readHandoffs(frame.spaces, frame.tabs, frame.activeTabId, registry),
+    tabs: Array.isArray(frame.tabs) ? readRawTabs(frame.tabs) : null,
+    spaceLabels: readSpaceLabels(frame.spaces),
   };
 }
 
@@ -285,6 +464,10 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   let driving = false;
   let activeTabId: string | null = null;
   let handoffs: readonly BrowserHandoffItem[] = EMPTY_HANDOFFS;
+  let tabs: readonly RawBrowserTab[] = [];
+  let spaceLabels: ReadonlyMap<string, string> = new Map();
+  let pendingHandoffVisit: PendingHandoffVisit | null = null;
+  let handoffReturnCue: BrowserHandoffReturnCue | null = null;
   let hasMetaFrame = false;
   let started = false;
   let disposed = false;
@@ -298,10 +481,83 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
 
   const applyMeta = (next: ReturnType<typeof readMeta>) => {
     hasMetaFrame = true;
-    if (next.activeTabId === activeTabId && next.driving === driving && sameHandoffs(next.handoffs, handoffs)) return;
+    const prevTabs = tabs;
+    const nextTabs = next.tabs ?? prevTabs;
+    const nextSpaceLabels = next.spaceLabels ?? spaceLabels;
+    tabs = nextTabs;
+    spaceLabels = nextSpaceLabels;
+
+    let nextReturnCue = handoffReturnCue;
+
+    // 1. 대기 중인 핸드오프 방문이 반환되면(해당 스페이스가 handoffs에서 사라짐) 자동 전환 없이 복귀 단서를 승격한다.
+    if (pendingHandoffVisit !== null) {
+      const stillPending = next.handoffs.some((item) => item.spaceId === pendingHandoffVisit!.handoffSpaceId);
+      if (!stillPending) {
+        const visit = pendingHandoffVisit;
+        pendingHandoffVisit = null;
+        const browserStillOpen = isSurfaceOpenOrOpening(surface);
+        if (!browserStillOpen) {
+          nextReturnCue = null;
+        } else if (visit.previous.kind === "close") {
+          nextReturnCue = {
+            kind: "close",
+            helpedSpaceId: visit.handoffSpaceId,
+            helpedTabId: next.activeTabId ?? visit.handoffTabId,
+          };
+        } else {
+          const previousTabTarget = visit.previous;
+          const prevTab = nextTabs.find((candidate) => candidate.id === previousTabTarget.tabId);
+          if (prevTab && next.activeTabId !== prevTab.id) {
+            nextReturnCue = {
+              kind: "tab",
+              helpedSpaceId: visit.handoffSpaceId,
+              helpedTabId: next.activeTabId ?? visit.handoffTabId,
+              tabId: prevTab.id,
+              spaceId: prevTab.spaceId,
+              spaceLabel: nextSpaceLabels.get(prevTab.spaceId) ?? previousTabTarget.spaceLabel,
+              title: prevTab.title || previousTabTarget.title,
+              url: prevTab.url || previousTabTarget.url,
+            };
+          } else {
+            nextReturnCue = null;
+          }
+        }
+      }
+    }
+
+    // 2. 활성 복귀 단서는 직접 다른 탭으로 이동하거나 이전 탭이 닫히면 즉시 숨긴다.
+    if (nextReturnCue !== null) {
+      const helpedChanged = nextReturnCue.helpedTabId !== null
+        && next.activeTabId !== null
+        && next.activeTabId !== nextReturnCue.helpedTabId;
+      if (helpedChanged || !isSurfaceOpenOrOpening(surface)) {
+        nextReturnCue = null;
+      } else if (nextReturnCue.kind === "tab") {
+        const targetTabId = nextReturnCue.tabId;
+        const refreshedTab = nextTabs.find((candidate) => candidate.id === targetTabId);
+        if ((next.tabs !== null && !refreshedTab) || next.activeTabId === targetTabId) {
+          nextReturnCue = null;
+        } else if (refreshedTab) {
+          nextReturnCue = {
+            ...nextReturnCue,
+            spaceId: refreshedTab.spaceId,
+            spaceLabel: nextSpaceLabels.get(refreshedTab.spaceId) ?? nextReturnCue.spaceLabel,
+            title: refreshedTab.title || nextReturnCue.title,
+            url: refreshedTab.url || nextReturnCue.url,
+          };
+        }
+      }
+    }
+
+    const changed = next.activeTabId !== activeTabId
+      || next.driving !== driving
+      || !sameHandoffs(next.handoffs, handoffs)
+      || !sameReturnCue(nextReturnCue, handoffReturnCue);
+    if (!changed) return;
     activeTabId = next.activeTabId;
     driving = next.driving;
     handoffs = next.handoffs;
+    handoffReturnCue = nextReturnCue;
     notify();
   };
 
@@ -334,7 +590,58 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     set driving(value: boolean) { driving = value; },
     get handoffs() { return handoffs; },
     set handoffs(value: readonly BrowserHandoffItem[]) { handoffs = value; },
+    get handoffReturnCue() { return handoffReturnCue; },
     listeners,
+    recordHandoffOpen(spaceId: string, tabId?: string) {
+      if (!spaceId) return;
+      // 같은 핸드오프에서 요청 탭 열기를 반복 호출해도 최초 이전 배치·탭을 덮어쓰지 않는다.
+      if (pendingHandoffVisit?.handoffSpaceId === spaceId) {
+        if (tabId && pendingHandoffVisit.handoffTabId !== tabId) {
+          pendingHandoffVisit = { ...pendingHandoffVisit, handoffTabId: tabId };
+        }
+        return;
+      }
+      const wasOpen = isSurfaceCurrentlyOpen(surface);
+      if (!wasOpen) {
+        pendingHandoffVisit = {
+          handoffSpaceId: spaceId,
+          handoffTabId: tabId ?? null,
+          previous: { kind: "close" },
+        };
+      } else {
+        const previousTab = activeTabId !== null
+          ? tabs.find((candidate) => candidate.id === activeTabId) ?? null
+          : null;
+        if (previousTab && (previousTab.spaceId !== spaceId || previousTab.id !== tabId)) {
+          pendingHandoffVisit = {
+            handoffSpaceId: spaceId,
+            handoffTabId: tabId ?? null,
+            previous: {
+              kind: "tab",
+              tabId: previousTab.id,
+              spaceId: previousTab.spaceId,
+              spaceLabel: spaceLabels.get(previousTab.spaceId) ?? "",
+              title: previousTab.title,
+              url: previousTab.url,
+            },
+          };
+        } else {
+          pendingHandoffVisit = null;
+        }
+      }
+      if (handoffReturnCue !== null) {
+        handoffReturnCue = null;
+        notify();
+      }
+    },
+    clearHandoffReturn(reason) {
+      if (reason === "surface-closed" || reason === "reset") {
+        pendingHandoffVisit = null;
+      }
+      if (handoffReturnCue === null) return;
+      handoffReturnCue = null;
+      notify();
+    },
     ensureStarted() {
       if (started || disposed) return;
       started = true;
@@ -399,6 +706,7 @@ export function useDockedBrowserTabId(): string | null {
 
 const selectDriving = (store: ServerBrowserSurfaceStore): boolean => store.driving;
 const selectHandoffs = (store: ServerBrowserSurfaceStore): readonly BrowserHandoffItem[] => store.handoffs;
+const selectHandoffReturnCue = (store: ServerBrowserSurfaceStore): BrowserHandoffReturnCue | null => store.handoffReturnCue;
 
 /** 지금 열려 있는 표면(`PageSlot.presentation` 투영). `pages === null`이거나 닫혀 있으면 null. */
 export function useBrowserSurface(): DesktopBrowserSurface | null {
@@ -431,8 +739,27 @@ export function useCommodoreBrowserHandoff(commodoreId: string | null): BrowserH
   return handoffs.find((item) => item.commodoreId === commodoreId) ?? null;
 }
 
-/** 지정한 스페이스와 탭으로 플릿 브라우저 칸을 연다. */
-export async function openBrowserTab(spaceId: string, tabId?: string): Promise<void> {
+/** C2: 타 사령관 핸드오프 반환 직후 원래 탭(또는 대화만 보기) 복귀 단서. 브라우저 표면이 닫히면 자동으로 비운다. */
+export function useBrowserHandoffReturnCue(): BrowserHandoffReturnCue | null {
+  const cue = useServerBrowserMeta(selectHandoffReturnCue, null);
+  const surface = useBrowserSurface();
+  const wasSurfaceOpenRef = React.useRef(surface !== null);
+
+  React.useEffect(() => {
+    if (surface !== null) {
+      wasSurfaceOpenRef.current = true;
+      return;
+    }
+    if (wasSurfaceOpenRef.current) {
+      wasSurfaceOpenRef.current = false;
+      surfaceBuckets.current()?.clearHandoffReturn("surface-closed");
+    }
+  }, [surface]);
+
+  return cue;
+}
+
+async function openBrowserTabInternal(spaceId: string, tabId?: string): Promise<void> {
   openBrowserPane();
   const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
@@ -450,9 +777,31 @@ export async function openBrowserTab(spaceId: string, tabId?: string): Promise<v
   } catch { /* 탭 전환 실패는 다음 시도에 맡긴다 */ }
 }
 
-/** C1: 핸드오프를 요청한 스페이스·탭을 즉시 연다. */
+/** 지정한 스페이스와 탭으로 플릿 브라우저 칸을 연다. */
+export async function openBrowserTab(spaceId: string, tabId?: string): Promise<void> {
+  surfaceBuckets.current()?.clearHandoffReturn("manual-nav");
+  await openBrowserTabInternal(spaceId, tabId);
+}
+
+/** C1/C2: 핸드오프를 요청한 스페이스·탭을 즉시 열되, 열기 전 표시하던 탭·닫힘 배치를 기억한다. */
 export function openBrowserHandoffTab(spaceId: string, tabId?: string): Promise<void> {
-  return openBrowserTab(spaceId, tabId);
+  const store = surfaceBuckets.current();
+  store?.ensureStarted();
+  store?.recordHandoffOpen(spaceId, tabId);
+  return openBrowserTabInternal(spaceId, tabId);
+}
+
+/** C2: 기억한 이전 탭 또는 대화만 보기 배치로 돌아가고 단서를 비운다. */
+export async function executeBrowserHandoffReturn(): Promise<void> {
+  const store = surfaceBuckets.current();
+  const cue = store?.handoffReturnCue ?? null;
+  if (!cue) return;
+  store?.clearHandoffReturn("executed");
+  if (cue.kind === "close") {
+    closeBrowserSurface();
+    return;
+  }
+  await openBrowserTabInternal(cue.spaceId, cue.tabId);
 }
 
 /** C1: 핸드오프 대기 시간을 연장한다(기본 2분 = 120000ms). */
@@ -515,6 +864,7 @@ export function closeBrowserSurface(): void {
   const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   if (pages === null || surface === null) return;
+  surfaceBuckets.current()?.clearHandoffReturn("surface-closed");
   if (pages.presentation(surface).get() === "detached") {
     pages.closeWindow(surface);
     return;

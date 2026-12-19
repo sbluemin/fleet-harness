@@ -50,7 +50,7 @@ import { commodoreContextSession } from "./commodore-context.js";
 import { ComputerScreenShare, type ComputerScreenShareActorTarget } from "../../computer-use/client/computer-screen-share.js";
 import { ShareStackHost } from "../../../foundation/share-card/index.js";
 import { useGroupClusters } from "../../execution/client/agent/chat/group-timeline-store.js";
-import { BrowserTabPreviewCard } from "../../browser/client/browser-tab-preview.js";
+import { BrowserHandoffReturnStrip, BrowserTabPreviewCard } from "../../browser/client/browser-tab-preview.js";
 import { SpeakerMark } from "../../execution/client/agent/chat/group/speaker-mark.js";
 import { getGroupT } from "../../execution/client/agent/chat/group/group-chat-i18n.js";
 import { findFinishedObjective, readTheater, subscribeFinishedObjectivesStore, subscribeObjective, useObjectiveTheater } from "./board.js";
@@ -377,6 +377,10 @@ export function resolveCommodoreBrowserPreviewSpeakers({
 }
 
 /** 사령관 채팅 전용 실시간 브라우저 탭 미리보기 — 사령관 자신·소속 지휘관·구성원별 조작자 칩을 그린다. */
+export function CommodoreBrowserReturnStrip({ commodoreId }: { readonly commodoreId: string }) {
+  return <BrowserHandoffReturnStrip commodoreId={commodoreId} />;
+}
+
 export function CommodoreBrowserTabPreviews({
   commodoreId,
   language,
@@ -520,6 +524,7 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
       failure={failure}
       onFailureChange={setFailure}
       alternateBody={mapScreen}
+      beforeLog={mapMode === "chat" ? <CommodoreBrowserReturnStrip commodoreId={commodoreId} /> : null}
       afterLog={mapMode === "chat" ? (
         <ShareStackHost language={language}>
           <CommodoreComputerScreenShare commodoreId={commodoreId} language={language} />

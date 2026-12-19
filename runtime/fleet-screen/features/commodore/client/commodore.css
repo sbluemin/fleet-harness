@@ -641,6 +641,8 @@
 /* 재시도 안내가 서면 기록 위의 고정 줄이다 — 투명 맨 위 줄 아래로 내리고, 기록은 그 밑에서 바로 시작한다. */
 .objectives-commodore-conversation > .objectives-commodore-retry { margin-top: var(--conversation-overlay-top, 0px); }
 .objectives-commodore-conversation:has(> .objectives-commodore-retry) .objectives-commodore-conversation-log { --conversation-overlay-top: 0px; }
+.objectives-commodore-conversation:has(> .objectives-commodore-retry) .browser-return-strip { margin-top: 4px; }
+.objectives-commodore-conversation-chat:has(> .browser-return-strip) > .objectives-commodore-conversation-log { --conversation-overlay-top: 0px; }
 
 /* 대화 폭(입력창 글리프) — 메인 Console 사령관·태스크포스 대화만 data-chat-width를 단다(더 월드 서랍·컴패니언·폰은 받지 않는다).
    우측 카드 레일(2열)은 독립 플렉스 열이므로 full(100%)과 narrow(740px) 모두 1열 안에서 단일 폭 변수(--group-chat-column-max)만 바꿔

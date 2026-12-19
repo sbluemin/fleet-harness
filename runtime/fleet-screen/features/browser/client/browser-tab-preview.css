@@ -3,6 +3,19 @@
   display: contents;
 }
 
+.browser-tab-preview-probe {
+  display: none;
+}
+
+.browser-tab-preview-open.is-return {
+  background: color-mix(in oklab, var(--aurora, var(--agent-control-badge)) 16%, transparent);
+  color: var(--text-primary);
+}
+
+.browser-tab-preview-open.is-return:hover {
+  background: color-mix(in oklab, var(--aurora, var(--agent-control-badge)) 24%, transparent);
+}
+
 .browser-tab-preview-actor-label {
   min-width: 0;
   overflow: hidden;
@@ -43,4 +56,65 @@
 
 .browser-tab-preview-placeholder.is-error {
   color: var(--warn-ink, var(--text-secondary));
+}
+
+/* C2/V2: 접힌 미리보기·미리보기 없음 상태에서 대화 본문(.objectives-commodore-conversation-log) 위에 in-flow로 서는 복귀 스트립.
+   채팅 로그가 이 줄 아래에서 시작하므로 어떤 스크롤 위치·창 폭에서도 대화 문자를 덮지 않는다. */
+.browser-return-strip {
+  flex: none;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: 100%;
+  max-width: var(--group-chat-column-max, 100%);
+  margin: var(--conversation-overlay-top, 0px) auto 0;
+  padding: 4px var(--group-chat-gutter, clamp(16px, 4cqi, 48px)) 6px;
+  box-sizing: border-box;
+  -webkit-app-region: no-drag;
+}
+
+.browser-return-strip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 11px 0 9px;
+  border: 1px solid color-mix(in oklab, var(--aurora, var(--agent-control-badge)) 34%, var(--hairline));
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--aurora, var(--agent-control-badge)) 14%, var(--surface-capsule));
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  cursor: pointer;
+  min-width: 0;
+  transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+
+.browser-return-strip-btn:hover {
+  background: color-mix(in oklab, var(--aurora, var(--agent-control-badge)) 22%, var(--surface-capsule));
+  border-color: color-mix(in oklab, var(--aurora, var(--agent-control-badge)) 52%, var(--hairline));
+}
+
+.browser-return-strip-btn:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+
+.browser-return-strip-btn svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.browser-return-strip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
