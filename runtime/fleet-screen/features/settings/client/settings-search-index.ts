@@ -194,6 +194,14 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         keywords: ["avatar plush fur 아바타 플러시 몽글 질감"],
       }),
       makeItem({
+        id: "appearance-sidebar-commander-avatar",
+        sectionId: "appearance",
+        label: t("settings.avatar.sidebarCommander"),
+        path: `${appearance} › ${avatarTitle}`,
+        directAliases: ["지휘관 아바타", "사이드바 지휘관 아바타", "sidebar commander avatar", "commander avatar"],
+        keywords: ["avatar 3d sidebar commander 아바타 몽글 사이드바 지휘관 좌측"],
+      }),
+      makeItem({
         id: "appearance-font-ui",
         sectionId: "appearance",
         label: `${t("settings.fonts.ui")} · ${fontsTitle}`,

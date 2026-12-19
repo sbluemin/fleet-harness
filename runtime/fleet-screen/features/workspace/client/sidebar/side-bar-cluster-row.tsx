@@ -8,6 +8,7 @@ import { MAX_TITLE } from "@fleet-console/protocol/features/objectives/shared/ty
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { objectiveRecordMarkLabel, resolveObjectiveActivity, resolveObjectiveMarkVisual, type ObjectiveActivityVisual, type ObjectiveMarkVisual } from "../../../execution/client/objective-activity.js";
 import { getIdleArrivalIds } from "../../../execution/client/objective-marks.js";
+import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../execution/client/avatar-activity.js";
 import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 import type { ObjectiveNotification, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
@@ -156,6 +157,12 @@ function formatDueShort(date: string): string {
   return Number.isNaN(parsed.getTime()) ? date : `${parsed.getMonth() + 1}/${parsed.getDate()}`;
 }
 
+/** 홈 설정을 기다리는 동안 꺼 둔 지휘관 캔버스가 잠시 등록되지 않게 한다. */
+export function useShowSidebarCommanderAvatar(): boolean {
+  const { state, loadStatus } = useDeviceDisplaySettingsStore();
+  return loadStatus !== "pending" && state?.sidebarCommanderAvatar !== false;
+}
+
 export interface ClusterRowPresentation {
   readonly state: ObjectiveClusterRowGlyph | ObjectiveMarkVisual;
   readonly avatar: ReactNode;
@@ -166,6 +173,7 @@ export interface ClusterRowPresentation {
 interface SideBarClusterRowProps {
   /** 다른 Console의 facts. 지역 런타임·아바타 상점을 조회하지 않는다. */
   readonly presentation?: ClusterRowPresentation;
+  readonly showCommanderAvatar?: boolean;
   readonly item: SideBarRowItem;
   /** 뿌리가 선 줄을 누르면 그 지휘관으로 간다 — 사령관의 지휘관 목록은 그룹 대화로 전환한다. */
   readonly onFocus: (objectiveId: string, opener: HTMLElement | undefined, item: SideBarRowItem) => void;
@@ -269,7 +277,7 @@ export function clusterRowSummary(item: SideBarRowItem, locale: ConsoleLocale, t
   return { state, label, personNote, conversationLine };
 }
 
-export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, presentation, compactObjective = false, trailing }: SideBarClusterRowProps) {
+export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, presentation, showCommanderAvatar = true, compactObjective = false, trailing }: SideBarClusterRowProps) {
   const t = useT();
   const locale = useConsoleLocale();
   const { layout, row, anchor } = item;
@@ -473,9 +481,11 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
       onPointerUp={onContextMenu ? longPress.onPointerUp : undefined}
       onPointerCancel={onContextMenu ? longPress.onPointerCancel : undefined}
     >
-      <span className="side-bar-cluster-row-glyph" aria-hidden="true">
-        {presentation?.avatar ?? <ClusterRowAvatar item={item} rowState={state} label={label} decorative />}
-      </span>
+      {showCommanderAvatar || row.commodore ? (
+        <span className="side-bar-cluster-row-glyph" aria-hidden="true">
+          {presentation?.avatar ?? <ClusterRowAvatar item={item} rowState={state} label={label} decorative />}
+        </span>
+      ) : null}
       {mainButton}
       <span className="side-bar-cluster-row-aside" aria-hidden={row.mark?.toggle || trailing || computerOperators.length > 0 ? undefined : true}>
         {compactProgress}

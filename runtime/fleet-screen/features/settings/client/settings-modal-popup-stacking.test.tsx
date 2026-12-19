@@ -124,6 +124,7 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
         sideBarDoubleClickOpen: false,
         lightMotion: false,
         avatarFuzz: 0.5,
+        sidebarCommanderAvatar: true,
         commodoreChatWidth: "full",
         lowerUnfocusedFrameRate: true,
         taskforceBubbleColor: false,

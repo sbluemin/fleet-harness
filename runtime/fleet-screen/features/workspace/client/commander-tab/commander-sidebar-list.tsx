@@ -7,9 +7,10 @@ import { dispatchSidebarObjectiveSelection } from "../sidebar/sidebar-context-na
 import { CommodoreCommanderList } from "./commander-list.js";
 import { openCommanderConversation } from "./commander-navigation.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
-import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
+import { useShowSidebarCommanderAvatar, type SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
 
 export function SidebarCommanderList({ commodoreId, selectedId }: { readonly commodoreId: string; readonly selectedId: string | null }) {
+  const showCommanderAvatar = useShowSidebarCommanderAvatar();
   const { theWorld } = useFeatureRegistry();
   const onSelect = useCallback((item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
@@ -35,6 +36,7 @@ export function SidebarCommanderList({ commodoreId, selectedId }: { readonly com
   }, [theWorld, commodoreId, selectedId]);
   return <CommodoreCommanderList
     activeOnly
+    showCommanderAvatar={showCommanderAvatar}
     compactObjective
     showBar={false}
     commodoreId={commodoreId}

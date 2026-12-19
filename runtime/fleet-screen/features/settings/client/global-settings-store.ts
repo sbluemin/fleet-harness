@@ -32,6 +32,7 @@ export const DEVICE_DISPLAY_SETTINGS_FIELDS = [
   "lightMotion",
   "lowerUnfocusedFrameRate",
   "avatarFuzz",
+  "sidebarCommanderAvatar",
   "taskforceBubbleColor",
   "sideBarDoubleClickOpen",
   "commodoreChatWidth",

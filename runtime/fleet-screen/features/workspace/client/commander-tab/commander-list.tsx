@@ -19,7 +19,7 @@ function showRowMenu(item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLEle
 }
 
 /** 고스트 목록의 두 줄 행·고정 정렬. 작업 탭 목표 섹션도 이 목록을 빌려 쓴다(조립이 렌더러를 넘긴다). */
-export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, compactObjective = false, completedSection, heading }: {
+export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, showCommanderAvatar = true, compactObjective = false, completedSection, heading }: {
   readonly commodoreId: string;
   readonly selectedId?: string | null;
   readonly onSelect?: (item: SideBarRowItem) => void;
@@ -32,6 +32,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly showBar?: boolean;
   /** 좌측 사이드바처럼 시작 전(사람 차례 제외)·완료를 제외하고 진행 중 행만 그린다. */
   readonly activeOnly?: boolean;
+  readonly showCommanderAvatar?: boolean;
   /** 대상 목표 행을 우측 진행 링·분수와 제목 상태색 기반 컴팩트 한 줄로 그린다. 기본은 false. */
   readonly compactObjective?: boolean;
   /** 완료 행을 하단으로 분리하는 방식. 미지정 시 기존 카드+컴팩트 조합만 hairline("rule")으로 나눈다. */
@@ -56,6 +57,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
     const selected = objectiveId !== null && selectedId === objectiveId;
     return <Fragment key={item.layout.cluster.id}>
       <SideBarClusterRow item={item} selected={selected}
+        showCommanderAvatar={showCommanderAvatar}
         compactObjective={compactObjective && objectiveId !== null}
         onFocus={focus}
         onContextMenu={onRowMenu ?? showRowMenu} />

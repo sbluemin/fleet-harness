@@ -238,6 +238,17 @@
   opacity: 1;
 }
 
+/* 아바타가 없으면 제목과 진행 링을 한 열씩 함께 당긴다. 기존 열 너비와 간격은 행 끝으로 보내 높이와 제목 폭을 유지한다. */
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) {
+  grid-template-columns: minmax(0, 1fr) auto 30px;
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) > :is(.side-bar-cluster-row-main, .workspace-cluster-row-body) {
+  grid-column: 1;
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) > .side-bar-cluster-row-aside {
+  grid-column: 2;
+}
+
 /* 컴팩트 목표 행(.side-bar-cluster-row--compact-objective) — 좌측 사이드바와 opt-in 목표 목록 팝업이 공유한다.
    진행 막대와 보이는 상태 문구를 걷고, 이름 앞 섹션 칩(.objective-search-section-tag 재사용)·중립 제목·
    우측 분수→원형 링으로 표현한다. 제목은 상태와 무관한 중립 dim→vivid 톤을 쓰며 글꼴·굵기·크기는 유지한다.

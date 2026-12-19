@@ -11,11 +11,12 @@ function rosterMongleState(run: ConsoleRosterRun): MongleState {
 }
 
 /** 원격 콘솔의 진행 중 지휘관 — 로컬 진행 행과 같은 아바타·제목·게이지. 조용함 문구는 적지 않고 얼굴만 idle이다. 통합 사이드바의 행에서도 그대로 쓴다. */
-export function CommanderRosterRow({ commander, blocked, onOpen, avatar }: {
+export function CommanderRosterRow({ commander, blocked, onOpen, avatar, showCommanderAvatar = true }: {
   readonly commander: ConsoleRosterCommander;
   readonly blocked: boolean;
   readonly onOpen: (row: HTMLElement) => void;
   readonly avatar?: ReactNode;
+  readonly showCommanderAvatar?: boolean;
 }) {
   const t = useT();
   const run = commander.run === "working" ? t("chrome.consoles.run.working") : commander.run === "waiting" ? t("chrome.consoles.run.waiting") : null;
@@ -27,9 +28,11 @@ export function CommanderRosterRow({ commander, blocked, onOpen, avatar }: {
     <li className="side-bar-cluster-row side-bar-cluster-row--conversation" onClick={(event) => {
       if (!blocked && !(event.target as Element).closest("button")) onOpen(event.currentTarget);
     }}>
-      <span className="side-bar-cluster-row-glyph" aria-hidden="true">
-        {avatar ?? <MongleAvatar base={base} tone={tone} role="commander" state={rosterMongleState(commander.run)} size={30} label={commander.title} decorative />}
-      </span>
+      {showCommanderAvatar ? (
+        <span className="side-bar-cluster-row-glyph" aria-hidden="true">
+          {avatar ?? <MongleAvatar base={base} tone={tone} role="commander" state={rosterMongleState(commander.run)} size={30} label={commander.title} decorative />}
+        </span>
+      ) : null}
       <div className="workspace-cluster-row-body">
         <button
           type="button"

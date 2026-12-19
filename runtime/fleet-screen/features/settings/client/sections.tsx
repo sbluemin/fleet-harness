@@ -226,7 +226,7 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       id: "appearance",
       group: "setup",
       label: t("settings.core.appearance.label"),
-      entries: [t("settings.theme.title"), t("settings.theme.label"), t("settings.avatar.title"), t("settings.avatar.fuzz"), t("settings.fonts.title"), t("settings.fonts.ui"), t("settings.fonts.content"), t("settings.fonts.code"), t("settings.fonts.advanced"), t("settings.motion.light"), t("settings.motion.unfocused"), t("settings.motion.taskforceBubbleColor"), t("settings.core.appearance.keywords")],
+      entries: [t("settings.theme.title"), t("settings.theme.label"), t("settings.avatar.title"), t("settings.avatar.fuzz"), t("settings.avatar.sidebarCommander"), t("settings.fonts.title"), t("settings.fonts.ui"), t("settings.fonts.content"), t("settings.fonts.code"), t("settings.fonts.advanced"), t("settings.motion.light"), t("settings.motion.unfocused"), t("settings.motion.taskforceBubbleColor"), t("settings.core.appearance.keywords")],
     },
     {
       id: "language",
@@ -564,6 +564,21 @@ export function AvatarCard({
     <section className="global-settings-card appearance-card" aria-label={t("settings.avatar.aria")}>
       <h3 className="global-settings-card-title">{t("settings.avatar.title")}</h3>
       <div className="appearance-controls">
+        <div className="global-settings-row" data-settings-item="appearance-sidebar-commander-avatar">
+          <div className="global-settings-row-text">
+            <p className="global-settings-resp-title">
+              {t("settings.avatar.sidebarCommander")}
+              <SettingsHelp title={t("settings.avatar.sidebarCommander")}>{t("settings.avatar.sidebarCommanderHelp")}</SettingsHelp>
+            </p>
+          </div>
+          <SettingsToggle
+            checked={state?.sidebarCommanderAvatar !== false}
+            disabled={state === null}
+            busy={saving.has("sidebarCommanderAvatar")}
+            ariaLabel={t("settings.avatar.sidebarCommander")}
+            onChange={(value) => { void setGlobalSettingsField("sidebarCommanderAvatar", value); }}
+          />
+        </div>
         <div className="global-settings-row" data-settings-item="appearance-avatar-fuzz">
           <div className="global-settings-row-text">
             <p className="global-settings-resp-title">

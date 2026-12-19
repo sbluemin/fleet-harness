@@ -34,6 +34,7 @@ import { dispatchSidebarObjectiveSelection } from "./sidebar-context-navigator.j
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { useLongPress } from "../long-press.js";
+import { useShowSidebarCommanderAvatar } from "./side-bar-cluster-row.js";
 import { CommanderRosterRow } from "./console-roster.js";
 import { CommodoreSectionMoveMenu, CompactSectionRule, MenuItem, SectionMenu, SectionNameInput } from "./commodore-sidebar-sections.js";
 import { PlusIcon, TrashIcon, PencilIcon } from "./sidebar-menu-icons.js";
@@ -420,6 +421,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   readonly onCancelPendingDrag: () => void;
   readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, key: string) => void;
 }) {
+  const showCommanderAvatar = useShowSidebarCommanderAvatar();
   const { theWorld } = useFeatureRegistry();
   const t = useT();
   const runtime = useOptionalScreenRuntime();
@@ -567,6 +569,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
       <div className="commander-tab">
         <ol className="commander-tab-list side-bar-group-chips">
           {commanders.map((commander) => <CommanderRosterRow key={commander.id} commander={commander} blocked={blocked && !homeHere}
+            showCommanderAvatar={showCommanderAvatar}
             onOpen={() => open(commander.id)} />)}
         </ol>
         {moreCommanders > 0 ? <p className="side-console-more">{t("chrome.consoles.rosterMore", { count: String(moreCommanders) })}</p> : null}
