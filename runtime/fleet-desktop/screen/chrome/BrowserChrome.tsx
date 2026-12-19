@@ -54,7 +54,7 @@ import { useViewportRect } from "./popups/geometry.js";
 import { MoreMenu } from "./popups/MoreMenu.js";
 import { PageDialogCard, type PageDialogView } from "./popups/PageDialogCard.js";
 import { PasswordPickerPopover, PasswordSaveCard } from "./popups/PasswordCards.js";
-import { ChromePopupPoolProvider } from "./popups/pool-context.js";
+import { ChromePopupPoolProvider, guardPillInset } from "./popups/pool-context.js";
 import { ChromeImportDialog, ClearProfileDialog, ProfileSwitchDialog } from "./popups/ProfileDialogs.js";
 import { RemoteFileChooserCard, RemotePermissionCard, RemoteSelectCard } from "./popups/RemoteCards.js";
 import { SpacesPopover } from "./popups/SpacesPopover.js";
@@ -167,6 +167,7 @@ function BrowserChromeInner({
   const railRef = useRef<HTMLDivElement | null>(null);
   const pageAreaRef = useRef<HTMLElement | null>(null);
   const spacesButtonRef = useRef<HTMLButtonElement | null>(null);
+  const guardPillRef = useRef<HTMLDivElement | null>(null);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const submitApiRef = useRef<AddressBarSubmitHandle | null>(null);
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -703,6 +704,8 @@ function BrowserChromeInner({
   );
   const railRect = useViewportRect(railRef, flyoutRendered, layoutRevision);
   const pageRect = useViewportRect(pageAreaRef, needsPageRect, layoutRevision);
+  const showGuard = state.control !== null && activePopover?.kind !== "spaces";
+  const guardPill = useViewportRect(guardPillRef, showGuard && activeModal?.kind === "annotate", layoutRevision);
 
   const effectiveSuggestSettings = suggestSettingsOverride ?? state.suggest;
   const hostDocument = (chromeRootEl ?? chromeRootRef.current)?.ownerDocument ?? null;
@@ -970,6 +973,7 @@ function BrowserChromeInner({
           pageRect={pageRect}
           viewportPan={viewportPan}
           returnFocusTo={moreButtonRef}
+          guardInset={showGuard ? guardPillInset(guardPill?.height) : 0}
           initialMarks={initialAnnotateMarks}
           initialHover={initialAnnotateHover}
           onClose={() => handleModalChange(null)}
@@ -1060,8 +1064,9 @@ function BrowserChromeInner({
         />
       )}
 
-      {state.control !== null && activePopover?.kind !== "spaces" && (
+      {showGuard && (
         <ControlGuard
+          pillRef={guardPillRef}
           state={state}
           control={state.control}
           t={t}

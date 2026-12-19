@@ -228,6 +228,7 @@ export interface AnnotateOverlayProps {
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
   readonly pageRect: ViewportRect | null;
+  readonly guardInset?: number;
   readonly viewportPan?: { readonly x: number; readonly y: number } | null;
   readonly returnFocusTo?: RefObject<HTMLElement | null>;
   readonly initialMarks?: readonly AnnotateMark[];
@@ -247,6 +248,7 @@ export function AnnotateOverlay({
   t,
   actions,
   pageRect,
+  guardInset = 0,
   viewportPan = null,
   returnFocusTo,
   initialMarks,
@@ -749,7 +751,12 @@ export function AnnotateOverlay({
           )}
         </div>
 
-        <div className="fc-sketchbar" role="toolbar" aria-label={t("annotate")}>
+        <div
+          className="fc-sketchbar"
+          role="toolbar"
+          aria-label={t("annotate")}
+          style={guardInset ? { bottom: guardInset } : undefined}
+        >
           <div className="fc-sketch-group">
             {(["comment", "pen", "arrow", "rect"] as const).map((entry) => (
               <button
