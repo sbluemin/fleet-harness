@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
+import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
+import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
 import { ObjectiveStatusSection } from "./objective-status-section.js";
 import { prefersReducedMotion } from "./motion.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
@@ -1233,6 +1235,20 @@ export function CommodoreObjectivePanel({
             >
               {showList ? (
                 <div className="commodore-objective-panel-list-content">
+                  <button
+                    type="button"
+                    className="commodore-edge-board-link"
+                    onClick={() => {
+                      if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
+                      openCommandBoard({ commodoreId });
+                    }}
+                  >
+                    <span className="commodore-edge-board-link-main">
+                      <CommandBoardGlyph />
+                      <span>{t("commodore.panel.openFlow", { name })}</span>
+                    </span>
+                    <span className="commodore-edge-board-link-meta" aria-hidden="true">→</span>
+                  </button>
                   {!hasAnyRows ? (
                     <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
                   ) : !hasVisibleRows ? (

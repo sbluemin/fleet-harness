@@ -580,6 +580,16 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect([...boardProbe.current().collapsedLanes]).toEqual(["c-alpha-1"]);
     expect(boardProbe.current().selectedCardId).toBe("obj-card-1");
 
+    // A targeted entry must not change the view preference shared with server B.
+    act(() => { openCommandBoard({ commodoreId: "c-alpha-2" }); });
+    expect([...boardProbe.current().selectedCommodores]).toEqual(["c-alpha-2"]);
+    expect(boardProbe.current()).toMatchObject({
+      viewMode: "unified", selectedCardId: null, searchQuery: "", searchOpen: false,
+      onlyAttention: false, onlyDue: false, onlyOverdue: false,
+    });
+    expect(getCommandBoardState(storeB).viewMode).toBe("triage");
+    expect(testStorage!.storage.device.get("fleet-console.commandBoard.viewMode")).toBe("triage");
+
     act(() => {
       expect(openCommandBoard({ clearCommodoreFilter: true })).toBe(true);
     });
