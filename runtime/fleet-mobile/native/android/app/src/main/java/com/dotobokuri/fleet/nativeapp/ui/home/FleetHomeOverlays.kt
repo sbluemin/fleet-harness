@@ -97,6 +97,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
+import com.dotobokuri.fleet.nativeapp.presence.DrawerConnectedDevicesRow
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeMixedItem
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeRow
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceStrings
@@ -136,6 +137,8 @@ internal fun HomeGlassDrawerOverlay(
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   onSelectTaskForce: ((TaskForceSummary) -> Unit)? = null,
   onOpenCreate: (() -> Unit)? = null,
+  connectedDeviceCount: Int? = null,
+  onOpenConnectedDevices: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
@@ -358,13 +361,20 @@ internal fun HomeGlassDrawerOverlay(
           }
         }
 
-        // Footer with real actions only (Search & Console Manager)
+        // Footer with real actions only (Presence Devices, Search & Console Manager)
         Box(
           modifier = Modifier
             .fillMaxWidth()
             .height(0.5.dp)
             .background(palette.hairline),
         )
+        if (connectedDeviceCount != null && connectedDeviceCount > 0 && onOpenConnectedDevices != null) {
+          DrawerConnectedDevicesRow(
+            deviceCount = connectedDeviceCount,
+            onClick = onOpenConnectedDevices,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
+          )
+        }
         Row(
           modifier = Modifier
             .fillMaxWidth()

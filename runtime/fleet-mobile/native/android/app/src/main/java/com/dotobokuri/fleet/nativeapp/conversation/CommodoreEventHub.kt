@@ -4,6 +4,9 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import java.util.concurrent.ConcurrentHashMap
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.connections.HomeRosterEvent
+import com.dotobokuri.fleet.nativeapp.presence.PresenceDeviceListTracker
+import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesPayload
+import com.dotobokuri.fleet.nativeapp.presence.PresenceParseResult
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -17,12 +20,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 internal sealed interface HubSignal {
   data object Ready : HubSignal
@@ -72,7 +77,16 @@ internal class CommodoreEventHub(
   // a record of previously confirmed sends. Invalidation may arrive off Main.
   private class ReceiptTarget(val store: ConversationMemoryStore, val key: ConversationScopeKey, val login: String)
   private val pending = ConcurrentHashMap<String, ReceiptTarget>()
-  private val detach = observeInvalidation { scope.cancel(); clearPending() }
+  private val presenceLock = Any()
+  private val presenceTracker = PresenceDeviceListTracker()
+  private val _presenceDevices = MutableStateFlow<PresenceDevicesPayload?>(null)
+  val presenceDevices: StateFlow<PresenceDevicesPayload?> = _presenceDevices.asStateFlow()
+
+  private val detach = observeInvalidation {
+    scope.cancel()
+    clearPending()
+    resetPresence()
+  }
   private class AgentObserver(val ids: Set<String>, val refresh: () -> Unit)
   private val observers = mutableSetOf<AgentObserver>()
 
@@ -152,6 +166,7 @@ internal class CommodoreEventHub(
         while (isActive && valid && leases.isNotEmpty()) {
           val current = Any()
           attempt = current
+          resetPresence()
           try {
             eventsProvider().collect { frame ->
               currentCoroutineContext().ensureActive()
@@ -160,6 +175,7 @@ internal class CommodoreEventHub(
                 ConversationEvent.Opened -> if (!ready) {
                   ready = true
                   backoff = initialReconnectDelayMs
+                  resetPresence()
                   reportRoster(HomeRosterEvent.READY, null)
                   notifySubscribers(HubSignal.Ready)
                   notifyAttention(AttentionHubSignal.Ready)
@@ -185,6 +201,19 @@ internal class CommodoreEventHub(
                 }
                 is ConversationEvent.ApprovalNotice -> if (ready) {
                   notifyAttention(AttentionHubSignal.ApprovalNotice(frame.json))
+                }
+                is ConversationEvent.PresenceDevicesFrame -> if (ready) {
+                  val parsedFrame = withContext(ioDispatcher) {
+                    val trimmed = frame.rawJson.trim()
+                    if (trimmed.startsWith("{")) {
+                      try { JSONObject(trimmed) } catch (_: Exception) { null }
+                    } else {
+                      null
+                    }
+                  }
+                  if (parsedFrame != null && valid && attempt === current) {
+                    applyPresenceFrame(parsedFrame)
+                  }
                 }
                 is ConversationEvent.Data -> if (ready) {
                   val event = withContext(ioDispatcher) { ConversationJsonParser.parseStreamEvent(frame.json) }
@@ -237,9 +266,27 @@ internal class CommodoreEventHub(
     return { attentionSubscribers.remove(receive) }
   }
 
+  private fun resetPresence() {
+    synchronized(presenceLock) {
+      presenceTracker.reset()
+      _presenceDevices.value = null
+    }
+  }
+
+  private fun applyPresenceFrame(rawFrame: Any?) {
+    synchronized(presenceLock) {
+      if (!valid) return
+      val result = presenceTracker.applyFrame(rawFrame)
+      if (result is PresenceParseResult.Apply) {
+        _presenceDevices.value = result.data
+      }
+    }
+  }
+
   private fun gap() {
     attempt = null
     ready = false
+    resetPresence()
     if (!valid) return
     reportRoster(HomeRosterEvent.GAP, null)
     notifyArchive(ArchiveSocketSignal.ConnectionGap)
@@ -356,6 +403,7 @@ internal class CommodoreEventHub(
   fun invalidate() {
     scope.cancel()
     detach()
+    resetPresence()
     subscribers.clear()
     attentionSubscribers.clear()
     observers.clear()

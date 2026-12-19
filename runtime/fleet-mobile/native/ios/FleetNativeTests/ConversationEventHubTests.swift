@@ -9,6 +9,7 @@ final class ConversationEventHubTests: XCTestCase {
   @MainActor private final class Driver {
     var reports: [String] = []
     var callbacks: [CommodoreEventHub.Emit] = []
+    var presenceCallbacks: [CommodoreEventHub.EmitPresence] = []
     var sources: [AsyncStream<Void>.Continuation] = []
     var openCount = 0
     var reads = 0
@@ -24,7 +25,7 @@ final class ConversationEventHubTests: XCTestCase {
       onRosterEvent: { [weak self] kind, id in self?.reports.append("\(kind):\(id ?? "-")") },
       onUnauthorized: { _ in XCTFail("No network in this test") }
     )
-    lazy var hub = CommodoreEventHub(session: session, connect: { [weak self] handle, emit in
+    lazy var hub = CommodoreEventHub(session: session, connect: { [weak self] handle, emit, presence in
       guard let self else { throw CancellationError() }
       XCTAssertTrue(handle === self.session)
       self.openCount += 1
@@ -33,6 +34,7 @@ final class ConversationEventHubTests: XCTestCase {
       let source = AsyncStream<Void>.makeStream()
       self.sources.append(source.continuation)
       self.callbacks.append(emit)
+      self.presenceCallbacks.append(presence)
       for await _ in source.stream {}
     }, retry: { _ in await Task.yield() })
 
@@ -484,6 +486,92 @@ final class ConversationEventHubTests: XCTestCase {
     XCTAssertEqual(received, ["transcript:changed:a", "live:changed:a", "state:cleared:a", "state:cleared:a"])
     XCTAssertEqual(d.reports.suffix(4), ["changed:c", "changed:a", "cleared:a", "changed:a"])
     XCTAssertEqual(d.reports.count, 9)
+  }
+
+  func testPresenceTicketNegotiation() {
+    func request(_ route: ConsoleRoute) -> String {
+      let endpoint = ConsoleEndpoint(origin: "https://test.invalid", hostname: "test.invalid", port: 443,
+                                     label: "test", fingerprint: "")
+      let bytes = PinnedHTTPClient.encodeRequest(
+        endpoint: endpoint, method: "POST", path: route.rawValue, includeOrigin: true,
+        body: Data("{}".utf8), contentType: "application/json", accept: "application/json",
+        cookieStore: FleetCookieStore(), clientSendId: nil
+      )
+      return String(decoding: bytes, as: UTF8.self)
+    }
+    let ticket = request(.eventsTicket)
+    XCTAssertTrue(ticket.hasPrefix("POST /api/v1/events/ticket HTTP/1.1\r\n"))
+    XCTAssertTrue(ticket.contains("\r\nX-Fleet-Presence: 1/ios\r\n"))
+    XCTAssertTrue(ticket.hasSuffix("\r\n\r\n{}"))
+    XCTAssertFalse(request(.commodoreList).contains("X-Fleet-Presence"))
+  }
+
+  func testDevicePresenceContractAcrossSockets() throws {
+    let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mobile-presence", withExtension: "json"))
+    let samples = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [[String: Any]])
+    XCTAssertEqual(samples.count, 12)
+    let tracker = PresenceDeviceListTracker()
+    var socket = 0
+    var applied: [Int: [Int]] = [:]
+    for sample in samples {
+      let name = try XCTUnwrap(sample["case"] as? String)
+      let next = try XCTUnwrap(sample["socket"] as? Int)
+      if socket != next {
+        socket = next
+        tracker.reset()
+        XCTAssertNil(tracker.current)
+        XCTAssertFalse(tracker.supported)
+        XCTAssertEqual(tracker.lastRev, 0)
+      }
+      let previous = tracker.current
+      let bytes = try JSONSerialization.data(withJSONObject: XCTUnwrap(sample["frame"]))
+      var frame: PresenceDevicesFrame?
+      let events = try CommodoreEnvelope.decodeEvents(bytes, presence: { frame = $0 })
+      XCTAssertTrue(events.isEmpty)
+      let result = tracker.applyFrame(try XCTUnwrap(frame))
+      XCTAssertEqual(result.rawValue, sample["expect"] as? String, name)
+      if result == .apply {
+        applied[socket, default: []].append(tracker.lastRev)
+        XCTAssertTrue(tracker.supported)
+      } else {
+        XCTAssertEqual(tracker.current, previous, name)
+      }
+    }
+    XCTAssertEqual(applied, [1: [1, 2, 3, 4, 5], 2: [1, 2]])
+    XCTAssertEqual(tracker.current?.devices.map(\.id), ["m1"])
+  }
+
+  func testPresenceIsHiddenUntilValidOnEachLiveSocket() async throws {
+    let d = Driver()
+    let release = d.hub.acquireForeground()
+    defer { release() }
+    let tracker = d.hub.presence
+    try await waitFor { d.callbacks.count == 1 }
+    d.callbacks[0](.opened)
+    let row = ["id": "me", "name": "Phone", "kind": "ios", "state": "online"]
+    func frame(_ version: Any, _ rev: Int) -> PresenceDevicesFrame {
+      let data: [String: Any] = ["v": version, "rev": rev, "selfId": "me", "devices": [row]]
+      return PresenceDevicesFrame(["event": "presence:devices", "data": data])
+    }
+    var malformed: PresenceDevicesFrame?
+    let missingData = Data(#"{"event":"presence:devices"}"#.utf8)
+    _ = try CommodoreEnvelope.decodeEvents(missingData, presence: { malformed = $0 })
+    XCTAssertEqual(tracker.applyFrame(try XCTUnwrap(malformed)), .reject)
+    d.presenceCallbacks[0](frame(true, 1))
+    d.presenceCallbacks[0](frame(2, 1))
+    XCTAssertNil(tracker.current)
+    d.presenceCallbacks[0](frame(1, 5))
+    XCTAssertEqual(tracker.lastRev, 5)
+    d.sources[0].finish()
+    try await waitFor { d.callbacks.count == 2 }
+    d.callbacks[1](.opened)
+    d.presenceCallbacks[0](frame(1, 6))
+    XCTAssertFalse(tracker.supported)
+    d.presenceCallbacks[1](frame(1, 1))
+    XCTAssertEqual(tracker.lastRev, 1)
+    d.session.invalidate()
+    try await waitFor { !tracker.supported }
+    XCTAssertEqual(tracker.lastRev, 0)
   }
 
   func testSingleSocketGapReactivationAndDiscardedCallbacks() async throws {

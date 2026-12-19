@@ -691,31 +691,9 @@ final class PinnedHTTPClient: @unchecked Sendable {
     let detach = request.register { socket.close() }
     defer { detach(); socket.close() }
 
-    var headerLines: [String] = [
-      "\(method) \(path) HTTP/1.1",
-      "Host: \(endpoint.authority)",
-      "Accept: \(accept)",
-    ]
-    if let clientSendId {
-      headerLines.append("X-Fleet-Client-Send: \(clientSendId.uuidString.lowercased())")
-    }
-    if includeOrigin {
-      headerLines.append("Origin: \(endpoint.origin)")
-    }
-    if let cookieHeader = cookieStore.requestHeader(forOrigin: endpoint.origin, port: endpoint.port) {
-      headerLines.append("Cookie: \(cookieHeader)")
-    }
-    if let body {
-      headerLines.append("Content-Type: \(contentType)")
-      headerLines.append("Content-Length: \(body.count)")
-    }
-    headerLines.append("Connection: close")
-
-    var requestData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
-    if let body {
-      requestData.append(body)
-    }
-
+    let requestData = encodeRequest(endpoint: endpoint, method: method, path: path, includeOrigin: includeOrigin,
+                                    body: body, contentType: contentType, accept: accept, cookieStore: cookieStore,
+                                    clientSendId: clientSendId)
     guard request.isValid else { throw CancellationError() }
     try socket.writeAll(requestData)
     let rawResponse = try socket.readUntilEOF(maxBytes: maxHeaderBytes + maxBodyBytes)
@@ -737,6 +715,39 @@ final class PinnedHTTPClient: @unchecked Sendable {
     } catch { throw ConsoleClientError.invalidCookie }
 
     return parsed
+  }
+
+  static func encodeRequest(endpoint: ConsoleEndpoint, method: String, path: String, includeOrigin: Bool,
+                            body: Data?, contentType: String, accept: String, cookieStore: FleetCookieStore,
+                            clientSendId: UUID?) -> Data {
+    var headerLines: [String] = [
+      "\(method) \(path) HTTP/1.1",
+      "Host: \(endpoint.authority)",
+      "Accept: \(accept)",
+    ]
+    if method == "POST", path == ConsoleRoute.eventsTicket.rawValue {
+      headerLines.append("X-Fleet-Presence: 1/ios")
+    }
+    if let clientSendId {
+      headerLines.append("X-Fleet-Client-Send: \(clientSendId.uuidString.lowercased())")
+    }
+    if includeOrigin {
+      headerLines.append("Origin: \(endpoint.origin)")
+    }
+    if let cookieHeader = cookieStore.requestHeader(forOrigin: endpoint.origin, port: endpoint.port) {
+      headerLines.append("Cookie: \(cookieHeader)")
+    }
+    if let body {
+      headerLines.append("Content-Type: \(contentType)")
+      headerLines.append("Content-Length: \(body.count)")
+    }
+    headerLines.append("Connection: close")
+
+    var requestData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+    if let body {
+      requestData.append(body)
+    }
+    return requestData
   }
 
   // MARK: - HTTP/1.1 Response Parsing

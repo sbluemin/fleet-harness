@@ -10,6 +10,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoster
 import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
+import com.dotobokuri.fleet.nativeapp.presence.PresenceProtocol
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
@@ -219,6 +220,7 @@ internal class FleetRemoteClient(
       includeOrigin = true,
       maxResponseBytes = maxResponseBytesFor(route),
       clientSendId = clientSendId,
+      extraHeaders = headersForRoute(route),
       request = request,
     )
     if (response.code == 401) throw FleetException(response.authError(), 401)
@@ -410,6 +412,7 @@ internal class FleetRemoteClient(
     includeOrigin: Boolean,
     maxResponseBytes: Int,
     clientSendId: UUID? = null,
+    extraHeaders: Map<String, String> = emptyMap(),
     request: RequestLifetime? = null,
   ): RawHttpResult {
     requireExpectedAuthority(target, url)
@@ -430,6 +433,9 @@ internal class FleetRemoteClient(
 
     connection.setRequestProperty("Accept", accept)
     clientSendId?.let { connection.setRequestProperty("X-Fleet-Client-Send", it.toString()) }
+    extraHeaders.forEach { (name, value) ->
+      connection.setRequestProperty(name, value)
+    }
     if (includeOrigin) {
       connection.setRequestProperty("Origin", target.origin)
     }
@@ -656,6 +662,13 @@ internal class FleetRemoteClient(
     private val ALLOWED_ATTACHMENT_MIME_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
     private const val MAX_AVATAR_ENTRIES = 5000
     private val AVATAR_KEY_REGEX = Regex("^(?:theater|objective):[A-Za-z0-9._:-]{1,160}$")
+
+    internal fun headersForRoute(route: ConsoleRoute): Map<String, String> = when (route) {
+      ConsoleRoute.EVENTS_TICKET -> mapOf(
+        PresenceProtocol.NEGOTIATION_HEADER to PresenceProtocol.ANDROID_NEGOTIATION_VALUE,
+      )
+      else -> emptyMap()
+    }
 
     internal fun maxResponseBytesFor(route: ConsoleRoute): Int = when (route) {
       ConsoleRoute.OBJECTIVES_STATE,
