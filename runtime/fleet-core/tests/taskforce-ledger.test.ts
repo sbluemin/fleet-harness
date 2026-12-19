@@ -1142,6 +1142,41 @@ describe("taskforce runtime board actions", () => {
 });
 
 describe("taskforce mention wake", () => {
+  it("delivers overlapping group mentions in one turn per recipient without waiting on each other", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = runtimeHarness();
+      const { a, b } = h.ids;
+      const { state } = h.taskforce.create({ name: "그룹 지목", topic: "검토", members: [a, b] });
+      h.taskforce.update(state.id, { chainLimit: null });
+      h.supervisor.sync("started");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      for (const session of h.sessions) session.finish();
+      await vi.advanceTimersByTimeAsync(10);
+
+      const first = randomUUID();
+      const second = randomUUID();
+      h.taskforce.addMembers(state.id, [first, second]);
+      const post = (commodoreId: string, text: string) => h.taskforce.append(state.id, {
+        speaker: { kind: "commodore", commodoreId }, text, mentions: [a, b],
+      });
+      post(first, "첫 검토 요청");
+      await vi.advanceTimersByTimeAsync(1_000);
+      post(second, "추가 검토 요청");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+
+      expect(h.sessions).toHaveLength(2);
+      for (const session of h.sessions) {
+        expect(session.sent).toHaveLength(2);
+        expect(session.sent[1]).toContain("첫 검토 요청");
+        expect(session.sent[1]).toContain("추가 검토 요청");
+        session.finish();
+      }
+      await vi.advanceTimersByTimeAsync(10);
+      await h.supervisor.dispose();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("does not re-wake an unmentioned member after a mention overlapping its turn, and carries it into its next wake", async () => {
     vi.useFakeTimers();
     try {

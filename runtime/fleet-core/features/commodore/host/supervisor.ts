@@ -1971,14 +1971,14 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       for (const member of state.members) targets.add(member);
     }
     // 그 외 system 항목은 깨우지 않는다 — 다음 판단에 함께 실린다.
-    // 사령관 발언 묶음이 기다릴 성원 — 이 사건 전에 이미 판단 중이던 성원이다(같은 사건으로 같이 깬 성원끼리는 기다리지 않는다).
-    const judgingBefore = new Set(tfJudging.get(event.taskforceId) ?? []);
+    // 앞선 지목으로 이미 판단 중이어도 이번 발언을 함께 받는 성원끼리는 서로 기다리지 않는다.
+    const blockers = new Set(tfJudging.get(event.taskforceId));
+    for (const member of targets) blockers.delete(member);
     const tfKind = entry.speaker.kind === "person" ? "person" : entry.speaker.kind === "commodore" ? "commodore" : null;
     for (const member of targets) {
       judgingAdd(event.taskforceId, member);
       const runner = runners.get(member);
       if (!runner || runner.stopping) continue;
-      const blockers = new Set([...judgingBefore].filter((id) => id !== member));
       wake(runner, "taskforce", tfKind ? { tf: { kind: tfKind, taskforceId: event.taskforceId, blockers } } : {});
     }
     // 같은 턴에 말한 기록 — 성공한 턴이 보드 쓰기 묶음을 그 말 아래에 덧붙인다.
