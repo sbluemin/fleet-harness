@@ -314,16 +314,32 @@ describe("objectiveRecord browser service contracts", () => {
       desktop.setPaneSize({ width: 1386, height: 1163, scale: 2 });
 
       await service.setViewport(OBJECTIVE, { preset: "mobile" }, "agent");
-      expect(service.state(OBJECTIVE).viewport).toMatchObject({ width: 375, height: 812, preset: "mobile" });
+      expect(service.state(OBJECTIVE).viewport).toMatchObject({ width: 375, height: 812, preset: "mobile", touch: true });
+      expect(desktop.cdpCalls.filter((c) => c.method === "Emulation.setTouchEmulationEnabled").at(-1)?.params).toEqual({ enabled: true, maxTouchPoints: 5 });
 
-      // desktop 복귀: 직전 375x812 가 아니라 pane 실측.
+      // mobile 프리셋과 명시 크기를 함께 주면 명시 크기를 유지하고 생략된 축만 프리셋 기본값을 쓴다.
+      const customMobile = await service.setViewport(OBJECTIVE, { preset: "mobile", width: 390, height: 844 }, "agent");
+      expect(customMobile).toMatchObject({ width: 390, height: 844, preset: "mobile", touch: true });
+      expect(desktop.deviceMetrics.at(-1)).toMatchObject({ width: 390, height: 844, mobile: true });
+      const partialMobile = await service.setViewport(OBJECTIVE, { preset: "mobile", width: 412 }, "agent");
+      expect(partialMobile).toMatchObject({ width: 412, height: 812, preset: "mobile", touch: true });
+
+      // desktop 복귀: 직전 크기가 아니라 pane 실측이며 터치 에뮬레이션을 해제한다.
       const restored = await service.setViewport(OBJECTIVE, { preset: "responsive" }, "agent");
-      expect(restored).toMatchObject({ width: 1386, height: 1163, preset: "responsive" });
-      expect(service.state(OBJECTIVE).viewport).toMatchObject({ width: 1386, height: 1163, preset: "responsive" });
+      expect(restored).toMatchObject({ width: 1386, height: 1163, preset: "responsive", touch: false });
+      expect(service.state(OBJECTIVE).viewport).toMatchObject({ width: 1386, height: 1163, preset: "responsive", touch: false });
+      expect(desktop.cdpCalls.filter((c) => c.method === "Emulation.setTouchEmulationEnabled").at(-1)?.params).toEqual({ enabled: false });
+
+      // 커스텀 좁은 뷰포트에서도 touch: true 로 터치 에뮬레이션을 켤 수 있다.
+      const narrowTouch = await service.setViewport(OBJECTIVE, { preset: "responsive", width: 390, height: 844, touch: true }, "agent");
+      expect(narrowTouch).toMatchObject({ width: 390, height: 844, preset: "responsive", setBy: "agent", touch: true });
+      expect(desktop.deviceMetrics.at(-1)).toMatchObject({ width: 390, height: 844, mobile: true });
+      expect(desktop.cdpCalls.filter((c) => c.method === "Emulation.setTouchEmulationEnabled").at(-1)?.params).toEqual({ enabled: true, maxTouchPoints: 5 });
 
       // 임의 크기는 실제 에뮬레이션으로 잠근다(pane 과 분리).
       const custom = await service.setViewport(OBJECTIVE, { preset: "responsive", width: 1200, height: 900 }, "agent");
-      expect(custom).toMatchObject({ width: 1200, height: 900, preset: "responsive", setBy: "agent" });
+      expect(custom).toMatchObject({ width: 1200, height: 900, preset: "responsive", setBy: "agent", touch: false });
+      expect(desktop.cdpCalls.filter((c) => c.method === "Emulation.setTouchEmulationEnabled").at(-1)?.params).toEqual({ enabled: false });
     } finally {
       await service.dispose();
     }
@@ -695,8 +711,9 @@ describe("objectiveRecord browser tool target admission", () => {
       await service.setViewport(OBJECTIVE, { preset: "mobile" }, "agent", tabA.spaceId);
       expect(await service.geometryVersion(OBJECTIVE, tabA.id)).toContain(":375x812:");
       const native = await service.setViewport(OBJECTIVE, { preset: "responsive", colorScheme: null, reducedMotion: null }, "agent", tabA.spaceId, { tabId: tabA.id });
-      expect(native).toMatchObject({ preset: "responsive", width: 1460, height: 890, colorScheme: null, reducedMotion: null });
-      expect(desktop.cdpCalls.slice(-2).map(call => call.method)).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setEmulatedMedia"]);
+      expect(native).toMatchObject({ preset: "responsive", width: 1460, height: 890, colorScheme: null, reducedMotion: null, touch: false });
+      expect(desktop.cdpCalls.slice(-3).map(call => call.method)).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setEmulatedMedia"]);
+      expect(desktop.cdpCalls.at(-2)).toMatchObject({ method: "Emulation.setTouchEmulationEnabled", params: { enabled: false } });
       expect(desktop.cdpCalls.at(-1)).toMatchObject({ method: "Emulation.setEmulatedMedia", params: { features: [] } });
       expect(await service.geometryVersion(OBJECTIVE, tabB.id)).toContain(":375x812:");
       desktop.setPaneSize({ width: 1390, height: 820 }, "view-stub-1");

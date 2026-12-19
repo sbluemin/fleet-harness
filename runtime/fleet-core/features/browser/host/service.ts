@@ -145,7 +145,7 @@ export interface BrowserAvailability {
 
 export type ViewportPreset = "responsive" | "mobile" | "tablet";
 export type BrowserReducedMotion = "reduce" | "no-preference";
-export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly displayScale?: DesktopBrowserViewportDisplayScale; readonly colorScheme: "light" | "dark" | null; readonly reducedMotion?: BrowserReducedMotion | null }
+export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly displayScale?: DesktopBrowserViewportDisplayScale; readonly colorScheme: "light" | "dark" | null; readonly reducedMotion?: BrowserReducedMotion | null; readonly touch?: boolean }
 export interface BrowserTabState { readonly id: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string; readonly pageEpoch?: number; readonly presenceMask?: DesktopBrowserPresenceMask }
 
 /** Console 전역 브라우저 id의 호스트 호환 이름. Objective·세션 id 로는 계속 예약한다. */
@@ -590,6 +590,8 @@ interface Tab {
   staleAfterUserControlPreviousUrl?: string;
   /** 마지막으로 보낸 미디어 기능 키(`scheme|reducedMotion`). 아직 보내지 않았으면 없다. */
   emulatedMedia?: string;
+  /** 마지막으로 보낸 터치 에뮬레이션 상태. */
+  emulatedTouch?: boolean;
   /** V1(3): Emulation.setDeviceMetricsOverride 에 현재 적용된 비례 축소 배율(`0.25..1`). CDP 포인터 좌표 보정에 쓴다. */
   emulatedScale?: number;
   /** 뷰 크기 변경 뒤 정한 크기를 다시 거는 대기 — 연속 변경(사이드바 애니메이션)을 마지막 한 번으로 모은다. */
@@ -602,6 +604,8 @@ interface Tab {
   colorScheme?: BrowserViewport["colorScheme"];
   /** 모션 축소 설정도 크기·색과 독립이다. undefined는 상속, null은 시스템 기본이다. */
   reducedMotion?: BrowserReducedMotion | null;
+  /** 터치 에뮬레이션 설정도 탭 단위로 덮어쓸 수 있다. undefined는 스페이스를 상속한다. */
+  touch?: boolean;
   /** C2: 이 탭을 현재·최근 조작 중인 에이전트 표시 이름. */
   activeActor?: string;
   /** C3: 이 탭을 현재 조작 중인 에이전트 참가자 id(개별 중지 대상 식별용). */
@@ -758,9 +762,19 @@ export interface BrowserClickDispatch {
   readonly note: string | null;
 }
 
+/** 터치 탭이 CDP 로 나갔다는 사실과 그 좌표의 히트 진단. 성공(페이지가 반응했는지)을 추정하지 않는다. */
+export interface BrowserTapDispatch {
+  readonly dispatched: true;
+  readonly x: number;
+  readonly y: number;
+  readonly ref: string | null;
+  readonly hit: { readonly tag: string; readonly id: string | null; readonly text: string; readonly disabled: boolean; readonly selector: string } | null;
+  readonly note: string | null;
+}
+
 /**
  * resize_window / 패널 프리셋이 논리 뷰포트 크기를 어떻게 정할지. pane(실측)과 에뮬레이션을 섞지 않는다.
- * - mobile/tablet → 고정 프리셋, 에뮬레이션
+ * - mobile/tablet → 명시적 width/height 가 있으면 클램프해 유지하고, 생략된 축만 프리셋 기본값 사용
  * - responsive + width/height → 요청 크기 에뮬레이션(실측 pane 과 무관)
  * - responsive 단독 → 네이티브 pane(없으면 현재 값 유지), 에뮬레이션 해제
  */
@@ -773,7 +787,11 @@ export function resolveBrowserViewportSize(input: {
 }): { readonly width: number; readonly height: number; readonly followsPane: boolean } {
   if (input.preset === "mobile" || input.preset === "tablet") {
     const preset = PRESETS[input.preset];
-    return { width: preset.width, height: preset.height, followsPane: false };
+    return {
+      width: input.width !== undefined ? clamp(input.width, 320, 3840) : preset.width,
+      height: input.height !== undefined ? clamp(input.height, 240, 2400) : preset.height,
+      followsPane: false,
+    };
   }
   if (input.width !== undefined || input.height !== undefined) {
     return {
@@ -1649,8 +1667,19 @@ export class BrowserService {
     op.spaces.delete(spaceId);
   }
 
+  private isUserOpenedTab(tab: Tab): boolean {
+    return tab.ownerId === null && (tab.createdByParticipantId === null || tab.createdByParticipantId === undefined);
+  }
+
+  private isOwnedByParticipant(tab: Tab, caller: BrowserCaller): boolean {
+    if (this.isUserOpenedTab(tab)) return false;
+    if (tab.createdByParticipantId) return tab.createdByParticipantId === caller.participantId;
+    return tab.ownerId !== null && tab.ownerId === caller.ownerId;
+  }
+
   /**
    * A1: 탭의 소유/점유 상태를 계산한다 — 활성 호출 중 참가자, 현재 작업 탭(`currentTabs`) 보유자, 생성 참가자를 종합한다.
+   * 사람이 연 탭은 선택(`currentTabs`)이나 일시 활성 호출과 무관하게 `ownerParticipantId`를 에이전트로 바꾸지 않는다.
    */
   private tabOccupancy(op: ObjectiveBrowser, tab: Tab): {
     ownerParticipantId: string | null;
@@ -1677,7 +1706,9 @@ export class BrowserService {
       if (tid === tab.id) currentHolderIds.push(pid);
     }
     const activeParticipantId = (tab.activeParticipantId && activityOf(tab.activeParticipantId)?.action !== "tabs_context" ? tab.activeParticipantId : null) ?? [...busyParticipantIds][0] ?? null;
-    const ownerParticipantId = activeParticipantId ?? tab.createdByParticipantId ?? currentHolderIds[0] ?? null;
+    const ownerParticipantId = this.isUserOpenedTab(tab)
+      ? null
+      : (tab.createdByParticipantId ?? activeParticipantId ?? currentHolderIds[0] ?? null);
     return {
       ownerParticipantId,
       activeParticipantId,
@@ -1706,11 +1737,13 @@ export class BrowserService {
     }
     // 원래 생성·소유 참가자는 다른 참가자의 유휴 tabs_select 때문에 자기 탭에서 잠기지 않는다.
     if (tab.createdByParticipantId === caller.participantId) return null;
-    const holderOther = occ.currentHolderIds.find((pid) => pid !== caller.participantId);
-    if (holderOther) {
-      const owner = this.participantDisplayName(holderOther);
-      const activeActor = tab.activeActor || (occ.activeParticipantId ? this.participantDisplayName(occ.activeParticipantId) : undefined);
-      return { participantId: holderOther, owner, ...(activeActor ? { activeActor } : {}), busy: occ.busy };
+    if (!this.isUserOpenedTab(tab)) {
+      const holderOther = occ.currentHolderIds.find((pid) => pid !== caller.participantId);
+      if (holderOther) {
+        const owner = this.participantDisplayName(holderOther);
+        const activeActor = tab.activeActor || (occ.activeParticipantId ? this.participantDisplayName(occ.activeParticipantId) : undefined);
+        return { participantId: holderOther, owner, ...(activeActor ? { activeActor } : {}), busy: occ.busy };
+      }
     }
     if (tab.createdByParticipantId && tab.createdByParticipantId !== caller.participantId) {
       const owner = this.participantDisplayName(tab.createdByParticipantId);
@@ -1888,7 +1921,7 @@ export class BrowserService {
       ownedByYou?: true;
       activeActor?: string;
       busy?: true;
-      viewportOverride?: { width: number; height: number; preset: ViewportPreset; colorScheme?: "light" | "dark" | null; reducedMotion?: BrowserReducedMotion | null };
+      viewportOverride?: { width: number; height: number; preset: ViewportPreset; colorScheme?: "light" | "dark" | null; reducedMotion?: BrowserReducedMotion | null; touch?: boolean };
     }[];
     viewport: { width: number; height: number; preset: ViewportPreset };
     spaces?: { id: string; label: string; yours: boolean; userControl?: AgentUserControlState; tabs: { tabId: string; url: string; title: string; displayed?: true; readOnly?: true; writesBlocked?: true }[] }[];
@@ -1902,18 +1935,17 @@ export class BrowserService {
       Boolean(control && (control.scope === "space" || control.tabId === tabId));
     const row = (tab: Tab) => {
       const occ = this.tabOccupancy(op, tab);
-      const owner = occ.ownerParticipantId
-        ? this.participantDisplayName(occ.ownerParticipantId)
-        : tab.ownerId === null && (tab.createdByParticipantId === null || tab.createdByParticipantId === undefined)
-          ? "user"
+      const isUserTab = this.isUserOpenedTab(tab);
+      const owner = isUserTab
+        ? "user"
+        : occ.ownerParticipantId
+          ? this.participantDisplayName(occ.ownerParticipantId)
           : tab.ownerId
             ? this.participantDisplayName(tab.ownerId)
             : undefined;
-      const ownedByYou = tab.createdByParticipantId
-        ? tab.createdByParticipantId === caller.participantId
-        : (tab.id === current || tab.activeParticipantId === caller.participantId);
+      const ownedByYou = this.isOwnedByParticipant(tab, caller);
       const activeActor = tab.activeActor || (occ.activeParticipantId ? this.participantDisplayName(occ.activeParticipantId) : undefined);
-      const hasViewportOverride = tab.viewport !== undefined || tab.colorScheme !== undefined || tab.reducedMotion !== undefined;
+      const hasViewportOverride = tab.viewport !== undefined || tab.colorScheme !== undefined || tab.reducedMotion !== undefined || tab.touch !== undefined;
       const viewportOverride = hasViewportOverride
         ? (() => {
             const effective = this.viewportFor(op, tab);
@@ -1923,6 +1955,7 @@ export class BrowserService {
               preset: effective.preset,
               ...(tab.colorScheme !== undefined ? { colorScheme: tab.colorScheme } : {}),
               ...(tab.reducedMotion !== undefined ? { reducedMotion: tab.reducedMotion } : {}),
+              ...(tab.touch !== undefined ? { touch: tab.touch } : {}),
             };
           })()
         : undefined;
@@ -3945,7 +3978,7 @@ export class BrowserService {
     this.scheduleIdle();
   }
 
-  /** 탭이 사라졌다 — 그 탭을 작업 탭으로 쥔 참가자의 기억을 같은 스페이스의 남은 쓰기 가능 탭(opener·인접·마지막 활성 우선)으로 재지정하거나, 없으면 비운다. */
+  /** 탭이 사라졌다 — 그 탭을 작업 탭으로 쥔 참가자의 기억을 같은 스페이스의 자신이 소유한 남은 쓰기 가능 탭으로만 재지정하고, 없으면 비운다(사람·타 참가자 탭 자동 선택 금지). */
   private forgetTab(op: ObjectiveBrowser, tab: Tab, fallbackTabId?: string | null): void {
     this.cancelRecordings((entry) => entry.tabId === tab.id);
     this.remoteSelectRegistry.clear((entry) => entry.popup.tabId === tab.id);
@@ -3971,7 +4004,8 @@ export class BrowserService {
         spaceId: op.participantSpaces.get(participant) ?? tab.spaceId,
         ownerId: op.participantOwners.get(participant) ?? participant,
       };
-      const canUse = (candidate: Tab | undefined): candidate is Tab => Boolean(candidate && candidate.id !== tab.id && this.writable(candidate, caller));
+      const canUse = (candidate: Tab | undefined): candidate is Tab =>
+        Boolean(candidate && candidate.id !== tab.id && this.writable(candidate, caller) && this.isOwnedByParticipant(candidate, caller));
       const fallbackTab = fallbackTabId ? op.tabs.get(fallbackTabId) : undefined;
       const activeTab = op.activeTabId ? op.tabs.get(op.activeTabId) : undefined;
       const replacement = (canUse(fallbackTab) ? fallbackTab : undefined)
@@ -4779,10 +4813,10 @@ export class BrowserService {
     if (changed) this.emitState(op);
   }
 
-  /** 탭 고유 크기·색·모션만 덧씌운다. 반응형 복귀는 저장한 크기 대신 매번 실제 페이지 자리를 읽는다. */
+  /** 탭 고유 크기·색·모션·터치만 덧씌운다. 반응형 복귀는 저장한 크기 대신 매번 실제 페이지 자리를 읽는다. */
   private viewportFor(op: ObjectiveBrowser, tab: Tab): BrowserViewport {
     const inherited = this.spaceOfTab(op, tab).viewport;
-    if (tab.viewport === undefined && tab.colorScheme === undefined && tab.reducedMotion === undefined) return inherited;
+    if (tab.viewport === undefined && tab.colorScheme === undefined && tab.reducedMotion === undefined && tab.touch === undefined) return inherited;
     const pane = this.paneOfTab(tab) ?? op.pane;
     const geometry = tab.viewport === "pane"
       ? { width: pane?.width ?? BROWSER_DEFAULT_VIEWPORT.width, height: pane?.height ?? BROWSER_DEFAULT_VIEWPORT.height, preset: "responsive" as const, setBy: null }
@@ -4793,6 +4827,7 @@ export class BrowserService {
       scale: pane?.scale ?? inherited.scale,
       colorScheme: tab.colorScheme === undefined ? inherited.colorScheme : tab.colorScheme,
       reducedMotion: tab.reducedMotion === undefined ? (inherited.reducedMotion ?? null) : tab.reducedMotion,
+      touch: tab.touch === undefined ? (inherited.touch ?? false) : tab.touch,
     };
   }
 
@@ -4900,6 +4935,7 @@ export class BrowserService {
     const space = this.spaceOfTab(op, tab);
     const viewport = this.viewportFor(op, tab);
     const fit = space.remoteFit;
+    const touchEnabled = !fit && (viewport.touch ?? (viewport.preset === "mobile" || viewport.preset === "tablet"));
     if (fit) {
       await client.send("Emulation.setDeviceMetricsOverride", { width: fit.width, height: fit.height, deviceScaleFactor: 0, mobile: false, screenWidth: fit.width, screenHeight: fit.height }, tab.sessionId);
       tab.emulatedScale = 1;
@@ -4907,7 +4943,7 @@ export class BrowserService {
       await client.send("Emulation.clearDeviceMetricsOverride", {}, tab.sessionId).catch(() => undefined);
       tab.emulatedScale = 1;
     } else {
-      const mobile = viewport.preset === "mobile" || viewport.preset === "tablet";
+      const mobile = viewport.preset === "mobile" || viewport.preset === "tablet" || touchEnabled;
       const pane = this.paneOfTab(tab) ?? op.pane;
       const fitScale = viewport.displayScale === "actual" ? 1 : this.computeFitScale(viewport, pane);
       await client.send("Emulation.setDeviceMetricsOverride", {
@@ -4920,6 +4956,16 @@ export class BrowserService {
         ...(fitScale < 1 ? { scale: fitScale } : {}),
       }, tab.sessionId);
       tab.emulatedScale = fitScale;
+    }
+    if (touchEnabled || tab.emulatedTouch === true) {
+      if (options.media || tab.emulatedTouch !== touchEnabled) {
+        await client.send(
+          "Emulation.setTouchEmulationEnabled",
+          touchEnabled ? { enabled: true, maxTouchPoints: 5 } : { enabled: false },
+          tab.sessionId,
+        ).catch(() => undefined);
+        tab.emulatedTouch = touchEnabled;
+      }
     }
     const scheme = viewport.colorScheme ?? "";
     const reducedMotion = viewport.reducedMotion ?? "";
@@ -4952,7 +4998,7 @@ export class BrowserService {
    * 스페이스 또는 단일 탭(`options.tabId`, A3)의 뷰포트를 정한다.
    * `options.tabId`가 있으면 해당 탭에만 적용해 같은 스페이스의 형제 탭 뷰포트를 건드리지 않는다.
    */
-  async setViewport(objectiveId: string, request: { preset?: ViewportPreset; width?: number; height?: number; displayScale?: DesktopBrowserViewportDisplayScale; colorScheme?: "light" | "dark" | null; reducedMotion?: BrowserReducedMotion | null }, actor: "user" | "agent", spaceId?: string, options?: { readonly remoteFit?: "set" | "clear"; readonly remoteFitOwner?: string; readonly tabId?: string }): Promise<BrowserViewport> {
+  async setViewport(objectiveId: string, request: { preset?: ViewportPreset; width?: number; height?: number; displayScale?: DesktopBrowserViewportDisplayScale; colorScheme?: "light" | "dark" | null; reducedMotion?: BrowserReducedMotion | null; touch?: boolean }, actor: "user" | "agent", spaceId?: string, options?: { readonly remoteFit?: "set" | "clear"; readonly remoteFitOwner?: string; readonly tabId?: string }): Promise<BrowserViewport> {
     const op = this.objectiveRecord(objectiveId);
     if (options?.tabId) {
       const tab = this.tab(op, options.tabId);
@@ -4988,6 +5034,12 @@ export class BrowserService {
         tab.viewport = resolved.followsPane
           ? (space.viewportFollowsPane ? undefined : "pane")
           : { width: resolved.width, height: resolved.height, preset, setBy: actor, ...(nextScale ? { displayScale: nextScale } : {}) };
+        const nextTouch = request.touch ?? (preset === "mobile" || preset === "tablet");
+        tab.touch = resolved.followsPane && space.viewportFollowsPane && request.touch === undefined && (space.viewport.touch ?? false) === nextTouch
+          ? undefined
+          : nextTouch;
+      } else if (request.touch !== undefined) {
+        tab.touch = request.touch;
       }
       if (request.colorScheme !== undefined) tab.colorScheme = request.colorScheme;
       if (request.reducedMotion !== undefined) tab.reducedMotion = request.reducedMotion;
@@ -5028,6 +5080,7 @@ export class BrowserService {
           ...space.viewport,
           colorScheme: request.colorScheme === undefined ? space.viewport.colorScheme : request.colorScheme,
           reducedMotion: request.reducedMotion === undefined ? (space.viewport.reducedMotion ?? null) : request.reducedMotion,
+          ...(request.touch !== undefined ? { touch: request.touch } : {}),
         };
       }
       if (this.client) for (const tab of op.tabs.values()) if (spaces.some((space) => space.id === tab.spaceId)) await this.applyViewport(this.client, tab, op).catch(() => undefined);
@@ -5095,6 +5148,7 @@ export class BrowserService {
     // 칸을 따르는 복귀는 사람이 크기를 정한 상태가 아니다.
     const setBy = resolved.followsPane ? null : actor;
     const scale = op.pane?.scale ?? space.viewport.scale;
+    const nextTouch = request.touch ?? (preset === "mobile" || preset === "tablet");
     space.viewportFollowsPane = resolved.followsPane;
     const nextDisplayScale = resolved.followsPane
       ? undefined
@@ -5110,6 +5164,7 @@ export class BrowserService {
       ...(nextDisplayScale ? { displayScale: nextDisplayScale } : {}),
       colorScheme: request.colorScheme === undefined ? space.viewport.colorScheme : request.colorScheme,
       reducedMotion: request.reducedMotion === undefined ? (space.viewport.reducedMotion ?? null) : request.reducedMotion,
+      touch: nextTouch,
     };
     const tabs = this.spaceTabs(op, space.id);
     // 사람이 스페이스를 반응형으로 복원할 때는 이 스페이스의 탭 단위 뷰포트도 함께 해제해 기대대로 복구한다.
@@ -5119,6 +5174,7 @@ export class BrowserService {
         if (actor === "user") {
           tab.colorScheme = undefined;
           tab.reducedMotion = undefined;
+          tab.touch = undefined;
         }
       }
     }
@@ -5235,11 +5291,74 @@ export class BrowserService {
     return { dispatched: true, x: Math.round(x), y: Math.round(y), button, clickCount, ref: null, hit, note };
   }
 
+  /** 터치 탭 — CDP Input.dispatchTouchEvent(touchStart → touchEnd)를 보낸다. fitScale < 1 일 때 좌표를 보정한다. */
+  async tap(objectiveId: string, x: number, y: number, options: { pointerAt?: { readonly x: number; readonly y: number } } = {}, tabId?: string | null): Promise<void> {
+    const op = this.objectiveRecord(objectiveId);
+    const tab = this.tab(op, tabId);
+    const client = await this.engineClient();
+    const pointerBase = options.pointerAt
+      ? { x: Math.round(options.pointerAt.x), y: Math.round(options.pointerAt.y) }
+      : { x: Math.round(x), y: Math.round(y) };
+    this.guardInput(op, tab);
+    const scale = await this.ensureInputScale(client, tab, op);
+    this.guardInput(op, tab);
+    const pt = this.scaleCdpPoint(x, y, scale);
+    this.notePointer(op, tab, "click", pointerBase);
+    const commands: { readonly method: string; readonly params: Record<string, unknown>; readonly sessionId: string }[] = [
+      {
+        method: "Input.dispatchTouchEvent",
+        params: { type: "touchStart", touchPoints: [{ x: pt.x, y: pt.y, id: 0, radiusX: 1, radiusY: 1, force: 1 }], modifiers: 0 },
+        sessionId: tab.sessionId,
+      },
+      {
+        method: "Input.dispatchTouchEvent",
+        params: { type: "touchEnd", touchPoints: [], modifiers: 0 },
+        sessionId: tab.sessionId,
+      },
+    ];
+    if (client.dispatchMany) {
+      await client.dispatchMany(commands);
+      return;
+    }
+    for (const command of commands) {
+      await client.send(command.method, command.params, command.sessionId);
+    }
+  }
+
+  /** 좌표 터치 탭 — CDP 터치 이벤트를 보내고 맞은 요소 진단만 덧붙인다(성공 추정 없음). */
+  async tapAt(objectiveId: string, x: number, y: number, options: { signal?: AbortSignal } = {}, tabId?: string | null): Promise<BrowserTapDispatch> {
+    this.throwIfAborted(options.signal);
+    const hit = await this.probePoint(objectiveId, x, y, tabId).catch(() => null);
+    this.throwIfAborted(options.signal);
+    await this.tap(objectiveId, x, y, {}, tabId);
+    const note = hit?.disabled ? "Hit target reports disabled=true; input was still dispatched." : null;
+    return { dispatched: true, x: Math.round(x), y: Math.round(y), ref: null, hit, note };
+  }
+
+  /**
+   * ref 터치 탭 — clickRef 와 같은 가시성·안정화·히트 테스트를 거친 뒤 실제 CDP 터치 이벤트를 보낸다.
+   */
+  async tapRef(objectiveId: string, ref: string, options: { signal?: AbortSignal; verifyTarget?: BrowserTarget } = {}, tabId?: string | null): Promise<BrowserTapDispatch> {
+    const resolved = await this.resolveRefActionPoint(objectiveId, ref, options, tabId);
+    this.throwIfAborted(options.signal);
+    await this.tap(objectiveId, resolved.x, resolved.y, resolved.pointerAt ? { pointerAt: resolved.pointerAt } : {}, tabId);
+    return { dispatched: true, x: Math.round(resolved.x), y: Math.round(resolved.y), ref, hit: resolved.hit, note: null };
+  }
+
   /**
    * ref 클릭 — scrollIntoView → 기하 안정화 → 히트 테스트 → 실제 CDP 포인터.
    * stale / disabled / occluded 는 명확히 거절하고, 보낸 뒤에는 성공을 추정하지 않는다.
    */
   async clickRef(objectiveId: string, ref: string, options: { button?: "left" | "right" | "middle"; clickCount?: number; signal?: AbortSignal; verifyTarget?: BrowserTarget } = {}, tabId?: string | null): Promise<BrowserClickDispatch> {
+    const button = options.button ?? "left";
+    const clickCount = options.clickCount ?? 1;
+    const resolved = await this.resolveRefActionPoint(objectiveId, ref, options, tabId);
+    this.throwIfAborted(options.signal);
+    await this.click(objectiveId, resolved.x, resolved.y, { button, clickCount, ...(resolved.pointerAt ? { pointerAt: resolved.pointerAt } : {}) }, tabId);
+    return { dispatched: true, x: Math.round(resolved.x), y: Math.round(resolved.y), button, clickCount, ref, hit: resolved.hit, note: null };
+  }
+
+  private async resolveRefActionPoint(objectiveId: string, ref: string, options: { signal?: AbortSignal; verifyTarget?: BrowserTarget } = {}, tabId?: string | null): Promise<{ readonly x: number; readonly y: number; readonly pointerAt?: { readonly x: number; readonly y: number }; readonly hit: { readonly tag: string; readonly id: string | null; readonly text: string; readonly disabled: boolean; readonly selector: string } | null }> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
@@ -5247,8 +5366,6 @@ export class BrowserService {
     this.throwIfAborted(signal);
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
     await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
-    const button = options.button ?? "left";
-    const clickCount = options.clickCount ?? 1;
     try {
       // 고칠 것 #5 + A1: isConnected·뷰포트 가시성 확인·필요 시에만 scrollIntoView(동일 출처 iframe 포함)를 단일 CDP 왕복으로 통합한다.
       const prep = await client.send<{ result: { value?: { connected: boolean; scrolled: boolean; hasBox: boolean } } }>("Runtime.callFunctionOn", {
@@ -5313,9 +5430,7 @@ export class BrowserService {
       const y = Number.isFinite(value.y) ? value.y : (center?.y ?? 0);
       const vvScale = typeof value.scale === "number" && Number.isFinite(value.scale) && value.scale > 0 ? value.scale : 1;
       const pointerAt = vvScale !== 1 ? { x: x * vvScale, y: y * vvScale } : undefined;
-      this.throwIfAborted(signal);
-      await this.click(objectiveId, x, y, { button, clickCount, ...(pointerAt ? { pointerAt } : {}) }, tabId);
-      return { dispatched: true, x: Math.round(x), y: Math.round(y), button, clickCount, ref, hit: value.hit, note: null };
+      return { x, y, pointerAt, hit: value.hit };
     } catch (error) {
       this.rethrowStaleRef(ref, error);
       throw error;

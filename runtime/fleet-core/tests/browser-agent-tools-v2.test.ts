@@ -1622,6 +1622,26 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
         expect(Number(ev.params.y)).toBeCloseTo(405.5 * fitScale1, 1);
       }
 
+      // tapRef / tapAt dispatch Input.dispatchTouchEvent (touchStart -> touchEnd) scaled by fitScale1
+      desktop.dispatchBatches.length = 0;
+      const tapped = await service.tapRef(OBJECTIVE, "ref_prompt", {}, tab.id);
+      expect(tapped).toMatchObject({ dispatched: true, x: 115, y: 406, ref: "ref_prompt" });
+      const cdpTouch = desktop.dispatchBatches.at(-1)!.filter((c) => c.method === "Input.dispatchTouchEvent");
+      expect(cdpTouch).toHaveLength(2);
+      expect(cdpTouch[0]?.params.type).toBe("touchStart");
+      const startPt = (cdpTouch[0]?.params.touchPoints as { x: number; y: number }[])[0];
+      expect(Number(startPt?.x)).toBeCloseTo(115 * fitScale1, 1);
+      expect(Number(startPt?.y)).toBeCloseTo(405.5 * fitScale1, 1);
+      expect(cdpTouch[1]?.params).toMatchObject({ type: "touchEnd", touchPoints: [] });
+
+      desktop.dispatchBatches.length = 0;
+      const tappedAt = await service.tapAt(OBJECTIVE, 115, 405.5, {}, tab.id);
+      expect(tappedAt).toMatchObject({ dispatched: true, x: 115, y: 406, ref: null });
+      expect(desktop.dispatchBatches.at(-1)!.map((c) => `${c.method}:${c.params.type}`)).toEqual([
+        "Input.dispatchTouchEvent:touchStart",
+        "Input.dispatchTouchEvent:touchEnd",
+      ]);
+
       // Mobile auto-zoom without viewport meta (980px layout scaled to 375px -> vv.scale = 375/980 ≈ 0.3827):
       // CDP clickRef/hoverRef/clickAt must NOT multiply or divide by visualViewport.scale, while ControlGuard pointer stays inside 375x812.
       const autoScale = 375 / 980;
@@ -2336,10 +2356,33 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(peerStillBlocked.isError).toBe(true);
       expect(parseJson(peerStillBlocked)).toMatchObject({ error: "tab_owned_by_other", tabId: tabA.id });
 
-      // 5) tabs_close with force:true closes another participant's tab
+      // 5) tabs_close with force:true closes another participant's tab; closing A's sole owned tab clears A's selection
+      //    instead of auto-selecting the remaining user tab (and explicit tabs_select on a user tab keeps owner:"user" / ownedByYou unset)
       const forcedClose = await tool("tabs_close").execute({ tabId: tabA.id, force: true }, ctxB) as { isError: boolean };
       expect(forcedClose.isError).toBe(false);
       expect(service.state(OBJECTIVE).tabs.some((t) => t.id === tabA.id)).toBe(false);
+      expect(service.currentTabOf(OBJECTIVE, callerA.participantId)).toBeNull();
+
+      const ctxAfterCloseA = await tool("tabs_context").execute({}, ctxA) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(ctxAfterCloseA.isError).toBe(false);
+      const parsedAfterCloseA = parseJson(ctxAfterCloseA);
+      expect(parsedAfterCloseA.currentTabId).toBeNull();
+      const userAfterClose = (parsedAfterCloseA.tabs as Record<string, unknown>[]).find((t) => t.tabId === userTab.id)!;
+      expect(userAfterClose.owner).toBe("user");
+      expect(userAfterClose.ownedByYou).toBeUndefined();
+      expect(userAfterClose.current).toBeUndefined();
+
+      const selectUserA = await tool("tabs_select").execute({ tabId: userTab.id }, ctxA) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(selectUserA.isError).toBe(false);
+      const parsedSelectUserA = parseJson(selectUserA);
+      expect(parsedSelectUserA.currentTabId).toBe(userTab.id);
+      const userSelected = (parsedSelectUserA.tabs as Record<string, unknown>[]).find((t) => t.tabId === userTab.id)!;
+      expect(userSelected.current).toBe(true);
+      expect(userSelected.owner).toBe("user");
+      expect(userSelected.ownedByYou).toBeUndefined();
+      // Idle tabs_select by A on a user-opened tab does not claim ownership against B
+      const writeUserByB = await tool("javascript_tool").execute({ code: "2+2", tabId: userTab.id }, ctxB) as { isError: boolean };
+      expect(writeUserByB.isError).toBe(false);
     } finally {
       await service.dispose();
     }
