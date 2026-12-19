@@ -968,6 +968,7 @@ function BrowserChromeInner({
           t={t}
           actions={actions}
           pageRect={pageRect}
+          viewportPan={viewportPan}
           returnFocusTo={moreButtonRef}
           initialMarks={initialAnnotateMarks}
           initialHover={initialAnnotateHover}

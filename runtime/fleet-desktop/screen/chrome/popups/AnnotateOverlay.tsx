@@ -4,7 +4,8 @@
  * - Positioned directly over `PageArea` at `tier="annotate"` (z-index 40).
  * - Supports element-hover inspection (`actions.annotateInspect`, throttled 90ms), numbered
  *   comment pins, freehand pen, arrow, rectangle, 4 theme-token ink swatches, undo, and clear.
- * - Converts between overlay CSS px and page CSS px using `state.zoom`.
+ * - Aligns its interactive stage and converts between stage CSS px and page CSS px using
+ *   `computeEmulatedFrameInPage` (emulated offset, fit scale, `viewportPan`) and `state.zoom`.
  * - On Attach: captures a fresh screenshot via `actions.captureScreenshot`, composites strokes
  *   and numbered pins on an offscreen `<canvas>` owned by `ownerDocument`, and calls
  *   `actions.deliverAttachment({ surface, kind: "annotation", pngBase64 })`.
@@ -16,6 +17,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
   type ReactElement,
@@ -33,6 +35,7 @@ import {
   UndoGlyph,
 } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
+import { activeTabOf, computeEmulatedFrameInPage } from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
 
@@ -225,6 +228,7 @@ export interface AnnotateOverlayProps {
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
   readonly pageRect: ViewportRect | null;
+  readonly viewportPan?: { readonly x: number; readonly y: number } | null;
   readonly returnFocusTo?: RefObject<HTMLElement | null>;
   readonly initialMarks?: readonly AnnotateMark[];
   readonly initialHover?: AnnotateElementInfo | null;
@@ -243,6 +247,7 @@ export function AnnotateOverlay({
   t,
   actions,
   pageRect,
+  viewportPan = null,
   returnFocusTo,
   initialMarks,
   initialHover = null,
@@ -271,6 +276,31 @@ export function AnnotateOverlay({
   const lastInspectAtRef = useRef(0);
 
   const zoom = state.zoom > 0 && Number.isFinite(state.zoom) ? state.zoom : 1;
+  const hasRect = pageRect !== null && pageRect.width > 0 && pageRect.height > 0;
+  const activeTab = activeTabOf(state);
+  const effectiveViewport = activeTab?.viewport ?? state.chrome?.viewport ?? null;
+  const emulatedFrame = computeEmulatedFrameInPage(
+    hasRect ? pageRect.width : 0,
+    hasRect ? pageRect.height : 0,
+    effectiveViewport,
+    zoom,
+    viewportPan,
+  );
+  const frameScale = emulatedFrame.scale > 0 && Number.isFinite(emulatedFrame.scale) ? emulatedFrame.scale : 1;
+  const panX = emulatedFrame.panX;
+  const panY = emulatedFrame.panY;
+  const stageScale = frameScale / zoom;
+
+  const viewportKey = effectiveViewport
+    ? `${effectiveViewport.preset}:${effectiveViewport.width}x${effectiveViewport.height}:${effectiveViewport.displayScale ?? "fit"}`
+    : "responsive";
+  const prevViewportKeyRef = useRef(viewportKey);
+  useEffect(() => {
+    if (prevViewportKeyRef.current !== viewportKey) {
+      prevViewportKeyRef.current = viewportKey;
+      setHover(null);
+    }
+  }, [viewportKey]);
 
   const readSwatchColor = useCallback((key: InkKey): string => {
     const el = swatchRefs.current[key];
@@ -284,8 +314,8 @@ export function AnnotateOverlay({
       const stage = stageRef.current;
       const canvas = canvasRef.current;
       if (!stage || !canvas) return;
-      const width = Math.round(stage.clientWidth);
-      const height = Math.round(stage.clientHeight);
+      const width = Math.round(stage.clientWidth || (hasRect ? emulatedFrame.width : 0));
+      const height = Math.round(stage.clientHeight || (hasRect ? emulatedFrame.height : 0));
       if (width > 0 && height > 0 && (canvas.width !== width || canvas.height !== height)) {
         canvas.width = width;
         canvas.height = height;
@@ -293,13 +323,17 @@ export function AnnotateOverlay({
       const ctx = canvas.getContext?.("2d");
       if (!ctx) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const scale = 1 / zoom;
-      for (const mark of marks) {
-        if (mark.kind === "stroke") drawAnnotateStroke(ctx, mark.stroke, scale);
+      ctx.save();
+      if (panX !== 0 || panY !== 0) {
+        ctx.translate(-panX, -panY);
       }
-      if (activeStroke) drawAnnotateStroke(ctx, activeStroke, scale);
+      for (const mark of marks) {
+        if (mark.kind === "stroke") drawAnnotateStroke(ctx, mark.stroke, stageScale);
+      }
+      if (activeStroke) drawAnnotateStroke(ctx, activeStroke, stageScale);
+      ctx.restore();
     },
-    [marks, zoom],
+    [marks, stageScale, panX, panY, hasRect, emulatedFrame.width, emulatedFrame.height],
   );
 
   useEffect(() => {
@@ -323,16 +357,28 @@ export function AnnotateOverlay({
     }
   }, [draftPin]);
 
-  const stagePointFromClient = (clientX: number, clientY: number): AnnotatePoint | null => {
+  const stagePointFromClient = (
+    clientX: number,
+    clientY: number,
+    options?: { readonly clamp?: boolean },
+  ): AnnotatePoint | null => {
     const stage = stageRef.current;
     if (!stage) return null;
     const rect = stage.getBoundingClientRect();
     const width = rect.width || stage.clientWidth;
     const height = rect.height || stage.clientHeight;
     if (width <= 0 || height <= 0) return null;
+    let sx = clientX - rect.left;
+    let sy = clientY - rect.top;
+    if (options?.clamp) {
+      sx = Math.max(0, Math.min(width, sx));
+      sy = Math.max(0, Math.min(height, sy));
+    } else if (sx < 0 || sx > width || sy < 0 || sy > height) {
+      return null;
+    }
     return {
-      x: (clientX - rect.left) * zoom,
-      y: (clientY - rect.top) * zoom,
+      x: (sx + panX) / stageScale,
+      y: (sy + panY) / stageScale,
     };
   };
 
@@ -397,7 +443,7 @@ export function AnnotateOverlay({
   const handleCanvasPointerMove = (event: PointerEvent<HTMLCanvasElement>): void => {
     const active = drawingRef.current;
     if (active) {
-      const p = stagePointFromClient(event.clientX, event.clientY);
+      const p = stagePointFromClient(event.clientX, event.clientY, { clamp: true });
       if (!p) return;
       const updated: AnnotateStroke =
         active.tool === "pen"
@@ -471,34 +517,68 @@ export function AnnotateOverlay({
       });
   };
 
-  const hasRect = pageRect !== null && pageRect.width > 0 && pageRect.height > 0;
-  const overlayStyle = hasRect
+  const overlayStyle: CSSProperties = hasRect
     ? {
-        position: "fixed" as const,
+        position: "fixed",
         left: `${pageRect.x}px`,
         top: `${pageRect.y}px`,
         width: `${pageRect.width}px`,
         height: `${pageRect.height}px`,
-        pointerEvents: "auto" as const,
+        pointerEvents: "auto",
       }
     : {
-        position: "fixed" as const,
+        position: "fixed",
         inset: "0px",
-        pointerEvents: "auto" as const,
+        pointerEvents: "auto",
+      };
+
+  const stageStyle: CSSProperties = hasRect
+    ? {
+        left: `${emulatedFrame.offsetX}px`,
+        top: `${emulatedFrame.offsetY}px`,
+        width: `${emulatedFrame.width}px`,
+        height: `${emulatedFrame.height}px`,
+      }
+    : {
+        inset: "0px",
       };
 
   const hoverBox = hover
     ? {
-        left: hover.box.x / zoom,
-        top: hover.box.y / zoom,
-        width: hover.box.width / zoom,
-        height: hover.box.height / zoom,
+        left: hover.box.x * stageScale - panX,
+        top: hover.box.y * stageScale - panY,
+        width: hover.box.width * stageScale,
+        height: hover.box.height * stageScale,
+      }
+    : null;
+
+  const hoverCardMaxLeft = hasRect
+    ? Math.max(4, pageRect.width - emulatedFrame.offsetX - 240)
+    : Number.POSITIVE_INFINITY;
+  const hoverCardLeft = hoverBox ? Math.max(4, Math.min(hoverBox.left, hoverCardMaxLeft)) : 4;
+  const clampedHoverTop = hoverBox
+    ? (hasRect ? Math.max(0, Math.min(emulatedFrame.height, hoverBox.top)) : hoverBox.top)
+    : 0;
+  const clampedHoverBottom = hoverBox
+    ? (hasRect ? Math.max(0, Math.min(emulatedFrame.height, hoverBox.top + hoverBox.height)) : hoverBox.top + hoverBox.height)
+    : 0;
+
+  const draftPinStage = draftPin
+    ? {
+        x: draftPin.x * stageScale - panX,
+        y: draftPin.y * stageScale - panY,
       }
     : null;
 
   const hoverName = hover
     ? `${hover.tag}${hover.id ? `#${hover.id}` : hover.classes[0] ? `.${hover.classes[0]}` : ""}`
     : "";
+
+  const handleOverlayPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
+    if (event.target === rootRef.current && draftPin) {
+      cancelDraftPin();
+    }
+  };
 
   return (
     <ChromePopupPortal
@@ -525,8 +605,9 @@ export function AnnotateOverlay({
         aria-label={t("annotate")}
         tabIndex={-1}
         style={overlayStyle}
+        onPointerDown={handleOverlayPointerDown}
       >
-        <div ref={stageRef} className="fc-annotate-stage">
+        <div ref={stageRef} className="fc-annotate-stage" style={stageStyle}>
           <canvas
             ref={canvasRef}
             className={`fc-sketch${tool === "comment" ? " is-comment" : ""}`}
@@ -542,22 +623,24 @@ export function AnnotateOverlay({
 
           {hover && hoverBox && (
             <>
-              <div
-                className="fc-highlight"
-                style={{
-                  left: `${hoverBox.left}px`,
-                  top: `${hoverBox.top}px`,
-                  width: `${hoverBox.width}px`,
-                  height: `${hoverBox.height}px`,
-                }}
-              />
+              <div className="fc-annotate-clip" aria-hidden="true">
+                <div
+                  className="fc-highlight"
+                  style={{
+                    left: `${hoverBox.left}px`,
+                    top: `${hoverBox.top}px`,
+                    width: `${hoverBox.width}px`,
+                    height: `${hoverBox.height}px`,
+                  }}
+                />
+              </div>
               <div
                 className="fc-hovercard"
                 style={{
-                  left: `${Math.max(4, hoverBox.left)}px`,
-                  ...(hoverBox.top > 92
-                    ? { bottom: `calc(100% - ${hoverBox.top - 6}px)` }
-                    : { top: `${hoverBox.top + hoverBox.height + 6}px` }),
+                  left: `${hoverCardLeft}px`,
+                  ...(clampedHoverTop > 92
+                    ? { bottom: `calc(100% - ${clampedHoverTop - 6}px)` }
+                    : { top: `${clampedHoverBottom + 6}px` }),
                 }}
               >
                 <span className="fc-hovercard-name">{hoverName}</span>
@@ -587,12 +670,21 @@ export function AnnotateOverlay({
           <div className="fc-pins">
             {marks.map((mark, index) => {
               if (mark.kind !== "pin") return null;
+              const pinX = mark.pin.x * stageScale - panX;
+              const pinY = mark.pin.y * stageScale - panY;
+              if (
+                emulatedFrame.emulated
+                && hasRect
+                && (pinX < 0 || pinX > emulatedFrame.width || pinY < 0 || pinY > emulatedFrame.height)
+              ) {
+                return null;
+              }
               const n = index + 1;
               return (
                 <span
                   key={`pin-${index}-${mark.pin.x}-${mark.pin.y}`}
                   className="fc-pinwrap"
-                  style={{ left: `${mark.pin.x / zoom}px`, top: `${mark.pin.y / zoom}px` }}
+                  style={{ left: `${pinX}px`, top: `${pinY}px` }}
                 >
                   <button
                     className="fc-pin"
@@ -612,11 +704,11 @@ export function AnnotateOverlay({
             })}
           </div>
 
-          {draftPin && (
+          {draftPin && draftPinStage && (
             <>
               <span
                 className="fc-pin is-anchor"
-                style={{ left: `${draftPin.x / zoom}px`, top: `${draftPin.y / zoom}px` }}
+                style={{ left: `${draftPinStage.x}px`, top: `${draftPinStage.y}px` }}
               >
                 {String(marks.length + 1)}
               </span>
@@ -625,8 +717,11 @@ export function AnnotateOverlay({
                 role="dialog"
                 aria-label={t("tool.comment")}
                 style={{
-                  left: `clamp(8px, calc(${draftPin.x / zoom}px - 14px), max(8px, calc(100% - 328px)))`,
-                  top: `calc(${draftPin.y / zoom}px + 18px)`,
+                  left: `clamp(8px, calc(${draftPinStage.x}px - 14px), max(8px, calc(100% - 328px)))`,
+                  top:
+                    hasRect && draftPinStage.y + 64 > emulatedFrame.height
+                      ? `${Math.max(8, draftPinStage.y - 54)}px`
+                      : `calc(${draftPinStage.y}px + 18px)`,
                 }}
               >
                 <input
