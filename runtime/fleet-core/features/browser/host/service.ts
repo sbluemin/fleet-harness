@@ -2278,7 +2278,10 @@ export class BrowserService {
   }
 
   private isPresenceProbeEligible(op: ObjectiveBrowser, tab: Tab): boolean {
-    return op.activeTabId === tab.id || this.deps.desktop.isWatched(tab.sessionId);
+    return (
+      op.activeTabId === tab.id
+      || (typeof this.deps.desktop?.isWatched === "function" && this.deps.desktop.isWatched(tab.sessionId))
+    );
   }
 
   private schedulePresenceMaskProbe(
