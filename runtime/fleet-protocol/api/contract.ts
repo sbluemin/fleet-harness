@@ -9,6 +9,7 @@
  */
 export const API_CONTRACT_MAJOR = 2;
 export const API_CONTRACT_MINOR = 2;
+export const OBJECTIVE_DESCRIPTIONS_CAPABILITY = "objective-descriptions-v1" as const;
 export const CONSOLE_UPDATE_CAPABILITY = "console-update-v1" as const;
 
 /** Path of the endpoint that answers `ApiContractInfo`. */

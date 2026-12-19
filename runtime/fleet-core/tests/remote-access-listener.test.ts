@@ -326,7 +326,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect((await remoteRequest(fixture, "POST", privatePath, "{}")).status).toBe(401);
     expect(expected).toMatchObject({
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
-      capabilities: ["console-update-v1"],
+      capabilities: ["console-update-v1", "objective-descriptions-v1"],
     });
 
     await expect(remoteRequest(fixture, "GET", API_CONTRACT_PATH)).resolves.toMatchObject({ status: 401 });

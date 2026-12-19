@@ -12,6 +12,7 @@ import {
   type ServerStore,
 } from "../../../core/client/src/runtime/server-store.js";
 
+import { OBJECTIVE_DESCRIPTIONS_CAPABILITY } from "@fleet-console/protocol/api/contract";
 import { OBJECTIVE_DESCRIPTIONS_LIMIT, OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { accessObjective, ApiError, describeObjectives } from "../../execution/client/objective-records.js";
 import { forgetObjectiveFollowups } from "./followups.js";
@@ -378,8 +379,10 @@ function describeMissingObjectiveRecords(targetStore?: ServerStore | null): void
   if (store !== null && isServerBootAuthorized(store) && resolveStore() === store) {
     const missing = [...referenced].filter((id) => !active.has(id) && !bucket.described.has(id) && !bucket.describing.has(id));
     // 다른 보드가 도착하기를 기다리지 않고 이번 스냅숏의 누락분만 묶는다.
-    for (let i = 0; i < missing.length; i += OBJECTIVE_DESCRIPTIONS_LIMIT) {
-      void loadDescriptions(store, bucket, missing.slice(i, i + OBJECTIVE_DESCRIPTIONS_LIMIT));
+    const batchSize = store.connection.contract.get()?.capabilities.includes(OBJECTIVE_DESCRIPTIONS_CAPABILITY)
+      ? OBJECTIVE_DESCRIPTIONS_LIMIT : 1;
+    for (let i = 0; i < missing.length; i += batchSize) {
+      void loadDescriptions(store, bucket, missing.slice(i, i + batchSize));
     }
   }
   if (changed) notify();
@@ -411,7 +414,7 @@ async function loadDescriptions(store: ServerStore, bucket: ObjectivesStateBucke
       }
     });
   } catch (error) {
-    // 구버전 서버 또는 너무 긴 URL만 기존 단건 조회로 복구한다. 권한 거부는 재시도하지 않는다.
+    // 접속 중 서버 교체로 경로가 사라졌거나 URL이 너무 길 때만 기존 단건 조회로 복구한다. 권한 거부는 재시도하지 않는다.
     if (ids.length > 1 && current() && error instanceof ApiError && (error.status === 404 || error.status === 414)) {
       for (const id of ids) {
         if (bucket.describing.get(id) === ids) void loadDescriptions(store, bucket, [id]);
