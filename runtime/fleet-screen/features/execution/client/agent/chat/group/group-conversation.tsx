@@ -117,7 +117,7 @@ export interface GroupConversationProps {
   /** 첫 줄 위에 이전 기록이 있다 — 칼럼 맨 위 글자 단추가 읽는다. 앞에 붙어도 보던 자리를 지킨다. */
   readonly older?: { readonly label: string; readonly loading: boolean; readonly load: () => void } | null;
   /** 이 줄을 보이는 자리로 데려와 잠깐 표시한다. 같은 줄을 다시 부르면 nonce 가 오른다. */
-  readonly reveal?: { readonly entryId: string; readonly nonce: number; readonly smoothOnly?: boolean; readonly applied?: () => void } | null;
+  readonly reveal?: { readonly entryId: string; readonly nonce: number; readonly align?: "center" | "top"; readonly smoothOnly?: boolean; readonly applied?: () => void } | null;
   /**
    * 구성원 턴 표시 — 그룹 루트는 항상 켜고, 플러그인 소유 대화는 기존 원장 표시를 유지한다. 사용자 선호가 아니다.
    * 짧은 진행 말은 진행 칩 하나로, 긴 말풍선은 높이 상한으로, 말풍선과 겹치는 보고 줄은 머리 꼬리표로 접는다.
@@ -1066,15 +1066,20 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenR
       // 대화 열(독·입력창 포함)을 통째로 위로 밀어 아래를 비운다.
       const box = log.getBoundingClientRect();
       const row = target.getBoundingClientRect();
+      // 고정 헤더의 실제 몫은 대화 종류에 따라 달라진다. 첫 줄과 같은 자리에 맞춘다.
+      const inset = reveal.align === "top" ? parseFloat(getComputedStyle(log).paddingTop) || 0 : 0;
       let top: number;
       if (row.height > 0 || box.height > 0) {
-        top = log.scrollTop + row.top - box.top - log.clientTop + row.height / 2 - log.clientHeight / 2;
+        top = reveal.align === "top"
+          ? log.scrollTop + row.top - box.top - log.clientTop - inset
+          : log.scrollTop + row.top - box.top - log.clientTop + row.height / 2 - log.clientHeight / 2;
       } else {
         const idx = findItemIndexForEntryId(itemsRef.current, reveal.entryId);
         const curLayout = layoutRef.current;
         const headerOffset = measureHeaderOffset(log.firstElementChild, viewportMetricsRef.current.gap);
-        const itemCenter = idx >= 0 ? headerOffset + curLayout.offsets[idx]! + curLayout.heights[idx]! / 2 : 0;
-        top = itemCenter - log.clientHeight / 2;
+        const itemTop = idx >= 0 ? headerOffset + curLayout.offsets[idx]! : 0;
+        const itemCenter = idx >= 0 ? itemTop + curLayout.heights[idx]! / 2 : 0;
+        top = reveal.align === "top" ? itemTop - inset : itemCenter - log.clientHeight / 2;
       }
       const destination = Math.max(0, Math.min(top, Math.max(0, log.scrollHeight - log.clientHeight)));
       if (reveal.smoothOnly && log.scrollTo && Math.abs(log.scrollTop - destination) > 1
@@ -1865,6 +1870,17 @@ function NoteLine({ entry, language }: {
   readonly entry: Extract<AgentConversationEntry, { kind: "note" }>;
   readonly language: ConsoleLocale | undefined;
 }) {
+  if (entry.render !== undefined) {
+    return (
+      <div
+        className="group-chat-custom-note"
+        data-entry-id={entry.id}
+        data-entry-ids={entry.entryIds?.length ? entry.entryIds.join(" ") : undefined}
+      >
+        {entry.render}
+      </div>
+    );
+  }
   const time = timeOf(entry.at, language);
   return (
     <div className={`group-chat-line group-chat-note${entry.tone === "warn" ? " is-warn" : ""}`} data-entry-id={entry.id}>
@@ -1941,6 +1957,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
     return (
       <div className="group-chat-human" data-entry-id={entry.id} data-defer-layout={canDeferLayout || undefined}>
         <div className={`group-chat-bubble is-human${entry.pending ? " is-pending" : ""}${entry.format === "markdown" ? " is-markdown" : ""}`}>
+          {content?.header}
           {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
           {recipients.length > 0 ? (
             <span className="group-chat-human-mentions" role="group" aria-label={t("group.bubble.to", { names: recipients.map((recipient) => recipient.name).join(", ") })}>
@@ -2041,6 +2058,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
           {/* 본문 칸 — 높이 상한에 걸리면 이 칸이 그 자리에서 스크롤되고 흐림은 말풍선(바깥 틀)에 고정된다. 상한이 없으면 꾸밈 없는 블록이다. */}
           <div ref={clip.ref} className="group-chat-bubble-body">
             {commodoreReport ? <CommodoreReportGoals report={commodoreReport} owner={speaker.commodoreId} open={onOpenReportObjective} language={language} /> : null}
+            {content?.header}
             {/* 첨부는 사람 말풍선과 같은 자리(본문 앞)에 선다 — 문면 없이 첨부만 실은 말도 빈 말풍선이 아니다. */}
             {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
             {body}

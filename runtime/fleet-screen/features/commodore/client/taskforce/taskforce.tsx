@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { ConfirmDialog, PlusGlyph } from "@fleet-console/ui/react";
+import { ChevronGlyph, ConfirmDialog, PlusGlyph } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workspace/shared/context-rail.js";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationReportObjectiveState, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
@@ -36,13 +36,24 @@ import { MentionChip } from "../../../execution/client/composer-primitives/menti
 import { useComposerPluginIconUrl } from "../installed-composer-plugins.js";
 import { getConsoleRouteBase } from "../../../../core/client/src/integration/console-location.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { getServerScrollMemory } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
+import {
+  analyzeTaskforceSupersedes,
+  computeReadCommodoreCountAtSeq,
+  computeTaskforceMemberStatuses,
+  computeTaskforceUnreadCount,
+  extractTaskforceExcerpt,
+  isCountableTaskforceReply,
+  replySourceSeq,
+  type TaskforceMemberStatusKind,
+} from "./display-model.js";
 import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow } from "./chain-limit.js";
-import { loadTaskforce, mutateTaskforce, readTaskforce, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforces, wasTaskforceRemoved } from "./state.js";
+import { loadTaskforce, markTaskforceRead, mutateTaskforce, readTaskforce, readTaskforceCursor, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
 import "./taskforce.css";
 
@@ -470,6 +481,62 @@ function MentionText({ entry, language, speaker }: { readonly entry: TaskforceLe
   return <span className="taskforce-message-text">{parts}</span>;
 }
 
+const TASKFORCE_UNREAD_BOUNDARY_ID = "taskforce-unread-boundary";
+
+const TOPIC_SHORT_TIME_FORMAT = {
+  en: new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }),
+  ko: new Intl.DateTimeFormat("ko", { hour: "2-digit", minute: "2-digit" }),
+};
+const TOPIC_FULL_TIME_FORMAT = {
+  en: new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+  ko: new Intl.DateTimeFormat("ko", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+};
+
+function TaskforceTopicHistoryLine({
+  entry,
+  language,
+}: {
+  readonly entry: TaskforceLedgerEntry;
+  readonly language: "ko" | "en";
+}) {
+  const t = taskforceT(language);
+  const summaryExcerpt = extractTaskforceExcerpt(entry.text, 52);
+  const shortTime = TOPIC_SHORT_TIME_FORMAT[language].format(new Date(entry.at));
+  const fullTime = TOPIC_FULL_TIME_FORMAT[language].format(new Date(entry.at));
+  const previous = entry.previousTopic?.trim();
+  const hasPrevious = Boolean(previous && previous !== entry.text.trim());
+  return (
+    <details className="group-chat-line taskforce-topic-history">
+      <summary className="group-chat-line-summary">
+        <span className="group-chat-line-act">{t("taskforce.topicChanged")}</span>
+        {summaryExcerpt ? (
+          <>
+            <span className="group-chat-line-sep" aria-hidden="true">·</span>
+            <span className="group-chat-line-excerpt" title={summaryExcerpt}>{summaryExcerpt}</span>
+          </>
+        ) : null}
+        <span className="group-chat-line-time">{shortTime}</span>
+        <ChevronGlyph direction="down" className="group-chat-line-chev" />
+      </summary>
+      <div className="group-chat-line-detail taskforce-topic-history-detail">
+        <div className="taskforce-topic-history-meta">
+          <span className="taskforce-topic-history-label">{t("taskforce.topicCurrent")}</span>
+          <time className="taskforce-topic-history-time" dateTime={new Date(entry.at).toISOString()}>{fullTime}</time>
+        </div>
+        <p className="taskforce-topic-history-text">{entry.text}</p>
+        {hasPrevious ? (
+          <div className="taskforce-topic-history-prev">
+            <span className="taskforce-topic-history-label">{t("taskforce.topicPrevious")}</span>
+            <p className="taskforce-topic-history-text">{previous}</p>
+          </div>
+        ) : null}
+      </div>
+    </details>
+  );
+}
+
+const STATUS_KIND_ORDER: readonly TaskforceMemberStatusKind[] = ["reviewing", "waiting", "failed", "silent"];
+
 export interface TaskforceBodyProps {
   readonly id: string;
   readonly language: "ko" | "en";
@@ -480,13 +547,49 @@ export interface TaskforceBodyProps {
 
 export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onOpenBoardAction = openReferencedObjective }: TaskforceBodyProps) {
   const t = taskforceT(language);
-  const snapshot = useTaskforce(id); const { state, entries, judging } = snapshot;
+  const snapshot = useTaskforce(id); const { state, entries, judging, reviewing, outcomes } = snapshot;
+  const cursor = useTaskforceCursor(id);
   const commodores = useCommodoreList();
   const book = useAvatarBook();
   const activeServer = useOptionalActiveServerStore();
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [failure, setFailure] = useState(false); const [busy, setBusy] = useState(false); const [older, setOlder] = useState(false);
+  const [supersedesSeq, setSupersedesSeq] = useState<number | null>(null);
+  const [expandedSuperseded, setExpandedSuperseded] = useState<ReadonlySet<number>>(() => new Set());
+  const revealNonceRef = useRef(0);
+  const [reveal, setReveal] = useState<AgentConversationProps["reveal"]>(null);
+  const [pendingJumpSeq, setPendingJumpSeq] = useState<number | null>(null);
+  const [entryBoundarySeq, setEntryBoundarySeq] = useState<number | null>(() => {
+    if (!snapshot.loaded) return null;
+    const initialCursor = readTaskforceCursor(id, activeServer);
+    if (!initialCursor) return null;
+    return entries.some((entry) => entry.seq > initialCursor.seq && isCountableTaskforceReply(entry)) ? initialCursor.seq : null;
+  });
+  const boundaryInitRef = useRef(false);
+  const awaitingBoundaryRevealRef = useRef(false);
+  const requestReveal = useCallback((entryId: string, align: "center" | "top" = "center", applied?: () => void) => {
+    revealNonceRef.current += 1;
+    setReveal({ entryId, nonce: revealNonceRef.current, align, ...(applied ? { applied } : {}) });
+  }, []);
   useEffect(() => { void loadTaskforce(id); }, [id]);
   const bySeq = useMemo(() => new Map(entries.map((entry) => [entry.seq, entry])), [entries]);
+  const supersedes = useMemo(() => analyzeTaskforceSupersedes(entries), [entries]);
+  const unreadCount = useMemo(
+    () => (state ? computeTaskforceUnreadCount({ lastSeq: state.lastSeq ?? 0, counts: state.counts ?? { person: 0, commodore: 0 } }, cursor) : 0),
+    [state, cursor],
+  );
+  const latestPersonEntry = useMemo(
+    () => entries.findLast((entry) => entry.speaker.kind === "person" && entry.text.trim().length > 0) ?? null,
+    [entries],
+  );
+  const firstUnreadEntry = useMemo(
+    () => (cursor ? entries.find((entry) => entry.seq > cursor.seq && isCountableTaskforceReply(entry)) ?? null : null),
+    [entries, cursor],
+  );
+  const boundaryEntry = useMemo(
+    () => (entryBoundarySeq !== null ? entries.find((entry) => entry.seq > entryBoundarySeq && isCountableTaskforceReply(entry)) ?? null : null),
+    [entries, entryBoundarySeq],
+  );
   // 방을 다시 열 때 이미 버킷에 있던 줄은 원장 과거 페이지와 마찬가지로 정착 상태로 그린다.
   const [lastSeenSeq] = useState(() => entries.at(-1)?.seq ?? -1);
   const actionsByReply = useMemo(() => {
@@ -504,18 +607,190 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
     else openObjectiveDetail({ objectiveId, ...(owner ? { commodoreId: owner } : {}) });
   }, [onOpenReportDetail]);
   const actionTarget = useActionTargets(entries.flatMap((entry) => entry.actions?.length && entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : []), language);
-  const speaker = (commodoreId: string): ConversationSpeaker => { const look = resolveMongleLook(book, commodoreAvatarKey(commodoreId)); return { kind: "commodore", commodoreId, name: memberName(commodoreId, language), mark: { number: 0, tone: look.tone ?? mongleBase(look.base).tone } }; };
-  const items = useMemo<readonly AgentConversationEntry[]>(() => entries.flatMap((entry): AgentConversationEntry[] => {
+  const speaker = useCallback((commodoreId: string): ConversationSpeaker => {
+    const look = resolveMongleLook(book, commodoreAvatarKey(commodoreId));
+    return { kind: "commodore", commodoreId, name: memberName(commodoreId, language), mark: { number: 0, tone: look.tone ?? mongleBase(look.base).tone } };
+  }, [book, language]);
+
+  const jumpToSeq = useCallback((targetSeq: number) => {
+    const foldedTarget = supersedes.foldedEntryToTarget.get(targetSeq);
+    if (foldedTarget !== undefined) {
+      setExpandedSuperseded((current) => {
+        if (current.has(foldedTarget)) return current;
+        const next = new Set(current);
+        next.add(foldedTarget);
+        return next;
+      });
+    }
+    if (bySeq.has(targetSeq)) {
+      setPendingJumpSeq(null);
+      requestReveal(String(targetSeq), "top");
+      return;
+    }
+    if (snapshot.hasMore) {
+      setPendingJumpSeq(targetSeq);
+      void loadTaskforce(id, true);
+    }
+  }, [bySeq, id, requestReveal, snapshot.hasMore, supersedes.foldedEntryToTarget]);
+
+  useEffect(() => {
+    if (pendingJumpSeq === null) return;
+    if (bySeq.has(pendingJumpSeq)) {
+      const targetSeq = pendingJumpSeq;
+      setPendingJumpSeq(null);
+      const foldedTarget = supersedes.foldedEntryToTarget.get(targetSeq);
+      if (foldedTarget !== undefined) {
+        setExpandedSuperseded((current) => {
+          if (current.has(foldedTarget)) return current;
+          const next = new Set(current);
+          next.add(foldedTarget);
+          return next;
+        });
+      }
+      requestReveal(String(targetSeq), "top");
+      return;
+    }
+    const earliestSeq = entries[0]?.seq ?? Infinity;
+    if (snapshot.hasMore && earliestSeq > pendingJumpSeq) {
+      void loadTaskforce(id, true);
+    } else {
+      setPendingJumpSeq(null);
+    }
+  }, [pendingJumpSeq, bySeq, entries, snapshot.hasMore, id, requestReveal, supersedes.foldedEntryToTarget]);
+
+  const measureVisibleReadRef = useRef<() => void>(() => undefined);
+  measureVisibleReadRef.current = () => {
+    if (awaitingBoundaryRevealRef.current) return;
+    if (!snapshot.loaded || !state || !cursor) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const log = rootRef.current?.querySelector<HTMLElement>(".group-chat-log");
+    if (!log || log.closest("[inert]") || log.clientHeight === 0) return;
+    if (unreadCount === 0) return;
+    // 기록은 헤더와 입력창 뒤까지 흐른다. 고정 영역을 빼고 실제로 보이는 본문만 읽음으로 잡는다.
+    const logRect = log.getBoundingClientRect();
+    const style = getComputedStyle(log);
+    const top = logRect.top + (parseFloat(style.paddingTop) || 0);
+    const bottom = logRect.bottom - (parseFloat(style.paddingBottom) || 0);
+    if (bottom <= top) return;
+
+    let maxViewedSeq = cursor.seq;
+    for (const row of log.querySelectorAll<HTMLElement>("[data-entry-id]")) {
+      const seq = Number(row.dataset.entryId);
+      if (!(seq > maxViewedSeq)) continue;
+      const entry = bySeq.get(seq);
+      if (!entry || !isCountableTaskforceReply(entry)) continue;
+      const rect = (row.querySelector(".group-chat-md") ?? row).getBoundingClientRect();
+      const overlap = Math.min(rect.bottom, bottom) - Math.max(rect.top, top);
+      if (rect.height > 0 && overlap >= Math.min(24, rect.height * 0.5)) maxViewedSeq = seq;
+    }
+    if (maxViewedSeq > cursor.seq) {
+      const nextCount = computeReadCommodoreCountAtSeq(entries, state.counts?.commodore ?? 0, maxViewedSeq);
+      markTaskforceRead(id, maxViewedSeq, nextCount, activeServer);
+    }
+  };
+
+  const scheduleMeasureRead = useCallback(() => {
+    window.requestAnimationFrame(() => measureVisibleReadRef.current());
+  }, []);
+
+  // 방 첫 진입 시(또는 로드 완료 직후) 미열람 경계를 확정한다. 이전 읽기 위치가 없거나 바닥을 따르던 경우 첫 새 답변 경계로 자리 잡는다.
+  useEffect(() => {
+    if (!snapshot.loaded) return;
+    if (!boundaryInitRef.current) {
+      boundaryInitRef.current = true;
+      const initialCursor = readTaskforceCursor(id, activeServer);
+      if (initialCursor && entries.some((entry) => entry.seq > initialCursor.seq && isCountableTaskforceReply(entry))) {
+        setEntryBoundarySeq(initialCursor.seq);
+        const resolvedServer = activeServer ?? getActiveServer();
+        const saved = resolvedServer ? getServerScrollMemory(resolvedServer).read(`surface-chat:${SURFACE}:${id}`) : null;
+        if (!saved || saved.following) {
+          awaitingBoundaryRevealRef.current = true;
+          requestReveal(TASKFORCE_UNREAD_BOUNDARY_ID, "top", () => {
+            awaitingBoundaryRevealRef.current = false;
+            scheduleMeasureRead();
+          });
+          return;
+        }
+      }
+      scheduleMeasureRead();
+      return;
+    }
+    // 이미 방에 있는 상태에서 위로 읽는 도중 새 답변이 들어오면 그 자리에 경계를 세운다.
+    if (entryBoundarySeq === null && unreadCount > 0 && cursor) {
+      const log = rootRef.current?.querySelector<HTMLElement>(".group-chat-log");
+      if (log && log.clientHeight > 0 && log.scrollHeight - log.scrollTop - log.clientHeight > 60) {
+        setEntryBoundarySeq(cursor.seq);
+      }
+    }
+  }, [snapshot.loaded, id, activeServer, entries, entryBoundarySeq, unreadCount, cursor, requestReveal, scheduleMeasureRead]);
+
+  // 스크롤·크기 변화·탭 복귀 시 실제로 화면에 들어온 답변까지만 읽음 커서를 전진시킨다.
+  useEffect(() => {
+    const root = rootRef.current;
+    const log = root?.querySelector<HTMLElement>(".group-chat-log");
+    if (!log) return;
+    let raf = 0;
+    const schedule = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        measureVisibleReadRef.current();
+      });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") schedule();
+    };
+    log.addEventListener("scroll", schedule, { passive: true });
+    document.addEventListener("visibilitychange", onVisibility);
+    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    resizeObserver?.observe(log);
+    schedule();
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      log.removeEventListener("scroll", schedule);
+      document.removeEventListener("visibilitychange", onVisibility);
+      resizeObserver?.disconnect();
+    };
+  }, [id, snapshot.loaded, entries.length]);
+
+  const jumpToFirstUnread = useCallback(() => {
+    if (!firstUnreadEntry) return;
+    if (boundaryEntry && firstUnreadEntry.seq === boundaryEntry.seq) {
+      requestReveal(TASKFORCE_UNREAD_BOUNDARY_ID, "top", scheduleMeasureRead);
+      return;
+    }
+    const foldedTarget = supersedes.foldedEntryToTarget.get(firstUnreadEntry.seq);
+    if (foldedTarget !== undefined) {
+      setExpandedSuperseded((current) => {
+        if (current.has(foldedTarget)) return current;
+        const next = new Set(current);
+        next.add(foldedTarget);
+        return next;
+      });
+    }
+    requestReveal(String(firstUnreadEntry.seq), "top", scheduleMeasureRead);
+  }, [boundaryEntry, firstUnreadEntry, requestReveal, scheduleMeasureRead, supersedes.foldedEntryToTarget]);
+
+  const buildLedgerItems = useCallback((entry: (typeof entries)[number]): AgentConversationEntry[] => {
     if (entry.actions?.length && !entry.text.trim() && entry.speaker.kind === "commodore") {
       if (entry.replyTo !== undefined && actionsByReply.get(entry.replyTo)?.includes(entry)) return [];
       const owner = speaker(entry.speaker.commodoreId);
       return entry.actions.map((action, index) => ({ kind: "board-action", id: `${entry.seq}:${index}`, at: entry.at, speaker: owner, objectiveId: action.objectiveId, action: actionWord(getCommodoreT(language), action.kind), text: "", target: { id: action.objectiveId, ...actionTarget(entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : undefined, action) } }));
     }
     if (entry.speaker.kind === "system") {
+      if (entry.speaker.code === "topic-changed") {
+        return [{
+          kind: "note",
+          id: String(entry.seq),
+          at: entry.at,
+          text: t("taskforce.system.topic-changed", { text: extractTaskforceExcerpt(entry.text, 52) }),
+          render: <TaskforceTopicHistoryLine entry={entry} language={language} />,
+        }];
+      }
       // 참여·나감 항목은 본문을 비우고 대상 UUID를 mentions에 둔다 — 지금 별칭으로 옮겨 적는다.
       const subject = entry.text.trim()
-        ? entry.text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, (id) => memberName(id, language))
-        : entry.mentions.map((id) => memberName(id, language)).join(", ");
+        ? entry.text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, (memberId) => memberName(memberId, language))
+        : entry.mentions.map((memberId) => memberName(memberId, language)).join(", ");
       return [{ kind: "note", id: String(entry.seq), at: entry.at, text: t(`taskforce.system.${entry.speaker.code}`, { text: subject }), ...(entry.speaker.code === "chain-paused" ? { tone: "warn" as const } : {}) }];
     }
     // 본문과 뒤따른 보드 행위는 원장 순으로 합쳐 사령관 1:1과 같은 대표 동작 1건으로 정리한다.
@@ -529,11 +804,11 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
             continue;
           }
           const target = actionTarget(entry.speaker.commodoreId, action);
-          const state = reportObjectiveStateForAction(action.kind);
+          const objectiveState = reportObjectiveStateForAction(action.kind);
           const hasPrev = objectives.some((item) => item.id === action.objectiveId);
           upsertReportObjective(
             objectives,
-            { id: action.objectiveId, title: target.label ?? (hasPrev ? undefined : action.objectiveId), ...(state ? { state } : {}) },
+            { id: action.objectiveId, title: target.label ?? (hasPrev ? undefined : action.objectiveId), ...(objectiveState ? { state: objectiveState } : {}) },
             {
               create: (base) => ({ ...base, ...(receivedAt !== undefined ? { receivedAt } : {}) }),
               merge: (prev, base) => ({
@@ -560,27 +835,215 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
           };
         }),
       } : {}) }];
-  }), [entries, id, language, book, commodores, actionsByReply, actionTarget, activeServer, lastSeenSeq]);
-  const participants: readonly ConversationParticipant[] = [...new Set([...(state?.members ?? []), ...entries.flatMap((entry) => entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : [])])].map((id) => ({ speaker: speaker(id), activity: judging.includes(id) ? "running" : "idle" }));
+  }, [actionsByReply, actionTarget, activeServer, id, language, lastSeenSeq, speaker, t]);
+
+  const items = useMemo<readonly AgentConversationEntry[]>(() => {
+    const out: AgentConversationEntry[] = [];
+    const boundarySeq = boundaryEntry?.seq ?? null;
+    let boundaryInserted = false;
+    const maybeInsertBoundary = () => {
+      if (boundaryInserted) return;
+      boundaryInserted = true;
+      out.push({
+        kind: "note",
+        id: TASKFORCE_UNREAD_BOUNDARY_ID,
+        at: null,
+        text: t("taskforce.unreadBoundary"),
+        render: (
+          <div className="taskforce-unread-boundary" role="separator" aria-label={t("taskforce.unreadBoundary")}>
+            <span className="taskforce-unread-boundary-line" aria-hidden="true" />
+            <span className="taskforce-unread-boundary-label">{t("taskforce.unreadBoundary")}</span>
+            <span className="taskforce-unread-boundary-line" aria-hidden="true" />
+          </div>
+        ),
+      });
+    };
+
+    for (const entry of entries) {
+      // 대체된 이전 요청의 답변 묶음(늦게 도착한 답 포함)을 대체 요청 바로 앞에 모아 배치한다.
+      const anchoredTargets = supersedes.anchorBeforeSeq.get(entry.seq);
+      if (anchoredTargets) {
+        for (const targetSeq of anchoredTargets) {
+          const group = supersedes.groupsByTargetSeq.get(targetSeq);
+          if (!group || group.replies.length === 0) continue;
+          const expanded = expandedSuperseded.has(targetSeq);
+          if (!expanded && boundarySeq !== null && group.replies.some((reply) => reply.seq === boundarySeq)) {
+            maybeInsertBoundary();
+          }
+          const authors = [...new Set(group.replies.flatMap((reply) => reply.speaker.kind === "commodore" ? [memberName(reply.speaker.commodoreId, language)] : []))];
+          const label = expanded
+            ? t("taskforce.supersededCollapse", { count: group.replies.length })
+            : t("taskforce.supersededCollapsed", { count: group.replies.length });
+          out.push({
+            kind: "note",
+            id: `superseded:${targetSeq}`,
+            at: null,
+            text: label,
+            entryIds: expanded ? undefined : group.replies.map((reply) => String(reply.seq)),
+            render: (
+              <button
+                type="button"
+                className="group-chat-line taskforce-superseded-toggle"
+                aria-expanded={expanded}
+                onClick={() => {
+                  setExpandedSuperseded((current) => {
+                    const next = new Set(current);
+                    if (next.has(targetSeq)) next.delete(targetSeq);
+                    else next.add(targetSeq);
+                    return next;
+                  });
+                }}
+              >
+                <span className="taskforce-superseded-label">{label}</span>
+                {!expanded && authors.length > 0 ? (
+                  <>
+                    <span className="group-chat-line-sep" aria-hidden="true">·</span>
+                    <span className="taskforce-superseded-authors">{authors.join(", ")}</span>
+                  </>
+                ) : null}
+                <ChevronGlyph direction="down" className={`group-chat-line-chev${expanded ? " is-open" : ""}`} />
+              </button>
+            ),
+          });
+          if (expanded) {
+            for (const reply of group.replies) {
+              if (boundarySeq !== null && reply.seq === boundarySeq) maybeInsertBoundary();
+              out.push(...buildLedgerItems(reply));
+            }
+          }
+        }
+      }
+
+      if (supersedes.foldedEntryToTarget.has(entry.seq)) continue;
+      if (boundarySeq !== null && entry.seq === boundarySeq) maybeInsertBoundary();
+      out.push(...buildLedgerItems(entry));
+    }
+    return out;
+  }, [entries, boundaryEntry, supersedes, expandedSuperseded, language, t, buildLedgerItems, commodores]);
+
+  const memberStatuses = useMemo(
+    () => computeTaskforceMemberStatuses({
+      members: state?.members ?? [],
+      entries,
+      judging,
+      reviewing,
+      outcomes,
+      chainPaused: state?.chain?.paused === true,
+    }),
+    [state?.members, state?.chain?.paused, entries, judging, reviewing, outcomes],
+  );
+  const groupedStatuses = useMemo(() => {
+    const groups: { readonly kind: TaskforceMemberStatusKind; readonly names: readonly string[] }[] = [];
+    for (const kind of STATUS_KIND_ORDER) {
+      const names = memberStatuses
+        .filter((item) => item.kind === kind)
+        .map((item) => memberName(item.commodoreId, language));
+      if (names.length > 0) groups.push({ kind, names });
+    }
+    return groups;
+  }, [memberStatuses, language, commodores]);
+
+  const participants: readonly ConversationParticipant[] = [...new Set([...(state?.members ?? []), ...entries.flatMap((entry) => entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : [])])].map((memberId) => ({ speaker: speaker(memberId), activity: reviewing.includes(memberId) ? "running" : "idle" }));
   const run = async (route: "continue") => { if (busy) return; setBusy(true); setFailure(false); try { await mutateTaskforce(route, { taskforceId: id }); } catch { setFailure(true); } finally { setBusy(false); } };
   const Conversation = commodoreConversationRenderer();
   const speakerSection = useCommodoreSpeakerSection();
   const messageContent: AgentConversationProps["messageContent"] = (message) => {
     const entry = bySeq.get(Number(message.id)); if (!entry) return;
     const owner = entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : undefined;
+    let header: ReactNode = undefined;
+    if (entry.speaker.kind === "commodore") {
+      const sourceSeq = replySourceSeq(entry);
+      if (sourceSeq !== undefined) {
+        const source = bySeq.get(sourceSeq);
+        const excerpt = source ? extractTaskforceExcerpt(source.text, 34) : "";
+        const label = excerpt
+          ? t("taskforce.replyTo", { excerpt })
+          : t("taskforce.replyToSeq", { seq: sourceSeq });
+        header = (
+          <button
+            type="button"
+            className="taskforce-reply-ref"
+            onClick={() => jumpToSeq(sourceSeq)}
+          >
+            <span className="taskforce-reply-ref-text">{label}</span>
+          </button>
+        );
+      }
+    } else if (entry.speaker.kind === "person" && entry.supersedes !== undefined) {
+      const target = bySeq.get(entry.supersedes);
+      const excerpt = target ? extractTaskforceExcerpt(target.text, 34) : "";
+      const label = excerpt
+        ? t("taskforce.replaces", { excerpt })
+        : t("taskforce.replacesSeq", { seq: entry.supersedes });
+      header = (
+        <button
+          type="button"
+          className="taskforce-reply-ref is-human"
+          onClick={() => jumpToSeq(entry.supersedes!)}
+        >
+          <span className="taskforce-reply-ref-text">{label}</span>
+        </button>
+      );
+    }
     // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관 말은 지목이 있어도 마크다운·OpenUI 본문을 그대로 쓴다 — 일부 성원을 지목한 경우에만 하단 별도 구분에 아바타·이름으로 세운다.
     const recipients = owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members) ? <TaskforceRecipients mentions={entry.mentions} language={language} /> : null;
-    return { fileTarget: owner && state?.members.includes(owner) ? commodoreFileTarget(owner) : undefined,
-      ...(entry.speaker.kind === "person" && (entry.mentions.length || entry.contextReferences?.length) ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(recipients ? { footer: recipients } : {}) };
+    return {
+      fileTarget: owner && state?.members.includes(owner) ? commodoreFileTarget(owner) : undefined,
+      ...(header ? { header } : {}),
+      ...(entry.speaker.kind === "person" && (entry.mentions.length || entry.contextReferences?.length) ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}),
+      ...(recipients ? { footer: recipients } : {}),
+    };
   };
   const cards = <>{state && state.chain.paused ? <div className="taskforce-paused"><span aria-hidden="true">Ⅱ</span><div><strong>{t("taskforce.paused", { n: state.chain.count })}</strong><small>{t("taskforce.pausedHint")}</small></div><span><button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => void run("continue")}>{t("taskforce.continue")}</button></span></div> : null}</>;
-  // 판단 중 표시는 사령관 1:1 채팅과 같은 자리·형태(대화 독의 working 줄)로 낸다. 별도 cards 줄을 세우지 않는다.
-  const working = useMemo(() => judging.map((member) => speaker(member)), [judging, book, language, state?.members]);
+  const emptyWorking = useMemo<readonly ConversationSpeaker[]>(() => [], []);
   const port = useMemo(() => taskforceAttachmentPort(id, activeServer), [id, activeServer]);
   const composerT = getCommodoreT(language);
   // 자리표는 사령관 입력과 같은 성격(상태·대상 정보, 사용법 설명 없음) — 판단할 성원 이름을 " · "로 잇는다.
-  const composerPlaceholder = state ? state.members.map((id) => memberName(id, language)).join(" · ") : "";
+  const composerPlaceholder = state ? state.members.map((memberId) => memberName(memberId, language)).join(" · ") : "";
+  const activeSupersedeTarget = supersedesSeq !== null ? bySeq.get(supersedesSeq) ?? null : null;
+  const supersedeTargetExcerpt = activeSupersedeTarget ? extractTaskforceExcerpt(activeSupersedeTarget.text, 24) : "";
+  const showComposerBar = groupedStatuses.length > 0 || unreadCount > 0 || latestPersonEntry !== null;
   const renderComposer = () => <div className="taskforce-foot">{failure || snapshot.error ? <p className="taskforce-error" role="alert">{t("taskforce.failed")} {snapshot.error ? <button type="button" className="taskforce-link" onClick={() => void loadTaskforce(id)}>{t("taskforce.retry")}</button> : null}</p> : null}
+    {state && showComposerBar ? (
+      <div className="taskforce-composer-bar">
+        {groupedStatuses.length > 0 ? (
+          <div className="taskforce-status-list" role="status" aria-live="polite">
+            {groupedStatuses.map(({ kind, names }) => (
+              <span key={kind} className={`taskforce-status-item is-${kind}`} data-status={kind}>
+                <span className="taskforce-status-names">{names.join(", ")}</span>
+                <span className="taskforce-status-sep" aria-hidden="true">·</span>
+                <span className="taskforce-status-label">{t(`taskforce.status.${kind}`)}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <div className="taskforce-composer-actions">
+          {unreadCount > 0 && firstUnreadEntry ? (
+            <button
+              type="button"
+              className="taskforce-composer-action taskforce-unread-jump"
+              aria-label={t("taskforce.jumpToUnreadAria", { count: unreadCount })}
+              onClick={jumpToFirstUnread}
+            >
+              {t("taskforce.jumpToUnread", { count: unreadCount })}
+            </button>
+          ) : null}
+          {latestPersonEntry ? (
+            <button
+              type="button"
+              className="taskforce-composer-action taskforce-supersede-toggle"
+              aria-pressed={supersedesSeq !== null}
+              title={supersedesSeq !== null ? t("taskforce.replaceCancel") : t("taskforce.replacePrevious")}
+              onClick={() => setSupersedesSeq((current) => (current !== null ? null : latestPersonEntry.seq))}
+            >
+              {supersedesSeq !== null
+                ? `${t("taskforce.replacingPrevious", { excerpt: supersedeTargetExcerpt || `#${supersedesSeq}` })} ×`
+                : t("taskforce.replacePrevious")}
+            </button>
+          ) : null}
+        </div>
+      </div>
+    ) : null}
     {state ? <CommodoreComposer t={composerT} theaterId={state.id} surface="taskforce" active
       trailingActions={chatWidth ? <CommodoreChatWidthButton t={composerT} variant="composer" /> : null}
       placeholder={composerPlaceholder} ariaLabel={t("taskforce.aria.composer")} allowedCommodoreIds={state.members} attachmentPort={port} attachmentLimits={{ max: MAX_TASKFORCE_IMAGES, bytes: MAX_TASKFORCE_IMAGE_BYTES }} sender={async ({ text, attachmentIds, references, clientSendId }) => {
@@ -611,21 +1074,24 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
         if (reference.kind === "plugin") return reference.label ?? reference.id;
         return "";
       }).trim();
+      const targetSupersedes = supersedesSeq;
       let receipt: { entryId: string } | undefined;
       await mutateTaskforce("post", {
         taskforceId: state.id,
         text: plain,
         ...(mentions.length ? { mentions } : {}),
+        ...(targetSupersedes !== null ? { supersedes: targetSupersedes } : {}),
         ...(contextReferences.length ? { contextReferences } : {}),
         ...(images.length ? { images } : {}),
       }, (entry) => {
         if (entry.speaker.kind === "person") receipt = { entryId: String(entry.seq) };
       }, clientSendId);
+      setSupersedesSeq(null);
       for (const imageId of attachmentIds) payloads.delete(imageId);
       return receipt;
     }} onFail={() => setFailure(true)} onClear={() => setFailure(false)} /> : null}</div>;
   // 입력창 위 줄은 사령관 대화와 같은 오른쪽 끝 요약(쿼터 링)을 싣는다. 설정 칩이 없으니 진행 줄은 왼쪽 그대로다(폰은 요약을 세우지 않는다).
-  return <div className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation entries={items} participants={participants} working={working} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} cards={cards} composer={renderComposer()} inlineWorking workingCapsule="taskforce" composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
+  return <div ref={rootRef} className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation entries={items} participants={participants} working={emptyWorking} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} reveal={reveal} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
 }
 
 const cardGlyph = (path: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;

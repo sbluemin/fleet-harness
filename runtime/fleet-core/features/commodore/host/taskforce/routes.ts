@@ -89,7 +89,12 @@ export function createTaskforceRoutes(
   };
   /** 읽을 때의 판단 스냅샷 — 사건과 같은 모양에서 `op`만 뺀다. 아직 판단이 없으면 빈 모습이다. */
   const judgingOf = (state: TaskforceState): TaskforceJudgingStatus => state.judging
-    ? { taskforceId: state.id, judging: state.chain.paused ? [] : [...state.judging.judging], outcomes: { ...state.judging.outcomes }, at: state.judging.at }
+    ? {
+      taskforceId: state.id,
+      judging: state.chain.paused ? [] : [...state.judging.judging],
+      ...(state.judging.reviewing ? { reviewing: state.chain.paused ? [] : [...state.judging.reviewing] } : {}),
+      outcomes: { ...state.judging.outcomes }, at: state.judging.at,
+    }
     : { taskforceId: state.id, judging: [], outcomes: {}, at: 0 };
 
   const image: RouteHandler = ({ req, res }) => {
@@ -116,7 +121,7 @@ export function createTaskforceRoutes(
       const taskforce = read(taskforceId);
       return { taskforce, judging: judgingOf(taskforce), ...store.readLedger(taskforceId, { ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { before } : {}) }) };
     }) },
-    { name: TASKFORCE_ROUTE_NAMES.post, method: "POST", summary: "Post the person's utterance to a TaskForce.", handler: json(taskforcePostSchema, ({ taskforceId, text, mentions = [], replyTo, images = [], contextReferences = [] }, req) => {
+    { name: TASKFORCE_ROUTE_NAMES.post, method: "POST", summary: "Post the person's utterance to a TaskForce.", handler: json(taskforcePostSchema, ({ taskforceId, text, mentions = [], replyTo, supersedes, images = [], contextReferences = [] }, req) => {
       const clientSendId = z.uuid().safeParse(req.headers?.["x-fleet-client-send"]).data;
       read(taskforceId);
       for (const member of mentions) known(member);
@@ -144,6 +149,7 @@ export function createTaskforceRoutes(
         const { state, entry } = store.append(taskforceId, {
           speaker: { kind: "person" }, text, mentions,
           ...(replyTo !== undefined ? { replyTo } : {}),
+          ...(supersedes !== undefined ? { supersedes } : {}),
           ...(saved.length ? { images: saved } : {}),
           ...(resolvedContextReferences.length ? { contextReferences: resolvedContextReferences } : {}),
         }, clientSendId);

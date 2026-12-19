@@ -73,7 +73,11 @@ export function findItemIndexForEntryId(items: readonly GroupConversationItem[],
     const item = items[i]!;
     switch (item.kind) {
       case "entry":
-        if (item.entry.id === entryId || ("report" in item && item.report?.id === entryId)) return i;
+        if (
+          item.entry.id === entryId
+          || (item.entry.kind === "note" && item.entry.entryIds?.includes(entryId))
+          || ("report" in item && item.report?.id === entryId)
+        ) return i;
         break;
       case "notes":
         if (item.id === entryId || item.writing?.id === entryId || item.notes.some((note) => note.id === entryId)) return i;

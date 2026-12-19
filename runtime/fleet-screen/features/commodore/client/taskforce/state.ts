@@ -1,32 +1,41 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { subscribe as subscribeConsoleStore } from "../../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { CommodoreClientDeps } from "../deps.js";
 import { post } from "../request.js";
 import { noteSentBubbleEcho } from "../../../execution/client/composer-primitives/sent-bubble.js";
-import { TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingSnapshot, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { computeTaskforceUnreadCount, type TaskforceReadCursor } from "./display-model.js";
 
 export const TASKFORCES_RETAIN_KEY = "commodore:taskforces";
+export const TASKFORCE_READ_CURSOR_STORAGE_KEY = "fleet-console.taskforce.readCursor.v1";
 
 type LocalEntry = TaskforceLedgerEntry & { readonly receivedAt?: number };
+type OutcomesMap = Readonly<TaskforceJudgingSnapshot["outcomes"]>;
+const EMPTY_OUTCOMES: OutcomesMap = {};
 
 type Snapshot = {
   readonly state?: TaskforceState;
   readonly entries: readonly LocalEntry[];
   readonly judging: readonly string[];
+  readonly reviewing: readonly string[];
+  readonly outcomes: OutcomesMap;
   readonly judgingAt: number;
   readonly hasMore: boolean;
   readonly loaded: boolean;
   readonly error: boolean;
 };
-const EMPTY: Snapshot = { entries: [], judging: [], judgingAt: -1, hasMore: false, loaded: false, error: false };
+const EMPTY: Snapshot = { entries: [], judging: [], reviewing: [], outcomes: EMPTY_OUTCOMES, judgingAt: -1, hasMore: false, loaded: false, error: false };
 type ReadResult = TaskforceLedgerPage & { readonly taskforce: TaskforceState; readonly judging: TaskforceJudgingStatus };
 
 interface TaskforcesBucket {
   readonly snapshots: Map<string, Snapshot>;
   readonly removed: Set<string>;
+  readonly readCursors: Map<string, TaskforceReadCursor>;
+  cursorsHydrated: boolean;
   summaries: readonly TaskforceSummary[];
   version: number;
   refreshFlight: Promise<void> | null;
@@ -39,6 +48,8 @@ function createTaskforcesBucket(): TaskforcesBucket {
   return {
     snapshots: new Map(),
     removed: new Set(),
+    readCursors: new Map(),
+    cursorsHydrated: false,
     summaries: [],
     version: 0,
     refreshFlight: null,
@@ -54,8 +65,65 @@ function disposeTaskforcesBucket(bucket: TaskforcesBucket): void {
   bucket.flights.clear();
   bucket.snapshots.clear();
   bucket.removed.clear();
+  bucket.readCursors.clear();
+  bucket.cursorsHydrated = false;
   bucket.summaries = [];
   bucket.listeners.clear();
+}
+
+function resolveCursorStorage(server: ServerStore | null) {
+  return server?.storage ?? getOptionalScreenStorage()?.device ?? null;
+}
+
+function ensureCursorsHydrated(bucket: TaskforcesBucket, server: ServerStore | null): void {
+  if (bucket.cursorsHydrated) return;
+  bucket.cursorsHydrated = true;
+  const storage = resolveCursorStorage(server);
+  if (!storage) return;
+  const raw = storage.get(TASKFORCE_READ_CURSOR_STORAGE_KEY);
+  if (!raw) return;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+    for (const [id, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!entry || typeof entry !== "object") continue;
+      const candidate = entry as { seq?: unknown; readCommodoreCount?: unknown };
+      if (
+        typeof candidate.seq === "number" && Number.isFinite(candidate.seq) && candidate.seq >= 0
+        && typeof candidate.readCommodoreCount === "number" && Number.isFinite(candidate.readCommodoreCount) && candidate.readCommodoreCount >= 0
+      ) {
+        bucket.readCursors.set(id, {
+          seq: Math.floor(candidate.seq),
+          readCommodoreCount: Math.floor(candidate.readCommodoreCount),
+        });
+      }
+    }
+  } catch {
+    /* ignore malformed browser storage */
+  }
+}
+
+function persistReadCursors(bucket: TaskforcesBucket, server: ServerStore | null): void {
+  const storage = resolveCursorStorage(server);
+  if (!storage) return;
+  if (bucket.readCursors.size === 0) {
+    storage.set(TASKFORCE_READ_CURSOR_STORAGE_KEY, null);
+    return;
+  }
+  const serialized: Record<string, TaskforceReadCursor> = {};
+  for (const [id, cursor] of bucket.readCursors) serialized[id] = cursor;
+  storage.set(TASKFORCE_READ_CURSOR_STORAGE_KEY, JSON.stringify(serialized));
+}
+
+function seedReadCursorIfAbsent(bucket: TaskforcesBucket, server: ServerStore | null, id: string, seq: number, commodoreCount: number): boolean {
+  ensureCursorsHydrated(bucket, server);
+  if (bucket.readCursors.has(id)) return false;
+  bucket.readCursors.set(id, {
+    seq: Math.max(0, Math.floor(Number.isFinite(seq) ? seq : 0)),
+    readCommodoreCount: Math.max(0, Math.floor(Number.isFinite(commodoreCount) ? commodoreCount : 0)),
+  });
+  persistReadCursors(bucket, server);
+  return true;
 }
 
 /** 호스트 앱(`App`) 설치 수명 동안 공유되는 능력 객체 — M1-다 전환에서 앱이 유지되므로 모듈 단위로 보관한다. */
@@ -139,6 +207,28 @@ export const subscribeTaskforces = (listener: () => void): (() => void) => {
 export const readTaskforces = (): readonly TaskforceSummary[] => resolveBucket().bucket.summaries;
 export const wasTaskforceRemoved = (id: string): boolean => resolveBucket().bucket.removed.has(id);
 export const readTaskforce = (id: string): Snapshot => readBucketTaskforce(resolveBucket().bucket, id);
+export function readTaskforceCursor(id: string, targetServer?: ServerStore | null): TaskforceReadCursor | undefined {
+  const { bucket, server } = resolveBucket(targetServer ?? undefined);
+  ensureCursorsHydrated(bucket, server);
+  return bucket.readCursors.get(id);
+}
+export function markTaskforceRead(id: string, seq: number, readCommodoreCount: number, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer ?? undefined);
+  if (bucket.disposed || bucket.removed.has(id)) return;
+  ensureCursorsHydrated(bucket, server);
+  const nextSeq = Math.max(0, Math.floor(Number.isFinite(seq) ? seq : 0));
+  const nextCount = Math.max(0, Math.floor(Number.isFinite(readCommodoreCount) ? readCommodoreCount : 0));
+  const existing = bucket.readCursors.get(id);
+  if (existing && (nextSeq < existing.seq || (nextSeq === existing.seq && nextCount <= existing.readCommodoreCount))) {
+    return;
+  }
+  bucket.readCursors.set(id, {
+    seq: existing ? Math.max(existing.seq, nextSeq) : nextSeq,
+    readCommodoreCount: existing ? Math.max(existing.readCommodoreCount, nextCount) : nextCount,
+  });
+  persistReadCursors(bucket, server);
+  emitBucket(bucket, server);
+}
 export function useTaskforces(): readonly TaskforceSummary[] {
   const contextServer = useOptionalActiveServerStore();
   const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
@@ -151,15 +241,66 @@ export function useTaskforce(id: string): Snapshot {
   const getSnapshot = useCallback(() => readBucketTaskforce(resolveBucket(contextServer ?? undefined).bucket, id), [contextServer, id]);
   return useSyncExternalStore(subscribe, getSnapshot, () => EMPTY);
 }
+export function useTaskforceCursor(id: string): TaskforceReadCursor | undefined {
+  const contextServer = useOptionalActiveServerStore();
+  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
+  const getSnapshot = useCallback(() => {
+    const { bucket, server } = resolveBucket(contextServer ?? undefined);
+    ensureCursorsHydrated(bucket, server);
+    return bucket.readCursors.get(id);
+  }, [contextServer, id]);
+  return useSyncExternalStore(subscribe, getSnapshot, () => undefined);
+}
+export function useTaskforceUnreadCount(summary: Pick<TaskforceSummary, "id" | "lastSeq" | "counts">): number {
+  const contextServer = useOptionalActiveServerStore();
+  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
+  const getSnapshot = useCallback(() => {
+    const { bucket, server } = resolveBucket(contextServer ?? undefined);
+    ensureCursorsHydrated(bucket, server);
+    const cursor = bucket.readCursors.get(summary.id);
+    return computeTaskforceUnreadCount(
+      { lastSeq: summary.lastSeq ?? 0, counts: summary.counts ?? { person: 0, commodore: 0 } },
+      cursor,
+    );
+  }, [contextServer, summary.id, summary.lastSeq, summary.counts]);
+  return useSyncExternalStore(subscribe, getSnapshot, () => 0);
+}
 
-function rememberState(bucket: TaskforcesBucket, state: TaskforceState): void {
+function resolveReviewing(judging: readonly string[], reviewing: readonly string[] | undefined): readonly string[] {
+  if (reviewing === undefined) return judging;
+  const active = new Set(judging);
+  return reviewing.filter((id) => active.has(id));
+}
+
+function rememberState(bucket: TaskforcesBucket, server: ServerStore | null, state: TaskforceState): void {
   if (bucket.removed.has(state.id)) return;
+  seedReadCursorIfAbsent(bucket, server, state.id, state.lastSeq ?? 0, state.counts?.commodore ?? 0);
   const old = readBucketTaskforce(bucket, state.id);
   const chainPaused = state.chain?.paused === true;
-  const nextJudging = chainPaused ? [] : old.judging;
-  bucket.snapshots.set(state.id, { ...old, state, judging: nextJudging });
+  const incomingJudging = state.judging && old.judgingAt < state.judging.at ? state.judging : null;
+  const rawJudging = incomingJudging ? incomingJudging.judging : old.judging;
+  const rawReviewing = incomingJudging ? resolveReviewing(incomingJudging.judging, incomingJudging.reviewing) : old.reviewing;
+  const nextJudging = chainPaused ? [] : rawJudging;
+  const nextReviewing = chainPaused ? [] : rawReviewing;
+  const nextOutcomes = incomingJudging ? incomingJudging.outcomes : old.outcomes;
+  const nextJudgingAt = incomingJudging ? incomingJudging.at : old.judgingAt;
+  bucket.snapshots.set(state.id, {
+    ...old,
+    state,
+    judging: nextJudging,
+    reviewing: nextReviewing,
+    outcomes: nextOutcomes,
+    judgingAt: nextJudgingAt,
+  });
   const previous = bucket.summaries.find((summary) => summary.id === state.id);
-  const summary: TaskforceSummary = { ...state, judging: nextJudging, chainPaused, ...(previous?.preview ? { preview: previous.preview } : {}) };
+  const summary: TaskforceSummary = {
+    ...state,
+    counts: state.counts ?? { person: 0, commodore: 0 },
+    lastSeq: state.lastSeq ?? 0,
+    judging: nextJudging,
+    chainPaused,
+    ...(previous?.preview ? { preview: previous.preview } : {}),
+  };
   bucket.summaries = [...bucket.summaries.filter((row) => row.id !== state.id), summary].sort((a, b) => (b.preview?.at ?? b.createdAt) - (a.preview?.at ?? a.createdAt));
 }
 
@@ -191,8 +332,16 @@ function rememberJudging(bucket: TaskforcesBucket, status: TaskforceJudgingStatu
   if (bucket.removed.has(status.taskforceId)) return;
   const previous = readBucketTaskforce(bucket, status.taskforceId);
   if (previous.judgingAt > status.at) return;
-  const effectiveJudging = previous.state?.chain?.paused === true ? [] : status.judging;
-  bucket.snapshots.set(status.taskforceId, { ...previous, judging: effectiveJudging, judgingAt: status.at });
+  const paused = previous.state?.chain?.paused === true;
+  const effectiveJudging = paused ? [] : status.judging;
+  const effectiveReviewing = paused ? [] : resolveReviewing(status.judging, status.reviewing);
+  bucket.snapshots.set(status.taskforceId, {
+    ...previous,
+    judging: effectiveJudging,
+    reviewing: effectiveReviewing,
+    outcomes: status.outcomes ?? EMPTY_OUTCOMES,
+    judgingAt: status.at,
+  });
   bucket.summaries = bucket.summaries.map((row) => row.id === status.taskforceId ? { ...row, judging: effectiveJudging } : row);
 }
 
@@ -210,6 +359,8 @@ function forgetTaskforce(bucket: TaskforcesBucket, server: ServerStore | null, i
   bucket.removed.add(id);
   bucket.summaries = bucket.summaries.filter((row) => row.id !== id);
   bucket.snapshots.delete(id);
+  ensureCursorsHydrated(bucket, server);
+  if (bucket.readCursors.delete(id)) persistReadCursors(bucket, server);
   for (const listener of [...taskforceRemovedListeners]) listener(id, server);
 }
 
@@ -237,6 +388,7 @@ export function refreshTaskforces(targetServer?: ServerStore | null): Promise<vo
       if (started !== bucket.version) continue;
       bucket.summaries = result.taskforces.filter((row) => !bucket.removed.has(row.id));
       for (const row of bucket.summaries) {
+        seedReadCursorIfAbsent(bucket, server, row.id, row.lastSeq ?? 0, row.counts?.commodore ?? 0);
         const previous = readBucketTaskforce(bucket, row.id);
         if (previous.judgingAt < 0) bucket.snapshots.set(row.id, { ...previous, judging: row.judging });
       }
@@ -266,9 +418,11 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
       if (bucket.disposed || installedDeps !== owner || bucket.removed.has(id)) return;
       const current = readBucketTaskforce(bucket, id);
       // 같은 seq의 주제 편집도 실시간 상태가 우선한다. 과거 페이지로 새 상태를 되돌리지 않는다.
-      if (current.state === oldState || (current.state?.lastSeq ?? -1) < result.taskforce.lastSeq) rememberState(bucket, result.taskforce);
+      const currentLastSeq = current.state?.lastSeq ?? -1;
+      const incomingLastSeq = result.taskforce.lastSeq ?? 0;
+      if ((current.state === oldState && currentLastSeq <= incomingLastSeq) || currentLastSeq < incomingLastSeq) rememberState(bucket, server, result.taskforce);
       rememberEntries(bucket, id, result.entries);
-      if (result.judging && (readBucketTaskforce(bucket, id).judging === oldJudging || result.judging.at > readBucketTaskforce(bucket, id).judgingAt)) rememberJudging(bucket, result.judging);
+      if (result.judging && (readBucketTaskforce(bucket, id).judging === oldJudging || result.judging.at >= readBucketTaskforce(bucket, id).judgingAt)) rememberJudging(bucket, result.judging);
       const updated = readBucketTaskforce(bucket, id);
       bucket.snapshots.set(id, { ...updated, loaded: true, error: false, hasMore: older || !updated.loaded ? result.hasMore : updated.hasMore });
     }).catch(() => { if (!bucket.disposed && installedDeps === owner && !bucket.removed.has(id)) bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), error: true }); })
@@ -284,7 +438,7 @@ export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUT
   if (bucket.disposed || installedDeps !== owner) return;
   if (result.taskforce) {
     const id = result.taskforce.id;
-    if ((readBucketTaskforce(bucket, id).state?.lastSeq ?? -1) <= result.taskforce.lastSeq) rememberState(bucket, result.taskforce);
+    if ((readBucketTaskforce(bucket, id).state?.lastSeq ?? -1) <= (result.taskforce.lastSeq ?? 0)) rememberState(bucket, server, result.taskforce);
     if (result.entry) {
       if (!bucket.snapshots.get(id)?.entries.some((entry) => entry.seq === result.entry?.seq)) noteSentBubbleEcho(clientSendId, String(result.entry.seq));
       rememberEntries(bucket, id, [result.entry]);
@@ -308,7 +462,7 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     const event = payload as TaskforceEvent | null;
     if (!event?.op?.startsWith("taskforce-")) return;
     const id = event.taskforceId;
-    if (event.op === "taskforce-state") rememberState(bucket, event.state);
+    if (event.op === "taskforce-state") rememberState(bucket, server, event.state);
     if (event.op === "taskforce-ledger") {
       if (event.entry.speaker.kind === "person") noteSentBubbleEcho(event.clientSendId, String(event.entry.seq));
       rememberEntries(bucket, id, [event.entry], Date.now());
@@ -322,7 +476,7 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     const { bucket, server } = resolveBucket();
     if (bucket.disposed) return;
     for (const [id, snapshot] of bucket.snapshots) {
-      bucket.snapshots.set(id, { ...snapshot, judging: [], judgingAt: -1 });
+      bucket.snapshots.set(id, { ...snapshot, judging: [], reviewing: [], outcomes: EMPTY_OUTCOMES, judgingAt: -1 });
       if (snapshot.loaded) void loadTaskforce(id, false, server);
     }
     emitBucket(bucket, server);
