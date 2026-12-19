@@ -79,6 +79,8 @@ export type TaskforceLedgerEntry = {
   text: string;
   mentions: string[];
   replyTo?: number;
+  /** 명시적 replyTo가 없고 그 턴에 전달된 판단 대상이 하나일 때만 쓰는 화면용 연결. */
+  respondingTo?: number;
   /** 사람이 명시적으로 대체한 앞선 사람 발언의 seq. 일반 답글과 보충 질문은 생략한다. */
   supersedes?: number;
   /** topic-changed의 변경 전 주제. 변경 후 주제는 text에 남긴다. */
