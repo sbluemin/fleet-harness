@@ -686,6 +686,10 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       unsubscribeReconnect?.();
       unsubscribeReconnect = null;
       listeners.clear();
+      if (manualExpandedCommodores.size > 0) {
+        manualExpandedCommodores.clear();
+        notifyManualExpand();
+      }
       setBrowserColumnOpen(surface, false);
     },
   };

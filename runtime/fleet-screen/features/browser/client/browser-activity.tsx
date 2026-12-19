@@ -33,14 +33,40 @@ function BrowserHandoffCard({
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
-  const hasTimer = handoff.expiresAt !== undefined;
+  const expiresAt = handoff.expiresAt;
+  const hasTimer = expiresAt !== undefined;
 
   useEffect(() => {
-    if (!hasTimer) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [hasTimer]);
+    if (expiresAt === undefined) return;
+    let timer: number | null = null;
+    const stop = (): void => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const sync = (): void => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= expiresAt || document.visibilityState === "hidden") {
+        stop();
+        return;
+      }
+      if (timer === null) {
+        timer = window.setInterval(() => {
+          const next = Date.now();
+          setNow(next);
+          if (next >= expiresAt) stop();
+        }, 1_000);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [expiresAt]);
 
   const countdown = handoff.expiresAt !== undefined ? formatHandoffCountdown(handoff.expiresAt, now) : null;
   const tabLabel = handoff.tabTitle

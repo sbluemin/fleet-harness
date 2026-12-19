@@ -1426,7 +1426,15 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const blank = url === "" || url === "about:blank";
     const loadedHere = postBody !== null || url.startsWith("blob:");
     let announced = false;
+    let holdTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearHoldTimer = (): void => {
+      if (holdTimer !== null) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    };
     const announce = (target: string, loaded = false): void => {
+      clearHoldTimer();
       if (announced || !live.has(id)) return;
       announced = true;
       push({ popups: [{ viewId: id, openerViewId: openerId, url: target, ...(background ? { background: true } : {}), ...(loaded ? { loaded: true } : {}), ...(windowPopup ? { windowPopup: true } : {}) }] });
@@ -1434,18 +1442,23 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       if (bounds) reportSize(id, bounds);
     };
     let holding = guest !== undefined && !blank && !loadedHere;
-    guest?.on("will-frame-navigate", (event) => {
+    const onWillFrameNavigate = (event: { isMainFrame: boolean; preventDefault: () => void; url: string }): void => {
       if (!holding || !event.isMainFrame) return;
       holding = false;
+      clearHoldTimer();
       event.preventDefault();
-      void guest.loadURL("about:blank").catch(() => undefined);
+      void guest?.loadURL("about:blank").catch(() => undefined);
       announce(event.url);
-    });
+    };
+    guest?.on("will-frame-navigate", onWillFrameNavigate);
     const contents = create(spec, guest) ?? guest ?? null;
-    pendingPopups.set(id, setTimeout(() => {
-      pendingPopups.delete(id);
-      if (live.has(id)) { log("browser window was not adopted; closing it"); drop(id, true); }
-    }, POPUP_ADOPT_MS));
+    if (live.has(id)) {
+      pendingPopups.set(id, setTimeout(() => {
+        clearHoldTimer();
+        pendingPopups.delete(id);
+        if (live.has(id)) { log("browser window was not adopted; closing it"); drop(id, true); }
+      }, POPUP_ADOPT_MS));
+    }
     if (!guest && contents && loadedHere) {
       const contentType = postBody ? (postBody.boundary && !/boundary=/iu.test(postBody.contentType) ? `${postBody.contentType}; boundary=${postBody.boundary}` : postBody.contentType) : null;
       void contents.loadURL(url, { httpReferrer: details.referrer, ...(postBody ? { postData: postBody.data, extraHeaders: `Content-Type: ${contentType}\n` } : {}) }).catch(() => undefined);
@@ -1455,7 +1468,15 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     // 셸이 만든 뷰는 about:blank 에 서 있다 — 바로 알리면 Console 이 준비한 뒤 그 주소로 보낸다.
     else if (!guest) announce(url);
     // 첫 이동이 오지 않으면(붙잡지 못하면) 그 주소대로 둔 채 알린다 — 준비 스크립트가 첫 문서에 늦을 뿐 창은 산다.
-    else setTimeout(() => { if (holding) { holding = false; announce(url); } }, 2_000);
+    else if (live.has(id)) {
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (holding) { holding = false; announce(url); }
+      }, 2_000);
+    } else {
+      holding = false;
+      guest?.off?.("will-frame-navigate", onWillFrameNavigate);
+    }
     return contents as WebContents;
   };
 
@@ -1814,6 +1835,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       recorder = null;
     }
     for (const task of [...captureTasks]) task.expire();
+    for (const timer of pendingPopups.values()) clearTimeout(timer);
+    pendingPopups.clear();
     for (const id of [...live.keys()]) drop(id, false);
     deps.surface.dispose();
     executed.clear();

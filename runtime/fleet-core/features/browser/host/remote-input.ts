@@ -344,13 +344,25 @@ export function createRemoteSelectRegistry(options: RemoteSelectRegistryOptions 
   open(tabId: string, sessionId: string, hit: SelectProbeHit): RemoteBrowserSelectPopup;
   take(popupId: string, tabId: string): SelectEntry | null;
   sweep(now?: number): number;
+  clear(predicate?: (entry: SelectEntry) => boolean): number;
 } {
   const now = options.now ?? Date.now;
   const ttlMs = options.ttlMs ?? DEFAULT_SELECT_TTL_MS;
   let seq = 0;
   const entries = new Map<string, SelectEntry>();
+  const sweep = (current = now()): number => {
+    let dropped = 0;
+    for (const [id, entry] of entries) {
+      if (current - entry.at > ttlMs) {
+        entries.delete(id);
+        dropped += 1;
+      }
+    }
+    return dropped;
+  };
   return {
     open(tabId, sessionId, hit) {
+      sweep();
       seq += 1;
       const popup: RemoteBrowserSelectPopup = {
         id: `sel-${tabId}-${seq}`,
@@ -363,16 +375,22 @@ export function createRemoteSelectRegistry(options: RemoteSelectRegistryOptions 
       return popup;
     },
     take(popupId, tabId) {
+      sweep();
       const entry = entries.get(popupId);
       if (!entry || entry.popup.tabId !== tabId) return null;
       entries.delete(popupId);
-      if (now() - entry.at > ttlMs) return null;
       return entry;
     },
-    sweep(current = now()) {
+    sweep,
+    clear(predicate) {
+      if (!predicate) {
+        const dropped = entries.size;
+        entries.clear();
+        return dropped;
+      }
       let dropped = 0;
       for (const [id, entry] of entries) {
-        if (current - entry.at > ttlMs) {
+        if (predicate(entry)) {
           entries.delete(id);
           dropped += 1;
         }

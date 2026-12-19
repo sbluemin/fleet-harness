@@ -67,7 +67,7 @@ export class ViewerFrameTimeoutError extends Error {
   constructor() { super("frame_timeout"); this.name = "ViewerFrameTimeoutError"; }
 }
 
-interface FrameWaiter { readonly afterSeq: number; readonly resolve: (frame: BrowserViewerFrame) => void; readonly reject: (error: Error) => void; readonly timer: ReturnType<typeof setTimeout> }
+interface FrameWaiter { readonly afterSeq: number; readonly resolve: (frame: BrowserViewerFrame) => void; readonly reject: (error: Error) => void; readonly timer: ReturnType<typeof setTimeout>; readonly detachAbort?: () => void }
 interface WatchTicket { live: boolean; readonly remote: boolean }
 
 /** 답이 가리킨 대화상자가 지금 열린 것이 아니거나 이미 답이 가는 중이다 — 다음 대화상자에 잘못 적용하지 않고 아무것도 보내지 않는다. */
@@ -440,6 +440,7 @@ export class DesktopEngine implements CdpClient {
     this.frames.clear();
     for (const viewId of [...this.watchTickets.keys()]) this.clearWatch(viewId);
     for (const view of [...this.views.keys()]) this.dropView(view);
+    this.contextProfiles.clear();
     for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(new CdpError("desktop", -32000, "desktop_browser_disconnected")); }
     this.pending.clear();
     this.publish();
@@ -523,6 +524,7 @@ export class DesktopEngine implements CdpClient {
         if (frame.seq <= waiter.afterSeq) continue;
         waiters.delete(waiter);
         clearTimeout(waiter.timer);
+        waiter.detachAbort?.();
         waiter.resolve(frame);
       }
       if (waiters.size === 0) this.frameWaiters.delete(viewId);
@@ -548,14 +550,16 @@ export class DesktopEngine implements CdpClient {
     if (ready) return Promise.resolve(ready);
     if (signal?.aborted) return Promise.reject(new ViewerFrameTimeoutError());
     return new Promise((resolve, reject) => {
-      const waiter: FrameWaiter = { afterSeq, resolve, reject, timer: setTimeout(() => {
+      let waiter: FrameWaiter;
+      const onAbort = () => { this.forgetWaiter(viewId, waiter); reject(new ViewerFrameTimeoutError()); };
+      const detachAbort = signal ? () => signal.removeEventListener("abort", onAbort) : undefined;
+      waiter = { afterSeq, resolve, reject, timer: setTimeout(() => {
         this.forgetWaiter(viewId, waiter);
         reject(new ViewerFrameTimeoutError());
-      }, Math.max(0, waitMs)) };
+      }, Math.max(0, waitMs)), detachAbort };
       let waiters = this.frameWaiters.get(viewId);
       if (!waiters) { waiters = new Set(); this.frameWaiters.set(viewId, waiters); }
       waiters.add(waiter);
-      const onAbort = () => { this.forgetWaiter(viewId, waiter); reject(new ViewerFrameTimeoutError()); };
       signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
@@ -626,6 +630,7 @@ export class DesktopEngine implements CdpClient {
 
   private forgetWaiter(viewId: string, waiter: FrameWaiter): void {
     clearTimeout(waiter.timer);
+    waiter.detachAbort?.();
     const waiters = this.frameWaiters.get(viewId);
     waiters?.delete(waiter);
     if (waiters?.size === 0) this.frameWaiters.delete(viewId);
@@ -635,7 +640,7 @@ export class DesktopEngine implements CdpClient {
     const waiters = this.frameWaiters.get(viewId);
     if (!waiters) return;
     this.frameWaiters.delete(viewId);
-    for (const waiter of waiters) { clearTimeout(waiter.timer); waiter.reject(error); }
+    for (const waiter of waiters) { clearTimeout(waiter.timer); waiter.detachAbort?.(); waiter.reject(error); }
   }
 
   private async createView(partition: string, url: string): Promise<string> {
