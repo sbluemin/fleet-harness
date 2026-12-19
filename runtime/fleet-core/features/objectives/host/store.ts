@@ -1,4 +1,6 @@
 import { boardFromDocument, documentFromBoard, documentFromObjective, type ObjectiveDocument } from "./storage-codec.js";
+import { createCommanderContext, type CommanderContext } from "./commander-context.js";
+import { maskBoardText } from "./memory-board.js";
 import { createStandingDecisions } from "./standing-decisions.js";
 import type { ObjectiveBoardStorage } from "./storage.js";
 import { wakeReadSchema, type WakeReadState } from "./wake-changes.js";
@@ -29,6 +31,7 @@ import {
   storedDecisionFieldsSchema,
   storedExtensionsSchema,
   storedPersonHoldSchema,
+  storedRetrospectiveRefs,
 } from "./schemas/types.js";
 import {
   MAX_CRITERIA,
@@ -80,6 +83,7 @@ import {
   type MissionPatchInput,
   type StoredEdge,
   type StoredObjective,
+  type RetrospectiveRef,
   type PendingCommander,
   type StoredRecord,
   type StoredMission,
@@ -147,7 +151,7 @@ export interface ObjectiveStoreOptions {
   /** 호스트가 떠 있는 구성원의 모델을 바꿀 수 있다 — 메뉴가 「지금·이번 턴 뒤」를 말한다. */
   readonly liveSwitch?: boolean;
   /** 공개 콘솔 제어 관측 — 실패 outcome 및 상태 투영에 쓴다. */
-  readonly observe?: (objectiveId: string) => { readonly lifecycle: string; readonly activity: string; readonly output?: { readonly outcome?: string } } | null;
+  readonly observe?: (objectiveId: string) => { readonly generation?: string; readonly lifecycle: string; readonly activity: string; readonly output?: { readonly outcome?: string } } | null;
   /** 임무에 담당 시각이 새로 남으면 — 무보고 감시를 걸 때 쓴다. */
   readonly onAssignment?: (objectiveId: string) => void;
 }
@@ -202,6 +206,8 @@ export interface ObjectivePatch {
 }
 
 export interface ObjectiveStore {
+  prepareRetrospectives(objective: Objective, refs: readonly RetrospectiveRef[]): { skippedRetroRefs: number[]; rollback?: () => void };
+  readCommanderContext(objective: Objective, sessionLabel?: string): CommanderContext | undefined;
   standingDecisions(objectiveId: string): readonly { readonly id: string; readonly text: string }[];
   manageStanding: ReturnType<typeof createStandingDecisions>["manageStanding"];
   list(commodoreId: string): readonly Objective[];
@@ -548,6 +554,9 @@ function readObjective(dir: string, segment: string, commodoreId: string, suppli
       if (parsed.memberHistory !== undefined && !objectiveMemberHistorySchema.safeParse(parsed.memberHistory).success) throw new ObjectiveStoreError("invalid_stored_member_history");
       if (parsed.actions !== undefined && (!Array.isArray(parsed.actions) || parsed.actions.some((action) => !objectiveActionSchema.safeParse(action).success))) throw new ObjectiveStoreError("invalid_stored_actions");
       if (parsed.actionCounts !== undefined && (!parsed.actionCounts || typeof parsed.actionCounts !== "object" || Object.entries(parsed.actionCounts).some(([kind, count]) => !objectiveActionSchema.shape.kind.safeParse(kind).success || !Number.isSafeInteger(count) || count! < 0))) throw new ObjectiveStoreError("invalid_stored_actions");
+      for (const refs of [parsed.retrospectiveRefs, parsed.pendingRetrospectiveRefs]) {
+        if (refs !== undefined && !storedRetrospectiveRefs.safeParse(refs).success) throw new ObjectiveStoreError("invalid_stored_retrospective_refs");
+      }
       const extensions = storedExtensionsSchema.safeParse(parsed.extensions ?? []);
       if (!extensions.success || (parsed.extensionActive !== undefined && (parsed.extensionActive !== true || !extensions.data.length || parsed.done || parsed.handoff))) throw new ObjectiveStoreError("invalid_stored_extensions");
       const results = storedResultsSchema.safeParse(parsed.results === undefined ? [] : parsed.results);
@@ -851,6 +860,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       attachments: stored.attachments ?? [],
       results: stored.results ?? [],
       ...(stored.planRequest ? { planRequest: stored.planRequest, planRequestBy: stored.planRequestBy ?? "human" } : {}),
+      ...(stored.retrospectiveRefs?.length ? { retrospectiveRefs: stored.retrospectiveRefs } : {}),
       planning: stored.planning === true,
       criteriaOpen: stored.criteriaOpen === true,
       ...(stored.edited ? { edited: stored.edited } : {}),
@@ -1272,7 +1282,56 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     if (stat && !stat.isFile()) throw new ObjectiveStoreError("unsafe_path");
     return file;
   };
+  const commanderContext = createCommanderContext();
+  const generation = (id: string) => options.observe?.(id)?.generation ?? "";
+  // 소유자의 캐시 안에서만 원문을 찾는다. 보관은 허용하되 삭제·재개·재인계한 원문은 쓰지 않는다.
+  const lessons = (target: Objective, refs: readonly RetrospectiveRef[], skipped?: number[]) => {
+    const owner = load(target.commodoreId);
+    const seen = new Set<string>();
+    return refs.flatMap((ref, position) => {
+      const source = owner.get(ref.sourceObjectiveId);
+      const handoff = source?.handoff;
+      const item = handoff?.by === "commander" && handoff.at === ref.handoffAt ? handoff.retrospective?.fellShort?.[ref.index] : undefined;
+      const text = typeof item?.ifOnly === "string" ? maskBoardText(item.ifOnly) : "";
+      const key = JSON.stringify([ref.sourceObjectiveId, ref.index]);
+      if (!source?.done || source.removed || source.id === target.id || !text || seen.has(key) || (!source.pending && !objectiveNode(target.commodoreId, source.id))) {
+        skipped?.push(position);
+        return [];
+      }
+      seen.add(key);
+      return [{ ref, text }];
+    });
+  };
+
   const store: ObjectiveStore = {
+    prepareRetrospectives(objective, refs) {
+      const { id } = objective;
+      const { stored } = locate(id);
+      if (stored.retrospectiveRefs || commanderContext.hasRead(id, generation(id))) {
+        return { skippedRetroRefs: refs.map((_, position) => position) };
+      }
+      const skippedRetroRefs: number[] = [];
+      const selected = lessons(objective, refs, skippedRetroRefs).map(entry => entry.ref);
+      const previous = stored.pendingRetrospectiveRefs;
+      const pending = selected.length ? selected : undefined;
+      if (isDeepStrictEqual(previous, pending)) return { skippedRetroRefs };
+      update(id, current => ({ ...current, pendingRetrospectiveRefs: pending }), false);
+      // 전송 도중 조회가 끝났으면 실패가 그 확정을 되돌리지 않는다.
+      return { skippedRetroRefs, rollback: () => update(id, current =>
+        !current.retrospectiveRefs && current.pendingRetrospectiveRefs === pending
+          ? { ...current, pendingRetrospectiveRefs: previous } : current, false) };
+    },
+    readCommanderContext(objective, sessionLabel) {
+      const { id } = objective;
+      const { stored } = locate(id);
+      const refs = stored.retrospectiveRefs ?? stored.pendingRetrospectiveRefs;
+      return commanderContext.read(id, generation(id), sessionLabel ?? "", store.standingDecisions(id),
+        () => refs?.length ? lessons(objective, refs) : [],
+        delivered => {
+          if (stored.retrospectiveRefs || !stored.pendingRetrospectiveRefs) return;
+          update(id, current => ({ ...current, pendingRetrospectiveRefs: undefined, retrospectiveRefs: delivered }), false);
+        });
+    },
     wakeReads(objective) {
       try {
         const data = JSON.parse(fs.readFileSync(wakeReadFile(objective), "utf8"));
@@ -1283,7 +1342,10 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       try { writeFileExclusive(wakeReadFile(objective), Buffer.from(JSON.stringify(reads))); }
       catch { /* 확인 기록을 저장하지 못해도 턴과 도구는 성공한다. 다음 깨움에서 다시 보여 준다. */ }
     },
-    forgetOwner(commodoreId) { cache.delete(commodoreId); },
+    forgetOwner(commodoreId) {
+      cache.get(commodoreId)?.forEach((_, id) => commanderContext.forget(id));
+      cache.delete(commodoreId);
+    },
     list: (commodoreId) => visible(commodoreId).map(({ stored, node }) => project(stored, node)),
     records: (commodoreId) => visible(commodoreId, true).flatMap(({ stored, node }) => stored.removed ? [] : [project(stored, node)]),
     // 보관된 목표도 관계·복구·purge 소유권은 가진다. 활성 공급은 list만 사용한다.
@@ -1549,6 +1611,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
           if (options.storage) options.storage.forget(commodoreId, objectiveId);
           else fs.rmSync(objectiveDir(commodoreId, objectiveId), { recursive: true, force: true });
           objectives.delete(objectiveId);
+          commanderContext.forget(objectiveId);
           options.emit({ op: "remove", commodoreId, objectiveId: objectiveId });
         }
         // 세션이 사라져도 구성원 id와 역할은 남는다. 다음 개시가 같은 id로 다시 만들 수 있다.

@@ -699,6 +699,9 @@ export interface StoredObjective {
   readonly extensionActive?: true;
   /** 인계 기록 — 있으면 인계 대기를 지나 검토 대기다. */
   readonly handoff?: StoredHandoff;
+  /** 전달 전 참조는 보드에 공개하지 않는다. 확정한 빈 배열은 예산 등으로 한 건도 전달되지 않았다는 뜻이다. */
+  readonly pendingRetrospectiveRefs?: readonly RetrospectiveRef[];
+  readonly retrospectiveRefs?: readonly RetrospectiveRef[];
   readonly criteria?: readonly StoredCriterion[];
   readonly criteriaProposals?: readonly ObjectiveCriterionProposal[];
   readonly members?: readonly StoredMember[];
@@ -833,6 +836,13 @@ export interface ObjectiveCriterion {
   readonly met?: string;
 }
 
+/** 출처의 지휘관 인계 시각(ms)과 해당 회고의 fellShort 위치(0부터). */
+export interface RetrospectiveRef {
+  readonly sourceObjectiveId: string;
+  readonly handoffAt: number;
+  readonly index: number;
+}
+
 export interface Objective {
   readonly commodoreId: string;
   /** Commander Objective의 보관 위치에서 파생한다. active 휴면과 구별한다. */
@@ -873,6 +883,8 @@ export interface Objective {
   readonly awaitingReview: boolean;
   /** 인계 기록 — 검토 대기와 완료된 목표에 남는다. 사람이 넘겼으면 retrospective 가 null. */
   readonly handoff: ObjectiveHandoff | null;
+  /** 지휘관에게 실제로 전달한 회고만 담는다. */
+  readonly retrospectiveRefs?: readonly RetrospectiveRef[];
   readonly extensions: readonly ObjectiveExtension[];
   readonly extensionActive: boolean;
   readonly criteria: readonly ObjectiveCriterion[];

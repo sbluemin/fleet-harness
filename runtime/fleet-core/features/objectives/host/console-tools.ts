@@ -16,7 +16,7 @@ import { createLaunchService, type LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
 import { COMMODORE_TIDY_PREFIX, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
-import { followupSelectionSchema, objectiveRequestSourceSchema, patchObjectiveSchema } from "./schemas/types.js";
+import { followupSelectionSchema, objectiveRequestSourceSchema, patchObjectiveSchema, retroRefsInput } from "./schemas/types.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 import { consoleObjectivePage, createConsoleBoardViews, OBJECTIVE_READ_SECTIONS } from "./console-views.js";
 import { searchInputShape, searchObjectives, retrospectivePage } from "./search.js";
@@ -166,11 +166,24 @@ const detailActions = {
       memberId: ids.optional(),
     }).strict() },
 } as const;
-const detailTool = defineConsoleTool({
+const detailSpec = {
   name: "console_objectives_detail",
   description: "One objective board detail: briefing, missions, criteria and members. Its Commander plans the work.",
   actions: detailActions,
-});
+} as const;
+const detailTool = defineConsoleTool(detailSpec);
+// 공용 상세 도구에는 회고 인자를 광고하지도 받지도 않는다.
+const sessionLaunchFields = {
+  commanderModel: commanderModelInput.describe("First launch from fleet-models or omit to route. Session/person settings win."),
+  commanderEffort: commanderEffortInput.describe("From commanderModel efforts, else default."),
+  retroRefs: retroRefsInput,
+};
+const sessionDetailActions = {
+  ...detailActions,
+  plan: { ...detailActions.plan, input: detailActions.plan.input.extend(sessionLaunchFields) },
+  commence: { ...detailActions.commence, input: detailActions.commence.input.extend(sessionLaunchFields) },
+};
+const sessionDetailTool = defineConsoleTool({ ...detailSpec, actions: sessionDetailActions });
 /**
  * 사령관 세션의 목록·편집 — 화면 둘을 나누지 않고 view·edit 입력으로 받는다. `console_` 정의는 위의 둘을 그대로 둔다.
  * list의 view를 생략하면 기본 목록이고, archivedBefore는 archived 보드에서만 받는다. edit은 title·brief·dueDate·
@@ -197,10 +210,21 @@ const retrospectiveInput = z.object({
   action: z.literal("search"), view: z.literal("retrospectives"),
   cursor: searchInputShape.cursor, limit: searchInputShape.limit,
 }).strict();
-// 사령관에게 광고할 동작만 묶는다. 각 묶음의 이름·동작은 실행 경계에도 쓴다.
-const sessionActions = { ...standingActions, ...listActions, ...detailActions,
+// 매 턴 쓰는 사령관 스키마에는 UUID의 긴 정규식 대신 format만 싣는다. 검증은 공용 add와 같다.
+const addFields = listActions.add.input.shape;
+const sessionAddInput = listActions.add.input.extend({
+  theaterId: addFields.theaterId.describe("Required for add."),
+  note: addFields.note.describe("Brief with request and purpose. Plan separately."),
+  attachmentIds: addFields.attachmentIds.meta({ items: { type: "string", format: "uuid" } })
+    .describe("Image IDs from person (1:1/TaskForce) or this turn's mail. Save before plan/steer."),
+});
+// 각 묶음의 이름·동작은 실행 경계에도 쓴다.
+const sessionActions = {
+  ...standingActions, ...listActions, ...sessionDetailActions,
+  add: { ...listActions.add, input: sessionAddInput },
   search: { kind: "read", input: listActions.search.input.extend({ query: searchInputShape.query.optional(), view: z.enum(["retrospectives"]).optional() }) },
-  list: { kind: "read", input: sessionListInput }, edit: { kind: "write", input: sessionEditInput } } as const;
+  list: { kind: "read", input: sessionListInput }, edit: { kind: "write", input: sessionEditInput },
+} as const;
 function boardGroup(name: string, description: string, keys: readonly (keyof typeof sessionActions)[]) {
   const actions = Object.fromEntries(keys.map((key) => [key, sessionActions[key]]));
   return { name, spec: defineConsoleTool({ name: `console_${name}`, description, actions }) };
@@ -208,7 +232,7 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
 const sessionGroups = [
   boardGroup(BOARD_VIEW_TOOL, "Your objectives. Read only what wake updates omit.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
-  boardGroup(BOARD_RUN_TOOL, "Create an objective or direct the Commander's work. hand_off: all-idle stalls only.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
+  boardGroup(BOARD_RUN_TOOL, "Direct objectives. hand_off only for all-idle stalls.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
   boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. Judge follow-ups together at review.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
   boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Save reviewed rules only. No secrets, grants or exceptions. Edit with standingId + version.", ["consult_answer", "decision_update", "standing_list", "standing_save", "standing_revoke"]),
 ];
@@ -221,7 +245,7 @@ const DETAIL_WRITE_WORDS: Record<Exclude<DetailWriteAction, "edit_due">, string>
   extend: "확장", hand_to_person: "사람에게 넘김", consult_answer: "자문 답변",
 };
 type ListCall = Extract<ReturnType<typeof listTool.parse>, { ok: true }>["call"];
-type DetailCall = Extract<ReturnType<typeof detailTool.parse>, { ok: true }>["call"];
+type DetailCall = Extract<ReturnType<typeof sessionDetailTool.parse>, { ok: true }>["call"];
 
 export function createObjectiveConsoleTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService = createLaunchService(ctx, store)): readonly ConsoleMcpTool[] {
   return createBoardTools(ctx, store, launch);
@@ -404,9 +428,12 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     },
     execute: async (raw, context) => {
       const caller: BoardCaller | undefined = bound ?? context.caller;
-      const parsed = detailTool.parse(raw, filterOf(caller));
+      const parsed = (bound ? sessionDetailTool : detailTool).parse(raw, filterOf(caller));
       if (!parsed.ok) return refusal(parsed);
       const call = parsed.call as DetailCall;
+      if ("retroRefs" in call && (!bound || context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId))) {
+        return refuse("permission_required");
+      }
       try {
         const current = scoped(call.objectiveId);
         if (call.action === "read") return text(detailRead(current, call.section, call.offset));
@@ -554,11 +581,12 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
   }
 
   /** plan·commence 에 넘긴 모델. 고르는 순서와 거절은 기동 서비스가 맡는다. */
-  function commanderCall(call: { readonly commanderModel?: string; readonly commanderEffort?: string }, signal: AbortSignal | undefined) {
+  function commanderCall(call: Extract<DetailCall, { action: "plan" | "commence" }>, signal: AbortSignal | undefined) {
     const commander = call.commanderModel !== undefined || call.commanderEffort !== undefined
       ? { ...(call.commanderModel !== undefined ? { model: call.commanderModel } : {}), ...(call.commanderEffort !== undefined ? { effort: call.commanderEffort } : {}) }
       : undefined;
-    return { ...(commander ? { commander } : {}), ...(signal ? { signal } : {}) };
+    const retroRefs = call.retroRefs?.map(ref => ({ ...ref, handoffAt: Date.parse(ref.handoffAt) }));
+    return { ...(commander ? { commander } : {}), ...(signal ? { signal } : {}), ...(retroRefs ? { retroRefs } : {}) };
   }
 
   /**

@@ -4483,14 +4483,120 @@ describe("Objectives contract", () => {
     expect(freshNotices.has(commander)).toBe(false);
   });
 
+  function planningBoard() {
+    const h = harness(undefined, { commodoreCommander: () => ({ model: "opus[1m]" }) });
+    const fetchFixture = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string) => url.endsWith("/api/v1/objectives/records/catalog")
+      ? Response.json({ plugins: [{ kinds: [{ variants: [{ id: "native", label: "Claude", rows: [
+        { id: "opus", label: "Opus", launch: { model: "opus[1m]" } },
+      ] }] }] }] }) : fetchFixture(url));
+    return h;
+  }
+
+  function pastLessons(h: ReturnType<typeof harness>, sourceObjectiveId: string, ...items: string[]) {
+    h.add(sourceObjectiveId);
+    const source = h.store.adopt(sourceObjectiveId, { missions: [{ text: "ship" }], criteria: ["verified"] });
+    h.store.missionDone(source.id, source.missions[0]!.id, ["done"]);
+    h.store.criterionMet(source.id, source.criteria[0]!.id, "evidence");
+    h.store.handOff(source.id, { by: "commander", retrospective: {
+      wentWell: [{ point: "delivery", because: "checks" }], fellShort: items.map(ifOnly => ({ point: "gap", ifOnly })),
+    } });
+    const at = h.store.complete(source.id).handoff!.at;
+    return (index: number) => ({ sourceObjectiveId, handoffAt: new Date(at).toISOString(), index });
+  }
+
+  it("accepts only Commodore-selected references and counts only the first Commander read, including archived sources", async () => {
+    const h = planningBoard();
+    const { store, launch, ctx } = h;
+    const ref = pastLessons(h, "past", "Other lesson", "Check\n/home/example/project  api_key=sample-token");
+    await h.objectiveRecordsHost.archive("past");
+    const foreign = pastLessons(h, "foreign", "Private");
+    h.objectiveRecords.get("foreign")!.commodoreId = "c2";
+    const { id } = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Next", note: "Original brief" });
+    const board = toolForAction(createCommodoreBoardTools(ctx, store, launch, "c1"), "plan");
+    const context = { cwd: h.workspace };
+    const plan = { action: "plan", objectiveId: id, context: "Unchanged request", retroRefs: [ref(1)] };
+    const run = async (args: Record<string, unknown>) => (await board.execute(args, context) as { structuredContent: Record<string, unknown> }).structuredContent;
+    const caller = { kind: "objectiveRecord" as const, objectiveId: "past" };
+    expect(await h.consoleDetail.execute(plan, { ...context, caller })).toMatchObject({ isError: true });
+    expect(await board.execute(plan, { ...context, caller })).toMatchObject({ isError: true });
+    expect(await board.execute(plan, { ...context, commodoreId: "c2" })).toMatchObject({ isError: true });
+    for (const retroRefs of [[ref(-1)], [{ ...ref(0), handoffAt: "yesterday" }], [{ ...ref(0), text: "injected" }], Array(4).fill(ref(1))]) {
+      expect(await run({ ...plan, retroRefs })).toMatchObject({ error: "invalid_arguments" });
+    }
+    expect(store.find(id)).not.toHaveProperty("planRequest");
+    expect(h.sent).toHaveLength(0);
+    expect(await run({ ...plan, retroRefs: [foreign(0), ref(1), ref(1)] })).toMatchObject({ ok: true, skippedRetroRefs: [0, 2] });
+    expect(store.find(id)).not.toHaveProperty("retrospectiveRefs");
+    expect(h.savedObjective(id)).not.toHaveProperty("retrospectiveRefs");
+    expect(JSON.stringify(h.savedObjective(id))).not.toContain("sample-token");
+    expect(h.sent.at(-1)!.text).toContain(plan.context);
+    expect(h.sent.at(-1)!.text).not.toContain("sample-token");
+    const read = async (name: string) => (await h.call(name, {}, id)).structuredContent.objective;
+    const hints = [{ ...ref(1), text: "Check /$HOME/project api_key=***" }];
+    expect(await read("mine")).toMatchObject({ brief: "Original brief", commanderContext: { scope: expect.stringContaining("reference only"), retrospectiveHints: hints } });
+    const confirmed = [{ ...ref(1), handoffAt: Date.parse(ref(1).handoffAt) }];
+    expect(h.restart().store.find(id)?.retrospectiveRefs).toEqual(confirmed);
+    expect(await run({ ...plan, retroRefs: [ref(0)] })).toMatchObject({ ok: true, skippedRetroRefs: [0] });
+    expect(await read("read")).not.toHaveProperty("commanderContext");
+    expect(await run({ action: "commence", objectiveId: id, retroRefs: [ref(0)] })).toMatchObject({ ok: true, skippedRetroRefs: [0] });
+    expect(store.find(id)?.retrospectiveRefs).toEqual(confirmed);
+    h.chatGenerations.set(id, "fresh");
+    expect(await read("read")).toMatchObject({ commanderContext: { retrospectiveHints: hints } });
+    expect(await read("mine")).not.toHaveProperty("commanderContext");
+  });
+
+  it("restores unconsumed choices on failed replanning and rechecks the handoff before delivery", async () => {
+    const h = planningBoard();
+    const ref = pastLessons(h, "earlier", "First", "Replacement");
+    const changed = pastLessons(h, "changed", "Old text");
+    const deleted = pastLessons(h, "deleted", "Unavailable");
+    const board = toolForAction(createCommodoreBoardTools(h.ctx, h.store, h.launch, "c1"), "plan");
+    const { id } = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "New plan" });
+    const plan = (retroRefs?: ReturnType<typeof ref>[]) => board.execute({ action: "plan", objectiveId: id, retroRefs }, { cwd: h.workspace });
+    expect(await plan([ref(0)])).toMatchObject({ isError: false });
+    expect(await plan([])).toMatchObject({ isError: false });
+    expect(h.savedObjective(id)).not.toHaveProperty("pendingRetrospectiveRefs");
+    expect(await plan([ref(1), changed(0), deleted(0)])).toMatchObject({ isError: false });
+    h.hostFault.sendError = "chat_unavailable";
+    expect(await plan([ref(0)])).toMatchObject({ isError: true });
+    expect(await plan()).toMatchObject({ isError: false });
+    h.objectiveRecords.delete("deleted");
+    const reopened = h.store.reopen("changed");
+    const criterion = reopened.criteria[0]!.id;
+    h.store.criterionMet("changed", criterion, null);
+    h.store.criterionMet("changed", criterion, "rechecked");
+    h.store.handOff("changed", { by: "commander", retrospective: {
+      wentWell: [{ point: "new", because: "review" }], fellShort: [{ point: "new", ifOnly: "Different text" }],
+    } });
+    h.store.complete("changed");
+    const first = (await h.call("read", {}, id)).structuredContent.objective;
+    expect(first).toMatchObject({ commanderContext: { retrospectiveHints: [{ ...ref(1), text: "Replacement" }] } });
+    expect(h.store.find(id)?.retrospectiveRefs).toEqual([{ ...ref(1), handoffAt: Date.parse(ref(1).handoffAt) }]);
+
+    // 읽은 뒤 전송 실패가 돌아오더라도 확정된 목록은 남는다.
+    const racing = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Already read" });
+    let duringSend: ReturnType<typeof h.call> | undefined;
+    h.hostFault.duringSend = () => { duringSend = h.call("read", {}, racing.id); };
+    h.hostFault.sendError = "chat_unavailable";
+    expect(await board.execute({ action: "plan", objectiveId: racing.id, retroRefs: [ref(0)] }, { cwd: h.workspace })).toMatchObject({ isError: true });
+    expect((await duringSend)?.structuredContent.objective).toMatchObject({ commanderContext: { retrospectiveHints: [{ ...ref(0), text: "First" }] } });
+    expect(h.store.find(racing.id)?.retrospectiveRefs).toEqual([{ ...ref(0), handoffAt: Date.parse(ref(0).handoffAt) }]);
+  });
+
   it("limits complete decisions to the first commander read per session, never a member read", async () => {
-    const h = harness();
+    const h = planningBoard();
     const { id } = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Context",
       missions: [{ text: "work" }] });
     const member = h.store.memberAdd(id, { role: "implementer", launch: SONNET }, "human").members[0]!.id;
-    await h.launch.startCommander(id);
+    const ref = pastLessons(h, "budget", "가".repeat(100), "Short reminder");
+    const tools = createCommodoreBoardTools(h.ctx, h.store, h.launch, "c1", undefined, () => true);
+    const direct = (objectiveId: string, retroRefs: ReturnType<typeof ref>[]) => toolForAction(tools, "commence").execute({
+      action: "commence", objectiveId, retroRefs,
+    }, { cwd: h.workspace });
+    expect(await direct(id, [ref(0), ref(1)])).toMatchObject({ isError: false });
     await h.launch.muster(id);
-    const board = toolForAction(createCommodoreBoardTools(h.ctx, h.store, h.launch, "c1", undefined, () => true), "standing_save");
+    const board = toolForAction(tools, "standing_save");
     for (const letter of ["가", "나"]) {
       const result = await board.execute({ action: "standing_save", scopeId: id, text: letter.repeat(160),
         why: "Workspace policy", person: { source: "own", seq: 1 } }, { cwd: h.workspace });
@@ -4500,11 +4606,29 @@ describe("Objectives contract", () => {
     expect(await read(member, "mine")).not.toHaveProperty("commanderContext");
     expect(await read(member, "read")).not.toHaveProperty("commanderContext");
     const first = await read(id, "read");
-    expect(first).toMatchObject({ commanderContext: { standingDecisions: [h.store.standingDecisions(id)[0]] } });
+    expect(first).toMatchObject({ commanderContext: {
+      standingDecisions: [h.store.standingDecisions(id)[0]], retrospectiveHints: [{ ...ref(1), text: "Short reminder" }],
+    } });
+    expect(h.store.find(id)?.retrospectiveRefs).toEqual([{ ...ref(1), handoffAt: Date.parse(ref(1).handoffAt) }]);
     const again = await read(id, "mine");
     expect(again).not.toHaveProperty("commanderContext");
     expect(Buffer.byteLength(JSON.stringify(first)) - Buffer.byteLength(JSON.stringify(again))).toBeLessThanOrEqual(1024);
     h.chatGenerations.set(id, "fresh");
     expect(await read(id, "mine")).toEqual(first);
+
+    const empty = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "No room" });
+    expect(await direct(empty.id, [ref(0)])).toMatchObject({ isError: false });
+    const decisionsOnly = await read(empty.id, "mine");
+    expect(decisionsOnly).toMatchObject({ commanderContext: { standingDecisions: [h.store.standingDecisions(id)[0]] } });
+    expect(decisionsOnly).not.toHaveProperty("commanderContext.retrospectiveHints");
+    expect(h.store.find(empty.id)).not.toHaveProperty("retrospectiveRefs");
+    expect(await read(empty.id, "read")).not.toHaveProperty("commanderContext");
+    const legacy = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Already planned" });
+    await h.launch.requestPlan(legacy.id);
+    const restarted = h.restart();
+    const start = toolForAction(createCommodoreBoardTools(h.ctx, restarted.store, restarted.launch, "c1"), "commence");
+    expect(await start.execute({ action: "commence", objectiveId: legacy.id, retroRefs: [ref(1)] }, { cwd: h.workspace }))
+      .toMatchObject({ structuredContent: { ok: true, skippedRetroRefs: [0] } });
+    expect(restarted.store.find(legacy.id)).not.toHaveProperty("retrospectiveRefs");
   });
 });

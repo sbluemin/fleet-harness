@@ -105,7 +105,7 @@ export interface LaunchService {
   /** 지휘관의 「이번 턴 뒤」 예약을 거둔다 — 세션은 실행값 그대로이고, 실패 표시도 같은 길로 닫는다. */
   commanderNextCancel(objectiveId: string): Promise<Objective>;
   /** 개시 — 구성원을 모은 뒤 지휘관에게 첫 알림을 보낸다. 띄우지 못한 구성원은 failed 로 알리고 개시는 이어 간다. */
-  startCommander(objectiveId: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly failed: readonly { readonly id: string; readonly role: string; readonly error: string }[]; readonly notice?: string }>;
+  startCommander(objectiveId: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly failed: readonly { readonly id: string; readonly role: string; readonly error: string }[]; readonly notice?: string; readonly skippedRetroRefs?: readonly number[] }>;
   /** 「이번 턴 뒤」 예약을 거둔다 — 세션은 실행값 그대로이고 예약 전 선택으로 돌아간다. 실패 표시도 같은 길로 닫는다. */
   memberNextCancel(objectiveId: string, memberId: string): Promise<Objective>;
   /**
@@ -114,7 +114,7 @@ export interface LaunchService {
    * 예약을 놓으므로, 돌아온 뒤에는 여기서 다시 걸어야 옛 모델로 깨지 않는다.
    */
   resumeReservations(sessionId?: string): void;
-  requestPlan(objectiveId: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly notice?: string }>;
+  requestPlan(objectiveId: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly notice?: string; readonly skippedRetroRefs?: readonly number[] }>;
   missionPatched(objectiveId: string, missionId: string, patch: MissionPatchInput): Objective;
   /** 사람이 더한 임무(`by: "human"`)는 선행을 함께 주지 않았다면 미분류로 들어간다 — 지휘관의 추가는 지휘관이 이미 자리를 안다. */
   missionAdded(objectiveId: string, input: MissionAddInput, options?: { readonly by?: ObjectiveActor }): Objective;
@@ -193,6 +193,7 @@ interface MessageOptions extends LaunchOptions {
 }
 
 export interface LaunchOptions {
+  readonly retroRefs?: Objective["retrospectiveRefs"];
   readonly actor?: ObjectiveActor;
   readonly language?: PromptLanguage;
   /** 사람이 개시·스티어링에 덧붙인 말 — 그 알림 아래 인용으로 한 번 간다(저장하지 않는다). 구상의 말은 목표의 `planRequest` 에 산다. */
@@ -1182,6 +1183,24 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     } finally { followupWorkers.delete(workerKey); }
   };
 
+  /** 첫 조회가 전송 완료보다 앞설 수 있다. 보낼 때만 준비하고 전송 실패 시 미소비분만 복원한다. */
+  const sendDirective = async (current: Objective, options: LaunchOptions | undefined, eligible: boolean, deliver: () => Promise<boolean>) => {
+    const refs = options?.retroRefs;
+    const actor = options?.actor;
+    if (refs && (typeof actor !== "object" || actor.kind !== "commodore" || actor.commodoreId !== current.commodoreId)) {
+      throw new ObjectiveStoreError("commodore_caller_required");
+    }
+    const prepared = refs && eligible ? store.prepareRetrospectives(current, refs) : undefined;
+    try {
+      if (!(await deliver())) throw new ObjectiveStoreError("launch_failed");
+    } catch (error) {
+      prepared?.rollback?.();
+      throw error;
+    }
+    const skippedRetroRefs = prepared?.skippedRetroRefs ?? refs?.map((_, position) => position);
+    return skippedRetroRefs?.length ? { skippedRetroRefs } : {};
+  };
+
   /** `recordAs` 가 false 면 구상 요청 행위를 따로 남기지 않는다 — 확장이 같은 손의 `extend` 로 이미 남겼다. */
   const requestPlan = async (objectiveId: string, options?: LaunchOptions, recordAs = true) => {
     const language = languageOf(options);
@@ -1195,12 +1214,13 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     current = store.setCriteriaOpen(objectiveId, true);
     const firstWake = neverStarted(objectiveId);
     if (firstWake) current = store.setEdited(objectiveId, null);
-    if (!(await send(objectiveId, planTurn(current, language, options?.actor), humanWords(current.planRequest), true, authoredWords(current.planRequest, "plan", current.planRequestBy ?? options?.actor)))) throw new ObjectiveStoreError("launch_failed");
+    const skipped = await sendDirective(current, options, true, () =>
+      send(objectiveId, planTurn(current, language, options?.actor), humanWords(current.planRequest), true, authoredWords(current.planRequest, "plan", current.planRequestBy ?? options?.actor)));
     if (firstWake) announceStarted(objectiveId);
     // 요청이 지휘관에게 닿은 뒤에만 누가 구상을 청했는지 남긴다. 행위자를 받지 않은 호출은 사람의 것이다(옛 관례와 같다).
     if (recordAs) current = store.recordStage(objectiveId, "planned", options?.actor ?? "human");
     current = store.setStopped(objectiveId, false);
-    return { objective: current, objectiveId: objectiveId, ...(notice ? { notice } : {}) };
+    return { objective: current, objectiveId: objectiveId, ...skipped, ...(notice ? { notice } : {}) };
   };
 
   /** 지휘관 통지의 거절 — 호스트의 오류 코드와 메시지를 자르거나 요약하지 않는다. */
@@ -2043,6 +2063,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const notice = await openCommander(objectiveId, options);
       // 따로 만든 Objective 도 지휘관이 될 수 있다.
       rememberLanguage(objectiveId, language);
+      const direct = !current.planning && !current.commenced && !current.actionCounts?.plan && !current.actions?.some(action => action.kind === "plan");
       // 개시는 구상을 끝내고 구성원을 먼저 대기 기동·재개한다.
       if (current.planning) current = store.setPlanning(objectiveId, false);
       if (current.criteriaOpen) current = store.setCriteriaOpen(objectiveId, false);
@@ -2052,14 +2073,14 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       // 새 지휘관은 보드를 처음부터 읽는다 — 앞서 쌓인 변경 기록은 뜻이 없다.
       const firstWake = neverStarted(objectiveId);
       if (firstWake) current = store.setEdited(objectiveId, null);
-      const delivered = await send(objectiveId, startTurn(current, language, options?.context, options?.actor), humanWords(options?.context), true, authoredWords(options?.context, "start", options?.actor));
-      if (!delivered) throw new ObjectiveStoreError("launch_failed");
+      const skipped = await sendDirective(current, options, direct, () =>
+        send(objectiveId, startTurn(current, language, options?.context, options?.actor), humanWords(options?.context), true, authoredWords(options?.context, "start", options?.actor)));
       if (firstWake) announceStarted(objectiveId);
       // 개시가 닿은 목표는 「진행 중」에 서고, 누가 개시했는지 남는다. 행위자를 받지 않은 호출은 사람의 것이다.
       store.recordStage(objectiveId, "commenced", options?.actor ?? "human");
       store.setStopped(objectiveId, false);
       // 알림이 닿았을 때만 지운다 — 못 닿았으면 다음 시작이 다시 말한다.
-      return { objective: store.setEdited(objectiveId, null), objectiveId: objectiveId, failed, ...(notice ? { notice } : {}) };
+      return { objective: store.setEdited(objectiveId, null), objectiveId: objectiveId, failed, ...skipped, ...(notice ? { notice } : {}) };
     }, "start"),
 
     resumeReservations(sessionId) {
