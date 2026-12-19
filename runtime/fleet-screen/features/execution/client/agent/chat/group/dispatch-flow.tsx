@@ -15,6 +15,7 @@ import type {
   DispatchStep,
   NoteEntry,
 } from "./dispatch-flow-model.js";
+import { AskCardBody } from "./ask-card-body.js";
 import "./dispatch-flow.css";
 
 const TIME_FORMATS = {
@@ -771,7 +772,7 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
 
   return (
     <div
-      className="dispatch-exchange"
+      className="dispatch-exchange dispatch-ask"
       data-entry-id={rootEntryId}
       data-entry-ids={exchange.entryIds.join(" ")}
     >
@@ -788,7 +789,7 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
         </span>
         <div className="dispatch-flow-node-actions">
           {badgeText ? (
-            <span className={`dispatch-flow-state ${exchange.answerEntry ? "is-done" : "is-warn"}`}>{badgeText}</span>
+            <span className={`dispatch-ask-status${exchange.answerEntry ? " is-done" : ""}`}>{badgeText}</span>
           ) : null}
           {openTarget ? (
             <button type="button" className="dispatch-flow-open" title={openLabel} onClick={openTarget}>
@@ -798,17 +799,7 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
           ) : null}
         </div>
       </div>
-      <div className="dispatch-exchange-body">
-        {exchange.askText ? (
-          <StreamedMarkdown text={exchange.askText} streaming={false} className="group-chat-md markdown-body" language={language} />
-        ) : null}
-        {exchange.answerText ? (
-          <div className="dispatch-exchange-reply">
-            <span className="dispatch-exchange-label">{t("group.dispatch.askAnswerLabel")}</span>
-            <StreamedMarkdown text={exchange.answerText} streaming={false} className="group-chat-md markdown-body" language={language} />
-          </div>
-        ) : null}
-      </div>
+      <AskCardBody exchange={exchange} language={language} answerLabel={t("group.dispatch.askAnswerLabel")} />
     </div>
   );
 });

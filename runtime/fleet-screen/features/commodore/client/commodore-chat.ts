@@ -11,6 +11,7 @@ import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/co
 import type { CommodoreAsk, CommodoreLiveEvent, CommodoreMessageReference, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { readCommodore } from "./commodore-state.js";
+import type { AskCardEntry } from "../../execution/shared/conversation/ask-card.js";
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { commodoreEn, type CommodoreMessageKey } from "./i18n/index.js";
 
@@ -223,15 +224,30 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       case "ask": {
         const status = askStatusWord(t, entry.askId, asks);
         const target = objectiveTarget(t, index, entry.objective?.id, entry.objective?.title);
-        out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
+        const questions = entry.questions.map((question) => ({
+          question: question.text,
+          options: questionOptions(t, question),
+        }));
+        const record: AskCardEntry = {
+          kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
           action: t("commodore.board.ask.logged"), actionKey: "ask", correlationId: entry.askId, target, ...(status ? { status: { text: status } } : {}),
-          text: [entry.reason, ...entry.questions.map((question, index) => questionLine(t, question, entry.questions.length > 1 ? index + 1 : 0))].join("\n\n") });
+          askBody: { reason: entry.reason, questions },
+          text: [entry.reason, ...entry.questions.map((question, index) => questionLine(t, question, entry.questions.length > 1 ? index + 1 : 0))].join("\n\n"),
+        };
+        out.push(record);
         break;
       }
-      case "ask-answered":
-        out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: human, objectiveId: "",
-          action: t("commodore.board.ask.answered"), actionKey: "ask-answered", correlationId: entry.askId, target: {}, text: entry.answers.map((answer) => `${answer.question}\n\n→ ${answerWords(answer)}`).join("\n\n") });
+      case "ask-answered": {
+        const answers = entry.answers.map((answer) => ({ question: answer.question, answer: answerWords(answer) }));
+        const record: AskCardEntry = {
+          kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: human, objectiveId: "",
+          action: t("commodore.board.ask.answered"), actionKey: "ask-answered", correlationId: entry.askId, target: {},
+          askAnswers: answers,
+          text: answers.map(({ question, answer }) => `${question}\n\n→ ${answer}`).join("\n\n"),
+        };
+        out.push(record);
         break;
+      }
       case "wake":
         flushUnreportedArchiveTools();
         break;
@@ -633,10 +649,15 @@ function askStatusWord(t: T, askId: string, asks: readonly CommodoreAsk[] | unde
   return t(ask.settled.outcome === "withdrawn" ? "commodore.board.ask.status.withdrawn" : "commodore.board.ask.status.answered");
 }
 
+function questionOptions(t: T, question: AskEntry["questions"][number]): string {
+  if (!question.options.length) return "";
+  return `${question.options.join(" / ")}${question.multiSelect ? ` (${t("commodore.board.ask.multi")})` : ""}`;
+}
+
 /** 질문 한 줄 — 번호(여럿일 때), 질문, 선택지 이름(「 / 」로 잇는다), 여러 개 고르기 표시. */
 function questionLine(t: T, question: AskEntry["questions"][number], n: number): string {
-  const options = question.options.length ? ` — ${question.options.join(" / ")}${question.multiSelect ? ` (${t("commodore.board.ask.multi")})` : ""}` : "";
-  return `${n ? `${n}. ` : ""}${question.text}${options}`;
+  const options = questionOptions(t, question);
+  return `${n ? `${n}. ` : ""}${question.text}${options ? ` — ${options}` : ""}`;
 }
 
 const answerWords = (answer: AnsweredEntry["answers"][number]): string => [answer.selected.join(" · "), answer.text.trim()].filter(Boolean).join(" — ");
