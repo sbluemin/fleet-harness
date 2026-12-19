@@ -58,15 +58,16 @@ export const MAX_PREREQUISITES = MAX_MISSIONS;
 export const MAX_MEMBERS = 40;
 /** 구성원 역할 이름의 길이 상한(글자 수). */
 export const MAX_ROLE = 40;
-export const MAX_MISSION_TEXT = 200;
-/** 임무 이름 — 보드에 서는 짧은 이름. 이름이 없는 임무는 상세(text) 앞부분을 이 길이로 줄여 이름으로 쓴다. */
-export const MAX_MISSION_TITLE = 30;
+export const MAX_MISSION_TEXT = 400;
+/** 명시한 임무 이름과 이름 없는 임무의 자동 미리보기는 길이 기준이 다르다. */
+export const MAX_MISSION_TITLE = 60;
+const MISSION_TITLE_PREVIEW = 30;
 
-/** 보드에 서는 임무 이름 — 이름이 있으면 그대로, 없으면 상세의 앞 MAX_MISSION_TITLE 자(코드포인트)를 줄여 쓴다. 저장값은 바꾸지 않는다. */
+/** 보드에 서는 임무 이름 — 이름이 있으면 그대로, 없으면 상세의 앞 MISSION_TITLE_PREVIEW 자(코드포인트)를 줄여 쓴다. 저장값은 바꾸지 않는다. */
 export function missionTitle(mission: { readonly title?: string; readonly text: string }): string {
   if (mission.title) return mission.title;
   const chars = Array.from(mission.text.trim());
-  return chars.length > MAX_MISSION_TITLE ? `${chars.slice(0, MAX_MISSION_TITLE).join("").trimEnd()}…` : chars.join("");
+  return chars.length > MISSION_TITLE_PREVIEW ? `${chars.slice(0, MISSION_TITLE_PREVIEW).join("").trimEnd()}…` : chars.join("");
 }
 /** 달성 기준 — 목표가 이루어졌다고 말할 조건. 개수와 길이, 충족 근거 한 줄의 길이. */
 export const MAX_CRITERIA = 20;

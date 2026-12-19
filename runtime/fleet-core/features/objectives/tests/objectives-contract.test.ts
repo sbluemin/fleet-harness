@@ -2021,6 +2021,12 @@ describe("Objectives contract", () => {
       expect(hit.items).toEqual([{ index: 0, ifOnly: "check /$HOME/test" }, { index: 1, ifOnly: "capture first" }]);
     }
     expect(await tool.execute({ action: "search" }, { cwd: workspace })).toMatchObject({ isError: true });
+    const open = { action: "search", status: "open", limit: 100 };
+    expect(await tool.execute(open, { cwd: workspace })).toMatchObject({
+      structuredContent: { total: 1, hits: [{ objectiveId: "lesson-12", status: "open" }], nextCursor: null },
+    });
+    expect(await outside.execute(open, { cwd: workspace })).toMatchObject({ structuredContent: { hits: [] } });
+    expect(await tool.execute({ ...open, parts: ["brief"] }, { cwd: workspace })).toMatchObject({ isError: true });
   });
 
   it("records and updates board decisions without a decision request, and keeps legacy decision files readable", async () => {
@@ -2384,7 +2390,7 @@ describe("Objectives contract", () => {
     expect(launches.filter((entry) => entry.dormant)).toHaveLength(1);
     expect(objectiveRecords.has(as)).toBe(true);
     const before = events.length;
-    const atLimit = "가".repeat(100);
+    const atLimit = "가".repeat(300);
     expect((await plan([{ text: atLimit + "나" }])).structuredContent.error).toBe("invalid_arguments");
     expect((await plan([{ revise: 1, text: atLimit + "나" }])).structuredContent.error).toBe("invalid_arguments");
     expect((await plan([{ revise: 1, text: atLimit }, { text: atLimit }, { retire: second.id, reason: "r".repeat(300) }])).isError).toBe(false);

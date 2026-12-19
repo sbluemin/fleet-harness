@@ -114,6 +114,12 @@ function snippetOf(text: string, terms: readonly string[]): string {
 
 /** 일치하는 목표마다 대표 칸 하나. 대표: 맞은 단어 수 → 부분 우선순위 → 칸 시각 최신 → 원본 순서. */
 function hitOf(objective: Objective, terms: readonly string[], parts: ReadonlySet<SearchPart>): SearchHit | null {
+  const prs = () => objective.results.flatMap((result) => result.kind === "pr" ? [{ number: result.number, url: result.url }] : []);
+  // 상태만 조회하면 본문을 훑지 않고 제목으로 대표한다. 검색어와 일치한 칸은 없다.
+  if (!terms.length) return {
+    objectiveId: objective.id, title: objective.title, status: statusOf(objective), date: dayOf(updatedAt(objective)),
+    part: "title", where: "title", snippet: objective.title, matchedParts: [], prs: prs(),
+  };
   const cells = cellsOf(objective).filter((cell) => parts.has(cell.part));
   const folded = cells.map((cell) => fold(cell.text));
   if (!terms.every((term) => folded.some((value) => value.includes(term)))) return null;
@@ -133,7 +139,7 @@ function hitOf(objective: Objective, terms: readonly string[], parts: ReadonlySe
     objectiveId: objective.id, title: objective.title, status: statusOf(objective), date: dayOf(updatedAt(objective)),
     part: cell.part, where: cell.where, snippet: snippetOf(cell.text, terms),
     matchedParts: PART_PRIORITY.filter((part) => matchedParts.has(part)),
-    prs: objective.results.flatMap((result) => result.kind === "pr" ? [{ number: result.number, url: result.url }] : []),
+    prs: prs(),
   };
 }
 
