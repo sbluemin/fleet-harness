@@ -2345,6 +2345,12 @@ async function boot(): Promise<void> {
         overlayRefresher?.applyOverlay(mainOverlay());
         placeTrafficLights();
       },
+      onSignalReady: () => {
+        if (consoleShown) {
+          ownScreenExternalAdd.markDocumentReady();
+          ownScreenBrowserOpenHandoff.markDocumentReady();
+        }
+      },
       onLocaleChanged: (nextLocale) => {
         ownScreenRegistry.setLocale(nextLocale);
         ownScreenChrome?.notifyLocaleChanged();

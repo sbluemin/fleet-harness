@@ -307,6 +307,7 @@ export interface OwnScreenControllerDeps {
   /** 필수 크롬 다리 처리기 묶음(`createOwnScreenChromeController` / `createChromeBridgeHandlers`). */
   readonly chrome: OwnScreenChromePorts;
   readonly onBandChanged?: (bandHeight: number) => void;
+  readonly onSignalReady?: () => void;
   readonly onAppearanceChanged?: (appearance: BridgeAppearanceInput, backdropTransparent: boolean) => void;
   readonly onLocaleChanged?: (locale: string) => void;
   /** 집 Console이 기동·채택될 때 관리 셸 증명을 게시한다(`PUT /api/v1/desktop/shell`). */
@@ -444,6 +445,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         resolveReady?.();
         resolveReady = null;
       }
+      deps.onSignalReady?.();
       return { ok: true as const };
     },
 

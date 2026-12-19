@@ -789,6 +789,8 @@ export function createOwnScreenChromeController(
 ): OwnScreenChromeController {
   const log = deps.log ?? (() => {});
   const surfaces = new Map<string, SurfaceEntry>();
+  /** 표면이 닫혀 있거나 스냅샷 도착 전에 요청된 사령관 스페이스 선택을 기억해 열림·스냅샷 시 적용한다. */
+  const pendingSelectedSpaces = new Map<string, string>();
   const remoteFrames = createRemoteFrameHub({
     onSubscriberBackpressure: (surface, tabId) => {
       const entry = surfaces.get(surfaceRefKey(surface));
@@ -936,6 +938,17 @@ export function createOwnScreenChromeController(
     const spaceRequest = entry.spaces.observe(chrome);
     if (spaceRequest && entry.remote && !isRemoteControllable(entry.remote)) {
       entry.remote.viewedTabId = spaceRequest.kind === "select" ? spaceRequest.tabId : null;
+    }
+
+    const pendingSpaceId = pendingSelectedSpaces.get(entry.key);
+    if (pendingSpaceId !== undefined && chrome && chrome.spaces.some((space) => space.id === pendingSpaceId)) {
+      pendingSelectedSpaces.delete(entry.key);
+      const caller =
+        presentation === "detached"
+          ? ({ kind: "detached-window", windowId, surface: entry.ref } as const)
+          : ({ kind: "screen", windowId } as const);
+      void bundle.handlers.selectSpace({ surface: entry.ref, spaceId: pendingSpaceId }, caller);
+      return;
     }
 
     const effectiveChrome = derivedChromeFor(entry);
@@ -1171,6 +1184,7 @@ export function createOwnScreenChromeController(
         control: latest?.control ?? null,
         activeTabUrl,
         chooseSpace(spaceId) {
+          pendingSelectedSpaces.delete(entry.key);
           const request = entry.spaces.choose(spaceId, derivedChromeFor(entry));
           publishEntry(entry);
           return request;
@@ -1468,10 +1482,15 @@ export function createOwnScreenChromeController(
 
     handleSelectSpace(surface, spaceId) {
       if (disposed) return;
-      const entry = surfaces.get(surfaceRefKey(surface));
+      const key = surfaceRefKey(surface);
+      pendingSelectedSpaces.set(key, spaceId);
+      const entry = surfaces.get(key);
       if (!entry) return;
       const windowId = deps.pageSlots.getSurfaceWindowId(surface);
       if (!windowId) return;
+      const chrome = derivedChromeFor(entry);
+      if (!chrome || !chrome.spaces.some((space) => space.id === spaceId)) return;
+      pendingSelectedSpaces.delete(key);
       const presentation = deps.pageSlots.getPresentation(surface);
       const caller =
         presentation === "detached"
@@ -1517,6 +1536,10 @@ export function createOwnScreenChromeController(
 
     closeConnection(connectionId) {
       bundle.closeConnection(connectionId);
+      const keyPrefix = `${connectionId}\0`;
+      for (const key of [...pendingSelectedSpaces.keys()]) {
+        if (key.startsWith(keyPrefix)) pendingSelectedSpaces.delete(key);
+      }
       for (const [key, entry] of [...surfaces]) {
         if (entry.ref.connectionId !== connectionId) continue;
         deps.hidePasswordRevealForSurface?.(entry.ref);
@@ -1529,6 +1552,7 @@ export function createOwnScreenChromeController(
     dispose() {
       if (disposed) return;
       disposed = true;
+      pendingSelectedSpaces.clear();
       for (const entry of surfaces.values()) {
         deps.hidePasswordRevealForSurface?.(entry.ref);
         stopRemoteSession(entry, true);
