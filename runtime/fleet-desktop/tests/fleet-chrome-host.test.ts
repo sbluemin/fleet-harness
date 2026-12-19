@@ -10,6 +10,8 @@ import {
   FLEET_CHROME_HOST_NAME_DEV,
   FLEET_CHROME_HOST_NAME_PROD,
   createFleetChromeHost,
+  resolveExtensionSourceDir,
+  resolveRelayScriptPath,
   type FleetChromeHost,
 } from "../src/fleet-chrome/host.js";
 
@@ -332,5 +334,49 @@ describe("createFleetChromeHost", () => {
       FLEET_CHROME_HOST_NAME_PROD,
       path.join(winData, "fleet-chrome", "prod", `${FLEET_CHROME_HOST_NAME_PROD}.json`)
     );
+  });
+
+  it("prefers app.asar.unpacked over app.asar virtual paths for extension and relay during setup", async () => {
+    const resourcesDir = makeTempDir("fc-asar-resources-");
+    const asarDist = path.join(resourcesDir, "app.asar", "dist");
+    const unpackedDist = path.join(resourcesDir, "app.asar.unpacked", "dist");
+
+    // Simulate Electron's packaged layout where both app.asar virtual entries and app.asar.unpacked exist.
+    fs.mkdirSync(path.join(asarDist, "fleet-chrome-extension"), { recursive: true });
+    fs.writeFileSync(path.join(asarDist, "fleet-chrome-extension", "manifest.json"), '{"name":"asar-virtual"}');
+    fs.mkdirSync(path.join(asarDist, "fleet-chrome"), { recursive: true });
+    fs.writeFileSync(path.join(asarDist, "fleet-chrome", "relay.mjs"), "// asar-virtual");
+
+    fs.mkdirSync(path.join(unpackedDist, "fleet-chrome-extension", "nested"), { recursive: true });
+    fs.writeFileSync(path.join(unpackedDist, "fleet-chrome-extension", "manifest.json"), '{"name":"asar-unpacked"}');
+    fs.writeFileSync(path.join(unpackedDist, "fleet-chrome-extension", "nested", "asset.txt"), "ok");
+    fs.mkdirSync(path.join(unpackedDist, "fleet-chrome"), { recursive: true });
+    fs.writeFileSync(path.join(unpackedDist, "fleet-chrome", "relay.mjs"), "// asar-unpacked");
+
+    expect(resolveExtensionSourceDir(undefined, asarDist)).toBe(path.join(unpackedDist, "fleet-chrome-extension"));
+    expect(resolveRelayScriptPath(undefined, asarDist)).toBe(path.join(unpackedDist, "fleet-chrome", "relay.mjs"));
+
+    const dataDir = makeTempDir("fc-asar-data-");
+    const homeDir = makeTempDir("fc-asar-home-");
+    const host = createFleetChromeHost({
+      nodePath: process.execPath,
+      dataDir,
+      homeDir,
+      platform: "darwin",
+      channel: "prod",
+      extensionSourceDir: path.join(asarDist, "fleet-chrome-extension"),
+      relayScriptPath: path.join(asarDist, "fleet-chrome", "relay.mjs"),
+      copyClipboard: vi.fn(),
+      log: () => {},
+    });
+    hosts.push(host);
+
+    const res = await host.run({ action: "setup", input: {}, owner: "sys", participant: "sys" });
+    expect(res.error).toBeUndefined();
+
+    const installedExtDir = path.join(dataDir, "fleet-chrome", "prod", "extension");
+    expect(fs.readFileSync(path.join(installedExtDir, "manifest.json"), "utf8")).toBe('{"name":"asar-unpacked"}');
+    expect(fs.readFileSync(path.join(installedExtDir, "nested", "asset.txt"), "utf8")).toBe("ok");
+    expect(fs.readFileSync(path.join(dataDir, "fleet-chrome", "prod", "relay.mjs"), "utf8")).toBe("// asar-unpacked");
   });
 });
